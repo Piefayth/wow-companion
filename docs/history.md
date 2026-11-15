@@ -756,3 +756,14 @@ the first open (at login); menus open beside their unseen buttons and are held
 beside ours from an OnUpdate (a timer showed a one-frame flicker). The player
 found it better than our bags had ever worked, and it became the only path:
 BagsInput.lua, BagsMenu.lua, BagsStandIn.lua and the `Bags` macro went.
+
+## Raid-targeting wheels: the two pieces measured (2026-11-15)
+
+Out of combat and solo, a `SecureGroupHeaderTemplate` header made its member
+button with `unit=player`, and a snippet run with `SecureHandlerExecute` read
+that unit and set another button to `type=target` with it. Inside the
+restricted environment the header's `child1` attribute reads nil;
+`GetChildren()` gives the members. A wheel slot whose macrotext is another
+wheel's `/click WCWheel_<name> Macro` opened that wheel on release, and its
+slots worked (the player's press). Not yet measured: the header's members
+following the roster in a group, and either piece in a fight.
