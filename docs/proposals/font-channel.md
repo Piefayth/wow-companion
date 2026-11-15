@@ -39,8 +39,9 @@ running too. On 2026-11-14, without the trial and with 4,352 folders (the inbox
 trial's 256 too): launch 4.46 s, addons loading 1.95 s, the reload's closing
 0.79 s; but the addons and their saves had grown since the baseline, and saving
 is part of that closing (`%LOCALAPPDATA%\wow-companion\loadtimes\with-4352`).
-The test folders were removed that day: the next launch's reloads, with 512
-again, against 0.79 s, say what 3,840 folders cost a reload
+The test folders were removed that day; the next launch's reloads, with 512
+again, closed in 0.41 and 0.51 s (2026-11-15, `loadtimesfter-512-1115`): the
+3,840 folders cost a reload about 0.35 s, and 512 cost nothing measurable
 (`tools/loadtimes.py`).
 
 Also seen once (12:48): the running client loaded a new addon folder at a

@@ -5,7 +5,8 @@ python -I tools/loadtimes.py [Logs folder ...]   (default: the game's Logs)
 Per launch: process start (cpu.log) -> Glues Resume (the engine and the
 Interface scan), and per world load, launch or /reload: PreLoadGameCVars ->
 LoadGameCVars request dispatch (the addons loading) and, on a reload,
-GameUI::Shutdown -> PreLoadGameCVars (the old UI closing). The game rewrites
+GameUI::Shutdown -> PreLoadGameCVars (the old UI closing; a logout, which
+shows the login screens between, is not counted). The game rewrites
 its logs at every launch, so a run worth keeping is copied out first.
 """
 import os
@@ -38,9 +39,11 @@ def report(folder):
     loads, reloads = [], []
     for clock, text in lines(os.path.join(folder, "General.log")):
         t = seconds(clock)
-        if "[Glues] Resume()" in text and start:
-            print(f"launch {start[0]}: process -> Glues Resume {t - seconds(start[0]):.2f}s")
-            start = None
+        if "[Glues] Resume()" in text:
+            if start:
+                print(f"launch {start[0]}: process -> Glues Resume {t - seconds(start[0]):.2f}s")
+                start = None
+            shutdown = None  # back to the login screens: a logout, not a reload
         elif "GameUI::Shutdown invalidated" in text:
             shutdown = t
         elif "PreLoadGameCVars initialized" in text:
@@ -54,7 +57,8 @@ def report(folder):
         print(f"addons loading, {len(loads)} world loads: first {loads[0]:.2f}s, "
               f"median {statistics.median(loads):.2f}s, spread {min(loads):.2f}-{max(loads):.2f}s")
     if reloads:
-        print(f"old UI closing, {len(reloads)} reloads: median {statistics.median(reloads):.2f}s")
+        print(f"old UI closing, {len(reloads)} reloads: median {statistics.median(reloads):.2f}s "
+              f"({', '.join(f'{r:.2f}' for r in reloads)})")
 
 
 for folder in sys.argv[1:] or [DEFAULT]:
