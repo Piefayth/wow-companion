@@ -310,6 +310,7 @@ local function exportContext()
 			line(("xp: %s / %s%s"):format(tostring(xp), tostring(xpMax), rested and (", rested " .. rested) or ""))
 			local zone, sub = GetRealZoneText and GetRealZoneText(), GetSubZoneText and GetSubZoneText()
 			line(("zone: %s%s"):format(tostring(zone), (sub and sub ~= "" and sub ~= zone) and (" / " .. sub) or ""))
+			line(("hearthstone: %s"):format(tostring(GetBindLocation())))
 		end)
 		part(function()
 			-- the character's own watch list (WowCompanion_Buffs), empty until asked for
