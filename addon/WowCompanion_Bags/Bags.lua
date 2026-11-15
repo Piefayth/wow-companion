@@ -423,8 +423,12 @@ local function build()
 		if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_REGEN_ENABLED" then
 			local n = 0
 			for bag = STARTING_BAG_INDEX, ENDING_BAG_INDEX do n = n + bagSlots(bag) end
-			if (n ~= #self.order or self.layoutOwed
-				or (self:View() == "sections" and not InCombatLockdown())) then self.layoutOwed = nil self:Layout() return end
+			-- a slot gained or lost is laid out at once; what is in the slots
+			-- only while the bags are closed: open, every slot stays in its cell
+			-- (a sold item leaves its cell empty), since the cursor is on a slot
+			-- and would go with it. Opening lays them out again (BagsSkin.lua).
+			if n ~= #self.order or (not self:IsShown() and (self.layoutOwed
+				or (self:View() == "sections" and not InCombatLockdown()))) then self.layoutOwed = nil self:Layout() return end
 		end
 		if event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then sellPrompt(event == "MERCHANT_SHOW") return end
 		if self:IsShown() or event == "BAG_UPDATE_DELAYED" then self:Paint() end
