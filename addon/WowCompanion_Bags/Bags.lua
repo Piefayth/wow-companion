@@ -285,9 +285,10 @@ local function build()
 		-- it moves the way the cells look only when every short row is above every
 		-- full one, the shorter higher (right from a short row's end then drops to
 		-- the row below, as from the top row of theirs). So each section's last
-		-- row is finished with empty slots; the bag icons are a row of their own;
-		-- the empty slots left, the locked ones and Blizzard's add-slots button
-		-- are one block, its short row first; and the short rows rise to the top.
+		-- row is finished with empty slots; the bag icons, the empty slots left,
+		-- the locked ones and Blizzard's add-slots button are one block, its
+		-- short row first (so the empty slots stay together: the bag icons wrap
+		-- when they must); and the short rows rise to the top.
 		local max, now = ContainerFrame_GetContainerNumSlots(Enum.BagIndex.Backpack)
 		-- Blizzard's add-slots button (shown while the account has no
 		-- authenticator, ContainerFrameExtendedSlotPack) is the last cell
@@ -321,8 +322,8 @@ local function build()
 					sec[#sec + 1] = e
 				end
 			end
-			run(bagIcons)
-			local rest = free
+			local rest = bagIcons
+			for _, e in ipairs(free) do rest[#rest + 1] = e end
 			for _, e in ipairs(locked) do rest[#rest + 1] = e end
 			if add then rest[#rest + 1] = { add = true, label = LOCKED or "Locked" } end
 			run(rest, true)
