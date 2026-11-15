@@ -36,6 +36,10 @@ local function build()
 	local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	title:SetPoint("LEFT", f, "TOPLEFT", EDGE, -(EDGE + TITLE_H / 2))
 	f.title = title
+	-- the money, at the title's right, as Blizzard's bags show it
+	local money = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	money:SetPoint("RIGHT", f, "TOPRIGHT", -EDGE, -(EDGE + TITLE_H / 2))
+	f.money = money
 	-- the legend: the pad's own glyphs, as Blizzard draws a controller legend
 	f.legendW = 0
 	f.prompts = {}
@@ -218,6 +222,7 @@ local function build()
 		if kind == "item" and link then held = "   |cffffffffholding|r " .. link end
 		for _, c in pairs(icons) do if c:IsShown() then paintIcon(c) end end
 		self.title:SetText(("Bags   |cffffffff%d free of %d|r%s"):format(free, total, held))
+		self.money:SetText(GetMoneyString(GetMoney(), true))
 		self:Carry()
 	end
 
@@ -410,6 +415,7 @@ local function build()
 	f:RegisterEvent("ITEM_LOCK_CHANGED")
 	f:RegisterEvent("BAG_UPDATE_COOLDOWN")
 	f:RegisterEvent("PLAYER_REGEN_ENABLED")
+	f:RegisterEvent("PLAYER_MONEY")
 	pcall(f.RegisterEvent, f, "CURSOR_CHANGED")
 	f:RegisterEvent("MERCHANT_SHOW")
 	f:RegisterEvent("MERCHANT_CLOSED")
