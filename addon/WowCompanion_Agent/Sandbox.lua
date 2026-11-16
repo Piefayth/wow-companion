@@ -112,7 +112,14 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 		-- here without ADDON_ACTION_BLOCKED, so the stack is the only name for it
 		local stack = debugstack and debugstack(2, 8, 0) or ""
 		local ours = stack:match("(WowCompanion[%w_]*[/%.%w_]*:%d+)")
-		table.insert(WowCompanionAgentDB.blockedNotices, stamp .. (ours and (" " .. ours) or ""))
+		-- where the controller's cursor was: its window and the button it moved from
+		local sn = SmartNavigation
+		local at = ""
+		pcall(function()
+			local f, b = sn.activeInfo and sn.activeInfo.frame, sn.currentButton
+			at = (" in %s from %s"):format(f and f:GetDebugName() or "?", b and b:GetDebugName() or "?")
+		end)
+		table.insert(WowCompanionAgentDB.blockedNotices, stamp .. (ours and (" " .. ours) or "") .. at)
 		-- the whole stack, kept apart: the caller is often Blizzard code run for us
 		WowCompanionAgentDB.blockedStacks = WowCompanionAgentDB.blockedStacks or {}
 		table.insert(WowCompanionAgentDB.blockedStacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 2000))
