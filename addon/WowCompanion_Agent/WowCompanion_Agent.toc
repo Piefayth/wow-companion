@@ -22,5 +22,6 @@ Chords.lua
 Export.lua
 FocusLog.lua
 ItemView.lua
+AuctionSearch.lua
 LinkCatcher.lua
 Modules.lua
