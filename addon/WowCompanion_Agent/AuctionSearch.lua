@@ -12,13 +12,21 @@ function WCAHFavorite(ids, off)
 		WC.Say("Open the auction house first.")
 		return
 	end
-	local names = {}
+	-- a piece of gear is listed under its item level as well as its ID (a key
+	-- made from the ID alone left no favorite the star found, 2026-11-15);
+	-- a commodity's level is 0
+	local done, missed = {}, {}
 	for _, id in ipairs(ids) do
-		C_AuctionHouse.SetFavoriteItem(C_AuctionHouse.MakeItemKey(id), not off)
-		names[#names + 1] = C_Item.GetItemNameByID(id) or tostring(id)
+		local name = C_Item.GetItemNameByID(id) or tostring(id)
+		local level = C_Item.IsEquippableItem(id) and C_Item.GetDetailedItemLevelInfo(id) or 0
+		local key = C_AuctionHouse.MakeItemKey(id, level)
+		C_AuctionHouse.SetFavoriteItem(key, not off)
+		local took = C_AuctionHouse.IsFavoriteItem(key) == not off
+		local list = took and done or missed
+		list[#list + 1] = name
 	end
-	WC.Say((off and "No longer favorites: %s." or "Favorites now: %s. Press the star by the search box.")
-		:format(table.concat(names, ", ")))
+	WC.Say(("%s: %s.%s"):format(off and "No longer favorites" or "Favorites now", table.concat(done, ", "),
+		#missed > 0 and (" Did not take: " .. table.concat(missed, ", ") .. ".") or ""))
 end
 
 -- What the last search found, one line per row (name, item key, count, lowest
