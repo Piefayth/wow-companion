@@ -177,6 +177,11 @@ Other game facts already worked out:
   CreateShoppingList, a tab `:Click()`): it left the controller cursor failing
   on every move ("Interface action failed") until a reload (2026-11-15).
   Reading its prices there is fine; what changes its window is a `press`.
+  The cursor also fails in any addon's scrolling list (Auctionator's lists and
+  results), so a search goes to Blizzard's own Browse list: a press or wheel
+  slot `/click AuctionHouseFrameBuyTab`, `/run WCAHSearch("Exact Name")`,
+  `/click WCAHSearchButton` (addon/WowCompanion_Agent/AuctionSearch.lua);
+  several items go on a wheel, one slot each.
   Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`
   opens a confirmation whose Destroy button is the player's press.
 The player. The request's `== player profile ==` section (player/profile.md) is
