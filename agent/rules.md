@@ -177,8 +177,7 @@ Other game facts already worked out:
   CreateShoppingList, a tab `:Click()`): it left the controller cursor failing
   on every move ("Interface action failed") until a reload (2026-11-15).
   Reading its prices there is fine; what changes its window is a `press`.
-  The cursor also fails in any addon's scrolling list (Auctionator's lists and
-  results), so a search goes to Blizzard's own Browse list: a press or wheel
+  A search goes to Blizzard's own Browse list: a press or wheel
   slot `/click AuctionHouseFrameBuyTab` and `/run WCAHSearch("Exact Name")`
   (addon/WowCompanion_Agent/AuctionSearch.lua) fills Blizzard's search box, and
   the player presses its Search button: a search started from our code wrote
