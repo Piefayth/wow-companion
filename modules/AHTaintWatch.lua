@@ -1,6 +1,6 @@
 -- For a while (2026-11-15): the moment the auction house's fields turn tainted,
 -- in a timeline with where the cursor was, the auction events, our favorites press
--- and each "Interface action failed". It only reads. WowCompanionAgentDB.ahTaint.
+-- each "Interface action failed", and the rows (with item keys) each search found. It only reads. WowCompanionAgentDB.ahTaint.
 local M = WC.Module('AHTaintWatch', {})
 function M:Enable()
   local log = {}
@@ -48,7 +48,11 @@ function M:Enable()
   end)
   for _, e in ipairs({ 'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED',
     'AUCTION_HOUSE_BROWSE_RESULTS_ADDED', 'ITEM_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_UPDATED' }) do
-    self:Event(e, function(event) add('event ' .. event) check(event) end)
+    self:Event(e, function(event)
+      add('event ' .. event)
+      check(event)
+      if event == 'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED' and WCAHResults then add('rows: ' .. WCAHResults()) end
+    end)
   end
   if not WCAHTaintWatchHooked then
     WCAHTaintWatchHooked = true
