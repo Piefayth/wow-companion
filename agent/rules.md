@@ -173,6 +173,10 @@ Other game facts already worked out:
   (nil: the biggest spare), `into` bag slot 1-4 (nil: an empty slot, else the
   smallest), `dry` true only says what it would do. Offer it as a `press`
   (`/run WCSwapBag('Name')`); out of combat. Also on the bag menu (triangle).
+  Auctionator's window is never driven from a `lua` step (MultiSearch,
+  CreateShoppingList, a tab `:Click()`): it left the controller cursor failing
+  on every move ("Interface action failed") until a reload (2026-11-15).
+  Reading its prices there is fine; what changes its window is a `press`.
   Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`
   opens a confirmation whose Destroy button is the player's press.
 The player. The request's `== player profile ==` section (player/profile.md) is
