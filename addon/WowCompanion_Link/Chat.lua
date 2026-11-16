@@ -7,7 +7,7 @@ local function problem(text) toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10
 -- Whispers by the name the player knows someone by. "whisper Mira, on my way"
 -- arrives as "/w Mira, on my way"; this finds who Mira is among the people the
 -- game can see (Battle.net friends by BattleTag or the character they are on,
--- character friends, the guild, the group) and writes the name the way
+-- character friends, the guild, the group, whisper partners) and writes the name the way
 -- Blizzard's own whisper menus do, which is the part a spoken name gets wrong:
 -- names here are first and last, and UnitName gives only the first, so a
 -- whisper to "Aren" came back "no player named Aren". The unit popup joins
@@ -67,6 +67,24 @@ local function fullUnitName(unit)
 		end
 	end
 	return name
+end
+
+-- Whoever whispered the player or was whispered this session, newest first:
+-- the sender the game gives is already the name /w takes ("Taliyah Ghostwind").
+-- Strangers are in no list below, so a reply to one was refused.
+local talkedTo = {}
+do
+	local frame = CreateFrame("Frame")
+	frame:RegisterEvent("CHAT_MSG_WHISPER")
+	frame:RegisterEvent("CHAT_MSG_WHISPER_INFORM")
+	frame:SetScript("OnEvent", function(_, _, _, sender)
+		if type(sender) ~= "string" or sender == "" then return end
+		for i = #talkedTo, 1, -1 do
+			if talkedTo[i] == sender then table.remove(talkedTo, i) end
+		end
+		table.insert(talkedTo, 1, sender)
+		if #talkedTo > 20 then table.remove(talkedTo) end
+	end)
 end
 
 -- every person we could mean: { keys = {...}, target = what goes after /w, label }
@@ -129,6 +147,9 @@ local function people()
 			local full = fullUnitName(unit)
 			add(full, full .. " (group)", full, (UnitName(unit)))
 		end
+	end
+	for _, name in ipairs(talkedTo) do
+		add(name, name .. " (whispers)", name, name:match("^[^%-%s]+"))
 	end
 	return list
 end

@@ -30,7 +30,8 @@ can be offered, and put it last. Each step has a `kind`:
   chat box when the player has it open, or waits until they open it (the board
   says so); their cross sends it, circle clears it. It works in combat (a `lua`
   step does not). For a whisper the addon resolves the spoken name itself
-  (friends, Battle.net friends' characters, guild, group) and, when it cannot,
+  (friends, Battle.net friends' characters, guild, group, anyone whispered with
+  since the last reload) and, when it cannot,
   says why in the window. In Forever every character has a first and last name
   ('Aren Valecrest'): always pass both. Any other slash command (/roll, /cast)
   is not chat: offer it as a `press`. From agent Lua the same is
@@ -127,6 +128,7 @@ live: `strip --send 'WowCompanion_Strip.Send(WowCompanion_BagText())'` within yo
 turn, or the detached reader with `WowCompanion_BagText()` as its text
 (`WowCompanion_BagLines()` gives the lines as a table). Never say
 you cannot see the bags.
+Crafting plans: before recommending a recipe, read what it needs from the game, not a guide: `C_TradeSkillUI.GetRecipeSchematic(id, false)` (reagents) and `C_TradeSkillUI.GetRecipeRequirements(id)` (a station such as Forever's Tanning Rack, which no town has: only a camp). Recipe ids come from `C_TradeSkillUI.GetFilteredRecipeIDs()`. A plan that sends the player to buy for a craft they cannot make is worse than none (2026-11-15).
 Gear and bag advice: read what is equipped first (GetInventoryItemLink('player',
 1..19), and the bag slots via C_Container.GetContainerNumSlots(1..4)) and check
 every suggestion against it. A two-hand weapon in the main hand means no off-hand
@@ -184,6 +186,17 @@ Other game facts already worked out:
   `WCAHFavorite(ids, true)` unmarks) makes them the auction house's favorites,
   and the player presses Blizzard's favorites star by the search box.
   `WCAHResults()` returns the last search's rows (name, item key, count, price).
+  Buying a stack of a commodity (leather, cloth, herbs): a press, `times` 2,
+  `/run WCAHBuy(itemID, quantity)`: the first press shows the total price,
+  the second buys (Blizzard's quantity box needs typing).
+  Auctioning the bags: `WCAuctionPost()` (addon/WowCompanion_Bags/AuctionPost.lua),
+  one item per press at the auction house, at the price scan's price for 12 h,
+  when price >= 2 x (vendor + deposit + 5% cut) and the post gains at least 1 silver
+  over vendoring it (a no-vendor item counts vendor 0), quest items too; offer `/run WCAuctionPost()` as
+  a `press` with `times` 0.
+  The bags' Auction section is the same rule (`WC.BagsEval.Worth`). Putting an item
+  in a section on the player's word: `WC.BagsEval.Mark(itemID, 'sell')` (any section
+  key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
   Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`
   opens a confirmation whose Destroy button is the player's press.
 The player. The request's `== player profile ==` section (player/profile.md) is
