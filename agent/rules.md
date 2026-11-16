@@ -179,8 +179,10 @@ Other game facts already worked out:
   Reading its prices there is fine; what changes its window is a `press`.
   The cursor also fails in any addon's scrolling list (Auctionator's lists and
   results), so a search goes to Blizzard's own Browse list: a press or wheel
-  slot `/click AuctionHouseFrameBuyTab`, `/run WCAHSearch("Exact Name")`,
-  `/click WCAHSearchButton` (addon/WowCompanion_Agent/AuctionSearch.lua);
+  slot `/click AuctionHouseFrameBuyTab` and `/run WCAHSearch("Exact Name")`
+  (addon/WowCompanion_Agent/AuctionSearch.lua) fills Blizzard's search box, and
+  the player presses its Search button: a search started from our code wrote
+  the results list tainted and the cursor failed in it (2026-11-15);
   several items go on a wheel, one slot each.
   Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`
   opens a confirmation whose Destroy button is the player's press.

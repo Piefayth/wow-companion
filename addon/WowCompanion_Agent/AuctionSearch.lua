@@ -1,26 +1,13 @@
 -- Searching Blizzard's own auction house by exact name, for the controller.
--- The cursor walks Blizzard's results; it fails in any addon's scrolling list
--- (its scroll step calls the list's addon-made functions, which taints it:
--- Auctionator's shopping lists, 2026-11-15). A press runs
+-- A press runs
 --   /click AuctionHouseFrameBuyTab
 --   /run WCAHSearch("Name")
---   /click WCAHSearchButton
--- The name goes in with SetText (the box's change handler only calls widget
--- methods); the search is Blizzard's own Search button, clicked through our
--- secure button so it runs untainted.
-
-local button = CreateFrame("Button", "WCAHSearchButton", UIParent, "SecureActionButtonTemplate")
-button:SetAttribute("type", "click")
--- /click presses on the up edge, which with useOnKeyDown off is the one that acts
-button:SetAttribute("useOnKeyDown", false)
-button:RegisterForClicks("AnyDown", "AnyUp")
-
-local watch = CreateFrame("Frame")
-watch:RegisterEvent("AUCTION_HOUSE_SHOW")
-watch:SetScript("OnEvent", function()
-	if InCombatLockdown() or button:GetAttribute("clickbutton") then return end
-	button:SetAttribute("clickbutton", AuctionHouseFrame.SearchBar.SearchButton)
-end)
+-- which only fills the search box (SetText; the box's change handler writes no
+-- Lua state), and the player presses Blizzard's Search button with the cursor.
+-- The search itself must start from their press: run from our code (a secure
+-- button's "clickbutton" set by us, 2026-11-15) Blizzard's SendBrowseQuery ran
+-- tainted, wrote its results list tainted, and the cursor failed on every move
+-- in it until a reload.
 
 function WCAHSearch(name)
 	if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
