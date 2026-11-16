@@ -177,12 +177,13 @@ Other game facts already worked out:
   CreateShoppingList, a tab `:Click()`): it left the controller cursor failing
   on every move ("Interface action failed") until a reload (2026-11-15).
   Reading its prices there is fine; what changes its window is a `press`.
-  A search goes to Blizzard's own Browse list: a press or wheel
-  slot `/click AuctionHouseFrameBuyTab` and `/run WCAHSearch("Exact Name")`
-  (addon/WowCompanion_Agent/AuctionSearch.lua) fills Blizzard's search box, and
-  the player presses its Search button: a search started from our code wrote
-  the results list tainted and the cursor failed in it (2026-11-15);
-  several items go on a wheel, one slot each.
+  Nothing of ours may type into Blizzard's search box: text our code puts in a
+  box is tainted, the player's search then ran tainted and the cursor failed in
+  the results (measured 2026-11-15). To find items, a press
+  `/run WCAHFavorite({itemID, ...})` (addon/WowCompanion_Agent/AuctionSearch.lua;
+  `WCAHFavorite(ids, true)` unmarks) makes them the auction house's favorites,
+  and the player presses Blizzard's favorites star by the search box.
+  `WCAHResults()` returns the last search's rows (name, item key, count, price).
   Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`
   opens a confirmation whose Destroy button is the player's press.
 The player. The request's `== player profile ==` section (player/profile.md) is
