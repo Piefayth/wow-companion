@@ -14,8 +14,10 @@ database; use its arrow, never build a second one:
   with cost, drop with npc and chance, quest, craft, rep standing), `.Npc(id)`,
   `.Quest(id)`, `.Loot(kind, id)`, `.Each(kind, fn)`; call `.Load()` first. Use it
   for where an item comes from, what it costs, drop odds. Source: Polestar/Lookup/Codex.lua.
-- Polestar already does talents, trainer reminders, XP pace, vendoring greys and
-  flight help (Polestar/QoL, Polestar/Talents): use it, never rebuild those.
+- Polestar already does talents, trainer reminders, XP pace, vendoring greys,
+  flight help, a bag button that deletes the cheapest junk when the bags run low
+  (QoL/Space.lua) and an offer to wear better gear from loot or a merchant
+  (QoL/Wear.lua) (Polestar/QoL, Polestar/Talents): use it, never rebuild those.
 
 Guidance for a quest Polestar has no guide for: aim its arrow
   (`Polestar.Nav.SetTarget`) and pin the spots (`WCPins`), with places from
@@ -32,9 +34,13 @@ not from Polestar's SavedVariables (as of the last reload). **Name a guide by it
 calling it Stonetalon was wrong, 2026-11-10). Source: Polestar/Core/Engine.lua.
 
 Gear scoring: `Polestar.Gear` (Polestar/Gear/Gear.lua). `GetSpec()` -> key, label,
-source: the spec from the talent tree with the most points ("talents"), or its
-options' choice ("setting"); Forever's own spec API says only "Druid".
+source: the spec from the talent tree with the most points ("talents"), its
+options' choice ("setting"), or the player's adjusted weights ("custom");
+Forever's own spec API says only "Druid".
 `CompareToEquipped(link)` ({score, delta, pct, slot, usable, empty, ...}),
 `IsUpgrade(link)`, `FillsEmptySlot(link)`, `WeightsFor(class, key, level)`. Our
 `gear` capability's `upgrade(link)` is it (Providers/Gear.lua); the bag window
-judges upgrades with it.
+judges upgrades with it. **The player tunes the weights in Polestar, never in
+ours**: every stat weight can be changed or added there, and our upgrades follow.
+`Polestar.Gear.ShowWeightsSetting()` opens Polestar's settings at those weights
+(its own window); `GetWeights()` gives the weights in use.
