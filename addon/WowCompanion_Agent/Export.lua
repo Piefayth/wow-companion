@@ -664,6 +664,9 @@ local function exportContext()
 			line(("%s x%d: %s %s%s"):format(date("%m-%d %H:%M:%S", b.at or 0), b.count or 1, tostring(b.event), tostring(b.what), b.combat and " (in combat)" or ""))
 		end
 		if #blocked == 0 then line("none") end
+		if WowCompanionAgentDB.blockedTaint then
+			line("controller cursor taint at the first failure: " .. WowCompanionAgentDB.blockedTaint)
+		end
 	end)
 
 	if released and WowCompanionAgentDB.context then

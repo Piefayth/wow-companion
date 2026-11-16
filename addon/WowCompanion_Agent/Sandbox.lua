@@ -103,6 +103,7 @@ end
 -- "Interface action failed because of an AddOn" is shown by this function, and it
 -- fires even when ADDON_ACTION_BLOCKED does not reach us. hooksecurefunc runs after
 -- the original without tainting it. Every hit is kept with its time.
+local blockedTaintTaken
 if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 	hooksecurefunc("DisplayInterfaceActionBlockedMessage", function()
 		WowCompanionAgentDB.blockedNotices = WowCompanionAgentDB.blockedNotices or {}
@@ -117,6 +118,26 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 		table.insert(WowCompanionAgentDB.blockedStacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 2000))
 		while #WowCompanionAgentDB.blockedStacks > 10 do table.remove(WowCompanionAgentDB.blockedStacks, 1) end
 		while #WowCompanionAgentDB.blockedNotices > 40 do table.remove(WowCompanionAgentDB.blockedNotices, 1) end
+		-- the controller cursor's state, which of it is tainted and by whom, once
+		-- a session: its Navigate fails as soon as it reads one tainted value
+		if not blockedTaintTaken and SmartNavigation then
+			blockedTaintTaken = true
+			local found = {}
+			local function scan(t, path, depth)
+				for k, v in pairs(t) do
+					if type(k) == "string" or type(k) == "number" then
+						local ok, by = issecurevariable(t, k)
+						if not ok then found[#found + 1] = ("%s.%s (by %s)"):format(path, tostring(k), tostring(by)) end
+						if depth > 0 and type(v) == "table" and not (type(v[0]) == "userdata") then
+							scan(v, path .. "." .. tostring(k), depth - 1)
+						end
+					end
+					if #found >= 40 then return end
+				end
+			end
+			pcall(scan, SmartNavigation, "SmartNavigation", 2)
+			WowCompanionAgentDB.blockedTaint = stamp .. " " .. (#found > 0 and table.concat(found, "; ") or "nothing tainted")
+		end
 		-- the window's log must never break this hook
 		pcall(remember, "probe", "interface action failed notice at " .. stamp)
 	end)
