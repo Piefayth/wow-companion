@@ -5,21 +5,21 @@
 -- (measured 2026-11-15, the moment of their Search press). Instead a press runs
 --   /run WCAHFavorite({ itemID, ... })
 -- which searches the auction house for each item's name (the game's own query,
--- no Blizzard Lua run by us) and marks as a favorite only the listed variants
--- (each suffix and item level is its own listing, 2026-11-17) the gear
--- capability judges an upgrade from the row's link, unmarking the rest. Never
--- open a listing (SendSearchQuery) from here: Blizzard's window handles its
--- results, and the cursor failed in the list after a run that did (2026-11-17). The player then presses Blizzard's own favorites star by the search
--- box: that search is wholly theirs. Pressed away from the auction house, it
--- waits for it to open. With no gear scorer every listed variant is marked.
-local waiting, queue, current, found, worse, none, unjudged
+-- no Blizzard Lua run by us) and marks as favorites its listed kinds (each
+-- suffix and item level is its own listing, 2026-11-17) with the suffix asked
+-- for, WCAHFavorite(ids, "of the Tiger"), or no suffix; every other kind of
+-- those items is unmarked. Never open a listing (SendSearchQuery) from here:
+-- Blizzard's window handles its results, and the cursor failed in the list
+-- after a run that did (2026-11-17). The player then presses Blizzard's own
+-- favorites star by the search box. Pressed away from the auction house, it
+-- waits for it to open.
+local waiting, queue, current, found, worse, none
 
 local function finish()
 	local parts = {}
-	if #found > 0 then parts[#parts + 1] = "Upgrades marked: " .. table.concat(found, ", ") .. "." end
-	if #worse > 0 then parts[#parts + 1] = "On sale but no upgrade: " .. table.concat(worse, ", ") .. "." end
+	if #found > 0 then parts[#parts + 1] = "Marked: " .. table.concat(found, ", ") .. "." end
+	if #worse > 0 then parts[#parts + 1] = "On sale, not that suffix: " .. table.concat(worse, ", ") .. "." end
 	if #none > 0 then parts[#parts + 1] = "Nobody is selling: " .. table.concat(none, ", ") .. "." end
-	if unjudged then parts[#parts + 1] = "Some kinds could not be judged and were marked anyway." end
 	if #found > 0 then parts[#parts + 1] = "Press the star by the search box." end
 	WC.Say(table.concat(parts, " "))
 	queue, current = nil, nil
@@ -40,26 +40,26 @@ local function itemDone()
 	nextSearch()
 end
 
--- a listed kind is marked when it is an upgrade, unmarked when not; one the
--- scorer cannot judge (no item link on the row) is marked and said
+-- A listed kind is marked when it is the suffix asked for (or the item has
+-- none), unmarked when not. A search row carries no stats (its appearanceLink
+-- scored as nothing, 2026-11-17), and a suffix ID built into a link gave the
+-- plain item's stats, so the suffix is picked by its name.
 local function judge(row)
-	local link = row.appearanceLink
-	local gear = WC.Use("gear")
-	local better
-	if gear and WC.Has("gear", "upgrade") and link and link:find("|Hitem:") then
-		better = gear.upgrade(link)
-	end
-	if better == nil then unjudged = true end
-	local mark = better ~= false
+	local info = C_AuctionHouse.GetItemKeyInfo(row.itemKey)
+	local name = info and info.itemName or ""
+	local base = C_Item.GetItemNameByID(row.itemKey.itemID) or name
+	local suffix = name ~= base and name:sub(#base + 2) or nil
+	local mark = not suffix or not current.suffix or suffix == current.suffix
 	C_AuctionHouse.SetFavoriteItem(row.itemKey, mark)
 	return mark
 end
 
 local function listed()
 	for _, row in ipairs(C_AuctionHouse.GetBrowseResults() or {}) do
-		if row.itemKey.itemID == current.id and (row.totalQuantity or 0) > 0 then
-			current.listed = current.listed + 1
-			if judge(row) then current.marked = current.marked + 1 end
+		if row.itemKey.itemID == current.id then
+			local sold = (row.totalQuantity or 0) > 0
+			if sold then current.listed = current.listed + 1 end
+			if judge(row) and sold then current.marked = current.marked + 1 end
 		end
 	end
 	itemDone()
@@ -80,12 +80,12 @@ nextSearch = function()
 	end)
 end
 
-local function start(ids)
-	queue, found, worse, none, unjudged = {}, {}, {}, {}, nil
+local function start(ids, suffix)
+	queue, found, worse, none = {}, {}, {}, {}
 	for _, id in ipairs(ids) do
-		queue[#queue + 1] = { id = id, name = C_Item.GetItemNameByID(id) or tostring(id) }
+		queue[#queue + 1] = { id = id, name = C_Item.GetItemNameByID(id) or tostring(id), suffix = suffix }
 	end
-	WC.Say("Searching the auction house for upgrades...")
+	WC.Say("Searching the auction house...")
 	nextSearch()
 end
 
@@ -97,9 +97,9 @@ end
 events:SetScript("OnEvent", function(_, event)
 	if event == "AUCTION_HOUSE_SHOW" then
 		if waiting then
-			local ids = waiting
+			local w = waiting
 			waiting = nil
-			start(ids)
+			start(w.ids, w.suffix)
 		end
 	elseif not current then
 		return
@@ -114,12 +114,12 @@ events:SetScript("OnEvent", function(_, event)
 	end
 end)
 
-function WCAHFavorite(ids)
+function WCAHFavorite(ids, suffix)
 	if queue then return WC.Say("Still searching.") end
 	if AuctionHouseFrame and AuctionHouseFrame:IsShown() then
-		start(ids)
+		start(ids, suffix)
 	else
-		waiting = ids
+		waiting = { ids = ids, suffix = suffix }
 		WC.Say("Searches when you open the auction house.")
 	end
 end
