@@ -7,11 +7,10 @@
 -- which marks those items as the auction house's favorites (kept by the game),
 -- and the player presses Blizzard's own favorites star by the search box: the
 -- search is wholly theirs. WCAHFavorite(ids, true) unmarks them.
-function WCAHFavorite(ids, off)
-	if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
-		WC.Say("Open the auction house first.")
-		return
-	end
+-- Pressed away from the auction house (its window holds the pad, so the bars are
+-- pressed with it closed, 2026-11-17), the marks wait for it to open.
+local waiting
+local function mark(ids, off)
 	-- a piece of gear is listed under its item level as well as its ID (a key
 	-- made from the ID alone left no favorite the star found, 2026-11-15);
 	-- a commodity's level is 0
@@ -27,6 +26,23 @@ function WCAHFavorite(ids, off)
 	end
 	WC.Say(("%s: %s.%s"):format(off and "No longer favorites" or "Favorites now", table.concat(done, ", "),
 		#missed > 0 and (" Did not take: " .. table.concat(missed, ", ") .. ".") or ""))
+end
+local opened = CreateFrame("Frame")
+opened:RegisterEvent("AUCTION_HOUSE_SHOW")
+opened:SetScript("OnEvent", function()
+	if waiting then
+		local w = waiting
+		waiting = nil
+		mark(w.ids, w.off)
+	end
+end)
+function WCAHFavorite(ids, off)
+	if AuctionHouseFrame and AuctionHouseFrame:IsShown() then
+		mark(ids, off)
+	else
+		waiting = { ids = ids, off = off }
+		WC.Say("Marked when you open the auction house.")
+	end
 end
 
 -- What the last search found, one line per row (name, item key, count, lowest
