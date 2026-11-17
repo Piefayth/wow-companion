@@ -182,9 +182,10 @@ Other game facts already worked out:
   Nothing of ours may type into Blizzard's search box: text our code puts in a
   box is tainted, the player's search then ran tainted and the cursor failed in
   the results (measured 2026-11-15). To find items, a press
-  `/run WCAHFavorite({itemID, ...})` (addon/WowCompanion_Agent/AuctionSearch.lua;
-  `WCAHFavorite(ids, true)` unmarks) makes them the auction house's favorites,
-  and the player presses Blizzard's favorites star by the search box.
+  `/run WCAHFavorite({itemID, ...})` (addon/WowCompanion_Agent/AuctionSearch.lua)
+  searches each by name and makes every listed variant (suffix, item level) a
+  favorite, saying which nobody sells; at the auction house or before opening
+  it. The player then presses Blizzard's favorites star by the search box.
   `WCAHResults()` returns the last search's rows (name, item key, count, price).
   Buying a stack of a commodity (leather, cloth, herbs): a press, `times` 2,
   `/run WCAHBuy(itemID, quantity)`: the first press shows the total price,
