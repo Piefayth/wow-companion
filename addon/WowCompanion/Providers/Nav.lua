@@ -27,18 +27,15 @@ local function nav()
 end
 WC.Provide("nav", "Polestar", {
 	-- its documented public API (Nav.API.Navigate, x and y as 0-1 fractions),
-	-- with the internal SetTarget only when an older Polestar lacks it
+	-- made a trip (Nav.StartTrip): on arrival Polestar chimes, says so and puts
+	-- the arrow back on the guide, so no aim of ours outlives being there
 	aim = function(map, x, y, label)
 		local N = nav()
-		if not N then return nil end
-		if N.API and N.API.Navigate then
-			local ok, set = pcall(N.API.Navigate, "WowCompanion", map, x / 100, y / 100, label)
-			if ok and set then return true end
-			return nil
-		end
-		if not N.SetTarget then return nil end
-		local ok, set = pcall(N.SetTarget, map, x, y, label)
-		if ok and set then return true end
+		if not (N and N.API and N.API.Navigate) then return nil end
+		local ok, set = pcall(N.API.Navigate, "WowCompanion", map, x / 100, y / 100, label)
+		if not (ok and set) then return nil end
+		if N.StartTrip and N.GetTarget then pcall(N.StartTrip, N.GetTarget(), label) end
+		return true
 	end,
 	-- kinds: innkeeper, repair, vendor, food, reagents, trainer, class, weapon,
 	-- bank, mailbox, auction, flight, stable; line, a trainer's profession skill
@@ -81,6 +78,6 @@ WC.Provide("nav", "Polestar", {
 }, { addon = "Polestar", rank = 10, check = function()
 	local N = nav()
 	if not N then return false, "Polestar.Nav is gone" end
-	if not ((N.API and N.API.Navigate) or N.SetTarget) then return false, "no Nav.API.Navigate or SetTarget" end
+	if not (N.API and N.API.Navigate) then return false, "no Nav.API.Navigate" end
 	return true
 end })

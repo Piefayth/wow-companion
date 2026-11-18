@@ -8,8 +8,10 @@ database; use its arrow, never build a second one:
   and prints it; `.Find(kind)` returns place, seconds without aiming. Kinds: innkeeper,
   repair, vendor, food, reagents, trainer (+ profession), class, weapon, bank, mailbox,
   auction, flight, stable. `.EndTrip()` sends the arrow back to the guide.
-- `Polestar.Nav.SetTarget(map, x, y, label)`: aims the arrow anywhere;
-  `Polestar.Nav.ClearTarget()`. Source: AddOns/Polestar/Nav/Nearby.lua, Nav.lua.
+- Aiming the arrow anywhere: `WC.Use('nav').aim(map, x, y, label)` (x, y 0-100),
+  never `Polestar.Nav.SetTarget` directly: aim makes it a trip, which ends at
+  arrival and hands the arrow back to the guide (the player, 2026-11-17: arrows
+  never cleared). `WC.Use('nav').clear()` clears it. Source: Polestar/Nav/Nav.lua.
 - `Polestar.Codex` is a full Forever database: `.Item(id)` gives sources (vendor
   with cost, drop with npc and chance, quest, craft, rep standing), `.Npc(id)`,
   `.Quest(id)`, `.Loot(kind, id)`, `.Each(kind, fn)`; call `.Load()` first. Use it
@@ -20,7 +22,7 @@ database; use its arrow, never build a second one:
   (QoL/Wear.lua) (Polestar/QoL, Polestar/Talents): use it, never rebuild those.
 
 Guidance for a quest Polestar has no guide for: aim its arrow
-  (`Polestar.Nav.SetTarget`) and pin the spots (`WCPins`), with places from
+  (`WC.Use('nav').aim`) and pin the spots (`WCPins`), with places from
   `Polestar.Codex` (`.Quest(id)`, `.Npc(id)`). Polestar also takes guides as data
   (`Polestar.Import`, its import strings), a route not built yet.
 
