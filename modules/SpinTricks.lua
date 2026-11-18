@@ -232,6 +232,8 @@ function M:Enable()
 	-- this jump's turn rate summed over time (and squared), and the combo's
 	-- smoothness summed over its air time
 	local wSum, w2Sum, wT, smoothSum = 0, 0, 0, 0
+	-- the jump's frames (degrees turned, ms), sent once when WCSpinProbe names a read
+	local frames = {}
 	-- the last ground turn, and whether this gap has buzzed yet
 	local hurt, stung = 0, false
 	local GOOD = ('|cff%02x%02x%02x'):format(LIT[1] * 255, LIT[2] * 255, LIT[3] * 255)
@@ -328,6 +330,7 @@ function M:Enable()
 				end
 				takeoff, groundFacing, stung = now, nil, false
 				wSum, w2Sum, wT = 0, 0, 0
+				wipe(frames)
 				return
 			end
 			local d = facing - last
@@ -336,6 +339,7 @@ function M:Enable()
 			turned, last = turned + d, facing
 			if dt > 0 then
 				local w = math.abs(d) * 360 / TAU / dt
+				frames[#frames + 1] = ('%.1f/%d'):format(d * 360 / TAU, dt * 1000 + 0.5)
 				wSum, w2Sum, wT = wSum + w * dt, w2Sum + w * w * dt, wT + dt
 			end
 			local full = TAU / STRETCH
@@ -379,6 +383,11 @@ function M:Enable()
 					smooth = math.max(0, 1 - math.sqrt(math.max(0, w2Sum / wT - mean * mean)) / mean)
 				end
 				smoothSum = smoothSum + smooth * t
+				if WCSpinProbe and WowCompanion_Strip then
+					WowCompanion_Strip.Send(('WCREQ %s\nsmooth %.2f air %.2f deg %d\n%s'):format(
+						WCSpinProbe, smooth, t, deg, table.concat(frames, ' ')), 30)
+					WCSpinProbe = nil
+				end
 				local feel = ('  ·  smooth %d%%'):format(math.floor(100 * smooth + 0.5))
 				if rate > S.bestTight then
 					S.bestTight = rate -- rules: ok our settings
