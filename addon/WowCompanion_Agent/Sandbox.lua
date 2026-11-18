@@ -372,8 +372,11 @@ function handlers.module(inbox)
 end
 
 -- at login: every stored module, in name order so the order is stable; each was
--- scanned when it was first written, so none is scanned again
+-- scanned when it was first written, so none is scanned again. A login in a
+-- fight runs them when it ends (agent code is refused in combat: a reload mid
+-- fight left every module off for the session, 2026-11-18)
 local function loadModules()
+	if InCombatLockdown() then return WC.AfterCombat(loadModules) end
 	local all = effectiveModules()
 	local names = {}
 	for name in pairs(all) do
