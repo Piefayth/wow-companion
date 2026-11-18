@@ -4,7 +4,8 @@
 -- the combo goes on while each next jump, taken off within COMBO_GAP seconds of
 -- landing, makes at least one circle; it ends timed out, missed (a jump with no
 -- circle) or in combat, saying so under it.
--- A ring of pips fills continuously with the circle under way, this jump's degrees counting live in its middle (from 0 each jump).
+-- A ring of pips fills continuously with the circle under way, this jump's
+-- degrees counting live in its middle (from 0 each jump).
 -- The combo heats up to HOT: bigger, faster sparks, a whiter tint, a pulsing
 -- glow behind the count, and embers rising off the ring from x3.
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
