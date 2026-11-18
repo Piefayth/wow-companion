@@ -10,9 +10,11 @@
 -- The combo heats up to HOT: bigger, faster sparks, a whiter tint, and embers
 -- rising off the ring from x3.
 -- A clean run stays in the air and turns only there (the player: you steer by
--- overturning in the air): a combo of two or more ends with its share of time
--- in the air, from the first takeoff to the last scoring landing, and the
--- degrees turned on the ground between its jumps.
+-- overturning in the air): under the ring a live meter shows the combo's share
+-- of time in the air since its first takeoff and the degrees turned on the
+-- ground between its jumps. Air drains red while on the ground; a ground turn
+-- flashes red with a buzz, once a gap. At the end the meter keeps the combo's
+-- own, up to its last scoring landing.
 -- Tightness is how fast a jump spins: every scoring jump lands showing its
 -- degrees per second in the air and its time, so a short jump and a long one
 -- are measured alike (the player). Beating the best ever is "tight!", a chime
@@ -185,8 +187,11 @@ function M:Enable()
 	f.combo:SetPoint('CENTER', f, 'CENTER', 0, CROWN)
 	f.spark:ClearAllPoints()
 	f.spark:SetPoint('CENTER', f, 'CENTER', 0, CROWN)
+	f.meter = f.meter or f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
+	f.meter:ClearAllPoints()
+	f.meter:SetPoint('TOP', f, 'BOTTOM', 0, -2)
 	f.line:ClearAllPoints()
-	f.line:SetPoint('TOP', f, 'BOTTOM', 0, -2)
+	f.line:SetPoint('TOP', f.meter, 'BOTTOM', 0, -4)
 	f.line:SetTextColor(0.6, 0.6, 0.6)
 	local air, last, turned, circles = false, nil, 0, 0
 	local combo, landedAt, embers = 0, nil, 0
@@ -195,6 +200,16 @@ function M:Enable()
 	-- counts once the jump after it scores)
 	local takeoff, start, airTime, lastLand, groundTurn, pendingTurn, groundFacing = 0, 0, 0, nil, 0, 0, nil
 	local spun = 0 -- the combo's degrees turned in the air
+	-- the last ground turn, and whether this gap has buzzed yet
+	local hurt, stung = 0, false
+	local GOOD = ('|cff%02x%02x%02x'):format(LIT[1] * 255, LIT[2] * 255, LIT[3] * 255)
+	local BAD = '|cffff4030'
+	local BUZZ = SOUNDKIT and SOUNDKIT.UI_GARRISON_ARCHITECT_TABLE_BUILDING_PLACEMENT_ERROR
+
+	local function meter(airShare, ground, draining, sore)
+		f.meter:SetText(('%sair %d%%|r  ·  %s%d° ground|r'):format(draining and BAD or GOOD,
+			math.floor(100 * airShare + 0.5), sore and BAD or GOOD, math.floor(ground + 0.5)))
+	end
 
 	local function live()
 		f.out:Stop()
@@ -210,9 +225,10 @@ function M:Enable()
 			ring(f, 0, 0)
 			local said = record and '|cffffd100best!|r' or why
 			if combo >= 2 and lastLand and lastLand > start then
-				said = ('%s\nair %d%%  ·  %d° turned on the ground'):format(said,
-					math.floor(100 * airTime / (lastLand - start) + 0.5), math.floor(groundTurn + 0.5))
+				meter(airTime / (lastLand - start), groundTurn, false, false)
 				said = ('%s  ·  %d°/s'):format(said, math.floor(spun / airTime + 0.5))
+			else
+				f.meter:SetText('')
 			end
 			f.line:SetText(said)
 			f.out:Play()
@@ -254,7 +270,7 @@ function M:Enable()
 			if not facing then air, last = false, nil; return end
 			if not air then
 				air, last, turned, circles = true, facing, 0, 0
-				takeoff, groundFacing = now, nil
+				takeoff, groundFacing, stung = now, nil, false
 				return
 			end
 			local d = facing - last
@@ -317,7 +333,17 @@ function M:Enable()
 				local d = facing - groundFacing
 				if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
 				pendingTurn, groundFacing = pendingTurn + math.abs(d) * 360 / TAU, facing
+				if d ~= 0 then
+					hurt = now
+					if not stung and BUZZ then PlaySound(BUZZ) end
+					stung = true
+				end
 			end
+		end
+		if combo > 0 then
+			local inAir = air and now - takeoff or 0
+			meter((airTime + inAir) / math.max(now - start, 0.01), groundTurn + pendingTurn,
+				not air, now - hurt < 0.4)
 		end
 	end)
 	self.driver = driver
