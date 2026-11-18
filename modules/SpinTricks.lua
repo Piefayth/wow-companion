@@ -23,6 +23,9 @@
 -- degrees per second in the air and its time, so a short jump and a long one
 -- are measured alike (the player). Beating the best ever is "tight!", a chime
 -- and a spark; the combo's summary gives its own over all its air time.
+-- Smoothness is how even the turn was through a jump: 100% less the spread of
+-- its turn rate over its mean (frames weighted by their time), shown with each
+-- landing; the combo's summary gives its own, weighted by air time.
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
@@ -226,6 +229,9 @@ function M:Enable()
 	-- counts once the jump after it scores)
 	local takeoff, start, airTime, lastLand, groundTurn, pendingTurn, groundFacing = 0, 0, 0, nil, 0, 0, nil
 	local spun = 0 -- the combo's degrees turned in the air
+	-- this jump's turn rate summed over time (and squared), and the combo's
+	-- smoothness summed over its air time
+	local wSum, w2Sum, wT, smoothSum = 0, 0, 0, 0
 	-- the last ground turn, and whether this gap has buzzed yet
 	local hurt, stung = 0, false
 	local GOOD = ('|cff%02x%02x%02x'):format(LIT[1] * 255, LIT[2] * 255, LIT[3] * 255)
@@ -261,7 +267,8 @@ function M:Enable()
 			local said = record and '|cffffd100best!|r' or why
 			if combo >= 2 and lastLand and lastLand > start then
 				meter(airTime / (lastLand - start), groundTurn, false, false)
-				said = ('%s  ·  %d°/s'):format(said, math.floor(spun / airTime + 0.5))
+				said = ('%s  ·  %d°/s  ·  smooth %d%%'):format(said, math.floor(spun / airTime + 0.5),
+					math.floor(100 * smoothSum / airTime + 0.5))
 				local words = {}
 				for _, j in ipairs(JUDGES) do
 					if tally[j[1]] then words[#words + 1] = ('%d %s'):format(tally[j[1]], j[1]) end
@@ -320,18 +327,23 @@ function M:Enable()
 						GOOD, gap, off > 0 and BAD or GOOD, off))
 				end
 				takeoff, groundFacing, stung = now, nil, false
+				wSum, w2Sum, wT = 0, 0, 0
 				return
 			end
 			local d = facing - last
 			if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
 			-- `turned` is the circle under way, signed; a full one is banked
 			turned, last = turned + d, facing
+			if dt > 0 then
+				local w = math.abs(d) * 360 / TAU / dt
+				wSum, w2Sum, wT = wSum + w * dt, w2Sum + w * w * dt, wT + dt
+			end
 			local full = TAU / STRETCH
 			while math.abs(turned) >= full do
 				turned = turned - (turned > 0 and full or -full)
 				circles, combo = circles + 1, combo + 1
 				if combo == 1 then
-					start, airTime, groundTurn, spun, tally = takeoff, 0, 0, 0, {}
+					start, airTime, groundTurn, spun, tally, smoothSum = takeoff, 0, 0, 0, {}, 0
 				elseif circles == 1 then
 					groundTurn = groundTurn + pendingTurn
 				end
@@ -361,13 +373,20 @@ function M:Enable()
 				airTime, spun = airTime + t, spun + deg
 				groundFacing, pendingTurn = GetPlayerFacing(), 0
 				local rate = math.floor(deg / t + 0.5)
+				local smooth = 0
+				if wT > 0 and wSum > 0 then
+					local mean = wSum / wT
+					smooth = math.max(0, 1 - math.sqrt(math.max(0, w2Sum / wT - mean * mean)) / mean)
+				end
+				smoothSum = smoothSum + smooth * t
+				local feel = ('  ·  smooth %d%%'):format(math.floor(100 * smooth + 0.5))
 				if rate > S.bestTight then
 					S.bestTight = rate -- rules: ok our settings
-					f.line:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t))
+					f.line:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t) .. feel)
 					PlaySound(SOUNDKIT.UI_EPICLOOT_TOAST)
 					spark(f, combo)
 				else
-					f.line:SetText(('%d°/s  ·  %.2fs'):format(rate, t))
+					f.line:SetText(('%d°/s  ·  %.2fs'):format(rate, t) .. feel)
 				end
 			elseif combo > 0 then
 				judge(MISS)
