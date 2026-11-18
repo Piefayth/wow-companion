@@ -8,6 +8,10 @@
 -- degrees counting live in its middle (from 0 each jump).
 -- The combo heats up to HOT: bigger, faster sparks, a whiter tint, and embers
 -- rising off the ring from x3.
+-- A clean run stays in the air and turns only there (the player: you steer by
+-- overturning in the air): a combo of two or more ends with its share of time
+-- in the air, from the first takeoff to the last scoring landing, and the
+-- degrees turned on the ground between its jumps.
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
@@ -181,6 +185,10 @@ function M:Enable()
 	f.line:SetTextColor(0.6, 0.6, 0.6)
 	local air, last, turned, circles = false, nil, 0, 0
 	local combo, landedAt, embers = 0, nil, 0
+	-- the combo's flow: when its first jump left the ground, time in the air,
+	-- the last scoring landing, ground turning counted and still pending (a gap
+	-- counts once the jump after it scores)
+	local takeoff, start, airTime, lastLand, groundTurn, pendingTurn, groundFacing = 0, 0, 0, nil, 0, 0, nil
 
 	local function live()
 		f.out:Stop()
@@ -194,10 +202,15 @@ function M:Enable()
 		if record then S.bestCombo = combo end -- rules: ok our settings
 		if f:IsShown() then
 			ring(f, 0, 0)
-			f.line:SetText(record and '|cffffd100best!|r' or why)
+			local said = record and '|cffffd100best!|r' or why
+			if combo >= 2 and lastLand and lastLand > start then
+				said = ('%s\nair %d%%  ·  %d° turned on the ground'):format(said,
+					math.floor(100 * airTime / (lastLand - start) + 0.5), math.floor(groundTurn + 0.5))
+			end
+			f.line:SetText(said)
 			f.out:Play()
 		end
-		combo, landedAt = 0, nil
+		combo, landedAt, lastLand, groundFacing = 0, nil, nil, nil
 	end
 
 	-- what heats with the combo, each frame it shows
@@ -234,6 +247,7 @@ function M:Enable()
 			if not facing then air, last = false, nil; return end
 			if not air then
 				air, last, turned, circles = true, facing, 0, 0
+				takeoff, groundFacing = now, nil
 				return
 			end
 			local d = facing - last
@@ -243,6 +257,12 @@ function M:Enable()
 			local done = math.floor(deg / 360)
 			if done > circles then
 				circles, combo = done, combo + 1
+				if combo == 1 then
+					start, airTime, groundTurn = takeoff, 0, 0
+				elseif circles == 1 then
+					groundTurn = groundTurn + pendingTurn
+				end
+				pendingTurn = 0
 				if circles > S.bestSpin then S.bestSpin = circles end -- rules: ok our settings
 				live()
 				sound(circles)
@@ -260,7 +280,9 @@ function M:Enable()
 		elseif air then
 			air, turned = false, 0
 			if circles > 0 then
-				landedAt = now
+				landedAt, lastLand = now, now
+				airTime = airTime + now - takeoff
+				groundFacing, pendingTurn = GetPlayerFacing(), 0
 			elseif combo > 0 then
 				endCombo('missed')
 			elseif f:IsShown() then
@@ -268,12 +290,14 @@ function M:Enable()
 			end
 		elseif landedAt and now - landedAt > COMBO_GAP then
 			endCombo('timed out')
+		elseif groundFacing then
+			local facing = GetPlayerFacing()
+			if facing then
+				local d = facing - groundFacing
+				if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
+				pendingTurn, groundFacing = pendingTurn + math.abs(d) * 360 / TAU, facing
+			end
 		end
 	end)
 	self.driver = driver
-end
-
-function M:Disable()
-	if self.driver then self.driver:SetScript('OnUpdate', nil) end
-	if WCSpinFrame then WCSpinFrame:Hide() end -- rules: ok our frame
 end
