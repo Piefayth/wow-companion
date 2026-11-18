@@ -5,7 +5,8 @@
 -- landing, makes at least one circle; it ends timed out, missed (a jump with no
 -- circle) or in combat, saying so under it.
 -- A ring of pips fills continuously with the circle under way, the way they turn, this jump's
--- degrees counting live in its middle (from 0 each jump).
+-- degrees counting live in its middle (from 0 each jump). A completed circle is
+-- banked: the next may turn either way (left then right is 720, not 0).
 -- The combo heats up to HOT: bigger, faster sparks, a whiter tint, and embers
 -- rising off the ring from x3.
 -- A clean run stays in the air and turns only there (the player: you steer by
@@ -252,11 +253,12 @@ function M:Enable()
 			end
 			local d = facing - last
 			if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
+			-- `turned` is the circle under way, signed; a full one is banked
 			turned, last = turned + d, facing
-			local deg = math.abs(turned) * 360 / TAU * STRETCH
-			local done = math.floor(deg / 360)
-			if done > circles then
-				circles, combo = done, combo + 1
+			local full = TAU / STRETCH
+			while math.abs(turned) >= full do
+				turned = turned - (turned > 0 and full or -full)
+				circles, combo = circles + 1, combo + 1
 				if combo == 1 then
 					start, airTime, groundTurn = takeoff, 0, 0
 				elseif circles == 1 then
@@ -270,10 +272,12 @@ function M:Enable()
 				f.stamp:Stop()
 				f.stamp:Play()
 			end
+			local part = math.abs(turned) / full
+			local deg = (circles + part) * 360
 			if deg >= 15 or combo > 0 then
 				live()
 				f.line:SetText('')
-				ring(f, (deg % 360) / (360 / PIPS), heat(combo), turned > 0)
+				ring(f, part * PIPS, heat(combo), turned > 0)
 				f.degrees:SetText(math.floor(deg) .. '°')
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
 			end
