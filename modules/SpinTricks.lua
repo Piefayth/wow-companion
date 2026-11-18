@@ -2,8 +2,9 @@
 -- scored. Each full 360 in one jump counts; jumps that each spin at least once,
 -- the next taken off within COMBO_GAP seconds of landing, chain into a combo.
 -- One piece (the player: "tighter"): a ring of pips filling with the spin
--- under way, the combo's degrees counting up live in its middle (a pop at each
--- full spin), and one line under it, the combo's count, then why it broke.
+-- under way, this jump's degrees counting up live in its middle (from 0 each
+-- jump; past 360 within one jump; a pop on landing a spin), and one line under
+-- it, the combo's count, then why it broke.
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
@@ -88,14 +89,13 @@ function M:Enable()
 		f:Show()
 	end
 
-	-- the combo breaks: its total stays a moment with why, then fades
+	-- the combo breaks: its count stays a moment with why, then fades
 	local function endCombo(why)
 		local record = combo >= 2 and combo > S.bestCombo
 		if record then S.bestCombo = combo end -- rules: ok our settings
 		if degrees > S.bestDegrees then S.bestDegrees = degrees end -- rules: ok our settings
 		if f:IsShown() then
 			ring(f, 0)
-			f.degrees:SetText(commas(degrees) .. '°')
 			f.line:SetText(record and ('|cffffd100x%d  best!|r'):format(combo)
 				or ((combo > 0 and ('x%d  '):format(combo) or '') .. ('|cff9a9a9a%s|r'):format(why)))
 			f.out:Play()
@@ -128,7 +128,7 @@ function M:Enable()
 			if deg >= 15 or combo > 0 then
 				live()
 				ring(f, math.floor((deg % 360) / (360 / PIPS)))
-				f.degrees:SetText(commas(degrees + math.floor(deg)) .. '°')
+				f.degrees:SetText(commas(math.floor(deg)) .. '°')
 				f.line:SetText(combo > 0 and ('x%d'):format(combo) or '')
 			end
 		elseif air then
@@ -144,7 +144,7 @@ function M:Enable()
 			sound(spins)
 			live()
 			ring(f, PIPS)
-			f.degrees:SetText(commas(degrees) .. '°')
+			f.degrees:SetText(commas(spins * 360) .. '°')
 			f.line:SetText(('x%d'):format(combo))
 			f.pop:Stop()
 			f.pop:Play()
