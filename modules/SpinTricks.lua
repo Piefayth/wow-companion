@@ -52,8 +52,8 @@ local function build()
 		f.degrees = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
 		f.degrees:SetPoint('CENTER')
 		f.degrees:SetFont(f.degrees:GetFont(), 30, 'THICKOUTLINE')
-		f.line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
-		f.line:SetPoint('TOP', f, 'BOTTOM', 0, 2)
+		f.line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		f.line:SetPoint('TOP', f, 'BOTTOM', 0, 0)
 		local pop = f:CreateAnimationGroup()
 		local grow = pop:CreateAnimation('Scale')
 		grow:SetTarget(f.degrees)
@@ -80,6 +80,7 @@ function M:Enable()
 	local f = build()
 	f.degrees:SetTextColor(LIT[1], LIT[2], LIT[3])
 	f.line:SetTextColor(HEAD[1], HEAD[2], HEAD[3])
+	f.line:SetFont(f.line:GetFont(), 24, 'THICKOUTLINE')
 	local air, last, turned = false, nil, 0
 	local combo, degrees, landedAt = 0, 0, nil
 

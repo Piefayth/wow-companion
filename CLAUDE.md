@@ -408,7 +408,7 @@ goes to a detached process.
 - New addon *folders* need a full game restart, not a reload. A new file added to
   an existing addon's .toc was picked up by a plain /reload (`Modules.lua`, measured
   2026-11-10: the game had run since 01:20, the file was added at 03:10).
-- Agent Lua runs out of combat in a sandbox that refuses a short list by name
+- Agent Lua runs out of combat (sent in a fight, it waits for the end) in a sandbox that refuses a short list by name
   (deleting items, sending chat, trading, gold, leaving groups) and is followed by
   an `issecurevariable` taint diff. `PlaceAction` was measured clean.
 

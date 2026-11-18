@@ -275,10 +275,6 @@ end
 -- caused. Everything lands in the window and in WowCompanionAgentDB.runs, which
 -- reaches disk at the next reload -- the agent's way of seeing what happened.
 local function runCode(label, code, before)
-	if InCombatLockdown() then
-		remember("probe", label .. " refused: in combat")
-		return "refused: in combat"
-	end
 	local chunk, syntax = loadstring(code, "=" .. label)
 	if not chunk then
 		remember("probe", ("%s did not compile: %s"):format(label, tostring(syntax)))
@@ -340,16 +336,23 @@ local function enqueue(job)
 	pump()
 end
 
--- a chunk from an agent: scanned before, run in its conversation, scanned after
+-- a chunk from an agent: scanned before, run in its conversation, scanned after.
+-- Agent code never runs in a fight: one sent in a fight waits for its end (it
+-- was refused, and a module stayed old until a reload, 2026-11-18)
 local function runMeasured(label, code)
 	local slot = WC.Link.Current()
 	enqueue(function(done)
-		taintScan(function(before)
-			WC.Link.As(slot, runCode, label, code, before)
-			done()
-		end)
+		local function go()
+			if InCombatLockdown() then return WC.AfterCombat(go) end
+			taintScan(function(before)
+				if InCombatLockdown() then return WC.AfterCombat(go) end
+				WC.Link.As(slot, runCode, label, code, before)
+				done()
+			end)
+		end
+		go()
 	end)
-	return "runs after a taint scan of a second or two"
+	return InCombatLockdown() and "runs when the fight ends" or "runs after a taint scan of a second or two"
 end
 
 function handlers.lua(inbox)
@@ -373,7 +376,7 @@ end
 
 -- at login: every stored module, in name order so the order is stable; each was
 -- scanned when it was first written, so none is scanned again. A login in a
--- fight runs them when it ends (agent code is refused in combat: a reload mid
+-- fight runs them when it ends (agent code never runs in a fight: a reload mid
 -- fight left every module off for the session, 2026-11-18)
 local function loadModules()
 	if InCombatLockdown() then return WC.AfterCombat(loadModules) end

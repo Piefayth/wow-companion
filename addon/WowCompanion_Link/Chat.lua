@@ -334,7 +334,7 @@ local function activeEditBox()
 end
 
 -- the agent's `send` step: a chat line for the player to send from the chat box.
--- Not agent code, so it is not refused in combat as a lua step is.
+-- Not agent code, so it goes in a fight, where a lua step waits for its end.
 WC.Link.Handle("send", function(inbox) return chatLine(inbox.text or "") end)
 
 -- Dictation (L1+R1, `wheel`) goes where the cursor is: a text box other than chat with the keyboard focus (the auction
