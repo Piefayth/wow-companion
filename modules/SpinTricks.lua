@@ -6,8 +6,8 @@
 -- circle) or in combat, saying so under it.
 -- A ring of pips fills continuously with the circle under way, this jump's
 -- degrees counting live in its middle (from 0 each jump).
--- The combo heats up to HOT: bigger, faster sparks, a whiter tint, a pulsing
--- glow behind the count, and embers rising off the ring from x3.
+-- The combo heats up to HOT: bigger, faster sparks, a whiter tint, and embers
+-- rising off the ring from x3.
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
@@ -100,13 +100,6 @@ local function build()
 		lit:SetTarget(f.flash)
 		lit:SetFromAlpha(0.9); lit:SetToAlpha(0); lit:SetDuration(0.45)
 		f.flare = flare
-		-- the combo's glow, pulsing faster and brighter as it heats
-		f.glow = f:CreateTexture(nil, 'BACKGROUND')
-		f.glow:SetAtlas(HALO)
-		f.glow:SetBlendMode('ADD')
-		f.glow:SetSize(110, 110)
-		f.glow:SetPoint('CENTER', f.combo, 'CENTER')
-		f.glow:SetAlpha(0)
 		f.motes, f.spare = {}, {}
 	end
 	f:Hide()
@@ -202,10 +195,9 @@ function M:Enable()
 	end
 
 	-- what heats with the combo, each frame it shows
-	local function glow(now, dt)
+	local function glow(dt)
 		local h = heat(combo)
 		f.combo:SetTextColor(tint(h))
-		f.glow:SetAlpha(combo > 0 and (0.2 + 0.5 * h) * (0.75 + 0.25 * math.sin(now * (3 + 7 * h))) or 0)
 		if combo >= 3 then
 			embers = embers + dt * math.min(combo * 3, 40)
 			while embers >= 1 do
@@ -222,7 +214,7 @@ function M:Enable()
 		local now = GetTime()
 		if f:IsShown() then
 			stepMotes(f, dt)
-			glow(now, dt)
+			glow(dt)
 		end
 		if InCombatLockdown() or IsFlying() or IsSwimming() then
 			if air or combo > 0 then
