@@ -27,7 +27,7 @@ local function sound(circles)
 end
 
 local function build()
-	local f = WCSpinTricksFrame or CreateFrame('Frame', 'WCSpinTricksFrame', UIParent)
+	local f = WCSpinFrame or CreateFrame('Frame', 'WCSpinFrame', UIParent)
 	f:SetSize(2 * RADIUS + 12, 2 * RADIUS + 12)
 	f:SetPoint('CENTER', UIParent, 'CENTER', 0, 210)
 	f:SetFrameStrata('HIGH')
@@ -153,5 +153,5 @@ end
 
 function M:Disable()
 	if self.driver then self.driver:SetScript('OnUpdate', nil) end
-	if WCSpinTricksFrame then WCSpinTricksFrame:Hide() end -- rules: ok our frame
+	if WCSpinFrame then WCSpinFrame:Hide() end -- rules: ok our frame
 end
