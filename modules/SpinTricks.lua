@@ -1,6 +1,6 @@
 -- Spin tricks (the player, 2026-11-18): turning while airborne out of combat is
 -- scored. Every full circle in the air adds one to the combo, stamped down big
--- the moment it completes, with a chime and a spark. Landing confirms nothing:
+-- over the ring the moment it completes, with a chime and a spark. Landing confirms nothing:
 -- the combo goes on while each next jump, taken off within COMBO_GAP seconds of
 -- landing, makes at least one circle; it ends timed out, missed (a jump with no
 -- circle) or in combat, saying so under it.
@@ -21,6 +21,7 @@ local HOT = 10
 local TAU = 2 * math.pi
 local PIPS = 24
 local RADIUS = 50
+local CROWN = RADIUS + 30 -- the combo's centre above the ring's
 local DISC = 'Interface\\CharacterFrame\\TempPortraitAlphaMask'
 local SPARK = 'AftLevelup-WhiteStarBurst'
 local HALO = 'ChallengeMode-Runes-CircleGlow'
@@ -58,9 +59,7 @@ local function build()
 		f.degrees = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
 		f.degrees:SetPoint('CENTER')
 		f.combo = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		f.combo:SetPoint('TOP', f, 'BOTTOM', 0, -2)
 		f.line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
-		f.line:SetPoint('TOP', f.combo, 'BOTTOM', 0, -2)
 		-- the stamp: the combo drops in from twice its size
 		local stamp = f:CreateAnimationGroup()
 		local drop = stamp:CreateAnimation('Scale')
@@ -74,12 +73,11 @@ local function build()
 		f.out = out
 	end
 	if not f.spark then
-		-- the spark where a circle closes (the ring's top), a flash round the ring
+		-- the spark on the combo, a flash round the ring
 		f.spark = f:CreateTexture(nil, 'OVERLAY')
 		f.spark:SetAtlas(SPARK)
 		f.spark:SetBlendMode('ADD')
 		f.spark:SetSize(70, 70)
-		f.spark:SetPoint('CENTER', f, 'CENTER', 0, RADIUS)
 		f.spark:SetAlpha(0)
 		local burst = f:CreateAnimationGroup()
 		local grow = burst:CreateAnimation('Scale')
@@ -154,7 +152,7 @@ local function stepMotes(f, dt)
 	end
 end
 
--- a circle closed: the spark, the flash, and a burst that grows with the combo
+-- a circle closed: the spark, the flash, and a burst off the combo that grows with it
 local function spark(f, combo)
 	local h = heat(combo)
 	f.burst:Stop(); f.burst:Play()
@@ -162,7 +160,7 @@ local function spark(f, combo)
 	for _ = 1, math.min(8 + combo * 4, 60) do
 		local a = math.random() * TAU
 		local speed = (80 + 260 * h) * (0.5 + math.random())
-		mote(f, 0, RADIUS, speed * math.cos(a), speed * math.sin(a), -260,
+		mote(f, 0, CROWN, speed * math.cos(a), speed * math.sin(a), -260,
 			5 + 7 * h * math.random(), 0.45 + 0.5 * h, h)
 	end
 end
@@ -172,6 +170,13 @@ function M:Enable()
 	f.degrees:SetFont(f.degrees:GetFont(), 30, 'THICKOUTLINE')
 	f.degrees:SetTextColor(LIT[1], LIT[2], LIT[3])
 	f.combo:SetFont(f.combo:GetFont(), 44, 'THICKOUTLINE')
+	-- the combo crowns the ring and the sparks fly off it; why it ended goes under
+	f.combo:ClearAllPoints()
+	f.combo:SetPoint('CENTER', f, 'CENTER', 0, CROWN)
+	f.spark:ClearAllPoints()
+	f.spark:SetPoint('CENTER', f, 'CENTER', 0, CROWN)
+	f.line:ClearAllPoints()
+	f.line:SetPoint('TOP', f, 'BOTTOM', 0, -2)
 	f.line:SetTextColor(0.6, 0.6, 0.6)
 	local air, last, turned, circles = false, nil, 0, 0
 	local combo, landedAt, embers = 0, nil, 0
