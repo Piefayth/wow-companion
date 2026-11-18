@@ -6,6 +6,7 @@
 -- full spin), and one line under it, the combo's count, then why it broke.
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
+-- rules: ok S is our saved settings (WC.Settings), not Blizzard's
 local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0, bestDegrees = 0 })
 
 local COMBO_GAP = 1.5
@@ -90,8 +91,8 @@ function M:Enable()
 	-- the combo breaks: its total stays a moment with why, then fades
 	local function endCombo(why)
 		local record = combo >= 2 and combo > S.bestCombo
-		if record then S.bestCombo = combo end
-		if degrees > S.bestDegrees then S.bestDegrees = degrees end
+		if record then S.bestCombo = combo end -- rules: ok our settings
+		if degrees > S.bestDegrees then S.bestDegrees = degrees end -- rules: ok our settings
 		if f:IsShown() then
 			ring(f, 0)
 			f.degrees:SetText(commas(degrees) .. '°')
@@ -139,7 +140,7 @@ function M:Enable()
 				return
 			end
 			combo, degrees, landedAt = combo + 1, degrees + spins * 360, now
-			if spins > S.bestSpin then S.bestSpin = spins end
+			if spins > S.bestSpin then S.bestSpin = spins end -- rules: ok our settings
 			sound(spins)
 			live()
 			ring(f, PIPS)
@@ -156,5 +157,5 @@ end
 
 function M:Disable()
 	if self.driver then self.driver:SetScript('OnUpdate', nil) end
-	if WCSpinTricksFrame then WCSpinTricksFrame:Hide() end
+	if WCSpinTricksFrame then WCSpinTricksFrame:Hide() end -- rules: ok our frame
 end
