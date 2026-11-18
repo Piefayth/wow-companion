@@ -299,6 +299,7 @@ function M:Enable()
 			if deg >= 15 or combo > 0 then
 				live()
 				f.line:SetText('')
+				if combo == 0 then f.meter:SetText('') end
 				ring(f, part * PIPS, heat(combo), turned > 0)
 				f.degrees:SetText(math.floor(deg) .. '°')
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
