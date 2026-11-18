@@ -14,7 +14,8 @@
 -- of time in the air since its first takeoff and the degrees turned on the
 -- ground between its jumps. Air drains red while on the ground; a ground turn
 -- flashes red with a buzz, once a gap. At the end the meter keeps the combo's
--- own, up to its last scoring landing.
+-- own, up to its last scoring landing. Each takeoff in a combo says the gap
+-- it left: its time on the ground and degrees turned there, red when any.
 -- Tightness is how fast a jump spins: every scoring jump lands showing its
 -- degrees per second in the air and its time, so a short jump and a long one
 -- are measured alike (the player). Beating the best ever is "tight!", a chime
@@ -270,6 +271,11 @@ function M:Enable()
 			if not facing then air, last = false, nil; return end
 			if not air then
 				air, last, turned, circles = true, facing, 0, 0
+				-- the gap just left: how long on the ground, how far turned there
+				if landedAt then
+					f.line:SetText(('%s%.2fs|r on the ground  ·  %s%d° off|r'):format(
+						GOOD, now - landedAt, pendingTurn >= 0.5 and BAD or GOOD, math.floor(pendingTurn + 0.5)))
+				end
 				takeoff, groundFacing, stung = now, nil, false
 				return
 			end
@@ -298,8 +304,7 @@ function M:Enable()
 			local deg = (circles + part) * 360
 			if deg >= 15 or combo > 0 then
 				live()
-				f.line:SetText('')
-				if combo == 0 then f.meter:SetText('') end
+				if combo == 0 then f.line:SetText(''); f.meter:SetText('') end
 				ring(f, part * PIPS, heat(combo), turned > 0)
 				f.degrees:SetText(math.floor(deg) .. '°')
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
