@@ -26,6 +26,8 @@
 -- Smoothness is how even the turn was through a jump: 100% less the spread of
 -- its turn rate over its mean (frames weighted by their time), shown with each
 -- landing; the combo's summary gives its own, weighted by air time.
+-- A landing is a frame with IsFalling false, or the jump key pressed on the
+-- ground while it never read false (a frame-perfect hop).
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
@@ -300,6 +302,54 @@ function M:Enable()
 		end
 	end
 
+	-- a landing: the jump scores, or misses the combo
+	local function land(now)
+		local deg = (circles + math.abs(turned) * STRETCH / TAU) * 360
+		air, turned = false, 0
+		if circles > 0 then
+			local t = now - takeoff
+			landedAt, lastLand = now, now
+			airTime, spun = airTime + t, spun + deg
+			groundFacing, pendingTurn = GetPlayerFacing(), 0
+			local rate = math.floor(deg / t + 0.5)
+			local smooth = 0
+			if wT > 0 and wSum > 0 then
+				local mean = wSum / wT
+				smooth = math.max(0, 1 - math.sqrt(math.max(0, w2Sum / wT - mean * mean)) / mean)
+			end
+			smoothSum = smoothSum + smooth * t
+			if WCSpinProbe and WowCompanion_Strip then
+				WowCompanion_Strip.Send(('WCREQ %s\nsmooth %.2f air %.2f deg %d\n%s'):format(
+					WCSpinProbe, smooth, t, deg, table.concat(frames, ' ')), 30)
+				WCSpinProbe = nil
+			end
+			local feel = ('  ·  smooth %d%%'):format(math.floor(100 * smooth + 0.5))
+			if rate > S.bestTight then
+				S.bestTight = rate -- rules: ok our settings
+				f.line:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t) .. feel)
+				PlaySound(SOUNDKIT.UI_EPICLOOT_TOAST)
+				spark(f, combo)
+			else
+				f.line:SetText(('%d°/s  ·  %.2fs'):format(rate, t) .. feel)
+			end
+		elseif combo > 0 then
+			judge(MISS)
+			endCombo('missed')
+		elseif f:IsShown() then
+			f.out:Play()
+		end
+	end
+
+	-- the jump key pressed on the ground. A jump taken the frame it lands never
+	-- shows IsFalling false to a frame; this press says it touched down. A jump
+	-- repeated by holding the key calls nothing, and is still not seen.
+	local hopped, hopLast = false, nil
+	WCSpinHop = function() if not IsFalling() then hopped = true end end
+	if not WCSpinHooked then
+		WCSpinHooked = true
+		hooksecurefunc('JumpOrAscendStart', function() if WCSpinHop then WCSpinHop() end end)
+	end
+
 	local driver = WCSpinTricksDriver or CreateFrame('Frame', 'WCSpinTricksDriver')
 	driver:SetScript('OnUpdate', function(_, dt)
 		local now = GetTime()
@@ -314,11 +364,20 @@ function M:Enable()
 			end
 			return
 		end
-		if IsFalling() then
+		local falling = IsFalling()
+		if falling and air and hopped then
+			-- landed and left again between two frames: score the landing, and
+			-- the new jump turns on from the last facing seen
+			land(now)
+			hopLast = last
+		end
+		hopped = false
+		if falling then
 			local facing = GetPlayerFacing()
 			if not facing then air, last = false, nil; return end
 			if not air then
-				air, last, turned, circles = true, facing, 0, 0
+				air, last, turned, circles = true, hopLast or facing, 0, 0
+				hopLast = nil
 				-- the gap just left: how long on the ground, how far turned there
 				if landedAt then
 					local gap, off = now - landedAt, math.floor(pendingTurn + 0.5)
@@ -369,40 +428,7 @@ function M:Enable()
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
 			end
 		elseif air then
-			local deg = (circles + math.abs(turned) * STRETCH / TAU) * 360
-			air, turned = false, 0
-			if circles > 0 then
-				local t = now - takeoff
-				landedAt, lastLand = now, now
-				airTime, spun = airTime + t, spun + deg
-				groundFacing, pendingTurn = GetPlayerFacing(), 0
-				local rate = math.floor(deg / t + 0.5)
-				local smooth = 0
-				if wT > 0 and wSum > 0 then
-					local mean = wSum / wT
-					smooth = math.max(0, 1 - math.sqrt(math.max(0, w2Sum / wT - mean * mean)) / mean)
-				end
-				smoothSum = smoothSum + smooth * t
-				if WCSpinProbe and WowCompanion_Strip then
-					WowCompanion_Strip.Send(('WCREQ %s\nsmooth %.2f air %.2f deg %d\n%s'):format(
-						WCSpinProbe, smooth, t, deg, table.concat(frames, ' ')), 30)
-					WCSpinProbe = nil
-				end
-				local feel = ('  ·  smooth %d%%'):format(math.floor(100 * smooth + 0.5))
-				if rate > S.bestTight then
-					S.bestTight = rate -- rules: ok our settings
-					f.line:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t) .. feel)
-					PlaySound(SOUNDKIT.UI_EPICLOOT_TOAST)
-					spark(f, combo)
-				else
-					f.line:SetText(('%d°/s  ·  %.2fs'):format(rate, t) .. feel)
-				end
-			elseif combo > 0 then
-				judge(MISS)
-				endCombo('missed')
-			elseif f:IsShown() then
-				f.out:Play()
-			end
+			land(now)
 		elseif landedAt and now - landedAt > COMBO_GAP then
 			endCombo('timed out')
 		elseif groundFacing then
