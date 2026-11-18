@@ -23,9 +23,12 @@
 -- degrees per second in the air and its time, so a short jump and a long one
 -- are measured alike (the player). Beating the best ever is "tight!", a chime
 -- and a spark; the combo's summary gives its own over all its air time.
--- Smoothness is how even the turn was through a jump: 100% less the spread of
--- its turn rate over its mean (frames weighted by their time), shown with each
--- landing; the combo's summary gives its own, weighted by air time.
+-- Smoothness is how even the turn was while turning (the player): the jump's
+-- turn rate in SLICE-long slices, from the first slice that turned to the last,
+-- is 100% less its spread over its mean (slices weighted by their time). The
+-- slices even out the game's facing, which moves in bursts frame to frame; still
+-- air before and after the turning is not counted. Shown with each landing; the
+-- combo's summary gives its own, weighted by air time.
 -- A landing is a frame with IsFalling false, or the jump key pressed on the
 -- ground while it never read false (a frame-perfect hop).
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
@@ -49,6 +52,7 @@ local MISS = { 'Miss', 0, 0, { 1, 0.2, 0.2 } }
 -- the circle (every degree shown is 360/357 of one turned), so nothing jumps
 local STRETCH = 360 / (360 - 3)
 local HOT = 10
+local SLICE = 0.05
 local TAU = 2 * math.pi
 local PIPS = 24
 local RADIUS = 50
@@ -231,11 +235,25 @@ function M:Enable()
 	-- counts once the jump after it scores)
 	local takeoff, start, airTime, lastLand, groundTurn, pendingTurn, groundFacing = 0, 0, 0, nil, 0, 0, nil
 	local spun = 0 -- the combo's degrees turned in the air
-	-- this jump's turn rate summed over time (and squared), and the combo's
-	-- smoothness summed over its air time
-	local wSum, w2Sum, wT, smoothSum = 0, 0, 0, 0
-	-- the jump's frames (degrees turned, ms), sent once when WCSpinProbe names a read
-	local frames = {}
+	-- this jump's slices (degrees and seconds each, the one under way last),
+	-- and the combo's smoothness summed over its air time
+	local sliceDeg, sliceT, smoothSum = { 0 }, { 0 }, 0
+
+	-- how even the turn was from the first slice that turned to the last
+	local function smoothness()
+		local first, last = nil, nil
+		for i = 1, #sliceDeg do
+			if sliceDeg[i] > 0 and sliceT[i] > 0 then first, last = first or i, i end
+		end
+		if not first then return 0 end
+		local t, deg = 0, 0
+		for i = first, last do t, deg = t + sliceT[i], deg + sliceDeg[i] end
+		local mean, var = deg / t, 0
+		for i = first, last do
+			var = var + (sliceDeg[i] / sliceT[i] - mean) ^ 2 * sliceT[i]
+		end
+		return math.max(0, 1 - math.sqrt(var / t) / mean)
+	end
 	-- the last ground turn, and whether this gap has buzzed yet
 	local hurt, stung = 0, false
 	local GOOD = ('|cff%02x%02x%02x'):format(LIT[1] * 255, LIT[2] * 255, LIT[3] * 255)
@@ -312,17 +330,8 @@ function M:Enable()
 			airTime, spun = airTime + t, spun + deg
 			groundFacing, pendingTurn = GetPlayerFacing(), 0
 			local rate = math.floor(deg / t + 0.5)
-			local smooth = 0
-			if wT > 0 and wSum > 0 then
-				local mean = wSum / wT
-				smooth = math.max(0, 1 - math.sqrt(math.max(0, w2Sum / wT - mean * mean)) / mean)
-			end
+			local smooth = smoothness()
 			smoothSum = smoothSum + smooth * t
-			if WCSpinProbe and WowCompanion_Strip then
-				WowCompanion_Strip.Send(('WCREQ %s\nsmooth %.2f air %.2f deg %d\n%s'):format(
-					WCSpinProbe, smooth, t, deg, table.concat(frames, ' ')), 30)
-				WCSpinProbe = nil
-			end
 			local feel = ('  ·  smooth %d%%'):format(math.floor(100 * smooth + 0.5))
 			if rate > S.bestTight then
 				S.bestTight = rate -- rules: ok our settings
@@ -388,19 +397,16 @@ function M:Enable()
 						GOOD, gap, off > 0 and BAD or GOOD, off))
 				end
 				takeoff, groundFacing, stung = now, nil, false
-				wSum, w2Sum, wT = 0, 0, 0
-				wipe(frames)
+				sliceDeg, sliceT = { 0 }, { 0 }
 				return
 			end
 			local d = facing - last
 			if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
 			-- `turned` is the circle under way, signed; a full one is banked
 			turned, last = turned + d, facing
-			if dt > 0 then
-				local w = math.abs(d) * 360 / TAU / dt
-				frames[#frames + 1] = ('%.1f/%d'):format(d * 360 / TAU, dt * 1000 + 0.5)
-				wSum, w2Sum, wT = wSum + w * dt, w2Sum + w * w * dt, wT + dt
-			end
+			local n = #sliceT
+			if sliceT[n] >= SLICE then n = n + 1; sliceDeg[n], sliceT[n] = 0, 0 end
+			sliceDeg[n], sliceT[n] = sliceDeg[n] + math.abs(d) * 360 / TAU, sliceT[n] + dt
 			local full = TAU / STRETCH
 			while math.abs(turned) >= full do
 				turned = turned - (turned > 0 and full or -full)
