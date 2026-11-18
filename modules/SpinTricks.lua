@@ -12,10 +12,13 @@ local M = WC.Module('SpinTricks')
 local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0 })
 
 local COMBO_GAP = 1.5
+-- a circle counts at 357 real degrees; the 3 forgiven are spread evenly over
+-- the circle (every degree shown is 360/357 of one turned), so nothing jumps
+local STRETCH = 360 / (360 - 3)
 local TAU = 2 * math.pi
 local PIPS = 24
 local RADIUS = 50
-local DISC = 'Interface\CharacterFrame\TempPortraitAlphaMask'
+local DISC = 'Interface\\CharacterFrame\\TempPortraitAlphaMask'
 local SOUNDS = { 'IG_QUEST_LIST_COMPLETE', 'UI_GARRISON_TOAST_MISSION_COMPLETE', 'UI_ADVENTURES_ADVENTURER_LEVEL_UP' }
 
 local HEAD = WowCompanion_Style and WowCompanion_Style.HEAD or { 0.93, 0.85, 0.68 }
@@ -118,7 +121,7 @@ function M:Enable()
 			local d = facing - last
 			if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
 			turned, last = turned + d, facing
-			local deg = math.abs(turned) * 360 / TAU
+			local deg = math.abs(turned) * 360 / TAU * STRETCH
 			if deg >= 15 or combo > 0 then
 				live()
 				f.line:SetText('')
@@ -126,7 +129,7 @@ function M:Enable()
 				f.degrees:SetText(math.floor(deg) .. '°')
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
 			end
-			local done = math.floor(math.abs(turned) / TAU)
+			local done = math.floor(deg / 360)
 			if done > circles then
 				circles, combo = done, combo + 1
 				if circles > S.bestSpin then S.bestSpin = circles end -- rules: ok our settings
