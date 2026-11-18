@@ -2,7 +2,8 @@
 -- scored. Each full 360 in one jump counts; jumps that each spin at least once,
 -- the next taken off within COMBO_GAP seconds of landing, chain into a combo.
 -- While a combo is on, a ring of pips fills with the turn of the spin under way,
--- the degrees count up live, and the combo stays on screen until it breaks,
+-- the combo's count is big in its middle, the degrees count up live under
+-- it, and the combo stays on screen until it breaks,
 -- saying why. Facing comes from GetPlayerFacing (nil in instances: nothing
 -- scores there).
 local M = WC.Module('SpinTricks')
@@ -48,11 +49,13 @@ local function build()
 			p:SetPoint('CENTER', f, 'CENTER', RADIUS * math.cos(a), RADIUS * math.sin(a))
 			f.pips[i] = p
 		end
+		-- the combo is the big number in the ring, the degrees under it
+		f.combo = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		f.combo:SetPoint('CENTER', f, 'CENTER', 0, 10)
+		f.combo:SetFont(f.combo:GetFont(), 42, 'THICKOUTLINE')
 		f.degrees = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		f.degrees:SetPoint('CENTER', f, 'CENTER', 0, 8)
-		f.degrees:SetFont(f.degrees:GetFont(), 30, 'THICKOUTLINE')
-		f.combo = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
-		f.combo:SetPoint('TOP', f.degrees, 'BOTTOM', 0, -4)
+		f.degrees:SetPoint('TOP', f.combo, 'BOTTOM', 0, -2)
+		f.degrees:SetFont(f.degrees:GetFont(), 20, 'OUTLINE')
 		f.trick = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
 		f.trick:SetPoint('BOTTOM', f, 'TOP', 0, 4)
 		f.trick:SetFont(f.trick:GetFont(), 40, 'THICKOUTLINE')
@@ -82,8 +85,8 @@ end
 
 function M:Enable()
 	local f = build()
-	f.degrees:SetTextColor(LIT[1], LIT[2], LIT[3])
-	f.combo:SetTextColor(HEAD[1], HEAD[2], HEAD[3])
+	f.combo:SetTextColor(LIT[1], LIT[2], LIT[3])
+	f.degrees:SetTextColor(HEAD[1], HEAD[2], HEAD[3])
 	f.trick:SetTextColor(LIT[1], LIT[2], LIT[3])
 	local air, last, turned = false, nil, 0
 	local combo, degrees, landedAt = 0, 0, nil
@@ -102,7 +105,7 @@ function M:Enable()
 		if f:IsShown() then
 			ring(f, 0)
 			f.degrees:SetText(commas(degrees) .. '°')
-			f.combo:SetText(combo >= 2 and ('Combo x%d'):format(combo) or '')
+			f.combo:SetText(combo >= 1 and ('x%d'):format(combo) or '')
 			f.note:SetText((record and '|cffffd100New best combo!|r  ' or '') .. (why or '')
 				.. ('   |cff9a9a9abest x%d|r'):format(S.bestCombo))
 			f.out:Play()
@@ -137,7 +140,7 @@ function M:Enable()
 				live()
 				ring(f, math.floor((deg % 360) / (360 / PIPS)))
 				f.degrees:SetText(commas(degrees + math.floor(deg)) .. '°')
-				f.combo:SetText(combo > 0 and ('Combo x%d'):format(combo) or '')
+				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
 				f.note:SetText('')
 			end
 		elseif air then
@@ -157,7 +160,7 @@ function M:Enable()
 			live()
 			ring(f, PIPS)
 			f.degrees:SetText(commas(degrees) .. '°')
-			f.combo:SetText(('Combo x%d'):format(combo))
+			f.combo:SetText(('x%d'):format(combo))
 			f.trick:SetText(('%d!  %s'):format(spins * 360, NAMES[spins] or (spins .. ' Spins')))
 			f.note:SetText(record and spins > 1 and '|cffffd100New best spin!|r' or 'jump again!')
 			f.pop:Stop()
