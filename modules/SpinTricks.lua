@@ -4,7 +4,7 @@
 -- the combo goes on while each next jump, taken off within COMBO_GAP seconds of
 -- landing, makes at least one circle; it ends timed out, missed (a jump with no
 -- circle) or in combat, saying so under it.
--- A ring of pips fills continuously with the circle under way, this jump's
+-- A ring of pips fills continuously with the circle under way, the way they turn, this jump's
 -- degrees counting live in its middle (from 0 each jump).
 -- The combo heats up to HOT: bigger, faster sparks, a whiter tint, and embers
 -- rising off the ring from x3.
@@ -105,12 +105,13 @@ local function build()
 end
 
 -- the ring: `fill` pips lit in this heat's colour, the one under way lighting
--- in proportion, so the ring fills continuously and the last pip with it
+-- in proportion, so the ring fills continuously and the last pip with it; it
+-- fills from the top the way the player turns (left: anticlockwise)
 local DIM = { 0.35, 0.3, 0.22, 0.6 }
-local function ring(f, fill, h)
+local function ring(f, fill, h, left)
 	local r, g, b = tint(h)
 	for i, p in ipairs(f.pips) do
-		local k = math.max(0, math.min(1, fill - (i - 1)))
+		local k = math.max(0, math.min(1, fill - ((left and PIPS + 1 - i or i) - 1)))
 		p:SetVertexColor(DIM[1] + (r - DIM[1]) * k, DIM[2] + (g - DIM[2]) * k, DIM[3] + (b - DIM[3]) * k,
 			DIM[4] + (1 - DIM[4]) * k)
 	end
@@ -252,7 +253,7 @@ function M:Enable()
 			if deg >= 15 or combo > 0 then
 				live()
 				f.line:SetText('')
-				ring(f, (deg % 360) / (360 / PIPS), heat(combo))
+				ring(f, (deg % 360) / (360 / PIPS), heat(combo), turned > 0)
 				f.degrees:SetText(math.floor(deg) .. '°')
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
 			end
