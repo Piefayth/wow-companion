@@ -1,11 +1,13 @@
 -- Spin tricks (the player, 2026-11-18): turning while airborne out of combat is
 -- scored. Every full circle in the air adds one to the combo, stamped down big
--- the moment it completes, with a chime. Landing confirms nothing: the combo
--- goes on while each next jump, taken off within COMBO_GAP seconds of landing,
--- makes at least one circle; it ends timed out, missed (a jump with no circle)
--- or in combat, saying so under it.
--- A ring of pips fills with the circle under way, this jump's degrees counting
--- live in its middle (from 0 each jump).
+-- the moment it completes, with a chime and a spark. Landing confirms nothing:
+-- the combo goes on while each next jump, taken off within COMBO_GAP seconds of
+-- landing, makes at least one circle; it ends timed out, missed (a jump with no
+-- circle) or in combat, saying so under it.
+-- A ring of pips fills with the circle under way (full for a moment as one
+-- completes), this jump's degrees counting live in its middle (from 0 each jump).
+-- The combo heats up to HOT: bigger, faster sparks, a whiter tint, a pulsing
+-- glow behind the count, and embers rising off the ring from x3.
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
@@ -15,13 +17,15 @@ local COMBO_GAP = 1.5
 -- a circle counts at 357 real degrees; the 3 forgiven are spread evenly over
 -- the circle (every degree shown is 360/357 of one turned), so nothing jumps
 local STRETCH = 360 / (360 - 3)
+local HOT = 10
 local TAU = 2 * math.pi
 local PIPS = 24
 local RADIUS = 50
 local DISC = 'Interface\\CharacterFrame\\TempPortraitAlphaMask'
+local SPARK = 'AftLevelup-WhiteStarBurst'
+local HALO = 'ChallengeMode-Runes-CircleGlow'
 local SOUNDS = { 'IG_QUEST_LIST_COMPLETE', 'UI_GARRISON_TOAST_MISSION_COMPLETE', 'UI_ADVENTURES_ADVENTURER_LEVEL_UP' }
 
-local HEAD = WowCompanion_Style and WowCompanion_Style.HEAD or { 0.93, 0.85, 0.68 }
 local LIT = WowCompanion_Style and WowCompanion_Style.BRONZE_LIT or { 0.95, 0.80, 0.53 }
 
 local function sound(circles)
@@ -29,6 +33,13 @@ local function sound(circles)
 	if id then PlaySound(id) end
 end
 
+-- 0 at no combo, 1 at HOT; bronze heats to white gold
+local function heat(combo) return math.min(combo / HOT, 1) end
+local function tint(h)
+	return LIT[1] + (1 - LIT[1]) * h, LIT[2] + (0.96 - LIT[2]) * h, LIT[3] + (0.82 - LIT[3]) * h
+end
+
+-- each piece made once per session, so a new version adds only what it lacks
 local function build()
 	local f = WCSpinFrame or CreateFrame('Frame', 'WCSpinFrame', UIParent)
 	f:SetSize(2 * RADIUS + 12, 2 * RADIUS + 12)
@@ -62,14 +73,100 @@ local function build()
 		out:SetScript('OnFinished', function() f:Hide() end)
 		f.out = out
 	end
+	if not f.spark then
+		-- the spark where a circle closes (the ring's top), a flash round the ring
+		f.spark = f:CreateTexture(nil, 'OVERLAY')
+		f.spark:SetAtlas(SPARK)
+		f.spark:SetBlendMode('ADD')
+		f.spark:SetSize(70, 70)
+		f.spark:SetPoint('CENTER', f, 'CENTER', 0, RADIUS)
+		f.spark:SetAlpha(0)
+		local burst = f:CreateAnimationGroup()
+		local grow = burst:CreateAnimation('Scale')
+		grow:SetTarget(f.spark)
+		grow:SetScaleFrom(0.3, 0.3); grow:SetScaleTo(1.4, 1.4); grow:SetDuration(0.35); grow:SetSmoothing('OUT')
+		local show = burst:CreateAnimation('Alpha')
+		show:SetTarget(f.spark)
+		show:SetFromAlpha(1); show:SetToAlpha(0); show:SetDuration(0.35)
+		f.burst = burst
+		f.flash = f:CreateTexture(nil, 'BACKGROUND')
+		f.flash:SetAtlas(HALO)
+		f.flash:SetBlendMode('ADD')
+		f.flash:SetSize(2 * RADIUS + 50, 2 * RADIUS + 50)
+		f.flash:SetPoint('CENTER')
+		f.flash:SetAlpha(0)
+		local flare = f:CreateAnimationGroup()
+		local lit = flare:CreateAnimation('Alpha')
+		lit:SetTarget(f.flash)
+		lit:SetFromAlpha(0.9); lit:SetToAlpha(0); lit:SetDuration(0.45)
+		f.flare = flare
+		-- the combo's glow, pulsing faster and brighter as it heats
+		f.glow = f:CreateTexture(nil, 'BACKGROUND')
+		f.glow:SetAtlas(HALO)
+		f.glow:SetBlendMode('ADD')
+		f.glow:SetSize(110, 110)
+		f.glow:SetPoint('CENTER', f.combo, 'CENTER')
+		f.glow:SetAlpha(0)
+		f.motes, f.spare = {}, {}
+	end
 	f:Hide()
 	return f
 end
 
--- the ring: `fill` pips of the circle under way lit
-local function ring(f, fill)
+-- the ring: `fill` pips lit in this heat's colour
+local function ring(f, fill, h)
+	local r, g, b = tint(h)
 	for i, p in ipairs(f.pips) do
-		if i <= fill then p:SetVertexColor(LIT[1], LIT[2], LIT[3], 1) else p:SetVertexColor(0.35, 0.3, 0.22, 0.6) end
+		if i <= fill then p:SetVertexColor(r, g, b, 1) else p:SetVertexColor(0.35, 0.3, 0.22, 0.6) end
+	end
+end
+
+-- motes: soft additive dots flying from a point, falling (g < 0) or rising
+local function mote(f, x, y, vx, vy, g, size, life, h)
+	local m = table.remove(f.spare)
+	if not m then
+		m = { tex = f:CreateTexture(nil, 'OVERLAY') }
+		m.tex:SetTexture(DISC)
+		m.tex:SetBlendMode('ADD')
+	end
+	m.x, m.y, m.vx, m.vy, m.g, m.size, m.life, m.t = x, y, vx, vy, g, size, life, 0
+	local r, gg, b = tint(math.min(1, h + math.random() * 0.3))
+	m.tex:SetVertexColor(r, gg, b)
+	m.tex:Show()
+	f.motes[#f.motes + 1] = m
+end
+
+local function stepMotes(f, dt)
+	local motes = f.motes
+	for i = #motes, 1, -1 do
+		local m = motes[i]
+		m.t = m.t + dt
+		if m.t >= m.life then
+			m.tex:Hide()
+			table.remove(motes, i)
+			f.spare[#f.spare + 1] = m
+		else
+			m.vy = m.vy + m.g * dt
+			m.x, m.y = m.x + m.vx * dt, m.y + m.vy * dt
+			local k = 1 - m.t / m.life
+			m.tex:ClearAllPoints()
+			m.tex:SetPoint('CENTER', f, 'CENTER', m.x, m.y)
+			m.tex:SetSize(m.size * (0.4 + 0.6 * k), m.size * (0.4 + 0.6 * k))
+			m.tex:SetAlpha(k)
+		end
+	end
+end
+
+-- a circle closed: the spark, the flash, and a burst that grows with the combo
+local function spark(f, combo)
+	local h = heat(combo)
+	f.burst:Stop(); f.burst:Play()
+	f.flare:Stop(); f.flare:Play()
+	for _ = 1, math.min(8 + combo * 4, 60) do
+		local a = math.random() * TAU
+		local speed = (80 + 260 * h) * (0.5 + math.random())
+		mote(f, 0, RADIUS, speed * math.cos(a), speed * math.sin(a), -260,
+			5 + 7 * h * math.random(), 0.45 + 0.5 * h, h)
 	end
 end
 
@@ -78,10 +175,9 @@ function M:Enable()
 	f.degrees:SetFont(f.degrees:GetFont(), 30, 'THICKOUTLINE')
 	f.degrees:SetTextColor(LIT[1], LIT[2], LIT[3])
 	f.combo:SetFont(f.combo:GetFont(), 44, 'THICKOUTLINE')
-	f.combo:SetTextColor(HEAD[1], HEAD[2], HEAD[3])
 	f.line:SetTextColor(0.6, 0.6, 0.6)
 	local air, last, turned, circles = false, nil, 0, 0
-	local combo, landedAt = 0, nil
+	local combo, landedAt, fullUntil, embers = 0, nil, 0, 0
 
 	local function live()
 		f.out:Stop()
@@ -94,16 +190,36 @@ function M:Enable()
 		local record = combo >= 2 and combo > S.bestCombo
 		if record then S.bestCombo = combo end -- rules: ok our settings
 		if f:IsShown() then
-			ring(f, 0)
+			ring(f, 0, 0)
 			f.line:SetText(record and '|cffffd100best!|r' or why)
 			f.out:Play()
 		end
 		combo, landedAt = 0, nil
 	end
 
+	-- what heats with the combo, each frame it shows
+	local function glow(now, dt)
+		local h = heat(combo)
+		f.combo:SetTextColor(tint(h))
+		f.glow:SetAlpha(combo > 0 and (0.2 + 0.5 * h) * (0.75 + 0.25 * math.sin(now * (3 + 7 * h))) or 0)
+		if combo >= 3 then
+			embers = embers + dt * math.min(combo * 3, 40)
+			while embers >= 1 do
+				embers = embers - 1
+				local a = math.random() * TAU
+				mote(f, RADIUS * math.cos(a), RADIUS * math.sin(a), (math.random() - 0.5) * 30,
+					25 + 40 * math.random(), 20, 3 + 5 * h * math.random(), 0.8 + 0.6 * math.random(), h)
+			end
+		end
+	end
+
 	local driver = WCSpinTricksDriver or CreateFrame('Frame', 'WCSpinTricksDriver')
-	driver:SetScript('OnUpdate', function()
+	driver:SetScript('OnUpdate', function(_, dt)
 		local now = GetTime()
+		if f:IsShown() then
+			stepMotes(f, dt)
+			glow(now, dt)
+		end
 		if InCombatLockdown() or IsFlying() or IsSwimming() then
 			if air or combo > 0 then
 				air, last, turned, circles = false, nil, 0, 0
@@ -122,21 +238,22 @@ function M:Enable()
 			if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
 			turned, last = turned + d, facing
 			local deg = math.abs(turned) * 360 / TAU * STRETCH
+			local done = math.floor(deg / 360)
+			if done > circles then
+				circles, combo, fullUntil = done, combo + 1, now + 0.25
+				if circles > S.bestSpin then S.bestSpin = circles end -- rules: ok our settings
+				live()
+				sound(circles)
+				spark(f, combo)
+				f.stamp:Stop()
+				f.stamp:Play()
+			end
 			if deg >= 15 or combo > 0 then
 				live()
 				f.line:SetText('')
-				ring(f, math.floor((deg % 360) / (360 / PIPS)))
+				ring(f, now < fullUntil and PIPS or math.ceil((deg % 360) / (360 / PIPS)), heat(combo))
 				f.degrees:SetText(math.floor(deg) .. '°')
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
-			end
-			local done = math.floor(deg / 360)
-			if done > circles then
-				circles, combo = done, combo + 1
-				if circles > S.bestSpin then S.bestSpin = circles end -- rules: ok our settings
-				sound(circles)
-				f.combo:SetText(('x%d'):format(combo))
-				f.stamp:Stop()
-				f.stamp:Play()
 			end
 		elseif air then
 			air, turned = false, 0
