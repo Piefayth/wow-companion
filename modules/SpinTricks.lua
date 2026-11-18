@@ -15,7 +15,10 @@
 -- ground between its jumps. Air drains red while on the ground; a ground turn
 -- flashes red with a buzz, once a gap. At the end the meter keeps the combo's
 -- own, up to its last scoring landing. Each takeoff in a combo says the gap
--- it left: its time on the ground and degrees turned there, red when any.
+-- it left: its time on the ground and degrees turned there, red when any,
+-- judged the way DDR judges a step (the player): the best word both the time
+-- and the turn reach, from JUDGES, popped in big; a missed jump is Miss. The
+-- combo's end counts its words.
 -- Tightness is how fast a jump spins: every scoring jump lands showing its
 -- degrees per second in the air and its time, so a short jump and a long one
 -- are measured alike (the player). Beating the best ever is "tight!", a chime
@@ -26,6 +29,17 @@ local M = WC.Module('SpinTricks')
 local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0, bestTight = 0 })
 
 local COMBO_GAP = 1.5
+-- the gap's windows: time on the ground (DDR's own timing windows, seconds)
+-- and degrees turned there; the first a gap fits both of is its word
+local JUDGES = {
+	{ 'Marvelous', 0.017, 0, { 1, 0.97, 0.85 } },
+	{ 'Perfect', 0.033, 1, { 1, 0.82, 0.2 } },
+	{ 'Great', 0.092, 3, { 0.4, 0.95, 0.4 } },
+	{ 'Good', 0.142, 6, { 0.35, 0.7, 1 } },
+	{ 'OK', 0.225, 12, { 0.8, 0.5, 1 } },
+	{ 'Bad', math.huge, math.huge, { 0.85, 0.35, 0.25 } },
+}
+local MISS = { 'Miss', 0, 0, { 1, 0.2, 0.2 } }
 -- a circle counts at 357 real degrees; the 3 forgiven are spread evenly over
 -- the circle (every degree shown is 360/357 of one turned), so nothing jumps
 local STRETCH = 360 / (360 - 3)
@@ -191,8 +205,19 @@ function M:Enable()
 	f.meter = f.meter or f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
 	f.meter:ClearAllPoints()
 	f.meter:SetPoint('TOP', f, 'BOTTOM', 0, -2)
+	if not f.judge then
+		f.judge = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		local pop = f:CreateAnimationGroup()
+		local grow = pop:CreateAnimation('Scale')
+		grow:SetTarget(f.judge)
+		grow:SetScaleFrom(1.7, 1.7); grow:SetScaleTo(1, 1); grow:SetDuration(0.12); grow:SetSmoothing('IN')
+		f.judgePop = pop
+	end
+	f.judge:SetFont(f.judge:GetFont(), 28, 'THICKOUTLINE')
+	f.judge:ClearAllPoints()
+	f.judge:SetPoint('TOP', f.meter, 'BOTTOM', 0, -4)
 	f.line:ClearAllPoints()
-	f.line:SetPoint('TOP', f.meter, 'BOTTOM', 0, -4)
+	f.line:SetPoint('TOP', f.judge, 'BOTTOM', 0, -2)
 	f.line:SetTextColor(0.6, 0.6, 0.6)
 	local air, last, turned, circles = false, nil, 0, 0
 	local combo, landedAt, embers = 0, nil, 0
@@ -212,6 +237,15 @@ function M:Enable()
 			math.floor(100 * airShare + 0.5), sore and BAD or GOOD, math.floor(ground + 0.5)))
 	end
 
+	-- the combo's words, counted
+	local tally = {}
+	local function judge(j)
+		f.judge:SetText(j[1])
+		f.judge:SetTextColor(j[4][1], j[4][2], j[4][3])
+		f.judgePop:Stop(); f.judgePop:Play()
+		tally[j[1]] = (tally[j[1]] or 0) + 1
+	end
+
 	local function live()
 		f.out:Stop()
 		f:SetAlpha(1)
@@ -228,6 +262,11 @@ function M:Enable()
 			if combo >= 2 and lastLand and lastLand > start then
 				meter(airTime / (lastLand - start), groundTurn, false, false)
 				said = ('%s  ·  %d°/s'):format(said, math.floor(spun / airTime + 0.5))
+				local words = {}
+				for _, j in ipairs(JUDGES) do
+					if tally[j[1]] then words[#words + 1] = ('%d %s'):format(tally[j[1]], j[1]) end
+				end
+				if #words > 0 then said = said .. '\n' .. table.concat(words, '  ·  ') end
 			else
 				f.meter:SetText('')
 			end
@@ -273,8 +312,12 @@ function M:Enable()
 				air, last, turned, circles = true, facing, 0, 0
 				-- the gap just left: how long on the ground, how far turned there
 				if landedAt then
+					local gap, off = now - landedAt, math.floor(pendingTurn + 0.5)
+					for _, j in ipairs(JUDGES) do
+						if gap <= j[2] and off <= j[3] then judge(j); break end
+					end
 					f.line:SetText(('%s%.2fs|r on the ground  ·  %s%d° off|r'):format(
-						GOOD, now - landedAt, pendingTurn >= 0.5 and BAD or GOOD, math.floor(pendingTurn + 0.5)))
+						GOOD, gap, off > 0 and BAD or GOOD, off))
 				end
 				takeoff, groundFacing, stung = now, nil, false
 				return
@@ -288,7 +331,7 @@ function M:Enable()
 				turned = turned - (turned > 0 and full or -full)
 				circles, combo = circles + 1, combo + 1
 				if combo == 1 then
-					start, airTime, groundTurn, spun = takeoff, 0, 0, 0
+					start, airTime, groundTurn, spun, tally = takeoff, 0, 0, 0, {}
 				elseif circles == 1 then
 					groundTurn = groundTurn + pendingTurn
 				end
@@ -304,7 +347,7 @@ function M:Enable()
 			local deg = (circles + part) * 360
 			if deg >= 15 or combo > 0 then
 				live()
-				if combo == 0 then f.line:SetText(''); f.meter:SetText('') end
+				if combo == 0 then f.line:SetText(''); f.meter:SetText(''); f.judge:SetText('') end
 				ring(f, part * PIPS, heat(combo), turned > 0)
 				f.degrees:SetText(math.floor(deg) .. '°')
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
@@ -327,6 +370,7 @@ function M:Enable()
 					f.line:SetText(('%d°/s  ·  %.2fs'):format(rate, t))
 				end
 			elseif combo > 0 then
+				judge(MISS)
 				endCombo('missed')
 			elseif f:IsShown() then
 				f.out:Play()
