@@ -53,6 +53,7 @@ local MISS = { 'Miss', 0, 0, { 1, 0.2, 0.2 } }
 local STRETCH = 360 / (360 - 3)
 local HOT = 10
 local SLICE = 0.05
+local JUMPLOG = 20
 local TAU = 2 * math.pi
 local PIPS = 24
 local RADIUS = 50
@@ -238,6 +239,7 @@ function M:Enable()
 	-- this jump's slices (degrees and seconds each, the one under way last),
 	-- and the combo's smoothness summed over its air time
 	local sliceDeg, sliceT, smoothSum = { 0 }, { 0 }, 0
+	local jumpLog = {}
 
 	-- how even the turn was from the first slice that turned to the last
 	local function smoothness()
@@ -332,6 +334,19 @@ function M:Enable()
 			local rate = math.floor(deg / t + 0.5)
 			local smooth = smoothness()
 			smoothSum = smoothSum + smooth * t
+			-- where smoothness is lost (the player asked): each scoring jump's slice
+			-- rates, sent once WCSpinProbe names a read and JUMPLOG jumps are in
+			local rates = {}
+			for i = 1, #sliceT do
+				rates[i] = sliceT[i] > 0 and math.floor(sliceDeg[i] / sliceT[i] + 0.5) or 0
+			end
+			jumpLog[#jumpLog + 1] = ('%d %d%% %s'):format(circles, math.floor(100 * smooth + 0.5),
+				table.concat(rates, ' '))
+			if #jumpLog > JUMPLOG then table.remove(jumpLog, 1) end
+			if WCSpinProbe and #jumpLog >= JUMPLOG and WowCompanion_Strip then
+				WowCompanion_Strip.Send(('WCREQ %s\n%s'):format(WCSpinProbe, table.concat(jumpLog, '\n')), 30)
+				WCSpinProbe, jumpLog = nil, {}
+			end
 			local feel = ('  ·  smooth %d%%'):format(math.floor(100 * smooth + 0.5))
 			if rate > S.bestTight then
 				S.bestTight = rate -- rules: ok our settings
