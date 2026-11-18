@@ -13,18 +13,16 @@
 -- overturning in the air): a combo of two or more ends with its share of time
 -- in the air, from the first takeoff to the last scoring landing, and the
 -- degrees turned on the ground between its jumps.
--- A short jump (uphill) leaves little time for a circle: a scoring jump that
--- lasted under TIGHT seconds lands with "tight!", its time, a chime and a
--- spark, and the combo's summary counts them.
+-- Tightness is how fast a jump spins: every scoring jump lands showing its
+-- degrees per second in the air and its time, so a short jump and a long one
+-- are measured alike (the player). Beating the best ever is "tight!", a chime
+-- and a spark; the combo's summary gives its own over all its air time.
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
-local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0 })
+local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0, bestTight = 0 })
 
 local COMBO_GAP = 1.5
--- a flat jump lasts about 0.83 s by WoW's usual jump speed and gravity (not
--- measured on Forever); under 0.7 s, 85% of it, is a tight one
-local TIGHT = 0.7
 -- a circle counts at 357 real degrees; the 3 forgiven are spread evenly over
 -- the circle (every degree shown is 360/357 of one turned), so nothing jumps
 local STRETCH = 360 / (360 - 3)
@@ -196,7 +194,7 @@ function M:Enable()
 	-- the last scoring landing, ground turning counted and still pending (a gap
 	-- counts once the jump after it scores)
 	local takeoff, start, airTime, lastLand, groundTurn, pendingTurn, groundFacing = 0, 0, 0, nil, 0, 0, nil
-	local tight = 0
+	local spun = 0 -- the combo's degrees turned in the air
 
 	local function live()
 		f.out:Stop()
@@ -214,7 +212,7 @@ function M:Enable()
 			if combo >= 2 and lastLand and lastLand > start then
 				said = ('%s\nair %d%%  ·  %d° turned on the ground'):format(said,
 					math.floor(100 * airTime / (lastLand - start) + 0.5), math.floor(groundTurn + 0.5))
-				if tight > 0 then said = ('%s  ·  %d tight'):format(said, tight) end
+				said = ('%s  ·  %d°/s'):format(said, math.floor(spun / airTime + 0.5))
 			end
 			f.line:SetText(said)
 			f.out:Play()
@@ -268,7 +266,7 @@ function M:Enable()
 				turned = turned - (turned > 0 and full or -full)
 				circles, combo = circles + 1, combo + 1
 				if combo == 1 then
-					start, airTime, groundTurn, tight = takeoff, 0, 0, 0
+					start, airTime, groundTurn, spun = takeoff, 0, 0, 0
 				elseif circles == 1 then
 					groundTurn = groundTurn + pendingTurn
 				end
@@ -290,16 +288,21 @@ function M:Enable()
 				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
 			end
 		elseif air then
+			local deg = (circles + math.abs(turned) * STRETCH / TAU) * 360
 			air, turned = false, 0
 			if circles > 0 then
+				local t = now - takeoff
 				landedAt, lastLand = now, now
-				airTime = airTime + now - takeoff
+				airTime, spun = airTime + t, spun + deg
 				groundFacing, pendingTurn = GetPlayerFacing(), 0
-				if now - takeoff < TIGHT then
-					tight = tight + 1
-					f.line:SetText(('|cffffd100tight!|r %.2fs'):format(now - takeoff))
+				local rate = math.floor(deg / t + 0.5)
+				if rate > S.bestTight then
+					S.bestTight = rate -- rules: ok our settings
+					f.line:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t))
 					PlaySound(SOUNDKIT.UI_EPICLOOT_TOAST)
 					spark(f, combo)
+				else
+					f.line:SetText(('%d°/s  ·  %.2fs'):format(rate, t))
 				end
 			elseif combo > 0 then
 				endCombo('missed')
