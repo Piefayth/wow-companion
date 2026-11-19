@@ -17,7 +17,8 @@
 -- moved, on every open, onto the slot that button holds now. Proxies are ours,
 -- so they move in a fight; anchoring a new button is wrapped by SecureHelper,
 -- so only out of one: a button first made in a fight (the first open since a
--- reload) has none, and that fight shows their bags as they are.
+-- reload) has none, and that fight shows their bags as they are, every
+-- proxy laid back on its own stop (layTheirs).
 --
 -- Run by Bags.lua once our window is built (WC.BagsSkin).
 
@@ -116,9 +117,18 @@ local function anchorNew()
 		end
 	end)
 end
--- every shown stop on its place in ours; false when one has none
+-- their bags shown as they are: every anchored stop's proxy goes back onto the
+-- stop itself, so the d-pad walks their layout, not our hidden one
+local function layTheirs()
+	for b, p in pairs(anchored) do
+		p:ClearAllPoints()
+		p:SetAllPoints(b)
+	end
+end
+-- every shown stop on its place in ours, and ours shown over theirs; when one
+-- has no place, theirs shown as they are; returns why
 local function lay()
-	local all = true
+	local all, why = true, nil
 	eachStop(function(b, item)
 		if not b:IsShown() or skipped[b] then return end
 		local p, ours = anchored[b], nil
@@ -129,28 +139,37 @@ local function lay()
 		elseif p == addSlots then
 			ours = f.addCell and f.addCell:IsShown() and f.addCell
 		end
-		if not (p and ours) then all = false return end
+		if not (p and ours) then
+			all, why = false, why or (p and "%s has no place in ours" or "%s was made in a fight"):format(b:GetDebugName())
+			return
+		end
 		p:ClearAllPoints()
 		p:SetAllPoints(ours)
 	end)
 	local a = blizz.AddSlotsButton
 	addSlots:SetShown(a and a:IsShown() and anchored[a] and f.addCell and f.addCell:IsShown() and true or false)
-	return all
-end
-
-local function opened()
+	if not all then layTheirs() end
 	if not blizz:IsShown() then return end
-	anchorNew()
-	if lay() then
+	if all then
 		hide:Play()
 		if not f:IsShown() then f:Show() end
 	else
 		show:Play()
 		if f:IsShown() then f:Hide() end
 	end
+	return why
+end
+
+local told -- the last why said, once per open
+local function opened()
+	if not blizz:IsShown() then return end
+	anchorNew()
+	local why = lay()
+	if why and told ~= why then told = why WC.Say("bags: shown as Blizzard's, since " .. why) end
 end
 local function closed()
 	if blizz:IsShown() then return end
+	told = nil
 	if f:IsShown() then f:Hide() end
 end
 -- anchored at once, so a button new this session carries its anchor when their
