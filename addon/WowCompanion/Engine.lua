@@ -17,7 +17,7 @@
 --   WC.AfterCombat(fn)               -- now, or when the fight ends
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
 --   WC.SetFocusButton(f, b), WC.SetVerticalNav(b, up, down), WC.ShowPanel(f),
---   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.IsFocused(f): the
+--   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
 -- Re-registering a name (a module step replacing its code) disables the old
@@ -224,6 +224,15 @@ do
 		if not m then return end
 		later(key("hidden", frame), function()
 			if not frame:IsShown() then m:FrameHidden(frame) end
+		end)
+	end
+	-- Give a shown popup the controller's focus, as Blizzard's role poll does;
+	-- in a fight, when the fight ends, if it is still shown.
+	function WC.PopupShown(frame)
+		local m = manager()
+		if not m then return end
+		later(key("popup", frame), function()
+			if frame:IsShown() then m:HandlePopupShown(frame) end
 		end)
 	end
 	-- The controller's focus leaves the game window it is on, which stays open

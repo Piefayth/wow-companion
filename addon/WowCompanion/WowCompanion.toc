@@ -16,6 +16,7 @@ Rows.lua
 SettingsPage.lua
 Tap.lua
 Board.lua
+Popups.lua
 Providers\Price.lua
 Providers\Nav.lua
 Providers\Gear.lua
