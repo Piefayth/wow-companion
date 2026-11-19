@@ -351,8 +351,15 @@ WC.Link.Handle("chat", function(inbox)
 	if focused and focused ~= activeEditBox() and focused.IsObjectType and focused:IsObjectType("EditBox")
 		and focused:IsVisible() then
 		local had = focused:GetText() or ""
-		focused:SetText(had == "" and text or (had .. " " .. text))
-		return ("%s holds %q"):format(tostring(focused:GetName() or "a text box"), focused:GetText())
+		local want = had == "" and text or (had .. " " .. text)
+		focused:SetText(want)
+		if focused:GetText() ~= want then
+			-- Blizzard locks some boxes against addon text (SetSecurityDisableSetText:
+			-- the Group Finder listing's title and description); only typing fills them
+			WC.Say("That box only takes typing; Blizzard locks it against addons. Said: " .. text)
+			return "refused by a locked box"
+		end
+		return ("%s holds %q"):format(tostring(focused:GetName() or "a text box"), want)
 	end
 	return chatLine(WC.ChatChannel.Line(text), text)
 end)
