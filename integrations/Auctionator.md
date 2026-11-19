@@ -8,8 +8,9 @@ Prices from the player's auction house scans, via
 `GetAuctionAgeByItemID` (days since seen). Nil means never scanned: ask them to
 open the auction house once. Source: AddOns/Auctionator/Source/API.
 
-Patched for Forever (addons.json lists the patches): the neutral auction house
-has its own prices. `Auctionator.Databases.faction` and `.neutral` (each with
+Patched for Forever (addons.json lists the patches): each auction house has its
+own prices, a book per faction (the character's) and one neutral book every
+faction shares. `Auctionator.Databases.faction` and `.neutral` (each with
 `:GetPrice(dbKey)`, dbKey the item ID as a string), `Auctionator.State.House`
 the one open ("faction" away from any); the API reads the house open. An
 Auctionator update drops the patch.
