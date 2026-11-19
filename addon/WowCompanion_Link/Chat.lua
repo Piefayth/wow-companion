@@ -78,7 +78,8 @@ do
 	frame:RegisterEvent("CHAT_MSG_WHISPER")
 	frame:RegisterEvent("CHAT_MSG_WHISPER_INFORM")
 	frame:SetScript("OnEvent", function(_, _, _, sender)
-		if type(sender) ~= "string" or sender == "" then return end
+		-- secret in a fight inside an instance: not ours to read
+		if type(sender) ~= "string" or issecretvalue(sender) or sender == "" then return end
 		for i = #talkedTo, 1, -1 do
 			if talkedTo[i] == sender then table.remove(talkedTo, i) end
 		end

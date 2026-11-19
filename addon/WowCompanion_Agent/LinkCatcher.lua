@@ -8,8 +8,10 @@ local EVENTS = { 'CHAT_MSG_GUILD', 'CHAT_MSG_OFFICER', 'CHAT_MSG_PARTY', 'CHAT_M
 -- recent chat, this session only, for the agent's live look (WCChatText)
 WCRecentChat = WCRecentChat or {}
 
+-- In a fight inside an instance, chat arrives as secret values (12.0's rules):
+-- an addon may not read them, so those lines and their links are not caught.
 local function heard(event, text, sender, _, channelName)
-  if type(text) ~= 'string' then return end
+  if type(text) ~= 'string' or issecretvalue(text) or issecretvalue(sender) or issecretvalue(channelName) then return end
   local where = event:gsub('CHAT_MSG_', ''):lower()
   if where == 'channel' and type(channelName) == 'string' and channelName ~= '' then where = channelName end
   local plainText = text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):gsub('|H[^|]*|h(.-)|h', '%1')
