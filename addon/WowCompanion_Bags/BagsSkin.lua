@@ -133,6 +133,13 @@ local function lay()
 		if not b:IsShown() or skipped[b] then return end
 		local p, ours = anchored[b], nil
 		if item then
+			-- a collapsed bag's buttons are dealt but left out of their layout
+			-- (UpdateItemLayout), as ours leaves them out: where theirs has them
+			local icon = GamepadBagBar and GamepadBagBar:GetBagButton(b:GetBagID())
+			if icon and icon.isCollapsed == true then
+				if p then p:ClearAllPoints() p:SetAllPoints(b) end
+				return
+			end
 			ours = f:SlotFor(b:GetBagID(), b:GetID())
 		elseif b:GetParent() == GamepadBagBar then
 			ours = f:BagIconFor(b)
