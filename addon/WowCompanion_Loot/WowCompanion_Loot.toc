@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: WoW Companion: Loot
+## Notes: Records what your kills, skinning, gathering and fishing give, per creature, node and zone, for the agents to read.
+## Dependencies: WowCompanion
+## SavedVariables: WowCompanionLootDB
+## Group: WowCompanion
+
+Loot.lua
