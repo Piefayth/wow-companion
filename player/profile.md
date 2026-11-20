@@ -131,3 +131,6 @@ none of this. When the player states a new preference or changes one, write it h
   hold up. Before any Polestar change, read upstream's open issues and pull
   requests on it (and why choices were made): the addon changes daily.
 - Installed addons the agent may use: see the request's `== integrations ==`.
+- **Farms are on top of questing, never instead of it** (2026-11-20): they
+  quest anyway, so "go quest" is never a farm answer. Quests count only where
+  they overlap a farm (the same mobs, or turn-ins on the farm's route).
