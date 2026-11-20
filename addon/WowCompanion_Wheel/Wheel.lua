@@ -345,11 +345,11 @@ end
 
 -- Rules fill themselves, out of combat, each time the wheel is rebuilt. Each
 -- takes bag items that have a Use: effect, once per item, in bag order:
---   "items"  everything usable from the bags but quest items and gear: food,
---            drink, potions, scrolls, the Hearthstone
+--   "items"  what a fight or its end uses: food, drink, potions, elixirs,
+--            flasks, scrolls, bandages, explosives
 --   "quest"  quest items only
 local RULES = {}
-local QUEST_CLASS, CONSUMABLE_CLASS = 12, 0
+local QUEST_CLASS = 12
 local function BagUsable(keep)
     local found, seen = {}, {}
     for bag = 0, 4 do
@@ -360,10 +360,10 @@ local function BagUsable(keep)
             if id and not seen[id] then
                 -- only what has a Use: effect; a quest item you only carry has
                 -- no spell and stays off
-                local classID = select(6, C_Item.GetItemInfoInstant(id))
+                local classID, subclassID = select(6, C_Item.GetItemInfoInstant(id))
                 local quest = C_Container.GetContainerItemQuestInfo(bag, index)
                 local isQuest = classID == QUEST_CLASS or (quest and (quest.isQuestItem or quest.questID)) and true or false
-                if C_Item.GetItemSpell(id) ~= nil and keep(isQuest, classID) then
+                if C_Item.GetItemSpell(id) ~= nil and keep(isQuest, classID, subclassID) then
                     seen[id] = true
                     found[#found + 1] = { item = id }
                 end
@@ -372,9 +372,16 @@ local function BagUsable(keep)
     end
     return found
 end
--- not only consumables: the Hearthstone is "miscellaneous" (15). Weapons (2)
--- and armour (4) with a Use: only work worn, so they stay off.
-function RULES.items() return BagUsable(function(isQuest, classID) return not isQuest and classID ~= 2 and classID ~= 4 end) end
+-- Consumable (0) by subclass: potion 1, elixir 2, flask 3, scroll 4, food and
+-- drink 5, bandage 7; and Trade Goods (7) explosives 2. Left out: "other"
+-- consumables (crates, clams, camp gear), item enhancements, the Hearthstone.
+local FIGHT = { [0] = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [7] = true },
+    [7] = { [2] = true } }
+function RULES.items()
+    return BagUsable(function(isQuest, classID, subclassID)
+        return not isQuest and FIGHT[classID] and FIGHT[classID][subclassID] or false
+    end)
+end
 function RULES.quest() return BagUsable(function(isQuest) return isQuest end) end
 
 -- a wheel's slots with every rule replaced by what it finds now, and for each
