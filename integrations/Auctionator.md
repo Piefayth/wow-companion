@@ -8,9 +8,9 @@ Prices from the player's auction house scans, via
 `GetAuctionAgeByItemID` (days since seen). Nil means never scanned: ask them to
 open the auction house once. Source: AddOns/Auctionator/Source/API.
 
-Whether Forever's neutral house is the faction house's market is unsettled
-(2026-11-19): one pair of Auctionator scans minutes apart matched on 3,297 of
-3,387 items, but the player buys things on one that the other lacks, and a
-guide says the faction houses are per faction with a 15% cut at the neutral
-ones. Settle it with live reads (C_AuctionHouse) of the same items at both
-houses before trusting either price book for the other.
+Forever's auction houses are separate markets (the player buys things at one
+the other lacks; the neutral houses take a 15% cut). Patched (2026-11-19): a
+price book per house, `PvE Horde` and `PvE Neutral` in the saved variables,
+picked by the auctioneer's faction as the house opens; `Auctionator.Database`
+and every API read are the house the player stands at, else the faction's.
+Unproven until a neutral scan leaves the faction book's day unchanged.
