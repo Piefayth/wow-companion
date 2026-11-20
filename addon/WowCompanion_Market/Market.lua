@@ -19,6 +19,11 @@ local STEP = 2000 -- listings read per frame
 
 local house       -- the house open now, named as Auctionator's books are
 local reading     -- a scan being read
+-- a scan asked for and not read yet: the list-update event fires again as the
+-- list's item data loads, the same list each time, so only the first after
+-- each ReplicateItems call is a scan
+local asked
+hooksecurefunc(C_AuctionHouse, "ReplicateItems", function() asked = true end)
 
 local function houseOf()
 	local mine = UnitFactionGroup("player")
@@ -80,9 +85,10 @@ f:SetScript("OnEvent", function(_, event)
 		house = houseOf()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		house = nil
-	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and house and not reading then
+	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
 		local total = C_AuctionHouse.GetNumReplicateItems()
 		if not total or total < 1 then return end
+		asked = nil
 		local taken = time()
 		local bands = {}
 		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
