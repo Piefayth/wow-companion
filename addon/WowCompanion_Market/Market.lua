@@ -56,7 +56,8 @@ local function read(scan, from, total)
 				end
 			end
 			local band = C_AuctionHouse.GetReplicateItemTimeLeft(i) or -1
-			local row = ("%d,%d,%d,%d"):format(count or 0, buyout or 0, band, o)
+			-- %d is a 32-bit int in the game's format: a buyout over 214,748 g overflows it
+			local row = ("%d,%.0f,%d,%d"):format(count or 0, buyout or 0, band, o)
 			items[itemID] = items[itemID] and (items[itemID] .. ";" .. row) or row
 			scan.n = scan.n + 1
 		end
