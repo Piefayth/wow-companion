@@ -217,6 +217,13 @@ local function read()
 						if not g then g = { n = 0, i = {} } m.g[kind] = g end
 						g.n = g.n + 1
 						addItems(g.i, e.items)
+						-- a corpse is skinnable only once nothing is left on it, so a
+						-- kill of ours skinned unopened was empty
+						if pending[guid] and not seen(guid, "loot") then
+							mark(guid, "loot")
+							m.e = m.e + 1
+						end
+						pending[guid] = nil
 					end
 				else
 					local o = d.nodes[id]
