@@ -159,8 +159,9 @@ Other game facts already worked out:
   sizes, skinning/herb/mine per creature, nodes, fishing per zone.
   `WowCompanion_LootText(npcID)` (nil: everything) is the text to read through
   the strip. Prefer it over any database for farm advice once it has kills.
-- Auction listings (WowCompanion_Market, since 2026-11-20): every full scan
-  (Auctionator's Full Scan) saves each listing per house (count, buyout, time
+- Auction listings (WowCompanion_Market, since 2026-11-20): every replicate scan
+  (Auctionator's Full Scan with its Advanced option Replicate Scan on; off, the
+  button runs a summary scan with no listings, and nothing is saved) saves each listing per house (count, buyout, time
   band, seller); the game keeps the last 2 per house, and the companion copies
   each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a save, so
   after a reload or logout). A listing gone between two scans of a house before

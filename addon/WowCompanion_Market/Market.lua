@@ -1,7 +1,8 @@
 -- Every listing of a full auction house scan, saved per house, so what sold can
 -- be worked out between two scans: a listing gone before it could expire was
--- bought or cancelled. Rides on whatever starts the scan (Auctionator's Full
--- Scan): it never asks the house for anything, it reads the list the game
+-- bought or cancelled. Rides on whatever starts a replicate scan (Auctionator's
+-- Full Scan with its Replicate Scan option on; its default summary scan hands
+-- over no listings): it never asks the house for anything, it reads the list the game
 -- hands over (C_AuctionHouse.GetReplicateItemInfo, as Auctionator reads it).
 --
 -- WowCompanionMarketDB.scans: the last KEEP per house, oldest first, each
