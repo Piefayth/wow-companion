@@ -162,8 +162,8 @@ Other game facts already worked out:
 - Auction listings (WowCompanion_Market, since 2026-11-20): every replicate scan
   (Auctionator's Full Scan with its Advanced option Replicate Scan on; off, the
   button runs a summary scan with no listings, and nothing is saved) saves each listing per house (count, buyout, time
-  band 1 short..4 very long; the seller only on the player's own, Forever sends
-  no other names); the game keeps the last 2 per house, and the companion copies
+  band 1 short..4 very long; the seller only on the player's own: the modern
+  auction house sends no other names); the game keeps the last 2 per house, and the companion copies
   each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a save, so
   after a reload or logout). A listing gone between two scans of a house before
   its time band could end was bought or cancelled: an estimate of what sells,
