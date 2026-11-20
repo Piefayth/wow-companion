@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: WoW Companion: Market
+## Notes: Saves every auction house listing at each full scan, so what sells can be worked out between scans.
+## Dependencies: WowCompanion
+## SavedVariables: WowCompanionMarketDB
+## Group: WowCompanion
+
+Market.lua

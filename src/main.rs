@@ -30,6 +30,7 @@ mod logfile;
 mod tray;
 mod watcher;
 mod backups;
+mod market;
 mod settings_page;
 mod runs;
 mod hook;

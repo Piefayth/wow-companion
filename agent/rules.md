@@ -154,6 +154,18 @@ Other game facts already worked out:
   step sets the character's list (`{}` clears it); the export shows it as
   `buffs watched`, and BuffGlow (WowCompanion_Buffs) lights the bar button that casts one,
   or opens a wheel holding one. Never add a proc or passive.
+- The player's own drop rates (WowCompanion_Loot, account wide, since
+  2026-11-19): kills, corpses opened or found empty, coin, items with stack
+  sizes, skinning/herb/mine per creature, nodes, fishing per zone.
+  `WowCompanion_LootText(npcID)` (nil: everything) is the text to read through
+  the strip. Prefer it over any database for farm advice once it has kills.
+- Auction listings (WowCompanion_Market, since 2026-11-20): every full scan
+  (Auctionator's Full Scan) saves each listing per house (count, buyout, time
+  band, seller); the game keeps the last 2 per house, and the companion copies
+  each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a save, so
+  after a reload or logout). A listing gone between two scans of a house before
+  its time band could end was bought or cancelled: an estimate of what sells,
+  always said as one.
 - Clearing a chat when the player asks: a `lua` step calling
   `WC.Companion.clear(slot)` ("" is Main, "l1", "r2"...; nil: the one in view)
   empties that conversation's lines from the window only; the agent keeps its

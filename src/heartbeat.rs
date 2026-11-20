@@ -80,13 +80,16 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
                 // the game now holds
                 crate::ledger::confirm(&addons);
                 saved = began;
-                // and copy the save, and say
-                // so in game if it looks like the addon's data was reset
+                // and copy the save, and say so in game if it looks like the
+                // addon's data was reset; and keep any new auction scan
                 for note in crate::backups::snapshot(&addons) {
                     println!("  {note}");
                     if note.starts_with("Your companion") {
                         let _ = crate::post(&addons, crate::message::Line::new("", "error", &note));
                     }
+                }
+                if let Some(note) = crate::market::keep(&addons) {
+                    println!("  {note}");
                 }
             }
             let (show, hide) = if on_a { (&a, &b) } else { (&b, &a) };

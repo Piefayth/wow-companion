@@ -1,0 +1,91 @@
+-- Every listing of a full auction house scan, saved per house, so what sold can
+-- be worked out between two scans: a listing gone before it could expire was
+-- bought or cancelled. Rides on whatever starts the scan (Auctionator's Full
+-- Scan): it never asks the house for anything, it reads the list the game
+-- hands over (C_AuctionHouse.GetReplicateItemInfo, as Auctionator reads it).
+--
+-- WowCompanionMarketDB.scans: the last KEEP per house, oldest first, each
+--   { id = "<house>@<time>", house, taken, n listings, bands = { [band] =
+--     its fewest seconds left }, owners = { names }, items = { [itemID] =
+--     "count,buyout,band,owner;..." } }   (owner an index into owners, 0 unknown)
+-- The PC copies each new one for good (src/market.rs, %LOCALAPPDATA%\
+-- wow-companion\market), so the game keeps only enough for one comparison.
+
+WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
+
+local KEEP = 2
+local STEP = 2000 -- listings read per frame
+
+local house       -- the house open now, named as Auctionator's books are
+local reading     -- a scan being read
+
+local function houseOf()
+	local mine = UnitFactionGroup("player")
+	local theirs = UnitExists("npc") and UnitFactionGroup("npc")
+	return GetRealmName() .. " " .. ((theirs == mine) and mine or "Neutral")
+end
+
+local function finish(scan)
+	local db = WowCompanionMarketDB
+	db.scans = db.scans or {}
+	table.insert(db.scans, scan)
+	local mine = 0
+	for i = #db.scans, 1, -1 do
+		if db.scans[i].house == scan.house then
+			mine = mine + 1
+			if mine > KEEP then table.remove(db.scans, i) end
+		end
+	end
+	WC.Say(("Market: saved %d listings at %s."):format(scan.n, scan.house))
+end
+
+local function read(scan, from, total)
+	local owners, ownerIndex, items = scan.owners, scan.ownerIndex, scan.items
+	local last = math.min(from + STEP, total) - 1
+	for i = from, last do
+		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
+		if itemID then
+			local o = 0
+			if type(owner) == "string" and owner ~= "" then
+				o = ownerIndex[owner]
+				if not o then
+					owners[#owners + 1] = owner
+					o = #owners
+					ownerIndex[owner] = o
+				end
+			end
+			local band = C_AuctionHouse.GetReplicateItemTimeLeft(i) or -1
+			local row = ("%d,%d,%d,%d"):format(count or 0, buyout or 0, band, o)
+			items[itemID] = items[itemID] and (items[itemID] .. ";" .. row) or row
+			scan.n = scan.n + 1
+		end
+	end
+	if last + 1 < total then
+		C_Timer.After(0, function() read(scan, last + 1, total) end)
+	else
+		scan.ownerIndex = nil
+		reading = nil
+		finish(scan)
+	end
+end
+
+local f = CreateFrame("Frame")
+f:RegisterEvent("AUCTION_HOUSE_SHOW")
+f:RegisterEvent("AUCTION_HOUSE_CLOSED")
+f:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
+f:SetScript("OnEvent", function(_, event)
+	if event == "AUCTION_HOUSE_SHOW" then
+		house = houseOf()
+	elseif event == "AUCTION_HOUSE_CLOSED" then
+		house = nil
+	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and house and not reading then
+		local total = C_AuctionHouse.GetNumReplicateItems()
+		if not total or total < 1 then return end
+		local taken = time()
+		local bands = {}
+		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
+		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
+			owners = {}, ownerIndex = {}, items = {} }
+		read(reading, 0, total)
+	end
+end)
