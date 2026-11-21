@@ -1,5 +1,5 @@
 -- Trial, round 2 of the four-way wheel: six looks at true size with real icons,
--- one piece lit on each. Shown after a reload; moving or a fight puts it away.
+-- one piece lit on each. Shown at each load; moving or a fight puts it away.
 local M = WC.Module("Ring4Trial", {})
 
 local LOOKS = { "Shield", "ShieldHub", "Bound", "Spoked", "WideHub", "Soft" }
@@ -48,7 +48,7 @@ function M:Enable()
 		sheet:Hide()
 		for i, name in ipairs(LOOKS) do wheel(sheet, i, name) end
 	end
-	self:Event("PLAYER_ENTERING_WORLD", function() sheet:Show() end)
+	sheet:SetShown(not InCombatLockdown())
 	self:Event("PLAYER_STARTED_MOVING", function() sheet:Hide() end)
 	self:Event("PLAYER_REGEN_DISABLED", function() sheet:Hide() end)
 end
