@@ -184,3 +184,7 @@ Not done yet: world map pins, labels, clearing a pin automatically on arrival.
   `pcall` reports it failing in a fight. `MouselookStop()` / `MouselookStart()`
   free and return the cursor, out of combat and in, without error. So a cursor
   cannot carry the stick's angle to secure code in a fight.
+
+## Targeting enemies from a button (measured 2026-11-20, build 71037)
+
+Addons cannot target nameplates. With a live attackable enemy on `nameplate1`, `UnitExists` and `UnitCanAttack` are true, but `[@nameplate1,exists]` is false and `/target nameplate1` from a press did nothing. `[@softenemy,exists]` does work. Secure snippets have no `UnitName`, `UnitGUID` or `UnitIsUnit`, so they cannot remember an enemy: one focus is all there is. Nameplates have no click of their own (hit testing is in C++).
