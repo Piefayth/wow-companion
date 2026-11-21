@@ -10,12 +10,10 @@
 -- The combo heats up to HOT: bigger, faster sparks, a whiter tint, and embers
 -- rising off the ring from x3.
 -- A clean run stays in the air and turns only there (the player: you steer by
--- overturning in the air): under the ring a live meter shows the combo's share
--- of time in the air since its first takeoff and the degrees turned on the
--- ground between its jumps. Air drains red while on the ground; a ground turn
--- flashes red with a buzz, once a gap. At the end the meter keeps the combo's
--- own, up to its last scoring landing. Each takeoff in a combo says the gap
--- it left: its time on the ground and degrees turned there, red when any,
+-- overturning in the air): a ground turn buzzes, once a gap. The combo's totals
+-- (its share of time in the air, degrees turned on the ground, up to its last
+-- scoring landing) show only in its summary. Each takeoff in a combo says the
+-- gap it left: its time on the ground and degrees turned there, red when any,
 -- judged the way DDR judges a step (the player): the best word both the time
 -- and the turn reach, from JUDGES, popped in big; a missed jump is Miss. The
 -- combo's end counts its words.
@@ -23,6 +21,8 @@
 -- degrees per second in the air and its time, so a short jump and a long one
 -- are measured alike (the player). Beating the best ever is "tight!", a chime
 -- and a spark; the combo's summary gives its own over all its air time.
+-- The jump's numbers (f.meter) and the gap's (f.line) have a line each, so a
+-- frame-perfect next jump cannot wipe the numbers its landing just showed.
 -- Smoothness is how even the turn was while turning (the player): the jump's
 -- turn rate in SLICE-long slices, from the first slice that turned to the last,
 -- is 100% less its spread over its mean (slices weighted by their time). The
@@ -256,16 +256,11 @@ function M:Enable()
 		end
 		return math.max(0, 1 - math.sqrt(var / t) / mean)
 	end
-	-- the last ground turn, and whether this gap has buzzed yet
-	local hurt, stung = 0, false
+	-- whether this gap has buzzed yet
+	local stung = false
 	local GOOD = ('|cff%02x%02x%02x'):format(LIT[1] * 255, LIT[2] * 255, LIT[3] * 255)
 	local BAD = '|cffff4030'
 	local BUZZ = SOUNDKIT and SOUNDKIT.UI_GARRISON_ARCHITECT_TABLE_BUILDING_PLACEMENT_ERROR
-
-	local function meter(airShare, ground, draining, sore)
-		f.meter:SetText(('%sair %d%%|r  ·  %s%d° ground|r'):format(draining and BAD or GOOD,
-			math.floor(100 * airShare + 0.5), sore and BAD or GOOD, math.floor(ground + 0.5)))
-	end
 
 	-- the combo's words, counted
 	local tally = {}
@@ -290,7 +285,8 @@ function M:Enable()
 			ring(f, 0, 0)
 			local said = record and '|cffffd100best!|r' or why
 			if combo >= 2 and lastLand and lastLand > start then
-				meter(airTime / (lastLand - start), groundTurn, false, false)
+				f.meter:SetText(('%sair %d%%  ·  %d° ground|r'):format(GOOD,
+					math.floor(100 * airTime / (lastLand - start) + 0.5), math.floor(groundTurn + 0.5)))
 				said = ('%s  ·  %d°/s  ·  smooth %d%%'):format(said, math.floor(spun / airTime + 0.5),
 					math.floor(100 * smoothSum / airTime + 0.5))
 				local words = {}
@@ -298,8 +294,6 @@ function M:Enable()
 					if tally[j[1]] then words[#words + 1] = ('%d %s'):format(tally[j[1]], j[1]) end
 				end
 				if #words > 0 then said = said .. '\n' .. table.concat(words, '  ·  ') end
-			else
-				f.meter:SetText('')
 			end
 			f.line:SetText(said)
 			f.out:Play()
@@ -350,11 +344,11 @@ function M:Enable()
 			local feel = ('  ·  smooth %d%%'):format(math.floor(100 * smooth + 0.5))
 			if rate > S.bestTight then
 				S.bestTight = rate -- rules: ok our settings
-				f.line:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t) .. feel)
+				f.meter:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t) .. feel)
 				PlaySound(SOUNDKIT.UI_EPICLOOT_TOAST)
 				spark(f, combo)
 			else
-				f.line:SetText(('%d°/s  ·  %.2fs'):format(rate, t) .. feel)
+				f.meter:SetText(('%d°/s  ·  %.2fs'):format(rate, t) .. feel)
 			end
 		elseif combo > 0 then
 			judge(MISS)
@@ -459,16 +453,10 @@ function M:Enable()
 				if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
 				pendingTurn, groundFacing = pendingTurn + math.abs(d) * 360 / TAU, facing
 				if d ~= 0 then
-					hurt = now
 					if not stung and BUZZ then PlaySound(BUZZ) end
 					stung = true
 				end
 			end
-		end
-		if combo > 0 then
-			local inAir = air and now - takeoff or 0
-			meter((airTime + inAir) / math.max(now - start, 0.01), groundTurn + pendingTurn,
-				not air, now - hurt < 0.4)
 		end
 	end)
 	self.driver = driver
