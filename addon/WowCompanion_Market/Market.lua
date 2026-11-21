@@ -17,7 +17,7 @@ WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
 local KEEP = 2
 local STEP = 2000 -- listings read per frame
 
-local house       -- the house open now, named as Auctionator's books are
+local house       -- the house open now, the player's faction, or "Neutral"
 local reading     -- a scan being read
 -- a scan asked for and not read yet: the list-update event fires again as the
 -- list's item data loads, the same list each time, so only the first after
@@ -28,7 +28,7 @@ hooksecurefunc(C_AuctionHouse, "ReplicateItems", function() asked = true end)
 local function houseOf()
 	local mine = UnitFactionGroup("player")
 	local theirs = UnitExists("npc") and UnitFactionGroup("npc")
-	return GetRealmName() .. " " .. ((theirs == mine) and mine or "Neutral")
+	return theirs == mine and mine or "Neutral"
 end
 
 local function finish(scan)
