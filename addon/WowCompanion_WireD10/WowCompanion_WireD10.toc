@@ -1,0 +1,5 @@
+## Interface: 16001
+## Title: WoW Companion wire trial bit
+## LoadOnDemand: 1
+## Group: WowCompanion_WireD10
+## Category: WoW Companion: wire trial

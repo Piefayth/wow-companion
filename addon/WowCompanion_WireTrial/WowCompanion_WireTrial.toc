@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: WoW Companion: wire trial
+## Notes: A trial (removed after): measures a channel carried by addon enable states, beside ours.
+## SavedVariables: WowCompanionWireTrialDB
+## Group: WowCompanion
+
+WireTrial.lua
