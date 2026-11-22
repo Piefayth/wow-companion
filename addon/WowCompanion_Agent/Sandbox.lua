@@ -270,6 +270,16 @@ local function results(...)
 	return table.concat(parts, ", ")
 end
 
+-- A live read from the PC (src/strip.rs `tagged`: its code opens its strip with
+-- "WCREQ <id>\n"): what keeps it from answering goes back on that strip at once,
+-- so the PC is not left to wait out its whole timeout on "nothing seen" (49 of
+-- 572 reads, 2026-11-22).
+local function tellRead(code, text)
+	local id = code:match('"WCREQ (%d+)\\n')
+	local strip = WowCompanion_Strip
+	if id and strip and strip.Send then strip.Send("WCREQ " .. id .. "\n" .. text) end
+end
+
 -- Run one chunk. Returns the outcome line. With `before` (a taint scan taken
 -- just now), a moment later it scans again and reports any taint the chunk
 -- caused. Everything lands in the window and in WowCompanionAgentDB.runs, which
@@ -278,6 +288,7 @@ local function runCode(label, code, before)
 	local chunk, syntax = loadstring(code, "=" .. label)
 	if not chunk then
 		remember("probe", ("%s did not compile: %s"):format(label, tostring(syntax)))
+		tellRead(code, "LUA SYNTAX ERROR: " .. tostring(syntax))
 		return "syntax error: " .. tostring(syntax)
 	end
 	local output = {}
@@ -286,6 +297,7 @@ local function runCode(label, code, before)
 		return okay, okay and results(...) or tostring((...))
 	end)(pcall(chunk))
 	output.done = true
+	if not ok then tellRead(code, "LUA ERROR: " .. outcome) end
 	local line = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
 		or ("failed: " .. outcome)
 	for _, printed in ipairs(output) do
@@ -352,7 +364,11 @@ local function runMeasured(label, code)
 		end
 		go()
 	end)
-	return InCombatLockdown() and "runs when the fight ends" or "runs after a taint scan of a second or two"
+	if InCombatLockdown() then
+		tellRead(code, "WAITING: the player is in a fight; this runs when it ends (read again then)")
+		return "runs when the fight ends"
+	end
+	return "runs after a taint scan of a second or two"
 end
 
 function handlers.lua(inbox)
