@@ -116,7 +116,9 @@ end)
 WCWireTrial = {
 	-- "burst": the next value as soon as the echo comes; "slow": one a second
 	Start = function(how, seconds)
-		me = UnitName("player")
+		-- the character as the game files it: a name alone (Forever gives only the
+		-- first) matches no character, and nothing is written
+		me = UnitGUID("player")
 		mode, count, sentValue, pollAt = how, 0, nil, 0
 		nextSendAt = GetTimePreciseSec()
 		stopAt = seconds and nextSendAt + seconds or nil

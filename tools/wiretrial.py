@@ -1,7 +1,7 @@
 """Trial (2026-11-22, removed after): the PC half of addon/WowCompanion_WireTrial.
 
 Watches every character's AddOns.txt; when the game's WowCompanion_WireU01..16
-lines hold a valid value (12-bit counter, 4-bit check), writes the same value
+lines (absent = on, the default) hold a valid value (12-bit counter, 4-bit check), writes the same value
 into WowCompanion_WireD01..16 of that file (beside, renamed over), which the game
 rereads with C_AddOns.ResetAddOns(). The file is backed up before the first
 write. Logs each echo to %LOCALAPPDATA%\\wow-companion\\wiretrial.log.
@@ -24,10 +24,9 @@ def bits(text, prefix):
         name, _, state = line.partition(":")
         if name.startswith(prefix):
             states[name] = state.strip()
+    # the game writes only what differs from the default, and the bits are on by default
     names = [f"{prefix}{i:02d}" for i in range(1, BITS + 1)]
-    if not all(n in states for n in names):
-        return None
-    return sum(1 << i for i, n in enumerate(names) if states[n] == "enabled")
+    return sum(1 << i for i, n in enumerate(names) if states.get(n, "enabled") == "enabled")
 
 
 def echo(path, text, value, log):
