@@ -1,5 +1,5 @@
 -- The nav capability (see Engine.lua, Capabilities): aim(map, x, y, label),
--- nearest(kind, line), clear(). x and y are the 0-100 map coordinates players quote.
+-- nearest(kind, line), find{...}, eta(map, x, y), clear(). x and y are the 0-100 map coordinates players quote.
 
 -- Built in: positions from the game alone (aiming is a pins addon's or
 -- Polestar's).
@@ -55,6 +55,105 @@ WC.Provide("nav", "Polestar", {
 		if not (N and N.API and N.API.Estimate) then return nil end
 		local ok, seconds = pcall(N.API.Estimate, nil, nil, nil, map, x / 100, y / 100)
 		if ok and type(seconds) == "number" then return seconds end
+	end,
+	-- find{ kind = "npc"|"object"|"quest", name =, title =, role =, zone =, any =, max = }
+	-- -> places, nearest first; each { kind, id, name, title, map, zone, x, y, yards, seconds }.
+	-- Every field given must hold, as a plain case-insensitive part of the NPC's
+	-- name, its title ("Wolf Riding Instructor"), one of its roles ("trainer",
+	-- "banker", "trainer:165", "class:DRUID") or the spawn's zone name. A quest's
+	-- places are where it starts. The other faction's NPCs are left out unless
+	-- `any`. Polestar.Codex, decoded on first use: a title or role search with no
+	-- name decodes every NPC once (about a third of a second).
+	find = function(q)
+		local C = Polestar and Polestar.Codex
+		if not (C and C.Load and C.Each and C.Npc) then return nil, "no Polestar.Codex" end
+		local ok, places = pcall(function()
+			C.Load()
+			local function has(text, part) return part == nil or (text or ""):lower():find(part:lower(), 1, true) ~= nil end
+			local other = UnitFactionGroup("player") == "Horde" and "A" or "H"
+			local zones, out = {}, {}
+			local function zoneName(map)
+				if zones[map] == nil then
+					local info = C_Map.GetMapInfo(map)
+					zones[map] = info and info.name or tostring(map)
+				end
+				return zones[map]
+			end
+			local function add(kind, id, name, title, rec)
+				if not rec or (rec.faction == other and not q.any) then return end
+				for _, s in ipairs(rec.spawns or {}) do
+					if s.map and has(zoneName(s.map), q.zone) then
+						out[#out + 1] = { kind = kind, id = id, name = name, title = title, map = s.map,
+							zone = zoneName(s.map), x = s.x, y = s.y, f = s.f }
+					end
+				end
+			end
+			local kind = q.kind or "npc"
+			if kind == "quest" then
+				C.Each("quest", function(id, name)
+					if has(name, q.name) then
+						local rec = C.Quest(id)
+						local start = rec and rec.start or {}
+						for _, npc in ipairs(start.npc or {}) do
+							local r = C.Npc(npc)
+							if r then add("npc", npc, r.name, "starts " .. name, r) end
+						end
+						for _, object in ipairs(start.object or {}) do
+							local r = C.Object(object)
+							if r then add("object", object, r.name, "starts " .. name, r) end
+						end
+						-- an item that starts it has no place of its own: its sources are .Item(id)'s
+						for _, item in ipairs(start.item or {}) do
+							out[#out + 1] = { kind = "item", id = item, name = C.Name("item", item), title = "starts " .. name }
+						end
+					end
+				end)
+			else
+				local decode = kind == "object" and C.Object or C.Npc
+				C.Each(kind, function(id, name)
+					if not has(name, q.name) then return end
+					local rec = decode(id)
+					if not (rec and has(rec.subName, q.title)) then return end
+					if q.role then
+						local held = false
+						for _, role in ipairs(rec.roles or {}) do held = held or has(role, q.role) end
+						if not held then return end
+					end
+					add(kind, id, name, rec.subName, rec)
+				end)
+			end
+			-- nearest first: in a straight line from here, on this continent before
+			-- any other (the route planner answers only a few a frame); each NPC or
+			-- object once, at its nearest spawn; travel seconds for those shown, where
+			-- the planner answers this frame
+			local P = Polestar.Compat
+			local hc, hx, hy
+			if P and P.GetPlayerWorldPosition then hc, hx, hy = P.GetPlayerWorldPosition() end
+			for _, place in ipairs(out) do
+				local c, a, b
+				if place.map and P and P.MapToWorld then c, a, b = P.MapToWorld(place.map, place.x, place.y, place.f) end
+				place.yards = c and hc and c == hc and math.sqrt((a - hx) ^ 2 + (b - hy) ^ 2) or nil
+				place.far = place.yards == nil and (c and 1 or 2) or 0
+				place.f = nil
+			end
+			table.sort(out, function(a, b)
+				if a.far ~= b.far then return a.far < b.far end
+				return (a.yards or 0) < (b.yards or 0)
+			end)
+			local nav, seen, places = WC.Use("nav"), {}, {}
+			for _, place in ipairs(out) do
+				local key = place.kind .. place.id .. (place.title or "")
+				if not seen[key] and #places < (q.max or 8) then
+					seen[key] = true
+					place.far = nil
+					place.seconds = place.map and nav and nav.eta and nav.eta(place.map, place.x, place.y)
+					places[#places + 1] = place
+				end
+			end
+			return places
+		end)
+		if ok then return places end
+		return nil, tostring(places)
 	end,
 	-- Polestar's own frames (its Era maps, f = "e") for points from its data
 	world = function(map, x, y, f)

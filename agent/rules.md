@@ -85,6 +85,13 @@ Other things of ours agent code can call (all globals):
   without. Also
   `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place})`, `.List()`; the export's
   `== errands ==` lists them. Pins go through `WC.Use('pins').set(layer, points)`.
+- **A place by name, title or role is one call** ("take me to the riding trainer",
+  the bank, a weapon master, where a quest starts): `WC.Use('nav').find{ name=,
+  title=, role=, zone=, kind='npc'|'object'|'quest' }` in a `lua` step read back
+  through the strip, then `aim` the one meant, in the same answer. Fields are plain
+  parts of the name, the title ("Riding Instructor"), a role ("banker",
+  "trainer:165") or the zone; places come nearest first, each NPC once. Never
+  search Polestar's files or code for this.
 - `WowCompanion_SetFont(name)`: the interface font, live (Fonts.lua; the Tools tab
   has its dropdown and a text size slider, `WC.Fonts.SetScale(k)`). Names in `WC.Fonts.list`; `Default` restores Blizzard's.
 Other addons are integrations, used only when installed. The request's
