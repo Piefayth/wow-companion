@@ -271,18 +271,16 @@ pub(crate) fn run_queued(addons: &Path, slot: &str, lead: u64) -> Option<String>
 /// page's `bind` and `set` (src/settings_page.rs). `session` finds a
 /// conversation's session.
 pub(crate) fn watch_commands(addons: &Path, session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>) {
-    crate::strip::serve(|line| {
-        if line.starts_with("WCCMD") {
-            crate::audit::note("cmd", "", &line);
+    // the game shows one strip at a time and draws the next once this one is
+    // read (Strip.lua), so every strip is answered at once
+    let ack = |key: &str| {
+        if let Err(err) = crate::send(addons, &crate::message::Msg::new("read").text("key", key)) {
+            eprintln!("  strip {key}: the read was not delivered: {err}");
         }
+    };
+    crate::strip::serve(ack, |line| {
+        crate::audit::note("cmd", "", &line);
         let words: Vec<&str> = line.split_whitespace().collect();
-        // the game shows one command at a time and draws the next once this one
-        // is read (Strip.lua), so every command is answered at once
-        if let ["WCCMD", nonce, ..] = words.as_slice() {
-            if let Err(err) = crate::send(addons, &crate::message::Msg::new("read").text("nonce", nonce)) {
-                eprintln!("  command {nonce}: the read was not delivered: {err}");
-            }
-        }
         let main = |slot: &str| if slot == "main" { String::new() } else { slot.to_string() };
         match words.as_slice() {
             ["WCCMD", _nonce, verb @ ("cancel" | "now"), slot, req, ..] => {

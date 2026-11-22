@@ -348,25 +348,58 @@ local function enqueue(job)
 	pump()
 end
 
--- a chunk from an agent: scanned before, run in its conversation, scanned after.
--- Agent code never runs in a fight: one sent in a fight waits for its end (it
--- was refused, and a module stayed old until a reload, 2026-11-18)
+-- What keeps agent code from running now: a fight (it was refused, and a module
+-- stayed old until a reload, 2026-11-18), or a restriction of the game's, which
+-- outlasts the fight: values come back secret (five reads failed so out of combat
+-- lockdown, 2026-11-22). Chat's restricts only addon messages.
+local function held()
+	if InCombatLockdown() then return "the player is in a fight" end
+	local active, types = C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive, Enum.AddOnRestrictionType
+	if active and types then
+		for name, value in pairs(types) do
+			if name ~= "Chat" and active(value) then return "the game's " .. name .. " restriction is on" end
+		end
+	end
+end
+local waiting = {}
+local waker = CreateFrame("Frame")
+waker:RegisterEvent("PLAYER_REGEN_ENABLED")
+pcall(waker.RegisterEvent, waker, "ADDON_RESTRICTION_STATE_CHANGED")
+waker:SetScript("OnEvent", function()
+	-- a restriction reads as off during its event's dispatch: asked after it
+	C_Timer.After(0, function()
+		if #waiting == 0 or held() then return end
+		local ready = waiting
+		waiting = {}
+		for _, fn in ipairs(ready) do
+			local ok, err = pcall(fn)
+			if not ok then geterrorhandler()(err) end
+		end
+	end)
+end)
+local function whenFree(fn)
+	if held() then waiting[#waiting + 1] = fn else fn() end
+end
+
+-- a chunk from an agent: scanned before, run in its conversation, scanned after;
+-- never while held (one sent then waits)
 local function runMeasured(label, code)
 	local slot = WC.Link.Current()
 	enqueue(function(done)
 		local function go()
-			if InCombatLockdown() then return WC.AfterCombat(go) end
+			if held() then return whenFree(go) end
 			taintScan(function(before)
-				if InCombatLockdown() then return WC.AfterCombat(go) end
+				if held() then return whenFree(go) end
 				WC.Link.As(slot, runCode, label, code, before)
 				done()
 			end)
 		end
 		go()
 	end)
-	if InCombatLockdown() then
-		tellRead(code, "WAITING: the player is in a fight; this runs when it ends (read again then)")
-		return "runs when the fight ends"
+	local why = held()
+	if why then
+		tellRead(code, "WAITING: " .. why .. "; this runs when it ends (read again then)")
+		return "waits, " .. why
 	end
 	return "runs after a taint scan of a second or two"
 end

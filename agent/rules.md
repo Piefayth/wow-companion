@@ -117,16 +117,18 @@ out file's name works), add a `lua` step that builds a text and calls
 30 s), and before you answer start a detached reader, the companion's own (no
 Python), so it outlives your turn: in PowerShell, `Start-Process -WindowStyle
 Hidden -FilePath $env:WOW_COMPANION_EXE -ArgumentList
-'strip','--watch','240','<out file>','<id>'`. It takes only the strip opening
-with that id (an earlier read's strip stays up for seconds) and writes the text
-after it.
+'strip','--watch','240','<out file>','<id>'`. The game shows one strip at a time
+and queues the rest, and the companion files each read's text by its id, so the
+reader writes the text after the id whenever it comes.
 Add `'--then','<your conversation>'` (main, l1, l2, r1, r2 or quick, from the [..]
 mark on the request; none is main): when the text lands in the out file you are
 asked to carry on by yourself, so finish the job then; never ask the player to
 prompt you. Within your turn, `& $env:WOW_COMPANION_EXE strip --send '<lua>'
 [seconds]` runs Lua that calls WowCompanion_Strip.Send and prints what it drew
 (the running companion puts it through its channel and adds the read's id
-to every Send the Lua makes, a timer's too; out of combat only).
+to every Send the Lua makes, a timer's too). Agent Lua waits out a fight and the
+game's restrictions after it; a read sent then, or whose Lua fails, says so at
+once (WAITING, LUA ERROR) instead of timing out.
 Chat as it is now (what was said, who posted a link): `& $env:WOW_COMPANION_EXE
 strip --chat` prints the last 40 lines and the profession links caught (n for
 WCOpenTradeLink(n)), or why it could not; read it when the request needs it.
