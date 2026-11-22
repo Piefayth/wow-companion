@@ -152,6 +152,7 @@ fn main() {
         // the agents' detached reader (src/strip.rs)
         [command, rest @ ..] if command == "strip" => strip::command(rest),
         [command, what] if command == "hook" && what == "background" => hook::background(),
+        [command, what] if command == "hook" && what == "fetch" => hook::fetch(),
         [command] if command == "pads" => pad::list(),
         [command] if command == "buzz" => match Settings::load().get("pad") {
             Some(id) => pad::buzz(id),

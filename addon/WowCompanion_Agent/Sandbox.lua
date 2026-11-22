@@ -270,12 +270,12 @@ local function results(...)
 	return table.concat(parts, ", ")
 end
 
--- A live read from the PC (src/strip.rs `tagged`: its code opens its strip with
--- "WCREQ <id>\n"): what keeps it from answering goes back on that strip at once,
--- so the PC is not left to wait out its whole timeout on "nothing seen" (49 of
--- 572 reads, 2026-11-22).
+-- A live read (its code opens its strip with "WCREQ <id>\n": src/strip.rs
+-- `tagged`, or an agent's own tag for a detached `strip --watch`): what keeps it
+-- from answering goes back on that strip at once, so the PC is not left to wait
+-- out its whole timeout on "nothing seen" (49 of 572 reads, 2026-11-22).
 local function tellRead(code, text)
-	local id = code:match('"WCREQ (%d+)\\n')
+	local id = code:match("WCREQ ([%w_%-%.]+)\\n")
 	local strip = WowCompanion_Strip
 	if id and strip and strip.Send then strip.Send("WCREQ " .. id .. "\n" .. text) end
 end

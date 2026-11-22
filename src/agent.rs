@@ -295,7 +295,7 @@ impl Session {
         // the companion's own exe, for the strip reader the rules have the agent
         // start: this running copy, so a reader never locks the build itself
         if let Ok(exe) = std::env::current_exe() {
-            // nothing started in the background: it would die with the turn (hook.rs)
+            // hook.rs: nothing started in the background, no fetch of a silent site
             claude.arg("--settings").arg(crate::hook::settings(&exe));
             claude.env("WOW_COMPANION_EXE", exe);
         }
