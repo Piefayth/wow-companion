@@ -367,7 +367,9 @@ itself is running you, so never kill it: that has wedged the player's headset.
 It runs from a copy, so `cargo build` works while it runs; to move it onto the new
 build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even
 while you work: you keep running, the new copy delivers your answer, and the
-conversation carries over.
+conversation carries over. A web page that timed out is never fetched again in the
+same request: each try waits a full minute (two tries of one hung site were 120 s
+of a 208 s answer); take another source.
 
 The player watches you work: each shell command's `description` is shown in the
 game as "running: <description>" while you run it, and a command without one
