@@ -818,4 +818,6 @@ the game reading only), answers judged blind against the original and the
 player's next message. Scores of 66: low 50, medium 56, high 56. Median time: low
 46 s, medium 48 s, high 86 s. Main runs at medium, named on the command line.
 The longest replays waited on web pages: a hung site took the full 60 s WebFetch
-timeout, twice, 120 s of a 208 s answer (the rules now say never to retry one).
+timeout, twice, 120 s of a 208 s answer. WebFetch has no setting for it, so a
+hook (`hook fetch`, src/hook.rs) asks the site for a first byte first and refuses
+the fetch when none comes in 10 s.
