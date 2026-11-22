@@ -1,34 +1,40 @@
 -- Spin tricks (the player, 2026-11-18): turning while airborne out of combat is
--- scored. Every full circle in the air adds one to the combo, stamped down big
--- over the ring the moment it completes, with a chime and a spark. Landing confirms nothing:
+-- scored. Every full circle in the air stamps this jump's degrees to the right
+-- of the character, with a chime; the landing sucks them whole into the combo
+-- beside them, which bursts in their colour as they arrive (its only sparks)
+-- and counts up through them, each
+-- step a visible bump ("720 x1" ticks x2, x3).
+-- Landing confirms nothing:
 -- the combo goes on while each next jump, taken off within COMBO_GAP seconds of
--- landing, makes at least one circle; it ends timed out, missed (a jump with no
--- circle) or in combat, saying so under it.
--- A ring of pips fills continuously with the circle under way, the way they turn, this jump's
--- degrees counting live in its middle (from 0 each jump). A completed circle is
--- banked: the next may turn either way (left then right is 720, not 0).
--- The combo heats up to HOT: bigger, faster sparks, a whiter tint, and embers
--- rising off the ring from x3.
--- A clean run stays in the air and turns only there (the player: you steer by
--- overturning in the air): a ground turn buzzes, once a gap. The combo's totals
--- (its share of time in the air, degrees turned on the ground, up to its last
--- scoring landing) show only in its summary. Each takeoff in a combo says the
--- gap it left: its time on the ground and degrees turned there, red when any,
--- judged the way DDR judges a step (the player): the best word both the time
--- and the turn reach, from JUDGES, popped in big; a missed jump is Miss. The
--- combo's end counts its words.
+-- landing, makes at least one circle. No jump in time or a jump with no circle is a
+-- Miss; under it on the same diagonal, "no jump" or the degrees that jump did turn.
+-- Combat ends the combo, saying so.
+-- A completed circle is banked: the next may turn either way
+-- (left then right is 720, not 0).
+-- The combo heats up to HOT: its count grows, bumps harder and climbs COMBO_COLORS,
+-- bronze to white gold, its bursts grow, and at HOT it shimmers. The degrees
+-- are never its colours: each circle of the jump makes them bigger, stamps them
+-- harder and moves them along DEG_COLORS, cold to hot; past the last they shimmer.
+-- Each takeoff judges the landing before it by the time on
+-- the ground, the way DDR judges a step (the player): the best word that time
+-- reaches, from JUDGES, the time beneath, until the next. A Miss
+-- is the combo breaking: its count reddens, swells, and flies up tilting to stay
+-- above the Miss that stamps diagonally beneath it ("x15 / Miss / 212°"), on a
+-- frame of its own so jumping again cannot wipe it; the first circle of a new
+-- combo fades it at once. Turning on the ground is free (2026-11-20).
 -- Tightness is how fast a jump spins: every scoring jump lands showing its
--- degrees per second in the air and its time, so a short jump and a long one
--- are measured alike (the player). Beating the best ever is "tight!", a chime
--- and a spark; the combo's summary gives its own over all its air time.
--- The jump's numbers (f.meter) and the gap's (f.line) have a line each, so a
+-- degrees per second in the air and its time,
+-- so a short jump and a long one are measured alike (the player). Beating the best ever is "tight!" and a
+-- chime.
+-- The jump's numbers (f.meter) and the gap's (f.judge, f.line) have a line each, so a
 -- frame-perfect next jump cannot wipe the numbers its landing just showed.
--- Smoothness is how even the turn was while turning (the player): the jump's
--- turn rate in SLICE-long slices, from the first slice that turned to the last,
--- is 100% less its spread over its mean (slices weighted by their time). The
--- slices even out the game's facing, which moves in bursts frame to frame; still
--- air before and after the turning is not counted. Shown with each landing; the
--- combo's summary gives its own, weighted by air time.
+-- Smoothness is a picture (the player, 2026-11-20): each landing draws the jump,
+-- takeoff to landing left to right, as beads on a vine: the speed of the turn,
+-- relative to the jump's own average, which is the vine. A bead rises for faster
+-- and sinks for slower, full height at double the average or at a stop, and only
+-- faster reddens, so a steady spin is a calm bronze line. Each bead's speed is
+-- over PACE_SPAN slices of the air, so the game's facing moving in bursts frame
+-- to frame costs nothing.
 -- A landing is a frame with IsFalling false, or the jump key pressed on the
 -- ground while it never read false (a frame-perfect hop).
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
@@ -36,72 +42,91 @@ local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
 local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0, bestTight = 0 })
 
-local COMBO_GAP = 1.5
--- the gap's windows: time on the ground (DDR's own timing windows, seconds)
--- and degrees turned there; the first a gap fits both of is its word
+local COMBO_GAP = 0.5
+-- the gap's windows: time on the ground in seconds (DDR's, with Marvelous
+-- tightened by the player); the first it fits is its word
 local JUDGES = {
-	{ 'Marvelous', 0.017, 0, { 1, 0.97, 0.85 } },
-	{ 'Perfect', 0.033, 1, { 1, 0.82, 0.2 } },
-	{ 'Great', 0.092, 3, { 0.4, 0.95, 0.4 } },
-	{ 'Good', 0.142, 6, { 0.35, 0.7, 1 } },
-	{ 'OK', 0.225, 12, { 0.8, 0.5, 1 } },
-	{ 'Bad', math.huge, math.huge, { 0.85, 0.35, 0.25 } },
+	{ 'Marvelous', 0.01, { 1, 0.97, 0.85 } },
+	{ 'Perfect', 0.033, { 1, 0.82, 0.2 } },
+	{ 'Great', 0.092, { 0.4, 0.95, 0.4 } },
+	{ 'Good', 0.142, { 0.35, 0.7, 1 } },
+	{ 'OK', 0.225, { 0.8, 0.5, 1 } },
+	{ 'Bad', COMBO_GAP, { 0.85, 0.35, 0.25 } },
 }
-local MISS = { 'Miss', 0, 0, { 1, 0.2, 0.2 } }
+local MISS = { 1, 0.2, 0.2 }
+local MISS_TILT = math.rad(20)
 -- a circle counts at 357 real degrees; the 3 forgiven are spread evenly over
 -- the circle (every degree shown is 360/357 of one turned), so nothing jumps
 local STRETCH = 360 / (360 - 3)
-local HOT = 10
-local SLICE = 0.05
-local JUMPLOG = 20
+local HOT = 24
 local TAU = 2 * math.pi
-local PIPS = 24
-local RADIUS = 50
-local CROWN = RADIUS + 30 -- the combo's centre above the ring's
+local PACE_COLS, PACE_STEP, PACE_BEAD, PACE_TALL, PACE_SPAN = 28, 6, 5, 15, 3
+local PACE_OFF = { 1, 0.25, 0.15 }
+local RADIUS = 120 -- how far the readouts stand from the character
+local COMBO_X, COMBO_Y = 215, -40 -- where the degrees meet the combo, directly right of the character
+local MISS_X, MISS_Y = COMBO_X + 10, COMBO_Y + 85 -- the Miss, just above them
+local SUCK = 0.24 -- seconds for the degrees to fly into the combo
+local BREAK_SWELL, BREAK_FLY = 0.09, 0.16 -- seconds the broken combo swells, then flies to the Miss
+local LOST_RISE, LOST_SIZE = 42, 30 -- the lost count: how far up the Miss's diagonal, its size
+local LOST_X, LOST_Y = MISS_X - LOST_RISE * math.sin(MISS_TILT), MISS_Y + LOST_RISE * math.cos(MISS_TILT)
+local BREAK_GROW = 1.25 -- how far the broken combo swells
+local MISS_CLEAR = 0.2 -- seconds the Miss takes to fade once a new combo starts
+local TICK = 0.16 -- seconds between the combo's steps as it counts them up
+local DEG_COLORS = { { 0.3, 0.8, 1 }, { 0.62, 0.5, 1 }, { 1, 0.3, 0.85 }, { 1, 0.25, 0.3 } }
+local DEG_SHIMMER = 3 -- colours a second, past the last
+local DROP = 46 -- the readouts' top under the frame: their last line clears the action bars
 local DISC = 'Interface\\CharacterFrame\\TempPortraitAlphaMask'
 local SPARK = 'AftLevelup-WhiteStarBurst'
-local HALO = 'ChallengeMode-Runes-CircleGlow'
 local SOUNDS = { 'IG_QUEST_LIST_COMPLETE', 'UI_GARRISON_TOAST_MISSION_COMPLETE', 'UI_ADVENTURES_ADVENTURER_LEVEL_UP' }
 
 local LIT = WowCompanion_Style and WowCompanion_Style.BRONZE_LIT or { 0.95, 0.80, 0.53 }
+local COMBO_COLORS = { LIT, { 1, 0.62, 0.2 }, { 1, 0.84, 0.25 }, { 1, 0.97, 0.82 } }
+local COMBO_SHIMMER = 7 -- radians a second, at HOT
 
 local function sound(circles)
 	local id = SOUNDKIT and SOUNDKIT[SOUNDS[math.min(circles, #SOUNDS)]]
 	if id then PlaySound(id) end
 end
 
--- 0 at no combo, 1 at HOT; bronze heats to white gold
+local function mix(a, b, k)
+	return a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k
+end
+
+-- 0 at no combo, 1 at HOT
 local function heat(combo) return math.min(combo / HOT, 1) end
 local function tint(h)
-	return LIT[1] + (1 - LIT[1]) * h, LIT[2] + (0.96 - LIT[2]) * h, LIT[3] + (0.82 - LIT[3]) * h
+	local t = h * (#COMBO_COLORS - 1)
+	local i = math.min(math.floor(t), #COMBO_COLORS - 2)
+	return mix(COMBO_COLORS[i + 1], COMBO_COLORS[i + 2], t - i)
+end
+local function comboSize(n) return 44 + 28 * heat(n) end
+local function comboColor(n, now)
+	if n < HOT then return tint(heat(n)) end
+	return mix(COMBO_COLORS[3], COMBO_COLORS[4], 0.5 + 0.5 * math.sin(now * COMBO_SHIMMER))
+end
+
+-- the degrees' look for a jump of n circles
+local function degSize(n) return math.min(38 + 8 * n, 66) end
+local function degStamp(n) return math.min(1.8 + 0.4 * n, 3.4) end
+local function degColor(n, now)
+	if n <= #DEG_COLORS then
+		local c = DEG_COLORS[math.max(n, 1)]
+		return c[1], c[2], c[3]
+	end
+	local t = (now * DEG_SHIMMER) % #DEG_COLORS
+	local i = math.floor(t)
+	return mix(DEG_COLORS[i + 1], DEG_COLORS[(i + 1) % #DEG_COLORS + 1], t - i)
 end
 
 -- each piece made once per session, so a new version adds only what it lacks
 local function build()
 	local f = WCSpinFrame or CreateFrame('Frame', 'WCSpinFrame', UIParent)
 	f:SetSize(2 * RADIUS + 12, 2 * RADIUS + 12)
-	f:SetPoint('CENTER', UIParent, 'CENTER', 0, 210)
+	f:SetPoint('CENTER', UIParent, 'CENTER', 0, 0)
 	f:SetFrameStrata('HIGH')
-	if not f.pips then
-		f.pips = {}
-		for i = 1, PIPS do
-			local p = f:CreateTexture(nil, 'ARTWORK')
-			p:SetTexture(DISC)
-			p:SetSize(10, 10)
-			local a = math.pi / 2 - (i - 0.5) / PIPS * TAU
-			p:SetPoint('CENTER', f, 'CENTER', RADIUS * math.cos(a), RADIUS * math.sin(a))
-			f.pips[i] = p
-		end
-		f.degrees = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		f.degrees:SetPoint('CENTER')
+	if not f.combo then
 		f.combo = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
 		f.line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
-		-- the stamp: the combo drops in from twice its size
-		local stamp = f:CreateAnimationGroup()
-		local drop = stamp:CreateAnimation('Scale')
-		drop:SetTarget(f.combo)
-		drop:SetScaleFrom(2.2, 2.2); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
-		f.stamp = stamp
 		local out = f:CreateAnimationGroup()
 		local fade = out:CreateAnimation('Alpha')
 		fade:SetFromAlpha(1); fade:SetToAlpha(0); fade:SetStartDelay(2); fade:SetDuration(0.5)
@@ -109,7 +134,7 @@ local function build()
 		f.out = out
 	end
 	if not f.spark then
-		-- the spark on the combo, a flash round the ring
+		-- the spark on the combo
 		f.spark = f:CreateTexture(nil, 'OVERLAY')
 		f.spark:SetAtlas(SPARK)
 		f.spark:SetBlendMode('ADD')
@@ -123,38 +148,124 @@ local function build()
 		show:SetTarget(f.spark)
 		show:SetFromAlpha(1); show:SetToAlpha(0); show:SetDuration(0.35)
 		f.burst = burst
-		f.flash = f:CreateTexture(nil, 'BACKGROUND')
-		f.flash:SetAtlas(HALO)
-		f.flash:SetBlendMode('ADD')
-		f.flash:SetSize(2 * RADIUS + 50, 2 * RADIUS + 50)
-		f.flash:SetPoint('CENTER')
-		f.flash:SetAlpha(0)
-		local flare = f:CreateAnimationGroup()
-		local lit = flare:CreateAnimation('Alpha')
-		lit:SetTarget(f.flash)
-		lit:SetFromAlpha(0.9); lit:SetToAlpha(0); lit:SetDuration(0.45)
-		f.flare = flare
 		f.motes, f.spare = {}, {}
 	end
+	if not f.pace then
+		-- the jump's picture: beads behind a thin vine
+		local p = CreateFrame('Frame', nil, f)
+		p:SetSize(PACE_COLS * PACE_STEP, 2 * PACE_TALL + 2)
+		local rule = CreateFrame('Frame', nil, p)
+		rule:SetPoint('LEFT')
+		rule:SetPoint('RIGHT')
+		rule:SetHeight(16)
+		WC.Style.VineLine(rule, 'Thin', false, true, true)
+		p.beads = {}
+		for i = 1, PACE_COLS do
+			local b = p:CreateTexture(nil, 'ARTWORK')
+			b:SetTexture(DISC)
+			b:SetWidth(PACE_BEAD)
+			p.beads[i] = b
+		end
+		p:Hide()
+		f.pace = p
+	end
+	f.pace:ClearAllPoints()
+	f.pace:SetPoint('TOP', f, 'BOTTOM', 0, -DROP)
+	if not f.miss then
+		local m = CreateFrame('Frame', nil, UIParent)
+		m:SetFrameStrata('HIGH')
+		m:SetAllPoints(f)
+		m.stamp = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		m.stamp:SetFont(m.stamp:GetFont(), 46, 'THICKOUTLINE')
+		m.stamp:SetTextColor(MISS[1], MISS[2], MISS[3])
+		m.stamp:SetText('Miss')
+		m.stamp:SetRotation(MISS_TILT)
+		m.why = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
+		m.why:SetFont(m.why:GetFont(), 20, 'OUTLINE')
+		m.why:SetTextColor(MISS[1], MISS[2], MISS[3])
+		m.why:SetRotation(MISS_TILT)
+		m.why:SetPoint('CENTER', m.stamp, 'CENTER', 36 * math.sin(MISS_TILT), -36 * math.cos(MISS_TILT))
+		local pop = m:CreateAnimationGroup()
+		for _, text in ipairs({ m.stamp, m.why }) do
+			local drop = pop:CreateAnimation('Scale')
+			drop:SetTarget(text)
+			drop:SetScaleFrom(2.4, 2.4); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+		end
+		m.pop = pop
+		local out = m:CreateAnimationGroup()
+		local fade = out:CreateAnimation('Alpha')
+		fade:SetFromAlpha(1); fade:SetToAlpha(0); fade:SetStartDelay(3); fade:SetDuration(0.5)
+		out:SetScript('OnFinished', function() m:Hide() end)
+		m.out = out
+		m:Hide()
+		f.miss = m
+	end
+	f.miss.stamp:ClearAllPoints()
+	f.miss.stamp:SetPoint('CENTER', f.miss, 'CENTER', MISS_X, MISS_Y)
+	if not f.miss.broke then
+		-- the combo's count, breaking into the Miss
+		local m = f.miss
+		m.broke = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		m.broke:SetFont(m.broke:GetFont(), 44, 'THICKOUTLINE')
+		m.broke:SetTextColor(MISS[1], MISS[2], MISS[3])
+		m.broke:Hide()
+		local brk = m:CreateAnimationGroup()
+		local swell = brk:CreateAnimation('Scale')
+		swell:SetTarget(m.broke); swell:SetOrder(1)
+		swell:SetScaleFrom(1, 1); swell:SetScaleTo(BREAK_GROW, BREAK_GROW); swell:SetDuration(BREAK_SWELL); swell:SetSmoothing('OUT')
+		local move = brk:CreateAnimation('Translation')
+		move:SetTarget(m.broke); move:SetOrder(2)
+		move:SetDuration(BREAK_FLY); move:SetSmoothing('IN')
+		local tilt = brk:CreateAnimation('Rotation')
+		tilt:SetTarget(m.broke); tilt:SetOrder(2)
+		tilt:SetDegrees(math.deg(MISS_TILT)); tilt:SetDuration(BREAK_FLY); tilt:SetSmoothing('IN')
+		local fade = brk:CreateAnimation('Alpha')
+		fade:SetTarget(m.broke); fade:SetOrder(2)
+		fade:SetFromAlpha(1); fade:SetToAlpha(0.3); fade:SetDuration(BREAK_FLY); fade:SetSmoothing('IN')
+		m.brk, m.brokeMove = brk, move
+	end
+	if not f.miss.lost then
+		-- the count that was lost, above the Miss on its diagonal
+		local m = f.miss
+		m.lost = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		m.lost:SetFont(m.lost:GetFont(), LOST_SIZE, 'THICKOUTLINE')
+		m.lost:SetTextColor(MISS[1], MISS[2], MISS[3])
+		m.lost:SetRotation(MISS_TILT)
+		m.lost:SetPoint('CENTER', m, 'CENTER', LOST_X, LOST_Y)
+		m.lost:Hide()
+		local drop = m.pop:CreateAnimation('Scale')
+		drop:SetTarget(m.lost)
+		drop:SetScaleFrom(1.5, 1.5); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+		local shrink = m.brk:CreateAnimation('Scale')
+		shrink:SetTarget(m.broke); shrink:SetOrder(2)
+		shrink:SetScaleFrom(1, 1); shrink:SetDuration(BREAK_FLY); shrink:SetSmoothing('IN')
+		m.brokeShrink = shrink
+	end
+	f.miss.brk:SetScript('OnFinished', function()
+		local m = f.miss
+		m.broke:Hide()
+		m.lost:Show()
+		m.stamp:Show()
+		m.why:Show()
+		m.pop:Stop(); m.pop:Play()
+		m.out:Play()
+	end)
+	if not f.miss.clear then
+		local m = f.miss
+		local clear = m:CreateAnimationGroup()
+		local fade = clear:CreateAnimation('Alpha')
+		fade:SetToAlpha(0); fade:SetDuration(MISS_CLEAR)
+		clear:SetScript('OnFinished', function() m:Hide() end)
+		m.clear, m.clearFade = clear, fade
+	end
+	f.miss.broke:ClearAllPoints()
+	f.miss.broke:SetPoint('LEFT', f.miss, 'CENTER', COMBO_X + 6, COMBO_Y)
 	f:Hide()
 	return f
 end
 
--- the ring: `fill` pips lit in this heat's colour, the one under way lighting
--- in proportion, so the ring fills continuously and the last pip with it; it
--- fills from the top the way the player turns (left: anticlockwise)
-local DIM = { 0.35, 0.3, 0.22, 0.6 }
-local function ring(f, fill, h, left)
-	local r, g, b = tint(h)
-	for i, p in ipairs(f.pips) do
-		local k = math.max(0, math.min(1, fill - ((left and PIPS + 1 - i or i) - 1)))
-		p:SetVertexColor(DIM[1] + (r - DIM[1]) * k, DIM[2] + (g - DIM[2]) * k, DIM[3] + (b - DIM[3]) * k,
-			DIM[4] + (1 - DIM[4]) * k)
-	end
-end
-
 -- motes: soft additive dots flying from a point, falling (g < 0) or rising
-local function mote(f, x, y, vx, vy, g, size, life, h)
+local function mote(f, x, y, vx, vy, g, size, life, r, gg, b)
 	local m = table.remove(f.spare)
 	if not m then
 		m = { tex = f:CreateTexture(nil, 'OVERLAY') }
@@ -162,7 +273,6 @@ local function mote(f, x, y, vx, vy, g, size, life, h)
 		m.tex:SetBlendMode('ADD')
 	end
 	m.x, m.y, m.vx, m.vy, m.g, m.size, m.life, m.t = x, y, vx, vy, g, size, life, 0
-	local r, gg, b = tint(math.min(1, h + math.random() * 0.3))
 	m.tex:SetVertexColor(r, gg, b)
 	m.tex:Show()
 	f.motes[#f.motes + 1] = m
@@ -189,32 +299,52 @@ local function stepMotes(f, dt)
 	end
 end
 
--- a circle closed: the spark, the flash, and a burst off the combo that grows with it
-local function spark(f, combo)
+-- the degrees arrive: a star and a burst in their colour, growing with the combo
+local function spark(f, combo, circles, x)
 	local h = heat(combo)
+	f.spark:ClearAllPoints()
+	f.spark:SetPoint('CENTER', f, 'CENTER', x, COMBO_Y)
+	f.spark:SetVertexColor(degColor(circles, GetTime()))
+	f.spark:SetSize(70 + 110 * h, 70 + 110 * h)
 	f.burst:Stop(); f.burst:Play()
-	f.flare:Stop(); f.flare:Play()
 	for _ = 1, math.min(8 + combo * 4, 60) do
 		local a = math.random() * TAU
 		local speed = (80 + 260 * h) * (0.5 + math.random())
-		mote(f, 0, CROWN, speed * math.cos(a), speed * math.sin(a), -260,
-			5 + 7 * h * math.random(), 0.45 + 0.5 * h, h)
+		mote(f, x, COMBO_Y, speed * math.cos(a), speed * math.sin(a), -260,
+			5 + 7 * h * math.random(), 0.45 + 0.5 * h, degColor(circles, GetTime() + math.random()))
 	end
 end
 
 function M:Enable()
 	local f = build()
-	f.degrees:SetFont(f.degrees:GetFont(), 30, 'THICKOUTLINE')
-	f.degrees:SetTextColor(LIT[1], LIT[2], LIT[3])
 	f.combo:SetFont(f.combo:GetFont(), 44, 'THICKOUTLINE')
-	-- the combo crowns the ring and the sparks fly off it; why it ended goes under
 	f.combo:ClearAllPoints()
-	f.combo:SetPoint('CENTER', f, 'CENTER', 0, CROWN)
-	f.spark:ClearAllPoints()
-	f.spark:SetPoint('CENTER', f, 'CENTER', 0, CROWN)
+	f.combo:SetPoint('LEFT', f, 'CENTER', COMBO_X + 6, COMBO_Y)
+	if not f.comboStep then
+		local step = f:CreateAnimationGroup()
+		local bump = step:CreateAnimation('Scale')
+		bump:SetTarget(f.combo)
+		bump:SetScaleTo(1, 1); bump:SetDuration(0.13); bump:SetSmoothing('OUT')
+		f.comboStep = step
+	end
+	local comboBump = f.comboStep:GetAnimations()
+	if not f.degs then
+		f.degs = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		local pop = f:CreateAnimationGroup()
+		local drop = pop:CreateAnimation('Scale')
+		drop:SetTarget(f.degs)
+		drop:SetScaleFrom(2.2, 2.2); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+		f.degsStamp = pop
+	end
+	local degsDrop = f.degsStamp:GetAnimations()
+	f.degs:SetFont(f.combo:GetFont(), degSize(1), 'THICKOUTLINE')
+	f.degs:ClearAllPoints()
+	f.degs:SetPoint('RIGHT', f, 'CENTER', COMBO_X - 6, COMBO_Y)
+	-- the landed degrees on their way into the combo
+	f.ghost = f.ghost or f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
 	f.meter = f.meter or f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
 	f.meter:ClearAllPoints()
-	f.meter:SetPoint('TOP', f, 'BOTTOM', 0, -2)
+	f.meter:SetPoint('TOP', f.pace, 'BOTTOM', 0, -2)
 	if not f.judge then
 		f.judge = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
 		local pop = f:CreateAnimationGroup()
@@ -226,49 +356,74 @@ function M:Enable()
 	f.judge:SetFont(f.judge:GetFont(), 28, 'THICKOUTLINE')
 	f.judge:ClearAllPoints()
 	f.judge:SetPoint('TOP', f.meter, 'BOTTOM', 0, -4)
+	local lineFont, lineSize = f.line:GetFont()
+	f.line:SetFont(lineFont, lineSize, 'OUTLINE')
 	f.line:ClearAllPoints()
-	f.line:SetPoint('TOP', f.judge, 'BOTTOM', 0, -2)
+	f.line:SetPoint('TOP', f.meter, 'BOTTOM', 0, -36)
 	f.line:SetTextColor(0.6, 0.6, 0.6)
 	local air, last, turned, circles = false, nil, 0, 0
-	local combo, landedAt, embers = 0, nil, 0
-	-- the combo's flow: when its first jump left the ground, time in the air,
-	-- the last scoring landing, ground turning counted and still pending (a gap
-	-- counts once the jump after it scores)
-	local takeoff, start, airTime, lastLand, groundTurn, pendingTurn, groundFacing = 0, 0, 0, nil, 0, 0, nil
-	local spun = 0 -- the combo's degrees turned in the air
-	-- this jump's slices (degrees and seconds each, the one under way last),
-	-- and the combo's smoothness summed over its air time
-	local sliceDeg, sliceT, smoothSum = { 0 }, { 0 }, 0
-	local jumpLog = {}
-
-	-- how even the turn was from the first slice that turned to the last
-	local function smoothness()
-		local first, last = nil, nil
-		for i = 1, #sliceDeg do
-			if sliceDeg[i] > 0 and sliceT[i] > 0 then first, last = first or i, i end
-		end
-		if not first then return 0 end
-		local t, deg = 0, 0
-		for i = first, last do t, deg = t + sliceT[i], deg + sliceDeg[i] end
-		local mean, var = deg / t, 0
-		for i = first, last do
-			var = var + (sliceDeg[i] / sliceT[i] - mean) ^ 2 * sliceT[i]
-		end
-		return math.max(0, 1 - math.sqrt(var / t) / mean)
+	local combo, landedAt = 0, nil
+	local takeoff = 0
+	-- circles the combo shows, those landed (some perhaps still on their way into
+	-- it), and when it next steps up; the degrees are the circles of the jump under way
+	local fed, banked, tickAt = 0, 0, nil
+	local flying = 0 -- circles in the degrees on their way to the combo
+	local function counters()
+		local owed = combo - banked
+		f.degs:SetText(owed > 0 and ('%d°'):format(owed * 360) or '')
+		f.combo:SetFont(f.combo:GetFont(), comboSize(fed), 'THICKOUTLINE')
+		f.combo:SetText(fed > 0 and ('x%d'):format(fed) or '')
 	end
-	-- whether this gap has buzzed yet
-	local stung = false
-	local GOOD = ('|cff%02x%02x%02x'):format(LIT[1] * 255, LIT[2] * 255, LIT[3] * 255)
-	local BAD = '|cffff4030'
-	local BUZZ = SOUNDKIT and SOUNDKIT.UI_GARRISON_ARCHITECT_TABLE_BUILDING_PLACEMENT_ERROR
+	-- the flight, drawn by hand so it ends exactly on the count it feeds:
+	-- from the degrees' centre to the centre of the combo's next number
+	local suckAt, suckFrom, suckTo = nil, 0, 0
+	local function suckStep(k)
+		local e = k * k
+		f.ghost:ClearAllPoints()
+		f.ghost:SetPoint('CENTER', f, 'CENTER', suckFrom + (suckTo - suckFrom) * e, COMBO_Y)
+		f.ghost:SetTextScale(1 - 0.8 * e)
+		f.ghost:SetAlpha(1 - 0.8 * e)
+	end
+	-- this jump's angle each frame from takeoff (seconds, degrees turned either way)
+	local traceT, traceD = {}, {}
 
-	-- the combo's words, counted
-	local tally = {}
-	local function judge(j)
+	-- the jump's picture: the angle at each slice's edge, read between the two
+	-- frames around it, then each bead's speed over the PACE_SPAN slices round it
+	local function drawPace(now)
+		local n = #traceT + 1
+		traceT[n], traceD[n] = now, traceD[n - 1]
+		local t0, T = traceT[1], now - traceT[1]
+		local edge, i = { [0] = 0 }, 2
+		for c = 1, PACE_COLS do
+			local at = t0 + T * c / PACE_COLS
+			while i < n and traceT[i] < at do i = i + 1 end
+			local a = traceT[i - 1]
+			edge[c] = traceD[i - 1] + (traceD[i] - traceD[i - 1]) * (at - a) / (traceT[i] - a)
+		end
+		local mean = traceD[n] / PACE_COLS
+		local reach = (PACE_SPAN - 1) / 2
+		for c, bead in ipairs(f.pace.beads) do
+			local from, to = math.max(c - 1 - reach, 0), math.min(c + reach, PACE_COLS)
+			local off = (edge[to] - edge[from]) / (to - from) / mean - 1
+			local k = math.min(1, math.abs(off))
+			local red = off > 0 and k or 0
+			local h = PACE_BEAD + k * (PACE_TALL - PACE_BEAD)
+			bead:ClearAllPoints()
+			bead:SetPoint('CENTER', f.pace, 'LEFT', (c - 0.5) * PACE_STEP, (off < 0 and -1 or 1) * (h - PACE_BEAD) / 2)
+			bead:SetHeight(h)
+			bead:SetVertexColor(LIT[1] + (PACE_OFF[1] - LIT[1]) * red, LIT[2] + (PACE_OFF[2] - LIT[2]) * red,
+				LIT[3] + (PACE_OFF[3] - LIT[3]) * red)
+		end
+		f.pace:Show()
+	end
+
+	-- the next takeoff judges the landing
+	local function judge(j, gap)
+		local c = j[3]
 		f.judge:SetText(j[1])
-		f.judge:SetTextColor(j[4][1], j[4][2], j[4][3])
+		f.judge:SetTextColor(c[1], c[2], c[3])
+		f.line:SetText(('|cff%02x%02x%02x%.2fs|r'):format(c[1] * 255, c[2] * 255, c[3] * 255, gap))
 		f.judgePop:Stop(); f.judgePop:Play()
-		tally[j[1]] = (tally[j[1]] or 0) + 1
 	end
 
 	local function live()
@@ -277,43 +432,58 @@ function M:Enable()
 		f:Show()
 	end
 
-	-- the combo ends: its count stays a moment with why, then fades
+	-- a new combo began: the last one's Miss gets out of its way
+	local function clearMiss()
+		local m = f.miss
+		if not m:IsShown() or m.clear:IsPlaying() then return end
+		if m.brk:IsPlaying() then
+			m.brk:Stop()
+			m.broke:Hide()
+			m:Hide()
+			return
+		end
+		m.clearFade:SetFromAlpha(m:GetAlpha())
+		m.out:Stop()
+		m.clear:Play()
+	end
+
+	-- the combo ends: a Miss stamps, combat says so under the count, which fades
 	local function endCombo(why)
-		local record = combo >= 2 and combo > S.bestCombo
-		if record then S.bestCombo = combo end -- rules: ok our settings
+		if combo >= 2 and combo > S.bestCombo then S.bestCombo = combo end -- rules: ok our settings
+		suckAt = nil
+		f.ghost:SetText('')
 		if f:IsShown() then
-			ring(f, 0, 0)
-			local said = record and '|cffffd100best!|r' or why
-			if combo >= 2 and lastLand and lastLand > start then
-				f.meter:SetText(('%sair %d%%  ·  %d° ground|r'):format(GOOD,
-					math.floor(100 * airTime / (lastLand - start) + 0.5), math.floor(groundTurn + 0.5)))
-				said = ('%s  ·  %d°/s  ·  smooth %d%%'):format(said, math.floor(spun / airTime + 0.5),
-					math.floor(100 * smoothSum / airTime + 0.5))
-				local words = {}
-				for _, j in ipairs(JUDGES) do
-					if tally[j[1]] then words[#words + 1] = ('%d %s'):format(tally[j[1]], j[1]) end
-				end
-				if #words > 0 then said = said .. '\n' .. table.concat(words, '  ·  ') end
+			if why ~= 'combat' then
+				f.combo:SetText(''); f.degs:SetText(''); f.meter:SetText('')
+				f.judge:SetText(''); f.line:SetText(''); f.pace:Hide()
+				local m = f.miss
+				m.why:SetText(why)
+				m.out:Stop(); m.pop:Stop(); m.brk:Stop(); m.clear:Stop()
+				m.stamp:Hide(); m.why:Hide(); m.lost:Hide()
+				m:SetAlpha(1)
+				local size = comboSize(banked)
+				m.lost:SetText(('x%d'):format(banked))
+				m.broke:SetFont(m.broke:GetFont(), size, 'THICKOUTLINE')
+				m.broke:SetText(('x%d'):format(banked))
+				m.brokeMove:SetOffset(LOST_X - COMBO_X - 6 - m.broke:GetStringWidth() / 2, LOST_Y - COMBO_Y)
+				local shrink = LOST_SIZE / (size * BREAK_GROW)
+				m.brokeShrink:SetScaleTo(shrink, shrink)
+				m.broke:Show()
+				m:Show()
+				m.brk:Play()
+			else
+				f.line:SetText(why)
 			end
-			f.line:SetText(said)
 			f.out:Play()
 		end
-		combo, landedAt, lastLand, groundFacing = 0, nil, nil, nil
+		combo, landedAt, fed, banked, tickAt = 0, nil, 0, 0, nil
 	end
 
 	-- what heats with the combo, each frame it shows
-	local function glow(dt)
-		local h = heat(combo)
-		f.combo:SetTextColor(tint(h))
-		if combo >= 3 then
-			embers = embers + dt * math.min(combo * 3, 40)
-			while embers >= 1 do
-				embers = embers - 1
-				local a = math.random() * TAU
-				mote(f, RADIUS * math.cos(a), RADIUS * math.sin(a), (math.random() - 0.5) * 30,
-					25 + 40 * math.random(), 20, 3 + 5 * h * math.random(), 0.8 + 0.6 * math.random(), h)
-			end
-		end
+	local function glow(now)
+		f.combo:SetTextColor(comboColor(fed, now))
+		f.degs:SetTextColor(degColor(circles, now))
+		f.ghost:SetTextColor(degColor(flying, now))
 	end
 
 	-- a landing: the jump scores, or misses the combo
@@ -322,37 +492,30 @@ function M:Enable()
 		air, turned = false, 0
 		if circles > 0 then
 			local t = now - takeoff
-			landedAt, lastLand = now, now
-			airTime, spun = airTime + t, spun + deg
-			groundFacing, pendingTurn = GetPlayerFacing(), 0
+			-- whatever was still flying has arrived; this jump's degrees take off
+			landedAt, fed, banked, tickAt = now, banked, combo, nil
+			flying = circles
+			f.ghost:SetTextScale(1)
+			f.ghost:SetFont(f.combo:GetFont(), degSize(circles), 'THICKOUTLINE')
+			f.ghost:SetText(('%d°'):format(circles * 360))
+			f.combo:SetFont(f.combo:GetFont(), comboSize(fed + 1), 'THICKOUTLINE')
+			f.combo:SetText(('x%d'):format(fed + 1))
+			suckFrom = COMBO_X - 6 - f.ghost:GetStringWidth() / 2
+			suckTo = COMBO_X + 6 + f.combo:GetStringWidth() / 2
+			suckAt = now
+			suckStep(0)
+			counters()
 			local rate = math.floor(deg / t + 0.5)
-			local smooth = smoothness()
-			smoothSum = smoothSum + smooth * t
-			-- where smoothness is lost (the player asked): each scoring jump's slice
-			-- rates, sent once WCSpinProbe names a read and JUMPLOG jumps are in
-			local rates = {}
-			for i = 1, #sliceT do
-				rates[i] = sliceT[i] > 0 and math.floor(sliceDeg[i] / sliceT[i] + 0.5) or 0
-			end
-			jumpLog[#jumpLog + 1] = ('%d %d%% %s'):format(circles, math.floor(100 * smooth + 0.5),
-				table.concat(rates, ' '))
-			if #jumpLog > JUMPLOG then table.remove(jumpLog, 1) end
-			if WCSpinProbe and #jumpLog >= JUMPLOG and WowCompanion_Strip then
-				WowCompanion_Strip.Send(('WCREQ %s\n%s'):format(WCSpinProbe, table.concat(jumpLog, '\n')), 30)
-				WCSpinProbe, jumpLog = nil, {}
-			end
-			local feel = ('  ·  smooth %d%%'):format(math.floor(100 * smooth + 0.5))
+			drawPace(now)
 			if rate > S.bestTight then
 				S.bestTight = rate -- rules: ok our settings
-				f.meter:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t) .. feel)
+				f.meter:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t))
 				PlaySound(SOUNDKIT.UI_EPICLOOT_TOAST)
-				spark(f, combo)
 			else
-				f.meter:SetText(('%d°/s  ·  %.2fs'):format(rate, t) .. feel)
+				f.meter:SetText(('%d°/s  ·  %.2fs'):format(rate, t))
 			end
 		elseif combo > 0 then
-			judge(MISS)
-			endCombo('missed')
+			endCombo(('%d°'):format(math.floor(deg)))
 		elseif f:IsShown() then
 			f.out:Play()
 		end
@@ -360,7 +523,8 @@ function M:Enable()
 
 	-- the jump key pressed on the ground. A jump taken the frame it lands never
 	-- shows IsFalling false to a frame; this press says it touched down. A jump
-	-- repeated by holding the key calls nothing, and is still not seen.
+	-- repeated by holding the key calls nothing, and is still not seen: the game
+	-- has no landing event and UnitPosition's height reads 0 (measured 2026-11-21).
 	local hopped, hopLast = false, nil
 	WCSpinHop = function() if not IsFalling() then hopped = true end end
 	if not WCSpinHooked then
@@ -371,9 +535,27 @@ function M:Enable()
 	local driver = WCSpinTricksDriver or CreateFrame('Frame', 'WCSpinTricksDriver')
 	driver:SetScript('OnUpdate', function(_, dt)
 		local now = GetTime()
+		if suckAt then
+			local k = (now - suckAt) / SUCK
+			if k >= 1 then
+				suckAt, tickAt = nil, now
+				f.ghost:SetText('')
+				spark(f, banked, flying, suckTo)
+			else
+				suckStep(k)
+			end
+		end
+		if tickAt and now >= tickAt then
+			fed = fed + 1
+			counters()
+			local bump = 1.6 + 0.8 * heat(fed)
+			comboBump:SetScaleFrom(bump, bump)
+			f.comboStep:Stop(); f.comboStep:Play()
+			tickAt = fed < banked and tickAt + TICK or nil
+		end
 		if f:IsShown() then
 			stepMotes(f, dt)
-			glow(dt)
+			glow(now)
 		end
 		if InCombatLockdown() or IsFlying() or IsSwimming() then
 			if air or combo > 0 then
@@ -390,73 +572,57 @@ function M:Enable()
 			hopLast = last
 		end
 		hopped = false
+		-- checked before a takeoff is read, so a jump past the window cannot save it
+		if not air and landedAt and now - landedAt > COMBO_GAP then endCombo('no jump') end
 		if falling then
 			local facing = GetPlayerFacing()
 			if not facing then air, last = false, nil; return end
 			if not air then
 				air, last, turned, circles = true, hopLast or facing, 0, 0
 				hopLast = nil
-				-- the gap just left: how long on the ground, how far turned there
+				-- the gap just left judges the landing before it
 				if landedAt then
-					local gap, off = now - landedAt, math.floor(pendingTurn + 0.5)
+					local gap = now - landedAt
 					for _, j in ipairs(JUDGES) do
-						if gap <= j[2] and off <= j[3] then judge(j); break end
+						if gap <= j[2] then
+							judge(j, gap)
+							break
+						end
 					end
-					f.line:SetText(('%s%.2fs|r on the ground  ·  %s%d° off|r'):format(
-						GOOD, gap, off > 0 and BAD or GOOD, off))
 				end
-				takeoff, groundFacing, stung = now, nil, false
-				sliceDeg, sliceT = { 0 }, { 0 }
+				takeoff = now
+				traceT, traceD = { now }, { 0 }
 				return
 			end
 			local d = facing - last
 			if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
 			-- `turned` is the circle under way, signed; a full one is banked
 			turned, last = turned + d, facing
-			local n = #sliceT
-			if sliceT[n] >= SLICE then n = n + 1; sliceDeg[n], sliceT[n] = 0, 0 end
-			sliceDeg[n], sliceT[n] = sliceDeg[n] + math.abs(d) * 360 / TAU, sliceT[n] + dt
+			local n = #traceT
+			traceT[n + 1], traceD[n + 1] = now, traceD[n] + math.abs(d) * 360 / TAU
 			local full = TAU / STRETCH
 			while math.abs(turned) >= full do
 				turned = turned - (turned > 0 and full or -full)
 				circles, combo = circles + 1, combo + 1
-				if combo == 1 then
-					start, airTime, groundTurn, spun, tally, smoothSum = takeoff, 0, 0, 0, {}, 0
-				elseif circles == 1 then
-					groundTurn = groundTurn + pendingTurn
-				end
-				pendingTurn = 0
+				if combo == 1 then clearMiss() end
+				f.degs:SetFont(f.combo:GetFont(), degSize(circles), 'THICKOUTLINE')
+				counters()
 				if circles > S.bestSpin then S.bestSpin = circles end -- rules: ok our settings
 				live()
 				sound(circles)
-				spark(f, combo)
-				f.stamp:Stop()
-				f.stamp:Play()
+				f.degsStamp:Stop()
+				degsDrop:SetScaleFrom(degStamp(circles), degStamp(circles))
+				f.degsStamp:Play()
 			end
-			local part = math.abs(turned) / full
-			local deg = (circles + part) * 360
+			local deg = (circles + math.abs(turned) / full) * 360
 			if deg >= 15 or combo > 0 then
 				live()
-				if combo == 0 then f.line:SetText(''); f.meter:SetText(''); f.judge:SetText('') end
-				ring(f, part * PIPS, heat(combo), turned > 0)
-				f.degrees:SetText(math.floor(deg) .. '°')
-				f.combo:SetText(combo > 0 and ('x%d'):format(combo) or '')
+				if combo == 0 then
+					f.combo:SetText(''); f.degs:SetText(''); f.line:SetText(''); f.meter:SetText(''); f.judge:SetText(''); f.pace:Hide()
+				end
 			end
 		elseif air then
 			land(now)
-		elseif landedAt and now - landedAt > COMBO_GAP then
-			endCombo('timed out')
-		elseif groundFacing then
-			local facing = GetPlayerFacing()
-			if facing then
-				local d = facing - groundFacing
-				if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
-				pendingTurn, groundFacing = pendingTurn + math.abs(d) * 360 / TAU, facing
-				if d ~= 0 then
-					if not stung and BUZZ then PlaySound(BUZZ) end
-					stung = true
-				end
-			end
 		end
 	end)
 	self.driver = driver

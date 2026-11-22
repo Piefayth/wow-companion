@@ -2,9 +2,9 @@
 -- Loads before Bags.lua, which draws the verdicts (the junk coin, recoloured) and
 -- groups slots by them in the Sections view.
 --
--- WC.BagsEval.Of(bag, slot) -> section key, reason. Keys, in display order:
+-- WC.BagsEval.Of(bag, slot) -> section key, reason (E.Verdict the same, never
+-- "new"). Keys, in display order:
 --   new, equip, quest, use, mats, keep, auction, sell, empty
--- "sell" and "auction" are the only ones a Sell all touches ("sell" only).
 
 WC.BagsEval = WC.BagsEval or {}
 local E = WC.BagsEval
@@ -55,12 +55,40 @@ local function wearable(bag, slot)
 	return ok
 end
 
--- worth to the player: vendor pay and auction (after the 5% cut), per item
-local function prices(id)
-	local p = WC.Use and WC.Use("price")
-	local vendor = (p and p.vendor(id)) or select(11, C_Item.GetItemInfo(id)) or 0
-	local ah = p and WC.Has("price", "auction") and p.auction(id)
-	return vendor, ah and math.floor(ah * 0.95) or nil
+-- The one auction rule (WCAuctionPost posts by it, the Auction section and
+-- tab show it): per unit, auction price p, vendor pay v; a sale nets
+-- p * (1 - cut) >= margin * v and gains at least `gain` copper over vendoring
+-- all q. The deposit comes back on a sale, so it is no part of this. The cut is
+-- the open house's (E.house), away from one the player's faction's. The player's
+-- terms (E.Rule(), the settings page's Auction rows), kept in
+-- WowCompanionBagsDB.auction; length: the game's auction length, 1 to 3.
+function E.Cut() return WC.House.Cut(E.house) end
+local RULE = { margin = 1.25, gain = 200, length = 1 }
+function E.Rule()
+	local db = WowCompanionBagsDB
+	if not db then return RULE end
+	db.auction = db.auction or {}
+	for k, v in pairs(RULE) do if db.auction[k] == nil then db.auction[k] = v end end
+	return db.auction
+end
+function E.Worth(p, v, q)
+	local r = E.Rule()
+	local net = p * (1 - E.Cut())
+	return net >= r.margin * v and q * (net - v) >= r.gain
+end
+
+local function worthAuction(info)
+	if info.isBound or not WC.Has("price", "auction") then return false end
+	local p = WC.Use("price")
+	local ah, vendor = p.auction(info.hyperlink), p.vendor(info.itemID)
+	return ah and vendor and E.Worth(ah, vendor, info.stackCount) or false
+end
+
+-- the player's own verdicts, by item ID (WowCompanionBagsDB.marks): an agent
+-- sets them on their word with E.Mark(id, section), nil to clear
+function E.Mark(id, section)
+	WowCompanionBagsDB.marks = WowCompanionBagsDB.marks or {}
+	WowCompanionBagsDB.marks[id] = section
 end
 
 local function smallestBag()
@@ -98,14 +126,45 @@ local function gearVerdict(bag, slot, info, loc)
 	return nil
 end
 
-function E.Of(bag, slot)
+-- items a quest in the log asks for, by name (its item objectives, "2/4 Name"
+-- or "Name: 2/4"), rebuilt when the log changes
+local wanted
+local log = CreateFrame("Frame")
+log:RegisterEvent("QUEST_LOG_UPDATE")
+log:SetScript("OnEvent", function() wanted = nil end)
+local function questWants()
+	if wanted then return wanted end
+	wanted = {}
+	for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
+		local q = C_QuestLog.GetInfo(i)
+		if q and not q.isHeader and q.questID then
+			for _, o in ipairs(C_QuestLog.GetQuestObjectives(q.questID) or {}) do
+				local name = o.type == "item" and o.text and (o.text:match("^%d+/%d+ (.+)$") or o.text:match("^(.-): %d+/%d+$"))
+				if name then wanted[name] = true end
+			end
+		end
+	end
+	return wanted
+end
+
+-- held for a quest you are on: it starts a quest in your log, or a quest in
+-- your log asks for it. A quest item for a quest you are not on is not held.
+function E.ForQuest(bag, slot, info)
+	local q = C_Container.GetContainerItemQuestInfo(bag, slot)
+	if not q then return false end
+	if q.questID then return q.isActive end
+	return q.isQuestItem and info.itemName and questWants()[info.itemName] or false
+end
+
+-- what the item is, new or not: the one verdict WCAuctionPost posts by
+function E.Verdict(bag, slot)
 	local info = C_Container.GetContainerItemInfo(bag, slot)
 	if not (info and info.itemID) then return "empty" end
 	local id = info.itemID
 	if E.KEEP[id] then return "keep", "a tool or your hearthstone" end
-	local q = C_Container.GetContainerItemQuestInfo(bag, slot)
-	if q and (q.isQuestItem or q.questID) then return "quest" end
-	if C_NewItems and C_NewItems.IsNewItem and C_NewItems.IsNewItem(bag, slot) then return "new" end
+	local mark = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[id]
+	if mark then return mark, "your choice" end
+	if E.ForQuest(bag, slot, info) then return "quest" end
 	if info.quality == 0 then return "sell", "junk" end
 	local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
 	if class == 1 and loc == "INVTYPE_BAG" then
@@ -118,17 +177,21 @@ function E.Of(bag, slot)
 		local v, why = gearVerdict(bag, slot, info, loc)
 		if v == "equip" then return v, why end
 		if v == nil and SLOT[loc] then v, why = "sell", "no better than what you wear" end
-		if v == "sell" and not info.isBound then
-			local vendor, ah = prices(id)
-			if ah and ah > vendor * 2 and ah >= 500 then return "auction", "sells better at auction" end
-		end
+		if v == "sell" and worthAuction(info) then return "auction", "sells better at auction" end
 		if v then return v, why end
 	end
+	if worthAuction(info) then return "auction", "sells better at auction" end
 	-- the game's own Quest type: kept for a quest not in the log yet (the Lost Pages)
 	if class == 12 then return "quest" end
 	if class == 0 then return "use" end
 	if class == 7 or class == 9 then return "mats" end
 	return "keep"
+end
+
+-- the section it shows in: new things first, until seen
+function E.Of(bag, slot)
+	if C_NewItems and C_NewItems.IsNewItem and C_NewItems.IsNewItem(bag, slot) then return "new" end
+	return E.Verdict(bag, slot)
 end
 
 -- a bag item's slot count, from its tooltip ("10 Slot Bag")
@@ -143,15 +206,4 @@ function E.SlotsOf(bag, slot)
 	end
 	tip:Hide()
 	return n
-end
-
--- every slot to sell at a vendor, now
-function E.SellList()
-	local out = {}
-	for b = 0, 4 do
-		for s = 1, C_Container.GetContainerNumSlots(b) or 0 do
-			if E.Of(b, s) == "sell" then out[#out + 1] = { b, s } end
-		end
-	end
-	return out
 end

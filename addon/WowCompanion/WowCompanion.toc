@@ -9,6 +9,7 @@
 Engine.lua
 Conversations.lua
 Bars.lua
+ChordBars.lua
 Ring.lua
 Style.lua
 ScrollBar.lua

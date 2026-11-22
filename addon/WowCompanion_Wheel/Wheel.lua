@@ -15,13 +15,20 @@
 --   WCWheel.Set("travel", { label = "Travel", slots = {
 --       { spell = "<a spell the character knows>" }, { item = 6948 }, { macro = "Ping" },
 --       { emote = "WAVE" }, { macrotext = "/sit", label = "Sit", icon = 134400 } } })
+--   four = true on a wheel: four slots (up, right, down, left) on the four-way art
+--   default = n on a wheel: the slot its button shows and uses until one is picked
+--       (else the first; the slot of the form you are in comes before either)
+--   icon = fileID on a wheel: its bar macro's icon while it has nothing to show
+--   names = true on a wheel: its slots show their names (else icons alone)
+--   show = "[swimming] Aquatic Form; Travel Form" on a macrotext slot: the spell it
+--       stands for, in macro conditions
 --   WCWheel.Remove("travel")   WCWheel.List()
 -- Read by other addons through WCWheel.Each(fn(name, wheel)) only: the saved
 -- table is this file's.
 -- No wheel ships: a character starts with none, and each is made on request
 -- from what that character has.
 -- A slot may carry `label` and `icon` to override what is looked up.
--- A slot { rule = "items" } or { rule = "quest" } fills itself from the bags.
+-- A slot { rule = "fight" }, { rule = "food" } or { rule = "quest" } fills itself from the bags.
 -- The player places things too, with no agent: W.Place(slot, label) (the
 -- Companion button's tap on a spell, item or macro, Tap.lua) and then a
 -- wheel opened and flicked puts it in that slot, or in the "Add here" one.
@@ -56,7 +63,7 @@ end
 local ring = CreateFrame("Frame", "WCWheelRing", UIParent, "SecureHandlerBaseTemplate")
 ring:Hide()
 -- the look, the aim, the stick capture and the camera hold (Core's Ring.lua)
-local look = WC.Ring.Build(ring, { prompt = "Release stick Use      Circle Close" })
+local look = WC.Ring.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to use" }, { "PAD2", "Close" } } })
 
 local function SecureButton(name)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
@@ -165,9 +172,10 @@ local OPEN_SNIPPET = [[
         local same = ring:GetAttribute("wc-active") == key
         ring:Hide()
         if not same or ring:GetAttribute("wc-placing") then
-        elseif ring:GetAttribute(key .. "-last-type") then
-            local t, a, v = ring:GetAttribute(key .. "-last-type"), ring:GetAttribute(key .. "-last-attr"),
-                ring:GetAttribute(key .. "-last-value")
+        elseif ring:GetAttribute(key .. "-last-type") or ring:GetAttribute(key .. "-default-type") then
+            local from = ring:GetAttribute(key .. "-last-type") and "-last-" or "-default-"
+            local t, a, v = ring:GetAttribute(key .. from .. "type"), ring:GetAttribute(key .. from .. "attr"),
+                ring:GetAttribute(key .. from .. "value")
             self:SetAttribute("useOnKeyDown", down and true or false)
 ]] .. LOAD .. [[
             return
@@ -298,11 +306,37 @@ local function Counts(entries)
         end
     end
 end
+-- The spell a slot stands for right now.
+local function StandsFor(entry)
+    if entry.show then return SecureCmdOptionParse(entry.show) end
+    return entry.type == "spell" and entry.value or nil
+end
+local function FormName()
+    local form = GetShapeshiftForm()
+    local spell = form > 0 and select(4, GetShapeshiftFormInfo(form))
+    return spell and C_Spell.GetSpellName(spell) or nil
+end
+-- A form's slot wears the icon the game gives that form now, as Blizzard's stance
+-- bar does: the form you are in has its own.
+local function FormIcons(entries)
+    local icons = {}
+    for form = 1, GetNumShapeshiftForms() do
+        local icon, _, _, spell = GetShapeshiftFormInfo(form)
+        icons[C_Spell.GetSpellName(spell)] = icon
+    end
+    for _, entry in ipairs(entries) do
+        local shown = StandsFor(entry)
+        entry.icon = shown and icons[shown] or entry.icon
+    end
+end
+
 ring:HookScript("OnShow", function()
     local key = ring:GetAttribute("wc-active")
     Counts(ringData[key] or {})
+    FormIcons(ringData[key] or {})
     local wheel = WowCompanionWheelDB.wheels[key]
-    look:Open(W.placing and ("Place " .. W.placing.label) or (wheel and wheel.label or key), ringData[key] or {})
+    look:Open(W.placing and ("Place " .. W.placing.label), ringData[key] or {}, wheel and wheel.four,
+        W.placing or (wheel and wheel.names))
 end)
 
 ---------------------------------------------------------------------------
@@ -333,7 +367,7 @@ local function Resolve(slot)
             label = slot.label or (token:gsub("^%l", string.upper)), icon = slot.icon or 236373 }
     elseif slot.macrotext then
         return { type = "macro", attr = "macrotext", value = slot.macrotext, label = slot.label or slot.macrotext,
-            icon = slot.icon or 134400 }
+            icon = slot.icon or 134400, show = slot.show }
     elseif slot.rule then
         return nil, "unknown rule " .. tostring(slot.rule)
     elseif not next(slot) then
@@ -345,8 +379,8 @@ end
 
 -- Rules fill themselves, out of combat, each time the wheel is rebuilt. Each
 -- takes bag items that have a Use: effect, once per item, in bag order:
---   "items"  what a fight or its end uses: food, drink, potions, elixirs,
---            flasks, scrolls, bandages, explosives
+--   "fight"  potions, elixirs, flasks, scrolls, bandages, explosives
+--   "food"   food and drink
 --   "quest"  quest items only
 local RULES = {}
 local QUEST_CLASS = 12
@@ -375,13 +409,15 @@ end
 -- Consumable (0) by subclass: potion 1, elixir 2, flask 3, scroll 4, food and
 -- drink 5, bandage 7; and Trade Goods (7) explosives 2. Left out: "other"
 -- consumables (crates, clams, camp gear), item enhancements, the Hearthstone.
-local FIGHT = { [0] = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [7] = true },
-    [7] = { [2] = true } }
-function RULES.items()
+local function OfKinds(kinds)
     return BagUsable(function(isQuest, classID, subclassID)
-        return not isQuest and FIGHT[classID] and FIGHT[classID][subclassID] or false
+        return not isQuest and kinds[classID] and kinds[classID][subclassID] or false
     end)
 end
+local FIGHT = { [0] = { [1] = true, [2] = true, [3] = true, [4] = true, [7] = true }, [7] = { [2] = true } }
+local FOOD = { [0] = { [5] = true } }
+function RULES.fight() return OfKinds(FIGHT) end
+function RULES.food() return OfKinds(FOOD) end
 function RULES.quest() return BagUsable(function(isQuest) return isQuest end) end
 
 -- a wheel's slots with every rule replaced by what it finds now, and for each
@@ -418,10 +454,56 @@ local function WheelMacros(key, fn)
     end
 end
 
+-- What a wheel's button uses before anything was picked: the slot of the form
+-- you are in, so pressing it leaves that form, else the wheel's default.
+local function DefaultEntry(wheel, entries)
+    local form = FormName()
+    for _, entry in ipairs(entries) do
+        if form and StandsFor(entry) == form then return entry end
+    end
+    local chosen = entries[wheel.default or 1]
+    if chosen and chosen.type then return chosen end
+    for _, entry in ipairs(entries) do
+        if entry.type then return entry end
+    end
+end
+
+-- A chosen icon hides that feedback (measured 2026-11-20), so an icon is worn only
+-- while there is no spell or item to show; the icon is out of combat only.
+-- GetMacroInfo reports the feedback's icon as the macro's, so what each macro wears
+-- is kept here (false: none).
+local wearing = {}
+-- EditMacro takes a file ID (a path left the macro with no icon at all, 2026-11-20)
+local iconProbe = ring:CreateTexture()
+iconProbe:Hide()
+local function IconID(icon)
+    if type(icon) ~= "string" then return icon end
+    iconProbe:SetTexture(icon)
+    return iconProbe:GetTextureFileID()
+end
 local function ShowLast(key)
-    local attr, value = ring:GetAttribute(key .. "-last-attr"), ring:GetAttribute(key .. "-last-value")
-    local set = (attr == "spell" and SetMacroSpell) or (attr == "item" and SetMacroItem)
-    if set then WheelMacros(key, function(index) pcall(set, index, value) end) end
+    local from = ring:GetAttribute(key .. "-last-type") and "-last-" or "-default-"
+    local attr, value = ring:GetAttribute(key .. from .. "attr"), ring:GetAttribute(key .. from .. "value")
+    local entry
+    for _, each in ipairs(ringData[key] or {}) do
+        if each.attr == attr and each.value == value then entry = each break end
+    end
+    local set = (entry and entry.show or attr == "spell") and SetMacroSpell or (attr == "item" and SetMacroItem)
+    local shown = entry and entry.show and StandsFor(entry) or value
+    local wheel = WowCompanionWheelDB.wheels[key]
+    local icon = not set and IconID(entry and entry.icon or wheel and wheel.icon) or false
+    WheelMacros(key, function(index)
+        local name = GetMacroInfo(index)
+        if wearing[name] ~= icon then
+            if InCombatLockdown() then
+                WC.AfterCombat(function() ShowLast(key) end)
+            else
+                EditMacro(index, nil, icon or 134400)
+                wearing[name] = icon
+            end
+        end
+        if set then pcall(set, index, shown) end
+    end)
 end
 ring:HookScript("OnHide", function()
     local key = ring:GetAttribute("wc-active")
@@ -429,11 +511,12 @@ ring:HookScript("OnHide", function()
 end)
 
 -- the macro text change is out of combat only, so it is made at each rebuild:
--- a bare #showtooltip on top, the question-mark icon, which lets the feedback show
+-- a bare #showtooltip on top, then the icon the wheel should wear now
 local function PrepareMacros(key)
     WheelMacros(key, function(index, body)
         if not body:find("^#showtooltip") then EditMacro(index, nil, 134400, "#showtooltip\n" .. body) end
     end)
+    ShowLast(key)
 end
 
 function W.Rebuild(quiet)
@@ -448,10 +531,11 @@ function W.Rebuild(quiet)
     for key, wheel in pairs(WowCompanionWheelDB.wheels) do
         OpenButton(key)
         local entries = {}
+        local most = wheel.four and 4 or MAX_SLOTS
         local slots, from = Expand(wheel.slots)
         for index, slot in ipairs(slots) do
             local entry, why = Resolve(slot)
-            if entry and #entries < MAX_SLOTS then
+            if entry and #entries < most then
                 entry.from = from[index]
                 entries[#entries + 1] = entry
             elseif not quiet then
@@ -464,10 +548,10 @@ function W.Rebuild(quiet)
             for _, entry in ipairs(entries) do
                 if entry.empty then entry.label, entry.icon = "Add here", 134400 end
             end
-            for _ = #entries + 1, MAX_SLOTS do entries[#entries + 1] = { label = "Add here", icon = 134400, add = true } end
+            for _ = #entries + 1, most do entries[#entries + 1] = { label = "Add here", icon = 134400, add = true } end
         end
         for index, entry in ipairs(entries) do
-            entry.dx, entry.dy, entry.angle = WC.Ring.Direction(index)
+            entry.dx, entry.dy, entry.angle = WC.Ring.Direction(index, wheel.four)
             ring:SetAttribute(key .. "-dx-" .. index, entry.dx)
             ring:SetAttribute(key .. "-dy-" .. index, entry.dy)
             ring:SetAttribute(key .. "-type-" .. index, entry.type)
@@ -476,6 +560,10 @@ function W.Rebuild(quiet)
         end
         ring:SetAttribute(key .. "-count", #entries)
         ringData[key] = entries
+        local default = DefaultEntry(wheel, entries)
+        ring:SetAttribute(key .. "-default-type", default and default.type)
+        ring:SetAttribute(key .. "-default-attr", default and default.attr)
+        ring:SetAttribute(key .. "-default-value", default and default.value)
         PrepareMacros(key)
     end
     return true
@@ -637,12 +725,26 @@ function W.List()
     end
 end
 
+-- EditMacro fires UPDATE_MACROS inside the call (a stack overflow, 2026-11-20), and
+-- a rebuild edits macros: what the game reports waits for the next frame, so a
+-- rebuild never runs inside another.
+local queued
+local function RebuildNextFrame()
+    if queued then return end
+    queued = true
+    C_Timer.After(0, function()
+        queued = false
+        W.Rebuild(true)
+    end)
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("SPELLS_CHANGED")
 events:RegisterEvent("UPDATE_MACROS")
+events:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 events:RegisterEvent("CVAR_UPDATE")
 events:RegisterEvent("BAG_UPDATE_DELAYED") -- an items rule follows the bags
 events:SetScript("OnEvent", function(_, event, name)
@@ -654,6 +756,11 @@ events:SetScript("OnEvent", function(_, event, name)
         W.Rebuild()
     elseif not WowCompanionWheelDB then
         return
+    elseif event == "UPDATE_SHAPESHIFT_FORM" then
+        if ring:IsShown() then
+            FormIcons(ringData[ring:GetAttribute("wc-active")] or {})
+            look:Icons()
+        end
     elseif event == "PLAYER_REGEN_DISABLED" then
         W.CancelPlacing() -- the secure release already refuses in a fight
     elseif event == "PLAYER_REGEN_ENABLED" then
@@ -661,7 +768,7 @@ events:SetScript("OnEvent", function(_, event, name)
     elseif event == "CVAR_UPDATE" then
         if name == "ActionButtonUseKeyDown" then W.Rebuild(true) end
     else
-        W.Rebuild(true)
+        RebuildNextFrame()
     end
 end)
 

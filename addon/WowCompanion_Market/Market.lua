@@ -17,19 +17,13 @@ WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
 local KEEP = 2
 local STEP = 2000 -- listings read per frame
 
-local house       -- the house open now, the player's faction, or "Neutral"
+local house       -- the house open now: the player's faction, or "Neutral"
 local reading     -- a scan being read
 -- a scan asked for and not read yet: the list-update event fires again as the
 -- list's item data loads, the same list each time, so only the first after
 -- each ReplicateItems call is a scan
 local asked
 hooksecurefunc(C_AuctionHouse, "ReplicateItems", function() asked = true end)
-
-local function houseOf()
-	local mine = UnitFactionGroup("player")
-	local theirs = UnitExists("npc") and UnitFactionGroup("npc")
-	return theirs == mine and mine or "Neutral"
-end
 
 local function finish(scan)
 	local db = WowCompanionMarketDB
@@ -43,6 +37,7 @@ local function finish(scan)
 		end
 	end
 	WC.Say(("Market: saved %d listings at %s."):format(scan.n, scan.house))
+	WC.Send("MARKET_SCAN", scan)
 end
 
 local function read(scan, from, total)
@@ -82,7 +77,7 @@ f:RegisterEvent("AUCTION_HOUSE_CLOSED")
 f:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 f:SetScript("OnEvent", function(_, event)
 	if event == "AUCTION_HOUSE_SHOW" then
-		house = houseOf()
+		house = WC.House.Here()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		house = nil
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
@@ -97,3 +92,21 @@ f:SetScript("OnEvent", function(_, event)
 		read(reading, 0, total)
 	end
 end)
+
+-- For readers in other addons (the Deals tab), who parse a scan's items
+-- themselves: Latest(house) the newest scan of a house, by the names
+-- Home() (the player's faction's) and Neutral() (the goblins'); Open() the
+-- house open now, nil when none; Cut(house) its share of a sale.
+WC.Market = {
+	Home = function() return UnitFactionGroup("player") end,
+	Neutral = function() return "Neutral" end,
+	Open = function() return house end,
+	Cut = WC.House.Cut,
+	Latest = function(h)
+		local best
+		for _, s in ipairs(WowCompanionMarketDB.scans or {}) do
+			if s.house == h and (not best or s.taken > best.taken) then best = s end
+		end
+		return best
+	end,
+}

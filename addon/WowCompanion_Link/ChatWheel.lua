@@ -75,7 +75,7 @@ do
 	-- The last direction pushed is kept, so a flick and let go picks it.
 	local ring = _G["WCChatRing"] or CreateFrame("Frame", "WCChatRing", UIParent)
 	ring:Hide()
-	local look = WC.Ring.Build(ring, { prompt = "Let go to keep it" })
+	local look = WC.Ring.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to keep it" } } })
 	local entries = {}
 	for i, s in ipairs(SLOTS) do
 		entries[i] = { slash = s[1], label = NAMES[s[1]], icon = "Interface\\Icons\\" .. s[2] }
@@ -97,7 +97,7 @@ do
 		self.t = (self.t or 0) + elapsed
 		if not ring:IsShown() and WowCompanion_PadSlot and WowCompanion_PadSlot() == WC.Conversations.DICTATION then
 			ring.pick = current()
-			look:Open("Chat channel", entries)
+			look:Open(nil, entries, nil, true)
 			ring:Show()
 		end
 		if self.t > 0.6 and not ring:IsShown() then self:Hide() end

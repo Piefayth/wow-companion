@@ -70,7 +70,7 @@ WC.Jobs = WC.Jobs or {}
 local orig = getmetatable(CreateFrame("Button")).__index
 local ICONS = { cancel = "common-icon-redx", now = "common-icon-forwardarrow" }
 local function icon(parent, kind, tip, onClick)
-	local b = CreateFrame("Button", nil, parent)
+	local b = WC.ChildFrame("Button", parent)
 	b:SetSize(20, 20)
 	b:SetSize(16, 16)
 	b:SetNormalAtlas(ICONS[kind])

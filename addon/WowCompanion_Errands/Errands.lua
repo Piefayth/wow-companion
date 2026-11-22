@@ -543,11 +543,9 @@ local function describeDone(done)
 	return table.concat(parts, ", ")
 end
 -- The Errands tab, made of our other pages' parts (WC.Style), so it changes
--- with them: the list in a well of dark stone down the left, as Settings' and
--- Status's names are, its rows a list's items (WC.Style.List: the name over
--- its distance) under a heading, scrolled with the chat's bar (WC.ScrollBar);
--- the chosen errand's details on the light stone beside it, the thick vine
--- down the seam, headings as Settings' sections, the facts on the dark stone
+-- with them: a list page (WC.Style.ListPage), its rows a list's items
+-- (WC.Style.List: the name over its distance); the chosen errand's details
+-- on the light stone, headings as Settings' sections, the facts on the dark stone
 -- as Status's rows, between two of the chat's vines grown out of the spine
 -- (plain joints: the scroll bar stands close on the spine's other side), and
 -- our buttons (WC.Style.Button) along its foot. The details follow the
@@ -617,69 +615,10 @@ local function rowFor(i)
 	return b
 end
 local function build(p)
-	local BX, BY, SEAM = S.BLEED_X, S.BLEED_Y, S.SEAM
-	-- the wells, to the page well's floor, and the thick vine down their seam:
-	-- the list's dark well raised, as Settings' is (S.Well), the details' lower,
-	-- taking its shadow down their left edge, under the spine
-	S.PageRock(p)
-	local dark = S.Well(p, "you", S.DEEPER, true)
-	dark:SetPoint("TOPLEFT", -BX, BY)
-	dark:SetPoint("BOTTOMRIGHT", p, "BOTTOMLEFT", LIST, -BY)
-	local light = S.Well(p, "claude", nil, false, { "Top" })
-	light:SetPoint("TOPLEFT", LIST + SEAM, BY)
-	light:SetPoint("BOTTOMRIGHT", BX, -BY)
-	p.raised = dark
-	local cast = CreateFrame("Frame", nil, p)
-	cast:SetAllPoints()
-	S.CastOn(cast, light, "LEFT")
-	local seam = CreateFrame("Frame", nil, p)
-	seam:SetAllPoints()
-	S.OverShade(p, { cast, seam, S.SpineCovers(seam, S.Spine(seam, p, LIST + SEAM / 2)) })
-
-	-- the list: its heading, then the rows and what is done, scrolling under it
-	list = CreateFrame("Frame", nil, p)
-	list:SetPoint("TOPLEFT", -BX, 0)
-	list:SetPoint("BOTTOMRIGHT", p, "BOTTOMLEFT", LIST, -BY)
-	list.header = S.Heading(list)
-	list.header:SetPoint("TOP", list, "TOP", 0, -4)
-	-- the rows in a cut in the raised panel: a sunk well of the dark stone in
-	-- the bark rim, the scroll inside it and the bar beside it on the panel
-	local BAR = 6 + WC.ScrollBar.ROOM
-	local L, TOP, R, B = 10, -HEAD + 2, BAR - 2, 10 -- the cut's sides in from the list's
-	local stone = S.Well(list, "you", 0.45, false)
-	stone:SetPoint("TOPLEFT", list, "TOPLEFT", L, TOP)
-	stone:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -R, B)
-	local rim = CreateFrame("Frame", nil, list)
-	rim:SetAllPoints()
-	rim:SetFrameLevel(list:GetFrameLevel() + 6)
-	-- the ring lies from 4 in the nine-slice's box: set out round the cut
-	S.BarkRim(rim, L - 3, -TOP - 3, R - 3, B - 3)
-	local scroll = CreateFrame("ScrollFrame", nil, list)
-	scroll:SetPoint("TOPLEFT", L, TOP)
-	scroll:SetPoint("BOTTOMRIGHT", -R, B)
-	content = CreateFrame("Frame", nil, scroll)
-	content:SetSize(1, 1)
-	scroll:SetScrollChild(content)
-	-- the rows' heights follow their words' wrapping, so the width first
-	scroll:SetScript("OnSizeChanged", function(_, w) content:SetWidth(w) drawPage() end)
+	local parts = S.ListPage(p, LIST, HEAD, function() drawPage() end)
+	list, content, detail = parts.list, parts.content, parts.detail
+	local seam = parts.seam
 	items = S.List(content)
-	scroll:EnableMouseWheel(true)
-	scroll:SetScript("OnMouseWheel", function(self, delta)
-		local most = math.max(0, content:GetHeight() - self:GetHeight())
-		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
-	end)
-	-- the bar beside the cut, clear of the spine's bark; its column runs 9
-	-- under its frame's top and 12 over its foot
-	local barWell = CreateFrame("Frame", nil, list)
-	barWell:SetPoint("TOPRIGHT", -6, TOP + 7)
-	barWell:SetPoint("BOTTOMRIGHT", -6, B - 10)
-	barWell:SetWidth(40)
-	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, list:GetFrameLevel())))
-
-	-- the chosen errand, on the light stone
-	detail = CreateFrame("Frame", nil, p)
-	detail:SetPoint("TOPLEFT", LIST + SEAM + 12, 0)
-	detail:SetPoint("BOTTOMRIGHT")
 	detail.added = font(detail, "GameFontHighlightSmall", S.DIM)
 	detail.added:SetPoint("TOPRIGHT", 0, -7)
 	detail.added:SetJustifyH("RIGHT")

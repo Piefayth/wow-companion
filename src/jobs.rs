@@ -325,17 +325,21 @@ pub(crate) fn state(id: u64) -> Option<State> {
 
 /// Take every queued job of this conversation as one run, in order, led by
 /// `lead` (whose thread got the conversation), and with it any interrupted by
-/// Send now (marked true), which come first. They become running together.
-/// None when `lead` is no longer queued (another thread took it, or it was
-/// cancelled) or nothing queued is left.
+/// Send now (marked true), which come first. They become running together. A
+/// compaction is a run of its own: the command is the whole message. None when
+/// `lead` is neither queued nor interrupted (another thread took it, or it was
+/// cancelled).
 pub(crate) fn take_queued(slot: &str, lead: u64) -> Option<Vec<(u64, String, bool)>> {
     with(|jobs| {
-        if jobs.get(&lead).map(|job| job.state) != Some(State::Queued) {
+        let leader = jobs.get(&lead)?;
+        if !(leader.state == State::Queued || (leader.state == State::Running && leader.interrupted)) {
             return None;
         }
+        let compaction = leader.text == crate::agent::COMPACT;
         let taken: Vec<(u64, String, bool)> = jobs
             .values()
             .filter(|job| job.slot == slot && (job.state == State::Queued || (job.state == State::Running && job.interrupted)))
+            .filter(|job| if compaction { job.id == lead } else { job.text != crate::agent::COMPACT })
             .map(|job| (job.id, job.text.clone(), job.interrupted))
             .collect();
         for (id, _, _) in &taken {
@@ -353,7 +357,8 @@ pub(crate) fn take_queued(slot: &str, lead: u64) -> Option<Vec<(u64, String, boo
 pub(crate) fn interrupt(slot: &str) -> Vec<u32> {
     with(|jobs| {
         let mut pids = Vec::new();
-        for job in jobs.values_mut().filter(|job| job.slot == slot && job.state == State::Running) {
+        // a compaction under way finishes: it holds no message to carry over
+        for job in jobs.values_mut().filter(|job| job.slot == slot && job.state == State::Running && job.text != crate::agent::COMPACT) {
             job.interrupted = true;
             if let Some(pid) = job.pid.take() {
                 if !pids.contains(&pid) {
@@ -369,6 +374,11 @@ pub(crate) fn interrupt(slot: &str) -> Vec<u32> {
 /// run): its thread ends without an answer or a failure.
 pub(crate) fn interrupted(slot: &str) -> bool {
     with(|jobs| jobs.values().any(|job| job.slot == slot && job.state == State::Running && job.interrupted))
+}
+
+/// The oldest job Send now interrupted, to lead the run that takes them.
+pub(crate) fn first_interrupted(slot: &str) -> Option<u64> {
+    with(|jobs| jobs.values().find(|job| job.slot == slot && job.state == State::Running && job.interrupted).map(|job| job.id))
 }
 
 /// The agent process now running the conversation. Returns false when its jobs
@@ -596,6 +606,25 @@ mod tests {
         let a = next_id();
         let b = next_id();
         assert!(b > a);
+    }
+
+    #[test]
+    fn a_compaction_runs_alone_after_the_interrupted_messages() {
+        let slot = "t-compact";
+        let running = create(slot, "first", State::Running);
+        set_pid(slot, 7);
+        let compact = create(slot, crate::agent::COMPACT, State::Queued);
+        let waiting = create(slot, "second", State::Queued);
+        interrupt(slot);
+        let lead = first_interrupted(slot).unwrap();
+        assert_eq!(lead, running);
+        let taken: Vec<u64> = take_queued(slot, lead).unwrap().iter().map(|job| job.0).collect();
+        assert_eq!(taken, vec![running, waiting], "the command is never joined");
+        assert_eq!(state(compact), Some(State::Queued));
+        finish(slot, State::Answered);
+        let alone = take_queued(slot, compact).unwrap();
+        assert_eq!(alone, vec![(compact, crate::agent::COMPACT.to_string(), false)]);
+        assert!(interrupt(slot).is_empty(), "Send now leaves a compaction running");
     }
 
     #[test]

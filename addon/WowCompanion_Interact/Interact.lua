@@ -9,16 +9,16 @@
 --
 -- How (measured working; the designs that fail, and why, are in
 -- docs/api-useful.md, "Looting in combat on the gamepad"):
---   down: in a fight with a live enemy targeted, keep it in focus and target
---         yourself, so Blizzard turns soft interact on (the corpse is picked in
---         about 0.1 s), then press Blizzard's own gamepad interact button down
+--   down: in a fight with a live enemy targeted, target yourself, so Blizzard
+--         turns soft interact on (the corpse is picked in about 0.1 s), then
+--         press Blizzard's own gamepad interact button down
 --         (GamepadMainActionBarFrame, top bar Right.ActionButton1, via /click);
 --   up:   let that button go: it decides now, lootable soft interact first
---         (MainActionBarFrame.lua interactActions), or at 0.5 s held. Then the
---         enemy goes back to target and focus is let go.
--- All within one press, before the gamepad's auto-retarget (about 1 s) can undo
--- it. A secure button acts on one edge only (SecureTemplates.lua), so a wrapper
--- picks the down or up macro for each press.
+--         (MainActionBarFrame.lua interactActions), or at 0.5 s held. Then
+--         /targetlasttarget returns to the enemy, unless the gamepad's
+--         auto-retarget (about 1 s) already has: the target is no longer friendly.
+-- A secure button acts on one edge only (SecureTemplates.lua), so a wrapper
+-- picks each edge's macro, and remembers whether the down edge left the enemy.
 --
 -- The key is an addon keybinding (Bindings.xml, "Combat loot"): the binding
 -- clicks the secure button below. It is set on our settings page by pressing
@@ -44,15 +44,27 @@ do
 		if InCombatLockdown() then return false end
 		local name = interactButtonName()
 		if not name then say("Blizzard's gamepad interact button was not found (is the gamepad UI on?)") return true end
-		tap:SetAttribute("type-dn", "macro")
-		tap:SetAttribute("macrotext-dn", "/focus [combat,@target,harm,nodead]\n/target [combat,@target,harm,nodead] player\n/click " .. name .. " LeftButton true")
-		tap:SetAttribute("type-up", "macro")
-		tap:SetAttribute("macrotext-up", "/click " .. name .. " LeftButton false\n/target [combat,@focus,harm,nodead] focus\n/clearfocus [combat,@focus,exists]")
+		local press, release = "/click " .. name .. " LeftButton true", "/click " .. name .. " LeftButton false"
+		for edge, text in pairs({
+			leave = "/target player\n" .. press,
+			stay = press,
+			back = release .. "\n/targetlasttarget [help]",
+			up = release,
+		}) do
+			tap:SetAttribute("type-" .. edge, "macro")
+			tap:SetAttribute("macrotext-" .. edge, text)
+		end
 		if not tap.wcWrapped then
 			tap.wcWrapped = true
 			SecureHandlerWrapScript(tap, "OnClick", header, [[
 				self:SetAttribute("useOnKeyDown", down and true or false)
-				return down and "dn" or "up"
+				if down then
+					left = SecureCmdOptionParse("[combat,@target,harm,nodead] 1") == "1"
+					return left and "leave" or "stay"
+				end
+				local edge = left and "back" or "up"
+				left = false
+				return edge
 			]])
 		end
 		return true

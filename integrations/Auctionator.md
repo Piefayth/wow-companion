@@ -4,8 +4,9 @@ Auction prices from the player's own scans.
 
 Prices from the player's auction house scans, via
 `Auctionator.API.v1` (callerID is a string naming you, e.g. 'WowCompanion'):
-`GetAuctionPriceByItemID(callerID, itemID)`, `GetVendorPriceByItemID`,
-`GetAuctionAgeByItemID` (days since seen). Nil means never scanned: ask them to
+`GetAuctionPriceByItemID(callerID, itemID)`, `GetAuctionAgeByItemID` (days
+since seen). `GetVendorPriceByItemID` is what a merchant **charges** (cached at
+merchants), not what one pays: that is `C_Item.GetItemInfo`'s sell price. Nil means never scanned: ask them to
 open the auction house once. Source: AddOns/Auctionator/Source/API.
 
 Forever's auction houses are separate markets (the player buys things at one

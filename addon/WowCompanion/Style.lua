@@ -547,8 +547,9 @@ end
 -- shadow cast down onto what it lies on; chosen, the light stone, the same.
 -- WC.Style.List(content): list:Row(i) the i-th row, made once
 -- (row:SetLines(name, detail), row:SetChosen(on), row.face for the caller's
--- own marks); list:Lay(n, y, gap) stacks rows 1..n across content from y
--- down, gap apart, hides the rest and returns the y under them.
+-- own marks); list:Lay(n, y, gap, room) stacks rows 1..n across content from
+-- y down, gap apart (room[i], when given, more above row i: a section's
+-- heading), hides the rest and returns the y under them.
 local LIST_ITEM_VERSION = 1 -- make_listitem_art.py's VERSION
 local function listArt(piece) return ART .. "ListItem-" .. piece .. "-" .. LIST_ITEM_VERSION end
 local PAD, GAP, INSET = 8, 2, 14 -- the words' inset top and bottom, between the lines, from the left
@@ -620,8 +621,9 @@ function WowCompanion_Style.List(content)
 		row.text = row.face:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		row.text:SetJustifyH("LEFT")
 		row.text:SetMaxLines(2)
+		-- its width set by Lay: a width from two anchors is resolved only at
+		-- the next layout, so a height measured at once wrapped at the old one
 		row.text:SetPoint("TOPLEFT", INSET, -PAD)
-		row.text:SetPoint("TOPRIGHT", -8, -PAD)
 		row.detail = row.face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		row.detail:SetJustifyH("LEFT")
 		row.detail:SetWordWrap(false)
@@ -632,28 +634,32 @@ function WowCompanion_Style.List(content)
 			self.detail:SetText(detail or "")
 		end
 		function row:SetChosen(on)
+			if self.chosen == on then return end
 			self.chosen = on
 			self.text:SetTextColor(unpack(on and WowCompanion_Style.NAME_LIT or WowCompanion_Style.NAME))
+			shown(self.parts.idle, not on)
+			shown(self.parts.chosen, on)
 		end
 		row:SetChosen(false)
 		self.rows[i] = row
 		return row
 	end
-	function list:Lay(n, y, gap)
+	function list:Lay(n, y, gap, room)
+		local w = math.max(1, content:GetWidth() - INSET - 8)
 		for i, row in ipairs(self.rows) do
 			local p = row.parts
 			if i > n then
 				row:Hide()
 				shown(p.cast, false)
 			else
+				y = y - (room and room[i] or 0)
 				row:ClearAllPoints()
 				row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
 				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
+				row.text:SetWidth(w)
 				local h = 2 * PAD + row.text:GetStringHeight()
 				if (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
 				row:SetHeight(math.floor(h + 0.5))
-				shown(p.idle, not row.chosen)
-				shown(p.chosen, row.chosen)
 				shown(p.cast, true)
 				row:Show()
 				y = y - row:GetHeight() - (i < n and gap or 0)
@@ -662,6 +668,82 @@ function WowCompanion_Style.List(content)
 		return y
 	end
 	return list
+end
+
+-- A page of a list and the chosen item's details (the Errands and Auction
+-- tabs): the list in a raised well of dark stone down the left, as Settings'
+-- and Status's names are, a heading over its rows in a cut in it, scrolled
+-- with the chat's bar (WC.ScrollBar); the details on the light stone beside
+-- it, the thick vine down the seam. width: the list's right edge from the
+-- page's left; head: its heading's band; onWidth(): the rows' width changed
+-- (their heights follow their words' wrapping). Returns { list (list.header),
+-- scroll, content (the rows' parent), detail, seam (over the spine, for
+-- vines grown out of it) }.
+function WowCompanion_Style.ListPage(p, LIST, HEAD, onWidth)
+	local S = WowCompanion_Style
+	local BX, BY, SEAM = S.BLEED_X, S.BLEED_Y, S.SEAM
+	-- the wells, to the page well's floor, and the thick vine down their seam:
+	-- the list's dark well raised, as Settings' is (S.Well), the details' lower,
+	-- taking its shadow down their left edge, under the spine
+	S.PageRock(p)
+	local dark = S.Well(p, "you", S.DEEPER, true)
+	dark:SetPoint("TOPLEFT", -BX, BY)
+	dark:SetPoint("BOTTOMRIGHT", p, "BOTTOMLEFT", LIST, -BY)
+	local light = S.Well(p, "claude", nil, false, { "Top" })
+	light:SetPoint("TOPLEFT", LIST + SEAM, BY)
+	light:SetPoint("BOTTOMRIGHT", BX, -BY)
+	p.raised = dark
+	local cast = CreateFrame("Frame", nil, p)
+	cast:SetAllPoints()
+	S.CastOn(cast, light, "LEFT")
+	local seam = CreateFrame("Frame", nil, p)
+	seam:SetAllPoints()
+	S.OverShade(p, { cast, seam, S.SpineCovers(seam, S.Spine(seam, p, LIST + SEAM / 2)) })
+
+	-- the list: its heading, then the rows and what is done, scrolling under it
+	local list = CreateFrame("Frame", nil, p)
+	list:SetPoint("TOPLEFT", -BX, 0)
+	list:SetPoint("BOTTOMRIGHT", p, "BOTTOMLEFT", LIST, -BY)
+	list.header = S.Heading(list)
+	list.header:SetPoint("TOP", list, "TOP", 0, -4)
+	-- the rows in a cut in the raised panel: a sunk well of the dark stone in
+	-- the bark rim, the scroll inside it and the bar beside it on the panel
+	local BAR = 6 + WC.ScrollBar.ROOM
+	local L, TOP, R, B = 10, -HEAD + 2, BAR - 2, 10 -- the cut's sides in from the list's
+	local stone = S.Well(list, "you", 0.45, false)
+	stone:SetPoint("TOPLEFT", list, "TOPLEFT", L, TOP)
+	stone:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -R, B)
+	local rim = CreateFrame("Frame", nil, list)
+	rim:SetAllPoints()
+	rim:SetFrameLevel(list:GetFrameLevel() + 6)
+	-- the ring lies from 4 in the nine-slice's box: set out round the cut
+	S.BarkRim(rim, L - 3, -TOP - 3, R - 3, B - 3)
+	local scroll = CreateFrame("ScrollFrame", nil, list)
+	scroll:SetPoint("TOPLEFT", L, TOP)
+	scroll:SetPoint("BOTTOMRIGHT", -R, B)
+	local content = CreateFrame("Frame", nil, scroll)
+	content:SetSize(1, 1)
+	scroll:SetScrollChild(content)
+	-- the rows' heights follow their words' wrapping, so the width first
+	scroll:SetScript("OnSizeChanged", function(_, w) content:SetWidth(w) onWidth() end)
+	scroll:EnableMouseWheel(true)
+	scroll:SetScript("OnMouseWheel", function(self, delta)
+		local most = math.max(0, content:GetHeight() - self:GetHeight())
+		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
+	end)
+	-- the bar beside the cut, clear of the spine's bark; its column runs 9
+	-- under its frame's top and 12 over its foot
+	local barWell = CreateFrame("Frame", nil, list)
+	barWell:SetPoint("TOPRIGHT", -6, TOP + 7)
+	barWell:SetPoint("BOTTOMRIGHT", -6, B - 10)
+	barWell:SetWidth(40)
+	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, list:GetFrameLevel())))
+
+	-- the chosen thing's details, on the light stone
+	local detail = CreateFrame("Frame", nil, p)
+	detail:SetPoint("TOPLEFT", LIST + SEAM + 12, 0)
+	detail:SetPoint("BOTTOMRIGHT")
+	return { list = list, scroll = scroll, content = content, detail = detail, seam = seam }
 end
 
 -- The controls' art (tools/make_control_art.py): the scroll bar's fleur

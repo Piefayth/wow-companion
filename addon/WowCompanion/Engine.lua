@@ -16,7 +16,7 @@
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
 --   WC.AfterCombat(fn)               -- now, or when the fight ends
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
---   WC.SetFocusButton(f, b), WC.SetVerticalNav(b, up, down), WC.ShowPanel(f),
+--   WC.SetFocusButton(f, b), WC.SetVerticalNav(b, up, down), WC.CrossPress(b), WC.ShowPanel(f),
 --   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
@@ -98,6 +98,16 @@ do
 		if not (frame and SmartNavigation_MarkFrameFocusable) then return end
 		later(key("focusable", frame), function() SmartNavigation_MarkFrameFocusable(frame) end)
 	end
+	-- A frame made while a window of ours may be open. CreateFrame with a parent makes
+	-- the cursor re-read that window, a call refused in a fight ("Interface action
+	-- failed"), so the frame is parented after and the re-read waits for the fight's end.
+	function WC.ChildFrame(kind, parent)
+		local frame = CreateFrame(kind)
+		frame:SetParent(parent)
+		frame:SetFrameLevel(parent:GetFrameLevel() + 1)
+		later(key("reread", parent), function() SmartNavigation:UpdateParent(parent) end)
+		return frame
+	end
 	-- the controller's cursor skips frame (and its children)
 	function WC.MarkIgnored(frame)
 		if not (frame and SmartNavigation_MarkFrameIgnored) then return end
@@ -114,6 +124,27 @@ do
 		later(key("button", frame), function()
 			if SmartNavigation_SetButtonFrame then SmartNavigation_SetButtonFrame(button) end
 		end)
+	end
+	-- a named secure button the cursor's cross presses. The cross presses a
+	-- button from Lua (MouseDown, MouseUp), and a secure macro does not run from
+	-- that (measured 2026-11-14: PostClick fired, no macro); a key bound to the
+	-- button does. So while the cursor is on it, cross is bound to it, the way
+	-- Blizzard's InputButtonBinding binds a key to a button. Bindings change out
+	-- of combat only; our windows leave the controller's focus in a fight.
+	function WC.CrossPress(button)
+		local cross = CreateFrame("Frame")
+		local function unbind()
+			if not InCombatLockdown() then ClearOverrideBindings(cross) end
+		end
+		button:HookScript("OnEnter", function(self)
+			if not InCombatLockdown() then
+				SetOverrideBindingClick(cross, true, "PAD1", self:GetName(), "LeftButton")
+			end
+		end)
+		button:HookScript("OnLeave", unbind)
+		button:HookScript("OnHide", unbind)
+		cross:RegisterEvent("PLAYER_REGEN_DISABLED")
+		cross:SetScript("OnEvent", unbind)
 	end
 	-- up and down from button go to these (nil: the cursor chooses)
 	function WC.SetVerticalNav(button, up, down)
@@ -369,12 +400,12 @@ do
 	-- Capabilities: other addons are factored into what
 	-- they do, so a feature works with whatever is installed. A capability is a
 	-- small fixed interface named by its job:
-	--   price: auction(itemID) -> copper per item | nil, vendor(itemID) -> copper | nil
+	--   price: auction(itemID) -> copper per item | nil, vendor(itemID) -> copper | nil (what a vendor pays), merchant(itemID) -> copper | nil (what one charges)
 	--   nav:   aim(map, x, y, label) -> true | nil (x, y the 0-100 coordinates
 	--          players quote), nearest(kind, line) -> place { name, npc, map, x, y }, seconds | nil,
 	--          clear()
 	--   gear:  slots(), upgrades(slotName, n)          (Providers/Gear.lua)
-	--   itemSource: sources(itemID), npcName(id), questName(id) (Providers/ItemSource.lua)
+	--   itemSource: sources(itemID), npcName(id), npc(id), questName(id) (Providers/ItemSource.lua)
 	--   guide: current() -> { title, step, steps, stepTitle }, upcoming(n), places(n) (Providers/Guide.lua)
 	--   nav also: eta(map, x, y) seconds, world(map, x, y, f) / here() -> continent, a, b yards
 	--   pins:  set(layer, points), clear(layer); point { map, x, y, f, label } (Providers/Pins.lua)
@@ -386,7 +417,7 @@ do
 	-- happens inside its provider, under pcall.
 	--
 	--   local price = WC.Use("price")    -- nil when nothing provides it
-	--   price.auction(id)                -- the first provider with an answer, best first
+	--   price.auction(link)              -- the first provider with an answer, best first
 	--   WC.Has("price", "auction")       -- does any loaded provider do this one?
 	--   WC.Capabilities()                -- { { name, using = { provider names, best first } } }
 	-- Best first: WC.Settings("Capabilities")[cap] when it names a loaded
@@ -524,3 +555,15 @@ do
 		saved[addon] = global
 	end
 end
+
+-- Which auction house the NPC being talked to runs (the player's faction's, or
+-- "Neutral"), and its share of a sale: 5% at a faction's, 15% at a neutral one
+-- (ConquestCapped's guide, read off the Forever client, 2026-11-13).
+WC.House = {
+	Here = function()
+		local mine = UnitFactionGroup("player")
+		local theirs = UnitExists("npc") and UnitFactionGroup("npc")
+		return theirs == mine and mine or "Neutral"
+	end,
+	Cut = function(house) return house == "Neutral" and 0.15 or 0.05 end,
+}

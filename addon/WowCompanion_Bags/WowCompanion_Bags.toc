@@ -2,6 +2,7 @@
 ## Title: WoW Companion: Bags
 ## Notes: Blizzard's controller bags, worn in sections with verdicts; bag swap and making room.
 ## Dependencies: WowCompanion
+## OptionalDeps: WowCompanion_Agent
 ## SavedVariables: WowCompanionBagsDB
 ## Group: WowCompanion
 
@@ -10,3 +11,5 @@ BagsSkin.lua
 Bags.lua
 BagSwap.lua
 MakeRoom.lua
+AuctionPost.lua
+AuctionTab.lua

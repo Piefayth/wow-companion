@@ -15,6 +15,9 @@ none of this. When the player states a new preference or changes one, write it h
 - **Never play for them** (also a product rule): casting, targeting, moving, and the
   step that spends or sends are their press.
 - **Ask before restarting the game.**
+- **Never give up on a lookup** (2026-11-20): when a page or source fails, get it
+  another way (curl, an archived copy, another version of the page) before
+  answering. (Wowhead's comments: the fetch missed them; web.archive.org had them.)
 - **Never change how the game behaves without their explicit yes** (2026-11-13):
   settings, CVars, modules that alter play. Explain the option and wait for a
   yes before any step that changes it. (A combat camera module went in unasked.)
@@ -105,8 +108,12 @@ none of this. When the player states a new preference or changes one, write it h
 
 ## The player
 
-- Character: Pietra Fayth, a druid (names in Forever are first and last). Forms
-  change on the L1+L2 wheel.
+- Character: Pietra Fayth, a druid (names in Forever are first and last). **L1+L2
+  and R1+R2 are their own eight-button casting chords**, as extra bars beneath
+  Blizzard's (every bar stays visible: they read cooldowns off them). Blizzard's
+  forms flyout is gone for good ("I hate it"); forms are our four-way wheel on
+  its own L3 button (2026-11-20, docs/proposals/native-chords.md). A chord
+  released with nothing pressed may tab-target: they prefer that.
 - Bar layouts: read `player/layout-rules.md` before proposing or
   changing any layout. It holds their rules and the layouts already rejected.
 
@@ -131,6 +138,12 @@ none of this. When the player states a new preference or changes one, write it h
   hold up. Before any Polestar change, read upstream's open issues and pull
   requests on it (and why choices were made): the addon changes daily.
 - Installed addons the agent may use: see the request's `== integrations ==`.
+- **Farm and price planning uses the Horde auction house only** (2026-11-20):
+  Booty Bay is for deliberate arbitrage, never a farm's value.
 - **Farms are on top of questing, never instead of it** (2026-11-20): they
   quest anyway, so "go quest" is never a farm answer. Quests count only where
   they overlap a farm (the same mobs, or turn-ins on the farm's route).
+- **No auction house favorites, ever** (2026-11-20): never mark favorites
+  (the star) as a way to find, buy or show anything; banned for all needs.
+- **Auctions** (2026-11-19): Medium Leather may be auctioned (unmarked keep).
+  Never list duplicates of gear: one copy of a piece up at a time.

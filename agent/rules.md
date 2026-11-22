@@ -93,7 +93,8 @@ with its API; anything not listed is not installed, so never assume one (another
 player has different addons). Prefer an installed addon's feature to building our own.
 **Code reaches other addons through capabilities, never directly** (Engine.lua):
 `local price = WC.Use('price')` (nil when nothing provides it), then
-`price.auction(id)`; `WC.Has(cap, method)` asks whether any loaded provider does one.
+`price.auction(link)` (a link prices that exact version, random suffix included; an
+item ID only the cheapest of any version); `WC.Has(cap, method)` asks whether any loaded provider does one.
 The `== capabilities ==` section lists what is available now and from whom, best
 first (price: auction, vendor; nav: aim, nearest, clear). A feature must work, or
 say what it needs, when a capability or one of its methods is missing. A new
@@ -128,7 +129,7 @@ live: `strip --send 'WowCompanion_Strip.Send(WowCompanion_BagText())'` within yo
 turn, or the detached reader with `WowCompanion_BagText()` as its text
 (`WowCompanion_BagLines()` gives the lines as a table). Never say
 you cannot see the bags.
-Crafting plans: before recommending a recipe, read what it needs from the game, not a guide: `C_TradeSkillUI.GetRecipeSchematic(id, false)` (reagents) and `C_TradeSkillUI.GetRecipeRequirements(id)` (a station such as Forever's Tanning Rack, which no town has: only a camp). Recipe ids come from `C_TradeSkillUI.GetFilteredRecipeIDs()`. A plan that sends the player to buy for a craft they cannot make is worse than none (2026-11-15).
+Crafting plans: before recommending a recipe, read what it needs from the game, not a guide: `C_TradeSkillUI.GetRecipeSchematic(id, false)` (reagents) and `C_TradeSkillUI.GetRecipeRequirements(id)` (a station such as Forever's Tanning Rack, which no town has: only a camp). Recipe ids come from `C_TradeSkillUI.GetFilteredRecipeIDs()`. Colours too: `GetRecipeInfo(id).relativeDifficulty` is right only for learned recipes (0 for every unlearned one); `maxTrivialLevel` (grey) is right for all. Forever moved trainer requirements, so a site's colour numbers are only trusted when its grey matches `maxTrivialLevel` (SeeMeta's trainer triples are yellow/green/grey) (2026-11-17). A plan that sends the player to buy for a craft they cannot make is worse than none (2026-11-15). Count materials in the bags (`C_Item.GetItemCount(id)`) apart from the bank (`GetItemCount(id, true)` adds it), and name what must come out of the bank (2026-11-19).
 Gear and bag advice: read what is equipped first (GetInventoryItemLink('player',
 1..19), and the bag slots via C_Container.GetContainerNumSlots(1..4)) and check
 every suggestion against it. A two-hand weapon in the main hand means no off-hand
@@ -195,21 +196,35 @@ Other game facts already worked out:
   Reading its prices there is fine; what changes its window is a `press`.
   Nothing of ours may type into Blizzard's search box: text our code puts in a
   box is tainted, the player's search then ran tainted and the cursor failed in
-  the results (measured 2026-11-15). To find items, a press
-  `/run WCAHFavorite({itemID, ...})` (addon/WowCompanion_Agent/AuctionSearch.lua)
-  searches each by name and makes favorites of its listed kinds with no suffix
-  or the one named, `WCAHFavorite(ids, "of the Tiger")`, unmarking every other
-  kind (search rows carry no stats to judge by); at the auction house or before. The player then presses Blizzard's favorites star by the search box.
+  the results (measured 2026-11-15). Never use the auction house's favorites,
+  for anything (the player banned it, 2026-11-20).
   `WCAHResults()` returns the last search's rows (name, item key, count, price).
   Buying a stack of a commodity (leather, cloth, herbs): a press, `times` 2,
   `/run WCAHBuy(itemID, quantity)`: the first press shows the total price,
   the second buys (Blizzard's quantity box needs typing).
+  One of each of several items (a quest's pages): a press, `times` 0,
+  `/run WCAHBuyEach({id, ...})`: each press prices the next one not owned, the next buys it.
   Auctioning the bags: `WCAuctionPost()` (addon/WowCompanion_Bags/AuctionPost.lua),
-  one item per press at the auction house, at the price scan's price for 12 h,
-  when price >= 2 x (vendor + deposit + 5% cut) and the post gains at least 1 silver
-  over vendoring it (a no-vendor item counts vendor 0), quest items too; offer `/run WCAuctionPost()` as
-  a `press` with `times` 0.
-  The bags' Auction section is the same rule (`WC.BagsEval.Worth`). Putting an item
+  one item per press at the auction house, at the price scan's price for the length set:
+  exactly what the bags' verdict puts in Auction (`WC.BagsEval.Verdict(bag, slot)
+  == 'auction'`: never junk, keep, an upgrade, or held for a quest in the log (`WC.BagsEval.ForQuest`); one copy of a piece of gear),
+  still worth it if it sells (the deposit comes back then; lost on expiry or cancel): price - the open house's cut (`WC.BagsEval.Cut()`, 5% or 15%) >= margin x vendor and
+  the stack gains at least `gain` over vendoring it (`WC.BagsEval.Worth`; a
+  no-vendor item counts vendor 0; the player's terms in `WC.BagsEval.Rule()`,
+  default 1.25, 2 silver and the game's shortest length (2 h), set on the settings page's Auction rows).
+  Offer `/run WCAuctionPost()` as a `press` with `times` 0. Each press reads the
+  bags and prices now: no reload. **The Companion window's Auction tab** shows
+  the same plan live (`WC.AuctionPlan()`: what posts, what stays and why), with
+  its own Post, Leave out / Include and Refresh buttons: point the player there
+  for a preview instead of reading it for them.
+  **The Deals tab** is buying, from the newest replicate scan of each house
+  (`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutral())`,
+  `WC.Market.Cut(house)` 5% or 15%, `WC.House` in Engine.lua; Market.lua), in three sections: listings
+  below what a vendor pays; vendor goods under the home house's lowest after
+  its cut (cost from `price.merchant`, else the item database's per-purchase
+  cost as an upper bound; its Vendors button pins them, arrow to the nearest);
+  and Neutral/Horde arbitrage both ways. Its Buy press is `WCDealBuy()`
+  (DealsTab.lua), commodities only. Point the player there for arbitrage checks. Putting an item
   in a section on the player's word: `WC.BagsEval.Mark(itemID, 'sell')` (any section
   key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
   Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`
@@ -291,7 +306,7 @@ empty: say so and ask them to shift into that form once.
   announce with `WC.Send('MESSAGE', ...)`; keep settings in `WC.Settings('Name',
   defaults)`; defer protected work with `WC.AfterCombat(fn)`. Call our helpers
   through `WC.Board.Post`, `WC.Chat.Line`, `WC.Pins`, `WC.Strip`, `WC.Style`.
-  Messages sent today: LINK_CAUGHT, TRADE_LINK_CAUGHT, BAGS_FULL. Reuse frames by
+  Messages sent today: LINK_CAUGHT, TRADE_LINK_CAUGHT, BAGS_FULL, MARKET_SCAN (a replicate scan saved). Reuse frames by
   global name in Enable (frames cannot be destroyed). `WC.List()` lists modules.
 
 Writing Lua. The client is 1.60.1 but its API is retail 11.x: C_Spell.GetSpellInfo,

@@ -196,7 +196,7 @@ more:SetScript("OnClick", function()
 end)
 local function linkButton(t)
 	return take(t.pool.link, function()
-		local b = CreateFrame("Button", nil, t.content)
+		local b = WC.ChildFrame("Button", t.content)
 		linkButtons[#linkButtons + 1] = b
 		b:SetScript("OnEnter", function(self)
 			if not self.link then return end
@@ -487,7 +487,7 @@ function Transcript:Markdown(line, r, g, b)
 	if line:match("^%s*%-%-%-+%s*$") or line:match("^%s*%*%*%*+%s*$") or line:match("^%s*___+%s*$") then
 		local row = self:Row(BODY_FONT, "", 0, PARA_GAP)
 		row.rule = take(self.pool.rule, function()
-			local f = CreateFrame("Frame", nil, self.content)
+			local f = WC.ChildFrame("Frame", self.content)
 			f:SetHeight(16)
 			WC.Style.VineLine(f, "", false, true, true)
 			return f
@@ -523,7 +523,7 @@ function Transcript:Markdown(line, r, g, b)
 		row.quote = true
 		if not self.quoting then
 			row.quoteBar = take(self.pool.quote, function()
-				local f = CreateFrame("Frame", nil, self.content)
+				local f = WC.ChildFrame("Frame", self.content)
 				f:SetWidth(16)
 				WC.Style.VineLine(f, "Thin", true)
 				return f

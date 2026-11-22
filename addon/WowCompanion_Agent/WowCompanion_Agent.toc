@@ -23,5 +23,6 @@ Export.lua
 FocusLog.lua
 ItemView.lua
 AuctionSearch.lua
+DealsTab.lua
 LinkCatcher.lua
 Modules.lua

@@ -144,9 +144,11 @@ Not done yet: world map pins, labels, clearing a pin automatically on arrival.
   true|false`. It decides on release, or at 0.5 s held, and takes a lootable soft
   interact target first.
 - So Home is one secure button. A wrap script picks the down or up macro.
-  - Down: focus the enemy, target yourself, press Blizzard's button down.
-  - Up: release it, then target the focus again.
-  - The player measured it working.
+  - Down: target yourself, press Blizzard's button down.
+  - Up: release it, then `/targetlasttarget [help]` (focus is never touched;
+    the `[help]` leaves a target the auto-retarget already restored).
+  - The player measured the design working with focus holding the enemy
+    (2026-11-10); the return by last target went in on 2026-11-21.
 
 ## The right stick and the cursor, for wheels (measured 2026-11-14)
 - Secure snippets read the stick (`GetGamePadState()`) in a click or a state

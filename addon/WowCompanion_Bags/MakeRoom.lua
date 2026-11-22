@@ -3,14 +3,14 @@
 local M = WC.Module('MakeRoom')
 -- never suggested: hearthstone and profession tools (BagsEvaluate.lua's list)
 local KEEP = WC.BagsEval.KEEP
--- worth: the better of a vendor's pay and an auction after the 5% cut, from the
+-- worth: the better of a vendor's pay and an auction after the house's cut, from the
 -- price capability (Engine.lua; an auction addon's provider when one is loaded)
-local function each(id)
+local function each(item)
   local price = WC.Use('price')
-  if not price then return select(11, C_Item.GetItemInfo(id)) or 0 end
-  local sell = price.vendor(id) or 0
-  local ah = price.auction(id)
-  return math.max(sell, ah and math.floor(ah * 0.95) or 0)
+  if not price then return select(11, C_Item.GetItemInfo(item)) or 0 end
+  local sell = price.vendor(item) or 0
+  local ah = price.auction(item)
+  return math.max(sell, ah and math.floor(ah * (1 - WC.BagsEval.Cut())) or 0)
 end
 local function money(c) return C_CurrencyInfo and C_CurrencyInfo.GetCoinText and C_CurrencyInfo.GetCoinText(c, ' ') or (c .. 'c') end
 local function cheapest()
@@ -19,10 +19,9 @@ local function cheapest()
     for s = 1, (C_Container.GetContainerNumSlots(b) or 0) do
       local info = C_Container.GetContainerItemInfo(b, s)
       if info and info.itemID and not KEEP[info.itemID] then
-        local q = C_Container.GetContainerItemQuestInfo(b, s)
         local class = select(6, C_Item.GetItemInfoInstant(info.itemID))
-        if not (q and (q.isQuestItem or q.questID)) and class ~= 12 and class ~= 1 then
-          local v = each(info.itemID) * (info.stackCount or 1)
+        if not WC.BagsEval.ForQuest(b, s, info) and class ~= 12 and class ~= 1 then
+          local v = each(info.hyperlink) * (info.stackCount or 1)
           if not best or v < best.v then best = { v = v, name = info.itemName or C_Item.GetItemInfo(info.itemID) or '?' } end
         end
       end
@@ -39,9 +38,8 @@ local function check()
   for i = 1, (GetNumLootItems() or 0) do
     local link = GetLootSlotLink(i)
     if link then
-      local id = C_Item.GetItemInfoInstant(link)
       local qty = select(3, GetLootSlotInfo(i)) or 1
-      local v = id and each(id) * qty or 0
+      local v = each(link) * qty
       if not top or v > top.v then top = { v = v, name = link } end
     end
   end

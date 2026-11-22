@@ -565,8 +565,9 @@ fn request(
 ) {
     let words = text.clone();
     // a slot's request is marked with it, in the window and for the agent
-    // ("[L2] ..."), so both can tell the conversations apart
-    let text = if slot.is_empty() { text } else { format!("[{}] {}", slot.to_uppercase(), text) };
+    // ("[L2] ..."), so both can tell the conversations apart; a compaction is
+    // Claude Code's command, whole or not a command at all
+    let text = if slot.is_empty() || text == agent::COMPACT { text } else { format!("[{}] {}", slot.to_uppercase(), text) };
     // only the main conversation looks; a new request there supersedes a look
     // still waiting for its reload
     if slot.is_empty() {
@@ -596,6 +597,15 @@ fn request(
             (guard, true)
         }
     };
+    // a compaction runs alone, so messages Send now interrupted are answered first
+    if words == agent::COMPACT {
+        while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(addons, slot, first)?))) {
+            answer(addons, &mut held, slot, &all.1, true, all.0);
+            if leaving() {
+                return;
+            }
+        }
+    }
     let text = if queued {
         match run_queued(addons, slot, job) {
             Some(all) => all,
@@ -608,7 +618,11 @@ fn request(
     } else {
         text
     };
-    match ask(addons, &mut held, &text, queued, Some(job)) {
+    answer(addons, &mut held, slot, &text, queued, job);
+}
+
+fn answer(addons: &Path, session: &mut agent::Session, slot: &str, text: &str, shown: bool, job: u64) {
+    match ask(addons, session, text, shown, Some(job)) {
         Ok(true) if slot.is_empty() => look_after_reload(addons),
         Ok(_) => {}
         Err(err) => {
