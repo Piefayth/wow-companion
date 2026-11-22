@@ -395,6 +395,24 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                 let addons = addons.clone();
                 thread::spawn(move || tend_bells(&addons));
             }
+            // an idle conversation compacts now, not inside the player's next request
+            {
+                let slots = Arc::clone(&slots);
+                thread::spawn(move || loop {
+                    thread::sleep(Duration::from_secs(60));
+                    let sessions: Vec<_> = slots.lock().unwrap().iter().map(|(slot, session)| (slot.clone(), Arc::clone(session))).collect();
+                    for (slot, session) in sessions {
+                        // held: a request of its own is under way
+                        let due = session.try_lock().map(|session| session.idle_compaction_due()).unwrap_or(false);
+                        if due && !jobs::busy(&slot) {
+                            let name = if slot.is_empty() { "main" } else { slot.as_str() };
+                            if let Err(err) = tell(name, agent::COMPACT) {
+                                eprintln!("  idle compaction [{name}]: {err}");
+                            }
+                        }
+                    }
+                });
+            }
             // other processes' asks to read the game (an agent's `strip --chat`)
             strip::serve_asks(&addons);
         // Typed requests (`wow-companion tell <slot> <text>`): a file per request in

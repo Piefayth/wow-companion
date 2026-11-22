@@ -37,6 +37,13 @@ pub const QUICK_SLOT: &str = crate::voice::Slot::Quick.key();
 /// waits its turn behind the conversation's others and outlives a restart; its
 /// answer is the compaction.
 pub const COMPACT: &str = "/compact";
+/// Where a conversation compacts by itself inside a request: this percent of the
+/// model's window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).
+const AUTOCOMPACT_PCT: u64 = 20;
+/// An idle conversation past half that point compacts in the background after
+/// this long without an answer (main.rs), so the player never waits for it
+/// inside a request: 70 compactions of about 50 s each did (2026-11-22).
+pub const IDLE_COMPACT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// `think`'s conversation: no conversation the player talks to.
 const SCRATCH_SLOT: &str = "think";
 /// Every tool that works in a turn that ends with its answer. Left out, each
@@ -134,6 +141,8 @@ pub struct Session {
     /// how full the conversation is after its last answer: tokens, of the
     /// model's window
     pub context: Option<(u64, u64)>,
+    /// when its last answer came
+    answered: Option<std::time::Instant>,
     /// told once, at the start of the thread: where the game and this project are
     pub setup: String,
     /// which conversation this is: "" for the main one, else the trigger held
@@ -230,7 +239,14 @@ impl Session {
             .and_then(|file| std::fs::read_to_string(file).ok())
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty());
-        Session { model: String::new(), thread, seen: None, offered: None, context: None, setup: String::new(), slot: slot.to_string() }
+        Session { model: String::new(), thread, seen: None, offered: None, context: None, answered: None, setup: String::new(), slot: slot.to_string() }
+    }
+
+    /// Whether to compact it now, in the background: idle IDLE_COMPACT since its
+    /// last answer and past half the point where it would compact in a request.
+    pub fn idle_compaction_due(&self) -> bool {
+        let (Some((tokens, window)), Some(answered)) = (self.context, self.answered) else { return false };
+        answered.elapsed() >= IDLE_COMPACT && tokens * 100 * 2 >= window * AUTOCOMPACT_PCT
     }
 
     /// A conversation of its own for `think`, begun afresh; `forget` it when done.
@@ -286,7 +302,7 @@ impl Session {
         // a conversation compacts at a fifth of the window (about 200k tokens of
         // 1M) rather than near its end, where an agent works worse and every step
         // rereads it all (measured: honoured by --print on a resumed session)
-        claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "20");
+        claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT.to_string());
         // the message goes on stdin (a file, src/runs.rs)
         claude.arg("--print");
         if let Some(thread) = &self.thread {
@@ -338,6 +354,7 @@ impl Session {
         if answer.context.is_some() {
             self.context = answer.context;
         }
+        self.answered = Some(std::time::Instant::now());
         Ok(Some(answer.spoken))
     }
 }
@@ -583,6 +600,21 @@ fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::character_note;
+    use super::{Session, IDLE_COMPACT};
+
+    #[test]
+    fn an_idle_conversation_past_half_its_compaction_point_is_due() {
+        let mut session = Session::resumed_slot("t-idle");
+        session.context = Some((120_000, 1_000_000));
+        assert!(!session.idle_compaction_due(), "no answer heard this run");
+        session.answered = Some(std::time::Instant::now() - IDLE_COMPACT);
+        assert!(session.idle_compaction_due());
+        session.context = Some((90_000, 1_000_000));
+        assert!(!session.idle_compaction_due(), "under half of the 200k where it compacts by itself");
+        session.context = Some((120_000, 1_000_000));
+        session.answered = Some(std::time::Instant::now());
+        assert!(!session.idle_compaction_due(), "answered just now");
+    }
 
     #[test]
     fn a_changed_character_is_named_by_its_stamp_and_where_each_section_is() {

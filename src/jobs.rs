@@ -319,6 +319,11 @@ pub(crate) fn finish(slot: &str, to: State) -> Vec<(u64, String, State)> {
     })
 }
 
+/// Whether a conversation has a job not yet ended (heard, queued or running).
+pub(crate) fn busy(slot: &str) -> bool {
+    with(|jobs| jobs.values().any(|job| job.slot == slot && !job.state.ended()))
+}
+
 pub(crate) fn state(id: u64) -> Option<State> {
     with(|jobs| jobs.get(&id).map(|job| job.state))
 }
