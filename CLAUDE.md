@@ -222,8 +222,11 @@ Tests: `cargo test --workspace`.
 
 ## The channel
 
-There is no way for the game to send the PC anything while it runs; the PC
-reaches the game with two tricks, and the game reaches the PC only at a reload.
+The PC reaches the game with two tricks, and the game reaches the PC only at a
+reload (and through the data strip, below). **A live two-way path exists and is
+measured, unused** (2026-11-22, docs/history.md): addon enable states in the
+character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and reread by
+`C_AddOns.ResetAddOns()`, a 16 ms round trip.
 
 - **One inbox** (docs/proposals/reliable-channel.md, `src/inbox.rs`): the
   mailbox's `Mail.lua`, which the game reads at every load. It holds every batch

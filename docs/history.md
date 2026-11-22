@@ -767,3 +767,36 @@ restricted environment the header's `child1` attribute reads nil;
 wheel's `/click WCWheel_<name> Macro` opened that wheel on release, and its
 slots worked (the player's press). Not yet measured: the header's members
 following the roster in a group, and either piece in a fight.
+
+## A live two-way path through addon enable states, measured (2026-11-22)
+
+Wisp (github.com/fedeya/wisp-ai, another Forever companion) carries messages both
+ways through the character's `WTF/Account/<acc>/<realm id>/<char>/AddOns.txt`:
+the game sets helper addons on or off and calls `C_AddOns.SaveAddOns()`, which
+writes the file at once; the PC writes it (beside, renamed over) and the game
+rereads it with `C_AddOns.ResetAddOns()` and `GetAddOnEnableState`. A trial
+(commits 215ebf3, b7739c1, removed after) carried a 16-bit value on 32 bit addons of its
+own and echoed it from the PC, one value in flight at a time, beside the channel.
+
+- **The character is `UnitGUID("player")`.** A name ("Pietra", all Forever
+  gives) matched no character and nothing was written.
+- **What the file holds changes**: before the trial it listed four addons; a
+  write after a /reload listed every installed addon, and dropped two Blizzard
+  addons' lines (put back by hand). Absent reads as the default (on, for these
+  addons).
+- **Burst, idle, 60 s:** 2,352 round trips, no losses; round trip 16.4 ms median,
+  35 ms worst (two frames at 120 fps). `SaveAddOns` 0.26 ms, `ResetAddOns`
+  0.12 ms median but 4.3 ms at the 95th percentile.
+- **One a second for 30 min of play, 366 trips in fights:** in a fight
+  `ResetAddOns` costs 4.6 ms median (0.2 calm) and `SaveAddOns` 1.6 ms (0.3), so a
+  reread every frame, as Wisp polls, would cost half of a 120 fps frame. FPS
+  held 119–120 median in fights and out; the frame after a write 8 ms median.
+- 54 of ~1,500 slow-run values timed out: each time the PC read the file with
+  none of the trial's lines in it (a read while the game was writing it) and,
+  keying on the file's time and size, did not read it again. The PC side must
+  key on content, as Wisp retries from a fresh read.
+
+Not adopted: the player was unsure of the benefits. What it would give: the
+agent reading the game within a turn without the strip, the PC knowing a text
+box has focus (typing into the Group Finder box Blizzard locks against addons),
+deliveries acknowledged as they land.
