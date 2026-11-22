@@ -800,3 +800,22 @@ Not adopted: the player was unsure of the benefits. What it would give: the
 agent reading the game within a turn without the strip, the PC knowing a text
 box has focus (typing into the Group Finder box Blizzard locks against addons),
 deliveries acknowledged as they land.
+
+## Where a request's time goes, and effort measured (2026-11-22)
+
+567 past requests (the transcripts): a median of 44 s, nearly all of it the
+model's own turns (1 round trip 6 s, 2 17 s, 3 31 s; about 80 tokens a second,
+mostly thinking). Every agent ran at medium effort though the CLI's settings
+said high. What cost round trips that need not: compaction inside a request (70
+times, about 50 s each; now done while idle), place lookups relearning Polestar's
+database (now `nav.find`), live reads whose Lua failed and waited out the strip's
+timeout (49; the game now says why at once), and loading WebSearch and WebFetch
+as deferred tools first (17; now loaded from the start). Rereading other addons'
+and Blizzard's files was spread thin, no file in more than 9 requests.
+
+Effort: 22 read-only past requests replayed at low, medium and high (`think`,
+the game reading only), answers judged blind against the original and the
+player's next message. Scores of 66: low 50, medium 56, high 56. Median time: low
+46 s, medium 48 s, high 86 s. Main runs at medium, named on the command line.
+The longest replays waited on web pages: a hung site took the full 60 s WebFetch
+timeout, twice, 120 s of a 208 s answer (the rules now say never to retry one).

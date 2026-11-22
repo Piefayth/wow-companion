@@ -52,9 +52,11 @@ const SCRATCH_SLOT: &str = "think";
 /// background work is refused anyway, hook.rs, so TaskStop), worktrees,
 /// notebooks, the review reporter, design sync, Workflow, Skill (the skills are
 /// office documents, browsers and the like), LSP. Measured: 48.7k tokens before
-/// the first word with all 29, 37.9k with these (2026-11-13).
-const TOOLS: [&str; 13] =
-    ["Task", "Bash", "PowerShell", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "SendMessage", "ListAgents", "ToolSearch"];
+/// the first word with all 29, 37.9k with these (2026-11-13). All of them are
+/// loaded from the start (ENABLE_TOOL_SEARCH=false, below), so no ToolSearch: a
+/// deferred WebSearch or WebFetch cost a round trip to load, 17 times.
+const TOOLS: [&str; 12] =
+    ["Task", "Bash", "PowerShell", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "SendMessage", "ListAgents"];
 const QUICK_MODEL: &str = "sonnet";
 const QUICK_TURNS: &str = "12";
 
@@ -303,6 +305,8 @@ impl Session {
         // 1M) rather than near its end, where an agent works worse and every step
         // rereads it all (measured: honoured by --print on a resumed session)
         claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT.to_string());
+        // every tool's definition up front: a dozen tools need no deferring
+        claude.env("ENABLE_TOOL_SEARCH", "false");
         // the message goes on stdin (a file, src/runs.rs)
         claude.arg("--print");
         if let Some(thread) = &self.thread {
@@ -318,9 +322,10 @@ impl Session {
         let quick = self.slot == QUICK_SLOT;
         let quick_rules = rules.join("quick.md");
         claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, quick.then_some(quick_rules.as_path()))?);
-        if quick {
-            claude.args(["--effort", "low"]);
-        }
+        // measured on 22 past requests replayed at each (2026-11-22): high answered
+        // no better than medium and took 86 s to its 48 (median); low was no faster
+        // and answered worse. Named, not left to the CLI's default.
+        claude.args(["--effort", if quick { "low" } else { "medium" }]);
         // the repository root: docs, this code, the addon, and its CLAUDE.md
         claude.current_dir(crate::home());
         claude
