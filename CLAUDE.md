@@ -301,7 +301,9 @@ after a reload says only that it changed and where each section is; a copy in
 every such request filled the conversations to 940k tokens (2026-11-12). The
 profile and that file's path are appended to the system prompt
 (`agent-prompt*.md`, written each run). A conversation compacts at 20% of its
-window (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), and its size after each answer goes to
+window (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), or earlier while idle: 10 minutes
+without an answer and past half that point, it compacts in the background
+(`Session::idle_compaction_due`), never inside the player's next request. Its size after each answer goes to
 the game (`context`, tokens of the window); a compaction is told the moment it starts
 (`context` with `compacting`) and ends (the new size). Its answer is `say`
 plus `steps`, the shapes the addon dispatches (chat, macro, press, reload, bar,
