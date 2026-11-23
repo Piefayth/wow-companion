@@ -325,12 +325,6 @@ local function focusedBox()
 	end
 end
 
-local function talkDown()
-	local settings = WC.Link.Settings()
-	local talk = settings and settings.talk
-	return talk and WC.Pad.Down()[talk] or false
-end
-
 local owned, wasDown, pressedAt, pressedBox
 local watcher = CreateFrame("Frame")
 watcher:SetScript("OnUpdate", function()
@@ -338,7 +332,7 @@ watcher:SetScript("OnUpdate", function()
 	local box = focusedBox()
 	if target and box ~= target then close() end -- the box went: the pad must not stay taken
 	if not (box or owned or wasDown) then return end
-	local isDown = talkDown()
+	local isDown = WC.Pad.ChordDown("talk")
 	if isDown and not wasDown then
 		pressedAt, pressedBox = GetTime(), box
 		owned = box ~= nil

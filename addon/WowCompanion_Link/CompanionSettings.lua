@@ -105,7 +105,7 @@ local function buttonText(key)
 		if not now[key] then return "Not set" end
 		-- a chord: each button's glyph, joined
 		local glyphs = {}
-		for name in now[key]:gmatch("[^+]+") do glyphs[#glyphs + 1] = WowCompanion_Glyph(name) end
+		for i, name in ipairs(WC.Pad.Chord(key)) do glyphs[i] = WowCompanion_Glyph(name) end
 		return table.concat(glyphs, " + ")
 	end
 end

@@ -5,20 +5,9 @@
 -- b.selected:SetShown).
 local C = WC.ConvLooks
 
--- the names of the buttons that talk to `key` (Main is the talk button), as
--- the companion reported them; none until it has
-local function chord(key)
-	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
-	local value = settings and settings[key == "" and "talk" or key]
-	local names = {}
-	if type(value) == "string" then
-		for name in value:gmatch("[^+]+") do names[#names + 1] = name end
-	end
-	return names
-end
 local function chordText(key)
 	local glyphs = {}
-	for i, name in ipairs(chord(key)) do glyphs[i] = WowCompanion_Glyph(name) end
+	for i, name in ipairs(WC.Pad.Chord(key)) do glyphs[i] = WowCompanion_Glyph(name) end
 	return table.concat(glyphs, " ")
 end
 
