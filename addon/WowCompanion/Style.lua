@@ -602,12 +602,9 @@ function WowCompanion_Style.List(content, onEnter, onPress)
 	function list:Row(i)
 		local row = self.rows[i]
 		if row then return row end
-		-- parented after, and the cursor told once, at Lay (WC.ChildFrame's why)
-		row = CreateFrame("Button")
-		row.face = CreateFrame("Frame")
-		row.face:SetParent(row)
-		row:SetParent(content)
-		row:SetFrameLevel(content:GetFrameLevel() + 1)
+		-- the cursor is told once, at Lay
+		row = WC.ChildFrame("Button", content, true)
+		row.face = WC.ChildFrame("Frame", row, true)
 		self.added = true
 		row.parts = makeRow(row)
 		-- the words over the row's art

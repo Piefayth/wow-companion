@@ -110,12 +110,13 @@ do
 	end
 	-- A frame made while a window of ours may be open. CreateFrame with a parent makes
 	-- the cursor re-read that window (7 ms a row, measured 2026-11-23, and refused
-	-- in a fight), so the frame is parented after.
-	function WC.ChildFrame(kind, parent)
+	-- in a fight), so the frame is parented after. deferred: one of a batch, whose
+	-- maker calls WC.RereadCursor once when the batch is done.
+	function WC.ChildFrame(kind, parent, deferred)
 		local frame = CreateFrame(kind)
 		frame:SetParent(parent)
 		frame:SetFrameLevel(parent:GetFrameLevel() + 1)
-		WC.RereadCursor(parent)
+		if not deferred then WC.RereadCursor(parent) end
 		return frame
 	end
 	-- the controller's cursor skips frame (and its children)
