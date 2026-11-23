@@ -104,26 +104,6 @@ function WowCompanion_Style.Prompt(parent, key, text)
 	f.SetPromptText = function(_, t) fs:SetText(("%s %s"):format(WowCompanion_Glyph(key), t)) end
 	return f
 end
--- the context menu's background (common-dropdown-c-bg, as MenuStyle2 draws it)
-function WowCompanion_Style.Menu(frame)
-	local bg = frame:CreateTexture(nil, "BACKGROUND")
-	if pcall(bg.SetAtlas, bg, "common-dropdown-c-bg") then
-		bg:SetPoint("TOPLEFT", -17, 12)
-		bg:SetPoint("BOTTOMRIGHT", 17, -14) -- the atlas reads as more padding below than above at -22
-	else
-		bg:SetAllPoints()
-		bg:SetColorTexture(0, 0, 0, 0.9)
-	end
-	return bg
-end
--- the row highlight Blizzard's dropdowns use
-function WowCompanion_Style.Highlight(parent)
-	local t = parent:CreateTexture(nil, "ARTWORK")
-	t:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-	t:SetBlendMode("ADD")
-	t:Hide()
-	return t
-end
 
 local destroyFrame
 function WowCompanion_ConfirmDestroy(bag, slot, onClose)
