@@ -66,7 +66,7 @@ Other things of ours agent code can call (all globals):
   without us too: a tap of the Companion button (minus, or with no companion the
   binding on the settings page) on a spell, bag or worn item, or macro, then a
   wheel opened and flicked puts it there (`WCWheel.Place`, the Wheel's Tap.lua).
-- Errands, the player's to-do list (Errands.lua; shown as a tracker under the board
+- Errands, the player's to-do list (addon/WowCompanion_Errands; shown as a tracker under the board
   and the Errands tab): only when they ask. `WC.Errands.Add{ text=, note=,
   place={map,x,y,f}, item=, done={...} }` returns id or nil and why; it refuses an
   errand without a `done` condition the game reports: have={item,count},

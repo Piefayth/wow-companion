@@ -18,8 +18,8 @@
 --   quest = { id = n, state = "accepted"|"complete"|"turnedin" }
 --   level = n                                  character level reached
 --   skill = { name = "Skinning", rank = n }    profession or secondary skill rank reached (1: learned)
--- Display only, nothing secure, nothing pressed: a tracker in a fixed place
--- under the board, and the Errands tab in the Companion window.
+-- This file is the list and its conditions. What shows it, nothing secure,
+-- nothing pressed: ErrandsTracker.lua (under the board), ErrandsTab.lua.
 WC.Errands = WC.Errands or {}
 local E = WC.Errands
 local GOLD = { 1, 0.82, 0 }
@@ -167,9 +167,8 @@ local function checkDone(done)
 	if allHold(done) then return "already done now: it would vanish at once" end
 end
 
--- distance, travel time and "on your route": decoration
--- to decide by. Straight-line yards always (nav.world/here, our own fallback);
--- travel time from Polestar's public estimate; the route flag from the guide's next
+-- distance, travel time and "on your route", to decide by: straight-line yards
+-- (nav.world/here), travel time from nav.eta, the route flag from the guide's next
 -- steps' places. Measured every few seconds; never part of the route itself.
 local NEAR_ROUTE = 300 -- yards between an errand and a coming step's goal
 local measured = {} -- errand id -> { yards, eta, etaAt, step, stepTitle }
@@ -210,57 +209,15 @@ local function measure(full)
 		end
 	end
 end
--- colours for the detail line, so it does not read as one grey blob: place soft blue, distance light grey, time soft gold
-local C_PLACE, C_DIST, C_TIME = "|cff8fc8ff", "|cffd8d8d8", "|cffffd27a"
 function E.Measured(id) return measured[id] end
+-- the views' words for a place and a time, each its own colour
+E.C_PLACE, E.C_TIME = "|cff8fc8ff", "|cffffd27a"
+function E.YardsText(yards)
+	return yards >= 1000 and ("%.1f km"):format(yards / 1000) or ("%d yd"):format(yards)
+end
+function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(seconds / 60 + 0.5))) end
+E.SkillRank, E.ZoneName = skillRank, zoneName
 
--- display -------------------------------------------------------------------------
-local tracker
-local function trackerFonts()
-	return _G.ObjectiveTrackerHeaderFont and "ObjectiveTrackerHeaderFont" or "GameFontNormal",
-		_G.ObjectiveTrackerLineFont and "ObjectiveTrackerLineFont" or "GameFontHighlightSmall"
-end
--- the board's tallest (Board.lua: 2*10 pad + 20 header + 6 rows * 16) and a gap
-local TRACKER_TOP = -(4 + 136 + 10)
-local function buildTracker()
-	local head, line = trackerFonts()
-	local f = CreateFrame("Frame", "WowCompanionErrands", UIParent)
-	f:SetSize(266, 30)
-	f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, TRACKER_TOP)
-	f:SetFrameStrata("LOW")
-	-- the header as Blizzard's module header is built (Blizzard_ObjectiveTrackerModule.xml):
-	-- a 260x26 strip, the art centred on it, the text 7 in from the left
-	f.headerFrame = CreateFrame("Frame", nil, f)
-	f.headerFrame:SetSize(260, 26)
-	f.headerFrame:SetPoint("TOPLEFT", 6, 0)
-	f.header = f.headerFrame:CreateTexture(nil, "BACKGROUND")
-	f.header:SetAtlas("UI-QuestTracker-Secondary-Objective-Header", true)
-	f.header:SetPoint("CENTER")
-	f.title = f.headerFrame:CreateFontString(nil, "ARTWORK", head)
-	f.title:SetPoint("LEFT", 7, 0)
-	f.title:SetText("Errands")
-	f.lineFont = line
-	-- a soft dark backing that fades out to the right, so the lines read on
-	-- bright ground (grey on sand is unreadable)
-	f.back = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-	f.back:SetTexture("Interface/Tooltips/UI-Tooltip-Background")
-	f.back:SetPoint("TOP", 0, -22)
-	f.back:SetPoint("LEFT", UIParent, "LEFT", 0, 0)
-	f.back:SetPoint("BOTTOMRIGHT", 20, -2)
-	if f.back.SetGradient and CreateColor then
-		f.back:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, 0.6), CreateColor(0, 0, 0, 0))
-	else
-		f.back:SetVertexColor(0, 0, 0, 0.45)
-	end
-	f.lines = {}
-	f:Hide()
-	return f
-end
-local function here(e)
-	if not e.place then return false end
-	local info = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-	return info == e.place.map
-end
 function E.List()
 	local out = {}
 	for _, e in ipairs(store().items) do
@@ -268,194 +225,6 @@ function E.List()
 	end
 	table.sort(out, function(a, b) return a.added > b.added end)
 	return out
-end
--- The tracker as Blizzard's objective tracker lays out a quest: an icon, the title in the tracker's
--- title colour, then short indented "- " lines in its objective grey, one fact
--- each and never wrapped: what is left, where and how far, the route flag.
-local T_TITLE, T_OBJ = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }
--- what is left, without repeating the title: "Skinning 125" shows "- 99/125",
--- not "- Skinning 99/125"; a single item named in the title shows nothing
--- what is left, always saying of what ("3/20 Wrathtail Head"), as a quest does
-local function objectiveLine(e)
-	local d = e.done
-	if d.have then
-		-- one of a thing is the title itself; "0/1 Half Pendant of..." only repeated and wrapped
-		if d.have.count <= 1 then return "" end
-		local name = C_Item.GetItemNameByID(d.have.item) or "item"
-		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item, true) or 0, d.have.count), d.have.count, name)
-	end
-	if d.level then return ("Level %d/%d"):format(UnitLevel("player"), d.level) end
-	if d.skill then return ("%s %d/%d"):format(d.skill.name, skillRank(d.skill.name) or 0, d.skill.rank) end
-	if d.quest then return ("Quest %d: %s"):format(d.quest.id, d.quest.state) end
-	if d.reach then return d.reach.zone and ("Reach " .. zoneName(d.reach.zone)) or "Reach the spot" end
-	if d.visit then return "Talk to them" end
-	return ""
-end
--- the facts about getting there, as categories (not a list item, no commas):
--- one row of fixed columns under the objective, each a small flat glyph of Blizzard's own and its value in its colour, so the same
--- fact sits in the same place in every errand. Glyphs are separate textures
--- centred on the text, not inline markup (which sat off the baseline).
-local FACT_GLYPHS = {
-	where = "Waypoint-MapPin-Untracked", -- the title pin's quiet twin: same family, full size (the minimap one drew half as big as the clock)
-	time = "auctionhouse-icon-clock",
-	route = "QuestNormal",
-}
-local FACT_KEYS = { "where", "time", "route" }
--- the arrow: the minimap's own player arrow (Interface/Minimap/MinimapArrow)
-local ARROW, ARROW_SIZE, ARROW_TURN = "Interface/Minimap/MinimapArrow", 20, 0
--- the tracker's measures, Blizzard's own (Blizzard_ObjectiveTracker: module header
--- 26 tall, text at 7; blocks at x=20 from the module, 10 below the header; lines 4
--- apart, blocks 10 after; the POI hangs left of the title)
-local MX = 6                          -- module origin; room for the hanging icon
-local T, RIGHT = MX + 20, MX + 260    -- title edge; module width
-local LINE_SPACING, BLOCK_SPACING, FIRST_BLOCK = 4, 10, 26 + 10
-local GLYPH, GLYPH_GAP, FACT_GAP = 14, 3, 12
-local FACT_COL = { time = 52, route = 120 } -- glyph lefts, from the value column
-local function facts(e)
-	if not e.place then return nil end
-	local m = measured[e.id]
-	local out = {}
-	if m and m.yards then
-		out.where = C_PLACE .. (m.yards >= 1000 and ("%.1f km"):format(m.yards / 1000) or ("%d yd"):format(m.yards)) .. "|r"
-	else
-		local info = C_Map.GetMapInfo(e.place.map)
-		out.where = C_PLACE .. (info and info.name or "") .. "|r"
-	end
-	if m and m.eta then out.time = C_TIME .. ("%d min"):format(math.max(1, math.floor(m.eta / 60 + 0.5))) .. "|r" end
-	if m and m.step then out.route = ("|cff6ee06eStep %d|r"):format(m.step) end
-	return out
-end
-local function trackerIcon()
-	return WC.HasAtlas("Waypoint-MapPin-Tracked") and "Waypoint-MapPin-Tracked"
-		or WC.HasAtlas("QuestNormal") and "QuestNormal"
-end
-local function drawTracker()
-	tracker = tracker or buildTracker()
-	local list = E.List()
-	-- this zone's first, then newest
-	table.sort(list, function(a, b)
-		local ha, hb = here(a), here(b)
-		if ha ~= hb then return ha end
-		return a.added > b.added
-	end)
-	tracker.blocks = tracker.blocks or {}
-	for _, l in ipairs(tracker.lines) do l:Hide() end
-	for _, bk in ipairs(tracker.blocks) do bk.icon:Hide() bk.title:Hide() bk.dash:Hide() for _, o in ipairs(bk.objs) do o:Hide() end for _, c in pairs(bk.cells) do c.glyph:Hide() c.text:Hide() end end
-	if #list == 0 then tracker:Hide() return end
-	local function fs(color)
-		local f = tracker:CreateFontString(nil, "OVERLAY", tracker.lineFont)
-		f:SetJustifyH("LEFT")
-		f:SetWordWrap(false)
-		f:SetWidth(232)
-		f:SetShadowColor(0, 0, 0, 1)
-		f:SetShadowOffset(1, -1)
-		f:SetTextColor(color[1], color[2], color[3])
-		return f
-	end
-	local y = -FIRST_BLOCK
-	for i, e in ipairs(list) do
-		if i > 6 then break end
-		local bk = tracker.blocks[i]
-		if not bk then
-			bk = { icon = tracker:CreateTexture(nil, "ARTWORK"), title = fs(T_TITLE), dash = fs(T_OBJ), objs = {}, cells = {} }
-			bk.icon:SetSize(18, 18)
-			bk.dash:SetWidth(0)
-			bk.dash:SetText(QUEST_DASH or "- ")
-			tracker.blocks[i] = bk
-		end
-		bk.eid = e.id
-		local title = bk.title
-		title:SetWidth(RIGHT - T) title:SetWordWrap(true) title:SetMaxLines(2)
-		title:SetText(e.text)
-		title:ClearAllPoints()
-		title:SetPoint("TOPLEFT", tracker, "TOPLEFT", T, y)
-		title:Show()
-		local icon = trackerIcon()
-		if icon then
-			bk.icon:SetAtlas(icon)
-			bk.icon:ClearAllPoints()
-			-- Blizzard's POI: a 20x20 TOPRIGHT at (-7,+5) of the title = centre (-17,-5)
-			bk.icon:SetPoint("CENTER", title, "TOPLEFT", -17, -5)
-			bk.icon:Show()
-		end
-		y = y - title:GetStringHeight()
-		local V = T + bk.dash:GetStringWidth() -- every value's left edge
-		local lines = false
-		-- the objective: the dash its own string at the title's edge, as Blizzard's
-		-- line template has it, so a wrapped objective hangs under its text
-		local text = objectiveLine(e)
-		if text ~= "" then
-			local o = bk.objs[1]
-			if not o then o = fs(T_OBJ) bk.objs[1] = o end
-			y = y - LINE_SPACING
-			o:SetWidth(RIGHT - V) o:SetWordWrap(true) o:SetMaxLines(2)
-			o:SetText(text)
-			o:ClearAllPoints()
-			o:SetPoint("TOPLEFT", tracker, "TOPLEFT", V, y)
-			o:Show()
-			bk.dash:ClearAllPoints()
-			bk.dash:SetPoint("TOPLEFT", tracker, "TOPLEFT", T, y + 1)
-			bk.dash:Show()
-			y = y - o:GetStringHeight()
-			lines = true
-		end
-		-- the travel facts: the first glyph takes the dash's place, as Blizzard's
-		-- check does; the rest keep their columns unless a long value pushes them on
-		local fx = facts(e)
-		if fx then
-			y = y - LINE_SPACING
-			local rowH, cursor = 0, 0
-			for _, key in ipairs(FACT_KEYS) do
-				if fx[key] then
-					local c = bk.cells[key]
-					if not c then
-						c = { glyph = tracker:CreateTexture(nil, "ARTWORK"), text = fs(T_OBJ) }
-						c.glyph:SetSize(GLYPH, GLYPH)
-						c.glyph:SetAlpha(0.9)
-						c.text:SetWidth(0)
-						bk.cells[key] = c
-					end
-					local tx = key == "where" and V
-						or math.max(V + FACT_COL[key], cursor + FACT_GAP) + GLYPH + GLYPH_GAP
-					c.text:SetText(fx[key])
-					c.yd = nil
-					c.text:ClearAllPoints()
-					c.text:SetPoint("TOPLEFT", tracker, "TOPLEFT", tx, y)
-					c.text:Show()
-					local live = key == "where" and measured[e.id] and measured[e.id].yards
-					c.live = live
-					if live then
-						-- the live arrow takes the pin's place (sized to the atlas's shape)
-						c.glyph:SetTexture(ARROW)
-						c.glyph:SetTexCoord(0, 1, 0, 1)
-						c.glyph:SetSize(ARROW_SIZE, ARROW_SIZE)
-						-- the distance's blue, so arrow and yards read as one fact
-						c.glyph:SetDesaturated(true)
-						c.glyph:SetVertexColor(0.56, 0.78, 1)
-						c.glyph:ClearAllPoints()
-						c.glyph:SetPoint("CENTER", c.text, "LEFT", -GLYPH_GAP - GLYPH / 2, 0)
-						c.glyph:Show()
-					elseif WC.HasAtlas(FACT_GLYPHS[key]) then
-						c.glyph:SetSize(GLYPH, GLYPH)
-						c.glyph:SetRotation(0)
-						c.glyph:SetDesaturated(false)
-						c.glyph:SetVertexColor(1, 1, 1)
-						c.glyph:SetAtlas(FACT_GLYPHS[key])
-						c.glyph:ClearAllPoints()
-						c.glyph:SetPoint("RIGHT", c.text, "LEFT", -GLYPH_GAP, 0)
-						c.glyph:Show()
-					end
-					rowH = math.max(rowH, c.text:GetStringHeight())
-					cursor = tx + c.text:GetStringWidth()
-				end
-			end
-			y = y - rowH
-			lines = true
-		end
-		y = y - (lines and LINE_SPACING or 0) - BLOCK_SPACING
-	end
-	tracker:SetHeight(-y)
-	tracker:Show()
 end
 local function drawPins()
 	local pins = WC.Use("pins")
@@ -469,309 +238,14 @@ local function drawPins()
 	pins.set("errands", points)
 end
 
--- the Errands tab (Window.lua makes the page and calls this)
-local page
--- where the item comes from, in words, not "object 100%; object 100%"
-local SOURCE_WORDS = { vendor = "Sold by", drop = "Drops from", object = "Found in a container",
-	quest = "Quest reward", gift = "Given by", craft = "Crafted", rep = "Reputation vendor",
-	pvp = "PvP vendor", container = "Inside another item", world = "World drop" }
-local function sourcesOf(e)
-	if not e.item then return nil end
-	local src = WC.Use("itemSource")
-	local ok, list = pcall(function() return src and src.sources(e.item) end)
-	if not (ok and type(list) == "table" and #list > 0) then return nil end
-	local parts, seen = {}, {}
-	for _, s in ipairs(list) do
-		if #parts >= 2 then break end
-		if type(s) == "table" then
-			local who = s.npc and src.npcName and src.npcName(s.npc)
-			local what = SOURCE_WORDS[s.type] or tostring(s.type or "?")
-			if who then what = what .. " " .. who end
-			if s.chance and s.chance < 100 then what = ("%s (%.0f%%)"):format(what, s.chance) end
-			if not seen[what] then seen[what] = true parts[#parts + 1] = what end
-		end
-	end
-	return table.concat(parts, "; ")
+-- what shows the list adds its draw here
+E.Views = {}
+function E.Redraw()
+	for _, view in ipairs(E.Views) do pcall(view) end
 end
-local function valueOf(e)
-	if not e.item then return nil end
-	local price = WC.Use("price")
-	local ok, v = pcall(function() return price and price.auction(e.item) end)
-	if ok and type(v) == "number" and v > 0 then return GetMoneyString(v) end
-end
-local function describeDone(done)
-	local parts = {}
-	if done.have then parts[#parts + 1] = ("%d x %s in your bags"):format(done.have.count,
-		C_Item.GetItemNameByID(done.have.item) or ("item " .. done.have.item)) end
-	if done.visit then parts[#parts + 1] = ("open %s with NPC %d"):format(done.visit.kind == "any" and "any window" or done.visit.kind, done.visit.npc) end
-	if done.reach then parts[#parts + 1] = done.reach.zone and ("reach " .. zoneName(done.reach.zone))
-		or ("reach %.0f, %.0f"):format(done.reach.x, done.reach.y) end
-	if done.quest then parts[#parts + 1] = ("quest %d %s"):format(done.quest.id, done.quest.state) end
-	if done.level then parts[#parts + 1] = "level " .. done.level end
-	if done.skill then parts[#parts + 1] = ("%s %d"):format(done.skill.name, done.skill.rank) end
-	return table.concat(parts, ", ")
-end
--- The Errands tab, made of our other pages' parts (WC.Style), so it changes
--- with them: a list page (WC.Style.ListPage), its rows a list's items
--- (WC.Style.List: the name over its distance); the chosen errand's details
--- on the light stone, headings as Settings' sections, the facts on the dark stone
--- as Status's rows, between two of the chat's vines grown out of the spine
--- (plain joints: the scroll bar stands close on the spine's other side), and
--- our buttons (WC.Style.Button) along its foot. The details follow the
--- cursor; every colour names a kind of fact. Nothing secure: works in combat.
-local S = WC.Style
--- the list well's right edge from the page's left; its heading's band
-local LIST, HEAD = 214, 30
--- the details' left edge from the spine's middle
-local INDENT = 12 + S.SEAM / 2
-local list, content, detail, items, selectedId = nil, nil, nil, nil, nil
--- a section's vine across the details, grown out of the spine through a plain
--- joint; in the seam's frame, over the spine, so the joint lies on it
-local function joinedDivider(seam)
-	local f = CreateFrame("Frame", nil, seam)
-	f:SetHeight(16)
-	f:SetFrameLevel(seam:GetFrameLevel() + 1)
-	S.VineLine(f, "", false, false, true)
-	S.VineJoin(f, "Thick", "TRightFromMediumPlain", "LEFT")
-	return f
-end
-local function distText(m)
-	local parts = {}
-	if m and m.yards then parts[#parts + 1] = m.yards >= 1000 and ("%.1f km"):format(m.yards / 1000) or ("%d yd"):format(m.yards) end
-	if m and m.eta then parts[#parts + 1] = ("%d min away"):format(math.max(1, math.floor(m.eta / 60 + 0.5))) end
-	return table.concat(parts, ", ")
-end
-local function rowLine2(e)
-	local m = measured[e.id]
-	if m and m.step then return S.GOOD .. ("On route, step %d"):format(m.step) .. "|r" end
-	local d = distText(m)
-	if d ~= "" then return C_PLACE .. d .. "|r" end
-	local h = e.done.have
-	if h and h.count > 1 then return S.WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r" end
-	if e.place then
-		local info = C_Map.GetMapInfo(e.place.map)
-		return S.GREY .. (info and info.name or "") .. "|r"
-	end
-	return ""
-end
-local drawPage
-local function choose(id) if selectedId ~= id then selectedId = id drawPage() end end
--- one row per errand: its name, whole, over its detail ("19 min away"),
--- the pin at the detail's end
-local function rowFor(i)
-	local b = items:Row(i)
-	if not b.pinMark and WC.HasAtlas("Waypoint-MapPin-Tracked") then
-		b.pinMark = b.face:CreateTexture(nil, "OVERLAY")
-		b.pinMark:SetAtlas("Waypoint-MapPin-Tracked")
-		b.pinMark:SetSize(14, 14)
-		b.pinMark:SetPoint("TOPRIGHT", b.detail, "TOPRIGHT", 0, 1)
-	end
-	return b
-end
-local function build(p)
-	local parts = S.ListPage(p, LIST, HEAD, function() drawPage() end)
-	list, content, detail = parts.list, parts.content, parts.detail
-	local seam = parts.seam
-	items = S.List(content, function(entry) choose(entry.id) end) -- the details follow the cursor
-	detail.added = S.Font(detail, "GameFontHighlightSmall", S.DIM)
-	detail.added:SetPoint("TOPRIGHT", 0, -7)
-	detail.added:SetJustifyH("RIGHT")
-	S.DetailTitle(detail)
-	detail.title:SetPoint("RIGHT", detail.added, "LEFT", -8, 0)
-	-- sections the way the quest log has them: a heading, then its text
-	detail.whenLabel = S.Heading(detail)
-	detail.whenLabel:SetText("Objective")
-	detail.when = S.Font(detail, "GameFontHighlight")
-	detail.noteLabel = S.Heading(detail)
-	detail.noteLabel:SetText("Notes")
-	detail.note = S.Font(detail, "GameFontHighlight")
-	detail.note:SetMaxLines(4)
-	detail.note:SetSpacing(2)
-	detail.note:SetTextColor(0.8, 0.8, 0.8)
-	detail.rule = joinedDivider(seam)
-	detail.rule2 = joinedDivider(seam)
-	-- the facts' band, on the dark stone as Status's rows, from vine to vine:
-	-- its edges under their middles, so the vines hide where the stone changes
-	detail.band = p:CreateTexture(nil, "BACKGROUND", nil, 0)
-	S.Stone(detail.band, "you")
-	detail.band:SetPoint("TOPLEFT", detail.rule, "LEFT", S.SEAM / 2, 0)
-	detail.band:SetPoint("BOTTOMRIGHT", detail.rule2, "RIGHT")
-	-- facts: their names right-aligned in one column, in bronze, values in the next
-	detail.facts = {}
-	for i = 1, 6 do
-		local label = S.Font(detail, "GameFontNormal", S.LABEL)
-		label:SetWidth(72)
-		label:SetJustifyH("RIGHT")
-		detail.facts[i] = { label = label, value = S.Font(detail, "GameFontHighlight") }
-	end
-	local last
-	local function button(label, onClick)
-		local b = S.Button(detail)
-		b:SetLabel(label)
-		if last then b:SetPoint("LEFT", last, "RIGHT", 8, 0) else b:SetPoint("BOTTOMLEFT", -2, 0) end
-		last = b
-		b:SetScript("OnClick", function(self) pcall(onClick, self) end)
-		WC.MarkFocusable(b)
-		return b
-	end
-	local function current()
-		for _, e in ipairs(E.List()) do if e.id == selectedId then return e end end
-	end
-	detail.arrow = button("Point arrow", function()
-		local e = current()
-		local nav = e and e.place and WC.Use("nav")
-		if nav and nav.aim(e.place.map, e.place.x, e.place.y, e.text) then
-			WC.Board.toast("|cffffd100Arrow|r  " .. e.text, 0.9, 0.9, 0.9, 4)
-		end
-	end)
-	detail.pin = button("Pin: On", function()
-		local e = current()
-		if not e then return end
-		e.pinned = e.pinned == false and true or false
-		E.Show()
-	end)
-	detail.remove = button("Remove", function(self)
-		local e = current()
-		if not e then return end
-		if detail.confirm == e.id and GetTime() - (detail.confirmAt or 0) < 4 then
-			detail.confirm = nil
-			E.Remove(e.id)
-		else
-			detail.confirm, detail.confirmAt = e.id, GetTime()
-			self:SetLabel(S.BAD .. "Press again|r")
-			C_Timer.After(4, function()
-				if detail.confirm == e.id then detail.confirm = nil self:SetLabel("Remove") end
-			end)
-		end
-	end)
-	detail.empty = S.Font(detail, "GameFontNormalLarge", S.NAME_LIT)
-	detail.empty:SetPoint("CENTER", 0, 20)
-	detail.empty:SetText("No errands")
-	detail.emptyHint = S.Font(detail, "GameFontHighlight", S.DIM)
-	detail.emptyHint:SetWidth(300)
-	detail.emptyHint:SetPoint("CENTER", 0, -14)
-	detail.emptyHint:SetJustifyH("CENTER")
-	detail.emptyHint:SetText("Ask the companion to add one, for example: remind me to get the other half pendant.")
-end
-drawPage = function()
-	if not (page and page:IsVisible()) then return end
-	local open = E.List()
-	list.header:SetText(("Errands  %s%d|r"):format(S.GREY, #open))
-	local found = false
-	for _, e in ipairs(open) do if e.id == selectedId then found = true end end
-	if not found then selectedId = open[1] and open[1].id or nil end
-	-- the rows across the cut, flush with its sides, 2 apart
-	for i, e in ipairs(open) do
-		local b = rowFor(i)
-		b.entry = e
-		b:SetLines(e.text, rowLine2(e))
-		b:SetChosen(e.id == selectedId)
-		if b.pinMark then b.pinMark:SetShown(e.place ~= nil and e.pinned ~= false) end
-	end
-	local y = items:Lay(#open, 0, 2)
-	content:SetHeight(math.max(1, -y))
-	-- the chosen errand
-	local e
-	for _, x in ipairs(open) do if x.id == selectedId then e = x end end
-	local showing = e ~= nil
-	for _, r in ipairs({ detail.title, detail.added, detail.whenLabel, detail.when, detail.note, detail.noteLabel, detail.rule, detail.rule2, detail.band }) do r:SetShown(showing) end
-	for _, f in ipairs(detail.facts) do f.label:Hide() f.value:Hide() end
-	for _, b in ipairs({ detail.arrow, detail.pin, detail.remove }) do b:SetShown(showing) end
-	detail.empty:SetShown(not showing)
-	detail.emptyHint:SetShown(not showing)
-	if not showing then return end
-	detail.title:SetText(e.text)
-	detail.added:SetText("Added " .. date("%b %d", e.added))
-	-- Objective
-	detail.whenLabel:ClearAllPoints()
-	detail.whenLabel:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -12)
-	detail.when:ClearAllPoints()
-	detail.when:SetPoint("TOPLEFT", detail.whenLabel, "BOTTOMLEFT", 10, -5)
-	detail.when:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
-	local h = e.done.have
-	local when = describeDone(e.done)
-	if h then
-		local name = C_Item.GetItemNameByID(h.item) or "the item"
-		when = h.count > 1 and ("Collect %s: %d/%d"):format(name, math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count)
-			or ("Get %s into your bags"):format(name)
-	end
-	detail.when:SetText("- " .. S.WHITE .. when .. "|r")
-	-- a section's vine from the spine's middle to the well's floor
-	local function ruleUnder(r, anchor)
-		r:ClearAllPoints()
-		r:SetPoint("TOP", anchor, "BOTTOM", 0, -4)
-		r:SetPoint("LEFT", detail, "LEFT", -INDENT, 0)
-		r:SetPoint("RIGHT", detail, "RIGHT", S.BLEED_X, 0)
-	end
-	ruleUnder(detail.rule, detail.when)
-	-- facts: one fact per row, the same spacing throughout
-	local facts = {}
-	local m = measured[e.id]
-	if e.place then
-		local info = C_Map.GetMapInfo(e.place.map)
-		facts[#facts + 1] = { "Location", S.WHITE .. (info and info.name or "?") .. "|r  " .. S.GREY .. ("%.1f, %.1f"):format(e.place.x, e.place.y) .. "|r" }
-		local d = distText(m)
-		if d ~= "" then facts[#facts + 1] = { "Travel", C_PLACE .. d .. "|r" } end
-		if m and m.step then
-			facts[#facts + 1] = { "Route", S.GOOD .. ("Near step %d%s"):format(m.step, m.stepTitle and (", " .. m.stepTitle) or "") .. "|r" }
-		end
-	end
-	local src = sourcesOf(e)
-	if src then facts[#facts + 1] = { "Source", S.WHITE .. src .. "|r" } end
-	local worth = valueOf(e)
-	if worth then facts[#facts + 1] = { "Value", worth } end
-	local y2 = -4
-	local last = detail.rule
-	for i, f in ipairs(facts) do
-		local slot = detail.facts[i]
-		if not slot then break end
-		slot.label:SetText(f[1])
-		slot.value:SetText(f[2])
-		slot.label:ClearAllPoints()
-		slot.value:ClearAllPoints()
-		slot.label:SetPoint("TOPLEFT", detail.rule, "BOTTOMLEFT", INDENT, y2 - 1)
-		slot.value:SetPoint("TOPLEFT", detail.rule, "BOTTOMLEFT", INDENT + 84, y2)
-		slot.value:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
-		slot.label:Show()
-		slot.value:Show()
-		y2 = y2 - math.max(slot.value:GetStringHeight(), 14) - 7
-		last = slot.value
-	end
-	-- the facts on their band between two vines; Notes last, under the
-	-- second, or under the first when there are no facts
-	local hasFacts = #facts > 0
-	detail.rule2:SetShown(hasFacts)
-	detail.band:SetShown(hasFacts)
-	detail.rule:SetShown(hasFacts or e.note ~= nil)
-	if hasFacts then ruleUnder(detail.rule2, last) end
-	if e.note then
-		local over = hasFacts and detail.rule2 or detail.rule
-		detail.noteLabel:ClearAllPoints()
-		detail.noteLabel:SetPoint("TOPLEFT", over, "BOTTOMLEFT", INDENT, -4)
-		detail.note:ClearAllPoints()
-		detail.note:SetPoint("TOPLEFT", detail.noteLabel, "BOTTOMLEFT", 10, -5)
-		detail.note:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
-		detail.note:SetText(e.note)
-	else
-		detail.noteLabel:Hide() detail.note:Hide()
-	end
-	local has = e.place ~= nil
-	detail.arrow:SetEnabled(has and WC.Has("nav", "aim") ~= nil)
-	detail.pin:SetEnabled(has)
-	detail.pin:SetLabel(e.pinned == false and "Pin: Off" or "Pin: On")
-	if detail.confirm ~= e.id then detail.remove:SetLabel("Remove") end
-end
--- its tab in the Companion window, added at load: no Errands, no tab
-WC.Companion.AddTab("Errands", function(p)
-	page = p
-	build(p) -- while hidden, where making frames costs the cursor nothing
-	p:HookScript("OnShow", drawPage)
-end)
-
 function E.Show()
-	pcall(drawTracker)
 	pcall(drawPins)
-	pcall(drawPage)
+	E.Redraw()
 end
 
 -- the agent's calls ------------------------------------------------------------------
@@ -882,73 +356,18 @@ watch:SetScript("OnEvent", function(_, event)
 	end)
 	if not ok then WC.Errands.lastError = event end
 end)
--- a place to reach: looked at every two seconds, only while one is open
--- the first full measure soon after login, then every 10 s (3 s while a time is owed)
--- the live arrow and yards ("live GPS" beside each distance):
--- 20 times a second while the tracker shows, a few multiplications per errand.
--- UnitPosition and GetWorldPosFromMapPos both give (north, west) yards; facing is
--- 0 at north and grows counter-clockwise, as SetRotation does.
--- Positions come from the nav capability (Polestar's own frames when it is loaded,
--- the same ones its working arrow uses; they honour a place's frame f, which the
--- raw map API ignores, so an arrow from it points wrong).
-local targets = {} -- errand id -> { c, n, w, map, x, y, f }
-local function targetOf(e, nav)
-	local p, t = e.place, targets[e.id]
-	if t and t.map == p.map and t.x == p.x and t.y == p.y and t.f == p.f then return t end
-	t = { map = p.map, x = p.x, y = p.y, f = p.f }
-	local ok, c, n, w = pcall(nav.world, p.map, p.x, p.y, p.f)
-	if ok and c then t.c, t.n, t.w = c, n, w end
-	targets[e.id] = t
-	return t
-end
-local byId = {}
-local function liveTick()
-	if not (tracker and tracker:IsShown() and tracker.blocks) then return end
-	local nav = WC.Use("nav")
-	if not (nav and nav.here and nav.world) then return end
-	local ok, inst, pn, pw = pcall(nav.here)
-	local facing = GetPlayerFacing and GetPlayerFacing()
-	if not (ok and pn) then return end
-	wipe(byId)
-	for _, e in ipairs(E.List()) do byId[e.id] = e end
-	for _, bk in ipairs(tracker.blocks) do
-		local c = bk.cells and bk.cells.where
-		local e = bk.eid and byId[bk.eid]
-		if c and c.live and c.text:IsShown() and e and e.place then
-			local t = targetOf(e, nav)
-			if t.n and t.c == inst then
-				local dn, dw = t.n - pn, t.w - pw
-				if facing then
-					c.rot = math.atan2(dw, dn) - facing
-					c.glyph:SetRotation(c.rot + ARROW_TURN)
-					c.glyph:SetAlpha(0.9)
-				else
-					c.glyph:SetAlpha(0) -- no facing (an instance): no direction to give
-				end
-				local yd = math.floor(math.sqrt(dn * dn + dw * dw) + 0.5)
-				if yd ~= c.yd then
-					c.yd = yd
-					c.text:SetText(C_PLACE .. (yd >= 1000 and ("%.1f km"):format(yd / 1000) or ("%d yd"):format(yd)) .. "|r")
-				end
-			else
-				c.glyph:SetAlpha(0) -- this map has no world position here: no false direction
-			end
-		end
-	end
-end
-local liveAt = 0
+-- the first full measure soon after login, then every 10 s (3 s while a time is
+-- owed); a place to reach is looked at every two seconds, only while one is open
 local since, measureAt, fullAt = 0, 2, 9
 watch:SetScript("OnUpdate", function(_, dt)
 	measureAt, fullAt = measureAt + dt, fullAt + dt
-	liveAt = liveAt + dt
-	if liveAt >= 0.05 then liveAt = 0 pcall(liveTick) end
 	if measureAt >= 3 and WowCompanionErrandsDB then
 		local owed = false
 		for _, m in pairs(measured) do if m.yards and not m.eta then owed = true end end
 		local full = fullAt >= (owed and 3 or 10)
 		measureAt = 0
 		if full then fullAt = 0 end
-		if pcall(measure, full) then pcall(drawTracker) pcall(drawPage) end
+		if pcall(measure, full) then E.Redraw() end
 	end
 	since = since + dt
 	if since < 2 then return end

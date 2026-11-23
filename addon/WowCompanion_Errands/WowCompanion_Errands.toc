@@ -6,3 +6,5 @@
 ## Group: WowCompanion
 
 Errands.lua
+ErrandsTracker.lua
+ErrandsTab.lua
