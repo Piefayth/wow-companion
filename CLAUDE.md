@@ -125,8 +125,12 @@ extras a player may use, never required (the player, 2026-11-11).
     rows edit them with strip commands, `WowCompanion_Strip.Command`, one at a time).
     `Chat.lua` whisper lookup and the chat line (a line goes into the chat box the
     player opened, or waits for the next one; nothing opens it; dictation goes
-    into another focused text box, the auction search, when there is one), the
-    `chat` and `send` kinds. `ChatWheel.lua` dictation without the agent (L1+R1).
+    into another focused text box; for the auction search, onto the keyboard), the
+    `chat` and `send` kinds. `Keyboard.lua` the controller keyboard (the Companion
+    button on any focused text box, chat and fights included; the box keeps its
+    focus, a plain catcher frame takes the pad's buttons while it is open; the
+    auction search's words are drawn over its box by a frame of ours and go
+    straight to `C_AuctionHouse.SendBrowseQuery`). `ChatWheel.lua` dictation without the agent (L1+R1).
     `Strip.lua`, `Status.lua` (minimap status). `Signals/`
     the bells. Saved: `WowCompanionLinkDB`. Core and Link with the agents off is
     the dictation product: the setup window's agent "Off" (`agent = "off"`), where

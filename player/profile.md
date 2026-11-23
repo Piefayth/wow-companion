@@ -127,7 +127,8 @@ none of this. When the player states a new preference or changes one, write it h
 - **Minus tap is the universal contextual companion button** (2026-11-14):
   on something under the controller's cursor it opens our menu for that
   thing, else the Companion window. Spend as few bindings as possible; this
-  player has extra buttons, most players don't.
+  player has extra buttons, most players don't. With a text box focused, it
+  opens the controller keyboard (2026-11-23).
 - Headset: AirPods Max (8 kHz hands-free link, hisses when audio plays), so
   push-to-talk feedback is rumble and beeps are off.
 - GPU: RTX 4090, Whisper large-v3-turbo on CUDA (`CUDAARCHS=89`).

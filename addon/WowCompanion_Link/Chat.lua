@@ -338,10 +338,11 @@ end
 -- Not agent code, so it goes in a fight, where a lua step waits for its end.
 WC.Link.Handle("send", function(inbox) return chatLine(inbox.text or "") end)
 
--- Dictation (L1+R1, `wheel`) goes where the cursor is: a text box other than chat with the keyboard focus (the auction
--- house search, a mail recipient, any search field) gets the words as said,
--- appended, no channel; otherwise the chat box on the wheel's channel. An
--- agent's chat step (a whole line) goes only to the chat box. A chat line goes
+-- Dictation (L1+R1, `wheel`) goes where the cursor is: a text box other than chat with the keyboard focus (a mail
+-- recipient, any search field) gets the words as said, appended, no channel;
+-- otherwise the chat box on the wheel's channel. The auction search is never
+-- written to (Keyboard.lua says why): the words go onto the keyboard, one press
+-- from Search. An agent's chat step (a whole line) goes only to the chat box. A chat line goes
 -- into the chat box the player opened, or waits for the next one (chatLine).
 -- Never opens one itself: when we called ChatFrame_OpenChat, the gamepad focus
 -- restore on close came back blocked and the A and B buttons died.
@@ -351,6 +352,10 @@ WC.Link.Handle("chat", function(inbox)
 	local focused = GetCurrentKeyBoardFocus()
 	if focused and focused ~= activeEditBox() and focused.IsObjectType and focused:IsObjectType("EditBox")
 		and focused:IsVisible() then
+		if WC.Keyboard.IsAuctionBox(focused) then
+			WC.Keyboard.Search(text)
+			return "on the keyboard: the auction search"
+		end
 		local had = focused:GetText() or ""
 		local want = had == "" and text or (had .. " " .. text)
 		focused:SetText(want)
@@ -388,4 +393,5 @@ WC.Chat = {
 	Line = chatLine,
 	ResolveWhisper = function(...) return WowCompanion_ResolveWhisper(...) end,
 	ActiveBox = activeEditBox,
+	Parse = parsed,
 }

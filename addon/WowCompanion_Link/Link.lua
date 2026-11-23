@@ -384,6 +384,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 end)
 
 WC.Link = {
+	TAP_MAX = TAP_MAX,
 	-- Status.lua: the heartbeat went stale (false) or fresh again (true)
 	Heartbeat = heartbeat,
 	HELD = HELD,

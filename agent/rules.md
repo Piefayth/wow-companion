@@ -211,7 +211,9 @@ Other game facts already worked out:
   Reading its prices there is fine; what changes its window is a `press`.
   Nothing of ours may type into Blizzard's search box: text our code puts in a
   box is tainted, the player's search then ran tainted and the cursor failed in
-  the results (measured 2026-11-15). Never use the auction house's favorites,
+  the results (measured 2026-11-15). The controller keyboard (Companion button
+  on a focused text box, Link's Keyboard.lua) searches through
+  `C_AuctionHouse.SendBrowseQuery` instead. Never use the auction house's favorites,
   for anything (the player banned it, 2026-11-20).
   `WCAHResults()` returns the last search's rows (name, item key, count, price).
   Buying a stack of a commodity (leather, cloth, herbs): a press, `times` 2,

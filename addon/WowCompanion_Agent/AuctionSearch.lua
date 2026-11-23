@@ -1,10 +1,10 @@
 -- The auction house for the controller: buying commodities by the press
 -- (WCAHBuy, WCAHBuyEach) and reading the player's own last search
--- (WCAHResults). Nothing of ours fills its search box or sends its searches:
--- text our code puts there is tainted, and the search the player then started
--- ran tainted and wrote the results list tainted; the cursor failed on every
--- move in it until a reload (measured 2026-11-15). Favorites are not used
--- either (the player, 2026-11-20).
+-- (WCAHResults). Nothing of ours fills its search box: text our code puts there
+-- is tainted, and the search the player then started ran tainted and wrote the
+-- results list tainted; the cursor failed on every move in it until a reload
+-- (measured 2026-11-15). The controller keyboard (Link's Keyboard.lua) asks the
+-- game directly instead. Favorites are not used (the player, 2026-11-20).
 
 -- What the last search found, one line per row (name, item key, count, lowest
 -- price), for an agent reading the listings; it only reads.

@@ -1,6 +1,7 @@
 -- WowCompanion_Link: the pad as the client maps it, and which conversation the
 -- buttons held pick.
 --   WC.Pad.State() -> modifiers (sorted names), bases ({ [PADDUP] = true, ... }) | nil
+--   WC.Pad.Down()  -> every button down now, by WoW name: { PADSOCIAL = true, ... }
 --   WC.Pad.Held()  -> the conversations whose whole chord is held: { l1 = true, ... }
 --   WowCompanion_PadSlot() -> the conversation the buttons held now pick
 --   WC.Pad.Latch() -> a pick followed through one hold: l:Update() each frame,
@@ -126,6 +127,7 @@ end
 
 WC.Pad = {
 	State = padState,
+	Down = down,
 	Held = held,
 	Latch = function()
 		local now = down()
