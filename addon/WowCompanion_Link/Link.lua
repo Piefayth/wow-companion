@@ -358,7 +358,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- save was lost and the addon loaded empty (read by src/backups.rs)
 		db.loads = (db.loads or 0) + 1
 		set = db.loads % 3
-		db.previous, db.probe, db.slotCount, db.trial = nil, nil, nil, nil
 	elseif event == "PLAYER_ENTERING_WORLD" and not polling then
 		-- after every addon's PLAYER_LOGIN (the Agent's window is built and
 		-- refilled by then): the inbox (the mailbox's Mail.lua, src/inbox.rs),
