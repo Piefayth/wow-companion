@@ -1,0 +1,212 @@
+-- The loot record read for showing (WC.LootData, for the Loot tab and the
+-- tooltips): what a creature, node or session is worth, and what Polestar's
+-- database says about things the player has not looted (called, never copied).
+-- Every worth a kill is over corpses with a known result, so a creature's
+-- sources add up to its total; pickpocketing is apart. Prices are the Horde
+-- house's after its cut, or the vendor's when that pays more.
+
+local D = {}
+WC.LootData = D
+
+local HOME_CUT = 0.05
+local SOURCES = { { "skin", "Skinning" }, { "herb", "Herbalism" }, { "mine", "Mining" } }
+local cache = {}
+
+function D.Changed() wipe(cache) end
+local watcher = CreateFrame("Frame")
+watcher:RegisterEvent("LOOT_CLOSED")
+watcher:SetScript("OnEvent", D.Changed)
+
+local function cached(key, make)
+	local v = cache[key]
+	if v == nil then v = make() cache[key] = v end
+	return v
+end
+
+function D.Money(copper)
+	return C_CurrencyInfo.GetCoinTextureString(math.floor(copper + 0.5))
+end
+
+function D.Price(id)
+	return cached("p" .. id, function()
+		local p = WC.Use("price")
+		local auction = p and p.auction and p.auction(id)
+		local sell = select(11, C_Item.GetItemInfo(id))
+		return math.max(auction and auction * (1 - HOME_CUT) or 0, sell or 0)
+	end)
+end
+
+function D.ZoneName(map)
+	local info = map and map > 0 and C_Map.GetMapInfo(map)
+	return info and info.name or "Unknown place"
+end
+
+-- { id, n, worth } best first; worth is over `per`
+function D.Drops(items, per)
+	local out, total = {}, 0
+	for id, r in pairs(items or {}) do
+		local worth = r.q * D.Price(id) / per
+		total = total + worth
+		out[#out + 1] = { id = id, n = r.n, q = r.q, worth = worth }
+	end
+	table.sort(out, function(a, b)
+		if a.worth ~= b.worth then return a.worth > b.worth end
+		return a.id < b.id
+	end)
+	return out, total
+end
+
+local function section(label, tally, corpses)
+	local drops, worth = D.Drops(tally.i, corpses)
+	local coin = (tally.c or 0) / corpses
+	return { label = label, times = tally.n, coin = coin, drops = drops, worth = coin + worth }
+end
+
+local function model(id, m)
+	local corpses = m.n + m.e
+	local e = { id = id, m = m, name = m.name or ("Creature " .. id), kills = m.k, corpses = corpses }
+	local body = section("Corpses", m, corpses)
+	body.times = corpses
+	e.sections = { body }
+	e.worth = body.worth
+	for _, source in ipairs(SOURCES) do
+		local g = m.g and m.g[source[1]]
+		if g then
+			local s = section(source[2], g, corpses)
+			e.sections[#e.sections + 1] = s
+			e.worth = e.worth + s.worth
+		end
+	end
+	if m.g and m.g.pick then
+		local s = section("Pickpocket", m.g.pick, corpses)
+		s.apart = true
+		e.sections[#e.sections + 1] = s
+	end
+	return e
+end
+
+-- every creature with a corpse on record, best a kill first
+function D.Mobs()
+	return cached("mobs", function()
+		local out = {}
+		for id, m in pairs(WowCompanionLootDB and WowCompanionLootDB.mobs or {}) do
+			if m.n + m.e > 0 then out[#out + 1] = model(id, m) end
+		end
+		table.sort(out, function(a, b)
+			if a.worth ~= b.worth then return a.worth > b.worth end
+			return a.id < b.id
+		end)
+		return out
+	end)
+end
+
+function D.Mob(id)
+	return cached("byMob", function()
+		local by = {}
+		for _, e in ipairs(D.Mobs()) do by[e.id] = e end
+		return by
+	end)[id]
+end
+
+-- itemID -> { { mob = e, n, of }, ... } most often first
+function D.Sources()
+	return cached("sources", function()
+		local by = {}
+		local function add(id, e, n, of)
+			by[id] = by[id] or {}
+			table.insert(by[id], { mob = e, n = n, of = of })
+		end
+		for _, e in ipairs(D.Mobs()) do
+			for _, s in ipairs(e.sections) do
+				for _, d in ipairs(s.drops) do add(d.id, e, d.n, s.times) end
+			end
+		end
+		for _, list in pairs(by) do
+			table.sort(list, function(a, b) return a.n / a.of > b.n / b.of end)
+		end
+		return by
+	end)
+end
+
+-- Polestar's database, nil without it
+function D.Codex()
+	local C = Polestar and Polestar.Codex
+	if C and C.Load() then return C end
+end
+
+-- the kinds of material (trade goods' subclasses) and their items
+D.MATERIALS = { { 5, "Cloth" }, { 6, "Leather" }, { 7, "Metal & Stone" }, { 9, "Herbs" },
+	{ 8, "Cooking" }, { 10, "Elemental" }, { 12, "Enchanting" } }
+function D.MaterialIDs()
+	return cached("materials", function()
+		local by = {}
+		local C = D.Codex()
+		if C then
+			C.Each("item", function(id, _, _, status)
+				if status then return end
+				local _, _, _, _, _, class, sub = C_Item.GetItemInfoInstant(id)
+				if class == 7 then
+					by[sub] = by[sub] or {}
+					table.insert(by[sub], id)
+				end
+			end)
+		end
+		return by
+	end)
+end
+
+-- npcID -> { { id, chance }, ... }: the materials each creature drops
+local function materialDrops()
+	return cached("npcMaterials", function()
+		local by = {}
+		local C = D.Codex()
+		if not C then return by end
+		for _, ids in pairs(D.MaterialIDs()) do
+			for _, id in ipairs(ids) do
+				local item = C.Item(id)
+				for _, s in ipairs(item and item.sources or {}) do
+					if s.type == "drop" and s.npc and s.chance and not s.instance then
+						by[s.npc] = by[s.npc] or {}
+						table.insert(by[s.npc], { id = id, chance = s.chance })
+					end
+				end
+			end
+		end
+		return by
+	end)
+end
+
+-- Creatures around a level by what their materials should bring a kill, from
+-- the database's drop chances: open world, not elite, not of the player's side.
+D.GRIND_BAND = 3
+D.GRIND_SHOWN = 50
+function D.Grind(level)
+	return cached("grind" .. level, function()
+		local out = {}
+		local C = D.Codex()
+		if not C then return out end
+		local side = (UnitFactionGroup("player") or ""):sub(1, 1)
+		for npc, drops in pairs(materialDrops()) do
+			local r = C.Npc(npc)
+			if r and r.level and r.spawns and #r.spawns > 0 and not r.instance
+				and not (r.elite or r.boss or r.rare)
+				and not (r.faction and r.faction:find(side, 1, true))
+				and (r.levelMax or r.level) >= level - D.GRIND_BAND and r.level <= level + D.GRIND_BAND then
+				local worth = 0
+				for _, d in ipairs(drops) do worth = worth + d.chance / 100 * D.Price(d.id) end
+				out[#out + 1] = { id = npc, npc = r, drops = drops, worth = worth }
+			end
+		end
+		table.sort(out, function(a, b)
+			if a.worth ~= b.worth then return a.worth > b.worth end
+			return a.id < b.id
+		end)
+		for i = #out, D.GRIND_SHOWN + 1, -1 do out[i] = nil end
+		return out
+	end)
+end
+
+function D.NewSession()
+	WowCompanionLootDB.session = { at = time(), k = 0, n = 0, c = 0, i = {} }
+	D.Changed()
+end

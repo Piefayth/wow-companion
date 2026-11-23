@@ -2,7 +2,11 @@
 ## Title: WoW Companion: Loot
 ## Notes: Records what your kills, skinning, gathering and fishing give, per creature, node and zone, for the agents to read.
 ## Dependencies: WowCompanion
+## OptionalDeps: WowCompanion_Agent
 ## SavedVariables: WowCompanionLootDB
 ## Group: WowCompanion
 
 Loot.lua
+LootData.lua
+LootTips.lua
+LootTab.lua
