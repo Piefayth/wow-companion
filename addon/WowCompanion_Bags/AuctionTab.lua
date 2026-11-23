@@ -117,7 +117,6 @@ end
 
 draw = function()
 	if not (page and page:IsVisible()) then return end
-	if not list then build(page) end
 	local why
 	plan, why = WC.AuctionPlan()
 	local n, total = 0, 0
@@ -205,5 +204,6 @@ end
 
 WC.Companion.AddTab("Auction", function(p)
 	page = p
+	build(p) -- while hidden, where making frames costs the cursor nothing
 	p:HookScript("OnShow", function() draw() end)
 end)

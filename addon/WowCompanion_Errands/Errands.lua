@@ -703,7 +703,6 @@ local function build(p)
 end
 drawPage = function()
 	if not (page and page:IsVisible()) then return end
-	if not list then build(page) end
 	local open = E.List()
 	list.header:SetText(("Errands  %s%d|r"):format(S.GREY, #open))
 	local found = false
@@ -813,6 +812,7 @@ end
 -- its tab in the Companion window, added at load: no Errands, no tab
 WC.Companion.AddTab("Errands", function(p)
 	page = p
+	build(p) -- while hidden, where making frames costs the cursor nothing
 	p:HookScript("OnShow", drawPage)
 end)
 

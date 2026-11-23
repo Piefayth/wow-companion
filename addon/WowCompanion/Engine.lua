@@ -98,14 +98,19 @@ do
 		if not (frame and SmartNavigation_MarkFrameFocusable) then return end
 		later(key("focusable", frame), function() SmartNavigation_MarkFrameFocusable(frame) end)
 	end
+	-- The cursor re-reads the window holding parent; refused in a fight, so it
+	-- then waits for the fight's end.
+	function WC.RereadCursor(parent)
+		later(key("reread", parent), function() SmartNavigation:UpdateParent(parent) end)
+	end
 	-- A frame made while a window of ours may be open. CreateFrame with a parent makes
-	-- the cursor re-read that window, a call refused in a fight ("Interface action
-	-- failed"), so the frame is parented after and the re-read waits for the fight's end.
+	-- the cursor re-read that window (7 ms a row, measured 2026-11-23, and refused
+	-- in a fight), so the frame is parented after.
 	function WC.ChildFrame(kind, parent)
 		local frame = CreateFrame(kind)
 		frame:SetParent(parent)
 		frame:SetFrameLevel(parent:GetFrameLevel() + 1)
-		later(key("reread", parent), function() SmartNavigation:UpdateParent(parent) end)
+		WC.RereadCursor(parent)
 		return frame
 	end
 	-- the controller's cursor skips frame (and its children)

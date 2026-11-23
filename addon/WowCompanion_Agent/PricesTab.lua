@@ -482,7 +482,6 @@ end
 draw = function()
 	lastDraw, dirty = GetTime(), false
 	if not (page and page:IsVisible()) then return end
-	if not list then build(page) end
 	local left = #todo
 	local count = 0
 	for _, k in ipairs(KINDS) do
@@ -599,5 +598,6 @@ end
 
 WC.Companion.AddTab("Prices", function(p)
 	page = p
+	build(p) -- while hidden, where making frames costs the cursor nothing
 	p:HookScript("OnShow", function() check() end)
 end)

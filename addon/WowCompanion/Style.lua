@@ -612,10 +612,15 @@ function WowCompanion_Style.List(content)
 	function list:Row(i)
 		local row = self.rows[i]
 		if row then return row end
-		row = CreateFrame("Button", nil, content)
+		-- parented after, and the cursor told once, at Lay (WC.ChildFrame's why)
+		row = CreateFrame("Button")
+		row.face = CreateFrame("Frame")
+		row.face:SetParent(row)
+		row:SetParent(content)
+		row:SetFrameLevel(content:GetFrameLevel() + 1)
+		self.added = true
 		row.parts = makeRow(row)
 		-- the words over the row's art
-		row.face = CreateFrame("Frame", nil, row)
 		row.face:SetAllPoints()
 		row.face:SetFrameLevel(row:GetFrameLevel() + 3)
 		row.text = row.face:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -664,6 +669,10 @@ function WowCompanion_Style.List(content)
 				row:Show()
 				y = y - row:GetHeight() - (i < n and gap or 0)
 			end
+		end
+		if self.added then
+			self.added = nil
+			WC.RereadCursor(content)
 		end
 		return y
 	end

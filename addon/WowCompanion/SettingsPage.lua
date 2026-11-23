@@ -486,7 +486,7 @@ local function joints()
 	end
 end
 scroll:HookScript("OnVerticalScroll", joints)
-local function layout()
+local function makeRows()
 	for _, e in ipairs(rows) do
 		if not e.frame then
 			local ok, made = pcall(KINDS[e.row.kind] or button, e.row)
@@ -494,6 +494,9 @@ local function layout()
 			else geterrorhandler()(("settings row %s: %s"):format(tostring(e.row.label), tostring(made))) end
 		end
 	end
+end
+local function layout()
+	makeRows()
 	local first = {}
 	for _, e in ipairs(rows) do
 		local s = sectionOf(e)
@@ -565,6 +568,7 @@ function Page.ShowIn(frame)
 	page:SetParent(frame)
 	page:ClearAllPoints()
 	page:SetAllPoints()
+	if not page:IsShown() then makeRows() end -- while hidden, where making frames costs the cursor nothing
 	page:Show()
 end
 
