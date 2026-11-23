@@ -79,10 +79,8 @@ do
 				okPin, cont, world = pcall(C_Map.GetWorldPosFromMapPos, pin.map,
 					CreateVector2D((pin.x or 0) / 100, (pin.y or 0) / 100))
 			end
-			WCPins.probe = { ok = okPin, cont = cont, world = type(world), pn = pn, pw = pw }
 			if okPin and world then
 				local n, wv = world:GetXY()
-				WCPins.probe.n, WCPins.probe.w = n, wv
 				local east, north = -(wv - pw), n - pn
 				local ox, oy = east * scale, north * scale
 				if rotate then ox, oy = ox * cos - oy * sin, ox * sin + oy * cos end
@@ -90,7 +88,6 @@ do
 				local p = piece(shown)
 				local c = pin.color or { 1, 0.82, 0 }
 				local dist = math.sqrt(ox * ox + oy * oy)
-				WCPins.probe.ox, WCPins.probe.oy, WCPins.probe.half = ox, oy, half
 				-- a texture keeps only one working mask here, so the minimap's
 				-- round edge never clipped the area: keep it inside by size
 				-- instead. Off the map there is no area, only the rim dot.
