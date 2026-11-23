@@ -172,8 +172,7 @@ Other game facts already worked out:
 - Auction listings (WowCompanion_Market, since 2026-11-20): every replicate scan
   (Auctionator's Full Scan with its Advanced option Replicate Scan on; off, the
   button runs a summary scan with no listings, and nothing is saved) saves each listing per house (count, buyout, time
-  band 1 short..4 very long; the seller only on the player's own: the modern
-  auction house sends no other names); the game keeps the last 2 per house, and the companion copies
+  band 1 short..4 very long); the game keeps the last 2 per house, and the companion copies
   each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a save, so
   after a reload or logout). A listing gone between two scans of a house before
   its time band could end was bought or cancelled: an estimate of what sells,
@@ -231,7 +230,7 @@ Other game facts already worked out:
   `(WC.Market.Neutral())`, `WC.Market.Cut(house)` 5% or 15%, `WC.House` in
   Engine.lua; Market.lua). A deal sells only at a price the history proves
   (`WC.Market.Evidence(house, id)`: normal, sold (the typical price of units proven
-  gone, the player's own left out), per day; 4 scans at least); one good only at a spike is listed apart. Each shows its price chart
+  gone, what the player's characters bought or cancelled left out), per day; 4 scans at least); one good only at a spike is listed apart. Each shows its price chart
   (`WC.PriceChart`, real time, step line, its tools in a column; from
   `WC.Market.Series(house, id)` and `Hours(house)`), as does anything in the bags
   with history. Its Buy press is `WCPriceBuy()` (PricesTab.lua), commodities only. Point the player there for arbitrage checks. Putting an item

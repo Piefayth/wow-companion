@@ -57,7 +57,7 @@ local todo, dirty, unsorted = {}, false, false
 local worker = CreateFrame("Frame")
 worker:Hide()
 
--- a scan's listings of an item ("count,buyout,band,owner;...", the buyout
+-- a scan's listings of an item ("count,buyout,band;...", the buyout
 -- the whole stack's) as the stock at each price, the lowest price and all
 -- the stock
 local function listings(scan, id)

@@ -7,9 +7,9 @@
 --
 -- WowCompanionMarketDB.scans: the last KEEP per house, oldest first, each
 --   { id = "<house>@<time>", house, taken, n listings, bands = { [band] =
---     its fewest seconds left, 0 to 3 }, owners = { names }, items = { [itemID] =
---     "count,buyout,band,owner;..." } }   (owner an index into owners, 0 unknown;
---     a listing's band is one above the bands table's: 1 short .. 4 very long)
+--     its fewest seconds left, 0 to 3 }, items = { [itemID] =
+--     "count,buyout,band;..." } }
+--     (a listing's band is one above the bands table's: 1 short .. 4 very long)
 -- The PC copies each new one for good (src/market.rs, %LOCALAPPDATA%\
 -- wow-companion\market), so the game keeps only enough for one comparison.
 --
@@ -21,11 +21,14 @@
 -- low the lowest price each (0: none listed); each:units the units proven to
 -- have left at that price: at each price, those that could not have expired
 -- by the next scan, less all now listed there (any of them may be the same
--- units). Bought or cancelled by someone else: the player's own listings and
--- purchases are left out.
+-- units). Bought, or cancelled by someone else: what any of the player's
+-- characters bought or cancelled is taken out, and their listings that sold
+-- count as the sales they are.
 -- WowCompanionMarketDB.bought[house][itemID]: the player's purchases since that
 -- house's last scan, { units = commodity units (the house sells the cheapest
 -- first), buyouts = { [a listing's buyout] = how many } }.
+-- WowCompanionMarketDB.cancelled[house][itemID]: the player's cancels since that
+-- house's last scan, { [price each] = units }.
 
 WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
 
@@ -56,30 +59,31 @@ local function lowest(raw)
 end
 
 -- The units proven to have left between two listing strings, by price each.
-local function leftBetween(old, new, bands, gap, mine)
+local function leftBetween(old, new, bands, gap, mine, cancelled)
 	local safe, now = {}, {}
 	local skip = {}
 	for buyout, n in pairs(mine and mine.buyouts or {}) do skip[buyout] = n end
-	for count, buyout, band, owner in (old or ""):gmatch("(%d+),(%d+),(%-?%d+),(%d+)") do
+	for count, buyout, band in (old or ""):gmatch("(%d+),(%d+),(%-?%d+)") do
 		count, buyout = tonumber(count), tonumber(buyout)
 		if (skip[buyout] or 0) > 0 then
 			skip[buyout] = skip[buyout] - 1
-		elseif owner == "0" and count > 0 and buyout > 0 and (bands[tonumber(band) - 1] or 0) > gap then
+		elseif count > 0 and buyout > 0 and (bands[tonumber(band) - 1] or 0) > gap then
 			local each = math.floor(buyout / count)
 			safe[each] = (safe[each] or 0) + count
 		end
 	end
-	for count, buyout, _, owner in (new or ""):gmatch("(%d+),(%d+),(%-?%d+),(%d+)") do
+	for count, buyout in (new or ""):gmatch("(%d+),(%d+),") do
 		count, buyout = tonumber(count), tonumber(buyout)
-		if owner == "0" and count > 0 and buyout > 0 then
+		if count > 0 and buyout > 0 then
 			local each = math.floor(buyout / count)
 			now[each] = (now[each] or 0) + count
 		end
 	end
 	local prices, left = {}, {}
 	for each, units in pairs(safe) do
-		if units > (now[each] or 0) then
-			left[each] = units - (now[each] or 0)
+		local stayed = (now[each] or 0) + (cancelled and cancelled[each] or 0)
+		if units > stayed then
+			left[each] = units - stayed
 			prices[#prices + 1] = each
 		end
 	end
@@ -123,6 +127,8 @@ local function record(scan, prev, done)
 	db.prices[scan.house] = h
 	local mine = db.bought and db.bought[scan.house] or {}
 	if db.bought then db.bought[scan.house] = nil end
+	local cancels = db.cancelled and db.cancelled[scan.house] or {}
+	if db.cancelled then db.cancelled[scan.house] = nil end
 	local hour = math.floor(scan.taken / 3600)
 	if h.hours[#h.hours] ~= hour then h.hours[#h.hours + 1] = hour end
 	while #h.hours > HOURS do table.remove(h.hours, 1) end
@@ -141,7 +147,7 @@ local function record(scan, prev, done)
 			ids[#ids] = nil
 			local list = records(h.items[id], oldest)
 			local low = lowest(scan.items[id])
-			local left = prev and leftBetween(prev.items[id], scan.items[id], prev.bands, gap, mine[id]) or {}
+			local left = prev and leftBetween(prev.items[id], scan.items[id], prev.bands, gap, mine[id], cancels[id]) or {}
 			local last = list[#list]
 			if not (last and last.hour == hour) and (low > 0 or next(left)) then
 				last = { hour = hour, low = low, left = {} }
@@ -183,23 +189,14 @@ local function finish(scan)
 end
 
 local function read(scan, from, total)
-	local owners, ownerIndex, items = scan.owners, scan.ownerIndex, scan.items
+	local items = scan.items
 	local last = math.min(from + STEP, total) - 1
 	for i = from, last do
-		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
+		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
 		if itemID then
-			local o = 0
-			if type(owner) == "string" and owner ~= "" then
-				o = ownerIndex[owner]
-				if not o then
-					owners[#owners + 1] = owner
-					o = #owners
-					ownerIndex[owner] = o
-				end
-			end
 			local band = C_AuctionHouse.GetReplicateItemTimeLeft(i) or -1
 			-- %d is a 32-bit int in the game's format: a buyout over 214,748 g overflows it
-			local row = ("%d,%.0f,%d,%d"):format(count or 0, buyout or 0, band, o)
+			local row = ("%d,%.0f,%d"):format(count or 0, buyout or 0, band)
 			items[itemID] = items[itemID] and (items[itemID] .. ";" .. row) or row
 			scan.n = scan.n + 1
 		end
@@ -207,7 +204,6 @@ local function read(scan, from, total)
 	if last + 1 < total then
 		C_Timer.After(0, function() read(scan, last + 1, total) end)
 	else
-		scan.ownerIndex = nil
 		finish(scan)
 	end
 end
@@ -233,7 +229,23 @@ hooksecurefunc(C_AuctionHouse, "PlaceBid", function(auctionID, amount)
 	end
 end)
 
+-- the player's cancels, as the game confirms them (an owned auction's buyout is
+-- per unit, as Auctionator's cancelling tab reads it)
+local cancelling = {}
+hooksecurefunc(C_AuctionHouse, "CancelAuction", function(auctionID)
+	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
+		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
+		if a and a.auctionID == auctionID then
+			if a.buyoutAmount then
+				cancelling[auctionID] = { id = a.itemKey.itemID, each = a.buyoutAmount, units = a.quantity }
+			end
+			return
+		end
+	end
+end)
+
 local f = CreateFrame("Frame")
+f:RegisterEvent("AUCTION_CANCELED")
 f:RegisterEvent("AUCTION_HOUSE_SHOW")
 f:RegisterEvent("AUCTION_HOUSE_CLOSED")
 f:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
@@ -249,6 +261,17 @@ f:SetScript("OnEvent", function(_, event, auctionID)
 		buyingListing[auctionID] = nil
 		local b = boughtOf(p.id)
 		if b then b.buyouts[p.buyout] = (b.buyouts[p.buyout] or 0) + 1 end
+	elseif event == "AUCTION_CANCELED" and cancelling[auctionID] then
+		local c = cancelling[auctionID]
+		cancelling[auctionID] = nil
+		if house then
+			local db = WowCompanionMarketDB
+			db.cancelled = db.cancelled or {}
+			db.cancelled[house] = db.cancelled[house] or {}
+			db.cancelled[house][c.id] = db.cancelled[house][c.id] or {}
+			local at = db.cancelled[house][c.id]
+			at[c.each] = (at[c.each] or 0) + c.units
+		end
 	elseif event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
@@ -261,7 +284,7 @@ f:SetScript("OnEvent", function(_, event, auctionID)
 		local bands = {}
 		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
 		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
-			owners = {}, ownerIndex = {}, items = {} }
+			items = {} }
 		read(reading, 0, total)
 	end
 end)
@@ -275,8 +298,8 @@ end)
 --   sold (the unit-weighted median price of what left, the lower middle; nil if
 --   none did), gone (units), perDay (units a day) }. All estimates.
 -- Demand(house, id, price): what sells at or under price, nil with no sale seen:
--- { scans, sales (scans that saw units leave), perHour (units), ahead (others'
---   units listed at or under it in the newest scan), age (hours since that scan) }.
+-- { scans, sales (scans that saw units leave), perHour (units), ahead (units
+--   listed at or under it in the newest scan), age (hours since that scan) }.
 -- Series(house, id): every record kept, oldest first, { hour, low, gone, left }.
 -- Hours(house): the hours that house was scanned, oldest first.
 WC.Market = {
@@ -331,9 +354,9 @@ WC.Market = {
 		local span = hist.hours[#hist.hours] - from
 		if units == 0 or span <= 0 then return nil end
 		local ahead = 0
-		for count, buyout, _, owner in (latest.items[id] or ""):gmatch("(%d+),(%d+),(%-?%d+),(%d+)") do
+		for count, buyout in (latest.items[id] or ""):gmatch("(%d+),(%d+),") do
 			count, buyout = tonumber(count), tonumber(buyout)
-			if owner == "0" and count > 0 and buyout > 0 and math.floor(buyout / count) <= price then
+			if count > 0 and buyout > 0 and math.floor(buyout / count) <= price then
 				ahead = ahead + count
 			end
 		end

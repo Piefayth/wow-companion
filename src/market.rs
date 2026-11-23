@@ -1,12 +1,13 @@
 //! The auction house scans the Market addon saves (addon/WowCompanion_Market),
 //! kept for good. The game keeps only the last two scans per house, enough for
-//! one comparison; every save holding a scan not kept yet is copied whole to
+//! one comparison; each scan not kept yet is written to
 //! `%LOCALAPPDATA%\wow-companion\market\<seconds>.lua`, and the scans' ids are
 //! noted in `kept.txt` beside them.
 
+use crate::savedvars::{skip, Lua};
 use std::{fs, path::Path};
 
-/// Copy the Market save when it holds a scan not kept yet. Cheap otherwise:
+/// Write out the scans of the Market save not kept yet. Cheap otherwise:
 /// called when a save lands. Says what it kept.
 pub(crate) fn keep(addons: &Path) -> Option<String> {
     let save = crate::context::saved_variables(addons, "WowCompanion_Market")?;
@@ -15,37 +16,51 @@ pub(crate) fn keep(addons: &Path) -> Option<String> {
     fs::create_dir_all(&dir).ok()?;
     let index = dir.join("kept.txt");
     let kept = fs::read_to_string(&index).unwrap_or_default();
-    let new: Vec<&str> = ids(&text).into_iter().filter(|id| !kept.lines().any(|line| line == *id)).collect();
+    let new: Vec<(String, &str)> =
+        scans(&text)?.into_iter().filter(|(id, _)| !kept.lines().any(|line| line == id)).collect();
     if new.is_empty() {
         return None;
     }
     let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    fs::copy(&save, dir.join(format!("{seconds}.lua"))).ok()?;
+    let mut out = String::from("WowCompanionMarketDB = {\n[\"scans\"] = {\n");
+    for (_, scan) in &new {
+        out.push_str(scan);
+        out.push_str(",\n");
+    }
+    out.push_str("},\n}\n");
+    fs::write(dir.join(format!("{seconds}.lua")), out).ok()?;
     let mut all = kept;
-    for id in &new {
+    for (id, _) in &new {
         all.push_str(id);
         all.push('\n');
     }
     fs::write(&index, all).ok()?;
-    Some(format!("market: kept {}", new.join(", ")))
+    let names: Vec<&str> = new.iter().map(|(id, _)| id.as_str()).collect();
+    Some(format!("market: kept {}", names.join(", ")))
 }
 
-/// Every scan's id in a save: `["id"] = "<house>@<time>"`.
-fn ids(text: &str) -> Vec<&str> {
-    const KEY: &str = "[\"id\"] = \"";
-    text.match_indices(KEY)
-        .filter_map(|(at, _)| {
-            let rest = &text[at + KEY.len()..];
-            rest.find('"').map(|end| &rest[..end])
-        })
-        .collect()
+/// Every scan in a save: its id and its text as the game wrote it.
+fn scans(text: &str) -> Option<Vec<(String, &str)>> {
+    const KEY: &str = "[\"scans\"] = {";
+    let mut rest = skip(&text[text.find(KEY)? + KEY.len()..]);
+    let mut found = Vec::new();
+    while !rest.starts_with('}') {
+        let (scan, after) = Lua::parse(rest).ok()?;
+        found.push((scan.text_of("id"), &rest[..rest.len() - after.len()]));
+        rest = skip(after);
+        rest = skip(rest.strip_prefix(',').unwrap_or(rest));
+    }
+    Some(found)
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn finds_every_scan_id() {
-        let save = "WowCompanionMarketDB = {\n[\"scans\"] = {\n{\n[\"id\"] = \"Realm Horde@100\",\n},\n{\n[\"id\"] = \"Realm Neutral@200\",\n},\n},\n}\n";
-        assert_eq!(super::ids(save), ["Realm Horde@100", "Realm Neutral@200"]);
+    fn finds_every_scan_whole() {
+        let save = "WowCompanionMarketDB = {\n[\"prices\"] = {\n[\"id\"] = \"not a scan\",\n},\n[\"scans\"] = {\n{\n[\"id\"] = \"Horde@100\",\n[\"items\"] = {\n[7] = \"1,2,3\",\n},\n}, -- [1]\n{\n[\"id\"] = \"Neutral@200\",\n}, -- [2]\n},\n}\n";
+        let found = super::scans(save).unwrap();
+        assert_eq!(found[0], ("Horde@100".to_string(), "{\n[\"id\"] = \"Horde@100\",\n[\"items\"] = {\n[7] = \"1,2,3\",\n},\n}"));
+        assert_eq!(found[1].0, "Neutral@200");
+        assert_eq!(found.len(), 2);
     }
 }
