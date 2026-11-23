@@ -1,7 +1,7 @@
 # LayerSwap
 
 LayerSwap: changes layer by joining a host's group on another layer (hosts are
-players running it who invite whoever asks). Read from its own source, 1.14.41.
+players running it who invite whoever asks). Read from its own source, 1.14.41; every name below is still in 1.14.47 (2026-11-23).
 
 - **Swap**: `LayerSwap_SwapKey()` is a press of its panel's Swap button as it
   stands (asks for a host; while the layer is still unread it reads it first and
