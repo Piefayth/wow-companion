@@ -13,7 +13,7 @@ database; use its arrow, never build a second one:
   arrival and hands the arrow back to the guide (the player, 2026-11-17: arrows
   never cleared). `WC.Use('nav').clear()` clears it. Source: Polestar/Nav/Nav.lua.
   Polestar plans the whole way itself (passes, boats, zeppelins): aimed at Booty
-  Bay from Durotar it went through Ratchet's boat unasked. `Polestar.Nav.GetRoute()`
+  Bay from Kalimdor it went through Ratchet's boat unasked. `Polestar.Nav.GetRoute()`
   returns the legs (each `label`, `kind` walk/boat/..., `seconds`, `to`) and the
   current one, to read the route back. Source: Polestar/Nav/Travel.lua.
 - Its install window, `PolestarWelcome`, opens on each new character: "the
