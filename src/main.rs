@@ -24,6 +24,8 @@ mod strip;
 mod duplication;
 #[cfg(windows)]
 mod composited;
+#[cfg(windows)]
+mod video;
 mod crash;
 mod lifecycle;
 mod logfile;
@@ -151,6 +153,11 @@ fn main() {
         // the data strip: what it shows now, or `--watch <s> <file> [--then <conv>]`,
         // the agents' detached reader (src/strip.rs)
         [command, rest @ ..] if command == "strip" => strip::command(rest),
+        // the video over the game (src/video.rs)
+        #[cfg(windows)]
+        [command] if command == "video-window" => video::window(),
+        #[cfg(windows)]
+        [command, words @ ..] if command == "video" && !words.is_empty() => video::command(words),
         [command, what] if command == "hook" && what == "background" => hook::background(),
         [command, what] if command == "hook" && what == "fetch" => hook::fetch(),
         [command] if command == "pads" => pad::list(),

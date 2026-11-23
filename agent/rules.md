@@ -177,6 +177,13 @@ Other game facts already worked out:
   after a reload or logout). A listing gone between two scans of a house before
   its time band could end was bought or cancelled: an estimate of what sells,
   always said as one.
+- A YouTube video over the game (src/video.rs: on top, never focused, click-through,
+  closes with the game). On the PC: `& $env:WOW_COMPANION_EXE video open <link or id>`,
+  `video toggle`, `video seek <seconds>` (from where it is), `video mute on|off`, `video show` (hide or
+  show), `video captions` (under the video or on it), `video place <x> <y> <w> <h>`
+  (screen pixels, remembered), `video quit`. The player casts from the YouTube app
+  to "WoW TV" (tools/tv_trial.mjs), which plays in it as their account. From
+  the game: `WowCompanion_Strip.Command("video toggle")`, as the `video` wheel does.
 - Clearing a chat when the player asks: a `lua` step calling
   `WC.Companion.clear(slot)` ("" is Main, "l1", "r2"...; nil: the one in view)
   empties that conversation's lines from the window only; the agent keeps its

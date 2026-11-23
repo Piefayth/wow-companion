@@ -84,8 +84,9 @@ extras a player may use, never required (the player, 2026-11-11).
   rules are `agent/rules.md`), `bells.rs`, `heartbeat.rs`, `doctor.rs`, `modules.rs`; its life:
   `lifecycle.rs` (one companion at a time, clean exits, pause, two clients),
   `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon),
-  `crash.rs` (crash.log, a panicked request ends failed), `logfile.rs`
-  (companion.log). What the OS gives (locks, processes, autostart) is behind
+  `crash.rs` (crash.log, a panicked request ends failed), `video.rs` (the YouTube
+  overlay, its own process; the YouTube app casts to it as "WoW TV" through
+  `tools/tv_trial.mjs`, started by hand), `logfile.rs` (companion.log). What the OS gives (locks, processes, autostart) is behind
   `crates/settings/src/platform.rs`, Windows only for now.
 - `addon/`: the in-game half, **one addon per job** (docs/proposals/addon-split.md),
   all under one collapsible entry in the AddOns list (`## Group: WowCompanion`;

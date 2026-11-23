@@ -303,6 +303,11 @@ pub(crate) fn watch_commands(addons: &Path, session: impl Fn(&str) -> std::sync:
                     eprintln!("  compact {slot}: {err}");
                 }
             }
+            // the game's video wheel (src/video.rs); with no video open, nothing to do
+            #[cfg(windows)]
+            ["WCCMD", _nonce, "video", words @ ..] => {
+                let _ = crate::video::send(&words.join(" "));
+            }
             ["WCCMD", _nonce, "bind", key, what] => crate::settings_page::bind(addons, key, what),
             // the value is the rest of the line as drawn (a mic's name has spaces)
             ["WCCMD", _nonce, "set", key, ..] => {
