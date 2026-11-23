@@ -232,12 +232,9 @@ local function build()
 		self:Carry()
 	end
 
-	-- Which slots exist and where they sit. The view (Sections by default, or
-	-- storage order) draws items apart from where they are stored. In a fight
-	-- the order stays, so no slot moves under the cursor, and is owed until the
-	-- fight ends. The view is saved in WowCompanionBagsDB, read live (the saved
-	-- table loads after this file runs)
-	function f:View() return WowCompanionBagsDB and WowCompanionBagsDB.view or "sections" end
+	-- Which slots exist and where they sit: drawn by section, apart from where
+	-- they are stored. In a fight the order stays, so no slot moves under the
+	-- cursor, and is owed until the fight ends.
 	local headers = {}
 	local function header(n)
 		local h = headers[n]
@@ -275,23 +272,20 @@ local function build()
 				end
 			end
 		end
-		local sections = self:View() == "sections" and WC.BagsEval
-		if sections then
-			local rank = {}
-			for k, key in ipairs(WC.BagsEval.ORDER) do rank[key] = k end
-			for _, e in ipairs(all) do
-				-- locked slots last, under their own title, as Blizzard sorts them
-				e.key = e.b:IsExtended() and (LOCKED or "Locked") or WC.BagsEval.Of(e.bag, e.slot)
-				e.rank = rank[e.key] or e.b:IsExtended() and 100 or 99
-				e.id = C_Container.GetContainerItemID(e.bag, e.slot) or 0
-			end
-			table.sort(all, function(a, b)
-				if a.rank ~= b.rank then return a.rank < b.rank end
-				if a.id ~= b.id then return a.id < b.id end
-				if a.bag ~= b.bag then return a.bag < b.bag end
-				return a.slot < b.slot
-			end)
+		local rank = {}
+		for k, key in ipairs(WC.BagsEval.ORDER) do rank[key] = k end
+		for _, e in ipairs(all) do
+			-- locked slots last, under their own title, as Blizzard sorts them
+			e.key = e.b:IsExtended() and (LOCKED or "Locked") or WC.BagsEval.Of(e.bag, e.slot)
+			e.rank = rank[e.key] or e.b:IsExtended() and 100 or 99
+			e.id = C_Container.GetContainerItemID(e.bag, e.slot) or 0
 		end
+		table.sort(all, function(a, b)
+			if a.rank ~= b.rank then return a.rank < b.rank end
+			if a.id ~= b.id then return a.id < b.id end
+			if a.bag ~= b.bag then return a.bag < b.bag end
+			return a.slot < b.slot
+		end)
 		-- place, in rows. Blizzard's grid navigation (SmartNavPanelInfoAdded)
 		-- takes columns by X and keeps a cell's height counted from the bottom, so
 		-- it moves the way the cells look only when every short row is above every
@@ -315,42 +309,30 @@ local function build()
 				k, first = k + #r, 0
 			end
 		end
-		if sections then
-			local free, locked, secs = {}, {}, {}
-			for _, e in ipairs(all) do
-				e.label = e.key
-				if e.key == "empty" then free[#free + 1] = e
-				elseif e.b:IsExtended() then locked[#locked + 1] = e
-				else
-					local sec = secs[#secs]
-					if not sec or sec[1].key ~= e.key then sec = {} secs[#secs + 1] = sec end
-					sec[#sec + 1] = e
-				end
+		local free, locked, secs = {}, {}, {}
+		for _, e in ipairs(all) do
+			e.label = e.key
+			if e.key == "empty" then free[#free + 1] = e
+			elseif e.b:IsExtended() then locked[#locked + 1] = e
+			else
+				local sec = secs[#secs]
+				if not sec or sec[1].key ~= e.key then sec = {} secs[#secs + 1] = sec end
+				sec[#sec + 1] = e
 			end
-			for _, sec in ipairs(secs) do
-				while #sec % COLS ~= 0 and #free > 0 do
-					local e = table.remove(free)
-					e.label = sec[1].key
-					sec[#sec + 1] = e
-				end
-			end
-			local rest = bagIcons
-			for _, e in ipairs(free) do rest[#rest + 1] = e end
-			for _, e in ipairs(locked) do rest[#rest + 1] = e end
-			if add then rest[#rest + 1] = { add = true, label = LOCKED or "Locked" } end
-			run(rest, true)
-			for _, sec in ipairs(secs) do run(sec) end
-		else
-			-- each bag's icon before its slots, as theirs
-			local list, k = {}, 1
-			for _, ic in ipairs(bagIcons) do
-				while all[k] and all[k].bag < ic.bag do list[#list + 1] = all[k] k = k + 1 end
-				list[#list + 1] = ic
-			end
-			for j = k, #all do list[#list + 1] = all[j] end
-			if add then list[#list + 1] = { add = true } end
-			run(list, true)
 		end
+		for _, sec in ipairs(secs) do
+			while #sec % COLS ~= 0 and #free > 0 do
+				local e = table.remove(free)
+				e.label = sec[1].key
+				sec[#sec + 1] = e
+			end
+		end
+		local rest = bagIcons
+		for _, e in ipairs(free) do rest[#rest + 1] = e end
+		for _, e in ipairs(locked) do rest[#rest + 1] = e end
+		if add then rest[#rest + 1] = { add = true, label = LOCKED or "Locked" } end
+		run(rest, true)
+		for _, sec in ipairs(secs) do run(sec) end
 		-- every short row above every full one, the shorter higher
 		for k, r in ipairs(rows) do r.k = k end
 		table.sort(rows, function(a, b)
@@ -362,7 +344,7 @@ local function build()
 		local titles, prev = {}, nil
 		for ri, r in ipairs(rows) do
 			for c, e in ipairs(r) do
-				if sections and e.label ~= prev then titles[#titles + 1] = { ri = ri, c = c, e = e } r.titled = true end
+				if e.label ~= prev then titles[#titles + 1] = { ri = ri, c = c, e = e } r.titled = true end
 				prev = e.label
 			end
 		end
@@ -404,10 +386,6 @@ local function build()
 		self:SetSize(EDGE * 2 + math.max(gridW, self.legendW or 0), y + GAP_V + LEGEND_H + EDGE)
 		self:Paint()
 	end
-	function f:SetView(view)
-		WowCompanionBagsDB.view = view
-		self:Layout()
-	end
 
 	-- the highlight, on the frame Blizzard's cursor is anchored to (none: hidden);
 	-- on a slot, the carried item is drawn on that slot
@@ -441,7 +419,7 @@ local function build()
 			-- with it. Opening lays them out again (BagsSkin.lua). Sizes, not a
 			-- count of our cells: a collapsed bag has none (2026-11-23).
 			if sizes() ~= self.sizes or (not self:IsShown() and (self.layoutOwed
-				or (self:View() == "sections" and not InCombatLockdown()))) then self.layoutOwed = nil self:Layout() return end
+				or not InCombatLockdown())) then self.layoutOwed = nil self:Layout() return end
 		end
 		if event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then sellPrompt(event == "MERCHANT_SHOW") return end
 		if self:IsShown() or event == "BAG_UPDATE_DELAYED" then self:Paint() end
