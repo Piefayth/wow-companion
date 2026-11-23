@@ -320,22 +320,9 @@ local function facts(e)
 	if m and m.step then out.route = ("|cff6ee06eStep %d|r"):format(m.step) end
 	return out
 end
-local glyphOk = {}
-local function hasAtlas(name)
-	if glyphOk[name] == nil then
-		glyphOk[name] = (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name)) and true or false
-	end
-	return glyphOk[name]
-end
-local ICON
 local function trackerIcon()
-	if ICON == nil then
-		ICON = false
-		for _, name in ipairs({ "Waypoint-MapPin-Tracked", "QuestNormal" }) do
-			if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) then ICON = name break end
-		end
-	end
-	return ICON
+	return WC.HasAtlas("Waypoint-MapPin-Tracked") and "Waypoint-MapPin-Tracked"
+		or WC.HasAtlas("QuestNormal") and "QuestNormal"
 end
 local function drawTracker()
 	tracker = tracker or buildTracker()
@@ -443,7 +430,7 @@ local function drawTracker()
 						c.glyph:ClearAllPoints()
 						c.glyph:SetPoint("CENTER", c.text, "LEFT", -GLYPH_GAP - GLYPH / 2, 0)
 						c.glyph:Show()
-					elseif hasAtlas(FACT_GLYPHS[key]) then
+					elseif WC.HasAtlas(FACT_GLYPHS[key]) then
 						c.glyph:SetSize(GLYPH, GLYPH)
 						c.glyph:SetRotation(0)
 						c.glyph:SetDesaturated(false)
@@ -534,7 +521,6 @@ local LIST, HEAD = 214, 30
 -- the details' left edge from the spine's middle
 local INDENT = 12 + S.SEAM / 2
 local list, content, detail, items, selectedId = nil, nil, nil, nil, nil
-local function atlasOK(name) return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) ~= nil end
 local function font(parent, object, colour)
 	local fs = parent:CreateFontString(nil, "OVERLAY", object)
 	fs:SetJustifyH("LEFT")
@@ -579,7 +565,7 @@ local function rowFor(i)
 	local b = items:Row(i)
 	if b.wired then return b end
 	b.wired = true
-	if atlasOK("Waypoint-MapPin-Tracked") then
+	if WC.HasAtlas("Waypoint-MapPin-Tracked") then
 		b.pinMark = b.face:CreateTexture(nil, "OVERLAY")
 		b.pinMark:SetAtlas("Waypoint-MapPin-Tracked")
 		b.pinMark:SetSize(14, 14)

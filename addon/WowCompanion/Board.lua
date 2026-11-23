@@ -94,8 +94,7 @@ local MARKS = { talking = "voicechat-icon-mic", hearing = "UI-LFG-PendingMark", 
 	replied = "UI-LFG-ReadyMark", problem = "UI-LFG-DeclineMark" }
 local function setMark(tex, state, r, g, b)
 	local atlas = MARKS[state]
-	local known = atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas)
-	if known then
+	if atlas and WC.HasAtlas(atlas) then
 		tex:SetAtlas(atlas)
 		if state == "hearing" then tex:SetVertexColor(0.6, 0.85, 1) else tex:SetVertexColor(1, 1, 1) end
 	else

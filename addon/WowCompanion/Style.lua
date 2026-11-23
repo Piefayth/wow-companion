@@ -49,7 +49,7 @@ function WowCompanion_Glyph(key)
 	local icons = not FLAT[key] and InputIconTextureSetUtility or nil
 	local ok, atlas = icons ~= nil, nil
 	if ok then ok, atlas = pcall(icons.GetNormalActiveInputIconButtonTexture, key) end
-	local info = ok and type(atlas) == "string" and C_Texture.GetAtlasInfo(atlas)
+	local info = ok and type(atlas) == "string" and WC.HasAtlas(atlas)
 	if info and info.width == PADDED.width and info.height == PADDED.height
 		and (key == "PADLSTICK" or key == "PADRSTICK") and type(info.file) == "number" then
 		return pressIcon(info)

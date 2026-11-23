@@ -56,7 +56,7 @@ local FOUR_ART = "Interface\\AddOns\\WowCompanion\\Art\\Ring4-"
 local FOUR_SIZE, FOUR_REACH, FOUR_LABEL = 460, 147, 36
 
 local function atlas(texture, name, fallback)
-	if C_Texture.GetAtlasInfo(name) then
+	if WC.HasAtlas(name) then
 		texture:SetAtlas(name)
 	elseif fallback then
 		texture:SetColorTexture(unpack(fallback))
