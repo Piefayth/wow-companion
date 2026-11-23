@@ -69,15 +69,17 @@ local function questState(id)
 	end
 end
 local ORDER = { accepted = 1, complete = 2, turnedin = 3 }
--- yards from the player to a map point, or nil off its continent
-local function yardsTo(map, x, y)
-	local pn, pw, _, inst = UnitPosition("player")
-	if not pn then return nil end
-	local ok, cont, world = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x / 100, y / 100))
-	if not (ok and world) or (cont and inst and cont ~= inst) then return nil end
-	local n, w = world:GetXY()
-	local dn, dw = n - pn, w - pw
-	return math.sqrt(dn * dn + dw * dw)
+local function yardsBetween(c1, a1, b1, c2, a2, b2)
+	if not (c1 and c2 and c1 == c2) then return nil end
+	local da, db = a1 - a2, b1 - b2
+	return math.sqrt(da * da + db * db)
+end
+-- yards from the player to a map point { map, x, y, f }, or nil off its continent
+local function yardsTo(p)
+	local nav = WC.Use("nav")
+	local hc, ha, hb = nav.here()
+	local c, a, b = nav.world(p.map, p.x, p.y, p.f)
+	return yardsBetween(hc, ha, hb, c, a, b)
 end
 local function inZone(zone)
 	zone = zone:lower()
@@ -93,7 +95,7 @@ local function holds(kind, c)
 	if kind == "reach" then
 		if c.seen then return true end
 		if c.zone then return inZone(c.zone) end
-		local d = yardsTo(c.map, c.x, c.y)
+		local d = yardsTo(c)
 		return d ~= nil and d <= (c.r or 30)
 	end
 	if kind == "quest" then
@@ -162,11 +164,6 @@ end
 -- travel time from Polestar's public estimate; the route flag from the guide's next
 -- steps' places. Measured every few seconds; never part of the route itself.
 local NEAR_ROUTE = 300 -- yards between an errand and a coming step's goal
-local function yardsBetween(c1, a1, b1, c2, a2, b2)
-	if not (c1 and c2 and c1 == c2) then return nil end
-	local da, db = a1 - a2, b1 - b2
-	return math.sqrt(da * da + db * db)
-end
 local measured = {} -- errand id -> { yards, eta, etaAt, step, stepTitle }
 local function measure(full)
 	local nav = WC.Use("nav")
@@ -969,7 +966,7 @@ watch:SetScript("OnUpdate", function(_, dt)
 		for _, e in ipairs(E.List()) do
 			local r = e.done.reach
 			if r and not r.zone then
-				local d = yardsTo(r.map, r.x, r.y)
+				local d = yardsTo(r)
 				if d and d <= r.r then r.seen = true end
 			end
 		end

@@ -4,9 +4,11 @@
 -- Built in: positions from the game alone (aiming is a pins addon's or
 -- Polestar's).
 WC.Provide("nav", "builtin", {
-	-- world(map, x, y, f) -> continent, a, b in yards; here() -> the player's
-	-- the same way. Only compare points from the same provider.
-	world = function(map, x, y)
+	-- world(map, x, y, f) -> continent, north, west in yards; here() -> the
+	-- player's the same way. A frame f is Polestar's: no answer here, never a
+	-- point placed by the wrong frame.
+	world = function(map, x, y, f)
+		if f then return nil end
 		local ok, cont, pos = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x / 100, y / 100))
 		if not (ok and pos) then return nil end
 		local a, b = pos:GetXY()

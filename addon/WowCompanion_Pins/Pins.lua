@@ -3,9 +3,10 @@
 -- a lua step; they live in WowCompanionPinsDB.pins, so they survive a reload.
 --   WCPins.Set({ { map = 1440, x = 72.5, y = 69.5, r = 40, label = "Outrunners" }, ... })
 --   WCPins.Add({ ... })    WCPins.Clear()
--- map is a uiMapID, x and y are the 0-100 map coordinates players quote, r is a
--- radius in yards (0 or nil for a dot alone), color an optional { r, g, b }.
--- Drawn only while the player stands on the pin's map, in the open world.
+-- map is a uiMapID, x and y are the 0-100 map coordinates players quote, f = "e"
+-- for a point from Polestar's data (its Era frame), r is a radius in yards (0 or
+-- nil for a dot alone), color an optional { r, g, b }. On the minimap, drawn only
+-- while the player is on the pin's continent.
 WCPins = WCPins or {}
 WC.Pins = WCPins
 WC.Saved("WowCompanion_Pins", "WowCompanionPinsDB")
@@ -69,24 +70,20 @@ do
 		local facing = rotate and GetPlayerFacing and GetPlayerFacing() or 0
 		local sin, cos = math.sin(facing), math.cos(facing)
 		local shown = 0
-		-- World yards, not map positions: GetPlayerMapPosition errors on this
-		-- client. UnitPosition and GetWorldPosFromMapPos both give (north, west),
-		-- the order HereBeDragons relies on, so the difference is the offset.
-		local pn, pw = UnitPosition("player")
+		-- world yards (north, west) from the nav capability, so the difference is
+		-- the offset
+		local nav = WC.Use("nav")
+		local hc, pn, pw = nav.here()
 		for _, pin in ipairs(pins) do
-			local okPin, cont, world
-			if pn and pin.map then
-				okPin, cont, world = pcall(C_Map.GetWorldPosFromMapPos, pin.map,
-					CreateVector2D((pin.x or 0) / 100, (pin.y or 0) / 100))
-			end
-			if okPin and world then
-				local n, wv = world:GetXY()
+			local c, n, wv
+			if hc and pin.map then c, n, wv = nav.world(pin.map, pin.x or 0, pin.y or 0, pin.f) end
+			if c and c == hc then
 				local east, north = -(wv - pw), n - pn
 				local ox, oy = east * scale, north * scale
 				if rotate then ox, oy = ox * cos - oy * sin, ox * sin + oy * cos end
 				shown = shown + 1
 				local p = piece(shown)
-				local c = pin.color or { 1, 0.82, 0 }
+				local col = pin.color or { 1, 0.82, 0 }
 				local dist = math.sqrt(ox * ox + oy * oy)
 				-- a texture keeps only one working mask here, so the minimap's
 				-- round edge never clipped the area: keep it inside by size
@@ -96,7 +93,7 @@ do
 					p.area:ClearAllPoints()
 					p.area:SetPoint("CENTER", layer, "CENTER", ox, oy)
 					p.area:SetSize(r * 2, r * 2)
-					p.area:SetVertexColor(c[1], c[2], c[3], 0.28)
+					p.area:SetVertexColor(col[1], col[2], col[3], 0.28)
 					p.area:Show()
 				else
 					p.area:Hide()
@@ -106,7 +103,7 @@ do
 				local dx, dy = ox, oy
 				if dist > limit then dx, dy = ox / dist * limit, oy / dist * limit end
 				p.dot:ClearAllPoints(); p.dot:SetPoint("CENTER", layer, "CENTER", dx, dy)
-				p.dot:SetVertexColor(c[1], c[2], c[3], 1)
+				p.dot:SetVertexColor(col[1], col[2], col[3], 1)
 				p.edge:ClearAllPoints(); p.edge:SetPoint("CENTER", p.dot, "CENTER")
 				p.dot:Show(); p.edge:Show()
 			end
@@ -155,7 +152,7 @@ end
 -- on the map's canvas (WorldMapFrame:GetCanvas(), the ScrollContainer child that
 -- pans and zooms), and each pin is placed by its position on whatever map is shown.
 -- A pin given on a zone map is carried to the shown map through world yards:
--- GetWorldPosFromMapPos, then GetMapPosFromWorldPos(continent, pos, shownMap).
+-- the nav capability's world, then GetMapPosFromWorldPos(continent, pos, shownMap).
 do
 	local layer, pool, lastKey = nil, {}, nil
 	local function piece(i)
@@ -181,16 +178,14 @@ do
 		end
 	end
 	local function onMap(pin, shown)
-		local ok, cont, world = pcall(C_Map.GetWorldPosFromMapPos, pin.map,
-			CreateVector2D((pin.x or 0) / 100, (pin.y or 0) / 100))
-		if not (ok and cont and world) then return end
-		local okPos, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, world, shown)
+		local cont, n, w = WC.Use("nav").world(pin.map, pin.x or 0, pin.y or 0, pin.f)
+		if not cont then return end
+		local okPos, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(n, w), shown)
 		if not (okPos and pos and mapID == shown) then return end
 		local x, y = pos:GetXY()
 		local rx
 		if (pin.r or 0) > 0 then
 			-- the radius in map units: a point r yards north, measured on this map
-			local n, w = world:GetXY()
 			local okR, _, edge = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(n + pin.r, w), shown)
 			if okR and edge then
 				local ex, ey = edge:GetXY()
