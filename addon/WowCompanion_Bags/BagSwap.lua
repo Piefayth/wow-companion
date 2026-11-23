@@ -17,13 +17,22 @@ end
 
 -- the slot count of a bag in the bags, from its tooltip ("10 Slot Bag")
 local tip
+-- the tooltip's size line as a pattern, from Blizzard's localized format
+-- ("%d Slot %s"), so it reads in every language
+local function slotsPattern()
+  local text = CONTAINER_SLOTS:gsub("%%%d*%$?([ds])", "\1%1")
+  text = text:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+  text = text:gsub("\1d", "(%%d+)"):gsub("\1s", ".-")
+  return "^" .. text
+end
 local function sizeOf(bag, slot)
   tip = tip or CreateFrame('GameTooltip', 'WCBagSwapTip', nil, 'GameTooltipTemplate')
   tip:SetOwner(WorldFrame, 'ANCHOR_NONE')
   tip:SetBagItem(bag, slot)
+  local pattern = slotsPattern()
   for i = 2, tip:NumLines() do
     local fs = _G['WCBagSwapTipTextLeft' .. i]
-    local n = fs and (fs:GetText() or ''):match('^(%d+) Slot')
+    local n = fs and (fs:GetText() or ''):match(pattern)
     if n then tip:Hide() return tonumber(n) end
   end
   tip:Hide()
