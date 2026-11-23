@@ -12,6 +12,13 @@ database; use its arrow, never build a second one:
   never `Polestar.Nav.SetTarget` directly: aim makes it a trip, which ends at
   arrival and hands the arrow back to the guide (the player, 2026-11-17: arrows
   never cleared). `WC.Use('nav').clear()` clears it. Source: Polestar/Nav/Nav.lua.
+  Polestar plans the whole way itself (passes, boats, zeppelins): aimed at Booty
+  Bay from Durotar it went through Ratchet's boat unasked. `Polestar.Nav.GetRoute()`
+  returns the legs (each `label`, `kind` walk/boat/..., `seconds`, `to`) and the
+  current one, to read the route back. Source: Polestar/Nav/Travel.lua.
+- Its install window, `PolestarWelcome`, opens on each new character: "the
+  Polestar pop-up". `PolestarWelcome.Close:Click()` closes it as Skip install
+  does (settings unchanged; it does not come back on that character).
 - `Polestar.Codex` is a full Forever database: `.Item(id)` gives sources (vendor
   with cost, drop with npc and chance, quest, craft, rep standing), `.Npc(id)`,
   `.Quest(id)`, `.Loot(kind, id)`, `.Each(kind, fn)`; call `.Load()` first. Use it
