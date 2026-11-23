@@ -164,7 +164,7 @@ function E.Verdict(bag, slot)
 	if E.KEEP[id] then return "keep", "a tool or your hearthstone" end
 	local mark = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[id]
 	if mark then return mark, "your choice" end
-	if E.ForQuest(bag, slot, info) then return "quest" end
+	if E.ForQuest(bag, slot, info) then return "quest", "for a quest in your log" end
 	if info.quality == 0 then return "sell", "junk" end
 	local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
 	if class == 1 and loc == "INVTYPE_BAG" then

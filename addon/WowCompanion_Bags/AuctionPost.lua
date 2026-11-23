@@ -78,9 +78,8 @@ end
 local function whyNot(verdict, reason, p, v)
 	if reason == "your choice" then return "you marked it " .. (E.TITLE[verdict] or verdict):lower() end
 	if reason == "junk" then return "grey junk" end
-	if verdict == "quest" then return "for a quest in your log" end
 	if verdict == "equip" then return "an upgrade for you" end
-	if reason == "a tool or your hearthstone" then return reason end
+	if reason == "a tool or your hearthstone" or reason == "for a quest in your log" then return reason end
 	return ("nets %s; a vendor pays %s"):format(money(p * (1 - E.Cut())), money(v))
 end
 
