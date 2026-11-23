@@ -331,7 +331,17 @@ WowCompanion_Style.HEAD = { 0.93, 0.85, 0.68 } -- a heading: pale bronze, lighte
 WowCompanion_Style.BRONZE = { 0.78, 0.66, 0.45 }
 WowCompanion_Style.BRONZE_LIT = { 0.95, 0.80, 0.53 } -- bronze brightened, never toward white (a button under the cursor)
 WowCompanion_Style.DIM = { 0.5, 0.5, 0.5 }
-WowCompanion_Style.GREY, WowCompanion_Style.GOOD, WowCompanion_Style.BAD = "|cff8c8c8c", "|cff7fd07f", "|cffe0786a"
+WowCompanion_Style.WHITE, WowCompanion_Style.GREY, WowCompanion_Style.GOOD, WowCompanion_Style.BAD =
+	"|cffffffff", "|cff8c8c8c", "|cff7fd07f", "|cffe0786a"
+
+-- A line of text from the top left, in a font object and an optional colour
+function WowCompanion_Style.Font(parent, object, colour)
+	local fs = parent:CreateFontString(nil, "OVERLAY", object)
+	fs:SetJustifyH("LEFT")
+	fs:SetJustifyV("TOP")
+	if colour then fs:SetTextColor(unpack(colour)) end
+	return fs
+end
 
 -- A texture tiled with one of the stones; shade darkens it
 function WowCompanion_Style.Stone(tex, which, shade)
@@ -587,7 +597,7 @@ local function makeRow(row)
 	p.cast = { down }
 	return p
 end
-function WowCompanion_Style.List(content)
+function WowCompanion_Style.List(content, onEnter, onPress)
 	local list = { rows = {} }
 	function list:Row(i)
 		local row = self.rows[i]
@@ -626,6 +636,9 @@ function WowCompanion_Style.List(content)
 			shown(self.parts.chosen, on)
 		end
 		row:SetChosen(false)
+		row:SetScript("OnEnter", function(b) if b.entry then onEnter(b.entry, b) end end)
+		row:SetScript("OnClick", function(b) if b.entry then (onPress or onEnter)(b.entry, b) end end)
+		WC.MarkFocusable(row)
 		self.rows[i] = row
 		return row
 	end
@@ -735,6 +748,59 @@ function WowCompanion_Style.ListPage(p, LIST, HEAD, onWidth)
 	return { list = list, scroll = scroll, content = content, detail = detail, seam = seam }
 end
 
+-- The details' parts. DetailTitle: the chosen thing's name across the top.
+-- DetailHead: that, a state line under it and a centred note for when nothing
+-- is chosen; detail:ShowHead(on) shows the first two or the note.
+function WowCompanion_Style.DetailTitle(detail)
+	local S = WowCompanion_Style
+	detail.title = S.Font(detail, "GameFontNormalLarge", S.NAME_LIT)
+	detail.title:SetPoint("TOPLEFT", 0, -4)
+	detail.title:SetPoint("RIGHT", -4, 0)
+	detail.title:SetMaxLines(2)
+end
+function WowCompanion_Style.DetailHead(detail)
+	local S = WowCompanion_Style
+	S.DetailTitle(detail)
+	detail.state = S.Font(detail, "GameFontHighlight")
+	detail.state:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -6)
+	detail.state:SetPoint("RIGHT", -4, 0)
+	detail.empty = S.Font(detail, "GameFontHighlight", S.DIM)
+	detail.empty:SetPoint("CENTER", 0, 20)
+	detail.empty:SetWidth(300)
+	detail.empty:SetJustifyH("CENTER")
+	function detail:ShowHead(on)
+		self.title:SetShown(on)
+		self.state:SetShown(on)
+		self.empty:SetShown(not on)
+	end
+end
+-- n rows of a bronze name and its value; place(label, i, value) anchors each
+-- name. detail:Fact(i, name, value) fills one, detail:HideFacts() clears them.
+function WowCompanion_Style.DetailFacts(detail, n, place)
+	local S = WowCompanion_Style
+	detail.facts = {}
+	for i = 1, n do
+		local label = S.Font(detail, "GameFontNormal", S.LABEL)
+		label:SetWidth(96)
+		label:SetJustifyH("RIGHT")
+		local value = S.Font(detail, "GameFontHighlight")
+		value:SetPoint("TOPLEFT", label, "TOPRIGHT", 10, 0)
+		value:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
+		place(label, i, value)
+		detail.facts[i] = { label = label, value = value }
+	end
+	function detail:Fact(i, name, value)
+		local f = self.facts[i]
+		f.label:SetText(name)
+		f.value:SetText(value)
+		f.label:Show()
+		f.value:Show()
+	end
+	function detail:HideFacts()
+		for _, f in ipairs(self.facts) do f.label:Hide() f.value:Hide() end
+	end
+end
+
 -- The controls' art (tools/make_control_art.py): the scroll bar's fleur
 -- arrows, carved groove, bark borders and heartwood thumb, for the settings
 -- page's controls. Each version its own names, as the stone's.
@@ -808,5 +874,16 @@ function WowCompanion_Style.Button(parent, name, template)
 		self:SetWidth(word:GetStringWidth() + 2 * 16 + 16)
 	end
 	paint()
+	return b
+end
+-- A Button that runs a macro when the player presses it, cross included while
+-- the cursor is on it. Secure: make it out of combat.
+function WowCompanion_Style.MacroButton(parent, name, label, macro)
+	local b = WowCompanion_Style.Button(parent, name, "SecureActionButtonTemplate")
+	b:SetLabel(label)
+	b:SetAttribute("type", "macro")
+	b:SetAttribute("macrotext", macro)
+	b:RegisterForClicks("AnyDown")
+	WC.CrossPress(b)
 	return b
 end

@@ -12,7 +12,6 @@ local LIST, HEAD = 250, 30
 local COIN_ICON, NO_ICON = 133784, 134400
 local TOP_ROOM, SECTION_ROOM, FOOT, MAX_ROW, MIN_ROW = 66, 30, 34, 24, 16
 local COUNT_W, WORTH_W = 66, 96
-local C_GREY = S.GREY
 local PIN_LAYER = "loot"
 local OWN, DATABASE = { 1, 0.82, 0 }, { 0.45, 0.7, 1 }
 local page, list, content, detail, rows, mapButton
@@ -88,7 +87,7 @@ local function mobNode(e, key)
 					out[1] = { texture = COIN_ICON, name = "Coin", count = "", worth = D.Money(s.coin) }
 				end
 				for _, r in ipairs(dropRows(s.drops, s.times)) do out[#out + 1] = r end
-				sections[#sections + 1] = { label = s.apart and (s.label .. C_GREY .. "  not in the total|r") or s.label,
+				sections[#sections + 1] = { label = s.apart and (s.label .. S.GREY .. "  not in the total|r") or s.label,
 					right = D.Money(s.worth), rows = out }
 			end
 			local where = {}
@@ -349,7 +348,7 @@ local function text(x, y, value, object, width, justify)
 	nText = nText + 1
 	local t = texts[nText]
 	if not t then
-		t = detail:CreateFontString(nil, "OVERLAY")
+		t = S.Font(detail)
 		t:SetWordWrap(false)
 		texts[nText] = t
 	end
@@ -411,7 +410,7 @@ local function ledgerRow(y, w, h, r)
 		x = size + 6
 	end
 	text(x, mid, r.name, "GameFontHighlightSmall", w - x - COUNT_W - WORTH_W)
-	text(w - COUNT_W - WORTH_W, mid, C_GREY .. (r.count or "") .. "|r", "GameFontHighlightSmall", COUNT_W, "RIGHT")
+	text(w - COUNT_W - WORTH_W, mid, S.GREY .. (r.count or "") .. "|r", "GameFontHighlightSmall", COUNT_W, "RIGHT")
 	text(w - WORTH_W, mid, r.worth or "", "GameFontHighlightSmall", WORTH_W, "RIGHT")
 end
 
@@ -419,7 +418,7 @@ local function drawDoc(doc)
 	local w, h = detail:GetWidth(), detail:GetHeight() - FOOT
 	text(0, -2, doc.title, "GameFontNormalLarge", w):SetTextColor(unpack(S.NAME_LIT))
 	if doc.big then text(0, -26, doc.big, "GameFontNormalHuge", w * 0.5) end
-	text(doc.big and w * 0.5 or 0, -34, C_GREY .. (doc.sub or "") .. "|r", "GameFontHighlightSmall",
+	text(doc.big and w * 0.5 or 0, -34, S.GREY .. (doc.sub or "") .. "|r", "GameFontHighlightSmall",
 		doc.big and w * 0.5 or w, doc.big and "RIGHT" or "LEFT")
 	local sections = doc.sections or {}
 	local lines = 0
@@ -435,7 +434,7 @@ local function drawDoc(doc)
 		y = y - SECTION_ROOM
 		for _, r in ipairs(s.rows) do
 			if y - 2 * rowH < -h and drawn + 1 < lines then
-				text(0, y - 2, ("%sand %d more|r"):format(C_GREY, lines - drawn), "GameFontHighlightSmall", w)
+				text(0, y - 2, ("%sand %d more|r"):format(S.GREY, lines - drawn), "GameFontHighlightSmall", w)
 				return
 			end
 			ledgerRow(y, w, rowH, r)
@@ -445,27 +444,18 @@ local function drawDoc(doc)
 	end
 end
 
-local function rowOf(i)
-	local b = rows:Row(i)
-	if b.wired then return b end
-	b.wired = true
-	-- only the lit row and the ledger change
-	b:SetScript("OnEnter", function(self)
-		if not self.node or chosen == self.node.key then return end
-		if chosenRow then chosenRow:SetChosen(false) end
-		chosen, chosenRow = self.node.key, self
-		self:SetChosen(true)
-		drawChosen(self.node)
-	end)
-	b:SetScript("OnClick", function(self)
-		local node = self.node
-		if not node then return end
-		chosen = node.key
-		if node.kids then open[node.key] = not open[node.key] or nil end
-		draw()
-	end)
-	WC.MarkFocusable(b)
-	return b
+-- on the cursor only the lit row and the ledger change
+local function hover(node, row)
+	if chosen == node.key then return end
+	if chosenRow then chosenRow:SetChosen(false) end
+	chosen, chosenRow = node.key, row
+	row:SetChosen(true)
+	drawChosen(node)
+end
+local function press(node)
+	chosen = node.key
+	if node.kids then open[node.key] = not open[node.key] or nil end
+	draw()
 end
 
 -- the d-pad's left and right change view, so the cursor never reaches this
@@ -493,7 +483,7 @@ end
 local loading
 local function drawNext()
 	paintViews()
-	list.header:SetText(C_GREY .. "Loading...|r")
+	list.header:SetText(S.GREY .. "Loading...|r")
 	if loading then return end
 	loading = true
 	C_Timer.After(0, function()
@@ -516,7 +506,7 @@ local function build(p)
 	body:SetPoint("BOTTOMRIGHT")
 	local parts = S.ListPage(body, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
-	rows = S.List(content)
+	rows = S.List(content, hover, press)
 	strip = CreateFrame("Frame", nil, p)
 	strip:SetPoint("TOPLEFT")
 	strip:SetPoint("TOPRIGHT")
@@ -558,9 +548,9 @@ draw = function()
 	chosen = found and found.key
 	chosenRow = nil
 	for i, node in ipairs(shown) do
-		local b = rowOf(i)
-		b.node = node
-		b:SetLines(childLine(node), C_GREY .. (node.line or "") .. "|r")
+		local b = rows:Row(i)
+		b.entry = node
+		b:SetLines(childLine(node), S.GREY .. (node.line or "") .. "|r")
 		b:SetChosen(node.key == chosen)
 		if node.key == chosen then chosenRow = b end
 	end
@@ -572,7 +562,7 @@ drawChosen = function(found)
 	begin()
 	if detail:GetWidth() < 10 or detail:GetHeight() < 10 then return end
 	if not found then
-		text(0, -2, C_GREY .. "Nothing here yet.|r", "GameFontNormalLarge", detail:GetWidth())
+		text(0, -2, S.GREY .. "Nothing here yet.|r", "GameFontNormalLarge", detail:GetWidth())
 		mapButton:Hide()
 	elseif found.doc then
 		local doc = found.doc()
@@ -596,7 +586,7 @@ drawChosen = function(found)
 		end
 	else
 		text(0, -2, found.name, "GameFontNormalLarge", detail:GetWidth()):SetTextColor(unpack(S.NAME_LIT))
-		text(0, -30, C_GREY .. "Press to open or close this list.|r", "GameFontHighlightSmall", detail:GetWidth())
+		text(0, -30, S.GREY .. "Press to open or close this list.|r", "GameFontHighlightSmall", detail:GetWidth())
 		mapButton:Hide()
 	end
 end

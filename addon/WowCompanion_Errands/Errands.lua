@@ -512,19 +512,11 @@ end
 -- our buttons (WC.Style.Button) along its foot. The details follow the
 -- cursor; every colour names a kind of fact. Nothing secure: works in combat.
 local S = WC.Style
-local C_WHITE, C_GREY, C_GREEN = "|cffffffff", S.GREY, S.GOOD
 -- the list well's right edge from the page's left; its heading's band
 local LIST, HEAD = 214, 30
 -- the details' left edge from the spine's middle
 local INDENT = 12 + S.SEAM / 2
 local list, content, detail, items, selectedId = nil, nil, nil, nil, nil
-local function font(parent, object, colour)
-	local fs = parent:CreateFontString(nil, "OVERLAY", object)
-	fs:SetJustifyH("LEFT")
-	fs:SetJustifyV("TOP")
-	if colour then fs:SetTextColor(unpack(colour)) end
-	return fs
-end
 -- a section's vine across the details, grown out of the spine through a plain
 -- joint; in the seam's frame, over the spine, so the joint lies on it
 local function joinedDivider(seam)
@@ -543,14 +535,14 @@ local function distText(m)
 end
 local function rowLine2(e)
 	local m = measured[e.id]
-	if m and m.step then return C_GREEN .. ("On route, step %d"):format(m.step) .. "|r" end
+	if m and m.step then return S.GOOD .. ("On route, step %d"):format(m.step) .. "|r" end
 	local d = distText(m)
 	if d ~= "" then return C_PLACE .. d .. "|r" end
 	local h = e.done.have
-	if h and h.count > 1 then return C_WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r" end
+	if h and h.count > 1 then return S.WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r" end
 	if e.place then
 		local info = C_Map.GetMapInfo(e.place.map)
-		return C_GREY .. (info and info.name or "") .. "|r"
+		return S.GREY .. (info and info.name or "") .. "|r"
 	end
 	return ""
 end
@@ -560,39 +552,31 @@ local function choose(id) if selectedId ~= id then selectedId = id drawPage() en
 -- the pin at the detail's end
 local function rowFor(i)
 	local b = items:Row(i)
-	if b.wired then return b end
-	b.wired = true
-	if WC.HasAtlas("Waypoint-MapPin-Tracked") then
+	if not b.pinMark and WC.HasAtlas("Waypoint-MapPin-Tracked") then
 		b.pinMark = b.face:CreateTexture(nil, "OVERLAY")
 		b.pinMark:SetAtlas("Waypoint-MapPin-Tracked")
 		b.pinMark:SetSize(14, 14)
 		b.pinMark:SetPoint("TOPRIGHT", b.detail, "TOPRIGHT", 0, 1)
 	end
-	-- the details follow the cursor; A goes on to the first button
-	b:SetScript("OnEnter", function(self) if self.errand then choose(self.errand.id) end end)
-	b:SetScript("OnClick", function(self) if self.errand then choose(self.errand.id) end end)
-	WC.MarkFocusable(b)
 	return b
 end
 local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() drawPage() end)
 	list, content, detail = parts.list, parts.content, parts.detail
 	local seam = parts.seam
-	items = S.List(content)
-	detail.added = font(detail, "GameFontHighlightSmall", S.DIM)
+	items = S.List(content, function(entry) choose(entry.id) end) -- the details follow the cursor
+	detail.added = S.Font(detail, "GameFontHighlightSmall", S.DIM)
 	detail.added:SetPoint("TOPRIGHT", 0, -7)
 	detail.added:SetJustifyH("RIGHT")
-	detail.title = font(detail, "GameFontNormalLarge", S.NAME_LIT)
-	detail.title:SetPoint("TOPLEFT", 0, -4)
+	S.DetailTitle(detail)
 	detail.title:SetPoint("RIGHT", detail.added, "LEFT", -8, 0)
-	detail.title:SetMaxLines(2)
 	-- sections the way the quest log has them: a heading, then its text
 	detail.whenLabel = S.Heading(detail)
 	detail.whenLabel:SetText("Objective")
-	detail.when = font(detail, "GameFontHighlight")
+	detail.when = S.Font(detail, "GameFontHighlight")
 	detail.noteLabel = S.Heading(detail)
 	detail.noteLabel:SetText("Notes")
-	detail.note = font(detail, "GameFontHighlight")
+	detail.note = S.Font(detail, "GameFontHighlight")
 	detail.note:SetMaxLines(4)
 	detail.note:SetSpacing(2)
 	detail.note:SetTextColor(0.8, 0.8, 0.8)
@@ -607,10 +591,10 @@ local function build(p)
 	-- facts: their names right-aligned in one column, in bronze, values in the next
 	detail.facts = {}
 	for i = 1, 6 do
-		local label = font(detail, "GameFontNormal", S.LABEL)
+		local label = S.Font(detail, "GameFontNormal", S.LABEL)
 		label:SetWidth(72)
 		label:SetJustifyH("RIGHT")
-		detail.facts[i] = { label = label, value = font(detail, "GameFontHighlight") }
+		detail.facts[i] = { label = label, value = S.Font(detail, "GameFontHighlight") }
 	end
 	local last
 	local function button(label, onClick)
@@ -652,10 +636,10 @@ local function build(p)
 			end)
 		end
 	end)
-	detail.empty = font(detail, "GameFontNormalLarge", S.NAME_LIT)
+	detail.empty = S.Font(detail, "GameFontNormalLarge", S.NAME_LIT)
 	detail.empty:SetPoint("CENTER", 0, 20)
 	detail.empty:SetText("No errands")
-	detail.emptyHint = font(detail, "GameFontHighlight", S.DIM)
+	detail.emptyHint = S.Font(detail, "GameFontHighlight", S.DIM)
 	detail.emptyHint:SetWidth(300)
 	detail.emptyHint:SetPoint("CENTER", 0, -14)
 	detail.emptyHint:SetJustifyH("CENTER")
@@ -671,7 +655,7 @@ drawPage = function()
 	-- the rows across the cut, flush with its sides, 2 apart
 	for i, e in ipairs(open) do
 		local b = rowFor(i)
-		b.errand = e
+		b.entry = e
 		b:SetLines(e.text, rowLine2(e))
 		b:SetChosen(e.id == selectedId)
 		if b.pinMark then b.pinMark:SetShown(e.place ~= nil and e.pinned ~= false) end
@@ -703,7 +687,7 @@ drawPage = function()
 		when = h.count > 1 and ("Collect %s: %d/%d"):format(name, math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count)
 			or ("Get %s into your bags"):format(name)
 	end
-	detail.when:SetText("- " .. C_WHITE .. when .. "|r")
+	detail.when:SetText("- " .. S.WHITE .. when .. "|r")
 	-- a section's vine from the spine's middle to the well's floor
 	local function ruleUnder(r, anchor)
 		r:ClearAllPoints()
@@ -717,15 +701,15 @@ drawPage = function()
 	local m = measured[e.id]
 	if e.place then
 		local info = C_Map.GetMapInfo(e.place.map)
-		facts[#facts + 1] = { "Location", C_WHITE .. (info and info.name or "?") .. "|r  " .. C_GREY .. ("%.1f, %.1f"):format(e.place.x, e.place.y) .. "|r" }
+		facts[#facts + 1] = { "Location", S.WHITE .. (info and info.name or "?") .. "|r  " .. S.GREY .. ("%.1f, %.1f"):format(e.place.x, e.place.y) .. "|r" }
 		local d = distText(m)
 		if d ~= "" then facts[#facts + 1] = { "Travel", C_PLACE .. d .. "|r" } end
 		if m and m.step then
-			facts[#facts + 1] = { "Route", C_GREEN .. ("Near step %d%s"):format(m.step, m.stepTitle and (", " .. m.stepTitle) or "") .. "|r" }
+			facts[#facts + 1] = { "Route", S.GOOD .. ("Near step %d%s"):format(m.step, m.stepTitle and (", " .. m.stepTitle) or "") .. "|r" }
 		end
 	end
 	local src = sourcesOf(e)
-	if src then facts[#facts + 1] = { "Source", C_WHITE .. src .. "|r" } end
+	if src then facts[#facts + 1] = { "Source", S.WHITE .. src .. "|r" } end
 	local worth = valueOf(e)
 	if worth then facts[#facts + 1] = { "Value", worth } end
 	local y2 = -4

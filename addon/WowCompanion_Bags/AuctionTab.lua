@@ -13,30 +13,13 @@ if not (WC.Companion and WC.Companion.AddTab) then return end
 local S = WC.Style
 local M = WC.Module("AuctionTab")
 local LIST, HEAD = 250, 30
-local C_WHITE, C_GREY, C_GREEN = "|cffffffff", S.GREY, S.GOOD
 local money = WC.AuctionMoney
 local page, list, content, detail, posts, passes, fails, passesHead, failsHead
 local plan, chosen = {}, nil
 
-local function font(parent, object, colour)
-	local fs = parent:CreateFontString(nil, "OVERLAY", object)
-	fs:SetJustifyH("LEFT")
-	fs:SetJustifyV("TOP")
-	if colour then fs:SetTextColor(unpack(colour)) end
-	return fs
-end
-
 local draw
 local function choose(key) if chosen ~= key then chosen = key draw() end end
-local function rowOf(l, i)
-	local b = l:Row(i)
-	if b.wired then return b end
-	b.wired = true
-	b:SetScript("OnEnter", function(self) if self.entry then choose(self.entry.key) end end)
-	b:SetScript("OnClick", function(self) if self.entry then choose(self.entry.key) end end)
-	WC.MarkFocusable(b)
-	return b
-end
+local function pick(e) choose(e.key) end
 
 -- the whole post if it sells: what it brings after the cut (the deposit comes
 -- back), and over vendoring it
@@ -46,34 +29,16 @@ local function gain(e) return nets(e) - e.q * e.v end
 local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
-	posts, passes, fails = S.List(content), S.List(content), S.List(content)
+	posts, passes, fails = S.List(content, pick), S.List(content, pick), S.List(content, pick)
 	passesHead = S.Heading(content)
 	passesHead:SetText("Left out, price passes")
 	failsHead = S.Heading(content)
 	failsHead:SetText("Price too low")
 
-	detail.title = font(detail, "GameFontNormalLarge", S.NAME_LIT)
-	detail.title:SetPoint("TOPLEFT", 0, -4)
-	detail.title:SetPoint("RIGHT", -4, 0)
-	detail.title:SetMaxLines(2)
-	detail.state = font(detail, "GameFontHighlight")
-	detail.state:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -6)
-	detail.state:SetPoint("RIGHT", -4, 0)
-	detail.facts = {}
-	for i = 1, 8 do
-		local label = font(detail, "GameFontNormal", S.LABEL)
-		label:SetWidth(96)
-		label:SetJustifyH("RIGHT")
-		local value = font(detail, "GameFontHighlight")
+	S.DetailHead(detail)
+	S.DetailFacts(detail, 8, function(label, i)
 		label:SetPoint("TOPLEFT", detail.state, "BOTTOMLEFT", 0, -14 - (i - 1) * 21)
-		value:SetPoint("TOPLEFT", label, "TOPRIGHT", 10, 0)
-		value:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
-		detail.facts[i] = { label = label, value = value }
-	end
-	detail.empty = font(detail, "GameFontHighlight", S.DIM)
-	detail.empty:SetPoint("CENTER", 0, 20)
-	detail.empty:SetWidth(300)
-	detail.empty:SetJustifyH("CENTER")
+	end)
 
 	local last
 	local function place(b)
@@ -85,12 +50,7 @@ local function build(p)
 	-- the window's other secure buttons, Stow.lua), cross bound to it while
 	-- the cursor is on it
 	WC.AfterCombat(function()
-		local b = S.Button(detail, "WCAuctionPostButton", "SecureActionButtonTemplate")
-		b:SetLabel("Post next")
-		b:SetAttribute("type", "macro")
-		b:SetAttribute("macrotext", "/run WCAuctionPost()")
-		b:RegisterForClicks("AnyDown")
-		WC.CrossPress(b)
+		local b = S.MacroButton(detail, "WCAuctionPostButton", "Post next", "/run WCAuctionPost()")
 		place(b)
 		detail.post = b
 		local function rest(x)
@@ -107,14 +67,6 @@ local function build(p)
 	end)
 end
 
-local function fact(i, label, value)
-	local f = detail.facts[i]
-	f.label:SetText(label)
-	f.value:SetText(value)
-	f.label:Show()
-	f.value:Show()
-end
-
 draw = function()
 	if not (page and page:IsVisible()) then return end
 	local why
@@ -123,7 +75,7 @@ draw = function()
 	for _, e in ipairs(plan) do
 		if e.post then n, total = n + 1, total + e.q * e.p end
 	end
-	list.header:SetText(("Will post  %s%d|r  %s"):format(C_GREY, n, n > 0 and money(total) or ""))
+	list.header:SetText(("Will post  %s%d|r  %s"):format(S.GREY, n, n > 0 and money(total) or ""))
 	local found
 	for _, e in ipairs(plan) do if e.key == chosen then found = e end end
 	found = found or plan[1]
@@ -134,10 +86,10 @@ draw = function()
 	for _, e in ipairs(plan) do
 		local l = e.post and posts or e.worth and passes or fails
 		n[l] = n[l] + 1
-		local b = rowOf(l, n[l])
+		local b = l:Row(n[l])
 		b.entry = e
 		local each = e.q > 1 and ("x%d, %s each"):format(e.q, money(e.p)) or money(e.p)
-		b:SetLines(e.name or e.link, e.post and (C_WHITE .. each .. "|r") or (C_GREY .. e.why .. "|r"))
+		b:SetLines(e.name or e.link, e.post and (S.WHITE .. each .. "|r") or (S.GREY .. e.why .. "|r"))
 		b:SetChosen(e.key == chosen)
 	end
 	local y = posts:Lay(n[posts], 0, 2)
@@ -154,11 +106,9 @@ draw = function()
 	end
 	content:SetHeight(math.max(1, -y))
 
-	for _, f in ipairs(detail.facts) do f.label:Hide() f.value:Hide() end
+	detail:HideFacts()
 	local e = found
-	detail.title:SetShown(e ~= nil)
-	detail.state:SetShown(e ~= nil)
-	detail.empty:SetShown(e == nil)
+	detail:ShowHead(e ~= nil)
 	if detail.mark then detail.mark:SetShown(e ~= nil) end
 	if not e then
 		detail.empty:SetText(why or "Nothing in your bags has an auction price. Scan at the auction house (Auctionator's Full Scan) to price them.")
@@ -166,20 +116,20 @@ draw = function()
 	end
 	detail.title:SetText(e.link)
 	if e.post then
-		detail.state:SetText(C_GREEN .. (e == plan[1] and "Posts on the next press" or "Posts") .. "|r")
+		detail.state:SetText(S.GOOD .. (e == plan[1] and "Posts on the next press" or "Posts") .. "|r")
 	else
-		detail.state:SetText(C_GREY .. "Stays: " .. e.why .. "|r")
+		detail.state:SetText(S.GREY .. "Stays: " .. e.why .. "|r")
 	end
 	local i = 0
-	local function add(label, value) i = i + 1 fact(i, label, value) end
-	add("Quantity", C_WHITE .. e.q .. "|r" .. (e.copies > 1 and not e.commodity and (C_GREY .. ("  one of %d copies"):format(e.copies) .. "|r") or ""))
-	add("Auction", money(e.p) .. (e.q > 1 and (C_GREY .. " each|r") or ""))
-	add("Vendor", e.v > 0 and (money(e.v) .. (e.q > 1 and (C_GREY .. " each|r") or "")) or (C_GREY .. "no vendor buys it|r"))
-	add("Deposit", e.deposit and (money(e.deposit) .. C_GREY .. "  back if it sells|r") or (C_GREY .. "known at the house|r"))
-	add("Length", C_WHITE .. WC.AuctionLength.Names()[e.length] .. "|r" .. (e.lengthWhy and (C_GREY .. "  " .. e.lengthWhy .. "|r") or ""))
-	add("You get", money(nets(e)) .. C_GREY .. ("  after the %d%% cut|r"):format(WC.BagsEval.Cut() * 100 + 0.5))
+	local function add(label, value) i = i + 1 detail:Fact(i, label, value) end
+	add("Quantity", S.WHITE .. e.q .. "|r" .. (e.copies > 1 and not e.commodity and (S.GREY .. ("  one of %d copies"):format(e.copies) .. "|r") or ""))
+	add("Auction", money(e.p) .. (e.q > 1 and (S.GREY .. " each|r") or ""))
+	add("Vendor", e.v > 0 and (money(e.v) .. (e.q > 1 and (S.GREY .. " each|r") or "")) or (S.GREY .. "no vendor buys it|r"))
+	add("Deposit", e.deposit and (money(e.deposit) .. S.GREY .. "  back if it sells|r") or (S.GREY .. "known at the house|r"))
+	add("Length", S.WHITE .. WC.AuctionLength.Names()[e.length] .. "|r" .. (e.lengthWhy and (S.GREY .. "  " .. e.lengthWhy .. "|r") or ""))
+	add("You get", money(nets(e)) .. S.GREY .. ("  after the %d%% cut|r"):format(WC.BagsEval.Cut() * 100 + 0.5))
 	local g = gain(e)
-	add("Over vendor", g >= 0 and (C_GREEN .. money(g) .. "|r") or (S.BAD .. "-" .. money(-g) .. "|r"))
+	add("Over vendor", g >= 0 and (S.GOOD .. money(g) .. "|r") or (S.BAD .. "-" .. money(-g) .. "|r"))
 	local mark = detail.mark
 	if mark then
 		local mine = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[e.id]

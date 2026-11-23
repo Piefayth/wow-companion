@@ -22,7 +22,6 @@ local LIST, HEAD = 250, 30
 local MIN = 10 -- copper a deal must make per item to be listed
 local SHOWN = 40 -- rows a section draws
 local SELL_DAYS = 3 -- buy no more than sells in this many days
-local C_WHITE, C_GREY, C_GREEN = "|cffffffff", S.GREY, S.GOOD
 local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, math.floor(c))) end
 local KINDS = {
 	{ key = "houses", title = "Between houses" },
@@ -36,13 +35,6 @@ local home, neutral -- the scans read
 local function clearSections() for _, k in ipairs(KINDS) do sections[k.key] = {} end end
 clearSections()
 
-local function font(parent, object, colour)
-	local fs = parent:CreateFontString(nil, "OVERLAY", object)
-	fs:SetJustifyH("LEFT")
-	fs:SetJustifyV("TOP")
-	if colour then fs:SetTextColor(unpack(colour)) end
-	return fs
-end
 local function percent(house) return math.floor(WC.Market.Cut(house) * 100 + 0.5) end
 
 -- The work, spread over frames so scans of 200,000 listings never stall the
@@ -335,15 +327,6 @@ local function choose(key)
 	for _, b in ipairs(rows.rows) do b:SetChosen(b.entry ~= nil and b.entry.key == key) end
 	drawDetail()
 end
-local function rowOf(i)
-	local b = rows:Row(i)
-	if b.wired then return b end
-	b.wired = true
-	b:SetScript("OnEnter", function(self) if self.entry then choose(self.entry.key) end end)
-	b:SetScript("OnClick", function(self) if self.entry then choose(self.entry.key) end end)
-	WC.MarkFocusable(b)
-	return b
-end
 
 local heads = {} -- per kind { title, note }: its heading in the list, the note when it is empty
 local HEAD_H, NOTE_GAP = 24, 6
@@ -351,36 +334,18 @@ local FACTS = 5
 local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
-	rows = S.List(content)
+	rows = S.List(content, function(e) choose(e.key) end)
 	for _, k in ipairs(KINDS) do
-		local h = { title = font(content, "GameFontNormal", S.LABEL), note = font(content, "GameFontHighlightSmall", S.DIM) }
+		local h = { title = S.Font(content, "GameFontNormal", S.LABEL), note = S.Font(content, "GameFontHighlightSmall", S.DIM) }
 		h.title:SetWordWrap(false)
 		heads[k.key] = h
 	end
 
-	detail.title = font(detail, "GameFontNormalLarge", S.NAME_LIT)
-	detail.title:SetPoint("TOPLEFT", 0, -4)
-	detail.title:SetPoint("RIGHT", -4, 0)
-	detail.title:SetMaxLines(2)
-	detail.state = font(detail, "GameFontHighlight")
-	detail.state:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -6)
-	detail.state:SetPoint("RIGHT", -4, 0)
-	detail.facts = {}
-	for i = 1, FACTS do
-		local label = font(detail, "GameFontNormal", S.LABEL)
-		label:SetWidth(96)
-		label:SetJustifyH("RIGHT")
-		local value = font(detail, "GameFontHighlight")
+	S.DetailHead(detail)
+	S.DetailFacts(detail, FACTS, function(label, i, value)
 		label:SetPoint("BOTTOMLEFT", detail, "BOTTOMLEFT", 0, 38 + (FACTS - i) * 20)
-		value:SetPoint("TOPLEFT", label, "TOPRIGHT", 10, 0)
-		value:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
 		value:SetWordWrap(false)
-		detail.facts[i] = { label = label, value = value }
-	end
-	detail.empty = font(detail, "GameFontHighlight", S.DIM)
-	detail.empty:SetPoint("CENTER", 0, 20)
-	detail.empty:SetWidth(300)
-	detail.empty:SetJustifyH("CENTER")
+	end)
 
 	detail.chart = WC.PriceChart(detail)
 	detail.chart:SetPoint("TOPLEFT", detail.state, "BOTTOMLEFT", 0, -8)
@@ -403,7 +368,7 @@ local function build(p)
 	rim:SetAllPoints()
 	rim:SetFrameLevel(bar.fill:GetFrameLevel() + 2)
 	S.BarkRim(rim, -1, -1, -1, -1)
-	bar.text = font(rim, "GameFontHighlightSmall")
+	bar.text = S.Font(rim, "GameFontHighlightSmall")
 	bar.text:SetPoint("CENTER")
 	bar.text:SetJustifyH("CENTER")
 	progress()
@@ -412,12 +377,7 @@ local function build(p)
 	-- the window's other secure buttons, Stow.lua), cross bound to it while
 	-- the cursor is on it
 	WC.AfterCombat(function()
-		local b = S.Button(detail, "WCPriceBuyButton", "SecureActionButtonTemplate")
-		b:SetLabel("Buy")
-		b:SetAttribute("type", "macro")
-		b:SetAttribute("macrotext", "/run WCPriceBuy()")
-		b:RegisterForClicks("AnyDown")
-		WC.CrossPress(b)
+		local b = S.MacroButton(detail, "WCPriceBuyButton", "Buy", "/run WCPriceBuy()")
 		b:SetPoint("BOTTOMLEFT", -2, 0)
 		WC.MarkFocusable(b)
 		detail.buy = b
@@ -427,15 +387,8 @@ end
 
 local function history(ev)
 	local rate = ev.perDay >= 1 and ("about %d a day"):format(ev.perDay + 0.5) or "under 1 a day"
-	return money(ev.normal) .. C_GREY .. "  normal; sells near " .. "|r" .. (ev.sold and money(ev.sold) or "unknown")
-		.. C_GREY .. (", %s, seen over %.1f days|r"):format(rate, ev.days)
-end
-local function fact(i, label, value)
-	local f = detail.facts[i]
-	f.label:SetText(label)
-	f.value:SetText(value)
-	f.label:Show()
-	f.value:Show()
+	return money(ev.normal) .. S.GREY .. "  normal; sells near " .. "|r" .. (ev.sold and money(ev.sold) or "unknown")
+		.. S.GREY .. (", %s, seen over %.1f days|r"):format(rate, ev.days)
 end
 local function ago(taken)
 	local mins = math.floor((time() - taken) / 60)
@@ -445,12 +398,12 @@ end
 local function nextTier(e)
 	local t = e.tiers[e.tier]
 	if t and buying and buying.e == e then
-		return C_WHITE .. ("Buying %d at %s each..."):format(t.n, money(t.each)) .. "|r"
+		return S.WHITE .. ("Buying %d at %s each..."):format(t.n, money(t.each)) .. "|r"
 	elseif t then
-		return C_WHITE .. ("%d at %s each"):format(t.n, money(t.each)) .. "|r"
-			.. C_GREY .. ("  price %d of %d|r"):format(e.tier, #e.tiers)
+		return S.WHITE .. ("%d at %s each"):format(t.n, money(t.each)) .. "|r"
+			.. S.GREY .. ("  price %d of %d|r"):format(e.tier, #e.tiers)
 	end
-	return C_GREY .. "every price tried|r"
+	return S.GREY .. "every price tried|r"
 end
 
 -- what a section says when it is empty
@@ -471,12 +424,12 @@ local function rowLines(e)
 	named(e)
 	local name = e.name or ("item " .. e.id)
 	if e.kind == "houses" then
-		return name, C_GREEN .. "+" .. money(e.gain) .. "|r" .. C_GREY .. (" for %d, %s to %s|r"):format(e.n, e.house, e.to)
+		return name, S.GOOD .. "+" .. money(e.gain) .. "|r" .. S.GREY .. (" for %d, %s to %s|r"):format(e.n, e.house, e.to)
 	end
 	if e.kind == "bags" then
-		return name, C_GREY .. ("x%d, normal "):format(e.count) .. money((e.ev or e.other).normal) .. "|r"
+		return name, S.GREY .. ("x%d, normal "):format(e.count) .. money((e.ev or e.other).normal) .. "|r"
 	end
-	return name, C_GREY .. "now " .. money(e.now) .. ", normal " .. money(e.ev.normal) .. "|r"
+	return name, S.GREY .. "now " .. money(e.now) .. ", normal " .. money(e.ev.normal) .. "|r"
 end
 
 draw = function()
@@ -495,8 +448,8 @@ draw = function()
 		end
 	end
 	unsorted = false
-	local head = ("Prices  %s%d|r"):format(C_GREY, count)
-	if left > 0 then head = head .. ("  %s%d to check|r"):format(C_GREY, left) end
+	local head = ("Prices  %s%d|r"):format(S.GREY, count)
+	if left > 0 then head = head .. ("  %s%d to check|r"):format(S.GREY, left) end
 	list.header:SetText(head)
 
 	-- the rows, section by section, each section's heading in the room above
@@ -511,7 +464,7 @@ draw = function()
 	for _, k in ipairs(KINDS) do
 		local sec, h = sections[k.key], heads[k.key]
 		local showing = math.min(#sec, SHOWN)
-		h.title:SetText(k.title .. C_GREY .. "  " .. (#sec > SHOWN
+		h.title:SetText(k.title .. S.GREY .. "  " .. (#sec > SHOWN
 			and ("best %d of %s"):format(SHOWN, BreakUpLargeNumbers(#sec)) or #sec) .. "|r")
 		h.title:ClearAllPoints()
 		if prevRow then h.title:SetPoint("TOPLEFT", prevRow, "BOTTOMLEFT", 14, -NOTE_GAP - pending)
@@ -528,7 +481,7 @@ draw = function()
 		for j = 1, showing do
 			local e = sec[j]
 			i = i + 1
-			local b = rowOf(i)
+			local b = rows:Row(i)
 			b.entry = e
 			b:SetLines(rowLines(e))
 			b:SetChosen(e == found)
@@ -543,11 +496,9 @@ end
 
 drawDetail = function()
 	local left = #todo
-	for _, f in ipairs(detail.facts) do f.label:Hide() f.value:Hide() end
+	detail:HideFacts()
 	local e = chosen and byKey[chosen]
-	detail.title:SetShown(e ~= nil)
-	detail.state:SetShown(e ~= nil)
-	detail.empty:SetShown(e == nil)
+	detail:ShowHead(e ~= nil)
 	detail.chart:SetShown(e ~= nil)
 	-- a secure button: shown or hidden only out of a fight
 	if detail.buy and not InCombatLockdown() then detail.buy:SetShown(e ~= nil and e.tiers ~= nil) end
@@ -558,23 +509,23 @@ drawDetail = function()
 	detail.title:SetText(named(e))
 	detail.chart:Plot(e.id)
 	if e.kind == "houses" then
-		detail.state:SetText(C_GREY .. ("Buy at %s, sell at %s; scanned %s|r"):format(e.house, e.to, ago(e.taken)))
-		fact(1, "Next", nextTier(e))
-		fact(2, "Buying", C_WHITE .. e.n .. "|r" .. C_GREY .. "  for " .. money(e.cost) .. ", from " .. money(e.tiers[1].each) .. " each|r")
-		fact(3, "Sells for", money(e.sells) .. C_GREY .. ("  each; nets %s after %d%%|r"):format(money(e.net), percent(e.to)))
-		fact(4, "History", history(e.ev))
-		fact(5, "You make", C_GREEN .. money(e.gain) .. "|r" .. C_GREY .. ("  if these sell, about %d days' sales|r"):format(SELL_DAYS))
+		detail.state:SetText(S.GREY .. ("Buy at %s, sell at %s; scanned %s|r"):format(e.house, e.to, ago(e.taken)))
+		detail:Fact(1, "Next", nextTier(e))
+		detail:Fact(2, "Buying", S.WHITE .. e.n .. "|r" .. S.GREY .. "  for " .. money(e.cost) .. ", from " .. money(e.tiers[1].each) .. " each|r")
+		detail:Fact(3, "Sells for", money(e.sells) .. S.GREY .. ("  each; nets %s after %d%%|r"):format(money(e.net), percent(e.to)))
+		detail:Fact(4, "History", history(e.ev))
+		detail:Fact(5, "You make", S.GOOD .. money(e.gain) .. "|r" .. S.GREY .. ("  if these sell, about %d days' sales|r"):format(SELL_DAYS))
 	elseif e.kind == "spike" then
-		detail.state:SetText(C_GREY .. ("%s is far over normal: no deal from %s; scanned %s|r"):format(e.to, e.house, ago(e.taken)))
-		fact(1, "Now", money(e.now) .. C_GREY .. "  the lowest at " .. e.to .. "|r")
-		fact(2, "History", history(e.ev))
+		detail.state:SetText(S.GREY .. ("%s is far over normal: no deal from %s; scanned %s|r"):format(e.to, e.house, ago(e.taken)))
+		detail:Fact(1, "Now", money(e.now) .. S.GREY .. "  the lowest at " .. e.to .. "|r")
+		detail:Fact(2, "History", history(e.ev))
 	else
-		detail.state:SetText(C_GREY .. ("You have %d|r"):format(e.count))
+		detail.state:SetText(S.GREY .. ("You have %d|r"):format(e.count))
 		local n = 0
 		for _, h in ipairs({ { WC.Market.Home(), e.ev }, { WC.Market.Neutral(), e.other } }) do
 			if h[2] then
 				n = n + 1
-				fact(n, h[1], history(h[2]))
+				detail:Fact(n, h[1], history(h[2]))
 			end
 		end
 	end
