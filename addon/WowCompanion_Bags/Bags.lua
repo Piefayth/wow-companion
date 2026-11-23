@@ -13,6 +13,12 @@ local COLS, SIZE, GAP = 8, 37, 5
 -- keyring when shown) and every slot they draw, the backpack's locked ones too
 -- (ContainerFrame_GetContainerNumSlots), so each button of theirs has one of ours.
 local function bagSlots(bag) return (ContainerFrame_GetContainerNumSlots(bag)) or 0 end
+-- every bag's size, as one value: what a layout was built from
+local function sizes()
+	local t = {}
+	for bag = STARTING_BAG_INDEX, ENDING_BAG_INDEX do t[#t + 1] = bagSlots(bag) end
+	return table.concat(t, ",")
+end
 local EDGE, TITLE_H, LEGEND_H, GAP_V = 18, 20, 24, 8
 
 WC.Saved("WowCompanion_Bags", "WowCompanionBagsDB")
@@ -249,6 +255,7 @@ local function build()
 		for _, h in pairs(headers) do h:Hide() end
 		for _, c in pairs(icons) do c:Hide() end
 		wipe(self.order)
+		self.sizes = sizes()
 		local gridW = COLS * (SIZE + GAP) - GAP
 		self.gridX = EDGE + math.floor((math.max(gridW, self.legendW or 0) - gridW) / 2)
 		local all, bagIcons = {}, {}
@@ -428,13 +435,12 @@ local function build()
 	end
 	f:SetScript("OnEvent", function(self, event)
 		if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_REGEN_ENABLED" then
-			local n = 0
-			for bag = STARTING_BAG_INDEX, ENDING_BAG_INDEX do n = n + bagSlots(bag) end
-			-- a slot gained or lost is laid out at once; what is in the slots
-			-- only while the bags are closed: open, every slot stays in its cell
-			-- (a sold item leaves its cell empty), since the cursor is on a slot
-			-- and would go with it. Opening lays them out again (BagsSkin.lua).
-			if n ~= #self.order or (not self:IsShown() and (self.layoutOwed
+			-- a bag resized is laid out at once; what is in the slots only while
+			-- the bags are closed: open, every slot stays in its cell (a sold item
+			-- leaves its cell empty), since the cursor is on a slot and would go
+			-- with it. Opening lays them out again (BagsSkin.lua). Sizes, not a
+			-- count of our cells: a collapsed bag has none (2026-11-23).
+			if sizes() ~= self.sizes or (not self:IsShown() and (self.layoutOwed
 				or (self:View() == "sections" and not InCombatLockdown()))) then self.layoutOwed = nil self:Layout() return end
 		end
 		if event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then sellPrompt(event == "MERCHANT_SHOW") return end
