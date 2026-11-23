@@ -14,7 +14,7 @@
 -- done kinds (all given must hold; momentary ones count once seen):
 --   have  = { item = id, count = n }          that many in the bags
 --   visit = { npc = id, kind = "merchant"|"trainer"|"gossip"|"bank"|"any" }  window opened with that NPC
---   reach = { zone = "name" } | { map, x, y, r = yards }  zone, subzone, or within r of a point
+--   reach = { zone = uiMapID } | { map, x, y, r = yards }  on that map or one inside it, or within r of a point
 --   quest = { id = n, state = "accepted"|"complete"|"turnedin" }
 --   level = n                                  character level reached
 --   skill = { name = "Skinning", rank = n }    profession or secondary skill rank reached (1: learned)
@@ -81,11 +81,19 @@ local function yardsTo(p)
 	local c, a, b = nav.world(p.map, p.x, p.y, p.f)
 	return yardsBetween(hc, ha, hb, c, a, b)
 end
+-- the player is on that map, or on one inside it
 local function inZone(zone)
-	zone = zone:lower()
-	for _, z in ipairs({ GetRealZoneText(), GetZoneText(), GetSubZoneText(), GetMinimapZoneText() }) do
-		if z and z:lower() == zone then return true end
+	local map = C_Map.GetBestMapForUnit("player")
+	while map and map ~= 0 do
+		if map == zone then return true end
+		local info = C_Map.GetMapInfo(map)
+		map = info and info.parentMapID
 	end
+	return false
+end
+local function zoneName(zone)
+	local info = C_Map.GetMapInfo(zone)
+	return info and info.name or ("map " .. zone)
 end
 
 -- whether one condition holds now (momentary ones remember being seen)
@@ -134,9 +142,9 @@ local function checkDone(done)
 			if not VISITS[c.kind] then return "visit: kind is merchant, trainer, gossip, bank or any" end
 			c.seen = nil
 		elseif kind == "reach" then
-			if type(c) ~= "table" then return "reach needs { zone = name } or { map, x, y, r }" end
+			if type(c) ~= "table" then return "reach needs { zone = uiMapID } or { map, x, y, r }" end
 			if c.zone then
-				if type(c.zone) ~= "string" or c.zone == "" then return "reach: zone must be a name" end
+				if not (num(c.zone) and C_Map.GetMapInfo(c.zone)) then return "reach: zone must be a uiMapID" end
 			else
 				if not (num(c.map) and num(c.x) and num(c.y) and c.x >= 0 and c.x <= 100 and c.y >= 0 and c.y <= 100) then
 					return "reach: map, x and y (0-100) needed"
@@ -279,7 +287,7 @@ local function objectiveLine(e)
 	if d.level then return ("Level %d/%d"):format(UnitLevel("player"), d.level) end
 	if d.skill then return ("%s %d/%d"):format(d.skill.name, skillRank(d.skill.name) or 0, d.skill.rank) end
 	if d.quest then return ("Quest %d: %s"):format(d.quest.id, d.quest.state) end
-	if d.reach then return d.reach.zone and ("Reach " .. d.reach.zone) or "Reach the spot" end
+	if d.reach then return d.reach.zone and ("Reach " .. zoneName(d.reach.zone)) or "Reach the spot" end
 	if d.visit then return "Talk to them" end
 	return ""
 end
@@ -496,7 +504,7 @@ local function describeDone(done)
 	if done.have then parts[#parts + 1] = ("%d x %s in your bags"):format(done.have.count,
 		C_Item.GetItemNameByID(done.have.item) or ("item " .. done.have.item)) end
 	if done.visit then parts[#parts + 1] = ("open %s with NPC %d"):format(done.visit.kind == "any" and "any window" or done.visit.kind, done.visit.npc) end
-	if done.reach then parts[#parts + 1] = done.reach.zone and ("reach " .. done.reach.zone)
+	if done.reach then parts[#parts + 1] = done.reach.zone and ("reach " .. zoneName(done.reach.zone))
 		or ("reach %.0f, %.0f"):format(done.reach.x, done.reach.y) end
 	if done.quest then parts[#parts + 1] = ("quest %d %s"):format(done.quest.id, done.quest.state) end
 	if done.level then parts[#parts + 1] = "level " .. done.level end
