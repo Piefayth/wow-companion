@@ -138,6 +138,7 @@ live: `strip --send 'WowCompanion_Strip.Send(WowCompanion_BagText())'` within yo
 turn, or the detached reader with `WowCompanion_BagText()` as its text
 (`WowCompanion_BagLines()` gives the lines as a table). Never say
 you cannot see the bags.
+**Money: before any advice that spends or values gold (a price, a farm, a crafting plan, arbitrage, what to post, a buy button), read `agent/money.md` and pass its gate.**
 Crafting plans: before recommending a recipe, read what it needs from the game, not a guide: `C_TradeSkillUI.GetRecipeSchematic(id, false)` (reagents) and `C_TradeSkillUI.GetRecipeRequirements(id)` (a station such as Forever's Tanning Rack, which no town has: only a camp). Recipe ids come from `C_TradeSkillUI.GetFilteredRecipeIDs()`. Colours too: `GetRecipeInfo(id).relativeDifficulty` is right only for learned recipes (0 for every unlearned one); `maxTrivialLevel` (grey) is right for all. Forever moved trainer requirements, so a site's colour numbers are only trusted when its grey matches `maxTrivialLevel` (SeeMeta's trainer triples are yellow/green/grey) (2026-11-17). A plan that sends the player to buy for a craft they cannot make is worse than none (2026-11-15). Count materials in the bags (`C_Item.GetItemCount(id)`) apart from the bank (`GetItemCount(id, true)` adds it), and name what must come out of the bank (2026-11-19).
 Gear and bag advice: read what is equipped first (GetInventoryItemLink('player',
 1..19), and the bag slots via C_Container.GetContainerNumSlots(1..4)) and check
