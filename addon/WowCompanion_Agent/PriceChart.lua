@@ -1,5 +1,5 @@
 -- One item's price over real time, per house, from the scans kept
--- (WC.Market.Series, Hours, Evidence). A step line: a price holds from one scan
+-- (WC.Market.Series, Times, Evidence). A step line: a price holds from one scan
 -- to the next, a dot marks each scan that saw it, and the line breaks at a scan
 -- that found none listed. The right edge is now, so a stale price looks stale.
 -- A column of buttons beside it switches the tools; their state is kept in
@@ -80,13 +80,13 @@ function WC.PriceChart(parent)
 		t:Show()
 	end
 
-	-- a house's scans in view as { hour, low (nil: none listed), gone }, with the
-	-- last one before the view, whose price holds into it
+	-- a house's scans in view as { hour (fractional), low (nil: none listed),
+	-- gone }, with the last one before the view, whose price holds into it
 	local function scans(house, id, left)
-		local byHour, out, before = {}, {}, nil
-		for _, r in ipairs(WC.Market.Series(house, id)) do byHour[r.hour] = r end
-		for _, hour in ipairs(WC.Market.Hours(house)) do
-			local r = byHour[hour]
+		local byTime, out, before = {}, {}, nil
+		for _, r in ipairs(WC.Market.Series(house, id)) do byTime[r.taken] = r end
+		for _, taken in ipairs(WC.Market.Times(house)) do
+			local r, hour = byTime[taken], taken / 3600
 			local s = { hour = hour, low = r and r.low > 0 and r.low or nil, gone = r and r.gone or 0 }
 			if hour < left then before = s else out[#out + 1] = s end
 		end
@@ -111,7 +111,7 @@ function WC.PriceChart(parent)
 		if not left then
 			for _, h in ipairs(houses) do
 				local first = WC.Market.Series(h.name, shown)[1]
-				if first then left = math.min(left or first.hour, first.hour) end
+				if first then left = math.min(left or first.taken / 3600, first.taken / 3600) end
 			end
 		end
 		left = left or now - 24
@@ -183,7 +183,7 @@ function WC.PriceChart(parent)
 		local names = {}
 		for _, h in ipairs(houses) do names[#names + 1] = hex(h.rgb) .. h.name .. "|r" end
 		legend:SetText(table.concat(names, "   ") .. (db.volume and "   bars: units gone (est.)" or ""))
-		from:SetText(date("%b %d %H:00", left * 3600))
+		from:SetText(date("%b %d %H:%M", left * 3600))
 	end
 
 	local tools = {

@@ -7,7 +7,7 @@
 --   Spiked: those that would be a deal only at the other house's price now,
 --     above its normal one. Shown so they are not mistaken for deals; no Buy.
 -- The proven price (WC.Market.Evidence) is the lower of the lowest listed and
--- the normal price, with at least MIN_SCANS scans behind it and the typical
+-- the normal price, with at least WC.Market.MIN_DAYS covered and the typical
 -- price of the units seen leaving at that price or above. Less history than that is no deal.
 --   In your bags: what the player holds that has history, to chart.
 -- A list page: each kind its section, its best SHOWN as rows, the heading
@@ -21,7 +21,6 @@ local M = WC.Module("PricesTab")
 local LIST, HEAD = 250, 30
 local MIN = 10 -- copper a deal must make per item to be listed
 local SHOWN = 40 -- rows a section draws
-local MIN_SCANS = 4 -- scans of an item before its normal price is trusted
 local SELL_DAYS = 3 -- buy no more than sells in this many days
 local C_WHITE, C_GREY, C_GREEN = "|cffffffff", S.GREY, S.GOOD
 local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, math.floor(c))) end
@@ -100,7 +99,7 @@ end
 -- The price an item can be counted on to sell at in a house, and its evidence.
 local function proven(house, id, low)
 	local ev = WC.Market.Evidence(house, id)
-	if not ev or ev.scans < MIN_SCANS then
+	if not ev or ev.days < WC.Market.MIN_DAYS then
 		thin = thin + 1
 		return nil
 	end
@@ -429,7 +428,7 @@ end
 local function history(ev)
 	local rate = ev.perDay >= 1 and ("about %d a day"):format(ev.perDay + 0.5) or "under 1 a day"
 	return money(ev.normal) .. C_GREY .. "  normal; sells near " .. "|r" .. (ev.sold and money(ev.sold) or "unknown")
-		.. C_GREY .. (", %s, %d scans|r"):format(rate, ev.scans)
+		.. C_GREY .. (", %s, seen over %.1f days|r"):format(rate, ev.days)
 end
 local function fact(i, label, value)
 	local f = detail.facts[i]
@@ -463,7 +462,7 @@ local function emptyNote(kind, left)
 	if not home then return "Needs a scan of the " .. UnitFactionGroup("player") .. " house." end
 	if left > 0 then return "Nothing yet; still checking." end
 	if thin > 0 then
-		return ("Nothing proven. %s items have under %d scans of history."):format(BreakUpLargeNumbers(thin), MIN_SCANS)
+		return ("Nothing proven. %s items have under %d day of history."):format(BreakUpLargeNumbers(thin), WC.Market.MIN_DAYS)
 	end
 	return "Nothing worth moving on the newest scans."
 end

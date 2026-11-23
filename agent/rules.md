@@ -237,9 +237,9 @@ Other game facts already worked out:
   `(WC.Market.Neutral())`, `WC.Market.Cut(house)` 5% or 15%, `WC.House` in
   Engine.lua; Market.lua). A deal sells only at a price the history proves
   (`WC.Market.Evidence(house, id)`: normal, sold (the typical price of units proven
-  gone, what the player's characters bought or cancelled left out), per day; 4 scans at least); one good only at a spike is listed apart. Each shows its price chart
+  gone, what the player's characters bought or cancelled left out), per day; a day of listings covered at least, so a quick rescan adds nothing); one good only at a spike is listed apart. Each shows its price chart
   (`WC.PriceChart`, real time, step line, its tools in a column; from
-  `WC.Market.Series(house, id)` and `Hours(house)`), as does anything in the bags
+  `WC.Market.Series(house, id)` and `Times(house)`), as does anything in the bags
   with history. Its Buy press is `WCPriceBuy()` (PricesTab.lua), commodities only. Point the player there for arbitrage checks. Putting an item
   in a section on the player's word: `WC.BagsEval.Mark(itemID, 'sell')` (any section
   key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
