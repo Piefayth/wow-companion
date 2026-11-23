@@ -1,8 +1,7 @@
 -- The price capability (see Engine.lua, Capabilities), copper per item:
 -- auction(link) that exact version's price (random-suffix gear differs by far),
 -- auction(itemID) the lowest of any version; kind(link) names the version;
--- vendor(item) what a vendor pays, 0 for an item no vendor buys; merchant(itemID)
--- what a merchant charges, nil until one selling it has been seen.
+-- vendor(item) what a vendor pays, 0 for an item no vendor buys.
 
 -- Built in: the game knows what a vendor pays (C_Item.GetItemInfo's sell price,
 -- 0 when it has none; nil until the item is cached, then the caller asks again).
@@ -13,9 +12,7 @@ WC.Provide("price", "builtin", {
 }, { rank = 0 })
 
 -- Auctionator: prices from the player's own auction house scans
--- (Auctionator/Source/API), and what merchants charge, cached by it each time a
--- merchant's window is open (CacheVendorPrices: per item, limited stock left
--- out). Counts only while Auctionator is loaded.
+-- (Auctionator/Source/API). Counts only while Auctionator is loaded.
 local function api()
 	local v1 = Auctionator and Auctionator.API and Auctionator.API.v1
 	return type(v1) == "table" and v1 or nil
@@ -45,11 +42,5 @@ WC.Provide("price", "Auctionator", {
 		if not api() then return nil end
 		local ok, key = pcall(versionKey, link)
 		if ok then return key end
-	end,
-	merchant = function(id)
-		local A = api()
-		if not (A and A.GetVendorPriceByItemID) then return nil end
-		local ok, p = pcall(A.GetVendorPriceByItemID, "WowCompanion", id)
-		if ok and type(p) == "number" and p > 0 then return p end
 	end,
 }, { addon = "Auctionator", rank = 10 })

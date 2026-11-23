@@ -226,14 +226,15 @@ Other game facts already worked out:
   the same plan live (`WC.AuctionPlan()`: what posts, what stays and why), with
   its own Post, Leave out / Include and Refresh buttons: point the player there
   for a preview instead of reading it for them.
-  **The Deals tab** is buying, from the newest replicate scan of each house
-  (`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutral())`,
-  `WC.Market.Cut(house)` 5% or 15%, `WC.House` in Engine.lua; Market.lua), in three sections: listings
-  below what a vendor pays; vendor goods under the home house's lowest after
-  its cut (cost from `price.merchant`, else the item database's per-purchase
-  cost as an upper bound; its Vendors button pins them, arrow to the nearest);
-  and Neutral/Horde arbitrage both ways. Its Buy press is `WCDealBuy()`
-  (DealsTab.lua), commodities only. Point the player there for arbitrage checks. Putting an item
+  **The Prices tab** is each item's price history and what to do about it: arbitrage, Neutral and Horde both ways, from the newest
+  replicate scan of each house (`WC.Market.Latest(WC.Market.Home())` /
+  `(WC.Market.Neutral())`, `WC.Market.Cut(house)` 5% or 15%, `WC.House` in
+  Engine.lua; Market.lua). A deal sells only at a price the history proves
+  (`WC.Market.Evidence(house, id)`: normal, sold (the typical price of units proven
+  gone, the player's own left out), per day; 4 scans at least); one good only at a spike is listed apart. Each shows its price chart
+  (`WC.PriceChart`, real time, step line, its tools in a column; from
+  `WC.Market.Series(house, id)` and `Hours(house)`), as does anything in the bags
+  with history. Its Buy press is `WCPriceBuy()` (PricesTab.lua), commodities only. Point the player there for arbitrage checks. Putting an item
   in a section on the player's word: `WC.BagsEval.Mark(itemID, 'sell')` (any section
   key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
   Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`
@@ -315,7 +316,7 @@ empty: say so and ask them to shift into that form once.
   announce with `WC.Send('MESSAGE', ...)`; keep settings in `WC.Settings('Name',
   defaults)`; defer protected work with `WC.AfterCombat(fn)`. Call our helpers
   through `WC.Board.Post`, `WC.Chat.Line`, `WC.Pins`, `WC.Strip`, `WC.Style`.
-  Messages sent today: LINK_CAUGHT, TRADE_LINK_CAUGHT, BAGS_FULL, MARKET_SCAN (a replicate scan saved). Reuse frames by
+  Messages sent today: LINK_CAUGHT, TRADE_LINK_CAUGHT, BAGS_FULL, MARKET_SCAN (a replicate scan saved), AUCTION_POSTED (auctionID, itemID, length). Reuse frames by
   global name in Enable (frames cannot be destroyed). `WC.List()` lists modules.
 
 Writing Lua. The client is 1.60.1 but its API is retail 11.x: C_Spell.GetSpellInfo,

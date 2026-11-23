@@ -60,7 +60,7 @@ local function build(p)
 	detail.state:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -6)
 	detail.state:SetPoint("RIGHT", -4, 0)
 	detail.facts = {}
-	for i = 1, 7 do
+	for i = 1, 8 do
 		local label = font(detail, "GameFontNormal", S.LABEL)
 		label:SetWidth(96)
 		label:SetJustifyH("RIGHT")
@@ -177,6 +177,7 @@ draw = function()
 	add("Auction", money(e.p) .. (e.q > 1 and (C_GREY .. " each|r") or ""))
 	add("Vendor", e.v > 0 and (money(e.v) .. (e.q > 1 and (C_GREY .. " each|r") or "")) or (C_GREY .. "no vendor buys it|r"))
 	add("Deposit", e.deposit and (money(e.deposit) .. C_GREY .. "  back if it sells|r") or (C_GREY .. "known at the house|r"))
+	add("Length", C_WHITE .. WC.AuctionLength.Names()[e.length] .. "|r" .. (e.lengthWhy and (C_GREY .. "  " .. e.lengthWhy .. "|r") or ""))
 	add("You get", money(nets(e)) .. C_GREY .. ("  after the %d%% cut|r"):format(WC.BagsEval.Cut() * 100 + 0.5))
 	local g = gain(e)
 	add("Over vendor", g >= 0 and (C_GREEN .. money(g) .. "|r") or (S.BAD .. "-" .. money(-g) .. "|r"))

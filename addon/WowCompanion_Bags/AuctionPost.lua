@@ -7,7 +7,7 @@
 -- posts the plan's first, one a press: PostItem/PostCommodity need a hardware
 -- press, so its callers are a /run macro the player presses and the Auction
 -- tab's secure Post button. Posted at the scanned price (the price
--- capability), for the length on the settings page's Auction rows.
+-- capability), for the length WC.AuctionLength picks.
 --
 -- A kind is one exact version (price.kind: gear of another suffix is another
 -- kind, at its own price). An item that is not a commodity is listed once a
@@ -20,13 +20,12 @@
 
 local E = WC.BagsEval
 local open = false
-local pending -- { at, key, link, q, p, deposit, commodity } while the house has not answered
+local pending -- { at, key, id, link, q, p, length, deposit, commodity } while the house has not answered
 local failed = {} -- kind -> true: refused this visit, passed over
 local posted = {} -- kind -> true: a non-commodity listed this visit
 
 local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, math.floor(c))) end
 WC.AuctionMoney = money
-local function duration() return E.Rule().length end
 function WC.AuctionOpen() return open end
 
 local events = CreateFrame("Frame")
@@ -34,7 +33,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUS
 	"AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_POST_ERROR" }) do
 	events:RegisterEvent(e)
 end
-events:SetScript("OnEvent", function(_, event)
+events:SetScript("OnEvent", function(_, event, auctionID)
 	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
 		open = event == "AUCTION_HOUSE_SHOW"
 		E.house = open and WC.House.Here() or nil
@@ -49,7 +48,9 @@ events:SetScript("OnEvent", function(_, event)
 	pending = nil
 	if event == "AUCTION_HOUSE_AUCTION_CREATED" then
 		if not post.commodity then posted[post.key] = true end
-		WC.Say(("Posted %s x%d at %s each (deposit %s)."):format(post.link, post.q, money(post.p), money(post.deposit)))
+		WC.Send("AUCTION_POSTED", auctionID, post.id, post.length)
+		WC.Say(("Posted %s x%d at %s each for %s (deposit %s)."):format(post.link, post.q, money(post.p),
+			WC.AuctionLength.Names()[post.length], money(post.deposit)))
 	else
 		failed[post.key] = true
 		WC.Say(("The auction house refused %s; skipped."):format(post.link))
@@ -85,9 +86,9 @@ end
 
 -- the plan: the posts first, then what stays though its price passes the
 -- rule (worth), then the rest, each group by value: { key (the kind), id, link, name, bag, slot, q
--- (what one post lists), copies, p, v (each), commodity, deposit (the whole
--- post's, at the house; else nil), post, why (when not posted), worth (the
--- rule passes) }
+-- (what one post lists), copies, p, v (each), commodity, length, lengthWhy (nil
+-- at the settings page's), deposit (the whole post's, at the house; else nil),
+-- post, why (when not posted), worth (the rule passes) }
 function WC.AuctionPlan()
 	local price = WC.Use("price")
 	if not (price and WC.Has("price", "auction")) then return {}, "No auction prices: Auctionator is needed, with a scan." end
@@ -130,12 +131,14 @@ function WC.AuctionPlan()
 			local ok, n = pcall(C_AuctionHouse.GetAvailablePostCount, loc)
 			if ok and n then e.q = n end
 		end
-		if open then
+		local function depositFor(length)
 			local ok, d
-			if e.commodity then ok, d = pcall(C_AuctionHouse.CalculateCommodityDeposit, e.id, duration(), e.q)
-			else ok, d = pcall(C_AuctionHouse.CalculateItemDeposit, loc, duration(), e.q) end
-			e.deposit = ok and d or nil
+			if e.commodity then ok, d = pcall(C_AuctionHouse.CalculateCommodityDeposit, e.id, length, e.q)
+			else ok, d = pcall(C_AuctionHouse.CalculateItemDeposit, loc, length, e.q) end
+			return ok and d or nil
 		end
+		e.length, e.lengthWhy = WC.AuctionLength.For(e, open and depositFor or nil)
+		if open then e.deposit = depositFor(e.length) end
 		e.worth = E.Worth(e.p, e.v, e.q)
 		if verdict ~= "auction" then
 			e.why = whyNot(verdict, reason, e.p, e.v)
@@ -173,23 +176,24 @@ function WCAuctionPost()
 	local loc = ItemLocation:CreateFromBagAndSlot(e.bag, e.slot)
 	local warn
 	if e.commodity then
-		warn = C_AuctionHouse.PostCommodity(loc, duration(), e.q, e.p)
+		warn = C_AuctionHouse.PostCommodity(loc, e.length, e.q, e.p)
 	else
 		-- the buyout is per unit (Blizzard's total: quantity * buyout)
-		warn = C_AuctionHouse.PostItem(loc, duration(), e.q, nil, e.p)
+		warn = C_AuctionHouse.PostItem(loc, e.length, e.q, nil, e.p)
 	end
 	if warn then
 		failed[e.key] = true
 		WC.Send("AUCTION_PLAN_CHANGED")
 		return WC.Say(("%s needs the game's price warning confirmed: post it by hand."):format(e.link))
 	end
-	pending = { at = GetTime(), key = e.key, link = e.link, q = e.q, p = e.p, deposit = e.deposit, commodity = e.commodity }
+	pending = { at = GetTime(), key = e.key, id = e.id, link = e.link, q = e.q, p = e.p, length = e.length,
+		deposit = e.deposit, commodity = e.commodity }
 end
 
 -- the player's terms, on the settings page
 local function rule() return E.Rule() end
 local function changed() WC.Send("AUCTION_PLAN_CHANGED") end
-local function lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE } end
+local lengths = WC.AuctionLength.Names
 WC.SettingsPage.Add({ kind = "slider", section = "Auction", order = 10, label = "Over vendor",
 	text = "How much more than a vendor pays an auction must bring, after the house's cut, if it sells.",
 	min = 100, max = 200, steps = 20,
@@ -202,8 +206,8 @@ WC.SettingsPage.Add({ kind = "slider", section = "Auction", order = 20, label = 
 	get = function() return math.floor(rule().gain / 100 + 0.5) end,
 	set = function(value) rule().gain = math.floor(value + 0.5) * 100 changed() end,
 	format = function(value) return ("%ds"):format(math.floor(value + 0.5)) end })
-WC.SettingsPage.Add({ kind = "dropdown", section = "Auction", order = 30, label = "Auction length",
-	text = "How long each post stays up. Longer costs a bigger deposit, lost if it does not sell.",
+WC.SettingsPage.Add({ kind = "dropdown", section = "Auction", order = 30, label = "Shortest length",
+	text = "The shortest a post stays up. An item goes longer only when its sales history or your own expired posts clearly call for it. Longer costs a bigger deposit, lost if it does not sell.",
 	options = lengths,
 	get = function() return lengths()[rule().length] end,
 	set = function(name)

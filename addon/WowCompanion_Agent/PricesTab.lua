@@ -1,42 +1,38 @@
--- The Deals tab in the Companion window: buying (the Auction tab is selling).
--- Three kinds, from the newest replicate scan of each house (WC.Market,
--- Market.lua): the player's faction's ("home") and the neutral one.
---   Below vendor: listings at either house a vendor pays more for than their
---     buyout (price.vendor), per item how many and the whole profit.
---   From vendors: what a vendor sells for less than the home house's lowest
---     listing nets after its cut. Its cost is what Auctionator saw a merchant
---     charge (price.merchant, per item); for an item no merchant of it has
---     been seen, the item database's cost (itemSource), which is per purchase
---     (a stack of 5 vials costs 5 vials), so at least the cost of one: listed
---     only when even that leaves a profit, and said as an upper bound. Only
---     vendors of the player's faction or none, never limited stock. Vendors
---     pins every one selling it on the map and minimap and aims the arrow at
---     the nearest.
---   Between houses: listings at one house under what the other's lowest
---     listing nets after that house's cut (WC.Market.Cut), both ways.
--- An item the game has not loaded has no vendor price yet: it is asked for,
--- and the list fills in as the answers come (the worker, below). A list page:
--- each kind its section, its best SHOWN as rows (a scan finds thousands, and
--- every row is frames the game keeps laying out), the heading counting the
--- rest; the chosen one's numbers beside them;
--- along the foot Buy (secure: buying needs the player's press, WCDealBuy) or
--- Vendors. New scans are taken up as Market saves them (MARKET_SCAN).
+-- The Prices tab in the Companion window: an item's price history and what to
+-- do about it, from the replicate scans of the player's faction's house
+-- ("home") and the neutral one (WC.Market, Market.lua).
+--   Between houses: listings at one house under what the other's proven price
+--     nets after that house's cut (WC.Market.Cut), both ways, as many as sell
+--     there in SELL_DAYS.
+--   Spiked: those that would be a deal only at the other house's price now,
+--     above its normal one. Shown so they are not mistaken for deals; no Buy.
+-- The proven price (WC.Market.Evidence) is the lower of the lowest listed and
+-- the normal price, with at least MIN_SCANS scans behind it and the typical
+-- price of the units seen leaving at that price or above. Less history than that is no deal.
+--   In your bags: what the player holds that has history, to chart.
+-- A list page: each kind its section, its best SHOWN as rows, the heading
+-- counting the rest; beside them the chosen one's chart (PriceChart.lua) and
+-- numbers; at the foot Buy (secure: buying needs the player's press,
+-- WCPriceBuy). New scans are taken up as Market saves them (MARKET_SCAN).
 if not (WC.Companion and WC.Companion.AddTab) then return end
 
 local S = WC.Style
-local M = WC.Module("DealsTab")
+local M = WC.Module("PricesTab")
 local LIST, HEAD = 250, 30
 local MIN = 10 -- copper a deal must make per item to be listed
 local SHOWN = 40 -- rows a section draws
+local MIN_SCANS = 4 -- scans of an item before its normal price is trusted
+local SELL_DAYS = 3 -- buy no more than sells in this many days
 local C_WHITE, C_GREY, C_GREEN = "|cffffffff", S.GREY, S.GOOD
 local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, math.floor(c))) end
 local KINDS = {
-	{ key = "vendor", title = "Below vendor" },
-	{ key = "shop", title = "From vendors" },
 	{ key = "houses", title = "Between houses" },
+	{ key = "spike", title = "Spiked, not deals" },
+	{ key = "bags", title = "In your bags" },
 }
 local page, list, content, detail, rows
-local sections, byKey, chosen, unknown = {}, {}, nil, 0
+local sections, byKey, chosen = {}, {}, nil
+local thin = 0 -- items judged that had too little history
 local home, neutral -- the scans read
 local function clearSections() for _, k in ipairs(KINDS) do sections[k.key] = {} end end
 clearSections()
@@ -52,14 +48,12 @@ local function percent(house) return math.floor(WC.Market.Cut(house) * 100 + 0.5
 
 -- The work, spread over frames so scans of 200,000 listings never stall the
 -- game: one worker (an OnUpdate, BUDGET ms of a frame at most, resting in a
--- fight) takes each item of either scan once. An item whose vendor price is
--- known is judged then; one the game has not loaded is asked for, at most
--- INFLIGHT at a time, and judged when its answer comes. The list is sorted
--- and drawn at most once a second, only while the tab is shown. It starts as
--- the world loads, so the deals are ready when the tab opens; scans done are
--- kept: reopening the tab on the same scans costs nothing.
-local BUDGET, INFLIGHT, PATIENCE = 2, 40, 10 -- ms a frame; loads asked at once; s before one is given up
-local todo, waiting, inflight, dirty, unsorted = {}, {}, 0, false, false
+-- fight) judges each item listed at both houses once. The list is sorted and
+-- drawn at most once a second, only while the tab is shown. It starts as the
+-- world loads, so the deals are ready when the tab opens; scans done are kept:
+-- reopening the tab on the same scans costs nothing.
+local BUDGET = 2 -- ms a frame
+local todo, dirty, unsorted = {}, false, false
 local worker = CreateFrame("Frame")
 worker:Hide()
 
@@ -96,28 +90,6 @@ local function tiersUnder(at, limit)
 	return tiers, n, cost
 end
 
--- the vendors one can buy an item from: of the player's faction or none,
--- never limited stock, each { npc, cost (per purchase), name, spawns }
-local npcs = {}
-local function vendorsOf(id)
-	local src = WC.Use("itemSource")
-	local all = src and src.sources and src.sources(id)
-	if not all then return nil end
-	local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
-	local out
-	for _, s in ipairs(all) do
-		if s.type == "vendor" and not s.limited and s.npc and s.cost then
-			local n = npcs[s.npc]
-			if n == nil then n = (src.npc and src.npc(s.npc)) or false npcs[s.npc] = n end
-			if n and (n.faction == nil or n.faction == mine) then
-				out = out or {}
-				out[#out + 1] = { npc = s.npc, cost = s.cost, name = n.name, spawns = n.spawns }
-			end
-		end
-	end
-	return out
-end
-
 local function add(e)
 	byKey[e.key] = e
 	local sec = sections[e.kind]
@@ -125,80 +97,79 @@ local function add(e)
 	dirty, unsorted = true, true
 end
 
-local function judge(id, v)
-	local name, link = C_Item.GetItemInfo(id)
-	link = link or name
-	local here, hereLow, hereAll = listings(home, id)
+-- The price an item can be counted on to sell at in a house, and its evidence.
+local function proven(house, id, low)
+	local ev = WC.Market.Evidence(house, id)
+	if not ev or ev.scans < MIN_SCANS then
+		thin = thin + 1
+		return nil
+	end
+	local sell = math.min(low, ev.normal)
+	if not ev.sold or ev.sold < sell or ev.perDay <= 0 then return nil, ev end
+	return sell, ev
+end
+
+-- tiers, cheapest first, cut to the units that sell in SELL_DAYS
+local function capped(tiers, ev)
+	local most = math.ceil(ev.perDay * SELL_DAYS)
+	local out, n, cost = {}, 0, 0
+	for _, t in ipairs(tiers) do
+		local take = math.min(t.n, most - n)
+		if take <= 0 then break end
+		out[#out + 1] = { each = t.each, n = take }
+		n, cost = n + take, cost + t.each * take
+	end
+	return out, n, cost
+end
+
+local function judge(id)
+	local here, hereLow = listings(home, id)
 	local there, thereLow = listings(neutral, id)
-	-- below vendor, at either house
-	if v > 0 then
-		for _, h in ipairs({ { home, here }, { neutral, there } }) do
-			if h[2] then
-				local tiers, n, cost = tiersUnder(h[2], v - MIN)
-				if tiers then
-					add({ kind = "vendor", key = "vendor:" .. h[1].house .. ":" .. id, id = id, name = name, link = link,
-						house = h[1].house, taken = h[1].taken, tiers = tiers, tier = 1, n = n, cost = cost,
-						vendor = v, limit = v - MIN, gain = n * v - cost })
-				end
-			end
-		end
-	end
-	-- from vendors, sold at home
-	if here then
-		local net = math.floor(hereLow * (1 - WC.Market.Cut(home.house)))
-		local price = WC.Use("price")
-		local exact = price and price.merchant and price.merchant(id)
-		local vendors = (exact or net > MIN) and vendorsOf(id)
-		if vendors then
-			local cost = exact
-			if not cost then
-				for _, s in ipairs(vendors) do cost = math.min(cost or s.cost, s.cost) end
-			end
-			if net - cost >= MIN then
-				add({ kind = "shop", key = "shop:" .. id, id = id, name = name, link = link, cost = cost,
-					exact = exact ~= nil, sells = hereLow, listed = here[hereLow], total = hereAll, net = net,
-					gain = net - cost, vendors = vendors, taken = home.taken })
-			end
-		end
-	end
-	-- between houses, both ways
-	if here and there then
-		for _, w in ipairs({ { neutral, there, home, hereLow }, { home, here, neutral, thereLow } }) do
-			local from, listed, to, low = w[1], w[2], w[3], w[4]
-			local net = math.floor(low * (1 - WC.Market.Cut(to.house)))
-			local tiers, n, cost = tiersUnder(listed, net - MIN)
+	if not (here and there) then return end
+	for _, w in ipairs({ { neutral, there, home, hereLow }, { home, here, neutral, thereLow } }) do
+		local from, listed, to, low = w[1], w[2], w[3], w[4]
+		local sell, ev = proven(to.house, id, low)
+		if sell then
+			local cut = 1 - WC.Market.Cut(to.house)
+			local net = math.floor(sell * cut)
+			local tiers = tiersUnder(listed, net - MIN)
+			local taken = math.min(from.taken, to.taken)
 			if tiers then
-				add({ kind = "houses", key = "houses:" .. from.house .. ":" .. id, id = id, name = name, link = link,
-					house = from.house, to = to.house, taken = math.min(from.taken, to.taken), tiers = tiers,
-					tier = 1, n = n, cost = cost, sells = low, net = net, limit = net - MIN, gain = n * net - cost })
+				local n, cost
+				tiers, n, cost = capped(tiers, ev)
+				add({ kind = "houses", key = "houses:" .. from.house .. ":" .. id, id = id,
+					house = from.house, to = to.house, taken = taken, tiers = tiers, ev = ev,
+					tier = 1, n = n, cost = cost, sells = sell, net = net, limit = net - MIN, gain = n * net - cost })
+			elseif low > sell and tiersUnder(listed, math.floor(low * cut) - MIN) then
+				add({ kind = "spike", key = "spike:" .. from.house .. ":" .. id, id = id,
+					house = from.house, to = to.house, taken = taken, now = low, ev = ev, gain = low - ev.normal })
 			end
 		end
 	end
 end
 
+-- a deal's name and link, asked of the game the first time it is drawn
+local asked = {}
+local function named(e)
+	if not e.name then
+		e.name, e.link = C_Item.GetItemInfo(e.id)
+		if not e.name and not asked[e.id] then
+			asked[e.id] = true
+			C_Item.RequestLoadItemDataByID(e.id)
+		end
+	end
+	return e.link or e.name or ("item " .. e.id)
+end
+
 local function step()
 	if InCombatLockdown() then return end
-	local price = WC.Use("price")
-	local now = GetTime()
-	for id, at in pairs(waiting) do
-		if now - at > PATIENCE then waiting[id], inflight, unknown = nil, inflight - 1, unknown - 1 dirty = true end
-	end
 	local stop = debugprofilestop() + BUDGET
 	while #todo > 0 and debugprofilestop() < stop do
 		local id = todo[#todo]
-		local v = price and price.vendor(id)
-		if v ~= nil then
-			todo[#todo] = nil
-			judge(id, v)
-		elseif inflight < INFLIGHT then
-			todo[#todo] = nil
-			waiting[id], inflight, unknown = now, inflight + 1, unknown + 1
-			C_Item.RequestLoadItemDataByID(id)
-		else
-			break
-		end
+		todo[#todo] = nil
+		judge(id)
 	end
-	if #todo == 0 and inflight == 0 then worker:Hide() dirty = true end
+	if #todo == 0 then dirty = true end
 end
 
 -- the progress bar, kept by the worker every frame it runs (cheap: a value
@@ -206,7 +177,7 @@ end
 local total, bar = 0, nil
 local function progress()
 	if not bar then return end
-	local left = #todo + unknown
+	local left = #todo
 	bar:SetShown(left > 0 and total > 0)
 	if left > 0 and total > 0 then
 		bar.fill:SetValue(total - left)
@@ -215,18 +186,40 @@ local function progress()
 end
 
 local draw, drawDetail, lastDraw = nil, nil, 0
-worker:SetScript("OnUpdate", function()
-	step()
-	progress()
+worker:SetScript("OnUpdate", function(self)
+	local working = #todo > 0
+	if working then step() progress() end
 	if dirty and GetTime() - lastDraw >= 1 then draw() end
+	if #todo == 0 and not dirty then self:Hide() end
 end)
 
--- an answer for an item we asked about: back on the worker's pile, judged next
-local function loaded(id, ok)
-	if not waiting[id] then return end
-	waiting[id], inflight, unknown = nil, inflight - 1, unknown - 1
-	if ok then todo[#todo + 1] = id end
+-- a name asked for has come: the rows show it at the next draw
+local function loaded(id)
+	if not asked[id] then return end
+	asked[id] = nil
+	dirty = true
 	worker:Show()
+end
+
+-- what the bags hold with history, worth most first
+local function readBags()
+	for _, e in ipairs(sections.bags) do byKey[e.key] = nil end
+	sections.bags = {}
+	local held = {}
+	for bag = 0, 4 do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			if info then held[info.itemID] = (held[info.itemID] or 0) + info.stackCount end
+		end
+	end
+	for id, count in pairs(held) do
+		local ev = WC.Market.Evidence(WC.Market.Home(), id)
+		local other = WC.Market.Evidence(WC.Market.Neutral(), id)
+		if ev or other then
+			add({ kind = "bags", key = "bags:" .. id, id = id, count = count, ev = ev, other = other,
+				gain = count * (ev or other).normal })
+		end
+	end
 end
 
 -- the newest scans, started over only when one is new
@@ -234,7 +227,7 @@ local why
 local function check()
 	why = nil
 	if not WC.Market then
-		why = "Deals need WoW Companion: Market, which saves the scans."
+		why = "Prices need WoW Companion: Market, which saves the scans."
 		draw()
 		return
 	end
@@ -242,14 +235,18 @@ local function check()
 	if not (h or n) then
 		why = "No scan saved yet. At the auction house, run Auctionator's Full Scan with Replicate Scan on."
 	end
-	if h == home and n == neutral then draw() return end
+	if h == home and n == neutral then
+		readBags()
+		draw()
+		return
+	end
 	home, neutral = h, n
 	clearSections()
-	byKey, waiting, inflight, unknown, todo = {}, {}, 0, 0, {}
-	local seen = {}
-	for _, s in ipairs({ h or {}, n or {} }) do
-		for id in pairs(s.items or {}) do
-			if not seen[id] then seen[id] = true todo[#todo + 1] = id end
+	byKey, todo, thin = {}, {}, 0
+	readBags()
+	if h and n then
+		for id in pairs(h.items) do
+			if n.items[id] then todo[#todo + 1] = id end
 		end
 	end
 	total = #todo
@@ -304,9 +301,9 @@ events:SetScript("OnEvent", function(_, ev, _, paid)
 	end
 end)
 
-function WCDealBuy()
+function WCPriceBuy()
 	local e = chosen and byKey[chosen]
-	if not (e and e.tiers) then WC.Say("Pick an auction deal in the Deals tab first.") return end
+	if not (e and e.tiers) then WC.Say("Pick a deal in the Prices tab first.") return end
 	if buying then WC.Say("Still buying the last one.") return end
 	if not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) then
 		WC.Say(("Open the %s auction house first."):format(e.house))
@@ -332,49 +329,6 @@ function WCDealBuy()
 	draw()
 end
 
--- a From vendors deal's vendors: every spawn, and the nearest by the nav
--- capability's yards (the same continent only)
-local function spots(e)
-	local nav = WC.Use("nav")
-	local hc, ha, hb
-	if nav and nav.here then hc, ha, hb = nav.here() end
-	local out, near, best = {}, nil, nil
-	for _, v in ipairs(e.vendors) do
-		for _, sp in ipairs(v.spawns or {}) do
-			local p = { map = sp.map, x = sp.x, y = sp.y, f = sp.f, name = v.name or ("NPC " .. v.npc) }
-			out[#out + 1] = p
-			local c, a, b
-			if hc and nav.world then c, a, b = nav.world(sp.map, sp.x, sp.y, sp.f) end
-			if c and c == hc then
-				local d = math.sqrt((a - ha) ^ 2 + (b - hb) ^ 2)
-				if not best or d < best then near, best = p, d end
-			end
-		end
-	end
-	return out, near, best
-end
-local function yards(d) return d >= 1000 and ("%.1f km"):format(d / 1000) or ("%d yd"):format(d) end
-
-local function showVendors()
-	local e = chosen and byKey[chosen]
-	if not (e and e.vendors) then return end
-	local pins = WC.Use("pins")
-	if not pins then WC.Say("Pinning vendors needs a pins addon (WoW Companion: Pins or Polestar).") return end
-	local all, near, d = spots(e)
-	local label = e.name or ("item " .. e.id)
-	local points = {}
-	for _, p in ipairs(all) do
-		points[#points + 1] = { map = p.map, x = p.x, y = p.y, f = p.f, label = p.name .. ": " .. label }
-	end
-	pins.set("deals", points)
-	local nav = WC.Use("nav")
-	if near and nav and nav.aim and nav.aim(near.map, near.x, near.y, near.name .. ": " .. label) then
-		WC.Say(("%d vendors of %s pinned on the map; the arrow points to %s, %s."):format(#all, label, near.name, yards(d)))
-	else
-		WC.Say(("%d vendors of %s pinned on the map; none on this continent."):format(#all, label))
-	end
-end
-
 -- only the lit row and the details change
 local function choose(key)
 	if chosen == key then return end
@@ -394,6 +348,7 @@ end
 
 local heads = {} -- per kind { title, note }: its heading in the list, the note when it is empty
 local HEAD_H, NOTE_GAP = 24, 6
+local FACTS = 5
 local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
@@ -412,14 +367,15 @@ local function build(p)
 	detail.state:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -6)
 	detail.state:SetPoint("RIGHT", -4, 0)
 	detail.facts = {}
-	for i = 1, 6 do
+	for i = 1, FACTS do
 		local label = font(detail, "GameFontNormal", S.LABEL)
 		label:SetWidth(96)
 		label:SetJustifyH("RIGHT")
 		local value = font(detail, "GameFontHighlight")
-		label:SetPoint("TOPLEFT", detail.state, "BOTTOMLEFT", 0, -14 - (i - 1) * 21)
+		label:SetPoint("BOTTOMLEFT", detail, "BOTTOMLEFT", 0, 38 + (FACTS - i) * 20)
 		value:SetPoint("TOPLEFT", label, "TOPRIGHT", 10, 0)
 		value:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
+		value:SetWordWrap(false)
 		detail.facts[i] = { label = label, value = value }
 	end
 	detail.empty = font(detail, "GameFontHighlight", S.DIM)
@@ -427,10 +383,14 @@ local function build(p)
 	detail.empty:SetWidth(300)
 	detail.empty:SetJustifyH("CENTER")
 
-	-- the progress bar above the buttons: bronze fill in the bark rim
+	detail.chart = WC.PriceChart(detail)
+	detail.chart:SetPoint("TOPLEFT", detail.state, "BOTTOMLEFT", 0, -8)
+	detail.chart:SetPoint("BOTTOMRIGHT", detail, "BOTTOMRIGHT", -4, 42 + FACTS * 20)
+
+	-- the progress bar beside Buy: bronze fill in the bark rim
 	bar = CreateFrame("Frame", nil, detail)
-	bar:SetPoint("BOTTOMLEFT", 2, 44)
-	bar:SetPoint("BOTTOMRIGHT", -6, 44)
+	bar:SetPoint("BOTTOMLEFT", 142, 4)
+	bar:SetPoint("BOTTOMRIGHT", -6, 4)
 	bar:SetHeight(20)
 	bar.fill = CreateFrame("StatusBar", nil, bar)
 	bar.fill:SetAllPoints()
@@ -449,32 +409,28 @@ local function build(p)
 	bar.text:SetJustifyH("CENTER")
 	progress()
 
-	-- Vendors (plain) and Buy (secure) share the foot's first place: a deal
-	-- is bought at a vendor or at a house, never both
-	local function place(b)
-		b:SetPoint("BOTTOMLEFT", -2, 0)
-		WC.MarkFocusable(b)
-	end
-	detail.vendors = S.Button(detail)
-	detail.vendors:SetLabel("Vendors")
-	detail.vendors:SetScript("OnClick", showVendors)
-	place(detail.vendors)
 	-- Buy: a secure macro button (built out of combat; stowed in a fight with
 	-- the window's other secure buttons, Stow.lua), cross bound to it while
 	-- the cursor is on it
 	WC.AfterCombat(function()
-		local b = S.Button(detail, "WCDealBuyButton", "SecureActionButtonTemplate")
+		local b = S.Button(detail, "WCPriceBuyButton", "SecureActionButtonTemplate")
 		b:SetLabel("Buy")
 		b:SetAttribute("type", "macro")
-		b:SetAttribute("macrotext", "/run WCDealBuy()")
+		b:SetAttribute("macrotext", "/run WCPriceBuy()")
 		b:RegisterForClicks("AnyDown")
 		WC.CrossPress(b)
-		place(b)
+		b:SetPoint("BOTTOMLEFT", -2, 0)
+		WC.MarkFocusable(b)
 		detail.buy = b
 		draw()
 	end)
 end
 
+local function history(ev)
+	local rate = ev.perDay >= 1 and ("about %d a day"):format(ev.perDay + 0.5) or "under 1 a day"
+	return money(ev.normal) .. C_GREY .. "  normal; sells near " .. "|r" .. (ev.sold and money(ev.sold) or "unknown")
+		.. C_GREY .. (", %s, %d scans|r"):format(rate, ev.scans)
+end
 local function fact(i, label, value)
 	local f = detail.facts[i]
 	f.label:SetText(label)
@@ -500,32 +456,35 @@ end
 
 -- what a section says when it is empty
 local function emptyNote(kind, left)
-	if why then return kind == "vendor" and why or "" end
-	if kind == "shop" then
-		if not home then return "Needs a scan of the " .. UnitFactionGroup("player") .. " house." end
-		if not WC.Use("itemSource") then return "Needs an item database addon (such as Polestar) for what vendors sell." end
-	elseif kind == "houses" then
-		if not neutral then return "Needs a replicate scan at a neutral house (Booty Bay, Gadgetzan, Everlook)." end
-		if not home then return "Needs a scan of the " .. UnitFactionGroup("player") .. " house." end
+	if why then return kind == "houses" and why or "" end
+	if kind == "spike" then return "None on the newest scans." end
+	if kind == "bags" then return "Nothing in your bags has price history." end
+	if not neutral then return "Needs a replicate scan at a neutral house (Booty Bay, Gadgetzan, Everlook)." end
+	if not home then return "Needs a scan of the " .. UnitFactionGroup("player") .. " house." end
+	if left > 0 then return "Nothing yet; still checking." end
+	if thin > 0 then
+		return ("Nothing proven. %s items have under %d scans of history."):format(BreakUpLargeNumbers(thin), MIN_SCANS)
 	end
-	return left > 0 and "Nothing yet; still checking." or "Nothing on the newest scans."
+	return "Nothing worth moving on the newest scans."
 end
 
 local function rowLines(e)
+	named(e)
 	local name = e.name or ("item " .. e.id)
-	if e.kind == "shop" then
-		return name, C_GREEN .. (e.exact and "+" or "at least +") .. money(e.gain) .. "|r" .. C_GREY .. " each|r"
-	elseif e.kind == "houses" then
+	if e.kind == "houses" then
 		return name, C_GREEN .. "+" .. money(e.gain) .. "|r" .. C_GREY .. (" for %d, %s to %s|r"):format(e.n, e.house, e.to)
 	end
-	return name, C_GREEN .. "+" .. money(e.gain) .. "|r" .. C_GREY .. (" for %d, %s|r"):format(e.n, e.house)
+	if e.kind == "bags" then
+		return name, C_GREY .. ("x%d, normal "):format(e.count) .. money((e.ev or e.other).normal) .. "|r"
+	end
+	return name, C_GREY .. "now " .. money(e.now) .. ", normal " .. money(e.ev.normal) .. "|r"
 end
 
 draw = function()
+	lastDraw, dirty = GetTime(), false
 	if not (page and page:IsVisible()) then return end
 	if not list then build(page) end
-	lastDraw, dirty = GetTime(), false
-	local left = #todo + unknown
+	local left = #todo
 	local count = 0
 	for _, k in ipairs(KINDS) do
 		local sec = sections[k.key]
@@ -538,7 +497,7 @@ draw = function()
 		end
 	end
 	unsorted = false
-	local head = ("Deals  %s%d|r"):format(C_GREY, count)
+	local head = ("Prices  %s%d|r"):format(C_GREY, count)
 	if left > 0 then head = head .. ("  %s%d to check|r"):format(C_GREY, left) end
 	list.header:SetText(head)
 
@@ -585,50 +544,41 @@ draw = function()
 end
 
 drawDetail = function()
-	local left = #todo + unknown
+	local left = #todo
 	for _, f in ipairs(detail.facts) do f.label:Hide() f.value:Hide() end
 	local e = chosen and byKey[chosen]
 	detail.title:SetShown(e ~= nil)
 	detail.state:SetShown(e ~= nil)
 	detail.empty:SetShown(e == nil)
-	detail.vendors:SetShown(e ~= nil and e.kind == "shop")
+	detail.chart:SetShown(e ~= nil)
 	-- a secure button: shown or hidden only out of a fight
-	if detail.buy and not InCombatLockdown() then detail.buy:SetShown(e ~= nil and e.kind ~= "shop") end
+	if detail.buy and not InCombatLockdown() then detail.buy:SetShown(e ~= nil and e.tiers ~= nil) end
 	if not e then
-		detail.empty:SetText(why or (left > 0 and "No deals yet; still checking." or "No deals on the newest scans."))
+		detail.empty:SetText(why or (left > 0 and "Nothing yet; still checking." or "Nothing on the newest scans."))
 		return
 	end
-	detail.title:SetText(e.link or e.name or ("item " .. e.id))
-	if e.kind == "vendor" then
-		detail.state:SetText(C_GREY .. ("Buy it at the %s house, sell it to any vendor|r"):format(e.house))
+	detail.title:SetText(named(e))
+	detail.chart:Plot(e.id)
+	if e.kind == "houses" then
+		detail.state:SetText(C_GREY .. ("Buy at %s, sell at %s; scanned %s|r"):format(e.house, e.to, ago(e.taken)))
 		fact(1, "Next", nextTier(e))
-		fact(2, "Below vendor", C_WHITE .. e.n .. "|r" .. C_GREY .. "  for " .. money(e.cost) .. ", from " .. money(e.tiers[1].each) .. " each|r")
-		fact(3, "Vendor pays", money(e.n * e.vendor) .. C_GREY .. "  " .. money(e.vendor) .. " each|r")
-		fact(4, "You make", C_GREEN .. money(e.gain) .. "|r")
-		fact(5, "Scanned", C_WHITE .. ago(e.taken) .. "|r" .. C_GREY .. "  listings may be gone|r")
-	elseif e.kind == "houses" then
-		detail.state:SetText(C_GREY .. ("Buy it at the %s house, sell it at the %s house|r"):format(e.house, e.to))
-		fact(1, "Next", nextTier(e))
-		fact(2, "Under", C_WHITE .. e.n .. "|r" .. C_GREY .. "  for " .. money(e.cost) .. ", from " .. money(e.tiers[1].each) .. " each|r")
-		fact(3, "Sells for", money(e.sells) .. C_GREY .. ("  each at %s, its lowest; nets %s after its %d%%|r"):format(
-			e.to, money(e.net), percent(e.to)))
-		fact(4, "You make", C_GREEN .. money(e.gain) .. "|r" .. C_GREY .. "  if all sell at that, before the deposit|r")
-		fact(5, "Scanned", C_WHITE .. ago(e.taken) .. "|r" .. C_GREY .. "  the older of the two scans|r")
+		fact(2, "Buying", C_WHITE .. e.n .. "|r" .. C_GREY .. "  for " .. money(e.cost) .. ", from " .. money(e.tiers[1].each) .. " each|r")
+		fact(3, "Sells for", money(e.sells) .. C_GREY .. ("  each; nets %s after %d%%|r"):format(money(e.net), percent(e.to)))
+		fact(4, "History", history(e.ev))
+		fact(5, "You make", C_GREEN .. money(e.gain) .. "|r" .. C_GREY .. ("  if these sell, about %d days' sales|r"):format(SELL_DAYS))
+	elseif e.kind == "spike" then
+		detail.state:SetText(C_GREY .. ("%s is far over normal: no deal from %s; scanned %s|r"):format(e.to, e.house, ago(e.taken)))
+		fact(1, "Now", money(e.now) .. C_GREY .. "  the lowest at " .. e.to .. "|r")
+		fact(2, "History", history(e.ev))
 	else
-		detail.state:SetText(C_GREY .. ("Buy it from a vendor, sell it at the %s house|r"):format(home.house))
-		local _, near, d = spots(e)
-		local names = {}
-		for j, v in ipairs(e.vendors) do if j <= 3 then names[#names + 1] = v.name or ("NPC " .. v.npc) end end
-		local more = #e.vendors > 3 and (" and %d more"):format(#e.vendors - 3) or ""
-		fact(1, "Nearest", near and (C_WHITE .. near.name .. "|r" .. C_GREY .. "  " .. yards(d) .. "|r")
-			or (C_GREY .. "none on this continent|r"))
-		fact(2, "Vendors", C_WHITE .. table.concat(names, ", ") .. "|r" .. C_GREY .. more .. "|r")
-		fact(3, "Costs", e.exact and (money(e.cost) .. C_GREY .. "  each, seen at a merchant|r")
-			or (money(e.cost) .. C_GREY .. "  a purchase at most; not seen at a merchant yet|r"))
-		fact(4, "Sells for", money(e.sells) .. C_GREY .. ("  each, the lowest (%d of %d listed)|r"):format(e.listed, e.total))
-		fact(5, "You make", C_GREEN .. (e.exact and "" or "at least ") .. money(e.gain) .. "|r"
-			.. C_GREY .. ("  each after the %d%%, before the deposit|r"):format(percent(home.house)))
-		fact(6, "Scanned", C_WHITE .. ago(e.taken) .. "|r")
+		detail.state:SetText(C_GREY .. ("You have %d|r"):format(e.count))
+		local n = 0
+		for _, h in ipairs({ { WC.Market.Home(), e.ev }, { WC.Market.Neutral(), e.other } }) do
+			if h[2] then
+				n = n + 1
+				fact(n, h[1], history(h[2]))
+			end
+		end
 	end
 	if detail.buy and e.tiers then
 		local t = e.tiers[e.tier]
@@ -637,12 +587,18 @@ drawDetail = function()
 end
 
 function M:Enable()
-	self:Event("ITEM_DATA_LOAD_RESULT", function(_, id, ok) loaded(id, ok) end)
+	self:Event("ITEM_DATA_LOAD_RESULT", function(_, id) loaded(id) end)
 	self:On("MARKET_SCAN", function() check() end)
 	self:Event("PLAYER_ENTERING_WORLD", function() check() end)
+	self:Event("BAG_UPDATE_DELAYED", function()
+		if page and page:IsVisible() then
+			readBags()
+			draw()
+		end
+	end)
 end
 
-WC.Companion.AddTab("Deals", function(p)
+WC.Companion.AddTab("Prices", function(p)
 	page = p
 	p:HookScript("OnShow", function() check() end)
 end)

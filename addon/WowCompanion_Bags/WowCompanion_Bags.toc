@@ -11,5 +11,7 @@ BagsSkin.lua
 Bags.lua
 BagSwap.lua
 MakeRoom.lua
+AuctionResults.lua
+AuctionLength.lua
 AuctionPost.lua
 AuctionTab.lua
