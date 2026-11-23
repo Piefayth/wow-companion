@@ -28,7 +28,8 @@
 -- No wheel ships: a character starts with none, and each is made on request
 -- from what that character has.
 -- A slot may carry `label` and `icon` to override what is looked up.
--- A slot { rule = "fight" }, { rule = "food" } or { rule = "quest" } fills itself from the bags.
+-- A slot { rule = "fight" }, { rule = "food" }, { rule = "quest" } or { rule = "gear" }
+-- fills itself from what is carried (and, for gear, worn).
 -- The player places things too, with no agent: W.Place(slot, label) (the
 -- Companion button's tap on a spell, item or macro, Tap.lua) and then a
 -- wheel opened and flicked puts it in that slot, or in the "Add here" one.
@@ -378,10 +379,11 @@ local function Resolve(slot)
 end
 
 -- Rules fill themselves, out of combat, each time the wheel is rebuilt. Each
--- takes bag items that have a Use: effect, once per item, in bag order:
+-- takes items that have a Use: effect, once per item, in bag order:
 --   "fight"  potions, elixirs, flasks, scrolls, bandages, explosives
 --   "food"   food and drink
 --   "quest"  quest items only
+--   "gear"   anything equippable: what is worn first, then the bags
 local RULES = {}
 local QUEST_CLASS = 12
 local function BagUsable(keep)
@@ -419,6 +421,23 @@ local FOOD = { [0] = { [5] = true } }
 function RULES.fight() return OfKinds(FIGHT) end
 function RULES.food() return OfKinds(FOOD) end
 function RULES.quest() return BagUsable(function(isQuest) return isQuest end) end
+function RULES.gear()
+    local found, seen = {}, {}
+    local function add(id)
+        if id and not seen[id] and C_Item.GetItemSpell(id) ~= nil then
+            seen[id] = true
+            found[#found + 1] = { item = id }
+        end
+    end
+    for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do add(GetInventoryItemID("player", slot)) end
+    for bag = 0, 4 do
+        for index = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, index)
+            if info and C_Item.IsEquippableItem(info.itemID) then add(info.itemID) end
+        end
+    end
+    return found
+end
 
 -- a wheel's slots with every rule replaced by what it finds now, and for each
 -- the definition it came from ({ index, rule })
@@ -535,11 +554,14 @@ function W.Rebuild(quiet)
         local slots, from = Expand(wheel.slots)
         for index, slot in ipairs(slots) do
             local entry, why = Resolve(slot)
-            if entry and #entries < most then
+            if why and not quiet then Print(key .. ": an empty slot, " .. why) end
+            if #entries < most then
+                -- one that cannot be used stays a gap, so the rest keep their directions
+                entry = entry or { empty = true, label = "" }
                 entry.from = from[index]
                 entries[#entries + 1] = entry
             elseif not quiet then
-                Print(key .. ": skipped a slot, " .. (why or "the wheel is full"))
+                Print(key .. ": skipped a slot, the wheel is full")
             end
         end
         -- while placing, every free position shows itself: the gaps and all
@@ -747,6 +769,7 @@ events:RegisterEvent("UPDATE_MACROS")
 events:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 events:RegisterEvent("CVAR_UPDATE")
 events:RegisterEvent("BAG_UPDATE_DELAYED") -- an items rule follows the bags
+events:RegisterEvent("PLAYER_EQUIPMENT_CHANGED") -- and the gear rule what is worn
 events:SetScript("OnEvent", function(_, event, name)
     if event == "PLAYER_LOGIN" then
         WowCompanionWheelDB = WowCompanionWheelDB or {}
