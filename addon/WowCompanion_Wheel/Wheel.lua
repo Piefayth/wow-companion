@@ -8,8 +8,9 @@
 -- The ring's look, layout, aim and stick capture are Core's (Ring.lua, shared
 -- with the chat wheel); what is this addon's own is the secure part: the
 -- buttons that open a wheel and use its slots, the bindings it takes while
--- open, the stick-direction keys (the axis CVar dance). Adapted from Improved
--- Forever's Ring.lua by markg, MIT licence, see LICENSE-ImprovedForever.
+-- open, and the axis CVar that makes the stick's directions keys for them (the
+-- chat wheel reads the stick from Lua and needs none of it). Adapted from
+-- Improved Forever's Ring.lua by markg, MIT licence, see LICENSE-ImprovedForever.
 --
 -- Configured by the companion agent, in Lua, out of combat:
 --   WCWheel.Set("travel", { label = "Travel", slots = {

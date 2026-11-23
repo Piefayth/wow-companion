@@ -1,18 +1,8 @@
--- Part of WowCompanion; loaded by the .toc in order: Engine, Style, Companion,
--- Pins, Strip, Bags, Status, Modules. A file shares nothing local with another:
--- they talk through globals (WC, WowCompanion_*).
-
--- Destroying an item. Agent
--- code cannot delete (DeleteCursorItem is refused in its sandbox), but it may
--- open this confirmation; the deletion happens only in the Destroy button's own
--- click, which is the player's press (DeleteCursorItem needs a hardware event).
--- Cross destroys, circle cancels, while it is shown and out of combat. The item
--- is checked again at the press, so a sort in between cannot destroy the wrong one.
--- Blizzard's own look for our windows. Only virtual templates are inherited, into frames of
--- ours: the dark dialog border StaticPopups use (DialogTemplates.xml), the
--- controller button prompt with the pad's real glyph (InputPrompts.xml), and the
--- context menu's art (MenuStyle2Mixin, MenuTemplates.lua). Each falls back to
--- plain art if a template is missing.
+-- Blizzard's own look for our windows (WC.Style), and every page's parts. Only
+-- virtual templates are inherited, into frames of ours: the dark dialog border
+-- StaticPopups use (DialogTemplates.xml) and the controller button prompt with
+-- the pad's real glyph (InputPrompts.xml). Each falls back to plain art if a
+-- template is missing.
 WowCompanion_Style = WowCompanion_Style or {}
 
 -- A controller button drawn as the game draws it for the pad in use: the
@@ -106,6 +96,11 @@ function WowCompanion_Style.Prompt(parent, key, text)
 end
 
 local destroyFrame
+-- Destroying an item. Agent code cannot delete (DeleteCursorItem is refused in its sandbox), but it may
+-- open this confirmation; the deletion happens only in the Destroy button's own
+-- click, which is the player's press (DeleteCursorItem needs a hardware event).
+-- Cross destroys, circle cancels, while it is shown and out of combat. The item
+-- is checked again at the press, so a sort in between cannot destroy the wrong one.
 function WowCompanion_ConfirmDestroy(bag, slot, onClose)
 	if InCombatLockdown() then return false end
 	local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -492,9 +487,9 @@ function WowCompanion_Style.Heading(parent)
 	return h
 end
 
--- A row of a list of choices, as the conversation picker's: its name in NAME
--- on the well's stone; the chosen one a plate of the replies' slate between
--- two of the chat's vines, its name lit. row:SetChosen(on); row.text its name.
+-- A choice in the Loot tab's strip of views: its name in NAME on the well's
+-- stone; the chosen one a plate of the replies' slate between two of the
+-- chat's vines, its name lit. row:SetChosen(on); row.text its name.
 function WowCompanion_Style.ChoiceRow(parent)
 	local b = CreateFrame("Button", nil, parent)
 	local plate = b:CreateTexture(nil, "BACKGROUND")
@@ -669,8 +664,8 @@ function WowCompanion_Style.List(content, onEnter, onPress)
 	return list
 end
 
--- A page of a list and the chosen item's details (the Errands and Auction
--- tabs): the list in a raised well of dark stone down the left, as Settings'
+-- A page of a list and the chosen item's details (the Errands, Auction, Prices
+-- and Loot tabs): the list in a raised well of dark stone down the left, as Settings'
 -- and Status's names are, a heading over its rows in a cut in it, scrolled
 -- with the chat's bar (WC.ScrollBar); the details on the light stone beside
 -- it, the thick vine down the seam. width: the list's right edge from the
@@ -821,7 +816,7 @@ local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", WowCompanion_St
 -- cursor for it); pressed, its face and word sink; unavailable, greyed. The art
 -- is 160 x 36 with the 128 x 28 body in its middle, cut in three so the ends
 -- keep their cuts and the middle stretches. A name and template make it from
--- those (a secure button).
+-- those (S.MacroButton, the Auction tab's Post and the Prices tab's Buy).
 local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
 local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
 function WowCompanion_Style.Button(parent, name, template)
