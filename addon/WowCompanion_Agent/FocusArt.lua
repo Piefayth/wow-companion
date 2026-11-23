@@ -17,7 +17,8 @@
 -- The pointer is SmartNavigation's one shared texture. Its art (not Lua
 -- state) is swapped while it points into our window and put back as it was
 -- when it points anywhere else, from post-hooks on the calls that move or
--- repaint it, so Blizzard's callers stay secure.
+-- repaint it, so Blizzard's callers stay secure. Where the page holds the whole
+-- d-pad, ours is drawn clear.
 
 local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-1]]
 
@@ -125,7 +126,7 @@ local function sync()
 		tex:SetTexture(POINTER)
 		tex:SetTexCoord(0, 1, 0, 1)
 		tex:SetSize(SIZE, SIZE)
-		tex:SetVertexColor(1, 1, 1, 1)
+		tex:SetVertexColor(1, 1, 1, WC.Window.PointerIdle() and 0 or 1)
 	elseif saved then
 		local s = saved
 		saved = nil
@@ -154,6 +155,8 @@ events:SetScript("OnEvent", function() pcall(hook) end)
 WC.FocusArt = {
 	-- Window.lua dresses the window's glow with it, and moves it with the chosen tab
 	Dress = glow,
+	-- WindowKeys.lua, as the keys it holds change
+	Sync = function() pcall(sync) end,
 	-- "A".."E" (and D's round, "D1".."D7"), or "" for the first glow; the window's glow changes at once
 	Style = function(pick)
 		WowCompanionAgentDB.focusGlow = pick or ""

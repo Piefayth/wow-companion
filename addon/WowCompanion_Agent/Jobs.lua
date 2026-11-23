@@ -18,7 +18,6 @@
 -- A cancel is a pending intent on top, resolved by whatever end the job reaches.
 
 local jobs = {} -- the model's jobs (JobsModel.lua), once it is made
-local made = {} -- every icon button, for marking after a fight
 
 
 -- what the window drew and predicted, in the channel's audit trail (Link.lua)
@@ -67,7 +66,6 @@ WC.Jobs = WC.Jobs or {}
 -- small icon buttons on the lines that already say what is going on: the
 -- game's own art, named in a tooltip; one family of flat icons from the game's
 -- own common set
-local orig = getmetatable(CreateFrame("Button")).__index
 local ICONS = { cancel = "common-icon-redx", now = "common-icon-forwardarrow" }
 local function icon(parent, kind, tip, onClick)
 	local b = WC.ChildFrame("Button", parent)
@@ -83,28 +81,10 @@ local function icon(parent, kind, tip, onClick)
 		GameTooltip:SetText(tip)
 		GameTooltip:Show()
 	end)
-	b:SetScript("OnLeave", function(self)
-		GameTooltip:Hide()
-		self.hovered = false
-		if self.stale then self.stale = false orig.Hide(self) WC.Jobs.Refresh() end
-	end)
-	b:HookScript("OnEnter", function(self) self.hovered = true end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	b:SetScript("OnClick", function(self) if self.job then onClick(self.job) end end)
-	-- a button under the cursor is not hidden (the cursor would aim at
-	-- nothing): it stays, dimmed and spent, until the cursor moves off it. Blizzard's own focus code is never called
-	b.Hide = function(self)
-		if self.hovered and orig.IsShown(self) then
-			self.stale, self.job = true, nil
-			self:SetAlpha(0.35)
-			return
-		end
-		orig.Hide(self)
-	end
-	b.Show = function(self) self.stale = false self:SetAlpha(1) orig.Show(self) end
-	b.SetShown = function(self, on) if on then self:Show() else self:Hide() end end
-	WC.MarkFocusable(b)
+	WC.MarkIgnored(b)
 	b:Hide()
-	made[#made + 1] = b
 	return b
 end
 
@@ -394,18 +374,6 @@ refresh = function()
 		pairsPool[i].x:Hide()
 		pairsPool[i].go:Hide()
 	end
-	-- an icon scrolled out of the view is clipped but still a button: the
-	-- cursor would go to Xs drawn below the window.
-	-- Hide what lies outside the visible part, so the cursor can't reach it
-	local top, bottom = scroll:GetTop(), scroll:GetBottom()
-	if top and bottom then
-		for _, b in ipairs(made) do
-			if b:IsShown() then
-				local bt, bb = b:GetTop(), b:GetBottom()
-				if bt and bb and (bb < bottom - 2 or bt > top + 2) then b:Hide() end
-			end
-		end
-	end
 	if not scroll.wcJobsHooked then
 		scroll.wcJobsHooked = true
 		local busy
@@ -425,14 +393,13 @@ WC.Jobs.Refresh = function()
 	refreshing = true
 	pcall(refresh)
 	refreshing = false
-	if WC.Jobs.Chain then pcall(WC.Jobs.Chain) end
 end
 
 WC.Jobs.Model = getModel
 
 
--- Shortcuts while the Companion window has the controller's focus: square cancels, triangle sends now, each acting on the
--- newest message of the conversation in view. Live only while the UI is
+-- Keys while the Chat tab has the controller's focus: square cancels the newest
+-- message of the conversation in view, triangle opens the menu. Live only while the UI is
 -- focused on our window (Blizzard's FrameControlsManager.isUIFocused and
 -- focusedFrame, read, never set): the d-pad and face buttons belong to the
 -- cursor then anyway, so nothing of the bars is taken. Set and cleared out of
@@ -455,15 +422,13 @@ local function sendable()
 	local job = newest("queued")
 	if job and not job.sending and model:Running(job.slot) then return job end
 end
--- the offered button (Offer.lua): its label while it waits for a press
-local function offerShown() return WC.Offer.Waiting() end
 local cancelKey = CreateFrame("Button", "WCJobsCancelKey", UIParent)
 cancelKey:SetScript("OnClick", function() cancel(newest()) end)
-local nowKey = CreateFrame("Button", "WCJobsNowKey", UIParent)
-nowKey:SetScript("OnClick", function()
+function WC.Jobs.Sendable() return sendable() ~= nil end
+function WC.Jobs.SendNow()
 	local job = sendable()
 	if job then sendNow(job) end
-end)
+end
 local keyOwner = CreateFrame("Frame", "WCJobsKeys", UIParent)
 local bound = nil
 local elapsed = 0
@@ -479,12 +444,12 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = 0
 	if InCombatLockdown() then return end
 	local window = WC.Companion.window()
-	-- R3's conversation switch works on any tab; the rest only on the Chat
-	-- tab, where the messages they act on are
+	-- the Chat tab has the square and triangle; every tab has the window keys and
+	-- L3, the offer's press
 	local anyTab = window and WC.IsFocused(window) or false
 	local focused = anyTab and (window.currentTab or 1) == 1
-	-- the conversation menu (ConvMenu.lua): open, it has the pad; a row under
-	-- the cursor takes triangle for it
+	local offered = WC.Offer.Waiting()
+	-- the window's menu (ConvMenu.lua): open, it has the pad
 	local menuOpen = WC.ConvMenu and WC.ConvMenu.Open()
 	-- the menu lives only while the window has the pad: focus gone (the chat
 	-- box, another window) closes it, as any menu closes when it is left;
@@ -493,8 +458,6 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		WC.ConvMenu.Close()
 		menuOpen = false
 	end
-	local row = focused and not menuOpen and WC.ConvMenu and WC.ConvMenu.Row()
-	local link = focused and not menuOpen and not row and WC.Transcript.LinkUnderCursor() and true
 	-- the legend: what square and triangle do right now, shown only while
 	-- they work
 	if window then
@@ -511,79 +474,39 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		end
 		local function glyph(key) return WowCompanion_Glyph(key) end
 		local parts = {}
+		if anyTab and not menuOpen and offered then parts[#parts + 1] = glyph("PADLSTICK") .. " " .. offered end
 		if focused and newest() then parts[#parts + 1] = glyph("PAD3") .. " Cancel newest" end
-		if row or link then parts[#parts + 1] = glyph("PAD4") .. " Options"
-		elseif focused and sendable() then parts[#parts + 1] = glyph("PAD4") .. " Send queued now" end
-		if focused and offerShown() then parts[#parts + 1] = glyph("PADLSTICK") .. " " .. offerShown() end
-		if anyTab then parts[#parts + 1] = WC.Style.CHORD .. "+" .. glyph("PADRSTICK") .. " Agent" end
+		if focused and not menuOpen then parts[#parts + 1] = glyph("PAD4") .. " Menu" end
 		-- a settings row under the cursor, on any tab (WC.RowStop binds the keys)
 		local adjust = WC.RowPrompt(window)
 		if adjust then parts[#parts + 1] = adjust end
+		if anyTab and not menuOpen then
+			for _, prompt in ipairs(WC.Window.KeyPrompts(window, glyph)) do parts[#parts + 1] = prompt end
+		end
 		window.jobsLegend:SetText(table.concat(parts, "     "))
 		window.jobsLegend:SetShown(#parts > 0)
 		if window.jobsCancelPrompt then window.jobsCancelPrompt:Hide() window.jobsNowPrompt:Hide() end
 	end
 	-- what is bound follows what the legend shows; rebound only on a change
-	local want = menuOpen and "menu" or focused and (offerShown() and "offer" or "jobs") or anyTab and "switch" or nil
-	if want == "offer" or want == "jobs" then want = want .. (row and "+row" or link and "+link" or "") end
+	local want = menuOpen and "menu"
+		or anyTab and (focused and "chat" or "") .. (offered and "offer" or "") or nil
 	if want ~= bound then
 		ClearOverrideBindings(keyOwner)
-		-- R3 with a conversation's chord picks it (Offer.lua), L3 presses its
-		-- offered button (both unused in menus); autorun and the camera stick
-		-- click come back when the window lets go. The button is secure and the
-		-- press is theirs
-		local chat = want and want:match("^offer") or want and want:match("^jobs")
-		-- under every modifier: a shoulder or trigger the game emulates as Shift,
-		-- Ctrl or Alt turns R3 into SHIFT-PADRSTICK, and a chord is held with it
-		if want and want ~= "menu" then
-			for _, mod in ipairs({ "", "SHIFT-", "CTRL-", "ALT-", "CTRL-SHIFT-", "ALT-SHIFT-", "CTRL-ALT-", "CTRL-ALT-SHIFT-" }) do
-				SetOverrideBindingClick(keyOwner, true, mod .. "PADRSTICK", WC.Offer.PICK)
-			end
-		end
-		if chat then
+		if want and want:find("chat") then
 			SetOverrideBindingClick(keyOwner, true, "PAD3", "WCJobsCancelKey")
-			SetOverrideBindingClick(keyOwner, true, "PAD4", want:match("%+row$") and WC.ConvMenu.BUTTON
-				or want:match("%+link$") and "WCLinkMore" or "WCJobsNowKey")
+			SetOverrideBindingClick(keyOwner, true, "PAD4", WC.ConvMenu.BUTTON)
 		end
-		if want and want:match("^offer") then
+		-- the stick click comes back when the window lets go
+		if want and want:find("offer") then
 			SetOverrideBindingClick(keyOwner, true, "PADLSTICK", WC.Offer.BUTTON, "LeftButton")
 		end
 		bound = want
 	end
 end)
-
--- The cursor and the icon column. SmartNavigation picks the nearest button in
--- the direction pressed, and the arrows sit a little right of the icons, so up
--- from the bottom arrow went to the top arrow. Static jump overrides chain them:
--- top arrow, the icons top to bottom, bottom arrow. Blizzard's API for this,
--- set only out of combat (Utility.lua: "may be set without causing taint").
-local chained = ""
-function WC.Jobs.Chain()
-	local frame = WC.Companion.window()
-	if not frame or not frame.chatParts then return end
-	local arrows = {}
-	for _, part in ipairs(frame.chatParts) do
-		if part.GetObjectType and part:GetObjectType() == "Button" then arrows[#arrows + 1] = part end
-	end
-	if #arrows < 2 then return end
-	table.sort(arrows, function(a, b) return (a:GetTop() or 0) > (b:GetTop() or 0) end)
-	local top, bottom = arrows[1], arrows[#arrows]
-	local icons = {}
-	for _, b in ipairs(made) do
-		if b:IsVisible() and b:GetTop() then icons[#icons + 1] = b end
-	end
-	table.sort(icons, function(a, b) return a:GetTop() > b:GetTop() end)
-	local key = {}
-	for i, b in ipairs(icons) do key[i] = tostring(b) .. math.floor(b:GetTop()) end
-	key = table.concat(key, ",")
-	if key == chained then return end
-	chained = key
-	-- nothing between the arrows: no links, the cursor chooses as before
-	local column = { top }
-	for _, b in ipairs(icons) do column[#column + 1] = b end
-	column[#column + 1] = bottom
-	local linked = #icons > 0
-	for i, b in ipairs(column) do
-		WC.SetVerticalNav(b, linked and column[i - 1] or nil, linked and column[i + 1] or nil)
-	end
-end
+-- the bindings go before the lockdown takes them out of reach: L3 is the forms
+-- wheel's in a fight
+keyOwner:RegisterEvent("PLAYER_REGEN_DISABLED")
+keyOwner:SetScript("OnEvent", function()
+	ClearOverrideBindings(keyOwner)
+	bound = nil
+end)

@@ -1,12 +1,10 @@
--- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show), opened by
--- triangle: on a chat link (Transcript.lua) and on a conversation in the
--- window's list, beside that row (the player, 2026-11-12): Clear chat (its lines out of the window; the agent remembers
--- them), Compact (a /compact request in that conversation: the companion's
--- `compact` command) and Start over (the agent forgets the conversation: the
--- companion's `fresh` command, src/requests.rs). Stop has its own keys.
---
--- Jobs.lua binds triangle to WCConvMore while the cursor is on a row and
--- leaves the pad to the menu while it is open (WC.ConvMenu.Open()).
+-- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
+-- tab (Jobs.lua binds it) opens it for the conversation in view: Send queued
+-- now when there is one, the links in view, Clear chat (its lines out of the
+-- window; the agent remembers them), Compact (a /compact request: the
+-- companion's `compact` command) and Start over (the agent forgets the
+-- conversation: the companion's `fresh` command, src/requests.rs). While it is
+-- open it has the pad (WC.ConvMenu.Open()).
 
 -- A drawer of the window (the player, 2026-11-12/13): it slides out of the
 -- window's right side, level with its row, and has its own rim on its three
@@ -89,14 +87,6 @@ legend:SetText(WowCompanion_Glyph("PAD1") .. " Select    " .. WowCompanion_Glyph
 menu.rows = {}
 local keys = CreateFrame("Frame", "WCConvMenuKeys", UIParent)
 
--- the conversation whose row has the cursor now, or nil
-local function rowUnderCursor()
-	local frame = WC.Companion.built()
-	for key, b in pairs(frame and frame.convButtons or {}) do
-		if b:IsVisible() and b:IsHighlightLocked() then return key, b end
-	end
-end
-
 local function close()
 	menu:Hide()
 	if not InCombatLockdown() then ClearOverrideBindings(keys) end
@@ -146,6 +136,10 @@ local function show(list, row)
 	end
 	local window = WC.Companion.built()
 	local wide = legend:GetStringWidth() + 2 * (RIM + PAD) + 16
+	for i, entry in ipairs(menu.list) do
+		menu.rows[i]:SetText(entry[1])
+		wide = math.max(wide, menu.rows[i]:GetUnboundedStringWidth() + 2 * (RIM + PAD) + 10)
+	end
 	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + FOOT + RIM)
 	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	-- over the window: its joints lie over the window's rim
@@ -164,26 +158,6 @@ local function show(list, row)
 	end
 end
 
-plainButton("WCConvMore", function()
-	local slot, row = rowUnderCursor()
-	if not slot then return end
-	local name = WC.Conversations.Label(slot)
-	show({
-		{ "Clear chat", function()
-			WC.Companion.clear(slot)
-			WC.Board.toast(("|cffffd100%s|r  chat cleared"):format(name), 0.8, 0.8, 0.8, 5)
-		end },
-		{ "Compact", function()
-			WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
-			WC.Board.toast(("|cffffd100%s|r  compacts: its answer says the new size"):format(name), 0.8, 0.8, 0.8, 8)
-		end },
-		{ "Start over", function()
-			WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
-			WC.Board.toast(("|cffffd100%s|r  starts over: it forgets this conversation"):format(name), 0.8, 0.8, 0.8, 8)
-		end },
-	}, row)
-end)
-
 -- the window closing takes the menu with it
 local function follow()
 	local frame = WC.Companion.built()
@@ -193,9 +167,32 @@ local function follow()
 	end
 end
 
+plainButton("WCConvMore", function()
+	local frame = WC.Companion.window()
+	if not frame then return end
+	local slot = WowCompanion_ViewSlot()
+	local name = WC.Conversations.Label(slot)
+	local list = {}
+	if WC.Jobs.Sendable() then list[1] = { "Send queued now", WC.Jobs.SendNow } end
+	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
+	list[#list + 1] = { "Clear chat", function()
+		WC.Companion.clear(slot)
+		WC.Board.toast(("|cffffd100%s|r  chat cleared"):format(name), 0.8, 0.8, 0.8, 5)
+	end }
+	list[#list + 1] = { "Compact", function()
+		WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
+		WC.Board.toast(("|cffffd100%s|r  compacts: its answer says the new size"):format(name), 0.8, 0.8, 0.8, 8)
+	end }
+	list[#list + 1] = { "Start over", function()
+		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
+		WC.Board.toast(("|cffffd100%s|r  starts over: it forgets this conversation"):format(name), 0.8, 0.8, 0.8, 8)
+	end }
+	follow()
+	show(list, frame.chatWell)
+end)
+
 WC.ConvMenu = {
 	BUTTON = "WCConvMore",
-	Row = function() follow() return (rowUnderCursor()) end,
 	Open = function() return menu:IsShown() end,
 	Close = close,
 	Show = function(list, row) follow() show(list, row) end,

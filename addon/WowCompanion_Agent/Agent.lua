@@ -2,7 +2,7 @@
 -- its conversations, the log, the board's rows, the conversation message kinds,
 -- /wc's agent commands, and what the other files of this addon ask of it
 -- (WC.Companion). Beside it: Stow.lua (the window in a fight), Offer.lua (the
--- offered button), Steps.lua (an answer's steps). The channel is Link's.
+-- offer, L3's press), Steps.lua (an answer's steps). The channel is Link's.
 
 WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB")
 
@@ -91,7 +91,7 @@ function WowCompanion_Recent(slot, text, opts)
 	recent[slot or ""] = text and { text = text, at = GetTime(), state = opts.state, keep = opts.keep } or nil
 	if renderPending then renderPending() end
 end
-local paintHook -- the conversation list's painter, set once it exists
+local paintHook -- the conversation tabs' painter, set once they exist
 local function work(slot)
 	if WC.Jobs and WC.Jobs.Work then return WC.Jobs.Work(slot) end
 end

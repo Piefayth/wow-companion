@@ -138,10 +138,12 @@ extras a player may use, never required (the player, 2026-11-11).
     companion sends everything said to the chat box, with no conversation and no
     ledger: what would be a line is a `notice` message, which Link shows.
   - `WowCompanion_Agent` (needs Link): `Agent.lua` the Companion window's
-    conversations, the waiting lines and board rows, the offered button, the
+    conversations, the waiting lines and board rows, the
     agents' kinds, `/wc`'s agent commands (`WC.Companion` for the files beside
-    it). `Stow.lua` (the window in a fight), `Offer.lua` (the offered button,
-    `WC.Offer`), `ConvMenu.lua` (triangle on a conversation row: Clear chat,
+    it). `Stow.lua` (the window in a fight), `Offer.lua` (what an agent offers:
+    no button on screen, L3 presses it while the window has focus, the legend
+    names it; `WC.Offer`), `WindowKeys.lua` (the window's pad: L1/R1 tabs, a page's d-pad and square),
+    `ConvMenu.lua` (triangle on the Chat tab: links in view, Clear chat, Compact,
     Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps, the taint scan,
     blocked-action notices). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
     other addons add theirs with `WC.Companion.AddTab`), `Transcript.lua` (lines
@@ -351,10 +353,10 @@ goes to a detached process.
 - **Protected things are a button the player presses**: a `SecureActionButtonTemplate`
   with `macrotext`, registered for `"AnyDown"` (other edges misfire, unless
   `useOnKeyDown` is false: then a key's macro runs on the up edge, which the
-  offered button uses to act on release and look pressed while held). The
+  offer uses to act on release). The
   cursor's cross presses from Lua, which runs PostClick but never the macro
   (measured 2026-11-14); a key bound to the button runs it, so cross is bound
-  to the button while the cursor is on it (Offer.lua). `ReloadUI()`
+  to the button while the cursor is on it (`WC.CrossPress`). `ReloadUI()`
   is protected.
 - **A window of ours the controller can focus**: `SmartNavigation_MarkFrameFocusable`,
   an entry in `UIPanelWindows`, shown with `ShowUIPanel`, and `OnHide` calling

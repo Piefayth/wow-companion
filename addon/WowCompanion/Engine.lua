@@ -16,7 +16,7 @@
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
 --   WC.AfterCombat(fn)               -- now, or when the fight ends
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
---   WC.SetFocusButton(f, b), WC.SetVerticalNav(b, up, down), WC.CrossPress(b), WC.ShowPanel(f),
+--   WC.SetVerticalNav(b, up, down), WC.CrossPress(b), WC.ShowPanel(f),
 --   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
@@ -127,10 +127,13 @@ do
 		if not (scroll and SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll) then return end
 		later(key("text", scroll), function() SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll(scroll) end)
 	end
-	-- button is the one the cursor goes to when frame takes the focus
-	function WC.SetFocusButton(frame, button)
-		later(key("button", frame), function()
-			if SmartNavigation_SetButtonFrame then SmartNavigation_SetButtonFrame(button) end
+	-- the cursor moves to button in frame, now focused (Blizzard's wrapped calls);
+	-- the target is cleared so a later focus returns to where the cursor last was
+	function WC.AimCursor(frame, button)
+		later(key("aim", frame), function()
+			SmartNavigation:UpdateParent(frame)
+			SmartNavigation:SetTargetButtonForFrame(frame, button)
+			SmartNavigation:SetTargetButtonForFrame(frame, nil)
 		end)
 	end
 	-- a named secure button the cursor's cross presses. The cross presses a

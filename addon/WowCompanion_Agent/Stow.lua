@@ -1,17 +1,12 @@
 -- WowCompanion_Agent: the Companion window in a fight.
--- What this needs from Agent.lua comes through WC.Companion; what it
--- offers, the other files reach through WC.Companion.stow.
-
--- The window in combat. A secure button inside a frame makes that frame
--- protected, and a protected frame cannot be shown or hidden by an addon
--- mid-fight. So the
--- window's secure buttons (the offered press, Reload) are stowed in a hidden
--- holder of their own as combat begins (PLAYER_REGEN_DISABLED runs just before
--- the lockdown, the last moment protected frames can move), which leaves the
--- window an ordinary frame: a tap opens and closes it all fight long (out of
--- the controller's focus, and stowed when closed, until the fight ends:
--- WC.ShowPanel, WC.HidePanel). They go back when the fight ends.
-local stowed = {}
+-- A secure button inside a frame makes that frame protected, and a protected
+-- frame cannot be shown or hidden by an addon mid-fight. So the window's secure
+-- buttons (the pages' Post and Buy) are stowed in a hidden holder as combat
+-- begins (PLAYER_REGEN_DISABLED runs just before the lockdown, the last moment
+-- protected frames can move), which leaves the window an ordinary frame: a tap
+-- opens and closes it all fight long (out of the controller's focus, and stowed
+-- when closed, until the fight ends: WC.ShowPanel, WC.HidePanel). They go back
+-- when the fight ends.
 local extraStowed = {}
 local stash = CreateFrame("Frame", "WowCompanionStash", UIParent)
 stash:Hide()
@@ -31,20 +26,10 @@ stowWatch:RegisterEvent("PLAYER_REGEN_DISABLED")
 stowWatch:RegisterEvent("PLAYER_REGEN_ENABLED")
 stowWatch:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_REGEN_DISABLED" then
-		for button in pairs(stowed) do
-			pcall(function()
-				button:ClearAllPoints()
-				button:SetParent(stash)
-				button:SetPoint("CENTER")
-			end)
-		end
-		-- anything else secure inside the window (a button another file added)
-		-- would keep it protected and bring back the vanishing: stow those too,
-		-- with their anchors
 		local frame = WC.Companion.built()
 		local function walk(f)
 			for _, child in ipairs({ f:GetChildren() }) do
-				if child:IsProtected() and not stowed[child] then
+				if child:IsProtected() then
 					local points = {}
 					for i = 1, child:GetNumPoints() do points[i] = { child:GetPoint(i) } end
 					local parent = child:GetParent()
@@ -63,7 +48,6 @@ stowWatch:SetScript("OnEvent", function(_, event)
 		noteCombat(true)
 		return
 	end
-	for button, restore in pairs(stowed) do pcall(restore, button) end
 	for child, was in pairs(extraStowed) do
 		pcall(function()
 			child:SetParent(was.parent)
@@ -74,14 +58,3 @@ stowWatch:SetScript("OnEvent", function(_, event)
 	wipe(extraStowed)
 	noteCombat(false)
 end)
--- button: a secure button that lives in the window; restore(button) puts it back
-local function stow(button, restore)
-	stowed[button] = restore
-	if InCombatLockdown() then
-		-- built mid-fight cannot happen (secure buttons are built out of combat),
-		-- but say so rather than leave the window protected without knowing
-		WC.Link.say("stow: " .. tostring(button:GetName()) .. " registered in combat")
-	end
-end
-
-WC.Companion.stow = stow

@@ -770,20 +770,15 @@ local function controlFont(name, colour)
 end
 local BUTTON_FONT = controlFont("WowCompanionButtonFont", WowCompanion_Style.BRONZE)
 local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", WowCompanion_Style.DIM)
-local BUTTON_FONT_SMALL = CreateFont("WowCompanionButtonFontSmall")
-BUTTON_FONT_SMALL:CopyFontObject(GameFontHighlightSmall)
-BUTTON_FONT_SMALL:SetTextColor(unpack(WowCompanion_Style.BRONZE))
 -- A button of ours (tools/make_button_art.py, the player's pick, 2026-11-12):
 -- a slab of the dark stone with cut corners and a faceted bevel in a bark rim,
 -- its word in bronze, as wide as its word (button:SetLabel(text)). Under the
 -- cursor it stays dark and lights round it: the focus glow outside, the rim
 -- and the word a brighter bronze (button:SetLit(on) for a row that holds the
--- cursor for it); pressed, its face and word sink (button:SetHeld(on) for a
--- key bound to it, which no mouse event tells); unavailable, greyed. The art is
--- 160 x 36 with the 128 x 28 body in its middle, cut in three so the ends keep
--- their cuts and the middle stretches. A name and template make it from those
--- (the offered button is secure); button:SetFitted(text) keeps a fixed width
--- and takes the small font for a word that would not fit.
+-- cursor for it); pressed, its face and word sink; unavailable, greyed. The art
+-- is 160 x 36 with the 128 x 28 body in its middle, cut in three so the ends
+-- keep their cuts and the middle stretches. A name and template make it from
+-- those (a secure button).
 local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
 local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
 function WowCompanion_Style.Button(parent, name, template)
@@ -824,10 +819,6 @@ function WowCompanion_Style.Button(parent, name, template)
 	b:HookScript("OnMouseUp", function() held = false paint() end)
 	b:HookScript("OnEnable", paint)
 	b:HookScript("OnDisable", paint)
-	function b:SetHeld(on)
-		held = on
-		paint()
-	end
 	function b:SetLit(on)
 		lit = on
 		paint()
@@ -835,12 +826,6 @@ function WowCompanion_Style.Button(parent, name, template)
 	function b:SetLabel(text)
 		self:SetText(text)
 		self:SetWidth(word:GetStringWidth() + 2 * 16 + 16)
-	end
-	function b:SetFitted(text)
-		self:SetNormalFontObject(BUTTON_FONT)
-		self:SetText(text)
-		if word:GetStringWidth() > self:GetWidth() - 12 then self:SetNormalFontObject(BUTTON_FONT_SMALL) end
-		paint()
 	end
 	paint()
 	return b

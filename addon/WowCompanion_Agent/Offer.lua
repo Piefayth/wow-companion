@@ -1,82 +1,41 @@
--- WowCompanion_Agent: the offered button.
--- What this needs from Agent.lua comes through WC.Companion; what it offers,
--- the other files reach through WC.Offer: Show() to redraw it for the
--- conversation in view, Waiting() (its label while a press waits, else nil),
--- BUTTON (its name, for L3's binding in Jobs.lua).
+-- WowCompanion_Agent: the offer, what an agent left for the player to press.
+-- No button on screen: L3 presses it while the Companion window has the
+-- controller's focus, and the legend names it (Jobs.lua). The other files reach
+-- it through WC.Offer: Show() to follow the conversation in view, Waiting() (its
+-- label while a press waits, else nil), BUTTON (the key's target).
+--
+-- Protected calls are refused from insecure code, but a key's press is trusted,
+-- so what we cannot do ourselves is a macro on a secure button the key clicks.
+-- Macro text is the limit of what it can do, which is also the limit of what the
+-- player could type: it grants no power they lacked.
 
--- One offer per conversation, so one agent's offer never replaces another's;
--- the one secure button shows the offer of the conversation in view. The
--- conversation is picked with its own chord and R3 (Jobs.lua), L3 presses.
+-- One offer per conversation, so one agent's offer never replaces another's.
 -- A secure button's action is written out of combat only: an offer that comes
--- in a fight waits for its end, and in a fight the button keeps the offer it had
--- (its label then names the conversation it belongs to).
+-- in a fight waits for its end.
 local BUTTON = "WowCompanionDo"
 local offers = {} -- [slot] = { label, macro, left }; saved at login (below)
-local actionButton
-local showOffer
-local logFrame = WC.Companion.window
 local remember = WC.Companion.remember
 local function toast(...) return WC.Board.toast(...) end
+local showOffer
 
--- A button in the Companion window, retargeted on demand.
---
--- Protected calls are refused from insecure code, but a hardware button press is
--- trusted -- so for anything we cannot do ourselves, we put a button in front of the
--- player and they press it. It lives inside the window rather than on an action bar
--- so the gamepad cursor has a normal piece of UI to land on, and because it costs no
--- bar slot.
---
--- SecureActionButtonTemplate for the secure path, worn as our button (WC.Style.Button).
--- Macro text is the limit of what it can do, which is also the
--- limit of what the player could type -- it grants no power they lacked.
-local function buildActionButton()
-	local frame = logFrame()
-	if not actionButton then
-		local made, button = pcall(WC.Style.Button, frame, BUTTON, "SecureActionButtonTemplate")
-		if not made or not button then
-			return "could not build the button: " .. tostring(button)
-		end
-		actionButton = button
-		-- the conversation list's own cell for it, above the list's foot
-		local function place(b)
-			local slot = frame.convOfferSlot
-			b:SetParent(frame)
-			b:ClearAllPoints()
-			b:SetAllPoints(slot)
-			b:SetFrameLevel(slot:GetFrameLevel() + 4)
-		end
-		place(actionButton)
-		WC.Companion.stow(actionButton, place)
-		-- it acts as it is let go, and looks pressed while held: both edges
-		-- come in, and with useOnKeyDown off a key's macro runs on the up edge
-		-- alone (SecureActionButton_OnClick; the ActionButtonUseKeyDown setting
-		-- would run it going down)
-		actionButton:SetAttribute("type", "macro")
-		actionButton:SetAttribute("useOnKeyDown", false)
-		actionButton:RegisterForClicks("AnyDown", "AnyUp")
-		actionButton:SetScript("PreClick", function(self, _, down) self:SetHeld(down) end)
-
-		-- the cursor can land on it, and goes to it when the window takes focus
-		WC.MarkFocusable(actionButton)
-		WC.SetFocusButton(frame, actionButton)
-		WC.CrossPress(actionButton)
-		-- a press uses one of the offer's presses; the last one ends it (left
-		-- 0: it lasts until the next offer replaces it)
-		actionButton:SetScript("PostClick", function(self, _, down)
-			if down then return end
-			local held = self.slot and offers[self.slot]
-			if held and held.left ~= 0 then
-				held.left = (held.left or 1) - 1
-				if held.left <= 0 then
-					offers[self.slot] = nil
-					self.slot = nil
-				end
-			end
-			WC.AfterCombat(showOffer)
-		end)
+-- no size and no art; outside the window, so the window stays unprotected
+local key = CreateFrame("Button", BUTTON, UIParent, "SecureActionButtonTemplate")
+key:SetAttribute("type", "macro")
+-- it acts as the key is let go: with useOnKeyDown off a key's macro runs on the
+-- up edge alone (SecureActionButton_OnClick)
+key:SetAttribute("useOnKeyDown", false)
+key:RegisterForClicks("AnyDown", "AnyUp")
+-- a press uses one of the offer's presses; the last one ends it (left 0: it
+-- lasts until the next offer replaces it)
+key:SetScript("PostClick", function(self, _, down)
+	if down then return end
+	local held = self.slot and offers[self.slot]
+	if held and held.left ~= 0 then
+		held.left = (held.left or 1) - 1
+		if held.left <= 0 then offers[self.slot] = nil end
 	end
-	return frame
-end
+	WC.AfterCombat(showOffer)
+end)
 
 -- an offer's label, with the presses it has left when more than one
 local function labelOf(held)
@@ -84,50 +43,23 @@ local function labelOf(held)
 	return left > 1 and ("%s  x%d"):format(held.label, left) or held.label
 end
 
--- The view's offer on the button, or the button away when it has none or
--- another tab than Chat is up. In a fight only the label follows the view.
+-- the key holds the offer of the conversation in view
 showOffer = function()
-	local view = WowCompanion_ViewSlot()
-	local frame = logFrame()
 	if InCombatLockdown() then
-		if actionButton and actionButton.slot and offers[actionButton.slot] then
-			local held = offers[actionButton.slot]
-			actionButton:SetFitted(actionButton.slot == view and labelOf(held)
-				or (WC.Conversations.Label(actionButton.slot) .. ": " .. labelOf(held)))
-		end
+		WC.AfterCombat(showOffer)
 		return "in combat"
 	end
-	-- it belongs to the Chat tab: another tab takes it away, Chat brings it back
-	-- (followed from the first call, so an offer that came on another tab shows)
-	if frame and frame.SelectTab and not frame.offerFollowsTabs then
-		frame.offerFollowsTabs = true
-		hooksecurefunc(frame, "SelectTab", function() showOffer() end)
-	end
+	local view = WowCompanion_ViewSlot()
 	local held = offers[view]
-	if not held or (frame and (frame.currentTab or 1) ~= 1) then
-		if actionButton then
-			actionButton.slot = nil
-			actionButton:Hide()
-			if frame and frame.ConvLayout then frame.ConvLayout(false) end
-		end
-		return "nothing"
-	end
-	buildActionButton()
-	if not actionButton then return "nothing" end
-	actionButton.slot = view
-	actionButton:SetAttribute("macrotext", held.macro)
-	actionButton:SetFitted(labelOf(held))
-	actionButton:Show()
-	if frame and frame.ConvLayout then frame.ConvLayout(true) end
-	return "shown"
+	key.slot = held and view or nil
+	key:SetAttribute("macrotext", held and held.macro or nil)
+	return held and "shown" or "nothing"
 end
 
 -- times: the presses it lasts (1 when not given), 0 until the next offer
 local offer
 offer = function(label, macro, slot, times)
 	slot = slot or WC.Link.Current() or WowCompanion_ViewSlot()
-	-- attributes on a secure frame cannot be set in combat: an offer that comes
-	-- in a fight waits for its end
 	if InCombatLockdown() then
 		WC.AfterCombat(function() offer(label, macro, slot, times) end)
 		return "waiting for the fight to end"
@@ -136,29 +68,18 @@ offer = function(label, macro, slot, times)
 	local bound = showOffer()
 	-- show the macro, not just the label: the player is the one authorising this, and
 	-- "Do it" tells them nothing about what they would be running
-	remember("claude", ("button |cffffffff%s|r runs |cff9ad5ff%s|r — it is in the window")
-		:format(label, macro), nil, slot)
-	toast(("|cffffd100%s|r  has a button for you: |cffffffff%s|r")
-		:format(WC.Conversations.Label(slot), label), 0.8, 0.8, 0.8, 30)
+	local l3 = WowCompanion_Glyph("PADLSTICK")
+	remember("claude", ("%s |cffffffff%s|r runs |cff9ad5ff%s|r"):format(l3, label, macro), nil, slot)
+	toast(("|cffffd100%s|r  offers %s |cffffffff%s|r")
+		:format(WC.Conversations.Label(slot), l3, label), 0.8, 0.8, 0.8, 30)
 	return ("offering %q which runs %q, %s"):format(label, macro, bound)
 end
 
--- A reload clears taint, flushes SavedVariables and resets the slot cursor. We
--- cannot do it ourselves: ReloadUI wraps a protected call, and asking from insecure
--- code comes back as "WowCompanion called Reload()".
---
--- A real button press is a hardware event, and that is the one path the client
--- trusts. So build a secure button on the fly, point it at a macro, and let the
--- player press it: the click runs through the secure path, taints nothing, and is
--- never blocked. Anything expressible as a macro can go through here.
+-- ReloadUI is protected, so a reload is an offer like any other.
 local handlers = {}
 function handlers.reload(inbox)
 	return offer("Reload UI", "/reload", inbox and inbox.slot)
 end
-
--- Whatever the helper asks for, as a button the player presses. The macro text is
--- the limit of what this can do, which is also the limit of what the player could
--- type themselves -- so it grants no power they did not already have.
 function handlers.press(inbox)
 	return offer(inbox.label or "Do it", inbox.macro or "", inbox.slot, inbox.times)
 end
@@ -180,28 +101,11 @@ login:SetScript("OnEvent", function()
 	WC.AfterCombat(showOffer)
 end)
 
--- R3 with a conversation's chord held picks that conversation, as minus does
--- to talk to it; R3 alone is Main. From any tab: it brings up Chat (Jobs.lua
--- binds it while the window has focus)
-local pick = CreateFrame("Button", "WCConversationPick", UIParent)
-pick:SetScript("OnClick", function()
-	local slot = WowCompanion_PadSlot()
-	for _, known in ipairs(WC.Conversations.list) do
-		if known == slot then
-			local frame = logFrame()
-			if frame and frame.SelectTab and (frame.currentTab or 1) ~= 1 then frame.SelectTab(1) end
-			WowCompanion_SetConversation(slot)
-			return
-		end
-	end
-end)
-
 WC.Offer = {
 	BUTTON = BUTTON,
-	PICK = "WCConversationPick",
 	Show = showOffer,
-	-- the label of the offer on the button while it waits for a press, or nil
 	Waiting = function()
-		return actionButton and actionButton:IsVisible() and actionButton.slot and actionButton:GetText() or nil
+		local held = key.slot and offers[key.slot]
+		return held and labelOf(held) or nil
 	end,
 }

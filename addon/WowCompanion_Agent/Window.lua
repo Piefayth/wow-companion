@@ -6,10 +6,7 @@ local function newTranscript(...) return WC.Transcript.newTranscript(...) end
 
 -- Tabs on the top edge, slate plaques rising from under the window's top rim
 -- (PanelTopTabButtonTemplate, PanelTemplates_SetTab, as the macro frame's).
--- Top, not side: the conversation list is already a column of choices on the
--- right, and side tabs beside it read as tabs on tabs. Picked with the
--- controller cursor. No shoulder buttons: L1 and R1 are talk-button slots.
--- The tabs: the Agent's own three, then one per loaded addon that adds its
+-- L1 and R1 change them (WindowKeys.lua). The tabs: the Agent's own three, then one per loaded addon that adds its
 -- page (WC.Companion.AddTab), so a disabled addon has no tab.
 local TAB_NAMES = { "Chat", "Settings", "Status" }
 local added = {} -- { name, fill } from other addons, in the order they came
@@ -37,10 +34,11 @@ local WELL_TOP = RULE_FOOT + GAP
 local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-3]]
 local PLAQUE_W, PLAQUE_H, PLAQUE_UP = 80, 34, 30
 local IDLE_HEAD, CHOSEN_HEAD = 7, 2
-local TABS_X, STEP = 18, 80
+local TABS_X, STEP = 32, 80
 -- a tab button: the plaque's idle height over the rim, centred on it, as wide
 -- as leaves PanelTemplates_AnchorTabs' 3 between two a STEP apart
 local TAB_W, TAB_H = STEP - 3, PLAQUE_UP - IDLE_HEAD
+local KEY_GAP = 3 -- L1's and R1's glyphs, outside the end tabs
 -- the names: washed bronze, brighter under the cursor, lit when chosen
 local NAME, NAME_HL, NAME_LIT = WC.Style.NAME, WC.Style.NAME_HL, WC.Style.NAME_LIT
 local function nameFont(name, colour)
@@ -259,29 +257,21 @@ local function buildTabs(frame, messages)
 		if since > 1 then since = 0 refreshStatus() end
 	end)
 
-	-- The conversation list's well, on the right, its floor the darker
-	-- slate. Chat tab only.
-	local WELL = 130
-	local made, well = pcall(CreateFrame, "Frame", nil, frame, "InsetFrameTemplate")
-	if not made or not well then well = CreateFrame("Frame", nil, frame) end
-	dress(well, "Inset", INSET, INSET)
+	-- The conversations' tabs, a strip standing on the chat's border, no well
+	-- of its own. Chat tab only.
+	local well = CreateFrame("Frame", nil, frame)
+	well:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
 	well:SetPoint("TOPRIGHT", -(RIM + GAP), -WELL_TOP)
-	well:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
-	well:SetWidth(WELL)
-	local back = well:CreateTexture(nil, "BACKGROUND", nil, 1)
-	WC.Style.Stone(back, "you")
-	back:SetPoint("TOPLEFT", FLOOR, -FLOOR)
-	back:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
+	well:SetHeight(WC.ConvLooks.HEIGHT)
 	frame.chatParts = frame.chatParts or {}
 	table.insert(frame.chatParts, well)
-	-- The transcript sits in a well of its own, an inset like the conversation
-	-- list's, with its scroll arrows inside it; the raised frame around them
-	-- keeps only the waiting line.
+	-- The transcript sits in a well of its own under them, with its scroll
+	-- arrows inside it; the raised frame around them keeps only the waiting line.
 	local madeChat, chatWell = pcall(CreateFrame, "Frame", nil, frame, "InsetFrameTemplate")
 	if not madeChat or not chatWell then chatWell = CreateFrame("Frame", nil, frame) end
 	dress(chatWell, "Inset", INSET, INSET)
-	chatWell:SetPoint("TOPLEFT", RIM + GAP, -WELL_TOP)
-	chatWell:SetPoint("BOTTOMRIGHT", well, "BOTTOMLEFT", -GAP, 0)
+	chatWell:SetPoint("TOPLEFT", well, "BOTTOMLEFT")
+	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
 	table.insert(frame.chatParts, chatWell)
 	-- The chat well's geometry, in one place (docs/ui-layout.md): inside the
 	-- inset's border (EDGE, its whole carved wall: the text clips there and
@@ -303,7 +293,10 @@ local function buildTabs(frame, messages)
 	messages.content:SetFrameLevel(level + 2)
 	local column, up, down = WC.ScrollBar.Build(chatWell, messages.scroll, EDGE, level)
 	for _, part in ipairs({ column, up, down }) do table.insert(frame.chatParts, part) end
-	-- the conversation list in its well (ConvList.lua)
+	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
+	WC.MarkIgnored(up)
+	WC.MarkIgnored(down)
+	-- the conversations in their well (ConvList.lua)
 	WC.Companion.ConvList(frame, well)
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
@@ -335,8 +328,8 @@ local function buildTabs(frame, messages)
 	local madePage, pageWell = pcall(CreateFrame, "Frame", nil, frame, "InsetFrameTemplate")
 	if not madePage or not pageWell then pageWell = CreateFrame("Frame", nil, frame) end
 	dress(pageWell, "Inset", INSET, INSET)
-	pageWell:SetPoint("TOPLEFT", chatWell, "TOPLEFT")
-	pageWell:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT")
+	pageWell:SetPoint("TOPLEFT", well, "TOPLEFT")
+	pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
 	pageWell:Hide()
 	local function place(p)
 		p:SetParent(pageWell)
@@ -404,6 +397,10 @@ local function buildTabs(frame, messages)
 		names[i] = name
 		tab:SetID(i)
 		tab:SetText(name)
+		-- L1 outside the first tab, R1 outside whichever is last (SelectTab)
+		if i == 1 then WC.Window.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
+		tab.keyNext = WC.Window.KeyGlyph(tab, "PADRSHOULDER")
+		tab.keyNext:SetPoint("LEFT", tab, "RIGHT", KEY_GAP, 0)
 		-- the rest follow the first, put by PanelTemplates_AnchorTabs
 		if i == 1 then tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", TABS_X + (PLAQUE_W - TAB_W) / 2, 0) end
 		tab:SetScript("OnClick", function(self) frame.SelectTab(self:GetID()) end)
@@ -437,6 +434,7 @@ local function buildTabs(frame, messages)
 			-- centred in the plaque's face over the rim
 			tab:SetDisabledFontObject(TAB_FONT_LIT)
 			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, chosen and (IDLE_HEAD - CHOSEN_HEAD) / 2 or 0)
+			tab.keyNext:SetShown(i == #frame.Tabs)
 		end
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
 		local chat = id == 1
@@ -448,9 +446,8 @@ local function buildTabs(frame, messages)
 		for i, p in pairs(pages) do p:SetShown(i == id) end
 		frame.placeLip()
 	end
+	frame.pages = pages
 	frame.SelectTab(1)
-	-- Tabs are picked with the controller cursor; L1 and R1 are talk-button
-	-- slots, so the window binds nothing.
 end
 
 -- The conversation window. Chat lines scroll away and cannot be scrolled back

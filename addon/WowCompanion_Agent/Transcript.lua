@@ -163,15 +163,9 @@ local function openColour(open, word)
 	end
 	return open
 end
--- the link the controller's cursor is on, and its menu (triangle, bound by
--- Jobs.lua like the conversation rows'): the window's own menu (ConvMenu.lua;
--- Blizzard's, opened from our code, never took the pad's cursor)
+-- the links in view, for the window's menu (ConvMenu.lua): the d-pad scrolls
+-- the chat, so the cursor never stops on them
 local linkButtons = {}
-local function linkUnderCursor()
-	for _, b in ipairs(linkButtons) do
-		if b.link and b:IsVisible() and b:IsHighlightLocked() then return b end
-	end
-end
 local function chatLink(b)
 	local kind, id = b.link:match("^(%a+):(%d+)$")
 	id = tonumber(id)
@@ -179,11 +173,7 @@ local function chatLink(b)
 	if kind == "item" then return select(2, C_Item.GetItemInfo(id)) end
 	if kind == "quest" and GetQuestLink then return GetQuestLink(id) end
 end
-local more = CreateFrame("Button", "WCLinkMore", UIParent)
-more:RegisterForClicks("AnyDown")
-more:SetScript("OnClick", function()
-	local b = linkUnderCursor()
-	if not b then return end
+local function linkMenu(b)
 	local list = { { "Link in chat", function()
 		local link = chatLink(b)
 		if link then WC.Chat.Line(link)
@@ -192,8 +182,23 @@ more:SetScript("OnClick", function()
 	if b.kind == "item" then
 		list[2] = { "Open in the item viewer", function() WowCompanion_ShowItem(b.link) end }
 	end
-	WC.ConvMenu.Show(list, b)
-end)
+	WC.ConvMenu.Show(list, WC.Companion.window().chatWell)
+end
+local function linksInView(scroll)
+	local top, bottom = scroll:GetTop(), scroll:GetBottom()
+	local shown, seen, out = {}, {}, {}
+	for _, b in ipairs(linkButtons) do
+		if b.link and b:IsVisible() and b:GetTop() <= top and b:GetBottom() >= bottom then shown[#shown + 1] = b end
+	end
+	table.sort(shown, function(a, b) return a:GetTop() > b:GetTop() end)
+	for _, b in ipairs(shown) do
+		if not seen[b.link] then
+			seen[b.link] = true
+			out[#out + 1] = { b.label, function() linkMenu(b) end }
+		end
+	end
+	return out
+end
 local function linkButton(t)
 	return take(t.pool.link, function()
 		local b = WC.ChildFrame("Button", t.content)
@@ -208,7 +213,7 @@ local function linkButton(t)
 		b:SetScript("OnClick", function(self)
 			if self.kind == "item" and self.link then WowCompanion_ShowItem(self.link) end
 		end)
-		WC.MarkFocusable(b)
+		WC.MarkIgnored(b)
 		return b
 	end)
 end
@@ -371,7 +376,7 @@ function Transcript:Flow(row, y, width)
 		end
 		for _, l in ipairs(line.links) do
 			local b = linkButton(self)
-			b.link, b.kind = l.word.link, l.word.kind
+			b.link, b.kind, b.label = l.word.link, l.word.kind, l.word.text
 			b:SetSize(math.max(l.w, 8), lineHeight + 2)
 			b:SetPoint("TOPLEFT", self.content, "TOPLEFT", x0 + l.x, -top + 1)
 			row.links[#row.links + 1] = b
@@ -647,4 +652,4 @@ WC.Transcript.turnBand = turnBand
 WC.Transcript.ownBand = ownBand
 WC.Transcript.TURN_GAP = TURN_GAP
 WC.Transcript.markRow = markRow
-WC.Transcript.LinkUnderCursor = linkUnderCursor
+WC.Transcript.LinksInView = linksInView

@@ -18,6 +18,7 @@ Transcript.lua
 JobsModel.lua
 Jobs.lua
 ConvMenu.lua
+WindowKeys.lua
 Chords.lua
 Export.lua
 FocusLog.lua
