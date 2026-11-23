@@ -31,19 +31,13 @@ on one file is how replies got lost.
 
 - **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
 
-- **The chord bars as a standalone addon** (the player, 2026-11-23: "probably the
-  most unique + useful thing we have made by a mile"; it should feel like a normal
-  addon, unlike ControllerForever, which replaces Blizzard's controller layer).
-  Nothing from WoW Companion; settings on one page in Blizzard's Options > AddOns:
-  each chord bar on or off, the crossed chords L1+R2 and R1+L2 as two more bars,
-  "use my action pages 2-3 for them" (page 2 is 209-236, ours sit at 213-228;
-  page 3, 237-264, is free), and extra buttons: entries in Blizzard's Keybindings
-  screen the player binds to any key, each casting its own slot, filled with
-  Blizzard's bar editor. Our L3 takeover goes (most players' L3 is auto run).
-  First: measure the crossed chords out of combat with a probe while the player
-  holds them (the player: later). Then a proposal, then the build, after the
-  in-game agent has committed its ChordBars.lua work. The name is open (maybe a
-  suite with the keyboard and wheels).
+- **Crossed chords in Chord Bars** (the player, 2026-11-23): L1+R2 and R1+L2 as
+  two more bars, with a setting "use my action pages 2-3 for them" (page 2 is
+  209-236, all ours now; page 3, 237-264, is free). First measure them out of
+  combat with a probe while the player holds them (the player: later). Chord Bars
+  itself (addon/ChordBars) is built: it should feel like a normal addon, unlike
+  ControllerForever, which replaces Blizzard's controller layer. Its name is open
+  (maybe a suite with the keyboard and wheels).
 
 ## Later
 

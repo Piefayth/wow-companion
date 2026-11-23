@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Chord Bars
+## Notes: More controller bars on Blizzard's own: L1+L2 and R1+R2 each give eight more buttons, and extra buttons bind to any key. Options > AddOns > Chord Bars.
+## SavedVariablesPerCharacter: ChordBarsDB
+## IconTexture: Interface\Icons\INV_Gizmo_02
+
+Shared.lua
+Settings.lua
+Bars.lua
+Extras.lua

@@ -1,16 +1,19 @@
 # Our own chords beside Blizzard's controller UI
 
-Status (2026-11-20): built, `addon/WowCompanion/ChordBars.lua`. L1+L2 and R1+R2 cast
-in either order, on bars of their own beneath Blizzard's; the player confirmed them
-out of combat. A full fight on the latest build is still unmeasured. L3 is a
-one-button bar of the same kind (slot 229), holding the Forms wheel.
+Status (2026-11-23): its own addon, `addon/ChordBars` (the player: "probably the
+most unique + useful thing we have made by a mile"; it should feel like a normal
+addon). L1+L2 and R1+R2 cast in either order, on bars of their own beneath
+Blizzard's, each switched on its page in Options > AddOns. L3 is no longer taken:
+eight extra buttons (229-236) are entries in Blizzard's Keybindings screen, bound
+to any key, L3 included. A full fight is still unmeasured. Next: the crossed chords
+L1+R2 and R1+L2 (docs/PLAN.md).
 
 ## The panels' slots and firing
 
 - **Storage is Blizzard's own page 2**, empty on this character: top 209-212, left
   213-220, right 221-228, bottom 229-236
   (`GetGamepadStorageSlotIndexFromPageAndPageUnitSlotID`). L1+L2 = 213-220, R1+R2 =
-  221-228, L3 = 229: real action slots, which Blizzard's own bar editor can fill on
+  221-228, the extra buttons 229-236: real action slots, which Blizzard's own bar editor can fill on
   page 2.
 - **Firing:** while the friendly or hostile bar is shown, a secure child binds the
   eight keys to a router (`SetBindingClick`, non-priority). The router asks whether
@@ -25,7 +28,7 @@ the button is shown. `RegisterStateDriver(button, 'visibility', 'hide')` removed
 it (measured out of combat in Cat Form, 2026-11-20): no flyout in either order, L2's
 bar and the menus' focus cycle as usual. Blizzard's `UpdateVisibility` can show it
 again on `LEARNED_SPELL_IN_SKILL_LINE` and `SPELL_FLYOUT_UPDATE`, and the driver
-only acts when its value changes: unmeasured. Forms live on our wheel, on L3.
+only acts when its value changes: unmeasured. Forms live on our wheel, on an extra button bound to L3.
 
 Measured with the flyout hidden: the friendly bar is shown whenever L1 is held,
 alone or with L2, in either order, so it can tell L2 from L1+L2. `IsShiftKeyDown`

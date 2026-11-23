@@ -5,7 +5,8 @@ Every layout is derived from these and checked against them before it is sent.
 1. Every castable spell has a home (bar, wheel or macro), except ones the player
    drops: Attack, Cultivation.
 2. No duplicates: a spell lives in exactly one place.
-3. Forms come from our own four-way Forms wheel on the L3 button (229):
+3. Forms come from our own four-way Forms wheel on Chord Bars' Extra button 1 (229),
+   bound to L3:
    up Travel/Aquatic (by swimming), right Cat, down Bear. No Caster slot: recasting
    the form (the wheel's button again) leaves it. Blizzard's forms flyout stays
    gone; never offer it back.

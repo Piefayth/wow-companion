@@ -1,0 +1,10 @@
+<Bindings>
+	<Binding name="CLICK ChordBarsExtra1:LeftButton" category="Chord Bars"/>
+	<Binding name="CLICK ChordBarsExtra2:LeftButton" category="Chord Bars"/>
+	<Binding name="CLICK ChordBarsExtra3:LeftButton" category="Chord Bars"/>
+	<Binding name="CLICK ChordBarsExtra4:LeftButton" category="Chord Bars"/>
+	<Binding name="CLICK ChordBarsExtra5:LeftButton" category="Chord Bars"/>
+	<Binding name="CLICK ChordBarsExtra6:LeftButton" category="Chord Bars"/>
+	<Binding name="CLICK ChordBarsExtra7:LeftButton" category="Chord Bars"/>
+	<Binding name="CLICK ChordBarsExtra8:LeftButton" category="Chord Bars"/>
+</Bindings>
