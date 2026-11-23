@@ -214,6 +214,9 @@ Tests: `cargo test --workspace`.
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
+  The archived auction house scans are read offline by `python -I tools/market.py`
+  (`sales`, `gaps`): what left each house between its last two scans, and stackable
+  goods selling at different prices on the two faction houses.
 - The conversation survives restarts (`%LOCALAPPDATA%\wow-companion\thread.txt`;
   delete it to start fresh). The agent's rules are `agent/rules.md` (and
   `agent/quick.md` for Quick), read by the CLI at every request
