@@ -821,3 +821,13 @@ The longest replays waited on web pages: a hung site took the full 60 s WebFetch
 timeout, twice, 120 s of a 208 s answer. WebFetch has no setting for it, so a
 hook (`hook fetch`, src/hook.rs) asks the site for a first byte first and refuses
 the fetch when none comes in 10 s.
+
+## HDR video (2026-11-18, 2026-11-23)
+
+Recording the desktop with HDR on never came out right. ddagrab's 8-bit output is
+blown out (whites about 3x). Its 16-bit output is correct, but ffmpeg (7 and 9.0)
+clips it at 1.0 before it can be scaled down, so the picture is flat and grey; the
+10-bit path was already clipped too. CPU correction also ran at only 17 fps in 4K.
+What works: Windows HDR off while recording (`DisplayConfigSetDeviceInfo`, advanced
+colour state), plain ddagrab, HDR back on after. `tools/record.ps1` does this, and
+a hidden copy of it restores HDR when ffmpeg ends, however it ends.
