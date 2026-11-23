@@ -31,6 +31,15 @@ on one file is how replies got lost.
 
 - **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
 
+- **Wheels as their own addon** (the player, 2026-11-23), the same niche as Chord
+  Bars. One entry in Blizzard's Keybindings, "Place on a wheel", replaces the
+  Companion button's tap (WowCompanion_Wheel/Tap.lua); placing onto an empty bar
+  slot makes a new wheel there (the player: "making the wheel is the act of
+  assigning to an empty bar"), placing onto a wheel adds to it as now. The ring
+  (Core's Ring.lua: look, stick aim, camera hold) moves into the addon, and the
+  chat wheel builds on it instead of keeping a copy. Agents still fill wheels
+  through its API.
+
 - **Crossed chords in Chord Bars** (the player, 2026-11-23): L1+R2 and R1+L2 as
   two more bars, with a setting "use my action pages 2-3 for them" (page 2 is
   209-236, all ours now; page 3, 237-264, is free). First measure them out of
