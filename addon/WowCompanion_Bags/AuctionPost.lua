@@ -26,7 +26,6 @@ local posted = {} -- kind -> true: a non-commodity listed this visit
 
 local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, math.floor(c))) end
 WC.AuctionMoney = money
-function WC.AuctionOpen() return open end
 
 local events = CreateFrame("Frame")
 for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_AUCTION_CREATED",
