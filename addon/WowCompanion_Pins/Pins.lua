@@ -11,8 +11,7 @@ WCPins = WCPins or {}
 WC.Pins = WCPins
 WC.Saved("WowCompanion_Pins", "WowCompanionPinsDB")
 do
-	-- Agent pins: dots and areas on the minimap at coordinates from the
-	-- conversation. How it works and what went wrong: docs/api-useful.md, "Minimap pins".
+	-- How it works and what went wrong: docs/api-useful.md, "Minimap pins".
 	local layer, pool = nil, {}
 	local function makeLayer()
 		if layer or not Minimap then return layer end

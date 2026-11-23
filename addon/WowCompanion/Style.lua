@@ -530,9 +530,10 @@ end
 -- (RAISED): a faint lit line along its top and left, a dark one along its
 -- right and bottom closing it there (the player's pick, 2026-11-13), and a
 -- shadow cast down onto what it lies on; chosen, the light stone, the same.
--- WC.Style.List(content): list:Row(i) the i-th row, made once
--- (row:SetLines(name, detail), row:SetChosen(on), row.face for the caller's
--- own marks); list:Lay(n, y, gap, room) stacks rows 1..n across content from
+-- WC.Style.List(content, onEnter, onPress): list:Row(i) the i-th row, made once
+-- (row:SetLines(name, detail), row:SetChosen(on), row.face for the caller's own
+-- marks, row.entry what onEnter and onPress are given, onEnter again on a press
+-- without onPress); list:Lay(n, y, gap, room) stacks rows 1..n across content from
 -- y down, gap apart (room[i], when given, more above row i: a section's
 -- heading), hides the rest and returns the y under them.
 local LIST_ITEM_VERSION = 1 -- make_listitem_art.py's VERSION

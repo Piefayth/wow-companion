@@ -75,9 +75,10 @@ local function objectiveLine(e)
 	return ""
 end
 -- the facts about getting there, as categories (not a list item, no commas):
--- one row of fixed columns under the objective, each a small flat glyph of Blizzard's own and its value in its colour, so the same
--- fact sits in the same place in every errand. Glyphs are separate textures
--- centred on the text, not inline markup (which sat off the baseline).
+-- one row of fixed columns under the objective, each a small flat glyph of
+-- Blizzard's own and its value in its colour, so the same fact sits in the same
+-- place in every errand. Glyphs are separate textures centred on the text, not
+-- inline markup (which sat off the baseline).
 local FACT_GLYPHS = {
 	where = "Waypoint-MapPin-Untracked", -- the title pin's quiet twin: same family, full size (the minimap one drew half as big as the clock)
 	time = "auctionhouse-icon-clock",

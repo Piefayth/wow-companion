@@ -15,7 +15,6 @@ local function say(text)
   WC.Say('bags: ' .. text)
 end
 
--- the slot count of a bag in the bags, from its tooltip ("10 Slot Bag")
 local tip
 -- the tooltip's size line as a pattern, from Blizzard's localized format
 -- ("%d Slot %s"), so it reads in every language
@@ -25,6 +24,7 @@ local function slotsPattern()
   text = text:gsub("\1d", "(%%d+)"):gsub("\1s", ".-")
   return "^" .. text
 end
+-- the slot count of a bag in the bags, from its tooltip ("10 Slot Bag")
 local function sizeOf(bag, slot)
   tip = tip or CreateFrame('GameTooltip', 'WCBagSwapTip', nil, 'GameTooltipTemplate')
   tip:SetOwner(WorldFrame, 'ANCHOR_NONE')

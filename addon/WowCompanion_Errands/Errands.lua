@@ -1,8 +1,7 @@
--- Errands (design:
--- docs/proposals/capabilities-errands.md): a to-do list the player and every
--- conversation share, per character, in WowCompanionErrandsDB. Our own feature;
--- around it, it uses capabilities, each optional: pins (where), nav (take me
--- there), itemSource (where to get it), price (what it is worth).
+-- Errands (design: docs/proposals/capabilities-errands.md): a to-do list the
+-- player and every conversation share, per character, in WowCompanionErrandsDB.
+-- It uses capabilities, each optional: pins (where), nav (take me there),
+-- itemSource (where to get it), price (what it is worth).
 --
 -- Every errand completes itself: Add refuses one without a `done` condition from
 -- the kinds below, each checked here, and refuses one already true. Adding,
