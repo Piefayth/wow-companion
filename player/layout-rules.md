@@ -85,3 +85,7 @@ Every layout is derived from these and checked against them before it is sent.
   macro deleted. Guide is the last eight-way wheel.
 - 2026-11-20: World Refresh moved to the third page. A wheel button shows and uses a default until one is picked: the form you are in, else Forms Cat, Buffs Mark of the Wild, Camp campfire, others their first slot.
 - 2026-11-21: Feral Charge on R1+R2 circle (227), macro Charge: cat and bear charge, caster shifts to Bear first. Cat R2 right (267) and bear R2 triangle (286) emptied.
+- 2026-11-22: Veteran Adventurer's Loyal Companion on the Switch pad's RSL rail button (PADPADDLE4, measured), through macro Mount, module ExtraButtons.
+- 2026-11-23: Captions macro on the third page (260): toggles the cast video's captions; the video wheel stays four-way.
+- 2026-11-23: Gear wheel on L1+L2 d-pad up (214), four-way, macro Gear: every item with a Use: effect, worn first, then bags (the `gear` rule).
+- 2026-11-23 (level 44): Healing Touch 9758 (190); Barkskin on R1+R2 triangle (226).
