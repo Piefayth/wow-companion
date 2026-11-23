@@ -10,7 +10,17 @@
 -- Miss; under it on the same diagonal, "no jump" or the degrees that jump did turn.
 -- Combat ends the combo, saying so.
 -- A completed circle is banked: the next may turn either way
--- (left then right is 720, not 0).
+-- (left then right is 720, not 0), measured from where the turn reversed, so
+-- overshooting a circle costs the next nothing.
+-- A Switchback (2026-11-23) is a circle the opposite way to the one before it in
+-- the same jump: right, left, right is Switchback x2.
+-- A Lookback (2026-11-23) is a circle that spends at least half its time within
+-- LOOK_WITHIN of facing opposite where that circle began, named as it closes; a
+-- jump counts them (Lookback x2), and one circle can be a Switchback as well.
+-- Consecutive jumps holding the same trick are Back to Back, on its own line above
+-- the tricks from the moment the second one's is made; a third in a row is Back to
+-- Back x2, and so on, centred over the trick it counts: the longer run of two, the
+-- first done when they tie.
 -- The combo heats up to HOT: its count grows, bumps harder and climbs COMBO_COLORS,
 -- bronze to white gold, its bursts grow, and at HOT it shimmers. The degrees
 -- are never its colours: each circle of the jump makes them bigger, stamps them
@@ -22,10 +32,10 @@
 -- above the Miss that stamps diagonally beneath it ("x15 / Miss / 212°"), on a
 -- frame of its own so jumping again cannot wipe it; the first circle of a new
 -- combo fades it at once. Turning on the ground is free (2026-11-20).
--- Tightness is how fast a jump spins: every scoring jump lands showing its
--- degrees per second in the air and its time,
--- so a short jump and a long one are measured alike (the player). Beating the best ever is "tight!" and a
--- chime.
+-- Every scoring jump lands showing its degrees per second in the air and its
+-- time, so a short jump and a long one are measured alike (the player).
+-- Tight (2026-11-23): the jump's last circle closed within TIGHT seconds of the
+-- landing. It stamps above the combo with a chime and stays until the next circle.
 -- The jump's numbers (f.meter) and the gap's (f.judge, f.line) have a line each, so a
 -- frame-perfect next jump cannot wipe the numbers its landing just showed.
 -- Smoothness is a picture (the player, 2026-11-20): each landing draws the jump,
@@ -40,7 +50,7 @@
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
 local M = WC.Module('SpinTricks')
 -- rules: ok S is our saved settings (WC.Settings), not Blizzard's
-local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0, bestTight = 0 })
+local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0 })
 
 local COMBO_GAP = 0.5
 -- the gap's windows: time on the ground in seconds (DDR's, with Marvelous
@@ -65,6 +75,11 @@ local PACE_OFF = { 1, 0.25, 0.15 }
 local RADIUS = 120 -- how far the readouts stand from the character
 local COMBO_X, COMBO_Y = 215, -40 -- where the degrees meet the combo, directly right of the character
 local MISS_X, MISS_Y = COMBO_X + 10, COMBO_Y + 85 -- the Miss, just above them
+local TRICK_Y = COMBO_Y - 42 -- the top of the trick's name, just under them
+local BACK_H = 30 -- how far Back to Back pushes the tricks down
+local TRICK_SEP = '|cff9a8a6a + |r'
+local LOOK_WITHIN = math.rad(45)
+local TIGHT, TIGHT_Y = 0.05, COMBO_Y + 48 -- seconds before landing that count, and where it stamps
 local SUCK = 0.24 -- seconds for the degrees to fly into the combo
 local BREAK_SWELL, BREAK_FLY = 0.09, 0.16 -- seconds the broken combo swells, then flies to the Miss
 local LOST_RISE, LOST_SIZE = 42, 30 -- the lost count: how far up the Miss's diagonal, its size
@@ -361,7 +376,50 @@ function M:Enable()
 	f.line:ClearAllPoints()
 	f.line:SetPoint('TOP', f.meter, 'BOTTOM', 0, -36)
 	f.line:SetTextColor(0.6, 0.6, 0.6)
-	local air, last, turned, circles = false, nil, 0, 0
+	if not f.trick then
+		f.trick = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		local pop = f:CreateAnimationGroup()
+		local drop = pop:CreateAnimation('Scale')
+		drop:SetTarget(f.trick)
+		drop:SetScaleFrom(1.8, 1.8); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+		f.trickStamp = pop
+	end
+	f.trick:SetFont(f.trick:GetFont(), 26, 'THICKOUTLINE')
+	f.trick:SetTextColor(LIT[1], LIT[2], LIT[3])
+	f.trick:SetJustifyH('LEFT')
+	f.trick:ClearAllPoints()
+	f.trick:SetPoint('TOPLEFT', f, 'CENTER', RADIUS + 5, TRICK_Y) -- grows right, away from the character
+	if not f.back then
+		f.back = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		local pop = f:CreateAnimationGroup()
+		local drop = pop:CreateAnimation('Scale')
+		drop:SetTarget(f.back)
+		drop:SetScaleFrom(1.8, 1.8); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+		f.backStamp = pop
+	end
+	f.back:SetFont(f.trick:GetFont(), 26, 'THICKOUTLINE')
+	f.back:SetTextColor(1, 0.82, 0)
+	if not f.tight then
+		f.tight = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+		local pop = f:CreateAnimationGroup()
+		local drop = pop:CreateAnimation('Scale')
+		drop:SetTarget(f.tight)
+		drop:SetScaleFrom(2.2, 2.2); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+		f.tightStamp = pop
+	end
+	f.tight:SetFont(f.tight:GetFont(), 34, 'THICKOUTLINE')
+	f.tight:SetTextColor(1, 0.82, 0)
+	f.tight:ClearAllPoints()
+	f.tight:SetPoint('CENTER', f, 'CENTER', COMBO_X, TIGHT_Y)
+	local circleAt = 0 -- when this jump's last circle closed
+	-- the circle under way: its running angle and the seconds at each
+	local spinA, spinT = {}, {}
+	-- this jump's tricks, first done first, and how many of each
+	local chain, held = {}, {}
+	local runs = {} -- per trick, how many jumps in a row before this one held it
+	-- the jump's running angle, and its extremes since the last banked circle
+	local air, last, turned, low, high, circles = false, nil, 0, 0, 0, 0
+	local lastDir = nil -- the direction of this jump's last circle
 	local combo, landedAt = 0, nil
 	local takeoff = 0
 	-- circles the combo shows, those landed (some perhaps still on their way into
@@ -447,6 +505,11 @@ function M:Enable()
 		m.clear:Play()
 	end
 
+	local function clearTricks()
+		f.trick:SetText('')
+		f.back:SetText('')
+	end
+
 	-- the combo ends: a Miss stamps, combat says so under the count, which fades
 	local function endCombo(why)
 		if combo >= 2 and combo > S.bestCombo then S.bestCombo = combo end -- rules: ok our settings
@@ -455,7 +518,7 @@ function M:Enable()
 		if f:IsShown() then
 			if why ~= 'combat' then
 				f.combo:SetText(''); f.degs:SetText(''); f.meter:SetText('')
-				f.judge:SetText(''); f.line:SetText(''); f.pace:Hide()
+				f.judge:SetText(''); f.line:SetText(''); clearTricks(); f.tight:SetText(''); f.pace:Hide()
 				local m = f.miss
 				m.why:SetText(why)
 				m.out:Stop(); m.pop:Stop(); m.brk:Stop(); m.clear:Stop()
@@ -476,7 +539,7 @@ function M:Enable()
 			end
 			f.out:Play()
 		end
-		combo, landedAt, fed, banked, tickAt = 0, nil, 0, 0, nil
+		combo, landedAt, fed, banked, tickAt, runs = 0, nil, 0, 0, nil, {}
 	end
 
 	-- what heats with the combo, each frame it shows
@@ -486,10 +549,56 @@ function M:Enable()
 		f.ghost:SetTextColor(degColor(flying, now))
 	end
 
+	-- this jump's tricks in one line under the combo, in the order first done
+	local function showTricks()
+		local line, run, over = '', 0, 0
+		for _, trick in ipairs(chain) do
+			local n = held[trick]
+			local name = trick .. (n > 1 and (' x%d'):format(n) or '')
+			f.trick:SetText(name)
+			local width = f.trick:GetStringWidth()
+			line = line .. (line ~= '' and TRICK_SEP or '') .. name
+			f.trick:SetText(line)
+			if (runs[trick] or 0) > run then
+				run, over = runs[trick], f.trick:GetStringWidth() - width / 2
+			end
+		end
+		f.trick:ClearAllPoints()
+		f.trick:SetPoint('TOPLEFT', f, 'CENTER', RADIUS + 5, TRICK_Y - (run > 0 and BACK_H or 0))
+		f.back:ClearAllPoints()
+		f.back:SetPoint('TOP', f, 'CENTER', RADIUS + 5 + over, TRICK_Y)
+		f.back:SetText(run > 0 and ('Back to Back%s'):format(run > 1 and (' x%d'):format(run) or '') or '')
+		f.trickStamp:Stop(); f.trickStamp:Play()
+		if run > 0 then f.backStamp:Stop(); f.backStamp:Play() end
+	end
+
+	local function did(trick)
+		if not held[trick] then
+			held[trick] = 0
+			chain[#chain + 1] = trick
+		end
+		held[trick] = held[trick] + 1
+	end
+
+	-- did the circle that began at angle `from` spend half its time facing away?
+	-- Its time starts when it last stood at `from`, so a pause before turning is not in it
+	local function lookedBack(from)
+		local first = 1
+		for i = #spinA, 1, -1 do
+			if spinA[i] == from then first = i; break end
+		end
+		local total, away = 0, 0
+		for i = first, #spinA do
+			total = total + spinT[i]
+			if math.abs((spinA[i] - from) % TAU - math.pi) <= LOOK_WITHIN then away = away + spinT[i] end
+		end
+		return total > 0 and away >= total / 2
+	end
+
 	-- a landing: the jump scores, or misses the combo
 	local function land(now)
-		local deg = (circles + math.abs(turned) * STRETCH / TAU) * 360
-		air, turned = false, 0
+		local deg = (circles + (high - low) * STRETCH / TAU) * 360
+		air = false
 		if circles > 0 then
 			local t = now - takeoff
 			-- whatever was still flying has arrived; this jump's degrees take off
@@ -507,18 +616,20 @@ function M:Enable()
 			counters()
 			local rate = math.floor(deg / t + 0.5)
 			drawPace(now)
-			if rate > S.bestTight then
-				S.bestTight = rate -- rules: ok our settings
-				f.meter:SetText(('|cffffd100tight!|r %d°/s  ·  %.2fs'):format(rate, t))
+			f.meter:SetText(('%d°/s  ·  %.2fs'):format(rate, t))
+			if now - circleAt <= TIGHT then
+				f.tight:SetText('Tight!')
+				f.tightStamp:Stop(); f.tightStamp:Play()
 				PlaySound(SOUNDKIT.UI_EPICLOOT_TOAST)
-			else
-				f.meter:SetText(('%d°/s  ·  %.2fs'):format(rate, t))
 			end
 		elseif combo > 0 then
 			endCombo(('%d°'):format(math.floor(deg)))
 		elseif f:IsShown() then
 			f.out:Play()
 		end
+		local before = runs
+		runs = {}
+		for _, trick in ipairs(chain) do runs[trick] = (before[trick] or 0) + 1 end
 	end
 
 	-- the jump key pressed on the ground. A jump taken the frame it lands never
@@ -559,7 +670,7 @@ function M:Enable()
 		end
 		if InCombatLockdown() or IsFlying() or IsSwimming() then
 			if air or combo > 0 then
-				air, last, turned, circles = false, nil, 0, 0
+				air, last, circles = false, nil, 0
 				endCombo('combat')
 			end
 			return
@@ -578,7 +689,9 @@ function M:Enable()
 			local facing = GetPlayerFacing()
 			if not facing then air, last = false, nil; return end
 			if not air then
-				air, last, turned, circles = true, hopLast or facing, 0, 0
+				air, last, turned, low, high, circles = true, hopLast or facing, 0, 0, 0, 0
+				lastDir = nil
+				spinA, spinT, chain, held = {}, {}, {}, {}
 				hopLast = nil
 				-- the gap just left judges the landing before it
 				if landedAt then
@@ -596,13 +709,25 @@ function M:Enable()
 			end
 			local d = facing - last
 			if d > math.pi then d = d - TAU elseif d < -math.pi then d = d + TAU end
-			-- `turned` is the circle under way, signed; a full one is banked
 			turned, last = turned + d, facing
+			low, high = math.min(low, turned), math.max(high, turned)
+			spinA[#spinA + 1], spinT[#spinT + 1] = turned, dt
 			local n = #traceT
 			traceT[n + 1], traceD[n + 1] = now, traceD[n] + math.abs(d) * 360 / TAU
 			local full = TAU / STRETCH
-			while math.abs(turned) >= full do
-				turned = turned - (turned > 0 and full or -full)
+			while high - low >= full do
+				local dir = d > 0 and 1 or -1
+				local looked = lookedBack(dir > 0 and low or high)
+				if dir > 0 then low = low + full else high = high - full end
+				if not lastDir then
+					clearTricks(); f.tight:SetText('')
+				end
+				local switched = lastDir and dir ~= lastDir
+				if switched then did('Switchback') end
+				if looked then did('Lookback') end
+				if switched or looked then showTricks() end
+				lastDir, circleAt = dir, now
+				spinA, spinT = {}, {}
 				circles, combo = circles + 1, combo + 1
 				if combo == 1 then clearMiss() end
 				f.degs:SetFont(f.combo:GetFont(), degSize(circles), 'THICKOUTLINE')
@@ -614,11 +739,11 @@ function M:Enable()
 				degsDrop:SetScaleFrom(degStamp(circles), degStamp(circles))
 				f.degsStamp:Play()
 			end
-			local deg = (circles + math.abs(turned) / full) * 360
+			local deg = (circles + (high - low) / full) * 360
 			if deg >= 15 or combo > 0 then
 				live()
 				if combo == 0 then
-					f.combo:SetText(''); f.degs:SetText(''); f.line:SetText(''); f.meter:SetText(''); f.judge:SetText(''); f.pace:Hide()
+					f.combo:SetText(''); f.degs:SetText(''); f.line:SetText(''); f.meter:SetText(''); f.judge:SetText(''); clearTricks(); f.tight:SetText(''); f.pace:Hide()
 				end
 			end
 		elseif air then
