@@ -15,10 +15,7 @@ price book per house, `PvE Horde` and `PvE Neutral` in the saved variables,
 picked by the auctioneer's faction as the house opens; `Auctionator.Database`
 and every API read are the house the player stands at, else the faction's.
 Unproven until a neutral scan leaves the faction book's day unchanged.
-Patched (2026-11-23, a trial): the 15 minutes between full (replicate) scans
-are kept per house, `TimeOfLastReplicateScan[<faction or Neutral>]` in
-`AUCTIONATOR_SAVEDVARS`, not one time for every house and character
-(Source_ModernAH/FullScan/Mixins/Frame.lua). Whether the server agrees shows
-in the Market save: a second house's scan within 15 minutes with its full count
-of listings. If it comes back empty, the server holds one limit and the patch
-goes.
+The 15 minutes between full (replicate) scans are the server's, across the
+account: tried 2026-11-23 with a per-house timer, a different character's scan
+at another house within 15 minutes got no list and no error, and the scan sat
+at 10% until the house was closed. Auctionator's one timer is right; it stays.
