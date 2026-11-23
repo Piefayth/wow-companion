@@ -48,9 +48,6 @@
 -- A landing is a frame with IsFalling false, or the jump key pressed on the
 -- ground while it never read false (a frame-perfect hop).
 -- Facing comes from GetPlayerFacing (nil in instances: nothing scores there).
-local M = WC.Module('SpinTricks')
--- rules: ok S is our saved settings (WC.Settings), not Blizzard's
-local S = WC.Settings('SpinTricks', { bestSpin = 0, bestCombo = 0 })
 
 local COMBO_GAP = 0.5
 -- the gap's windows: time on the ground in seconds (DDR's, with Marvelous
@@ -94,7 +91,7 @@ local DISC = 'Interface\\CharacterFrame\\TempPortraitAlphaMask'
 local SPARK = 'AftLevelup-WhiteStarBurst'
 local SOUNDS = { 'IG_QUEST_LIST_COMPLETE', 'UI_GARRISON_TOAST_MISSION_COMPLETE', 'UI_ADVENTURES_ADVENTURER_LEVEL_UP' }
 
-local LIT = WowCompanion_Style and WowCompanion_Style.BRONZE_LIT or { 0.95, 0.80, 0.53 }
+local LIT = { 0.95, 0.80, 0.53 }
 local COMBO_COLORS = { LIT, { 1, 0.62, 0.2 }, { 1, 0.84, 0.25 }, { 1, 0.97, 0.82 } }
 local COMBO_SHIMMER = 7 -- radians a second, at HOT
 
@@ -134,128 +131,137 @@ local function degColor(n, now)
 end
 
 -- each piece made once per session, so a new version adds only what it lacks
+-- A thin vine across `owner` (16 high): round ends and a repeating run between,
+-- never snapped to the pixel grid, so its pieces meet without a step.
+local ART = [[Interface\AddOns\SpinTricks\Art\Vine-Thin]]
+local function vine(owner)
+	local function piece(name, w)
+		local t = owner:CreateTexture(nil, 'ARTWORK')
+		t:SetTexelSnappingBias(0)
+		t:SetSnapToPixelGrid(false)
+		t:SetTexture(ART .. name .. '-9', w and 'CLAMP' or 'REPEAT', 'CLAMP')
+		t:SetHeight(16)
+		if w then t:SetWidth(w) end
+		return t
+	end
+	local left, right, mid = piece('Left', 32), piece('Right', 32), piece('Mid')
+	left:SetPoint('LEFT')
+	right:SetPoint('RIGHT')
+	mid:SetPoint('LEFT', left, 'RIGHT')
+	mid:SetPoint('RIGHT', right, 'LEFT')
+	owner:SetScript('OnSizeChanged', function(_, w) mid:SetTexCoord(0, math.max(w - 64, 0) / 64, 0, 1) end)
+end
+
 local function build()
-	local f = WCSpinFrame or CreateFrame('Frame', 'WCSpinFrame', UIParent)
+	local f = CreateFrame('Frame', 'SpinTricksFrame', UIParent)
 	f:SetSize(2 * RADIUS + 12, 2 * RADIUS + 12)
 	f:SetPoint('CENTER', UIParent, 'CENTER', 0, 0)
 	f:SetFrameStrata('HIGH')
-	if not f.combo then
-		f.combo = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		f.line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
-		local out = f:CreateAnimationGroup()
-		local fade = out:CreateAnimation('Alpha')
-		fade:SetFromAlpha(1); fade:SetToAlpha(0); fade:SetStartDelay(2); fade:SetDuration(0.5)
-		out:SetScript('OnFinished', function() f:Hide() end)
-		f.out = out
+	f.combo = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	f.line = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
+	local out = f:CreateAnimationGroup()
+	local fade = out:CreateAnimation('Alpha')
+	fade:SetFromAlpha(1); fade:SetToAlpha(0); fade:SetStartDelay(2); fade:SetDuration(0.5)
+	out:SetScript('OnFinished', function() f:Hide() end)
+	f.out = out
+	-- the spark on the combo
+	f.spark = f:CreateTexture(nil, 'OVERLAY')
+	f.spark:SetAtlas(SPARK)
+	f.spark:SetBlendMode('ADD')
+	f.spark:SetSize(70, 70)
+	f.spark:SetAlpha(0)
+	local burst = f:CreateAnimationGroup()
+	local grow = burst:CreateAnimation('Scale')
+	grow:SetTarget(f.spark)
+	grow:SetScaleFrom(0.3, 0.3); grow:SetScaleTo(1.4, 1.4); grow:SetDuration(0.35); grow:SetSmoothing('OUT')
+	local show = burst:CreateAnimation('Alpha')
+	show:SetTarget(f.spark)
+	show:SetFromAlpha(1); show:SetToAlpha(0); show:SetDuration(0.35)
+	f.burst = burst
+	f.motes, f.spare = {}, {}
+	-- the jump's picture: beads behind a thin vine
+	local p = CreateFrame('Frame', nil, f)
+	p:SetSize(PACE_COLS * PACE_STEP, 2 * PACE_TALL + 2)
+	local rule = CreateFrame('Frame', nil, p)
+	rule:SetPoint('LEFT')
+	rule:SetPoint('RIGHT')
+	rule:SetHeight(16)
+	vine(rule)
+	p.beads = {}
+	for i = 1, PACE_COLS do
+		local b = p:CreateTexture(nil, 'ARTWORK')
+		b:SetTexture(DISC)
+		b:SetWidth(PACE_BEAD)
+		p.beads[i] = b
 	end
-	if not f.spark then
-		-- the spark on the combo
-		f.spark = f:CreateTexture(nil, 'OVERLAY')
-		f.spark:SetAtlas(SPARK)
-		f.spark:SetBlendMode('ADD')
-		f.spark:SetSize(70, 70)
-		f.spark:SetAlpha(0)
-		local burst = f:CreateAnimationGroup()
-		local grow = burst:CreateAnimation('Scale')
-		grow:SetTarget(f.spark)
-		grow:SetScaleFrom(0.3, 0.3); grow:SetScaleTo(1.4, 1.4); grow:SetDuration(0.35); grow:SetSmoothing('OUT')
-		local show = burst:CreateAnimation('Alpha')
-		show:SetTarget(f.spark)
-		show:SetFromAlpha(1); show:SetToAlpha(0); show:SetDuration(0.35)
-		f.burst = burst
-		f.motes, f.spare = {}, {}
-	end
-	if not f.pace then
-		-- the jump's picture: beads behind a thin vine
-		local p = CreateFrame('Frame', nil, f)
-		p:SetSize(PACE_COLS * PACE_STEP, 2 * PACE_TALL + 2)
-		local rule = CreateFrame('Frame', nil, p)
-		rule:SetPoint('LEFT')
-		rule:SetPoint('RIGHT')
-		rule:SetHeight(16)
-		WC.Style.VineLine(rule, 'Thin', false, true, true)
-		p.beads = {}
-		for i = 1, PACE_COLS do
-			local b = p:CreateTexture(nil, 'ARTWORK')
-			b:SetTexture(DISC)
-			b:SetWidth(PACE_BEAD)
-			p.beads[i] = b
-		end
-		p:Hide()
-		f.pace = p
-	end
+	p:Hide()
+	f.pace = p
 	f.pace:ClearAllPoints()
 	f.pace:SetPoint('TOP', f, 'BOTTOM', 0, -DROP)
-	if not f.miss then
-		local m = CreateFrame('Frame', nil, UIParent)
-		m:SetFrameStrata('HIGH')
-		m:SetAllPoints(f)
-		m.stamp = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		m.stamp:SetFont(m.stamp:GetFont(), 46, 'THICKOUTLINE')
-		m.stamp:SetTextColor(MISS[1], MISS[2], MISS[3])
-		m.stamp:SetText('Miss')
-		m.stamp:SetRotation(MISS_TILT)
-		m.why = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
-		m.why:SetFont(m.why:GetFont(), 20, 'OUTLINE')
-		m.why:SetTextColor(MISS[1], MISS[2], MISS[3])
-		m.why:SetRotation(MISS_TILT)
-		m.why:SetPoint('CENTER', m.stamp, 'CENTER', 36 * math.sin(MISS_TILT), -36 * math.cos(MISS_TILT))
-		local pop = m:CreateAnimationGroup()
-		for _, text in ipairs({ m.stamp, m.why }) do
-			local drop = pop:CreateAnimation('Scale')
-			drop:SetTarget(text)
-			drop:SetScaleFrom(2.4, 2.4); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
-		end
-		m.pop = pop
-		local out = m:CreateAnimationGroup()
-		local fade = out:CreateAnimation('Alpha')
-		fade:SetFromAlpha(1); fade:SetToAlpha(0); fade:SetStartDelay(3); fade:SetDuration(0.5)
-		out:SetScript('OnFinished', function() m:Hide() end)
-		m.out = out
-		m:Hide()
-		f.miss = m
+	local m = CreateFrame('Frame', nil, UIParent)
+	m:SetFrameStrata('HIGH')
+	m:SetAllPoints(f)
+	m.stamp = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	m.stamp:SetFont(m.stamp:GetFont(), 46, 'THICKOUTLINE')
+	m.stamp:SetTextColor(MISS[1], MISS[2], MISS[3])
+	m.stamp:SetText('Miss')
+	m.stamp:SetRotation(MISS_TILT)
+	m.why = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
+	m.why:SetFont(m.why:GetFont(), 20, 'OUTLINE')
+	m.why:SetTextColor(MISS[1], MISS[2], MISS[3])
+	m.why:SetRotation(MISS_TILT)
+	m.why:SetPoint('CENTER', m.stamp, 'CENTER', 36 * math.sin(MISS_TILT), -36 * math.cos(MISS_TILT))
+	local pop = m:CreateAnimationGroup()
+	for _, text in ipairs({ m.stamp, m.why }) do
+		local drop = pop:CreateAnimation('Scale')
+		drop:SetTarget(text)
+		drop:SetScaleFrom(2.4, 2.4); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
 	end
+	m.pop = pop
+	local out = m:CreateAnimationGroup()
+	local fade = out:CreateAnimation('Alpha')
+	fade:SetFromAlpha(1); fade:SetToAlpha(0); fade:SetStartDelay(3); fade:SetDuration(0.5)
+	out:SetScript('OnFinished', function() m:Hide() end)
+	m.out = out
+	m:Hide()
+	f.miss = m
 	f.miss.stamp:ClearAllPoints()
 	f.miss.stamp:SetPoint('CENTER', f.miss, 'CENTER', MISS_X, MISS_Y)
-	if not f.miss.broke then
-		-- the combo's count, breaking into the Miss
-		local m = f.miss
-		m.broke = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		m.broke:SetFont(m.broke:GetFont(), 44, 'THICKOUTLINE')
-		m.broke:SetTextColor(MISS[1], MISS[2], MISS[3])
-		m.broke:Hide()
-		local brk = m:CreateAnimationGroup()
-		local swell = brk:CreateAnimation('Scale')
-		swell:SetTarget(m.broke); swell:SetOrder(1)
-		swell:SetScaleFrom(1, 1); swell:SetScaleTo(BREAK_GROW, BREAK_GROW); swell:SetDuration(BREAK_SWELL); swell:SetSmoothing('OUT')
-		local move = brk:CreateAnimation('Translation')
-		move:SetTarget(m.broke); move:SetOrder(2)
-		move:SetDuration(BREAK_FLY); move:SetSmoothing('IN')
-		local tilt = brk:CreateAnimation('Rotation')
-		tilt:SetTarget(m.broke); tilt:SetOrder(2)
-		tilt:SetDegrees(math.deg(MISS_TILT)); tilt:SetDuration(BREAK_FLY); tilt:SetSmoothing('IN')
-		local fade = brk:CreateAnimation('Alpha')
-		fade:SetTarget(m.broke); fade:SetOrder(2)
-		fade:SetFromAlpha(1); fade:SetToAlpha(0.3); fade:SetDuration(BREAK_FLY); fade:SetSmoothing('IN')
-		m.brk, m.brokeMove = brk, move
-	end
-	if not f.miss.lost then
-		-- the count that was lost, above the Miss on its diagonal
-		local m = f.miss
-		m.lost = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		m.lost:SetFont(m.lost:GetFont(), LOST_SIZE, 'THICKOUTLINE')
-		m.lost:SetTextColor(MISS[1], MISS[2], MISS[3])
-		m.lost:SetRotation(MISS_TILT)
-		m.lost:SetPoint('CENTER', m, 'CENTER', LOST_X, LOST_Y)
-		m.lost:Hide()
-		local drop = m.pop:CreateAnimation('Scale')
-		drop:SetTarget(m.lost)
-		drop:SetScaleFrom(1.5, 1.5); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
-		local shrink = m.brk:CreateAnimation('Scale')
-		shrink:SetTarget(m.broke); shrink:SetOrder(2)
-		shrink:SetScaleFrom(1, 1); shrink:SetDuration(BREAK_FLY); shrink:SetSmoothing('IN')
-		m.brokeShrink = shrink
-	end
+	-- the combo's count, breaking into the Miss
+	local m = f.miss
+	m.broke = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	m.broke:SetFont(m.broke:GetFont(), 44, 'THICKOUTLINE')
+	m.broke:SetTextColor(MISS[1], MISS[2], MISS[3])
+	m.broke:Hide()
+	local brk = m:CreateAnimationGroup()
+	local swell = brk:CreateAnimation('Scale')
+	swell:SetTarget(m.broke); swell:SetOrder(1)
+	swell:SetScaleFrom(1, 1); swell:SetScaleTo(BREAK_GROW, BREAK_GROW); swell:SetDuration(BREAK_SWELL); swell:SetSmoothing('OUT')
+	local move = brk:CreateAnimation('Translation')
+	move:SetTarget(m.broke); move:SetOrder(2)
+	move:SetDuration(BREAK_FLY); move:SetSmoothing('IN')
+	local tilt = brk:CreateAnimation('Rotation')
+	tilt:SetTarget(m.broke); tilt:SetOrder(2)
+	tilt:SetDegrees(math.deg(MISS_TILT)); tilt:SetDuration(BREAK_FLY); tilt:SetSmoothing('IN')
+	local fade = brk:CreateAnimation('Alpha')
+	fade:SetTarget(m.broke); fade:SetOrder(2)
+	fade:SetFromAlpha(1); fade:SetToAlpha(0.3); fade:SetDuration(BREAK_FLY); fade:SetSmoothing('IN')
+	m.brk, m.brokeMove = brk, move
+	-- the count that was lost, above the Miss on its diagonal
+	local m = f.miss
+	m.lost = m:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	m.lost:SetFont(m.lost:GetFont(), LOST_SIZE, 'THICKOUTLINE')
+	m.lost:SetTextColor(MISS[1], MISS[2], MISS[3])
+	m.lost:SetRotation(MISS_TILT)
+	m.lost:SetPoint('CENTER', m, 'CENTER', LOST_X, LOST_Y)
+	m.lost:Hide()
+	local drop = m.pop:CreateAnimation('Scale')
+	drop:SetTarget(m.lost)
+	drop:SetScaleFrom(1.5, 1.5); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+	local shrink = m.brk:CreateAnimation('Scale')
+	shrink:SetTarget(m.broke); shrink:SetOrder(2)
+	shrink:SetScaleFrom(1, 1); shrink:SetDuration(BREAK_FLY); shrink:SetSmoothing('IN')
+	m.brokeShrink = shrink
 	f.miss.brk:SetScript('OnFinished', function()
 		local m = f.miss
 		m.broke:Hide()
@@ -265,14 +271,12 @@ local function build()
 		m.pop:Stop(); m.pop:Play()
 		m.out:Play()
 	end)
-	if not f.miss.clear then
-		local m = f.miss
-		local clear = m:CreateAnimationGroup()
-		local fade = clear:CreateAnimation('Alpha')
-		fade:SetToAlpha(0); fade:SetDuration(MISS_CLEAR)
-		clear:SetScript('OnFinished', function() m:Hide() end)
-		m.clear, m.clearFade = clear, fade
-	end
+	local m = f.miss
+	local clear = m:CreateAnimationGroup()
+	local fade = clear:CreateAnimation('Alpha')
+	fade:SetToAlpha(0); fade:SetDuration(MISS_CLEAR)
+	clear:SetScript('OnFinished', function() m:Hide() end)
+	m.clear, m.clearFade = clear, fade
 	f.miss.broke:ClearAllPoints()
 	f.miss.broke:SetPoint('LEFT', f.miss, 'CENTER', COMBO_X + 6, COMBO_Y)
 	f:Hide()
@@ -330,44 +334,38 @@ local function spark(f, combo, circles, x)
 	end
 end
 
-function M:Enable()
+local function enable()
 	local f = build()
 	f.combo:SetFont(f.combo:GetFont(), 44, 'THICKOUTLINE')
 	f.combo:ClearAllPoints()
 	f.combo:SetPoint('LEFT', f, 'CENTER', COMBO_X + 6, COMBO_Y)
-	if not f.comboStep then
-		local step = f:CreateAnimationGroup()
-		local bump = step:CreateAnimation('Scale')
-		bump:SetTarget(f.combo)
-		bump:SetScaleTo(1, 1); bump:SetDuration(0.13); bump:SetSmoothing('OUT')
-		f.comboStep = step
-	end
+	local step = f:CreateAnimationGroup()
+	local bump = step:CreateAnimation('Scale')
+	bump:SetTarget(f.combo)
+	bump:SetScaleTo(1, 1); bump:SetDuration(0.13); bump:SetSmoothing('OUT')
+	f.comboStep = step
 	local comboBump = f.comboStep:GetAnimations()
-	if not f.degs then
-		f.degs = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		local pop = f:CreateAnimationGroup()
-		local drop = pop:CreateAnimation('Scale')
-		drop:SetTarget(f.degs)
-		drop:SetScaleFrom(2.2, 2.2); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
-		f.degsStamp = pop
-	end
+	f.degs = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	local pop = f:CreateAnimationGroup()
+	local drop = pop:CreateAnimation('Scale')
+	drop:SetTarget(f.degs)
+	drop:SetScaleFrom(2.2, 2.2); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+	f.degsStamp = pop
 	local degsDrop = f.degsStamp:GetAnimations()
 	f.degs:SetFont(f.combo:GetFont(), degSize(1), 'THICKOUTLINE')
 	f.degs:ClearAllPoints()
 	f.degs:SetPoint('RIGHT', f, 'CENTER', COMBO_X - 6, COMBO_Y)
 	-- the landed degrees on their way into the combo
-	f.ghost = f.ghost or f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-	f.meter = f.meter or f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
+	f.ghost = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	f.meter = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalLarge')
 	f.meter:ClearAllPoints()
 	f.meter:SetPoint('TOP', f.pace, 'BOTTOM', 0, -2)
-	if not f.judge then
-		f.judge = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		local pop = f:CreateAnimationGroup()
-		local grow = pop:CreateAnimation('Scale')
-		grow:SetTarget(f.judge)
-		grow:SetScaleFrom(1.7, 1.7); grow:SetScaleTo(1, 1); grow:SetDuration(0.12); grow:SetSmoothing('IN')
-		f.judgePop = pop
-	end
+	f.judge = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	local pop = f:CreateAnimationGroup()
+	local grow = pop:CreateAnimation('Scale')
+	grow:SetTarget(f.judge)
+	grow:SetScaleFrom(1.7, 1.7); grow:SetScaleTo(1, 1); grow:SetDuration(0.12); grow:SetSmoothing('IN')
+	f.judgePop = pop
 	f.judge:SetFont(f.judge:GetFont(), 28, 'THICKOUTLINE')
 	f.judge:ClearAllPoints()
 	f.judge:SetPoint('TOP', f.meter, 'BOTTOM', 0, -4)
@@ -376,37 +374,31 @@ function M:Enable()
 	f.line:ClearAllPoints()
 	f.line:SetPoint('TOP', f.meter, 'BOTTOM', 0, -36)
 	f.line:SetTextColor(0.6, 0.6, 0.6)
-	if not f.trick then
-		f.trick = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		local pop = f:CreateAnimationGroup()
-		local drop = pop:CreateAnimation('Scale')
-		drop:SetTarget(f.trick)
-		drop:SetScaleFrom(1.8, 1.8); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
-		f.trickStamp = pop
-	end
+	f.trick = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	local pop = f:CreateAnimationGroup()
+	local drop = pop:CreateAnimation('Scale')
+	drop:SetTarget(f.trick)
+	drop:SetScaleFrom(1.8, 1.8); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+	f.trickStamp = pop
 	f.trick:SetFont(f.trick:GetFont(), 26, 'THICKOUTLINE')
 	f.trick:SetTextColor(LIT[1], LIT[2], LIT[3])
 	f.trick:SetJustifyH('LEFT')
 	f.trick:ClearAllPoints()
 	f.trick:SetPoint('TOPLEFT', f, 'CENTER', RADIUS + 5, TRICK_Y) -- grows right, away from the character
-	if not f.back then
-		f.back = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		local pop = f:CreateAnimationGroup()
-		local drop = pop:CreateAnimation('Scale')
-		drop:SetTarget(f.back)
-		drop:SetScaleFrom(1.8, 1.8); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
-		f.backStamp = pop
-	end
+	f.back = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	local pop = f:CreateAnimationGroup()
+	local drop = pop:CreateAnimation('Scale')
+	drop:SetTarget(f.back)
+	drop:SetScaleFrom(1.8, 1.8); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+	f.backStamp = pop
 	f.back:SetFont(f.trick:GetFont(), 26, 'THICKOUTLINE')
 	f.back:SetTextColor(1, 0.82, 0)
-	if not f.tight then
-		f.tight = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
-		local pop = f:CreateAnimationGroup()
-		local drop = pop:CreateAnimation('Scale')
-		drop:SetTarget(f.tight)
-		drop:SetScaleFrom(2.2, 2.2); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
-		f.tightStamp = pop
-	end
+	f.tight = f:CreateFontString(nil, 'OVERLAY', 'GameFontNormalHuge')
+	local pop = f:CreateAnimationGroup()
+	local drop = pop:CreateAnimation('Scale')
+	drop:SetTarget(f.tight)
+	drop:SetScaleFrom(2.2, 2.2); drop:SetScaleTo(1, 1); drop:SetDuration(0.14); drop:SetSmoothing('IN')
+	f.tightStamp = pop
 	f.tight:SetFont(f.tight:GetFont(), 34, 'THICKOUTLINE')
 	f.tight:SetTextColor(1, 0.82, 0)
 	f.tight:ClearAllPoints()
@@ -512,7 +504,7 @@ function M:Enable()
 
 	-- the combo ends: a Miss stamps, combat says so under the count, which fades
 	local function endCombo(why)
-		if combo >= 2 and combo > S.bestCombo then S.bestCombo = combo end -- rules: ok our settings
+		if combo >= 2 and combo > SpinTricksDB.bestCombo then SpinTricksDB.bestCombo = combo end
 		suckAt = nil
 		f.ghost:SetText('')
 		if f:IsShown() then
@@ -637,13 +629,9 @@ function M:Enable()
 	-- repeated by holding the key calls nothing, and is still not seen: the game
 	-- has no landing event and UnitPosition's height reads 0 (measured 2026-11-21).
 	local hopped, hopLast = false, nil
-	WCSpinHop = function() if not IsFalling() then hopped = true end end
-	if not WCSpinHooked then
-		WCSpinHooked = true
-		hooksecurefunc('JumpOrAscendStart', function() if WCSpinHop then WCSpinHop() end end)
-	end
+	hooksecurefunc('JumpOrAscendStart', function() if not IsFalling() then hopped = true end end)
 
-	local driver = WCSpinTricksDriver or CreateFrame('Frame', 'WCSpinTricksDriver')
+	local driver = CreateFrame('Frame')
 	driver:SetScript('OnUpdate', function(_, dt)
 		local now = GetTime()
 		if suckAt then
@@ -732,7 +720,7 @@ function M:Enable()
 				if combo == 1 then clearMiss() end
 				f.degs:SetFont(f.combo:GetFont(), degSize(circles), 'THICKOUTLINE')
 				counters()
-				if circles > S.bestSpin then S.bestSpin = circles end -- rules: ok our settings
+				if circles > SpinTricksDB.bestSpin then SpinTricksDB.bestSpin = circles end
 				live()
 				sound(circles)
 				f.degsStamp:Stop()
@@ -750,5 +738,12 @@ function M:Enable()
 			land(now)
 		end
 	end)
-	self.driver = driver
 end
+
+local login = CreateFrame('Frame')
+login:RegisterEvent('PLAYER_LOGIN')
+login:SetScript('OnEvent', function()
+	-- the bests, kept across characters
+	SpinTricksDB = SpinTricksDB or { bestSpin = 0, bestCombo = 0 }
+	enable()
+end)

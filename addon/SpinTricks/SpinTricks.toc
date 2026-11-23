@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Spin Tricks
+## Notes: Turning in the air out of combat is scored: circles, combos, Switchbacks, Lookbacks and landings judged like a dance game.
+## SavedVariables: SpinTricksDB
+## IconTexture: Interface\Icons\Ability_Rogue_Sprint
+
+SpinTricks.lua
