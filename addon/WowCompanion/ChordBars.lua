@@ -89,7 +89,7 @@ local function buildKeys(side, bars)
 	watch:SetPoint("CENTER")
 	-- Secure code may anchor only to an explicitly protected frame, and the bar is
 	-- protected only through its buttons: this one marks the bar's centre.
-	local center = CreateFrame("Frame", nil, side.bar, "SecureHandlerBaseTemplate")
+	local center = CreateFrame("Frame", nil, side.face.bar, "SecureHandlerBaseTemplate")
 	center:SetSize(1, 1)
 	center:SetPoint("CENTER")
 	watch:SetFrameRef("center", center)
@@ -113,7 +113,7 @@ local function buildKeys(side, bars)
 		fire:SetAttribute("wc-chord", ("/click %s LeftButton\n/click %s LeftButton 1"):format(CONSUME, cast:GetName()))
 		fire:SetFrameRef("a", bars[side.triggerBars[1]])
 		if side.triggerBars[2] then fire:SetFrameRef("b", bars[side.triggerBars[2]]) end
-		local shown = side.bar.actionButtons[i]
+		local shown = side.face.bar.actionButtons[i]
 		watch:SetFrameRef("button" .. i, shown)
 		watch:SetFrameRef("cover" .. i, buildCover(shown))
 		fire:SetFrameRef("watch", watch)
@@ -152,7 +152,8 @@ local function syncMacros()
 	end
 end
 
-local function place(bars, stick)
+-- frames(side): that side's bars on this page unit
+local function place(bars, stick, frames)
 	local bottom, left = bars.bottomBar, bars.leftBar
 	local _, by = bottom:GetCenter()
 	local _, ly = left:GetCenter()
@@ -165,8 +166,7 @@ local function place(bars, stick)
 	end
 	local y = ly * left:GetEffectiveScale() / scale - by - BELOW_LEFT
 	for _, side in ipairs(SIDES) do
-		put(side.small, side.dir * BESIDE_BOTTOM, y)
-		put(side.bar, side.dir * BESIDE_BOTTOM, y)
+		for _, bar in ipairs(frames(side)) do put(bar, side.dir * BESIDE_BOTTOM, y) end
 	end
 	put(stick, 0, -BELOW_BOTTOM)
 end
@@ -183,8 +183,8 @@ end
 
 -- The template's other seven buttons go under a hidden parent, so nothing of
 -- Blizzard's can show them again.
-local function buildStick(pageUnit)
-	local bar = CreateFrame("Frame", "WCStickBar", pageUnit, "GamepadActionBarTemplate")
+local function stickBar(name, pageUnit)
+	local bar = CreateFrame("Frame", name, pageUnit, "GamepadActionBarTemplate")
 	local shown = bar.actionButtons[STICK_FACE]
 	local unused = CreateFrame("Frame", nil, bar)
 	unused:Hide()
@@ -197,7 +197,12 @@ local function buildStick(pageUnit)
 	bar:CollapseActionButtons()
 	bar:HideButtonIcons()
 	bar:Show()
+	buildPrompt("InputPromptOneIconTemplate", { "PADLSTICK" }, bar, pageUnit)
+	return bar, shown
+end
 
+local function buildStick(pageUnit)
+	local bar, shown = stickBar("WCStickBar", pageUnit)
 	local center = CreateFrame("Frame", nil, bar, "SecureHandlerBaseTemplate")
 	center:SetSize(1, 1)
 	center:SetPoint("CENTER")
@@ -226,16 +231,18 @@ local function buildStick(pageUnit)
 		watch:RunAttribute("wc-press", 1)
 	]])
 	SetOverrideBindingClick(cast, false, "PADLSTICK", "WCStickCast", "LeftButton")
-	buildPrompt("InputPromptOneIconTemplate", { "PADLSTICK" }, bar, pageUnit)
 	return bar
 end
 
-local function isChord(side, bars)
-	if not bars[side.targeting]:IsShown() then return false end
+local function triggerActive(side, bars)
 	for _, key in ipairs(side.triggerBars) do
 		if bars[key]:GetFrameLevel() == ACTIVE_LEVEL then return true end
 	end
 	return false
+end
+
+local function isChord(side, bars)
+	return bars[side.targeting]:IsShown() and triggerActive(side, bars)
 end
 
 -- What each button does between the two layouts.
@@ -297,26 +304,134 @@ local function stopAll(groups)
 	for _, group in ipairs(groups) do group:Stop() end
 end
 
+-- One chord bar on one page unit: both layouts, and what shrinks the trigger's bar.
+local function buildFace(side, unit, smallName, bigName)
+	local face = {
+		small = CreateFrame("Frame", smallName, unit, "GamepadActionBarTemplate"),
+		bar = CreateFrame("Frame", bigName, unit, "GamepadActionBarTemplate"),
+		shrunk = {},
+	}
+	for _, bar in ipairs({ face.small, face.bar }) do
+		for i = 1, 8 do
+			local button = bar.actionButtons[i]
+			button:SetAttribute("action", side.first + i - 1)
+			button:SetID(side.first + i - 1)
+			button:UpdateAction()
+		end
+	end
+	face.small:CollapseActionButtons()
+	face.bar:ExpandActionButtons()
+	face.bar.BackgroundFocus:Show()
+	for _, bar in ipairs({ face.small, face.bar }) do
+		bar:HideButtonIcons()
+		bar:Show()
+	end
+	face.hideSmall, face.hideBig = heldAlpha(face.small, 0), heldAlpha(face.bar, 0)
+	local layout = measure(face.bar, face.small)
+	for _, key in ipairs(side.triggerBars) do face.shrunk[key] = collapsed(unit.actionBars[key], layout) end
+	face.prompt = buildPrompt("InputPromptTwoIconTemplate", side.keys, face.bar, unit)
+	return face
+end
+
+local function showFace(face, held, bars)
+	if held then
+		face.prompt:SetFocused()
+		face.hideBig:Stop()
+		face.hideSmall:Play()
+		for key, groups in pairs(face.shrunk) do
+			if bars[key]:GetFrameLevel() == ACTIVE_LEVEL then playAll(groups) end
+		end
+	else
+		face.prompt:SetPressable()
+		face.hideSmall:Stop()
+		face.hideBig:Play()
+		for _, groups in pairs(face.shrunk) do stopAll(groups) end
+	end
+end
+
 local function show(side, held, bars)
 	if side.held == held then return end
 	side.held = held
 	if held then
 		C_GamepadTargeting.Disable()
-		side.prompt:SetFocused()
-		side.hideBig:Stop()
-		side.hideSmall:Play()
 		playAll(side.unfaded)
-		for key, groups in pairs(side.shrunk) do
-			if bars[key]:GetFrameLevel() == ACTIVE_LEVEL then playAll(groups) end
-		end
 	else
-		side.prompt:SetPressable()
-		side.hideSmall:Stop()
-		side.hideBig:Play()
 		stopAll(side.unfaded)
-		for _, groups in pairs(side.shrunk) do stopAll(groups) end
-		if bars[side.targeting]:IsShown() then C_GamepadTargeting.Enable() end
 	end
+	showFace(side.face, held, bars)
+	if not held and bars[side.targeting]:IsShown() then C_GamepadTargeting.Enable() end
+end
+
+-- Blizzard's bind screen (GamepadActionBarEditFrame) hides the real bars and draws
+-- its own, so ours get a copy on its page unit, which grows as in play. It knows
+-- only its own slots: while it is binding, a chord's press or L3 puts what it holds
+-- in our slot the way it places its own (AssignActionToGamepadStandardSlot).
+-- Its state is only read; it stays open, since closing it from here would taint it.
+local function heldSide(bars)
+	for _, side in ipairs(SIDES) do
+		if IsKeyDown(side.keys[1]) and IsKeyDown(side.keys[2]) and triggerActive(side, bars) then return side end
+	end
+end
+
+local function placeHeld(edit, slot, where)
+	local name = edit.BindingInfoFrame.ActionName:GetText() or "It"
+	ClearCursor()
+	local ok = pcall(edit.pickupFunc, unpack(edit.pickupParams))
+	if not ok or not GetCursorInfo() then
+		ClearCursor()
+		return WC.Say(("Could not pick up %s to bind it."):format(name))
+	end
+	PlaceAction(slot)
+	local replaced = GetCursorInfo() ~= nil
+	ClearCursor()
+	WC.Say(("%s is on %s%s. Circle closes the bind screen."):format(name, where, replaced and ", replacing what was there" or ""))
+end
+
+local function buildBindScreen(edit)
+	local unit = edit.PageUnit
+	local bars = unit.actionBars
+	local stick = stickBar("WCStickBindBar", unit)
+	for _, side in ipairs(SIDES) do
+		side.bindFace = buildFace(side, unit, "WCChordBindRest" .. side.tag, "WCChordBind" .. side.tag)
+		showFace(side.bindFace, false, bars)
+	end
+
+	local index = {}
+	for i, key in ipairs(WC.GamepadBars.KEYS) do index[key] = i end
+	local placed, lit, stickDown = false, nil, false
+	local catch = CreateFrame("Frame", nil, edit)
+	catch:SetSize(1, 1)
+	catch:SetPoint("CENTER")
+	catch:SetFrameStrata("DIALOG")
+	-- Takes the pad only while a whole chord is held and never passes a press on:
+	-- a press handed on from our code would run Blizzard's navigation tainted.
+	catch:SetScript("OnGamePadButtonDown", function(_, key)
+		local i = index[key]
+		if lit and i then
+			placeHeld(edit, lit.first + i - 1, ("%s1+%s2 + %s"):format(lit.tag, lit.tag, WowCompanion_Glyph(key)))
+		end
+		return false
+	end)
+	catch:EnableGamePadButton(false)
+	catch:SetScript("OnShow", function() stickDown = IsKeyDown("PADLSTICK") end)
+	catch:SetScript("OnUpdate", function()
+		local binding = edit.activeMode == "BIND_ACTION" and not InCombatLockdown() and not GamepadRadial:IsShown()
+		if not placed and not InCombatLockdown() and bars.bottomBar:GetCenter() then
+			placed = true
+			place(bars, stick, function(side) return { side.bindFace.small, side.bindFace.bar } end)
+		end
+		-- Blizzard blocks L3 on this screen, so it is read rather than caught.
+		local down = IsKeyDown("PADLSTICK")
+		if down and not stickDown and binding then placeHeld(edit, STICK_SLOT, "L3") end
+		stickDown = down
+		local held = binding and heldSide(bars) or nil
+		if held ~= lit then
+			if lit then showFace(lit.bindFace, false, bars) end
+			if held then showFace(held.bindFace, true, bars) end
+			catch:EnableGamePadButton(held ~= nil)
+			lit = held
+		end
+	end)
 end
 
 function M:Enable()
@@ -330,37 +445,18 @@ function M:Enable()
 		if _G[name] then RegisterStateDriver(_G[name], "visibility", "hide") end
 	end
 	for _, side in ipairs(SIDES) do
-		side.small = CreateFrame("Frame", "WCChordBarRest" .. side.tag, pageUnit, "GamepadActionBarTemplate")
-		side.bar = CreateFrame("Frame", "WCChordBar" .. side.tag, pageUnit, "GamepadActionBarTemplate")
-		for _, bar in ipairs({ side.small, side.bar }) do
-			for i = 1, 8 do
-				local button = bar.actionButtons[i]
-				button:SetAttribute("action", side.first + i - 1)
-				button:SetID(side.first + i - 1)
-				button:UpdateAction()
-			end
-		end
-		side.small:CollapseActionButtons()
-		side.bar:ExpandActionButtons()
-		side.bar.BackgroundFocus:Show()
-		for _, bar in ipairs({ side.small, side.bar }) do
-			bar:HideButtonIcons()
-			bar:Show()
-		end
-		side.hideSmall, side.hideBig = heldAlpha(side.small, 0), heldAlpha(side.bar, 0)
+		side.face = buildFace(side, pageUnit, "WCChordBarRest" .. side.tag, "WCChordBar" .. side.tag)
 		side.unfaded = {}
 		for _, key in ipairs({ "leftBar", "rightBar", "bottomBar", "stanceBar" }) do
 			side.unfaded[#side.unfaded + 1] = heldAlpha(bars[key], 1)
 		end
-		local layout = measure(side.bar, side.small)
-		side.shrunk = {}
-		for _, key in ipairs(side.triggerBars) do side.shrunk[key] = collapsed(bars[key], layout) end
-		side.prompt = buildPrompt("InputPromptTwoIconTemplate", side.keys, side.bar, pageUnit)
 		buildKeys(side, bars)
 	end
 	local stick = buildStick(pageUnit)
-	place(bars, stick)
-	local function replace() WC.AfterCombat(function() place(bars, stick) end) end
+	local function ours(side) return { side.face.small, side.face.bar } end
+	place(bars, stick, ours)
+	if GamepadActionBarEditFrame then buildBindScreen(GamepadActionBarEditFrame) end
+	local function replace() WC.AfterCombat(function() place(bars, stick, ours) end) end
 	local function resync() WC.AfterCombat(syncMacros) end
 	syncMacros()
 	self:Event("PLAYER_ENTERING_WORLD", function() replace() resync() end)
