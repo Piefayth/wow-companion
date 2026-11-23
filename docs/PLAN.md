@@ -62,6 +62,13 @@ on one file is how replies got lost.
 
 ## Decided
 
+- **Our niche: the most minimal, Blizzard-like controller addons** (the player,
+  2026-11-23). Each does one thing, standalone, on Blizzard's own frames and
+  templates; settings on one page in Options > AddOns, keys in Blizzard's
+  Keybindings screen, filled with Blizzard's own editors. No menus, tutorials,
+  loadouts or takeovers of what Blizzard's controller layer does (ControllerForever
+  is the opposite). Chord Bars is the first; the keyboard and the wheels are
+  candidates.
 - **The data strip is the live game-to-PC path** (the player, 2026-11-10;
   replaces "no live pixel channel" of 2026-11-09): colour cells our code draws,
   read by the companion. Reloads stay the path for the full export.
