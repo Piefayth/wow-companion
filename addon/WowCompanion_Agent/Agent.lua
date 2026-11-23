@@ -54,15 +54,6 @@ local function reveal(frame)
 	WC.ShowPanel(frame)
 end
 
-local function colouredFor(who)
-	if who == "you" then
-		return "|cff9ad5ff"
-	elseif who == "error" then
-		return "|cffff7777"
-	end
-	return "|cffffe08a"
-end
-
 local function showLine(who, text, continued, at, job)
 	logFrame().messages:Add(who, text, continued, at, job)
 end
