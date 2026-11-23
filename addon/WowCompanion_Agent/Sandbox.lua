@@ -423,10 +423,9 @@ function handlers.module(inbox)
 	return runMeasured("module " .. name, inbox.code or "")
 end
 
--- at login: every stored module, in name order so the order is stable; each was
--- scanned when it was first written, so none is scanned again. A login in a
--- fight runs them when it ends (agent code never runs in a fight: a reload mid
--- fight left every module off for the session, 2026-11-18)
+-- at PLAYER_LOGIN: every stored module, in name order so the order is stable; each
+-- was scanned when it was first written, so none is scanned again. Agent code
+-- never runs in a fight, so a login already locked runs them when it ends.
 local function loadModules()
 	if InCombatLockdown() then return WC.AfterCombat(loadModules) end
 	local all = effectiveModules()
@@ -438,6 +437,7 @@ local function loadModules()
 	for _, name in ipairs(names) do
 		runCode("module " .. name, all[name].code)
 	end
+	WC.StartSecureModules()
 end
 
 WC.Sandbox = WC.Sandbox or {}

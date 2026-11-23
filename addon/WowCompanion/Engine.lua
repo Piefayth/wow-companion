@@ -30,9 +30,12 @@ do
 	local listeners = {}            -- message -> { [owner] = fn }
 	local events = {}               -- event -> { [owner] = fn }
 	local afterCombat = {}
+	local atLogin = {}
 	local bus = CreateFrame("Frame")
+	bus:RegisterEvent("PLAYER_LOGIN")
 	bus:RegisterEvent("PLAYER_REGEN_ENABLED")
 	bus:SetScript("OnEvent", function(_, event, ...)
+		if event == "PLAYER_LOGIN" then WC.StartSecureModules() end
 		if event == "PLAYER_REGEN_ENABLED" and #afterCombat > 0 then
 			local queued = afterCombat
 			afterCombat = {}
@@ -373,6 +376,15 @@ do
 		m:Drop()
 	end
 
+	-- Start the combat = "wait" modules registered so far. Called at PLAYER_LOGIN,
+	-- and by whoever loads modules during it: after a /reload in a fight, that
+	-- event is the last moment before the lockdown.
+	function WC.StartSecureModules()
+		local starts = atLogin
+		atLogin = {}
+		for _, start in ipairs(starts) do start() end
+	end
+
 	-- Register (or replace) a module. Enable runs on the next frame, so the rest
 	-- of the module's file has defined its methods by then.
 	function WC.Module(name, opts)
@@ -386,7 +398,9 @@ do
 		local m = setmetatable({ name = name }, proto)
 		for k, v in pairs(opts or {}) do m[k] = v end
 		mods[name] = m
-		C_Timer.After(0, function() if mods[name] == m then enable(m) end end)
+		local function start() if mods[name] == m then enable(m) end end
+		if m.combat == "wait" then atLogin[#atLogin + 1] = start end
+		C_Timer.After(0, start)
 		return m
 	end
 

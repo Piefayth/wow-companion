@@ -457,8 +457,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			end
 			renderPending()
 		end)
-		-- after login settles: modules may build frames on top of Blizzard's
-		C_Timer.After(2, loadModules)
+		loadModules()
 		-- read-only: polls the pad and the buttons' pushed state, hooks nothing
 		pcall(WC.Chords.learnChords)
 	elseif event == "PLAYER_LOGOUT" then
