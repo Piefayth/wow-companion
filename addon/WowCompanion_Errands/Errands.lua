@@ -205,18 +205,8 @@ local function measure(full)
 		end
 	end
 end
--- colours for the detail line, so it does not read as one grey blob: place soft blue, distance light grey, time soft gold, count white
-local C_PLACE, C_DIST, C_TIME, C_COUNT = "|cff8fc8ff", "|cffd8d8d8", "|cffffd27a", "|cffffffff"
-local function decoration(e)
-	local m = measured[e.id]
-	if not m then return "" end
-	local parts = {}
-	if m.yards then
-		parts[#parts + 1] = C_DIST .. (m.yards >= 1000 and ("%.1f km"):format(m.yards / 1000) or ("%d yd"):format(m.yards)) .. "|r"
-	end
-	if m.eta then parts[#parts + 1] = C_TIME .. ("%d min away"):format(math.max(1, math.floor(m.eta / 60 + 0.5))) .. "|r" end
-	return table.concat(parts, "   ")
-end
+-- colours for the detail line, so it does not read as one grey blob: place soft blue, distance light grey, time soft gold
+local C_PLACE, C_DIST, C_TIME = "|cff8fc8ff", "|cffd8d8d8", "|cffffd27a"
 function E.Measured(id) return measured[id] end
 
 -- display -------------------------------------------------------------------------
@@ -260,19 +250,6 @@ local function buildTracker()
 	f.lines = {}
 	f:Hide()
 	return f
-end
--- what is left, for a line: "3/20" for an item count, else the place
-local function progress(e)
-	local out = {}
-	local h = e.done.have
-	if h and h.count > 1 then
-		out[#out + 1] = C_COUNT .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r"
-	end
-	if e.place then
-		local info = C_Map.GetMapInfo(e.place.map)
-		out[#out + 1] = C_PLACE .. ("%s%d, %d"):format(info and (info.name .. " ") or "", math.floor(e.place.x + 0.5), math.floor(e.place.y + 0.5)) .. "|r"
-	end
-	return table.concat(out, "   ")
 end
 local function here(e)
 	if not e.place then return false end
@@ -985,7 +962,6 @@ local function liveTick()
 	end
 end
 local liveAt = 0
-function E.LiveAngle(i) local bk = tracker and tracker.blocks and tracker.blocks[i] local c = bk and bk.cells and bk.cells.where return c and c.rot, bk and bk.eid end
 local since, measureAt, fullAt = 0, 2, 9
 watch:SetScript("OnUpdate", function(_, dt)
 	measureAt, fullAt = measureAt + dt, fullAt + dt
