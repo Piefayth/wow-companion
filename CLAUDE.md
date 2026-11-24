@@ -141,7 +141,8 @@ extras a player may use, never required (the player, 2026-11-11).
     names it; `WC.Offer`), `WindowKeys.lua` (the window's pad: L1/R1 tabs, a page's d-pad and square),
     `ConvMenu.lua` (triangle on the Chat tab: links in view, Clear chat, Compact,
     Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps, the taint scan,
-    blocked-action notices). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
+    blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
+    addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
     other addons add theirs with `WC.Companion.AddTab`), `Transcript.lua` (lines
     only append), `JobsModel.lua` (pure, property-tested: `python
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
@@ -150,8 +151,8 @@ extras a player may use, never required (the player, 2026-11-11).
     (links caught for the agents), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
-    group; settings on its own page in Options > AddOns): up to six chord bars on
-    Blizzard's bar template, a shoulder with L2, R2 or both; four of the player's own
+    group; settings on its own page in Options > AddOns): up to six chord bars (the core's own
+    buttons in Blizzard's look), a shoulder with L2, R2 or both; four of the player's own
     chords (a paddle or stick click, with any shoulders and triggers), set by holding
     them on the settings page, their starter bound from the chord, no Keybindings entry
     (docs/proposals/pressed-chords.md); and eight extra buttons,
@@ -170,8 +171,11 @@ extras a player may use, never required (the player, 2026-11-11).
     press, so it closes itself untainted; measured: a frame of ours taking the pad's
     buttons gets them before Blizzard's editor, which then never sees them, 2026-11-24;
     the hand-over press stays, the player's choice). Addons extend it through `SimpleController`
-    (`Core.lua`: AddBar, AddExtras, OnEditor, AddTargetAction); `Keys.lua`
-    the pure bar-picking rule, tested with the Bars model.
+    (`Core.lua`: AddBar, AddExtras, OnEditor, AddTargetAction; `Say`, the suite's notices on a
+    message frame of its own, never Blizzard's chat); `Keys.lua` the pure bar-picking rule,
+    tested with the Bars model; `Buttons.lua` the suite's action buttons and bars
+    (`ActionButton`, `ActionBar`): shown, pressing nothing, on the base `ActionButtonTemplate`
+    with Blizzard's gamepad art and our own updates (docs/proposals/own-bar-buttons.md).
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
     scored, its bests in `SimpleControllerSpinDB`.
   - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
@@ -187,7 +191,7 @@ extras a player may use, never required (the player, 2026-11-11).
     Bars swaps, what was there held; Triangle in ours ("Open wheel") picks a wheel and the
     slot flicked comes off it, held. Saved:
     `SimpleControllerWheelsDB`, per character.
-  - `SimpleController_Keyboard`, a standalone addon of the suite: the controller
+  - `SimpleController_Keyboard`, an addon of the suite (needs the core, for its notices): the controller
     keyboard over any focused text box, chat and fights included, opened by its key
     in Keybindings (read from the pad's state: a focused box swallows the binding).
     The box keeps its focus; a plain catcher frame takes the pad's buttons while it
@@ -466,6 +470,14 @@ goes to a detached process.
   `ADDON_ACTION_BLOCKED`. Use `WC.FrameHidden(frame)`, which waits for the fight's
   end, and mark frames out of combat. `WowCompanionAgentDB.blockedNotices` records
   every such notice with our calling line.
+- **Nothing of ours in Blizzard's shared state** (taint audit, 2026-11-24): a value our code
+  writes where Blizzard's secure code later reads it runs that code as ours until a reload.
+  So never a frame from Blizzard's action-bar button templates (`ActionBarButtonTemplate` and
+  what inherits it, the gamepad bars' too: each joins Blizzard's button lists, walked with
+  plain `pairs`; the shoulder switch and casts were refused), never `EditMacro`/`SetMacroSpell`
+  at runtime (Blizzard's bars update inside the call), never a line in Blizzard's chat frame.
+  `PlaceAction` from our editor was measured clean (the slot event comes after the call).
+  `python -I tools/taint_audit.py` before and after a change says which.
 - **Look before calling.** `docs/api-surface.md` and `.tsv` give every one of the
   10,957 names a tier and its terms (protected, press only, out of combat, secret
   results in combat, read, change, dormant, Blizzard's own Lua). `docs/wow-ui-source`

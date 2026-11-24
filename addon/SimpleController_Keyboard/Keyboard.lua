@@ -49,11 +49,7 @@ local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
 local hotkeyed = {} -- pad button -> the key it presses
 local row, col, lit = 3, 5, nil
 
--- A notice: a line in chat, as other addons print theirs (measured with the taint log on,
--- 2026-11-24).
-local function say(message)
-	DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Simple Controller: Keyboard:|r " .. message) -- rules: ok the player wants chat; measured with the taint log on (2026-11-24)
-end
+local function say(message) SimpleController.Say(message, "Keyboard") end
 
 -- a pad button's picture for the active controller, else its name
 local function glyph(key)

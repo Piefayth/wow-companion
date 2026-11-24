@@ -10,6 +10,7 @@ Stow.lua
 Offer.lua
 Steps.lua
 Sandbox.lua
+TaintAudit.lua
 ConvLooks.lua
 ConvList.lua
 Window.lua

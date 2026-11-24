@@ -831,3 +831,16 @@ clips it at 1.0 before it can be scaled down, so the picture is flat and grey; t
 What works: Windows HDR off while recording (`DisplayConfigSetDeviceInfo`, advanced
 colour state), plain ddagrab, HDR back on after. `tools/record.ps1` does this, and
 a hidden copy of it restores HDR when ffmpeg ends, however it ends.
+
+## Addon lines in chat break opening chat in a fight (2026-11-24)
+
+"Interface action failed" in bursts of forty: the controller's focus switch, its
+binding footer (`SetOverrideBinding*`) and its bar highlights (`SetFrameLevel`,
+`SetShown`) all refused, blamed on SimpleController_Bars. The saved stack began at
+`OPENCHATSLASH`: the player opened chat in a fight, `ChatFrame1` took the gamepad
+focus, and the manager ran tainted. The taint was the chat frame's own state:
+`issecurevariable` found `ChatFrame1.visibleLines[n].messageInfo` and its scroll
+bar's fields written by whichever addon last added a line (Bars' login notice
+then, GearQuest's later). So no addon of ours writes Blizzard's chat frame: the
+Simple Controller suite's notices went to a message frame of its own
+(`SimpleController.Say`), and the luarules `chat-print` exceptions went with them.
