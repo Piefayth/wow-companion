@@ -151,7 +151,10 @@ extras a player may use, never required (the player, 2026-11-11).
     `WowCompanionAgentDB`.
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
     group; settings on its own page in Options > AddOns): up to six chord bars on
-    Blizzard's bar template, a shoulder with L2, R2 or both, and eight extra buttons,
+    Blizzard's bar template, a shoulder with L2, R2 or both; four of the player's own
+    chords (a paddle or stick click, with any shoulders and triggers), set by holding
+    them on the settings page, their starter bound from the chord, no Keybindings entry
+    (docs/proposals/pressed-chords.md); and eight extra buttons,
     each keeping its spells on slots chosen for it once and kept, per character: an
     empty keyboard action bar (2-8) first, controller pages last; its rules are `Model.lua`, tested by
     `python tools/test_simplecontroller.py` (every chord, hold and slot choice). In game,
@@ -381,7 +384,15 @@ goes to a detached process.
   or override bindings that take a key. The companion's own buttons (talk, the
   conversation chords) are the exception: the companion holds them, set on our
   settings page by pressing, and WoW's binding of the talk button is a copy our
-  code writes (docs/proposals/settings-in-game.md).
+  code writes (docs/proposals/settings-in-game.md). So are the starters of Simple
+  Controller: Bars' own chords, bound from the chord held on its settings page.
+- **In Blizzard's Settings list (Options > AddOns), nothing of ours is called while
+  it lays out**: no shown or modify predicate (even one built from Blizzard's own
+  functions), no button text or options as a function of ours. Its redraw on moving up
+  or down then marks its rows for the controller tainted: "Interface action failed"
+  (2026-11-24). Rows never show or hide by a setting; a second page is a second
+  top-level entry (a controller cannot open a sub-page). Words beside a row are ours,
+  drawn over it by reading the list (Simple Controller: Bars' Settings.lua).
 - **Settings in our windows are one column of rows, as Blizzard's Settings
   are**: each row one controller stop (`WC.RowStop`, Rows.lua); left/right
   change its value (a slider steps, a dropdown cycles its choices), confirm

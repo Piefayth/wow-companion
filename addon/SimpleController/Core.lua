@@ -21,10 +21,41 @@
 --       with `handOver` (`fresh()` held) or `pick` (its targets chosen).
 --   EditHolding({ func, params } | nil)  the editor opened in Edit Action Bars, holding
 --       what func(params) puts on the cursor, or nothing
+--   Prompt(parent, keys)  the buttons that pick a bar, as a frame to put under it
 -- Alone, with nothing using it, it says so at login.
 local _, SC = ...
 
 SimpleController = SC
+
+-- Blizzard's prompt for `keys`, or their names where it has no picture for one (a
+-- paddle: a prompt given one fails). Either answers SetFocused and SetPressable.
+local PROMPTS = { "InputPromptOneIconTemplate", "InputPromptTwoIconTemplate", "InputPromptThreeIconTemplate" }
+local function pictured(key)
+	local ok, textures = pcall(InputIconTextureSetUtility.GetActiveInputIconButtonTextures, key)
+	return ok and textures ~= nil
+end
+function SC.Prompt(parent, keys)
+	local all = PROMPTS[#keys] ~= nil
+	for _, key in ipairs(keys) do all = all and pictured(key) end
+	if all then
+		local prompt = CreateFrame("Frame", nil, parent, PROMPTS[#keys])
+		for i, key in ipairs(keys) do prompt:SetPromptInputIconKey(i, key) end
+		prompt:SetUseDropShadow(true)
+		prompt:RefreshInputPromptSize()
+		return prompt
+	end
+	local prompt = CreateFrame("Frame", nil, parent)
+	prompt:SetSize(1, 1)
+	local names = {}
+	for i, key in ipairs(keys) do names[i] = GetBindingText(key) end
+	local text = prompt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	text:SetPoint("CENTER")
+	text:SetText(table.concat(names, " + "))
+	-- the prompt's lit and pressable looks: a name has neither
+	function prompt.SetFocused() end
+	function prompt.SetPressable() end
+	return prompt
+end
 SC.bars, SC.onEditor, SC.targetActions = {}, {}, {}
 
 function SC.AddBar(bar) SC.bars[#SC.bars + 1] = bar end

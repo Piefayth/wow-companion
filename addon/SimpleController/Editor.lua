@@ -163,7 +163,6 @@ end
 
 -- A bar as Blizzard's editor shows one: small at rest, grown and lit while picked, the
 -- buttons that pick it under it, as in play (none for the top bar).
-local PROMPTS = { "InputPromptOneIconTemplate", "InputPromptTwoIconTemplate", "InputPromptThreeIconTemplate" }
 local PROMPT_Y = -35 -- where Blizzard's XML puts each bar's trigger prompt
 local function barPair(keys)
 	local pair = {}
@@ -178,11 +177,8 @@ local function barPair(keys)
 	end
 	glow(pair.big, true)
 	if #keys > 0 then
-		local prompt = CreateFrame("Frame", nil, screen, PROMPTS[#keys])
+		local prompt = SC.Prompt(screen, keys)
 		prompt:SetFrameStrata(screen:GetFrameStrata())
-		for i, key in ipairs(keys) do prompt:SetPromptInputIconKey(i, key) end
-		prompt:SetUseDropShadow(true)
-		prompt:RefreshInputPromptSize()
 		prompt:SetPoint("CENTER", pair.big, "CENTER", 0, PROMPT_Y)
 		prompt:SetFrameLevel(pair.big:GetFrameLevel() + 10) -- over the bar's buttons
 		pair.prompt = prompt

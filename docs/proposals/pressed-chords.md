@@ -1,28 +1,31 @@
 # Bars on chords the player presses
 
-Status (2026-11-24): designed with the player, not built. Asked for by a player who
-wants a paddle as a chord ("P1 instead of R1+L2"). Waits on the pad-state chords
-(Bars reading `GetGamePadState` at the press) being tried in game.
+Status (2026-11-24): built (Custom 1-4 in Simple Controller: Bars; Bars.lua,
+Settings.lua, Model.lua's `ChordProblem`, tested), not yet tried in game. Asked for by
+a player who wants a paddle as a chord ("P1 instead of R1+L2").
 
 ## What the player does
 
-Simple Controller: Bars' settings get "Add bar". Each added bar is a row: "Hold the
-buttons for this bar", and the row takes the chord held (P1, P1+L2, L3+R1+R2...).
+Simple Controller: Bars' settings have four rows, Custom 1-4, among the built-in
+chords' checkboxes, each a button: pressed, it takes the chord held (P1, P1+L2,
+L3+R1+R2...); Circle alone, none (the bar is off).
 No list of chords to pick from: the press is the choice. The row refuses, saying why:
 
 - a chord with no starter (below): "Add a paddle or a stick click: Blizzard owns the
   shoulders and triggers";
 - a chord another bar has.
 
-It says what a starter loses when it was bound to something (L3's Auto Run). The bar
+A starter bound in Keybindings is refused until the player unbinds it there; one
+bound later is the bar's alone (the extra buttons leave it out), said at login. L3 and
+R3 (Blizzard's Auto Run, Ping) are taken only when the same chord is held twice. The bar
 is placed like the chord bars, with the same sliders.
 
 ## How it works
 
-- **Starters**: buttons Blizzard's play leaves free: paddles, L3, R3, the middle
-  buttons. A bar's starters are its chord's buttons that are starters. The shoulders
-  and triggers never are: binding them takes targeting and Blizzard's bar pages from
-  the player, so a chord of only those stays the six we have.
+- **Starters**: any button but the bars' eight, the stick directions, and Back (Focus UI)
+  and Menu (the game menu), with which a controller reaches the menus. The shoulders
+  and triggers may join a chord but never start one: binding them takes targeting and
+  Blizzard's bar pages from the player, so a chord of only those stays the six we have.
 - **The binding is written from the chord** (the player, 2026-11-24: the rule
   exception makes sense here): each starter is bound, as an override, to a secure
   button of ours. No Keybindings entry: the pressed chord is the one record, as the
