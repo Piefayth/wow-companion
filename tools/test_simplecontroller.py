@@ -16,6 +16,8 @@ Blizzard's bottom bar together, L2 alone the left bar, R2 alone the right bar
      or passes the press to Blizzard's targeting bar when there is none; its
      release lets go of the look it pressed. The model's ChordFor agrees.
   2. a macro in a chord's slot runs as the chord's macro text.
+  2b. in the bind screen, where the buttons down are read, every set held in every
+     order reaches the chord whose buttons are exactly those, or none.
   3. the layout never gives two rows the same slots, and never moves a row's
      spells: random saved states (rows on and off, slots already kept, some
      stale or doubled) and random bars already holding spells. A row keeps a
@@ -230,6 +232,25 @@ def macros_run():
     return failures
 
 
+def bind_screen():
+    failures = []
+    for mask in range(1 << len(CHORDS)):
+        on = [c for n, c in enumerate(CHORDS) if mask >> n & 1]
+        for k in range(1, 5):
+            for held in itertools.combinations(BUTTONS, k):
+                down = {KEY_OF[b] for b in held}
+                found = CB.ChordForKeys(lua.table_from(on), lambda key: key in down)
+                got = found.setting if found else None
+                want = None
+                for chord in on:
+                    if frozenset(lua_list(chord["keys"])) == frozenset(down):
+                        want = chord.setting
+                if got != want:
+                    failures.append(f"bind screen: on={[c.setting for c in on]} held {held} gave {got}, wanted {want}")
+                    return failures
+    return failures
+
+
 def layouts(rng, runs):
     failures = []
     sources = lua_list(CB.SOURCES)
@@ -299,7 +320,7 @@ def layouts(rng, runs):
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-    results = {"presses": presses(rng, runs), "macros": macros_run(), "layouts": layouts(rng, runs)}
+    results = {"presses": presses(rng, runs), "macros": macros_run(), "bind screen": bind_screen(), "layouts": layouts(rng, runs)}
     bad = False
     for name, failures in results.items():
         print(f"{name}: {'ok' if not failures else 'FAILED'}")

@@ -40,10 +40,6 @@ local BESIDE_BOTTOM = 270
 local BELOW_LEFT = 88
 local GAP = 8 -- between a shoulder's bars
 
-local function litNow(chord, bars)
-	return CB.ChordFor({ chord }, true, function(key) return bars[key]:GetFrameLevel() end) ~= nil
-end
-
 -- One shoulder's keys: a button per key that picks the chord whose bar is lit.
 local function buildKeys(shoulder, bars)
 	local binder = CreateFrame("Frame", nil, bars[shoulder.targeting], "SecureHandlerBaseTemplate")
@@ -175,6 +171,69 @@ local function collapsed(bar, layout)
 	return groups
 end
 
+-- Blizzard's focus on its lit bar, beyond BackgroundFocus: the trigger prompt under
+-- it in its glowing focused state (modifierIcon, in play too), and in the bind
+-- screen a focus background frame behind it, sparkles on its two halves and a
+-- shadow and glow on each button (Blizzard_GamepadActionBars/ActionBarFocusFX.lua).
+-- While our chord is held the frames are held invisible by animations of ours (a
+-- frame's alpha, over the animations Blizzard plays on what is in it), and the
+-- button textures, which Blizzard's own animation leaves visible, are set invisible
+-- each frame there (art, not state; measured at alpha 0 by a probe, 2026-11-23). In
+-- the bind screen our bar plays the same focus as theirs.
+local function glowParts(bar)
+	local parts = { bar.EditModeFocusBackground, bar.modifierIcon }
+	for _, half in ipairs({ bar.Left, bar.Right }) do
+		if half and half.EditModeFocusParticlesSingle then parts[#parts + 1] = half.EditModeFocusParticlesSingle end
+	end
+	return parts
+end
+
+-- Each button carries a square and a round glow with their shadows (Blizzard uses the
+-- square ones on the d-pad's four, the round ones on the face buttons'), and the gold
+-- checked frame the bind screen shows on every button of the bar it binds to.
+local GLOWS = { "SquareGlowFocus", "SquareShadowFocus", "CircleGlowFocus", "CircleShadowFocus", "CheckedTexture" }
+local function buttonGlows(bar, alpha)
+	for _, button in ipairs(bar.actionButtons) do
+		for _, key in ipairs(GLOWS) do
+			if button[key] then button[key]:SetAlpha(alpha) end
+		end
+	end
+end
+
+local hiders = {}
+local function hiderOf(bar)
+	if hiders[bar] then return hiders[bar] end
+	local groups = {}
+	for _, part in ipairs(glowParts(bar)) do
+		local group = part:CreateAnimationGroup()
+		group:SetLooping("REPEAT")
+		local hold = group:CreateAnimation("Alpha")
+		hold:SetTarget(part)
+		hold:SetFromAlpha(0)
+		hold:SetToAlpha(0)
+		hold:SetDuration(CB.HOLD_TIME)
+		groups[#groups + 1] = group
+	end
+	hiders[bar] = groups
+	return groups
+end
+
+local function glow(bar, on)
+	local bg = bar.EditModeFocusBackground
+	for _, part in ipairs({ bg.EditBackgroundFocus, bg.FocusParticles1, bg.FocusParticles2, bg.FocusParticles3 }) do
+		part:SetShown(on)
+	end
+	if on then bg.EditFocusAllStart:Play() else bg.EditFocusAllStart:Stop() end
+	for i, button in ipairs(bar.actionButtons) do
+		local shape = i <= 4 and "Square" or "Circle"
+		button[shape .. "GlowFocus"]:SetShown(on)
+		button[shape .. "ShadowFocus"]:SetShown(on)
+		button.CheckedTexture:SetShown(on)
+		local start = button["EditMode" .. shape .. "FocusStartAnim"]
+		if on then start:Play() else start:Stop() end
+	end
+end
+
 local function playAll(groups)
 	for _, group in ipairs(groups) do group:Play() end
 end
@@ -223,12 +282,22 @@ local function showFace(face, held, bars)
 		for key, groups in pairs(face.shrunk) do
 			if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then playAll(groups) end
 		end
+		-- whichever bar Blizzard lit, which in the bind screen may not be the chord's
+		for _, key in ipairs(CB.LIT_BARS) do
+			if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then playAll(hiderOf(bars[key])) end
+		end
+		if face.bind then glow(face.bar, true) end
 		return
 	end
 	face.prompt:SetPressable()
 	face.hideBig:Play()
 	face.hideSmall:Stop()
 	for _, groups in pairs(face.shrunk) do stopAll(groups) end
+	for _, key in ipairs(CB.LIT_BARS) do
+		stopAll(hiderOf(bars[key]))
+		if face.bind then buttonGlows(bars[key], 1) end
+	end
+	if face.bind then glow(face.bar, false) end
 end
 
 local function showShoulder(shoulder, held, bars, faces)
@@ -255,15 +324,13 @@ end
 
 -- Blizzard's bind screen hides the real bars and draws its own, so ours get a copy
 -- on its page unit, which grows as in play. While it is binding, a chord's press
--- puts what it holds in our slot (CB.PlaceHeld). It shows no targeting bars, so a
--- chord there is all its keys down and its bar lit.
-local function heldThere(shoulders, bars)
+-- puts what it holds in our slot (CB.PlaceHeld). The chord held there is read from
+-- the buttons down, not from the bar Blizzard lights: its editor does not light again
+-- when a trigger joins (L1 + L2, then R2, kept L2's bar lit).
+local function heldThere(shoulders)
 	for _, shoulder in ipairs(shoulders) do
-		for _, chord in ipairs(shoulder.chords) do
-			local down = litNow(chord, bars)
-			for _, key in ipairs(chord.keys) do down = down and IsKeyDown(key) end
-			if down then return chord, shoulder end
-		end
+		local chord = CB.ChordForKeys(shoulder.chords, IsKeyDown)
+		if chord then return chord, shoulder end
 	end
 end
 
@@ -272,7 +339,10 @@ local function buildBindScreen(edit, shoulders)
 	local bars = unit.actionBars
 	local function faces(chord) return chord.bindFace end
 	for _, shoulder in ipairs(shoulders) do
-		for _, chord in ipairs(shoulder.chords) do chord.bindFace = buildFace(chord, unit, "SimpleControllerBarsBind") end
+		for _, chord in ipairs(shoulder.chords) do
+			chord.bindFace = buildFace(chord, unit, "SimpleControllerBarsBind")
+			chord.bindFace.bind = true
+		end
 		showShoulder(shoulder, nil, bars, faces)
 	end
 
@@ -300,12 +370,17 @@ local function buildBindScreen(edit, shoulders)
 			for _, shoulder in ipairs(shoulders) do showShoulder(shoulder, nil, bars, faces) end
 		end
 		local held, shoulder
-		if CB.Binding(edit) then held, shoulder = heldThere(shoulders, bars) end
+		if CB.Binding(edit) then held, shoulder = heldThere(shoulders) end
 		if held ~= lit then
 			if litShoulder then showShoulder(litShoulder, nil, bars, faces) end
 			if held then showShoulder(shoulder, held, bars, faces) end
 			catch:EnableGamePadButton(held ~= nil)
 			lit, litShoulder = held, shoulder
+		end
+		if lit then
+			for _, key in ipairs(CB.LIT_BARS) do
+				if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then buttonGlows(bars[key], 0) end
+			end
 		end
 	end)
 end
