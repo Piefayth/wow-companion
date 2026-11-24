@@ -378,9 +378,18 @@ local function buildBindScreen(edit, shoulders)
 			catch:EnableGamePadButton(held ~= nil)
 			lit, litShoulder = held, shoulder
 		end
+		-- every frame while held: the editor lights its bars when it likes, a frame
+		-- after the chord changed or later, and must not show one enlarged meanwhile
 		if lit then
 			for _, key in ipairs(CB.LIT_BARS) do
-				if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then buttonGlows(bars[key], 0) end
+				if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then
+					playAll(lit.bindFace.shrunk[key])
+					playAll(hiderOf(bars[key]))
+					buttonGlows(bars[key], 0)
+				else
+					stopAll(lit.bindFace.shrunk[key])
+					stopAll(hiderOf(bars[key]))
+				end
 			end
 		end
 	end)
