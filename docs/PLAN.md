@@ -40,14 +40,6 @@ on one file is how replies got lost.
   chat wheel builds on it instead of keeping a copy. Agents still fill wheels
   through its API.
 
-- **Crossed chords in Chord Bars** (the player, 2026-11-23): L1+R2 and R1+L2 as
-  two more bars, with a setting "use my action pages 2-3 for them" (page 2 is
-  209-236, all ours now; page 3, 237-264, is free). First measure them out of
-  combat with a probe while the player holds them (the player: later). Chord Bars
-  itself (addon/ChordBars) is built: it should feel like a normal addon, unlike
-  ControllerForever, which replaces Blizzard's controller layer. Its name is open
-  (maybe a suite with the keyboard and wheels).
-
 ## Later
 
 - **The chat wheel configurable** (the player, 2026-11-11: "eventually"): which
