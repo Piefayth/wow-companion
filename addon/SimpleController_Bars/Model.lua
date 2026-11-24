@@ -28,20 +28,26 @@ for _, source in ipairs(CB.SOURCES) do SOURCE[source.id] = source end
 
 -- The six chords the game lets us tell apart (docs/proposals/native-chords.md): a
 -- shoulder, which shows its targeting bar, with L2, R2 or both, which light one bar
--- of Blizzard's (`lit`). `replaces`: what the chord did without this addon.
+-- of Blizzard's (`lit`). `note`: what switching it on changes.
 CB.CHORDS = {
 	{ setting = "left", shoulder = "L", lit = { "leftBar" },
-		keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction", replaces = "your class or pet flyout" },
+		keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction",
+		note = "Hides the class or pet flyout that L1 + L2 opened." },
 	{ setting = "leftCross", shoulder = "L", lit = { "rightBar", "stanceBar" },
-		keys = { "PADLSHOULDER", "PADRTRIGGER" }, replaces = "the R2 bar" },
+		keys = { "PADLSHOULDER", "PADRTRIGGER" },
+		note = "Fires instead of your R2 bar while L1 is held. R2 alone still fires it." },
 	{ setting = "leftBoth", shoulder = "L", lit = { "bottomBar" },
-		keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" }, replaces = "the L2 + R2 bar" },
+		keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" },
+		note = "Fires instead of your L2 + R2 bar while L1 is held. L2 + R2 alone still fires it." },
 	{ setting = "right", shoulder = "R", lit = { "rightBar", "stanceBar" },
-		keys = { "PADRSHOULDER", "PADRTRIGGER" }, flyout = "RightClassAction", replaces = "your class or pet flyout" },
+		keys = { "PADRSHOULDER", "PADRTRIGGER" }, flyout = "RightClassAction",
+		note = "Hides the class or pet flyout that R1 + R2 opened." },
 	{ setting = "rightCross", shoulder = "R", lit = { "leftBar" },
-		keys = { "PADRSHOULDER", "PADLTRIGGER" }, replaces = "the L2 bar" },
+		keys = { "PADRSHOULDER", "PADLTRIGGER" },
+		note = "Fires instead of your L2 bar while R1 is held. L2 alone still fires it." },
 	{ setting = "rightBoth", shoulder = "R", lit = { "bottomBar" },
-		keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" }, replaces = "the L2 + R2 bar" },
+		keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" },
+		note = "Fires instead of your L2 + R2 bar while R1 is held. L2 + R2 alone still fires it." },
 }
 CB.EXTRAS = { setting = "extras" }
 

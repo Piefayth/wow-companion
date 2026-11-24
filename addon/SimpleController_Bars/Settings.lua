@@ -22,8 +22,7 @@ CB.AtLogin(function()
 		local setting = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper(), row.setting,
 			db, Settings.VarType.Boolean, CB.RowName(row), Settings.Default.False)
 		setting:SetCommitFlags(Settings.CommitFlag.Apply, Settings.CommitFlag.UIReload)
-		local tooltip = row.replaces and ("Replaces %s."):format(row.replaces)
-			or "Eight buttons you bind to any key in Keybindings > Simple Controller."
+		local tooltip = row.note or "Eight buttons you bind to any key in Keybindings > Simple Controller."
 		if placed[row] and placed[row].page then
 			tooltip = tooltip .. ("\nKeeps its spells on %s."):format(placed[row].name)
 		end
