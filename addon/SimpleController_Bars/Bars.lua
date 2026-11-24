@@ -242,7 +242,8 @@ local function stopAll(groups)
 	for _, group in ipairs(groups) do group:Stop() end
 end
 
--- One chord's bar on one page unit: both layouts, and what shrinks the lit bar.
+-- One chord's bar on one page unit: both layouts, and what shrinks whichever of
+-- Blizzard's bars is lit while it is held.
 local function buildFace(chord, unit, prefix)
 	local face = {
 		small = CreateFrame("Frame", prefix .. "Rest" .. chord.setting, unit, "GamepadActionBarTemplate"),
@@ -266,25 +267,25 @@ local function buildFace(chord, unit, prefix)
 	end
 	face.hideSmall, face.hideBig = heldAlpha(face.small, 0), heldAlpha(face.bar, 0)
 	local layout = measure(face.bar, face.small)
-	for _, key in ipairs(chord.lit) do face.shrunk[key] = collapsed(unit.actionBars[key], layout) end
+	for _, key in ipairs(CB.LIT_BARS) do face.shrunk[key] = collapsed(unit.actionBars[key], layout) end
 	local template = #chord.keys == 3 and "InputPromptThreeIconTemplate" or "InputPromptTwoIconTemplate"
 	face.prompt = CB.Prompt(template, chord.keys, face.bar, unit)
 	return face
 end
 
--- Held: big, the lit bar shrunk. Otherwise small.
+-- Held: big, Blizzard's lit bar shrunk. Otherwise small.
 local function showFace(face, held, bars)
 	face.prompt:SetShown(CB.ShowPrompts())
 	if held then
 		face.prompt:SetFocused()
 		face.hideBig:Stop()
 		face.hideSmall:Play()
-		for key, groups in pairs(face.shrunk) do
-			if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then playAll(groups) end
-		end
-		-- whichever bar Blizzard lit, which in the bind screen may not be the chord's
+		-- whichever bar Blizzard lit: in the bind screen it may not be the chord's
 		for _, key in ipairs(CB.LIT_BARS) do
-			if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then playAll(hiderOf(bars[key])) end
+			if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then
+				playAll(face.shrunk[key])
+				playAll(hiderOf(bars[key]))
+			end
 		end
 		if face.bind then glow(face.bar, true) end
 		return
@@ -292,8 +293,8 @@ local function showFace(face, held, bars)
 	face.prompt:SetPressable()
 	face.hideBig:Play()
 	face.hideSmall:Stop()
-	for _, groups in pairs(face.shrunk) do stopAll(groups) end
 	for _, key in ipairs(CB.LIT_BARS) do
+		stopAll(face.shrunk[key])
 		stopAll(hiderOf(bars[key]))
 		if face.bind then buttonGlows(bars[key], 1) end
 	end
