@@ -47,6 +47,9 @@ on one file is how replies got lost.
   "we should test that at some point"): Windows' event tracing hears which files
   the game plays, with no screen read; could replace the command strip and some
   reloads. The test is in docs/proposals/etw-signals.md.
+- **Up-ranking in Edit Action Bars** (the player, 2026-11-24, not now): picking
+  up a spell that isn't its top rank offers an "up rank" input in the editor's
+  footer; nothing changes ranks on its own.
 - **The agent's permission level optional, and its permission requests shown
   to the player** (the player, 2026-11-11: long term, not now).
 - Reviews recur (docs/review.md); the first one's fixes are all in
