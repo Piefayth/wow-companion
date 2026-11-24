@@ -10,3 +10,4 @@ Shared.lua
 Settings.lua
 Bars.lua
 Extras.lua
+Editor.lua

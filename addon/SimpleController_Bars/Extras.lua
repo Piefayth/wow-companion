@@ -1,12 +1,15 @@
 -- Extra buttons: eight entries in Blizzard's Keybindings screen ("Simple Controller"),
--- each casting its own slot: by default Action Bar 8's first eight (CB.Layout).
+-- each casting its own slot (CB.Layout), filled in our editor (Editor.lua) by the
+-- extra's own key.
 -- The player binds them to any key there; the binding is the one truth, and is
 -- mirrored as a non-priority override, which beats the gamepad context's own hold
 -- on a button (L3's auto run) in play and still loses to the menus' and to the
 -- priority ones (shoulder+L3, centre camera). Each bound button shows in a row under
 -- the bottom bar, with its key's prompt; unbound ones show nowhere.
--- Filled like the chord bars: in Blizzard's bind screen, press the extra's key while
--- it is binding a spell.
+-- One button per extra: Blizzard's Keybindings screen binds a single button (L1 and
+-- L2 combos only where the game makes them Ctrl and Shift). Chords of any buttons
+-- (R1 + L3) would need the keys in our own settings, pressed to set and read from the
+-- pad, as WoW Companion's are: the answer if anyone asks for them.
 local _, CB = ...
 
 local COUNT = 8
@@ -32,10 +35,9 @@ end
 -- Eight round buttons in a row, holding our slots: the template's face-button four
 -- (5-8) of two bars of it, since its d-pad four are square, shaped for the d-pad.
 -- The second bar only lends its buttons.
-local function buildRow(name, pageUnit)
-	local box = CB.Mirror(pageUnit)
-	local bar = CreateFrame("Frame", name, box, "GamepadActionBarTemplate")
-	local lender = CreateFrame("Frame", nil, box, "GamepadActionBarTemplate")
+local function buildRow(name, box)
+	local bar = CB.InBox(CreateFrame("Frame", name, box, "GamepadActionBarTemplate"), box)
+	local lender = CB.InBox(CreateFrame("Frame", nil, box, "GamepadActionBarTemplate"), box)
 	local hidden = CreateFrame("Frame", nil, bar)
 	hidden:Hide()
 	local buttons = {}
@@ -71,7 +73,7 @@ local function buildRow(name, pageUnit)
 		end
 	end)
 	for i, button in ipairs(buttons) do
-		local prompt = CreateFrame("Frame", nil, box, "InputPromptOneIconTemplate")
+		local prompt = CB.InBox(CreateFrame("Frame", nil, box, "InputPromptOneIconTemplate"), box)
 		prompt:SetUseDropShadow(true)
 		prompt:SetPoint("CENTER", button, "CENTER", 0, CB.PROMPT_Y)
 		row.prompts[i] = prompt
@@ -138,49 +140,35 @@ local function buildCasts(row, owner)
 	end
 end
 
--- In Blizzard's bind screen: a copy of the row, and an extra's key pressed while it
--- is binding puts the spell there. Blizzard blocks some keys on that screen (L3),
--- so they are read rather than caught; a key with a modifier is not read.
-local function buildBindScreen(edit)
-	local unit = edit.PageUnit
-	local row = buildRow("SimpleControllerBarsExtraBind", unit)
-	local watched, down, placed = {}, {}, false
-	CB.OnRelayout(function() placed = false end)
-	local function relay(bound)
-		layRow(row, bound)
-		watched = bound
-	end
-	CB.OnEditor(function(shown)
-		if shown then
-			for i, key in pairs(watched) do down[i] = not key:find("-") and IsKeyDown(key) end
-		end
-	end)
-	local reader = CreateFrame("Frame", nil, edit)
-	reader:SetScript("OnUpdate", function()
-		if not placed and not InCombatLockdown() and unit.actionBars.bottomBar:GetCenter() then
-			CB.Put(unit.actionBars, row.bar, 0, -BELOW_BOTTOM, CB.EXTRAS)
-			placed = true
-		end
-		local binding = CB.Binding(edit)
-		for i, key in pairs(watched) do
-			local now = not key:find("-") and IsKeyDown(key)
-			if now and not down[i] and binding then CB.PlaceHeld(edit, FIRST + i - 1, GetBindingText(key)) end
-			down[i] = now
-		end
-	end)
-	return relay
-end
-
 CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
-	local placed = CB.Layout(SimpleControllerBarsDB, CB.IsEmpty)
-	if not (CB.ControllerMode() and pageUnit and placed[CB.EXTRAS]) then return end
-	FIRST = placed[CB.EXTRAS].first
+	if not (CB.ControllerMode() and pageUnit and CB.placed[CB.EXTRAS]) then return end
+	FIRST = CB.placed[CB.EXTRAS].first
 	local bars = pageUnit.actionBars
-	local row = buildRow("SimpleControllerBarsExtras", pageUnit)
+	local row = buildRow("SimpleControllerBarsExtras", CB.Mirror(pageUnit))
 	local owner = CreateFrame("Frame")
 	local apply = buildCasts(row, owner)
-	local bindScreen = GamepadActionBarEditFrame and buildBindScreen(GamepadActionBarEditFrame)
+	-- in Blizzard's editor, a greyed copy beside its bars (Bars.lua's buildGreyed says why)
+	local edit = GamepadActionBarEditFrame
+	local greyed = edit and buildRow("SimpleControllerBarsExtraGreyed", CB.Mirror(edit.PageUnit))
+	if greyed then
+		greyed.bar:SetAlpha(0.5)
+		for _, button in ipairs(greyed.buttons) do button:DesaturateHierarchy(1) end
+		local placer = CreateFrame("Frame", nil, edit)
+		placer:SetScript("OnUpdate", function()
+			if not InCombatLockdown() and edit.PageUnit.actionBars.bottomBar:GetCenter() then
+				CB.Put(edit.PageUnit.actionBars, greyed.bar, 0, -BELOW_BOTTOM, CB.EXTRAS)
+				placer:SetScript("OnUpdate", nil)
+			end
+		end)
+	end
+	-- for our editor: each extra is its own key's slot
+	CB.editable[#CB.editable + 1] = { extras = true, first = FIRST, bar = row.bar, keys = keys,
+		copy = function(box)
+			local copy = buildRow(nil, box)
+			layRow(copy, keys())
+			return copy
+		end }
 	-- Our overrides raise UPDATE_BINDINGS too: they are set again only when the
 	-- player's own bindings (GetBindingKey reads no overrides) have changed.
 	local was
@@ -192,7 +180,7 @@ CB.AtLogin(function()
 			if now ~= was then
 				was = now
 				apply(bound)
-				if bindScreen then bindScreen(bound) end
+				if greyed then layRow(greyed, bound) end
 			end
 			CB.Put(bars, row.bar, 0, -BELOW_BOTTOM, CB.EXTRAS)
 		end)

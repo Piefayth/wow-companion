@@ -172,32 +172,16 @@ local function collapsed(bar, layout)
 end
 
 -- Blizzard's focus on its lit bar, beyond BackgroundFocus: the trigger prompt under
--- it in its glowing focused state (modifierIcon, in play too), and in the bind
--- screen a focus background frame behind it, sparkles on its two halves and a
--- shadow and glow on each button (Blizzard_GamepadActionBars/ActionBarFocusFX.lua).
--- While our chord is held the frames are held invisible by animations of ours (a
--- frame's alpha, over the animations Blizzard plays on what is in it), and the
--- button textures, which Blizzard's own animation leaves visible, are set invisible
--- each frame there (art, not state; measured at alpha 0 by a probe, 2026-11-23). In
--- the bind screen our bar plays the same focus as theirs.
+-- it in its glowing focused state (modifierIcon), and the focus frames and sparkles
+-- of its editor's look (Blizzard_GamepadActionBars/ActionBarFocusFX.lua). While our
+-- chord is held they are held invisible by animations of ours (a frame's alpha, over
+-- the animations Blizzard plays on what is in it).
 local function glowParts(bar)
 	local parts = { bar.EditModeFocusBackground, bar.modifierIcon }
 	for _, half in ipairs({ bar.Left, bar.Right }) do
 		if half and half.EditModeFocusParticlesSingle then parts[#parts + 1] = half.EditModeFocusParticlesSingle end
 	end
 	return parts
-end
-
--- Each button carries a square and a round glow with their shadows (Blizzard uses the
--- square ones on the d-pad's four, the round ones on the face buttons'), and the gold
--- checked frame the bind screen shows on every button of the bar it binds to.
-local GLOWS = { "SquareGlowFocus", "SquareShadowFocus", "CircleGlowFocus", "CircleShadowFocus", "CheckedTexture" }
-local function buttonGlows(bar, alpha)
-	for _, button in ipairs(bar.actionButtons) do
-		for _, key in ipairs(GLOWS) do
-			if button[key] then button[key]:SetAlpha(alpha) end
-		end
-	end
 end
 
 local hiders = {}
@@ -218,22 +202,6 @@ local function hiderOf(bar)
 	return groups
 end
 
-local function glow(bar, on)
-	local bg = bar.EditModeFocusBackground
-	for _, part in ipairs({ bg.EditBackgroundFocus, bg.FocusParticles1, bg.FocusParticles2, bg.FocusParticles3 }) do
-		part:SetShown(on)
-	end
-	if on then bg.EditFocusAllStart:Play() else bg.EditFocusAllStart:Stop() end
-	for i, button in ipairs(bar.actionButtons) do
-		local shape = i <= 4 and "Square" or "Circle"
-		button[shape .. "GlowFocus"]:SetShown(on)
-		button[shape .. "ShadowFocus"]:SetShown(on)
-		button.CheckedTexture:SetShown(on)
-		local start = button["EditMode" .. shape .. "FocusStartAnim"]
-		if on then start:Play() else start:Stop() end
-	end
-end
-
 local function playAll(groups)
 	for _, group in ipairs(groups) do group:Play() end
 end
@@ -247,8 +215,8 @@ end
 local function buildFace(chord, unit, prefix)
 	local box = CB.Mirror(unit)
 	local face = {
-		small = CreateFrame("Frame", prefix .. "Rest" .. chord.setting, box, "GamepadActionBarTemplate"),
-		bar = CreateFrame("Frame", prefix .. chord.setting, box, "GamepadActionBarTemplate"),
+		small = CB.InBox(CreateFrame("Frame", prefix .. "Rest" .. chord.setting, box, "GamepadActionBarTemplate"), box),
+		bar = CB.InBox(CreateFrame("Frame", prefix .. chord.setting, box, "GamepadActionBarTemplate"), box),
 		shrunk = {},
 	}
 	for _, bar in ipairs({ face.small, face.bar }) do
@@ -281,14 +249,12 @@ local function showFace(face, held, bars)
 		face.prompt:SetFocused()
 		face.hideBig:Stop()
 		face.hideSmall:Play()
-		-- whichever bar Blizzard lit: in the bind screen it may not be the chord's
 		for _, key in ipairs(CB.LIT_BARS) do
 			if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then
 				playAll(face.shrunk[key])
 				playAll(hiderOf(bars[key]))
 			end
 		end
-		if face.bind then glow(face.bar, true) end
 		return
 	end
 	face.prompt:SetPressable()
@@ -297,9 +263,7 @@ local function showFace(face, held, bars)
 	for _, key in ipairs(CB.LIT_BARS) do
 		stopAll(face.shrunk[key])
 		stopAll(hiderOf(bars[key]))
-		if face.bind then buttonGlows(bars[key], 1) end
 	end
-	if face.bind then glow(face.bar, false) end
 end
 
 local function showShoulder(shoulder, held, bars, faces)
@@ -324,214 +288,37 @@ local function heldChord(shoulder, bars)
 	return (CB.ChordFor(shoulder.chords, bars[shoulder.targeting]:IsShown(), function(key) return bars[key]:GetFrameLevel() end))
 end
 
--- Blizzard's bind screen hides the real bars and draws its own, so ours get a copy
--- on its page unit, which grows as in play; what a chord does there is Blizzard's own
--- editing, on our spells traded into its slots (buildBindScreen). The chord held is read from
--- the buttons down, not from the bar Blizzard lights: its editor does not light again
--- when a trigger joins (L1 + L2, then R2, kept L2's bar lit).
-local function heldThere(shoulders)
-	for _, shoulder in ipairs(shoulders) do
-		local chord = CB.ChordForKeys(shoulder.chords, IsKeyDown)
-		if chord then return chord, shoulder end
-	end
-end
-
-local function buildBindScreen(edit, shoulders)
+-- Blizzard's bind screen and Edit Action Bar hide the bars of play and draw their own:
+-- there ours show greyed beside its copies, for they are edited in our own editor
+-- (Editor.lua), which a key hands over to.
+local GREYED = 0.5
+local function buildGreyed(edit, shoulders)
 	local unit = edit.PageUnit
-	local bars = unit.actionBars
-	local function faces(chord) return chord.bindFace end
+	local box = CB.Mirror(unit)
+	local faces = {}
 	for _, shoulder in ipairs(shoulders) do
 		for _, chord in ipairs(shoulder.chords) do
-			chord.bindFace = buildFace(chord, unit, "SimpleControllerBarsBind")
-			chord.bindFace.bind = true
+			local bar = CB.InBox(CreateFrame("Frame", nil, box, "GamepadActionBarTemplate"), box)
+			for i = 1, 8 do
+				local button = bar.actionButtons[i]
+				button:SetAttribute("action", chord.first + i - 1)
+				button:SetID(chord.first + i - 1)
+				button:UpdateAction()
+			end
+			bar:CollapseActionButtons()
+			bar:HideButtonIcons()
+			bar:SetActionButtonsSaturation(1)
+			bar:SetAlpha(GREYED)
+			bar:Show()
+			faces[chord] = { small = bar, bar = bar }
 		end
-		showShoulder(shoulder, nil, bars, faces)
 	end
-
-	local placed, lit, litShoulder = false, nil, nil
+	local placed = false
 	CB.OnRelayout(function() placed = false end)
-
-	-- Blizzard's editor, in any of its modes, works on its own slots only. While one of
-	-- our chords is held there, our chord's eight spells and those of the bar Blizzard
-	-- lit trade slots, and our bar there shows the lit slots: the editor binds, picks
-	-- up, puts down, clears and undoes on our spells natively, and closes itself after
-	-- a bind. Let go (or the screen closed), they trade back, carrying the result into
-	-- our slots. A spell of ours picked up and still held by the editor keeps them
-	-- traded until it is put down, so its undo lands where it came from.
-	local swapped
-	local function exchange(a, b)
-		ClearCursor()
-		if HasAction(a) then
-			PickupAction(a)
-			PlaceAction(b)
-			if GetCursorInfo() then PlaceAction(a) end
-		elseif HasAction(b) then
-			PickupAction(b)
-			PlaceAction(a)
-		end
-		ClearCursor()
-	end
-	-- Our bar shows the traded spells by pictures in place of its icons, never by pointing
-	-- its buttons at Blizzard's slots: a button of ours on one of Blizzard's slots gets
-	-- that slot's updates from inside Blizzard's own work on it (its bind, its range and
-	-- usable checks), which then runs tainted. Pointed there, entering Edit Action Bar
-	-- after a bind was refused its focus call; with pictures, not (bisected, 2026-11-23).
-	local pictureOf = {} -- button -> its picture: no fields on a template button
-	-- a button showing `slot`'s spell as a picture over its own icon, hidden (nil: as it is)
-	local function cover(button, slot)
-		local picture = pictureOf[button]
-		if not picture then
-			picture = button:CreateTexture(nil, "ARTWORK", nil, 7)
-			picture:SetAllPoints(button.icon)
-			-- shaped as the button's own icon: round on a face button, square on the d-pad
-			for i = 1, button.icon:GetNumMaskTextures() do picture:AddMaskTexture(button.icon:GetMaskTexture(i)) end
-			pictureOf[button] = picture
-		end
-		picture:SetTexture(slot and GetActionTexture(slot) or nil)
-		picture:SetShown(slot ~= nil and HasAction(slot))
-		for _, key in ipairs({ "icon", "Count", "Name" }) do
-			if button[key] then button[key]:SetAlpha(slot and 0 or 1) end
-		end
-	end
-	-- While traded, each bar shows its own spells, wherever they sit: ours (in Blizzard's
-	-- slots) on our enlarged bar, Blizzard's (in ours) on its shrunk one, whose pictures
-	-- are inside its buttons so its shrink carries them (their alpha is art, not state).
-	local function pictures(trade)
-		for i, button in ipairs(trade.chord.bindFace.bar.actionButtons) do
-			cover(button, trade.traded[trade.theirs[i]] and trade.theirs[i] or trade.chord.first + i - 1)
-		end
-		for i, button in ipairs(bars[trade.key].actionButtons) do
-			cover(button, trade.traded[trade.theirs[i]] and trade.chord.first + i - 1 or nil)
-		end
-	end
-	local function unpictured(trade)
-		for _, button in ipairs(trade.chord.bindFace.bar.actionButtons) do cover(button, nil) end
-		for _, button in ipairs(bars[trade.key].actionButtons) do cover(button, nil) end
-	end
-	-- the bar Blizzard's editor acts on: its active one, which follows the triggers held
-	-- (measured: L1 + L2, then R2, moved it from L2's to L2 + R2's); a bar of the
-	-- triggers', never the top bar of no trigger
-	local function activeKey()
-		for _, key in ipairs(CB.LIT_BARS) do
-			if bars[key] == unit.activeBar then return key end
-		end
-	end
-	-- Let go of the chord while the editor holds a spell picked from a traded slot: all
-	-- trade back but that pair, so Blizzard's bar is its own again to put the spell on;
-	-- the pair trades back when the editor is done with the spell, wherever it went, but
-	-- for one press: that same button on that same bar of Blizzard's, which to Blizzard
-	-- is putting it back where it came from (its slot), and to the player is putting it
-	-- on Blizzard's button. Then the two spells stay swapped, as the editor swaps onto an
-	-- occupied button. Told apart by the button down when the editor finished (its own
-	-- rule: it acts on the button pressed on its active bar); a cancel is circle with no
-	-- trigger, on Blizzard's top bar. The mirror: a spell picked up from Blizzard's bar
-	-- before the trade (its slot left out of it, CB.TradeSlots) put down on that same
-	-- button of ours is, to Blizzard, put back; then ours and it are swapped after.
-	-- `pressed`: the last button pressed while the editor held a spell (a press, not a
-	-- button down: the one that picked it up does not count).
-	local pending, pressed
-	local wasDown, wasHolding = {}, false
-	local function track()
-		local isHolding = edit.activeMode == "PLACE_OR_CLEAR_HELD_ACTION"
-		for i, key in ipairs(CB.KEYS) do
-			local down = IsKeyDown(key)
-			if down and not wasDown[i] and wasHolding then pressed = { index = i, key = activeKey() } end
-			wasDown[i] = down
-		end
-		if isHolding and not wasHolding then pressed = nil end
-		wasHolding = isHolding
-	end
-	local function holding(slot)
-		return edit.activeMode == "PLACE_OR_CLEAR_HELD_ACTION" and edit.pickupSlot == slot
-	end
-	local function unswap()
-		if not swapped then return end
-		for i, slot in ipairs(swapped.theirs) do
-			if swapped.traded[slot] then
-				if holding(slot) then
-					pending = { ours = swapped.chord.first + i - 1, theirs = slot, index = i, key = swapped.key }
-				else
-					exchange(swapped.chord.first + i - 1, slot)
-				end
-			end
-		end
-		unpictured(swapped)
-		swapped = nil
-		CB.traded = nil
-	end
-	local function samePress(index, key) return pressed and pressed.index == index and pressed.key == key end
-	local function settle()
-		if pending and not holding(pending.theirs) then
-			if not samePress(pending.index, pending.key) then exchange(pending.ours, pending.theirs) end
-			pending = nil
-		end
-		local left = swapped and swapped.left
-		if left and not holding(left.theirs) then
-			if samePress(left.index, swapped.key) then exchange(left.ours, left.theirs) end
-			swapped.left = nil
-		end
-	end
-	local function swapTo(chord)
-		local key = activeKey()
-		if not key then return end
-		local theirs = {}
-		for i, button in ipairs(bars[key].actionButtons) do theirs[i] = button.action or button:GetAttribute("action") end
-		if #theirs ~= 8 then return end
-		local traded, left = {}, nil
-		for _, slot in ipairs(CB.TradeSlots(theirs, edit.activeMode, edit.pickupSlot)) do traded[slot] = true end
-		for i, slot in ipairs(theirs) do
-			if traded[slot] then
-				exchange(chord.first + i - 1, slot)
-			else
-				left = { ours = chord.first + i - 1, theirs = slot, index = i }
-			end
-		end
-		swapped = { chord = chord, theirs = theirs, key = key, traded = traded, left = left }
-		pictures(swapped)
-		CB.traded = swapped -- read by the in-game test run (tools/sc_bars_test.lua)
-	end
-
-	CB.OnEditor(function(shown)
-		if not shown then
-			CB.AfterCombat(function()
-				unswap()
-				settle()
-			end)
-		end
-	end)
-	local catch = CreateFrame("Frame", nil, edit)
-	catch:SetScript("OnUpdate", function()
-		if not placed and not InCombatLockdown() and bars.bottomBar:GetCenter() then
-			placed = place(bars, shoulders, faces)
-			for _, shoulder in ipairs(shoulders) do showShoulder(shoulder, nil, bars, faces) end
-		end
-		local held, shoulder
-		if CB.Editing(edit) then held, shoulder = heldThere(shoulders) end
-		if held ~= lit then
-			if litShoulder then showShoulder(litShoulder, nil, bars, faces) end
-			if held then showShoulder(shoulder, held, bars, faces) end
-			lit, litShoulder = held, shoulder
-		end
-		if not InCombatLockdown() then
-			track()
-			if swapped and (swapped.chord ~= held or swapped.key ~= activeKey()) then unswap() end
-			settle()
-			if held and not swapped then swapTo(held) end
-			if swapped then pictures(swapped) end
-		end
-		-- every frame while held: the editor lights its bars when it likes, a frame
-		-- after the chord changed or later, and must not show one enlarged meanwhile
-		if lit then
-			for _, key in ipairs(CB.LIT_BARS) do
-				if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then
-					playAll(lit.bindFace.shrunk[key])
-					playAll(hiderOf(bars[key]))
-					buttonGlows(bars[key], 0)
-				else
-					stopAll(lit.bindFace.shrunk[key])
-					stopAll(hiderOf(bars[key]))
-				end
-			end
+	local placer = CreateFrame("Frame", nil, edit)
+	placer:SetScript("OnUpdate", function()
+		if not placed and not InCombatLockdown() and unit.actionBars.bottomBar:GetCenter() then
+			placed = place(unit.actionBars, shoulders, function(chord) return faces[chord] end)
 		end
 	end)
 end
@@ -543,7 +330,7 @@ CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
 	if not pageUnit then return end
 	local bars = pageUnit.actionBars
-	local placed = CB.Layout(SimpleControllerBarsDB, CB.IsEmpty)
+	local placed = CB.placed
 	local shoulders = {}
 	for _, shoulder in ipairs(SHOULDERS) do
 		shoulder.chords = {}
@@ -571,7 +358,13 @@ CB.AtLogin(function()
 	end
 	local function ours(chord) return chord.face end
 	place(bars, shoulders, ours)
-	if GamepadActionBarEditFrame then buildBindScreen(GamepadActionBarEditFrame, shoulders) end
+	if GamepadActionBarEditFrame then buildGreyed(GamepadActionBarEditFrame, shoulders) end
+	-- for our editor: each chord's keys, slots and its bars of play, where it is drawn
+	for _, shoulder in ipairs(shoulders) do
+		for _, chord in ipairs(shoulder.chords) do
+			CB.editable[#CB.editable + 1] = { keys = chord.keys, first = chord.first, small = chord.face.small, big = chord.face.bar }
+		end
+	end
 	local function replace() CB.AfterCombat(function() place(bars, shoulders, ours) end) end
 	CB.OnRelayout(function()
 		place(bars, shoulders, ours)

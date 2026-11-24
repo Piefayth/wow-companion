@@ -252,19 +252,6 @@ def bind_screen():
     return failures
 
 
-def trade_slots():
-    """A trade leaves out the slot the editor holds a spell from, and only that."""
-    failures = []
-    theirs = list(range(201, 209))
-    for mode in ("BIND_ACTION", "SELECT_ACTION_TO_PICKUP", "PLACE_OR_CLEAR_HELD_ACTION"):
-        for pickup in [None, 61] + theirs:
-            got = lua_list(CB.TradeSlots(lua.table_from(theirs), mode, pickup))
-            want = [s for s in theirs if not (mode == "PLACE_OR_CLEAR_HELD_ACTION" and s == pickup)]
-            if got != want:
-                failures.append(f"trade slots: mode {mode} pickup {pickup} gave {got}")
-    return failures
-
-
 def layouts(rng, runs):
     failures = []
     sources = lua_list(CB.SOURCES)
@@ -334,7 +321,7 @@ def layouts(rng, runs):
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-    results = {"presses": presses(rng, runs), "macros": macros_run(), "bind screen": bind_screen(), "trade slots": trade_slots(), "layouts": layouts(rng, runs)}
+    results = {"presses": presses(rng, runs), "macros": macros_run(), "keys held": bind_screen(), "layouts": layouts(rng, runs)}
     bad = False
     for name, failures in results.items():
         print(f"{name}: {'ok' if not failures else 'FAILED'}")

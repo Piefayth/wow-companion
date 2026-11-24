@@ -48,6 +48,8 @@ local atLogin = {}
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
 		SimpleControllerBarsDB = SimpleControllerBarsDB or {}
+		-- where each row keeps its spells, laid out once per load (CB.Layout)
+		CB.placed, CB.paged = CB.Layout(SimpleControllerBarsDB, CB.IsEmpty)
 		for _, fn in ipairs(atLogin) do fn() end
 		return
 	end
@@ -57,6 +59,23 @@ events:SetScript("OnEvent", function(_, event)
 end)
 
 function CB.AtLogin(fn) atLogin[#atLogin + 1] = fn end
+
+-- What our editor (Editor.lua) edits: each chord's and the extras' rows, added at login.
+CB.editable = {}
+
+-- Two slots' spells swapped (either may be empty).
+function CB.Exchange(a, b)
+	ClearCursor()
+	if HasAction(a) then
+		PickupAction(a)
+		PlaceAction(b)
+		if GetCursorInfo() then PlaceAction(a) end
+	elseif HasAction(b) then
+		PickupAction(b)
+		PlaceAction(a)
+	end
+	ClearCursor()
+end
 
 function CB.AfterCombat(fn)
 	if InCombatLockdown() then afterCombat[#afterCombat + 1] = fn else fn() end
@@ -147,11 +166,40 @@ end
 -- show and hide; both had entering Edit Action Bar refused its focus call (taint.log,
 -- 2026-11-23). The alpha is set by a secure snippet on a bare frame inside Blizzard's,
 -- as the chords' watchers are: no addon Lua runs there, and it works in a fight.
-local mirrors = {}
+-- In the editor, one strata up (that of its own dialogs): its frame darkens the screen
+-- with a texture of its own and rises to the top of its strata as it opens (toplevel),
+-- over any box of ours there; its bars are inside it, so above. Blizzard's templates
+-- fix their own strata (its bar's is LOW), so each frame put in such a box is lifted
+-- too (CB.InBox).
+local mirrors, lifted = {}, {}
+function CB.InBox(frame, box)
+	if lifted[box] then frame:SetFrameStrata(box:GetFrameStrata()) end
+	return frame
+end
+-- a frame of ours whose template frames take its strata (CB.InBox): our editor's screen
+function CB.Lift(box) lifted[box] = true end
+
+-- The controller's focus leaves the game window it is on (the spellbook, its cursor),
+-- which stays open, and comes back to it: FrameHidden and FrameShown, the manager
+-- calls Blizzard wraps for insecure callers, refused in a fight. Returns the window.
+local function manager() return GamepadMode and GamepadMode.FrameControlsManager end
+function CB.LeaveFocus()
+	local m = manager()
+	local frame = m and m.isUIFocused and m.focusedFrame
+	if not frame or InCombatLockdown() then return end
+	if pcall(m.FrameHidden, m, frame) then return frame end -- rules: ok wrapped for addons, out of combat
+end
+function CB.ReturnFocus(frame)
+	local m = manager()
+	if not (m and frame and frame:IsShown()) or InCombatLockdown() then return end
+	pcall(m.FrameShown, m, frame, false, true) -- rules: ok wrapped for addons, out of combat
+end
 function CB.Mirror(blizzard)
 	if mirrors[blizzard] then return mirrors[blizzard] end
 	local box = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
-	box:SetFrameStrata(blizzard:GetFrameStrata())
+	local editor = GamepadActionBarEditFrame
+	lifted[box] = editor ~= nil and blizzard == editor.PageUnit
+	box:SetFrameStrata(lifted[box] and "DIALOG" or blizzard:GetFrameStrata())
 	box:SetFrameLevel(blizzard:GetFrameLevel() + 10)
 	box:SetSize(1, 1)
 	box:SetPoint("CENTER")
@@ -166,11 +214,13 @@ end
 
 -- The buttons to hold, under a bar of ours, in the bar's mirror box.
 function CB.Prompt(template, keys, under, box)
-	local prompt = CreateFrame("Frame", nil, box, template)
+	local prompt = CB.InBox(CreateFrame("Frame", nil, box, template), box)
 	for i, key in ipairs(keys) do prompt:SetPromptInputIconKey(i, key) end
 	prompt:SetUseDropShadow(true)
 	prompt:RefreshInputPromptSize()
 	prompt:SetPoint("CENTER", under, "CENTER", 0, CB.PROMPT_Y)
+	-- drawn over the bar's buttons, never under them
+	prompt:SetFrameLevel(under:GetFrameLevel() + 10)
 	return prompt
 end
 
@@ -206,46 +256,4 @@ function CB.Put(bars, bar, x, y, row)
 	bar:SetScale(scale / bar:GetParent():GetEffectiveScale())
 	bar:ClearAllPoints()
 	bar:SetPoint("CENTER", bottom, "CENTER", x, y)
-end
-
--- Blizzard's bind screen (GamepadActionBarEditFrame) knows only its own slots: while
--- it is binding, what it holds is put in one of ours the way it places its own
--- (AssignActionToGamepadStandardSlot). Its state is only read; it stays open,
--- since closing it from here would taint it.
-function CB.PlaceHeld(edit, slot, where)
-	local name = edit.BindingInfoFrame.ActionName:GetText() or "It"
-	ClearCursor()
-	local ok = pcall(edit.pickupFunc, unpack(edit.pickupParams))
-	if not ok or not GetCursorInfo() then
-		ClearCursor()
-		return CB.Say(("Could not pick up %s to bind it."):format(name))
-	end
-	PlaceAction(slot)
-	local replaced = GetCursorInfo() ~= nil
-	ClearCursor()
-	CB.Say(("%s is on %s%s. Circle closes the bind screen."):format(name, where, replaced and ", replacing what was there" or ""))
-end
-
-function CB.Binding(edit)
-	return edit.activeMode == "BIND_ACTION" and not InCombatLockdown() and not GamepadRadial:IsShown()
-end
-
--- Blizzard's editor opening and closing, seen from outside: a frame of ours polls
--- whether it is shown. Never an OnShow or OnHide script on a frame inside it: those
--- run in the middle of Blizzard's own show and hide, and what Blizzard does after
--- (giving the spellbook its focus back) then runs tainted ("Interface action failed"
--- in the spellbook after a bind, 2026-11-23).
-local editorWatchers, editorShown = {}, false
-function CB.OnEditor(fn) editorWatchers[#editorWatchers + 1] = fn end
-local editorPoll = CreateFrame("Frame")
-editorPoll:SetScript("OnUpdate", function()
-	local shown = GamepadActionBarEditFrame ~= nil and GamepadActionBarEditFrame:IsShown()
-	if shown == editorShown then return end
-	editorShown = shown
-	for _, fn in ipairs(editorWatchers) do fn(shown) end
-end)
-
--- Blizzard's editor in any of its modes: binding, picking up, putting down.
-function CB.Editing(edit)
-	return edit.activeMode ~= nil and edit.activeMode ~= "INACTIVE" and not InCombatLockdown() and not GamepadRadial:IsShown()
 end

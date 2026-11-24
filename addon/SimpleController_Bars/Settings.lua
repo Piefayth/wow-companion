@@ -1,5 +1,6 @@
 -- The addon's page in Blizzard's Options > AddOns: a checkbox per chord and one for
--- the extra buttons, all off until switched on, saved per character. The bars are
+-- the extra buttons, all off until switched on, saved per character; a tooltip only
+-- where switching one on changes something else (L1 + L2 and R1 + R2 hide a flyout). The bars are
 -- built at login, so each carries Blizzard's Apply and UIReload flags, as its
 -- graphics settings do: a change waits for Blizzard's Apply button, which reloads
 -- the UI. Where each keeps its spells is chosen for it (CB.Layout); a row given a
@@ -11,7 +12,7 @@ local MOVE, STEP = 600, 5 -- how far a slider moves a bar, in the bottom bar's u
 
 CB.AtLogin(function()
 	local db = SimpleControllerBarsDB
-	local placed, paged = CB.Layout(db, CB.IsEmpty)
+	local placed, paged = CB.placed, CB.paged
 	for _, row in ipairs(paged) do
 		CB.Say(("Simple Controller: %s keeps its spells on %s: no keyboard action bar was free."):format(CB.RowName(row), placed[row].name))
 	end
@@ -22,12 +23,13 @@ CB.AtLogin(function()
 		local setting = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper(), row.setting,
 			db, Settings.VarType.Boolean, CB.RowName(row), Settings.Default.False)
 		setting:SetCommitFlags(Settings.CommitFlag.Apply, Settings.CommitFlag.UIReload)
-		local tooltip = row.note or "Eight buttons you bind to any key in Keybindings > Simple Controller."
+		local tooltip = row.note
 		if placed[row] and placed[row].page then
-			tooltip = tooltip .. ("\nKeeps its spells on %s."):format(placed[row].name)
+			tooltip = (tooltip and tooltip .. "\n" or "") .. ("Keeps its spells on %s."):format(placed[row].name)
 		end
 		Settings.CreateCheckbox(category, setting, tooltip)
 	end
+
 
 	-- Layout, on the same page (a controller cannot open a sub-page in Options' list),
 	-- shown at once with no reload: our labels, and per switched-on bar a slider for

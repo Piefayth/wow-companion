@@ -12,7 +12,7 @@ CB.LIT_BARS = { "leftBar", "rightBar", "stanceBar", "bottomBar" }
 CB.CHORD_KEYS = { "PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" }
 
 -- Which of `chords` is exactly the buttons down (`isDown(key)`), in any order: where
--- the keys can be read (the bind screen), unlike the secure code of play.
+-- the keys can be read (our editor), unlike the secure code of play.
 function CB.ChordForKeys(chords, isDown)
 	for _, chord in ipairs(chords) do
 		local want = {}
@@ -54,20 +54,16 @@ CB.CHORDS = {
 		keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction",
 		note = "Hides the class or pet flyout that L1 + L2 opened." },
 	{ setting = "leftCross", shoulder = "L", lit = { "rightBar", "stanceBar" },
-		keys = { "PADLSHOULDER", "PADRTRIGGER" },
-		note = "Fires instead of your R2 bar while L1 is held. R2 alone still fires it." },
+		keys = { "PADLSHOULDER", "PADRTRIGGER" } },
 	{ setting = "leftBoth", shoulder = "L", lit = { "bottomBar" },
-		keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" },
-		note = "Fires instead of your L2 + R2 bar while L1 is held. L2 + R2 alone still fires it." },
+		keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" } },
 	{ setting = "right", shoulder = "R", lit = { "rightBar", "stanceBar" },
 		keys = { "PADRSHOULDER", "PADRTRIGGER" }, flyout = "RightClassAction",
 		note = "Hides the class or pet flyout that R1 + R2 opened." },
 	{ setting = "rightCross", shoulder = "R", lit = { "leftBar" },
-		keys = { "PADRSHOULDER", "PADLTRIGGER" },
-		note = "Fires instead of your L2 bar while R1 is held. L2 alone still fires it." },
+		keys = { "PADRSHOULDER", "PADLTRIGGER" } },
 	{ setting = "rightBoth", shoulder = "R", lit = { "bottomBar" },
-		keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" },
-		note = "Fires instead of your L2 + R2 bar while R1 is held. L2 + R2 alone still fires it." },
+		keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" } },
 }
 CB.EXTRAS = { setting = "extras" }
 
@@ -132,16 +128,6 @@ function CB.ChordFor(chords, shown, level)
 	end
 end
 
--- The slots of Blizzard's bar to trade with ours: all eight but the one its editor is
--- holding a spell from, which stays Blizzard's (picked up before the trade, from its own
--- bar: traded, its undo would land on our spell, 2026-11-23).
-function CB.TradeSlots(theirs, mode, pickupSlot)
-	local out = {}
-	for _, slot in ipairs(theirs) do
-		if not (mode == "PLACE_OR_CLEAR_HELD_ACTION" and slot == pickupSlot) then out[#out + 1] = slot end
-	end
-	return out
-end
 
 -- The secure snippet on key `i`'s button for a shoulder with `count` chords
 -- (OnClick, wrapped: self, button, down). Down: the first chord whose bar is lit
