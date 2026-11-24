@@ -16,8 +16,7 @@ Blizzard's bottom bar together, L2 alone the left bar, R2 alone the right bar
      or passes the press to Blizzard's targeting bar when there is none; its
      release lets go of the look it pressed. The model's ChordFor agrees.
   2. a macro in a chord's slot runs as the chord's macro text.
-  2c. in Blizzard's editor our spells stay traded into its slots with no chord held
-     exactly while it holds a spell it picked up from one of them.
+  2d. a trade leaves out the slot the editor holds a spell from, and only that.
   2b. in the bind screen, where the buttons down are read, every set held in every
      order reaches the chord whose buttons are exactly those, or none.
   3. the layout never gives two rows the same slots, and never moves a row's
@@ -253,15 +252,16 @@ def bind_screen():
     return failures
 
 
-def keep_traded():
+def trade_slots():
+    """A trade leaves out the slot the editor holds a spell from, and only that."""
     failures = []
-    traded = lua.table_from([213, 214, 215, 216, 217, 218, 219, 220])
-    for mode in ("BIND_ACTION", "SELECT_ACTION_TO_PICKUP", "PLACE_OR_CLEAR_HELD_ACTION", "INACTIVE", None):
-        for pickup in (None, 213, 220, 221, 61):
-            got = bool(CB.KeepTraded(mode, pickup, traded))
-            want = mode == "PLACE_OR_CLEAR_HELD_ACTION" and pickup is not None and 213 <= pickup <= 220
+    theirs = list(range(201, 209))
+    for mode in ("BIND_ACTION", "SELECT_ACTION_TO_PICKUP", "PLACE_OR_CLEAR_HELD_ACTION"):
+        for pickup in [None, 61] + theirs:
+            got = lua_list(CB.TradeSlots(lua.table_from(theirs), mode, pickup))
+            want = [s for s in theirs if not (mode == "PLACE_OR_CLEAR_HELD_ACTION" and s == pickup)]
             if got != want:
-                failures.append(f"keep traded: mode {mode} pickup {pickup} gave {got}")
+                failures.append(f"trade slots: mode {mode} pickup {pickup} gave {got}")
     return failures
 
 
@@ -334,7 +334,7 @@ def layouts(rng, runs):
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-    results = {"presses": presses(rng, runs), "macros": macros_run(), "bind screen": bind_screen(), "keep traded": keep_traded(), "layouts": layouts(rng, runs)}
+    results = {"presses": presses(rng, runs), "macros": macros_run(), "bind screen": bind_screen(), "trade slots": trade_slots(), "layouts": layouts(rng, runs)}
     bad = False
     for name, failures in results.items():
         print(f"{name}: {'ok' if not failures else 'FAILED'}")

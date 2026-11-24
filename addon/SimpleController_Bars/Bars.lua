@@ -377,28 +377,34 @@ local function buildBindScreen(edit, shoulders)
 	-- usable checks), which then runs tainted. Pointed there, entering Edit Action Bar
 	-- after a bind was refused its focus call; with pictures, not (bisected, 2026-11-23).
 	local pictureOf = {} -- button -> its picture: no fields on a template button
-	local function pictures(chord, slots)
-		for i, button in ipairs(chord.bindFace.bar.actionButtons) do
-			local picture = pictureOf[button]
-			if not picture then
-				picture = button:CreateTexture(nil, "ARTWORK", nil, 7)
-				picture:SetAllPoints(button.icon)
-				pictureOf[button] = picture
-			end
-			picture:SetTexture(slots and GetActionTexture(slots[i]) or nil)
-			picture:SetShown(slots ~= nil and HasAction(slots[i]))
-			-- under the pictures, the button shows what its own slot holds while traded:
-			-- Blizzard's spells, which must not show through an empty traded slot
-			for _, key in ipairs({ "icon", "Count", "Name" }) do
-				if button[key] then button[key]:SetAlpha(slots and 0 or 1) end
-			end
+	-- a button showing `slot`'s spell as a picture over its own icon, hidden (nil: as it is)
+	local function cover(button, slot)
+		local picture = pictureOf[button]
+		if not picture then
+			picture = button:CreateTexture(nil, "ARTWORK", nil, 7)
+			picture:SetAllPoints(button.icon)
+			pictureOf[button] = picture
+		end
+		picture:SetTexture(slot and GetActionTexture(slot) or nil)
+		picture:SetShown(slot ~= nil and HasAction(slot))
+		for _, key in ipairs({ "icon", "Count", "Name" }) do
+			if button[key] then button[key]:SetAlpha(slot and 0 or 1) end
 		end
 	end
-	local function unswap()
-		if not swapped then return end
-		for i, slot in ipairs(swapped.theirs) do exchange(swapped.chord.first + i - 1, slot) end
-		pictures(swapped.chord, nil)
-		swapped = nil
+	-- While traded, each bar shows its own spells, wherever they sit: ours (in Blizzard's
+	-- slots) on our enlarged bar, Blizzard's (in ours) on its shrunk one, whose pictures
+	-- are inside its buttons so its shrink carries them (their alpha is art, not state).
+	local function pictures(trade)
+		for i, button in ipairs(trade.chord.bindFace.bar.actionButtons) do
+			cover(button, trade.traded[trade.theirs[i]] and trade.theirs[i] or trade.chord.first + i - 1)
+		end
+		for i, button in ipairs(bars[trade.key].actionButtons) do
+			cover(button, trade.traded[trade.theirs[i]] and trade.chord.first + i - 1 or nil)
+		end
+	end
+	local function unpictured(trade)
+		for _, button in ipairs(trade.chord.bindFace.bar.actionButtons) do cover(button, nil) end
+		for _, button in ipairs(bars[trade.key].actionButtons) do cover(button, nil) end
 	end
 	-- the bar Blizzard's editor acts on: its active one, which follows the triggers held
 	-- (measured: L1 + L2, then R2, moved it from L2's to L2 + R2's); a bar of the
@@ -408,18 +414,89 @@ local function buildBindScreen(edit, shoulders)
 			if bars[key] == unit.activeBar then return key end
 		end
 	end
+	-- Let go of the chord while the editor holds a spell picked from a traded slot: all
+	-- trade back but that pair, so Blizzard's bar is its own again to put the spell on;
+	-- the pair trades back when the editor is done with the spell, wherever it went, but
+	-- for one press: that same button on that same bar of Blizzard's, which to Blizzard
+	-- is putting it back where it came from (its slot), and to the player is putting it
+	-- on Blizzard's button. Then the two spells stay swapped, as the editor swaps onto an
+	-- occupied button. Told apart by the button down when the editor finished (its own
+	-- rule: it acts on the button pressed on its active bar); a cancel is circle with no
+	-- trigger, on Blizzard's top bar. The mirror: a spell picked up from Blizzard's bar
+	-- before the trade (its slot left out of it, CB.TradeSlots) put down on that same
+	-- button of ours is, to Blizzard, put back; then ours and it are swapped after.
+	-- `pressed`: the last button pressed while the editor held a spell (a press, not a
+	-- button down: the one that picked it up does not count).
+	local pending, pressed
+	local wasDown, wasHolding = {}, false
+	local function track()
+		local isHolding = edit.activeMode == "PLACE_OR_CLEAR_HELD_ACTION"
+		for i, key in ipairs(CB.KEYS) do
+			local down = IsKeyDown(key)
+			if down and not wasDown[i] and wasHolding then pressed = { index = i, key = activeKey() } end
+			wasDown[i] = down
+		end
+		if isHolding and not wasHolding then pressed = nil end
+		wasHolding = isHolding
+	end
+	local function holding(slot)
+		return edit.activeMode == "PLACE_OR_CLEAR_HELD_ACTION" and edit.pickupSlot == slot
+	end
+	local function unswap()
+		if not swapped then return end
+		for i, slot in ipairs(swapped.theirs) do
+			if swapped.traded[slot] then
+				if holding(slot) then
+					pending = { ours = swapped.chord.first + i - 1, theirs = slot, index = i, key = swapped.key }
+				else
+					exchange(swapped.chord.first + i - 1, slot)
+				end
+			end
+		end
+		unpictured(swapped)
+		swapped = nil
+		CB.traded = nil
+	end
+	local function samePress(index, key) return pressed and pressed.index == index and pressed.key == key end
+	local function settle()
+		if pending and not holding(pending.theirs) then
+			if not samePress(pending.index, pending.key) then exchange(pending.ours, pending.theirs) end
+			pending = nil
+		end
+		local left = swapped and swapped.left
+		if left and not holding(left.theirs) then
+			if samePress(left.index, swapped.key) then exchange(left.ours, left.theirs) end
+			swapped.left = nil
+		end
+	end
 	local function swapTo(chord)
 		local key = activeKey()
 		if not key then return end
 		local theirs = {}
 		for i, button in ipairs(bars[key].actionButtons) do theirs[i] = button.action or button:GetAttribute("action") end
 		if #theirs ~= 8 then return end
-		for i, slot in ipairs(theirs) do exchange(chord.first + i - 1, slot) end
-		pictures(chord, theirs)
-		swapped = { chord = chord, theirs = theirs, key = key }
+		local traded, left = {}, nil
+		for _, slot in ipairs(CB.TradeSlots(theirs, edit.activeMode, edit.pickupSlot)) do traded[slot] = true end
+		for i, slot in ipairs(theirs) do
+			if traded[slot] then
+				exchange(chord.first + i - 1, slot)
+			else
+				left = { ours = chord.first + i - 1, theirs = slot, index = i }
+			end
+		end
+		swapped = { chord = chord, theirs = theirs, key = key, traded = traded, left = left }
+		pictures(swapped)
+		CB.traded = swapped -- read by the in-game test run (tools/sc_bars_test.lua)
 	end
 
-	CB.OnEditor(function(shown) if not shown then CB.AfterCombat(unswap) end end)
+	CB.OnEditor(function(shown)
+		if not shown then
+			CB.AfterCombat(function()
+				unswap()
+				settle()
+			end)
+		end
+	end)
 	local catch = CreateFrame("Frame", nil, edit)
 	catch:SetScript("OnUpdate", function()
 		if not placed and not InCombatLockdown() and bars.bottomBar:GetCenter() then
@@ -434,10 +511,11 @@ local function buildBindScreen(edit, shoulders)
 			lit, litShoulder = held, shoulder
 		end
 		if not InCombatLockdown() then
-			local keep = swapped and CB.KeepTraded(edit.activeMode, edit.pickupSlot, swapped.theirs)
-			if swapped and not keep and (swapped.chord ~= held or swapped.key ~= activeKey()) then unswap() end
+			track()
+			if swapped and (swapped.chord ~= held or swapped.key ~= activeKey()) then unswap() end
+			settle()
 			if held and not swapped then swapTo(held) end
-			if swapped then pictures(swapped.chord, swapped.theirs) end
+			if swapped then pictures(swapped) end
 		end
 		-- every frame while held: the editor lights its bars when it likes, a frame
 		-- after the chord changed or later, and must not show one enlarged meanwhile
