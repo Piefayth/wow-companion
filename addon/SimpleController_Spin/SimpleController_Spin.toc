@@ -5,4 +5,5 @@
 ## IconTexture: Interface\Icons\Ability_Rogue_Sprint
 ## Category: Simple Controller
 
+Settings.lua
 Spin.lua
