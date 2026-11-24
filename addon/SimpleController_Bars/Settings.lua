@@ -3,8 +3,8 @@
 -- built at login, so each carries Blizzard's Apply and UIReload flags, as its
 -- graphics settings do: a change waits for Blizzard's Apply button, which reloads
 -- the UI. Where each keeps its spells is chosen for it (CB.Layout); a row given a
--- controller page's slots says so once. Its Layout page (chord labels, a bar's
--- position) applies at once.
+-- controller page's slots says so once. Its Layout settings (chord labels, a bar's
+-- position) apply at once.
 local _, CB = ...
 
 local MOVE, STEP = 600, 5 -- how far a slider moves a bar, in the bottom bar's units
@@ -15,7 +15,7 @@ CB.AtLogin(function()
 	for _, row in ipairs(paged) do
 		CB.Say(("Simple Controller: %s keeps its spells on %s: no keyboard action bar was free."):format(CB.RowName(row), placed[row].name))
 	end
-	local category = Settings.RegisterVerticalLayoutCategory("Simple Controller: Bars")
+	local category, page = Settings.RegisterVerticalLayoutCategory("Simple Controller: Bars")
 	for _, row in ipairs(CB.Rows()) do
 		local setting = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper(), row.setting,
 			db, Settings.VarType.Boolean, CB.RowName(row), Settings.Default.False)
@@ -28,15 +28,16 @@ CB.AtLogin(function()
 		Settings.CreateCheckbox(category, setting, tooltip)
 	end
 
-	-- Layout: shown at once, no reload. A slider per switched-on row and direction,
-	-- moving it from where it is put (the bars hang off Blizzard's controller bars,
-	-- so they move with them too).
-	local layout = Settings.RegisterVerticalLayoutSubcategory(category, "Layout")
+	-- Layout, on the same page (a controller cannot open a sub-page in Options' list):
+	-- shown at once, no reload. A slider per switched-on row and direction, moving it
+	-- from where it is put (the bars hang off Blizzard's controller bars, so they move
+	-- with them too).
+	page:AddInitializer(CreateSettingsListSectionHeaderInitializer("Layout"))
 	local function live(setting)
 		setting:SetValueChangedCallback(CB.Relayout)
 		return setting
 	end
-	Settings.CreateCheckbox(layout, live(Settings.RegisterAddOnSetting(layout, "SCBARS_PROMPTS", "prompts", db,
+	Settings.CreateCheckbox(category, live(Settings.RegisterAddOnSetting(category, "SCBARS_PROMPTS", "prompts", db,
 		Settings.VarType.Boolean, "Chord labels", Settings.Default.True)),
 		"The buttons to hold, under each bar. Each button's own glyph follows Blizzard's Show Button Prompts, in Edit Mode.")
 	local options = Settings.CreateSliderOptions(-MOVE, MOVE, STEP)
@@ -44,9 +45,9 @@ CB.AtLogin(function()
 	for _, row in ipairs(CB.Rows()) do
 		if placed[row] then
 			for _, axis in ipairs({ { "X", "left / right" }, { "Y", "down / up" } }) do
-				local setting = live(Settings.RegisterAddOnSetting(layout, "SCBARS_" .. (row.setting .. axis[1]):upper(),
+				local setting = live(Settings.RegisterAddOnSetting(category, "SCBARS_" .. (row.setting .. axis[1]):upper(),
 					row.setting .. axis[1], db, Settings.VarType.Number, ("%s: %s"):format(CB.RowName(row), axis[2]), 0))
-				Settings.CreateSlider(layout, setting, options, "Moves it from where it starts.")
+				Settings.CreateSlider(category, setting, options, "Moves it from where it starts.")
 			end
 		end
 	end
