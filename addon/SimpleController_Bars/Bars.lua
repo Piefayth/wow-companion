@@ -39,10 +39,7 @@ local BESIDE_BOTTOM = 270
 local BELOW_LEFT = 88
 
 local function litNow(chord, bars)
-	for _, key in ipairs(chord.lit) do
-		if bars[key]:GetFrameLevel() == CB.ACTIVE_LEVEL then return true end
-	end
-	return false
+	return CB.ChordFor({ chord }, true, function(key) return bars[key]:GetFrameLevel() end) ~= nil
 end
 
 -- One shoulder's keys: a button per key that picks the chord whose bar is lit.
@@ -79,26 +76,7 @@ local function buildKeys(shoulder, bars)
 			if chord.lit[2] then fire:SetFrameRef("b" .. n, bars[chord.lit[2]]) end
 			fire:SetFrameRef("watch" .. n, chord.watch)
 		end
-		SecureHandlerWrapScript(fire, "OnClick", binder, ([[
-			if not down then
-				local held = self:GetAttribute("cb-held")
-				if held then self:GetFrameRef("watch" .. held):RunAttribute("cb-release", %d) end
-				self:SetAttribute("cb-held", nil)
-				return false
-			end
-			local text = self:GetAttribute("cb-pass")
-			for n = 1, %d do
-				local a, b = self:GetFrameRef("a" .. n), self:GetFrameRef("b" .. n)
-				if a:GetFrameLevel() == %d or (b and b:GetFrameLevel() == %d) then
-					self:GetFrameRef("watch" .. n):RunAttribute("cb-press", %d)
-					self:SetAttribute("cb-held", n)
-					local macro = GetActionInfo(self:GetAttribute("cb-slot" .. n)) == "macro" and self:GetAttribute("cb-macro" .. n)
-					text = macro or self:GetAttribute("cb-chord" .. n)
-					break
-				end
-			end
-			self:SetAttribute("macrotext", text)
-		]]):format(i, #shoulder.chords, CB.ACTIVE_LEVEL, CB.ACTIVE_LEVEL, i))
+		SecureHandlerWrapScript(fire, "OnClick", binder, CB.FireSnippet(i, #shoulder.chords))
 		shoulder.fires[i] = fire
 		bind[#bind + 1] = ("self:SetBindingClick(true, %q, %q, 'LeftButton')"):format(key, name)
 	end
@@ -269,10 +247,7 @@ local function show(shoulder, held, bars)
 end
 
 local function heldChord(shoulder, bars)
-	if not bars[shoulder.targeting]:IsShown() then return nil end
-	for _, chord in ipairs(shoulder.chords) do
-		if litNow(chord, bars) then return chord end
-	end
+	return (CB.ChordFor(shoulder.chords, bars[shoulder.targeting]:IsShown(), function(key) return bars[key]:GetFrameLevel() end))
 end
 
 -- Blizzard's bind screen hides the real bars and draws its own, so ours get a copy
@@ -334,11 +309,18 @@ CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
 	if not pageUnit then return end
 	local bars = pageUnit.actionBars
+	local placed, clashes = CB.Layout(SimpleControllerBarsDB)
+	for _, row in ipairs(clashes) do
+		CB.Say(("Simple Controller: %s has no slots of its own (another bar has them); pick others in Advanced."):format(CB.RowName(row)))
+	end
 	local shoulders = {}
-	for s, shoulder in ipairs(SHOULDERS) do
+	for _, shoulder in ipairs(SHOULDERS) do
 		shoulder.chords = {}
 		for _, chord in ipairs(CB.CHORDS) do
-			if chord.shoulder == s and CB.Setting(chord.setting) then shoulder.chords[#shoulder.chords + 1] = chord end
+			if chord.shoulder == shoulder.tag and placed[chord] then
+				chord.first = placed[chord].first
+				shoulder.chords[#shoulder.chords + 1] = chord
+			end
 		end
 		if #shoulder.chords > 0 then shoulders[#shoulders + 1] = shoulder end
 	end

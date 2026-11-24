@@ -1,5 +1,5 @@
 -- Extra buttons: eight entries in Blizzard's Keybindings screen ("Simple Controller"),
--- each casting its own slot, 229-236 (Blizzard's action page 2, its bottom bar).
+-- each casting its own slot: by default Action Bar 8's first eight (CB.Layout).
 -- The player binds them to any key there; the binding is the one truth, and is
 -- mirrored as a non-priority override, which beats the gamepad context's own hold
 -- on a button (L3's auto run) in play and still loses to the menus' and to the
@@ -10,7 +10,7 @@
 local _, CB = ...
 
 local COUNT = 8
-local FIRST = 229
+local FIRST -- the first of their slots, from the layout at login
 local BELOW_BOTTOM = 72 -- clears the bottom bar's own prompt
 local GAP = 8
 
@@ -135,7 +135,9 @@ end
 
 CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
-	if not pageUnit then return end
+	local placed = CB.Layout(SimpleControllerBarsDB)
+	if not (pageUnit and placed[CB.EXTRAS]) then return end
+	FIRST = placed[CB.EXTRAS].first
 	local bars = pageUnit.actionBars
 	local row = buildRow("SimpleControllerBarsExtras", pageUnit)
 	local owner = CreateFrame("Frame")

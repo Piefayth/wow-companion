@@ -5,6 +5,7 @@
 ## IconTexture: Interface\Icons\INV_Gizmo_02
 ## Category: Simple Controller
 
+Model.lua
 Shared.lua
 Settings.lua
 Bars.lua
