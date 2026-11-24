@@ -356,13 +356,18 @@ WC.Link.Handle("chat", function(inbox)
 			SimpleControllerKeyboard.Search(text)
 			return "on the keyboard: the auction search"
 		end
+		-- only into a box known safe for addon text (Simple Controller: Keyboard's rule)
+		if not SimpleControllerKeyboard.Writable(focused) then
+			WC.Say(SimpleControllerKeyboard.REFUSED .. " Said: " .. text)
+			return "refused: not a box addons may write to"
+		end
 		local had = focused:GetText() or ""
 		local want = had == "" and text or (had .. " " .. text)
 		focused:SetText(want)
 		if focused:GetText() ~= want then
 			-- Blizzard locks some boxes against addon text (SetSecurityDisableSetText:
 			-- the Group Finder listing's title and description); only typing fills them
-			WC.Say("That box only takes typing; Blizzard locks it against addons. Said: " .. text)
+			WC.Say(SimpleControllerKeyboard.REFUSED .. " Said: " .. text)
 			return "refused by a locked box"
 		end
 		return ("%s holds %q"):format(tostring(focused:GetName() or "a text box"), want)

@@ -3,5 +3,8 @@
 ## Notes: A keyboard for the controller over any text box: bind it in Keybindings > Simple Controller, then press it with a box focused.
 ## IconTexture: Interface\Icons\INV_Misc_Note_01
 ## Category: Simple Controller
+## SavedVariables: SimpleControllerKeyboardDB
 
+Boxes.lua
+Style.lua
 Keyboard.lua

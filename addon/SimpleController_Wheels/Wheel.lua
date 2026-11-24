@@ -653,7 +653,8 @@ function SW.NewWheel()
     if not CreateMacro(label, 134400, "#showtooltip\n" .. W.Macro(key), true) then
         return Print("no new wheel: its macro could not be made")
     end
-    SimpleControllerWheelsDB.wheels[key] = { label = label, slots = {} }
+    -- four-way: the eight-way wheel's diagonals are hard to hit with a stick
+    SimpleControllerWheelsDB.wheels[key] = { label = label, slots = {}, four = true }
     W.Rebuild(true)
     return key, label
 end

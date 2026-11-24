@@ -164,7 +164,9 @@ extras a player may use, never required (the player, 2026-11-11).
     Blizzard's bind screen and Edit Action Bars remade on frames of ours over the bars
     of play. Blizzard's editor edits only its own slots, so ours show greyed there and
     bare Square hands over, through the Blizzard button behind its Back prompt (a real
-    press, so it closes itself untainted). Addons extend it through `SimpleController`
+    press, so it closes itself untainted; measured: a frame of ours taking the pad's
+    buttons gets them before Blizzard's editor, which then never sees them, 2026-11-24;
+    the hand-over press stays, the player's choice). Addons extend it through `SimpleController`
     (`Core.lua`: AddBar, AddExtras, OnEditor, AddTargetAction); `Keys.lua`
     the pure bar-picking rule, tested with the Bars model.
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air

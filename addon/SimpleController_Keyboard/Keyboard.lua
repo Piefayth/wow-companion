@@ -1,5 +1,5 @@
 -- The controller keyboard: its key (Keybindings > Simple Controller), pressed with a
--- text box focused, opens it over that box, in a fight too, chat included. The box
+-- text box focused, opens it by that box, in a fight too, chat included. The box
 -- keeps its focus: taking it from addon code runs Blizzard's closing of chat
 -- tainted, and putting it back opens chat from addon code, which has cost the A and
 -- B buttons.
@@ -11,17 +11,21 @@
 -- Sticks are not buttons and stay the player's.
 --
 -- Each key writes into the box; cancelling puts back what it held. Boxes it must not
--- write into: one Blizzard forbids to addons is never opened over; one Blizzard locks
+-- write into: one Blizzard forbids to addons, or protects (itself or a frame it is in),
+-- is never opened by; one Blizzard locks
 -- against addon text (SetSecurityDisableSetText) refuses the first key, and the
 -- keyboard closes saying so; the auction search is never written to: our text in
 -- that box makes the player's Search run tainted, and the cursor then fails in the
--- auction house until a reload (measured 2026-11-23). There the words are drawn over
--- the box by a frame of ours, Search asks the game directly, and Blizzard's list
--- shows the results. Should Blizzard still block an action of ours, the keyboard says
--- which, and what box it last wrote into.
+-- auction house until a reload (measured 2026-11-23). There, and only there, the words
+-- show on a strip of the keyboard's own, Search asks the game directly, and Blizzard's
+-- list shows the results; every other box shows what is typed itself. Should Blizzard
+-- still block an action of ours, the keyboard says which, and what box it last wrote
+-- into.
 --
 -- A focused box or the catcher swallows the key's binding, so the key is read from
 -- the pad's state, by the buttons the binding names.
+
+local _, KB = ...
 
 BINDING_NAME_SIMPLECONTROLLER_KEYBOARD = "Controller keyboard"
 
@@ -31,6 +35,8 @@ local ROWS = { "1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-.," }
 local SYMBOLS = { "1234567890", "@#$%^&*()=", "/\\:;+[]{}'", "<>~`|!?-.," }
 local SHIFTED = { ["'"] = '"', ["-"] = "_", ["."] = "!", [","] = "?" }
 local FALLBACK_MAX = 255
+local GAP = 8 -- between the box and the keyboard
+local REFUSED = "AddOns can't write to this text box."
 local REPEAT_FIRST, REPEAT_NEXT, CLEAR_AFTER = 0.3, 0.09, 0.6
 local MOVES = { PADDLEFT = { 0, -1 }, PADDRIGHT = { 0, 1 }, PADDUP = { -1, 0 }, PADDDOWN = { 1, 0 } }
 local HOTKEYS = { Shift = "PADLSHOULDER", Space = "PAD4", Delete = "PAD3", Done = "PADRSHOULDER" }
@@ -43,29 +49,10 @@ local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
 local hotkeyed = {} -- pad button -> the key it presses
 local row, col, lit = 3, 5, nil
 
--- A line in the middle of the screen that fades: chat is Blizzard's frame.
-local notice
+-- A notice: a line in chat, as other addons print theirs (measured with the taint log on,
+-- 2026-11-24).
 local function say(message)
-	if not notice then
-		notice = CreateFrame("Frame", nil, UIParent)
-		notice:SetSize(800, 40)
-		notice:SetPoint("TOP", 0, -180)
-		notice:SetFrameStrata("DIALOG")
-		notice.text = notice:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-		notice.text:SetAllPoints()
-		local fade = notice:CreateAnimationGroup()
-		local out = fade:CreateAnimation("Alpha")
-		out:SetFromAlpha(1)
-		out:SetToAlpha(0)
-		out:SetStartDelay(4)
-		out:SetDuration(1)
-		fade:SetScript("OnFinished", function() notice:Hide() end)
-		notice.fade = fade
-	end
-	notice.text:SetText(message)
-	notice:Show()
-	notice.fade:Stop()
-	notice.fade:Play()
+	DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Simple Controller: Keyboard:|r " .. message) -- rules: ok the player wants chat; measured with the taint log on (2026-11-24)
 end
 
 -- a pad button's picture for the active controller, else its name
@@ -82,54 +69,6 @@ local function auctionBox()
 	return house and house.SearchBar and house.SearchBar.SearchBox
 end
 
--- the words over the auction box: being typed, or the last search until
--- Blizzard's box is used or the house closes
-local searched = ""
-local over, overText, overHide
-local function buildOver(box)
-	over = CreateFrame("Frame", nil, UIParent)
-	over:SetAllPoints(box)
-	over:SetFrameStrata(box:GetFrameStrata())
-	over:SetFrameLevel(box:GetFrameLevel() + 5)
-	over.label = over:CreateFontString(nil, "OVERLAY")
-	over.label:SetFontObject(box:GetFontObject())
-	over.label:SetPoint("LEFT", (box:GetTextInsets()), 0)
-	over.label:SetPoint("RIGHT", -18, 0)
-	over.label:SetJustifyH("LEFT")
-	over.label:SetWordWrap(false)
-	over:Hide()
-	-- Blizzard's "Search" prompt, faded by an animation of ours while words cover it
-	overHide = over:CreateAnimationGroup()
-	overHide:SetToFinalAlpha(true)
-	local fade = overHide:CreateAnimation("Alpha")
-	fade:SetTarget(box.Instructions)
-	fade:SetFromAlpha(0)
-	fade:SetToAlpha(0)
-	fade:SetDuration(0.001)
-	hooksecurefunc(AuctionHouseFrame.SearchBar, "StartSearch", function() searched = "" end)
-end
-local function updateOver()
-	if not over then return end
-	local box = auctionBox()
-	if not box:IsVisible() then searched = "" end
-	local want = ""
-	if target == box then
-		want = text
-	elseif box:IsVisible() and box:GetText() == "" and not box:HasFocus() then
-		want = searched
-	end
-	if want == overText then return end
-	overText = want
-	over.label:SetText(want)
-	if want == "" then
-		overHide:Stop()
-		over:Hide()
-	else
-		over:Show()
-		overHide:Play()
-	end
-end
-
 -- what a key types now; a pipe is the game's escape character, so it is doubled,
 -- as the game's own box does for a typed one
 local function face(key)
@@ -139,8 +78,7 @@ local function face(key)
 end
 
 local function draw()
-	updateOver()
-	frame.line:SetText(text .. "|cffc8b48c_|r")
+	frame.words.text:SetText(text .. "|cffc8b48c_|r")
 	for _, key in ipairs(letters) do key:SetText(face(key)) end
 	symbolsKey:SetText(symbols and "Letters" or "Symbols")
 end
@@ -148,8 +86,8 @@ end
 local function light()
 	local key = grid[row][col]
 	if key == lit then return end
-	if lit then lit:UnlockHighlight() end
-	key:LockHighlight()
+	if lit then lit:SetLit(false) end
+	key:SetLit(true)
 	lit = key
 end
 
@@ -194,8 +132,7 @@ local function search()
 		filters = {},
 		itemClassFilters = {},
 	})
-	searched = text
-	target:ClearFocus() -- rules: ok the words show over the box once it has no focus
+	target:ClearFocus() -- rules: ok the box lets go after a search, as Blizzard's Search does
 	close()
 end
 
@@ -220,10 +157,11 @@ local function edit(new)
 		target:SetText(text) -- rules: ok a box the player chose, on their press
 		if text ~= had and target:GetText() == had then
 			close()
-			say("That box only takes typing: Blizzard locks it against addons.")
+			say(REFUSED)
 			return
 		end
-		wrote = target:GetName() or "a text box"
+		wrote = target
+		KB.Wrote(target)
 		if target == chatBox() and text:find("^/%S+ ") and target.ParseText then pcall(target.ParseText, target, 0) end
 		text = target:GetText() or ""
 	end
@@ -317,22 +255,27 @@ catcher:SetScript("OnUpdate", function()
 end)
 
 local function build()
-	frame = CreateFrame("Frame", "SimpleControllerKeyboardFrame", UIParent, "DialogBorderDarkTemplate")
+	frame = CreateFrame("Frame", "SimpleControllerKeyboardFrame", UIParent)
 	local width = PITCH_X * 10 + 44
-	frame:SetSize(width, PITCH_Y * 5 + 96)
-	frame:SetPoint("CENTER", 0, -140)
+	frame:SetSize(width, PITCH_Y * 5 + 56)
 	frame:SetFrameStrata("FULLSCREEN_DIALOG")
 	frame:SetClampedToScreen(true)
 	frame:Hide()
+	KB.Dialog(frame)
+	-- the auction search's words: the one box the keyboard never writes into
+	local words = CreateFrame("Frame", nil, frame)
+	words:SetSize(width, 52)
+	KB.Dialog(words)
+	words.text = words:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+	words.text:SetPoint("LEFT", 28, 0)
+	words.text:SetPoint("RIGHT", -28, 0)
+	words.text:SetJustifyH("LEFT")
+	words.text:SetWordWrap(false)
+	frame.words = words
 
-	frame.line = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-	frame.line:SetPoint("TOPLEFT", 28, -26)
-	frame.line:SetPoint("TOPRIGHT", -28, -26)
-	frame.line:SetJustifyH("LEFT")
-	frame.line:SetWordWrap(false)
 
 	local function key(label, x, y, w, onClick)
-		local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+		local b = KB.Button(frame)
 		b:SetSize(w or KEY_W, KEY_H)
 		b:SetText(label)
 		b:SetPoint("TOPLEFT", x, y)
@@ -341,7 +284,7 @@ local function build()
 	end
 
 	local left = (width - PITCH_X * 10 + (PITCH_X - KEY_W)) / 2
-	local top = -62
+	local top = -24
 	for r, keys in ipairs(ROWS) do
 		grid[r] = {}
 		for i = 1, #keys do
@@ -379,7 +322,14 @@ end
 -- `said`: words already in the line, with the highlight on Done (Search)
 local function open(box, said)
 	if box:IsForbidden() then
-		say("Blizzard does not let addons near that box.")
+		say(REFUSED)
+		return
+	end
+	-- a protected box (or one inside a protected frame), or one not known safe
+	-- (Boxes.lua): our text in it runs its code as ours. The auction search is never
+	-- written to.
+	if box ~= auctionBox() and not SimpleControllerKeyboard.Writable(box) then
+		say(REFUSED)
 		return
 	end
 	if not catching then
@@ -390,12 +340,28 @@ local function open(box, said)
 	target, shifted, symbols = box, false, false
 	before = box:GetText() or ""
 	local isAuction = box == auctionBox()
-	if isAuction and not over then buildOver(box) end
 	text = said or (isAuction and "") or before
 	doneKey:SetText(glyph(HOTKEYS.Done) .. " " .. (isAuction and "Search" or "Done"))
 	if said then row, col = #ROWS + 1, 9 else row, col = 3, 5 end
 	light()
 	draw()
+	-- by the box, never over it: under it, or over it where there is no room under
+	-- (chat, at the screen's foot); the screen's edges keep it on
+	local scale = box:GetEffectiveScale() / frame:GetEffectiveScale()
+	local below = (box:GetBottom() or 0) * scale
+	local words = frame.words
+	local need = frame:GetHeight() + GAP + (isAuction and words:GetHeight() + GAP or 0)
+	frame:ClearAllPoints()
+	words:ClearAllPoints()
+	-- the auction search's words on the keyboard's side away from the box
+	if below >= need then
+		frame:SetPoint("TOP", box, "BOTTOM", 0, -GAP)
+		words:SetPoint("TOP", frame, "BOTTOM", 0, -GAP)
+	else
+		frame:SetPoint("BOTTOM", box, "TOP", 0, GAP)
+		words:SetPoint("BOTTOM", frame, "TOP", 0, GAP)
+	end
+	words:SetShown(isAuction)
 	frame:Show()
 	catcher:Show()
 end
@@ -409,7 +375,7 @@ local function focusedBox()
 end
 
 -- Other addons open it with their own keys (WoW Companion's talk button tapped):
--- Toggle opens it over the focused box, or cancels it; dictation into the auction
+-- Toggle opens it by the focused box, or cancels it; dictation into the auction
 -- search waits on it for Search.
 SimpleControllerKeyboard = {
 	Toggle = function()
@@ -417,13 +383,17 @@ SimpleControllerKeyboard = {
 		if target then cancel() elseif box then open(box) end
 	end,
 	IsAuctionBox = function(box) return box == auctionBox() end,
+	-- whether addon text may go into `box` (Boxes.lua): for dictation too
+	Writable = function(box)
+		return not box:IsForbidden() and not box:IsProtected() and (KB.Testing() or KB.Safe(box))
+	end,
+	REFUSED = REFUSED,
 	Search = function(words) open(auctionBox(), words) end,
 }
 
 local wasDown = false
 local watcher = CreateFrame("Frame")
 watcher:SetScript("OnUpdate", function()
-	updateOver()
 	local box = focusedBox()
 	if target and box ~= target then close() end -- the box went: the pad must not stay taken
 	if not (box or wasDown) then return end
@@ -443,6 +413,7 @@ blocked:RegisterEvent("ADDON_ACTION_BLOCKED")
 blocked:RegisterEvent("ADDON_ACTION_FORBIDDEN")
 blocked:SetScript("OnEvent", function(_, _, addon, action)
 	if addon == "SimpleController_Keyboard" then
-		say(("Blizzard blocked %s after the keyboard wrote into %s."):format(tostring(action), wrote or "no box"))
+		say(("Blizzard blocked %s after the keyboard wrote into %s."):format(tostring(action), wrote and KB.PathOf(wrote) or "no box"))
+		KB.Blocked(wrote, action)
 	end
 end)

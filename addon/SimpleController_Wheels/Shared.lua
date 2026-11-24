@@ -2,29 +2,10 @@
 -- controller's glyphs.
 local _, SW = ...
 
--- A line in the middle of the screen that fades: chat is Blizzard's frame.
-local notice
+-- A notice: a line in chat, as other addons print theirs (measured with the taint log on,
+-- 2026-11-24).
 function SW.Say(text)
-	if not notice then
-		notice = CreateFrame("Frame", nil, UIParent)
-		notice:SetSize(800, 40)
-		notice:SetPoint("TOP", 0, -180)
-		notice:SetFrameStrata("DIALOG")
-		notice.text = notice:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-		notice.text:SetAllPoints()
-		local fade = notice:CreateAnimationGroup()
-		local out = fade:CreateAnimation("Alpha")
-		out:SetFromAlpha(1)
-		out:SetToAlpha(0)
-		out:SetStartDelay(4)
-		out:SetDuration(1)
-		fade:SetScript("OnFinished", function() notice:Hide() end)
-		notice.fade = fade
-	end
-	notice.text:SetText(text)
-	notice:Show()
-	notice.fade:Stop()
-	notice.fade:Play()
+	DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Simple Controller: Wheels:|r " .. text) -- rules: ok the player wants chat; measured with the taint log on (2026-11-24)
 end
 
 local afterCombat = {}
