@@ -38,7 +38,7 @@ CB.AtLogin(function()
 		setting:SetValueChangedCallback(CB.Relayout)
 		return setting
 	end
-	heading("Layout (beside Blizzard's controller bars)")
+	heading("Layout")
 	Settings.CreateCheckbox(category, live(Settings.RegisterAddOnSetting(category, "SCBARS_PROMPTS", "prompts", db,
 		Settings.VarType.Boolean, "Button labels", Settings.Default.True)),
 		"The buttons to press, under each of these bars and extra buttons. Blizzard's own bars' labels are set in Edit Mode (Show Button Prompts), which needs a mouse.")

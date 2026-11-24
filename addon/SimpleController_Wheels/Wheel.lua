@@ -67,7 +67,7 @@ end
 local ring = CreateFrame("Frame", "WCWheelRing", UIParent, "SecureHandlerBaseTemplate")
 ring:Hide()
 -- the look, the aim, the stick capture and the camera hold (Ring.lua)
-local look = SimpleControllerRing.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to use" }, { "PAD2", "Close" } } })
+local look = SimpleControllerRing.Build(ring, { prompts = { { "PADRSTICKAXIS", "Choose" }, { "PAD2", "Close" } } })
 
 local function SecureButton(name)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
@@ -571,7 +571,8 @@ function W.Rebuild(quiet)
                 entry = entry or { empty = true, label = "" }
                 entry.from = from[index]
                 entries[#entries + 1] = entry
-            elseif not quiet then
+            elseif not quiet and not wheel.four then
+                -- a four-way wheel's slots past four are kept, hidden (Settings.lua)
                 Print(key .. ": skipped a slot, the wheel is full")
             end
         end
@@ -684,6 +685,15 @@ function W.Remove(name)
     Print("wheel " .. tostring(name) .. " removed (its bar macro now does nothing)")
 end
 
+-- the icons of a wheel's slots, in order (gaps left out), for its settings row
+function SW.Icons(key)
+    local icons = {}
+    for _, entry in ipairs(ringData[key] or {}) do
+        if entry.icon and not entry.empty and not entry.add then icons[#icons + 1] = entry.icon end
+    end
+    return icons
+end
+
 function W.Macro(name)
     return "/click WCWheel_" .. name .. " Macro"
 end
@@ -732,6 +742,7 @@ events:SetScript("OnEvent", function(_, event, name)
         db.wheels = db.wheels or {}
         RestoreAxis()
         W.Rebuild()
+        SW.Settings()
     elseif not SimpleControllerWheelsDB then
         return
     elseif event == "UPDATE_SHAPESHIFT_FORM" then
