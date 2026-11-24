@@ -383,6 +383,8 @@ local function buildBindScreen(edit, shoulders)
 		if not picture then
 			picture = button:CreateTexture(nil, "ARTWORK", nil, 7)
 			picture:SetAllPoints(button.icon)
+			-- shaped as the button's own icon: round on a face button, square on the d-pad
+			for i = 1, button.icon:GetNumMaskTextures() do picture:AddMaskTexture(button.icon:GetMaskTexture(i)) end
 			pictureOf[button] = picture
 		end
 		picture:SetTexture(slot and GetActionTexture(slot) or nil)

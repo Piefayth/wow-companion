@@ -10,6 +10,10 @@
 local _, CB = ...
 
 local COUNT = 8
+-- An empty extra button's slot: Blizzard's empty slot of its keyboard bars, made round
+-- by the button's own icon mask (its face buttons' slots carry their button's symbol,
+-- meaningless on an extra; its plain round slot is a black void).
+local NEUTRAL_SLOT = "UI-HUD-ActionBar-IconFrame-Slot"
 local FIRST -- the first of their slots, from the layout at login
 local BELOW_BOTTOM = 72 -- clears the bottom bar's own prompt
 local GAP = 8
@@ -56,6 +60,16 @@ local function buildRow(name, pageUnit)
 	-- each button's key under it: Blizzard's prompt, or its name where Blizzard has no
 	-- picture for it (a paddle, a keyboard key)
 	local row = { bar = bar, buttons = buttons, hidden = hidden, center = center, prompts = {}, names = {} }
+	for _, button in ipairs(buttons) do
+		for i = 1, button.icon:GetNumMaskTextures() do button.SlotArt:AddMaskTexture(button.icon:GetMaskTexture(i)) end
+	end
+	-- Blizzard sets the slot art again when the controller changes: kept neutral
+	local keeper = CreateFrame("Frame", nil, bar)
+	keeper:SetScript("OnUpdate", function()
+		for _, button in ipairs(buttons) do
+			if button.SlotArt:GetAtlas() ~= NEUTRAL_SLOT then button.SlotArt:SetAtlas(NEUTRAL_SLOT) end
+		end
+	end)
 	for i, button in ipairs(buttons) do
 		local prompt = CreateFrame("Frame", nil, box, "InputPromptOneIconTemplate")
 		prompt:SetUseDropShadow(true)
