@@ -60,7 +60,7 @@ local function buildKeys(shoulder, bars)
 	local bind = { "self:ClearBindings()" }
 	shoulder.fires = {}
 	for i, key in ipairs(CB.KEYS) do
-		local name = "ChordBarsFire" .. shoulder.tag .. i
+		local name = "SimpleControllerBarsFire" .. shoulder.tag .. i
 		local fire = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
 		fire:RegisterForClicks("AnyDown", "AnyUp")
 		fire:SetAttribute("useOnKeyDown", true)
@@ -68,7 +68,7 @@ local function buildKeys(shoulder, bars)
 		local pass = bars[shoulder.targeting].actionButtons[i]:GetName()
 		fire:SetAttribute("cb-pass", ("/click %s LeftButton 1\n/click %s LeftButton"):format(pass, pass))
 		for n, chord in ipairs(shoulder.chords) do
-			local cast = CreateFrame("Button", ("ChordBarsCast%s%d"):format(chord.setting, i), UIParent, "SecureActionButtonTemplate")
+			local cast = CreateFrame("Button", ("SimpleControllerBarsCast%s%d"):format(chord.setting, i), UIParent, "SecureActionButtonTemplate")
 			cast:RegisterForClicks("AnyDown")
 			cast:SetAttribute("useOnKeyDown", true)
 			cast:SetAttribute("type", "action")
@@ -294,7 +294,7 @@ local function buildBindScreen(edit, shoulders)
 	local bars = unit.actionBars
 	local function faces(chord) return chord.bindFace end
 	for _, shoulder in ipairs(shoulders) do
-		for _, chord in ipairs(shoulder.chords) do chord.bindFace = buildFace(chord, unit, "ChordBarsBind") end
+		for _, chord in ipairs(shoulder.chords) do chord.bindFace = buildFace(chord, unit, "SimpleControllerBarsBind") end
 		showShoulder(shoulder, nil, bars, faces)
 	end
 
@@ -347,7 +347,7 @@ CB.AtLogin(function()
 	for _, shoulder in ipairs(shoulders) do
 		for _, chord in ipairs(shoulder.chords) do
 			if chord.flyout and pageUnit[chord.flyout] then RegisterStateDriver(pageUnit[chord.flyout], "visibility", "hide") end
-			chord.face = buildFace(chord, pageUnit, "ChordBars")
+			chord.face = buildFace(chord, pageUnit, "SimpleControllerBars")
 		end
 		shoulder.unfaded = {}
 		for _, key in ipairs({ "leftBar", "rightBar", "bottomBar", "stanceBar" }) do

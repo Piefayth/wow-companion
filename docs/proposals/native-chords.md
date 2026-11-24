@@ -1,6 +1,6 @@
 # Our own chords beside Blizzard's controller UI
 
-Status (2026-11-23): its own addon, `addon/ChordBars` (the player: "probably the
+Status (2026-11-23): its own addon, `addon/SimpleController_Bars` (the player: "probably the
 most unique + useful thing we have made by a mile"; it should feel like a normal
 addon). L1+L2 and R1+R2 cast in either order, on bars of their own beneath
 Blizzard's, each switched on its page in Options > AddOns. L3 is no longer taken:

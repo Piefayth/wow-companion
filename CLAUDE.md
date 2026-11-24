@@ -153,14 +153,14 @@ extras a player may use, never required (the player, 2026-11-11).
     export, bag contents too), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`
     (links caught for the agents), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
-  - `ChordBars`, a standalone addon (needs nothing of ours, outside the WowCompanion
+  - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
     group; settings on its own page in Options > AddOns): up to six chord bars on
     Blizzard's bar template, a shoulder with L2, R2 or both (213-228, then keyboard
     bars 6-8, 145-176), and eight extra buttons (229-236) bound
     in Blizzard's Keybindings screen, mirrored as non-priority overrides so L3 works
     (docs/proposals/native-chords.md).
-  - `SpinTricks`, a standalone addon (was an agent module): turning in the air
-    scored, its bests in `SpinTricksDB`.
+  - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
+    scored, its bests in `SimpleControllerSpinDB`.
   - Extras, standalone (need Core only): `WowCompanion_Bags` (the bags:
     `BagsSkin.lua` Blizzard's frame wearing ours, `Bags.lua` what it looks like,
     `BagsEvaluate.lua`, `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` the plan and

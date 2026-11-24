@@ -15,7 +15,7 @@ CB.PROMPT_Y = -35 -- where Blizzard's XML puts each bar's trigger prompt
 -- Blizzard's (`lit`). Each is a setting; `first` is its first of eight slots: the
 -- first two on Blizzard's action page 2, the rest on keyboard action bars 6-8,
 -- which a controller player never sees. `without` is what the chord does with
--- Chord Bars off, which turning it on takes over.
+-- this addon off, which turning it on takes over.
 CB.CHORDS = {
 	{ setting = "left", shoulder = 1, first = 213, on = true, lit = { "leftBar" },
 		keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction",
@@ -43,9 +43,9 @@ function CB.KeysText(keys, sep)
 	return table.concat(names, sep or " + ")
 end
 
--- ChordBarsDB, per character: filled with each setting's default by Settings.lua,
+-- SimpleControllerBarsDB, per character: filled with each setting's default by Settings.lua,
 -- which registers before the bars are built.
-function CB.Setting(key) return ChordBarsDB[key] end
+function CB.Setting(key) return SimpleControllerBarsDB[key] end
 
 local afterCombat = {}
 local events = CreateFrame("Frame")
@@ -54,7 +54,7 @@ events:RegisterEvent("PLAYER_LOGIN")
 local atLogin = {}
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
-		ChordBarsDB = ChordBarsDB or {}
+		SimpleControllerBarsDB = SimpleControllerBarsDB or {}
 		for _, fn in ipairs(atLogin) do fn() end
 		return
 	end

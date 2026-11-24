@@ -133,7 +133,7 @@ end
 -- each piece made once per session, so a new version adds only what it lacks
 -- A thin vine across `owner` (16 high): round ends and a repeating run between,
 -- never snapped to the pixel grid, so its pieces meet without a step.
-local ART = [[Interface\AddOns\SpinTricks\Art\Vine-Thin]]
+local ART = [[Interface\AddOns\SimpleController_Spin\Art\Vine-Thin]]
 local function vine(owner)
 	local function piece(name, w)
 		local t = owner:CreateTexture(nil, 'ARTWORK')
@@ -153,7 +153,7 @@ local function vine(owner)
 end
 
 local function build()
-	local f = CreateFrame('Frame', 'SpinTricksFrame', UIParent)
+	local f = CreateFrame('Frame', 'SimpleControllerSpin', UIParent)
 	f:SetSize(2 * RADIUS + 12, 2 * RADIUS + 12)
 	f:SetPoint('CENTER', UIParent, 'CENTER', 0, 0)
 	f:SetFrameStrata('HIGH')
@@ -504,7 +504,7 @@ local function enable()
 
 	-- the combo ends: a Miss stamps, combat says so under the count, which fades
 	local function endCombo(why)
-		if combo >= 2 and combo > SpinTricksDB.bestCombo then SpinTricksDB.bestCombo = combo end
+		if combo >= 2 and combo > SimpleControllerSpinDB.bestCombo then SimpleControllerSpinDB.bestCombo = combo end
 		suckAt = nil
 		f.ghost:SetText('')
 		if f:IsShown() then
@@ -720,7 +720,7 @@ local function enable()
 				if combo == 1 then clearMiss() end
 				f.degs:SetFont(f.combo:GetFont(), degSize(circles), 'THICKOUTLINE')
 				counters()
-				if circles > SpinTricksDB.bestSpin then SpinTricksDB.bestSpin = circles end
+				if circles > SimpleControllerSpinDB.bestSpin then SimpleControllerSpinDB.bestSpin = circles end
 				live()
 				sound(circles)
 				f.degsStamp:Stop()
@@ -744,6 +744,6 @@ local login = CreateFrame('Frame')
 login:RegisterEvent('PLAYER_LOGIN')
 login:SetScript('OnEvent', function()
 	-- the bests, kept across characters
-	SpinTricksDB = SpinTricksDB or { bestSpin = 0, bestCombo = 0 }
+	SimpleControllerSpinDB = SimpleControllerSpinDB or { bestSpin = 0, bestCombo = 0 }
 	enable()
 end)

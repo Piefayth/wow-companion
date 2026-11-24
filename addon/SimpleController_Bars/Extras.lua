@@ -1,4 +1,4 @@
--- Extra buttons: eight entries in Blizzard's Keybindings screen ("Chord Bars"),
+-- Extra buttons: eight entries in Blizzard's Keybindings screen ("Simple Controller"),
 -- each casting its own slot, 229-236 (Blizzard's action page 2, its bottom bar).
 -- The player binds them to any key there; the binding is the one truth, and is
 -- mirrored as a non-priority override, which beats the gamepad context's own hold
@@ -14,7 +14,7 @@ local FIRST = 229
 local BELOW_BOTTOM = 72 -- clears the bottom bar's own prompt
 local GAP = 8
 
-local function command(i) return ("CLICK ChordBarsExtra%d:LeftButton"):format(i) end
+local function command(i) return ("CLICK SimpleControllerBarsExtra%d:LeftButton"):format(i) end
 
 for i = 1, COUNT do _G["BINDING_NAME_" .. command(i)] = ("Extra button %d"):format(i) end
 
@@ -77,7 +77,7 @@ local function buildCasts(row, owner)
 	for i, button in ipairs(row.bar.actionButtons) do
 		watch:SetFrameRef("button" .. i, button)
 		watch:SetFrameRef("cover" .. i, CB.Cover(button))
-		local cast = CreateFrame("Button", "ChordBarsExtra" .. i, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
+		local cast = CreateFrame("Button", "SimpleControllerBarsExtra" .. i, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
 		cast:RegisterForClicks("AnyDown", "AnyUp")
 		cast:SetAttribute("useOnKeyDown", true)
 		cast:SetAttribute("type", "action")
@@ -96,7 +96,7 @@ local function buildCasts(row, owner)
 		ClearOverrideBindings(owner)
 		for i = 1, COUNT do
 			for _, key in ipairs({ GetBindingKey(command(i)) }) do
-				SetOverrideBindingClick(owner, false, key, "ChordBarsExtra" .. i, "LeftButton")
+				SetOverrideBindingClick(owner, false, key, "SimpleControllerBarsExtra" .. i, "LeftButton")
 			end
 		end
 		layRow(row, bound)
@@ -108,7 +108,7 @@ end
 -- so they are read rather than caught; a key with a modifier is not read.
 local function buildBindScreen(edit)
 	local unit = edit.PageUnit
-	local row = buildRow("ChordBarsExtraBind", unit)
+	local row = buildRow("SimpleControllerBarsExtraBind", unit)
 	local watched, down, placed = {}, {}, false
 	local function relay(bound)
 		layRow(row, bound)
@@ -137,7 +137,7 @@ CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
 	if not pageUnit then return end
 	local bars = pageUnit.actionBars
-	local row = buildRow("ChordBarsExtras", pageUnit)
+	local row = buildRow("SimpleControllerBarsExtras", pageUnit)
 	local owner = CreateFrame("Frame")
 	local apply = buildCasts(row, owner)
 	local bindScreen = GamepadActionBarEditFrame and buildBindScreen(GamepadActionBarEditFrame)

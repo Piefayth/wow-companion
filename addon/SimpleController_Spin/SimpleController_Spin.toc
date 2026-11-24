@@ -1,7 +1,8 @@
 ## Interface: 16001
-## Title: Spin Tricks
+## Title: Simple Controller: Spin
 ## Notes: Turning in the air out of combat is scored: circles, combos, Switchbacks, Lookbacks and landings judged like a dance game.
-## SavedVariables: SpinTricksDB
+## SavedVariables: SimpleControllerSpinDB
 ## IconTexture: Interface\Icons\Ability_Rogue_Sprint
+## Category: Simple Controller
 
-SpinTricks.lua
+Spin.lua
