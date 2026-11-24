@@ -83,6 +83,13 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
             println!("warning: the inbox ({}) could not be written: {err}", inbox.display());
         }
     }
+    let (retired, held) = wow_companion_settings::changes::retire(addons, &written);
+    for folder in retired {
+        println!("removed {} (no longer ours to install)", folder.display());
+    }
+    for failed in held {
+        println!("could not remove {failed} (the game may hold it)");
+    }
     if let Err(err) = wow_companion_settings::changes::record_folders(&written) {
         println!("warning: could not record what was installed, for uninstall: {err}");
     }

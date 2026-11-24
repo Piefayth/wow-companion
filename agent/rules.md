@@ -62,10 +62,11 @@ Other things of ours agent code can call (all globals):
   None caught: ask in /2 Trade for a link; chat history itself is lost at a reload.
 - `WCPins.Set{...}`, `WCPins.Add{map=, x=, y=, r=}`, `WCPins.Clear()`: minimap and
   world map pins (docs/api-useful.md, Minimap pins).
-- `WCWheel.Set(name, {label=, slots={...}})`: the radial wheels. The player fills them
-  without us too: a tap of the Companion button (minus, or with no companion the
-  binding on the settings page) on a spell, bag or worn item, or macro, then a
-  wheel opened and flicked puts it there (`WCWheel.Place`, the Wheel's Tap.lua).
+- `WCWheel.Set(name, {label=, slots={...}})`: the radial wheels (Simple Controller:
+  Wheels). The player fills them without us too: their "Place on a wheel" key
+  (Keybindings > Simple Controller) on a spell, bag or worn item, or macro, then a
+  wheel opened and flicked, or an empty bar slot pressed for a new wheel
+  (`WCWheel.Place`, the addon's Place.lua).
 - Errands, the player's to-do list (addon/WowCompanion_Errands; shown as a tracker under the board
   and the Errands tab): only when they ask. `WC.Errands.Add{ text=, note=,
   place={map,x,y,f}, item=, done={...} }` returns id or nil and why; it refuses an
@@ -212,8 +213,8 @@ Other game facts already worked out:
   Reading its prices there is fine; what changes its window is a `press`.
   Nothing of ours may type into Blizzard's search box: text our code puts in a
   box is tainted, the player's search then ran tainted and the cursor failed in
-  the results (measured 2026-11-15). The controller keyboard (Companion button
-  on a focused text box, Link's Keyboard.lua) searches through
+  the results (measured 2026-11-15). The controller keyboard (Simple Controller:
+  Keyboard, on a focused text box) searches through
   `C_AuctionHouse.SendBrowseQuery` instead. Never use the auction house's favorites,
   for anything (the player banned it, 2026-11-20).
   `WCAHResults()` returns the last search's rows (name, item key, count, price).

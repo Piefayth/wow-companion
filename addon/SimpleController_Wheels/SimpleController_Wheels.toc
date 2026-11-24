@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Simple Controller: Wheels
+## Notes: Radial wheels on your bars: bind "Place on a wheel" in Keybindings > Simple Controller, press it on a spell, item or macro, then press an empty bar slot. Ring adapted from Improved Forever (markg, MIT).
+## SavedVariablesPerCharacter: SimpleControllerWheelsDB
+## IconTexture: Interface\Icons\INV_Misc_Gear_01
+## Category: Simple Controller
+
+Shared.lua
+Ring.lua
+Wheel.lua
+Place.lua

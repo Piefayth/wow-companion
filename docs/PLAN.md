@@ -29,16 +29,19 @@ on one file is how replies got lost.
    (docs/proposals/settings-in-game.md), hot settings, the game kept composited
    while the screen is read, requests that outlive a restart (src/runs.rs).
 
-- **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
+- **Simple Controller core** (the player, 2026-11-23). The extended bind / Edit
+  Action Bars screen (today Bars' `Editor.lua`: Blizzard's screen remade on frames of
+  ours, reached by bare Square on Blizzard's, which hands over through its own Back)
+  moves into a core addon, `SimpleController`, that Bars and Wheels require (the sites
+  install required dependencies). Addons register their slots in it: Bars its chords
+  and extras; Wheels its wheels, where binding onto a wheel's slot opens it to flick
+  and an empty slot offers "New wheel" in the footer. Wheels' "Place on a wheel"
+  keybinding goes (the player: no dedicated keybind, everything behind a context).
+  Spin and Keyboard stay standalone. Enabled with nothing using it, the core says so
+  at login (our own notice, not Blizzard's chat frame). Order: the editor finished
+  and committed in Bars, then moved out, then Wheels on it.
 
-- **Wheels as their own addon** (the player, 2026-11-23), the same niche as Chord
-  Bars. One entry in Blizzard's Keybindings, "Place on a wheel", replaces the
-  Companion button's tap (WowCompanion_Wheel/Tap.lua); placing onto an empty bar
-  slot makes a new wheel there (the player: "making the wheel is the act of
-  assigning to an empty bar"), placing onto a wheel adds to it as now. The ring
-  (Core's Ring.lua: look, stick aim, camera hold) moves into the addon, and the
-  chat wheel builds on it instead of keeping a copy. Agents still fill wheels
-  through its API.
+- **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
 
 ## Later
 

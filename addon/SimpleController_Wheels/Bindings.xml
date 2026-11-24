@@ -1,0 +1,4 @@
+<Bindings>
+	<!-- read from the pad's state (Place.lua): a game window the cursor is in takes the binding -->
+	<Binding name="SIMPLECONTROLLER_WHEELS_PLACE" category="Simple Controller"/>
+</Bindings>

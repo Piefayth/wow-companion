@@ -99,8 +99,7 @@ extras a player may use, never required (the player, 2026-11-11).
     bus, settings, `WC.AfterCombat`, the focus helpers, capabilities, `WC.Saved`),
     `Conversations.lua` (the conversations as the PC names them, their labels;
     `WC.Conversations`), `Bars.lua` (the gamepad action bars: frames, slots,
-    triggers, `WC.GamepadBars`), `Ring.lua` (the one radial ring: look, layout, stick
-    aim, the stick capture and camera hold; `WC.Ring`), `Style.lua` (Blizzard look, glyphs, destroy dialog, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
+    triggers, `WC.GamepadBars`), `Style.lua` (Blizzard look, glyphs, destroy dialog, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
     `ScrollBar.lua` (our windows' scroll bar and the chat's dividers, `WC.ScrollBar`),
     `Rows.lua` (settings rows as controller stops, `WC.RowStop`, `WC.SliderStop`),
     `SettingsPage.lua` (the one settings page, `WC.SettingsPage.Add` for each
@@ -126,11 +125,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `Chat.lua` whisper lookup and the chat line (a line goes into the chat box the
     player opened, or waits for the next one; nothing opens it; dictation goes
     into another focused text box; for the auction search, onto the keyboard), the
-    `chat` and `send` kinds. `Keyboard.lua` the controller keyboard (the Companion
-    button on any focused text box, chat and fights included; the box keeps its
-    focus, a plain catcher frame takes the pad's buttons while it is open; the
-    auction search's words are drawn over its box by a frame of ours and go
-    straight to `C_AuctionHouse.SendBrowseQuery`). `ChatWheel.lua` dictation without the agent (L1+R1).
+    `chat` and `send` kinds. `Keyboard.lua` the talk button's tap on a focused text
+    box opens `SimpleController_Keyboard` (which Link needs). `ChatWheel.lua` dictation without the agent (L1+R1).
     `Strip.lua`, `Status.lua` (minimap status). `Signals/`
     the bells. Saved: `WowCompanionLinkDB`. Core and Link with the agents off is
     the dictation product: the setup window's agent "Off" (`agent = "off"`), where
@@ -162,16 +158,35 @@ extras a player may use, never required (the player, 2026-11-11).
     `python -I tools/sc_bars_test.py install` adds a guided test run (a panel says what to
     press, each step checks the real slots; started and read through the strip). The extra buttons are bound
     in Blizzard's Keybindings screen, mirrored as non-priority overrides so L3 works
-    (docs/proposals/native-chords.md).
+    (docs/proposals/native-chords.md). Its bars are edited in its own editor (`Editor.lua`),
+    Blizzard's bind screen and Edit Action Bar remade over the bars of play: Blizzard's editor
+    edits only its own slots, so ours show greyed there and R3 hands over, through the
+    Blizzard button behind its Back prompt (a real press, so it closes itself untainted).
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
     scored, its bests in `SimpleControllerSpinDB`.
+  - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
+    from a bar slot (`/click WCWheel_<key> Macro`), secure, in fights too.
+    `Ring.lua` the one radial ring (look, layout, stick aim, the stick capture and
+    camera hold; `SimpleControllerRing`, which Link's chat wheel builds on, so Link
+    needs it), `Wheel.lua` the secure wheels and `WCWheel` (agents fill wheels
+    through it), `Place.lua` its key "Place on a wheel" in Keybindings (read from
+    the pad's state): on a spell, item or macro under the cursor, then a wheel's
+    slot flicked or an empty bar slot pressed for a new wheel. Saved:
+    `SimpleControllerWheelsDB`, per character.
+  - `SimpleController_Keyboard`, a standalone addon of the suite: the controller
+    keyboard over any focused text box, chat and fights included, opened by its key
+    in Keybindings (read from the pad's state: a focused box swallows the binding).
+    The box keeps its focus; a plain catcher frame takes the pad's buttons while it
+    is open. Never writes into a box Blizzard forbids or locks against addon text;
+    the auction search's words are drawn over its box by a frame of ours and go
+    straight to `C_AuctionHouse.SendBrowseQuery`. `SimpleControllerKeyboard.Toggle`
+    / `.Search` for other addons.
   - Extras, standalone (need Core only): `WowCompanion_Bags` (the bags:
     `BagsSkin.lua` Blizzard's frame wearing ours, `Bags.lua` what it looks like,
     `BagsEvaluate.lua`, `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` the plan and
     the post, `AuctionTab.lua` its tab in the Companion window),
     `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
-    (live interface fonts, `Fonts/`), `WowCompanion_Wheel` (the wheels: the secure buttons on Core's ring; `Tap.lua` placing the thing under the cursor),
-    `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
+    (live interface fonts, `Fonts/`),     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Buffs` (watched buffs per character, the glow). And
     `WowCompanion_Errands` (needs the Agent: agents add errands).
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.

@@ -14,7 +14,6 @@ a 1.0 the player blesses.
 | `WowCompanion_Bags` | the bag window, verdicts, `BagSwap.lua`, `MakeRoom.lua` | WowCompanion | `WowCompanionBagsDB` |
 | `WowCompanion_Interact` | combat loot/interact | WowCompanion | `WowCompanionInteractDB` |
 | `WowCompanion_Fonts` | fonts, `Fonts/` | WowCompanion | `WowCompanionFontsDB` |
-| `WowCompanion_Wheel` | wheels | WowCompanion | `WowCompanionWheelDB` (per character) |
 | `WowCompanion_Pins` | pins; the builtin `pins` and `nav` (aim, clear) | WowCompanion | `WowCompanionPinsDB` |
 | `WowCompanion_Buffs` | `BuffWatch.lua`, `BuffGlow.lua` | WowCompanion | `WowCompanionBuffsDB` (per character) |
 | `WowCompanion_Errands` | the to-do list | WowCompanion_Agent | `WowCompanionErrandsDB` |

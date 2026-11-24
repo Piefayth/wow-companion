@@ -1,8 +1,7 @@
 -- The Companion button: one button for everything of ours, so a player spends
 -- one binding. A tap asks each answer in order (WC.Tap.Answer(order, fn), lower
 -- first; fn returns true when the tap was its): the Agent closes its open
--- window (10), the Wheel places the thing under the controller's cursor (20),
--- the Agent opens its window (30). With no answer the settings window opens or
+-- window (10), the Agent opens its window (30). With no answer the settings window opens or
 -- closes. With the companion (Link) the talk button's tap is this button;
 -- without it, a WoW binding (Bindings.xml) set on the settings page.
 
@@ -33,6 +32,6 @@ login:SetScript("OnEvent", function()
 	if WC.Link then return end
 	WC.SettingsPage.BindingRow({
 		action = "WCCOMPANION_TAP", section = "Companion button", order = 5, label = "Companion button",
-		what = "Tapped on a spell, item or macro, puts it on a wheel; anywhere else, opens these settings.",
+		what = "Opens these settings.",
 	})
 end)

@@ -3,7 +3,7 @@
 -- (WCAHResults). Nothing of ours fills its search box: text our code puts there
 -- is tainted, and the search the player then started ran tainted and wrote the
 -- results list tainted; the cursor failed on every move in it until a reload
--- (measured 2026-11-15). The controller keyboard (Link's Keyboard.lua) asks the
+-- (measured 2026-11-15). The controller keyboard (Simple Controller: Keyboard) asks the
 -- game directly instead. Favorites are not used (the player, 2026-11-20).
 
 -- What the last search found, one line per row (name, item key, count, lowest

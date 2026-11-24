@@ -5,14 +5,14 @@
 -- keeps walking (Ring.Take blocks only the camera stick). Every button is secure, so a wheel works in combat; what is on
 -- it is rebuilt out of combat only.
 --
--- The ring's look, layout, aim and stick capture are Core's (Ring.lua, shared
--- with the chat wheel); what is this addon's own is the secure part: the
--- buttons that open a wheel and use its slots, the bindings it takes while
--- open, and the axis CVar that makes the stick's directions keys for them (the
--- chat wheel reads the stick from Lua and needs none of it). Adapted from
+-- The ring's look, layout, aim and stick capture are Ring.lua's (shared with WoW
+-- Companion's chat wheel); this file is the secure part: the buttons that open a
+-- wheel and use its slots, the bindings it takes while open, and the axis CVar
+-- that makes the stick's directions keys for them (the chat wheel reads the stick
+-- from Lua and needs none of it). Adapted from
 -- Improved Forever's Ring.lua by markg, MIT licence, see LICENSE-ImprovedForever.
 --
--- Configured by the companion agent, in Lua, out of combat:
+-- Configured by other addons (WoW Companion's agents), in Lua, out of combat:
 --   WCWheel.Set("travel", { label = "Travel", slots = {
 --       { spell = "<a spell the character knows>" }, { item = 6948 }, { macro = "Ping" },
 --       { emote = "WAVE" }, { macrotext = "/sit", label = "Sit", icon = 134400 } } })
@@ -31,22 +31,22 @@
 -- A slot may carry `label` and `icon` to override what is looked up.
 -- A slot { rule = "fight" }, { rule = "food" }, { rule = "quest" } or { rule = "gear" }
 -- fills itself from what is carried (and, for gear, worn).
--- The player places things too, with no agent: W.Place(slot, label) (the
--- Companion button's tap on a spell, item or macro, Tap.lua) and then a
--- wheel opened and flicked puts it in that slot, or in the "Add here" one.
+-- The player places things: W.Place(slot, label) (the "Place on a wheel" key on a
+-- spell, item or macro, Place.lua) and then a wheel opened and flicked puts it in
+-- that slot, or in the "Add here" one; an empty bar slot pressed makes a new wheel.
 
+local _, SW = ...
 WCWheel = WCWheel or {}
-WC.Wheel = WCWheel
 local W = WCWheel
 
-local MAX_SLOTS = WC.Ring.PAGE
+local MAX_SLOTS = SimpleControllerRing.PAGE
 local AXIS_CVAR = "GamePadStickAxisButtons"
 local MODIFIERS_LUA = [[newtable("", "SHIFT-", "CTRL-", "ALT-", "CTRL-SHIFT-", "ALT-SHIFT-", "CTRL-ALT-", "CTRL-ALT-SHIFT-")]]
 
 local ringData = {} -- [wheel] = { { label, icon, itemID, count, dx, dy }, ... }
 local pending = false
 
-local function Print(text) WC.Say("Wheel: " .. text) end
+local function Print(text) SW.Say("Wheel: " .. text) end
 
 local function SetCVarSafe(name, value)
     local ok, result = pcall(C_CVar.SetCVar, name, value)
@@ -64,8 +64,8 @@ end
 
 local ring = CreateFrame("Frame", "WCWheelRing", UIParent, "SecureHandlerBaseTemplate")
 ring:Hide()
--- the look, the aim, the stick capture and the camera hold (Core's Ring.lua)
-local look = WC.Ring.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to use" }, { "PAD2", "Close" } } })
+-- the look, the aim, the stick capture and the camera hold (Ring.lua)
+local look = SimpleControllerRing.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to use" }, { "PAD2", "Close" } } })
 
 local function SecureButton(name)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
@@ -277,13 +277,13 @@ SecureHandlerWrapScript(ring, "OnHide", ring, [[
 -- restores it).
 local function RestoreAxis()
     if ring:IsShown() then return end
-    local db = WowCompanionWheelDB
+    local db = SimpleControllerWheelsDB
     if db and db.axisSaved ~= nil and SetCVarSafe(AXIS_CVAR, db.axisSaved) then db.axisSaved = nil end
 end
 ring:HookScript("OnShow", function()
     local current = GetCVarSafe(AXIS_CVAR)
     if current and current ~= "1" then
-        if WowCompanionWheelDB.axisSaved == nil then WowCompanionWheelDB.axisSaved = current end
+        if SimpleControllerWheelsDB.axisSaved == nil then SimpleControllerWheelsDB.axisSaved = current end
         SetCVarSafe(AXIS_CVAR, "1")
     end
 end)
@@ -336,7 +336,7 @@ ring:HookScript("OnShow", function()
     local key = ring:GetAttribute("wc-active")
     Counts(ringData[key] or {})
     FormIcons(ringData[key] or {})
-    local wheel = WowCompanionWheelDB.wheels[key]
+    local wheel = SimpleControllerWheelsDB.wheels[key]
     look:Open(W.placing and ("Place " .. W.placing.label), ringData[key] or {}, wheel and wheel.four,
         W.placing or (wheel and wheel.names))
 end)
@@ -510,13 +510,13 @@ local function ShowLast(key)
     end
     local set = (entry and entry.show or attr == "spell") and SetMacroSpell or (attr == "item" and SetMacroItem)
     local shown = entry and entry.show and StandsFor(entry) or value
-    local wheel = WowCompanionWheelDB.wheels[key]
+    local wheel = SimpleControllerWheelsDB.wheels[key]
     local icon = not set and IconID(entry and entry.icon or wheel and wheel.icon) or false
     WheelMacros(key, function(index)
         local name = GetMacroInfo(index)
         if wearing[name] ~= icon then
             if InCombatLockdown() then
-                WC.AfterCombat(function() ShowLast(key) end)
+                SW.AfterCombat(function() ShowLast(key) end)
             else
                 EditMacro(index, nil, icon or 134400)
                 wearing[name] = icon
@@ -548,7 +548,7 @@ function W.Rebuild(quiet)
     ring:SetAttribute("wc-placing", W.placing and true or nil)
     for key in pairs(ringData) do ring:SetAttribute(key .. "-count", 0) end
     wipe(ringData)
-    for key, wheel in pairs(WowCompanionWheelDB.wheels) do
+    for key, wheel in pairs(SimpleControllerWheelsDB.wheels) do
         OpenButton(key)
         local entries = {}
         local most = wheel.four and 4 or MAX_SLOTS
@@ -574,7 +574,7 @@ function W.Rebuild(quiet)
             for _ = #entries + 1, most do entries[#entries + 1] = { label = "Add here", icon = 134400, add = true } end
         end
         for index, entry in ipairs(entries) do
-            entry.dx, entry.dy, entry.angle = WC.Ring.Direction(index, wheel.four)
+            entry.dx, entry.dy, entry.angle = SimpleControllerRing.Direction(index, wheel.four)
             ring:SetAttribute(key .. "-dx-" .. index, entry.dx)
             ring:SetAttribute(key .. "-dy-" .. index, entry.dy)
             ring:SetAttribute(key .. "-type-" .. index, entry.type)
@@ -592,7 +592,7 @@ function W.Rebuild(quiet)
     return true
 end
 
--- Placing: what the companion button picked waits for a wheel's flick (the
+-- Placing: what the player picked (Place.lua) waits for a wheel's flick (the
 -- secure release calls WCPlace instead of using the slot, never in a fight).
 -- An empty bar slot pressed while placing puts a new wheel there (NewWheelAt).
 -- It ends with the placement, Circle, a fight, a tap on nothing, or after a
@@ -611,9 +611,9 @@ end)
 -- a wheel made by placing (NewWheelAt) that ended still empty goes, with its
 -- macro and the bar slot it took
 local function Unmake(made)
-    local wheel = WowCompanionWheelDB.wheels[made.key]
+    local wheel = SimpleControllerWheelsDB.wheels[made.key]
     if not wheel or #wheel.slots > 0 then return end
-    WowCompanionWheelDB.wheels[made.key] = nil
+    SimpleControllerWheelsDB.wheels[made.key] = nil
     local kind, id = GetActionInfo(made.action)
     if kind == "macro" and GetMacroInfo(id) == made.name then
         PickupAction(made.action)
@@ -628,7 +628,7 @@ local function EndPlacing()
     if not InCombatLockdown() then ClearOverrideBindings(placer) end
     if placing and placing.made then
         local made = placing.made
-        WC.AfterCombat(function() Unmake(made) end)
+        SW.AfterCombat(function() Unmake(made) end)
     end
     W.Rebuild(true)
     if placing and placing.onEnd then pcall(placing.onEnd) end
@@ -637,14 +637,13 @@ function W.Placing() return W.placing end
 -- onEnd runs as placing ends, however it ends
 function W.Place(slot, label, onEnd)
     if InCombatLockdown() then return Print("not in combat") end
-    if not next(WowCompanionWheelDB.wheels) then return Print("there is no wheel yet to put " .. label .. " on") end
     local placing = { slot = slot, label = label, onEnd = onEnd }
     W.placing = placing
     W.Rebuild(true)
     for _, modifier in ipairs({ "", "SHIFT-", "CTRL-", "ALT-", "CTRL-SHIFT-", "ALT-SHIFT-", "CTRL-ALT-", "CTRL-ALT-SHIFT-" }) do
         SetOverrideBindingClick(placer, false, modifier .. "PAD2", "WCWheelPlaceCancel")
     end
-    Print("placing " .. label .. ": open a wheel and flick to a slot (Circle cancels)")
+    Print("placing " .. label .. ": open a wheel and flick to a slot, or press an empty bar slot for a new wheel (Circle cancels)")
     C_Timer.After(PLACE_FOR, function()
         if W.placing == placing then EndPlacing() Print("stopped placing " .. label) end
     end)
@@ -657,7 +656,7 @@ end
 -- goes; placing ended with nothing on it takes it all away again (Unmake).
 local function NewWheelAt(action)
     local n = 1
-    while WowCompanionWheelDB.wheels["w" .. n] or GetMacroIndexByName("Wheel " .. n) > 0 do n = n + 1 end
+    while SimpleControllerWheelsDB.wheels["w" .. n] or GetMacroIndexByName("Wheel " .. n) > 0 do n = n + 1 end
     local _, character = GetNumMacros()
     if character >= Constants.MacroConsts.MAX_CHARACTER_MACROS then
         return Print("no room for another character macro, so no new wheel")
@@ -665,7 +664,7 @@ local function NewWheelAt(action)
     local key, label = "w" .. n, "Wheel " .. n
     local index = CreateMacro(label, 134400, "#showtooltip\n" .. W.Macro(key), true)
     if not index then return Print("no new wheel: its macro could not be made") end
-    WowCompanionWheelDB.wheels[key] = { label = label, slots = {} }
+    SimpleControllerWheelsDB.wheels[key] = { label = label, slots = {} }
     W.Rebuild(true)
     ClearCursor()
     PickupMacro(index)
@@ -689,7 +688,7 @@ function W.CancelPlacing()
     Print("stopped placing " .. label)
 end
 function ring:WCPlace(key, index)
-    local placing, wheel = W.placing, WowCompanionWheelDB.wheels[key]
+    local placing, wheel = W.placing, SimpleControllerWheelsDB.wheels[key]
     local entry = ringData[key] and ringData[key][index]
     if not (placing and wheel and entry) then return end
     if entry.from and entry.from.rule then
@@ -718,14 +717,14 @@ end
 function W.Set(name, wheel)
     if not ValidName(name) then return Print("a wheel's name is letters, digits and _") end
     if InCombatLockdown() then return Print("not in combat") end
-    WowCompanionWheelDB.wheels[name] = wheel
+    SimpleControllerWheelsDB.wheels[name] = wheel
     W.Rebuild()
     Print("wheel " .. name .. " set, " .. #(ringData[name] or {}) .. " slots; its macro: " .. W.Macro(name))
 end
 
 function W.Remove(name)
     if InCombatLockdown() then return Print("not in combat") end
-    WowCompanionWheelDB.wheels[name] = nil
+    SimpleControllerWheelsDB.wheels[name] = nil
     W.Rebuild()
     Print("wheel " .. tostring(name) .. " removed (its bar macro now does nothing)")
 end
@@ -737,11 +736,11 @@ end
 -- every wheel, name and definition (slots, label), for the addons that read
 -- them (the export's reach, the Status tab, the buff glow); nothing before login
 function W.Each(fn)
-    for name, wheel in pairs(WowCompanionWheelDB and WowCompanionWheelDB.wheels or {}) do fn(name, wheel) end
+    for name, wheel in pairs(SimpleControllerWheelsDB and SimpleControllerWheelsDB.wheels or {}) do fn(name, wheel) end
 end
 
 function W.List()
-    for key, wheel in pairs(WowCompanionWheelDB.wheels) do
+    for key, wheel in pairs(SimpleControllerWheelsDB.wheels) do
         local names = {}
         for _, entry in ipairs(ringData[key] or {}) do names[#names + 1] = entry.label end
         Print(key .. " (" .. (wheel.label or key) .. "): " .. table.concat(names, ", "))
@@ -773,12 +772,12 @@ events:RegisterEvent("BAG_UPDATE_DELAYED") -- an items rule follows the bags
 events:RegisterEvent("PLAYER_EQUIPMENT_CHANGED") -- and the gear rule what is worn
 events:SetScript("OnEvent", function(_, event, name)
     if event == "PLAYER_LOGIN" then
-        WowCompanionWheelDB = WowCompanionWheelDB or {}
-        local db = WowCompanionWheelDB
+        SimpleControllerWheelsDB = SimpleControllerWheelsDB or {}
+        local db = SimpleControllerWheelsDB
         db.wheels = db.wheels or {}
         RestoreAxis()
         W.Rebuild()
-    elseif not WowCompanionWheelDB then
+    elseif not SimpleControllerWheelsDB then
         return
     elseif event == "UPDATE_SHAPESHIFT_FORM" then
         if ring:IsShown() then
@@ -794,49 +793,4 @@ events:SetScript("OnEvent", function(_, event, name)
     else
         RebuildNextFrame()
     end
-end)
-
--- The release trace (2026-11-13: a release sometimes used nothing): every stick
--- edge on an open wheel, what the secure code then held, and what the game did
--- after a use. Only watches; WowCompanionWheelDB.trace, the newest 300 lines,
--- read after a reload.
-local function Note(text)
-    local db = WowCompanionWheelDB
-    if not db then return end
-    local log = db.trace or {}
-    db.trace = log
-    log[#log + 1] = ("%.2f %s"):format(GetTime(), text)
-    while #log > 300 do table.remove(log, 1) end
-end
-local function Push()
-    local ok, state = pcall(C_GamePad.GetDeviceMappedState, C_GamePad.GetActiveDeviceID())
-    local stick = ok and state and state.sticks and state.sticks[2]
-    if not (stick and stick.x) then return "?" end
-    return ("%.2f,%.2f"):format(stick.x, stick.y)
-end
-local watching = false
-ring:HookScript("OnShow", function()
-    watching = true
-    Note(("open %s stick=%s axis=%s combat=%s"):format(tostring(ring:GetAttribute("wc-active")), Push(),
-        tostring(GetCVarSafe(AXIS_CVAR)), tostring(InCombatLockdown())))
-end)
-for _, aim in ipairs(aims) do aim:HookScript("OnClick", function(self, button, down)
-    local used = self:GetAttribute("type")
-    Note(("%s %s stick=%s sticky=%s %s"):format(button, down and "down" or "up", Push(),
-        tostring(ring:GetAttribute("wc-sticky")),
-        used and ("USED " .. tostring(self:GetAttribute("spell") or self:GetAttribute("item")
-            or self:GetAttribute("macro") or self:GetAttribute("macrotext"))) or "kept"))
-end) end
-local after = CreateFrame("Frame")
-after:RegisterEvent("UI_ERROR_MESSAGE")
-after:RegisterUnitEvent("UNIT_SPELLCAST_FAILED", "player")
-after:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-after:SetScript("OnEvent", function(_, event, a, b, c)
-    if not watching then return end
-    if event == "UI_ERROR_MESSAGE" then Note("error " .. tostring(b)) else Note(event:lower() .. " " .. tostring(c)) end
-end)
--- a use's result arrives after the ring closes: watched a second more
-ring:HookScript("OnHide", function()
-    Note("closed")
-    C_Timer.After(1, function() if not ring:IsShown() then watching = false end end)
 end)

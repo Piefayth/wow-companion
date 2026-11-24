@@ -485,7 +485,7 @@ end)
 -- what WowCompanion_Link and the other addons say on the bus
 local bus = WC.Module("Agent")
 -- the Companion button (Core's Tap.lua): a tap closes the open window first;
--- after the Wheel's turn (the thing under the cursor), it opens the window
+-- else it opens the window
 WC.Tap.Answer(10, function()
 	if windowOpen() then toggleWindow() return true end
 end)

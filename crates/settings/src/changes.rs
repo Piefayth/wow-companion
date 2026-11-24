@@ -4,10 +4,12 @@
 //! `install` records each addon folder it writes in a ledger,
 //! `%LOCALAPPDATA%\wow-companion\changes.txt`, one `folder<TAB><path>` line each.
 //! Uninstall removes exactly:
-//! - our addon folders: the ledger's, plus any `WowCompanion`/`WowCompanion_*`
-//!   folder in the game's AddOns (ours by name, so an install from before the
-//!   ledger is covered too). A ledger line naming anything else is ignored.
-//! - our addon's saved data in the game's WTF folder (`WowCompanion*.lua`).
+//! - our addon folders: the ledger's, plus any `WowCompanion`/`WowCompanion_*`/
+//!   `SimpleController_*` folder in the game's AddOns (ours by name, so an install
+//!   from before the ledger is covered too). A ledger line naming anything else is
+//!   ignored. Install removes a folder it wrote before and no longer writes.
+//! - our addons' saved data in the game's WTF folder (`WowCompanion*.lua`,
+//!   `SimpleController*.lua`).
 //! - addons the agent installed (`addons.json`), only when asked to.
 //! - `%LOCALAPPDATA%\wow-companion`: settings, conversations, logs, backups.
 //! - starting with Windows (the setup window's checkbox), if it was ticked.
@@ -49,11 +51,34 @@ pub fn record_folders(folders: &[PathBuf]) -> io::Result<()> {
     Ok(())
 }
 
+/// Remove the addon folders an earlier install wrote into `addons` that this one
+/// did not (`written`): an addon retired or replaced (WowCompanion_Wheel by
+/// SimpleController_Wheels) would otherwise stay installed beside its
+/// replacement. Only our names. Returns each removed, and each the game holds.
+pub fn retire(addons: &Path, written: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
+    let ledger = ledger().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
+    retire_in(&ledger, addons, written)
+}
+
+fn retire_in(ledger: &str, addons: &Path, written: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
+    let (mut removed, mut failed) = (Vec::new(), Vec::new());
+    for folder in ledger.lines().filter_map(|line| line.strip_prefix("folder\t")).map(PathBuf::from) {
+        if folder.parent() != Some(addons) || !ours(&folder) || written.contains(&folder) || !folder.is_dir() {
+            continue;
+        }
+        match fs::remove_dir_all(&folder) {
+            Ok(()) => removed.push(folder),
+            Err(err) => failed.push(format!("{}: {err}", folder.display())),
+        }
+    }
+    (removed, failed)
+}
+
 /// An addon folder of ours: named so, directly inside an AddOns folder.
 fn ours(path: &Path) -> bool {
     let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     let in_addons = path.parent().and_then(Path::file_name).is_some_and(|parent| parent.eq_ignore_ascii_case("AddOns"));
-    in_addons && (name == "WowCompanion" || name.starts_with("WowCompanion_"))
+    in_addons && (name == "WowCompanion" || name.starts_with("WowCompanion_") || name.starts_with("SimpleController_"))
 }
 
 /// Everything uninstall would remove, found on disk now.
@@ -160,7 +185,7 @@ fn saved_data(addons: &Path) -> Vec<PathBuf> {
     for folder in folders {
         for file in fs::read_dir(&folder).into_iter().flatten().flatten() {
             let name = file.file_name().to_string_lossy().to_string();
-            if name.starts_with("WowCompanion") && (name.ends_with(".lua") || name.ends_with(".lua.bak")) {
+            if (name.starts_with("WowCompanion") || name.starts_with("SimpleController")) && (name.ends_with(".lua") || name.ends_with(".lua.bak")) {
                 files.push(file.path());
             }
         }
@@ -269,9 +294,31 @@ mod tests {
     fn only_our_names_in_an_addons_folder_count_as_ours() {
         assert!(ours(Path::new(r"C:\Game\Interface\AddOns\WowCompanion")));
         assert!(ours(Path::new(r"C:\Game\Interface\AddOns\WowCompanion_S001")));
+        assert!(ours(Path::new(r"C:\Game\Interface\AddOns\SimpleController_Bars")));
         assert!(!ours(Path::new(r"C:\Game\Interface\AddOns\Polestar")));
         assert!(!ours(Path::new(r"C:\Windows\WowCompanion")));
         assert!(!ours(Path::new(r"C:\Game\Interface\AddOns\WowCompanionEvil\..")));
+    }
+
+    #[test]
+    fn install_removes_only_our_folders_it_no_longer_writes() {
+        let root = std::env::temp_dir().join(format!("wc-retire-{}", std::process::id()));
+        let addons = root.join("Interface").join("AddOns");
+        for folder in ["WowCompanion", "WowCompanion_Wheel", "Polestar"] {
+            fs::create_dir_all(addons.join(folder)).unwrap();
+        }
+        let elsewhere = root.join("Other").join("AddOns").join("WowCompanion_Wheel");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let ledger: String = [addons.join("WowCompanion"), addons.join("WowCompanion_Wheel"), addons.join("Polestar"), elsewhere.clone()]
+            .iter()
+            .map(|folder| format!("folder	{}
+", folder.display()))
+            .collect();
+        let (removed, failed) = retire_in(&ledger, &addons, &[addons.join("WowCompanion")]);
+        assert_eq!(removed, vec![addons.join("WowCompanion_Wheel")]);
+        assert!(failed.is_empty());
+        assert!(addons.join("WowCompanion").is_dir() && addons.join("Polestar").is_dir() && elsewhere.is_dir());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// What uninstall would remove on this PC, listed and left alone.

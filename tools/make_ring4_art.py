@@ -1,7 +1,7 @@
 """The four-way wheel's art, in Blizzard's radial language (docs/looks.md): dark
 pieces shaded from the hub, a double bronze rim, a soft shadow, a copper lit piece.
 
-    python tools/make_ring4_art.py   writes addon/WowCompanion/Art/Ring4-{Rest,Lit}.tga
+    python tools/make_ring4_art.py   writes addon/SimpleController_Wheels/Art/Ring4-{Rest,Lit}.tga
 
 Rest is all four pieces; Lit is the top piece, turned by SetRotation for the rest.
 The piece is one signed-distance function on the top quarter (positive inside).
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import artout  # noqa: E402
 import make_scrollbar_art as M  # noqa: E402
 
-OUT = os.path.join(M.ROOT, "addon", "WowCompanion", "Art")
+OUT = os.path.join(M.ROOT, "addon", "SimpleController_Wheels", "Art")
 SIZE, SS = 512, 2
 GAP, CORNER, INNER, OUTER, RIM = .035, .05, .30, .96, .030
 ROOT2 = np.sqrt(2)

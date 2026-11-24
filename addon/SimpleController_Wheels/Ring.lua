@@ -1,20 +1,20 @@
--- The ring: one radial menu for every wheel of ours (the Wheel addon's secure
--- wheels, the chat wheel's channels). Forever's native radial art, eight slots
+-- The ring: one radial menu for every wheel (Wheel.lua's secure wheels, and WoW
+-- Companion's chat wheel, through the global SimpleControllerRing). Forever's native radial art, eight slots
 -- in its eight segments (top first, clockwise), the right stick aiming, taken
 -- while it is up (the camera stays put) and held a moment after it closes if
 -- still pushed (so the camera does not swing); the left stick always walks.
--- Adapted from Improved Forever's Ring.lua by markg, MIT licence (see the Wheel
--- addon's LICENSE-ImprovedForever).
+-- Adapted from Improved Forever's Ring.lua by markg, MIT licence (see
+-- LICENSE-ImprovedForever).
 --
--- Only the look and the aim live here; what a slot does is its owner's (the
--- Wheel addon's secure buttons). Nothing here is secure, so it may be built on
+-- Only the look and the aim live here; what a slot does is its owner's (Wheel.lua's
+-- secure buttons). Nothing here is secure, so it may be built on
 -- a secure frame; it is built at load, out of combat.
 --
---   local r = WC.Ring.Build(frame, { prompts = { { key, text }, ... } })   frame: the
+--   local r = SimpleControllerRing.Build(frame, { prompts = { { key, text }, ... } })   frame: the
 --                             owner's; prompts are the controller's own glyphs, under the wheel
 --   r:Open(note, entries, four, names)  note: shown under the wheel while nothing is aimed
 --                             at (nil: nothing); names: slots show their labels, else icons
---                             alone; entries: up to WC.Ring.PAGE of { label, icon,
+--                             alone; entries: up to SimpleControllerRing.PAGE of { label, icon,
 --                             count, spellID, itemID }, or with `four` up to four
 --                             (up, right, down, left) on the four-way art; each gets
 --                             dx, dy, angle (its segment); count (text) shows on the icon as
@@ -23,13 +23,14 @@
 --   r:Aim(entries, sticky)    in the owner's OnUpdate: lights what the right
 --                             stick points at, else `sticky`; returns it
 --   r:Picked(entries)         the slot the right stick points at, or nil
---   WC.Ring.Direction(i, four)  slot i's segment: dx, dy, angle
+--   SimpleControllerRing.Direction(i, four)  slot i's segment: dx, dy, angle
 --
--- A page is WC.Ring.PAGE slots; owners that page (Later in docs/PLAN.md) open
+-- A page is SimpleControllerRing.PAGE slots; owners that page (Later in docs/PLAN.md) open
 -- the ring again with the next page's entries.
 
+local _, SW = ...
 local Ring = {}
-WC.Ring = Ring
+SimpleControllerRing = Ring
 Ring.PAGE = 8
 Ring.built = {} -- every ring built, for the cooldown events
 
@@ -52,11 +53,11 @@ function Ring.Direction(index, four)
 	return math.cos(angle), math.sin(angle), angle
 end
 
-local FOUR_ART = "Interface\\AddOns\\WowCompanion\\Art\\Ring4-"
+local FOUR_ART = "Interface\\AddOns\\SimpleController_Wheels\\Art\\Ring4-"
 local FOUR_SIZE, FOUR_REACH, FOUR_LABEL = 460, 147, 36
 
 local function atlas(texture, name, fallback)
-	if WC.HasAtlas(name) then
+	if C_Texture.GetAtlasInfo(name) then
 		texture:SetAtlas(name)
 	elseif fallback then
 		texture:SetColorTexture(unpack(fallback))
@@ -241,7 +242,7 @@ end
 -- Read at each opening: the glyphs follow the controller in use.
 local function promptText(defs)
 	local parts = {}
-	for i, def in ipairs(defs) do parts[i] = WowCompanion_Glyph(def[1]) .. " " .. def[2] end
+	for i, def in ipairs(defs) do parts[i] = SW.Glyph(def[1]) .. " " .. def[2] end
 	return table.concat(parts, "     ")
 end
 
@@ -315,7 +316,7 @@ function R:Cooldowns()
 			local ok, err = pcall(Apply, slot, entry)
 			if not ok and not Ring.cooldownRefused then
 				Ring.cooldownRefused = tostring(err)
-				if WC.Say then WC.Say("Wheel: the game kept a cooldown from the wheel (" .. Ring.cooldownRefused .. ")") end
+				SW.Say("Wheel: the game kept a cooldown from the wheel (" .. Ring.cooldownRefused .. ")")
 			end
 		end
 	end
@@ -353,7 +354,7 @@ function R:States()
 			if not ok then
 				if not Ring.stateRefused then
 					Ring.stateRefused = tostring(far)
-					if WC.Say then WC.Say("Wheel: the game kept a button's state from the wheel (" .. Ring.stateRefused .. ")") end
+					SW.Say("Wheel: the game kept a button's state from the wheel (" .. Ring.stateRefused .. ")")
 				end
 				slot.icon:SetVertexColor(1, 1, 1)
 			elseif far then slot.icon:SetVertexColor(0.64, 0.15, 0.15)

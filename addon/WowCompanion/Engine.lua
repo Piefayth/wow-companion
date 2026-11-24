@@ -280,17 +280,8 @@ do
 			if frame:IsShown() then m:HandlePopupShown(frame) end
 		end)
 	end
-	-- The controller's focus leaves the game window it is on, which stays open
-	-- and out of the focus cycle, so the bars work; WC.ReturnFocus(frame) puts
-	-- it back and focuses it. FrameHidden and FrameShown, the manager calls
-	-- Blizzard wraps for insecure callers. Out of combat only, where they are
-	-- refused. Returns the window left, or nil.
-	function WC.LeaveFocus()
-		local m = manager()
-		local frame = m and m.isUIFocused and m.focusedFrame
-		if not frame or InCombatLockdown() then return end
-		if pcall(m.FrameHidden, m, frame) then return frame end
-	end
+	-- The controller's focus onto a shown window: FrameShown, a manager call
+	-- Blizzard wraps for insecure callers. Out of combat only, where it is refused.
 	function WC.ReturnFocus(frame)
 		local m = manager()
 		if not (m and frame and frame:IsShown()) or InCombatLockdown() then return end

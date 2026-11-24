@@ -75,7 +75,7 @@ do
 	-- The last direction pushed is kept, so a flick and let go picks it.
 	local ring = _G["WCChatRing"] or CreateFrame("Frame", "WCChatRing", UIParent)
 	ring:Hide()
-	local look = WC.Ring.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to keep it" } } })
+	local look = SimpleControllerRing.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to keep it" } } })
 	local entries = {}
 	for i, s in ipairs(SLOTS) do
 		entries[i] = { slash = s[1], label = NAMES[s[1]], icon = "Interface\\Icons\\" .. s[2] }
