@@ -19,8 +19,8 @@
 -- event, so everything is an animation, which the game plays on protected frames. Ours
 -- is two real bars, Blizzard's collapsed and expanded layouts, one hidden by alpha at a
 -- time (scaling our buttons flashed oversized); theirs is moved to the collapsed layout.
--- A shoulder's chords share one place beside the bottom bar: at rest its first chord
--- shows small, and a held chord shows big there in its place.
+-- A shoulder's chords stack beside the bottom bar, one row each, small at rest; a
+-- held chord shows big in its row while the shoulder's others step aside.
 -- A chord is not targeting: the game's targeting mode is off while one is held, and the
 -- fade Blizzard gives the other bars during targeting is held off the same way.
 --
@@ -37,6 +37,7 @@ local SHOULDERS = {
 -- Half an expanded bar's width twice: ours and the bottom bar never touch.
 local BESIDE_BOTTOM = 270
 local BELOW_LEFT = 88
+local ROW_GAP = 8 -- between a shoulder's stacked rows
 
 local function litNow(chord, bars)
 	return CB.ChordFor({ chord }, true, function(key) return bars[key]:GetFrameLevel() end) ~= nil
@@ -109,9 +110,10 @@ local function place(bars, shoulders, faces)
 	if not by or not ly then return false end
 	local y = ly * bars.leftBar:GetEffectiveScale() / bars.bottomBar:GetEffectiveScale() - by - BELOW_LEFT
 	for _, shoulder in ipairs(shoulders) do
-		for _, chord in ipairs(shoulder.chords) do
+		for n, chord in ipairs(shoulder.chords) do
 			local face = faces(chord)
-			for _, bar in ipairs({ face.small, face.bar }) do CB.Put(bars, bar, shoulder.dir * BESIDE_BOTTOM, y) end
+			local row = (n - 1) * (face.small:GetHeight() + ROW_GAP)
+			for _, bar in ipairs({ face.small, face.bar }) do CB.Put(bars, bar, shoulder.dir * BESIDE_BOTTOM, y + row) end
 		end
 	end
 	return true
@@ -207,7 +209,7 @@ local function buildFace(chord, unit, prefix)
 end
 
 -- "held": big, the lit bar shrunk; "rest": small; "away": neither (another chord
--- of the same shoulder has the place).
+-- of the same shoulder is held).
 local function showFace(face, state, bars)
 	face.prompt:SetShown(state ~= "away")
 	if state == "held" then
@@ -226,8 +228,8 @@ local function showFace(face, state, bars)
 end
 
 local function showShoulder(shoulder, held, bars, faces)
-	for n, chord in ipairs(shoulder.chords) do
-		local state = chord == held and "held" or (not held and n == 1) and "rest" or "away"
+	for _, chord in ipairs(shoulder.chords) do
+		local state = chord == held and "held" or not held and "rest" or "away"
 		showFace(faces(chord), state, bars)
 	end
 end

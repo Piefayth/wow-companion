@@ -30,17 +30,17 @@ for _, source in ipairs(CB.SOURCES) do SOURCE[source.id] = source end
 -- shoulder, which shows its targeting bar, with L2, R2 or both, which light one bar
 -- of Blizzard's (`lit`). `replaces`: what the chord did without this addon.
 CB.CHORDS = {
-	{ setting = "left", shoulder = "L", on = true, lit = { "leftBar" },
+	{ setting = "left", shoulder = "L", lit = { "leftBar" },
 		keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction", replaces = "your class or pet flyout" },
-	{ setting = "leftCross", shoulder = "L", on = false, lit = { "rightBar", "stanceBar" },
+	{ setting = "leftCross", shoulder = "L", lit = { "rightBar", "stanceBar" },
 		keys = { "PADLSHOULDER", "PADRTRIGGER" }, replaces = "the R2 bar" },
-	{ setting = "leftBoth", shoulder = "L", on = false, lit = { "bottomBar" },
+	{ setting = "leftBoth", shoulder = "L", lit = { "bottomBar" },
 		keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" }, replaces = "the L2 + R2 bar" },
-	{ setting = "right", shoulder = "R", on = true, lit = { "rightBar", "stanceBar" },
+	{ setting = "right", shoulder = "R", lit = { "rightBar", "stanceBar" },
 		keys = { "PADRSHOULDER", "PADRTRIGGER" }, flyout = "RightClassAction", replaces = "your class or pet flyout" },
-	{ setting = "rightCross", shoulder = "R", on = false, lit = { "leftBar" },
+	{ setting = "rightCross", shoulder = "R", lit = { "leftBar" },
 		keys = { "PADRSHOULDER", "PADLTRIGGER" }, replaces = "the L2 bar" },
-	{ setting = "rightBoth", shoulder = "R", on = false, lit = { "bottomBar" },
+	{ setting = "rightBoth", shoulder = "R", lit = { "bottomBar" },
 		keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" }, replaces = "the L2 + R2 bar" },
 }
 CB.EXTRAS = { setting = "extras" }
@@ -56,11 +56,10 @@ end
 local function slotsKey(row) return row.setting .. "Slots" end
 CB.SlotsKey = slotsKey
 
+-- Every row is off until the player switches it on, per character: a character
+-- with nothing saved has Blizzard's controls as they are.
 local function enabled(db, row)
-	if row == CB.EXTRAS then return true end
-	local on = db[row.setting]
-	if on == nil then return row.on end
-	return on
+	return db[row.setting] == true
 end
 CB.Enabled = enabled
 

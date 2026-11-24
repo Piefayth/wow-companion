@@ -246,7 +246,7 @@ def layouts(rng, runs):
         full = {i for i in ids if rng.random() < 0.4}
         db = lua.table()
         for row in rows:
-            if row.setting != "extras" and rng.random() < 0.7:
+            if rng.random() < 0.7:
                 db[row.setting] = rng.random() < 0.5
             if rng.random() < 0.4:
                 db[CB.SlotsKey(row)] = rng.choice(ids + ["nonsense"])
