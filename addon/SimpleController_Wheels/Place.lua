@@ -29,11 +29,7 @@ local function Slot(thing)
         if not C_Item.GetItemSpell(thing.id) then return nil, name .. " has no use" end
         return { item = thing.id }
     elseif thing.kind == "macro" and thing.name then
-        -- a wheel opening a wheel from inside it: no
-        if (select(3, GetMacroInfo(thing.name)) or ""):find("/click WCWheel_", 1, true) then
-            return nil, name .. " is a wheel"
-        end
-        return { macro = thing.name }
+        return { macro = thing.name } -- a wheel's too: a wheel on a wheel opens it
     end
     return nil, name .. " is not a spell, item or macro"
 end
@@ -46,10 +42,18 @@ local function OnBars(name)
     end
 end
 local made = {} -- wheels made by Add Wheel this session, gone again if never put down
--- one of them still unused: empty, on no bar
+-- a macro on any wheel
+local function OnWheels(name)
+    for _, wheel in pairs(SimpleControllerWheelsDB.wheels) do
+        for _, slot in ipairs(wheel.slots or {}) do
+            if slot.macro == name then return true end
+        end
+    end
+end
+-- one of them still unused: empty, on no bar and no wheel
 local function unused(key, label)
     local wheel = SimpleControllerWheelsDB.wheels[key]
-    return wheel and #(wheel.slots or {}) == 0 and not OnBars(label)
+    return wheel and #(wheel.slots or {}) == 0 and not OnBars(label) and not OnWheels(label)
 end
 SimpleController.AddTargetAction({
     key = "PAD1",
