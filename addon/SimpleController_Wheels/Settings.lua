@@ -21,6 +21,7 @@ function SW.Settings()
 	if #keys == 0 then
 		page:AddInitializer(CreateSettingsListSectionHeaderInitializer("No wheels yet: Add Wheel in Edit Action Bars."))
 	end
+
 	for _, key in ipairs(keys) do
 		-- its name, then what is on it: a wheel's macro icon follows what it used last
 		local name = wheels[key].label or key

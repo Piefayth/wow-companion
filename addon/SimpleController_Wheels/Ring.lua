@@ -1,6 +1,6 @@
 -- The ring: one radial menu for every wheel (Wheel.lua's secure wheels, and WoW
--- Companion's chat wheel, through the global SimpleControllerRing). Forever's native radial art, eight slots
--- in its eight segments (top first, clockwise), the right stick aiming, taken
+-- Companion's chat wheel, through the global SimpleControllerRing). Our art in Forever's
+-- radial style, eight slots or four (top first, clockwise), the right stick aiming, taken
 -- while it is up (the camera stays put) and held a moment after it closes if
 -- still pushed (so the camera does not swing); the left stick always walks.
 -- Adapted from Improved Forever's Ring.lua by markg, MIT licence (see
@@ -37,24 +37,27 @@ Ring.built = {} -- every ring built, for the cooldown events
 local WIDTH, HEIGHT = 540, 541 -- Forever's GamepadRadial, measured by Improved Forever
 local SCALE = 0.8 -- the wheel's body; the words under it stay full size
 local UNDER_GAP = 10
--- Where each wheel's painted edge ends below its centre; the art has clear margin.
-local FOUR_EDGE, EIGHT_EDGE = 221, 236
-local SLOT_RADIUS = 150
+-- Where the wheel's painted edge ends below its centre; the art has clear margin.
+local EDGE = 221
 local ICON_SIZE = 45 -- Blizzard's segment icon size
 local PICK_SQ = 0.25
 local RELEASE_SQ, RELEASE_MAX = 0.04, 0.5
 
--- Slot i sits in the art's segment i: the native wheel is always eight
--- triangles centred on the cardinals and diagonals (GamepadRadial.xml), so a
--- ring of three uses three of the eight, from the top, clockwise. A four-way
--- wheel has its own art, a quarter each.
+-- Slot i sits in direction i, from the top, clockwise: eight on the cardinals and
+-- diagonals, or four on the cardinals (a four-way wheel); a ring of three uses three.
 function Ring.Direction(index, four)
 	local angle = math.pi / 2 - (index - 1) * math.pi / (four and 2 or 4)
 	return math.cos(angle), math.sin(angle), angle
 end
 
-local FOUR_ART = "Interface\\AddOns\\SimpleController_Wheels\\Art\\Ring4-"
-local FOUR_SIZE, FOUR_REACH, FOUR_LABEL = 460, 147, 36
+-- Our art (tools/make_ring_art.py): one piece per wheel, at rest and lit, the top
+-- one, turned into place for each direction.
+local ART = "Interface\\AddOns\\SimpleController_Wheels\\Art\\"
+local ART_SIZE, REACH, LABEL = 460, 147, 36
+local GREYED = 0.3 -- a direction with nothing to choose
+local function art(four, state)
+	return ART .. (four and "Ring4-" or "Ring8-") .. state .. ".tga"
+end
 
 local function atlas(texture, name, fallback)
 	if C_Texture.GetAtlasInfo(name) then
@@ -167,25 +170,18 @@ function Ring.Build(frame, opts)
 		end
 	end)
 
-	local bg = frame:CreateTexture(nil, "OVERLAY", nil, -3)
-	bg:SetPoint("CENTER")
-	bg:SetSize(WIDTH, HEIGHT)
-	atlas(bg, "gamepad-radial-menu-wheelbg", { 0, 0, 0, 0.6 })
-	r.bg = bg
-	r.highlight = frame:CreateTexture(nil, "OVERLAY", nil, -2)
-	r.highlight:SetSize(169, 165)
-	atlas(r.highlight, "gamepad-radial-menu-selected", { 1, 0.82, 0, 0.25 })
-	r.highlight:Hide()
-	r.fourBg = frame:CreateTexture(nil, "OVERLAY", nil, -3)
-	r.fourBg:SetPoint("CENTER")
-	r.fourBg:SetSize(FOUR_SIZE, FOUR_SIZE)
-	r.fourBg:SetTexture(FOUR_ART .. "Rest.tga")
-	r.fourBg:Hide()
-	r.fourLit = frame:CreateTexture(nil, "OVERLAY", nil, -2)
-	r.fourLit:SetPoint("CENTER")
-	r.fourLit:SetSize(FOUR_SIZE, FOUR_SIZE)
-	r.fourLit:SetTexture(FOUR_ART .. "Lit.tga")
-	r.fourLit:Hide()
+	-- a piece per direction, and the lit one over the picked
+	r.pieces = {}
+	for index = 1, Ring.PAGE do
+		local piece = frame:CreateTexture(nil, "OVERLAY", nil, -3)
+		piece:SetPoint("CENTER")
+		piece:SetSize(ART_SIZE, ART_SIZE)
+		r.pieces[index] = piece
+	end
+	r.litPiece = frame:CreateTexture(nil, "OVERLAY", nil, -2)
+	r.litPiece:SetPoint("CENTER")
+	r.litPiece:SetSize(ART_SIZE, ART_SIZE)
+	r.litPiece:Hide()
 	local under = CreateFrame("Frame", nil, frame)
 	under:SetScale(1 / SCALE)
 	under:SetSize(1, 1)
@@ -254,24 +250,27 @@ function R:Open(note, entries, four, names)
 	self.prompts:SetText(promptText(self.promptDefs))
 	self.under:ClearAllPoints()
 	-- an anchor's offset is in the anchored frame's own scale, and `under` is 1 / SCALE
-	self.under:SetPoint("TOP", self.frame, "CENTER", 0, -((four and FOUR_EDGE or EIGHT_EDGE) + UNDER_GAP) * SCALE)
-	self.bg:SetShown(not four)
-	self.fourBg:SetShown(four)
+	self.under:SetPoint("TOP", self.frame, "CENTER", 0, -(EDGE + UNDER_GAP) * SCALE)
+	-- each direction's piece, greyed where there is nothing to choose
+	local count = four and 4 or Ring.PAGE
+	for index, piece in ipairs(self.pieces) do
+		piece:SetShown(index <= count)
+		if index <= count then
+			local _, _, angle = Ring.Direction(index, four)
+			piece:SetTexture(art(four, "Rest"))
+			piece:SetRotation(angle - math.pi / 2) -- the art's piece is the top one
+			local entry = entries[index]
+			piece:SetAlpha((entry and not entry.empty) and 1 or GREYED)
+		end
+	end
+	self.litPiece:SetTexture(art(four, "Lit"))
 	for index, slot in ipairs(self.slots) do
 		local entry = entries[index]
 		if entry then
 			entry.dx, entry.dy, entry.angle = Ring.Direction(index, four)
-			-- Blizzard draws a segment's icon 20 in from its centre (GetIconOffset)
-			local reach = four and FOUR_REACH or SLOT_RADIUS - 20
-			slot.icon:SetPoint("CENTER", self.frame, "CENTER", entry.dx * reach, entry.dy * reach)
-			-- its label outward from the icon in an 80x40 box (textAnchorData,
-			-- GamepadRadial.xml): 60 out on a cardinal, (30, 45) on a diagonal;
-			-- on the four-way art it stays inside its piece, under a side's icon
-			local lx, ly
-			if four then lx, ly = 0, entry.dy > 0.1 and FOUR_LABEL or -FOUR_LABEL
-			elseif math.abs(entry.dx) < 0.1 then lx, ly = 0, entry.dy > 0 and 60 or -60
-			elseif math.abs(entry.dy) < 0.1 then lx, ly = entry.dx > 0 and 60 or -60, 0
-			else lx, ly = entry.dx > 0 and 30 or -30, entry.dy > 0 and 45 or -45 end
+			slot.icon:SetPoint("CENTER", self.frame, "CENTER", entry.dx * REACH, entry.dy * REACH)
+			-- its label inside its piece, on the icon's outer side (under a side's)
+			local lx, ly = 0, entry.dy > 0.1 and LABEL or -LABEL
 			slot.label:ClearAllPoints()
 			slot.label:SetPoint("CENTER", slot.icon, "CENTER", lx, ly)
 			slot.label:SetText(entry.label)
@@ -368,17 +367,8 @@ end
 function R:Light(pick, entries)
 	self.lit = pick
 	local entry = pick and entries[pick]
-	self.highlight:SetShown(entry ~= nil and not self.four)
-	self.fourLit:SetShown(entry ~= nil and self.four)
-	if entry then
-		if self.four then
-			self.fourLit:SetRotation(entry.angle - math.pi / 2) -- the art's lit piece is the top one
-		else
-			self.highlight:ClearAllPoints()
-			self.highlight:SetPoint("CENTER", self.frame, "CENTER", entry.dx * SLOT_RADIUS, entry.dy * SLOT_RADIUS)
-			self.highlight:SetRotation(entry.angle + math.pi / 2)
-		end
-	end
+	self.litPiece:SetShown(entry ~= nil)
+	if entry then self.litPiece:SetRotation(entry.angle - math.pi / 2) end -- the art's lit piece is the top one
 	self.selected:SetText(entry and self.names and entry.label or self.note or "")
 	for index, slot in ipairs(self.slots) do
 		if index == pick then slot.label:SetTextColor(1, 1, 1) else slot.label:SetTextColor(1, 0.82, 0) end

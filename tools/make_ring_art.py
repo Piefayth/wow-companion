@@ -6,8 +6,7 @@ shaded from the hub, a double bronze rim, a soft shadow, a copper lit piece.
 Each wheel is one piece drawn twice, at rest and lit, both the top piece: the ring
 turns a copy into place for each direction (SetRotation), so each piece can be
 greyed on its own (a direction with nothing to choose). Four-way: Ring4-{Rest,Lit}
-(the picked Shield). Eight-way, round 1 (the player, 2026-11-24: to match the
-four-way): Ring8-<look>-{Rest,Lit}-1, the looks in LOOKS.
+(the picked Shield). Eight-way: Ring8-{Rest,Lit} (the picked Slim, round 1).
 The piece is one signed-distance function on the top wedge (positive inside).
 """
 import os
@@ -30,13 +29,8 @@ COPPER_HUB, COPPER_OUT = np.array([.74, .53, .33]), np.array([.30, .24, .17])
 
 # the Shield four-way, as picked (round 2, 4f22947)
 FOUR = dict(n=4, gap=.035, corner=.05, inner=.30, outer=.96)
-# eight-way round 1: the same Shield cut in eighths, and three turns of it
-LOOKS = {
-    "Shield": dict(n=8, gap=.035, corner=.05, inner=.30, outer=.96),
-    "Slim": dict(n=8, gap=.022, corner=.035, inner=.30, outer=.96),
-    "Wide": dict(n=8, gap=.035, corner=.05, inner=.40, outer=.98),
-    "Round": dict(n=8, gap=.035, corner=.09, inner=.30, outer=.96),
-}
+# the Slim eight-way, as picked (round 1, 38662fc): the Shield in eighths, thinner gaps
+EIGHT = dict(n=8, gap=.022, corner=.035, inner=.30, outer=.96)
 
 
 def rmin(a, b, r):
@@ -102,8 +96,7 @@ def draw(look, rest_name, lit_name):
 def main():
     artout.clear(OUT, "Ring4-*.tga", "Ring8-*.tga")
     draw(FOUR, "Ring4-Rest.tga", "Ring4-Lit.tga")
-    for name, look in LOOKS.items():
-        draw(look, f"Ring8-{name}-Rest-1.tga", f"Ring8-{name}-Lit-1.tga")
+    draw(EIGHT, "Ring8-Rest.tga", "Ring8-Lit.tga")
 
 
 main()
