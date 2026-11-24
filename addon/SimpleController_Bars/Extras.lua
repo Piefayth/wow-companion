@@ -56,7 +56,7 @@ local function layRow(row, bound)
 	local shown = {}
 	for i, button in ipairs(row.bar.actionButtons) do
 		if bound[i] then shown[#shown + 1] = i else button:SetParent(row.hidden) end
-		row.prompts[i]:SetShown(bound[i] ~= nil and bound[i]:find("^PAD") ~= nil)
+		row.prompts[i]:SetShown(CB.ShowPrompts() and bound[i] ~= nil and bound[i]:find("^PAD") ~= nil)
 	end
 	local width = row.bar.actionButtons[1]:GetWidth() + GAP
 	for n, i in ipairs(shown) do
@@ -110,6 +110,7 @@ local function buildBindScreen(edit)
 	local unit = edit.PageUnit
 	local row = buildRow("SimpleControllerBarsExtraBind", unit)
 	local watched, down, placed = {}, {}, false
+	CB.OnRelayout(function() placed = false end)
 	local function relay(bound)
 		layRow(row, bound)
 		watched = bound
@@ -120,7 +121,8 @@ local function buildBindScreen(edit)
 	end)
 	reader:SetScript("OnUpdate", function()
 		if not placed and not InCombatLockdown() and unit.actionBars.bottomBar:GetCenter() then
-			CB.Put(unit.actionBars, row.bar, 0, -BELOW_BOTTOM)
+			CB.Put(unit.actionBars, row.bar, 0, -BELOW_BOTTOM, CB.EXTRAS)
+			CB.ButtonIcons(row.bar)
 			placed = true
 		end
 		local binding = CB.Binding(edit)
@@ -156,10 +158,15 @@ CB.AtLogin(function()
 				apply(bound)
 				if bindScreen then bindScreen(bound) end
 			end
-			CB.Put(bars, row.bar, 0, -BELOW_BOTTOM)
+			CB.Put(bars, row.bar, 0, -BELOW_BOTTOM, CB.EXTRAS)
+			CB.ButtonIcons(row.bar)
 		end)
 	end
 	refresh()
+	CB.OnRelayout(function()
+		was = nil
+		refresh()
+	end)
 	for _, event in ipairs({ "UPDATE_BINDINGS", "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED" }) do
 		owner:RegisterEvent(event)
 	end

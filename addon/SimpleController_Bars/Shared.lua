@@ -136,8 +136,33 @@ function CB.Prompt(template, keys, under, pageUnit)
 	return prompt
 end
 
--- Sized and placed against the bottom bar, as Blizzard's own bars are.
-function CB.Put(bars, bar, x, y)
+-- A row's own offset from where it is put (the Layout page's sliders), per character.
+function CB.Offset(row)
+	local db = SimpleControllerBarsDB
+	return db[row.setting .. "X"] or 0, db[row.setting .. "Y"] or 0
+end
+
+-- Whether our chord prompts show (the Layout page), and whether each button shows
+-- its button's glyph: Blizzard's own "Show Button Prompts" in Edit Mode, read.
+function CB.ShowPrompts() return SimpleControllerBarsDB.prompts ~= false end
+function CB.ButtonIcons(bar)
+	if GamepadMainActionBarFrame and GamepadMainActionBarFrame.showButtonIcons then bar:ShowButtonIcons() else bar:HideButtonIcons() end
+end
+
+-- Laying out again after a Layout change: each part adds its own.
+local relayouts = {}
+function CB.OnRelayout(fn) relayouts[#relayouts + 1] = fn end
+function CB.Relayout()
+	CB.AfterCombat(function() for _, fn in ipairs(relayouts) do fn() end end)
+end
+
+-- Sized and placed against the bottom bar, as Blizzard's own bars are, then moved
+-- by the row's own offset.
+function CB.Put(bars, bar, x, y, row)
+	if row then
+		local dx, dy = CB.Offset(row)
+		x, y = x + dx, y + dy
+	end
 	local bottom = bars.bottomBar
 	local scale = bottom:GetEffectiveScale()
 	bar:SetScale(scale / bar:GetParent():GetEffectiveScale())

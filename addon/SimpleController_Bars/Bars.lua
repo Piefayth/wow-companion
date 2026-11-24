@@ -116,7 +116,8 @@ local function place(bars, shoulders, faces)
 			local out = n > 1 and face.small:GetWidth() + GAP or 0
 			local up = n > 2 and face.small:GetHeight() + GAP or 0
 			for _, bar in ipairs({ face.small, face.bar }) do
-				CB.Put(bars, bar, shoulder.dir * (BESIDE_BOTTOM + out), y + up)
+				CB.Put(bars, bar, shoulder.dir * (BESIDE_BOTTOM + out), y + up, chord)
+				CB.ButtonIcons(bar)
 			end
 		end
 	end
@@ -214,6 +215,7 @@ end
 
 -- Held: big, the lit bar shrunk. Otherwise small.
 local function showFace(face, held, bars)
+	face.prompt:SetShown(CB.ShowPrompts())
 	if held then
 		face.prompt:SetFocused()
 		face.hideBig:Stop()
@@ -277,6 +279,7 @@ local function buildBindScreen(edit, shoulders)
 	local index = {}
 	for i, key in ipairs(CB.KEYS) do index[key] = i end
 	local placed, lit, litShoulder = false, nil, nil
+	CB.OnRelayout(function() placed = false end)
 	local catch = CreateFrame("Frame", nil, edit)
 	catch:SetSize(1, 1)
 	catch:SetPoint("CENTER")
@@ -294,6 +297,7 @@ local function buildBindScreen(edit, shoulders)
 	catch:SetScript("OnUpdate", function()
 		if not placed and not InCombatLockdown() and bars.bottomBar:GetCenter() then
 			placed = place(bars, shoulders, faces)
+			for _, shoulder in ipairs(shoulders) do showShoulder(shoulder, nil, bars, faces) end
 		end
 		local held, shoulder
 		if CB.Binding(edit) then held, shoulder = heldThere(shoulders, bars) end
@@ -340,6 +344,10 @@ CB.AtLogin(function()
 	place(bars, shoulders, ours)
 	if GamepadActionBarEditFrame then buildBindScreen(GamepadActionBarEditFrame, shoulders) end
 	local function replace() CB.AfterCombat(function() place(bars, shoulders, ours) end) end
+	CB.OnRelayout(function()
+		place(bars, shoulders, ours)
+		for _, shoulder in ipairs(shoulders) do showShoulder(shoulder, shoulder.held, bars, ours) end
+	end)
 	local function resync() CB.AfterCombat(function() syncMacros(shoulders) end) end
 	syncMacros(shoulders)
 	local events = CreateFrame("Frame")
