@@ -3,7 +3,7 @@
 -- built at login, so each carries Blizzard's Apply and UIReload flags, as its
 -- graphics settings do: a change waits for Blizzard's Apply button, which reloads
 -- the UI. Where each keeps its spells is chosen for it (CB.Layout); a row given a
--- controller page's slots says so once. Its Layout settings (chord labels, a bar's
+-- controller page's slots says so once. Its Layout settings (button labels, a bar's
 -- position) apply at once.
 local _, CB = ...
 
@@ -38,8 +38,8 @@ CB.AtLogin(function()
 	end
 	heading("Layout (beside Blizzard's controller bars)")
 	Settings.CreateCheckbox(category, live(Settings.RegisterAddOnSetting(category, "SCBARS_PROMPTS", "prompts", db,
-		Settings.VarType.Boolean, "Chord labels", Settings.Default.True)),
-		"The buttons to hold, under each of these bars. Blizzard's own bars' labels are set in Edit Mode (Show Button Prompts), which needs a mouse.")
+		Settings.VarType.Boolean, "Button labels", Settings.Default.True)),
+		"The buttons to press, under each of these bars and extra buttons. Blizzard's own bars' labels are set in Edit Mode (Show Button Prompts), which needs a mouse.")
 	local options = Settings.CreateSliderOptions(-MOVE, MOVE, STEP)
 	options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right)
 	for _, row in ipairs(CB.Rows()) do

@@ -25,28 +25,44 @@ local function keys()
 	return out
 end
 
--- A bar of the template whose eight buttons hold our slots, laid in a row.
+-- Eight round buttons in a row, holding our slots: the template's face-button four
+-- (5-8) of two bars of it, since its d-pad four are square, shaped for the d-pad.
+-- The second bar only lends its buttons.
 local function buildRow(name, pageUnit)
 	local bar = CreateFrame("Frame", name, pageUnit, "GamepadActionBarTemplate")
+	local lender = CreateFrame("Frame", nil, pageUnit, "GamepadActionBarTemplate")
 	local hidden = CreateFrame("Frame", nil, bar)
 	hidden:Hide()
-	for i, button in ipairs(bar.actionButtons) do
+	local buttons = {}
+	for _, from in ipairs({ bar, lender }) do
+		from:CollapseActionButtons()
+		from:HideButtonIcons()
+		for i, button in ipairs(from.actionButtons) do
+			if i > 4 then buttons[#buttons + 1] = button else button:SetParent(hidden) end
+		end
+	end
+	lender:Hide()
+	for i, button in ipairs(buttons) do
+		button:SetParent(bar)
 		button:SetAttribute("action", FIRST + i - 1)
 		button:SetID(FIRST + i - 1)
 		button:UpdateAction()
 	end
-	bar:CollapseActionButtons()
-	bar:HideButtonIcons()
 	bar:Show()
 	local center = CreateFrame("Frame", nil, bar, "SecureHandlerBaseTemplate")
 	center:SetSize(1, 1)
 	center:SetPoint("CENTER")
-	local row = { bar = bar, hidden = hidden, center = center, prompts = {} }
-	for i, button in ipairs(bar.actionButtons) do
+	-- each button's key under it: Blizzard's prompt, or its name where Blizzard has no
+	-- picture for it (a paddle, a keyboard key)
+	local row = { bar = bar, buttons = buttons, hidden = hidden, center = center, prompts = {}, names = {} }
+	for i, button in ipairs(buttons) do
 		local prompt = CreateFrame("Frame", nil, pageUnit.CenteredIcons, "InputPromptOneIconTemplate")
 		prompt:SetUseDropShadow(true)
 		prompt:SetPoint("CENTER", button, "CENTER", 0, CB.PROMPT_Y)
 		row.prompts[i] = prompt
+		local name = pageUnit.CenteredIcons:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		name:SetPoint("CENTER", button, "CENTER", 0, CB.PROMPT_Y)
+		row.names[i] = name
 	end
 	return row
 end
@@ -54,13 +70,17 @@ end
 -- Bound buttons in a row, centred; the rest under a hidden parent.
 local function layRow(row, bound)
 	local shown = {}
-	for i, button in ipairs(row.bar.actionButtons) do
+	for i, button in ipairs(row.buttons) do
 		if bound[i] then shown[#shown + 1] = i else button:SetParent(row.hidden) end
-		row.prompts[i]:SetShown(CB.ShowPrompts() and bound[i] ~= nil and bound[i]:find("^PAD") ~= nil)
+		local labelled = CB.ShowPrompts() and bound[i] ~= nil
+		local pictured = labelled and CB.HasPicture(bound[i])
+		row.prompts[i]:SetShown(pictured)
+		row.names[i]:SetShown(labelled and not pictured)
+		row.names[i]:SetText(labelled and GetBindingText(bound[i]) or "")
 	end
-	local width = row.bar.actionButtons[1]:GetWidth() + GAP
+	local width = row.buttons[1]:GetWidth() + GAP
 	for n, i in ipairs(shown) do
-		local button = row.bar.actionButtons[i]
+		local button = row.buttons[i]
 		button:SetParent(row.bar)
 		button:ClearAllPoints()
 		button:SetPoint("CENTER", row.center, "CENTER", (n - (#shown + 1) / 2) * width, 0)
@@ -74,7 +94,7 @@ end
 
 local function buildCasts(row, owner)
 	local watch = CB.Watch(nil, row.bar, row.bar)
-	for i, button in ipairs(row.bar.actionButtons) do
+	for i, button in ipairs(row.buttons) do
 		watch:SetFrameRef("button" .. i, button)
 		watch:SetFrameRef("cover" .. i, CB.Cover(button))
 		local cast = CreateFrame("Button", "SimpleControllerBarsExtra" .. i, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
@@ -122,7 +142,6 @@ local function buildBindScreen(edit)
 	reader:SetScript("OnUpdate", function()
 		if not placed and not InCombatLockdown() and unit.actionBars.bottomBar:GetCenter() then
 			CB.Put(unit.actionBars, row.bar, 0, -BELOW_BOTTOM, CB.EXTRAS)
-			CB.ButtonIcons(row.bar)
 			placed = true
 		end
 		local binding = CB.Binding(edit)
@@ -159,7 +178,6 @@ CB.AtLogin(function()
 				if bindScreen then bindScreen(bound) end
 			end
 			CB.Put(bars, row.bar, 0, -BELOW_BOTTOM, CB.EXTRAS)
-			CB.ButtonIcons(row.bar)
 		end)
 	end
 	refresh()

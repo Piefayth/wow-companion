@@ -77,6 +77,13 @@ function CB.ControllerMode()
 	return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Gamepad
 end
 
+-- Whether Blizzard's prompts have a picture for a key: the standard controller
+-- buttons do; a paddle or a keyboard key does not, and a prompt given one fails.
+function CB.HasPicture(key)
+	local ok, textures = pcall(InputIconTextureSetUtility.GetActiveInputIconButtonTextures, key)
+	return ok and textures ~= nil
+end
+
 -- A row by what the player holds: a chord's buttons, or the extra buttons.
 function CB.RowName(row)
 	return row.keys and CB.KeysText(row.keys) or "Extra buttons"
@@ -196,7 +203,7 @@ function CB.Offset(row)
 	return db[row.setting .. "X"] or 0, db[row.setting .. "Y"] or 0
 end
 
--- Whether our chord prompts show (the Layout page), and whether each button shows
+-- Whether our button labels show (the Layout settings), and whether each button shows
 -- its button's glyph: Blizzard's own "Show Button Prompts" in Edit Mode, read.
 function CB.ShowPrompts() return SimpleControllerBarsDB.prompts ~= false end
 function CB.ButtonIcons(bar)
