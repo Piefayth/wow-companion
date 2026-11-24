@@ -311,6 +311,9 @@ local function buildBindScreen(edit, shoulders)
 end
 
 CB.AtLogin(function()
+	if not CB.ControllerMode() then
+		return CB.Say("Simple Controller: Bars does nothing while Blizzard's controller interface is off (Options > Controls > Controller).")
+	end
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
 	if not pageUnit then return end
 	local bars = pageUnit.actionBars

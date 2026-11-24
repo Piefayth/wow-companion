@@ -138,7 +138,7 @@ end
 CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
 	local placed = CB.Layout(SimpleControllerBarsDB, CB.IsEmpty)
-	if not (pageUnit and placed[CB.EXTRAS]) then return end
+	if not (CB.ControllerMode() and pageUnit and placed[CB.EXTRAS]) then return end
 	FIRST = placed[CB.EXTRAS].first
 	local bars = pageUnit.actionBars
 	local row = buildRow("SimpleControllerBarsExtras", pageUnit)

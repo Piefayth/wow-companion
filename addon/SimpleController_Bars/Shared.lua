@@ -23,6 +23,11 @@ function CB.IsEmpty(source)
 	return true
 end
 
+-- Blizzard's controller interface is on: everything here is built on its bars.
+function CB.ControllerMode()
+	return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Gamepad
+end
+
 -- A row by what the player holds: a chord's buttons, or the extra buttons.
 function CB.RowName(row)
 	return row.keys and CB.KeysText(row.keys) or "Extra buttons"
