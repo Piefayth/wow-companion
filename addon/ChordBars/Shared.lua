@@ -10,6 +10,39 @@ CB.HOLD_TIME = 86400
 CB.ACTIVE_LEVEL = 5 -- the frame level Blizzard raises the active gamepad bar to
 CB.PROMPT_Y = -35 -- where Blizzard's XML puts each bar's trigger prompt
 
+-- The six chords the game lets us tell apart (docs/proposals/native-chords.md): a
+-- shoulder, which shows its targeting bar, with L2, R2 or both, which light a bar of
+-- Blizzard's (`lit`). Each is a setting; `first` is its first of eight slots: the
+-- first two on Blizzard's action page 2, the rest on keyboard action bars 6-8,
+-- which a controller player never sees. `without` is what the chord does with
+-- Chord Bars off, which turning it on takes over.
+CB.CHORDS = {
+	{ setting = "left", shoulder = 1, first = 213, on = true, lit = { "leftBar" },
+		keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction",
+		without = "opens your class's flyout (a Druid's forms, a Paladin's auras) or your pet's commands. Turning this on hides that flyout" },
+	{ setting = "leftCross", shoulder = 1, first = 145, on = false, lit = { "rightBar", "stanceBar" },
+		keys = { "PADLSHOULDER", "PADRTRIGGER" },
+		without = "casts from your R2 bar. Turning this on takes that over: while L1 is held, R2's buttons cast from this bar instead" },
+	{ setting = "leftBoth", shoulder = 1, first = 153, on = false, lit = { "bottomBar" },
+		keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" },
+		without = "casts from your L2 + R2 bar. Turning this on takes that over: while L1 is held, L2 + R2's buttons cast from this bar instead" },
+	{ setting = "right", shoulder = 2, first = 221, on = true, lit = { "rightBar", "stanceBar" },
+		keys = { "PADRSHOULDER", "PADRTRIGGER" }, flyout = "RightClassAction",
+		without = "opens your class's flyout (a Warrior's stances) or your pet's spells. Turning this on hides that flyout" },
+	{ setting = "rightCross", shoulder = 2, first = 161, on = false, lit = { "leftBar" },
+		keys = { "PADRSHOULDER", "PADLTRIGGER" },
+		without = "casts from your L2 bar. Turning this on takes that over: while R1 is held, L2's buttons cast from this bar instead" },
+	{ setting = "rightBoth", shoulder = 2, first = 169, on = false, lit = { "bottomBar" },
+		keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" },
+		without = "casts from your L2 + R2 bar. Turning this on takes that over: while R1 is held, L2 + R2's buttons cast from this bar instead" },
+}
+
+function CB.KeysText(keys, sep)
+	local names = {}
+	for i, key in ipairs(keys) do names[i] = GetBindingText(key) end
+	return table.concat(names, sep or " + ")
+end
+
 -- ChordBarsDB, per character: filled with each setting's default by Settings.lua,
 -- which registers before the bars are built.
 function CB.Setting(key) return ChordBarsDB[key] end
