@@ -15,55 +15,6 @@ function CB.KeysText(keys, sep)
 	return table.concat(names, sep or " + ")
 end
 
--- What a slot holds, as GetActionInfo says it, and putting it back on a slot: the
--- bind screen overwrites one of Blizzard's slots before ours takes the spell.
-function CB.ActionOf(slot) return { GetActionInfo(slot) } end
-
-local function spellbookSlot(wanted)
-	for i = 1, 1000 do
-		local info = C_SpellBook.GetSpellBookItemInfo(i, Enum.SpellBookSpellBank.Player)
-		if not info then return nil end
-		if wanted(info) then return i end
-	end
-end
-
-local PICKUP = {
-	spell = function(id) C_Spell.PickupSpell(id) end,
-	item = function(id) C_Item.PickupItem(id) end,
-	macro = function(id) PickupMacro(id) end,
-	equipmentset = function(id)
-		C_EquipmentSet.PickupEquipmentSet(type(id) == "string" and C_EquipmentSet.GetEquipmentSetID(id) or id)
-	end,
-	flyout = function(id)
-		local slot = spellbookSlot(function(info) return info.itemType == Enum.SpellBookItemType.Flyout and info.actionID == id end)
-		if slot then C_SpellBook.PickupSpellBookItem(slot, Enum.SpellBookSpellBank.Player) end
-	end,
-	summonmount = function(id)
-		for i = 1, C_MountJournal.GetNumDisplayedMounts() do
-			if C_MountJournal.GetDisplayedMountID(i) == id then return C_MountJournal.Pickup(i) end
-		end
-	end,
-	summonpet = function(id) C_PetJournal.PickupPet(id) end,
-}
-
--- Puts `action` (CB.ActionOf's) on `slot`; false when its kind cannot be rebuilt.
-function CB.PutAction(slot, action)
-	ClearCursor()
-	local kind, id = action[1], action[2]
-	if not kind then
-		PickupAction(slot)
-		ClearCursor()
-		return true
-	end
-	local pickup = PICKUP[kind]
-	if not pickup then return false end
-	pcall(pickup, id)
-	if not GetCursorInfo() then return false end
-	PlaceAction(slot)
-	ClearCursor()
-	return true
-end
-
 -- Whether a source's eight slots hold nothing.
 function CB.IsEmpty(source)
 	for slot = source.first, source.first + 7 do
@@ -187,9 +138,35 @@ function CB.Watch(name, parent, bar)
 	return watch, center
 end
 
--- A child of Blizzard's own L2+R2 prompt, so it is shown exactly when theirs is.
-function CB.Prompt(template, keys, under, pageUnit)
-	local prompt = CreateFrame("Frame", nil, pageUnit.CenteredIcons, template)
+-- A frame of ours visible exactly while one of Blizzard's is: our bars and labels
+-- live in it, never inside Blizzard's frames. It is never shown or hidden for them,
+-- only made transparent: a frame shown or hidden in the middle of Blizzard's own work
+-- runs our buttons' show and hide there (its action button template's, reading values
+-- our code wrote), and Blizzard's work then runs tainted. Measured twice: our bars
+-- inside the bind screen, then a mirror that showed and hid this box from Blizzard's
+-- show and hide; both had entering Edit Action Bar refused its focus call (taint.log,
+-- 2026-11-23). The alpha is set by a secure snippet on a bare frame inside Blizzard's,
+-- as the chords' watchers are: no addon Lua runs there, and it works in a fight.
+local mirrors = {}
+function CB.Mirror(blizzard)
+	if mirrors[blizzard] then return mirrors[blizzard] end
+	local box = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
+	box:SetFrameStrata(blizzard:GetFrameStrata())
+	box:SetFrameLevel(blizzard:GetFrameLevel() + 10)
+	box:SetSize(1, 1)
+	box:SetPoint("CENTER")
+	box:SetAlpha(blizzard:IsVisible() and 1 or 0)
+	local proxy = CreateFrame("Frame", nil, blizzard, "SecureHandlerBaseTemplate")
+	proxy:SetFrameRef("box", box)
+	SecureHandlerWrapScript(proxy, "OnShow", proxy, [[ self:GetFrameRef("box"):SetAlpha(1) ]])
+	SecureHandlerWrapScript(proxy, "OnHide", proxy, [[ self:GetFrameRef("box"):SetAlpha(0) ]])
+	mirrors[blizzard] = box
+	return box
+end
+
+-- The buttons to hold, under a bar of ours, in the bar's mirror box.
+function CB.Prompt(template, keys, under, box)
+	local prompt = CreateFrame("Frame", nil, box, template)
 	for i, key in ipairs(keys) do prompt:SetPromptInputIconKey(i, key) end
 	prompt:SetUseDropShadow(true)
 	prompt:RefreshInputPromptSize()
@@ -251,4 +228,24 @@ end
 
 function CB.Binding(edit)
 	return edit.activeMode == "BIND_ACTION" and not InCombatLockdown() and not GamepadRadial:IsShown()
+end
+
+-- Blizzard's editor opening and closing, seen from outside: a frame of ours polls
+-- whether it is shown. Never an OnShow or OnHide script on a frame inside it: those
+-- run in the middle of Blizzard's own show and hide, and what Blizzard does after
+-- (giving the spellbook its focus back) then runs tainted ("Interface action failed"
+-- in the spellbook after a bind, 2026-11-23).
+local editorWatchers, editorShown = {}, false
+function CB.OnEditor(fn) editorWatchers[#editorWatchers + 1] = fn end
+local editorPoll = CreateFrame("Frame")
+editorPoll:SetScript("OnUpdate", function()
+	local shown = GamepadActionBarEditFrame ~= nil and GamepadActionBarEditFrame:IsShown()
+	if shown == editorShown then return end
+	editorShown = shown
+	for _, fn in ipairs(editorWatchers) do fn(shown) end
+end)
+
+-- Blizzard's editor in any of its modes: binding, picking up, putting down.
+function CB.Editing(edit)
+	return edit.activeMode ~= nil and edit.activeMode ~= "INACTIVE" and not InCombatLockdown() and not GamepadRadial:IsShown()
 end

@@ -132,6 +132,17 @@ function CB.ChordFor(chords, shown, level)
 	end
 end
 
+-- Whether our spells stay traded into Blizzard's slots with no chord held: while
+-- its editor holds a spell it picked up from one of them (PLACE_OR_CLEAR_HELD_ACTION,
+-- its pickupSlot), so that putting it down or undoing lands where it came from.
+function CB.KeepTraded(mode, pickupSlot, traded)
+	if mode ~= "PLACE_OR_CLEAR_HELD_ACTION" then return false end
+	for _, slot in ipairs(traded) do
+		if slot == pickupSlot then return true end
+	end
+	return false
+end
+
 -- The secure snippet on key `i`'s button for a shoulder with `count` chords
 -- (OnClick, wrapped: self, button, down). Down: the first chord whose bar is lit
 -- (refs a<n>, b<n>) presses its look (watch<n>) and casts its slot, or its macro's

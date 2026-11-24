@@ -29,8 +29,9 @@ end
 -- (5-8) of two bars of it, since its d-pad four are square, shaped for the d-pad.
 -- The second bar only lends its buttons.
 local function buildRow(name, pageUnit)
-	local bar = CreateFrame("Frame", name, pageUnit, "GamepadActionBarTemplate")
-	local lender = CreateFrame("Frame", nil, pageUnit, "GamepadActionBarTemplate")
+	local box = CB.Mirror(pageUnit)
+	local bar = CreateFrame("Frame", name, box, "GamepadActionBarTemplate")
+	local lender = CreateFrame("Frame", nil, box, "GamepadActionBarTemplate")
 	local hidden = CreateFrame("Frame", nil, bar)
 	hidden:Hide()
 	local buttons = {}
@@ -56,11 +57,11 @@ local function buildRow(name, pageUnit)
 	-- picture for it (a paddle, a keyboard key)
 	local row = { bar = bar, buttons = buttons, hidden = hidden, center = center, prompts = {}, names = {} }
 	for i, button in ipairs(buttons) do
-		local prompt = CreateFrame("Frame", nil, pageUnit.CenteredIcons, "InputPromptOneIconTemplate")
+		local prompt = CreateFrame("Frame", nil, box, "InputPromptOneIconTemplate")
 		prompt:SetUseDropShadow(true)
 		prompt:SetPoint("CENTER", button, "CENTER", 0, CB.PROMPT_Y)
 		row.prompts[i] = prompt
-		local name = pageUnit.CenteredIcons:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		local name = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		name:SetPoint("CENTER", button, "CENTER", 0, CB.PROMPT_Y)
 		row.names[i] = name
 	end
@@ -135,10 +136,12 @@ local function buildBindScreen(edit)
 		layRow(row, bound)
 		watched = bound
 	end
-	local reader = CreateFrame("Frame", nil, edit)
-	reader:SetScript("OnShow", function()
-		for i, key in pairs(watched) do down[i] = not key:find("-") and IsKeyDown(key) end
+	CB.OnEditor(function(shown)
+		if shown then
+			for i, key in pairs(watched) do down[i] = not key:find("-") and IsKeyDown(key) end
+		end
 	end)
+	local reader = CreateFrame("Frame", nil, edit)
 	reader:SetScript("OnUpdate", function()
 		if not placed and not InCombatLockdown() and unit.actionBars.bottomBar:GetCenter() then
 			CB.Put(unit.actionBars, row.bar, 0, -BELOW_BOTTOM, CB.EXTRAS)

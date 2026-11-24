@@ -158,7 +158,9 @@ extras a player may use, never required (the player, 2026-11-11).
     Blizzard's bar template, a shoulder with L2, R2 or both, and eight extra buttons,
     each keeping its spells on slots chosen for it once and kept, per character: an
     empty keyboard action bar (2-8) first, controller pages last; its rules are `Model.lua`, tested by
-    `python tools/test_simplecontroller.py` (every chord, hold and slot choice). The extra buttons are bound
+    `python tools/test_simplecontroller.py` (every chord, hold and slot choice). In game,
+    `python -I tools/sc_bars_test.py install` adds a guided test run (a panel says what to
+    press, each step checks the real slots; started and read through the strip). The extra buttons are bound
     in Blizzard's Keybindings screen, mirrored as non-priority overrides so L3 works
     (docs/proposals/native-chords.md).
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air

@@ -38,7 +38,6 @@ local SHOULDERS = {
 -- Half an expanded bar's width twice: ours and the bottom bar never touch.
 local BESIDE_BOTTOM = 270
 local BELOW_LEFT = 88
-local FIRST_PAD_SLOT, LAST_PAD_SLOT = 181, 272 -- Blizzard's controller bars' slots, every page
 local GAP = 8 -- between a shoulder's bars
 
 -- One shoulder's keys: a button per key that picks the chord whose bar is lit.
@@ -246,9 +245,10 @@ end
 -- One chord's bar on one page unit: both layouts, and what shrinks whichever of
 -- Blizzard's bars is lit while it is held.
 local function buildFace(chord, unit, prefix)
+	local box = CB.Mirror(unit)
 	local face = {
-		small = CreateFrame("Frame", prefix .. "Rest" .. chord.setting, unit, "GamepadActionBarTemplate"),
-		bar = CreateFrame("Frame", prefix .. chord.setting, unit, "GamepadActionBarTemplate"),
+		small = CreateFrame("Frame", prefix .. "Rest" .. chord.setting, box, "GamepadActionBarTemplate"),
+		bar = CreateFrame("Frame", prefix .. chord.setting, box, "GamepadActionBarTemplate"),
 		shrunk = {},
 	}
 	for _, bar in ipairs({ face.small, face.bar }) do
@@ -270,7 +270,7 @@ local function buildFace(chord, unit, prefix)
 	local layout = measure(face.bar, face.small)
 	for _, key in ipairs(CB.LIT_BARS) do face.shrunk[key] = collapsed(unit.actionBars[key], layout) end
 	local template = #chord.keys == 3 and "InputPromptThreeIconTemplate" or "InputPromptTwoIconTemplate"
-	face.prompt = CB.Prompt(template, chord.keys, face.bar, unit)
+	face.prompt = CB.Prompt(template, chord.keys, face.bar, box)
 	return face
 end
 
@@ -325,8 +325,8 @@ local function heldChord(shoulder, bars)
 end
 
 -- Blizzard's bind screen hides the real bars and draws its own, so ours get a copy
--- on its page unit, which grows as in play; a chord's press there is Blizzard's own
--- bind, moved onto our bar after (buildBindScreen). The chord held there is read from
+-- on its page unit, which grows as in play; what a chord does there is Blizzard's own
+-- editing, on our spells traded into its slots (buildBindScreen). The chord held is read from
 -- the buttons down, not from the bar Blizzard lights: its editor does not light again
 -- when a trigger joins (L1 + L2, then R2, kept L2's bar lit).
 local function heldThere(shoulders)
@@ -351,51 +351,75 @@ local function buildBindScreen(edit, shoulders)
 	local placed, lit, litShoulder = false, nil, nil
 	CB.OnRelayout(function() placed = false end)
 
-	-- The press itself is Blizzard's: it binds into one of its own slots and closes
-	-- the screen, as for any bind. A slot of Blizzard's changing while one of our
-	-- chords is held (or just let go) is that bind: the spell moves to our chord's
-	-- slot for the same button, and Blizzard's slot gets back what it held when the
-	-- chord was taken (Blizzard drops what it replaces). Next frame: the change is
-	-- seen inside Blizzard's own placing, which reads the cursor after it.
-	local pending, token = nil, 0
-	local function snapshot()
-		local before = {}
-		for slot = FIRST_PAD_SLOT, LAST_PAD_SLOT do before[slot] = CB.ActionOf(slot) end
-		return before
+	-- Blizzard's editor, in any of its modes, works on its own slots only. While one of
+	-- our chords is held there, our chord's eight spells and those of the bar Blizzard
+	-- lit trade slots, and our bar there shows the lit slots: the editor binds, picks
+	-- up, puts down, clears and undoes on our spells natively, and closes itself after
+	-- a bind. Let go (or the screen closed), they trade back, carrying the result into
+	-- our slots. A spell of ours picked up and still held by the editor keeps them
+	-- traded until it is put down, so its undo lands where it came from.
+	local swapped
+	local function exchange(a, b)
+		ClearCursor()
+		if HasAction(a) then
+			PickupAction(a)
+			PlaceAction(b)
+			if GetCursorInfo() then PlaceAction(a) end
+		elseif HasAction(b) then
+			PickupAction(b)
+			PlaceAction(a)
+		end
+		ClearCursor()
 	end
-	local function buttonOf(slot)
-		for _, key in ipairs(CB.LIT_BARS) do
-			for i, button in ipairs(bars[key].actionButtons) do
-				if (button.action or button:GetAttribute("action")) == slot then return i end
+	-- Our bar shows the traded spells by pictures in place of its icons, never by pointing
+	-- its buttons at Blizzard's slots: a button of ours on one of Blizzard's slots gets
+	-- that slot's updates from inside Blizzard's own work on it (its bind, its range and
+	-- usable checks), which then runs tainted. Pointed there, entering Edit Action Bar
+	-- after a bind was refused its focus call; with pictures, not (bisected, 2026-11-23).
+	local pictureOf = {} -- button -> its picture: no fields on a template button
+	local function pictures(chord, slots)
+		for i, button in ipairs(chord.bindFace.bar.actionButtons) do
+			local picture = pictureOf[button]
+			if not picture then
+				picture = button:CreateTexture(nil, "ARTWORK", nil, 7)
+				picture:SetAllPoints(button.icon)
+				pictureOf[button] = picture
+			end
+			picture:SetTexture(slots and GetActionTexture(slots[i]) or nil)
+			picture:SetShown(slots ~= nil and HasAction(slots[i]))
+			-- under the pictures, the button shows what its own slot holds while traded:
+			-- Blizzard's spells, which must not show through an empty traded slot
+			for _, key in ipairs({ "icon", "Count", "Name" }) do
+				if button[key] then button[key]:SetAlpha(slots and 0 or 1) end
 			end
 		end
 	end
-	local function same(a, b) return a[1] == b[1] and a[2] == b[2] end
-	local watcher = CreateFrame("Frame")
-	watcher:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
-	watcher:SetScript("OnEvent", function(_, _, slot)
-		local was = pending and pending.before[slot]
-		if not was or same(was, CB.ActionOf(slot)) then return end
-		local chord, i = pending.chord, buttonOf(slot)
-		pending = nil
-		if not i then return end
-		C_Timer.After(0, function()
-			CB.AfterCombat(function()
-				local ours = chord.first + i - 1
-				ClearCursor()
-				PickupAction(slot)
-				PlaceAction(ours)
-				ClearCursor()
-				local where = CB.KeysText(chord.keys) .. " + " .. GetBindingText(CB.KEYS[i])
-				if CB.PutAction(slot, was) then
-					CB.Say(("%s is on %s."):format(GetActionText(ours) or "It", where))
-				else
-					CB.Say(("It is on %s. What Blizzard's bar had there (%s) could not be put back."):format(where, tostring(was[1])))
-				end
-			end)
-		end)
-	end)
+	local function unswap()
+		if not swapped then return end
+		for i, slot in ipairs(swapped.theirs) do exchange(swapped.chord.first + i - 1, slot) end
+		pictures(swapped.chord, nil)
+		swapped = nil
+	end
+	-- the bar Blizzard's editor acts on: its active one, which follows the triggers held
+	-- (measured: L1 + L2, then R2, moved it from L2's to L2 + R2's); a bar of the
+	-- triggers', never the top bar of no trigger
+	local function activeKey()
+		for _, key in ipairs(CB.LIT_BARS) do
+			if bars[key] == unit.activeBar then return key end
+		end
+	end
+	local function swapTo(chord)
+		local key = activeKey()
+		if not key then return end
+		local theirs = {}
+		for i, button in ipairs(bars[key].actionButtons) do theirs[i] = button.action or button:GetAttribute("action") end
+		if #theirs ~= 8 then return end
+		for i, slot in ipairs(theirs) do exchange(chord.first + i - 1, slot) end
+		pictures(chord, theirs)
+		swapped = { chord = chord, theirs = theirs, key = key }
+	end
 
+	CB.OnEditor(function(shown) if not shown then CB.AfterCombat(unswap) end end)
 	local catch = CreateFrame("Frame", nil, edit)
 	catch:SetScript("OnUpdate", function()
 		if not placed and not InCombatLockdown() and bars.bottomBar:GetCenter() then
@@ -403,18 +427,17 @@ local function buildBindScreen(edit, shoulders)
 			for _, shoulder in ipairs(shoulders) do showShoulder(shoulder, nil, bars, faces) end
 		end
 		local held, shoulder
-		if CB.Binding(edit) then held, shoulder = heldThere(shoulders) end
+		if CB.Editing(edit) then held, shoulder = heldThere(shoulders) end
 		if held ~= lit then
 			if litShoulder then showShoulder(litShoulder, nil, bars, faces) end
 			if held then showShoulder(shoulder, held, bars, faces) end
-			token = token + 1
-			if held then
-				pending = { chord = held, before = snapshot() }
-			else
-				local mine = token
-				C_Timer.After(1, function() if token == mine then pending = nil end end)
-			end
 			lit, litShoulder = held, shoulder
+		end
+		if not InCombatLockdown() then
+			local keep = swapped and CB.KeepTraded(edit.activeMode, edit.pickupSlot, swapped.theirs)
+			if swapped and not keep and (swapped.chord ~= held or swapped.key ~= activeKey()) then unswap() end
+			if held and not swapped then swapTo(held) end
+			if swapped then pictures(swapped.chord, swapped.theirs) end
 		end
 		-- every frame while held: the editor lights its bars when it likes, a frame
 		-- after the chord changed or later, and must not show one enlarged meanwhile
