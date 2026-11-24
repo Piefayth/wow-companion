@@ -15,6 +15,55 @@ function CB.KeysText(keys, sep)
 	return table.concat(names, sep or " + ")
 end
 
+-- What a slot holds, as GetActionInfo says it, and putting it back on a slot: the
+-- bind screen overwrites one of Blizzard's slots before ours takes the spell.
+function CB.ActionOf(slot) return { GetActionInfo(slot) } end
+
+local function spellbookSlot(wanted)
+	for i = 1, 1000 do
+		local info = C_SpellBook.GetSpellBookItemInfo(i, Enum.SpellBookSpellBank.Player)
+		if not info then return nil end
+		if wanted(info) then return i end
+	end
+end
+
+local PICKUP = {
+	spell = function(id) C_Spell.PickupSpell(id) end,
+	item = function(id) C_Item.PickupItem(id) end,
+	macro = function(id) PickupMacro(id) end,
+	equipmentset = function(id)
+		C_EquipmentSet.PickupEquipmentSet(type(id) == "string" and C_EquipmentSet.GetEquipmentSetID(id) or id)
+	end,
+	flyout = function(id)
+		local slot = spellbookSlot(function(info) return info.itemType == Enum.SpellBookItemType.Flyout and info.actionID == id end)
+		if slot then C_SpellBook.PickupSpellBookItem(slot, Enum.SpellBookSpellBank.Player) end
+	end,
+	summonmount = function(id)
+		for i = 1, C_MountJournal.GetNumDisplayedMounts() do
+			if C_MountJournal.GetDisplayedMountID(i) == id then return C_MountJournal.Pickup(i) end
+		end
+	end,
+	summonpet = function(id) C_PetJournal.PickupPet(id) end,
+}
+
+-- Puts `action` (CB.ActionOf's) on `slot`; false when its kind cannot be rebuilt.
+function CB.PutAction(slot, action)
+	ClearCursor()
+	local kind, id = action[1], action[2]
+	if not kind then
+		PickupAction(slot)
+		ClearCursor()
+		return true
+	end
+	local pickup = PICKUP[kind]
+	if not pickup then return false end
+	pcall(pickup, id)
+	if not GetCursorInfo() then return false end
+	PlaceAction(slot)
+	ClearCursor()
+	return true
+end
+
 -- Whether a source's eight slots hold nothing.
 function CB.IsEmpty(source)
 	for slot = source.first, source.first + 7 do

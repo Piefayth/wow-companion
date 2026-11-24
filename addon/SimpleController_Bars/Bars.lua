@@ -38,6 +38,7 @@ local SHOULDERS = {
 -- Half an expanded bar's width twice: ours and the bottom bar never touch.
 local BESIDE_BOTTOM = 270
 local BELOW_LEFT = 88
+local FIRST_PAD_SLOT, LAST_PAD_SLOT = 181, 272 -- Blizzard's controller bars' slots, every page
 local GAP = 8 -- between a shoulder's bars
 
 -- One shoulder's keys: a button per key that picks the chord whose bar is lit.
@@ -324,8 +325,8 @@ local function heldChord(shoulder, bars)
 end
 
 -- Blizzard's bind screen hides the real bars and draws its own, so ours get a copy
--- on its page unit, which grows as in play. While it is binding, a chord's press
--- puts what it holds in our slot (CB.PlaceHeld). The chord held there is read from
+-- on its page unit, which grows as in play; a chord's press there is Blizzard's own
+-- bind, moved onto our bar after (buildBindScreen). The chord held there is read from
 -- the buttons down, not from the bar Blizzard lights: its editor does not light again
 -- when a trigger joins (L1 + L2, then R2, kept L2's bar lit).
 local function heldThere(shoulders)
@@ -347,24 +348,55 @@ local function buildBindScreen(edit, shoulders)
 		showShoulder(shoulder, nil, bars, faces)
 	end
 
-	local index = {}
-	for i, key in ipairs(CB.KEYS) do index[key] = i end
 	local placed, lit, litShoulder = false, nil, nil
 	CB.OnRelayout(function() placed = false end)
-	local catch = CreateFrame("Frame", nil, edit)
-	catch:SetSize(1, 1)
-	catch:SetPoint("CENTER")
-	catch:SetFrameStrata("DIALOG")
-	-- Takes the pad only while a whole chord is held and never passes a press on:
-	-- a press handed on from our code would run Blizzard's navigation tainted.
-	catch:SetScript("OnGamePadButtonDown", function(_, key)
-		local i = index[key]
-		if lit and i then
-			CB.PlaceHeld(edit, lit.first + i - 1, CB.KeysText(lit.keys) .. " + " .. GetBindingText(key))
+
+	-- The press itself is Blizzard's: it binds into one of its own slots and closes
+	-- the screen, as for any bind. A slot of Blizzard's changing while one of our
+	-- chords is held (or just let go) is that bind: the spell moves to our chord's
+	-- slot for the same button, and Blizzard's slot gets back what it held when the
+	-- chord was taken (Blizzard drops what it replaces). Next frame: the change is
+	-- seen inside Blizzard's own placing, which reads the cursor after it.
+	local pending, token = nil, 0
+	local function snapshot()
+		local before = {}
+		for slot = FIRST_PAD_SLOT, LAST_PAD_SLOT do before[slot] = CB.ActionOf(slot) end
+		return before
+	end
+	local function buttonOf(slot)
+		for _, key in ipairs(CB.LIT_BARS) do
+			for i, button in ipairs(bars[key].actionButtons) do
+				if (button.action or button:GetAttribute("action")) == slot then return i end
+			end
 		end
-		return false
+	end
+	local function same(a, b) return a[1] == b[1] and a[2] == b[2] end
+	local watcher = CreateFrame("Frame")
+	watcher:RegisterEvent("ACTIONBAR_SLOT_CHANGED")
+	watcher:SetScript("OnEvent", function(_, _, slot)
+		local was = pending and pending.before[slot]
+		if not was or same(was, CB.ActionOf(slot)) then return end
+		local chord, i = pending.chord, buttonOf(slot)
+		pending = nil
+		if not i then return end
+		C_Timer.After(0, function()
+			CB.AfterCombat(function()
+				local ours = chord.first + i - 1
+				ClearCursor()
+				PickupAction(slot)
+				PlaceAction(ours)
+				ClearCursor()
+				local where = CB.KeysText(chord.keys) .. " + " .. GetBindingText(CB.KEYS[i])
+				if CB.PutAction(slot, was) then
+					CB.Say(("%s is on %s."):format(GetActionText(ours) or "It", where))
+				else
+					CB.Say(("It is on %s. What Blizzard's bar had there (%s) could not be put back."):format(where, tostring(was[1])))
+				end
+			end)
+		end)
 	end)
-	catch:EnableGamePadButton(false)
+
+	local catch = CreateFrame("Frame", nil, edit)
 	catch:SetScript("OnUpdate", function()
 		if not placed and not InCombatLockdown() and bars.bottomBar:GetCenter() then
 			placed = place(bars, shoulders, faces)
@@ -375,7 +407,13 @@ local function buildBindScreen(edit, shoulders)
 		if held ~= lit then
 			if litShoulder then showShoulder(litShoulder, nil, bars, faces) end
 			if held then showShoulder(shoulder, held, bars, faces) end
-			catch:EnableGamePadButton(held ~= nil)
+			token = token + 1
+			if held then
+				pending = { chord = held, before = snapshot() }
+			else
+				local mine = token
+				C_Timer.After(1, function() if token == mine then pending = nil end end)
+			end
 			lit, litShoulder = held, shoulder
 		end
 		-- every frame while held: the editor lights its bars when it likes, a frame
