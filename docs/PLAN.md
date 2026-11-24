@@ -47,6 +47,9 @@ on one file is how replies got lost.
   "we should test that at some point"): Windows' event tracing hears which files
   the game plays, with no screen read; could replace the command strip and some
   reloads. The test is in docs/proposals/etw-signals.md.
+- **Bars on chords the player presses** (a player's ask, 2026-11-24): a paddle or
+  stick click, alone or with shoulders and triggers, as a bar's chord, set by
+  holding it on the bar's settings row. docs/proposals/pressed-chords.md.
 - **Up-ranking in Edit Action Bars** (the player, 2026-11-24, not now): picking
   up a spell that isn't its top rank offers an "up rank" input in the editor's
   footer; nothing changes ranks on its own.
