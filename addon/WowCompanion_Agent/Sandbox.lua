@@ -110,7 +110,7 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 		local stamp = date("%H:%M:%S")
 		-- who asked: SecureHelper's wrapped calls (FrameHidden, MarkFrame*) fail
 		-- here without ADDON_ACTION_BLOCKED, so the stack is the only name for it
-		local stack = debugstack and debugstack(2, 8, 0) or ""
+		local stack = debugstack and debugstack(2, 40, 0) or ""
 		local ours = stack:match("(WowCompanion[%w_]*[/%.%w_]*:%d+)")
 		-- where the controller's cursor was: its window and the button it moved from
 		local sn = SmartNavigation
@@ -122,7 +122,7 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 		table.insert(WowCompanionAgentDB.blockedNotices, stamp .. (ours and (" " .. ours) or "") .. at)
 		-- the whole stack, kept apart: the caller is often Blizzard code run for us
 		WowCompanionAgentDB.blockedStacks = WowCompanionAgentDB.blockedStacks or {}
-		table.insert(WowCompanionAgentDB.blockedStacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 2000))
+		table.insert(WowCompanionAgentDB.blockedStacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 6000))
 		while #WowCompanionAgentDB.blockedStacks > 10 do table.remove(WowCompanionAgentDB.blockedStacks, 1) end
 		while #WowCompanionAgentDB.blockedNotices > 40 do table.remove(WowCompanionAgentDB.blockedNotices, 1) end
 		-- the controller cursor's state, which of it is tainted and by whom, once
