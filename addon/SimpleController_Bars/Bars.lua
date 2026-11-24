@@ -4,10 +4,10 @@
 --
 -- While a shoulder is held Blizzard shows its targeting bar. A watcher parented to
 -- that bar takes the eight keys for as long as it is visible; each key's button
--- asks which of the shoulder's chords has its bar lit (frame level 5, ShowHighlight;
--- Blizzard lights one bar at a time). One lit: that chord, its slot, after an up-click
--- on the hostile bar's cross spends the shoulder's tab-target. None: the targeting
--- bar's own button.
+-- reads the pad (GetGamePadState, which secure code may call in a fight) for the
+-- shoulder's chord whose buttons are exactly those held, the rule the editor picks
+-- bars by. One: that chord, its slot, after an up-click on the hostile bar's cross
+-- spends the shoulder's tab-target. None: the targeting bar's own button.
 --
 -- The bars only display. A Blizzard-template button made by an addon is refused
 -- the cast (ADDON_ACTION_FORBIDDEN), so a plain secure button casts. A macro in a
@@ -39,6 +39,20 @@ local SHOULDERS = {
 local BESIDE_BOTTOM = 270
 local BELOW_LEFT = 88
 local GAP = 8 -- between a shoulder's bars
+CB.ACTIVE_LEVEL = 5 -- the frame level Blizzard raises the bar a trigger lights to
+CB.LIT_BARS = { "leftBar", "rightBar", "stanceBar", "bottomBar" }
+
+-- Each chord button's place in the pad's state (its buttons from 1;
+-- ButtonBindingToIndex counts from 0), the mapped layout every pad shares.
+local INDEX = {}
+for _, key in ipairs(SimpleController.CHORD_KEYS) do
+	local index = C_GamePad.ButtonBindingToIndex(key)
+	INDEX[key] = index and index + 1
+end
+local function padDown()
+	local state = C_GamePad.GetDeviceMappedState()
+	return function(key) return state and state.buttons[INDEX[key]] end
+end
 
 -- One shoulder's keys: a button per key that picks the chord whose bar is lit.
 local function buildKeys(shoulder, bars)
@@ -54,6 +68,10 @@ local function buildKeys(shoulder, bars)
 	end
 	local bind = { "self:ClearBindings()" }
 	shoulder.fires = {}
+	local wants = {}
+	for n, chord in ipairs(shoulder.chords) do
+		wants[n] = CB.Pattern(function(key) return tContains(chord.keys, key) end)
+	end
 	for i, key in ipairs(CB.KEYS) do
 		local name = "SimpleControllerBarsFire" .. shoulder.tag .. i
 		local fire = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
@@ -62,6 +80,7 @@ local function buildKeys(shoulder, bars)
 		fire:SetAttribute("type", "macro")
 		local pass = bars[shoulder.targeting].actionButtons[i]:GetName()
 		fire:SetAttribute("cb-pass", ("/click %s LeftButton 1\n/click %s LeftButton"):format(pass, pass))
+		for k, key in ipairs(SimpleController.CHORD_KEYS) do fire:SetAttribute("cb-index" .. k, INDEX[key]) end
 		for n, chord in ipairs(shoulder.chords) do
 			local cast = CreateFrame("Button", ("SimpleControllerBarsCast%s%d"):format(chord.setting, i), UIParent, "SecureActionButtonTemplate")
 			cast:RegisterForClicks("AnyDown")
@@ -70,8 +89,7 @@ local function buildKeys(shoulder, bars)
 			cast:SetAttribute("action", chord.first + i - 1)
 			fire:SetAttribute("cb-chord" .. n, ("/click %s LeftButton\n/click %s LeftButton 1"):format(CONSUME, cast:GetName()))
 			fire:SetAttribute("cb-slot" .. n, chord.first + i - 1)
-			fire:SetFrameRef("a" .. n, bars[chord.lit[1]])
-			if chord.lit[2] then fire:SetFrameRef("b" .. n, bars[chord.lit[2]]) end
+			fire:SetAttribute("cb-want" .. n, wants[n])
 			fire:SetFrameRef("watch" .. n, chord.watch)
 		end
 		SecureHandlerWrapScript(fire, "OnClick", binder, CB.FireSnippet(i, #shoulder.chords))
@@ -284,8 +302,9 @@ local function show(shoulder, held, bars)
 	if not held and bars[shoulder.targeting]:IsShown() then C_GamepadTargeting.Enable() end
 end
 
-local function heldChord(shoulder, bars)
-	return (CB.ChordFor(shoulder.chords, bars[shoulder.targeting]:IsShown(), function(key) return bars[key]:GetFrameLevel() end))
+-- the chord its keys go to now: none unless its targeting bar has them
+local function heldChord(shoulder, bars, isDown)
+	return bars[shoulder.targeting]:IsShown() and SimpleController.Exact(shoulder.chords, isDown) or nil
 end
 
 -- Blizzard's bind screen and Edit Action Bar hide the bars of play and draw their own:
@@ -386,6 +405,7 @@ CB.AtLogin(function()
 
 	local driver = CreateFrame("Frame")
 	driver:SetScript("OnUpdate", function()
-		for _, shoulder in ipairs(shoulders) do show(shoulder, heldChord(shoulder, bars), bars) end
+		local isDown = padDown()
+		for _, shoulder in ipairs(shoulders) do show(shoulder, heldChord(shoulder, bars, isDown), bars) end
 	end)
 end)

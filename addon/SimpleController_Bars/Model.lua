@@ -1,12 +1,7 @@
 -- The rules, with no game API: which chords there are, where each keeps its spells,
--- which chord a press belongs to, and the secure snippet that decides it in play.
--- Tested by tools/test_simplecontroller.py, every combination.
+-- and the secure snippet that picks a press's chord in play. Tested by
+-- tools/test_simplecontroller.py, every combination.
 local _, CB = ...
-
-CB.ACTIVE_LEVEL = 5 -- the frame level Blizzard raises the active gamepad bar to
-
--- The bars Blizzard lights for a trigger held.
-CB.LIT_BARS = { "leftBar", "rightBar", "stanceBar", "bottomBar" }
 
 -- Where a row keeps its eight spells, best first: the first eight slots of one of
 -- Blizzard's keyboard action bars 2-8, which a controller player never sees, and
@@ -29,24 +24,18 @@ CB.SOURCES = {
 local SOURCE = {}
 for _, source in ipairs(CB.SOURCES) do SOURCE[source.id] = source end
 
--- The six chords the game lets us tell apart (docs/proposals/native-chords.md): a
--- shoulder, which shows its targeting bar, with L2, R2 or both, which light one bar
--- of Blizzard's (`lit`). `note`: what switching it on changes.
+-- The six chords (docs/proposals/native-chords.md): a shoulder, which shows its
+-- targeting bar and so takes the eight keys, with L2, R2 or both. `note`: what
+-- switching it on changes.
 CB.CHORDS = {
-	{ setting = "left", shoulder = "L", lit = { "leftBar" },
-		keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction",
+	{ setting = "left", shoulder = "L", keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction",
 		note = "Hides the class or pet flyout that L1 + L2 opened." },
-	{ setting = "leftCross", shoulder = "L", lit = { "rightBar", "stanceBar" },
-		keys = { "PADLSHOULDER", "PADRTRIGGER" } },
-	{ setting = "leftBoth", shoulder = "L", lit = { "bottomBar" },
-		keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" } },
-	{ setting = "right", shoulder = "R", lit = { "rightBar", "stanceBar" },
-		keys = { "PADRSHOULDER", "PADRTRIGGER" }, flyout = "RightClassAction",
+	{ setting = "leftCross", shoulder = "L", keys = { "PADLSHOULDER", "PADRTRIGGER" } },
+	{ setting = "leftBoth", shoulder = "L", keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" } },
+	{ setting = "right", shoulder = "R", keys = { "PADRSHOULDER", "PADRTRIGGER" }, flyout = "RightClassAction",
 		note = "Hides the class or pet flyout that R1 + R2 opened." },
-	{ setting = "rightCross", shoulder = "R", lit = { "leftBar" },
-		keys = { "PADRSHOULDER", "PADLTRIGGER" } },
-	{ setting = "rightBoth", shoulder = "R", lit = { "bottomBar" },
-		keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" } },
+	{ setting = "rightCross", shoulder = "R", keys = { "PADRSHOULDER", "PADLTRIGGER" } },
+	{ setting = "rightBoth", shoulder = "R", keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" } },
 }
 CB.EXTRAS = { setting = "extras" }
 
@@ -100,23 +89,20 @@ function CB.Layout(db, isEmpty)
 	return placed, paged
 end
 
--- Which of `chords` (one shoulder's, in order) a press belongs to, from what the
--- game shows: whether that shoulder's targeting bar is up, and each bar's level.
-function CB.ChordFor(chords, shown, level)
-	if not shown then return nil end
-	for n, chord in ipairs(chords) do
-		for _, key in ipairs(chord.lit) do
-			if level(key) == CB.ACTIVE_LEVEL then return chord, n end
-		end
-	end
+-- A chord as the secure snippet compares it: "1" or "0" for each of
+-- SimpleController.CHORD_KEYS, in that order, held or not.
+function CB.Pattern(isDown)
+	local held = {}
+	for k, key in ipairs(SimpleController.CHORD_KEYS) do held[k] = isDown(key) and "1" or "0" end
+	return table.concat(held)
 end
 
-
 -- The secure snippet on key `i`'s button for a shoulder with `count` chords
--- (OnClick, wrapped: self, button, down). Down: the first chord whose bar is lit
--- (refs a<n>, b<n>) presses its look (watch<n>) and casts its slot, or its macro's
--- text; none: the targeting bar's own button (cb-pass). Up: the chord pressed lets
--- its look go, and the click stops there.
+-- (OnClick, wrapped: self, button, down). Down: the chord whose buttons are exactly
+-- those the pad holds (GetGamePadState, its buttons at cb-index<k> for CHORD_KEYS[k];
+-- chord n's pattern is cb-want<n>) presses its look (watch<n>) and casts its slot,
+-- or its macro's text; none: the targeting bar's own button (cb-pass). Up: the
+-- chord pressed lets its look go, and the click stops there.
 function CB.FireSnippet(i, count)
 	return ([[
 		if not down then
@@ -125,10 +111,13 @@ function CB.FireSnippet(i, count)
 			self:SetAttribute("cb-held", nil)
 			return false
 		end
+		local state, held = GetGamePadState(), ""
+		for k = 1, %d do
+			held = held .. (state and state.buttons[self:GetAttribute("cb-index" .. k)] and "1" or "0")
+		end
 		local text = self:GetAttribute("cb-pass")
 		for n = 1, %d do
-			local a, b = self:GetFrameRef("a" .. n), self:GetFrameRef("b" .. n)
-			if a:GetFrameLevel() == %d or (b and b:GetFrameLevel() == %d) then
+			if self:GetAttribute("cb-want" .. n) == held then
 				self:GetFrameRef("watch" .. n):RunAttribute("cb-press", %d)
 				self:SetAttribute("cb-held", n)
 				local macro = GetActionInfo(self:GetAttribute("cb-slot" .. n)) == "macro" and self:GetAttribute("cb-macro" .. n)
@@ -137,5 +126,5 @@ function CB.FireSnippet(i, count)
 			end
 		end
 		self:SetAttribute("macrotext", text)
-	]]):format(i, count, CB.ACTIVE_LEVEL, CB.ACTIVE_LEVEL, i)
+	]]):format(i, #SimpleController.CHORD_KEYS, count, i)
 end

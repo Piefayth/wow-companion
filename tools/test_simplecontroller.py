@@ -4,17 +4,16 @@
 
 The model runs under Lua 5.1 (LuaJIT, as the game's). The game is simulated by
 what was measured (docs/proposals/native-chords.md): a shoulder held alone shows
-its targeting bar; both shoulders down hide both, and a shoulder's bar stays
-hidden after the other is let go until it is pressed again; L2 and R2 light
-Blizzard's bottom bar together, L2 alone the left bar, R2 alone the right bar
-(the stance bar in a form).
+its targeting bar, which takes the eight keys; both shoulders down hide both, and
+a shoulder's bar stays hidden after the other is let go until it is pressed again.
 
   1. every press reaches the right chord: for every set of chords switched on,
      every set of shoulders and triggers held, in every order and with letting
-     go, in and out of a form, each of the eight keys' secure snippet (run
-     against mock frames) casts the chord whose buttons are exactly those held,
-     or passes the press to Blizzard's targeting bar when there is none; its
-     release lets go of the look it pressed. The model's ChordFor agrees.
+     go, each of the eight keys' secure snippet (run against mock frames and a
+     mock pad state) casts the chord whose buttons are exactly those held, or
+     passes the press to Blizzard's targeting bar when there is none; its
+     release lets go of the look it pressed. The bars shown agree (the core's
+     Exact while the targeting bar is up).
   2. a macro in a chord's slot runs as the chord's macro text.
   2d. a trade leaves out the slot the editor holds a spell from, and only that.
   2b. in the bind screen, where the buttons down are read, every set held in every
@@ -46,10 +45,12 @@ KEY_OF = {"L1": "PADLSHOULDER", "R1": "PADRSHOULDER", "L2": "PADLTRIGGER", "R2":
 lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
 CB = lua.table()
 lua.execute("GetBindingText = function(k) return k end")
-lua.globals().loadfile(MODEL)("SimpleController_Bars", CB)
 SC = lua.table()  # the core's keys (Simple Controller's editor picks a bar by them)
 lua.globals().loadfile(KEYS)("SimpleController", SC)
-ACTIVE = CB.ACTIVE_LEVEL
+lua.globals().SimpleController = SC
+lua.globals().loadfile(MODEL)("SimpleController_Bars", CB)
+# where each chord button sits in the pad's state: any places, as Bars.lua reads them
+INDEX = {key: 3 + 2 * n for n, key in enumerate(KEY_OF.values())}
 
 
 def lua_list(t):
@@ -62,10 +63,9 @@ CHORDS = lua_list(CB.CHORDS)
 class Game:
     """What the game shows, by the measured rules."""
 
-    def __init__(self, in_form):
+    def __init__(self):
         self.down = set()
         self.stuck = set()  # shoulders whose bar stays hidden until pressed again
-        self.in_form = in_form
 
     def press(self, b):
         self.down.add(b)
@@ -81,32 +81,21 @@ class Game:
         other = "R1" if s == "L" else "L1"
         return s + "1" in self.down and other not in self.down and s not in self.stuck
 
-    def lit(self):
-        l2, r2 = "L2" in self.down, "R2" in self.down
-        if l2 and r2:
-            return "bottomBar"
-        if l2:
-            return "leftBar"
-        if r2:
-            return "stanceBar" if self.in_form else "rightBar"
-        return None
+    def is_down(self, key):
+        return any(KEY_OF[b] == key for b in self.down)
 
-    def level(self, bar):
-        return ACTIVE if bar == self.lit() else 4
+    def pad(self):
+        return lua.table_from({INDEX[KEY_OF[b]]: True for b in self.down})
 
 
-# The secure snippet run against mock frames, all Lua: bars report their level,
+# The secure snippet run against mock frames, all Lua: the pad reports its buttons,
 # watches log what they are asked to run, and the button keeps its attributes.
 HARNESS = lua.execute("""
-return function(src, levels, attrs, refs, macroSlots)
+return function(src, pad, attrs, refs, macroSlots)
     local log = {}
     local made = {}
     for k, r in pairs(refs) do
-        if r.bar then
-            made[k] = { GetFrameLevel = function() return levels[r.bar] end }
-        else
-            made[k] = { RunAttribute = function(_, attr, i) log[#log + 1] = r.watch .. ":" .. attr .. ":" .. i end }
-        end
+        made[k] = { RunAttribute = function(_, attr, i) log[#log + 1] = r.watch .. ":" .. attr .. ":" .. i end }
     end
     local me = {
         GetAttribute = function(_, k) return attrs[k] end,
@@ -114,6 +103,7 @@ return function(src, levels, attrs, refs, macroSlots)
         GetFrameRef = function(_, k) return made[k] end,
     }
     GetActionInfo = function(slot) return macroSlots[slot] and "macro" or "spell" end
+    GetGamePadState = function() return { buttons = pad } end
     local fn = loadstring("return function(self, button, down) " .. src .. " end")()
     return function(down)
         for i = #log, 1, -1 do log[i] = nil end
@@ -121,27 +111,25 @@ return function(src, levels, attrs, refs, macroSlots)
     end
 end
 """)
-BARS = ["leftBar", "rightBar", "stanceBar", "bottomBar"]
 
 
 def build_fire(chords, i, game, slots, macros):
     """One shoulder's key-i button, its attributes and refs as Bars.lua sets them:
     returns click(down) -> (result, log) and its attribute table."""
     attrs, refs = {"cb-pass": "pass"}, {}
+    for k, key in enumerate(lua_list(SC.CHORD_KEYS), 1):
+        attrs["cb-index%d" % k] = INDEX[key]
     for n, chord in enumerate(chords, 1):
-        lit = lua_list(chord.lit)
-        refs["a%d" % n] = lua.table_from({"bar": lit[0]})
-        if len(lit) > 1:
-            refs["b%d" % n] = lua.table_from({"bar": lit[1]})
+        keys = lua_list(chord["keys"])
+        attrs["cb-want%d" % n] = CB.Pattern(lambda key: key in keys)
         refs["watch%d" % n] = lua.table_from({"watch": chord.setting})
         attrs["cb-chord%d" % n] = "chord:" + chord.setting
         attrs["cb-slot%d" % n] = slots[chord.setting] + i - 1
         if macros.get(chord.setting):
             attrs["cb-macro%d" % n] = "macro:" + chord.setting
     attrs = lua.table_from(attrs)
-    levels = lua.table_from({bar: game.level(bar) for bar in BARS})
     macro_slots = lua.table_from({slot: True for slot in macros.get("slots", ())})
-    click = HARNESS(CB.FireSnippet(i, len(chords)), levels, attrs, lua.table_from(refs), macro_slots)
+    click = HARNESS(CB.FireSnippet(i, len(chords)), game.pad(), attrs, lua.table_from(refs), macro_slots)
 
     def run(down):
         result, log = click(down)
@@ -165,10 +153,10 @@ def check_press(on, game, macros, slots, failures, what):
         if not chords:
             continue
         want = expect(on, game, shoulder)
-        found = CB.ChordFor(lua.table_from(chords), game.shown(shoulder), lambda bar: game.level(bar))
-        got = found[0].setting if found else None
+        found = game.shown(shoulder) and SC.Exact(lua.table_from(chords), game.is_down)
+        got = found.setting if found else None
         if got != want:
-            failures.append(f"{what}: ChordFor {shoulder} gave {got}, wanted {want}")
+            failures.append(f"{what}: the bars shown for {shoulder} gave {got}, wanted {want}")
         if not game.shown(shoulder):
             continue  # the shoulder's keys are bound only while its bar is shown
         for i in range(1, 9):
@@ -197,19 +185,18 @@ def presses(rng, runs):
     slots = {c.setting: 1000 + 10 * n for n, c in enumerate(CHORDS)}
     for mask in range(1 << len(CHORDS)):
         on = [c for n, c in enumerate(CHORDS) if mask >> n & 1]
-        for in_form in (False, True):
-            for k in range(1, 5):
-                for order in itertools.permutations(BUTTONS, k):
-                    game = Game(in_form)
-                    for b in order:
-                        game.press(b)
-                    check_press(on, game, {}, slots, failures, f"on={[c.setting for c in on]} form={in_form} pressed {order}")
-                    if failures:
-                        return failures
+        for k in range(1, 5):
+            for order in itertools.permutations(BUTTONS, k):
+                game = Game()
+                for b in order:
+                    game.press(b)
+                check_press(on, game, {}, slots, failures, f"on={[c.setting for c in on]} pressed {order}")
+                if failures:
+                    return failures
     # letting go: random walks of presses and releases
     for run in range(runs):
         on = [c for c in CHORDS if rng.random() < 0.5]
-        game = Game(rng.random() < 0.5)
+        game = Game()
         steps = []
         for _ in range(12):
             b = rng.choice(BUTTONS)
@@ -224,7 +211,7 @@ def presses(rng, runs):
 def macros_run():
     failures = []
     slots = {c.setting: 1000 + 10 * n for n, c in enumerate(CHORDS)}
-    game = Game(False)
+    game = Game()
     for b in ("L1", "R2"):
         game.press(b)
     left_cross = [c for c in CHORDS if c.setting == "leftCross"][0]
