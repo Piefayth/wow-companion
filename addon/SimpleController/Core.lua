@@ -7,15 +7,20 @@
 --   AddExtras{ first, bar, keys = fn, copy = fn(parent) }  buttons each on its own key
 --       (keys() gives them by index), their row of play `bar`, a copy of it for the editor
 --   OnEditor(fn(open))  the editor opening and closing (its owner hides its bars of play)
---   AddTargetAction{ key, handOver, label, choose, target = fn(slot), run = fn(slot, thing),
---       fresh = fn() }  somewhere other than a bar slot to put what is held (Wheels: a
---       wheel). In Blizzard's bind screen and Edit Action Bar, bare `key` hands over too
---       (prompt `label` binding, `handOver` editing): binding, its targets are chosen at
---       once; editing, `fresh()`
---       ({ func, params } putting a new thing on the cursor) is held. Holding something,
---       `key` (prompt `label`) lights the slots `target` accepts, fading the rest, the
---       box saying `label` and `choose`; the one pressed gets
---       run(slot, thing), thing = { kind, id, name, icon }, after the editor closes
+--   AddTargetAction{ key, target = fn(slot), run = fn(slot, thing, editing, done), label, choose,
+--       handOver, fresh = fn(), pick = { label, choose } }  somewhere other than a bar
+--       slot (Wheels: a wheel). Holding something, `key` (prompt `label`) lights the slots
+--       `target` accepts, fading the rest, the box saying `label` and `choose`; the one
+--       pressed gets run(slot, thing, editing, done) after the editor closes, thing =
+--       { kind, id, name, icon }, editing: in Edit Action Bars; its shade and hidden bars
+--       of play stay until done() (or EditHolding opens it again). Editing with nothing
+--       held, `key` holds `fresh()` ({ func, params } putting a new thing on the cursor; prompt
+--       `handOver`), or with `pick` chooses a target the same way, run(slot, nil, true).
+--       Bare `key` hands over from Blizzard's screens too: its bind screen with
+--       `handOver` (prompt `label`: its targets are chosen at once), its Edit Action Bar
+--       with `handOver` (`fresh()` held) or `pick` (its targets chosen).
+--   EditHolding({ func, params } | nil)  the editor opened in Edit Action Bars, holding
+--       what func(params) puts on the cursor, or nothing
 -- Alone, with nothing using it, it says so at login.
 local _, SC = ...
 

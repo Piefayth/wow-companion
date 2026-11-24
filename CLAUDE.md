@@ -180,7 +180,9 @@ extras a player may use, never required (the player, 2026-11-11).
     bare Cross on Blizzard's bind screen ("Place on wheel") or Edit Action Bars ("Add Wheel") and,
     holding something in ours, "Place on wheel": the wheels on the bars light, the
     one picked opens to flick where it goes; editing, Add Wheel holds a new wheel to
-    put down (thrown away, macro too, if never put down). Saved:
+    put down (thrown away, macro too, if never put down); placing there in Edit Action
+    Bars swaps, what was there held; Triangle in ours ("Open wheel") picks a wheel and the
+    slot flicked comes off it, held. Saved:
     `SimpleControllerWheelsDB`, per character.
   - `SimpleController_Keyboard`, a standalone addon of the suite: the controller
     keyboard over any focused text box, chat and fights included, opened by its key
