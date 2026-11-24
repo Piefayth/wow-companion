@@ -1,6 +1,5 @@
--- What the wheels' files share: a notice, waiting for a fight's end, the
--- controller's glyphs, the controller's focus left and given back, and the
--- key the player bound to an action, read from the pad.
+-- What the wheels' files share: a notice, waiting for a fight's end and the
+-- controller's glyphs.
 local _, SW = ...
 
 -- A line in the middle of the screen that fades: chat is Blizzard's frame.
@@ -47,42 +46,4 @@ function SW.Glyph(key)
 		return CreateAtlasMarkup(atlas, 22, 22)
 	end
 	return GetBindingText(key)
-end
-
--- The controller's focus leaves the game window it is on, which stays open and
--- out of the focus cycle, so the bars work; ReturnFocus(frame) puts it back.
--- FrameHidden and FrameShown are the manager calls Blizzard wraps for insecure
--- callers, refused in a fight. Returns the window left, or nil.
-local function manager() return GamepadMode and GamepadMode.FrameControlsManager end
-function SW.LeaveFocus()
-	local m = manager()
-	local frame = m and m.isUIFocused and m.focusedFrame
-	if not frame or InCombatLockdown() then return end
-	if pcall(m.FrameHidden, m, frame) then return frame end -- rules: ok wrapped for addons, out of combat
-end
-function SW.ReturnFocus(frame)
-	local m = manager()
-	if not (m and frame and frame:IsShown()) or InCombatLockdown() then return end
-	pcall(m.FrameShown, m, frame, false, true) -- rules: ok wrapped for addons, out of combat
-end
-
--- The binding's buttons are read from the pad's state: a game window the
--- controller's cursor is in takes the binding. A modifier in a binding is the
--- button the game's setting makes it.
-local EMULATED = { SHIFT = "GamePadEmulateShift", CTRL = "GamePadEmulateCtrl", ALT = "GamePadEmulateAlt" }
-function SW.BoundDown(action)
-	local key = GetBindingKey(action)
-	if not key then return false end
-	local ok, state = pcall(C_GamePad.GetDeviceMappedState)
-	if not ok or type(state) ~= "table" or type(state.buttons) ~= "table" then return false end
-	local down = {}
-	for index, isDown in pairs(state.buttons) do
-		-- a Lua array from 1; ButtonIndexToBinding counts from 0
-		local name = isDown and C_GamePad.ButtonIndexToBinding(index - 1)
-		if name then down[name] = true end
-	end
-	for part in key:gmatch("[^-]+") do
-		if not down[EMULATED[part] and GetCVar(EMULATED[part]) or part] then return false end
-	end
-	return true
 end

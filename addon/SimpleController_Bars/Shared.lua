@@ -4,7 +4,7 @@ local _, CB = ...
 
 -- Each bar's buttons in Blizzard's order: d-pad left, up, right, down; square,
 -- triangle, circle, cross.
-CB.KEYS = { "PADDLEFT", "PADDUP", "PADDRIGHT", "PADDDOWN", "PAD3", "PAD4", "PAD2", "PAD1" }
+CB.KEYS = SimpleController.KEYS
 CB.PRESS_DROP = 2 -- Blizzard's PUSHED_BUTTON_ANCHOR_OFFSET; its addon may load after this one
 CB.HOLD_TIME = 86400
 CB.PROMPT_Y = -35 -- where Blizzard's XML puts each bar's trigger prompt
@@ -59,23 +59,6 @@ events:SetScript("OnEvent", function(_, event)
 end)
 
 function CB.AtLogin(fn) atLogin[#atLogin + 1] = fn end
-
--- What our editor (Editor.lua) edits: each chord's and the extras' rows, added at login.
-CB.editable = {}
-
--- Two slots' spells swapped (either may be empty).
-function CB.Exchange(a, b)
-	ClearCursor()
-	if HasAction(a) then
-		PickupAction(a)
-		PlaceAction(b)
-		if GetCursorInfo() then PlaceAction(a) end
-	elseif HasAction(b) then
-		PickupAction(b)
-		PlaceAction(a)
-	end
-	ClearCursor()
-end
 
 function CB.AfterCombat(fn)
 	if InCombatLockdown() then afterCombat[#afterCombat + 1] = fn else fn() end
@@ -175,24 +158,6 @@ local mirrors, lifted = {}, {}
 function CB.InBox(frame, box)
 	if lifted[box] then frame:SetFrameStrata(box:GetFrameStrata()) end
 	return frame
-end
--- a frame of ours whose template frames take its strata (CB.InBox): our editor's screen
-function CB.Lift(box) lifted[box] = true end
-
--- The controller's focus leaves the game window it is on (the spellbook, its cursor),
--- which stays open, and comes back to it: FrameHidden and FrameShown, the manager
--- calls Blizzard wraps for insecure callers, refused in a fight. Returns the window.
-local function manager() return GamepadMode and GamepadMode.FrameControlsManager end
-function CB.LeaveFocus()
-	local m = manager()
-	local frame = m and m.isUIFocused and m.focusedFrame
-	if not frame or InCombatLockdown() then return end
-	if pcall(m.FrameHidden, m, frame) then return frame end -- rules: ok wrapped for addons, out of combat
-end
-function CB.ReturnFocus(frame)
-	local m = manager()
-	if not (m and frame and frame:IsShown()) or InCombatLockdown() then return end
-	pcall(m.FrameShown, m, frame, false, true) -- rules: ok wrapped for addons, out of combat
 end
 function CB.Mirror(blizzard)
 	if mirrors[blizzard] then return mirrors[blizzard] end

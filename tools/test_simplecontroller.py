@@ -37,6 +37,7 @@ from lupa import luajit21
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, "..", "addon", "SimpleController_Bars", "Model.lua")
+KEYS = os.path.join(HERE, "..", "addon", "SimpleController", "Keys.lua")
 SHOULDER_KEYS = {"L": "PADLSHOULDER", "R": "PADRSHOULDER"}
 TARGETING = {"L": "friendlyTargetingBar", "R": "hostileTargetingBar"}
 BUTTONS = ["L1", "R1", "L2", "R2"]
@@ -46,6 +47,8 @@ lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
 CB = lua.table()
 lua.execute("GetBindingText = function(k) return k end")
 lua.globals().loadfile(MODEL)("SimpleController_Bars", CB)
+SC = lua.table()  # the core's keys (Simple Controller's editor picks a bar by them)
+lua.globals().loadfile(KEYS)("SimpleController", SC)
 ACTIVE = CB.ACTIVE_LEVEL
 
 
@@ -233,21 +236,21 @@ def macros_run():
     return failures
 
 
-def bind_screen():
+def keys_held():
     failures = []
     for mask in range(1 << len(CHORDS)):
         on = [c for n, c in enumerate(CHORDS) if mask >> n & 1]
         for k in range(1, 5):
             for held in itertools.combinations(BUTTONS, k):
                 down = {KEY_OF[b] for b in held}
-                found = CB.ChordForKeys(lua.table_from(on), lambda key: key in down)
+                found = SC.Exact(lua.table_from(on), lambda key: key in down)
                 got = found.setting if found else None
                 want = None
                 for chord in on:
                     if frozenset(lua_list(chord["keys"])) == frozenset(down):
                         want = chord.setting
                 if got != want:
-                    failures.append(f"bind screen: on={[c.setting for c in on]} held {held} gave {got}, wanted {want}")
+                    failures.append(f"keys held: on={[c.setting for c in on]} held {held} gave {got}, wanted {want}")
                     return failures
     return failures
 
@@ -321,7 +324,7 @@ def layouts(rng, runs):
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
     rng = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
-    results = {"presses": presses(rng, runs), "macros": macros_run(), "keys held": bind_screen(), "layouts": layouts(rng, runs)}
+    results = {"presses": presses(rng, runs), "macros": macros_run(), "keys held": keys_held(), "layouts": layouts(rng, runs)}
     bad = False
     for name, failures in results.items():
         print(f"{name}: {'ok' if not failures else 'FAILED'}")

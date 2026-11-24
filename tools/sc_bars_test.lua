@@ -68,7 +68,7 @@ end
 local function keysExactly(keys)
 	local want = {}
 	for _, key in ipairs(keys) do want[key] = true end
-	for _, key in ipairs(CB.CHORD_KEYS) do
+	for _, key in ipairs(SimpleController.CHORD_KEYS) do
 		if (want[key] or false) ~= (IsKeyDown(key) and true or false) then return false end
 	end
 	return true
@@ -77,7 +77,7 @@ end
 local steps, current, settle = {}, 0, 0
 
 local function noKeys()
-	for _, key in ipairs(CB.CHORD_KEYS) do
+	for _, key in ipairs(SimpleController.CHORD_KEYS) do
 		if IsKeyDown(key) then return false end
 	end
 	return true

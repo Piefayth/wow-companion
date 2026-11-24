@@ -290,7 +290,7 @@ end
 
 -- Blizzard's bind screen and Edit Action Bar hide the bars of play and draw their own:
 -- there ours show greyed beside its copies, for they are edited in our own editor
--- (Editor.lua), which a key hands over to.
+-- (Simple Controller's), which a key hands over to.
 local GREYED = 0.5
 local function buildGreyed(edit, shoulders)
 	local unit = edit.PageUnit
@@ -342,6 +342,9 @@ CB.AtLogin(function()
 		end
 		if #shoulder.chords > 0 then shoulders[#shoulders + 1] = shoulder end
 	end
+	-- the editor (Simple Controller's) hides our bars of play while it is open, as it
+	-- hides Blizzard's
+	SimpleController.OnEditor(function(open) CB.Mirror(pageUnit):SetAlpha(open and 0 or 1) end)
 	if #shoulders == 0 then return end
 
 	for _, shoulder in ipairs(shoulders) do
@@ -359,10 +362,10 @@ CB.AtLogin(function()
 	local function ours(chord) return chord.face end
 	place(bars, shoulders, ours)
 	if GamepadActionBarEditFrame then buildGreyed(GamepadActionBarEditFrame, shoulders) end
-	-- for our editor: each chord's keys, slots and its bars of play, where it is drawn
+	-- in the editor: each chord's keys, slots and its bars of play, where it is drawn
 	for _, shoulder in ipairs(shoulders) do
 		for _, chord in ipairs(shoulder.chords) do
-			CB.editable[#CB.editable + 1] = { keys = chord.keys, first = chord.first, small = chord.face.small, big = chord.face.bar }
+			SimpleController.AddBar({ keys = chord.keys, first = chord.first, small = chord.face.small, big = chord.face.bar })
 		end
 	end
 	local function replace() CB.AfterCombat(function() place(bars, shoulders, ours) end) end

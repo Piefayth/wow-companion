@@ -63,10 +63,10 @@ Other things of ours agent code can call (all globals):
 - `WCPins.Set{...}`, `WCPins.Add{map=, x=, y=, r=}`, `WCPins.Clear()`: minimap and
   world map pins (docs/api-useful.md, Minimap pins).
 - `WCWheel.Set(name, {label=, slots={...}})`: the radial wheels (Simple Controller:
-  Wheels). The player fills them without us too: their "Place on a wheel" key
-  (Keybindings > Simple Controller) on a spell, bag or worn item, or macro, then a
-  wheel opened and flicked, or an empty bar slot pressed for a new wheel
-  (`WCWheel.Place`, the addon's Place.lua).
+  Wheels). The player fills them without us too, in Simple Controller's editor
+  (bare Cross on Blizzard's bind screen or Edit Action Bars): what
+  they hold goes onto a wheel on their bars, flicked to its place, and a new wheel is
+  picked up there like a spell.
 - Errands, the player's to-do list (addon/WowCompanion_Errands; shown as a tracker under the board
   and the Errands tab): only when they ask. `WC.Errands.Add{ text=, note=,
   place={map,x,y,f}, item=, done={...} }` returns id or nil and why; it refuses an

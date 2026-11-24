@@ -1,65 +1,83 @@
--- "Place on a wheel" (Keybindings > Simple Controller): with the controller's
--- cursor on a spell, a bag item, a worn item or a macro in a game window
--- (SmartNavigation's current button, only read: measured clean, 2026-11-14), the
--- key places that thing on a wheel (WCWheel.Place: open a wheel and flick, or
--- press an empty bar slot for a new one); the controller's focus leaves the
--- window, which stays open, so the bars work at once, and comes back to it when
--- placing ends. Pressed on anything else while placing, it stops. Its buttons
--- are read from the pad (SW.BoundDown): the cursor's window takes the binding.
+-- Wheels in Simple Controller's editor (Blizzard's bind screen and Edit Action
+-- Bars remade), one target action (SimpleController.AddTargetAction, on bare
+-- Cross, the one face button Blizzard's bind screen leaves free): handed over with
+-- (binding, "Place on wheel": the wheels on the bars light to put the spell on;
+-- editing, "Add Wheel": a new, empty wheel is held, to put down like a
+-- spell), and, holding a spell, item or macro, "Place on wheel": the wheels on the
+-- bars light, and the one picked opens to flick where it goes (SW.Place). A new
+-- wheel never put down goes when the editor closes, macro and all.
 local _, SW = ...
 
-BINDING_NAME_SIMPLECONTROLLER_WHEELS_PLACE = "Place on a wheel"
-
--- the slot for a wheel and its name, or nil and why (nil, nil: not a thing)
-local function Thing(button)
-    local context = button.buttonContext
-    if context == "ButtonContext_SpellButton" then
-        local item = button:GetParent()
-        local info = item and item.slotIndex and C_SpellBook.GetSpellBookItemInfo(item.slotIndex, item.spellBank)
-        if not (info and info.spellID) then return nil, nil end
-        if info.isPassive then return nil, info.name .. " is passive" end
-        return { spell = info.spellID }, info.name
-    elseif context == "ButtonContext_MacroButton" then
-        local index = MacroFrame:GetMacroDataIndex(button:GetElementData())
-        local name = index and GetMacroInfo(index)
-        if not name then return nil, nil end
-        return { macro = name }, name
+-- the wheel whose macro is on bar slot `action`
+local function WheelOn(action)
+    local kind, id = GetActionInfo(action)
+    local body = kind == "macro" and select(3, GetMacroInfo(id))
+    if not body then return end
+    for key in pairs(SimpleControllerWheelsDB.wheels) do
+        if body:find(WCWheel.Macro(key), 1, true) then return key end
     end
-    local id
-    if context == "ButtonContext_ContainerFrameItemButton" then
-        local info = C_Container.GetContainerItemInfo(button:GetBagID(), button:GetID())
-        id = info and info.itemID
-    elseif context == "ButtonContext_PaperDollItemSlotButton" then
-        id = GetInventoryItemID("player", button:GetID())
-    else
-        return nil, nil
-    end
-    if not id then return nil, nil end
-    local name = C_Item.GetItemNameByID(id) or ("item " .. id)
-    if not C_Item.GetItemSpell(id) then return nil, name .. " has no use" end
-    return { item = id }, name
 end
 
-local function place()
-    if InCombatLockdown() then return end
-    local button = SmartNavigation and SmartNavigation:GetCurrentButton()
-    if button and button:IsVisible() then
-        local ok, slot, name = pcall(Thing, button)
-        if ok and slot then
-            local left
-            if WCWheel.Place(slot, name, function() SW.ReturnFocus(left) end) then left = SW.LeaveFocus() end
-            return
-        elseif ok and name then
-            return SW.Say("Wheel: " .. name .. ", so it cannot go on a wheel")
+-- what the editor held, as a wheel's slot, or nil and why
+local function Slot(thing)
+    if not thing then return nil, "nothing is held" end
+    local name = thing.name or "that"
+    if thing.kind == "spell" then
+        if C_Spell.IsSpellPassive(thing.id) then return nil, name .. " is passive" end
+        return { spell = thing.id }
+    elseif thing.kind == "item" then
+        if not C_Item.GetItemSpell(thing.id) then return nil, name .. " has no use" end
+        return { item = thing.id }
+    elseif thing.kind == "macro" and thing.name then
+        -- a wheel opening a wheel from inside it: no
+        if (select(3, GetMacroInfo(thing.name)) or ""):find("/click WCWheel_", 1, true) then
+            return nil, name .. " is a wheel"
         end
+        return { macro = thing.name }
     end
-    WCWheel.CancelPlacing()
+    return nil, name .. " is not a spell, item or macro"
 end
 
-local wasDown = false
-local watcher = CreateFrame("Frame")
-watcher:SetScript("OnUpdate", function()
-    local isDown = SW.BoundDown("SIMPLECONTROLLER_WHEELS_PLACE")
-    if isDown and not wasDown then place() end
-    wasDown = isDown
+-- a macro on any action slot
+local function OnBars(name)
+    for action = 1, 400 do
+        local kind, id = GetActionInfo(action)
+        if kind == "macro" and GetMacroInfo(id) == name then return true end
+    end
+end
+local made = {} -- wheels made by Add Wheel this session, gone again if never put down
+-- one of them still unused: empty, on no bar
+local function unused(key, label)
+    local wheel = SimpleControllerWheelsDB.wheels[key]
+    return wheel and #(wheel.slots or {}) == 0 and not OnBars(label)
+end
+SimpleController.AddTargetAction({
+    key = "PAD1",
+    handOver = "Add Wheel",
+    label = "Place on wheel",
+    choose = "Choose a wheel to put it on.",
+    target = function(action) return WheelOn(action) ~= nil end,
+    run = function(action, thing)
+        local slot, why = Slot(thing)
+        if not slot then return SW.Say("Wheel: " .. why .. ", so it cannot go on a wheel") end
+        SW.Place(WheelOn(action), slot, thing.name or "it")
+    end,
+    fresh = function()
+        -- the one made and let go of again, before another
+        for key, label in pairs(made) do
+            if unused(key, label) then return { func = PickupMacro, params = { label } } end
+        end
+        local key, label = SW.NewWheel()
+        if not key then return end
+        made[key] = label
+        return { func = PickupMacro, params = { label } }
+    end,
+})
+
+SimpleController.OnEditor(function(open)
+    if open then return end
+    for key, label in pairs(made) do
+        if unused(key, label) then SW.Unmake(key, label) end
+    end
+    wipe(made)
 end)

@@ -4,10 +4,10 @@
 ## SavedVariablesPerCharacter: SimpleControllerBarsDB
 ## IconTexture: Interface\Icons\INV_Gizmo_02
 ## Category: Simple Controller
+## Dependencies: SimpleController
 
 Model.lua
 Shared.lua
 Settings.lua
 Bars.lua
 Extras.lua
-Editor.lua

@@ -158,10 +158,15 @@ extras a player may use, never required (the player, 2026-11-11).
     `python -I tools/sc_bars_test.py install` adds a guided test run (a panel says what to
     press, each step checks the real slots; started and read through the strip). The extra buttons are bound
     in Blizzard's Keybindings screen, mirrored as non-priority overrides so L3 works
-    (docs/proposals/native-chords.md). Its bars are edited in its own editor (`Editor.lua`),
-    Blizzard's bind screen and Edit Action Bar remade over the bars of play: Blizzard's editor
-    edits only its own slots, so ours show greyed there and R3 hands over, through the
-    Blizzard button behind its Back prompt (a real press, so it closes itself untainted).
+    (docs/proposals/native-chords.md). Its bars are edited in the core's editor; it requires
+    `SimpleController`.
+  - `SimpleController`, the suite's core (Bars and Wheels require it): `Editor.lua`,
+    Blizzard's bind screen and Edit Action Bars remade on frames of ours over the bars
+    of play. Blizzard's editor edits only its own slots, so ours show greyed there and
+    bare Square hands over, through the Blizzard button behind its Back prompt (a real
+    press, so it closes itself untainted). Addons extend it through `SimpleController`
+    (`Core.lua`: AddBar, AddExtras, OnEditor, AddTargetAction); `Keys.lua`
+    the pure bar-picking rule, tested with the Bars model.
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
     scored, its bests in `SimpleControllerSpinDB`.
   - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
@@ -169,17 +174,20 @@ extras a player may use, never required (the player, 2026-11-11).
     `Ring.lua` the one radial ring (look, layout, stick aim, the stick capture and
     camera hold; `SimpleControllerRing`, which Link's chat wheel builds on, so Link
     needs it), `Wheel.lua` the secure wheels and `WCWheel` (agents fill wheels
-    through it), `Place.lua` its key "Place on a wheel" in Keybindings (read from
-    the pad's state): on a spell, item or macro under the cursor, then a wheel's
-    slot flicked or an empty bar slot pressed for a new wheel. Saved:
+    through it), `Place.lua` its part of the core's editor (needs `SimpleController`):
+    bare Cross on Blizzard's bind screen ("Place on wheel") or Edit Action Bars ("Add Wheel") and,
+    holding something in ours, "Place on wheel": the wheels on the bars light, the
+    one picked opens to flick where it goes; editing, Add Wheel holds a new wheel to
+    put down (thrown away, macro too, if never put down). Saved:
     `SimpleControllerWheelsDB`, per character.
   - `SimpleController_Keyboard`, a standalone addon of the suite: the controller
     keyboard over any focused text box, chat and fights included, opened by its key
     in Keybindings (read from the pad's state: a focused box swallows the binding).
     The box keeps its focus; a plain catcher frame takes the pad's buttons while it
-    is open. Never writes into a box Blizzard forbids or locks against addon text;
-    the auction search's words are drawn over its box by a frame of ours and go
-    straight to `C_AuctionHouse.SendBrowseQuery`. `SimpleControllerKeyboard.Toggle`
+    is open, by the box (under it, or over where there is no room). Never writes into
+    a box Blizzard forbids or locks against addon text; the auction search's words
+    show on a strip of the keyboard's own and go straight to
+    `C_AuctionHouse.SendBrowseQuery`. `SimpleControllerKeyboard.Toggle`
     / `.Search` for other addons.
   - Extras, standalone (need Core only): `WowCompanion_Bags` (the bags:
     `BagsSkin.lua` Blizzard's frame wearing ours, `Bags.lua` what it looks like,
@@ -415,7 +423,11 @@ goes to a detached process.
   `hooksecurefunc` post-hooks (the caller stays secure); hide theirs with an alpha
   animation of ours aimed at their frame (`anim:SetTarget`, `SetToFinalAlpha`);
   drop it from the focus cycle with `GamepadMode.FrameControlsManager:FrameHidden`,
-  the one manager call Blizzard wraps for insecure callers. Calling their
+  the one manager call Blizzard wraps for insecure callers. Wrapped is not always
+  clean: taking the spellbook's focus that way from our editor ran its binding
+  update into `SetPreferredGamepadInteractTarget` tainted, A and B blocked (taint.log,
+  2026-11-24); when only the controller's pointer must not show, hide
+  `SmartNavigation.Pointer` with an alpha animation of ours instead. Calling their
   `CloseAllBags` from our code, by contrast, tainted the next focus switch.
 - **The bags are Blizzard's frame wearing ours** (`BagsSkin.lua`, 2026-11-14;
   the player: better than ours ever worked). `ContainerFrameCombinedBags` stays

@@ -31,9 +31,10 @@
 -- A slot may carry `label` and `icon` to override what is looked up.
 -- A slot { rule = "fight" }, { rule = "food" }, { rule = "quest" } or { rule = "gear" }
 -- fills itself from what is carried (and, for gear, worn).
--- The player places things: W.Place(slot, label) (the "Place on a wheel" key on a
--- spell, item or macro, Place.lua) and then a wheel opened and flicked puts it in
--- that slot, or in the "Add here" one; an empty bar slot pressed makes a new wheel.
+-- The player fills them in Simple Controller's editor (Place.lua): a spell, item
+-- or macro bound onto a wheel's bar slot opens that wheel, and the flick puts it
+-- in a slot or an "Add here" one (SW.Place); "New wheel" on an empty slot makes
+-- an empty one there (SW.NewWheel).
 
 local _, SW = ...
 WCWheel = WCWheel or {}
@@ -45,6 +46,7 @@ local MODIFIERS_LUA = [[newtable("", "SHIFT-", "CTRL-", "ALT-", "CTRL-SHIFT-", "
 
 local ringData = {} -- [wheel] = { { label, icon, itemID, count, dx, dy }, ... }
 local pending = false
+local placing -- { slot, label }: what a flick puts on the wheel open (SW.Place)
 
 local function Print(text) SW.Say("Wheel: " .. text) end
 
@@ -163,17 +165,19 @@ local LOAD = [[
 
 -- The same wheel's button closes it, using what it used last (kept as values,
 -- so a rebuild of the wheel cannot turn it into another slot; gone at a
--- /reload). Another wheel's switches to that one. The use runs on whichever
--- edge the macro's /click brought, hence useOnKeyDown set to it.
+-- /reload), or only closes it while placing. Another wheel's switches to that
+-- one. The use runs on whichever edge the macro's /click brought, hence
+-- useOnKeyDown set to it.
 local OPEN_SNIPPET = [[
     self:SetAttribute("type", nil)
     if button ~= "Macro" and not down then return false end
     local ring = self:GetFrameRef("ring")
     local key = self:GetAttribute("wc-wheel")
     if ring:IsShown() then
-        local same = ring:GetAttribute("wc-active") == key
+        -- read before the hide, which ends placing
+        local same = ring:GetAttribute("wc-active") == key and not ring:GetAttribute("wc-placing")
         ring:Hide()
-        if not same or ring:GetAttribute("wc-placing") then
+        if not same then
         elseif ring:GetAttribute(key .. "-last-type") or ring:GetAttribute(key .. "-default-type") then
             local from = ring:GetAttribute(key .. "-last-type") and "-last-" or "-default-"
             local t, a, v = ring:GetAttribute(key .. from .. "type"), ring:GetAttribute(key .. from .. "attr"),
@@ -218,12 +222,18 @@ local AIM = [[
     if not pick then return false end
     local key = ring:GetAttribute("wc-active")
     if ring:GetAttribute("wc-placing") and not PlayerInCombat() then
-        ring:Hide()
+        -- placed before the hide, which ends placing
         ring:CallMethod("WCPlace", key, pick)
+        ring:Hide()
         return false
     end
     local t, a, v = ring:GetAttribute(key .. "-type-" .. pick), ring:GetAttribute(key .. "-attr-" .. pick),
         ring:GetAttribute(key .. "-value-" .. pick)
+    -- a gap, or a slot that cannot be used (a macro deleted, a spell unlearned): nothing
+    if not (t and a) then
+        ring:Hide()
+        return false
+    end
 ]] .. LOAD
 local aims = {}
 for _, key in ipairs(STICK_KEYS) do
@@ -337,8 +347,8 @@ ring:HookScript("OnShow", function()
     Counts(ringData[key] or {})
     FormIcons(ringData[key] or {})
     local wheel = SimpleControllerWheelsDB.wheels[key]
-    look:Open(W.placing and ("Place " .. W.placing.label), ringData[key] or {}, wheel and wheel.four,
-        W.placing or (wheel and wheel.names))
+    look:Open(placing and ("Place " .. placing.label), ringData[key] or {}, wheel and wheel.four,
+        placing or (wheel and wheel.names))
 end)
 
 ---------------------------------------------------------------------------
@@ -545,7 +555,7 @@ function W.Rebuild(quiet)
         return false
     end
     pending = false
-    ring:SetAttribute("wc-placing", W.placing and true or nil)
+    ring:SetAttribute("wc-placing", placing and true or nil)
     for key in pairs(ringData) do ring:SetAttribute(key .. "-count", 0) end
     wipe(ringData)
     for key, wheel in pairs(SimpleControllerWheelsDB.wheels) do
@@ -567,7 +577,7 @@ function W.Rebuild(quiet)
         end
         -- while placing, every free position shows itself: the gaps and all
         -- past the last slot
-        if W.placing then
+        if placing then
             for _, entry in ipairs(entries) do
                 if entry.empty then entry.label, entry.icon = "Add here", 134400 end
             end
@@ -592,107 +602,28 @@ function W.Rebuild(quiet)
     return true
 end
 
--- Placing: what the player picked (Place.lua) waits for a wheel's flick (the
--- secure release calls WCPlace instead of using the slot, never in a fight).
--- An empty bar slot pressed while placing puts a new wheel there (NewWheelAt).
--- It ends with the placement, Circle, a fight, a tap on nothing, or after a
--- minute. Circle is placing's own while it lasts, as a window's is (out of a
--- fight: a state driver drops it as one begins); with a wheel up it only
--- closes the wheel, so another can be opened.
-local PLACE_FOR = 60
-local placer = CreateFrame("Frame", "WCWheelPlacer", UIParent, "SecureHandlerStateTemplate")
-placer:SetAttribute("_onstate-fight", [[ if newstate == "on" then self:ClearBindings() end ]])
-RegisterStateDriver(placer, "fight", "[combat] on; off")
-local placeCancel = CreateFrame("Button", "WCWheelPlaceCancel", UIParent)
-placeCancel:SetScript("OnClick", function()
-    if InCombatLockdown() then return end
-    if ring:IsShown() then ring:Hide() else W.CancelPlacing() end
-end)
--- a wheel made by placing (NewWheelAt) that ended still empty goes, with its
--- macro and the bar slot it took
-local function Unmake(made)
-    local wheel = SimpleControllerWheelsDB.wheels[made.key]
-    if not wheel or #wheel.slots > 0 then return end
-    SimpleControllerWheelsDB.wheels[made.key] = nil
-    local kind, id = GetActionInfo(made.action)
-    if kind == "macro" and GetMacroInfo(id) == made.name then
-        PickupAction(made.action)
-        ClearCursor()
-    end
-    if GetMacroIndexByName(made.name) > 0 then DeleteMacro(made.name) end
-    W.Rebuild(true)
-end
+-- Placing: "Place on wheel" in the editor (Place.lua) opens that wheel at once (on
+-- the sampler's next tick) with every free position shown, and the flick puts
+-- the thing there (the secure release calls WCPlace instead of using the slot,
+-- never in a fight). The wheel closing ends it, whatever closed it.
 local function EndPlacing()
-    local placing = W.placing
-    W.placing = nil
-    if not InCombatLockdown() then ClearOverrideBindings(placer) end
-    if placing and placing.made then
-        local made = placing.made
-        SW.AfterCombat(function() Unmake(made) end)
-    end
+    if not placing then return end
+    placing = nil
     W.Rebuild(true)
-    if placing and placing.onEnd then pcall(placing.onEnd) end
 end
-function W.Placing() return W.placing end
--- onEnd runs as placing ends, however it ends
-function W.Place(slot, label, onEnd)
-    if InCombatLockdown() then return Print("not in combat") end
-    local placing = { slot = slot, label = label, onEnd = onEnd }
-    W.placing = placing
+ring:HookScript("OnHide", EndPlacing)
+function SW.Place(key, slot, label)
+    placing = { slot = slot, label = label }
     W.Rebuild(true)
-    for _, modifier in ipairs({ "", "SHIFT-", "CTRL-", "ALT-", "CTRL-SHIFT-", "ALT-SHIFT-", "CTRL-ALT-", "CTRL-ALT-SHIFT-" }) do
-        SetOverrideBindingClick(placer, false, modifier .. "PAD2", "WCWheelPlaceCancel")
-    end
-    Print("placing " .. label .. ": open a wheel and flick to a slot, or press an empty bar slot for a new wheel (Circle cancels)")
-    C_Timer.After(PLACE_FOR, function()
-        if W.placing == placing then EndPlacing() Print("stopped placing " .. label) end
-    end)
-    return true
-end
--- A new wheel from placing: an empty bar slot pressed while placing (a post-hook
--- on UseAction, which every bar button's press calls, the empty ones too) gets
--- a new, empty wheel and that wheel's macro, and the wheel opens at once (on
--- the sampler's next tick) to flick where the thing
--- goes; placing ended with nothing on it takes it all away again (Unmake).
-local function NewWheelAt(action)
-    local n = 1
-    while SimpleControllerWheelsDB.wheels["w" .. n] or GetMacroIndexByName("Wheel " .. n) > 0 do n = n + 1 end
-    local _, character = GetNumMacros()
-    if character >= Constants.MacroConsts.MAX_CHARACTER_MACROS then
-        return Print("no room for another character macro, so no new wheel")
-    end
-    local key, label = "w" .. n, "Wheel " .. n
-    local index = CreateMacro(label, 134400, "#showtooltip\n" .. W.Macro(key), true)
-    if not index then return Print("no new wheel: its macro could not be made") end
-    SimpleControllerWheelsDB.wheels[key] = { label = label, slots = {} }
-    W.Rebuild(true)
-    ClearCursor()
-    PickupMacro(index)
-    PlaceAction(action)
-    ClearCursor()
-    W.placing.made = { key = key, name = label, action = action }
     sampler:SetAttribute("wc-open", key)
     sampler:SetAttribute("state-aim", nil)
-    Print(label .. " is on the slot: flick where " .. W.placing.label .. " goes")
-end
-hooksecurefunc("UseAction", function(action)
-    if W.placing and not InCombatLockdown() and not HasAction(action) then
-        C_Timer.After(0, function() if W.placing and not InCombatLockdown() then NewWheelAt(action) end end)
-    end
-end)
-
-function W.CancelPlacing()
-    if not W.placing then return end
-    local label = W.placing.label
-    EndPlacing()
-    Print("stopped placing " .. label)
 end
 function ring:WCPlace(key, index)
-    local placing, wheel = W.placing, SimpleControllerWheelsDB.wheels[key]
+    local wheel = SimpleControllerWheelsDB.wheels[key]
     local entry = ringData[key] and ringData[key][index]
     if not (placing and wheel and entry) then return end
     if entry.from and entry.from.rule then
-        return Print("that slot is filled from the bags (the " .. entry.from.rule .. " rule): flick to another")
+        return Print("that slot is filled from the bags (the " .. entry.from.rule .. " rule)")
     end
     wheel.slots = wheel.slots or {}
     local said = placing.label .. " added to " .. (wheel.label or key)
@@ -706,8 +637,31 @@ function ring:WCPlace(key, index)
         if not entry.empty then said = placing.label .. " is on " .. (wheel.label or key) .. " in place of " .. tostring(entry.label) end
         wheel.slots[entry.from.index] = placing.slot
     end
-    EndPlacing()
     Print(said)
+end
+
+-- "Add Wheel" (Place.lua): a new, empty wheel and its character macro ("Wheel n");
+-- returns its key and the macro's name, or nothing when there is no room for one.
+function SW.NewWheel()
+    local _, character = GetNumMacros()
+    if character >= Constants.MacroConsts.MAX_CHARACTER_MACROS then
+        return Print("no room for another character macro, so no new wheel")
+    end
+    local n = 1
+    while SimpleControllerWheelsDB.wheels["w" .. n] or GetMacroIndexByName("Wheel " .. n) > 0 do n = n + 1 end
+    local key, label = "w" .. n, "Wheel " .. n
+    if not CreateMacro(label, 134400, "#showtooltip\n" .. W.Macro(key), true) then
+        return Print("no new wheel: its macro could not be made")
+    end
+    SimpleControllerWheelsDB.wheels[key] = { label = label, slots = {} }
+    W.Rebuild(true)
+    return key, label
+end
+-- a wheel made and never used: it and its macro go
+function SW.Unmake(key, label)
+    SimpleControllerWheelsDB.wheels[key] = nil
+    if GetMacroIndexByName(label) > 0 then DeleteMacro(label) end
+    W.Rebuild(true)
 end
 
 local function ValidName(name)
@@ -785,7 +739,9 @@ events:SetScript("OnEvent", function(_, event, name)
             look:Icons()
         end
     elseif event == "PLAYER_REGEN_DISABLED" then
-        W.CancelPlacing() -- the secure release already refuses in a fight
+        -- the secure release already refuses in a fight
+        if placing and ring:IsShown() then ring:Hide() end
+        EndPlacing()
     elseif event == "PLAYER_REGEN_ENABLED" then
         if pending then W.Rebuild(true) end
     elseif event == "CVAR_UPDATE" then

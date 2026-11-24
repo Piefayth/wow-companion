@@ -8,23 +8,6 @@ CB.ACTIVE_LEVEL = 5 -- the frame level Blizzard raises the active gamepad bar to
 -- The bars Blizzard lights for a trigger held.
 CB.LIT_BARS = { "leftBar", "rightBar", "stanceBar", "bottomBar" }
 
--- The shoulders and triggers, the buttons a chord is made of.
-CB.CHORD_KEYS = { "PADLSHOULDER", "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" }
-
--- Which of `chords` is exactly the buttons down (`isDown(key)`), in any order: where
--- the keys can be read (our editor), unlike the secure code of play.
-function CB.ChordForKeys(chords, isDown)
-	for _, chord in ipairs(chords) do
-		local want = {}
-		for _, key in ipairs(chord.keys) do want[key] = true end
-		local exact = true
-		for _, key in ipairs(CB.CHORD_KEYS) do
-			if (want[key] or false) ~= (isDown(key) and true or false) then exact = false end
-		end
-		if exact then return chord end
-	end
-end
-
 -- Where a row keeps its eight spells, best first: the first eight slots of one of
 -- Blizzard's keyboard action bars 2-8, which a controller player never sees, and
 -- last a bar of a controller page, which its d-pad paging shows.

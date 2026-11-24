@@ -1,5 +1,5 @@
 -- Extra buttons: eight entries in Blizzard's Keybindings screen ("Simple Controller"),
--- each casting its own slot (CB.Layout), filled in our editor (Editor.lua) by the
+-- each casting its own slot (CB.Layout), filled in Simple Controller's editor by the
 -- extra's own key.
 -- The player binds them to any key there; the binding is the one truth, and is
 -- mirrored as a non-priority override, which beats the gamepad context's own hold
@@ -163,12 +163,12 @@ CB.AtLogin(function()
 		end)
 	end
 	-- for our editor: each extra is its own key's slot
-	CB.editable[#CB.editable + 1] = { extras = true, first = FIRST, bar = row.bar, keys = keys,
+	SimpleController.AddExtras({ first = FIRST, bar = row.bar, keys = keys,
 		copy = function(box)
 			local copy = buildRow(nil, box)
 			layRow(copy, keys())
 			return copy
-		end }
+		end })
 	-- Our overrides raise UPDATE_BINDINGS too: they are set again only when the
 	-- player's own bindings (GetBindingKey reads no overrides) have changed.
 	local was
