@@ -189,7 +189,9 @@ extras a player may use, never required (the player, 2026-11-11).
     for a new wheel (over what was there), opens to flick where it goes; editing, Add Wheel holds a new wheel to
     put down (thrown away, macro too, if never put down); placing there in Edit Action
     Bars swaps, what was there held; Triangle in ours ("Open wheel") picks a wheel and the
-    slot flicked comes off it, held. Saved:
+    slot flicked comes off it, held. `Icons.lua`: a wheel's bar slots show what a tap
+    uses now (its last, else its default), set on each button's icon texture and count and
+    kept by post-hooks; the macro (`/click` only) is never edited for it. Saved:
     `SimpleControllerWheelsDB`, per character.
   - `SimpleController_Keyboard`, an addon of the suite (needs the core, for its notices): the controller
     keyboard over any focused text box, chat and fights included, opened by its key
