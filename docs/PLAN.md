@@ -29,14 +29,6 @@ on one file is how replies got lost.
    (docs/proposals/settings-in-game.md), hot settings, the game kept composited
    while the screen is read, requests that outlive a restart (src/runs.rs).
 
-- **Wheel management on Wheels' settings page** (the player, 2026-11-24): the
-  wheels listed by name (not as macros), each Four-way or Eight-way (eight-way is
-  opt-in: its diagonals are hard to hit; new wheels are four-way). A wheel switched
-  to four-way keeps its extra slots stored, hidden, back if switched again.
-- **Eight-way wheel art matching our four-way art** (the player, 2026-11-24): a
-  round of options from `tools/make_ring4_art.py`'s style, picked, then shipped
-  (art rule in CLAUDE.md: each round committed, a line in docs/looks.md).
-
 - **Simple Controller core** (the player, 2026-11-23). The extended bind / Edit
   Action Bars screen (today Bars' `Editor.lua`: Blizzard's screen remade on frames of
   ours, reached by bare Square on Blizzard's, which hands over through its own Back)
