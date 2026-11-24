@@ -124,3 +124,29 @@ through Edit Mode and Options, better addon compatibility) say nothing about
 configurable chords. Players ask in the feedback threads with no staff reply.
 ConsolePort is the community's answer and replaces Blizzard's controller UI.
 Two guides quote "gamepad UI bindings are now static"; not found in the notes read.
+
+## Which chords the game lets us tell apart (measured 2026-11-23, Cat Form, out of combat)
+
+A probe logged the shoulders and triggers held, the targeting bars shown and the
+bars' frame levels (5 = lit). Six chords are distinct, in either order:
+
+| Held | Shown | Lit |
+|---|---|---|
+| L1+L2 | friendly targeting bar | leftBar |
+| L1+R2 | friendly | stanceBar (rightBar out of form) |
+| L1+L2+R2 | friendly | bottomBar |
+| R1+R2 | hostile | stanceBar / rightBar |
+| R1+L2 | hostile | leftBar |
+| R1+L2+R2 | hostile | bottomBar |
+
+Both shoulders held hides both targeting bars, so L1+R1 reads as nothing held and
+L1+R1 with triggers as the triggers alone: no chord with both shoulders can be
+told apart. Once both were down, letting one go did not bring its bar back until
+it was pressed again. Six bars and the eight extra buttons need 56 slots: pages
+2-3 hold exactly 56 (237-264 partly used on this character), the keyboard bars'
+13-72 and 145-180 hold 96, all empty here.
+
+Blizzard's class buttons: L1+L2 opens LeftClassAction (Druid forms, Paladin
+auras, a pet's commands), R1+R2 opens RightClassAction (Warrior stances, a pet's
+spells) (Blizzard_GamepadActionBars/Camelot/ClassSpellFlyout.lua,
+PetActionFlyout.lua, PetSpellFlyout.lua). Each chord side hides its own.

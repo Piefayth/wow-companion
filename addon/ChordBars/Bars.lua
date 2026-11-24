@@ -21,19 +21,17 @@
 -- A chord is not targeting: the game's targeting mode is off while one is held, and the
 -- fade Blizzard gives the other bars during targeting is held off the same way.
 --
--- L1+L2 needs the left class button's forms flyout gone: it opens from its own
--- OnUpdate while L1 and L2 are held, so a state driver keeps that button hidden.
+-- Each side takes over Blizzard's class button that its chord opens: L1+L2 the left
+-- one (a Druid's forms, a Paladin's auras, pet commands), R1+R2 the right one (a
+-- Warrior's stances, pet spells). Its flyout opens from its own OnUpdate while the
+-- chord is held, so a state driver keeps that button hidden.
 local _, CB = ...
 
 local CONSUME = "GamepadMainActionBarFramePageUnitHostileTargetingActionBarActionButton8"
-local FLYOUTS = {
-	"GamepadMainActionBarFramePageUnitLeftClassAction",
-	"GamepadMainActionBarFramePageUnitRightClassAction",
-}
 local SIDES = {
-	{ tag = "L", setting = "left", first = 213, dir = -1, targeting = "friendlyTargetingBar", triggerBars = { "leftBar" },
+	{ tag = "L", setting = "left", flyout = "LeftClassAction", first = 213, dir = -1, targeting = "friendlyTargetingBar", triggerBars = { "leftBar" },
 		keys = { "PADLSHOULDER", "PADLTRIGGER" } },
-	{ tag = "R", setting = "right", first = 221, dir = 1, targeting = "hostileTargetingBar", triggerBars = { "rightBar", "stanceBar" },
+	{ tag = "R", setting = "right", flyout = "RightClassAction", first = 221, dir = 1, targeting = "hostileTargetingBar", triggerBars = { "rightBar", "stanceBar" },
 		keys = { "PADRSHOULDER", "PADRTRIGGER" } },
 }
 -- Half an expanded bar's width twice: ours and the bottom bar never touch.
@@ -297,12 +295,8 @@ CB.AtLogin(function()
 	if #sides == 0 then return end
 	local bars = pageUnit.actionBars
 
-	if CB.Setting("left") then
-		for _, name in ipairs(FLYOUTS) do
-			if _G[name] then RegisterStateDriver(_G[name], "visibility", "hide") end
-		end
-	end
 	for _, side in ipairs(sides) do
+		if pageUnit[side.flyout] then RegisterStateDriver(pageUnit[side.flyout], "visibility", "hide") end
 		side.face = buildFace(side, pageUnit, "ChordBarsRest" .. side.tag, "ChordBarsBar" .. side.tag)
 		side.unfaded = {}
 		for _, key in ipairs({ "leftBar", "rightBar", "bottomBar", "stanceBar" }) do
