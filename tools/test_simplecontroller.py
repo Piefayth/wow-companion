@@ -16,11 +16,14 @@ Blizzard's bottom bar together, L2 alone the left bar, R2 alone the right bar
      or passes the press to Blizzard's targeting bar when there is none; its
      release lets go of the look it pressed. The model's ChordFor agrees.
   2. a macro in a chord's slot runs as the chord's macro text.
-  3. the layout never gives two rows the same slots: random source choices;
-     every switched-on row is placed or named as a clash, and only a row whose
-     source is taken or unknown clashes. No source overlaps another, the main
-     bar (1-12) or Blizzard's form and vehicle pages (73-144).
-  4. every source a row's dropdown offers keeps a clash-free layout clash-free.
+  3. the layout never gives two rows the same slots, and never moves a row's
+     spells: random saved states (rows on and off, slots already kept, some
+     stale or doubled) and random bars already holding spells. A row keeps a
+     valid slot it was given; a row without one takes the least bad free
+     source (empty keyboard bar, keyboard bar with spells, empty controller
+     page bar, page bar with spells) and is named as paged exactly when it got
+     a page; laying out again changes nothing. No source overlaps another, the
+     main bar (1-12) or Blizzard's form and vehicle pages (73-144).
 """
 import itertools
 import os
@@ -230,8 +233,8 @@ def macros_run():
 def layouts(rng, runs):
     failures = []
     sources = lua_list(CB.SOURCES)
-    ids = [s.id for s in sources]
-    ranges = [(s.first, s.first + 7) for s in sources]
+    ids = [src.id for src in sources]
+    ranges = [(src.first, src.first + 7) for src in sources]
     for (a0, a1), (b0, b1) in itertools.combinations(ranges, 2):
         if a0 <= b1 and b0 <= a1:
             failures.append(f"sources overlap: {a0}-{a1} and {b0}-{b1}")
@@ -240,39 +243,54 @@ def layouts(rng, runs):
             failures.append(f"source {a0}-{a1} is on the main bar or a form/vehicle page")
     rows = lua_list(CB.Rows())
     for run in range(runs):
+        full = {i for i in ids if rng.random() < 0.4}
         db = lua.table()
         for row in rows:
-            if row.setting != "extras" and rng.random() < 0.5:
+            if row.setting != "extras" and rng.random() < 0.7:
                 db[row.setting] = rng.random() < 0.5
-            if rng.random() < 0.6:
+            if rng.random() < 0.4:
                 db[CB.SlotsKey(row)] = rng.choice(ids + ["nonsense"])
-        placed, clashes = CB.Layout(db)
-        clashed = set(r.setting for r in lua_list(clashes))
-        taken = {}
+        before = {row.setting: db[CB.SlotsKey(row)] for row in rows}
+        # what a correct layout keeps: valid, first claim wins, in row order
+        kept, taken = {}, set()
         for row in rows:
+            want = before[row.setting]
+            if want in ids and want not in taken:
+                kept[row.setting] = want
+                taken.add(want)
+        placed, paged = CB.Layout(db, lambda src: src.id not in full)
+        paged = {r.setting for r in lua_list(paged)}
+        rank = lambda i: (2 if i.startswith("page") else 0) + (1 if i in full else 0)
+        free = [i for i in ids if i not in taken]
+        seen = set()
+        for row in rows:
+            got = db[CB.SlotsKey(row)]
+            if got is not None:
+                if got in seen:
+                    failures.append(f"run {run}: {got} given twice")
+                seen.add(got)
             if not CB.Enabled(db, row):
-                if placed[row] is not None or row.setting in clashed:
-                    failures.append(f"run {run}: {row.setting} is off but placed or clashed")
+                if placed[row] is not None:
+                    failures.append(f"run {run}: {row.setting} is off but placed")
+                if got != kept.get(row.setting):
+                    failures.append(f"run {run}: {row.setting} is off and its slots changed to {got}")
                 continue
-            want = db[CB.SlotsKey(row)] or row.source
-            if placed[row] is not None:
-                if placed[row].id != want or want in taken:
-                    failures.append(f"run {run}: {row.setting} placed on {placed[row].id}, wanted {want}, taken by {taken.get(want)}")
-                taken[want] = row.setting
-            elif row.setting not in clashed:
-                failures.append(f"run {run}: {row.setting} neither placed nor clashed")
-            elif want in ids and want not in taken:
-                failures.append(f"run {run}: {row.setting} clashed on a free source {want}")
-        if clashed:
-            continue
-        # 4: any offered choice keeps it clash-free
-        row = rng.choice(rows)
-        for source in lua_list(CB.Choices(db, row)):
-            before = db[CB.SlotsKey(row)]
-            db[CB.SlotsKey(row)] = source.id
-            if len(lua_list(CB.Layout(db)[1])) != 0:
-                failures.append(f"run {run}: choosing {source.id} for {row.setting} made a clash")
-            db[CB.SlotsKey(row)] = before
+            if placed[row] is None or placed[row].id != got:
+                failures.append(f"run {run}: {row.setting} placed {placed[row]} but kept {got}")
+            if row.setting in kept:
+                if got != kept[row.setting]:
+                    failures.append(f"run {run}: {row.setting} moved from {kept[row.setting]} to {got}")
+                continue
+            best = min(rank(i) for i in free)
+            if rank(got) != best:
+                failures.append(f"run {run}: {row.setting} got {got} (rank {rank(got)}), a rank {best} source was free")
+            if (row.setting in paged) != got.startswith("page"):
+                failures.append(f"run {run}: {row.setting} on {got}, said paged: {row.setting in paged}")
+            free.remove(got)
+        again = {row.setting: db[CB.SlotsKey(row)] for row in rows}
+        _, paged2 = CB.Layout(db, lambda src: src.id not in full)
+        if again != {row.setting: db[CB.SlotsKey(row)] for row in rows} or lua_list(paged2):
+            failures.append(f"run {run}: laying out again changed something")
         if failures:
             return failures
     return failures

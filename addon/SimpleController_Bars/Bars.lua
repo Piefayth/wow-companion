@@ -309,10 +309,7 @@ CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
 	if not pageUnit then return end
 	local bars = pageUnit.actionBars
-	local placed, clashes = CB.Layout(SimpleControllerBarsDB)
-	for _, row in ipairs(clashes) do
-		CB.Say(("Simple Controller: %s has no slots of its own (another bar has them); pick others in Advanced."):format(CB.RowName(row)))
-	end
+	local placed = CB.Layout(SimpleControllerBarsDB, CB.IsEmpty)
 	local shoulders = {}
 	for _, shoulder in ipairs(SHOULDERS) do
 		shoulder.chords = {}

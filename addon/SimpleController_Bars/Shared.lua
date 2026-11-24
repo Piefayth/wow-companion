@@ -15,6 +15,14 @@ function CB.KeysText(keys, sep)
 	return table.concat(names, sep or " + ")
 end
 
+-- Whether a source's eight slots hold nothing.
+function CB.IsEmpty(source)
+	for slot = source.first, source.first + 7 do
+		if HasAction(slot) then return false end
+	end
+	return true
+end
+
 -- A row by what the player holds: a chord's buttons, or the extra buttons.
 function CB.RowName(row)
 	return row.keys and CB.KeysText(row.keys) or "Extra buttons"

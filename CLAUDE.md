@@ -156,8 +156,8 @@ extras a player may use, never required (the player, 2026-11-11).
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
     group; settings on its own page in Options > AddOns): up to six chord bars on
     Blizzard's bar template, a shoulder with L2, R2 or both, and eight extra buttons,
-    each keeping its spells on one of Blizzard's keyboard action bars 2-8 (Advanced
-    picks another, or a controller page); its rules are `Model.lua`, tested by
+    each keeping its spells on slots chosen for it once and kept, per character: an
+    empty keyboard action bar (2-8) first, controller pages last; its rules are `Model.lua`, tested by
     `python tools/test_simplecontroller.py` (every chord, hold and slot choice). The extra buttons are bound
     in Blizzard's Keybindings screen, mirrored as non-priority overrides so L3 works
     (docs/proposals/native-chords.md).
