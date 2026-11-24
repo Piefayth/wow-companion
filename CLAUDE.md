@@ -181,8 +181,8 @@ extras a player may use, never required (the player, 2026-11-11).
     needs it), `Wheel.lua` the secure wheels and `WCWheel` (agents fill wheels
     through it), `Place.lua` its part of the core's editor (needs `SimpleController`):
     bare Cross on Blizzard's bind screen ("Place on wheel") or Edit Action Bars ("Add Wheel") and,
-    holding something in ours, "Place on wheel": the wheels on the bars light, the
-    one picked opens to flick where it goes; editing, Add Wheel holds a new wheel to
+    holding something in ours, "Place on wheel": a wheel on the bars, or any other slot
+    for a new wheel (over what was there), opens to flick where it goes; editing, Add Wheel holds a new wheel to
     put down (thrown away, macro too, if never put down); placing there in Edit Action
     Bars swaps, what was there held; Triangle in ours ("Open wheel") picks a wheel and the
     slot flicked comes off it, held. Saved:
