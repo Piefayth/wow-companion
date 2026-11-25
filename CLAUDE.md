@@ -479,7 +479,8 @@ goes to a detached process.
   plain `pairs`; the shoulder switch and casts were refused), never `EditMacro`/`SetMacroSpell`
   at runtime (Blizzard's bars update inside the call), never a line in Blizzard's chat frame.
   `PlaceAction` from our editor was measured clean (the slot event comes after the call).
-  `python -I tools/taint_audit.py` before and after a change says which.
+  `python -I tools/taint_audit.py` before and after a change says which. **`docs/taint-model.md`
+  is the whole model**: how taint spreads, and every thing measured safe or not.
 - **Look before calling.** `docs/api-surface.md` and `.tsv` give every one of the
   10,957 names a tier and its terms (protected, press only, out of combat, secret
   results in combat, read, change, dormant, Blizzard's own Lua). `docs/wow-ui-source`
