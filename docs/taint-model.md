@@ -40,7 +40,7 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 | Secure snippets (`SecureHandler*` attributes): bindings, show/hide, state drivers | safe, and allowed in a fight | M |
 | Buttons on the base `ActionButtonTemplate` (ours, `Buttons.lua`) | safe: it joins no Blizzard list | S (BaseActionButtonMixin_OnLoad), M (audit) |
 | `PlaceAction` / `PickupAction` from our editor, out of a fight | safe: the slot event dispatches after the call | M |
-| Cooldowns on our buttons from `C_ActionBar.GetActionCooldownDuration` / `GetActionChargeDuration` into `SetCooldownFromDurationObject` | safe with secrets: the one cooldown call tainted code may feed them | M (out of a fight), R (12.0.1 notes); a dungeon still to measure |
+| Cooldowns on our buttons from `C_ActionBar.GetActionCooldownDuration` / `GetActionChargeDuration` into `SetCooldownFromDurationObject` | safe with secrets: the one cooldown call tainted code may feed them | M (a dungeon, 2026-11-24: no Lua error, nothing refused), R (12.0.1 notes) |
 | `FontString:SetText` with a secret value | safe | R (BetterBags' mocks) |
 | An entry in `UIPanelWindows` for our own window | safe: Blizzard reads it only for that window; nothing walks the table | S (no `pairs(UIPanelWindows)` in the source) |
 | Settings rows of ours in `SettingsPanel` | unavoidable: every addon with settings is in its list (walked by `GetSetting`); harmless while nothing of ours runs during its layout | M (audit), CLAUDE.md's Settings rule |
@@ -70,7 +70,6 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 
 ## Still open
 
-- **Secret cooldowns on our buttons in a dungeon.**
 - **File-local caches in Blizzard's gamepad mixins** (`castingAnimData`,
   ActionBarButton.lua:134 and :204; `SpellInfoCache`, :644) are invisible to the audit,
   which walks only what globals reach. Our buttons no longer touch that code.
