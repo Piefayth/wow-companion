@@ -63,11 +63,13 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 | Blizzard's `ActionButton_ApplyCooldown` / `SetCooldown` with a fight's values from our code | refuses secrets from tainted callers since 12.0.1 | R (12.0.1 notes), S (LAB) |
 | A frame created late (after load) that Blizzard tracks | can enter its lists tainted | R (BetterBags) |
 | Module code (agent `module` steps) for a window the controller manages | modules run `ForceTaint_Strong` | M |
+| `PickupAction` (and so any editor of ours) in a fight | refused to an addon, though out of a fight it is free | M (2026-11-24) |
+| A spellbook, item or equipment-set pickup in a fight (`C_SpellBook.PickupSpellBookItem`...) | refused to an addon | M (2026-11-24) |
+| Binding a key Blizzard's gamepad UI also binds, by a binding set once | its binding stack sets its keys again at every change (a screen, a mode, a trigger) and the last set wins; set ours again whenever it is not ours, which only works out of a fight | M (2026-11-24) |
+| Taking controller focus off a Blizzard window (the spellbook) so the stick walks | only a focused frame with `useCustomNavigation` turns navigation off, and that flag on ours taints the switch; swallowing every stick event does not stop navigation | M (2026-11-24) |
 
 ## Still open
 
-- **`PlaceAction` in a fight** (the editor in fights, uncommitted): measured clean only
-  out of one. Audit before and after an edit mid-fight, then taint.log after a reload.
 - **Secret cooldowns on our buttons in a dungeon.**
 - **File-local caches in Blizzard's gamepad mixins** (`castingAnimData`,
   ActionBarButton.lua:134 and :204; `SpellInfoCache`, :644) are invisible to the audit,
