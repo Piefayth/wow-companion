@@ -6,19 +6,30 @@
 -- Every errand completes itself: Add refuses one without a `done` condition from
 -- the kinds below, each checked here, and refuses one already true. Adding,
 -- removing and editing happen only when the player asks, through agent code.
---   WC.Errands.Add{ text=, note=, place={ map, x, y, f }, item=, done={...} } -> id | nil, why
+--   WC.Errands.Add{ text=, note=, place=, item=, done={...},
+--                   press={ label, macro }, plan=, step= } -> id | nil, why
+--     place: a point { map, x, y, f }, or a kind of service, the nearest one
+--     from wherever the player is: { nearest = "auction" } (nav.nearest's kinds;
+--     line = a trainer's skill line).
+--     press: the step's button, Square in the Errands tab while it is chosen
+--     (ErrandsTab.lua); it stays until the errand completes. plan and step: a
+--     plan's errands show in step order, before the rest, as one plan.
+--   WC.Errands.Plan(name) -> all its errands, done ones too, in step order
+--   WC.Errands.Where(errand) -> { map, x, y, f, name } | nil (a nearest not found yet)
 --   WC.Errands.Remove(idOrText) -> true | nil, why
 --   WC.Errands.Edit(idOrText, { text=, note=, place= }) -> true | nil, why  (done stays)
 --   WC.Errands.List() -> open errands, newest first
 -- done kinds (all given must hold; momentary ones count once seen):
 --   have  = { item = id, count = n }          that many in the bags
+--   bought = { item = id, count = n }         that many bought at the auction house since it was added
+--                                             (commodities, COMMODITY_PURCHASED: done before the mail comes)
 --   visit = { npc = id, kind = "merchant"|"trainer"|"gossip"|"bank"|"any" }  window opened with that NPC
 --   reach = { zone = uiMapID } | { map, x, y, r = yards }  on that map or one inside it, or within r of a point
 --   quest = { id = n, state = "accepted"|"complete"|"turnedin" }
 --   level = n                                  character level reached
 --   skill = { name = "Skinning", rank = n }    profession or secondary skill rank reached (1: learned)
--- This file is the list and its conditions. What shows it, nothing secure,
--- nothing pressed: ErrandsTracker.lua (under the board), ErrandsTab.lua.
+-- This file is the list and its conditions. What shows it: ErrandsTracker.lua
+-- (under the board), ErrandsTab.lua (the tab, and the press).
 WC.Errands = WC.Errands or {}
 local E = WC.Errands
 local GOLD = { 1, 0.82, 0 }
@@ -98,6 +109,7 @@ end
 -- whether one condition holds now (momentary ones remember being seen)
 local function holds(kind, c)
 	if kind == "have" then return (C_Item.GetItemCount(c.item, true) or 0) >= (c.count or 1) end
+	if kind == "bought" then return (c.got or 0) >= c.count end
 	if kind == "visit" then return c.seen == true end
 	if kind == "reach" then
 		if c.seen then return true end
@@ -121,12 +133,12 @@ local function allHold(done)
 end
 
 -- validating a `done` -----------------------------------------------------------
-local KINDS = { have = true, visit = true, reach = true, quest = true, level = true, skill = true }
+local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true }
 local VISITS = { merchant = true, trainer = true, gossip = true, bank = true, any = true }
 local function num(v) return type(v) == "number" and v == v end
 local function checkDone(done)
 	if type(done) ~= "table" or next(done) == nil then
-		return "no done condition: say what the game will report when it is finished (have, visit, reach, quest, level, skill)"
+		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill)"
 	end
 	for kind, c in pairs(done) do
 		if not KINDS[kind] then return "unknown done kind " .. tostring(kind) end
@@ -135,6 +147,10 @@ local function checkDone(done)
 			c.count = c.count or 1
 			if not (num(c.count) and c.count >= 1) then return "have: count must be 1 or more" end
 			if not C_Item.GetItemInfoInstant(c.item) then return "have: no item " .. c.item end
+		elseif kind == "bought" then
+			if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return "bought needs { item = id, count = n }" end
+			if not C_Item.GetItemInfoInstant(c.item) then return "bought: no item " .. c.item end
+			c.got = 0
 		elseif kind == "visit" then
 			if type(c) ~= "table" or not num(c.npc) then return "visit needs { npc = id, kind = ... }" end
 			c.kind = c.kind or "any"
@@ -166,6 +182,21 @@ local function checkDone(done)
 	if allHold(done) then return "already done now: it would vanish at once" end
 end
 
+-- where each errand is now: a point is itself; a nearest service is looked up
+-- as the player moves (at login, on entering a zone, while not found yet)
+local found = {} -- errand id -> the point its nearest service is now
+local function resolve(e)
+	local p = e.place
+	if not (p and p.nearest) then return end
+	local nav = WC.Use("nav")
+	found[e.id] = nav and nav.nearest and nav.nearest(p.nearest, p.line) or found[e.id]
+end
+function E.Where(e)
+	local p = e.place
+	if p and p.nearest then return found[e.id] end
+	return p
+end
+
 -- distance, travel time and "on your route", to decide by: straight-line yards
 -- (nav.world/here), travel time from nav.eta, the route flag from the guide's next
 -- steps' places. Measured every few seconds; never part of the route itself.
@@ -185,17 +216,20 @@ local function measure(full)
 		end
 	end
 	for _, e in ipairs(E.List()) do
-		if e.place then
+		if full and e.place and e.place.nearest and not found[e.id] then resolve(e) end
+		local p = E.Where(e)
+		if p then
 			local m = measured[e.id] or {}
+			if m.p ~= p then m = { p = p } end -- another place: its time is asked anew
 			measured[e.id] = m
-			local c, a, b = nav.world(e.place.map, e.place.x, e.place.y, e.place.f)
+			local c, a, b = nav.world(p.map, p.x, p.y, p.f)
 			m.yards = c and yardsBetween(hc, ha, hb, c, a, b) or nil
 			if full then
 				-- Polestar plans the trip in the background and answers "busy" until
 				-- it has: ask again in 3 s while there is no answer, every 20 s after
 				local wait = m.eta and 20 or 3
 				if not InCombatLockdown() and (not m.etaAt or GetTime() - m.etaAt > wait) then
-					m.eta, m.etaAt = nav.eta(e.place.map, e.place.x, e.place.y) or m.eta, GetTime()
+					m.eta, m.etaAt = nav.eta(p.map, p.x, p.y) or m.eta, GetTime()
 				end
 				m.step, m.stepTitle = nil, nil
 				for _, p in ipairs(routePts or {}) do
@@ -217,21 +251,48 @@ end
 function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(seconds / 60 + 0.5))) end
 E.SkillRank, E.ZoneName = skillRank, zoneName
 
+-- a plan's errands first, in step order (plans by when they were added), then the rest newest first
 function E.List()
-	local out = {}
+	local out, planAt = {}, {}
 	for _, e in ipairs(store().items) do
-		if not e.doneAt then out[#out + 1] = e end
+		if not e.doneAt then
+			out[#out + 1] = e
+			if e.plan then planAt[e.plan] = math.min(planAt[e.plan] or e.added, e.added) end
+		end
 	end
-	table.sort(out, function(a, b) return a.added > b.added end)
+	table.sort(out, function(a, b)
+		if (a.plan ~= nil) ~= (b.plan ~= nil) then return a.plan ~= nil end
+		if a.plan and b.plan then
+			if a.plan ~= b.plan then return planAt[a.plan] < planAt[b.plan] end
+			return (a.step or 0) < (b.step or 0)
+		end
+		return a.added > b.added
+	end)
 	return out
+end
+function E.Plan(name)
+	local all = {}
+	for _, e in ipairs(store().items) do
+		if e.plan == name then all[#all + 1] = e end
+	end
+	table.sort(all, function(a, b) return (a.step or 0) < (b.step or 0) end)
+	return all
+end
+-- "Step 3 of 11": where an errand stands in its plan
+function E.StepText(e)
+	local all = E.Plan(e.plan)
+	for i, x in ipairs(all) do
+		if x == e then return ("Step %d of %d"):format(i, #all) end
+	end
 end
 local function drawPins()
 	local pins = WC.Use("pins")
 	if not pins then return end
 	local points = {}
 	for _, e in ipairs(E.List()) do
-		if e.place and e.pinned ~= false then
-			points[#points + 1] = { map = e.place.map, x = e.place.x, y = e.place.y, f = e.place.f, label = e.text, color = GOLD }
+		local p = E.Where(e)
+		if p and e.pinned ~= false then
+			points[#points + 1] = { map = p.map, x = p.x, y = p.y, f = p.f, label = e.text, color = GOLD }
 		end
 	end
 	pins.set("errands", points)
@@ -253,33 +314,43 @@ local function find(what)
 		if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return i, e end
 	end
 end
+local function checkPress(e)
+	local p = e.press
+	if p ~= nil and (type(p) ~= "table" or type(p.label) ~= "string" or type(p.macro) ~= "string" or p.macro == "") then
+		return "press needs { label = text, macro = macro text }"
+	end
+	if e.plan ~= nil and type(e.plan) ~= "string" then return "plan is its name" end
+	if e.step ~= nil and not num(e.step) then return "step is a number" end
+end
 local function checkPlace(place)
 	if place == nil then return nil end
+	if type(place) == "table" and place.nearest ~= nil then
+		if type(place.nearest) ~= "string" or (place.line ~= nil and not num(place.line)) then
+			return "place: nearest is a kind (auction, trainer...), line a skill line"
+		end
+		return nil
+	end
 	if type(place) ~= "table" or not (num(place.map) and num(place.x) and num(place.y)) then
-		return "place needs { map, x, y }"
+		return "place needs { map, x, y } or { nearest = kind }"
 	end
 	if not C_Map.GetMapInfo(place.map) then return "place: no map " .. place.map end
 end
 function E.Add(e)
 	if type(e) ~= "table" or type(e.text) ~= "string" or e.text == "" then return nil, "an errand needs text" end
-	local why = checkPlace(e.place) or checkDone(e.done)
+	local why = checkPlace(e.place) or checkPress(e) or checkDone(e.done)
 	if why then return nil, why end
-	-- a profession not learned yet is learned at its trainer: the nearest one
-	-- is the errand's place unless it was given one
+	-- a profession not learned yet is learned at its trainer, the nearest one,
+	-- unless it was given a place
 	local skill = e.done.skill
-	if not e.place and skill and not skillRank(skill.name) then
-		local nav, line = WC.Use("nav"), professionLine(skill.name)
-		local trainer = nav and nav.nearest and line and nav.nearest("trainer", line)
-		if trainer then
-			e.place = { map = trainer.map, x = trainer.x, y = trainer.y }
-			e.note = e.note or (trainer.name and (trainer.name .. " teaches it."))
-		end
-	end
+	local line = skill and not e.place and not skillRank(skill.name) and professionLine(skill.name)
+	if line then e.place = { nearest = "trainer", line = line } end
 	local s = store()
 	local item = { id = s.next, added = time(), text = e.text, note = e.note, place = e.place,
-		item = e.item or (e.done.have and e.done.have.item), done = e.done }
+		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item), done = e.done,
+		press = e.press, plan = e.plan, step = e.step }
 	s.next = s.next + 1
 	s.items[#s.items + 1] = item
+	resolve(item)
 	E.Show()
 	return item.id
 end
@@ -298,7 +369,10 @@ function E.Edit(what, fields)
 	if why then return nil, why end
 	if fields.text then e.text = fields.text end
 	if fields.note then e.note = fields.note end
-	if fields.place then e.place = fields.place end
+	if fields.place then
+		e.place, found[e.id] = fields.place, nil
+		resolve(e)
+	end
 	E.Show()
 	return true
 end
@@ -328,12 +402,18 @@ local VISIT_EVENTS = { MERCHANT_SHOW = "merchant", TRAINER_SHOW = "trainer", GOS
 local watch = CreateFrame("Frame")
 for _, ev in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE",
 	"PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA",
-	"MERCHANT_SHOW", "TRAINER_SHOW", "GOSSIP_SHOW", "BANKFRAME_OPENED" }) do
+	"MERCHANT_SHOW", "TRAINER_SHOW", "GOSSIP_SHOW", "BANKFRAME_OPENED", "COMMODITY_PURCHASED" }) do
 	pcall(watch.RegisterEvent, watch, ev)
 end
-watch:SetScript("OnEvent", function(_, event)
+watch:SetScript("OnEvent", function(_, event, itemID, quantity)
 	if not WowCompanionErrandsDB then return end
 	local ok = pcall(function()
+		if event == "COMMODITY_PURCHASED" then
+			for _, e in ipairs(E.List()) do
+				local b = e.done.bought
+				if b and b.item == itemID then b.got = (b.got or 0) + quantity end
+			end
+		end
 		local window = VISIT_EVENTS[event]
 		if window then
 			local id = npcID("npc")
@@ -342,6 +422,9 @@ watch:SetScript("OnEvent", function(_, event)
 				if v and id == v.npc and (v.kind == "any" or v.kind == window) then v.seen = true end
 			end
 		end
+		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
+			for _, e in ipairs(E.List()) do resolve(e) end
+		end
 		if event:find("^ZONE_CHANGED") then
 			for _, e in ipairs(E.List()) do
 				local r = e.done.reach
@@ -349,7 +432,7 @@ watch:SetScript("OnEvent", function(_, event)
 			end
 		end
 		local changed = sweep()
-		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
+		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event == "COMMODITY_PURCHASED" or event:find("^ZONE_CHANGED") then
 			if event == "PLAYER_LOGIN" then C_Timer.After(2, E.Show) else E.Show() end
 		end
 	end)

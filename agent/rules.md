@@ -76,12 +76,16 @@ Other things of ours agent code can call (all globals):
   cannot name one, say so and make none. Print the why when refused.
   **Give every errand a `place` the game can name** (the player, 2026-11-13):
   distance, travel time and "on route, step n" (the guide's coming steps) all
-  come from it. Learning a profession not known yet places itself at the nearest
-  trainer. Another trainer: `WC.Use('nav').nearest('trainer', line)` in the same
-  `lua` step (line: 165 Leatherworking, 164 Blacksmithing, 197 Tailoring, 202
-  Engineering, 171 Alchemy, 333 Enchanting, 182 Herbalism, 186 Mining, 393
-  Skinning, 185 Cooking, 129 First Aid, 356 Fishing; returns name, npc, map, x,
-  y), and name the NPC in `note`; an item's source, an NPC or a quest giver from
+  come from it. **A service any town has (the auction house, a bank, a mailbox,
+  an innkeeper, a profession's trainer) is `place={nearest='auction'}`**, never
+  one town's point: it follows the player, the nearest from wherever they are
+  (kinds: innkeeper, repair, vendor, food, reagents, trainer, class, weapon,
+  bank, mailbox, auction, flight, stable; a trainer's `line`: 165
+  Leatherworking, 164 Blacksmithing, 197 Tailoring, 202 Engineering, 171
+  Alchemy, 333 Enchanting, 182 Herbalism, 186 Mining, 393 Skinning, 185
+  Cooking, 129 First Aid, 356 Fishing) (the player, 2026-11-25). Learning a
+  profession not known yet places itself so. One NPC in particular (a trainer
+  only one city's has a recipe) is its point; an item's source, an NPC or a quest giver from
   `Polestar.Codex`. Only an errand with no place in the world (a level) goes
   without. Also
   `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place})`, `.List()`; the export's
@@ -166,8 +170,11 @@ Other game facts already worked out:
 - Friends: `BNGetNumFriends()` with `C_BattleNet.GetFriendAccountInfo(i)` (online,
   offline, lastOnlineTime, the game and character); `C_FriendList` for character
   friends; `GetGuildRosterInfo(i)` for the guild.
-- World refresh (moving to a party's layer): `C_PlayerInteractionManager.ShardTransferConfirm()`,
-  a press or a wheel slot when the player asks for it.
+- World refresh, accepting the layer move Blizzard offers (after joining a group
+  on another layer): `C_PlayerInteractionManager.ShardTransferConfirm()`.
+- Changing layer ("layer swap"): an installed layer addon's own swap (its
+  integrations/ file). They are two things; neither stands in for the other
+  (2026-11-25).
 - Nothing class- or player-specific ships: a new character has no wheels and
   watches no buffs. Build them on request from what that character knows.
   Missing-buff reminders: `WowCompanion_WatchBuffs({'Spell', ...})` in a `lua`
@@ -239,11 +246,13 @@ Other game facts already worked out:
   the stack gains at least `gain` over vendoring it (`WC.BagsEval.Worth`; a
   no-vendor item counts vendor 0; the player's terms in `WC.BagsEval.Rule()`,
   default 1.25, 2 silver and the game's shortest length (2 h), set on the settings page's Auction rows).
-  Offer `/run WCAuctionPost()` as a `press` with `times` 0. Each press reads the
-  bags and prices now: no reload. **The Companion window's Auction tab** shows
-  the same plan live (`WC.AuctionPlan()`: what posts, what stays and why), with
-  its own Post, Leave out / Include and Refresh buttons: point the player there
-  for a preview instead of reading it for them.
+  Offer `/run WCAuctionPost()` as a `press` with `times` 0 (each press posts the
+  plan's first advised item; `WCAuctionPost(key)` one kind, advised or not). Each
+  press reads the bags and prices now: no reload. **The Companion window's Auction
+  tab** shows the same plan live (`WC.AuctionPlan()`: what is worth posting, what
+  is not and why); Square there posts the item the player is looking at, and its
+  menu has Leave out / Include and Refresh: point the player there instead of
+  reading it for them.
   **The Prices tab** is each item's price history and what to do about it: arbitrage, Neutral and Horde both ways, from the newest
   replicate scan of each house (`WC.Market.Latest(WC.Market.Home())` /
   `(WC.Market.Neutral())`, `WC.Market.Cut(house)` 5% or 15%, `WC.House` in

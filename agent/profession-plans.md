@@ -25,6 +25,14 @@ mistake the player had to catch (2026-11-24/25).
   **Pawani (Durotar Supply and Logistics) and Daniel Stitchsong sell for Merchant's
   Favor, not the gold cost Polestar lists**, and some need reputation. Favor comes
   from crates (Expert 15, Fabrics 30); reputation only from writs (Expert 125).
+- **A trainer recipe: which trainer is the game's word, never a guess** (2026-11-25).
+  Polestar's `status=nosource` and "no pattern item" only say no item teaches it;
+  they do not say a trainer does, or which. The player was sent to Kamari in
+  Orgrimmar, a Journeyman, for the Nightscape Cloak and Pants, and she had
+  neither. The TrainerLog module records every trainer the player opens
+  (`WowCompanionAgentDB.trainers[npcID]`: name, kind, skill need, and its
+  filters); read that, or ask them to open the trainer, before naming one.
+  Polestar's NPC titles give the rank (Journeyman, Expert, Artisan, Master).
 - Find a recipe's spell by its output in Polestar's item data (`c<spell>,skill,req`),
   never by an id remembered from earlier: 1255066 was Skycaller's, not Prowler's.
 

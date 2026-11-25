@@ -3,12 +3,22 @@
 -- (WC.Style.List: the name over its distance); the chosen errand's details
 -- on the light stone, headings as Settings' sections, the facts on the dark stone
 -- as Status's rows, between two of the chat's vines grown out of the spine
--- (plain joints: the scroll bar stands close on the spine's other side), and
--- our buttons (WC.Style.Button) along its foot. The details follow the
--- cursor; every colour names a kind of fact. Nothing secure: works in combat.
+-- (plain joints: the scroll bar stands close on the spine's other side). The
+-- details follow the
+-- cursor; every colour names a kind of fact. The pad (WindowKeys.lua): Square does
+-- the chosen errand, its button (press) or else pointing the arrow at it; Triangle
+-- opens its menu (arrow, pin, remove). The press is a secure button, so it is
+-- changed only out of a fight.
 local E = WC.Errands
 local S = WC.Style
 local page
+local DO = "WCErrandDo"
+local doButton = CreateFrame("Button", DO, UIParent, "SecureActionButtonTemplate")
+doButton:SetAttribute("type", "macro")
+doButton:RegisterForClicks("AnyDown")
+local function setPress(e)
+	WC.AfterCombat(function() doButton:SetAttribute("macrotext", e and e.press and e.press.macro or nil) end)
+end
 
 -- where the item comes from, in words, not "object 100%; object 100%"
 local SOURCE_WORDS = { vendor = "Sold by", drop = "Drops from", object = "Found in a container",
@@ -42,6 +52,8 @@ local function describeDone(done)
 	local parts = {}
 	if done.have then parts[#parts + 1] = ("%d x %s in your bags"):format(done.have.count,
 		C_Item.GetItemNameByID(done.have.item) or ("item " .. done.have.item)) end
+	if done.bought then parts[#parts + 1] = ("buy %s: %d/%d"):format(C_Item.GetItemNameByID(done.bought.item) or ("item " .. done.bought.item),
+		math.min(done.bought.got or 0, done.bought.count), done.bought.count) end
 	if done.visit then parts[#parts + 1] = ("open %s with NPC %d"):format(done.visit.kind == "any" and "any window" or done.visit.kind, done.visit.npc) end
 	if done.reach then parts[#parts + 1] = done.reach.zone and ("reach " .. E.ZoneName(done.reach.zone))
 		or ("reach %.0f, %.0f"):format(done.reach.x, done.reach.y) end
@@ -54,7 +66,9 @@ end
 local LIST, HEAD = 214, 30
 -- the details' left edge from the spine's middle
 local INDENT = 12 + S.SEAM / 2
-local list, content, detail, items, selectedId = nil, nil, nil, nil, nil
+local list, content, detail, items, selectedId, chosenRow = nil, nil, nil, nil, nil, nil
+local heads = {} -- a heading over each plan's steps, and over the errands after them
+local HEAD_ROOM = 34
 -- a section's vine across the details, grown out of the spine through a plain
 -- joint; in the seam's frame, over the spine, so the joint lies on it
 local function joinedDivider(seam)
@@ -78,8 +92,9 @@ local function rowLine2(e)
 	if d ~= "" then return E.C_PLACE .. d .. "|r" end
 	local h = e.done.have
 	if h and h.count > 1 then return S.WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r" end
-	if e.place then
-		local info = C_Map.GetMapInfo(e.place.map)
+	local p = E.Where(e)
+	if p then
+		local info = C_Map.GetMapInfo(p.map)
 		return S.GREY .. (info and info.name or "") .. "|r"
 	end
 	return ""
@@ -134,46 +149,6 @@ local function build(p)
 		label:SetJustifyH("RIGHT")
 		detail.facts[i] = { label = label, value = S.Font(detail, "GameFontHighlight") }
 	end
-	local last
-	local function button(label, onClick)
-		local b = S.Button(detail)
-		b:SetLabel(label)
-		if last then b:SetPoint("LEFT", last, "RIGHT", 8, 0) else b:SetPoint("BOTTOMLEFT", -2, 0) end
-		last = b
-		b:SetScript("OnClick", function(self) pcall(onClick, self) end)
-		WC.MarkFocusable(b)
-		return b
-	end
-	local function current()
-		for _, e in ipairs(E.List()) do if e.id == selectedId then return e end end
-	end
-	detail.arrow = button("Point arrow", function()
-		local e = current()
-		local nav = e and e.place and WC.Use("nav")
-		if nav and nav.aim(e.place.map, e.place.x, e.place.y, e.text) then
-			WC.Board.toast("|cffffd100Arrow|r  " .. e.text, 0.9, 0.9, 0.9, 4)
-		end
-	end)
-	detail.pin = button("Pin: On", function()
-		local e = current()
-		if not e then return end
-		e.pinned = e.pinned == false and true or false
-		E.Show()
-	end)
-	detail.remove = button("Remove", function(self)
-		local e = current()
-		if not e then return end
-		if detail.confirm == e.id and GetTime() - (detail.confirmAt or 0) < 4 then
-			detail.confirm = nil
-			E.Remove(e.id)
-		else
-			detail.confirm, detail.confirmAt = e.id, GetTime()
-			self:SetLabel(S.BAD .. "Press again|r")
-			C_Timer.After(4, function()
-				if detail.confirm == e.id then detail.confirm = nil self:SetLabel("Remove") end
-			end)
-		end
-	end)
 	detail.empty = S.Font(detail, "GameFontNormalLarge", S.NAME_LIT)
 	detail.empty:SetPoint("CENTER", 0, 20)
 	detail.empty:SetText("No errands")
@@ -191,22 +166,56 @@ drawPage = function()
 	for _, e in ipairs(open) do if e.id == selectedId then found = true end end
 	if not found then selectedId = open[1] and open[1].id or nil end
 	-- the rows across the cut, flush with its sides, 2 apart
+	chosenRow = nil
 	for i, e in ipairs(open) do
 		local b = rowFor(i)
 		b.entry = e
 		b:SetLines(e.text, rowLine2(e))
 		b:SetChosen(e.id == selectedId)
-		if b.pinMark then b.pinMark:SetShown(e.place ~= nil and e.pinned ~= false) end
+		if e.id == selectedId then chosenRow = b end
+		if b.pinMark then b.pinMark:SetShown(E.Where(e) ~= nil and e.pinned ~= false) end
 	end
-	local y = items:Lay(#open, 0, 2)
+	-- a heading over each plan's open steps, its name and how far along it is, and
+	-- one over the errands of no plan when there are plans
+	local room, titles, group = {}, {}, false
+	for i, e in ipairs(open) do
+		local g = e.plan or ""
+		if g ~= group then
+			group = g
+			if e.plan then
+				local all, left = E.Plan(e.plan), 0
+				for _, x in ipairs(all) do if not x.doneAt then left = left + 1 end end
+				titles[i] = ("%s  %s%d of %d done|r"):format(e.plan, S.GREY, #all - left, #all)
+			elseif i > 1 then
+				titles[i] = "Errands"
+			end
+			if titles[i] then room[i] = HEAD_ROOM end
+		end
+	end
+	local y = items:Lay(#open, 0, 2, room)
 	content:SetHeight(math.max(1, -y))
+	for _, h in ipairs(heads) do h:Hide() end
+	local n = 0
+	for i in pairs(titles) do
+		n = n + 1
+		local h = heads[n]
+		if not h then
+			h = S.Heading(content)
+			h:SetJustifyH("LEFT")
+			heads[n] = h
+		end
+		h:SetText(titles[i])
+		h:ClearAllPoints()
+		h:SetPoint("BOTTOMLEFT", items:Row(i), "TOPLEFT", 14, 8)
+		h:Show()
+	end
 	-- the chosen errand
 	local e
 	for _, x in ipairs(open) do if x.id == selectedId then e = x end end
 	local showing = e ~= nil
+	setPress(e)
 	for _, r in ipairs({ detail.title, detail.added, detail.whenLabel, detail.when, detail.note, detail.noteLabel, detail.rule, detail.rule2, detail.band }) do r:SetShown(showing) end
 	for _, f in ipairs(detail.facts) do f.label:Hide() f.value:Hide() end
-	for _, b in ipairs({ detail.arrow, detail.pin, detail.remove }) do b:SetShown(showing) end
 	detail.empty:SetShown(not showing)
 	detail.emptyHint:SetShown(not showing)
 	if not showing then return end
@@ -237,9 +246,11 @@ drawPage = function()
 	-- facts: one fact per row, the same spacing throughout
 	local facts = {}
 	local m = E.Measured(e.id)
-	if e.place then
-		local info = C_Map.GetMapInfo(e.place.map)
-		facts[#facts + 1] = { "Location", S.WHITE .. (info and info.name or "?") .. "|r  " .. S.GREY .. ("%.1f, %.1f"):format(e.place.x, e.place.y) .. "|r" }
+	local p = E.Where(e)
+	if p then
+		local info = C_Map.GetMapInfo(p.map)
+		facts[#facts + 1] = { "Location", S.WHITE .. (p.name and (p.name .. ", ") or "") .. (info and info.name or "?") .. "|r  "
+			.. S.GREY .. ("%.1f, %.1f"):format(p.x, p.y) .. "|r" }
 		local d = distText(m)
 		if d ~= "" then facts[#facts + 1] = { "Travel", E.C_PLACE .. d .. "|r" } end
 		if m and m.step then
@@ -285,16 +296,52 @@ drawPage = function()
 	else
 		detail.noteLabel:Hide() detail.note:Hide()
 	end
-	local has = e.place ~= nil
-	detail.arrow:SetEnabled(has and WC.Has("nav", "aim") ~= nil)
-	detail.pin:SetEnabled(has)
-	detail.pin:SetLabel(e.pinned == false and "Pin: Off" or "Pin: On")
-	if detail.confirm ~= e.id then detail.remove:SetLabel("Remove") end
+end
+-- the chosen errand, for the pad
+local function chosen()
+	for _, e in ipairs(E.List()) do if e.id == selectedId then return e end end
 end
 -- its tab in the Companion window, added at load: no Errands, no tab
 WC.Companion.AddTab("Errands", function(p)
 	page = p
 	build(p) -- while hidden, where making frames costs the cursor nothing
+	local function aimable(e) return e and E.Where(e) and WC.Has("nav", "aim") ~= nil end
+	local function arrow(e)
+		local nav, p = WC.Use("nav"), E.Where(e)
+		if nav and nav.aim(p.map, p.x, p.y, e.text) then
+			WC.Board.toast("|cffffd100Arrow|r  " .. e.text, 0.9, 0.9, 0.9, 4)
+		end
+	end
+	p.pad = {
+		square = function()
+			local e = chosen()
+			if aimable(e) then arrow(e) end
+		end,
+		squareButton = function()
+			local e = chosen()
+			return e and e.press and DO or nil
+		end,
+		squareLabel = function()
+			local e = chosen()
+			if e and e.press then return e.press.label end
+			return aimable(e) and "Point arrow" or nil
+		end,
+		menu = function()
+			local e = chosen()
+			if not e then return nil end
+			local list = {}
+			if e.press and aimable(e) then list[#list + 1] = { "Point arrow", function() arrow(e) end } end
+			if e.place then
+				list[#list + 1] = { e.pinned == false and "Pin on the map" or "Unpin from the map", function()
+					e.pinned = e.pinned == false
+					E.Show()
+				end }
+			end
+			list[#list + 1] = { "Remove", function() E.Remove(e.id) end }
+			return list
+		end,
+		first = function() return chosenRow end,
+	}
 	p:HookScript("OnShow", drawPage)
 end)
 E.Views[#E.Views + 1] = drawPage

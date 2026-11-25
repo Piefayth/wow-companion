@@ -631,8 +631,10 @@ local function exportContext()
 			local kinds = {}
 			for k in pairs(e.done or {}) do kinds[#kinds + 1] = k end
 			table.sort(kinds)
-			line(("%d: %s%s  [done: %s]"):format(e.id, e.text, e.place and (" @%d %.1f,%.1f"):format(e.place.map, e.place.x, e.place.y) or "",
-				table.concat(kinds, ", ")))
+			local p, at = WC.Errands.Where(e), ""
+			if e.place and e.place.nearest then at = " @nearest " .. e.place.nearest .. (e.place.line and (":" .. e.place.line) or "") end
+			if p then at = at .. (" @%d %.1f,%.1f"):format(p.map, p.x, p.y) end
+			line(("%d: %s%s  [done: %s]"):format(e.id, e.text, at, table.concat(kinds, ", ")))
 		end
 
 	end)

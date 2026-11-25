@@ -50,9 +50,10 @@ local function buildTracker()
 	return f
 end
 local function here(e)
-	if not e.place then return false end
+	local p = E.Where(e)
+	if not p then return false end
 	local info = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-	return info == e.place.map
+	return info == p.map
 end
 -- The tracker as Blizzard's objective tracker lays out a quest: an icon, the title in the tracker's
 -- title colour, then short indented "- " lines in its objective grey, one fact
@@ -66,6 +67,10 @@ local function objectiveLine(e)
 		if d.have.count <= 1 then return "" end
 		local name = C_Item.GetItemNameByID(d.have.item) or "item"
 		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item, true) or 0, d.have.count), d.have.count, name)
+	end
+	if d.bought then
+		local name = C_Item.GetItemNameByID(d.bought.item) or "item"
+		return ("Bought %d/%d %s"):format(math.min(d.bought.got or 0, d.bought.count), d.bought.count, name)
 	end
 	if d.level then return ("Level %d/%d"):format(UnitLevel("player"), d.level) end
 	if d.skill then return ("%s %d/%d"):format(d.skill.name, E.SkillRank(d.skill.name) or 0, d.skill.rank) end
@@ -96,13 +101,14 @@ local LINE_SPACING, BLOCK_SPACING, FIRST_BLOCK = 4, 10, 26 + 10
 local GLYPH, GLYPH_GAP, FACT_GAP = 14, 3, 12
 local FACT_COL = { time = 52, route = 120 } -- glyph lefts, from the value column
 local function facts(e)
-	if not e.place then return nil end
+	local p = E.Where(e)
+	if not p then return nil end
 	local m = E.Measured(e.id)
 	local out = {}
 	if m and m.yards then
 		out.where = E.C_PLACE .. E.YardsText(m.yards) .. "|r"
 	else
-		local info = C_Map.GetMapInfo(e.place.map)
+		local info = C_Map.GetMapInfo(p.map)
 		out.where = E.C_PLACE .. (info and info.name or "") .. "|r"
 	end
 	if m and m.eta then out.time = E.C_TIME .. E.MinutesText(m.eta) .. "|r" end
@@ -115,9 +121,18 @@ local function trackerIcon()
 end
 local function drawTracker()
 	tracker = tracker or buildTracker()
-	local list = E.List()
-	-- this zone's first, then newest
+	-- a plan is one entry, its step to do now (the first open one, E.List's order);
+	-- plans first, then this zone's errands, then newest
+	local list, at, planShown = {}, {}, {}
+	for _, e in ipairs(E.List()) do
+		if not e.plan or not planShown[e.plan] then
+			if e.plan then planShown[e.plan] = true end
+			list[#list + 1] = e
+			at[e] = #list
+		end
+	end
 	table.sort(list, function(a, b)
+		if a.plan or b.plan then return at[a] < at[b] end
 		local ha, hb = here(a), here(b)
 		if ha ~= hb then return ha end
 		return a.added > b.added
@@ -150,7 +165,7 @@ local function drawTracker()
 		bk.eid = e.id
 		local title = bk.title
 		title:SetWidth(RIGHT - T) title:SetWordWrap(true) title:SetMaxLines(2)
-		title:SetText(e.text)
+		title:SetText(e.plan or e.text)
 		title:ClearAllPoints()
 		title:SetPoint("TOPLEFT", tracker, "TOPLEFT", T, y)
 		title:Show()
@@ -168,6 +183,10 @@ local function drawTracker()
 		-- the objective: the dash its own string at the title's edge, as Blizzard's
 		-- line template has it, so a wrapped objective hangs under its text
 		local text = objectiveLine(e)
+		if e.plan then
+			local count = text:match("^%a* ?(%d+/%d+)")
+			text = ("%s: %s%s"):format(E.StepText(e), e.text, count and ("  " .. count) or "")
+		end
 		if text ~= "" then
 			local o = bk.objs[1]
 			if not o then o = fs(T_OBJ) bk.objs[1] = o end
@@ -247,7 +266,7 @@ end
 -- counter-clockwise, as SetRotation does.
 local targets = {} -- errand id -> { c, n, w, map, x, y, f }
 local function targetOf(e, nav)
-	local p, t = e.place, targets[e.id]
+	local p, t = E.Where(e), targets[e.id]
 	if t and t.map == p.map and t.x == p.x and t.y == p.y and t.f == p.f then return t end
 	t = { map = p.map, x = p.x, y = p.y, f = p.f }
 	local ok, c, n, w = pcall(nav.world, p.map, p.x, p.y, p.f)
@@ -268,7 +287,7 @@ liveTick = function()
 	for _, bk in ipairs(tracker.blocks) do
 		local c = bk.cells and bk.cells.where
 		local e = bk.eid and byId[bk.eid]
-		if c and c.live and c.text:IsShown() and e and e.place then
+		if c and c.live and c.text:IsShown() and e and E.Where(e) then
 			local t = targetOf(e, nav)
 			if t.n and t.c == inst then
 				local dn, dw = t.n - pn, t.w - pw

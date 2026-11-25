@@ -48,7 +48,7 @@ WC.Provide("nav", "Polestar", {
 		if not (near and near.Find) then return nil end
 		local ok, place, seconds = pcall(near.Find, kind, line)
 		if ok and type(place) == "table" then
-			return { name = place.name, npc = place.id, map = place.map, x = place.x, y = place.y }, seconds
+			return { name = place.name, npc = place.id, map = place.map, x = place.x, y = place.y, f = place.f }, seconds
 		end
 	end,
 	-- seconds of travel from here (Nav.API.Estimate, documented), paths and flights
