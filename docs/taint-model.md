@@ -34,7 +34,7 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 |---|---|---|
 | Frames of our own, our own tables and fields | safe | M |
 | Art on Blizzard's textures and font strings (`SetTexture`, `SetAtlas`, `SetText`) | safe: art is C-side, not a Lua value | M (the pointer, wheel icons and counts, audit clean) |
-| `hooksecurefunc` and `HookScript` post-hooks on Blizzard's functions and frames | safe: the original runs first and stays secure | M, S |
+| `hooksecurefunc` and `HookScript` post-hooks on Blizzard's Lua functions and frames | safe: the original runs first and stays secure | M, S |
 | `EventRegistry:RegisterCallback`, `CallbackRegistry` callbacks (`secureexecuterange`) | safe: each callback runs on its own | S |
 | Hiding a Blizzard frame by an alpha animation of ours aimed at it | safe | M (bags), S (ConsolePort's UIFade) |
 | Secure snippets (`SecureHandler*` attributes): bindings, show/hide, state drivers | safe, and allowed in a fight | M |
@@ -63,6 +63,7 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 | Blizzard's `ActionButton_ApplyCooldown` / `SetCooldown` with a fight's values from our code | refuses secrets from tainted callers since 12.0.1 | R (12.0.1 notes), S (LAB) |
 | A frame created late (after load) that Blizzard tracks | can enter its lists tainted | R (BetterBags) |
 | Module code (agent `module` steps) for a window the controller manages | modules run `ForceTaint_Strong` | M |
+| `hooksecurefunc` on a function of the game's API (`C_AuctionHouse.*`) | an addon's call then goes through the hook's wrapper: `StartCommoditiesPurchase` was blocked (`ADDON_ACTION_BLOCKED`, `UNKNOWN()`), and the server answered `ConfirmCommoditiesPurchase` with "internal auction error" (error 10) for days while Blizzard's own window still bought; read the game's events instead (`tools/luarules.py`: api-hook) | M (2026-11-25) |
 | `PickupAction` (and so any editor of ours) in a fight | refused to an addon, though out of a fight it is free | M (2026-11-24) |
 | A spellbook, item or equipment-set pickup in a fight (`C_SpellBook.PickupSpellBookItem`...) | refused to an addon | M (2026-11-24) |
 | Binding a key Blizzard's gamepad UI also binds, by a binding set once | its binding stack sets its keys again at every change (a screen, a mode, a trigger) and the last set wins; set ours again whenever it is not ours, which only works out of a fight | M (2026-11-24) |

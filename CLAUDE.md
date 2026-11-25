@@ -480,7 +480,8 @@ goes to a detached process.
   So never a frame from Blizzard's action-bar button templates (`ActionBarButtonTemplate` and
   what inherits it, the gamepad bars' too: each joins Blizzard's button lists, walked with
   plain `pairs`; the shoulder switch and casts were refused), never `EditMacro`/`SetMacroSpell`
-  at runtime (Blizzard's bars update inside the call), never a line in Blizzard's chat frame.
+  at runtime (Blizzard's bars update inside the call), never a line in Blizzard's chat frame, never `hooksecurefunc` on the game's API (`C_AuctionHouse.*`: the server refused
+  our button's purchases for days, 2026-11-25; read its events).
   `PlaceAction` from our editor was measured clean (the slot event comes after the call).
   `python -I tools/taint_audit.py` before and after a change says which. **`docs/taint-model.md`
   is the whole model**: how taint spreads, and every thing measured safe or not.

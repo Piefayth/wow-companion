@@ -22,4 +22,5 @@ local function fine()
 	GameTooltip:Show()                                   -- shared tooltip: not reported
 	SlashCmdList.WCCONTROL = function() end              -- sanctioned: not reported
 end
+hooksecurefunc(C_AuctionHouse, "ConfirmCommoditiesPurchase", function() end) -- api-hook
 CloseAllBags() -- rules: ok (the control's accepted line: not reported)

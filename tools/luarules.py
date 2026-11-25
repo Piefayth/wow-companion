@@ -28,6 +28,12 @@ files (it never runs in the game) and reports each place a rule is broken:
                          build (locked_api): SecureHelper:SetSecureValue
                          setters, SecureHelper:WrapFunction methods, and
                          CheckProtectedFunctionsAllowed functions
+  error  api-hook        hooksecurefunc on one of the game's C_ namespaces: the
+                         hooked call from an addon goes through our wrapper,
+                         and the game blocked it (StartCommoditiesPurchase) or
+                         the server refused it ("internal auction error" on
+                         ConfirmCommoditiesPurchase, 2026-11-25); read the
+                         game's events instead
 
 A line (or the line above it) holding `rules: ok <why>` in a comment is
 accepted: say why the rule does not apply there.
@@ -173,6 +179,9 @@ def check(path, ours, locked):
             report(index, "error", "chat-print", "writes Blizzard's chat frame from our code (taints it): use WC.Say")
         if in_module and re.search(r"\b(SmartNavigation_MarkFrameFocusable|ShowUIPanel)\s*\(|UIPanelWindows\s*\[", line):
             report(index, "error", "module-window", "a controller-managed window in a module (modules run force-tainted)")
+        m = re.search(r"\bhooksecurefunc\s*\(\s*(C_\w+)\s*,", line)
+        if m:
+            report(index, "error", "api-hook", f"hooks a function of {m.group(1)}: an addon's call then goes through our wrapper (blocked or refused); read the game's events")
         m = locked.search(line)
         if m and rel != ENGINE and "hooksecurefunc" not in line:
             report(index, "error", "engine-only", f"{m.group(1) or m.group(2)}() is refused to addons in a fight; outside Engine.lua: use its helpers")
@@ -184,7 +193,7 @@ def self_test(ours, locked):
     and nothing else."""
     control = os.path.join(ROOT, "tools", "luarules_control.lua")
     rules = {"open-blizzard", "blizzard-write", "blizzard-call", "custom-nav", "panel-event",
-             "click-edge", "chat-print", "module-window", "engine-only"}
+             "click-edge", "chat-print", "module-window", "engine-only", "api-hook"}
     want = set()
     for number, line in enumerate(open(control, encoding="utf-8").read().split("\n"), 1):
         m = re.search(r"--\s*([a-z-]+)", line)
