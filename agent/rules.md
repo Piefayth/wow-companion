@@ -85,7 +85,14 @@ Other things of ours agent code can call (all globals):
   `Polestar.Codex`. Only an errand with no place in the world (a level) goes
   without. Also
   `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place})`, `.List()`; the export's
-  `== errands ==` lists them. Pins go through `WC.Use('pins').set(layer, points)`.
+  `== errands ==` lists them.
+  **A plan the player walks through is errands, not a string of offers**: each step one
+  errand with `plan='<name>'`, `step=n`, and, where the step is a press, `press={label=,
+  macro=}`. The Errands tab shows the plan in order, and Square there does the chosen
+  step's press (as many times as it takes) until the step completes; nothing is lost
+  on a reload. A step bought at the auction house: `done={bought={item=id,count=n}}`
+  (done when the house confirms it, before the mail comes) and
+  `press={label='Buy 20 Heavy Leather', macro='/run WCAHBuy(4234, 20)'}`. Pins go through `WC.Use('pins').set(layer, points)`.
 - **A place by name, title or role is one call** ("take me to the riding trainer",
   the bank, a weapon master, where a quest starts): `WC.Use('nav').find{ name=,
   title=, role=, zone=, kind='npc'|'object'|'quest' }` in a `lua` step read back
@@ -141,6 +148,7 @@ turn, or the detached reader with `WowCompanion_BagText()` as its text
 you cannot see the bags.
 **Money: before any advice that spends or values gold (a price, a farm, a crafting plan, arbitrage, what to post, a buy button), read `agent/money.md` and pass its gate.**
 Crafting plans: before recommending a recipe, read what it needs from the game, not a guide: `C_TradeSkillUI.GetRecipeSchematic(id, false)` (reagents) and `C_TradeSkillUI.GetRecipeRequirements(id)` (a station such as Forever's Tanning Rack, which no town has: only a camp). Recipe ids come from `C_TradeSkillUI.GetFilteredRecipeIDs()`. Colours too: `GetRecipeInfo(id).relativeDifficulty` is right only for learned recipes (0 for every unlearned one); `maxTrivialLevel` (grey) is right for all. Forever moved trainer requirements, so a site's colour numbers are only trusted when its grey matches `maxTrivialLevel` (SeeMeta's trainer triples are yellow/green/grey) (2026-11-17). A plan that sends the player to buy for a craft they cannot make is worse than none (2026-11-15). Count materials in the bags (`C_Item.GetItemCount(id)`) apart from the bank (`GetItemCount(id, true)` adds it), and name what must come out of the bank (2026-11-19).
+**Before any profession plan, read `agent/profession-plans.md`** (the mistakes already made). **Where a recipe comes from is in the game, never asked of the player** (2026-11-24): `Polestar.Codex.RecipeItems(craftSpellID)` gives the pattern items, and `Polestar.Codex.Item(patternID).sources` gives each vendor (npc, cost), drop (npc, instance) or world drop. That is Polestar's Forever database, kept current from recordings, so read it rather than a site. A pattern with `status=nosource` means a trainer teaches the craft. `Codex.Npc(id)` gives the name, faction and spawn (map, x, y). `IsPlayerSpell(craftSpellID)` says whether it is known, with no window open, and the schematic and requirements above work without the window too. For a craft's gain, use `Polestar.Gear.CompareToEquipped(link)`.
 Gear and bag advice: read what is equipped first (GetInventoryItemLink('player',
 1..19), and the bag slots via C_Container.GetContainerNumSlots(1..4)) and check
 every suggestion against it. A two-hand weapon in the main hand means no off-hand
