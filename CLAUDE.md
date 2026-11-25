@@ -201,13 +201,14 @@ extras a player may use, never required (the player, 2026-11-11).
     in Keybindings (read from the pad's state: a focused box swallows the binding).
     The box keeps its focus; a plain catcher frame takes the pad's buttons while it
     is open, by the box (under it, or over where there is no room). Never writes into
-    a box Blizzard forbids or locks against addon text; the auction search's words
-    show on a strip of the keyboard's own and go straight to
-    `C_AuctionHouse.SendBrowseQuery`. `SimpleControllerKeyboard.Toggle`
+    a box Blizzard forbids or locks against addon text; two auction boxes it does the
+    job of, the words on a strip of its own: the search (straight to
+    `C_AuctionHouse.SendBrowseQuery`) and a commodity's buy quantity (Done prices that
+    many, Done again buys). `SimpleControllerKeyboard.Toggle`
     / `.Search` for other addons.
   - Extras, standalone (need Core only): `WowCompanion_Bags` (the bags:
     `BagsSkin.lua` Blizzard's frame wearing ours, `Bags.lua` what it looks like,
-    `BagsEvaluate.lua`, `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` the plan and
+    `BagsEvaluate.lua`, `BagSwap.lua`, `MakeRoom.lua`, `LootReturn.lua` (focus back to the bags after a container's loot), `AuctionPost.lua` the plan and
     the post, `AuctionTab.lua` its tab in the Companion window),
     `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
     (live interface fonts, `Fonts/`),     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
@@ -275,6 +276,10 @@ Tests: `cargo test --workspace`.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`): what left each house between its last two scans, and stackable
   goods selling at different prices on the two faction houses.
+  The client's own data tables (DB2s) for the running build are read offline by
+  `python -I tools/gamedata.py` (`recipe`, `item`, `table`): fetched from
+  wago.tools once per build into `%LOCALAPPDATA%\wow-companion\gamedata\`. What
+  only the server knows (who trains, sells, drops) is never in them.
 - The conversation survives restarts (`%LOCALAPPDATA%\wow-companion\thread.txt`;
   delete it to start fresh). The agent's rules are `agent/rules.md` (and
   `agent/quick.md` for Quick), read by the CLI at every request

@@ -33,6 +33,10 @@ mistake the player had to catch (2026-11-24/25).
   (`WowCompanionAgentDB.trainers[npcID]`: name, kind, skill need, and its
   filters); read that, or ask them to open the trainer, before naming one.
   Polestar's NPC titles give the rank (Journeyman, Expert, Artisan, Master).
+  The Nightscape Cloak was never a trainer's: `tools/gamedata.py recipe 10550` shows
+  item 8388 Pattern: Nightscape Cloak teaches it (needs 205, no bind), and the Horde
+  house had 13 listed at about 3g50. Polestar's "nosource" had hidden that. Run the
+  tool before naming any source.
 - Find a recipe's spell by its output in Polestar's item data (`c<spell>,skill,req`),
   never by an id remembered from earlier: 1255066 was Skycaller's, not Prowler's.
 
