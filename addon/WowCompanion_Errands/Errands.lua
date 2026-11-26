@@ -7,7 +7,7 @@
 -- the kinds below, each checked here, and refuses one already true. Adding,
 -- removing and editing happen only when the player asks, through agent code.
 --   WC.Errands.Add{ text=, note=, place=, item=, done={...},
---                   press={ label, macro }, plan=, step=, due= } -> id | nil, why
+--                   press={ label, macro }, plan=, step=, after=, due= } -> id | nil, why
 --     due: { from = time(), to = time() }, a deadline: the tracker draws the
 --     time left as a draining bar (not minutes, which read as travel time).
 --     place: a point { map, x, y, f }, or a kind of service, the nearest one
@@ -16,6 +16,8 @@
 --     press: the step's button, Square in the Errands tab while it is chosen
 --     (ErrandsTab.lua); it stays until the errand completes. plan and step: a
 --     plan's errands show in step order, before the rest, as one plan.
+--     after: the plan this one waits on (any of its steps may say so); plans show
+--     in that order, each after the plans it waits on, else in the order made.
 --   WC.Errands.Plan(name) -> all its errands, done ones too, in step order
 --   WC.Errands.Where(errand) -> { map, x, y, f, name } | nil (a nearest not found yet)
 --   WC.Errands.Aim(errand) -> true | nil: the arrow on it; a plan's step makes the
@@ -288,16 +290,32 @@ end
 function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(seconds / 60 + 0.5))) end
 E.SkillRank, E.ZoneName = skillRank, zoneName
 
--- a plan's errands first, in step order (plans in the order their first errand
--- was made: ids, since plans added in one second tie on time), then the rest newest first
+-- a plan's errands first, in step order; plans each after the plans they wait on
+-- (`after`), else in the order their first errand was made (ids, since plans added
+-- in one second tie on time); then the rest newest first
 function E.List()
-	local out, planAt = {}, {}
+	local out, planAt, waits = {}, {}, {}
 	for _, e in ipairs(store().items) do
+		if e.plan and e.after then waits[e.plan] = e.after end
 		if not e.doneAt then
 			out[#out + 1] = e
 			if e.plan then planAt[e.plan] = math.min(planAt[e.plan] or e.id, e.id) end
 		end
 	end
+	-- a plan's place: after everything it waits on that is still open
+	local rank = {}
+	local function placeOf(plan, seen)
+		if rank[plan] then return rank[plan] end
+		local r, before = planAt[plan] or 0, waits[plan]
+		if before and planAt[before] and not seen[before] then
+			seen[before] = true
+			r = math.max(r, placeOf(before, seen) + 0.5)
+		end
+		rank[plan] = r
+		return r
+	end
+	for plan in pairs(planAt) do placeOf(plan, { [plan] = true }) end
+	for plan, r in pairs(rank) do planAt[plan] = r end
 	table.sort(out, function(a, b)
 		if (a.plan ~= nil) ~= (b.plan ~= nil) then return a.plan ~= nil end
 		if a.plan and b.plan then
@@ -391,7 +409,7 @@ function E.Add(e)
 	local s = store()
 	local item = { id = s.next, added = time(), text = e.text, note = e.note, place = e.place,
 		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item), done = e.done,
-		press = e.press, plan = e.plan, step = e.step, due = e.due }
+		press = e.press, plan = e.plan, step = e.step, after = e.after, due = e.due }
 	s.next = s.next + 1
 	s.items[#s.items + 1] = item
 	resolve(item)

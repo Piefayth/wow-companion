@@ -93,7 +93,7 @@ Other things of ours agent code can call (all globals):
   `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place,due})` (due=false clears), `.List()`; the export's
   `== errands ==` lists them.
   **A plan the player walks through is errands, not a string of offers**: each step one
-  errand with `plan='<name>'`, `step=n`, and, where the step is a press, `press={label=,
+  errand with `plan='<name>'`, `step=n` (`after='<plan>'` when it waits on another plan: plans list in that order, never alphabetical or by when made), and, where the step is a press, `press={label=,
   macro=}`. The Errands tab shows the plan in order, and Square there does the chosen
   step's press (as many times as it takes) until the step completes; nothing is lost
   on a reload. Square on a step with no press (the menu's Follow plan otherwise) aims
