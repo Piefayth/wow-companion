@@ -90,3 +90,4 @@ Every layout is derived from these and checked against them before it is sent.
 - 2026-11-23: Captions macro on the third page (260): toggles the cast video's captions; the video wheel stays four-way.
 - 2026-11-23: Gear wheel on L1+L2 d-pad up (214), four-way, macro Gear: every item with a Use: effect, worn first, then bags (the `gear` rule).
 - 2026-11-23 (level 44): Healing Touch 9758 (190); Barkskin on R1+R2 triangle (226).
+- 2026-11-25 (level 46): Rejuvenation 9839 (191), Moonfire 8928 (199). New Bash, Dash, Pounce, Shred, Rebirth and Tranquility ranks upgrade themselves (by name).

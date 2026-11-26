@@ -50,6 +50,10 @@ use windows::{
 const WIDTH: usize = CELL * COLS;
 
 struct Session {
+    /// the factory the output was found through: no longer current once a
+    /// display is added, removed or rearranged, and the duplication then may be
+    /// of a screen that is gone, timing out as if the desktop never changed
+    factory: IDXGIFactory1,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     duplication: IDXGIOutputDuplication,
@@ -174,6 +178,7 @@ unsafe fn open() -> io::Result<Session> {
                     .map_err(|e| failed("the screen cannot be duplicated", e))?;
                 let white_level = sdr_white_level(&desc.DeviceName)?;
                 return Ok(Session {
+                    factory,
                     device,
                     context,
                     duplication,
@@ -295,6 +300,9 @@ unsafe fn read(session: &Session, height: usize) -> windows::core::Result<Vec<u8
 pub(crate) fn grab(height: usize) -> io::Result<Shot> {
     let height = height.min(FULL_HEIGHT);
     let mut held = SESSION.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if held.as_ref().is_some_and(|session| unsafe { !session.factory.IsCurrent().as_bool() }) {
+        *held = None;
+    }
     if held.is_none() {
         *held = Some(unsafe { open()? });
     }

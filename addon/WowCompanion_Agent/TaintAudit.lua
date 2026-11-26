@@ -60,7 +60,8 @@ function WowCompanion_TaintAudit.Start()
 		if #audit.hits < MAX_HITS then audit.hits[#audit.hits + 1] = by .. "\t" .. path end
 	end
 	local function push(t, path)
-		if type(t) ~= "table" or seen[t] then return end
+		-- a secret value (a fight's) cannot key a table, nor be walked
+		if type(t) ~= "table" or issecretvalue(t) or seen[t] then return end
 		seen[t] = true
 		queue[#queue + 1] = { t = t, path = path }
 	end
@@ -98,6 +99,7 @@ function WowCompanion_TaintAudit.Start()
 		at = at + 1
 		local k = keys[at]
 		if k == nil then current = nil return true end
+		if issecretvalue(k) then return true end
 		audit.entries = audit.entries + 1
 		local t, path = current.t, current.path
 		local v = rawget(t, k)

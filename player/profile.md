@@ -84,6 +84,9 @@ none of this. When the player states a new preference or changes one, write it h
   their explicit permission, at minimum anything on the first page (the gamepad
   bars, slots 181-272). Offer another way (a chord, a wheel, a press) instead.
   They may extend this to other pages later.
+- **Never change their macros without asking** (2026-11-25): an existing
+  macro is edited only on their yes, even when it looks related to the request.
+  (Refresh, World Refresh, was rewritten to a layer swap unasked.)
 - **No new keybindings without agreeing first** (2026-11-10): agree on how a
   feature should feel before building it, and never add pad bindings (d-pad,
   face buttons) to a window or feature unasked. Chat mode lasts one minus hold,
@@ -146,5 +149,10 @@ none of this. When the player states a new preference or changes one, write it h
   they overlap a farm (the same mobs, or turn-ins on the farm's route).
 - **No auction house favorites, ever** (2026-11-20): never mark favorites
   (the star) as a way to find, buy or show anything; banned for all needs.
+- **A profession plan is one route** (2026-11-24): the upgrades in skill order, each
+  scored against what they wear now, with the cheapest point between them, from
+  the skill they have to the cap. Never a list of upgrades alone.
+- **Scan reminders are errands, not board notices** (2026-11-25): the board
+  goes by too fast; one standing errand per house says when to scan next.
 - **Auctions** (2026-11-19): Medium Leather may be auctioned (unmarked keep).
   Never list duplicates of gear: one copy of a piece up at a time.

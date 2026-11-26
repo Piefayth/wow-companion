@@ -3,7 +3,7 @@
 function WowCompanion_BagLines()
 	local out, seen, order = {}, {}, {}
 	out[1] = "-- item (id) xcount @bag:slot..., flags: quest, spare bag, grey (junk), soulbound"
-	for bag = 0, 4 do
+	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			if info and info.itemID then
@@ -357,7 +357,7 @@ local function exportContext()
 	section("bags", function()
 		line("-- bag: name, slots, free. Bag 0 is the backpack; a bag item inside a bag is a spare")
 		part(function()
-			for bag = 0, 4 do
+			for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 				local slots = C_Container.GetContainerNumSlots(bag) or 0
 			if bag == 0 and slots == 0 then
 				error({ released = "the backpack reports no slots" })

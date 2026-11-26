@@ -15,10 +15,7 @@ local COUNT_W, WORTH_W = 66, 96
 local PIN_LAYER = "loot"
 local OWN, DATABASE = { 1, 0.82, 0 }, { 0.45, 0.7, 1 }
 local page, list, content, detail, rows, mapButton
-local STRIP = 36
-local KEY_ROOM = 28 -- the d-pad's glyph, outside each end of the views
-local strip
-local viewTabs = {}
+local views -- the row of views (WC.Window.Views)
 local view, picked = 1, {}
 local chosen, chosenRow, pinned, mapWord
 local open = {}
@@ -468,15 +465,7 @@ local function setMapButton(word, enabled, act)
 	mapButton:Show()
 end
 
-local function paintViews()
-	local tabW = (strip:GetWidth() - 2 * KEY_ROOM) / #VIEWS
-	for i, b in ipairs(viewTabs) do
-		b:ClearAllPoints()
-		b:SetPoint("TOPLEFT", KEY_ROOM + (i - 1) * tabW, 0)
-		b:SetSize(tabW, STRIP - 4)
-		b:SetChosen(i == view)
-	end
-end
+local function paintViews() views:Paint(view) end
 
 -- The view's tab lights and says Loading in this frame; its work, which can
 -- read the whole database, runs in the next, so the press answers at once.
@@ -501,29 +490,12 @@ local function setView(i)
 end
 
 local function build(p)
-	local body = CreateFrame("Frame", nil, p)
-	body:SetPoint("TOPLEFT", 0, -STRIP - S.BLEED_Y)
-	body:SetPoint("BOTTOMRIGHT")
-	local parts = S.ListPage(body, LIST, HEAD, function() draw() end)
+	local names = {}
+	for i, v in ipairs(VIEWS) do names[i] = v[1] end
+	views = WC.Window.Views(p, names, setView)
+	local parts = S.ListPage(views.body, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
 	rows = S.List(content, hover, press)
-	strip = CreateFrame("Frame", nil, p)
-	strip:SetPoint("TOPLEFT")
-	strip:SetPoint("TOPRIGHT")
-	strip:SetHeight(STRIP - 4)
-	for i, v in ipairs(VIEWS) do
-		local b = S.ChoiceRow(strip)
-		b.text:SetPoint("LEFT", 2, 0)
-		b.text:SetPoint("RIGHT", -2, 0)
-		b.text:SetJustifyH("CENTER")
-		b:SetText(v[1])
-		b:SetScript("OnClick", function() setView(i) end)
-		viewTabs[i] = b
-	end
-	WC.Window.KeyGlyph(strip, "PADDLEFT"):SetPoint("CENTER", strip, "LEFT", KEY_ROOM / 2, 0)
-	WC.Window.KeyGlyph(strip, "PADDRIGHT"):SetPoint("CENTER", strip, "RIGHT", -KEY_ROOM / 2, 0)
-	-- the pad reaches these by d-pad left and right and square (p.pad)
-	WC.MarkIgnored(strip)
 	mapButton = S.Button(detail)
 	mapButton:SetPoint("BOTTOMLEFT", -2, 0)
 	mapButton:SetWidth(176)

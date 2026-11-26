@@ -4,7 +4,11 @@
 --   pad.step(dir)                  d-pad left and right
 --   pad.scroll(pixels)             d-pad up and down, held
 --   pad.square(), pad.squareLabel()
+--   pad.squareButton()             a secure button's name for square to click instead
+--                                  (a macro, which a protected call needs), or nil
 --   pad.first()                    the button the cursor goes to as the page comes up
+--   pad.menu()                     triangle: { { name, fn }, ... } for the window's
+--                                  drawer (ConvMenu.lua), level with the page's top
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
 -- their release, and only when no other button (minus too) was down in the hold.
 
@@ -91,6 +95,11 @@ end
 pagePress("WCWindowViewPrev", function(pad) if pad.step then pad.step(-1) end end)
 pagePress("WCWindowViewNext", function(pad) if pad.step then pad.step(1) end end)
 pagePress("WCWindowSquare", function(pad) if pad.square then pad.square() end end)
+-- the drawer at the page's top, one place whatever is chosen
+pagePress("WCWindowTriangle", function(pad)
+	local list = pad.menu and pad.menu()
+	if list and #list > 0 then WC.ConvMenu.Show(list, page(window())) end
+end)
 
 local function scrollKey(name, dir)
 	local b = CreateFrame("Button", name, UIParent)
@@ -114,13 +123,54 @@ function WC.Window.KeyGlyph(parent, key)
 	return g
 end
 
+-- A row of views along a page's top, stepped by the d-pad's left and right
+-- (the page's pad.step), never by the cursor. WC.Window.Views(page, names, pick)
+-- -> views: views.body, the page below the row; views:Paint(i) lights view i;
+-- a press on one calls pick(i).
+local VIEW_STRIP, VIEW_KEY_ROOM = 36, 28 -- the d-pad's glyph, outside each end
+function WC.Window.Views(p, names, pick)
+	local views = { tabs = {} }
+	local body = CreateFrame("Frame", nil, p)
+	body:SetPoint("TOPLEFT", 0, -VIEW_STRIP - WC.Style.BLEED_Y)
+	body:SetPoint("BOTTOMRIGHT")
+	views.body = body
+	local strip = CreateFrame("Frame", nil, p)
+	strip:SetPoint("TOPLEFT")
+	strip:SetPoint("TOPRIGHT")
+	strip:SetHeight(VIEW_STRIP - 4)
+	for i, name in ipairs(names) do
+		local b = WC.Style.ChoiceRow(strip)
+		b.text:SetPoint("LEFT", 2, 0)
+		b.text:SetPoint("RIGHT", -2, 0)
+		b.text:SetJustifyH("CENTER")
+		b:SetText(name)
+		b:SetScript("OnClick", function() pick(i) end)
+		views.tabs[i] = b
+	end
+	WC.Window.KeyGlyph(strip, "PADDLEFT"):SetPoint("CENTER", strip, "LEFT", VIEW_KEY_ROOM / 2, 0)
+	WC.Window.KeyGlyph(strip, "PADDRIGHT"):SetPoint("CENTER", strip, "RIGHT", -VIEW_KEY_ROOM / 2, 0)
+	WC.MarkIgnored(strip)
+	function views:Paint(chosen)
+		local w = (strip:GetWidth() - 2 * VIEW_KEY_ROOM) / #self.tabs
+		for i, b in ipairs(self.tabs) do
+			b:ClearAllPoints()
+			b:SetPoint("TOPLEFT", VIEW_KEY_ROOM + (i - 1) * w, 0)
+			b:SetSize(w, VIEW_STRIP - 4)
+			b:SetChosen(i == chosen)
+		end
+	end
+	return views
+end
+
 -- The d-pad is all the page's: the cursor cannot move, so it is not drawn
 -- (FocusArt.lua)
 function WC.Window.PointerIdle()
-	return bound and bound:find("s") and bound:find("v") and true or false
+	local flags = bound and bound:match("^[^|]*")
+	return flags and flags:find("s") and flags:find("v") and true or false
 end
 
--- want: nil, or which of the page's keys to hold ("s" step, "v" scroll, "q" square)
+-- want: nil, or which of the page's keys to hold ("s" step, "v" scroll, "q" square, "m" menu),
+-- then "|" and the secure button square clicks, if the page names one
 local function bind(want)
 	if want == bound then return end
 	bound = want
@@ -129,6 +179,8 @@ local function bind(want)
 	ClearOverrideBindings(keys)
 	WC.FocusArt.Sync()
 	if not want then return end
+	local flags, button = want:match("^([^|]*)|(.*)$")
+	want = flags
 	-- L1 is the game's emulated Ctrl, so its press may arrive under either name
 	SetOverrideBindingClick(keys, true, "PADLSHOULDER", "WCWindowTabPrev")
 	SetOverrideBindingClick(keys, true, "CTRL-PADLSHOULDER", "WCWindowTabPrev")
@@ -141,7 +193,12 @@ local function bind(want)
 		SetOverrideBindingClick(keys, true, "PADDUP", "WCWindowScrollUp")
 		SetOverrideBindingClick(keys, true, "PADDDOWN", "WCWindowScrollDown")
 	end
-	if want:find("q") then SetOverrideBindingClick(keys, true, "PAD3", "WCWindowSquare") end
+	if button ~= "" then
+		SetOverrideBindingClick(keys, true, "PAD3", button)
+	elseif want:find("q") then
+		SetOverrideBindingClick(keys, true, "PAD3", "WCWindowSquare")
+	end
+	if want:find("m") then SetOverrideBindingClick(keys, true, "PAD4", "WCWindowTriangle") end
 end
 
 keys:SetScript("OnUpdate", function(_, dt)
@@ -151,7 +208,8 @@ keys:SetScript("OnUpdate", function(_, dt)
 	if not (w and WC.IsFocused(w)) or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
 	local p = page(w)
 	local pad = p and p.pad
-	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.square and "q" or ""))
+	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.square and "q" or "")
+		.. (pad and pad.menu and "m" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
 	if scrolling and pad and pad.scroll then pad.scroll(scrolling * SCROLL_SPEED * dt) end
 end)
 -- the bindings go before the lockdown takes them out of reach
@@ -165,5 +223,7 @@ function WC.Window.KeyPrompts(w, glyph)
 	if pad and pad.scroll then out[#out + 1] = glyph("PADDUP") .. glyph("PADDDOWN") .. " Scroll" end
 	local label = pad and pad.squareLabel and pad.squareLabel()
 	if label then out[#out + 1] = glyph("PAD3") .. " " .. label end
+	local menu = pad and pad.menu and pad.menu()
+	if menu and #menu > 0 then out[#out + 1] = glyph("PAD4") .. " Menu" end
 	return out
 end
