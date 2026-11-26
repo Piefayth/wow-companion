@@ -46,3 +46,14 @@ mistake the player had to catch (2026-11-24/25).
   the beasts already skinned, at the levels the player was then: it says nothing of
   what their level now can skin. For a farm, name beasts at their current level,
   label it inferred, and ask them to skin a few so the record measures it.
+
+- 2026-11-25: a plan had the player buy random Sealed Expert's Writs when the
+  revealed ones ("Craftsman's Writ: <item>", 264011-264160) are no-bind and on
+  the auction house: price the revealed writs of crafts they can make and buy
+  those. Writs are opened (Use), never handed in; only the finished crates go to
+  the trade representative. The same plan sent them for Prowler's patterns that
+  need Honored with the vendor's faction: read a vendor item's reputation need
+  (the player at the vendor, or the merchant window) before any step buys one.
+- 2026-11-26: Horde Artisan Leatherworking (to 300) is Hahrana Ironhide (11098,
+  Feralas 74.4, 43.1, titled Master), the developer's word. Una (3007, titled
+  Artisan) was named from her title alone: a title is not what a trainer teaches.
