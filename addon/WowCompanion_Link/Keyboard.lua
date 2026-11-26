@@ -8,6 +8,8 @@ local function focusedBox()
 	return box and box.IsObjectType and box:IsObjectType("EditBox") and box:IsVisible() and box or nil
 end
 
+SimpleControllerKeyboard.OnBought(function(id, n) WC.Send("AH_BOUGHT", id, n) end)
+
 local owned, wasDown, pressedAt, pressedBox
 local watcher = CreateFrame("Frame")
 watcher:SetScript("OnUpdate", function()

@@ -7,9 +7,10 @@
 -- chat, measured. Every other box is refused.
 --
 -- Testing mode (SimpleControllerKeyboardDB.testing, set by hand for a player who
--- measures): every box but those Blizzard forbids, locks or protects is written into,
--- and each box written into is recorded by its path with any action Blizzard blocked
--- after (SimpleControllerKeyboardDB.seen), to move boxes onto this list.
+-- measures): every box but those Blizzard forbids, locks or protects, and those
+-- measured unsafe, is written into, and each box written into is recorded by its path
+-- with any action Blizzard blocked after (SimpleControllerKeyboardDB.seen), to move
+-- boxes onto this list or the unsafe one.
 local _, KB = ...
 
 local NAMES = {}
@@ -27,6 +28,13 @@ for _, name in ipairs({
 	-- measured in testing mode, nothing blocked, the list still the cursor's
 	"QuestScrollFrame.SearchBox", -- the map's quest log search (2026-11-24)
 }) do NAMES[name] = true end
+-- measured unsafe, refused in testing mode too
+local UNSAFE = {
+	-- the commodity buy's quantity: the purchase then ran tainted and the house
+	-- refused it, and SetPreferredGamepadInteractTarget was blocked (2026-11-25)
+	["AuctionHouseFrame.CommoditiesBuyFrame.BuyDisplay.QuantityInput.InputBox"] = true,
+}
+function KB.Unsafe(box) return UNSAFE[KB.PathOf(box)] == true end
 local PATTERNS = { "^ChatFrame%d+EditBox$", "^DeclensionFrameDeclension%dEdit$" }
 -- a popup's boxes, by which popup it is
 local POPUPS = {}

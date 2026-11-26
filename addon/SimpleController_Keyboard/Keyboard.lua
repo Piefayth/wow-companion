@@ -14,11 +14,15 @@
 -- write into: one Blizzard forbids to addons, or protects (itself or a frame it is in),
 -- is never opened by; one Blizzard locks
 -- against addon text (SetSecurityDisableSetText) refuses the first key, and the
--- keyboard closes saying so; the auction search is never written to: our text in
--- that box makes the player's Search run tainted, and the cursor then fails in the
--- auction house until a reload (measured 2026-11-23). There, and only there, the words
--- show on a strip of the keyboard's own, Search asks the game directly, and Blizzard's
--- list shows the results; every other box shows what is typed itself. Should Blizzard
+-- keyboard closes saying so. Two auction boxes are never written to, the keyboard
+-- doing their job itself, the words on a strip of its own: the search (our text there
+-- made the player's Search run tainted, and the cursor then failed in the auction house
+-- until a reload, 2026-11-23), where Search asks the game directly and Blizzard's list
+-- shows the results; and a commodity's buy quantity (our text there made the purchase
+-- run tainted and the house refused it, 2026-11-25), where Done asks the house's price
+-- for that many (StartCommoditiesPurchase, on the player's press), the strip shows it,
+-- and Done again buys (ConfirmCommoditiesPurchase); typing again or cancelling lets the
+-- price go. Every other box shows what is typed itself. Should Blizzard
 -- still block an action of ours, the keyboard says which, and what box it last wrote
 -- into.
 --
@@ -39,12 +43,14 @@ local GAP = 8 -- between the box and the keyboard
 local REFUSED = "AddOns can't write to this text box."
 local REPEAT_FIRST, REPEAT_NEXT, CLEAR_AFTER = 0.3, 0.09, 0.6
 local MOVES = { PADDLEFT = { 0, -1 }, PADDRIGHT = { 0, 1 }, PADDUP = { -1, 0 }, PADDDOWN = { 1, 0 } }
-local HOTKEYS = { Shift = "PADLSHOULDER", Space = "PAD4", Delete = "PAD3", Done = "PADRSHOULDER" }
+local HOTKEYS = { Shift = "PADLSHOULDER", Symbols = "PADLTRIGGER", Space = "PAD4", Delete = "PAD3", Done = "PADRSHOULDER" }
 -- the modifier names a gamepad binding is written with, and the setting naming the
 -- button that is each
 local EMULATED = { SHIFT = "GamePadEmulateShift", CTRL = "GamePadEmulateCtrl", ALT = "GamePadEmulateAlt" }
 
 local frame, target, text, before, shifted, symbols, wrote
+local own -- "search" or "buy": a box the keyboard does the job of, never writing into it
+local quote -- { id, n, total, bought } while a buy is priced, or confirmed and unanswered
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
 local hotkeyed = {} -- pad button -> the key it presses
 local row, col, lit = 3, 5, nil
@@ -64,6 +70,16 @@ local function auctionBox()
 	local house = AuctionHouseFrame
 	return house and house.SearchBar and house.SearchBar.SearchBox
 end
+local function buyDisplay()
+	local buy = AuctionHouseFrame and AuctionHouseFrame.CommoditiesBuyFrame
+	return buy and buy.BuyDisplay
+end
+local function ownOf(box)
+	if box == auctionBox() then return "search" end
+	local display = buyDisplay()
+	if display and display.QuantityInput and box == display.QuantityInput.InputBox then return "buy" end
+end
+local function money(c) return C_CurrencyInfo.GetCoinTextureString(c) end
 
 -- what a key types now; a pipe is the game's escape character, so it is doubled,
 -- as the game's own box does for a typed one
@@ -74,9 +90,10 @@ local function face(key)
 end
 
 local function draw()
-	frame.words.text:SetText(text .. "|cffc8b48c_|r")
+	local priced = quote and quote.total and ("|cffc8b48c   %d for %s|r"):format(quote.n, money(quote.total))
+	frame.words.text:SetText(text .. "|cffc8b48c_|r" .. (priced or ""))
 	for _, key in ipairs(letters) do key:SetText(face(key)) end
-	symbolsKey:SetText(symbols and "Letters" or "Symbols")
+	symbolsKey:SetText(glyph(HOTKEYS.Symbols) .. (symbols and " Letters" or " Symbols"))
 end
 
 local function light()
@@ -99,15 +116,24 @@ catcher:SetPoint("CENTER")
 catcher:Hide()
 local held, nextAt
 
+-- the price asked and not bought goes back to the house
+local function letGo()
+	if quote and not quote.bought then
+		quote = nil
+		C_AuctionHouse.CancelCommoditiesPurchase()
+	end
+end
+
 local function close()
-	held = nil
+	letGo()
+	held, own = nil, nil
 	catcher:Hide()
 	frame:Hide()
 	target = nil
 end
 
 local function cancel()
-	if target ~= auctionBox() and target:GetText() ~= before then
+	if not own and target:GetText() ~= before then
 		target:SetText(before) -- rules: ok putting back the player's own text
 	end
 	close()
@@ -132,10 +158,65 @@ local function search()
 	close()
 end
 
+local function doneLabel(word) doneKey:SetText(glyph(HOTKEYS.Done) .. " " .. word) end
+
+local function buy()
+	if quote then
+		if not quote.total then return end -- the house has not priced it yet
+		quote.bought = true
+		C_AuctionHouse.ConfirmCommoditiesPurchase(quote.id, quote.n)
+		target:ClearFocus() -- rules: ok the box lets go after the buy, as Blizzard's Buy does
+		close()
+		return
+	end
+	local n = tonumber(text)
+	local display = buyDisplay()
+	local id = display and display:GetItemID()
+	if not (n and n > 0 and id) then
+		say("Type how many to buy.")
+		return
+	end
+	quote = { id = id, n = n }
+	C_AuctionHouse.StartCommoditiesPurchase(id, n)
+	doneLabel("Pricing")
+end
+
 local function done()
-	if target == auctionBox() then return search() end
+	if own == "search" then return search() end
+	if own == "buy" then return buy() end
 	close()
 end
+
+-- told each purchase made here (itemID, quantity): the game's own
+-- COMMODITY_PURCHASED never fires on this client
+local boughtWatchers = {}
+
+local house = CreateFrame("Frame")
+for _, ev in ipairs({ "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED",
+	"COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_CLOSED" }) do
+	house:RegisterEvent(ev)
+end
+house:SetScript("OnEvent", function(_, ev, _, total)
+	if not quote then return end
+	local name = C_Item.GetItemNameByID(quote.id) or ("item " .. quote.id)
+	if ev == "COMMODITY_PRICE_UPDATED" and not quote.bought then
+		quote.total = total
+		doneLabel("Buy")
+		draw()
+	elseif ev == "COMMODITY_PURCHASE_SUCCEEDED" and quote.bought then
+		for _, fn in ipairs(boughtWatchers) do pcall(fn, quote.id, quote.n) end
+		say(("Bought %s x%d for %s; it comes by mail."):format(name, quote.n, money(quote.total)))
+		quote = nil
+	elseif ev ~= "COMMODITY_PRICE_UPDATED" then
+		if ev == "COMMODITY_PRICE_UNAVAILABLE" then say(("Not %d %s listed any more."):format(quote.n, name)) end
+		if ev == "COMMODITY_PURCHASE_FAILED" then say(("Buying %s x%d failed."):format(name, quote.n)) end
+		quote = nil
+		if target and own == "buy" then
+			doneLabel("Price")
+			draw()
+		end
+	end
+end)
 
 local function chatBox()
 	local get = ChatEdit_GetActiveWindow or (ChatFrameUtil and ChatFrameUtil.GetActiveWindow)
@@ -147,8 +228,15 @@ end
 -- send, so the same parse runs here), a number box refuses letters. A box that
 -- refuses every change is locked against addons.
 local function edit(new)
+	if own == "buy" then
+		new = new:gsub("%D", "")
+		if quote and new ~= text then
+			letGo()
+			doneLabel("Price")
+		end
+	end
 	text = new
-	if target ~= auctionBox() then
+	if not own then
 		local had = target:GetText() or ""
 		target:SetText(text) -- rules: ok a box the player chose, on their press
 		if text ~= had and target:GetText() == had then
@@ -322,9 +410,9 @@ local function open(box, said)
 		return
 	end
 	-- a protected box (or one inside a protected frame), or one not known safe
-	-- (Boxes.lua): our text in it runs its code as ours. The auction search is never
-	-- written to.
-	if box ~= auctionBox() and not SimpleControllerKeyboard.Writable(box) then
+	-- (Boxes.lua): our text in it runs its code as ours. The auction boxes the
+	-- keyboard does the job of are never written to.
+	if not ownOf(box) and not SimpleControllerKeyboard.Writable(box) then
 		say(REFUSED)
 		return
 	end
@@ -335,9 +423,11 @@ local function open(box, said)
 	if not frame then build() end
 	target, shifted, symbols = box, false, false
 	before = box:GetText() or ""
-	local isAuction = box == auctionBox()
-	text = said or (isAuction and "") or before
-	doneKey:SetText(glyph(HOTKEYS.Done) .. " " .. (isAuction and "Search" or "Done"))
+	letGo()
+	own = ownOf(box)
+	local isAuction = own ~= nil
+	text = said or (own == "search" and "") or before
+	doneLabel(own == "search" and "Search" or own == "buy" and "Price" or "Done")
 	if said then row, col = #ROWS + 1, 9 else row, col = 3, 5 end
 	light()
 	draw()
@@ -381,10 +471,11 @@ SimpleControllerKeyboard = {
 	IsAuctionBox = function(box) return box == auctionBox() end,
 	-- whether addon text may go into `box` (Boxes.lua): for dictation too
 	Writable = function(box)
-		return not box:IsForbidden() and not box:IsProtected() and (KB.Testing() or KB.Safe(box))
+		return not box:IsForbidden() and not box:IsProtected() and not KB.Unsafe(box) and (KB.Testing() or KB.Safe(box))
 	end,
 	REFUSED = REFUSED,
 	Search = function(words) open(auctionBox(), words) end,
+	OnBought = function(fn) boughtWatchers[#boughtWatchers + 1] = fn end,
 }
 
 local wasDown = false
