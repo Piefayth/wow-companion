@@ -64,3 +64,7 @@ mistake the player had to catch (2026-11-24/25).
   is in no data we can read (Codex rewards empty, Wowhead shows the currency with
   no count): fan sites from the beta say white 5/10/15, green 10/20/30
   (Apprentice/Journeyman/Expert), Artisan unknown. Say so; measure one turn-in.
+- 2026-11-26: "her list tops out at 225, so nothing helps past 225" was wrong. A trainer's
+  number is the skill to LEARN a recipe, not where it stops giving points: Hahrana's
+  Nightscape Pants (learn 205) is yellow 225-245, Nightscape Boots (210) orange to 230.
+  Judge a trainer's list by each recipe's grey rank (`gamedata.py recipe`), never its learn rank.
