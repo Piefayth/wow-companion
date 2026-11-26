@@ -57,3 +57,10 @@ mistake the player had to catch (2026-11-24/25).
 - 2026-11-26: Horde Artisan Leatherworking (to 300) is Hahrana Ironhide (11098,
   Feralas 74.4, 43.1, titled Master), the developer's word. Una (3007, titled
   Artisan) was named from her title alone: a title is not what a trainer teaches.
+- 2026-11-26, Merchant's Favor per crate: a Waylaid Crate's bundles are its tooltip
+  (`C_TooltipInfo.GetItemByID`, 248682-248713; ask twice, the first is uncached).
+  Waylaid crates are white (gathered) or green (crafted: Fabrics, Ingots, Parts);
+  the Sealed crates come white, green and blue (248765/70/75 up). Favor per turn-in
+  is in no data we can read (Codex rewards empty, Wowhead shows the currency with
+  no count): fan sites from the beta say white 5/10/15, green 10/20/30
+  (Apprentice/Journeyman/Expert), Artisan unknown. Say so; measure one turn-in.
