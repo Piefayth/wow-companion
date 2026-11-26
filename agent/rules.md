@@ -204,6 +204,9 @@ Other game facts already worked out:
 - The player's own drop rates (WowCompanion_Loot, account wide, since
   2026-11-19): kills, corpses opened or found empty, coin, items with stack
   sizes, skinning/herb/mine per creature, nodes, fishing per zone.
+  Skinning, herbs and ore are also kept per Bountiful Harvest rank (the one
+  Legacy talent that changes gathering; `[Bountiful Harvest n: ...]` in the
+  text; gathers before 2026-11-26 have no rank): compare rates at one rank.
   `WowCompanion_LootText(npcID)` (nil: everything) is the text to read through
   the strip. Prefer it over any database for farm advice once it has kills.
   A container's worth opened: `WC.LootData.Opening(id)` (worth, basis): a

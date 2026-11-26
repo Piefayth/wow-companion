@@ -26,8 +26,16 @@
 --                  z = { [uiMapID] = { [kind] = tally } },
 --                  p = spots of its kills }
 --                  kinds: loot, skin, herb, mine, pick
---   nodes[objectID] = tally + kind, p spots  herb, mine, chests
---   containers[itemID] = tally               opened from the bags
+--                  a skin, herb or mine tally also keeps r = { [rank] = tally },
+--                  by the Bountiful Harvest rank in effect (0 when not taken);
+--                  what its n has beyond them was gathered before 2026-11-26
+--   nodes[objectID] = tally + kind, p spots  herb, mine (with r), chests
+--   containers[itemID] = tally               opened from the bags: from its
+--                                            window, or for one that pays
+--                                            with none (Forever's Coin Pouches)
+--                                            from its slot's lock, the coin and
+--                                            the bags; mixed: openings whose
+--                                            items could not be told apart
 --   fish[uiMapID][objectID] = tally          by what was fished: the bobber
 --                                            or a school (0: neither named),
 --                                            with p spots
@@ -47,6 +55,11 @@ local LOG_MAX = 5000
 -- spellbook (GetProfessionInfo), so every rank and Forever's own ids count
 local GATHER_LINES = { [393] = "skin", [182] = "herb", [186] = "mine" }
 local PICK_POCKET, DISENCHANT = 921, 13262
+-- The Legacy talents that change what gathering gives, from the client's own
+-- tables (TraitNode, build 71139): only Bountiful Harvest, node 110291 of the
+-- Professions tree, Scarce materials from skinning, herbs and ore
+local HARVEST_NODE = 110291
+local HARVESTED = { skin = true, herb = true, mine = true }
 -- what one life of a creature can be recorded for; a pickpocket is taken from
 -- the living, so its mark ends at the kill instead
 local ONE_LIFE = { "kill", "loot", "skin", "herb", "mine" }
@@ -105,9 +118,14 @@ local function unitOf(guid)
 	end
 end
 
+-- creature names by ID, from every unit seen this session: the killed one is
+-- often no unit by the time it dies
+local names = {}
+
 local function nameOf(guid)
 	local unit = unitOf(guid)
-	return unit and clean(UnitName(unit))
+	local _, id = parse(guid)
+	return unit and clean(UnitName(unit)) or names[id]
 end
 
 local function mob(id)
@@ -140,6 +158,23 @@ local function sub(parent, key)
 	local rec = parent[key]
 	if not rec then rec = { n = 0, c = 0, i = {} } parent[key] = rec end
 	return rec
+end
+
+-- the Bountiful Harvest rank in effect, nil when the game does not say
+local function harvestRank()
+	local tree = Constants.LegacyConsts and Constants.LegacyConsts.LEGACY_TREE_PROFESSIONS_ID
+	local config = tree and clean(C_Traits.GetConfigIDByTreeID(tree))
+	local info = config and C_Traits.GetNodeInfo(config, HARVEST_NODE)
+	return info and clean(info.activeRank)
+end
+
+-- a gathering's tally, and its share under the rank in effect
+local function gathered(rec, e, rank)
+	tally(rec, e)
+	if rank then
+		rec.r = rec.r or {}
+		tally(sub(rec.r, rank), e)
+	end
 end
 
 -- recorded already? (GUID and kind, across reloads)
@@ -183,6 +218,13 @@ local pending = {}
 -- a creature seen alive is on a new life, even under a GUID already recorded
 local function sighted(unit)
 	local guid = clean(UnitGUID(unit))
+	local kind, id = parse(guid)
+	local name = kind == "npc" and clean(UnitName(unit))
+	if name then
+		names[id] = name
+		local m = db().mobs[id]
+		if m and not m.name then m.name = name end
+	end
 	if not guid or clean(UnitIsDead(unit)) ~= false then return end
 	local recent = db().recent
 	for _, kind in ipairs(ONE_LIFE) do recent[guid .. "|" .. kind] = nil end
@@ -241,6 +283,7 @@ end
 -- the window open now
 local cast              -- the cast waiting for its window: a kind of loot
 local windowRead        -- this window has been recorded
+local windowItem        -- and its loot came out of an item (a container)
 local paying            -- { coin, money, at }: the coin GetMoney has yet to show
 
 local function read()
@@ -249,7 +292,9 @@ local function read()
 	local fishing = IsFishingLoot()
 	local kind = fishing and "fish" or cast or "loot"
 	cast = nil
+	windowItem = false
 	if kind == "disenchant" then return true end
+	local rank = HARVESTED[kind] and harvestRank()
 	local money = GetMoney()
 	local per, coin = {}, 0
 	for slot = 1, count do
@@ -288,6 +333,7 @@ local function read()
 		elseif what and id then
 			-- a stack of containers shares one GUID, so an opening is told by
 			-- how many are left
+			if what == "item" then windowItem = true end
 			local key = what == "item" and "open" .. C_Item.GetItemCount(id) or kind
 			if not seen(guid, key) then
 				if what == "npc" then
@@ -295,12 +341,12 @@ local function read()
 					m.name = m.name or nameOf(guid)
 					m.z = m.z or {}
 					m.z[map] = m.z[map] or {}
-					tally(sub(m.z[map], kind), e)
+					gathered(sub(m.z[map], kind), e, rank)
 					if kind == "loot" then
 						tally(m, e)
 						pending[guid] = nil
 					else
-						tally(sub(m.g, kind), e)
+						gathered(sub(m.g, kind), e, rank)
 						-- a corpse is skinnable only once nothing is left on it, so a
 						-- kill of ours skinned unopened gave nothing
 						if kind ~= "pick" and pending[guid] then
@@ -312,7 +358,7 @@ local function read()
 				elseif what == "object" then
 					local o = d.nodes[id]
 					if not o then o = { n = 0, c = 0, i = {}, kind = kind == "loot" and "object" or kind } d.nodes[id] = o end
-					tally(o, e)
+					gathered(o, e, rank)
 					spot(o, map)
 				elseif kind == "loot" then
 					tally(sub(d.containers, id), e)
@@ -330,6 +376,100 @@ local function read()
 	return true
 end
 
+-- Containers opened with no loot window to read (2026-11-26, measured on Coin
+-- Pouches: the slot locks, an unshown window closes, the coin arrives at once,
+-- the pouch leaves its slot at the next bag change). The lock names the slot
+-- whichever way the item was used (the bags, a bar, a macro). Several may be in
+-- flight when they are opened quickly, so each is its own entry, in lock order:
+-- the coin after a window closes is the one that closed it; the items that
+-- arrive go to the one that left its slot at that bag change, and when several
+-- left at the same change, which gave what cannot be told: their items are not
+-- counted and the record says how many such openings it has (mixed).
+local pend = {}  -- { id, bag, slot, stack, closed, copper, seen }, in lock order
+local payee      -- the opening whose window closed last: the coin arriving is its
+local have       -- every bag item's count, from before the openings settling now
+local purse      -- GetMoney() as last seen
+
+local function bagCounts()
+	local t = {}
+	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			if info then t[info.itemID] = (t[info.itemID] or 0) + info.stackCount end
+		end
+	end
+	return t
+end
+
+local function locked(bag, slot)
+	local info = slot and C_Container.GetContainerItemInfo(bag, slot)
+	if info and info.isLocked then
+		if info.hasLoot and not GetCursorInfo() then
+			if #pend == 0 then have = bagCounts() end
+			pend[#pend + 1] = { id = info.itemID, bag = bag, slot = slot, stack = info.stackCount, copper = 0 }
+		end
+		return
+	end
+	-- unlocked before its window closed: not opened (a refused use)
+	for i, o in ipairs(pend) do
+		if o.bag == bag and o.slot == slot and not o.closed then table.remove(pend, i) return end
+	end
+end
+
+-- a window closed: the oldest opening still waiting for one is the window's;
+-- read (a container showing its loot) it was recorded from its sources
+local function closed(read)
+	for i, o in ipairs(pend) do
+		if not o.closed then
+			if read then table.remove(pend, i) else o.closed, payee = true, o end
+			return
+		end
+	end
+end
+
+local function paid()
+	local now = GetMoney()
+	if payee and purse and now > purse then payee.copper = payee.copper + now - purse end
+	purse = now
+end
+
+-- a bag change: the openings whose container has left its slot are settled; one
+-- whose window closed and that stays through a second change was not opened
+local function settle()
+	local gone, i = {}, 1
+	while pend[i] do
+		local o = pend[i]
+		local info = o.closed and C_Container.GetContainerItemInfo(o.bag, o.slot)
+		if o.closed and not (info and info.itemID == o.id and info.stackCount >= o.stack) then
+			gone[#gone + 1] = table.remove(pend, i)
+		elseif o.closed and o.seen then
+			table.remove(pend, i)
+		else
+			o.seen = o.closed
+			i = i + 1
+		end
+	end
+	if #gone == 0 then return end
+	local now, items, opened = bagCounts(), {}, {}
+	for _, o in ipairs(gone) do opened[o.id] = true end
+	for id, n in pairs(now) do
+		local got = n - (have[id] or 0)
+		if got > 0 and not opened[id] then items[id] = got end
+	end
+	local mixed = #gone > 1 and next(items) ~= nil
+	local d = db()
+	for _, o in ipairs(gone) do
+		local e = { items = mixed and {} or items, copper = o.copper }
+		local rec = sub(d.containers, o.id)
+		tally(rec, e)
+		if mixed then rec.mixed = (rec.mixed or 0) + 1 end
+		tally(d.session, e)
+		if o.copper > 0 then d.coin[#d.coin + 1] = o.copper .. "|" .. o.copper end
+		if payee == o then payee = nil end
+	end
+	have = now
+end
+
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -339,6 +479,8 @@ f:RegisterEvent("PLAYER_REGEN_ENABLED")
 f:RegisterEvent("LOOT_READY")
 f:RegisterEvent("LOOT_OPENED")
 f:RegisterEvent("LOOT_CLOSED")
+f:RegisterEvent("ITEM_LOCK_CHANGED")
+f:RegisterEvent("BAG_UPDATE_DELAYED")
 f:RegisterEvent("PLAYER_LOGOUT")
 f:RegisterEvent("PLAYER_MONEY")
 f:RegisterEvent("PLAYER_TARGET_CHANGED")
@@ -351,6 +493,7 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	if event == "PLAYER_LOGIN" then
 		prune()
 		readProfessions()
+		purse = GetMoney()
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		if a then db().session = { at = time(), k = 0, n = 0, c = 0, i = {} } end
 	elseif event == "SKILL_LINES_CHANGED" then
@@ -364,11 +507,21 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		sweep()
 	elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
 		-- READY first (before autoloot empties it); OPENED when READY saw nothing
-		if not windowRead then windowRead = read() end
+		if not windowRead then
+			windowRead = read()
+			-- the coin that follows is this window's
+			if windowRead then payee = nil end
+		end
 	elseif event == "LOOT_CLOSED" then
+		closed(windowRead and windowItem)
 		windowRead = false
 		cast = nil
+	elseif event == "ITEM_LOCK_CHANGED" then
+		locked(a, b)
+	elseif event == "BAG_UPDATE_DELAYED" then
+		settle()
 	elseif event == "PLAYER_MONEY" then
+		paid()
 		-- the coin lands after the window closes, sometimes in parts
 		if paying then
 			local gained = GetMoney() - paying.money
@@ -394,7 +547,8 @@ end)
 -- source, most kills first:
 --   npc 4397 Mudrock Spikeshell | kills 40 opened 36 empty 2 tagged 1
 --     copper 5120 | maps 1413x40 | 5503:9 q9 (1x9) ... | skin 30 copper 0: ...
--- An item "id:n qQ (stack x times)" was in n windows, Q in all. npcID limits
+-- An item "id:n qQ (stack x times)" was in n windows, Q in all; a gathering's
+-- [Bountiful Harvest n: ...] is its share at that rank. npcID limits
 -- it to one creature and adds its record per zone.
 function WowCompanion_LootText(npcID)
 	local d = db()
@@ -409,7 +563,13 @@ function WowCompanion_LootText(npcID)
 		table.sort(out)
 		return table.concat(out, " ")
 	end
-	local function record(r) return ("%d copper %d: %s"):format(r.n, r.c or 0, items(r.i)) end
+	local function record(r)
+		local text = ("%d copper %d: %s"):format(r.n, r.c or 0, items(r.i))
+		for rank, t in pairs(r.r or {}) do
+			text = text .. (" [Bountiful Harvest %d: %d copper %d: %s]"):format(rank, t.n, t.c or 0, items(t.i))
+		end
+		return text
+	end
 	local ids = {}
 	for id in pairs(d.mobs) do
 		if not npcID or id == npcID then ids[#ids + 1] = id end

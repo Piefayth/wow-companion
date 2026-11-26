@@ -1,14 +1,19 @@
 -- The loot record read for showing (WC.LootData, for the Loot tab and the
 -- tooltips): what a creature, node or session is worth, and what Polestar's
 -- database says about things the player has not looted (called, never copied).
--- Every worth a kill is over corpses with a known result, so a creature's
--- sources add up to its total; pickpocketing is apart. Prices are the Horde
--- house's after its cut, or the vendor's when that pays more.
+-- A kill's loot is over its corpses with a known result; skinning, herbs,
+-- ore and pickpocketing each over its own windows, since any corpse of a
+-- creature gives them (another player's kill too, which has no loot result);
+-- a creature's total is its loot plus each gathering; pickpocketing, and a
+-- gathering's shares by Bountiful Harvest rank, are apart. Prices are the Horde
+-- house's after its cut, or the vendor's when that pays more; a container is
+-- worth at least what opening it gives on average (D.Opening).
 
 local D = {}
 WC.LootData = D
 
 local HOME_CUT = 0.05
+D.HOME_CUT = HOME_CUT
 local SOURCES = { { "skin", "Skinning" }, { "herb", "Herbalism" }, { "mine", "Mining" } }
 local cache = {}
 
@@ -27,12 +32,50 @@ function D.Money(copper)
 	return C_CurrencyInfo.GetCoinTextureString(math.floor(copper + 0.5))
 end
 
+-- What a sealed writ opens into: one Craftsman's Writ of its tier, at random.
+-- The client's own tables say which writ is which tier (each one's name
+-- description: Journeyman, Expert, Artisan), and each tier is one run of item
+-- ids (tools/gamedata.py, build 71091). Every order of the tier is counted
+-- alike: the server's odds are not in the client.
+local POOLS = { [262888] = { 264011, 264055 }, [262889] = { 264056, 264115 }, [262890] = { 264116, 264160 } }
+
+-- What one opening of a container is worth on average, and what that rests
+-- on: a sealed writ by its tier's orders ("orders", how many have an auction
+-- price, of how many), anything else by what the player's own openings gave
+-- ("opened", times). Nil when nothing is known, or while it is being priced
+-- (one inside itself).
+local opening = {}
+function D.Opening(id)
+	if opening[id] then return nil end
+	local pool, rec = POOLS[id], WowCompanionLootDB and WowCompanionLootDB.containers and WowCompanionLootDB.containers[id]
+	if not pool and not (rec and rec.n > 0) then return nil end
+	opening[id] = true
+	local p = WC.Use("price")
+	local worth, priced, of = 0, 0, 0
+	local basis
+	if pool then
+		for item = pool[1], pool[2] do
+			worth, of = worth + D.Price(item), of + 1
+			if p and p.auction and p.auction(item) then priced = priced + 1 end
+		end
+		worth = worth / of
+		basis = ("%d orders, %d priced"):format(of, priced)
+	else
+		worth, of = rec.c or 0, rec.n
+		for item, r in pairs(rec.i) do worth = worth + r.q * D.Price(item) end
+		worth = worth / of
+		basis = ("%d opened"):format(of)
+	end
+	opening[id] = nil
+	return worth, basis
+end
+
 function D.Price(id)
 	return cached("p" .. id, function()
 		local p = WC.Use("price")
 		local auction = p and p.auction and p.auction(id)
 		local sell = select(11, C_Item.GetItemInfo(id))
-		return math.max(auction and auction * (1 - HOME_CUT) or 0, sell or 0)
+		return math.max(auction and auction * (1 - HOME_CUT) or 0, sell or 0, (D.Opening(id)) or 0)
 	end)
 end
 
@@ -62,9 +105,16 @@ local function section(label, tally, corpses)
 	return { label = label, times = tally.n, coin = coin, drops = drops, worth = coin + worth }
 end
 
+-- a creature killed before it was ever seen as a unit has no name of ours
+local function codexName(id)
+	local C = D.Codex()
+	local r = C and C.Npc(id)
+	return r and r.name
+end
+
 local function model(id, m)
 	local corpses = m.n + m.e
-	local e = { id = id, m = m, name = m.name or ("Creature " .. id), kills = m.k, corpses = corpses }
+	local e = { id = id, m = m, name = m.name or codexName(id) or ("Creature " .. id), kills = m.k, corpses = corpses }
 	local body = section("Corpses", m, corpses)
 	body.times = corpses
 	e.sections = { body }
@@ -72,13 +122,25 @@ local function model(id, m)
 	for _, source in ipairs(SOURCES) do
 		local g = m.g and m.g[source[1]]
 		if g then
-			local s = section(source[2], g, corpses)
+			local s = section(source[2], g, g.n)
 			e.sections[#e.sections + 1] = s
 			e.worth = e.worth + s.worth
+			-- its share at each Bountiful Harvest rank, when there is more than one
+			-- (what came before ranks were recorded counts as one)
+			local groups, ranked = 0, 0
+			for _, t in pairs(g.r or {}) do groups, ranked = groups + 1, ranked + t.n end
+			if ranked < g.n then groups = groups + 1 end
+			if groups > 1 then
+				for rank, t in pairs(g.r) do
+					local r = section(("%s, Bountiful Harvest %d"):format(source[2], rank), t, t.n)
+					r.apart = true
+					e.sections[#e.sections + 1] = r
+				end
+			end
 		end
 	end
 	if m.g and m.g.pick then
-		local s = section("Pickpocket", m.g.pick, corpses)
+		local s = section("Pickpocket", m.g.pick, m.g.pick.n)
 		s.apart = true
 		e.sections[#e.sections + 1] = s
 	end
