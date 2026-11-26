@@ -423,7 +423,7 @@ do
 	--   gear:  slots(), upgrades(slotName, n)          (Providers/Gear.lua)
 	--   itemSource: sources(itemID), npcName(id), npc(id), questName(id) (Providers/ItemSource.lua)
 	--   guide: current() -> { title, step, steps, stepTitle }, upcoming(n), places(n) (Providers/Guide.lua)
-	--   nav also: eta(map, x, y) seconds, world(map, x, y, f) / here() -> continent, a, b yards
+	--   nav also: travel(fromMap, fromX, fromY, toMap, toX, toY) seconds, world(map, x, y, f) / here() -> continent, a, b yards
 	--   pins:  set(layer, points), clear(layer); point { map, x, y, f, label } (Providers/Pins.lua)
 	-- A module may declare WC.Module("Name", { wants = { "nav" } }): when nothing
 	-- provides one, the board says what it needs, and WC.List() shows it.

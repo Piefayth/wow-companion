@@ -6,7 +6,8 @@
 -- (plain joints: the scroll bar stands close on the spine's other side). The
 -- details follow the
 -- cursor; every colour names a kind of fact. The pad (WindowKeys.lua): Square does
--- the chosen errand, its button (press) or else pointing the arrow at it; Triangle
+-- the chosen errand, its button (press) or else pointing the arrow at it (a
+-- plan's step: the arrow then follows the plan, Errands.lua's Aim); Triangle
 -- opens its menu (arrow, pin, remove). The press is a secure button, so it is
 -- changed only out of a fight.
 local E = WC.Errands
@@ -50,9 +51,17 @@ local function valueOf(e)
 end
 local function describeDone(done)
 	local parts = {}
-	if done.have then parts[#parts + 1] = ("%d x %s in your bags"):format(done.have.count,
+	if done.have and done.have.items then
+		local n, nx = E.HaveOf(done.have)
+		parts[#parts + 1] = ("%d of %d in your bags%s"):format(n, #done.have.items,
+			nx and (", next " .. (C_Item.GetItemNameByID(nx) or ("item " .. nx))) or "")
+	elseif done.have then parts[#parts + 1] = ("%d x %s in your bags"):format(done.have.count,
 		C_Item.GetItemNameByID(done.have.item) or ("item " .. done.have.item)) end
-	if done.bought then parts[#parts + 1] = ("buy %s: %d/%d"):format(C_Item.GetItemNameByID(done.bought.item) or ("item " .. done.bought.item),
+	if done.bought and done.bought.items then
+		local n, nx = WC.Errands.BoughtOf(done.bought)
+		parts[#parts + 1] = ("bought %d of %d%s"):format(n, #done.bought.items,
+			nx and (", next " .. (C_Item.GetItemNameByID(nx) or ("item " .. nx))) or "")
+	elseif done.bought then parts[#parts + 1] = ("buy %s: %d/%d"):format(C_Item.GetItemNameByID(done.bought.item) or ("item " .. done.bought.item),
 		math.min(done.bought.got or 0, done.bought.count), done.bought.count) end
 	if done.visit then parts[#parts + 1] = ("open %s with NPC %d"):format(done.visit.kind == "any" and "any window" or done.visit.kind, done.visit.npc) end
 	if done.reach then parts[#parts + 1] = done.reach.zone and ("reach " .. E.ZoneName(done.reach.zone))
@@ -91,7 +100,7 @@ local function rowLine2(e)
 	local d = distText(m)
 	if d ~= "" then return E.C_PLACE .. d .. "|r" end
 	local h = e.done.have
-	if h and h.count > 1 then return S.WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r" end
+	if h and h.item and h.count > 1 then return S.WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r" end
 	local p = E.Where(e)
 	if p then
 		local info = C_Map.GetMapInfo(p.map)
@@ -129,10 +138,39 @@ local function build(p)
 	detail.when = S.Font(detail, "GameFontHighlight")
 	detail.noteLabel = S.Heading(detail)
 	detail.noteLabel:SetText("Notes")
-	detail.note = S.Font(detail, "GameFontHighlight")
-	detail.note:SetMaxLines(4)
+	-- the notes scroll in what room is left under them, with the chat's bar
+	-- beside them while they overflow (its arrows are the controller's way)
+	local notes = CreateFrame("ScrollFrame", nil, detail)
+	local body = CreateFrame("Frame", nil, notes)
+	body:SetSize(1, 1)
+	notes:SetScrollChild(body)
+	notes:EnableMouseWheel(true)
+	notes:SetScript("OnMouseWheel", function(self, delta)
+		self:SetVerticalScroll(math.min(self:GetVerticalScrollRange(), math.max(0, self:GetVerticalScroll() - delta * 30)))
+	end)
+	notes:SetScript("OnSizeChanged", function() if detail.fitNote then detail.fitNote() end end)
+	detail.notes = notes
+	detail.note = S.Font(body, "GameFontHighlight")
+	detail.note:SetPoint("TOPLEFT")
+	detail.note:SetJustifyH("LEFT")
 	detail.note:SetSpacing(2)
 	detail.note:SetTextColor(0.8, 0.8, 0.8)
+	local barWell = CreateFrame("Frame", nil, detail)
+	barWell:SetPoint("TOPRIGHT", notes, "TOPRIGHT", 0, 6)
+	barWell:SetPoint("BOTTOMRIGHT", notes, "BOTTOMRIGHT", 0, -6)
+	barWell:SetWidth(WC.ScrollBar.ROOM)
+	detail.noteBar = WC.ScrollBar.Build(barWell, notes, 0, detail:GetFrameLevel())
+	-- the text's width, then whether it needs the bar, then the height it scrolls
+	function detail.fitNote()
+		local w = notes:GetWidth() or 0
+		if w < 10 then return end
+		detail.note:SetWidth(w)
+		local over = detail.note:GetStringHeight() > (notes:GetHeight() or 0)
+		if over then detail.note:SetWidth(w - WC.ScrollBar.ROOM) end
+		body:SetSize(w, detail.note:GetStringHeight())
+		detail.noteBar:SetShown(over and notes:IsShown())
+		if not over then notes:SetVerticalScroll(0) end
+	end
 	detail.rule = joinedDivider(seam)
 	detail.rule2 = joinedDivider(seam)
 	-- the facts' band, on the dark stone as Status's rows, from vine to vine:
@@ -214,11 +252,11 @@ drawPage = function()
 	for _, x in ipairs(open) do if x.id == selectedId then e = x end end
 	local showing = e ~= nil
 	setPress(e)
-	for _, r in ipairs({ detail.title, detail.added, detail.whenLabel, detail.when, detail.note, detail.noteLabel, detail.rule, detail.rule2, detail.band }) do r:SetShown(showing) end
+	for _, r in ipairs({ detail.title, detail.added, detail.whenLabel, detail.when, detail.notes, detail.noteLabel, detail.rule, detail.rule2, detail.band }) do r:SetShown(showing) end
 	for _, f in ipairs(detail.facts) do f.label:Hide() f.value:Hide() end
 	detail.empty:SetShown(not showing)
 	detail.emptyHint:SetShown(not showing)
-	if not showing then return end
+	if not showing then detail.noteBar:Hide() return end
 	detail.title:SetText(e.text)
 	detail.added:SetText("Added " .. date("%b %d", e.added))
 	-- Objective
@@ -229,7 +267,7 @@ drawPage = function()
 	detail.when:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
 	local h = e.done.have
 	local when = describeDone(e.done)
-	if h then
+	if h and h.item then
 		local name = C_Item.GetItemNameByID(h.item) or "the item"
 		when = h.count > 1 and ("Collect %s: %d/%d"):format(name, math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count)
 			or ("Get %s into your bags"):format(name)
@@ -289,12 +327,14 @@ drawPage = function()
 		local over = hasFacts and detail.rule2 or detail.rule
 		detail.noteLabel:ClearAllPoints()
 		detail.noteLabel:SetPoint("TOPLEFT", over, "BOTTOMLEFT", INDENT, -4)
-		detail.note:ClearAllPoints()
-		detail.note:SetPoint("TOPLEFT", detail.noteLabel, "BOTTOMLEFT", 10, -5)
-		detail.note:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
+		detail.notes:ClearAllPoints()
+		detail.notes:SetPoint("TOPLEFT", detail.noteLabel, "BOTTOMLEFT", 10, -5)
+		detail.notes:SetPoint("BOTTOMRIGHT", detail, "BOTTOMRIGHT", -4, 8)
+		if detail.noteOf ~= e.id then detail.noteOf = e.id detail.notes:SetVerticalScroll(0) end
 		detail.note:SetText(e.note)
+		detail.fitNote()
 	else
-		detail.noteLabel:Hide() detail.note:Hide()
+		detail.noteLabel:Hide() detail.notes:Hide() detail.noteBar:Hide()
 	end
 end
 -- the chosen errand, for the pad
@@ -306,12 +346,8 @@ WC.Companion.AddTab("Errands", function(p)
 	page = p
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	local function aimable(e) return e and E.Where(e) and WC.Has("nav", "aim") ~= nil end
-	local function arrow(e)
-		local nav, p = WC.Use("nav"), E.Where(e)
-		if nav and nav.aim(p.map, p.x, p.y, e.text) then
-			WC.Board.toast("|cffffd100Arrow|r  " .. e.text, 0.9, 0.9, 0.9, 4)
-		end
-	end
+	local function arrow(e) E.Aim(e) end
+	local function arrowLabel(e) return e.plan and "Follow plan from here" or "Point arrow" end
 	p.pad = {
 		square = function()
 			local e = chosen()
@@ -323,14 +359,21 @@ WC.Companion.AddTab("Errands", function(p)
 		end,
 		squareLabel = function()
 			local e = chosen()
-			if e and e.press then return e.press.label end
-			return aimable(e) and "Point arrow" or nil
+			if e and e.press then
+				-- a buy the house has priced: the next press buys, at this price
+				local b = e.done.bought
+				local total = b and b.item and WCAHQuote and WCAHQuote(b.item, b.count)
+				for _, id in ipairs(b and b.items or {}) do total = total or (WCAHQuote and WCAHQuote(id, 1)) end
+				if total then return ("Confirm: %s for %s"):format(e.press.label, GetMoneyString(total)) end
+				return e.press.label
+			end
+			return aimable(e) and arrowLabel(e) or nil
 		end,
 		menu = function()
 			local e = chosen()
 			if not e then return nil end
 			local list = {}
-			if e.press and aimable(e) then list[#list + 1] = { "Point arrow", function() arrow(e) end } end
+			if e.press and aimable(e) then list[#list + 1] = { arrowLabel(e), function() arrow(e) end } end
 			if e.place then
 				list[#list + 1] = { e.pinned == false and "Pin on the map" or "Unpin from the map", function()
 					e.pinned = e.pinned == false

@@ -7,7 +7,9 @@
 -- the kinds below, each checked here, and refuses one already true. Adding,
 -- removing and editing happen only when the player asks, through agent code.
 --   WC.Errands.Add{ text=, note=, place=, item=, done={...},
---                   press={ label, macro }, plan=, step= } -> id | nil, why
+--                   press={ label, macro }, plan=, step=, due= } -> id | nil, why
+--     due: { from = time(), to = time() }, a deadline: the tracker draws the
+--     time left as a draining bar (not minutes, which read as travel time).
 --     place: a point { map, x, y, f }, or a kind of service, the nearest one
 --     from wherever the player is: { nearest = "auction" } (nav.nearest's kinds;
 --     line = a trainer's skill line).
@@ -16,18 +18,26 @@
 --     plan's errands show in step order, before the rest, as one plan.
 --   WC.Errands.Plan(name) -> all its errands, done ones too, in step order
 --   WC.Errands.Where(errand) -> { map, x, y, f, name } | nil (a nearest not found yet)
+--   WC.Errands.Aim(errand) -> true | nil: the arrow on it; a plan's step makes the
+--     arrow follow the plan, on to its next open step as each one completes
+--   WC.Errands.Route(plan) -> true | nil, why: a plan of stops in any order, ordered
+--     fastest by Polestar's travel times, again after each step (Route.lua)
 --   WC.Errands.Remove(idOrText) -> true | nil, why
---   WC.Errands.Edit(idOrText, { text=, note=, place= }) -> true | nil, why  (done stays)
+--   WC.Errands.Edit(idOrText, { text=, note=, place=, due= }) -> true | nil, why  (done stays)
 --   WC.Errands.List() -> open errands, newest first
 -- done kinds (all given must hold; momentary ones count once seen):
 --   have  = { item = id, count = n }          that many in the bags
+--   have  = { items = { id, ... } }           one of each in the bags (not the bank: carried)
 --   bought = { item = id, count = n }         that many bought at the auction house since it was added
---                                             (commodities, COMMODITY_PURCHASED: done before the mail comes)
+--                                             (our AH_BOUGHT: done before the mail comes)
+--   bought = { items = { id, ... } }          one of each bought since it was added, or held (WCAHBuyEach's list)
 --   visit = { npc = id, kind = "merchant"|"trainer"|"gossip"|"bank"|"any" }  window opened with that NPC
 --   reach = { zone = uiMapID } | { map, x, y, r = yards }  on that map or one inside it, or within r of a point
 --   quest = { id = n, state = "accepted"|"complete"|"turnedin" }
 --   level = n                                  character level reached
 --   skill = { name = "Skinning", rank = n }    profession or secondary skill rank reached (1: learned)
+--   scanned = { house = "Horde"|"Alliance"|"Neutral", after = time() }  a replicate scan of that house
+--                                             saved after that time, by any character (WowCompanion_Market's scans)
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
 -- (under the board), ErrandsTab.lua (the tab, and the press).
 WC.Errands = WC.Errands or {}
@@ -44,6 +54,7 @@ local function store()
 	WowCompanionErrandsDB[k] = WowCompanionErrandsDB[k] or { items = {}, next = 1 }
 	return WowCompanionErrandsDB[k]
 end
+E.Store = store
 
 -- the game's answers ---------------------------------------------------------
 local function npcID(unit)
@@ -108,8 +119,12 @@ end
 
 -- whether one condition holds now (momentary ones remember being seen)
 local function holds(kind, c)
+	if kind == "have" and c.items then return E.HaveOf(c) == #c.items end
 	if kind == "have" then return (C_Item.GetItemCount(c.item, true) or 0) >= (c.count or 1) end
-	if kind == "bought" then return (c.got or 0) >= c.count end
+	if kind == "bought" then
+		if c.items then return E.BoughtOf(c) == #c.items end
+		return (c.got or 0) >= c.count
+	end
 	if kind == "visit" then return c.seen == true end
 	if kind == "reach" then
 		if c.seen then return true end
@@ -123,6 +138,10 @@ local function holds(kind, c)
 	end
 	if kind == "level" then return UnitLevel("player") >= c end
 	if kind == "skill" then return (skillRank(c.name) or 0) >= c.rank end
+	if kind == "scanned" then
+		local s = WC.Market and WC.Market.Latest(c.house)
+		return s ~= nil and s.taken > (c.after or 0)
+	end
 	return false
 end
 local function allHold(done)
@@ -133,22 +152,33 @@ local function allHold(done)
 end
 
 -- validating a `done` -----------------------------------------------------------
-local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true }
+local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true, scanned = true }
 local VISITS = { merchant = true, trainer = true, gossip = true, bank = true, any = true }
 local function num(v) return type(v) == "number" and v == v end
 local function checkDone(done)
 	if type(done) ~= "table" or next(done) == nil then
-		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill)"
+		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill, scanned)"
 	end
 	for kind, c in pairs(done) do
 		if not KINDS[kind] then return "unknown done kind " .. tostring(kind) end
-		if kind == "have" then
-			if type(c) ~= "table" or not num(c.item) then return "have needs { item = id, count = n }" end
+		if kind == "have" and type(c) == "table" and c.items then
+			if type(c.items) ~= "table" or #c.items == 0 then return "have needs { items = { id, ... } }" end
+			for _, id in ipairs(c.items) do
+				if not (num(id) and C_Item.GetItemInfoInstant(id)) then return "have: no item " .. tostring(id) end
+			end
+		elseif kind == "have" then
+			if type(c) ~= "table" or not num(c.item) then return "have needs { item = id, count = n } or { items = { id, ... } }" end
 			c.count = c.count or 1
 			if not (num(c.count) and c.count >= 1) then return "have: count must be 1 or more" end
 			if not C_Item.GetItemInfoInstant(c.item) then return "have: no item " .. c.item end
+		elseif kind == "bought" and type(c) == "table" and c.items then
+			if type(c.items) ~= "table" or #c.items == 0 then return "bought needs { items = { id, ... } }" end
+			for _, id in ipairs(c.items) do
+				if not (num(id) and C_Item.GetItemInfoInstant(id)) then return "bought: no item " .. tostring(id) end
+			end
+			c.got = {}
 		elseif kind == "bought" then
-			if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return "bought needs { item = id, count = n }" end
+			if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return "bought needs { item = id, count = n } or { items = { id, ... } }" end
 			if not C_Item.GetItemInfoInstant(c.item) then return "bought: no item " .. c.item end
 			c.got = 0
 		elseif kind == "visit" then
@@ -177,6 +207,9 @@ local function checkDone(done)
 		elseif kind == "skill" then
 			if type(c) ~= "table" or type(c.name) ~= "string" or not num(c.rank) then return "skill needs { name, rank }" end
 			if not isProfession(c.name) then return "skill: " .. c.name .. " is not a profession" end
+		elseif kind == "scanned" then
+			if type(c) ~= "table" or type(c.house) ~= "string" then return "scanned needs { house = \"Horde\"|\"Alliance\"|\"Neutral\", after = time() }" end
+			c.after = c.after or time()
 		end
 	end
 	if allHold(done) then return "already done now: it would vanish at once" end
@@ -198,7 +231,7 @@ function E.Where(e)
 end
 
 -- distance, travel time and "on your route", to decide by: straight-line yards
--- (nav.world/here), travel time from nav.eta, the route flag from the guide's next
+-- (nav.world/here), travel time from nav.travel, the route flag from the guide's next
 -- steps' places. Measured every few seconds; never part of the route itself.
 local NEAR_ROUTE = 300 -- yards between an errand and a coming step's goal
 local measured = {} -- errand id -> { yards, eta, etaAt, step, stepTitle }
@@ -229,7 +262,7 @@ local function measure(full)
 				-- it has: ask again in 3 s while there is no answer, every 20 s after
 				local wait = m.eta and 20 or 3
 				if not InCombatLockdown() and (not m.etaAt or GetTime() - m.etaAt > wait) then
-					m.eta, m.etaAt = nav.eta(p.map, p.x, p.y) or m.eta, GetTime()
+					m.eta, m.etaAt = nav.travel(nil, nil, nil, p.map, p.x, p.y) or m.eta, GetTime()
 				end
 				m.step, m.stepTitle = nil, nil
 				for _, p in ipairs(routePts or {}) do
@@ -251,13 +284,14 @@ end
 function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(seconds / 60 + 0.5))) end
 E.SkillRank, E.ZoneName = skillRank, zoneName
 
--- a plan's errands first, in step order (plans by when they were added), then the rest newest first
+-- a plan's errands first, in step order (plans in the order their first errand
+-- was made: ids, since plans added in one second tie on time), then the rest newest first
 function E.List()
 	local out, planAt = {}, {}
 	for _, e in ipairs(store().items) do
 		if not e.doneAt then
 			out[#out + 1] = e
-			if e.plan then planAt[e.plan] = math.min(planAt[e.plan] or e.added, e.added) end
+			if e.plan then planAt[e.plan] = math.min(planAt[e.plan] or e.id, e.id) end
 		end
 	end
 	table.sort(out, function(a, b)
@@ -335,9 +369,15 @@ local function checkPlace(place)
 	end
 	if not C_Map.GetMapInfo(place.map) then return "place: no map " .. place.map end
 end
+local function checkDue(due)
+	if not due then return nil end -- false clears it (Edit)
+	if type(due) ~= "table" or not (num(due.from) and num(due.to) and due.to > due.from) then
+		return "due needs { from = time(), to = a later time() }"
+	end
+end
 function E.Add(e)
 	if type(e) ~= "table" or type(e.text) ~= "string" or e.text == "" then return nil, "an errand needs text" end
-	local why = checkPlace(e.place) or checkPress(e) or checkDone(e.done)
+	local why = checkPlace(e.place) or checkPress(e) or checkDue(e.due) or checkDone(e.done)
 	if why then return nil, why end
 	-- a profession not learned yet is learned at its trainer, the nearest one,
 	-- unless it was given a place
@@ -347,7 +387,7 @@ function E.Add(e)
 	local s = store()
 	local item = { id = s.next, added = time(), text = e.text, note = e.note, place = e.place,
 		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item), done = e.done,
-		press = e.press, plan = e.plan, step = e.step }
+		press = e.press, plan = e.plan, step = e.step, due = e.due }
 	s.next = s.next + 1
 	s.items[#s.items + 1] = item
 	resolve(item)
@@ -365,9 +405,10 @@ function E.Edit(what, fields)
 	local _, e = find(what)
 	if not e then return nil, "no errand like " .. tostring(what) end
 	if type(fields) ~= "table" then return nil, "nothing to change" end
-	local why = checkPlace(fields.place)
+	local why = checkPlace(fields.place) or checkDue(fields.due)
 	if why then return nil, why end
 	if fields.text then e.text = fields.text end
+	if fields.due ~= nil then e.due = fields.due or nil end
 	if fields.note then e.note = fields.note end
 	if fields.place then
 		e.place, found[e.id] = fields.place, nil
@@ -377,18 +418,44 @@ function E.Edit(what, fields)
 	return true
 end
 
+-- the arrow ------------------------------------------------------------------------------
+function E.Aim(e)
+	local nav, p = WC.Use("nav"), E.Where(e)
+	if not (nav and nav.aim and p and nav.aim(p.map, p.x, p.y, e.text)) then return end
+	store().following = e.plan
+	WC.Board.toast("|cffffd100Arrow|r  " .. e.text, 0.9, 0.9, 0.9, 4)
+	return true
+end
+-- the followed plan's next open step after the one just done, else its first open one
+local function followOn(after)
+	local first, next
+	for _, e in ipairs(E.Plan(store().following)) do
+		if not e.doneAt and E.Where(e) then
+			first = first or e
+			if not next and (e.step or 0) > after then next = e end
+		end
+	end
+	local e = next or first
+	if e then E.Aim(e) else store().following = nil end
+end
+
 -- completing ---------------------------------------------------------------------------
 local function finish(e)
 	e.doneAt = time()
 	WC.Board.toast("|cffffd100Errand done|r  " .. e.text, 0.9, 0.9, 0.9, 6)
 end
 local function sweep()
-	local changed = false
+	local changed, followed = false, nil
 	for _, e in ipairs(store().items) do
 		if not e.doneAt and allHold(e.done) then
 			finish(e)
 			changed = true
+			if e.plan and e.plan == store().following then followed = math.max(followed or 0, e.step or 0) end
 		end
+	end
+	-- a routed plan is ordered again from here (Route.lua), which aims its first stop
+	if followed then
+		if E.Routed(store().following) then E.Route(store().following, true) else followOn(followed) end
 	end
 	return changed
 end
@@ -402,18 +469,12 @@ local VISIT_EVENTS = { MERCHANT_SHOW = "merchant", TRAINER_SHOW = "trainer", GOS
 local watch = CreateFrame("Frame")
 for _, ev in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE",
 	"PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA",
-	"MERCHANT_SHOW", "TRAINER_SHOW", "GOSSIP_SHOW", "BANKFRAME_OPENED", "COMMODITY_PURCHASED" }) do
+	"MERCHANT_SHOW", "TRAINER_SHOW", "GOSSIP_SHOW", "BANKFRAME_OPENED" }) do
 	pcall(watch.RegisterEvent, watch, ev)
 end
-watch:SetScript("OnEvent", function(_, event, itemID, quantity)
+watch:SetScript("OnEvent", function(_, event)
 	if not WowCompanionErrandsDB then return end
 	local ok = pcall(function()
-		if event == "COMMODITY_PURCHASED" then
-			for _, e in ipairs(E.List()) do
-				local b = e.done.bought
-				if b and b.item == itemID then b.got = (b.got or 0) + quantity end
-			end
-		end
 		local window = VISIT_EVENTS[event]
 		if window then
 			local id = npcID("npc")
@@ -432,7 +493,7 @@ watch:SetScript("OnEvent", function(_, event, itemID, quantity)
 			end
 		end
 		local changed = sweep()
-		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event == "COMMODITY_PURCHASED" or event:find("^ZONE_CHANGED") then
+		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
 			if event == "PLAYER_LOGIN" then C_Timer.After(2, E.Show) else E.Show() end
 		end
 	end)
@@ -466,3 +527,45 @@ watch:SetScript("OnUpdate", function(_, dt)
 		if sweep() then E.Show() end
 	end)
 end)
+
+-- a list carried: how many of its items are in the bags, and the first not
+function E.HaveOf(c)
+	local n, next = 0, nil
+	for _, id in ipairs(c.items) do
+		if (C_Item.GetItemCount(id) or 0) > 0 then n = n + 1 elseif not next then next = id end
+	end
+	return n, next
+end
+
+-- a list buy's progress: how many of its items are bought or held, and the
+-- first still missing
+function E.BoughtOf(c)
+	local n, next = 0, nil
+	for _, id in ipairs(c.items) do
+		if c.got[id] or (C_Item.GetItemCount(id, true) or 0) > 0 then n = n + 1 elseif not next then next = id end
+	end
+	return n, next
+end
+
+-- an item bought by any of our buy presses
+local Bought = WC.Module("ErrandsBought")
+function Bought:Enable()
+	self:On("AH_BOUGHT", function(id, n)
+		if not WowCompanionErrandsDB then return end
+		for _, e in ipairs(E.List()) do
+			local b = e.done.bought
+			if b and b.items then
+				if tContains(b.items, id) then b.got[id] = true end
+			elseif b and b.item == id then
+				b.got = (b.got or 0) + n
+			end
+		end
+		sweep()
+		E.Show()
+	end)
+	self:On("MARKET_SCAN", function()
+		if not WowCompanionErrandsDB then return end
+		sweep()
+		E.Show()
+	end)
+end

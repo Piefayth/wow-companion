@@ -6,5 +6,7 @@
 ## Group: WowCompanion
 
 Errands.lua
+Route.lua
 ErrandsTracker.lua
 ErrandsTab.lua
+MailTake.lua

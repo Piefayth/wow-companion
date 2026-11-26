@@ -1,5 +1,5 @@
 -- The nav capability (see Engine.lua, Capabilities): aim(map, x, y, label),
--- nearest(kind, line), find{...}, eta(map, x, y), clear(). x and y are the 0-100 map coordinates players quote.
+-- nearest(kind, line), find{...}, travel(fromMap, fromX, fromY, toMap, toX, toY), jumps(), clear(). x and y are the 0-100 map coordinates players quote.
 
 -- Built in: positions from the game alone (aiming is a pins addon's or
 -- Polestar's).
@@ -51,12 +51,49 @@ WC.Provide("nav", "Polestar", {
 			return { name = place.name, npc = place.id, map = place.map, x = place.x, y = place.y, f = place.f }, seconds
 		end
 	end,
-	-- seconds of travel from here (Nav.API.Estimate, documented), paths and flights
-	eta = function(map, x, y)
+	-- seconds of travel between two points by Polestar's planner (Nav.API.Estimate; fromMap nil: from the player, the
+	-- Hearthstone included), or nil, "busy" (Polestar's planning budget for this
+	-- frame is spent: ask next frame) | "unknown" | "invalid"
+	travel = function(fromMap, fromX, fromY, toMap, toX, toY)
 		local N = nav()
-		if not (N and N.API and N.API.Estimate) then return nil end
-		local ok, seconds = pcall(N.API.Estimate, nil, nil, nil, map, x / 100, y / 100)
-		if ok and type(seconds) == "number" then return seconds end
+		if not (N and N.API and N.API.Estimate) then return nil, "unknown" end
+		local ok, seconds, why = pcall(N.API.Estimate, fromMap, fromX and fromX / 100, fromY and fromY / 100, toMap, toX / 100, toY / 100)
+		if not ok then return nil, "unknown" end
+		return seconds, why
+	end,
+	-- every way this character can jump across the world: the Hearthstone and
+	-- the class teleports Polestar knows they can cast (Transit.Teleports:
+	-- known, reagents in the bags; Teleport: Moonglade, a mage's cities, Astral
+	-- Recall to the inn). -> { { name, map, x, y, cast, ready = seconds until
+	-- castable, cooldown = its full cooldown (nil: none) }, ... }; points live
+	-- map points (Polestar's are in its era frame, turned into the map's)
+	jumps = function()
+		local N = nav()
+		local P = Polestar
+		local C = P and P.Compat
+		if not (N and C and C.WorldToMap) then return {} end
+		local out = {}
+		local function add(name, at, cast, ready, cooldown)
+			if type(at) ~= "table" or not (at.c and at.wx and at.wy and at.map) then return end
+			local ok, x, y = pcall(C.WorldToMap, at.c, at.wx, at.wy, at.map)
+			if ok and x then
+				out[#out + 1] = { name = name, map = at.map, x = x, y = y, cast = cast or 10, ready = ready or 0, cooldown = cooldown }
+			end
+		end
+		local okI, inn = pcall(N.BoundInn)
+		inn = okI and inn or nil
+		if inn and C_Item.GetItemCount(6948) > 0 then
+			local start, duration = C_Container.GetItemCooldown(6948)
+			local okB, base = pcall(function() return C.GetItemBaseCooldown and C.GetItemBaseCooldown(6948) end)
+			add("Hearthstone to " .. (inn.name or "the inn"), inn, 10,
+				start > 0 and duration > 2 and math.max(0, start + duration - GetTime()) or 0, okB and base or 3600)
+		end
+		local X = P.Transit
+		local okT, list = pcall(function() return X and X.Teleports and X.Teleports(GetServerTime()) end)
+		for _, t in ipairs(okT and type(list) == "table" and list or {}) do
+			add(t.name, t.bind and inn or t.to, t.cast, t.ready, t.length and t.length > 0 and t.length or nil)
+		end
+		return out
 	end,
 	-- find{ kind = "npc"|"object"|"quest", name =, title =, role =, zone =, any =, max = }
 	-- -> places, nearest first; each { kind, id, name, title, map, zone, x, y, yards, seconds }.
@@ -148,7 +185,7 @@ WC.Provide("nav", "Polestar", {
 				if not seen[key] and #places < (q.max or 8) then
 					seen[key] = true
 					place.far = nil
-					place.seconds = place.map and nav and nav.eta and nav.eta(place.map, place.x, place.y)
+					place.seconds = place.map and nav and nav.travel and nav.travel(nil, nil, nil, place.map, place.x, place.y)
 					places[#places + 1] = place
 				end
 			end

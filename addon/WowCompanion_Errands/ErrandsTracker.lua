@@ -62,11 +62,19 @@ local T_TITLE, T_OBJ = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }
 -- what is left, always saying of what ("3/20 Wrathtail Head"), as a quest does
 local function objectiveLine(e)
 	local d = e.done
+	if d.have and d.have.items then
+		local n, nx = E.HaveOf(d.have)
+		return ("In bags %d/%d%s"):format(n, #d.have.items, nx and (", next " .. (C_Item.GetItemNameByID(nx) or "item")) or "")
+	end
 	if d.have then
 		-- one of a thing is the title itself; "0/1 Half Pendant of..." only repeated and wrapped
 		if d.have.count <= 1 then return "" end
 		local name = C_Item.GetItemNameByID(d.have.item) or "item"
 		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item, true) or 0, d.have.count), d.have.count, name)
+	end
+	if d.bought and d.bought.items then
+		local n, nx = E.BoughtOf(d.bought)
+		return ("Bought %d/%d%s"):format(n, #d.bought.items, nx and (", next " .. (C_Item.GetItemNameByID(nx) or "item")) or "")
 	end
 	if d.bought then
 		local name = C_Item.GetItemNameByID(d.bought.item) or "item"
@@ -115,6 +123,38 @@ local function facts(e)
 	if m and m.step then out.route = ("|cff6ee06eStep %d|r"):format(m.step) end
 	return out
 end
+-- a deadline (e.due) as Blizzard's objective tracker draws a quest's timer
+-- (ObjectiveTrackerTimerBarTemplate: the skill bar's border, a navy well, the
+-- blue fill), draining as the time runs out, and the clock time it ends at:
+-- never minutes left, which would read as the travel time beside it
+local BAR_H, BAR_BORDER = 10, "Interface/PaperDollInfoFrame/UI-Character-Skills-BarBorder"
+local function makeBar(label)
+	local b = CreateFrame("StatusBar", nil, tracker)
+	b:SetHeight(BAR_H)
+	b:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
+	b:SetStatusBarColor(0.26, 0.42, 1)
+	b:SetMinMaxValues(0, 1)
+	local well = b:CreateTexture(nil, "BACKGROUND", nil, -1)
+	well:SetAllPoints()
+	well:SetColorTexture(0.04, 0.07, 0.18)
+	local l = b:CreateTexture(nil, "ARTWORK")
+	l:SetTexture(BAR_BORDER) l:SetTexCoord(0.007843, 0.043137, 0.193548, 0.774193)
+	l:SetSize(9, 14) l:SetPoint("LEFT", -3, 0)
+	local r = b:CreateTexture(nil, "ARTWORK")
+	r:SetTexture(BAR_BORDER) r:SetTexCoord(0.043137, 0.007843, 0.193548, 0.774193)
+	r:SetSize(9, 14) r:SetPoint("RIGHT", 3, 0)
+	local m = b:CreateTexture(nil, "ARTWORK")
+	m:SetTexture(BAR_BORDER) m:SetTexCoord(0.113726, 0.1490196, 0.193548, 0.774193)
+	m:SetPoint("TOPLEFT", l, "TOPRIGHT") m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+	label:SetWidth(0)
+	label:SetPoint("LEFT", b, "RIGHT", 8, 0)
+	b.label = label
+	return b
+end
+local function fillBar(b)
+	local d = b.due
+	b:SetValue(math.max(0, d.to - time()) / (d.to - d.from))
+end
 local function trackerIcon()
 	return WC.HasAtlas("Waypoint-MapPin-Tracked") and "Waypoint-MapPin-Tracked"
 		or WC.HasAtlas("QuestNormal") and "QuestNormal"
@@ -139,7 +179,7 @@ local function drawTracker()
 	end)
 	tracker.blocks = tracker.blocks or {}
 	for _, l in ipairs(tracker.lines) do l:Hide() end
-	for _, bk in ipairs(tracker.blocks) do bk.icon:Hide() bk.title:Hide() bk.dash:Hide() for _, o in ipairs(bk.objs) do o:Hide() end for _, c in pairs(bk.cells) do c.glyph:Hide() c.text:Hide() end end
+	for _, bk in ipairs(tracker.blocks) do bk.icon:Hide() bk.title:Hide() bk.dash:Hide() for _, o in ipairs(bk.objs) do o:Hide() end for _, c in pairs(bk.cells) do c.glyph:Hide() c.text:Hide() end if bk.bar then bk.bar:Hide() bk.bar.label:Hide() end end
 	if #list == 0 then tracker:Hide() return end
 	local function fs(color)
 		local f = tracker:CreateFontString(nil, "OVERLAY", tracker.lineFont)
@@ -255,6 +295,21 @@ local function drawTracker()
 			y = y - rowH
 			lines = true
 		end
+		if e.due then
+			bk.bar = bk.bar or makeBar(fs(T_OBJ))
+			local b = bk.bar
+			y = y - LINE_SPACING - 2
+			b:ClearAllPoints()
+			b:SetPoint("TOPLEFT", tracker, "TOPLEFT", V + 3, y)
+			b:SetWidth(RIGHT - V - 70)
+			b.due = e.due
+			fillBar(b)
+			b.label:SetText(date("by %H:%M", e.due.to))
+			b:Show()
+			b.label:Show()
+			y = y - BAR_H - 2
+			lines = true
+		end
 		y = y - (lines and LINE_SPACING or 0) - BLOCK_SPACING
 	end
 	tracker:SetHeight(-y)
@@ -285,6 +340,7 @@ liveTick = function()
 	wipe(byId)
 	for _, e in ipairs(E.List()) do byId[e.id] = e end
 	for _, bk in ipairs(tracker.blocks) do
+		if bk.bar and bk.bar:IsShown() then fillBar(bk.bar) end
 		local c = bk.cells and bk.cells.where
 		local e = bk.eid and byId[bk.eid]
 		if c and c.live and c.text:IsShown() and e and E.Where(e) then
