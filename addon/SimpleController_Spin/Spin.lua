@@ -182,6 +182,11 @@ local function build()
 	local show = burst:CreateAnimation('Alpha')
 	show:SetTarget(f.spark)
 	show:SetFromAlpha(1); show:SetToAlpha(0); show:SetDuration(0.35)
+	-- the burst's last frame leaves the star at about a tenth, which the next jump's
+	-- readouts showed as a faint star (2026-11-26): it leaves with the burst
+	local function gone() f.spark:SetAlpha(0) end
+	burst:SetScript('OnFinished', gone)
+	burst:SetScript('OnStop', gone)
 	f.burst = burst
 	f.motes, f.spare = {}, {}
 	-- the jump's picture: beads behind a thin vine

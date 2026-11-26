@@ -38,14 +38,6 @@ on one file is how replies got lost.
   wheels.
 - **Fonts from the folder** (puntable): install generates the font list from
   `Fonts/`, as it does Modules.lua, so dropping in a .ttf is enough.
-- **Paged wheels** (the player, 2026-11-11, designed, not built): a page is the
-  wheel's size, four by default like every new wheel (2026-11-26), eight when set
-  so; any number of pages; paging is a per-wheel option (2026-11-26: L1/R1 are
-  the wheel's while a paged one is open, so its chords and tab-target wait; an
-  unpaged wheel never takes them); L1/R1 flip while the wheel is open and wrap around; page
-  dots and a page name; it reopens on the last page used; positions never move
-  (muscle memory). Combat-safe: every page's secure buttons are made ahead and
-  flipping shows another set. Wheels stay the player's own: none ships.
 - **The game reaching the PC through its file opens** (the player, 2026-11-12:
   "we should test that at some point"): Windows' event tracing hears which files
   the game plays, with no screen read; could replace the command strip and some

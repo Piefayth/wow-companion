@@ -23,10 +23,10 @@
 --   r:Aim(entries, sticky)    in the owner's OnUpdate: lights what the right
 --                             stick points at, else `sticky`; returns it
 --   r:Picked(entries)         the slot the right stick points at, or nil
+--   r:Pages(page, pages)      under the prompts, which page is open and the shoulders
+--                             that flip it (nothing for a single page); an owner that
+--                             pages opens the ring again with each page's entries
 --   SimpleControllerRing.Direction(i, four)  slot i's segment: dx, dy, angle
---
--- A page is SimpleControllerRing.PAGE slots; owners that page (Later in docs/PLAN.md) open
--- the ring again with the next page's entries.
 
 local _, SW = ...
 local Ring = {}
@@ -188,6 +188,9 @@ function Ring.Build(frame, opts)
 	r.under = under
 	r.prompts = under:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	r.prompts:SetPoint("TOP")
+	-- the page sits with the prompts, above what is aimed at (R:Pages)
+	r.pageText = under:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	r.pageText:SetPoint("TOP", r.prompts, "BOTTOM", 0, -6)
 	r.selected = under:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 	r.selected:SetPoint("TOP", r.prompts, "BOTTOM", 0, -6)
 	r.promptDefs = opts.prompts or {}
@@ -288,6 +291,12 @@ function R:Open(note, entries, four, names)
 	self:Light(nil, entries)
 end
 
+function R:Pages(page, pages)
+	self.pageText:SetShown(pages > 1)
+	self.selected:SetPoint("TOP", pages > 1 and self.pageText or self.prompts, "BOTTOM", 0, -6)
+	self.pageText:SetText(("%s  Page %d of %d  %s"):format(SW.Glyph("PADLSHOULDER"), page, pages, SW.Glyph("PADRSHOULDER")))
+end
+
 function R:Icons()
 	for index, slot in ipairs(self.slots) do
 		local entry = self.entries and self.entries[index]
@@ -340,9 +349,11 @@ local function State(entry)
 	end
 	local item = entry.itemID or (macro and GetMacroItem(macro))
 	if not item then return false, true, false end
+	-- an item's range is refused to an addon in a fight (blocked, which pcall does
+	-- not stop: "Interface action failed"), so a fight shows none
+	if InCombatLockdown() or not UnitExists("target") then return false, C_Item.IsUsableItem(item) end
 	local ok, inRange = pcall(C_Item.IsItemInRange, item, "target")
-	local far = ok and UnitExists("target") and inRange == false
-	return far, C_Item.IsUsableItem(item)
+	return ok and inRange == false, C_Item.IsUsableItem(item)
 end
 -- Blizzard's icon colours, range first (CooldownViewer.lua, RefreshIconColor)
 function R:States()

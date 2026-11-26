@@ -1,7 +1,9 @@
 -- The wheels' page in Options > AddOns: this character's wheels by name, each
 -- Four-way or Eight-way, applied at once (new wheels are four-way: an eight-way
--- wheel's diagonals are hard to hit with a stick). A wheel set four-way keeps its
--- other slots, hidden, back when set eight-way again. The wheels are listed as they
+-- wheel's diagonals are hard to hit with a stick), and paged or not (Wheel.lua). A
+-- wheel unpaged keeps the slots past its one page, hidden, back when set eight-way
+-- or paged again. Above them, for every wheel: its button pressed again while open,
+-- and whether a paged wheel opens on the page it closed on. The wheels are listed as they
 -- are at login: one made later shows after a reload.
 local _, SW = ...
 
@@ -33,6 +35,15 @@ function SW.Settings()
 		for _, value in ipairs({ "nothing", "last", "close" }) do options:Add(value, AGAIN[value]) end
 		return options:GetData()
 	end, "While a wheel is open, its button again: Nothing (it stays open), Cast Previous (what it used last), or Cancel (it closes).")
+	local function setRemember(value)
+		SimpleControllerWheelsDB.forgetPage = not value or nil
+		SW.AfterCombat(function() WCWheelRing:SetAttribute("wc-forget-page", not value) end)
+	end
+	setRemember(not SimpleControllerWheelsDB.forgetPage)
+	local remember = Settings.RegisterProxySetting(category, "SCWHEELS_REMEMBER_PAGE", Settings.VarType.Boolean,
+		"Paged wheels open where you left them", true,
+		function() return not SimpleControllerWheelsDB.forgetPage end, setRemember)
+	Settings.CreateCheckbox(category, remember, "On: a paged wheel opens on the page it closed on. Off: it always opens on its first page.")
 	if #keys == 0 then
 		page:AddInitializer(CreateSettingsListSectionHeaderInitializer("No wheels yet: Add Wheel in Edit Action Bars."))
 	end
@@ -50,6 +61,15 @@ function SW.Settings()
 				SW.AfterCombat(function() WCWheel.Rebuild(true) end)
 			end)
 		Settings.CreateDropdown(category, setting, ways, "Four-way: up, right, down, left. Eight-way adds the diagonals.")
+		local paged = Settings.RegisterProxySetting(category, "SCWHEELS_" .. key:upper() .. "_PAGED", Settings.VarType.Boolean,
+			(wheels[key].label or key) .. ": pages", false,
+			function() return wheels[key] and wheels[key].paged or false end,
+			function(value)
+				if not wheels[key] then return end
+				wheels[key].paged = value or nil
+				SW.AfterCombat(function() WCWheel.Rebuild(true) end)
+			end)
+		Settings.CreateCheckbox(category, paged, "Its slots run on past one wheel, a page at a time; L1 and R1 flip pages while it is open, so they do nothing else then. Off: one wheel, and the shoulders stay yours.")
 	end
 	Settings.RegisterAddOnCategory(category)
 end

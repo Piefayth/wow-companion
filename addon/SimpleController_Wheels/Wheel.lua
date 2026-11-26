@@ -17,6 +17,10 @@
 --       { spell = "<a spell the character knows>" }, { item = 6948 }, { macro = "Ping" },
 --       { emote = "WAVE" }, { macrotext = "/sit", label = "Sit", icon = 134400 } } })
 --   four = true on a wheel: four slots (up, right, down, left) on the four-way art
+--   paged = true on a wheel: its slots run on, a page at a time (four or eight a page),
+--       L1 and R1 flipping while it is open (only then, and only with a second page);
+--       it opens on the page used last (`page`, saved), or on its first while the
+--       character's `forgetPage` is set (Settings.lua)
 --   default = n on a wheel: the slot its button shows and uses until one is picked
 --       (else the first; the slot of the form you are in comes before either)
 --   icon = fileID on a wheel: its bar macro's icon while it has nothing to show
@@ -81,12 +85,14 @@ local function SecureButton(name)
     return button
 end
 
--- The slot nearest a direction (x, y), by the slots' own directions.
+-- The slot nearest a direction (x, y) on the page open, by the slots' own directions.
 ring:SetAttribute("wc-aim", [[
     local dx, dy = ...
     local key = self:GetAttribute("wc-active")
+    local per = self:GetAttribute(key .. "-per") or 8
+    local first = ((self:GetAttribute("wc-page") or 1) - 1) * per
     local best, bestDot
-    for index = 1, self:GetAttribute(key .. "-count") or 0 do
+    for index = first + 1, min(first + per, self:GetAttribute(key .. "-count") or 0) do
         local dot = dx * self:GetAttribute(key .. "-dx-" .. index) + dy * self:GetAttribute(key .. "-dy-" .. index)
         if not bestDot or dot > bestDot then best, bestDot = index, dot end
     end
@@ -101,6 +107,7 @@ ring:SetAttribute("wc-aim", [[
 -- cleared after each tick, fires on every one (Forever Tweaks' way,
 -- ivribalko/wow-forever-tweaks GamepadQuickMenu.lua).
 ring:SetAttribute("wc-sample", [[
+    self:RunAttribute("wc-take")
     local state = GetGamePadState()
     local stick = state and state.sticks and state.sticks[2]
     if stick and stick.x and (stick.x * stick.x + stick.y * stick.y) >= 0.09 then
@@ -113,10 +120,38 @@ ring:SetAttribute("wc-any-held", [[
         if self:GetAttribute("wc-held-" .. key) then return true end
     end
 ]])
--- forget the keys held (the ring opening or closing)
+-- forget the keys held and taken (the ring opening or closing)
 ring:SetAttribute("wc-forget", [[
     for _, key in ipairs(newtable("PADRSTICKUP", "PADRSTICKDOWN", "PADRSTICKLEFT", "PADRSTICKRIGHT")) do
         self:SetAttribute("wc-held-" .. key, nil)
+    end
+    for _, key in ipairs(newtable("PAD2", "PADLSHOULDER", "PADRSHOULDER")) do
+        self:SetAttribute("wc-took-" .. key, nil)
+    end
+]])
+-- Circle, and on a paged wheel with a second page L1 and R1, are taken from their
+-- bindings only once the pad no longer holds them (asked as the ring shows and every
+-- frame after): a key's release goes to what it is bound to then, so a shoulder held
+-- from the chord that opened the wheel, taken at once, left Blizzard's targeting mode
+-- on with no release to end it.
+for _, key in ipairs({ "PAD2", "PADLSHOULDER", "PADRSHOULDER" }) do
+    local index = C_GamePad.ButtonBindingToIndex(key)
+    ring:SetAttribute("wc-index-" .. key, index and index + 1)
+end
+ring:SetAttribute("wc-take", [[
+    local state = GetGamePadState()
+    local paged = (self:GetAttribute(self:GetAttribute("wc-active") .. "-pages") or 1) > 1
+    local keys = newtable("PAD2", "PADLSHOULDER", "PADRSHOULDER")
+    local buttons = newtable("WCWheelClose", "WCWheelPagePrev", "WCWheelPageNext")
+    for n, key in ipairs(keys) do
+        local index = self:GetAttribute("wc-index-" .. key)
+        if (n == 1 or paged) and not self:GetAttribute("wc-took-" .. key)
+            and not (state and index and state.buttons[index]) then
+            self:SetAttribute("wc-took-" .. key, true)
+            for _, modifier in ipairs(]] .. MODIFIERS_LUA .. [[) do
+                self:SetBindingClick(true, modifier .. key, buttons[n], "LeftButton")
+            end
+        end
     end
 ]])
 
@@ -127,6 +162,7 @@ ring:SetAttribute("wc-show", [[
     self:SetAttribute("wc-sticky", nil)
     self:RunAttribute("wc-forget")
     self:SetAttribute("wc-active", key)
+    self:SetAttribute("wc-page", not self:GetAttribute("wc-forget-page") and self:GetAttribute(key .. "-page") or 1)
     self:Show()
 ]])
 
@@ -259,8 +295,29 @@ SecureHandlerWrapScript(close, "OnClick", close, [[
     return false
 ]])
 
--- While the ring is up it owns Circle and the right stick's directions, whatever
--- modifier the held triggers emulate.
+-- L1 and R1 on a paged wheel: the page before or after, wrapping round; what was
+-- aimed at is let go, and the stick picks again on the new page.
+local FLIP = [[
+    local ring = self:GetFrameRef("ring")
+    if not ring:IsShown() then return false end
+    local key = ring:GetAttribute("wc-active")
+    local pages = ring:GetAttribute(key .. "-pages") or 1
+    local page = ((ring:GetAttribute("wc-page") or 1) - 1 + self:GetAttribute("wc-step")) % pages + 1
+    ring:SetAttribute("wc-page", page)
+    ring:SetAttribute(key .. "-page", page)
+    ring:SetAttribute("wc-sticky", nil)
+    ring:RunAttribute("wc-sample")
+    return false
+]]
+for name, step in pairs({ WCWheelPagePrev = -1, WCWheelPageNext = 1 }) do
+    local flip = SecureButton(name)
+    flip:RegisterForClicks("AnyDown")
+    flip:SetAttribute("wc-step", step)
+    SecureHandlerWrapScript(flip, "OnClick", flip, FLIP)
+end
+
+-- While the ring is up it owns the right stick's directions, whatever modifier the
+-- held triggers emulate, and Circle, L1 and R1 once let go (wc-take).
 SecureHandlerWrapScript(ring, "OnShow", ring, [[
     -- the stick read every frame while up (the sampler above); the manager's
     -- own pace (0.2 s unless another addon changed it) is put back on hide
@@ -270,8 +327,8 @@ SecureHandlerWrapScript(ring, "OnShow", ring, [[
         driver:SetAttribute("updatetime", 0)
     end
     self:GetFrameRef("sampler"):SetAttribute("state-aim", nil)
+    self:RunAttribute("wc-take")
     for _, modifier in ipairs(]] .. MODIFIERS_LUA .. [[) do
-        self:SetBindingClick(true, modifier .. "PAD2", "WCWheelClose", "LeftButton")
         -- the d-pad is left alone: it keeps its bar actions, so another
         -- wheel's button opens that wheel from inside this one
         for _, key in ipairs(newtable("PADRSTICKUP", "PADRSTICKDOWN", "PADRSTICKLEFT", "PADRSTICKRIGHT")) do
@@ -306,10 +363,28 @@ ring:HookScript("OnShow", function()
 end)
 ring:HookScript("OnHide", RestoreAxis)
 
--- the look shows the secure pick itself, never a reading of its own
+-- The page open, as the look draws it: its entries, and the index before its first.
+local shown = { entries = {}, first = 0 }
+local function ShowPage()
+    local key = ring:GetAttribute("wc-active")
+    local wheel = SimpleControllerWheelsDB.wheels[key]
+    local entries = ringData[key] or {}
+    local per = ring:GetAttribute(key .. "-per") or MAX_SLOTS
+    local page = ring:GetAttribute("wc-page") or 1
+    shown.page, shown.first, shown.entries = page, (page - 1) * per, {}
+    for index = 1, per do shown.entries[index] = entries[shown.first + index] end
+    local note = placing and ((placing.take and "Take from " or "Place ") .. placing.label)
+        or (#entries == 0 and "Nothing on this wheel yet")
+    look:Open(note, shown.entries, wheel and wheel.four, placing or (wheel and wheel.names))
+    look:Pages(page, ring:GetAttribute(key .. "-pages") or 1)
+end
+
+-- the look shows the secure pick and page themselves, never a reading of its own
 ring:SetScript("OnUpdate", function()
+    if (ring:GetAttribute("wc-page") or 1) ~= shown.page then ShowPage() end
     local pick = ring:GetAttribute("wc-sticky")
-    if pick ~= look.lit then look:Light(pick, ringData[ring:GetAttribute("wc-active")] or {}) end
+    local lit = pick and pick > shown.first and pick - shown.first or nil
+    if lit ~= look.lit then look:Light(lit, shown.entries) end
 end)
 -- An item slot shows how many are carried, as a bar button does: a stack or a
 -- consumable (its charges counted), never a single thing like the Hearthstone.
@@ -353,12 +428,12 @@ ring:HookScript("OnShow", function()
     local key = ring:GetAttribute("wc-active")
     Counts(ringData[key] or {})
     FormIcons(ringData[key] or {})
-    local wheel = SimpleControllerWheelsDB.wheels[key]
-    local entries = ringData[key] or {}
-    local note = placing and ((placing.take and "Take from " or "Place ") .. placing.label)
-        or (#entries == 0 and "Nothing on this wheel yet")
-    look:Open(note, entries, wheel and wheel.four,
-        placing or (wheel and wheel.names))
+    ShowPage()
+end)
+-- the page it closed on is where it opens next, after a /reload too
+ring:HookScript("OnHide", function()
+    local wheel = SimpleControllerWheelsDB.wheels[ring:GetAttribute("wc-active")]
+    if wheel and wheel.paged then wheel.page = ring:GetAttribute("wc-page") end
 end)
 
 ---------------------------------------------------------------------------
@@ -409,7 +484,7 @@ local RULES = {}
 local QUEST_CLASS = 12
 local function BagUsable(keep)
     local found, seen = {}, {}
-    for bag = 0, 4 do
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
         local count = C_Container.GetContainerNumSlots(bag) or 0
         for index = 1, count do
             local info = C_Container.GetContainerItemInfo(bag, index)
@@ -451,7 +526,7 @@ function RULES.gear()
         end
     end
     for slot = INVSLOT_FIRST_EQUIPPED, INVSLOT_LAST_EQUIPPED do add(GetInventoryItemID("player", slot)) end
-    for bag = 0, 4 do
+    for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
         for index = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, index)
             if info and C_Item.IsEquippableItem(info.itemID) then add(info.itemID) end
@@ -519,7 +594,8 @@ function W.Rebuild(quiet)
     for key, wheel in pairs(SimpleControllerWheelsDB.wheels) do
         OpenButton(key)
         local entries = {}
-        local most = wheel.four and 4 or MAX_SLOTS
+        local per = wheel.four and 4 or MAX_SLOTS
+        local most = wheel.paged and math.huge or per
         local slots, from = Expand(wheel.slots)
         for index, slot in ipairs(slots) do
             local entry, why = Resolve(slot)
@@ -530,20 +606,26 @@ function W.Rebuild(quiet)
                 entry.from = from[index]
                 entries[#entries + 1] = entry
             elseif not quiet and not wheel.four then
-                -- a four-way wheel's slots past four are kept, hidden (Settings.lua)
+                -- an unpaged four-way wheel's slots past four are kept, hidden (Settings.lua)
                 Print(key .. ": skipped a slot, the wheel is full")
             end
         end
         -- while placing, every free position shows itself: the gaps and all
-        -- past the last slot
+        -- past the last slot (on a paged wheel to its last page's end, and a page
+        -- more when that one is full)
         if placing and not placing.take then
             for _, entry in ipairs(entries) do
                 if entry.empty then entry.label, entry.icon = "Add here", 134400 end
             end
-            for _ = #entries + 1, most do entries[#entries + 1] = { label = "Add here", icon = 134400, add = true } end
+            local room = wheel.paged and (math.floor(#entries / per) + 1) * per or per
+            for _ = #entries + 1, room do entries[#entries + 1] = { label = "Add here", icon = 134400, add = true } end
         end
+        local pages = math.max(1, math.ceil(#entries / per))
+        ring:SetAttribute(key .. "-per", per)
+        ring:SetAttribute(key .. "-pages", pages)
+        ring:SetAttribute(key .. "-page", math.min(wheel.paged and wheel.page or 1, pages))
         for index, entry in ipairs(entries) do
-            entry.dx, entry.dy, entry.angle = SimpleControllerRing.Direction(index, wheel.four)
+            entry.dx, entry.dy, entry.angle = SimpleControllerRing.Direction((index - 1) % per + 1, wheel.four)
             ring:SetAttribute(key .. "-dx-" .. index, entry.dx)
             ring:SetAttribute(key .. "-dy-" .. index, entry.dy)
             ring:SetAttribute(key .. "-type-" .. index, entry.type)

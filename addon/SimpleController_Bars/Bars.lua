@@ -225,8 +225,10 @@ local function place(bars, groups, faces)
 			end
 			for _, bar in ipairs({ face.small, face.bar }) do
 				CB.Put(bars, bar, x, y + up, chord)
-				CB.ButtonIcons(bar)
 			end
+			-- prompts on the held bar only, as Blizzard's (ShowHighlight): never on one at
+			-- rest, nor on the editor's greyed copies (one bar for both)
+			if face.bar ~= face.small then CB.ButtonIcons(face.bar) end
 		end
 	end
 	return true
