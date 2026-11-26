@@ -17,7 +17,11 @@ local DO = "WCErrandDo"
 local doButton = CreateFrame("Button", DO, UIParent, "SecureActionButtonTemplate")
 doButton:SetAttribute("type", "macro")
 doButton:RegisterForClicks("AnyDown")
+local shown
+-- the errand whose press this is: its purchase counts toward it first (Errands.lua)
+doButton:HookScript("PreClick", function() WC.Errands.pressing = shown and shown.id end)
 local function setPress(e)
+	shown = e
 	WC.AfterCombat(function() doButton:SetAttribute("macrotext", e and e.press and e.press.macro or nil) end)
 end
 

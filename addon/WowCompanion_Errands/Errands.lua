@@ -36,6 +36,7 @@
 --   quest = { id = n, state = "accepted"|"complete"|"turnedin" }
 --   level = n                                  character level reached
 --   skill = { name = "Skinning", rank = n }    profession or secondary skill rank reached (1: learned)
+--   known = { spell = id }                    that spell or recipe known (a pattern learned: the item is gone)
 --   scanned = { house = "Horde"|"Alliance"|"Neutral", after = time() }  a replicate scan of that house
 --                                             saved after that time, by any character (WowCompanion_Market's scans)
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
@@ -138,6 +139,7 @@ local function holds(kind, c)
 	end
 	if kind == "level" then return UnitLevel("player") >= c end
 	if kind == "skill" then return (skillRank(c.name) or 0) >= c.rank end
+	if kind == "known" then return C_SpellBook.IsSpellKnown(c.spell, Enum.SpellBookSpellBank.Player) end
 	if kind == "scanned" then
 		local s = WC.Market and WC.Market.Latest(c.house)
 		return s ~= nil and s.taken > (c.after or 0)
@@ -152,12 +154,12 @@ local function allHold(done)
 end
 
 -- validating a `done` -----------------------------------------------------------
-local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true, scanned = true }
+local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true, known = true, scanned = true }
 local VISITS = { merchant = true, trainer = true, gossip = true, bank = true, any = true }
 local function num(v) return type(v) == "number" and v == v end
 local function checkDone(done)
 	if type(done) ~= "table" or next(done) == nil then
-		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill, scanned)"
+		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill, known, scanned)"
 	end
 	for kind, c in pairs(done) do
 		if not KINDS[kind] then return "unknown done kind " .. tostring(kind) end
@@ -207,6 +209,8 @@ local function checkDone(done)
 		elseif kind == "skill" then
 			if type(c) ~= "table" or type(c.name) ~= "string" or not num(c.rank) then return "skill needs { name, rank }" end
 			if not isProfession(c.name) then return "skill: " .. c.name .. " is not a profession" end
+		elseif kind == "known" then
+			if type(c) ~= "table" or not num(c.spell) or not C_Spell.GetSpellInfo(c.spell) then return "known needs { spell = id }" end
 		elseif kind == "scanned" then
 			if type(c) ~= "table" or type(c.house) ~= "string" then return "scanned needs { house = \"Horde\"|\"Alliance\"|\"Neutral\", after = time() }" end
 			c.after = c.after or time()
@@ -547,17 +551,29 @@ function E.BoughtOf(c)
 	return n, next
 end
 
--- an item bought by any of our buy presses
+-- an item bought by any of our buy presses, counted once: toward the errand whose
+-- press bought it, the rest toward the others wanting it in list order (two plans'
+-- steps for one item were both ticked by one purchase, 2026-11-26)
 local Bought = WC.Module("ErrandsBought")
 function Bought:Enable()
 	self:On("AH_BOUGHT", function(id, n)
 		if not WowCompanionErrandsDB then return end
+		local list, first = {}, nil
 		for _, e in ipairs(E.List()) do
 			local b = e.done.bought
-			if b and b.items then
-				if tContains(b.items, id) then b.got[id] = true end
-			elseif b and b.item == id then
-				b.got = (b.got or 0) + n
+			if b and (b.item == id or (b.items and tContains(b.items, id))) then
+				if e.id == E.pressing then first = e else list[#list + 1] = e end
+			end
+		end
+		if first then table.insert(list, 1, first) end
+		for _, e in ipairs(list) do
+			if n <= 0 then break end
+			local b = e.done.bought
+			if b.items then
+				if not b.got[id] then b.got[id] = true; n = n - 1 end
+			else
+				local take = math.min(n, b.count - (b.got or 0))
+				if take > 0 then b.got = (b.got or 0) + take; n = n - take end
 			end
 		end
 		sweep()
