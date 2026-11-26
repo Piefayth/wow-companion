@@ -12,7 +12,7 @@
 -- "Square"; secure: protected, for a bar of play whose secure press moves it (a copy
 -- in an editor is plain, so it shows and moves in a fight).
 -- button:SetAction(slot), button:SetExpanded(on) (Blizzard's two sizes), and the art
--- the bars use: icon, SlotArt, PushedTexture, Count.
+-- the bars use: icon, SlotArt, PushedTexture, Count, Name.
 local _, SC = ...
 
 local SHAPES = {
@@ -72,6 +72,11 @@ local function tint(button)
 	if color then button.icon:SetVertexColor(color[1], color[2], color[3]) else button.icon:SetVertexColor(1, 1, 1) end
 end
 
+-- cooldown numbers follow the game's own option, as Blizzard's buttons do
+local function numbers(button)
+	button.cooldown:SetHideCountdownNumbers(not C_CVar.GetCVarBool("countdownForCooldowns"))
+end
+
 local function cooldowns(button)
 	local slot = button.slot
 	if not (slot and C_ActionBar.HasAction(slot)) then
@@ -97,6 +102,8 @@ local function refresh(button)
 	button.SlotArt:SetAtlas(emptyArt(button.place))
 	button.SlotArt:SetShown(not has)
 	button.Count:SetText(has and C_ActionBar.GetActionDisplayCount(slot, 9999) or "")
+	-- a macro's name, as Blizzard's buttons show it (UpdateAction, ActionButton.lua)
+	button.Name:SetText(has and C_ActionBar.UsesActionText(slot) and C_ActionBar.GetActionText(slot) or "")
 	button:SetChecked(has and (C_ActionBar.IsCurrentAction(slot) or C_ActionBar.IsAutoRepeatAction(slot)) or false)
 	tint(button)
 	cooldowns(button)
@@ -210,8 +217,8 @@ function SC.ActionButton(parent, shape, secure)
 	button.PushedTexture:SetDrawLayer("OVERLAY")
 	if button.Border then button.Border:SetAtlas(art.border) button.Border:Hide() end
 	if button.HotKey then button.HotKey:Hide() end
-	if button.Name then button.Name:Hide() end
 	button.cooldown:SetSwipeTexture(art.mask == "CircleMask" and "Interface\\CharacterFrame\\TempPortraitAlphaMask" or "Interface\\Buttons\\WHITE8X8")
+	numbers(button)
 	button:SetExpanded(false)
 	all[button] = true
 	return button
@@ -334,6 +341,7 @@ local handlers = {
 	SPELLS_CHANGED = function() each(refresh) end,
 	BAG_UPDATE_DELAYED = function() each(refresh) end,
 	PLAYER_TARGET_CHANGED = function() each(tint) end,
+	CVAR_UPDATE = function(name) if name == "countdownForCooldowns" then each(numbers) end end,
 }
 for event in pairs(handlers) do events:RegisterEvent(event) end
 -- another controller's symbols on the empty face slots

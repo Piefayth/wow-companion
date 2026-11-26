@@ -11,7 +11,7 @@ a shoulder's bar stays hidden after the other is let go until it is pressed agai
      every set of shoulders and triggers held, in every order and with letting
      go, each of the eight keys' secure snippet (run against mock frames and a
      mock pad state) casts the chord whose buttons are exactly those held, or
-     passes the press to Blizzard's targeting bar when there is none; its
+     passes the press to Blizzard's active bar when there is none; its
      release lets go of the look it pressed. The bars shown agree (the core's
      Exact while the targeting bar is up).
   1b. the player's own chords (a paddle, alone or with shoulders and triggers): the
@@ -106,7 +106,11 @@ return function(src, pad, attrs, refs, macroSlots)
     local log = {}
     local made = {}
     for k, r in pairs(refs) do
-        made[k] = { RunAttribute = function(_, attr, i) log[#log + 1] = r.watch .. ":" .. attr .. ":" .. i end }
+        if r.watch then
+            made[k] = { RunAttribute = function(_, attr, i) log[#log + 1] = r.watch .. ":" .. attr .. ":" .. i end }
+        else
+            made[k] = { IsVisible = function() return true end, GetFrameLevel = function() return r.level end }
+        end
     end
     local me = {
         GetAttribute = function(_, k) return attrs[k] end,
@@ -128,7 +132,11 @@ def build_fire(all_on, i, game, slots, macros, passing):
     """One group's key-i button, its attributes and refs as Bars.lua sets them, picking
     among every chord on: returns click(down) -> (result, log) and its attributes."""
     keys = lua_list(SC.ChordKeys(lua.table_from(all_on)))
-    attrs, refs = {"cb-pass": passing}, {}
+    # a shoulder's: one of Blizzard's bars, the active one; the player's own: none
+    attrs, refs = {}, {}
+    if passing:
+        attrs["cb-pass1"] = passing
+        refs["bar1"] = lua.table_from({"level": CB.ACTIVE_LEVEL})
     for k, key in enumerate(keys, 1):
         attrs["cb-index%d" % k] = INDEX[key]
     for n, chord in enumerate(all_on, 1):
@@ -141,7 +149,7 @@ def build_fire(all_on, i, game, slots, macros, passing):
             attrs["cb-macro%d" % n] = "macro:" + chord.setting
     attrs = lua.table_from(attrs)
     macro_slots = lua.table_from({slot: True for slot in macros.get("slots", ())})
-    click = HARNESS(CB.FireSnippet(i, len(all_on), len(keys)), game.pad(), attrs, lua.table_from(refs), macro_slots)
+    click = HARNESS(CB.FireSnippet(i, len(all_on), len(keys), 1 if passing else 0), game.pad(), attrs, lua.table_from(refs), macro_slots)
 
     def run(down):
         result, log = click(down)
