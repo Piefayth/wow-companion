@@ -3,10 +3,11 @@
 -- An item posts when the bags' verdict is auction (WC.BagsEval.Verdict: never
 -- junk, keep, an upgrade, or held for a quest in the log) and it passes
 -- WC.BagsEval.Worth; at the house, one whose deposit it will not name stays.
--- WCAuctionPost()
--- posts the plan's first, one a press: PostItem/PostCommodity need a hardware
--- press, so its callers are a /run macro the player presses and the Auction
--- tab's secure Post button. Posted at the scanned price (the price
+-- WCAuctionPost(key) posts one kind (nil: the plan's first worth posting), one
+-- a press: PostItem/PostCommodity need a hardware press, so its callers are a
+-- /run macro the player presses and the Auction tab's secure Post button (the
+-- item the player is looking at, advised or not). Only what the house cannot
+-- take (blocked) is refused. Posted at the scanned price (the price
 -- capability), for the length WC.AuctionLength picks.
 --
 -- A kind is one exact version (price.kind: gear of another suffix is another
@@ -86,12 +87,13 @@ end
 -- rule (worth), then the rest, each group by value: { key (the kind), id, link, name, bag, slot, q
 -- (what one post lists), copies, p, v (each), commodity, length, lengthWhy (nil
 -- at the settings page's), deposit (the whole post's, at the house; else nil),
--- post, why (when not posted), worth (the rule passes) }
+-- post (advised), why (when not), blocked (why the house cannot take it now),
+-- worth (the rule passes) }
 function WC.AuctionPlan()
 	local price = WC.Use("price")
 	if not (price and WC.Has("price", "auction")) then return {}, "No auction prices: Auctionator is needed, with a scan." end
 	local up, byKey, plan = listed(price), {}, {}
-	for bag = 0, 4 do
+	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			local loc = info and not info.isBound and ItemLocation:CreateFromBagAndSlot(bag, slot)
@@ -138,16 +140,17 @@ function WC.AuctionPlan()
 		e.length, e.lengthWhy = WC.AuctionLength.For(e, open and depositFor or nil)
 		if open then e.deposit = depositFor(e.length) end
 		e.worth = E.Worth(e.p, e.v, e.q)
-		if verdict ~= "auction" then
-			e.why = whyNot(verdict, reason, e.p, e.v)
-		elseif failed[e.key] then
-			e.why = "the house refused it this visit"
+		if failed[e.key] then
+			e.blocked = "the house refused it this visit"
 		elseif not e.commodity and (up[e.key] or up[e.id]) then
-			e.why = "one is already listed"
-		elseif not e.worth then
-			e.why = whyNot(verdict, reason, e.p, e.v)
+			e.blocked = "one is already listed"
 		elseif open and not e.deposit then
-			e.why = "the house names no deposit for it"
+			e.blocked = "the house names no deposit for it"
+		end
+		if e.blocked then
+			e.why = e.blocked
+		elseif verdict ~= "auction" or not e.worth then
+			e.why = whyNot(verdict, reason, e.p, e.v)
 		else
 			e.post = true
 		end
@@ -160,7 +163,7 @@ function WC.AuctionPlan()
 	return plan
 end
 
-function WCAuctionPost()
+function WCAuctionPost(key)
 	if not open then return WC.Say("Open the auction house first.") end
 	if pending and GetTime() - pending.at > 5 then
 		WC.Say(("No answer for %s; check your auctions."):format(pending.link))
@@ -169,8 +172,12 @@ function WCAuctionPost()
 	if pending then return WC.Say(("Still posting %s: press again in a moment."):format(pending.link)) end
 	local plan, why = WC.AuctionPlan()
 	if why then return WC.Say(why) end
-	local e = plan[1]
-	if not (e and e.post) then return WC.Say("Nothing left worth posting.") end
+	local e
+	for _, x in ipairs(plan) do
+		if key == nil and x.post or key ~= nil and x.key == key then e = x break end
+	end
+	if not e then return WC.Say(key == nil and "Nothing left worth posting." or "That item is no longer in your bags.") end
+	if e.blocked then return WC.Say(("%s: %s."):format(e.link, e.blocked)) end
 	local loc = ItemLocation:CreateFromBagAndSlot(e.bag, e.slot)
 	local warn
 	if e.commodity then

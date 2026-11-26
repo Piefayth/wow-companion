@@ -25,6 +25,7 @@ Export.lua
 FocusLog.lua
 ItemView.lua
 AuctionSearch.lua
+Stats.lua
 PriceChart.lua
 PricesTab.lua
 LinkCatcher.lua

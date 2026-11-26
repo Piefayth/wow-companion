@@ -817,7 +817,7 @@ local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", WowCompanion_St
 -- cursor for it); pressed, its face and word sink; unavailable, greyed. The art
 -- is 160 x 36 with the 128 x 28 body in its middle, cut in three so the ends
 -- keep their cuts and the middle stretches. A name and template make it from
--- those (S.MacroButton, the Auction tab's Post and the Prices tab's Buy).
+-- those (S.MacroButton, the Prices tab's Buy).
 local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
 local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
 function WowCompanion_Style.Button(parent, name, template)

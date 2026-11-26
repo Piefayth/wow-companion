@@ -1,6 +1,16 @@
 -- The Prices tab in the Companion window: an item's price history and what to
 -- do about it, from the replicate scans of the player's faction's house
 -- ("home") and the neutral one (WC.Market, Market.lua).
+-- First, what is moving at home: the last DAY against the days before it,
+-- each a test (Stats.lua) on sales, where a sale is a price a scan saw units
+-- leave at (one buyer taking twenty is one sale, not twenty):
+--   Selling more: the rate of sales up. Rising, Falling: the prices they left
+--     at up or down. Each shown only when kept by Benjamini-Hochberg at a false
+--     discovery rate of Q over every item tested (of a list of ten, about one
+--     may still be chance), most certain first.
+--   Drying up (untested: a count, not a sample): the stock now at most DRY of
+--     the scan before, still selling; by the units gone.
+--   Every sale an estimate: units gone were bought or cancelled.
 --   Between houses: listings at one house under what the other's proven price
 --     nets after that house's cut (WC.Market.Cut), both ways, as many as sell
 --     there in SELL_DAYS.
@@ -10,8 +20,9 @@
 -- the normal price, with at least WC.Market.MIN_DAYS covered and the typical
 -- price of the units seen leaving at that price or above. Less history than that is no deal.
 --   In your bags: what the player holds that has history, to chart.
--- A list page: each kind its section, its best SHOWN as rows, the heading
--- counting the rest; beside them the chosen one's chart (PriceChart.lua) and
+-- A row of views along the top, one a kind (the d-pad's left and right), each a
+-- list page: its best SHOWN as rows, the heading counting the rest; beside them
+-- the chosen one's chart (PriceChart.lua) and
 -- numbers; at the foot Buy (secure: buying needs the player's press,
 -- WCPriceBuy). New scans are taken up as Market saves them (MARKET_SCAN).
 if not (WC.Companion and WC.Companion.AddTab) then return end
@@ -20,18 +31,26 @@ local S = WC.Style
 local M = WC.Module("PricesTab")
 local LIST, HEAD = 250, 30
 local MIN = 10 -- copper a deal must make per item to be listed
-local SHOWN = 40 -- rows a section draws
+local SHOWN = 40 -- rows a view draws
 local SELL_DAYS = 3 -- buy no more than sells in this many days
 local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, math.floor(c))) end
+local DAY = 86400
+local Q, DRY, FEW = 0.1, 0.5, 3 -- FEW: the stock before that drying is measured from
 local KINDS = {
-	{ key = "houses", title = "Between houses" },
-	{ key = "spike", title = "Spiked, not deals" },
-	{ key = "bags", title = "In your bags" },
+	{ key = "selling", view = "Selling", title = "Selling more than usual" },
+	{ key = "rising", view = "Rising", title = "Going up" },
+	{ key = "falling", view = "Falling", title = "Going down" },
+	{ key = "drying", view = "Drying", title = "Stock drying up" },
+	{ key = "houses", view = "Houses", title = "Between houses" },
+	{ key = "spike", view = "Spikes", title = "Spiked, not deals" },
+	{ key = "bags", view = "Bags", title = "In your bags" },
 }
+local views, view, picked, chosenRow = nil, 1, {}, nil -- the row of views, the one shown, each one's chosen
 local page, list, content, detail, rows
 local sections, byKey, chosen = {}, {}, nil
 local thin = 0 -- items judged that had too little history
 local home, neutral -- the scans read
+local span -- the home house's times split for trends: { newest, from (the last day starts after it), first, prev (the scan before the newest) }, nil with too few scans
 local function clearSections() for _, k in ipairs(KINDS) do sections[k.key] = {} end end
 clearSections()
 
@@ -113,7 +132,94 @@ local function capped(tiers, ev)
 	return out, n, cost
 end
 
+local function stock(scan, id)
+	local _, _, all = listings(scan, id)
+	return all or 0
+end
+
+-- the middle of { [price] = sales }, the lower one
+local function middle(at, n)
+	local prices, run = {}, 0
+	for each in pairs(at) do prices[#prices + 1] = each end
+	table.sort(prices)
+	for _, each in ipairs(prices) do
+		run = run + at[each]
+		if run * 2 >= n then return each end
+	end
+end
+
+-- the trends' candidates, each with its p, kept until every item is tested
+local tests, tried, settled = {}, {}, false
+local function clearTests()
+	tests, tried, settled = { selling = {}, rising = {}, falling = {} }, { selling = 0, rising = 0, falling = 0 }, false
+end
+clearTests()
+
+-- what moved at home in the last day, against the days before
+local function trends(id)
+	local h = home.house
+	local now = { sales = 0, units = 0, at = {} }
+	local before = { sales = 0, units = 0, at = {} }
+	local listed = false
+	for _, r in ipairs(WC.Market.Series(h, id)) do
+		local side = r.taken > span.from and now or r.taken > span.first and before or nil
+		if r.taken <= span.from and r.low > 0 then listed = true end
+		-- the first scan's sales were before the span began
+		if side then
+			for each, units in pairs(r.left) do
+				side.sales, side.units = side.sales + 1, side.units + units
+				side.at[each] = (side.at[each] or 0) + 1
+			end
+		end
+	end
+	if not listed then return end
+	local nowTime, beforeTime = span.newest - span.from, span.from - span.first
+	local t = { id = id, house = h, taken = home.taken, nowGone = now.units, nowSales = now.sales,
+		nowRate = now.units / nowTime * DAY, thenRate = before.units / beforeTime * DAY,
+		now = now.sales > 0 and middle(now.at, now.sales) or nil,
+		before = before.sales > 0 and middle(before.at, before.sales) or nil }
+	local function entry(kind)
+		local e = {}
+		for k, v in pairs(t) do e[k] = v end
+		e.kind, e.key = kind, kind .. ":" .. id
+		return e
+	end
+	local function candidate(kind, p)
+		tried[kind] = tried[kind] + 1
+		local e = entry(kind)
+		e.p = p
+		tests[kind][#tests[kind] + 1] = e
+	end
+	if now.sales + before.sales > 0 then
+		candidate("selling", WC.Stats.Rate(now.sales, nowTime, before.sales, beforeTime))
+	end
+	if now.sales > 0 and before.sales > 0 then
+		candidate("rising", WC.Stats.Shift(now.at, before.at))
+		candidate("falling", WC.Stats.Shift(before.at, now.at))
+	end
+	if span.prev and now.units > 0 then
+		local was, is = stock(span.prev, id), stock(home, id)
+		if was >= FEW and is <= was * DRY then
+			local e = entry("drying")
+			e.was, e.is, e.gain = was, is, now.units
+			add(e)
+		end
+	end
+end
+
+-- every item tested: the trends kept, most certain first
+local function settle()
+	settled = true
+	for kind, list in pairs(tests) do
+		for _, e in ipairs(WC.Stats.Discoveries(list, math.max(1, tried[kind]), Q)) do
+			e.gain = -e.p
+			add(e)
+		end
+	end
+end
+
 local function judge(id)
+	if span then trends(id) end
 	local here, hereLow = listings(home, id)
 	local there, thereLow = listings(neutral, id)
 	if not (here and there) then return end
@@ -160,7 +266,10 @@ local function step()
 		todo[#todo] = nil
 		judge(id)
 	end
-	if #todo == 0 then dirty = true end
+	if #todo == 0 then
+		if span and not settled then settle() end
+		dirty = true
+	end
 end
 
 -- the progress bar, kept by the worker every frame it runs (cheap: a value
@@ -197,7 +306,7 @@ local function readBags()
 	for _, e in ipairs(sections.bags) do byKey[e.key] = nil end
 	sections.bags = {}
 	local held = {}
-	for bag = 0, 4 do
+	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			if info then held[info.itemID] = (held[info.itemID] or 0) + info.stackCount end
@@ -231,13 +340,26 @@ local function check()
 		draw()
 		return
 	end
-	home, neutral = h, n
+	home, neutral, span = h, n, nil
 	clearSections()
+	clearTests()
 	byKey, todo, thin = {}, {}, 0
 	readBags()
-	if h and n then
-		for id in pairs(h.items) do
-			if n.items[id] then todo[#todo + 1] = id end
+	if h then
+		local times, scans = WC.Market.Times(h.house), WC.Market.Scans(h.house)
+		local newest, at = times[#times], #times
+		while at > 1 and times[at] > newest - DAY do at = at - 1 end
+		-- a scan before the last day, and one before that to measure from
+		if at > 1 and times[at] <= newest - DAY then
+			span = { newest = newest, from = times[at], first = times[1],
+				prev = #scans > 1 and scans[#scans - 1] or nil }
+		end
+		local seen = {}
+		local hist = WowCompanionMarketDB.history and WowCompanionMarketDB.history[h.house]
+		for _, from in ipairs({ h.items, span and hist and hist.items or {} }) do
+			for id in pairs(from) do
+				if not seen[id] then seen[id] = true todo[#todo + 1] = id end
+			end
 		end
 	end
 	total = #todo
@@ -286,6 +408,7 @@ events:SetScript("OnEvent", function(_, ev, _, paid)
 	elseif ev == "COMMODITY_PRICE_UNAVAILABLE" then
 		tierDone(e, ("%s x%d: not that many listed any more, not bought."):format(name, t.n))
 	elseif ev == "COMMODITY_PURCHASE_SUCCEEDED" then
+		WC.Send("AH_BOUGHT", e.id, t.n)
 		tierDone(e, ("Bought %s x%d for %s; it comes by mail."):format(name, t.n, money(buying.total or 0)))
 	elseif ev == "COMMODITY_PURCHASE_FAILED" then
 		tierDone(e, ("Buying %s x%d failed; skipped."):format(name, t.n))
@@ -324,22 +447,31 @@ end
 local function choose(key)
 	if chosen == key then return end
 	chosen = key
-	for _, b in ipairs(rows.rows) do b:SetChosen(b.entry ~= nil and b.entry.key == key) end
+	for _, b in ipairs(rows.rows) do
+		b:SetChosen(b.entry ~= nil and b.entry.key == key)
+		if b.entry and b.entry.key == key then chosenRow = b end
+	end
 	drawDetail()
 end
 
-local heads = {} -- per kind { title, note }: its heading in the list, the note when it is empty
-local HEAD_H, NOTE_GAP = 24, 6
+local note -- what an empty view says
 local FACTS = 5
+local function setView(i)
+	picked[view] = chosen
+	view = (i - 1) % #KINDS + 1
+	chosen = picked[view]
+	draw()
+end
+
 local function build(p)
-	local parts = S.ListPage(p, LIST, HEAD, function() draw() end)
+	local names = {}
+	for i, k in ipairs(KINDS) do names[i] = k.view end
+	views = WC.Window.Views(p, names, setView)
+	local parts = S.ListPage(views.body, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
 	rows = S.List(content, function(e) choose(e.key) end)
-	for _, k in ipairs(KINDS) do
-		local h = { title = S.Font(content, "GameFontNormal", S.LABEL), note = S.Font(content, "GameFontHighlightSmall", S.DIM) }
-		h.title:SetWordWrap(false)
-		heads[k.key] = h
-	end
+	note = S.Font(content, "GameFontHighlightSmall", S.DIM)
+	note:SetPoint("TOPLEFT", 14, -6)
 
 	S.DetailHead(detail)
 	S.DetailFacts(detail, FACTS, function(label, i, value)
@@ -406,9 +538,16 @@ local function nextTier(e)
 	return S.GREY .. "every price tried|r"
 end
 
--- what a section says when it is empty
+-- what a view says when it is empty
 local function emptyNote(kind, left)
-	if why then return kind == "houses" and why or "" end
+	if why then return why end
+	if kind == "selling" or kind == "rising" or kind == "falling" or kind == "drying" then
+		if not home then return "Needs a scan of the " .. UnitFactionGroup("player") .. " house." end
+		if not span then return "Needs scans of the " .. home.house .. " house more than a day apart." end
+		if left > 0 then return "Nothing yet; still checking." end
+		if kind == "drying" then return "Nothing drying up on the newest scan." end
+		return ("Nothing certain enough among %s items tested."):format(BreakUpLargeNumbers(tried[kind] or 0))
+	end
 	if kind == "spike" then return "None on the newest scans." end
 	if kind == "bags" then return "Nothing in your bags has price history." end
 	if not neutral then return "Needs a replicate scan at a neutral house (Booty Bay, Gadgetzan, Everlook)." end
@@ -420,11 +559,26 @@ local function emptyNote(kind, left)
 	return "Nothing worth moving on the newest scans."
 end
 
+-- how sure a trend is: 1 - p, as the player reads it
+local function sure(p)
+	return S.GOOD .. (p < 0.001 and ">99.9%" or ("%.1f%%"):format((1 - p) * 100)) .. " sure|r"
+end
+
 local function rowLines(e)
 	named(e)
 	local name = e.name or ("item " .. e.id)
 	if e.kind == "houses" then
 		return name, S.GOOD .. "+" .. money(e.gain) .. "|r" .. S.GREY .. (" for %d, %s to %s|r"):format(e.n, e.house, e.to)
+	end
+	if e.kind == "selling" then
+		return name, sure(e.p) .. S.GREY .. ("  %d sold in a day, %.1f a day before"):format(e.nowGone, e.thenRate) .. "|r"
+	end
+	if e.kind == "rising" or e.kind == "falling" then
+		local pct = math.floor((e.now / e.before - 1) * 100 + 0.5)
+		return name, sure(e.p) .. "  " .. (pct > 0 and "+" or "") .. pct .. "%" .. S.GREY .. "  sold at " .. money(e.now) .. ", was " .. money(e.before) .. "|r"
+	end
+	if e.kind == "drying" then
+		return name, S.GREY .. ("%d listed, %d the scan before"):format(e.is, e.was) .. "|r"
 	end
 	if e.kind == "bags" then
 		return name, S.GREY .. ("x%d, normal "):format(e.count) .. money((e.ev or e.other).normal) .. "|r"
@@ -435,62 +589,40 @@ end
 draw = function()
 	lastDraw, dirty = GetTime(), false
 	if not (page and page:IsVisible()) then return end
-	local left = #todo
-	local count = 0
-	for _, k in ipairs(KINDS) do
-		local sec = sections[k.key]
-		count = count + #sec
-		if unsorted then
-			table.sort(sec, function(a, b)
+	views:Paint(view)
+	if unsorted then
+		for _, k in ipairs(KINDS) do
+			table.sort(sections[k.key], function(a, b)
 				if a.gain ~= b.gain then return a.gain > b.gain end
 				return a.key < b.key
 			end)
 		end
+		unsorted = false
 	end
-	unsorted = false
-	local head = ("Prices  %s%d|r"):format(S.GREY, count)
+	local k, left = KINDS[view], #todo
+	local sec = sections[k.key]
+	local head = k.title .. S.GREY .. "  " .. (#sec > SHOWN
+		and ("best %d of %s"):format(SHOWN, BreakUpLargeNumbers(#sec)) or #sec) .. "|r"
 	if left > 0 then head = head .. ("  %s%d to check|r"):format(S.GREY, left) end
 	list.header:SetText(head)
-
-	-- the rows, section by section, each section's heading in the room above
-	-- its first row (an empty section's heading and note add to the next's)
 	local found = chosen and byKey[chosen]
-	if not found then
-		for _, k in ipairs(KINDS) do found = found or sections[k.key][1] end
+	if not (found and found.kind == k.key) then found = sec[1] end
+	chosen, chosenRow = found and found.key, nil
+	note:SetShown(#sec == 0)
+	if #sec == 0 then
+		note:SetWidth(math.max(1, content:GetWidth() - 28))
+		note:SetText(emptyNote(k.key, left))
 	end
-	chosen = found and found.key
-	local i, room, pending, prevRow = 0, {}, 0, nil
-	local w = math.max(1, content:GetWidth() - 22)
-	for _, k in ipairs(KINDS) do
-		local sec, h = sections[k.key], heads[k.key]
-		local showing = math.min(#sec, SHOWN)
-		h.title:SetText(k.title .. S.GREY .. "  " .. (#sec > SHOWN
-			and ("best %d of %s"):format(SHOWN, BreakUpLargeNumbers(#sec)) or #sec) .. "|r")
-		h.title:ClearAllPoints()
-		if prevRow then h.title:SetPoint("TOPLEFT", prevRow, "BOTTOMLEFT", 14, -NOTE_GAP - pending)
-		else h.title:SetPoint("TOPLEFT", content, "TOPLEFT", 14, -NOTE_GAP - pending) end
-		pending = pending + HEAD_H
-		h.note:SetShown(#sec == 0)
-		if #sec == 0 then
-			h.note:SetWidth(w)
-			h.note:SetText(emptyNote(k.key, left))
-			h.note:ClearAllPoints()
-			h.note:SetPoint("TOPLEFT", h.title, "BOTTOMLEFT", 0, -4)
-			pending = pending + h.note:GetStringHeight() + 10
-		end
-		for j = 1, showing do
-			local e = sec[j]
-			i = i + 1
-			local b = rows:Row(i)
-			b.entry = e
-			b:SetLines(rowLines(e))
-			b:SetChosen(e == found)
-			room[i] = pending
-			pending = 0
-			prevRow = b
-		end
+	local showing = math.min(#sec, SHOWN)
+	for i = 1, showing do
+		local e = sec[i]
+		local b = rows:Row(i)
+		b.entry = e
+		b:SetLines(rowLines(e))
+		b:SetChosen(e == found)
+		if e == found then chosenRow = b end
 	end
-	content:SetHeight(math.max(1, -rows:Lay(i, 0, 2, room) + pending))
+	content:SetHeight(math.max(1, -rows:Lay(showing, 0, 2)))
 	drawDetail()
 end
 
@@ -515,6 +647,15 @@ drawDetail = function()
 		detail:Fact(3, "Sells for", money(e.sells) .. S.GREY .. ("  each; nets %s after %d%%|r"):format(money(e.net), percent(e.to)))
 		detail:Fact(4, "History", history(e.ev))
 		detail:Fact(5, "You make", S.GOOD .. money(e.gain) .. "|r" .. S.GREY .. ("  if these sell, about %d days' sales|r"):format(SELL_DAYS))
+	elseif e.kind == "selling" or e.kind == "rising" or e.kind == "falling" or e.kind == "drying" then
+		detail.state:SetText(S.GREY .. ("%s house, the last day against the %.1f days before; scanned %s. Estimates: units gone were bought or cancelled.|r")
+			:format(e.house, (span.from - span.first) / DAY, ago(e.taken)))
+		detail:Fact(1, "Sold", S.WHITE .. e.nowGone .. "|r" .. S.GREY .. (" units in %d sales in the last day; %.1f units a day before|r"):format(e.nowSales, e.thenRate))
+		detail:Fact(2, "Sold at", (e.now and money(e.now) or "nothing") .. S.GREY .. "  now (the middle sale), " .. "|r"
+			.. (e.before and money(e.before) or "nothing") .. S.GREY .. " before|r")
+		if e.was then detail:Fact(3, "Stock", S.WHITE .. e.is .. "|r" .. S.GREY .. (" listed; %d the scan before|r"):format(e.was)) end
+		local ev = WC.Market.Evidence(e.house, e.id)
+		if ev then detail:Fact(e.was and 4 or 3, "History", history(ev)) end
 	elseif e.kind == "spike" then
 		detail.state:SetText(S.GREY .. ("%s is far over normal: no deal from %s; scanned %s|r"):format(e.to, e.house, ago(e.taken)))
 		detail:Fact(1, "Now", money(e.now) .. S.GREY .. "  the lowest at " .. e.to .. "|r")
@@ -550,5 +691,9 @@ end
 WC.Companion.AddTab("Prices", function(p)
 	page = p
 	build(p) -- while hidden, where making frames costs the cursor nothing
+	p.pad = {
+		step = function(dir) setView(view + dir) end,
+		first = function() return chosenRow end,
+	}
 	p:HookScript("OnShow", function() check() end)
 end)
