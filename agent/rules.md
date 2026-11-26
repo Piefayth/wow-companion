@@ -88,15 +88,32 @@ Other things of ours agent code can call (all globals):
   only one city's has a recipe) is its point; an item's source, an NPC or a quest giver from
   `Polestar.Codex`. Only an errand with no place in the world (a level) goes
   without. Also
-  `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place})`, `.List()`; the export's
+  A deadline is `due={from=time(),to=time()}`: the tracker draws it as a draining
+  bar with its clock time, never minutes (they read as travel time).
+  `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place,due})` (due=false clears), `.List()`; the export's
   `== errands ==` lists them.
   **A plan the player walks through is errands, not a string of offers**: each step one
   errand with `plan='<name>'`, `step=n`, and, where the step is a press, `press={label=,
   macro=}`. The Errands tab shows the plan in order, and Square there does the chosen
   step's press (as many times as it takes) until the step completes; nothing is lost
-  on a reload. A step bought at the auction house: `done={bought={item=id,count=n}}`
-  (done when the house confirms it, before the mail comes) and
+  on a reload. Square on a step with no press (the menu's Follow plan otherwise) aims
+  the arrow there and on to each next open step as one completes (`WC.Errands.Aim(e)`). A step bought at the auction house: `done={bought={item=id,count=n}}`
+  (done when the house confirms it, before the mail comes); a `WCAHBuyEach` list step: `done={bought={items={id,...}}}`, done when each is bought or held (its list, never its last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in the bags) with `press={label='Take mail', macro='/run WCMailTake(<errand id>)'}` (MailTake.lua: at an open mailbox, one of each not carried, nothing else) and
   `press={label='Buy 20 Heavy Leather', macro='/run WCAHBuy(4234, 20)'}`. Pins go through `WC.Use('pins').set(layer, points)`.
+  **Stops that may be done in any order are never ordered by you** (the writ turn-ins,
+  2026-11-25: a guessed order sent the player through Booty Bay without its turn-in):
+  add them as one plan, then `WC.Errands.Route(plan)` (Route.lua) orders it by
+  Polestar's travel times, exactly, from where the player is to the questing guide's
+  next place, aims the first stop, and orders it again from where they stand after
+  each step completes; `WC.Errands.RouteText(plan)` (read through the strip) is each
+  leg's minutes and the total, to tell them. Steps that depend on each other (buy,
+  then hand in) are a plan of their own, in written order, before the routed one.
+  **Before choosing what to do (which writs, which quests), weigh where each one sends
+  the player**: price alone is not a plan. Score candidates by gold plus minutes at a
+  rate per hour you state, the minutes from `WC.Errands.Route` over them and the guide's
+  next places, and buy no more than the target needs (the writ audit, 2026-11-25). The route weighs every jump the character has
+  (nav.jumps: the Hearthstone, class teleports, a mage's cities) on every leg, waiting
+  out a cooldown where that is still faster (RouteText says where to jump).
 - **A place by name, title or role is one call** ("take me to the riding trainer",
   the bank, a weapon master, where a quest starts): `WC.Use('nav').find{ name=,
   title=, role=, zone=, kind='npc'|'object'|'quest' }` in a `lua` step read back
@@ -154,7 +171,7 @@ you cannot see the bags.
 Crafting plans: before recommending a recipe, read what it needs from the game, not a guide: `C_TradeSkillUI.GetRecipeSchematic(id, false)` (reagents) and `C_TradeSkillUI.GetRecipeRequirements(id)` (a station such as Forever's Tanning Rack, which no town has: only a camp). Recipe ids come from `C_TradeSkillUI.GetFilteredRecipeIDs()`. Colours too: `GetRecipeInfo(id).relativeDifficulty` is right only for learned recipes (0 for every unlearned one); `maxTrivialLevel` (grey) is right for all. Forever moved trainer requirements, so a site's colour numbers are only trusted when its grey matches `maxTrivialLevel` (SeeMeta's trainer triples are yellow/green/grey) (2026-11-17). A plan that sends the player to buy for a craft they cannot make is worse than none (2026-11-15). Count materials in the bags (`C_Item.GetItemCount(id)`) apart from the bank (`GetItemCount(id, true)` adds it), and name what must come out of the bank (2026-11-19).
 **Before any profession plan, read `agent/profession-plans.md`** (the mistakes already made). **Where a recipe comes from is in the game, never asked of the player and never guessed** (2026-11-24, 2026-11-25). Two kinds of fact, two sources:
 - **What the client holds: `python -I tools/gamedata.py`** (the game's own tables for this exact build, from wago.tools, cached): `recipe <spell|name>` gives the reagents, colour ranks, what it makes and **the item that teaches it, with its skill need and bind, or that no item does**; `item <id|name>` what an item teaches or casts; `table <Table> col=value` any table. Read it first, always: it is the truth, and it is complete.
-- **What only the server knows (who trains, sells or drops it):** what was seen. `Polestar.Codex.Item(patternID).sources` (vendor, drop, world drop; recordings), `WowCompanionAgentDB.trainers[npcID]` (the TrainerLog module: every trainer the player opened, what it listed), the auction scans (a bindless pattern listed there is bought there), Wowhead's Forever data where it reads. `status=nosource` means only that nothing was recorded, **never that a trainer teaches it**. A craft no item teaches is a trainer's, but which trainer is known only from the TrainerLog or a page that lists it: when none has, say it is not known and how to learn it (open a trainer of the right rank), never name one.
+- **What only the server knows (who trains, sells or drops it):** what was seen. `Polestar.Codex.Item(patternID).sources` (vendor, drop, world drop; recordings), `WowCompanionAgentDB.trainers[npcID]` (the TrainerLog module: every trainer the player opened, what it listed), `WowCompanionAgentDB.vendors[npcID]` (the VendorLog module: every vendor opened, each item's gold price, extended costs such as Merchant's Favor, stock and "Requires" lines), the auction scans (a bindless pattern listed there is bought there), Wowhead's Forever data where it reads. `status=nosource` means only that nothing was recorded, **never that a trainer teaches it**. A craft no item teaches is a trainer's, but which trainer is known only from the TrainerLog or a page that lists it: when none has, say it is not known and how to learn it (open a trainer of the right rank), never name one.
 `Codex.Npc(id)` gives the name, faction, title (the trainer's rank) and spawn (map, x, y). `IsPlayerSpell(craftSpellID)` says whether it is known, with no window open, and the schematic and requirements above work without the window too. For a craft's gain, use `Polestar.Gear.CompareToEquipped(link)`.
 Gear and bag advice: read what is equipped first (GetInventoryItemLink('player',
 1..19), and the bag slots via C_Container.GetContainerNumSlots(1..4)) and check
@@ -189,6 +206,10 @@ Other game facts already worked out:
   sizes, skinning/herb/mine per creature, nodes, fishing per zone.
   `WowCompanion_LootText(npcID)` (nil: everything) is the text to read through
   the strip. Prefer it over any database for farm advice once it has kills.
+  A container's worth opened: `WC.LootData.Opening(id)` (worth, basis): a
+  sealed writ (Journeyman 262888, Expert 262889, Artisan 262890) by its tier's
+  orders at auction, counted alike; a clam or other by the player's openings.
+  The item tooltip shows it against the unopened price ("Open it" / "Sell it unopened").
 - Auction listings (WowCompanion_Market, since 2026-11-20): every replicate scan
   (Auctionator's Full Scan with its Advanced option Replicate Scan on; off, the
   button runs a summary scan with no listings, and nothing is saved) saves each listing per house (count, buyout, time
@@ -197,6 +218,11 @@ Other game facts already worked out:
   after a reload or logout). A listing gone between two scans of a house before
   its time band could end was bought or cancelled: an estimate of what sells,
   always said as one.
+  Only listings whose time band outlasts the gap count: two scans of a house under
+  2 h apart count the long and very long ones (about 80% of listings), under 12 h
+  the very long ones (about 20%), longer apart nothing. Remind.lua (Market) keeps one
+  errand per house scanned (done `scanned={house=}`, a done kind any errand may use):
+  scan by the 2 h mark, else twice under 2 h apart.
 - A YouTube video over the game (src/video.rs: on top, never focused, click-through,
   closes with the game). On the PC: `& $env:WOW_COMPANION_EXE video open <link or id>`,
   `video toggle`, `video seek <seconds>` (from where it is), `video mute on|off`, `video show` (hide or
@@ -236,9 +262,10 @@ Other game facts already worked out:
   `C_AuctionHouse.SendBrowseQuery` instead. Never use the auction house's favorites,
   for anything (the player banned it, 2026-11-20).
   `WCAHResults()` returns the last search's rows (name, item key, count, price).
-  Buying a stack of a commodity (leather, cloth, herbs): a press, `times` 2,
-  `/run WCAHBuy(itemID, quantity)`: the first press shows the total price,
-  the second buys (Blizzard's quantity box needs typing).
+  Buying at the auction house: a press, `times` 2, `/run WCAHBuy(itemID, quantity)`:
+  the first press shows the price, the second buys. A commodity (leather, cloth,
+  herbs) takes any quantity (Blizzard's quantity box needs typing); any other item
+  (gear, revealed writs) is one listing, quantity 1, its cheapest buyout.
   One of each of several items (a quest's pages): a press, `times` 0,
   `/run WCAHBuyEach({id, ...})`: each press prices the next one not owned, the next buys it.
   Auctioning the bags: `WCAuctionPost()` (addon/WowCompanion_Bags/AuctionPost.lua),
@@ -346,7 +373,7 @@ empty: say so and ask them to shift into that form once.
   announce with `WC.Send('MESSAGE', ...)`; keep settings in `WC.Settings('Name',
   defaults)`; defer protected work with `WC.AfterCombat(fn)`. Call our helpers
   through `WC.Board.Post`, `WC.Chat.Line`, `WC.Pins`, `WC.Strip`, `WC.Style`.
-  Messages sent today: LINK_CAUGHT, TRADE_LINK_CAUGHT, BAGS_FULL, MARKET_SCAN (a replicate scan saved), AUCTION_POSTED (auctionID, itemID, length). Reuse frames by
+  Messages sent today: LINK_CAUGHT, TRADE_LINK_CAUGHT, BAGS_FULL, MARKET_SCAN (a replicate scan saved), AUCTION_POSTED (auctionID, itemID, length), AH_BOUGHT (itemID, quantity: any of our buy presses, a commodity or not; the game's COMMODITY_PURCHASED never fires here). Reuse frames by
   global name in Enable (frames cannot be destroyed). `WC.List()` lists modules.
 
 Writing Lua. The client is 1.60.1 but its API is retail 11.x: C_Spell.GetSpellInfo,
