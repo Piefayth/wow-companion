@@ -159,6 +159,13 @@ prompt you. Within your turn, `& $env:WOW_COMPANION_EXE strip --send '<lua>'
 to every Send the Lua makes, a timer's too). Agent Lua waits out a fight and the
 game's restrictions after it; a read sent then, or whose Lua fails, says so at
 once (WAITING, LUA ERROR) instead of timing out.
+**A recorder is a module, never temporary** (the player, 2026-11-26): anything that
+waits for something the player will do in game (a hand-in, a window opened, a price
+seen) is a `module` that saves what it sees in a saved table, kept through reloads,
+and is read whenever it is needed. Never a timer, ticker or one-off watcher in a
+`lua` step, and never a strip read left waiting for it: a reload ends them and the
+measurement is lost (a Favor ticker died at a reload, 2026-11-26). Remove a recorder
+(`remove: true` and its file) once its job is over.
 Chat as it is now (what was said, who posted a link): `& $env:WOW_COMPANION_EXE
 strip --chat` prints the last 40 lines and the profession links caught (n for
 WCOpenTradeLink(n)), or why it could not; read it when the request needs it.
