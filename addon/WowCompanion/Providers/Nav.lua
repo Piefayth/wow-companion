@@ -1,5 +1,5 @@
 -- The nav capability (see Engine.lua, Capabilities): aim(map, x, y, label),
--- nearest(kind, line), find{...}, travel(fromMap, fromX, fromY, toMap, toX, toY), jumps(), clear(). x and y are the 0-100 map coordinates players quote.
+-- nearest(kind, line), find{...}, travel(fromMap, fromX, fromY, toMap, toX, toY), jumps(), live(map, x, y, f), clear(). x and y are the 0-100 map coordinates players quote.
 
 -- Built in: positions from the game alone (aiming is a pins addon's or
 -- Polestar's).
@@ -193,6 +193,16 @@ WC.Provide("nav", "Polestar", {
 		end)
 		if ok then return places end
 		return nil, tostring(places)
+	end,
+	-- a point of Polestar's own frame (its Era maps, f = "e") in the live map's,
+	-- which the travel times take -> x, y (0-100) | nil
+	live = function(map, x, y, f)
+		local C = Polestar and Polestar.Compat
+		if not (C and C.MapToWorld and C.WorldToMap) then return nil end
+		local ok, c, a, b = pcall(C.MapToWorld, map, x, y, f)
+		if not (ok and c) then return nil end
+		local ok2, lx, ly = pcall(C.WorldToMap, c, a, b, map)
+		if ok2 and lx then return lx, ly end
 	end,
 	-- Polestar's own frames (its Era maps, f = "e") for points from its data
 	world = function(map, x, y, f)

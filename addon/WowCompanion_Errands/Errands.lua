@@ -239,7 +239,13 @@ local function spot(kind, id)
 		local y = yardsTo(s)
 		if not best or (y and (not bestYards or y < bestYards)) then best, bestYards = s, y end
 	end
-	return best and { map = best.map, x = best.x, y = best.y, f = best.f, name = rec.name }
+	if not best then return nil end
+	local p = { map = best.map, x = best.x, y = best.y, f = best.f, name = rec.name }
+	-- in the live map's frame where it can be, which the travel times take
+	local nav = p.f and WC.Use("nav")
+	local x, y = nav and nav.live and nav.live(p.map, p.x, p.y, p.f)
+	if x then p.x, p.y, p.f = x, y, nil end
+	return p
 end
 local function resolve(e)
 	local p = e.place
