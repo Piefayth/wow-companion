@@ -1,5 +1,5 @@
 -- The nav capability (see Engine.lua, Capabilities): aim(map, x, y, label),
--- nearest(kind, line), find{...}, travel(fromMap, fromX, fromY, toMap, toX, toY), jumps(), live(map, x, y, f), clear(). x and y are the 0-100 map coordinates players quote.
+-- release(), nearest(kind, line), find{...}, travel(fromMap, fromX, fromY, toMap, toX, toY), jumps(), live(map, x, y, f), clear(). x and y are the 0-100 map coordinates players quote.
 
 -- Built in: positions from the game alone (aiming is a pins addon's or
 -- Polestar's).
@@ -27,16 +27,54 @@ local function nav()
 	local N = Polestar and Polestar.Nav
 	return type(N) == "table" and N or nil
 end
+local OWNER = "WowCompanion"
+local function guideStep()
+	local G = Polestar and Polestar.Engine
+	local ok, step = pcall(function() return G and G.GetStepIndex and G.GetStepIndex() end)
+	return ok and step or nil
+end
+-- What aim() pointed at, and the guide's step then. Polestar tells its followers
+-- (Nav.API.Follow) the frame after the target changes: ours gone with the guide on
+-- a new step and the arrow back on it is Polestar's step-change release, so it is
+-- aimed again; gone any other way (Back to the guide, a point picked, the player's
+-- clear) it is let go. Under the death helper's hold it waits underneath.
+local held, following
+local function keep()
+	local N = nav()
+	if not (held and N and N.API) then return end
+	local ok, active, owner = pcall(N.API.Active)
+	if not ok or owner == OWNER or (N.IsHeld and N.IsHeld()) then return end
+	local step = guideStep()
+	if step ~= held.step and not (N.IsOverride and N.IsOverride()) then
+		local h = held
+		pcall(N.API.Navigate, OWNER, h.map, h.x / 100, h.y / 100, h.label)
+		h.step = step
+	else
+		held = nil
+	end
+end
 WC.Provide("nav", "Polestar", {
-	-- its documented public API (Nav.API.Navigate, x and y as 0-1 fractions),
-	-- made a trip (Nav.StartTrip): on arrival Polestar chimes, says so and puts
-	-- the arrow back on the guide, so no aim of ours outlives being there
+	-- its documented public API (Nav.API.Navigate, x and y as 0-1 fractions).
+	-- The aim stays through arriving: Polestar lets a picked point go only when
+	-- the guide's step changes, and then it is aimed again (held, below), until
+	-- release() or the player lets it go (Back to the guide, a point of theirs).
 	aim = function(map, x, y, label)
 		local N = nav()
 		if not (N and N.API and N.API.Navigate) then return nil end
-		local ok, set = pcall(N.API.Navigate, "WowCompanion", map, x / 100, y / 100, label)
+		local ok, set = pcall(N.API.Navigate, OWNER, map, x / 100, y / 100, label)
 		if not (ok and set) then return nil end
-		if N.StartTrip and N.GetTarget then pcall(N.StartTrip, N.GetTarget(), label) end
+		held = { map = map, x = x, y = y, label = label, step = guideStep() }
+		if not following and N.API.Follow then
+			local okF, did = pcall(N.API.Follow, OWNER, keep)
+			following = okF and did
+		end
+		return true
+	end,
+	-- the aim lets go; the arrow is the guide's again
+	release = function()
+		held = nil
+		local N = nav()
+		if N and N.API and N.API.Cancel then pcall(N.API.Cancel, OWNER) end
 		return true
 	end,
 	-- kinds: innkeeper, repair, vendor, food, reagents, trainer, class, weapon,

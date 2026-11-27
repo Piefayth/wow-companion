@@ -487,7 +487,7 @@ end
 function E.Aim(e)
 	local nav, p = WC.Use("nav"), E.Where(e)
 	if not (nav and nav.aim and p and nav.aim(p.map, p.x, p.y, e.text)) then return end
-	store().following = e.plan
+	store().following, store().aimed = e.plan, e.id
 	WC.Board.toast("|cffffd100Arrow|r  " .. e.text, 0.9, 0.9, 0.9, 4)
 	return true
 end
@@ -505,22 +505,35 @@ local function followOn(after)
 end
 
 -- completing ---------------------------------------------------------------------------
+local function openStep(plan)
+	for _, e in ipairs(plan and E.Plan(plan) or {}) do
+		if not e.doneAt and E.Where(e) then return true end
+	end
+end
 local function finish(e)
 	e.doneAt = time()
 	WC.Board.toast("|cffffd100Errand done|r  " .. e.text, 0.9, 0.9, 0.9, 6)
 end
 local function sweep()
-	local changed, followed = false, nil
+	local changed, followed, aimedDone = false, nil, false
 	for _, e in ipairs(store().items) do
 		if not e.doneAt and allHold(e.done) then
 			finish(e)
 			changed = true
+			aimedDone = aimedDone or e.id == store().aimed
 			if e.plan and e.plan == store().following then followed = math.max(followed or 0, e.step or 0) end
 		end
 	end
 	-- a routed plan is ordered again from here (Route.lua), which aims its first stop
 	if followed then
 		if E.Routed(store().following) then E.Route(store().following, true) else followOn(followed) end
+	end
+	-- the aim outlives arriving (the nav provider), so a done errand with nothing
+	-- after it lets the arrow go back to the guide
+	if aimedDone and not openStep(store().following) then
+		store().aimed = nil
+		local nav = WC.Use("nav")
+		if nav and nav.release then nav.release() end
 	end
 	return changed
 end
