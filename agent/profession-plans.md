@@ -3,6 +3,37 @@
 Read before any profession plan (leatherworking first, any craft). Each line is a
 mistake the player had to catch (2026-11-24/25).
 
+## The gate: walk the plan as the player before `say` (2026-11-26)
+
+The notes below did not stop the same mistakes coming back: each was a check
+nobody ran. So, with the errands added, read them back live (`WC.Errands.List()`,
+the order the player sees) and walk them step by step as the player would,
+keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
+
+1. **Order is the player's priority.** The plan they asked for first, or said
+   comes first, lists first: a plan made later that waits on it has `after=`.
+   (The bear set listed above the cat set; they bought bear materials first.)
+2. **Every craft can be made when it comes.** Its recipe is known, or learned by
+   an earlier step, and the skill to learn it (gamedata.py `recipe`) is reached
+   by an earlier step. A goal craft above their skill means a levelling step
+   before it. (The set plan had no step from 225 to 235.)
+3. **Levelling is counted by chance, never one point per craft.** Chance =
+   (grey - skill) / (grey - yellow) for yellow; say the typical count and the
+   count that covers 9 runs in 10, and buy for the second.
+4. **The levelling recipe is chosen, not taken.** Every recipe they can make at
+   that skill, by net cost per expected point (materials minus vendor sale), the
+   winner and the runner-up said. (Pants were picked without weighing the Cloak.)
+5. **Every material is covered** by what the state holds then, or a step before.
+6. **Every currency is costed.** Favor needed = patterns x price from
+   `WowCompanionAgentDB.vendors`; the crates that earn it are steps before.
+7. **A purchase ticks one step.** Two plans buying the same item each need their
+   own count. (A buy for the cat set ticked the bear set's step too.)
+8. **Every place is `{npc=id}` or `{nearest=kind}`**, never coordinates.
+9. **A fact a window showed them is ours to have.** A vendor's price or a
+   trainer's list they opened is in the VendorLog or TrainerLog; when it is not
+   there, the log is broken: fix it, never ask them. (They opened Pawani a dozen
+   times and were still asked what patterns cost.)
+
 ## The shape
 - **One route** (profile): the upgrades in skill order, each scored against what
   they wear (`Polestar.Gear.CompareToEquipped`), the cheapest points between them,
