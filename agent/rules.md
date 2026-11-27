@@ -85,7 +85,7 @@ Other things of ours agent code can call (all globals):
   Alchemy, 333 Enchanting, 182 Herbalism, 186 Mining, 393 Skinning, 185
   Cooking, 129 First Aid, 356 Fishing) (the player, 2026-11-25). Learning a
   profession not known yet places itself so. One NPC in particular (a trainer
-  only one city's has a recipe, a vendor, a quest giver) is `place={npc=id}`, its id from
+  only one city's has a recipe, a vendor, a quest giver) is `place={npc=id}` (an object, such as a wanted poster: `place={object=id}`), its id from
   `Polestar.Codex` or `nav.find`: the place is read from the game data, so **never write
   coordinates** (a copied 0-1 point put the Crossroads 20 minutes away, 2026-11-26). Only an errand with no place in the world (a level) goes
   without. Also

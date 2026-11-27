@@ -10,7 +10,8 @@
 --                   press={ label, macro }, plan=, step=, after=, needs=, due= } -> id | nil, why
 --     due: { from = time(), to = time() }, a deadline: the tracker draws the
 --     time left as a draining bar (not minutes, which read as travel time).
---     place: { npc = id }, that NPC (its nearest spawn, from itemSource.npc); a kind
+--     place: { npc = id }, that NPC (its nearest spawn, from itemSource.npc), or
+--     { object = id }, that object (a wanted poster; itemSource.object); a kind
 --     of service, the nearest one from wherever the player is: { nearest = "auction" }
 --     (nav.nearest's kinds; line = a trainer's skill line); or, from our own code
 --     only, a point { map, x, y, f } (0-100).
@@ -229,9 +230,9 @@ end
 -- nearest service the nearest one, looked up as the player moves (at login, on
 -- entering a zone, while not found yet)
 local found = {} -- errand id -> the point its NPC or nearest service is now
-local function npcSpot(id)
+local function spot(kind, id)
 	local src = WC.Use("itemSource")
-	local rec = src and src.npc and src.npc(id)
+	local rec = src and src[kind] and src[kind](id)
 	if not rec then return nil end
 	local best, bestYards
 	for _, s in ipairs(rec.spawns) do
@@ -242,8 +243,8 @@ local function npcSpot(id)
 end
 local function resolve(e)
 	local p = e.place
-	if p and p.npc then
-		found[e.id] = npcSpot(p.npc) or found[e.id]
+	if p and (p.npc or p.object) then
+		found[e.id] = spot(p.npc and "npc" or "object", p.npc or p.object) or found[e.id]
 	elseif p and p.nearest then
 		local nav = WC.Use("nav")
 		found[e.id] = nav and nav.nearest and nav.nearest(p.nearest, p.line) or found[e.id]
@@ -251,7 +252,7 @@ local function resolve(e)
 end
 function E.Where(e)
 	local p = e.place
-	if p and (p.nearest or p.npc) then return found[e.id] end
+	if p and (p.nearest or p.npc or p.object) then return found[e.id] end
 	return p
 end
 
@@ -274,7 +275,7 @@ local function measure(full)
 		end
 	end
 	for _, e in ipairs(E.List()) do
-		if full and e.place and (e.place.nearest or e.place.npc) and not found[e.id] then resolve(e) end
+		if full and e.place and (e.place.nearest or e.place.npc or e.place.object) and not found[e.id] then resolve(e) end
 		local p = E.Where(e)
 		if p then
 			local m = measured[e.id] or {}
@@ -413,13 +414,15 @@ local function checkPlace(place)
 		end
 		return nil
 	end
-	if type(place) == "table" and place.npc ~= nil then
-		if not num(place.npc) then return "place: npc is an NPC's id" end
-		if not npcSpot(place.npc) then return "place: no spawn known for npc " .. place.npc end
-		return nil
+	for _, kind in ipairs({ "npc", "object" }) do
+		if type(place) == "table" and place[kind] ~= nil then
+			if not num(place[kind]) then return ("place: %s is its id"):format(kind) end
+			if not spot(kind, place[kind]) then return ("place: no spawn known for %s %d"):format(kind, place[kind]) end
+			return nil
+		end
 	end
 	if type(place) ~= "table" or not (num(place.map) and num(place.x) and num(place.y)) then
-		return "place needs { npc = id } or { nearest = kind }"
+		return "place needs { npc = id }, { object = id } or { nearest = kind }"
 	end
 	if not C_Map.GetMapInfo(place.map) then return "place: no map " .. place.map end
 end

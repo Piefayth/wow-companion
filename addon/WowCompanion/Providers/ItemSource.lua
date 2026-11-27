@@ -8,6 +8,7 @@
 --       chance in percent; npc, object and quest are IDs
 --   npcName(npcID) -> name | nil ; questName(questID) -> title | nil
 --   npc(npcID) -> { name, faction ("A", "H", nil for both), spawns = { { map, x, y, f }, ... } } | nil
+--   object(objectID) -> { name, spawns = { { map, x, y, f }, ... } } | nil
 
 -- Polestar's Codex (Polestar/Lookup/Codex.lua; GPL: called, never copied). Its
 -- data is a load-on-demand addon that Polestar never loads in combat, so an
@@ -42,6 +43,12 @@ WC.Provide("itemSource", "Polestar", {
 		if ok and type(rec) == "table" then
 			return { name = rec.name, faction = rec.faction, spawns = rec.spawns or {} }
 		end
+	end,
+	object = function(id)
+		local C = codex()
+		if not (C and C.Object) then return nil end
+		local ok, rec = pcall(C.Object, id)
+		if ok and type(rec) == "table" then return { name = rec.name, spawns = rec.spawns or {} } end
 	end,
 	questName = function(id)
 		local C = codex()
