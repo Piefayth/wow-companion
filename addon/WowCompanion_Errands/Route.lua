@@ -11,23 +11,48 @@
 -- (every order weighed, Held-Karp, with when each jump is ready again kept),
 -- never a guess. A routed plan is ordered again from where the player stands
 -- each time one of its steps completes, and the arrow goes to the new first
--- stop. Plans whose steps must keep their order (buy, then hand in) are not routed.
+-- stop. A step that must wait on another (`needs`: accept, then complete, then
+-- turn in) is weighed only in orders that keep it after what it needs, so
+-- several quest chains are routed together, interleaved where that is faster.
 --   WC.Errands.Route(plan) -> true | nil, why   order it, then aim the first stop
 --   WC.Errands.RouteText(plan) -> the last solve: each leg's minutes and jump, the total
 local E = WC.Errands
-local MAX = 12 -- places in one solve: every subset of them is weighed
+local MAX = 4096 -- sets of stops done one solve may weigh (every set the needs allow)
 local job -- the solve under way
 
 local function sameSpot(a, b) return a.map == b.map and a.x == b.x and a.y == b.y end
 
+-- the sets of stops 1..n that can be done first (every stop's pre within the
+-- set), by size; nil when there are more than MAX
+local function sets(n, pre)
+	local band, bor, shl = bit.band, bit.bor, bit.lshift
+	local layers, seen, count = { [0] = { 0 } }, { [0] = true }, 1
+	for c = 1, n do
+		layers[c] = {}
+		for _, m in ipairs(layers[c - 1]) do
+			for k = 1, n do
+				local b, nm = shl(1, k - 1), bor(m, shl(1, k - 1))
+				if band(m, b) == 0 and band(m, pre[k]) == pre[k] and not seen[nm] then
+					seen[nm] = true
+					count = count + 1
+					if count > MAX then return nil end
+					layers[c][#layers[c] + 1] = nm
+				end
+			end
+		end
+	end
+	return layers
+end
+
 -- The fastest order through stops 1..n from the player (0), then to the
--- guide's place n+1 when toEnd. D[a][b] the legs; J the jumps, each with
+-- guide's place n+1 when toEnd, each stop after its pre (a mask of the stops
+-- it needs). D[a][b] the legs; J the jumps, each with
 -- T[b] (seconds from where it lands to b), cast, ready (seconds until
 -- castable) and cooldown (nil: none). Each way to (stops done, stop) keeps its
 -- time and when each cooldown jump is ready again; one is dropped only when
 -- another is no later in all of them, so the answer stays exact.
 -- -> legs { stop, jump = index | nil, seconds }, total seconds
-local function solve(n, D, toEnd, J)
+local function solve(n, D, toEnd, J, pre, layers)
 	local band, bor, shl = bit.band, bit.bor, bit.lshift
 	local free, cd = {}, {}
 	for i, jp in ipairs(J) do
@@ -65,18 +90,22 @@ local function solve(n, D, toEnd, J)
 	end
 	local start = { t = 0, r = {}, stop = 0 }
 	for o, i in ipairs(cd) do start.r[o] = J[i].ready end
-	for k = 1, n do extend(start, k, function(l) insert(shl(1, k - 1), k, l) end) end
-	local full = shl(1, n) - 1
-	for m = 1, full do
-		for _, list in pairs(F[m] or {}) do
-			for _, l in ipairs(list) do
-				for k = 1, n do
-					local b = shl(1, k - 1)
-					if band(m, b) == 0 then extend(l, k, function(nl) insert(bor(m, b), k, nl) end) end
+	F[0] = { [0] = { start } }
+	for c = 0, n - 1 do
+		for _, m in ipairs(layers[c]) do
+			for _, list in pairs(F[m] or {}) do
+				for _, l in ipairs(list) do
+					for k = 1, n do
+						local b = shl(1, k - 1)
+						if band(m, b) == 0 and band(m, pre[k]) == pre[k] then
+							extend(l, k, function(nl) insert(bor(m, b), k, nl) end)
+						end
+					end
 				end
 			end
 		end
 	end
+	local full = shl(1, n) - 1
 	local best
 	for _, list in pairs(F[full] or {}) do
 		for _, l in ipairs(list) do
@@ -99,7 +128,7 @@ local function finish()
 	local j = job
 	job = nil
 	local n = #j.nodes - (j.toEnd and 1 or 0)
-	local order, total = solve(n, j.D, j.toEnd, j.J)
+	local order, total = solve(n, j.D, j.toEnd, j.J, j.pre, j.layers)
 	local legs, step = {}, 1
 	for _, o in ipairs(order) do
 		local node = j.nodes[o.stop]
@@ -152,22 +181,44 @@ end)
 function E.Route(plan, quiet)
 	local nav = WC.Use("nav")
 	if not (nav and nav.travel) then return nil, "routing needs Polestar's travel times (nav.travel)" end
-	local nodes = {}
+	local nodes, of = {}, {}
 	for _, e in ipairs(E.Plan(plan)) do
-		local p = not e.doneAt and E.Where(e)
-		if p then
+		if not e.doneAt then
+			local p = E.Where(e)
+			if not p then return nil, e.text .. ": no place found for it yet" end
 			if p.f then return nil, e.text .. ": its place is in Polestar's own frame, which the travel times do not take" end
-			local node
-			for _, n in ipairs(nodes) do if sameSpot(n, p) then node = n end end
-			if not node then
-				node = { map = p.map, x = p.x, y = p.y, errands = {} }
-				nodes[#nodes + 1] = node
-			end
-			table.insert(node.errands, e)
+			nodes[#nodes + 1] = { map = p.map, x = p.x, y = p.y, errands = { e } }
+			of[e.id] = #nodes
 		end
 	end
-	if #nodes == 0 then return nil, "no open step with a place" end
-	if #nodes > MAX then return nil, ("%d places; one route weighs at most %d"):format(#nodes, MAX) end
+	if #nodes == 0 then return nil, "no open step" end
+	local band, bor, shl = bit.band, bit.bor, bit.lshift
+	local pre = {}
+	for k, node in ipairs(nodes) do
+		pre[k] = 0
+		for _, id in ipairs(node.errands[1].needs or {}) do
+			local open = E.Get(id)
+			if open and not open.doneAt then
+				if not of[id] then return nil, ("%s needs errand %d, which is not in %s"):format(node.errands[1].text, id, plan) end
+				pre[k] = bor(pre[k], shl(1, of[id] - 1))
+			end
+		end
+	end
+	local layers = sets(#nodes, pre)
+	if not layers then return nil, ("%d stops leave more than %d ways to weigh"):format(#nodes, MAX) end
+	if #layers[#nodes] == 0 then return nil, "the steps' needs go round in a circle" end
+	-- before[k]: every stop that must come before k, so legs that can never be
+	-- taken are not asked
+	local before = {}
+	local function closure(k)
+		if before[k] then return before[k] end
+		before[k] = pre[k]
+		for x = 1, #nodes do
+			if band(pre[k], shl(1, x - 1)) ~= 0 then before[k] = bor(before[k], closure(x)) end
+		end
+		return before[k]
+	end
+	for k = 1, #nodes do closure(k) end
 	local guide = WC.Use("guide")
 	local toEnd = false
 	for _, p in ipairs(guide and guide.places and guide.places(3) or {}) do
@@ -188,7 +239,16 @@ function E.Route(plan, quiet)
 	for a = 0, stops do
 		D[a] = {}
 		for b = 1, #nodes do
-			if a ~= b then asks[#asks + 1] = { from = a == 0 and here or nodes[a], to = b, into = D[a] } end
+			local from = a == 0 and here or nodes[a]
+			local can = a ~= b and (b > stops or (a == 0 and before[b] == 0)
+				or (a > 0 and band(before[a], shl(1, b - 1)) == 0))
+			if can and sameSpot(from, nodes[b]) then
+				D[a][b] = 0
+			elseif can then
+				asks[#asks + 1] = { from = from, to = b, into = D[a] }
+			else
+				D[a][b] = math.huge
+			end
 		end
 	end
 	local J = {}
@@ -197,7 +257,8 @@ function E.Route(plan, quiet)
 		J[#J + 1] = entry
 		for b = 1, #nodes do asks[#asks + 1] = { from = jp, to = b, into = entry.T } end
 	end
-	job = { plan = plan, nodes = nodes, D = D, J = J, asks = asks, ask = 1, toEnd = toEnd, say = not quiet }
+	job = { plan = plan, nodes = nodes, D = D, J = J, asks = asks, ask = 1, toEnd = toEnd, say = not quiet,
+		pre = pre, layers = layers }
 	asker:Show()
 	return true
 end

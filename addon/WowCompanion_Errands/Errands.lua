@@ -7,7 +7,7 @@
 -- the kinds below, each checked here, and refuses one already true. Adding,
 -- removing and editing happen only when the player asks, through agent code.
 --   WC.Errands.Add{ text=, note=, place=, item=, done={...},
---                   press={ label, macro }, plan=, step=, after=, due= } -> id | nil, why
+--                   press={ label, macro }, plan=, step=, after=, needs=, due= } -> id | nil, why
 --     due: { from = time(), to = time() }, a deadline: the tracker draws the
 --     time left as a draining bar (not minutes, which read as travel time).
 --     place: { npc = id }, that NPC (its nearest spawn, from itemSource.npc); a kind
@@ -19,12 +19,15 @@
 --     plan's errands show in step order, before the rest, as one plan.
 --     after: the plan this one waits on (any of its steps may say so); plans show
 --     in that order, each after the plans it waits on, else in the order made.
+--     needs: an errand id, or a list of them, that must be done before this one
+--     (a quest accepted before it is completed): Route keeps each step after them.
+--   WC.Errands.Get(id) -> the errand with that id, done or not | nil
 --   WC.Errands.Plan(name) -> all its errands, done ones too, in step order
 --   WC.Errands.Where(errand) -> { map, x, y, f, name } | nil (a nearest not found yet)
 --   WC.Errands.Aim(errand) -> true | nil: the arrow on it; a plan's step makes the
 --     arrow follow the plan, on to its next open step as each one completes
---   WC.Errands.Route(plan) -> true | nil, why: a plan of stops in any order, ordered
---     fastest by Polestar's travel times, again after each step (Route.lua)
+--   WC.Errands.Route(plan) -> true | nil, why: a plan's stops ordered fastest by
+--     Polestar's travel times, each after what it needs, again after each step (Route.lua)
 --   WC.Errands.Remove(idOrText) -> true | nil, why
 --   WC.Errands.Edit(idOrText, { text=, note=, place=, due= }) -> true | nil, why  (done stays)
 --   WC.Errands.List() -> open errands, newest first
@@ -381,6 +384,9 @@ function E.Show()
 end
 
 -- the agent's calls ------------------------------------------------------------------
+function E.Get(id)
+	for _, e in ipairs(store().items) do if e.id == id then return e end end
+end
 local function find(what)
 	for i, e in ipairs(store().items) do
 		if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return i, e end
@@ -393,6 +399,11 @@ local function checkPress(e)
 	end
 	if e.plan ~= nil and type(e.plan) ~= "string" then return "plan is its name" end
 	if e.step ~= nil and not num(e.step) then return "step is a number" end
+	if num(e.needs) then e.needs = { e.needs } end
+	for _, id in ipairs(type(e.needs) == "table" and e.needs or {}) do
+		if not E.Get(id) then return "needs: no errand " .. tostring(id) end
+	end
+	if e.needs ~= nil and (type(e.needs) ~= "table" or #e.needs == 0) then return "needs is an errand id or a list of them" end
 end
 local function checkPlace(place)
 	if place == nil then return nil end
@@ -430,7 +441,7 @@ function E.Add(e)
 	local s = store()
 	local item = { id = s.next, added = time(), text = e.text, note = e.note, place = e.place,
 		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item), done = e.done,
-		press = e.press, plan = e.plan, step = e.step, after = e.after, due = e.due }
+		press = e.press, plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due }
 	s.next = s.next + 1
 	s.items[#s.items + 1] = item
 	resolve(item)

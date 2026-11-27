@@ -107,8 +107,11 @@ Other things of ours agent code can call (all globals):
   Polestar's travel times, exactly, from where the player is to the questing guide's
   next place, aims the first stop, and orders it again from where they stand after
   each step completes; `WC.Errands.RouteText(plan)` (read through the strip) is each
-  leg's minutes and the total, to tell them. Steps that depend on each other (buy,
-  then hand in) are a plan of their own, in written order, before the routed one.
+  leg's minutes and the total, to tell them. A step that waits on another (accept,
+  then complete, then turn in; buy, then hand in) says so with `needs=<errand id>` (or
+  a list), and the route keeps it after them: quest chains go in one routed plan,
+  interleaved where that is faster (2026-11-26). Each step is its own stop: an
+  accept and a turn-in at one NPC are two steps.
   **Before choosing what to do (which writs, which quests), weigh where each one sends
   the player**: price alone is not a plan. Score candidates by gold plus minutes at a
   rate per hour you state, the minutes from `WC.Errands.Route` over them and the guide's
