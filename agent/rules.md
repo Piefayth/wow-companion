@@ -69,7 +69,7 @@ Other things of ours agent code can call (all globals):
   picked up there like a spell.
 - Errands, the player's to-do list (addon/WowCompanion_Errands; shown as a tracker under the board
   and the Errands tab): only when they ask. `WC.Errands.Add{ text=, note=,
-  place={map,x,y,f}, item=, done={...} }` returns id or nil and why; it refuses an
+  place={npc=id}, item=, done={...} }` returns id or nil and why; it refuses an
   errand without a `done` condition the game reports: have={item,count},
   visit={npc,kind=merchant|trainer|gossip|bank|any}, reach={zone=uiMapID} or {map,x,y,r},
   quest={id,state=accepted|complete|turnedin}, level=n, skill={name,rank} (rank 1: learn a profession not known yet), known={spell} (a recipe learned: a pattern step, never visit, which any visit to that vendor ticks). If you
@@ -85,8 +85,9 @@ Other things of ours agent code can call (all globals):
   Alchemy, 333 Enchanting, 182 Herbalism, 186 Mining, 393 Skinning, 185
   Cooking, 129 First Aid, 356 Fishing) (the player, 2026-11-25). Learning a
   profession not known yet places itself so. One NPC in particular (a trainer
-  only one city's has a recipe) is its point; an item's source, an NPC or a quest giver from
-  `Polestar.Codex`. Only an errand with no place in the world (a level) goes
+  only one city's has a recipe, a vendor, a quest giver) is `place={npc=id}`, its id from
+  `Polestar.Codex` or `nav.find`: the place is read from the game data, so **never write
+  coordinates** (a copied 0-1 point put the Crossroads 20 minutes away, 2026-11-26). Only an errand with no place in the world (a level) goes
   without. Also
   A deadline is `due={from=time(),to=time()}`: the tracker draws it as a draining
   bar with its clock time, never minutes (they read as travel time).
