@@ -89,15 +89,20 @@ WC.Provide("nav", "Polestar", {
 			return { name = place.name, npc = place.id, map = place.map, x = place.x, y = place.y, f = place.f }, seconds
 		end
 	end,
-	-- seconds of travel between two points by Polestar's planner (Nav.API.Estimate; fromMap nil: from the player, the
-	-- Hearthstone included), or nil, "busy" (Polestar's planning budget for this
-	-- frame is spent: ask next frame) | "unknown" | "invalid"
+	-- seconds of travel between two points by Polestar's planner (fromMap nil: from the player, the
+	-- Hearthstone included), or nil, "busy" (Polestar's planning budget for this frame is spent: ask
+	-- next frame) | "unreachable" (the planner found no way) | "unknown". Never its public
+	-- Nav.API.Estimate: when the planner finds no way, that returns the straight line at running speed
+	-- as if it were a time (Journey.Estimate), and a route ordered on it sent the player up Jintha'Alor
+	-- twice (2026-11-26). Nav.EstimateTravel is the planner itself, nil when there is no way.
 	travel = function(fromMap, fromX, fromY, toMap, toX, toY)
 		local N = nav()
-		if not (N and N.API and N.API.Estimate) then return nil, "unknown" end
-		local ok, seconds, why = pcall(N.API.Estimate, fromMap, fromX and fromX / 100, fromY and fromY / 100, toMap, toX / 100, toY / 100)
+		if not (N and N.EstimateTravel) then return nil, "unknown" end
+		local from = fromMap and { map = fromMap, x = fromX, y = fromY } or nil
+		local ok, seconds, why = pcall(N.EstimateTravel, from, { map = toMap, x = toX, y = toY }, true)
 		if not ok then return nil, "unknown" end
-		return seconds, why
+		if seconds then return seconds end
+		return nil, why == "busy" and "busy" or "unreachable"
 	end,
 	-- every way this character can jump across the world: the Hearthstone and
 	-- the class teleports Polestar knows they can cast (Transit.Teleports:
