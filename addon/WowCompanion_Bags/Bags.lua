@@ -110,6 +110,11 @@ local function build()
 		return b
 	end
 	function f:SlotFor(bag, slot) return buttons[bag * 100 + slot] end
+	-- the bag and slot the controller's cursor is on, nil off a slot
+	function f:FocusedSlot()
+		local m = self.focused and meta[self.focused]
+		if m then return m.bag, m.slot end
+	end
 
 	local function region(b, key, global)
 		return b[key] or _G[b:GetName() .. global]
@@ -127,9 +132,23 @@ local function build()
 		end
 		if b.newitemglowAnim and b.newitemglowAnim:IsPlaying() then b.newitemglowAnim:Stop() end
 	end
+	-- a locked item's padlock (Lock.lua), ours, on the slot's corner
+	local padlocks = {}
+	local function padlock(b, on)
+		local t = padlocks[b]
+		if not t and on then
+			t = b:CreateTexture(nil, "OVERLAY", nil, 7)
+			t:SetAtlas("QuestSharing-Padlock")
+			t:SetSize(13, 16)
+			t:SetPoint("TOPRIGHT", b, "TOPRIGHT", -1, -1)
+			padlocks[b] = t
+		end
+		if t then t:SetShown(on) end
+	end
 	local function paint(b)
 		plain(b)
 		local m = meta[b]
+		padlock(b, WC.BagsLock and WC.BagsLock.Is(C_Container.GetContainerItemID(m.bag, m.slot)) and true or false)
 		local info = C_Container.GetContainerItemInfo(m.bag, m.slot)
 		-- the verdict: the template's junk coin, recoloured (bags.md)
 		local coin = b.JunkIcon or _G[b:GetName() .. "JunkIcon"]

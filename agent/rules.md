@@ -319,7 +319,9 @@ Other game facts already worked out:
   gone, what the player's characters bought or cancelled left out), per day; a day of listings covered at least, so a quick rescan adds nothing); one good only at a spike is listed apart. Each shows its price chart
   (`WC.PriceChart`, real time, step line, its tools in a column; from
   `WC.Market.Series(house, id)` and `Times(house)`), as does anything in the bags
-  with history. Its Buy press is `WCPriceBuy()` (PricesTab.lua), commodities only. Point the player there for arbitrage checks. Putting an item
+  with history. Its Buy press is `WCPriceBuy()` (PricesTab.lua), commodities only. Point the player there for arbitrage checks.
+  Locking an item against sale on their word: `WC.BagsLock.Toggle(itemID)` (Lock.lua; `.Is(id)`;
+  the player's own way is a Companion-button tap on it in the bags). Putting an item
   in a section on the player's word: `WC.BagsEval.Mark(itemID, 'sell')` (any section
   key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
   Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`

@@ -9,6 +9,7 @@
 BagsEvaluate.lua
 BagsSkin.lua
 Bags.lua
+Lock.lua
 BagSwap.lua
 MakeRoom.lua
 AuctionResults.lua
