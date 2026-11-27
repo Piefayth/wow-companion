@@ -91,6 +91,8 @@ Other things of ours agent code can call (all globals):
   without. Also
   A deadline is `due={from=time(),to=time()}`: the tracker draws it as a draining
   bar with its clock time, never minutes (they read as travel time).
+  `.SetTracker(shown)` hides the tracker (or shows it again) for this character, through reloads; the
+  Errands tab's menu has the same switch.
   `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place,due})` (due=false clears), `.List()`; the export's
   `== errands ==` lists them.
   **A plan the player walks through is errands, not a string of offers**: each step one

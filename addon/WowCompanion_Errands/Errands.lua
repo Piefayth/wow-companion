@@ -387,6 +387,11 @@ E.Views = {}
 function E.Redraw()
 	for _, view in ipairs(E.Views) do pcall(view) end
 end
+-- the tracker hidden or shown again, per character, through reloads
+function E.SetTracker(shown)
+	store().trackerHidden = not shown or nil
+	E.Redraw()
+end
 function E.Show()
 	pcall(drawPins)
 	E.Redraw()

@@ -385,6 +385,8 @@ WC.Companion.AddTab("Errands", function(p)
 				end }
 			end
 			list[#list + 1] = { "Remove", function() E.Remove(e.id) end }
+			local hidden = E.Store().trackerHidden
+			list[#list + 1] = { hidden and "Show the tracker" or "Hide the tracker", function() E.SetTracker(hidden) end }
 			return list
 		end,
 		first = function() return chosenRow end,
