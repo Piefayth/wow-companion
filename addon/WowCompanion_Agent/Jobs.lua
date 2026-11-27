@@ -403,7 +403,7 @@ WC.Jobs.Model = getModel
 -- focused on our window (Blizzard's FrameControlsManager.isUIFocused and
 -- focusedFrame, read, never set): the d-pad and face buttons belong to the
 -- cursor then anyway, so nothing of the bars is taken. Set and cleared out of
--- combat only; the window cannot hold focus in a fight.
+-- combat only: in a fight the window is the Chat tab's reading alone (WindowKeys.lua).
 local function newest(state)
 	local view = WowCompanion_ViewSlot and WowCompanion_ViewSlot() or ""
 	if not getModel() then return end

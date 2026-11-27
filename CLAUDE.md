@@ -136,9 +136,9 @@ extras a player may use, never required (the player, 2026-11-11).
   - `WowCompanion_Agent` (needs Link): `Agent.lua` the Companion window's
     conversations, the waiting lines and board rows, the
     agents' kinds, `/wc`'s agent commands (`WC.Companion` for the files beside
-    it). `Stow.lua` (the window in a fight), `Offer.lua` (what an agent offers:
+    it). `Offer.lua` (what an agent offers:
     no button on screen, L3 presses it while the window has focus, the legend
-    names it; `WC.Offer`), `WindowKeys.lua` (the window's pad: L1/R1 tabs, a page's d-pad and square),
+    names it; `WC.Offer`), `WindowKeys.lua` (the window's pad: L1/R1 tabs, a page's d-pad and square; in a fight the Chat tab's),
     `ConvMenu.lua` (triangle on the Chat tab: links in view, Clear chat, Compact,
     Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps, the taint scan,
     blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
@@ -400,11 +400,12 @@ goes to a detached process.
   settings page by pressing, and WoW's binding of the talk button is a copy our
   code writes (docs/proposals/settings-in-game.md). So are the starters of Simple
   Controller: Bars' own chords, bound from the chord held on its settings page.
-- **In Blizzard's Settings list (Options > AddOns), nothing of ours is called while
-  it lays out**: no shown or modify predicate (even one built from Blizzard's own
-  functions), no button text or options as a function of ours. Its redraw on moving up
-  or down then marks its rows for the controller tainted: "Interface action failed"
-  (2026-11-24). Rows never show or hide by a setting; a second page is a second
+- **In Blizzard's Settings list (Options > AddOns), no row shows or hides by a
+  predicate** (even one built from Blizzard's own functions): its redraw on moving up
+  or down then marked its rows for the controller tainted, "Interface action failed"
+  (measured 2026-11-24, commit f0fbc13). A dropdown's options function (the API's only
+  form) was measured clean (Bars' Order dropdowns, 2026-11-26); button text from a
+  function is untested, never banned by analogy. Rows never show or hide by a setting; a second page is a second
   top-level entry (a controller cannot open a sub-page). Words beside a row are ours,
   drawn over it by reading the list (Simple Controller: Bars' Settings.lua).
 - **Settings in our windows are one column of rows, as Blizzard's Settings
@@ -442,9 +443,19 @@ goes to a detached process.
   is a wrapped call, refused in a fight (the window closed, "Interface action
   failed", and the pad stayed on it until the fight ended, 2026-11-14). As a
   fight begins (`ADDON_RESTRICTION_STATE_CHANGED`, Combat, Activating: during its
-  dispatch the manager still takes our calls) each open window leaves the
-  controller's focus and stays to be read; one closed in a fight is stowed off
-  screen and hidden when the fight ends.
+  dispatch the manager still takes our calls) each open unprotected window leaves
+  the controller's focus and stays to be read; one closed in a fight is stowed off
+  screen and hidden when the fight ends. **The Companion window is protected and
+  keeps the controller** (WindowKeys.lua: minus opens and closes it, the Chat tab
+  alone, its keys set by secure code): a protected window on Blizzard's `GamepadBaseDialogTemplate`, shown
+  by a state driver, is focused, walked and pressed by the controller mid-fight
+  (its OnShow calls `FrameShown` from a secure show; measured 2026-11-26,
+  docs/history.md). Secure code tells a tap from a hold there too (the state
+  driver's 0.2 s set-back as its clock) and sets the window's keys with
+  `SetBindingClick` from a secure OnShow, and from protected buttons' wrapped
+OnEnter, the window owning the bindings, so its keys follow the cursor; the
+controller's own circle there clicks our `CloseButton` field as ours and is
+refused, so circle is bound the same way (measured 2026-11-27).
   **Standing in for a Blizzard window works** out of combat (the bags,
   below): never close or set
   anything of theirs. React with

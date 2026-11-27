@@ -1,5 +1,5 @@
 -- The Companion window's pad, held only while the window has the controller's
--- focus and out of combat. L1 and R1 change tab, as Blizzard's tabbed windows do;
+-- focus. Out of a fight: L1 and R1 change tab, as Blizzard's tabbed windows do;
 -- a page may set page.pad for the rest (the Chat tab's is here):
 --   pad.step(dir)                  d-pad left and right
 --   pad.scroll(pixels)             d-pad up and down, held
@@ -203,18 +203,62 @@ end
 
 keys:SetScript("OnUpdate", function(_, dt)
 	if held and othersDown(held) then spoiled = true end
+	local pad = currentPad()
+	if scrolling and pad and pad.scroll then pad.scroll(scrolling * SCROLL_SPEED * dt) end
 	if InCombatLockdown() then return end
 	local w = window()
 	if not (w and WC.IsFocused(w)) or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
-	local p = page(w)
-	local pad = p and p.pad
 	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.square and "q" or "")
 		.. (pad and pad.menu and "m" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
-	if scrolling and pad and pad.scroll then pad.scroll(scrolling * SCROLL_SPEED * dt) end
 end)
--- the bindings go before the lockdown takes them out of reach
+
+-- In a fight the window is the Chat tab alone: minus shows and hides it
+-- (Link.lua's talk button, through the fightTap frame ref), the other tabs are
+-- dimmed and do nothing, and while the cursor is on one of its stops the d-pad
+-- scrolls and changes conversation and circle closes. Override bindings are
+-- refused to addon code then, so those keys are set by secure code: each stop is
+-- protected and its OnEnter and OnLeave wrapped, the window owning the bindings
+-- (measured 2026-11-27, docs/history.md: on unprotected stops nothing bound; the
+-- controller's own circle clicks the window's CloseButton through a Lua field,
+-- tainted, so circle is bound to it too, its click wrapped to hide the window).
+local FIGHT_KEYS = {
+	{ "PADDUP", "WCWindowScrollUp" }, { "PADDDOWN", "WCWindowScrollDown" },
+	{ "PADDLEFT", "WCWindowViewPrev" }, { "PADDRIGHT", "WCWindowViewNext" },
+	{ "PAD2", "WowCompanionLogCloseButton" },
+}
+local FIGHT_BIND, DIM_TAB = "", 0.4
+for _, k in ipairs(FIGHT_KEYS) do
+	FIGHT_BIND = FIGHT_BIND .. ("control:SetBindingClick(true, %q, %q) "):format(k[1], k[2])
+end
+function WC.Window.FightReady(w)
+	SecureHandlerWrapScript(w.CloseButton, "OnClick", w, [[ if PlayerInCombat() then control:Hide() return false end ]])
+	for _, tab in ipairs(w.Tabs) do
+		SecureHandlerWrapScript(tab, "OnEnter", w, "if PlayerInCombat() then " .. FIGHT_BIND .. "end")
+		SecureHandlerWrapScript(tab, "OnLeave", w, [[ control:ClearBindings() ]])
+	end
+	SecureHandlerSetFrameRef(WCTalkKey, "fightTap", w)
+end
+-- the out-of-fight bindings go before the lockdown takes them out of reach,
+-- and the fight's are set for a cursor already on the window, which no OnEnter
+-- will announce
 keys:RegisterEvent("PLAYER_REGEN_DISABLED")
-keys:SetScript("OnEvent", function() bind(nil) end)
+keys:RegisterEvent("PLAYER_REGEN_ENABLED")
+keys:SetScript("OnEvent", function(_, event)
+	local w = window()
+	if event == "PLAYER_REGEN_ENABLED" then
+		if not w then return end
+		ClearOverrideBindings(w)
+		for _, tab in ipairs(w.Tabs) do tab:SetAlpha(1) end
+		return
+	end
+	bind(nil)
+	if not w then return end
+	w.SelectTab(1)
+	for i, tab in ipairs(w.Tabs) do tab:SetAlpha(i == 1 and 1 or DIM_TAB) end
+	if not WC.IsFocused(w) then return end
+	for _, k in ipairs(FIGHT_KEYS) do SetOverrideBindingClick(w, true, k[1], k[2]) end
+	aim(w)
+end)
 
 -- the legend's words for what these keys do on the page in view
 function WC.Window.KeyPrompts(w, glyph)

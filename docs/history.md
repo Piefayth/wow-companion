@@ -844,3 +844,44 @@ bar's fields written by whichever addon last added a line (Bars' login notice
 then, GearQuest's later). So no addon of ours writes Blizzard's chat frame: the
 Simple Controller suite's notices went to a message frame of its own
 (`SimpleController.Say`), and the luarules `chat-print` exceptions went with them.
+
+## A window of ours takes the controller in a fight (2026-11-26)
+
+For twelve days the docs and comments said our windows could not hold the
+controller's focus in a fight. That was never measured: what was measured
+(2026-11-14) is that addon code calling the manager in a fight is refused. The
+claim had grown from that into "impossible", and the player asked for proof.
+The trial (FocusTrial.lua, removed after): a protected frame inheriting
+Blizzard's `GamepadBaseDialogTemplate` and `SecureHandlerStateTemplate`, marked
+focusable out of combat, shown by the state driver `[combat] show; hide`. Its
+show is secure, so the template's OnShow called the manager's `FrameShown` as
+Blizzard's own code. Mid-fight it was in the manager's shown frames and focused,
+the player moved focus to and from it with the focus button, the cursor walked
+onto its button, and cross ran the button's OnClick ten times in a second.
+Nothing was refused and no blocked notice came. The driver's first show came
+about a second after `PLAYER_REGEN_DISABLED`, not at once.
+
+The same evening, **a tap told from a hold by secure code** (TapTrial). I had
+said secure code has no clock; Blizzard's state driver is one: every 0.2 s it
+sets a watched attribute back to its conditional's value when anything changed
+it (`resolveDriver` in SecureStateDriver.lua), and that runs our
+`_onattributechanged`. A secure button on the talk key (an override binding
+over it) set the attribute on press; each set-back counted a step and set it
+again while held; let go before the second step was a tap. In fights: taps of
+91 to 150 ms counted 0 or 1 steps and showed or hid a protected window on
+`GamepadBaseDialogTemplate`; a 2 s talk counted 10 and changed nothing. The
+window's `SetBindingClick` from a secure OnShow wrap bound L1 and R1 in the
+fight (8 and 10 presses), `ClearBindings` in the OnHide wrap gave them back,
+and cross on its button ran 12 times. Then **the keys followed the cursor**: each
+button's OnEnter and OnLeave wrapped by secure code (`SecureHandlerWrapScript`,
+the window as header) bound L1, R1, cross and circle on the window with
+`control:SetBindingClick` and freed them with `control:ClearBindings`. The first
+try bound on the buttons themselves, unprotected, and in a fight the restricted
+handle to an unprotected frame is refused, silently (0 of 24 entries bound);
+with the buttons on `SecureFrameTemplate` and the window owning the bindings,
+every entry ran the wrap and cross (a secure action button's macrotext), L1 and
+R1 all arrived mid-fight (7, 11, 13 presses), and the character's L1 chords cast
+with focus back on it. The controller's own circle failed: SmartNavigation's
+`AttemptClose` clicks `activeFrame.CloseButton`, our Lua field, so the click ran
+as ours and the secure hide was refused ("Interface action failed"); circle
+bound by the wrap to the close button closed it cleanly.

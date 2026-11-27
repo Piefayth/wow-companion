@@ -320,27 +320,20 @@ local function build()
 			if a.bag ~= b.bag then return a.bag < b.bag end
 			return a.slot < b.slot
 		end)
-		-- place, in rows. Blizzard's grid navigation (SmartNavPanelInfoAdded)
-		-- takes columns by X and keeps a cell's height counted from the bottom, so
-		-- it moves the way the cells look only when every short row is above every
-		-- full one, the shorter higher (right from a short row's end then drops to
-		-- the row below, as from the top row of theirs). So each section's last
-		-- row is finished with empty slots; the bag icons, the empty slots left,
-		-- the locked ones and Blizzard's add-slots button are one block, its
-		-- short row first (so the empty slots stay together: the bag icons wrap
-		-- when they must); and the short rows rise to the top.
+		-- place, in rows: the bag icons, each section in order, its last row as
+		-- short as it is, then the empty slots, the locked ones and Blizzard's
+		-- add-slots button. The d-pad moves by direction over the cells as
+		-- drawn (BagsSkin turns Blizzard's grid off on each open).
 		local max, now = ContainerFrame_GetContainerNumSlots(Enum.BagIndex.Backpack)
 		-- Blizzard's add-slots button (shown while the account has no
 		-- authenticator, ContainerFrameExtendedSlotPack) is the last cell
 		local add = max > now and not IsAccountSecured()
 		local rows = {}
-		local function run(list, shortFirst)
-			local k, first = 1, shortFirst and #list % COLS or 0
-			while k <= #list do
+		local function run(list)
+			for k = 1, #list, COLS do
 				local r = {}
-				for j = k, math.min(k + (first > 0 and first or COLS) - 1, #list) do r[#r + 1] = list[j] end
+				for j = k, math.min(k + COLS - 1, #list) do r[#r + 1] = list[j] end
 				rows[#rows + 1] = r
-				k, first = k + #r, 0
 			end
 		end
 		local free, locked, secs = {}, {}, {}
@@ -354,26 +347,12 @@ local function build()
 				sec[#sec + 1] = e
 			end
 		end
-		for _, sec in ipairs(secs) do
-			while #sec % COLS ~= 0 and #free > 0 do
-				local e = table.remove(free)
-				e.label = sec[1].key
-				sec[#sec + 1] = e
-			end
-		end
-		local rest = bagIcons
-		for _, e in ipairs(free) do rest[#rest + 1] = e end
+		run(bagIcons)
+		for _, sec in ipairs(secs) do run(sec) end
+		local rest = free
 		for _, e in ipairs(locked) do rest[#rest + 1] = e end
 		if add then rest[#rest + 1] = { add = true, label = LOCKED or "Locked" } end
-		run(rest, true)
-		for _, sec in ipairs(secs) do run(sec) end
-		-- every short row above every full one, the shorter higher
-		for k, r in ipairs(rows) do r.k = k end
-		table.sort(rows, function(a, b)
-			local sa, sb = math.min(#a, COLS), math.min(#b, COLS)
-			if sa ~= sb then return sa < sb end
-			return a.k < b.k
-		end)
+		run(rest)
 		-- titles where the label changes; room above each titled row
 		local titles, prev = {}, nil
 		for ri, r in ipairs(rows) do

@@ -505,9 +505,8 @@ local function build(p)
 	bar.text:SetJustifyH("CENTER")
 	progress()
 
-	-- Buy: a secure macro button (built out of combat; stowed in a fight with
-	-- the window's other secure buttons, Stow.lua), cross bound to it while
-	-- the cursor is on it
+	-- Buy: a secure macro button (built out of combat), cross bound to it
+	-- while the cursor is on it
 	WC.AfterCombat(function()
 		local b = S.MacroButton(detail, "WCPriceBuyButton", "Buy", "/run WCPriceBuy()")
 		b:SetPoint("BOTTOMLEFT", -2, 0)

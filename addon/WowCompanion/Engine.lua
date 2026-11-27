@@ -16,7 +16,7 @@
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
 --   WC.AfterCombat(fn)               -- now, or when the fight ends
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
---   WC.SetVerticalNav(b, up, down), WC.CrossPress(b), WC.ShowPanel(f),
+--   WC.SetVerticalNav(b, up, down), WC.MoveByDirection(f), WC.CrossPress(b), WC.ShowPanel(f),
 --   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
@@ -103,6 +103,14 @@ do
 		if not (frame and SmartNavigation_MarkFrameFocusable) then return end
 		later(key("focusable", frame), function() SmartNavigation_MarkFrameFocusable(frame) end)
 	end
+	-- The d-pad moves by direction over a shown window's stops as drawn, not by
+	-- Blizzard's grid (a window opened again gets the grid it sets back); refused in
+	-- a fight, so it then waits for the fight's end, if the window is still shown.
+	function WC.MoveByDirection(frame)
+		later(key("direction", frame), function()
+			if frame:IsShown() then SmartNavigation:SetUseGridNavigation(frame, false) end
+		end)
+	end
 	-- The cursor re-reads the window holding parent; refused in a fight, so it
 	-- then waits for the fight's end.
 	function WC.RereadCursor(parent)
@@ -144,7 +152,8 @@ do
 	-- that (measured 2026-11-14: PostClick fired, no macro); a key bound to the
 	-- button does. So while the cursor is on it, cross is bound to it, the way
 	-- Blizzard's InputButtonBinding binds a key to a button. Bindings change out
-	-- of combat only; our windows leave the controller's focus in a fight.
+	-- of combat only; windows opened by WC.ShowPanel leave the controller's focus
+	-- in a fight.
 	function WC.CrossPress(button)
 		local cross = CreateFrame("Frame")
 		local function unbind()
@@ -182,9 +191,11 @@ do
 	-- the restriction is not yet enforced, so the manager still takes the call.
 	-- A window that had the controller then gets it back when the fight ends; one
 	-- only open stays out of the cycle until it is opened again, since rejoining
-	-- takes the controller (FrameShown) and only Blizzard may give it back. A
-	-- window that takes the pad in a fight by its own secure means (the bags)
-	-- says instead whether it holds it as the fight ends.
+	-- takes the controller (FrameShown) and only Blizzard's code may call that in
+	-- a fight. A window that takes the pad in a fight by its own secure means (the
+	-- bags) says instead whether it holds it as the fight ends. A protected window
+	-- (the Companion window) keeps the controller in a fight: shown and hidden then
+	-- by secure code of its own, so these leave it alone.
 	local panels = {} -- every window WC.ShowPanel opened -> true, or its holds()
 	local stowed = {} -- frame -> its points and clamping, while stowed
 	local function owe(k, fn)
@@ -218,7 +229,7 @@ do
 			local m = manager()
 			if not m then return end
 			for frame in pairs(panels) do
-				if frame:IsShown() and not stowed[frame] then
+				if frame:IsShown() and not stowed[frame] and not frame:IsProtected() then
 					local held = m.isUIFocused and m.focusedFrame == frame
 					pcall(m.FrameHidden, m, frame)
 					if held or panels[frame] ~= true then owe(key("panel", frame), rejoin(frame)) end
@@ -229,9 +240,11 @@ do
 	-- Show a window of ours as a UI panel, so the controller's focus cycle
 	-- reaches it. In a fight it is shown plainly (or brought back, if it was
 	-- closed in this fight) and joins the cycle when the fight ends; with
-	-- holds, only if holds() then.
+	-- holds, only if holds() then. A protected window is left to its own
+	-- secure code in a fight.
 	function WC.ShowPanel(frame, holds)
 		panels[frame] = holds or true
+		if InCombatLockdown() and frame:IsProtected() then return end
 		if stowed[frame] then return unstow(frame) end
 		local name = frame:GetName()
 		local panel = name and UIPanelWindows and UIPanelWindows[name]
@@ -246,7 +259,7 @@ do
 	-- screen and hidden when the fight ends.
 	function WC.HidePanel(frame)
 		if not InCombatLockdown() then return frame:Hide() end
-		if not frame:IsShown() or stowed[frame] then return end
+		if not frame:IsShown() or stowed[frame] or frame:IsProtected() then return end
 		local points = {}
 		for i = 1, frame:GetNumPoints() do points[i] = { frame:GetPoint(i) } end
 		stowed[frame] = { points = points, clamped = frame:IsClampedToScreen() }

@@ -14,7 +14,17 @@ none of this. When the player states a new preference or changes one, write it h
 - **The agent is at full strength** (every tool, no prompts, Opus), by their choice.
 - **Never play for them** (also a product rule): casting, targeting, moving, and the
   step that spends or sends are their press.
-- **Ask before restarting the game.**
+- **Ask before restarting the game, and never launch it for them** (2026-11-27):
+  when something must happen while it is closed, a notification on the PC says
+  when it is ready and they launch it themselves.
+- **Every "our rule" is verified first** (2026-11-26): before an agent leans on a
+  rule of ours (CLAUDE.md, agent/rules.md, docs, a code comment) to refuse, limit or
+  shape anything, it sends one independent agent to check that the rule is real:
+  where it is written, what measured it, and whether it covers this case. Only what
+  that check confirms is said as a rule; an extrapolation is said as one. (The
+  Settings-list rule had grown past its measurement, a shown predicate, to forbid
+  dropdowns; Blizzard's dropdowns need an options function, and ours on the Wheels
+  page had shipped with one.)
 - **Never give up on a lookup** (2026-11-20): when a page or source fails, get it
   another way (curl, an archived copy, another version of the page) before
   answering. (Wowhead's comments: the fetch missed them; web.archive.org had them.)
@@ -154,5 +164,15 @@ none of this. When the player states a new preference or changes one, write it h
   the skill they have to the cap. Never a list of upgrades alone.
 - **Scan reminders are errands, not board notices** (2026-11-25): the board
   goes by too fast; one standing errand per house says when to scan next.
+- **Bags layout: never suggest "sections run on with one short row"**
+  (2026-11-27, banned for good: "you always suggest this").
+  Sections as vertical strips of whole columns were tried too and looked bad
+  (2026-11-27). The cause of both: Blizzard's grid navigation; a fix works
+  around the grid, not the look.
 - **Auctions** (2026-11-19): Medium Leather may be auctioned (unmarked keep).
   Never list duplicates of gear: one copy of a piece up at a time.
+- **Simple Controller releases** (2026-11-26): its own repository,
+  `S:\github\simple-controller` (Piefayth/SimpleController), a copy of the
+  suite's folders here; `RELEASING.md` there says how (a tag per addon, the core
+  first). Read its tags and releases before saying anything about a release:
+  never assume (the agent once proposed a "first release" at 0.2.5).

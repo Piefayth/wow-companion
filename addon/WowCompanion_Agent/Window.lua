@@ -380,11 +380,10 @@ local function buildTabs(frame, messages)
 	-- and the other plaques stand in front of it. It draws nothing inside that
 	-- outline, so lying under the window and the chosen plaque hides none of it.
 	local names = {}
-	-- PanelTemplates_TabResize sizes every tab to these
-	frame.minTabWidth, frame.maxTabWidth = TAB_W, TAB_W
 	local function makeTab(name)
 		local i = #names + 1
-		local made, tab = pcall(CreateFrame, "Button", nil, frame, "PanelTopTabButtonTemplate")
+		-- protected, so secure code can bind the window's fight keys on it (WindowKeys.lua)
+		local made, tab = pcall(CreateFrame, "Button", nil, frame, "PanelTopTabButtonTemplate, SecureFrameTemplate")
 		if not made or not tab then return end
 		-- the template's art goes; ours is the plaque (its piece set on choosing)
 		for _, t in ipairs(tab.TabTextures or {}) do t:SetTexture(nil) end
@@ -393,7 +392,13 @@ local function buildTabs(frame, messages)
 		tab.plaque:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", -(PLAQUE_W - TAB_W) / 2, PLAQUE_UP)
 		tab:SetNormalFontObject(TAB_FONT)
 		tab:SetHighlightFontObject(TAB_FONT_HL)
-		tab:SetHeight(TAB_H)
+		-- every tab is TAB_W wide: the template's resize on show and on a display
+		-- change goes, since sizing a protected tab is refused in a fight (the
+		-- window shown by secure code there, 2026-11-27)
+		tab:SetScript("OnShow", nil)
+		tab:SetScript("OnEvent", nil)
+		tab:UnregisterAllEvents()
+		tab:SetSize(TAB_W, TAB_H)
 		names[i] = name
 		tab:SetID(i)
 		tab:SetText(name)
@@ -403,7 +408,10 @@ local function buildTabs(frame, messages)
 		tab.keyNext:SetPoint("LEFT", tab, "RIGHT", KEY_GAP, 0)
 		-- the rest follow the first, put by PanelTemplates_AnchorTabs
 		if i == 1 then tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", TABS_X + (PLAQUE_W - TAB_W) / 2, 0) end
-		tab:SetScript("OnClick", function(self) frame.SelectTab(self:GetID()) end)
+		-- in a fight the window is the Chat tab alone
+		tab:SetScript("OnClick", function(self)
+			if not InCombatLockdown() then frame.SelectTab(self:GetID()) end
+		end)
 		tab:SetFrameLevel(frame:GetFrameLevel())
 		WC.MarkFocusable(tab)
 		PanelTemplates_SetNumTabs(frame, i)
@@ -461,9 +469,13 @@ local function buildLog()
 	-- (its background, title and close button; the border, title bar and the
 	-- close button's art are ours, dress below), with the tabs rising from
 	-- under its top rim (docs/proposals/companion-tabs.md).
-	-- CreateFrame throws on a template this build lacks, and an ugly window
-	-- beats an addon that fails to load.
-	local made, frame = pcall(CreateFrame, "Frame", "WowCompanionLog", UIParent, "ButtonFrameTemplate")
+	-- Protected, on Blizzard's gamepad dialog, so the controller keeps it in a
+	-- fight: secure code shows and hides it then (WindowKeys.lua), and the
+	-- template tells the controls manager on every show and hide (measured
+	-- 2026-11-26, docs/history.md). CreateFrame throws on a template this build
+	-- lacks, and an ugly window beats an addon that fails to load.
+	local made, frame = pcall(CreateFrame, "Frame", "WowCompanionLog", UIParent,
+		"ButtonFrameTemplate, GamepadBaseDialogTemplate, SecureHandlerStateTemplate")
 	if not made or not frame then frame = CreateFrame("Frame", "WowCompanionLog", UIParent) end
 	frame:SetSize(560, 340)
 	-- top left, where Blizzard docks its own left panels (the character sheet,
@@ -506,7 +518,9 @@ local function buildLog()
 	end
 	-- our close button inside the title band's right end, centred in it; the
 	-- controller's back button (circle) closes a focused window by clicking its
-	-- frame.CloseButton (SmartNavigation:AttemptClose)
+	-- frame.CloseButton (SmartNavigation:AttemptClose), out of a fight (in one,
+	-- WindowKeys binds circle). The gamepad template hides it whenever the pad
+	-- comes on; the mouse still wants it, so it comes back.
 	if frame.CloseButton then
 		local close = frame.CloseButton
 		close:SetSize(CLOSE, CLOSE)
@@ -517,13 +531,14 @@ local function buildLog()
 		close:SetDisabledTexture(ART:format("Close", "Disabled"))
 		close:SetHighlightTexture(ART:format("Close", "Highlight"), "ADD")
 		close:SetScript("OnClick", function() WC.HidePanel(frame) end)
+		hooksecurefunc(close, "Hide", function(self) if not InCombatLockdown() then self:Show() end end)
 	end
 	-- the title bar is the drag handle, so a drag inside the transcript stays free
 	frame:SetMovable(true)
 	if bar then
 		bar:EnableMouse(true)
 		bar:RegisterForDrag("LeftButton")
-		bar:SetScript("OnDragStart", function() frame:StartMoving() end)
+		bar:SetScript("OnDragStart", function() if not InCombatLockdown() then frame:StartMoving() end end)
 		bar:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
 	end
 
@@ -537,16 +552,8 @@ local function buildLog()
 	-- A real UI panel, so the controller's focus-cycle button reaches it like any
 	-- of the game's own windows: that cycle walks the panels FrameControlsManager
 	-- was told about, and ShowUIPanel is what tells it.
-	--
-	-- The catch, read in Blizzard_GamepadSharedUtility/FrameControlsManager.lua: a
-	-- shown panel turns on the "fallthrough catcher" binding group, which takes the
-	-- d-pad and face buttons away from the bars, and only FrameHidden turns it off.
-	-- HideUIPanel sends that; a plain Hide (our close button, /wc log) does not, so
-	-- the manager keeps a closed window in its list and the bars stay dead after
-	-- it is gone. Blizzard's own
-	-- non-panel windows (ColorPickerFrame, BuffFrame) call FrameHidden from OnHide,
-	-- and it is wrapped by SecureHelper for exactly such callers, so we do the same:
-	-- however the window goes away, the manager hears about it.
+	-- However it goes away, the gamepad template's OnHide tells the manager
+	-- (FrameHidden), or its catcher bindings would keep the bars dead.
 	if UIPanelWindows then
 		UIPanelWindows["WowCompanionLog"] = {
 			area = "left",
@@ -564,10 +571,6 @@ local function buildLog()
 	C_Timer.After(0, function()
 		if frame.messages then WC.MarkTextScroll(frame.messages.scroll) end
 	end)
-	frame:SetScript("OnHide", function(self)
-		WC.FrameHidden(self)
-	end)
-
 	frame:SetResizable(true)
 	if frame.SetResizeBounds then
 		frame:SetResizeBounds(320, 180)
@@ -600,6 +603,7 @@ local function buildLog()
 	local SIZES = { { 560, 340 }, { 760, 520 }, { 980, 700 } }
 	local sizeBefore
 	grip:SetScript("OnMouseDown", function()
+		if InCombatLockdown() then return end
 		sizeBefore = frame:GetWidth() .. "x" .. frame:GetHeight()
 		frame:StartSizing("BOTTOMRIGHT")
 	end)
@@ -615,7 +619,9 @@ local function buildLog()
 	-- The corner grip steps the size for now; the Settings row sets the
 	-- default the window opens at, kept in WowCompanionAgentDB.windowSize
 	-- (medium unless the player picks otherwise).
+	-- a protected window: moved and sized out of a fight only
 	local function applySize(index)
+		if InCombatLockdown() then return end
 		local pick = SIZES[index] or SIZES[2]
 		-- grow from the top-left corner, so the window stays where it is
 		local left, top = frame:GetLeft(), frame:GetTop()
@@ -641,6 +647,7 @@ local function buildLog()
 	frame.SIZE_NAMES = { "Small", "Medium", "Large" }
 	-- The whole window, text and all, at its own scale (readable on a TV); the rest of the interface keeps its own.
 	function frame.SetWindowScale(k)
+		if InCombatLockdown() then return end
 		WowCompanionAgentDB.windowScale = k ~= 1 and k or nil
 		frame:SetScale(k)
 	end
@@ -652,6 +659,7 @@ local function buildLog()
 	applySize(WowCompanionAgentDB.windowSize or 2)
 
 	buildTabs(frame, messages)
+	WC.Window.FightReady(frame)
 	return frame
 end
 

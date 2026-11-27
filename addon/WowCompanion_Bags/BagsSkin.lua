@@ -172,6 +172,9 @@ local function opened()
 	if not blizz:IsShown() then return end
 	anchorNew()
 	local why = lay()
+	-- Blizzard's grid navigation (SmartNavPanelInfoAdded) moves the way the cells
+	-- look only when every short row is above every full one
+	WC.MoveByDirection(blizz)
 	if why and told ~= why then told = why WC.Say("bags: shown as Blizzard's, since " .. why) end
 end
 local function closed()

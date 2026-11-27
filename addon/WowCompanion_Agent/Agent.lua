@@ -1,7 +1,7 @@
 -- WowCompanion_Agent: the agents' half. This file: the Companion window and
 -- its conversations, the log, the board's rows, the conversation message kinds,
 -- /wc's agent commands, and what the other files of this addon ask of it
--- (WC.Companion). Beside it: Stow.lua (the window in a fight), Offer.lua (the
+-- (WC.Companion). Beside it: Offer.lua (the
 -- offer, L3's press), Steps.lua (an answer's steps). The channel is Link's.
 
 WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB")
@@ -47,8 +47,8 @@ end
 local function toast(...) return WC.Board.toast(...) end
 local function toastBoard(...) return WC.Board.toastBoard(...) end
 local function toastIdleShown(...) return WC.Board.toastIdleShown(...) end
--- a UI panel, so the window joins the controller's focus cycle (WC.ShowPanel:
--- in a fight a plain Show, joining the cycle when it ends)
+-- a UI panel, so the window joins the controller's focus cycle (WC.ShowPanel;
+-- in a fight only minus opens it, WindowKeys.lua)
 local function reveal(frame)
 	toast(nil)
 	WC.ShowPanel(frame)
@@ -357,8 +357,8 @@ function handlers.log(inbox)
 	return ("logged %d line(s)"):format(lines)
 end
 
--- Closed as every window of ours is (WC.HidePanel: in a fight it is stowed
--- until the fight ends), never by HideUIPanel from our code (docs/history.md)
+-- Closed as every window of ours is (WC.HidePanel: in a fight only minus and
+-- circle close it, WindowKeys.lua), never by HideUIPanel from our code (docs/history.md)
 function WowCompanion_HideWindow()
 	if logWindow then WC.HidePanel(logWindow) end
 end

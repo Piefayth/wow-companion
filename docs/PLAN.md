@@ -24,6 +24,24 @@ on one file is how replies got lost.
 
 ## Next, in order
 
+1. **The bags' layout, top of the player's list** (2026-11-27: "it breaks in all
+   kinds of different ways when my bags get full"). Cause, read in Bags.lua's
+   layout: Blizzard's grid wants every short row above every full one, so each
+   section's last row is filled out with empty slots; with the bags full there are
+   none, every section ends short, and the sort lifts each section's tail to the
+   top, away from its title. What the grid allows (UpdateGrid): columns by the
+   cursor anchor's X, each column's cells counted without gaps, bottoms aligned
+   (height compensation, ContainerFrame.lua), so any column with a hole above its
+   bottom misnumbers. Sections running on with one short row is banned by the
+   player, and vertical strips looked bad (profile). So the grid goes: the bags'
+   own window of ours, protected, on GamepadBaseDialogTemplate (it keeps the
+   controller in a fight, measured 2026-11-26/27), with SmartNavigation's plain
+   directional movement, which follows the cells as drawn, any layout. Measure
+   first: Blizzard's item buttons in it using items and opening their menus by the
+   cursor, in and out of a fight. Jump overrides do not help: set by our
+   code they read insecure, and SmartNavigation refuses them in a fight
+   (navOverride), besides being state on Blizzard's buttons.
+
 1. **rc2 for the friend** once the in-game UI is a little better (the player,
    2026-11-12). Built and tried since rc1: the companion's settings in game
    (docs/proposals/settings-in-game.md), hot settings, the game kept composited

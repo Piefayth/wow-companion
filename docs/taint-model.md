@@ -1,4 +1,4 @@
-# The taint model: what our addons can and cannot do
+﻿# The taint model: what our addons can and cannot do
 
 What the game enforces, as measured in this build (Forever 1.60.1, retail 11.x with
 12.0's secret values) with taint.log and the taint audit (`python -I tools/taint_audit.py`),
@@ -38,6 +38,10 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 | `EventRegistry:RegisterCallback`, `CallbackRegistry` callbacks (`secureexecuterange`) | safe: each callback runs on its own | S |
 | Hiding a Blizzard frame by an alpha animation of ours aimed at it | safe | M (bags), S (ConsolePort's UIFade) |
 | Secure snippets (`SecureHandler*` attributes): bindings, show/hide, state drivers | safe, and allowed in a fight | M |
+| A protected window of ours on `GamepadBaseDialogTemplate`, shown by a state driver in a fight | the controller focuses, walks and presses it mid-fight: the template's OnShow calls `FrameShown` from a secure show | M (FocusTrial, 2026-11-26) |
+| Secure code timing a press in a fight: the state driver sets a changed attribute back every 0.2 s, running our `_onattributechanged`; a window's `SetBindingClick`/`ClearBindings` in secure OnShow/OnHide wraps | taps (under 0.2 s) told from holds; L1/R1 bound and freed mid-fight | M (TapTrial, 2026-11-26) |
+| Keys following the cursor in a fight: protected buttons' OnEnter/OnLeave wrapped, the protected window as header binding with `control:SetBindingClick` | cross (secure macrotext), L1, R1, circle arrived mid-fight; a handle to an unprotected button is refused silently | M (TapTrial, 2026-11-27) |
+| The controller's circle on our window in a fight: `AttemptClose` clicks `activeFrame.CloseButton`, a Lua field of ours | the click runs as ours, its secure hide refused, "Interface action failed"; bind circle to the close button instead | M (TapTrial, 2026-11-27) |
 | Buttons on the base `ActionButtonTemplate` (ours, `Buttons.lua`) | safe: it joins no Blizzard list | S (BaseActionButtonMixin_OnLoad), M (audit) |
 | `PlaceAction` / `PickupAction` from our editor, out of a fight | safe: the slot event dispatches after the call | M |
 | Cooldowns on our buttons from `C_ActionBar.GetActionCooldownDuration` / `GetActionChargeDuration` into `SetCooldownFromDurationObject` | safe with secrets: the one cooldown call tainted code may feed them | M (a dungeon, 2026-11-24: no Lua error, nothing refused), R (12.0.1 notes) |
@@ -57,7 +61,7 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 | A line in Blizzard's chat frame (`print`, `AddMessage`) | the line belongs to the addon; the focus switch on opening chat in a fight then runs tainted | M |
 | Opening Blizzard's windows from our code, firing the panel manager's events, `ShowUIPanel` from a secure snippet's `CallMethod` | the panel manager's focus code runs as ours | M (the bags, 2026-11-10) |
 | `useCustomNavigation` / `FocusGamepad` on our frames, a `CloseButton` field the manager clicks | the manager reads them while switching focus | M; S (BetterBags) |
-| Anything of ours called while Blizzard's Settings list lays out (predicates, text functions) | its rows for the controller are marked tainted | M (2026-11-24) |
+| A shown predicate on a row of Blizzard's Settings list (even of Blizzard's functions) | its rows for the controller are marked tainted | M (2026-11-24); a dropdown's options function measured clean (2026-11-26) |
 | `FrameHidden` on the spellbook from our editor | ran its binding update into `SetPreferredGamepadInteractTarget` tainted | M (2026-11-24) |
 | `CloseAllBags` from our code | tainted the next focus switch | M |
 | Blizzard's `ActionButton_ApplyCooldown` / `SetCooldown` with a fight's values from our code | refuses secrets from tainted callers since 12.0.1 | R (12.0.1 notes), S (LAB) |
