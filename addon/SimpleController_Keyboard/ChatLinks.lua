@@ -28,17 +28,14 @@ local function keep(entry)
 	while #links > KEEP do table.remove(links) end
 end
 
--- each |H...|h[label]|h in the line, with its colour code and |r round it when present
+-- each whole link in the line: its colour (|cffRRGGBB, or |cnIQ4: by quality name), |H...|h[label]|h and |r
 local function heard(_, event, text, sender, _, channelName)
 	if type(text) ~= "string" or issecretvalue(text) or issecretvalue(sender) or issecretvalue(channelName) then return end
 	local where = event:gsub("CHAT_MSG_", ""):lower()
 	if where == "channel" and type(channelName) == "string" and channelName ~= "" then where = channelName end
-	for s, data, label, e in text:gmatch("()|H([^|]+)|h(%[.-%])|h()") do
-		local colour = text:sub(s - 10, s - 1)
-		local coloured = colour:match("^|c%x%x%x%x%x%x%x%x$") and text:sub(e, e + 1) == "|r"
+	for link, data, label in text:gmatch("(|c[^|]+|H([^|]+)|h(%[.-%])|h|r)") do
 		keep({
-			link = coloured and colour .. text:sub(s, e + 1) or text:sub(s, e - 1),
-			data = data, kind = data:match("^[^:]+"), label = label,
+			link = link, data = data, kind = data:match("^[^:]+"), label = label,
 			from = tostring(sender or "?"), where = where, at = time(),
 		})
 	end
