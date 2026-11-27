@@ -176,8 +176,13 @@ Not done yet: world map pins, labels, clearing a pin automatically on arrival.
   read the owner, broke the bag menus and blamed the addon for
   `SetPreferredGamepadInteractTarget` (x14), measured 2026-11-14.
   A bare entry that read only the slot's item ID failed as the menu opened
-  ("Interface action failed", 2026-11-27); which call was refused, and why,
-  is not known yet (being read from taint.log).
+  (2026-11-27, blockedStacks): our callback runs under securecallfunction, but
+  the entry it inserts is a value of ours in the menu's own element list;
+  GenerateMenuInternal reads the list outside any securecall, so its run is
+  ours by `proxy:Show()`, whose OnShow fires `MenuProxy.OnShow`, and the
+  manager's handler (FrameControlsManager.lua 248-264) calls `SuspendCursor`
+  and `FrameShown` -> `SetActiveFrame`, refused. Any entry of ours is read
+  there, so none can go in a menu the controller focuses.
 - `SetMacroSpell(index, spell)` / `SetMacroItem` set what a macro's bar button
   shows, in a fight too, for a macro opening with a bare `#showtooltip` and the
   question-mark icon (134400); `EditMacro` is out of combat only.

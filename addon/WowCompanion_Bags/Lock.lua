@@ -92,13 +92,3 @@ f:SetScript("OnEvent", function(_, event)
 		hold()
 	end
 end)
-
--- TRIAL (2026-11-27), with taint.log on: this entry made the menu fail as it
--- opened ("Interface action failed"); kept only to read which call is refused
--- and why. Out again once read.
-Menu.ModifyMenu("MORE_CONTEXT_ACTIONS", function(owner, root)
-	local bag = owner and owner.GetBagID and owner:GetBagID()
-	local id = bag and C_Container.GetContainerItemID(bag, owner:GetID())
-	if not id then return end
-	root:CreateButton(L.Is(id) and "Unlock" or "Lock against selling", function() L.Toggle(id) end)
-end)
