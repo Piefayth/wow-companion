@@ -119,7 +119,11 @@ Other things of ours agent code can call (all globals):
   before adding a plan's steps, read every quest in the log and the questing guide's
   next quests, find where each is done (`Polestar.Codex.Quest(id)`, its NPCs' and
   objects' spawns), and add each one done in the plan's places to the plan, a group
-  or elite area above all. Name any left out, and why, in `say`. A routed plan keeps
+  or elite area above all. Follow each chain in the log forward too (a later quest's
+  `preAny`/`pre` names this one): a follow-up done in the plan's places is named, with
+  what unlocks it (2026-11-27: The Ancient Egg's egg sits by the Shackle Key, behind
+  Screecher Spirits' hand-in and Zul'Farrak's tablets, and the party had it).
+  Name any left out, and why, in `say`. A routed plan keeps
   the leg times it was solved from (`WC.Errands.Store().routes[plan]`: `from`,
   `stops`, `given` "a>b seconds"): when an order looks wrong, check it against them.
   **Before choosing what to do (which writs, which quests), weigh where each one sends
