@@ -473,14 +473,13 @@ refused, so circle is bound the same way (measured 2026-11-27).
   the player: better than ours ever worked). `ContainerFrameCombinedBags` stays
   the window, focused, walked and pressed natively, in a fight too; it is kept
   at alpha 0 by an animation of ours, and each of its stops (item buttons, the
-  `GamepadBagBar` bag icons, the add-slots button) gets Blizzard's own
-  `SmartNavigation_SetCustomCursorAnchorPointForFrame` onto a proxy of ours laid
-  on our cell, so the pointer and the d-pad follow our layout. Blizzard's grid
-  (`GetButtonInDirectionGrid`) counts a cell's height from the bottom, so short
-  rows go above full ones. The cursor lands on the backpack icon as the bags
-  open, before any open callback: the icons are anchored at login. Menus opened
-  from their stops are held beside our cell (`MenuProxy.OnShow`, by
-  `OpenContextMenu`'s quadrant rule, from an OnUpdate so nothing flickers).
+  `GamepadBagBar` bag icons, the add-slots button) is itself laid on our cell
+  (`SetAllPoints`, from a post-hook on `UpdateContainerFrameAnchors`, which
+  follows every one of their layouts), in a fight too, since none is protected:
+  the pointer, the d-pad, their tooltips and menus all follow our layout
+  (trial, 2026-11-27; it replaced cursor-anchor proxies, which SecureHelper
+  wraps and a fight refused). Blizzard's grid is turned off on each open
+  (`WC.MoveByDirection`), so the d-pad moves by direction over the cells.
   Our window is display only, unprotected, shown with theirs. Its slots are
   Blizzard's `ContainerFrameItemButtonTemplate` (bag from the parent's `GetID`,
   slot from the button's), the Bagnon way: never write Lua fields on those

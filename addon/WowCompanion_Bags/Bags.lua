@@ -400,7 +400,7 @@ local function build()
 		self:Paint()
 	end
 
-	-- the highlight, on the frame Blizzard's cursor is anchored to (none: hidden);
+	-- the highlight, on the cell Blizzard's cursor is on (none: hidden);
 	-- on a slot, the carried item is drawn on that slot
 	function f:Mark(frame, bag, slot)
 		self.focused = bag and buttons[bag * 100 + slot]
