@@ -117,7 +117,8 @@ local function build()
 	-- the template's own overlays, shown by Blizzard's ContainerFrame updates we
 	-- do not run: the store highlight (BattlepayItemTexture, a soft blue outline,
 	-- shown by default, on every slot), the new-item glow, the flash,
-	-- the quest, upgrade and junk marks. Hidden through the regions' own methods.
+	-- the quest, upgrade and junk marks. Hidden through the regions' own methods;
+	-- paint shows the quest mark and the verdict's coin again.
 	local OVERLAYS = { "BattlepayItemTexture", "NewItemTexture", "flash", "IconQuestTexture", "UpgradeIcon", "JunkIcon" }
 	local function plain(b)
 		for _, key in ipairs(OVERLAYS) do
@@ -134,6 +135,12 @@ local function build()
 		local coin = b.JunkIcon or _G[b:GetName() .. "JunkIcon"]
 		local c = info and WC.BagsEval and WC.BagsEval.COIN[WC.BagsEval.Of(m.bag, m.slot)]
 		if coin and c then coin:SetVertexColor(c[1], c[2], c[3]) coin:Show() end
+		-- the quest mark as Blizzard's bags draw it: the bang on an item that
+		-- starts a quest not yet taken, the border on any other quest item
+		if info then
+			local q = C_Container.GetContainerItemQuestInfo(m.bag, m.slot)
+			b:UpdateQuestItem(q.isQuestItem, q.questID, q.isActive)
+		end
 		local icon = region(b, "icon", "IconTexture")
 		local count = region(b, "Count", "Count")
 		local border = b.IconBorder
@@ -404,6 +411,7 @@ local function build()
 	pcall(f.RegisterEvent, f, "CURSOR_CHANGED")
 	f:RegisterEvent("MERCHANT_SHOW")
 	f:RegisterEvent("MERCHANT_CLOSED")
+	f:RegisterEvent("QUEST_ACCEPTED") -- a quest begun from an item: its bang becomes the border
 	-- square sells while a vendor is open, so the legend says so
 	local function sellPrompt(selling)
 		local pr = f.usePrompt
