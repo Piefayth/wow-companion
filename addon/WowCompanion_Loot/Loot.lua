@@ -24,7 +24,7 @@
 --                  confirmed empty, t tagged by someone else,
 --                  g = { [kind] = tally }, m = { [uiMapID] = kills },
 --                  z = { [uiMapID] = { [kind] = tally } },
---                  p = spots of its kills }
+--                  p = spots of its kills, l = time of the last kill }
 --                  kinds: loot, skin, herb, mine, pick
 --                  a skin, herb or mine tally also keeps r = { [rank] = tally },
 --                  by the Bountiful Harvest rank in effect (0 when not taken);
@@ -256,6 +256,7 @@ local function onKill(attacker, target)
 	db().recent[target .. "|pick"] = nil
 	local m, map = mob(id), here()
 	m.k = m.k + 1
+	m.l = time()
 	m.m[map] = (m.m[map] or 0) + 1
 	spot(m, map)
 	m.name = m.name or nameOf(target)
@@ -266,6 +267,17 @@ local function onKill(attacker, target)
 	local p = { id = id }
 	readTap(target, p)
 	pending[target] = p
+end
+
+-- a creature whose kills came before l was kept takes its last from the log
+-- (the log holds the newest kills, so it is never older than l)
+local function lastFromLog()
+	local mobs = db().mobs
+	for _, entry in ipairs(db().log) do
+		local t, id = entry:match("^(%d+) (%d+)")
+		local m = mobs[tonumber(id)]
+		if m and (m.l or 0) < tonumber(t) then m.l = tonumber(t) end
+	end
 end
 
 -- after a fight, a kill's corpse the game says holds nothing is settled; one
@@ -492,6 +504,7 @@ f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 f:SetScript("OnEvent", function(_, event, a, b, c)
 	if event == "PLAYER_LOGIN" then
 		prune()
+		lastFromLog()
 		readProfessions()
 		purse = GetMoney()
 	elseif event == "PLAYER_ENTERING_WORLD" then

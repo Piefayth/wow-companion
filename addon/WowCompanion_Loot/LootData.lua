@@ -79,6 +79,14 @@ function D.Price(id)
 	end)
 end
 
+-- when a time was: "today", "yesterday", else "Nov 26"
+function D.Day(t)
+	local day = function(x) return date("%Y%m%d", x) end
+	if day(t) == day(time()) then return "today" end
+	if day(t) == day(time() - 86400) then return "yesterday" end
+	return (date("%b %d", t):gsub(" 0", " "))
+end
+
 function D.ZoneName(map)
 	local info = map and map > 0 and C_Map.GetMapInfo(map)
 	return info and info.name or "Unknown place"
@@ -114,7 +122,7 @@ end
 
 local function model(id, m)
 	local corpses = m.n + m.e
-	local e = { id = id, m = m, name = m.name or codexName(id) or ("Creature " .. id), kills = m.k, corpses = corpses }
+	local e = { id = id, m = m, name = m.name or codexName(id) or ("Creature " .. id), kills = m.k, last = m.l, corpses = corpses }
 	local body = section("Corpses", m, corpses)
 	body.times = corpses
 	e.sections = { body }

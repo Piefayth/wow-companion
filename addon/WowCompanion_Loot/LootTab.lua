@@ -75,7 +75,7 @@ end
 -- docs: { title, big, sub, sections = { { label, right, rows } } }
 
 local function mobNode(e, key)
-	return { key = key .. e.id, name = e.name, line = ("%s  %d kills"):format(D.Money(e.worth), e.kills),
+	return { key = key .. e.id, name = e.name, line = ("%s  %d kills%s"):format(D.Money(e.worth), e.kills, e.last and ("  " .. D.Day(e.last)) or ""),
 		doc = function()
 			local sections = {}
 			for _, s in ipairs(e.sections) do
@@ -93,7 +93,9 @@ local function mobNode(e, key)
 			end
 			table.sort(where, function(a, b) return a.sort > b.sort end)
 			if #where > 0 then sections[#sections + 1] = { label = "Where you killed them", right = "", rows = where } end
-			return { title = e.name, big = D.Money(e.worth), sub = ("a kill, %d corpses"):format(e.corpses), sections = sections }
+			local sub = ("a kill, %d corpses"):format(e.corpses)
+			if e.last then sub = sub .. ", last killed " .. D.Day(e.last) end
+			return { title = e.name, big = D.Money(e.worth), sub = sub, sections = sections }
 		end,
 		pins = function()
 			local out = ownPoints({}, e.m.p, e.name)
