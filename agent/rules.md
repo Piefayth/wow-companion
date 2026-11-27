@@ -114,6 +114,14 @@ Other things of ours agent code can call (all globals):
   a list), and the route keeps it after them: quest chains go in one routed plan,
   interleaved where that is faster (2026-11-26). Each step is its own stop: an
   accept and a turn-in at one NPC are two steps.
+  **A plan that goes somewhere takes everything there** (2026-11-26: a gear plan sent the
+  player through Jintha'Alor's elites in a group and left the area's other quests out):
+  before adding a plan's steps, read every quest in the log and the questing guide's
+  next quests, find where each is done (`Polestar.Codex.Quest(id)`, its NPCs' and
+  objects' spawns), and add each one done in the plan's places to the plan, a group
+  or elite area above all. Name any left out, and why, in `say`. A routed plan keeps
+  the leg times it was solved from (`WC.Errands.Store().routes[plan]`: `from`,
+  `stops`, `given` "a>b seconds"): when an order looks wrong, check it against them.
   **Before choosing what to do (which writs, which quests), weigh where each one sends
   the player**: price alone is not a plan. Score candidates by gold plus minutes at a
   rate per hour you state, the minutes from `WC.Errands.Route` over them and the guide's

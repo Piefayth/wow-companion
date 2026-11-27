@@ -140,8 +140,21 @@ local function finish()
 		legs[#legs + 1] = { text = node.errands and node.errands[1].text or node.title, guide = node.errands == nil,
 			jump = o.jump and j.J[o.jump].name, seconds = o.seconds }
 	end
+	-- every leg the solve was given is kept with it, so an order that looks wrong
+	-- is checked against the times it came from (none were kept when the
+	-- Hinterlands route put Hexx before Torntusk's accept, 2026-11-26)
+	local given = {}
+	for a = 0, #j.D do
+		for k, v in pairs(j.D[a]) do
+			if v ~= math.huge then given[#given + 1] = ("%d>%d %d"):format(a, k, v) end
+		end
+	end
+	local at = {}
+	for k, node in ipairs(j.nodes) do at[k] = ("%d %.1f,%.1f %s"):format(node.map, node.x, node.y,
+		node.errands and node.errands[1].text or node.title or "") end
 	E.Store().routes = E.Store().routes or {}
-	E.Store().routes[j.plan] = { at = time(), legs = legs, total = total }
+	E.Store().routes[j.plan] = { at = time(), legs = legs, total = total, given = given, stops = at,
+		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) }
 	E.Show()
 	E.Aim(j.nodes[order[1].stop].errands[1])
 	if j.say then WC.Say(("%s: %d stops, about %s, ending at the guide's %s."):format(j.plan, n,
@@ -274,7 +287,7 @@ function E.Route(plan, quiet)
 		J[#J + 1] = entry
 		for b = 1, #nodes do asks[#asks + 1] = { from = jp, to = b, into = entry.T } end
 	end
-	job = { plan = plan, nodes = nodes, D = D, J = J, asks = asks, ask = 1, toEnd = toEnd, say = not quiet,
+	job = { plan = plan, here = here, nodes = nodes, D = D, J = J, asks = asks, ask = 1, toEnd = toEnd, say = not quiet,
 		pre = pre, layers = layers }
 	asker:Show()
 	return true
