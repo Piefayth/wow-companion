@@ -3,6 +3,19 @@
 Read before any profession plan (leatherworking first, any craft). Each line is a
 mistake the player had to catch (2026-11-24/25).
 
+## The tool first: `python -I tools/plan.py` (2026-11-26)
+
+`python -I tools/plan.py 165 <target> "<goal craft>" ... --plan "<name>" [--after "<plan>"]
+--errands <file>` works the whole plan from the game, live (skill, recipes known,
+bags + bank + worn, Favor, gold, the VendorLog's prices, stations, the crates'
+bundles, the FavorLog's measured Favor per hand-in), the game's tables and the
+newest Horde scan: the levelling recipe by expected net cost per point with its
+runners-up, crafts by chance (bought for 9 runs in 10), patterns and their Favor,
+the cheapest crate per Favor, every buy less what is held, in order. `--errands`
+writes the Lua that adds it; send it with `strip --send` and read every line back
+(a refusal is printed). Run it for any plan; when it cannot answer something,
+it says what is missing: fix the tool or the log, never hand-plan around it.
+
 ## The gate: walk the plan as the player before `say` (2026-11-26)
 
 The notes below did not stop the same mistakes coming back: each was a check

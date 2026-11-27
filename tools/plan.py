@@ -1,0 +1,611 @@
+"""A profession plan, worked out from the game, the auction scans and the shop logs.
+
+    python -I tools/plan.py <skill line> <target skill> [craft ...] [--plan NAME] [--after PLAN]
+                            [--errands FILE]
+
+    skill line   165 (or a name: Leatherworking)
+    target       the skill to reach; raised to what the goal crafts need to be learned
+    craft        a goal craft, its spell id or name (Prowler's Leather Gloves), made once each
+
+What it reads, every time (nothing remembered):
+  - the character, live through the data strip (the running companion): skill, the recipes
+    known, bags and bank, Merchant's Favor, gold, every logged vendor's offers (VendorLog),
+    each recipe's station (GetRecipeRequirements), the Waylaid crates' bundles (their tooltips)
+  - the game's tables (tools/gamedata.py): colour ranks, reagents, products, the patterns
+    that teach a craft and the skill they need, vendor sell prices
+  - the newest Horde scan (tools/market.py): every buy is the order book walked for its count
+
+What it works out:
+  - levelling: at each skill point the known recipe with the least expected net cost per point
+    (materials at the price the whole plan's buying walks the book to, less the product's vendor
+    price; a goal craft's product is kept), its chance (grey - skill) / (grey - yellow) on yellow
+    and green, 1 on orange; materials bought for the count that covers 9 runs in 10 (simulated)
+  - the goal crafts in learn order, each made as soon as its pattern and skill allow (their
+    points counted by the same chance)
+  - the Favor for the patterns, less what is held, earned by the cheapest Waylaid crate per Favor
+  - every material less what the bags and bank hold
+Then prints the plan and, with --errands, writes the Lua that adds it as errands, one per
+step, each step's place an NPC or the nearest auction house, never coordinates.
+"""
+import os
+import random
+import time
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gamedata as gd  # noqa: E402
+import market  # noqa: E402
+
+FAVOR = 3402
+WAYLAID = range(248682, 248714)
+HOUSE = "Horde"  # the player's profile: farm and plan prices are the Horde house's
+# Favor a turn-in gives: measured by the FavorLog module per Sealed crate (248765 + 5 x
+# (colour - 1) + tier); until one is measured, the beta fan sites' numbers, said as such.
+TIERS = ("Apprentice", "Journeyman", "Expert", "Artisan", "Elite")
+FAVOR_PER_CRATE = {("Apprentice", 1): 5, ("Journeyman", 1): 10, ("Expert", 1): 15,
+                   ("Apprentice", 2): 10, ("Journeyman", 2): 20, ("Expert", 2): 30}
+RUNS = 4000
+
+
+def gold(c):
+    c = int(round(c))
+    return "%dg%02ds" % (c // 10000, c // 100 % 100)
+
+
+# --- the game's tables -------------------------------------------------------------------------
+
+class Data:
+    def __init__(self, line):
+        self.line = line
+        self.spell_name = gd.names("spell")
+        self.item_name = gd.names("item")
+        self.sparse = {r["ID"]: r for r in gd.table("ItemSparse")}
+        self.recipes = {}
+        for r in gd.table("SkillLineAbility"):
+            if r["SkillLine"] == line:
+                self.recipes[r["Spell"]] = {"spell": r["Spell"], "name": self.spell_name.get(r["Spell"], "?"),
+                                            "yellow": int(r["TrivialSkillLineRankLow"]),
+                                            "grey": int(r["TrivialSkillLineRankHigh"]),
+                                            "learn": int(r["MinSkillLineRank"]), "reagents": {}, "makes": None}
+        for r in gd.table("SpellReagents"):
+            rec = self.recipes.get(r["SpellID"])
+            if rec:
+                for i in range(8):
+                    item = r.get("Reagent_%d" % i, "0")
+                    if item not in ("0", ""):
+                        rec["reagents"][item] = rec["reagents"].get(item, 0) + int(r["ReagentCount_%d" % i])
+        for r in gd.table("SpellEffect"):
+            rec = self.recipes.get(r["SpellID"])
+            if rec and r["Effect"] == "24" and r["EffectItemType"] != "0":
+                rec["makes"] = r["EffectItemType"]
+        self.patterns = {}  # spell -> [pattern item]
+        effects = {r["ID"]: r["SpellID"] for r in gd.table("ItemEffect") if r["TriggerType"] == "6"}
+        for r in gd.table("ItemXItemEffect"):
+            spell = effects.get(r["ItemEffectID"])
+            if spell in self.recipes:
+                self.patterns.setdefault(spell, []).append(r["ItemID"])
+
+    def name(self, item):
+        return self.item_name.get(item, "item " + item)
+
+    def sells(self, item):
+        r = self.sparse.get(item)
+        return int(r["SellPrice"]) if r else 0
+
+    def need(self, item):
+        r = self.sparse.get(item)
+        return int(r["RequiredSkillRank"] or 0) if r else 0
+
+    def find(self, what):
+        if what in self.recipes:
+            return what
+        hits = [s for s, r in self.recipes.items() if r["name"].lower() == what.lower()]
+        if len(hits) != 1:
+            sys.exit("no single %s recipe named %r: %s" % (self.line, what, hits))
+        return hits[0]
+
+
+# --- the character, live ------------------------------------------------------------------------
+
+def companion():
+    base = os.path.join(gd.HOME, "bin")
+    exes = sorted(os.path.join(base, d, f) for d in os.listdir(base) if d.startswith("companion-")
+                  for f in os.listdir(os.path.join(base, d)) if f.startswith("companion-") and f.endswith(".exe"))
+    if not exes:
+        sys.exit("no companion in " + base)
+    return exes[-1]
+
+
+STATE_LUA = r"""
+local L, spells, items, crates = %s, {%s}, {%s}, {%s}
+local o = {}
+for _, i in pairs({GetProfessions()}) do
+  local _, _, rank, _, _, _, line = GetProfessionInfo(i)
+  if line == L then o[#o+1] = 'skill ' .. rank end
+end
+local k = {}
+for _, s in ipairs(spells) do
+  if (IsPlayerSpell and IsPlayerSpell(s)) or C_SpellBook.IsSpellKnown(s) then
+    k[#k+1] = s
+    local ok, req = pcall(C_TradeSkillUI.GetRecipeRequirements, s)
+    for _, r in ipairs(ok and req or {}) do o[#o+1] = 'station ' .. s .. ' ' .. tostring(r.name) end
+  end
+end
+o[#o+1] = 'known ' .. table.concat(k, ' ')
+for _, i in ipairs(items) do
+  local b, a = C_Item.GetItemCount(i), C_Item.GetItemCount(i, true)
+  if C_Item.IsEquippedItem(i) then b, a = b + 1, a + 1 end
+  if a > 0 then o[#o+1] = 'have ' .. i .. ' ' .. b .. ' ' .. a end
+end
+local want = {}
+for _, i in ipairs(items) do want[i] = true end
+for npc, v in pairs(WowCompanionAgentDB.vendors or {}) do
+  for _, e in ipairs(v.items or {}) do
+    if e.item and want[e.item] then
+      local fav = 0
+      for _, c in ipairs(e.cost or {}) do if c.currency then fav = fav + c.count end end
+      o[#o+1] = 'vendor ' .. npc .. ' ' .. e.item .. ' ' .. (e.price or 0) .. ' ' .. (e.stack or 1) .. ' ' .. fav
+    end
+  end
+end
+for _, c in ipairs(crates) do
+  local d = C_TooltipInfo.GetItemByID(c)
+  for _, l in ipairs(d and d.lines or {}) do
+    for n, what in tostring(l.leftText):gmatch('%%- (%%d+) ([^\n|]+)') do o[#o+1] = 'bundle ' .. c .. ' ' .. n .. ' ' .. what end
+  end
+end
+for id, r in pairs(WowCompanionAgentDB.favorLog or {}) do o[#o+1] = 'favorlog ' .. id .. ' ' .. r.per end
+local ci = C_CurrencyInfo.GetCurrencyInfo(3402)
+o[#o+1] = 'favor ' .. (ci and ci.quantity or 0)
+o[#o+1] = 'gold ' .. GetMoney()
+WowCompanion_Strip.Send(table.concat(o, '\n'))
+"""
+
+
+def read_state(data, spells, items, crates):
+    lua = STATE_LUA % (data.line, ",".join(spells), ",".join(items), ",".join(str(c) for c in crates))
+    out = None
+    for _ in range(2):  # tooltips come back empty the first time they are asked
+        out = subprocess.run([companion(), "strip", "--send", lua, "30"], capture_output=True, text=True,
+                             encoding="utf-8", timeout=60).stdout
+    st = {"skill": None, "known": set(), "have": {}, "bank": {}, "vendor": {}, "bundles": {}, "station": {},
+          "favor": 0, "gold": 0, "favorlog": {}}
+    for line in out.splitlines():
+        f = line.split(" ")
+        if f[0] == "skill":
+            st["skill"] = int(f[1])
+        elif f[0] == "known":
+            st["known"] = set(f[1:])
+        elif f[0] == "have":
+            st["have"][f[1]], st["bank"][f[1]] = int(f[2]), int(f[3])
+        elif f[0] == "vendor":
+            npc, item, price, stack, fav = f[1:6]
+            st["vendor"].setdefault(item, []).append({"npc": npc, "each": int(price) / max(1, int(stack)),
+                                                      "favor": int(fav)})
+        elif f[0] == "bundle":
+            st["bundles"].setdefault(int(f[1]), []).append((int(f[2]), " ".join(f[3:]).strip()))
+        elif f[0] == "station":
+            st["station"].setdefault(f[1], []).append(" ".join(f[2:]))
+        elif f[0] == "favorlog":
+            st["favorlog"][int(f[1])] = float(f[2])
+        elif f[0] in ("favor", "gold"):
+            st[f[0]] = int(f[1])
+    if st["skill"] is None:
+        sys.exit("the game did not answer (is the companion running and the game out of a fight?):\n" + out)
+    return st
+
+
+# --- prices ---------------------------------------------------------------------------------------
+
+class Book:
+    """The newest scan of the house: each item's listings, cheapest each first."""
+
+    def __init__(self):
+        lst = sorted((s for s in market.scans().values() if s["house"] == HOUSE), key=lambda s: s["taken"])
+        if not lst:
+            sys.exit("no %s scan archived" % HOUSE)
+        self.scan = lst[-1]
+        self.rows = {str(i): sorted(((b / n, n) for n, b, _ in rows if n > 0 and b > 0))
+                     for i, rows in self.scan["items"].items()}
+
+    def cost(self, item, n):
+        """Copper for n, the book walked; None when it holds fewer."""
+        left, total = n, 0.0
+        for each, count in self.rows.get(item, []):
+            take = min(left, count)
+            total, left = total + take * each, left - take
+            if left == 0:
+                return total
+        return None if n > 0 else 0.0
+
+    def held(self, item):
+        return sum(c for _, c in self.rows.get(item, []))
+
+
+# --- the plan -------------------------------------------------------------------------------------
+
+def chance(rec, skill):
+    if skill >= rec["grey"]:
+        return 0.0
+    if skill < rec["yellow"]:
+        return 1.0
+    return (rec["grey"] - skill) / (rec["grey"] - rec["yellow"])
+
+
+def main(argv):
+    flags = {}
+    args = []
+    it = iter(argv)
+    for a in it:
+        if a.startswith("--"):
+            flags[a[2:]] = next(it)
+        else:
+            args.append(a)
+    if len(args) < 2:
+        sys.exit(__doc__)
+    line = args[0] if args[0].isdigit() else {v: k for k, v in gd.SKILLS.items()}[args[0]]
+    target = int(args[1])
+    data = Data(line)
+    goals = [data.find(g) for g in args[2:]]
+    book = Book()
+
+    every_item = set()
+    for rec in data.recipes.values():
+        every_item.update(rec["reagents"])
+    for g in goals:
+        every_item.update(data.patterns.get(g, []))
+        every_item.add(data.recipes[g]["makes"] or "0")
+    crate_ids = [c for c in WAYLAID if str(c) in data.sparse]
+    every_item.update(str(c) for c in crate_ids)
+    st = read_state(data, list(data.recipes), sorted(every_item - {"0"}), crate_ids)
+    skill = st["skill"]
+    notes = []
+
+    # each bundle's item by its name
+    by_name = {}
+    for i, n in data.item_name.items():
+        by_name.setdefault(n.lower(), i)
+
+    # the goals: how each is learned, and the skill it needs
+    learn = []
+    favor_need = 0
+    for g in goals:
+        rec = data.recipes[g]
+        entry = {"spell": g, "rec": rec, "need": rec["learn"], "pattern": None, "from": None}
+        if g not in st["known"]:
+            pats = data.patterns.get(g, [])
+            if not pats:
+                sys.exit("%s: no item teaches it and it is not known: a trainer's, which only the TrainerLog"
+                         " can name" % rec["name"])
+            best = None
+            for p in pats:
+                for v in st["vendor"].get(p, []):
+                    cand = (v["favor"] * 1e9 + v["each"], p, v)
+                    best = min(best, cand) if best else cand
+                if book.cost(p, 1) is not None:
+                    cand = (book.cost(p, 1), p, {"npc": None, "each": book.cost(p, 1), "favor": 0})
+                    best = min(best, cand) if best else cand
+            if not best:
+                sys.exit("%s: its pattern (%s) is in no logged vendor's list and not on the %s house: open the"
+                         " vendor that sells it once" % (rec["name"], ", ".join(pats), HOUSE))
+            _, p, v = best
+            entry.update(pattern=p, src=v, need=max(rec["learn"], data.need(p)))
+            if st["have"].get(p, 0) or st["bank"].get(p, 0):
+                entry["src"] = {"npc": None, "each": 0, "favor": 0, "held": True}
+            favor_need += entry["src"]["favor"]
+        learn.append(entry)
+    for e in list(learn):
+        if st["bank"].get(e["rec"]["makes"], 0):
+            learn.remove(e)
+            notes.append("%s: already owned, left out" % e["rec"]["name"])
+    learn.sort(key=lambda e: e["need"])
+    target = max([target] + [e["need"] for e in learn])
+
+    # Favor: what is short, from the cheapest crate per Favor
+    crates = None
+    short = max(0, favor_need - st["favor"])
+    if short:
+        best = None
+        for c in crate_ids:
+            r = data.sparse[str(c)]
+            tier = next((t for t in TIERS if t in r["Display_lang"]), None)
+            colour = int(r["OverallQualityID"])
+            sealed = tier and 248765 + 5 * (colour - 1) + TIERS.index(tier)
+            per = st["favorlog"].get(sealed)
+            measured = per is not None
+            per = per if measured else FAVOR_PER_CRATE.get((tier, colour))
+            price = book.cost(str(c), 1)
+            if not per or price is None:
+                continue
+            for n, what in st["bundles"].get(c, []):
+                item = by_name.get(what.lower())
+                fill = item and book.cost(item, n)
+                if fill is None or not item:
+                    continue
+                cand = ((price + fill) / per, c, item, n, per, measured)
+                best = min(best, cand) if best else cand
+        if not best:
+            sys.exit("%d Favor short and no Waylaid crate is priceable on the %s house" % (short, HOUSE))
+        _, c, item, n, per, measured = best
+        count = -(-short // per)
+        crates = {"crate": str(c), "bundle": item, "per": n, "count": count, "favor": per,
+                  "held": st["have"].get(str(c), 0)}
+        if not measured:
+            notes.append("Favor per crate (%d) is the beta fan sites' number: the FavorLog measures it at the"
+                         " first hand-in" % per)
+
+    # levelling: the recipes known, chosen per point at the plan's own prices
+    fillers = [data.recipes[s] for s in st["known"] if s in data.recipes and data.recipes[s]["reagents"]
+               and s not in st["station"]]
+    unit = {}
+
+    def net(rec):
+        mats = 0.0
+        for item, n in rec["reagents"].items():
+            each = unit.get(item)
+            if each is None:
+                return None
+            mats += each * n
+        keep = rec["spell"] in goals
+        return mats - (0 if keep else data.sells(rec["makes"] or "0"))
+
+    def pick(s):
+        best = None
+        for rec in fillers:
+            p = chance(rec, s)
+            cost = net(rec) if p > 0 and rec["learn"] <= s else None
+            if cost is not None:
+                cand = (cost / p, rec["spell"])
+                best = min(best, cand) if best else cand
+        return best and data.recipes[best[1]]
+
+    def vendor_each(item):
+        offers = [v["each"] for v in st["vendor"].get(item, []) if not v["favor"]]
+        return min(offers) if offers else None
+
+    def price_all(counts):
+        for item, n in counts.items():
+            vend = vendor_each(item)
+            ah = book.cost(item, max(1, n))
+            options = [x for x in (vend, ah / max(1, n) if ah is not None else None) if x is not None]
+            unit[item] = min(options) if options else None
+
+    def simulate(rng):
+        s, crafts, goals_at = skill, {}, []
+        pending = list(learn)
+        while s < target or pending:
+            ready = [e for e in pending if e["need"] <= s]
+            for e in ready:
+                pending.remove(e)
+                goals_at.append((s, e))
+                if rng.random() < chance(e["rec"], s):
+                    s += 1
+            if s >= target and not pending:
+                break
+            rec = pick(s)
+            if not rec:
+                return None, s
+            crafts.setdefault(rec["spell"], []).append(s)
+            if rng.random() < chance(rec, s):
+                s += 1
+        return crafts, goals_at
+
+    counts = {}
+    for item in every_item:
+        counts[item] = 1
+    for _ in range(4):  # prices depend on how much is bought, and that on the recipes chosen
+        price_all(counts)
+        runs = []
+        rng = random.Random(1)
+        for _ in range(RUNS):
+            crafts, goals_at = simulate(rng)
+            if crafts is None:
+                sys.exit("no known recipe gives a point at %d with every material priced: learn one at a trainer"
+                         " (the TrainerLog lists what each offers)" % goals_at)
+            runs.append(crafts)
+        need, at = {}, {}
+        for r in runs:
+            for spell, skills in r.items():
+                at.setdefault(spell, set()).update(skills)
+        for spell in at:
+            sizes = sorted(len(r.get(spell, [])) for r in runs)
+            need[spell] = (sum(sizes) / RUNS, sizes[int(RUNS * 0.9)])
+        new = {}
+        for spell, (_, p90) in need.items():
+            for item, n in data.recipes[spell]["reagents"].items():
+                new[item] = new.get(item, 0) + n * p90
+        for e in learn:
+            for item, n in e["rec"]["reagents"].items():
+                new[item] = new.get(item, 0) + n
+        if crates:
+            new[crates["bundle"]] = new.get(crates["bundle"], 0) + crates["per"] * crates["count"]
+        if new == counts:
+            break
+        counts = new
+
+    # the buys: what the plan uses, less the bags and bank
+    def buy(item, n):
+        held = st["bank"].get(item, 0)
+        short_n = max(0, n - held)
+        return short_n, held
+
+    order = sorted(need, key=lambda s: data.recipes[s]["yellow"])
+    steps = []
+    total = 0.0
+
+    wanted = {}
+
+    def buy_step(item, n, why):
+        wanted[item] = wanted.get(item, 0) + n
+
+    def emit(item, n, why):
+        nonlocal total
+        short_n, held = buy(item, n)
+        if not short_n:
+            return
+        vend = vendor_each(item)
+        ah = book.cost(item, short_n)
+        if vend is not None and (ah is None or vend * short_n <= ah):
+            npc = min(st["vendor"][item], key=lambda v: v["each"])["npc"]
+            steps.append({"kind": "vendor", "item": item, "n": short_n, "have": held + short_n, "npc": npc,
+                          "cost": vend * short_n, "why": why})
+            total += vend * short_n
+        elif ah is None:
+            steps.append({"kind": "missing", "item": item, "n": short_n, "why": why})
+        else:
+            steps.append({"kind": "ah", "item": item, "n": short_n, "cost": ah, "why": why})
+            total += ah
+        st["bank"][item] = held + short_n
+
+    if crates:
+        to_buy = max(0, crates["count"] - crates["held"])
+        if to_buy:
+            ah = book.cost(crates["crate"], to_buy)
+            steps.append({"kind": "ah", "item": crates["crate"], "n": to_buy, "cost": ah or 0, "why": "crates"})
+            total += ah or 0
+        emit(crates["bundle"], crates["per"] * crates["count"], "the crates")
+    pats = [e for e in learn if e["pattern"] and not e["src"].get("held")]
+    if pats:
+        favor_pats = [e for e in pats if e["src"]["favor"]]
+        if favor_pats:
+            npc = favor_pats[0]["src"]["npc"]
+            steps.append({"kind": "favor", "npc": npc, "patterns": [e["pattern"] for e in favor_pats],
+                          "crates": crates})
+        for e in pats:
+            if not e["src"]["favor"]:
+                if e["src"]["npc"]:
+                    steps.append({"kind": "vendor", "item": e["pattern"], "n": 1, "have": 1, "npc": e["src"]["npc"],
+                                  "cost": e["src"]["each"], "why": "pattern"})
+                else:
+                    steps.append({"kind": "ah", "item": e["pattern"], "n": 1, "cost": e["src"]["each"],
+                                  "why": "pattern"})
+                total += e["src"]["each"]
+    for spell in order:
+        for item, n in data.recipes[spell]["reagents"].items():
+            buy_step(item, n * need[spell][1], data.recipes[spell]["name"])
+    for e in learn:
+        for item, n in e["rec"]["reagents"].items():
+            buy_step(item, n, e["rec"]["name"])
+    for item, n in wanted.items():
+        emit(item, n, "")
+    # crafting, in skill order: each goal as soon as its skill allows, levelling between
+    made = set()
+
+    def goals_upto(level):
+        for e in learn:
+            if e["spell"] not in made and e["need"] <= level:
+                made.add(e["spell"])
+                if e["pattern"]:
+                    steps.append({"kind": "learn", "spell": e["spell"], "pattern": e["pattern"]})
+                steps.append({"kind": "craft", "spell": e["spell"], "makes": e["rec"]["makes"],
+                              "have": st["have"].get(e["rec"]["makes"], 0) + 1})
+
+    lo = skill
+    for mark in sorted({e["need"] for e in learn if e["need"] > skill} | {target}):
+        goals_upto(lo)
+        if mark > lo:
+            used = [sp for sp in order if any(lo <= x < mark for x in at[sp])]
+            steps.append({"kind": "level", "to": mark, "recipes": ", ".join(data.recipes[sp]["name"] for sp in used)})
+        lo = mark
+    goals_upto(lo)
+
+    # --- the words ---
+    out = []
+    out.append("skill %d -> %d; gold %s; Favor %d held, %d needed; %s scan %.1f h old"
+               % (skill, target, gold(st["gold"]), st["favor"], favor_need, HOUSE,
+                  (time.time() - book.scan["taken"]) / 3600))
+    for spell in order:
+        rec = data.recipes[spell]
+        mean, p90 = need[spell]
+        n = net(rec)
+        out.append("level with %s (yellow %d, grey %d): %.1f crafts typically, %d covers 9 in 10; net %s a craft"
+                   % (rec["name"], rec["yellow"], rec["grey"], mean, p90, gold(n)))
+    others = []
+    for rec in fillers:
+        if rec["spell"] not in need and chance(rec, skill) > 0 and net(rec) is not None:
+            others.append((net(rec) / chance(rec, skill), rec["name"]))
+    for c, n in sorted(others)[:3]:
+        out.append("  runner-up at %d: %s, %s per expected point" % (skill, n, gold(c)))
+    for i, s in enumerate(steps, 1):
+        k = s["kind"]
+        if k == "ah":
+            out.append("%d. buy %d %s at the auction house, %s" % (i, s["n"], data.name(s["item"]), gold(s["cost"])))
+        elif k == "vendor":
+            out.append("%d. buy %d %s from npc %s, %s" % (i, s["n"], data.name(s["item"]), s["npc"], gold(s["cost"])))
+        elif k == "missing":
+            out.append("%d. %d %s: not on the house and no logged vendor sells it" % (i, s["n"], data.name(s["item"])))
+        elif k == "favor":
+            c = s["crates"]
+            fill = "fill %d crates with %d %s each and hand them in, then " % (
+                c["count"], c["per"], data.name(c["bundle"])) if c else ""
+            out.append("%d. at npc %s: %sbuy %s" % (i, s["npc"], fill, ", ".join(data.name(p) for p in s["patterns"])))
+        elif k == "level":
+            out.append("%d. craft to %d (%s)" % (i, s["to"], s["recipes"]))
+        elif k == "learn":
+            out.append("%d. learn %s" % (i, data.name(s["pattern"])))
+        elif k == "craft":
+            out.append("%d. craft %s" % (i, data.recipes[s["spell"]]["name"]))
+    out.append("total to spend: %s of %s held" % (gold(total), gold(st["gold"])))
+    for n in notes:
+        out.append("note: " + n)
+    print("\n".join(out))
+    if "errands" in flags:
+        write_errands(flags["errands"], steps, data, flags.get("plan", "Plan"), flags.get("after"), line)
+
+
+def lua_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def write_errands(path, steps, data, plan, after, line):
+    skill_name = gd.SKILLS[line]
+    adds = []
+    for i, s in enumerate(steps, 1):
+        k, f = s["kind"], {"plan": lua_str(plan), "step": str(i)}
+        if after:
+            f["after"] = lua_str(after)
+        if k == "ah":
+            name = data.name(s["item"])
+            f["text"] = lua_str("Buy %d %s" % (s["n"], name))
+            f["place"] = "{nearest='auction'}"
+            f["done"] = "{bought={item=%s,count=%d}}" % (s["item"], s["n"])
+            f["press"] = "{label=%s,macro=%s}" % (lua_str("Buy %d %s" % (s["n"], name)[:40]),
+                                                  lua_str("/run WCAHBuy(%s, %d)" % (s["item"], s["n"])))
+        elif k == "vendor":
+            f["text"] = lua_str("Buy %d %s" % (s["n"], data.name(s["item"])))
+            f["place"] = "{npc=%s}" % s["npc"]
+            f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
+        elif k == "favor":
+            c = s["crates"]
+            text = "Buy " + ", ".join(data.name(p).replace("Pattern: ", "") for p in s["patterns"])
+            if c:
+                text = "Fill %d crates, hand them in. %s" % (c["count"], text)
+            f["text"] = lua_str(text)
+            f["place"] = "{npc=%s}" % s["npc"]
+            f["done"] = "{have={items={%s}}}" % ",".join(s["patterns"])
+        elif k == "level":
+            f["text"] = lua_str("Craft to %d %s" % (s["to"], skill_name))
+            f["note"] = lua_str(s["recipes"])
+            f["done"] = "{skill={name=%s,rank=%d}}" % (lua_str(skill_name), s["to"])
+        elif k == "learn":
+            f["text"] = lua_str("Learn " + data.name(s["pattern"]).replace("Pattern: ", ""))
+            f["done"] = "{known={spell=%s}}" % s["spell"]
+            f["press"] = "{label='Learn it',macro=%s}" % lua_str("/use item:" + s["pattern"])
+        elif k == "craft":
+            f["text"] = lua_str("Craft " + data.recipes[s["spell"]]["name"])
+            f["done"] = "{have={item=%s,count=%d}}" % (s["makes"], s["have"])
+        else:
+            continue
+        adds.append("{" + ",".join("%s=%s" % kv for kv in f.items()) + "}")
+    lua = ("local o = {}\nfor i, e in ipairs({\n" + ",\n".join(adds) + "\n}) do\n"
+           "  local id, why = WC.Errands.Add(e)\n"
+           "  o[#o+1] = i .. ' ' .. e.text .. ': ' .. tostring(id or why)\nend\n"
+           "WowCompanion_Strip.Send(table.concat(o, '\\n'))\n")
+    open(path, "w", encoding="utf-8").write(lua)
+    print("errands: " + path)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
