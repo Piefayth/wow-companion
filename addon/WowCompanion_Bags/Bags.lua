@@ -110,11 +110,6 @@ local function build()
 		return b
 	end
 	function f:SlotFor(bag, slot) return buttons[bag * 100 + slot] end
-	-- the bag and slot the controller's cursor is on, nil off a slot
-	function f:FocusedSlot()
-		local m = self.focused and meta[self.focused]
-		if m then return m.bag, m.slot end
-	end
 
 	local function region(b, key, global)
 		return b[key] or _G[b:GetName() .. global]
