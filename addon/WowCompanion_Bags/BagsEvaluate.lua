@@ -156,12 +156,18 @@ function E.ForQuest(bag, slot, info)
 	return q.isQuestItem and info.itemName and questWants()[info.itemName] or false
 end
 
--- what the item is, new or not: the one verdict WCAuctionPost posts by
+-- what the item is, new or not: the one verdict WCAuctionPost posts by; a
+-- locked item (Lock.lua) stays in its section, but never one for selling
+local verdict
 function E.Verdict(bag, slot)
+	local v, why = verdict(bag, slot)
+	if (v == "sell" or v == "auction") and WC.BagsLock and WC.BagsLock.At(bag, slot) then return "keep", "locked" end
+	return v, why
+end
+function verdict(bag, slot)
 	local info = C_Container.GetContainerItemInfo(bag, slot)
 	if not (info and info.itemID) then return "empty" end
 	local id = info.itemID
-	if WC.BagsLock and WC.BagsLock.Is(id) then return "keep", "locked" end
 	if E.KEEP[id] then return "keep", "a tool or your hearthstone" end
 	local mark = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[id]
 	if mark then return mark, "your choice" end

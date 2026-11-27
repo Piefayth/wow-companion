@@ -46,11 +46,14 @@ local function build()
 	local money = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	money:SetPoint("RIGHT", f, "TOPRIGHT", -EDGE, -(EDGE + TITLE_H / 2))
 	f.money = money
-	-- the legend: the pad's own glyphs, as Blizzard draws a controller legend
-	f.legendW = 0
+	-- the legend: the pad's own glyphs, as Blizzard draws a controller legend,
+	-- in rows no wider than the grid (the grid sets the window's width), each
+	-- centred under it
 	f.prompts = {}
+	f.legendRows = 1
 	if WowCompanion_Style then
-		local prev
+		local gridW = COLS * (SIZE + GAP) - GAP
+		local rows = { {} }
 		for i, p in ipairs({ { "PAD3", USE or "Use" }, { "PAD1", "Move" }, { "PAD4", "More" },
 			{ "PAD2", CLOSE or "Close" }, { "PADRSHOULDER", "Bag" }, { "PADRSTICK", "Lock" } }) do
 			local pr = WowCompanion_Style.Prompt(f, p[1], p[2])
@@ -58,14 +61,23 @@ local function build()
 			if p[1] == "PADRSTICK" then f.lockPrompt = pr end
 			f.prompts[#f.prompts + 1] = pr
 			pr:SetHeight(LEGEND_H)
-			if prev then pr:SetPoint("LEFT", prev, "RIGHT", 12, 0) else pr:SetPoint("BOTTOMLEFT", EDGE, EDGE) end
 			local w = pr:GetWidth()
 			if pr.ControlDescText and pr.ControlDescText.GetWidth then
 				w = math.max(w, 28 + (pr.ControlDescText.Text and pr.ControlDescText.Text:GetStringWidth() or pr.ControlDescText:GetWidth()))
 				pr:SetWidth(w)
 			end
-			f.legendW = f.legendW + w + (i > 1 and 12 or 0)
-			prev = pr
+			local row = rows[#rows]
+			if row.w and row.w + 12 + w > gridW then row = {} rows[#rows + 1] = row end
+			row.w = (row.w and row.w + 12 or 0) + w
+			row[#row + 1] = pr
+		end
+		f.legendRows = #rows
+		for r, row in ipairs(rows) do
+			local x = EDGE + math.floor((gridW - row.w) / 2)
+			for _, pr in ipairs(row) do
+				pr:SetPoint("BOTTOMLEFT", x, EDGE + (#rows - r) * LEGEND_H)
+				x = x + pr:GetWidth() + 12
+			end
 		end
 	end
 
@@ -135,8 +147,8 @@ local function build()
 		if not t and on then
 			t = b:CreateTexture(nil, "OVERLAY", nil, 7)
 			t:SetAtlas("QuestSharing-Padlock")
-			t:SetSize(13, 16)
-			t:SetPoint("TOPRIGHT", b, "TOPRIGHT", -1, -1)
+			t:SetSize(20, 24)
+			t:SetPoint("TOPRIGHT", b, "TOPRIGHT", 3, 3)
 			padlocks[b] = t
 		end
 		if t then t:SetShown(on) end
@@ -144,7 +156,7 @@ local function build()
 	local function paint(b)
 		plain(b)
 		local m = meta[b]
-		padlock(b, WC.BagsLock and WC.BagsLock.Is(C_Container.GetContainerItemID(m.bag, m.slot)) and true or false)
+		padlock(b, WC.BagsLock and WC.BagsLock.At(m.bag, m.slot) or false)
 		local info = C_Container.GetContainerItemInfo(m.bag, m.slot)
 		-- the verdict: the template's junk coin, recoloured (bags.md)
 		local coin = b.JunkIcon or _G[b:GetName() .. "JunkIcon"]
@@ -276,7 +288,7 @@ local function build()
 		wipe(self.order)
 		self.sizes = sizes()
 		local gridW = COLS * (SIZE + GAP) - GAP
-		self.gridX = EDGE + math.floor((math.max(gridW, self.legendW or 0) - gridW) / 2)
+		self.gridX = EDGE
 		local all, bagIcons = {}, {}
 		for bag = STARTING_BAG_INDEX, ENDING_BAG_INDEX do
 			local icon, theirs = bagIcon(bag), theirIcon(bag)
@@ -405,7 +417,7 @@ local function build()
 			h:SetText(WC.BagsEval.TITLE[t.e.label] or t.e.label)
 			h:Show()
 		end
-		self:SetSize(EDGE * 2 + math.max(gridW, self.legendW or 0), y + GAP_V + LEGEND_H + EDGE)
+		self:SetSize(EDGE * 2 + gridW, y + GAP_V + LEGEND_H * self.legendRows + EDGE)
 		self:Paint()
 	end
 

@@ -1,13 +1,13 @@
--- Locked items (WC.BagsLock): items the player never wants sold, by item ID,
--- kept in WowCompanionBagsDB.locked through reloads. R3 on an item in the bags
--- locks or unlocks it (the legend's Lock): bound to our button only while the
--- cursor is on a bag item, out of a fight (R3 is Ping otherwise). No entry in
--- the item's triangle menu: any entry of ours fails the controller there
--- (docs/api-useful.md). A locked item's verdict is
--- Keep, so nothing of ours offers it for sale or auction; while a vendor is
--- open the game's own item lock (C_Item.LockItem, measured holding 2026-11-27)
--- is put on every slot holding one, as Blizzard does to an item in the auction
--- sell slot, so a press on it does nothing, and taken off when the vendor closes.
+-- Locked items (WC.BagsLock): single items the player never wants sold, by
+-- the item's own GUID (one copy, never every copy of its kind), kept in
+-- WowCompanionBagsDB.locked through reloads. R3 on an item in the bags locks or
+-- unlocks it (the legend's Lock): bound to our button only while the cursor is
+-- on a bag item, out of a fight (R3 is Ping otherwise). No entry in the item's
+-- triangle menu: any entry of ours fails the controller there
+-- (docs/api-useful.md). A locked item is never put in Sell or Auction, so
+-- nothing of ours offers it; while a vendor is open the game's own item lock
+-- (C_Item.LockItem, measured holding 2026-11-27) is on each one, as Blizzard
+-- does to an item in the auction sell slot, and taken off when the vendor closes.
 
 local L = {}
 WC.BagsLock = L
@@ -17,8 +17,15 @@ local function store()
 	return WowCompanionBagsDB.locked
 end
 
-function L.Is(id) return id and WowCompanionBagsDB and WowCompanionBagsDB.locked
-	and WowCompanionBagsDB.locked[id] or false end
+local function guid(bag, slot)
+	local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
+	return loc:IsValid() and C_Item.GetItemGUID(loc) or nil
+end
+
+function L.At(bag, slot)
+	local g = WowCompanionBagsDB and WowCompanionBagsDB.locked and guid(bag, slot)
+	return g and WowCompanionBagsDB.locked[g] or false
+end
 
 -- the slots the game lock is on now, so closing the vendor frees exactly those
 local held = {}
@@ -26,7 +33,7 @@ local atVendor = false
 
 local function each(fn)
 	for bag = BACKPACK_CONTAINER, NUM_BAG_SLOTS do
-		for slot = 1, C_Container.GetContainerNumSlots(bag) do fn(bag, slot, C_Container.GetContainerItemID(bag, slot)) end
+		for slot = 1, C_Container.GetContainerNumSlots(bag) do fn(bag, slot) end
 	end
 end
 
@@ -41,8 +48,8 @@ end
 -- a swap, a stack split)
 local function hold()
 	release()
-	each(function(bag, slot, id)
-		if L.Is(id) then
+	each(function(bag, slot)
+		if L.At(bag, slot) then
 			local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
 			C_Item.LockItem(loc)
 			held[bag * 100 + slot] = loc
@@ -50,20 +57,21 @@ local function hold()
 	end)
 end
 
--- how many of each locked item the bags hold, to notice one gone at a vendor
-local function counts()
+-- the locked items in the bags now, GUID -> item ID, to notice one gone at a vendor
+local function present()
 	local n = {}
-	each(function(_, _, id) if L.Is(id) then n[id] = (n[id] or 0) + 1 end end)
+	each(function(bag, slot) if L.At(bag, slot) then n[guid(bag, slot)] = C_Container.GetContainerItemID(bag, slot) end end)
 	return n
 end
 local before = {}
 
-function L.Toggle(id)
-	if not id then return end
+function L.Toggle(bag, slot)
+	local g, id = guid(bag, slot), C_Container.GetContainerItemID(bag, slot)
+	if not g then return end
 	local name = C_Item.GetItemNameByID(id) or ("item " .. id)
-	store()[id] = not L.Is(id) or nil
-	WC.Say(L.Is(id) and ("Locked " .. name .. ": it will not be sold.") or ("Unlocked " .. name .. "."))
-	if atVendor then hold() before = counts() end
+	store()[g] = not L.At(bag, slot) or nil
+	WC.Say(L.At(bag, slot) and ("Locked this " .. name .. ": it will not be sold.") or ("Unlocked this " .. name .. "."))
+	if atVendor then hold() before = present() end
 	if WCBags and WCBags:IsShown() then WCBags:Paint() end
 	if L.Legend then L.Legend() end
 end
@@ -76,18 +84,19 @@ f:SetScript("OnEvent", function(_, event)
 	if event == "MERCHANT_SHOW" then
 		atVendor = true
 		hold()
-		before = counts()
+		before = present()
 	elseif event == "MERCHANT_CLOSED" then
 		atVendor = false
 		release()
 	elseif atVendor then
-		-- a locked item gone from the bags and newest on the vendor's Buyback
-		-- tab was sold past the lock: say so while it can be bought back
-		local now = counts()
+		-- a locked item gone from the bags while its kind is newest on the
+		-- vendor's Buyback tab was sold past the lock: say so while it can be
+		-- bought back
+		local now = present()
 		local last = GetBuybackItemLink(GetNumBuybackItems())
 		local sold = last and C_Item.GetItemInfoInstant(last)
-		for id, n in pairs(before) do
-			if (now[id] or 0) < n and id == sold then
+		for g, id in pairs(before) do
+			if not now[g] and id == sold then
 				WC.Say(("%s was sold although locked: buy it back on the Buyback tab.")
 					:format(C_Item.GetItemNameByID(id) or ("item " .. id)))
 			end
@@ -101,8 +110,7 @@ end)
 local key = CreateFrame("Button", "WCBagsLockKey", UIParent)
 local at
 key:SetScript("OnClick", function()
-	local id = at and C_Container.GetContainerItemID(at[1], at[2])
-	if id then L.Toggle(id) end
+	if at then L.Toggle(at[1], at[2]) end
 end)
 local bound = false
 local function bind(on)
@@ -114,8 +122,7 @@ end
 local function legend()
 	local pr = WCBags and WCBags.lockPrompt
 	if not (pr and pr.SetPromptText) then return end
-	local id = at and C_Container.GetContainerItemID(at[1], at[2])
-	pcall(pr.SetPromptText, pr, L.Is(id) and "Unlock" or "Lock")
+	pcall(pr.SetPromptText, pr, at and L.At(at[1], at[2]) and "Unlock" or "Lock")
 	pr:SetAlpha(bound and 1 or 0.4)
 end
 L.Legend = legend
