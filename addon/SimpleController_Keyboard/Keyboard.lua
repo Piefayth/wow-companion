@@ -10,6 +10,9 @@
 -- Show and Hide of a plain frame are not, so it is enabled once and only shown.
 -- Sticks are not buttons and stay the player's.
 --
+-- The Links row's keys open a flyout of links (Links.lua); a link picked goes into the
+-- line whole, with a space before it, and Delete takes it out whole.
+--
 -- Each key writes into the box; cancelling puts back what it held. Boxes it must not
 -- write into: one Blizzard forbids to addons, or protects (itself or a frame it is in),
 -- is never opened by; one Blizzard locks
@@ -52,6 +55,7 @@ local frame, target, text, before, shifted, symbols, wrote
 local own -- "search" or "buy": a box the keyboard does the job of, never writing into it
 local quote -- { id, n, total, bought } while a buy is priced, or confirmed and unanswered
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
+local linkKeys = {} -- off for the auction boxes, which take no links
 local hotkeyed = {} -- pad button -> the key it presses
 local row, col, lit = 3, 5, nil
 
@@ -126,6 +130,7 @@ end
 
 local function close()
 	letGo()
+	KB.CloseLinks()
 	held, own = nil, nil
 	catcher:Hide()
 	frame:Hide()
@@ -258,6 +263,32 @@ local function press(typed)
 	edit(text .. typed)
 end
 
+local function insertLink(link)
+	local typed = (text == "" or text:sub(-1) == " ") and link or " " .. link
+	if #text + #typed > limit() then
+		say("That link would make the line too long.")
+		return
+	end
+	KB.CloseLinks()
+	press(typed)
+end
+
+-- one character, or a whole link at the line's end (|c..|H..|h[..]|h|r): a typed
+-- pipe is doubled, so a link's codes are the single ones
+local function deleteOne()
+	if text:find("[^|]|h|r$") or text:find("[^|]|h$") then
+		local from
+		for at in text:gmatch("()|H") do
+			if text:sub(at - 1, at - 1) ~= "|" then from = at end
+		end
+		if from then
+			from = text:sub(1, from - 1):match("()|c[^|]*$") or from
+			return edit(text:sub(1, from - 1))
+		end
+	end
+	edit(text:sub(1, text:sub(-2) == "||" and -3 or -2))
+end
+
 -- one step on the grid, wrapping at its edges; a wide key fills several cells and
 -- is one stop
 local function move(step)
@@ -298,7 +329,9 @@ local function startCatching()
 	catcher:SetScript("OnGamePadButtonDown", function(_, key)
 		local bound = boundButtons()
 		if bound and tContains(bound, key) then return end -- the key's own press, read from the pad
-		if key == "PAD1" then
+		if KB.LinksOpen() then
+			KB.LinksKey(key, MOVES[key])
+		elseif key == "PAD1" then
 			grid[row][col]:Click()
 		elseif key == "PAD2" then
 			cancel()
@@ -341,7 +374,7 @@ end)
 local function build()
 	frame = CreateFrame("Frame", "SimpleControllerKeyboardFrame", UIParent)
 	local width = PITCH_X * 10 + 44
-	frame:SetSize(width, PITCH_Y * 5 + 56)
+	frame:SetSize(width, PITCH_Y * 6 + 56)
 	frame:SetFrameStrata("FULLSCREEN_DIALOG")
 	frame:SetClampedToScreen(true)
 	frame:Hide()
@@ -399,8 +432,19 @@ local function build()
 		draw()
 	end)
 	wide("Space", 5, 2, function() press(" ") end)
-	wide("Delete", 7, 2, function() edit(text:sub(1, text:sub(-2) == "||" and -3 or -2)) end)
+	wide("Delete", 7, 2, deleteOne)
 	doneKey = wide("Done", 9, 2, done)
+	y = y - PITCH_Y
+	local links = {}
+	grid[#ROWS + 2] = links
+	for _, kind in ipairs({ { "Items", 1, 3 }, { "Quests", 4, 3 }, { "Professions", 7, 4 } }) do
+		local name, first, cells = unpack(kind)
+		local b = key(name, left + PITCH_X * (first - 1), y, PITCH_X * cells - 6, function()
+			if not own then KB.OpenLinks(name, frame, insertLink) end
+		end)
+		for i = first, first + cells - 1 do links[i] = b end
+		linkKeys[#linkKeys + 1] = b
+	end
 end
 
 -- `said`: words already in the line, with the highlight on Done (Search)
@@ -448,6 +492,7 @@ local function open(box, said)
 		words:SetPoint("BOTTOM", frame, "TOP", 0, GAP)
 	end
 	words:SetShown(isAuction)
+	for _, b in ipairs(linkKeys) do b:SetEnabled(not isAuction) end
 	frame:Show()
 	catcher:Show()
 end
