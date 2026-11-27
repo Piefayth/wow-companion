@@ -8,5 +8,6 @@
 
 Boxes.lua
 Style.lua
+ChatLinks.lua
 Links.lua
 Keyboard.lua

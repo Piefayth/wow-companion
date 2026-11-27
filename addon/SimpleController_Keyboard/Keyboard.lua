@@ -10,7 +10,8 @@
 -- Show and Hide of a plain frame are not, so it is enabled once and only shown.
 -- Sticks are not buttons and stay the player's.
 --
--- The Links row's keys open a flyout of links (Links.lua); a link picked goes into the
+-- The Links row's keys open a flyout of links (Links.lua): those seen in chat
+-- (ChatLinks.lua), what is worn and carried, quests, professions. A link picked goes into the
 -- line whole, with a space before it, and Delete takes it out whole.
 --
 -- Each key writes into the box; cancelling puts back what it held. Boxes it must not
@@ -437,7 +438,7 @@ local function build()
 	y = y - PITCH_Y
 	local links = {}
 	grid[#ROWS + 2] = links
-	for _, kind in ipairs({ { "Items", 1, 3 }, { "Quests", 4, 3 }, { "Professions", 7, 4 } }) do
+	for _, kind in ipairs({ { "Chat", 1, 2 }, { "Items", 3, 2 }, { "Quests", 5, 3 }, { "Professions", 8, 3 } }) do
 		local name, first, cells = unpack(kind)
 		local b = key(name, left + PITCH_X * (first - 1), y, PITCH_X * cells - 6, function()
 			if not own then KB.OpenLinks(name, frame, insertLink) end
@@ -520,6 +521,9 @@ SimpleControllerKeyboard = {
 	end,
 	REFUSED = REFUSED,
 	Search = function(words) open(auctionBox(), words) end,
+	-- links seen in chat, newest first, through reloads (ChatLinks.lua): link, data,
+	-- kind ("item", "trade"...), label ("[Name]"), from, where, at
+	Links = function(kind) return KB.ChatLinks(kind) end,
 	OnBought = function(fn) boughtWatchers[#boughtWatchers + 1] = fn end,
 }
 

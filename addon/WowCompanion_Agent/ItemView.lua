@@ -2,8 +2,8 @@
 
 -- The item viewer: an item someone linked, shown in a
 -- window the controller can focus, closed with a button or circle, with
--- Previous / Next through the links remembered from chat
--- (WowCompanionAgentDB.links, filled by LinkCatcher.lua). The tooltip is our own GameTooltip, a
+-- Previous / Next through the item links seen in chat (SimpleControllerKeyboard.Links,
+-- kept by Simple Controller: Keyboard). The tooltip is our own GameTooltip, a
 -- child of this window, so nothing of Blizzard's is shown or touched.
 local viewer
 local function buildViewer()
@@ -63,7 +63,7 @@ end
 
 -- what: an index into the remembered links (1 = newest) or an item link
 function WowCompanion_ShowItem(what)
-	local links = WowCompanionAgentDB.links or {}
+	local links = SimpleControllerKeyboard.Links("item")
 	local index, entry
 	if type(what) == "string" then
 		entry = { link = what }

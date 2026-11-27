@@ -1,6 +1,7 @@
 -- The keyboard's Links keys: each opens a flyout beside the keyboard holding every
--- link of its kind at once (no paging): Items (what is worn, then the bags), Quests
--- (the quest log) and Professions. The d-pad moves over it, cross puts the link in the
+-- link of its kind at once (no paging): Chat (links seen in chat, newest first, with
+-- who posted them), Items (what is worn, then the bags), Quests (the quest log) and
+-- Professions. The d-pad moves over it, cross puts the link in the
 -- line, circle closes it; the keyboard stays open either way.
 --
 -- A link is text with escape codes; written into the chat box it is sent as a link
@@ -64,7 +65,15 @@ local function professions()
 	return list
 end
 
-local KINDS = { Items = items, Quests = quests, Professions = professions }
+local function chat()
+	local list = {}
+	for _, e in ipairs(KB.ChatLinks()) do
+		list[#list + 1] = { link = e.link, name = ("%s  %s"):format(e.label, (e.from:match("^[^%-]+") or e.from)) }
+	end
+	return list
+end
+
+local KINDS = { Chat = chat, Items = items, Quests = quests, Professions = professions }
 
 local function light()
 	local cell = grid[row] and grid[row][col]
@@ -133,7 +142,7 @@ function KB.OpenLinks(kind, beside, onPick)
 	if not panel then build() end
 	local list = KINDS[kind]()
 	if #list == 0 then
-		SimpleController.Say(("No %s to link."):format(kind:lower()), "Keyboard")
+		SimpleController.Say(kind == "Chat" and "No links seen in chat yet." or ("No %s to link."):format(kind:lower()), "Keyboard")
 		return
 	end
 	for _, pool in pairs(cells) do for _, c in ipairs(pool) do c:Hide() end end
