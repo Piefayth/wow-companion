@@ -222,8 +222,12 @@ end
 -- when that one was sent or cleared and the box is opened again, so cross always
 -- sends exactly what they see. Nothing here ever opens the box; our code only
 -- sets the text of a box the player opened. Blizzard parses the slash prefix on
--- send. The board's Chat row says a line is waiting.
-local waitingLines = {}
+-- send. The board's Chat row says a line is waiting. Waiting lines are saved, so
+-- a reload before the box opens keeps them.
+local function waiting()
+	WowCompanionLinkDB.chatWaiting = WowCompanionLinkDB.chatWaiting or {}
+	return WowCompanionLinkDB.chatWaiting
+end
 
 local function openBox()
 	local get = ChatEdit_GetActiveWindow or (ChatFrameUtil and ChatFrameUtil.GetActiveWindow)
@@ -232,7 +236,7 @@ local function openBox()
 end
 
 local function boardRow()
-	local n = #waitingLines
+	local n = #waiting()
 	WC.Board.Post("chat", n > 0 and (n == 1 and "a line is waiting: open chat"
 		or ("%d lines are waiting: open chat"):format(n)) or nil, { state = "waiting", keep = true })
 end
@@ -270,14 +274,22 @@ local function chatLine(line, words)
 	end
 	if #line > 255 then return "refused: longer than a chat line (255)" end
 	local box = openBox()
-	if box and #waitingLines == 0 then
+	if box and #waiting() == 0 then
 		local had = box:GetText() or ""
 		if had == "" then return into(box, line) end
 		if words and words ~= "" then return into(box, had .. " " .. words) end
 	end
-	waitingLines[#waitingLines + 1] = line
+	local lines = waiting()
+	lines[#lines + 1] = line
 	boardRow()
 	return ("waiting for the chat box: %q"):format(line)
+end
+
+-- lines left waiting at a reload: the board says so again once it is up
+do
+	local login = CreateFrame("Frame")
+	login:RegisterEvent("PLAYER_LOGIN")
+	login:SetScript("OnEvent", function() if #waiting() > 0 then boardRow() end end)
 end
 
 -- The box opened: the oldest waiting line goes in. A post-hook on Blizzard's
@@ -291,20 +303,20 @@ local function refusedBecause(box)
 	if had ~= "" then return ("the chat box opened holding %q: clear it with circle, then open chat again"):format(had) end
 end
 local function waitingWhy(why)
-	local n = #waitingLines
+	local n = #waiting()
 	WC.Board.Post("chat", ("%s waiting, not placed: %s"):format(n == 1 and "a line is" or n .. " lines are", why),
 		{ state = "waiting", keep = true })
 end
 local justPlaced -- { box, line }: until OpenChat has had its say
 hooksecurefunc(ChatFrameUtil, "ActivateChat", function(box)
 	justPlaced = nil
-	if #waitingLines == 0 or not (box and box.GetText and box.SetText) then return end
+	if #waiting() == 0 or not (box and box.GetText and box.SetText) then return end
 	local why = refusedBecause(box)
 	if why then
 		waitingWhy(why)
 		return
 	end
-	local line = table.remove(waitingLines, 1)
+	local line = table.remove(waiting(), 1)
 	into(box, line)
 	justPlaced = { box = box, line = line }
 	boardRow()
@@ -315,7 +327,7 @@ hooksecurefunc(ChatFrameUtil, "OpenChat", function(text)
 	local placed = justPlaced
 	justPlaced = nil
 	if not (placed and text) then return end
-	table.insert(waitingLines, 1, placed.line)
+	table.insert(waiting(), 1, placed.line)
 	waitingWhy(("chat opened with its own text (%q); send or clear that, then open chat again"):format(text))
 end)
 
