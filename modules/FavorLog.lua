@@ -15,6 +15,11 @@ local function count()
 	return now
 end
 
+local function save(id, per, n)
+	WowCompanionAgentDB.favorLog = WowCompanionAgentDB.favorLog or {}
+	WowCompanionAgentDB.favorLog[id] = { per = per, n = n, at = time() }
+end
+
 local function match()
 	local t = GetTime()
 	for i = #gains, 1, -1 do if t - gains[i].t > WINDOW then table.remove(gains, i) end end
@@ -25,11 +30,6 @@ local function match()
 	local d = drops[1]
 	save(d.id, favor / d.n, d.n)
 	gains, drops = {}, {}
-end
-
-local function save(id, per, n)
-	WowCompanionAgentDB.favorLog = WowCompanionAgentDB.favorLog or {}
-	WowCompanionAgentDB.favorLog[id] = { per = per, n = n, at = time() }
 end
 
 -- the quest window: the Sealed crate it asks for (progress), the Favor it gives (complete)
