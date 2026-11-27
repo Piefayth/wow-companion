@@ -5,12 +5,12 @@ local PLAN = 'Hinterlands gear'
 
 function M:Enable()
 	local db = WowCompanionAgentDB
-	if db.hinterRouted2 or not (WC.Errands and WC.Use('nav') and WC.Use('nav').live) then return end
-	db.hinterRouted2 = time()
+	if db.hinterRouted3 or not (WC.Errands and WC.Use('nav') and WC.Use('nav').live) then return end
+	db.hinterRouted3 = time()
 	C_Timer.After(5, function()
 		local ok, why = WC.Errands.Route(PLAN)
 		C_Timer.After(100, function()
-			WowCompanion_Strip.Send('WCREQ hinterroute3\nroute: ' .. tostring(ok or why) .. '\n' .. WC.Errands.RouteText(PLAN), 30)
+			WowCompanion_Strip.Send('WCREQ hinterroute4\nroute: ' .. tostring(ok or why) .. '\n' .. WC.Errands.RouteText(PLAN), 30)
 		end)
 	end)
 end

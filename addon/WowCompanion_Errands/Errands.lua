@@ -243,8 +243,10 @@ local function spot(kind, id)
 	local p = { map = best.map, x = best.x, y = best.y, f = best.f, name = rec.name }
 	-- in the live map's frame where it can be, which the travel times take
 	local nav = p.f and WC.Use("nav")
-	local x, y = nav and nav.live and nav.live(p.map, p.x, p.y, p.f)
-	if x then p.x, p.y, p.f = x, y, nil end
+	if nav and nav.live then
+		local x, y = nav.live(p.map, p.x, p.y, p.f)
+		if x and y then p.x, p.y, p.f = x, y, nil end
+	end
 	return p
 end
 local function resolve(e)
