@@ -108,6 +108,8 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
   is in no data we can read (Codex rewards empty, Wowhead shows the currency with
   no count): fan sites from the beta say white 5/10/15, green 10/20/30
   (Apprentice/Journeyman/Expert), Artisan unknown. Say so; measure one turn-in.
+  The player's hand-ins confirm white Expert (Textiles, 20 Heavy Leather): 15 each
+  (2026-11-26), before FavorLog ran; the rest stay unmeasured until it records them.
 - 2026-11-26: "her list tops out at 225, so nothing helps past 225" was wrong. A trainer's
   number is the skill to LEARN a recipe, not where it stops giving points: Hahrana's
   Nightscape Pants (learn 205) is yellow 225-245, Nightscape Boots (210) orange to 230.
