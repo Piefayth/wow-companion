@@ -1,6 +1,6 @@
 -- Locked items (WC.BagsLock): items the player never wants sold, by item ID,
--- kept in WowCompanionBagsDB.locked through reloads, set from an item's
--- triangle menu in the bags. A locked item's verdict is
+-- kept in WowCompanionBagsDB.locked through reloads, set on the player's word
+-- (WC.BagsLock.Toggle). A locked item's verdict is
 -- Keep, so nothing of ours offers it for sale or auction; while a vendor is
 -- open the game's own item lock (C_Item.LockItem, measured holding 2026-11-27)
 -- is put on every slot holding one, as Blizzard does to an item in the auction
@@ -91,16 +91,4 @@ f:SetScript("OnEvent", function(_, event)
 		before = now
 		hold()
 	end
-end)
-
--- Lock / Unlock in the triangle menu of an item in the bags. A TRIAL
--- (2026-11-27): an entry added to this menu (tag MORE_CONTEXT_ACTIONS) once
--- broke the bag menus, A and B (docs/api-useful.md, 2026-11-14), but that entry
--- also read the item and the spellbook while the menu was built; this one only
--- asks the slot for its item ID. Kept only if the menus and A/B stay sound.
-Menu.ModifyMenu("MORE_CONTEXT_ACTIONS", function(owner, root)
-	local bag = owner and owner.GetBagID and owner:GetBagID()
-	local id = bag and C_Container.GetContainerItemID(bag, owner:GetID())
-	if not id then return end
-	root:CreateButton(L.Is(id) and "Unlock" or "Lock against selling", function() L.Toggle(id) end)
 end)

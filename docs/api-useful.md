@@ -175,6 +175,8 @@ Not done yet: world map pins, labels, clearing a pin automatically on arrival.
   controller triangle menu, PromptedBinding.lua): one added entry, which only
   read the owner, broke the bag menus and blamed the addon for
   `SetPreferredGamepadInteractTarget` (x14), measured 2026-11-14.
+  A bare entry that read only the slot's item ID failed the same way
+  ("Interface action failed", 2026-11-27): no entry of ours goes in it.
 - `SetMacroSpell(index, spell)` / `SetMacroItem` set what a macro's bar button
   shows, in a fight too, for a macro opening with a bare `#showtooltip` and the
   question-mark icon (134400); `EditMacro` is out of combat only.
