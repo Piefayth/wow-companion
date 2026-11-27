@@ -6,7 +6,7 @@ All Rights Reserved: never copied into our code). Read from its source, 1.8.2.
 
 - **Open**: `/dnav` (or `/dungeonnav`) toggles its window, in a dungeon on that
   dungeon; its minimap button too. A button for it: macrotext `/dnav`. It has
-  no keybinding and no public Lua API: its functions are local.
+  no keybinding; its functions are local, but for our DungeonNavView (below).
 - **Our copy is changed in two places** (`python -I tools/patch_dungeonnav.py
   "<AddOns>/DungeonNav"` makes both; every new release gets it before it is
   installed): its hook on `ToggleWorldMap` (M in a dungeon closed Blizzard's
