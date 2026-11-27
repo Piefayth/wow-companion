@@ -119,6 +119,13 @@ none of this. When the player states a new preference or changes one, write it h
   ever. When the game seems to forbid it, research harder before calling
   anything impossible.
 
+- **Dungeon prerequisites come as an ordered route** (2026-11-27): asked about a
+  dungeon's prerequisites (attunements, keys, quest chains), give the order to do
+  them in, with each step's requirements and anything that must be done outside
+  the dungeon before going in, worked out from the quest data and its chains
+  (Polestar.Codex, follow-ups' `pre`/`preAny`), not only the quest text, which
+  often does not say. (Maraudon: steps outside it were needed before entering.)
+
 ## The player
 
 - Character: Pietra Fayth, a druid (names in Forever are first and last). **L1+L2
