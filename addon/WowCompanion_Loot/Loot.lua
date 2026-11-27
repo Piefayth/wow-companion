@@ -44,13 +44,12 @@
 --   session = tally + { at start time, k kills }: since the last login, or
 --          since the Loot tab's New session
 --   items: [itemID] = { n windows it was in, q total, h = { [stack] = times } }
---   log: the last 5000 kills, "time npcID uiMapID"
+--   log: every kill, "time npcID uiMapID"
 --   coin: the last 20 windows with coin, "sum of sources|money gained since"
 
 WC.Saved("WowCompanion_Loot", "WowCompanionLootDB")
 
 local KEEP = 1800      -- seconds a recorded GUID stays recorded
-local LOG_MAX = 5000
 -- the gathering professions' skill lines; their spells are read from the
 -- spellbook (GetProfessionInfo), so every rank and Forever's own ids count
 local GATHER_LINES = { [393] = "skin", [182] = "herb", [186] = "mine" }
@@ -189,7 +188,6 @@ local function prune()
 	for key, t in pairs(d.recent) do
 		if now - t >= KEEP then d.recent[key] = nil end
 	end
-	while #d.log > LOG_MAX do table.remove(d.log, 1) end
 	while #d.coin > 20 do table.remove(d.coin, 1) end
 end
 
@@ -270,7 +268,6 @@ local function onKill(attacker, target)
 end
 
 -- a creature whose kills came before l was kept takes its last from the log
--- (the log holds the newest kills, so it is never older than l)
 local function lastFromLog()
 	local mobs = db().mobs
 	for _, entry in ipairs(db().log) do
