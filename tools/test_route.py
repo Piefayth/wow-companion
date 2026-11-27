@@ -6,7 +6,7 @@ L.execute("""
 bit={band=function(a,b) local r,p=0,1 while a>0 and b>0 do if a%2==1 and b%2==1 then r=r+p end a=math.floor(a/2) b=math.floor(b/2) p=p*2 end return r end,
  bor=function(a,b) local r,p=0,1 while a>0 or b>0 do if a%2==1 or b%2==1 then r=r+p end a=math.floor(a/2) b=math.floor(b/2) p=p*2 end return r end,
  lshift=function(a,n) return a*2^n end}
-WC={Errands={}} function CreateFrame() return {Hide=function() end,SetScript=function(s,k,f) ASK=f end,Show=function() end} end
+GetTime=os.clock WC={Errands={}} function CreateFrame() return {Hide=function() end,SetScript=function(s,k,f) ASK=f end,Show=function() end} end
 """)
 src=open(__import__("os").path.join(__import__("os").path.dirname(__file__),"..","addon","WowCompanion_Errands","Route.lua"),encoding='utf-8').read()
 L.execute(src)

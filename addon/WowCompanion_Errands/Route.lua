@@ -19,6 +19,7 @@
 local E = WC.Errands
 local MAX = 4096 -- sets of stops done one solve may weigh (every set the needs allow)
 local job -- the solve under way
+local RETRIES = 3 -- askings again of a leg that came back empty
 
 local function sameSpot(a, b) return a.map == b.map and a.x == b.x and a.y == b.y end
 
@@ -150,8 +151,10 @@ end
 
 -- the travel times, one a frame: several plans in one frame can come back
 -- empty (measured 2026-11-25: after about ten in a frame every leg after
--- failed, all were found one a frame), and Polestar keeps an empty answer for
--- 5 s, so no ask can be retried sooner
+-- failed, all were found one a frame). One a frame still came back empty now
+-- and then (Elder Torntusk, 2026-11-26: every leg to him answered when asked
+-- again), so an empty leg goes to the back and is asked again once Polestar's
+-- 5 s hold on an empty answer is over, RETRIES times before it is no way
 local asker = CreateFrame("Frame")
 asker:Hide()
 asker:SetScript("OnUpdate", function()
@@ -161,8 +164,22 @@ asker:SetScript("OnUpdate", function()
 	if j.ask <= #j.asks then
 		local q = j.asks[j.ask]
 		local to = j.nodes[q.to]
+		if q.at and GetTime() < q.at then
+			-- only legs waiting out the hold are left: wait with them
+			for k = j.ask + 1, #j.asks do if not j.asks[k].at then
+				j.asks[j.ask], j.asks[k] = j.asks[k], q
+				return
+			end end
+			return
+		end
 		local s, why = nav.travel(q.from.map, q.from.x, q.from.y, to.map, to.x, to.y)
 		if why == "busy" then return end
+		if not s and (q.tries or 0) < RETRIES then
+			q.tries, q.at = (q.tries or 0) + 1, GetTime() + 6
+			table.remove(j.asks, j.ask)
+			j.asks[#j.asks + 1] = q
+			return
+		end
 		if not s then
 			job = nil
 			asker:Hide()
