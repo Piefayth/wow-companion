@@ -296,10 +296,23 @@ def main(argv):
                 entry["src"] = {"npc": None, "each": 0, "favor": 0, "held": True}
             favor_need += entry["src"]["favor"]
         learn.append(entry)
+    # one goal per slot: a set's lower piece for a slot it also makes higher is left out
+    def item_of(e):
+        return data.sparse.get(e["rec"]["makes"] or "", {})
+
+    for e in list(learn):
+        slot, level = item_of(e).get("InventoryType", "0"), int(item_of(e).get("ItemLevel", 0) or 0)
+        higher = [x for x in learn if slot != "0" and item_of(x).get("InventoryType") == slot
+                  and int(item_of(x).get("ItemLevel", 0) or 0) > level]
+        if higher:
+            learn.remove(e)
+            notes.append("%s: left out, %s goes in the same slot at a higher item level"
+                         % (e["rec"]["name"], higher[0]["rec"]["name"]))
     for e in list(learn):
         if st["bank"].get(e["rec"]["makes"], 0):
             learn.remove(e)
             notes.append("%s: already owned, left out" % e["rec"]["name"])
+    favor_need = sum(e["src"]["favor"] for e in learn if e["pattern"])
     learn.sort(key=lambda e: e["need"])
     target = max([target] + [e["need"] for e in learn])
 
