@@ -1,6 +1,9 @@
 -- Locked items (WC.BagsLock): items the player never wants sold, by item ID,
--- kept in WowCompanionBagsDB.locked through reloads, set on the player's word
--- (WC.BagsLock.Toggle). A locked item's verdict is
+-- kept in WowCompanionBagsDB.locked through reloads. R3 on an item in the bags
+-- locks or unlocks it (the legend's Lock): bound to our button only while the
+-- cursor is on a bag item, out of a fight (R3 is Ping otherwise). No entry in
+-- the item's triangle menu: any entry of ours fails the controller there
+-- (docs/api-useful.md). A locked item's verdict is
 -- Keep, so nothing of ours offers it for sale or auction; while a vendor is
 -- open the game's own item lock (C_Item.LockItem, measured holding 2026-11-27)
 -- is put on every slot holding one, as Blizzard does to an item in the auction
@@ -62,6 +65,7 @@ function L.Toggle(id)
 	WC.Say(L.Is(id) and ("Locked " .. name .. ": it will not be sold.") or ("Unlocked " .. name .. "."))
 	if atVendor then hold() before = counts() end
 	if WCBags and WCBags:IsShown() then WCBags:Paint() end
+	if L.Legend then L.Legend() end
 end
 
 local f = CreateFrame("Frame")
@@ -90,5 +94,52 @@ f:SetScript("OnEvent", function(_, event)
 		end
 		before = now
 		hold()
+	end
+end)
+
+-- R3 while the cursor is on an item in the bags
+local key = CreateFrame("Button", "WCBagsLockKey", UIParent)
+local at
+key:SetScript("OnClick", function()
+	local id = at and C_Container.GetContainerItemID(at[1], at[2])
+	if id then L.Toggle(id) end
+end)
+local bound = false
+local function bind(on)
+	if on == bound or InCombatLockdown() then return end
+	bound = on
+	if on then SetOverrideBindingClick(key, true, "PADRSTICK", "WCBagsLockKey")
+	else ClearOverrideBindings(key) end
+end
+local function legend()
+	local pr = WCBags and WCBags.lockPrompt
+	if not (pr and pr.SetPromptText) then return end
+	local id = at and C_Container.GetContainerItemID(at[1], at[2])
+	pcall(pr.SetPromptText, pr, L.Is(id) and "Unlock" or "Lock")
+	pr:SetAlpha(bound and 1 or 0.4)
+end
+L.Legend = legend
+local function follow(_, _, bag, slot)
+	at = bag and { bag, slot } or nil
+	bind(at ~= nil and C_Container.GetContainerItemID(bag, slot) ~= nil)
+	legend()
+end
+local hooked = CreateFrame("Frame")
+hooked:RegisterEvent("PLAYER_LOGIN")
+hooked:RegisterEvent("PLAYER_REGEN_DISABLED")
+hooked:RegisterEvent("PLAYER_REGEN_ENABLED")
+hooked:SetScript("OnEvent", function(_, event)
+	-- the bags are built at load, or when a fight at load ends
+	if WCBags and not hooked.done then
+		hooked.done = true
+		hooksecurefunc(WCBags, "Mark", follow)
+		WCBags:HookScript("OnHide", function() at = nil bind(false) end)
+	end
+	if event == "PLAYER_LOGIN" then return
+	elseif event == "PLAYER_REGEN_DISABLED" then
+		-- R3 is Ping again in a fight (still allowed as the fight begins)
+		ClearOverrideBindings(key) bound = false legend()
+	elseif WCBags and WCBags:IsShown() and at then
+		bind(C_Container.GetContainerItemID(at[1], at[2]) ~= nil) legend()
 	end
 end)

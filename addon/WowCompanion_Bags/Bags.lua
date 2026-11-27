@@ -52,9 +52,10 @@ local function build()
 	if WowCompanion_Style then
 		local prev
 		for i, p in ipairs({ { "PAD3", USE or "Use" }, { "PAD1", "Move" }, { "PAD4", "More" },
-			{ "PAD2", CLOSE or "Close" }, { "PADRSHOULDER", "Bag" } }) do
+			{ "PAD2", CLOSE or "Close" }, { "PADRSHOULDER", "Bag" }, { "PADRSTICK", "Lock" } }) do
 			local pr = WowCompanion_Style.Prompt(f, p[1], p[2])
 			if i == 1 then f.usePrompt = pr end
+			if p[1] == "PADRSTICK" then f.lockPrompt = pr end
 			f.prompts[#f.prompts + 1] = pr
 			pr:SetHeight(LEGEND_H)
 			if prev then pr:SetPoint("LEFT", prev, "RIGHT", 12, 0) else pr:SetPoint("BOTTOMLEFT", EDGE, EDGE) end
