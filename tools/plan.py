@@ -518,9 +518,12 @@ def main(argv):
     lo = skill
     for mark in sorted({e["need"] for e in learn if e["need"] > skill} | {target}):
         goals_upto(lo)
-        if mark > lo:
-            used = [sp for sp in order if any(lo <= x < mark for x in at[sp])]
-            steps.append({"kind": "level", "to": mark, "recipes": ", ".join(data.recipes[sp]["name"] for sp in used)})
+        # one step per recipe, in the order it is used, each to the skill where the next takes over
+        runs = sorted((min(x for x in at[sp] if lo <= x < mark), sp) for sp in at
+                      if any(lo <= x < mark for x in at[sp]))
+        for j, (start, sp) in enumerate(runs):
+            stop = runs[j + 1][0] if j + 1 < len(runs) else mark
+            steps.append({"kind": "level", "to": stop, "from": start, "spell": sp})
         lo = mark
     goals_upto(lo)
 
@@ -555,7 +558,7 @@ def main(argv):
                 c["count"], c["per"], data.name(c["bundle"])) if c else ""
             out.append("%d. at npc %s: %sbuy %s" % (i, s["npc"], fill, ", ".join(data.name(p) for p in s["patterns"])))
         elif k == "level":
-            out.append("%d. craft to %d (%s)" % (i, s["to"], s["recipes"]))
+            out.append("%d. %s" % (i, level_text(s, data)))
         elif k == "learn":
             out.append("%d. learn %s" % (i, data.name(s["pattern"])))
         elif k == "craft":
@@ -566,6 +569,10 @@ def main(argv):
     print("\n".join(out))
     if "errands" in flags:
         write_errands(flags["errands"], steps, data, flags.get("plan", "Plan"), flags.get("after"), line)
+
+
+def level_text(s, data, skill_name="skill"):
+    return "Craft %s from %d until %s %d" % (data.recipes[s["spell"]]["name"], s["from"], skill_name, s["to"])
 
 
 def lua_str(s):
@@ -599,8 +606,7 @@ def write_errands(path, steps, data, plan, after, line):
             f["place"] = "{npc=%s}" % s["npc"]
             f["done"] = "{have={items={%s}}}" % ",".join(s["patterns"])
         elif k == "level":
-            f["text"] = lua_str("Craft to %d %s" % (s["to"], skill_name))
-            f["note"] = lua_str(s["recipes"])
+            f["text"] = lua_str(level_text(s, data, skill_name))
             f["done"] = "{skill={name=%s,rank=%d}}" % (lua_str(skill_name), s["to"])
         elif k == "learn":
             f["text"] = lua_str("Learn " + data.name(s["pattern"]).replace("Pattern: ", ""))
