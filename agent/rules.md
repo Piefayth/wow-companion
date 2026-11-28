@@ -235,7 +235,8 @@ Other game facts already worked out:
   {name, bags, bank, mail, total, faction, me}; `WC.Alts.List()` each character's gold
   and when its bank and mail were seen; `WowCompanion_AltsText(itemID)` (nil: every
   character) is the text to read through the strip. Item tooltips list the holders.
-  A plan counts what alts hold and says what to mail over (same faction only).
+  tools/plan.py does not read it yet: name what alts hold toward a plan and what to
+  mail over (same faction only).
 - The player's own drop rates (WowCompanion_Loot, account wide, since
   2026-11-19): kills, corpses opened or found empty, coin, items with stack
   sizes, skinning/herb/mine per creature, nodes, fishing per zone.
