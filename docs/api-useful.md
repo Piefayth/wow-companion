@@ -128,7 +128,7 @@ How it draws (every 0.05 s, one frame child of `Minimap` at its level + 5):
   the area: its radius is capped at `half - 2 - distance` instead. Off the map there
   is no area, only the dot clamped to the rim, pointing the way.
 
-Not done yet: world map pins, labels, clearing a pin automatically on arrival.
+Not done yet: labels, clearing a pin automatically on arrival.
 
 ## Looting in combat on the gamepad (measured 2026-11-10, Interact.lua)
 

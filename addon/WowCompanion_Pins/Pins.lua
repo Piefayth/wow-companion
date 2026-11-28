@@ -235,13 +235,18 @@ do
 		local canvas = WorldMapFrame:GetCanvas()
 		layer = CreateFrame("Frame", nil, canvas)
 		layer:SetAllPoints(canvas)
-		-- above the map's art, below Blizzard's own pins' tooltips
-		layer:SetFrameLevel(canvas:GetFrameLevel() + 20)
 		local elapsed = 0
 		layer:SetScript("OnUpdate", function(_, dt)
 			elapsed = elapsed + dt
 			if elapsed < 0.1 then return end
 			elapsed = 0
+			-- the map's art and fog are pins of Blizzard's at levels in the
+			-- thousands (a fixed canvas + 20 drew every dot under them, measured
+			-- 2026-11-28): sit where its points of interest start, above the art
+			-- and below the quest pins
+			local levels = WorldMapFrame.GetPinFrameLevelsManager and WorldMapFrame:GetPinFrameLevelsManager()
+			local start = levels and levels:GetFrameLevelStart("PIN_FRAME_LEVEL_AREA_POI")
+			if start and layer:GetFrameLevel() ~= start then layer:SetFrameLevel(start) end
 			local ok, err = pcall(draw)
 			WCPins.mapError = not ok and tostring(err) or nil
 		end)
