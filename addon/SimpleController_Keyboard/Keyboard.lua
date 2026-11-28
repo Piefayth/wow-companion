@@ -5,7 +5,7 @@
 -- B buttons.
 --
 -- While it is open a catcher takes every pad button: the d-pad moves the highlight,
--- cross presses the key, circle cancels, the keys in HOTKEYS press theirs from
+-- cross presses the key, circle closes it (what is written stays), the keys in HOTKEYS press theirs from
 -- anywhere, and Delete held clears the line. EnableGamePadButton is protected but
 -- Show and Hide of a plain frame are not, so it is enabled once and only shown.
 -- Sticks are not buttons and stay the player's.
@@ -15,7 +15,7 @@
 -- of names (People.lua) and phrases (Phrases.lua). What is picked goes into the line
 -- with a space before it, and Delete takes a link out whole.
 --
--- Each key writes into the box; cancelling puts back what it held. Boxes it must not
+-- Each key writes into the box. Boxes it must not
 -- write into: one Blizzard forbids to addons, or protects (itself or a frame it is in),
 -- is never opened by; one Blizzard locks
 -- against addon text (SetSecurityDisableSetText) refuses the first key, and the
@@ -26,7 +26,7 @@
 -- shows the results; and a commodity's buy quantity (our text there made the purchase
 -- run tainted and the house refused it, 2026-11-25), where Done asks the house's price
 -- for that many (StartCommoditiesPurchase, on the player's press), the strip shows it,
--- and Done again buys (ConfirmCommoditiesPurchase); typing again or cancelling lets the
+-- and Done again buys (ConfirmCommoditiesPurchase); typing again or closing lets the
 -- price go. Every other box shows what is typed itself. Should Blizzard
 -- still block an action of ours, the keyboard says which, and what box it last wrote
 -- into.
@@ -48,12 +48,13 @@ local GAP = 8 -- between the box and the keyboard
 local REFUSED = "AddOns can't write to this text box."
 local REPEAT_FIRST, REPEAT_NEXT, CLEAR_AFTER = 0.3, 0.09, 0.6
 local MOVES = { PADDLEFT = { 0, -1 }, PADDRIGHT = { 0, 1 }, PADDUP = { -1, 0 }, PADDDOWN = { 1, 0 } }
-local HOTKEYS = { Shift = "PADLSHOULDER", Symbols = "PADLTRIGGER", Space = "PAD4", Delete = "PAD3", Done = "PADRSHOULDER" }
+-- L1 and R1 are kept free; Done is circle, which closes the keyboard
+local HOTKEYS = { Shift = "PADLTRIGGER", Space = "PAD4", Delete = "PAD3" }
 -- the modifier names a gamepad binding is written with, and the setting naming the
 -- button that is each
 local EMULATED = { SHIFT = "GamePadEmulateShift", CTRL = "GamePadEmulateCtrl", ALT = "GamePadEmulateAlt" }
 
-local frame, target, text, before, shifted, symbols, wrote
+local frame, target, text, shifted, symbols, wrote
 local own -- "search" or "buy": a box the keyboard does the job of, never writing into it
 local quote -- { id, n, total, bought } while a buy is priced, or confirmed and unanswered
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
@@ -99,7 +100,7 @@ local function draw()
 	local priced = quote and quote.total and ("|cffc8b48c   %d for %s|r"):format(quote.n, money(quote.total))
 	frame.words.text:SetText(text .. "|cffc8b48c_|r" .. (priced or ""))
 	for _, key in ipairs(letters) do key:SetText(face(key)) end
-	symbolsKey:SetText(glyph(HOTKEYS.Symbols) .. (symbols and " Letters" or " Symbols"))
+	symbolsKey:SetText(symbols and "Letters" or "Symbols")
 end
 
 local function light()
@@ -139,13 +140,6 @@ local function close()
 	target = nil
 end
 
-local function cancel()
-	if not own and target:GetText() ~= before then
-		target:SetText(before) -- rules: ok putting back the player's own text
-	end
-	close()
-end
-
 local function search()
 	if not AuctionHouseFrame.BrowseResultsFrame:IsVisible() then
 		say("Open the auction house's Buy tab, then press Search.")
@@ -165,7 +159,8 @@ local function search()
 	close()
 end
 
-local function doneLabel(word) doneKey:SetText(glyph(HOTKEYS.Done) .. " " .. word) end
+-- a box of ours does its job on the Done key alone: circle never searches or buys
+local function doneLabel(word) doneKey:SetText(own and word or glyph("PAD2") .. " " .. word) end
 
 local function buy()
 	if quote then
@@ -336,7 +331,7 @@ local function startCatching()
 		elseif key == "PAD1" then
 			grid[row][col]:Click()
 		elseif key == "PAD2" then
-			cancel()
+			close()
 		elseif MOVES[key] then
 			move(MOVES[key])
 			held, nextAt = key, GetTime() + REPEAT_FIRST
@@ -475,11 +470,10 @@ local function open(box, said)
 	end
 	if not frame then build() end
 	target, shifted, symbols = box, false, false
-	before = box:GetText() or ""
 	letGo()
 	own = ownOf(box)
 	local isAuction = own ~= nil
-	text = said or (own == "search" and "") or before
+	text = said or (own == "search" and "") or box:GetText() or ""
 	doneLabel(own == "search" and "Search" or own == "buy" and "Price" or "Done")
 	if said then row, col = #ROWS + 1, 9 else row, col = 3, 5 end
 	light()
@@ -515,12 +509,12 @@ local function focusedBox()
 end
 
 -- Other addons open it with their own keys (WoW Companion's talk button tapped):
--- Toggle opens it by the focused box, or cancels it; dictation into the auction
+-- Toggle opens it by the focused box, or closes it; dictation into the auction
 -- search waits on it for Search.
 SimpleControllerKeyboard = {
 	Toggle = function()
 		local box = focusedBox()
-		if target then cancel() elseif box then open(box) end
+		if target then close() elseif box then open(box) end
 	end,
 	IsAuctionBox = function(box) return box == auctionBox() end,
 	-- whether addon text may go into `box` (Boxes.lua): for dictation too
