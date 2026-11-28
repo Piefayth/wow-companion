@@ -1,6 +1,7 @@
--- The people the player can see by name now: the group, whoever whispered or was
--- whispered this session, Battle.net friends in WoW, character friends and the
--- guild, online only. The keyboard's Names key offers them; WoW Companion's
+-- The people the player can name: their own other characters (each one that has
+-- logged in with this addon, kept in SimpleControllerKeyboardDB.alts), then, online
+-- only, the group, whoever whispered or was whispered this session, Battle.net friends
+-- in WoW, character friends and the guild (by name). The keyboard's Names key offers them; WoW Companion's
 -- whispers find a spoken name among them (SimpleControllerKeyboard.People).
 --
 -- Names here are first and last, and UnitName gives only the first, so a whisper
@@ -43,6 +44,18 @@ end
 
 local function first(name) return name:match("^[^%-%s]+") end
 
+-- this character, by the name /w takes, remembered as one of the account's
+local me
+local login = CreateFrame("Frame")
+login:RegisterEvent("PLAYER_LOGIN")
+login:SetScript("OnEvent", function()
+	me = fullUnitName("player")
+	SimpleControllerKeyboardDB = SimpleControllerKeyboardDB or {}
+	local alts = SimpleControllerKeyboardDB.alts or {}
+	SimpleControllerKeyboardDB.alts = alts
+	alts[me] = GetNormalizedRealmName()
+end)
+
 -- { name = what /w takes and chat shows, from = "group"..., also = other names they go by }
 function KB.People()
 	local list, seen = {}, {}
@@ -51,6 +64,12 @@ function KB.People()
 		seen[name] = true
 		list[#list + 1] = { name = name, from = from, also = { ... } }
 	end
+	local alts = {}
+	for name, realm in pairs(SimpleControllerKeyboardDB and SimpleControllerKeyboardDB.alts or {}) do
+		if name ~= me then alts[#alts + 1] = realm == GetNormalizedRealmName() and name or name .. "-" .. realm end
+	end
+	table.sort(alts)
+	for _, name in ipairs(alts) do add(name, "alt", first(name)) end
 	local raid = IsInRaid()
 	for i = 1, (raid and GetNumGroupMembers() or GetNumSubgroupMembers()) or 0 do
 		local unit = (raid and "raid" or "party") .. i
@@ -76,10 +95,13 @@ function KB.People()
 		if info and info.connected and info.name then add(info.name, "friend", first(info.name)) end
 	end
 	if IsInGuild() then
+		local guild = {}
 		for i = 1, GetNumGuildMembers() or 0 do
 			local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
-			if name and online then add(name, "guild", first(name)) end
+			if name and online then guild[#guild + 1] = name end
 		end
+		table.sort(guild)
+		for _, name in ipairs(guild) do add(name, "guild", first(name)) end
 	end
 	return list
 end

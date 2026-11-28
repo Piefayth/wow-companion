@@ -73,9 +73,19 @@ local function chat()
 	return list
 end
 
-local function names()
-	local list = {}
-	for _, p in ipairs(KB.People()) do list[#list + 1] = { put = p.name, name = ("%s  %s"):format(p.name, p.from) } end
+-- `typed`, the word being written: only the names with a part that starts so, and
+-- the pick takes that word's place
+local function names(typed)
+	local list, low = {}, (typed or ""):lower()
+	for _, p in ipairs(KB.People()) do
+		local match = low == ""
+		for part in p.name:gmatch("[^%s%-]+") do
+			if part:lower():sub(1, #low) == low then match = true end
+		end
+		if match then
+			list[#list + 1] = { put = p.name, replaces = #low, name = ("%s  |cff9d9d9d%s|r"):format(p.name, p.from) }
+		end
+	end
 	return list
 end
 
@@ -86,7 +96,7 @@ local function phrases()
 end
 
 local KINDS = { Chat = chat, Items = items, Quests = quests, Professions = professions, Names = names, Phrases = phrases }
-local EMPTY = { Chat = "No links seen in chat yet.", Names = "Nobody you know is online." }
+local EMPTY = { Chat = "No links seen in chat yet.", Names = "Nobody by that name: no alt, and nobody online." }
 
 local function light()
 	local cell = grid[row] and grid[row][col]
@@ -150,10 +160,11 @@ local function close()
 	pick = nil
 end
 
--- `kind` a key of KINDS, by the keyboard `beside`; `onPick(text)` on cross
-function KB.OpenLinks(kind, beside, onPick)
+-- `kind` a key of KINDS, by the keyboard `beside`; `onPick(text, replaces)` on cross;
+-- `typed` the word being written, which Names narrows to
+function KB.OpenLinks(kind, beside, onPick, typed)
 	if not panel then build() end
-	local list = KINDS[kind]()
+	local list = KINDS[kind](typed)
 	if #list == 0 then
 		SimpleController.Say(EMPTY[kind] or ("No %s to link."):format(kind:lower()), "Keyboard")
 		return
@@ -174,7 +185,7 @@ function KB.OpenLinks(kind, beside, onPick)
 		cell:Fill(entry)
 		cell:ClearAllPoints()
 		cell:SetPoint("TOPLEFT", 22 + (c - 1) * w, -44 - (r - 1) * h)
-		cell:SetScript("OnClick", function() if pick then pick(entry.put) end end)
+		cell:SetScript("OnClick", function() if pick then pick(entry.put, entry.replaces) end end)
 		cell:Show()
 		grid[r] = grid[r] or {}
 		grid[r][c] = cell

@@ -12,7 +12,8 @@
 --
 -- The Links row's keys open a flyout of links (Links.lua): those seen in chat
 -- (ChatLinks.lua), what is worn and carried, quests, professions; the row under it,
--- of names (People.lua) and phrases (Phrases.lua). What is picked goes into the line
+-- of names (People.lua; letters typed first narrow the names to those) and phrases
+-- (Phrases.lua). What is picked goes into the line
 -- with a space before it, and Delete takes a link out whole.
 --
 -- Each key writes into the box. Boxes it must not
@@ -266,14 +267,18 @@ local function press(typed)
 	edit(text .. typed)
 end
 
-local function insert(put)
-	local typed = (text == "" or text:sub(-1) == " ") and put or " " .. put
-	if #text + #typed > limit() then
+-- `replaces`: how many letters at the line's end it takes the place of (a name
+-- narrowed by its first letters)
+local function insert(put, replaces)
+	local line = text:sub(1, #text - (replaces or 0))
+	local typed = (line == "" or line:sub(-1) == " ") and put or " " .. put
+	if #line + #typed > limit() then
 		say("That would make the line too long.")
 		return
 	end
 	KB.CloseLinks()
-	press(typed)
+	shifted, symbols = false, false
+	edit(line .. typed)
 end
 
 -- the suggestion on SUGGEST[i] in place of the word being written, and a space
@@ -465,7 +470,7 @@ local function build()
 		for _, kind in ipairs(kinds) do
 			local name, first, wide = unpack(kind)
 			local b = key(name, left + PITCH_X * (first - 1), y, PITCH_X * wide - 6, function()
-				if not own then KB.OpenLinks(name, frame, insert) end
+				if not own then KB.OpenLinks(name, frame, insert, text:match("[%w']*$")) end
 			end)
 			for i = first, first + wide - 1 do cells[i] = b end
 			linkKeys[#linkKeys + 1] = b
