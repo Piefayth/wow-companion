@@ -1,20 +1,48 @@
 -- Mailing items to one of your characters as a press (WCMailSend), at a mailbox the player
 -- opened: each press sends one mail of whole stacks, as many as it holds, of the items given,
 -- leaving at least each item's number in the bags. The mail is counted as on its way to the
--- receiver (WC.Alts.Sending) as it goes.
+-- receiver (WC.Alts.Sending) as it goes; a failure says why on the board.
 --   WCMailSend("Bank", { [4304] = 120, [4291] = 0 })   -- keep 120 Thick Leather, no Silken Thread
-local A = WC.Alts
-local open, busy = false, false
+local open, busy, pending = false, false, nil -- pending: { to, want, subject, said, since }
 
 local f = CreateFrame("Frame")
 f:RegisterEvent("MAIL_SHOW")
 f:RegisterEvent("MAIL_CLOSED")
 f:RegisterEvent("MAIL_SEND_SUCCESS")
 f:RegisterEvent("MAIL_FAILED")
-f:SetScript("OnEvent", function(_, event)
+f:RegisterEvent("UI_ERROR_MESSAGE")
+f:SetScript("OnEvent", function(_, event, _, msg)
 	if event == "MAIL_SHOW" then open = true
-	elseif event == "MAIL_CLOSED" then open, busy = false, false
-	else busy = false end
+	elseif event == "MAIL_CLOSED" then open, busy, pending = false, false, nil
+	elseif event == "UI_ERROR_MESSAGE" then
+		if busy and msg then WC.Say("Mail: " .. msg) end
+	else
+		if busy and event == "MAIL_FAILED" then WC.Say("Mail: the send failed; the items are still attached.") end
+		busy = false
+	end
+end)
+
+local function attached()
+	local n = 0
+	for i = 1, ATTACHMENTS_MAX_SEND do if HasSendMailItem(i) then n = n + 1 end end
+	return n
+end
+
+-- The server takes attachments a moment after they are clicked in: send once they all show.
+f:SetScript("OnUpdate", function()
+	local p = pending
+	if not p then return end
+	if attached() < p.want then
+		if GetTime() - p.since > 3 then
+			pending, busy = nil, false
+			WC.Say("Mail: only " .. attached() .. " of " .. p.want .. " stacks attached; nothing sent.")
+		end
+		return
+	end
+	pending = nil
+	WC.Alts.Sending(p.to)
+	SendMail(p.to, p.subject, "")
+	WC.Say(p.said)
 end)
 
 -- The stacks to send: bag, slot, count, smallest first, leaving at least keep[id] in the bags.
@@ -46,14 +74,14 @@ function WCMailSend(to, keep)
 	if busy then return WC.Say("Mail: the last mail is still sending.") end
 	local all = stacks(keep)
 	if #all == 0 then return WC.Say("Mail: nothing left to send to " .. to .. ".") end
-	local sent, names = 0, {}
+	local before, sent, names = attached(), 0, {}
 	for i = 1, ATTACHMENTS_MAX_SEND do
 		local s = all[sent + 1]
 		if not s then break end
 		if not HasSendMailItem(i) then
 			C_Container.PickupContainerItem(s.bag, s.slot)
 			ClickSendMailItemButton(i)
-			if CursorHasItem() then ClearCursor() break end
+			if CursorHasItem() then ClearCursor() WC.Say("Mail: the mailbox would not take a stack.") break end
 			sent = sent + 1
 			names[s.id] = (names[s.id] or 0) + s.n
 		end
@@ -62,9 +90,8 @@ function WCMailSend(to, keep)
 	local said = {}
 	for id, n in pairs(names) do said[#said + 1] = n .. " " .. (C_Item.GetItemNameByID(id) or ("item " .. id)) end
 	busy = true
-	A.Sending(to)
-	SendMail(to, said[1], "")
 	local more = #all - sent
-	WC.Say(("Mail to %s: %s.%s"):format(to, table.concat(said, ", "),
-		more > 0 and (" %d stacks more: press again."):format(more) or " That's everything."))
+	pending = { to = to, want = before + sent, subject = said[1], since = GetTime(),
+		said = ("Mail to %s: %s.%s"):format(to, table.concat(said, ", "),
+			more > 0 and (" %d stacks more: press again."):format(more) or " That's everything.") }
 end
