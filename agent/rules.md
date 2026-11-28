@@ -419,9 +419,13 @@ the truth, so look before you guess:
                                 function Blizzard calls this way is the safest
                                 evidence there is, and nothing has to be run.
   third-party/ImprovedForever-notes.md
-                                another controller addon's hard-won rules for gamepad
-                                focus and taint on this client (MIT). Read it before
-                                building any frame the controller has to reach.
+                                another controller addon's rules for gamepad focus
+                                and taint on this client (MIT), learned on its
+                                insecure code. Several are narrower here: secure
+                                code does what they forbid (taint-model.md, CLAUDE.md's
+                                game-code rules). Read it before building any frame
+                                the controller has to reach; where ours differ, ours
+                                were measured here.
 Grep for a name before calling it. Never call functions blind or in bulk: calling
 unknown functions crashed the game outright, which pcall cannot catch.
 The code runs as an addon, Lua 5.1. print() goes to their window. Globals you

@@ -430,14 +430,15 @@ goes to a detached process.
   `Focus*` yourself** (`EventRegistry:TriggerEvent("UIParentPanelManager...")`): its
   focus code then runs tainted and `SetPreferredGamepadInteractTarget` is blocked
   (the bag window, 2026-11-10). `ShowUIPanel` called from a secure snippet's
-  `CallMethod` tainted it too (the same night): for a window opened by a secure
-  button, take the pad with our own bindings, as ImprovedForever does.
+  `CallMethod` tainted it too (the same night). Each of those was our insecure
+  code calling the manager; a protected window whose secure OnShow does it keeps
+  the focus, in a fight too (the Companion window and the bags, below).
   **Never set `useCustomNavigation` or define `FocusGamepad`/`UnfocusGamepad` on
-  our frames**: the manager reads them while switching focus, so the switch runs
-  tainted. And a window the controller manages must live in the addon's own files,
-  never in a module (modules run ForceTaint_Strong). Both measured on the bag
-  window, 2026-11-10; it now cycles focus cleanly.
-  **Our windows open and close with `WC.ShowPanel` / `WC.HidePanel` and are
+  an unprotected window**: the manager reads them while switching focus, so the
+  switch runs tainted (on a protected window: untested). And a window the
+  controller manages must live in the addon's own files, never in a module
+  (modules run ForceTaint_Strong). Both measured on the bag window, 2026-11-10.
+  **Our unprotected windows open and close with `WC.ShowPanel` / `WC.HidePanel` and are
   asked open with `WC.PanelShown`, never a Hide of ours in a fight**:
   SmartNavigation hooks the hide of every window it has focused, and that hook
   is a wrapped call, refused in a fight (the window closed, "Interface action
