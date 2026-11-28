@@ -9,5 +9,7 @@
 Boxes.lua
 Style.lua
 ChatLinks.lua
+People.lua
+Phrases.lua
 Links.lua
 Keyboard.lua

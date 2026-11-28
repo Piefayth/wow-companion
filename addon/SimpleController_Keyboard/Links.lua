@@ -1,8 +1,8 @@
--- The keyboard's Links keys: each opens a flyout beside the keyboard holding every
--- link of its kind at once (no paging): Chat (links seen in chat, newest first, with
--- who posted them), Items (what is worn, then the bags), Quests (the quest log) and
--- Professions. The d-pad moves over it, cross puts the link in the
--- line, circle closes it; the keyboard stays open either way.
+-- The keyboard's Links and Words keys: each opens a flyout beside the keyboard holding
+-- everything of its kind at once (no paging): Chat (links seen in chat, newest first,
+-- with who posted them), Items (what is worn, then the bags), Quests (the quest log),
+-- Professions, Names (People.lua) and Phrases (Phrases.lua). The d-pad moves over it,
+-- cross puts it in the line, circle closes it; the keyboard stays open either way.
 --
 -- A link is text with escape codes; written into the chat box it is sent as a link
 -- (measured 2026-11-27). A profession's link is built from the character, the
@@ -20,7 +20,7 @@ local function items()
 	local function add(link, icon, quality, rowStart)
 		if not link or seen[link] then return end
 		seen[link] = true
-		list[#list + 1] = { link = link, icon = icon, quality = quality, newRow = rowStart }
+		list[#list + 1] = { put = link, icon = icon, quality = quality, newRow = rowStart }
 	end
 	for slot = 1, 19 do
 		add(GetInventoryItemLink("player", slot), GetInventoryItemTexture("player", slot), GetInventoryItemQuality("player", slot))
@@ -44,7 +44,7 @@ local function quests()
 		local info = C_QuestLog.GetInfo(i)
 		if info and not info.isHeader and not info.isHidden then
 			local link = GetQuestLink(info.questID)
-			if link then list[#list + 1] = { link = link, name = info.title } end
+			if link then list[#list + 1] = { put = link, name = info.title } end
 		end
 	end
 	return list
@@ -57,7 +57,7 @@ local function professions()
 		local spell = C_SpellBook.GetSpellBookItemInfo(offset + 1, Enum.SpellBookSpellBank.Player)
 		if spell and spell.spellID and line then
 			list[#list + 1] = {
-				link = ("|cffffd000|Htrade:%s:%d:%d|h[%s]|h|r"):format(guid, spell.spellID, line, name),
+				put = ("|cffffd000|Htrade:%s:%d:%d|h[%s]|h|r"):format(guid, spell.spellID, line, name),
 				name = name, icon = icon,
 			}
 		end
@@ -68,12 +68,25 @@ end
 local function chat()
 	local list = {}
 	for _, e in ipairs(KB.ChatLinks()) do
-		list[#list + 1] = { link = e.link, name = ("%s  %s"):format(e.label, (e.from:match("^[^%-]+") or e.from)) }
+		list[#list + 1] = { put = e.link, name = ("%s  %s"):format(e.label, (e.from:match("^[^%-]+") or e.from)) }
 	end
 	return list
 end
 
-local KINDS = { Chat = chat, Items = items, Quests = quests, Professions = professions }
+local function names()
+	local list = {}
+	for _, p in ipairs(KB.People()) do list[#list + 1] = { put = p.name, name = ("%s  %s"):format(p.name, p.from) } end
+	return list
+end
+
+local function phrases()
+	local list = {}
+	for _, text in ipairs(KB.Phrases()) do list[#list + 1] = { put = text, name = text } end
+	return list
+end
+
+local KINDS = { Chat = chat, Items = items, Quests = quests, Professions = professions, Names = names, Phrases = phrases }
+local EMPTY = { Chat = "No links seen in chat yet.", Names = "Nobody you know is online." }
 
 local function light()
 	local cell = grid[row] and grid[row][col]
@@ -81,7 +94,7 @@ local function light()
 	if lit then lit:SetLit(false) end
 	if cell then
 		cell:SetLit(true)
-		title:SetText(cell.entry.link)
+		title:SetText(cell.entry.put)
 	end
 	lit = cell
 end
@@ -137,12 +150,12 @@ local function close()
 	pick = nil
 end
 
--- `kind` a key of KINDS, by the keyboard `beside`; `onPick(link)` on cross
+-- `kind` a key of KINDS, by the keyboard `beside`; `onPick(text)` on cross
 function KB.OpenLinks(kind, beside, onPick)
 	if not panel then build() end
 	local list = KINDS[kind]()
 	if #list == 0 then
-		SimpleController.Say(kind == "Chat" and "No links seen in chat yet." or ("No %s to link."):format(kind:lower()), "Keyboard")
+		SimpleController.Say(EMPTY[kind] or ("No %s to link."):format(kind:lower()), "Keyboard")
 		return
 	end
 	for _, pool in pairs(cells) do for _, c in ipairs(pool) do c:Hide() end end
@@ -161,7 +174,7 @@ function KB.OpenLinks(kind, beside, onPick)
 		cell:Fill(entry)
 		cell:ClearAllPoints()
 		cell:SetPoint("TOPLEFT", 22 + (c - 1) * w, -44 - (r - 1) * h)
-		cell:SetScript("OnClick", function() if pick then pick(entry.link) end end)
+		cell:SetScript("OnClick", function() if pick then pick(entry.put) end end)
 		cell:Show()
 		grid[r] = grid[r] or {}
 		grid[r][c] = cell

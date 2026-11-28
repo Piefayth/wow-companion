@@ -6,13 +6,9 @@ local function toast(...) return WC.Board.toast(...) end
 local function problem(text) toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10) end
 -- Whispers by the name the player knows someone by. "whisper Mira, on my way"
 -- arrives as "/w Mira, on my way"; this finds who Mira is among the people the
--- game can see (Battle.net friends by BattleTag or the character they are on,
--- character friends, the guild, the group, whisper partners) and writes the name the way
--- Blizzard's own whisper menus do, which is the part a spoken name gets wrong:
--- names here are first and last, and UnitName gives only the first, so a
--- whisper to "Aren" came back "no player named Aren". The unit popup joins
--- name and surname with CHARACTERNAME_SURNAME_SEPARATOR when regional unique
--- names are on (UnitPopupUtils.lua, GetFullPlayerName); so do we.
+-- game can see (SimpleControllerKeyboard.People: the group, whisper partners,
+-- Battle.net friends by BattleTag or the character they are on, character friends,
+-- the guild) and writes the name /w takes, first and last.
 local function plain(text)
 	return (text or ""):lower():gsub("[^%w]", "")
 end
@@ -55,102 +51,16 @@ function WowCompanion_Closest(spokenText, names, owners)
 	return nil
 end
 
-local function fullUnitName(unit)
-	local name, surname = UnitName(unit)
-	if not name then return nil end
-	if surname and surname ~= "" then
-		local seps = Constants and Constants.CharacterNameSeparatorConsts
-		if RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() and seps then
-			return name .. seps.CHARACTERNAME_SURNAME_SEPARATOR .. surname
-		elseif seps then
-			return name .. seps.CHARACTERNAME_REALMNAME_SEPARATOR .. surname
-		end
-	end
-	return name
-end
-
--- Whoever whispered the player or was whispered this session, newest first:
--- the sender the game gives is already the name /w takes ("Taliyah Ghostwind").
--- Strangers are in no list below, so a reply to one was refused.
-local talkedTo = {}
-do
-	local frame = CreateFrame("Frame")
-	frame:RegisterEvent("CHAT_MSG_WHISPER")
-	frame:RegisterEvent("CHAT_MSG_WHISPER_INFORM")
-	frame:SetScript("OnEvent", function(_, _, _, sender)
-		-- secret in a fight inside an instance: not ours to read
-		if type(sender) ~= "string" or issecretvalue(sender) or sender == "" then return end
-		for i = #talkedTo, 1, -1 do
-			if talkedTo[i] == sender then table.remove(talkedTo, i) end
-		end
-		table.insert(talkedTo, 1, sender)
-		if #talkedTo > 20 then table.remove(talkedTo) end
-	end)
-end
-
 -- every person we could mean: { keys = {...}, target = what goes after /w, label }
 local function people()
 	local list = {}
-	local function add(target, label, ...)
-		if not target or target == "" then return end
+	for _, p in ipairs(SimpleControllerKeyboard.People()) do
 		local keys = {}
-		for _, key in ipairs({ ... }) do
+		for _, key in ipairs({ p.name, unpack(p.also) }) do
 			key = plain(key)
 			if key ~= "" then keys[#keys + 1] = key end
 		end
-		list[#list + 1] = { target = target, label = label, keys = keys }
-	end
-	-- Battle.net friends, online: their BattleTag and the character they are on
-	if BNGetNumFriends and C_BattleNet and C_BattleNet.GetFriendAccountInfo then
-		local count = BNGetNumFriends() or 0
-		for i = 1, count do
-			local ok, info = pcall(C_BattleNet.GetFriendAccountInfo, i)
-			-- A Battle.net whisper cannot go out from a macro, so a line whispers the character the friend is
-			-- on, by name and realm. Not in WoW means no whisper.
-			if ok and info and info.gameAccountInfo and info.gameAccountInfo.isOnline then
-				local game = info.gameAccountInfo
-				local tag = info.battleTag and info.battleTag:match("^[^#]+")
-				local character = game.characterName
-				if character and character ~= "" and game.realmName and game.realmName ~= "" then
-					local target = character
-					local realm = game.realmName
-					if realm and realm ~= "" and GetNormalizedRealmName and realm ~= GetNormalizedRealmName() then
-						target = character .. "-" .. realm
-					end
-					add(target, (tag or "?") .. " (on " .. character .. ")", tag, character)
-				end
-			end
-		end
-	end
-	-- character friends
-	if C_FriendList and C_FriendList.GetNumFriends then
-		for i = 1, C_FriendList.GetNumFriends() or 0 do
-			local info = C_FriendList.GetFriendInfoByIndex(i)
-			if info and info.connected and info.name then
-				add(info.name, info.name, info.name, info.name:match("^[^%-%s]+"))
-			end
-		end
-	end
-	-- the guild, online
-	if IsInGuild and IsInGuild() and GetNumGuildMembers then
-		for i = 1, GetNumGuildMembers() or 0 do
-			local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
-			if name and online then
-				add(name, name .. " (guild)", name, name:match("^[^%-%s]+"))
-			end
-		end
-	end
-	-- the group
-	local prefix, size = IsInRaid() and "raid" or "party", IsInRaid() and GetNumGroupMembers() or GetNumSubgroupMembers()
-	for i = 1, size or 0 do
-		local unit = prefix .. i
-		if UnitExists(unit) and UnitIsPlayer(unit) and not UnitIsUnit(unit, "player") then
-			local full = fullUnitName(unit)
-			add(full, full .. " (group)", full, (UnitName(unit)))
-		end
-	end
-	for _, name in ipairs(talkedTo) do
-		add(name, name .. " (whispers)", name, name:match("^[^%-%s]+"))
+		list[#list + 1] = { target = p.name, label = p.name .. " (" .. p.from .. ")", keys = keys }
 	end
 	return list
 end
@@ -172,17 +82,6 @@ function WowCompanion_ResolveWhisper(rest)
 					hits[#hits + 1] = person
 					break
 				end
-			end
-		end
-		-- several people by one name: whoever is online, else whoever has ever
-		-- been seen online (a friend who never logged in has no last-online time)
-		for _, keep in ipairs({ "online", "seen" }) do
-			if #hits > 1 then
-				local narrowed = {}
-				for _, hit in ipairs(hits) do
-					if hit[keep] ~= false then narrowed[#narrowed + 1] = hit end
-				end
-				if #narrowed >= 1 and #narrowed < #hits then hits = narrowed end
 			end
 		end
 		if #hits == 1 then

@@ -11,8 +11,9 @@
 -- Sticks are not buttons and stay the player's.
 --
 -- The Links row's keys open a flyout of links (Links.lua): those seen in chat
--- (ChatLinks.lua), what is worn and carried, quests, professions. A link picked goes into the
--- line whole, with a space before it, and Delete takes it out whole.
+-- (ChatLinks.lua), what is worn and carried, quests, professions; the row under it,
+-- of names (People.lua) and phrases (Phrases.lua). What is picked goes into the line
+-- with a space before it, and Delete takes a link out whole.
 --
 -- Each key writes into the box; cancelling puts back what it held. Boxes it must not
 -- write into: one Blizzard forbids to addons, or protects (itself or a frame it is in),
@@ -56,7 +57,7 @@ local frame, target, text, before, shifted, symbols, wrote
 local own -- "search" or "buy": a box the keyboard does the job of, never writing into it
 local quote -- { id, n, total, bought } while a buy is priced, or confirmed and unanswered
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
-local linkKeys = {} -- off for the auction boxes, which take no links
+local linkKeys = {} -- off for the auction boxes, which take no links, names or phrases
 local hotkeyed = {} -- pad button -> the key it presses
 local row, col, lit = 3, 5, nil
 
@@ -264,10 +265,10 @@ local function press(typed)
 	edit(text .. typed)
 end
 
-local function insertLink(link)
-	local typed = (text == "" or text:sub(-1) == " ") and link or " " .. link
+local function insert(put)
+	local typed = (text == "" or text:sub(-1) == " ") and put or " " .. put
 	if #text + #typed > limit() then
-		say("That link would make the line too long.")
+		say("That would make the line too long.")
 		return
 	end
 	KB.CloseLinks()
@@ -375,7 +376,7 @@ end)
 local function build()
 	frame = CreateFrame("Frame", "SimpleControllerKeyboardFrame", UIParent)
 	local width = PITCH_X * 10 + 44
-	frame:SetSize(width, PITCH_Y * 6 + 56)
+	frame:SetSize(width, PITCH_Y * 7 + 56)
 	frame:SetFrameStrata("FULLSCREEN_DIALOG")
 	frame:SetClampedToScreen(true)
 	frame:Hide()
@@ -438,14 +439,21 @@ local function build()
 	y = y - PITCH_Y
 	local links = {}
 	grid[#ROWS + 2] = links
-	for _, kind in ipairs({ { "Chat", 1, 2 }, { "Items", 3, 2 }, { "Quests", 5, 3 }, { "Professions", 8, 3 } }) do
-		local name, first, cells = unpack(kind)
-		local b = key(name, left + PITCH_X * (first - 1), y, PITCH_X * cells - 6, function()
-			if not own then KB.OpenLinks(name, frame, insertLink) end
-		end)
-		for i = first, first + cells - 1 do links[i] = b end
-		linkKeys[#linkKeys + 1] = b
+	local function flyouts(cells, kinds)
+		for _, kind in ipairs(kinds) do
+			local name, first, wide = unpack(kind)
+			local b = key(name, left + PITCH_X * (first - 1), y, PITCH_X * wide - 6, function()
+				if not own then KB.OpenLinks(name, frame, insert) end
+			end)
+			for i = first, first + wide - 1 do cells[i] = b end
+			linkKeys[#linkKeys + 1] = b
+		end
 	end
+	flyouts(links, { { "Chat", 1, 2 }, { "Items", 3, 2 }, { "Quests", 5, 3 }, { "Professions", 8, 3 } })
+	y = y - PITCH_Y
+	local said = {}
+	grid[#ROWS + 3] = said
+	flyouts(said, { { "Names", 1, 5 }, { "Phrases", 6, 5 } })
 end
 
 -- `said`: words already in the line, with the highlight on Done (Search)
@@ -524,6 +532,8 @@ SimpleControllerKeyboard = {
 	-- links seen in chat, newest first, through reloads (ChatLinks.lua): link, data,
 	-- kind ("item", "trade"...), label ("[Name]"), from, where, at
 	Links = function(kind) return KB.ChatLinks(kind) end,
+	-- who can be named now (People.lua), group first: name, from, also (other names they go by)
+	People = function() return KB.People() end,
 	OnBought = function(fn) boughtWatchers[#boughtWatchers + 1] = fn end,
 }
 
