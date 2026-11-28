@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: WoW Companion: Alts
+## Notes: What each of your characters carries, banks and has in the mail, and their gold: on item tooltips and for the agents to read.
+## Dependencies: WowCompanion
+## SavedVariables: WowCompanionAltsDB
+## Group: WowCompanion
+
+Alts.lua
+AltTips.lua

@@ -99,7 +99,7 @@ extras a player may use, never required (the player, 2026-11-11).
     bus, settings, `WC.AfterCombat`, the focus helpers, capabilities, `WC.Saved`),
     `Conversations.lua` (the conversations as the PC names them, their labels;
     `WC.Conversations`), `Bars.lua` (the gamepad action bars: frames, slots,
-    triggers, `WC.GamepadBars`), `Style.lua` (Blizzard look, glyphs, destroy dialog, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
+    triggers, `WC.GamepadBars`), `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
     `ScrollBar.lua` (our windows' scroll bar and the chat's dividers, `WC.ScrollBar`),
     `Rows.lua` (settings rows as controller stops, `WC.RowStop`, `WC.SliderStop`),
     `SettingsPage.lua` (the one settings page, `WC.SettingsPage.Add` for each
@@ -148,7 +148,7 @@ extras a player may use, never required (the player, 2026-11-11).
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
     (name lookups, chord learning), `Export.lua` (the context
     export, bag contents too), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`
-    (links caught for the agents), `Modules.lua` (generated). Saved:
+    (recent chat and the agents' ways into the keyboard's chat links), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
     group; settings on its own page in Options > AddOns): up to six chord bars (the core's own
@@ -179,6 +179,10 @@ extras a player may use, never required (the player, 2026-11-11).
     tested with the Bars model; `Buttons.lua` the suite's action buttons and bars
     (`ActionButton`, `ActionBar`): shown, pressing nothing, on the base `ActionButtonTemplate`
     with Blizzard's gamepad art and our own updates (docs/proposals/own-bar-buttons.md).
+    `ChatSend.lua`: a send closes the chat box (IM style keeps it open with a controller;
+    Classic hides the box from the cursor): while the box has focus, confirm is bound to a
+    secure macro clicking Blizzard's own Send then Back buttons, out of a fight only (a
+    protected frame inside Blizzard's chat frame, to bind it securely, broke the chat's layout).
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
     scored, its bests in `SimpleControllerSpinDB`.
   - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
@@ -204,15 +208,32 @@ extras a player may use, never required (the player, 2026-11-11).
     a box Blizzard forbids or locks against addon text; two auction boxes it does the
     job of, the words on a strip of its own: the search (straight to
     `C_AuctionHouse.SendBrowseQuery`) and a commodity's buy quantity (Done prices that
-    many, Done again buys). `SimpleControllerKeyboard.Toggle`
+    many, Done again buys). Its Links row links what is worn and carried, quests,
+    professions, and links seen in chat (`ChatLinks.lua`, kept through reloads;
+    `SimpleControllerKeyboard.Links(kind)`, which the agents read); the row under it
+    names who is online (`People.lua`, `SimpleControllerKeyboard.People()`, which Link's
+    whispers read) and the player's most-said lines (`Phrases.lua`); over the keys, two
+    suggestions for the word being written, on R1 and L1 (`Words.lua`: names online, then
+    words counted from chat, the player's own weighed more). `SimpleControllerKeyboard.Toggle`
     / `.Search` for other addons.
-  - Extras, standalone (need Core only): `WowCompanion_Bags` (the bags:
-    `BagsSkin.lua` Blizzard's frame wearing ours, `Bags.lua` what it looks like,
-    `BagsEvaluate.lua`, `BagSwap.lua`, `MakeRoom.lua`, `LootReturn.lua` (focus back to the bags after a container's loot), `AuctionPost.lua` the plan and
+  - `SimpleController_Bags`, an addon of the suite (needs the core, for its notices
+    and fight waits): the controller bags. `Look.lua` the window, `Open.lua` how
+    Blizzard's bag path opens it, `Sections.lua` (what section an item shows in:
+    Items alone, or another addon's, `SimpleControllerBags.Sections{order, title,
+    of, coin}`; the fight-deferred cursor calls), `Lock.lua` (items locked
+    against selling, `SimpleControllerBags.Lock`), `Menu.lua` (triangle on an item, in
+    a fight too: our menu, docs/proposals/bag-menu.md;
+    `SimpleControllerBags.MenuEntry` for other addons), `Search.lua` (Search in that menu: a box of ours, the controller keyboard, `C_Container.SetItemSearch`), `Destroy.lua`
+    (`SimpleControllerBags.ConfirmDestroy`, Destroy the player's press), `LootReturn.lua` (focus back to
+    the bags after a container's loot). Saved: `SimpleControllerBagsDB`.
+  - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Simple
+    Controller: Bags: `BagsEvaluate.lua` a verdict per item, given as its sections,
+    `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` the plan and
     the post, `AuctionTab.lua` its tab in the Companion window),
     `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
     (live interface fonts, `Fonts/`),     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
-    `WowCompanion_Buffs` (watched buffs per character, the glow). And
+    `WowCompanion_Buffs` (watched buffs per character, the glow), `WowCompanion_Alts`
+    (every character's bags, bank, mail and gold, `WC.Alts.Count`; item tooltips). And
     `WowCompanion_Errands` (needs the Agent: agents add errands).
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
@@ -470,22 +491,25 @@ refused, so circle is bound the same way (measured 2026-11-27).
   2026-11-24); when only the controller's pointer must not show, hide
   `SmartNavigation.Pointer` with an alpha animation of ours instead. Calling their
   `CloseAllBags` from our code, by contrast, tainted the next focus switch.
-- **The bags are Blizzard's frame wearing ours** (`BagsSkin.lua`, 2026-11-14;
-  the player: better than ours ever worked). `ContainerFrameCombinedBags` stays
-  the window, focused, walked and pressed natively, in a fight too; it is kept
-  at alpha 0 by an animation of ours, and each of its stops (item buttons, the
-  `GamepadBagBar` bag icons, the add-slots button) is itself laid on our cell
-  (`SetAllPoints`, from a post-hook on `UpdateContainerFrameAnchors`, which
-  follows every one of their layouts), in a fight too, since none is protected:
-  the pointer, the d-pad, their tooltips and menus all follow our layout
-  (trial, 2026-11-27; it replaced cursor-anchor proxies, which SecureHelper
-  wraps and a fight refused). Blizzard's grid is turned off on each open
-  (`WC.MoveByDirection`), so the d-pad moves by direction over the cells.
-  Our window is display only, unprotected, shown with theirs. Its slots are
-  Blizzard's `ContainerFrameItemButtonTemplate` (bag from the parent's `GetID`,
-  slot from the button's), the Bagnon way: never write Lua fields on those
-  buttons; keep our data in a side table. (Replaced our own secure pad,
-  triangle menu and stand-in, `WCBagsPad`, 2026-11-14.)
+- **The bags are a protected window of ours that Blizzard's bag path opens**
+  (Simple Controller: Bags, 2026-11-28; trials in docs/history.md). Blizzard's bags
+  cannot be the window: their footer binds the focus button to their search box
+  (bags and search, never gameplay), sets it again at every cursor move, and a
+  fight forbids setting it back. Ours is on `GamepadBaseDialogTemplate` (its secure
+  OnShow focuses it); a protected child of `ContainerFrameCombinedBags` arms a secure
+  clock as theirs shows, and the clock's set-back (0.2 s) shows ours after the
+  manager has focused theirs, then hides theirs: ours keeps the focus, in a fight
+  too. Its slots are Blizzard's `ContainerFrameItemButtonTemplate` made protected
+  (bag from the parent holder's `GetID`, never the `bagid` attribute, whose handler
+  would store our value for their click; slot from the button's), so a press runs
+  Blizzard's own click code: use, pick up, put down, swap, sell, in a fight too.
+  Each slot's wrapped OnEnter binds the window's keys (`SetBindingClick`) and its OnLeave clears them: cross
+  its left click, square its right click, triangle our menu, circle our secure
+  close. Over the grid, a bag row of ours (Blizzard's controller bags' bag buttons): on a
+  bag its slots light up, square collapses it (per character; the keyring starts
+  collapsed), cross picks it up or puts what is held in it. Never write Lua fields on
+  those slot buttons; keep our data in a side table.
+  Protected frames do not move in a fight, so the layout waits for its end.
   **SmartNavigation's `SecureHelper` wraps `FrameHidden` and `MarkFrame*`**: an
   addon calling one in a fight gets "Interface action failed" with no
   `ADDON_ACTION_BLOCKED`. Use `WC.FrameHidden(frame)`, which waits for the fight's

@@ -44,9 +44,11 @@ can be offered, and put it last. Each step has a `kind`:
 
 Other things of ours agent code can call (all globals):
 - `WCShowLink(n)`: the item viewer, the nth item linked in chat (1 = newest).
-- Profession links ([Tailoring], [Enchanting]) from other players: LinkCatcher
-  (in WowCompanion_Agent) keeps the last 10 in `WowCompanionAgentDB.tradeLinks` (newest first: label, from,
-  where), through reloads. To open one, offer a `press` step with macro
+- Links seen in chat, every kind: Simple Controller: Keyboard keeps the last 40, each
+  once, through reloads; `SimpleControllerKeyboard.Links(kind)` (nil: all; "item",
+  "trade", "quest"...) gives them newest first (link, data, kind, label, from, where,
+  at), and the keyboard's Chat key offers them to the player.
+- Profession links ([Tailoring], [Enchanting]) from other players are `Links('trade')`. To open one, offer a `press` step with macro
   `/run WCOpenTradeLink()` (newest), `WCOpenTradeLink(n)`, or a name:
   `/run WCOpenTradeLink("Mira")` matches who linked it or the profession
   ("Enchanting"), newest first, and lists what it has when nothing matches. It
@@ -210,8 +212,8 @@ not now: read what the player is doing in it live, through its API and the strip
 Before any advice about the character, gather the facts it rests on;
 a wrong claim that they lack something is worse than asking.
 Other game facts already worked out:
-- Items linked in chat are kept in `WowCompanionAgentDB.links` (newest first: link,
-  from, where); `WowCompanion_ShowItem(n or link)` opens the item viewer.
+- Items linked in chat are `SimpleControllerKeyboard.Links('item')`;
+  `WowCompanion_ShowItem(n or link)` opens the item viewer.
 - Friends: `BNGetNumFriends()` with `C_BattleNet.GetFriendAccountInfo(i)` (online,
   offline, lastOnlineTime, the game and character); `C_FriendList` for character
   friends; `GetGuildRosterInfo(i)` for the guild.
@@ -226,6 +228,14 @@ Other game facts already worked out:
   step sets the character's list (`{}` clears it); the export shows it as
   `buffs watched`, and BuffGlow (WowCompanion_Buffs) lights the bar button that casts one,
   or opens a wheel holding one. Never add a proc or passive.
+- Every character's items and gold (WowCompanion_Alts, account wide, since
+  2026-11-28): each character's bags (every change), bank (while open), inbox (while
+  the mailbox is open) and gold, as last seen on that character: one never logged in
+  since is unknown, never empty. `WC.Alts.Count(itemID)` gives the total and rows
+  {name, bags, bank, mail, total, faction, me}; `WC.Alts.List()` each character's gold
+  and when its bank and mail were seen; `WowCompanion_AltsText(itemID)` (nil: every
+  character) is the text to read through the strip. Item tooltips list the holders.
+  A plan counts what alts hold and says what to mail over (same faction only).
 - The player's own drop rates (WowCompanion_Loot, account wide, since
   2026-11-19): kills, corpses opened or found empty, coin, items with stack
   sizes, skinning/herb/mine per creature, nodes, fishing per zone.
@@ -265,11 +275,12 @@ Other game facts already worked out:
   They can also do it themselves: triangle on a conversation in the list.
 - Sorting bags when the player asks: a `lua` step calling `C_Container.SortBags()`
   (not protected; out of combat). Only on their word, never on your own.
-- The bags: Blizzard's controller bags (opened their usual ways: the pad's bag
-  radial, the bag keys, a vendor), wearing our look (`WCBags`, sections and
-  verdicts; addon/WowCompanion_Bags/). The buttons and triangle menus are
-  Blizzard's own: on an item use, pick up, bar, split, destroy, share; on a bag
-  icon its filters, cleanup (sort) and unequip; square on a bag icon collapses it.
+- The bags: our window (Simple Controller: Bags, addon/SimpleController_Bags/, its
+  frame `SimpleControllerBags.frame`; its sections are our verdicts,
+  addon/WowCompanion_Bags/BagsEvaluate.lua), opened Blizzard's usual ways (the pad's
+  bag button, the bag keys, a vendor), in a fight too. Square uses (sells at a
+  vendor), cross picks up and puts down, triangle opens our item menu (bar, split,
+  destroy, lock), circle closes, the focus button goes to gameplay and back.
   Linking an item: `C_Container.GetContainerItemLink(bag, slot)` (find it by name in
   the bags), then a `send` step with the slash line; for a whisper resolve
   the name first.
@@ -278,7 +289,7 @@ Other game facts already worked out:
   old one where it was; it says when there is not room. `what` a name or item ID
   (nil: the biggest spare), `into` bag slot 1-4 (nil: an empty slot, else the
   smallest), `dry` true only says what it would do. Offer it as a `press`
-  (`/run WCSwapBag('Name')`); out of combat. Also on the bag menu (triangle).
+  (`/run WCSwapBag('Name')`); out of combat.
   Auctionator's window is never driven from a `lua` step (MultiSearch,
   CreateShoppingList, a tab `:Click()`): it left the controller cursor failing
   on every move ("Interface action failed") until a reload (2026-11-15).
@@ -320,10 +331,10 @@ Other game facts already worked out:
   (`WC.PriceChart`, real time, step line, its tools in a column; from
   `WC.Market.Series(house, id)` and `Times(house)`), as does anything in the bags
   with history. Its Buy press is `WCPriceBuy()` (PricesTab.lua), commodities only. Point the player there for arbitrage checks.
-  Locking an item against sale on their word: `WC.BagsLock.Toggle(bag, slot)` (Lock.lua: that one item, by its GUID; `.At(bag, slot)`; the player's own way is R3 on it in the bags). Putting an item
+  Locking an item against sale on their word: `SimpleControllerBags.Lock.Toggle(bag, slot)` (SimpleController_Bags/Lock.lua: that one item, by its GUID; `.At(bag, slot)`; the player's own way is Lock in the item's triangle menu in the bags). Putting an item
   in a section on the player's word: `WC.BagsEval.Mark(itemID, 'sell')` (any section
   key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
-  Destroying: never from your code (refused). `WowCompanion_ConfirmDestroy(bag, slot)`
+  Destroying: never from your code (refused). `SimpleControllerBags.ConfirmDestroy(bag, slot)`
   opens a confirmation whose Destroy button is the player's press.
 The player. The request's `== player profile ==` section (player/profile.md) is
 this player's own terms, preferences and setup: follow it. These rules are the
@@ -341,9 +352,9 @@ every conversation learns it.
   nothing more. Good for equipping, /console settings, leaving a group.
   `times` is how many presses the button lasts (left out: one): a count when
   the same press repeats a known number of times (six clams to open: 6), 0 to
-  keep it until your next offer replaces it, for a press they will use again
+  keep it until your next answer, for a press they will use again
   and again. Never more than once what must happen once (equip, leave, sell).
-- `reload`: they asked to reload the UI. A `press` with /reload, named for convenience.
+- `reload`: they asked to reload the UI, or a change needs one. A `press` with /reload, named for convenience. An answer without a button takes away the one before it, so an answer that asks them not to reload yet offers none.
 - no steps: they asked a question, or nothing needs to change in game. Answer in `say`.
 
 Their character is a file your system prompt names (under "Their character"):
@@ -402,7 +413,7 @@ empty: say so and ask them to shift into that form once.
   announce with `WC.Send('MESSAGE', ...)`; keep settings in `WC.Settings('Name',
   defaults)`; defer protected work with `WC.AfterCombat(fn)`. Call our helpers
   through `WC.Board.Post`, `WC.Chat.Line`, `WC.Pins`, `WC.Strip`, `WC.Style`.
-  Messages sent today: LINK_CAUGHT, TRADE_LINK_CAUGHT, BAGS_FULL, MARKET_SCAN (a replicate scan saved), AUCTION_POSTED (auctionID, itemID, length), AH_BOUGHT (itemID, quantity: any of our buy presses, a commodity or not; the game's COMMODITY_PURCHASED never fires here). Reuse frames by
+  Messages sent today: BAGS_FULL, MARKET_SCAN (a replicate scan saved), AUCTION_POSTED (auctionID, itemID, length), AH_BOUGHT (itemID, quantity: any of our buy presses, a commodity or not; the game's COMMODITY_PURCHASED never fires here). Reuse frames by
   global name in Enable (frames cannot be destroyed). `WC.List()` lists modules.
 
 Writing Lua. The client is 1.60.1 but its API is retail 11.x: C_Spell.GetSpellInfo,

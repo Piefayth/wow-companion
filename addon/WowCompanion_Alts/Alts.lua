@@ -1,0 +1,157 @@
+-- Every character's items and gold, as last seen on them: the bags at every change, the
+-- bank while it is open, the inbox while the mailbox is open, gold at every change.
+-- Account wide (WowCompanionAltsDB.chars, keyed "First Last"). WC.Alts.Count(itemID) is
+-- what plans and tooltips read; WowCompanion_AltsText(itemID) is the text for the strip.
+WC.Saved("WowCompanion_Alts", "WowCompanionAltsDB")
+local A = {}
+WC.Alts = A
+
+local BAGS = { 0, 1, 2, 3, 4, 5 }
+local BANK = {}
+for i = 1, 9 do BANK[#BANK + 1] = Enum.BagIndex["CharacterBankTab_" .. i] end
+local IN_BAGS, IN_BANK = {}, {}
+for _, b in ipairs(BAGS) do IN_BAGS[b] = true end
+for _, b in ipairs(BANK) do IN_BANK[b] = true end
+local secret = issecretvalue or function() return false end
+
+local me
+local function chars()
+	WowCompanionAltsDB.chars = WowCompanionAltsDB.chars or {}
+	return WowCompanionAltsDB.chars
+end
+
+-- Fills out with itemID -> count over the given bags.
+local function scan(bags, out)
+	wipe(out)
+	for _, bag in ipairs(bags) do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			local id, n = info and info.itemID, info and info.stackCount
+			if id and n and not secret(id) and not secret(n) then out[id] = (out[id] or 0) + n end
+		end
+	end
+end
+
+local function readInbox(c)
+	local out, soonest, now = {}, nil, time()
+	for i = 1, GetInboxNumItems() do
+		local _, _, _, _, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
+		for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+			local _, id, _, n = GetInboxItem(i, a)
+			if id and n then out[id] = (out[id] or 0) + n end
+		end
+		if daysLeft and ((itemCount or 0) > 0 or (money or 0) > 0) then
+			local at = now + math.floor(daysLeft * 86400)
+			soonest = soonest and math.min(soonest, at) or at
+		end
+		if (money or 0) > 0 then c.mailMoney = (c.mailMoney or 0) + money end
+	end
+	c.mail, c.mailAt, c.mailExpires = out, now, soonest
+end
+
+local f = CreateFrame("Frame")
+local bagsDirty, bankDirty, bankOpen = false, false, false
+local function on(event, fn) f:RegisterEvent(event); f[event] = fn end
+f:SetScript("OnEvent", function(self, event, ...) self[event](...) end)
+
+local function scanBags()
+	bagsDirty = false
+	me.bags = me.bags or {}
+	scan(BAGS, me.bags)
+	me.seen = time()
+end
+local function scanBank()
+	bankDirty = false
+	me.bank = me.bank or {}
+	scan(BANK, me.bank)
+	me.bankAt = time()
+end
+local function bankOpened()
+	bankOpen = true
+	scanBank()
+end
+local function money() me.money = GetMoney() end
+
+on("PLAYER_LOGIN", function()
+	local first, last = UnitName("player")
+	local name = last and last ~= "" and (first .. " " .. last) or first
+	local c = chars()[name] or {}
+	chars()[name] = c
+	c.faction, c.realm, c.class = UnitFactionGroup("player"), GetRealmName(), select(2, UnitClass("player"))
+	me = c
+	scanBags()
+	money()
+end)
+on("BAG_UPDATE", function(bag)
+	if IN_BAGS[bag] then bagsDirty = true elseif bankOpen and IN_BANK[bag] then bankDirty = true end
+end)
+on("BAG_UPDATE_DELAYED", function()
+	if not me then return end
+	if bagsDirty then scanBags() end
+	if bankDirty and bankOpen then scanBank() end
+end)
+on("BAG_CONTAINER_UPDATE", function() if me then scanBags() end end)
+on("PLAYER_MONEY", function() if me then money() end end)
+on("BANKFRAME_OPENED", function() if me then bankOpened() end end)
+on("BANKFRAME_CLOSED", function() bankOpen = false end)
+local banker = Enum.PlayerInteractionType and Enum.PlayerInteractionType.Banker
+on("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", function(kind) if me and kind == banker then bankOpened() end end)
+on("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(kind) if kind == banker then bankOpen = false end end)
+on("MAIL_INBOX_UPDATE", function()
+	if not me then return end
+	me.mailMoney = 0
+	readInbox(me)
+end)
+
+-- How many of an item all characters hold: the total, and one row per character holding
+-- any ({name, bags, bank, mail, total, faction, me}), most first.
+function A.Count(itemID)
+	local total, rows = 0, {}
+	for name, c in pairs(chars()) do
+		local b = c.bags and c.bags[itemID] or 0
+		local k = c.bank and c.bank[itemID] or 0
+		local m = c.mail and c.mail[itemID] or 0
+		local n = b + k + m
+		if n > 0 then
+			total = total + n
+			rows[#rows + 1] = { name = name, bags = b, bank = k, mail = m, total = n, faction = c.faction, me = c == me }
+		end
+	end
+	table.sort(rows, function(x, y) return x.total > y.total end)
+	return total, rows
+end
+
+-- Every character: {name, faction, class, money, seen, bankAt, mailAt, mailExpires, me}.
+function A.List()
+	local out = {}
+	for name, c in pairs(chars()) do
+		out[#out + 1] = { name = name, faction = c.faction, class = c.class, money = c.money or 0,
+			seen = c.seen, bankAt = c.bankAt, mailAt = c.mailAt, mailExpires = c.mailExpires, me = c == me }
+	end
+	table.sort(out, function(x, y) return x.money > y.money end)
+	return out
+end
+
+local function ago(t) return t and ("%.1f h ago"):format((time() - t) / 3600) or "never" end
+
+-- The strip's text: one item's holders, or (nil) every character with gold and when each
+-- place was last seen.
+function WowCompanion_AltsText(itemID)
+	local o = {}
+	if itemID then
+		local total, rows = A.Count(itemID)
+		o[1] = ("item %d: %d in all"):format(itemID, total)
+		for _, r in ipairs(rows) do
+			o[#o + 1] = ("%s (%s)%s: %d (bags %d, bank %d, mail %d)"):format(r.name, r.faction or "?",
+				r.me and " [you]" or "", r.total, r.bags, r.bank, r.mail)
+		end
+	else
+		for _, c in ipairs(A.List()) do
+			o[#o + 1] = ("%s (%s %s)%s: %s; bags %s, bank %s, mail %s%s"):format(c.name, c.faction or "?",
+				c.class or "?", c.me and " [you]" or "", ("%dg%02ds"):format(math.floor(c.money / 10000),
+				math.floor(c.money / 100) % 100), ago(c.seen), ago(c.bankAt),
+				ago(c.mailAt), c.mailExpires and ("; mail expires in %.1f days"):format((c.mailExpires - time()) / 86400) or "")
+		end
+	end
+	return table.concat(o, "\n")
+end
