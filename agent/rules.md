@@ -235,7 +235,10 @@ Other game facts already worked out:
   since is unknown, never empty. `WC.Alts.Count(itemID)` gives the total and rows
   {name, bags, bank, mail, total, faction, me}; `WC.Alts.List()` each character's gold
   and when its bank and mail were seen; `WowCompanion_AltsText(itemID)` (nil: every
-  character) is the text to read through the strip. Item tooltips list the holders.
+  character) is the text to read through the strip. Mailing one of them items: a press, `/run WCMailSend("First Last", {[itemID]=keep, ...})`
+  (MailSend.lua, at an open mailbox; the full name, Forever refuses a first name): each press
+  sends one mail of up to 12 whole stacks of those items, leaving at least `keep` of each in the
+  bags, counted on its way; `times` the mails it takes (stacks / 12, rounded up). Item tooltips list the holders.
   tools/plan.py does not read it yet: name what alts hold toward a plan and what to
   mail over (same faction only).
 - The player's own drop rates (WowCompanion_Loot, account wide, since
