@@ -1,7 +1,7 @@
 -- Every character's items and gold, as last seen on them: the bags at every change, the
 -- bank while it is open, the inbox while the mailbox is open, gold at every change, and
--- mail one of them sent another through Blizzard's mail window, on the way until the
--- receiver's inbox shows it.
+-- mail one of them sent another (Blizzard's mail window or WCMailSend, MailSend.lua), on the
+-- way until the receiver's inbox shows it.
 -- Account wide (WowCompanionAltsDB.chars, keyed "First Last"). WC.Alts.Count(itemID) is
 -- what plans and tooltips read; WowCompanion_AltsText(itemID) is the text for the strip.
 WC.Saved("WowCompanion_Alts", "WowCompanionAltsDB")
@@ -91,11 +91,12 @@ local function addressee(to)
 	end
 end
 
--- What Blizzard's Send button is sending, read as it sends; it reaches the receiver at
--- MAIL_SEND_SUCCESS and is dropped at MAIL_FAILED.
+-- What a mail being sent to one of ours carries, read as it sends (Blizzard's Send button,
+-- or WCMailSend just before its SendMail); it reaches the receiver at MAIL_SEND_SUCCESS and
+-- is dropped at MAIL_FAILED.
 local sending
-local function sent()
-	local c = addressee(SendMailNameEditBox:GetText() or "")
+function A.Sending(to)
+	local c = addressee(to or "")
 	if not c then sending = nil return end
 	local items, any = {}, false
 	for a = 1, ATTACHMENTS_MAX_SEND or 12 do
@@ -141,7 +142,7 @@ on("PLAYER_LOGIN", function()
 	scanBags()
 	money()
 	-- Blizzard_MailFrame loads before any addon: a post-hook on its own Lua, never on the API.
-	hooksecurefunc("SendMailFrame_SendMail", sent)
+	hooksecurefunc("SendMailFrame_SendMail", function() A.Sending(SendMailNameEditBox:GetText()) end)
 end)
 on("BAG_UPDATE", function(bag)
 	if IN_BAGS[bag] then bagsDirty = true elseif bankOpen and IN_BANK[bag] then bankDirty = true end
