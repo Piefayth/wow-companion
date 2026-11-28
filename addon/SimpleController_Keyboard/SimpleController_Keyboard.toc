@@ -11,5 +11,6 @@ Style.lua
 ChatLinks.lua
 People.lua
 Phrases.lua
+Words.lua
 Links.lua
 Keyboard.lua

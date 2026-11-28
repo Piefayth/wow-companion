@@ -48,7 +48,7 @@ local GAP = 8 -- between the box and the keyboard
 local REFUSED = "AddOns can't write to this text box."
 local REPEAT_FIRST, REPEAT_NEXT, CLEAR_AFTER = 0.3, 0.09, 0.6
 local MOVES = { PADDLEFT = { 0, -1 }, PADDRIGHT = { 0, 1 }, PADDUP = { -1, 0 }, PADDDOWN = { 1, 0 } }
--- L1 and R1 are kept free; Done is circle, which closes the keyboard
+-- Done is circle, which closes the keyboard; R1 and L1 take the suggestions (Words.lua)
 local HOTKEYS = { Shift = "PADLTRIGGER", Space = "PAD4", Delete = "PAD3" }
 -- the modifier names a gamepad binding is written with, and the setting naming the
 -- button that is each
@@ -60,6 +60,8 @@ local quote -- { id, n, total, bought } while a buy is priced, or confirmed and 
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
 local linkKeys = {} -- off for the auction boxes, which take no links, names or phrases
 local hotkeyed = {} -- pad button -> the key it presses
+local SUGGEST = { "PADRSHOULDER", "PADLSHOULDER" } -- the best, the next
+local suggested, suggestions = {}, {}
 local row, col, lit = 3, 5, nil
 
 local function say(message) SimpleController.Say(message, "Keyboard") end
@@ -99,6 +101,10 @@ end
 local function draw()
 	local priced = quote and quote.total and ("|cffc8b48c   %d for %s|r"):format(quote.n, money(quote.total))
 	frame.words.text:SetText(text .. "|cffc8b48c_|r" .. (priced or ""))
+	suggested = own ~= "buy" and KB.Complete(text:match("[%w']*$"), #SUGGEST) or {}
+	for i, label in ipairs(suggestions) do
+		label:SetText(suggested[i] and (glyph(SUGGEST[i]) .. " " .. suggested[i]) or "")
+	end
 	for _, key in ipairs(letters) do key:SetText(face(key)) end
 	symbolsKey:SetText(symbols and "Letters" or "Symbols")
 end
@@ -270,6 +276,16 @@ local function insert(put)
 	press(typed)
 end
 
+-- the suggestion on SUGGEST[i] in place of the word being written, and a space
+local function take(i)
+	local word = suggested[i]
+	if not word then return end
+	local new = text:sub(1, #text - #text:match("[%w']*$")) .. word .. " "
+	if #new > limit() then return end
+	shifted, symbols = false, false
+	edit(new)
+end
+
 -- one character, or a whole link at the line's end (|c..|H..|h[..]|h|r): a typed
 -- pipe is doubled, so a link's codes are the single ones
 local function deleteOne()
@@ -332,6 +348,8 @@ local function startCatching()
 			grid[row][col]:Click()
 		elseif key == "PAD2" then
 			close()
+		elseif tIndexOf(SUGGEST, key) then
+			take(tIndexOf(SUGGEST, key))
 		elseif MOVES[key] then
 			move(MOVES[key])
 			held, nextAt = key, GetTime() + REPEAT_FIRST
@@ -371,7 +389,7 @@ end)
 local function build()
 	frame = CreateFrame("Frame", "SimpleControllerKeyboardFrame", UIParent)
 	local width = PITCH_X * 10 + 44
-	frame:SetSize(width, PITCH_Y * 7 + 56)
+	frame:SetSize(width, PITCH_Y * 8 + 56)
 	frame:SetFrameStrata("FULLSCREEN_DIALOG")
 	frame:SetClampedToScreen(true)
 	frame:Hide()
@@ -398,7 +416,16 @@ local function build()
 	end
 
 	local left = (width - PITCH_X * 10 + (PITCH_X - KEY_W)) / 2
-	local top = -24
+	-- the suggestions, over the keys: the best on the left
+	for i = 1, #SUGGEST do
+		local label = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		label:SetPoint("TOPLEFT", left + (i - 1) * PITCH_X * 5, -30)
+		label:SetWidth(PITCH_X * 5 - 6)
+		label:SetJustifyH("LEFT")
+		label:SetWordWrap(false)
+		suggestions[i] = label
+	end
+	local top = -24 - PITCH_Y
 	for r, keys in ipairs(ROWS) do
 		grid[r] = {}
 		for i = 1, #keys do
