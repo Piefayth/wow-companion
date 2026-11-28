@@ -1,5 +1,7 @@
 -- Every character's items and gold, as last seen on them: the bags at every change, the
--- bank while it is open, the inbox while the mailbox is open, gold at every change.
+-- bank while it is open, the inbox while the mailbox is open, gold at every change, and
+-- mail one of them sent another through Blizzard's mail window, on the way until the
+-- receiver's inbox shows it.
 -- Account wide (WowCompanionAltsDB.chars, keyed "First Last"). WC.Alts.Count(itemID) is
 -- what plans and tooltips read; WowCompanion_AltsText(itemID) is the text for the strip.
 WC.Saved("WowCompanion_Alts", "WowCompanionAltsDB")
@@ -32,14 +34,40 @@ local function scan(bags, out)
 	end
 end
 
+local function same(a, b)
+	for id, n in pairs(a) do if b[id] ~= n then return false end end
+	for id, n in pairs(b) do if a[id] ~= n then return false end end
+	return true
+end
+
+-- Each mail on its way to c that the inbox now holds (same sender, same items and money)
+-- leaves c.transit: from here the inbox counts it. Each inbox mail matches one at most.
+local function arrived(c, inbox)
+	if not c.transit then return end
+	local used, keep = {}, {}
+	for _, t in ipairs(c.transit) do
+		local hit
+		for i, m in ipairs(inbox) do
+			if not used[i] and m.sender == t.from and m.money == (t.money or 0) and same(m.items, t.items) then hit = i break end
+		end
+		if hit then used[hit] = true else keep[#keep + 1] = t end
+	end
+	c.transit = #keep > 0 and keep or nil
+end
+
 local function readInbox(c)
-	local out, soonest, now = {}, nil, time()
+	local out, soonest, now, inbox = {}, nil, time(), {}
 	for i = 1, GetInboxNumItems() do
-		local _, _, _, _, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
+		local _, _, sender, _, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
+		local items = {}
 		for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
 			local _, id, _, n = GetInboxItem(i, a)
-			if id and n then out[id] = (out[id] or 0) + n end
+			if id and n then
+				out[id] = (out[id] or 0) + n
+				items[id] = (items[id] or 0) + n
+			end
 		end
+		inbox[#inbox + 1] = { sender = sender, money = money or 0, items = items }
 		if daysLeft and ((itemCount or 0) > 0 or (money or 0) > 0) then
 			local at = now + math.floor(daysLeft * 86400)
 			soonest = soonest and math.min(soonest, at) or at
@@ -47,6 +75,37 @@ local function readInbox(c)
 		if (money or 0) > 0 then c.mailMoney = (c.mailMoney or 0) + money end
 	end
 	c.mail, c.mailAt, c.mailExpires = out, now, soonest
+	arrived(c, inbox)
+end
+
+-- The character of ours a mail is addressed to ("First" or "First-Realm"), or nil.
+local function addressee(to)
+	local first, realm = to:match("^%s*([^%-%s]+)%-?(%S*)")
+	if not first then return end
+	first, realm = first:lower(), realm ~= "" and realm:gsub("%s", ""):lower() or nil
+	for name, c in pairs(chars()) do
+		if c ~= me and name:match("^%S+"):lower() == first
+			and (realm and (c.realm or ""):gsub("%s", ""):lower() == realm or not realm and c.realm == GetRealmName()) then
+			return c
+		end
+	end
+end
+
+-- What Blizzard's Send button is sending, read as it sends; it reaches the receiver at
+-- MAIL_SEND_SUCCESS and is dropped at MAIL_FAILED.
+local sending
+local function sent()
+	local c = addressee(SendMailNameEditBox:GetText() or "")
+	if not c then sending = nil return end
+	local items, any = {}, false
+	for a = 1, ATTACHMENTS_MAX_SEND or 12 do
+		if HasSendMailItem(a) then
+			local _, id, _, n = GetSendMailItem(a)
+			if id and n then items[id] = (items[id] or 0) + n any = true end
+		end
+	end
+	local money = GetSendMailMoney() or 0
+	sending = (any or money > 0) and { to = c, items = items, money = money } or nil
 end
 
 local f = CreateFrame("Frame")
@@ -81,6 +140,8 @@ on("PLAYER_LOGIN", function()
 	me = c
 	scanBags()
 	money()
+	-- Blizzard_MailFrame loads before any addon: a post-hook on its own Lua, never on the API.
+	hooksecurefunc("SendMailFrame_SendMail", sent)
 end)
 on("BAG_UPDATE", function(bag)
 	if IN_BAGS[bag] then bagsDirty = true elseif bankOpen and IN_BANK[bag] then bankDirty = true end
@@ -102,15 +163,26 @@ on("MAIL_INBOX_UPDATE", function()
 	me.mailMoney = 0
 	readInbox(me)
 end)
+on("MAIL_SEND_SUCCESS", function()
+	local s = sending
+	sending = nil
+	if not (s and me) then return end
+	s.to.transit = s.to.transit or {}
+	table.insert(s.to.transit, { from = UnitName("player"), at = time(), items = s.items, money = s.money })
+end)
+on("MAIL_FAILED", function() sending = nil end)
+
 
 -- How many of an item all characters hold: the total, and one row per character holding
--- any ({name, bags, bank, mail, total, faction, me}), most first.
+-- any ({name, bags, bank, mail, total, faction, me}), most first. Mail counts what is on
+-- its way too.
 function A.Count(itemID)
 	local total, rows = 0, {}
 	for name, c in pairs(chars()) do
 		local b = c.bags and c.bags[itemID] or 0
 		local k = c.bank and c.bank[itemID] or 0
 		local m = c.mail and c.mail[itemID] or 0
+		for _, t in ipairs(c.transit or {}) do m = m + (t.items[itemID] or 0) end
 		local n = b + k + m
 		if n > 0 then
 			total = total + n

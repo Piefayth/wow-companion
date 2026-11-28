@@ -230,7 +230,8 @@ Other game facts already worked out:
   or opens a wheel holding one. Never add a proc or passive.
 - Every character's items and gold (WowCompanion_Alts, account wide, since
   2026-11-28): each character's bags (every change), bank (while open), inbox (while
-  the mailbox is open) and gold, as last seen on that character: one never logged in
+  the mailbox is open; mail one sends another through Blizzard's window counts on the
+  receiver from the send until their inbox shows it, once) and gold, as last seen on that character: one never logged in
   since is unknown, never empty. `WC.Alts.Count(itemID)` gives the total and rows
   {name, bags, bank, mail, total, faction, me}; `WC.Alts.List()` each character's gold
   and when its bank and mail were seen; `WowCompanion_AltsText(itemID)` (nil: every
