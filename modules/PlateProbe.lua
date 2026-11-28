@@ -39,8 +39,10 @@ local function sample(why)
     mark:Hide()
     mark:SetSize(8, 8)
     local a = pcall(function() mark:ClearAllPoints() mark:SetPoint('BOTTOM', plate, 'TOP') end)
-    local x = a and select(1, mark:GetCenter())
-    s[#s + 1] = 'anchor=' .. tostring(a) .. ' placed=' .. tostring(x ~= nil)
+    -- Anchored to a plate in a fight, our frame becomes a restricted region and
+    -- measuring it is refused (measured 2026-11-27): that refusal is a result.
+    local m, x = pcall(mark.GetCenter, mark)
+    s[#s + 1] = 'anchor=' .. tostring(a) .. ' measure=' .. (m and tostring(x ~= nil) or 'refused')
     pcall(mark.ClearAllPoints, mark)
   end
   s[#s + 1] = 'name(target)=' .. sec(UnitName, 'target')
