@@ -1,17 +1,18 @@
--- Bags: a verdict for every item (docs/proposals/bags.md).
--- Loads before Bags.lua, which draws the verdicts (the junk coin, recoloured) and
--- groups slots by them in the Sections view.
+-- Bags: a verdict for every item (docs/proposals/bags.md), given to Simple
+-- Controller: Bags as its sections (the junk coin recoloured by verdict).
 --
 -- WC.BagsEval.Of(bag, slot) -> section key, reason (E.Verdict the same, never
--- "new"). Keys, in display order:
---   new, equip, quest, use, mats, keep, auction, sell, empty
+-- "new"; "empty" for an empty slot). Keys, in display order:
+--   new, equip, quest, use, mats, keep, auction, sell
+
+WC.Saved("WowCompanion_Bags", "WowCompanionBagsDB")
 
 WC.BagsEval = WC.BagsEval or {}
 local E = WC.BagsEval
 
-E.ORDER = { "new", "equip", "quest", "use", "mats", "keep", "auction", "sell", "empty" }
+E.ORDER = { "new", "equip", "quest", "use", "mats", "keep", "auction", "sell" }
 E.TITLE = { new = "New", equip = "Upgrades", quest = "Quest", use = "Consumables",
-	mats = "Profession goods", keep = "Keep", auction = "Auction", sell = "Sell", empty = "Empty" }
+	mats = "Profession goods", keep = "Keep", auction = "Auction", sell = "Sell" }
 -- the junk coin's colour per verdict (only these three show it)
 E.COIN = { sell = { 1, 0.82, 0 }, auction = { 0.35, 0.65, 1 }, equip = { 0.2, 1, 0.2 } }
 
@@ -157,11 +158,11 @@ function E.ForQuest(bag, slot, info)
 end
 
 -- what the item is, new or not: the one verdict WCAuctionPost posts by; a
--- locked item (Lock.lua) stays in its section, but never one for selling
+-- locked item (Simple Controller: Bags' Lock.lua) stays in its section, but never one for selling
 local verdict
 function E.Verdict(bag, slot)
 	local v, why = verdict(bag, slot)
-	if (v == "sell" or v == "auction") and WC.BagsLock and WC.BagsLock.At(bag, slot) then return "keep", "locked" end
+	if (v == "sell" or v == "auction") and SimpleControllerBags.Lock.At(bag, slot) then return "keep", "locked" end
 	return v, why
 end
 function verdict(bag, slot)
@@ -214,3 +215,13 @@ function E.SlotsOf(bag, slot)
 	tip:Hide()
 	return n
 end
+
+SimpleControllerBags.Sections{
+	order = E.ORDER,
+	title = E.TITLE,
+	of = E.Of,
+	coin = function(key)
+		local c = E.COIN[key]
+		if c then return c[1], c[2], c[3] end
+	end,
+}

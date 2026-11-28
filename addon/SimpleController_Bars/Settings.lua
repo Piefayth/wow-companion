@@ -1,22 +1,18 @@
--- Two entries in Blizzard's Options > AddOns. Simple Controller: Bars, one row per
--- bar, saved per character: a checkbox for each chord, all off until switched on; the
--- player's own (Custom 1-4), a button showing its chord, pressed to hold a new one
--- (Circle alone: none); the extra buttons last. Right of L1 + L2's and R1 + R2's
--- checkbox, what they take over for this character's class, nothing where they take
--- nothing: words of ours over Blizzard's row (it has no place for them), found each
--- frame by reading its list, never written (its rows are pooled and reused).
--- Simple Controller: Bars Layout: the button labels, and each bar on (since login)
--- under its own heading with its position sliders, applied at once. Two pages, because
--- no row of Blizzard's list may show or hide by a setting: rows shown by a predicate,
--- even one made of Blizzard's own functions, had moving up or down in the list give
--- "Interface action failed" (2026-11-24; the list's redraw asks the predicate, then
--- marks its rows for the controller through calls Blizzard refuses to addon code), and
--- a controller cannot open a sub-page. A row's words never come from a function, for
--- the same reason. The bars are built at login, so each checkbox carries Blizzard's
--- Apply and UIReload flags, as its graphics settings do: a change waits for Blizzard's
--- Apply button, which reloads the UI. Where each keeps its spells is chosen for it
+-- Two entries in Blizzard's Options > AddOns. Simple Controller: Bars: Blizzard's own
+-- settings of its controller bars that ours follow (Edit Mode's Compact, Show Input
+-- Prompts, Show Highlight), applied at once; one row per bar, saved per character: its
+-- chord, a button pressed to hold a new one (Circle alone: none), then its order; the
+-- extra buttons last. Simple Controller: Bars Layout: each bar on (since login) under
+-- its own heading with its position sliders, applied at once. Two pages, because no row
+-- of Blizzard's list may show or hide by a setting: rows shown by a predicate, even one
+-- made of Blizzard's own functions, had moving up or down in the list give "Interface
+-- action failed" (2026-11-24; the list's redraw asks the predicate, then marks its rows
+-- for the controller through calls Blizzard refuses to addon code), and a controller
+-- cannot open a sub-page. The bars are built at login, so a bar's rows carry Blizzard's Apply and
+-- UIReload flags, as its graphics settings do: a change waits for Blizzard's Apply
+-- button, which reloads the UI. Where each keeps its spells is chosen for it
 -- (CB.Layout); a row given a controller page's slots says so once, and in its tooltip.
--- A custom bar's chord is checked (CB.ChordProblem) and waits for Apply too.
+-- A chord and its order are checked (CB.ChordProblem) before they wait for Apply.
 local _, CB = ...
 
 local STEP = 5 -- a slider's step, in the bottom bar's units
@@ -35,7 +31,7 @@ end
 
 -- Holding a chord: a frame of ours takes the pad's buttons (none reach the menus),
 -- waits for none held (the press that started it), then for buttons held and all let
--- go; the most held at once is the chord, given to `done`.
+-- go; the most held at once is the chord, given to `done` in the order they went down.
 local capture = CreateFrame("Frame", nil, UIParent)
 capture:SetFrameStrata("TOOLTIP")
 capture:SetSize(1, 1)
@@ -47,18 +43,25 @@ CB.AfterCombat(function()
 	capture:SetPropagateKeyboardInput(false)
 end)
 local function hold(done)
-	local cleared, most = false, {}
+	local cleared, most, went = false, {}, {}
 	capture:SetScript("OnUpdate", function()
 		local held = down()
 		if not cleared then
 			cleared = #held == 0
 			return
 		end
+		for _, key in ipairs(held) do
+			if not tContains(went, key) then went[#went + 1] = key end
+		end
 		if #held > #most then most = held end
 		if #held > 0 or #most == 0 then return end
 		capture:SetScript("OnUpdate", nil)
 		capture:Hide()
-		done(most)
+		local keys = {}
+		for _, key in ipairs(went) do
+			if tContains(most, key) then keys[#keys + 1] = key end
+		end
+		done(keys)
 	end)
 	capture:Show()
 end
@@ -136,45 +139,89 @@ local function overrides(row)
 	if class == "HUNTER" or class == "WARLOCK" then return PET_FLYOUTS[row.flyout] end
 end
 
--- The words right of a row's checkbox, while Blizzard's list shows that row in view.
-local besides = {} -- [initializer] = words
-local overlay = CreateFrame("Frame", nil, UIParent)
-overlay:SetFrameStrata("DIALOG")
-overlay:SetAllPoints()
-local labels = {}
-overlay:SetScript("OnUpdate", function()
-	for _, label in pairs(labels) do label:Hide() end
-	local list = SettingsPanel:IsShown() and SettingsPanel:GetSettingsList()
-	if not list then return end
-	local box = list.ScrollBox
-	local top, bottom = box:GetTop(), box:GetBottom()
-	for _, frame in box:EnumerateFrames() do
-		local initializer = frame:GetElementData()
-		local words = besides[initializer]
-		local y = frame.Checkbox and select(2, frame.Checkbox:GetCenter())
-		if words and y and top and y < top and y > bottom then
-			local label = labels[initializer] or overlay:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-			labels[initializer] = label
-			label:SetText(words)
-			label:ClearAllPoints()
-			label:SetPoint("LEFT", frame.Checkbox, "RIGHT", 8, 0)
-			label:Show()
-		end
+-- Blizzard's own settings of its controller bars, as in Edit Mode, each a checkbox of
+-- ours kept to what Blizzard's bars show (CB.EditModeChanged): Show Input Prompts as the
+-- player has it, though it may be on under a fade for the bars (CB.Reconcile).
+local function blizzardRows(category, db)
+	local SETTING = Enum.EditModeGamepadMainActionBarSetting
+	local rows = {
+		{ key = "blizzardCompact", name = GAMEPAD_TOGGLE_COMPACT_ACTION_BAR, read = CB.Compact, setting = SETTING.Compact,
+			tooltip = "Blizzard's Compact, as in Edit Mode: only the bar a chord fires shows." },
+		{ key = "blizzardPrompts", name = GAMEPAD_ACTION_BAR_INPUT_PROMPT_TOGGLE, read = CB.ButtonPrompts,
+			setting = SETTING.ShowButtonPrompts,
+			tooltip = "Blizzard's Show Input Prompts, as in Edit Mode. With a bar on and Compact off they stay on for the bars to hear the triggers, invisible when this is off." },
+		{ key = "blizzardHighlight", name = GAMEPAD_ACTION_BAR_HIGHLIGHT_TOGGLE, read = CB.Highlight, setting = SETTING.ShowHighlight,
+			tooltip = "Blizzard's Show Highlight, as in Edit Mode: the bar a chord fires is lit, and each chord's buttons light as they are pressed." },
+	}
+	local settings = {}
+	for _, row in ipairs(rows) do
+		db[row.key] = row.read()
+		local setting = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.key:upper(), row.key, db,
+			Settings.VarType.Boolean, row.name, row.read())
+		setting:SetValueChangedCallback(function(_, value)
+			if value == row.read() then return end
+			local problem
+			if row.setting == SETTING.ShowButtonPrompts and CB.NeedsPrompts() then
+				-- on for the bars: only the fade changes
+				db.hidePrompts = (not value) or nil
+				CB.Relayout()
+			else
+				problem = CB.SetEditMode({ [row.setting] = value })
+			end
+			if problem then
+				CB.Say(problem)
+				return setting:SetValue(row.read())
+			end
+			if row.setting == SETTING.Compact then
+				for _, bar in ipairs(CB.BARS) do
+					local untold = bar.keys and bar.order ~= "any" and CB.Untold(bar.keys, CB.ModeWith(value))
+					if untold then CB.Say(("%s cannot fire now: %s. Set it to Any order, or Compact off."):format(CB.RowName(bar), untold)) end
+				end
+			end
+		end)
+		Settings.CreateCheckbox(category, setting, row.tooltip)
+		settings[row] = setting
 	end
-end)
+	CB.OnEditMode(function()
+		for _, row in ipairs(rows) do
+			if settings[row]:GetValue() ~= row.read() then settings[row]:SetValue(row.read()) end
+		end
+	end)
+end
 
--- The player's own bars' rows: its chord, pressed to hold a new one; one with no chord
--- is off.
-local function pressedRows(category, page, db)
-	local pending = {} -- [row] = keys (false: none) set since login, applied at the reload
+local ORDER_NAMES = { any = "Any order", only = "Only this order", together = "This order, or pressed together" }
+
+-- Each bar's rows: its chord, pressed to hold a new one (one with no chord is off), and
+-- its order.
+local function barRows(category, page, db)
+	local pending = {} -- [row] = { keys = (false: none), order = } set since login, applied at the reload
 	local confirming = {} -- [row] = a chord taking a job of Blizzard's, held once
 	local holding -- the row whose chord is being held
 	local function current(row)
-		if pending[row] ~= nil then return pending[row] or nil end
-		return row.keys
+		local now = pending[row] or {}
+		local keys = now.keys
+		if keys == nil then keys = row.keys end
+		return keys or nil, now.order or row.order
 	end
-	for _, row in ipairs(CB.PRESSED) do
-		local chord = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper() .. "_CHORD", row.setting,
+	-- every bar as it will be after Apply, `row` with `keys` and `order`
+	local function check(row, keys, order)
+		local others, mine = {}, nil
+		for _, each in ipairs(CB.BARS) do
+			local eachKeys, eachOrder = current(each)
+			local shadow = { name = each.name, keys = eachKeys, order = eachOrder }
+			if each == row then shadow.keys, shadow.order, mine = keys, order, shadow end
+			others[#others + 1] = shadow
+		end
+		return CB.ChordProblem(keys, order, mine, others, CB.ModeWith(CB.Compact()))
+	end
+	-- the dropdown's options, as Blizzard's own dropdowns are given them
+	local function orders()
+		local container = Settings.CreateControlTextContainer()
+		for _, order in ipairs(CB.ORDERS) do container:Add(order, ORDER_NAMES[order]) end
+		return container:GetData()
+	end
+	for _, row in ipairs(CB.BARS) do
+		local chord = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper(), row.setting,
 			db, Settings.VarType.String, row.name, "")
 		chord:SetCommitFlags(Settings.CommitFlag.Apply, Settings.CommitFlag.UIReload)
 		local initializer
@@ -186,31 +233,25 @@ local function pressedRows(category, page, db)
 			elseif confirming[row] then
 				text = "Takes " .. confirming[row].jobs .. ": hold again"
 			else
-				local keys = current(row)
-				text = keys and CB.KeysText(keys) or "Set Chord"
+				local keys, order = current(row)
+				text = keys and CB.ChordName(keys, order) or "Set Chord"
 			end
 			initializer.data.buttonText = text
 			button:SetText(text)
 		end
 		local function press(button)
-			if InCombatLockdown() then return CB.Say("Custom bars are set out of combat.") end
+			if InCombatLockdown() then return CB.Say("Bars are set out of combat.") end
 			holding = row
 			label(button)
 			hold(function(keys)
 				holding = nil
+				local _, order = current(row)
 				if #keys == 1 and keys[1] == "PAD2" then
-					confirming[row], pending[row] = nil, false
+					confirming[row], pending[row] = nil, { keys = false, order = order }
 					chord:SetValue("")
 					return label(button)
 				end
-				-- checked against the others as they will be after Apply
-				local others, mine = {}, nil
-				for _, each in ipairs(CB.Rows()) do
-					local shadow = each.pressed and { pressed = true, name = each.name, keys = current(each) } or each
-					if each == row then mine = shadow end
-					others[#others + 1] = shadow
-				end
-				local problem = CB.ChordProblem(keys, mine, others) or boundStarter(keys)
+				local problem = check(row, keys, order) or boundStarter(keys)
 				local text = CB.ChordText(keys)
 				if problem then
 					confirming[row] = nil
@@ -219,15 +260,35 @@ local function pressedRows(category, page, db)
 					confirming[row] = { text = text, jobs = nativeJobs(keys) }
 				else
 					confirming[row] = nil
-					pending[row] = keys
+					pending[row] = { keys = keys, order = order }
 					chord:SetValue(text)
 				end
 				label(button)
 			end)
 		end
-		initializer = CreateSettingsButtonInitializer(row.name, current(row) and CB.KeysText(current(row)) or "Set Chord", press,
-			'Press "Set Chord" then hold and release the desired combination.', true)
+		local taken = overrides(row)
+		local keys, order = current(row)
+		initializer = CreateSettingsButtonInitializer(row.name .. (taken and " (overrides " .. taken .. ")" or ""),
+			keys and CB.ChordName(keys, order) or "Set Chord", press,
+			'Press "Set Chord" then hold the buttons in the order wanted, and let go.' ..
+			(CB.placed[row] and CB.placed[row].page and ("\nKeeps its spells on %s."):format(CB.placed[row].name) or ""), true)
 		page:AddInitializer(initializer)
+
+		local orderSetting = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper() .. "_ORDER",
+			row.setting .. "Order", db, Settings.VarType.String, "Order", "any")
+		orderSetting:SetCommitFlags(Settings.CommitFlag.Apply, Settings.CommitFlag.UIReload)
+		orderSetting:SetValueChangedCallback(function(_, value)
+			local now = current(row)
+			local problem = now and check(row, now, value)
+			if problem then
+				CB.Say(row.name .. ": " .. problem)
+				return orderSetting:SetValue(select(2, current(row)))
+			end
+			pending[row] = { keys = (pending[row] or {}).keys, order = value }
+		end)
+		Settings.CreateDropdown(category, orderSetting, orders,
+			"Any order: the chord's buttons pressed in any order.\nOnly this order: in the order the chord was held.\n" ..
+			"Pressed together: in that order, or some at once.\nAny other order of its buttons does what Blizzard does with them.")
 	end
 end
 
@@ -239,22 +300,16 @@ CB.AtLogin(function()
 	end
 	local category, page = Settings.RegisterVerticalLayoutCategory("Simple Controller: Bars")
 	local function heading(text) page:AddInitializer(CreateSettingsListSectionHeaderInitializer(text)) end
-	local function checkbox(row, note)
-		local on = Settings.RegisterAddOnSetting(category, "SCBARS_" .. row.setting:upper(), row.setting,
-			db, Settings.VarType.Boolean, CB.RowName(row), Settings.Default.False)
-		on:SetCommitFlags(Settings.CommitFlag.Apply, Settings.CommitFlag.UIReload)
-		local tooltip = note
-		if placed[row] and placed[row].page then
-			tooltip = (tooltip and tooltip .. "\n" or "") .. ("Keeps its spells on %s."):format(placed[row].name)
-		end
-		local taken = overrides(row)
-		local initializer = Settings.CreateCheckbox(category, on, tooltip)
-		if taken then besides[initializer] = "Overrides " .. taken end
-	end
+	heading("Blizzard's controller bars")
+	blizzardRows(category, db)
 	heading("Bars")
-	for _, chord in ipairs(CB.CHORDS) do checkbox(chord) end
-	pressedRows(category, page, db)
-	checkbox(CB.EXTRAS, "Each is bound to a button of your choice in Options > Keybindings > Simple Controller.")
+	barRows(category, page, db)
+	local extras = Settings.RegisterAddOnSetting(category, "SCBARS_EXTRAS", CB.EXTRAS.setting,
+		db, Settings.VarType.Boolean, CB.RowName(CB.EXTRAS), Settings.Default.False)
+	extras:SetCommitFlags(Settings.CommitFlag.Apply, Settings.CommitFlag.UIReload)
+	local tooltip = "Each is bound to a button of your choice in Options > Keybindings > Simple Controller."
+	if placed[CB.EXTRAS] and placed[CB.EXTRAS].page then tooltip = tooltip .. ("\nKeeps its spells on %s."):format(placed[CB.EXTRAS].name) end
+	Settings.CreateCheckbox(category, extras, tooltip)
 	Settings.RegisterAddOnCategory(category)
 	layoutPage(db)
 end)

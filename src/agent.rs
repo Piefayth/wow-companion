@@ -537,10 +537,11 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
         .collect();
     let look = command.get("look").and_then(Value::as_bool) == Some(true);
     let fresh = command.get("fresh").and_then(Value::as_bool) == Some(true);
-    // looking needs a reload, and a reload needs the player's press: offer it,
-    // unless the answer already offers its own button
-    if look && buttons == 0 {
-        built.push(Msg::new("reload"));
+    // an answer's button replaces its conversation's last; one without a button takes
+    // the last away (a Reload left standing was pressed after the answer asked for no
+    // reload, 2026-11-28). Looking needs a reload, and a reload needs the player's press.
+    if buttons == 0 {
+        built.push(Msg::new(if look { "reload" } else { "unoffer" }));
     }
     // several steps still ride in one message: one bell, applied in order
     let inbox = match built.len() {
@@ -565,7 +566,7 @@ fn step_inbox(command: &Value) -> io::Result<Msg> {
         "macro" => Msg::new("macro").text("name", field(command, "name")?).text("body", field(command, "body")?),
         "press" => {
             let press = Msg::new("press").text("label", field(command, "label")?).text("macro", field(command, "macro")?);
-            // how many presses the button lasts; 0 keeps it until the next offer
+            // how many presses the button lasts; 0 keeps it until the next answer
             match command.get("times").and_then(Value::as_i64) {
                 Some(times) => press.int("times", times.max(0)),
                 None => press,

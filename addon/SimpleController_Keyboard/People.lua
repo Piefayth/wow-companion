@@ -1,7 +1,7 @@
 -- The people the player can name: their own other characters (each one that has
 -- logged in with this addon, kept in SimpleControllerKeyboardDB.alts), then, online
 -- only, the group, whoever whispered or was whispered this session, Battle.net friends
--- in WoW, character friends and the guild (by name). The keyboard's Names key offers them; WoW Companion's
+-- in WoW, character friends and the guild (by name). The keyboard's Names shortcut offers them; WoW Companion's
 -- whispers find a spoken name among them (SimpleControllerKeyboard.People).
 --
 -- Names here are first and last, and UnitName gives only the first, so a whisper

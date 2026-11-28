@@ -1,4 +1,4 @@
-﻿# The taint model: what our addons can and cannot do
+# The taint model: what our addons can and cannot do
 
 What the game enforces, as measured in this build (Forever 1.60.1, retail 11.x with
 12.0's secret values) with taint.log and the taint audit (`python -I tools/taint_audit.py`),
@@ -71,6 +71,7 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 | `PickupAction` (and so any editor of ours) in a fight | refused to an addon, though out of a fight it is free | M (2026-11-24) |
 | A spellbook, item or equipment-set pickup in a fight (`C_SpellBook.PickupSpellBookItem`...) | refused to an addon | M (2026-11-24) |
 | Binding a key Blizzard's gamepad UI also binds, by a binding set once | its binding stack sets its keys again at every change (a screen, a mode, a trigger) and the last set wins; set ours again whenever it is not ours, which only works out of a fight | M (2026-11-24) |
+| A protected frame of ours inside Blizzard's chat frame (a rider on its footer's legend, to know the box is open in a fight) | protection spreads to a protected frame's parents and to the frames it anchors to, theirs too (scratch frames: the legend's anchor target turned protected), and a protected frame cannot anchor to a texture; the chat frame's own layout then failed, "Cannot anchor protected frames to regions" (FloatingChatFrame.lua:1161) | M (2026-11-28) |
 | Taking controller focus off a Blizzard window (the spellbook) so the stick walks | only a focused frame with `useCustomNavigation` turns navigation off, and that flag on ours taints the switch; swallowing every stick event does not stop navigation | M (2026-11-24) |
 
 ## Still open

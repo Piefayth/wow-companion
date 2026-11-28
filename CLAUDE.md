@@ -208,11 +208,14 @@ extras a player may use, never required (the player, 2026-11-11).
     a box Blizzard forbids or locks against addon text; two auction boxes it does the
     job of, the words on a strip of its own: the search (straight to
     `C_AuctionHouse.SendBrowseQuery`) and a commodity's buy quantity (Done prices that
-    many, Done again buys). Its Links row links what is worn and carried, quests,
-    professions, and links seen in chat (`ChatLinks.lua`, kept through reloads;
-    `SimpleControllerKeyboard.Links(kind)`, which the agents read); the row under it
-    names who is online (`People.lua`, `SimpleControllerKeyboard.People()`, which Link's
-    whispers read) and the player's most-said lines (`Phrases.lua`); over the keys, two
+    many, Done again buys). R2 held shows its eight shortcuts on the d-pad and
+    face buttons, each a flyout (`Links.lua`; the word being written narrows it, the most
+    picked first, `SimpleControllerKeyboardDB.picks`): links seen in chat (`ChatLinks.lua`,
+    kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read),
+    what is worn and carried, quests, professions, who is online (`People.lua`,
+    `SimpleControllerKeyboard.People()`, which Link's whispers read), the player's
+    most-said lines (`Phrases.lua`), and for chat its channels and commands (a pick goes
+    at the line's start, which the box takes as its channel); over the keys, two
     suggestions for the word being written, on R1 and L1 (`Words.lua`: names online, then
     words counted from chat, the player's own weighed more). `SimpleControllerKeyboard.Toggle`
     / `.Search` for other addons.

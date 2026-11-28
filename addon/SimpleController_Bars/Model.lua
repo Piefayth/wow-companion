@@ -24,39 +24,28 @@ CB.SOURCES = {
 local SOURCE = {}
 for _, source in ipairs(CB.SOURCES) do SOURCE[source.id] = source end
 
--- The six chords (docs/proposals/native-chords.md): a shoulder, which shows its
--- targeting bar and so takes the eight keys, with L2, R2 or both. `flyout`: Blizzard's
--- class button the chord opens, which it takes over (Settings.lua says so by class).
-CB.CHORDS = {
-	{ setting = "left", shoulder = "L", keys = { "PADLSHOULDER", "PADLTRIGGER" }, flyout = "LeftClassAction" },
-	{ setting = "leftCross", shoulder = "L", keys = { "PADLSHOULDER", "PADRTRIGGER" } },
-	{ setting = "leftBoth", shoulder = "L", keys = { "PADLSHOULDER", "PADLTRIGGER", "PADRTRIGGER" } },
-	{ setting = "right", shoulder = "R", keys = { "PADRSHOULDER", "PADRTRIGGER" }, flyout = "RightClassAction" },
-	{ setting = "rightCross", shoulder = "R", keys = { "PADRSHOULDER", "PADLTRIGGER" } },
-	{ setting = "rightBoth", shoulder = "R", keys = { "PADRSHOULDER", "PADLTRIGGER", "PADRTRIGGER" } },
-}
-CB.EXTRAS = { setting = "extras" }
-
--- Bars on chords the player sets by holding them (docs/proposals/pressed-chords.md),
--- saved as the buttons joined by "+" (db[setting]; none: off); `keys` is read from that
--- at login. A chord has a
--- starter, whose press takes the eight keys: any button but the bars' own eight, the
--- shoulders and triggers (which may join one), the reserved and the stick directions.
+-- The bars: each on a chord the player sets by holding it (docs/proposals/pressed-chords.md),
+-- saved as its buttons in the order they were held, joined by ">" (db[setting]; none:
+-- off), with its order (db[setting .. "Order"], Keys.lua: "any", "only", "together");
+-- `keys` and `order` are read from them at login. A chord is two or more of the
+-- shoulders, triggers and starters (any button but the bars' own eight, the reserved and
+-- the stick directions), or one starter: a shoulder or trigger alone is Blizzard's.
 -- Never in a chord: what a controller reaches the menus with, in Blizzard's own legend
 -- of what each button does in play (Blizzard_Gamepad's GamepadPersistentInputLegend.lua).
 CB.RESERVED = { PADBACK = "Focus UI", PADFORWARD = "the game menu" }
 -- a stick pushed, which the game also reports as buttons (GamePadStickAxisButtons)
 local STICK_DIRECTIONS = { "PADLSTICKUP", "PADLSTICKDOWN", "PADLSTICKLEFT", "PADLSTICKRIGHT",
 	"PADRSTICKUP", "PADRSTICKDOWN", "PADRSTICKLEFT", "PADRSTICKRIGHT" }
-CB.PRESSED = {}
-for n = 1, 4 do CB.PRESSED[n] = { setting = "pressed" .. n, name = "Custom " .. n, pressed = true } end
+CB.ORDERS = { "any", "only", "together" }
+CB.BARS = {}
+for n = 1, 10 do CB.BARS[n] = { setting = "bar" .. n, name = "Bar " .. n } end
+CB.EXTRAS = { setting = "extras" }
 
--- Every row that keeps spells: the six chords, the extra buttons, the player's own.
+-- Every row that keeps spells: the bars, then the extra buttons.
 function CB.Rows()
 	local rows = {}
-	for _, chord in ipairs(CB.CHORDS) do rows[#rows + 1] = chord end
+	for _, row in ipairs(CB.BARS) do rows[#rows + 1] = row end
 	rows[#rows + 1] = CB.EXTRAS
-	for _, row in ipairs(CB.PRESSED) do rows[#rows + 1] = row end
 	return rows
 end
 
@@ -72,28 +61,41 @@ function CB.IsStarterKey(key)
 		or CB.RESERVED[key] or has(STICK_DIRECTIONS, key))
 end
 
--- A chord saved and read back: its buttons in one order, the shoulders and triggers
--- first, then the starters by name.
-function CB.ChordText(keys)
-	local out, starters = {}, {}
-	for _, key in ipairs(SimpleController.CHORD_KEYS) do
-		if has(keys, key) then out[#out + 1] = key end
-	end
-	for _, key in ipairs(keys) do
-		if CB.IsStarterKey(key) then starters[#starters + 1] = key end
-	end
-	table.sort(starters)
-	for _, key in ipairs(starters) do out[#out + 1] = key end
-	return table.concat(out, "+")
-end
+-- A chord saved and read back: its buttons in the order held.
+function CB.ChordText(keys) return table.concat(keys, ">") end
 function CB.ChordKeys(text)
 	local keys = {}
-	for key in (text or ""):gmatch("[^+]+") do keys[#keys + 1] = key end
+	for key in (text or ""):gmatch("[^>]+") do keys[#keys + 1] = key end
 	return keys
 end
 
--- Why `keys`, held together, cannot be `row`'s chord (one of `rows`), or nil.
-function CB.ChordProblem(keys, row, rows)
+local function sameSet(a, b)
+	if #a ~= #b then return false end
+	for _, key in ipairs(a) do
+		if not has(b, key) then return false end
+	end
+	return true
+end
+
+-- Whether two presses next to each other in `keys`' order are both silent read by
+-- `mode` (Keys.lua's Step), so nothing tells which came first: why, or nil.
+function CB.Untold(keys, mode)
+	local trigger, last
+	for _, key in ipairs(keys) do
+		local kind = SimpleController.KIND[key]
+		local silent = SimpleController.Silent(kind, trigger, mode)
+		if silent and last then
+			return ("with %s, %s and then %s make no sign of their order"):format(
+				mode == "c" and "Compact on" or "Show Input Prompts off", GetBindingText(last), GetBindingText(key))
+		end
+		last = silent and key or nil
+		trigger = trigger or kind == "t"
+	end
+end
+
+-- Why `keys` (in the order held), in `order`, cannot be `row`'s chord (one of `rows`,
+-- each with its keys and order), read by `mode`; or nil.
+function CB.ChordProblem(keys, order, row, rows, mode)
 	local starter = false
 	for _, key in ipairs(keys) do
 		if has(SimpleController.KEYS, key) then return "The d-pad and face buttons are the bar's own buttons." end
@@ -105,26 +107,49 @@ function CB.ChordProblem(keys, row, rows)
 			starter = true
 		end
 	end
-	if not starter then
-		return "Add another button (a paddle, a stick click): Blizzard's own play uses the shoulders and triggers alone."
-	end
+	if #keys == 1 and not starter then return "Add another button: " .. GetBindingText(keys[1]) .. " alone is Blizzard's own bar." end
 	if #keys > 3 then return "A chord is at most three buttons." end
-	local text = CB.ChordText(keys)
+	if order ~= "any" then
+		local untold = CB.Untold(keys, mode)
+		if untold then return "In this order it cannot be told: " .. untold .. "." end
+	end
 	for _, other in ipairs(rows) do
-		if other ~= row and other.keys and CB.ChordText(other.keys) == text then
-			return other.name .. " has that chord." -- only the player's own bars have a starter
+		if other ~= row and other.keys and sameSet(other.keys, keys) then
+			if order == "any" or other.order == "any" then
+				return other.name .. " has those buttons" .. (other.order == "any" and " in any order." or ".")
+			end
+			if CB.ChordText(other.keys) == CB.ChordText(keys) then return other.name .. " has that order." end
+			if order == "together" and other.order == "together" then
+				return other.name .. " takes those buttons pressed together."
+			end
 		end
 	end
+end
+
+-- Blizzard's class button a chord opens (L1 + L2, R1 + R2, in any order), which it takes
+-- over: its flyout opens from its own OnUpdate while the buttons are held, whatever bar
+-- they pick (Settings.lua says what it is by class).
+local FLYOUTS = { LeftClassAction = { "PADLSHOULDER", "PADLTRIGGER" }, RightClassAction = { "PADRSHOULDER", "PADRTRIGGER" } }
+function CB.Flyout(keys)
+	for flyout, chord in pairs(FLYOUTS) do
+		if sameSet(chord, keys) then return flyout end
+	end
+end
+
+-- The shoulder a bar sits beside: the one it has, alone of the two.
+function CB.Side(keys)
+	local left, right = has(keys, "PADLSHOULDER"), has(keys, "PADRSHOULDER")
+	if left ~= right then return left and "L" or "R" end
 end
 
 local function slotsKey(row) return row.setting .. "Slots" end
 CB.SlotsKey = slotsKey
 
--- Every row is off until the player switches it on, per character: a character
--- with nothing saved has Blizzard's controls as they are.
+-- Every row is off until the player sets it, per character: a character with nothing
+-- saved has Blizzard's controls as they are.
 local function enabled(db, row)
-	if row.pressed then return type(db[row.setting]) == "string" and db[row.setting] ~= "" end
-	return db[row.setting] == true
+	if row == CB.EXTRAS then return db[row.setting] == true end
+	return type(db[row.setting]) == "string" and db[row.setting] ~= ""
 end
 CB.Enabled = enabled
 
@@ -160,68 +185,96 @@ function CB.Layout(db, isEmpty)
 	return placed, paged
 end
 
--- A chord as the secure snippet compares it: "1" or "0" for each of `keys` (every
--- chord's buttons, SimpleController.ChordKeys), in that order, held or not.
-function CB.Pattern(keys, isDown)
-	local held = {}
-	for k, key in ipairs(keys) do held[k] = isDown(key) and "1" or "0" end
-	return table.concat(held)
-end
-
 CB.ACTIVE_LEVEL = 5 -- the frame level Blizzard raises its active bar to (ActionBar.lua)
 
--- The secure snippet on key `i`'s button for a group (OnClick, wrapped: self, button,
--- down), among `count` chords told apart by `keys` buttons. Down: the chord whose
--- buttons are exactly those the pad holds (GetGamePadState, its buttons at cb-index<k>
--- for the k-th key; chord n's pattern is cb-want<n>) presses its look (watch<n>) and
--- casts its slot, or its macro's text. None: what Blizzard's press would do, the
--- button at cb-pass<b> of whichever of its `bars` (bar<b>) is active, or nothing; then
--- a shoulder's binder (ref binder) asks again whether it keeps the keys. Up: the chord
--- pressed lets its look go, and the click stops there.
-function CB.FireSnippet(i, count, keys, bars)
+-- The keys' keeper (cb-hear, run by it, returning the sequence and the buttons held): it
+-- reads the buttons the bars are told apart by (cb-kinds, Keys.lua's: a starter from
+-- its own button's cb-held<k>, a shoulder or trigger from the pad's state at
+-- cb-index<k>, a shoulder also from its targeting bar showing, ref shows<k>, which comes
+-- before the pad's state catches up), steps the sequence (cb-seq) by the mode
+-- (cb-mode), and has the eight keys while what is held is part of a bar's buttons or a
+-- starter is held (cb-starter). Run as anything secure code is told of changes (a
+-- Blizzard bar or its prompts shown or hidden, a starter, a press).
+CB.HEAR = [[
+	local kinds, state = self:GetAttribute("cb-kinds"), GetGamePadState()
+	local held, starter = "", false
+	for k = 1, strlen(kinds) do
+		local kind, down = strsub(kinds, k, k), false
+		if kind == "o" then
+			down = self:GetAttribute("cb-held" .. k) and true or false
+			starter = starter or down
+		else
+			down = (state and state.buttons[self:GetAttribute("cb-index" .. k)]) and true or false
+			if not down and kind == "s" then down = self:GetFrameRef("shows" .. k):IsShown() and true or false end
+		end
+		held = held .. (down and "1" or "0")
+	end
+	local seq = self:RunAttribute("cb-step", self:GetAttribute("cb-seq"), held, kinds, self:GetAttribute("cb-mode"))
+	self:SetAttribute("cb-seq", seq)
+	self:SetAttribute("cb-starter", starter)
+	local bound = starter
+	if not bound and strfind(held, "1", 1, true) then
+		for n = 1, self:GetAttribute("cb-count") do
+			local want, part = self:GetAttribute("cb-want" .. n), true
+			for k = 1, strlen(held) do
+				if strsub(held, k, k) == "1" and strsub(want, k, k) ~= "1" then part = false end
+			end
+			bound = bound or part
+		end
+	end
+	if bound ~= (self:GetAttribute("cb-bound") or false) then
+		self:SetAttribute("cb-bound", bound)
+		self:RunAttribute(bound and "cb-bind" or "cb-free")
+	end
+	return seq, held
+]]
+
+-- The secure snippet on key `i`'s button (OnClick, wrapped: self, button, down). Down:
+-- the keeper (ref keys) hears, and the bar the sequence picks (Keys.lua's Pick) presses
+-- its look (watch<n>) and casts its slot, or its macro's text. None: with a starter
+-- held, nothing; else Blizzard's own press, of the button pass<b> of whichever of its
+-- `bars` (bar<b>) is active, with the text of the macro in its slot (which that press
+-- does not run). Up: the bar pressed lets its look go; Blizzard's button pressed is
+-- released (run on this edge), so it shows pressed while held, as its own press does.
+function CB.FireSnippet(i, bars)
 	return ([[
 		if not down then
 			local held = self:GetAttribute("cb-held")
 			if held then self:GetFrameRef("watch" .. held):RunAttribute("cb-release", %d) end
 			self:SetAttribute("cb-held", nil)
-			return false
+			local passed = self:GetAttribute("cb-passed")
+			self:SetAttribute("cb-passed", nil)
+			if not passed then return false end
+			-- the release of Blizzard's button pressed, run on this edge
+			self:SetAttribute("useOnKeyDown", false)
+			self:SetAttribute("macrotext", "/click " .. self:GetFrameRef("pass" .. passed):GetName() .. " LeftButton")
+			return
 		end
-		local state, held = GetGamePadState(), ""
-		for k = 1, %d do
-			held = held .. (state and state.buttons[self:GetAttribute("cb-index" .. k)] and "1" or "0")
-		end
-		for n = 1, %d do
-			if self:GetAttribute("cb-want" .. n) == held then
-				self:GetFrameRef("watch" .. n):RunAttribute("cb-press", %d)
-				self:SetAttribute("cb-held", n)
-				local macro = GetActionInfo(self:GetAttribute("cb-slot" .. n)) == "macro" and self:GetAttribute("cb-macro" .. n)
-				self:SetAttribute("macrotext", macro or self:GetAttribute("cb-chord" .. n))
-				return
-			end
+		self:SetAttribute("useOnKeyDown", true)
+		local keys = self:GetFrameRef("keys")
+		local seq, held = keys:RunAttribute("cb-hear")
+		local n = keys:RunAttribute("cb-pick", seq, held)
+		if n then
+			self:GetFrameRef("watch" .. n):RunAttribute("cb-press", %d)
+			self:SetAttribute("cb-held", n)
+			local macro = GetActionInfo(self:GetAttribute("cb-slot" .. n)) == "macro" and self:GetAttribute("cb-macro" .. n)
+			self:SetAttribute("macrotext", macro or self:GetAttribute("cb-chord" .. n))
+			return
 		end
 		local text = ""
-		for b = 1, %d do
-			local bar = self:GetFrameRef("bar" .. b)
-			if bar:IsVisible() and bar:GetFrameLevel() == %d then
-				text = self:GetAttribute("cb-pass" .. b)
-				break
+		if not keys:GetAttribute("cb-starter") then
+			for b = 1, %d do
+				local bar = self:GetFrameRef("bar" .. b)
+				if bar:IsVisible() and bar:GetFrameLevel() == %d then
+					local pass = self:GetFrameRef("pass" .. b)
+					local slot = pass:GetID()
+					text = "/click " .. pass:GetName() .. " LeftButton 1"
+					if GetActionInfo(slot) == "macro" then text = text .. "\n" .. (self:GetAttribute("cb-slotmacro" .. slot) or "") end
+					self:SetAttribute("cb-passed", b)
+					break
+				end
 			end
 		end
 		self:SetAttribute("macrotext", text)
-		local binder = self:GetFrameRef("binder")
-		if binder then binder:RunAttribute("cb-sync") end
-	]]):format(i, keys, count, i, bars, CB.ACTIVE_LEVEL)
+	]]):format(i, i, bars, CB.ACTIVE_LEVEL)
 end
-
--- A shoulder's binder (cb-sync, run by it): it has the eight keys while the shoulder's
--- targeting bar shows or the pad holds the shoulder (cb-shoulder, its place in the pad's
--- state). Compact hides the targeting bar while a trigger is held with the shoulder,
--- so its showing alone is not enough; Blizzard's bars showing and hiding, and each
--- press, ask again.
-CB.SYNC = [[
-	local state = GetGamePadState()
-	local bound = (self:GetFrameRef("targeting"):IsShown() or (state and state.buttons[self:GetAttribute("cb-shoulder")])) and true or false
-	if bound == (self:GetAttribute("cb-bound") or false) then return end
-	self:SetAttribute("cb-bound", bound)
-	self:RunAttribute(bound and "cb-bind" or "cb-free")
-]]

@@ -27,6 +27,7 @@ for _, name in ipairs({
 	"ScriptErrorsFrame.ScrollFrame.Text",
 	-- measured in testing mode, nothing blocked, the list still the cursor's
 	"QuestScrollFrame.SearchBox", -- the map's quest log search (2026-11-24)
+	"SimpleControllerBagsSearch", -- Simple Controller: Bags' search, C_Container.SetItemSearch only
 }) do NAMES[name] = true end
 -- measured unsafe, refused in testing mode too
 local UNSAFE = {

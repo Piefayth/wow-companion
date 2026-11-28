@@ -202,14 +202,23 @@ end
 
 -- Every bar: Blizzard's of play (top, L2, R2 or the form's, L2 + R2), our chords, the
 -- extras (their own keys). Built once, set again at each opening.
-local entries, extrasCopy, extraSlot
+-- `picking`: the entries in the order they are picked (SC.Order), ours first: an
+-- ordered chord of ours goes before Blizzard's bar of the same buttons, which takes
+-- the other orders; `seq`, what has been pressed since.
+local entries, picking, seq, extrasCopy, extraSlot
 local function build()
 	if entries then return end
 	entries = {}
 	for _, keys in ipairs({ {}, { L }, { R }, { L, R } }) do entries[#entries + 1] = { pair = barPair(keys), keys = keys } end
 	nonBindable(entries[1].pair.small)
 	nonBindable(entries[1].pair.big)
-	for _, row in ipairs(SC.bars) do entries[#entries + 1] = { pair = barPair(row.keys), row = row, keys = row.keys } end
+	local ours = {}
+	for _, row in ipairs(SC.bars) do
+		local entry = { pair = barPair(row.keys), row = row, keys = row.keys, order = row.order }
+		entries[#entries + 1], ours[#ours + 1] = entry, entry
+	end
+	for n = 1, 4 do ours[#ours + 1] = entries[n] end
+	picking = SC.Order(ours)
 	if SC.extras then extrasCopy = { row = SC.extras, copy = SC.extras.copy(screen) } end
 end
 
@@ -489,7 +498,8 @@ SC.AfterCombat(function()
 end)
 -- the bar follows the buttons held, as Blizzard's editor does
 catcher:SetScript("OnUpdate", function()
-	local now = SC.Exact(entries, IsKeyDown)
+	local now
+	now, seq = SC.Pressed(picking, seq, IsKeyDown, "a")
 	if now ~= lit then
 		lit = now
 		draw()

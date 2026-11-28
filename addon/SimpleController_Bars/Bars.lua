@@ -1,38 +1,36 @@
--- The chord bars, the suite's own in Blizzard's look (SimpleController.ActionBar): up to six chords (CB.CHORDS), a
--- shoulder with L2, R2 or both, in any order. Each is a setting (Settings.lua),
--- applied at the next reload.
+-- The chord bars, the suite's own in Blizzard's look (SimpleController.ActionBar): up to
+-- ten, each on a chord the player holds (Model.lua), in any order or in its own. Each is a
+-- setting (Settings.lua), applied at the next reload.
 --
--- While a shoulder is held its binder takes the eight keys: from its targeting bar
--- showing (Blizzard shows it as the shoulder goes down) until the pad no longer holds
--- the shoulder, asked again as any of Blizzard's bars shows or hides and at each press
--- (Compact hides the targeting bar while a trigger is held with it). The player's own chords
--- (Custom 1-4, docs/proposals/pressed-chords.md) take them the same way while a
--- starter (a paddle, a stick click) is held: each starter is bound, written from the
--- chords set, to a button of ours whose secure press binds them and whose release,
--- with no starter left held, frees them. Whoever has the keys, each key's button reads
--- the pad (GetGamePadState, which secure code may call in a fight) for the chord, of
--- every chord on, whose buttons are exactly those held, the rule the editor picks bars
--- by. One: that chord, its slot, after an up-click on the hostile bar's cross spends a
--- shoulder's tab-target. None: the button of Blizzard's active bar, as its own press.
+-- Secure code is never told a button went down (docs/proposals/ordered-chords.md); it is
+-- told Blizzard's bars and their button prompts showing and hiding, which the shoulders
+-- and triggers do, and the bars' starters (a paddle, a stick click) are bound to buttons
+-- of ours. Each of those, and each press, runs the keeper (CB.HEAR): it reads what is
+-- held, keeps the order it went down (Keys.lua's Step), and has the eight keys while
+-- what is held is part of a bar's chord. Each key's button picks the bar that order
+-- fires (Keys.lua's Pick): that bar's slot, after an up-click on the hostile bar's cross
+-- spends a shoulder's tab-target. None: the button of Blizzard's active bar, as its own
+-- press; with a starter held, nothing.
 --
 -- The bars only display. A Blizzard-template button made by an addon is refused
 -- the cast (ADDON_ACTION_FORBIDDEN), so a plain secure button casts. A macro in a
 -- chord slot did nothing through that button, from inside the chord's own macro,
 -- so its text runs in the chord's macro instead, kept current out of combat.
 --
--- Which bar a chord fires shows by size: ours is big and the trigger's own bar small.
+-- Which bar a chord fires shows by size: ours is big and the trigger's own bar small, and
+-- under every bar its chord's buttons light as they are pressed in a way it may go on to.
 -- Sizes are protected in a fight and a shoulder pressed second gives secure code no
 -- event, so everything is an animation, which the game plays on protected frames. Ours
 -- is two real bars, Blizzard's collapsed and expanded layouts, one hidden by alpha at a
 -- time (scaling our buttons flashed oversized); theirs is moved to the collapsed layout.
--- A shoulder's chords sit beside the bottom bar, small at rest: the first beside it,
--- the second outward of the first, the third above the second (above the first is
--- Blizzard's own trigger bar). A held chord shows big in its place.
+-- A bar with L1 and not R1 sits left of the bottom bar, R1 and not L1 right, small at
+-- rest: the first beside it, the rest outward of it, stacked up (above the first is
+-- Blizzard's own trigger bar); any other in a row over Blizzard's bars.
 -- With Blizzard's Compact on (Edit Mode, its controller bars) only the bar the held chord
 -- fires shows, where Blizzard shows its one: ours hide at rest, and a held chord's shows
 -- big over Blizzard's bars, which are held invisible while it is held.
--- A chord is not targeting: the game's targeting mode is off while one is held, and the
--- fade Blizzard gives the other bars during targeting is held off the same way.
+-- A chord with a shoulder is not targeting: the game's targeting mode is off while one is
+-- held, and the fade Blizzard gives the other bars during targeting is held off the same way.
 --
 -- L1+L2 and R1+R2 take over Blizzard's class button they open (a `flyout`): its
 -- flyout opens from its own OnUpdate while the chord is held, so a state driver keeps
@@ -40,14 +38,13 @@
 local _, CB = ...
 
 local CONSUME = "GamepadMainActionBarFramePageUnitHostileTargetingActionBarActionButton8"
-local SHOULDERS = {
-	{ tag = "L", key = "PADLSHOULDER", targeting = "friendlyTargetingBar", dir = -1 },
-	{ tag = "R", key = "PADRSHOULDER", targeting = "hostileTargetingBar", dir = 1 },
-}
+-- each shoulder's targeting bar, which Blizzard shows as it goes down
+local TARGETING = { PADLSHOULDER = "friendlyTargetingBar", PADRSHOULDER = "hostileTargetingBar" }
+local SIDES = { { tag = "L", dir = -1 }, { tag = "R", dir = 1 }, { tag = "above" } }
 -- Half an expanded bar's width twice: ours and the bottom bar never touch.
 local BESIDE_BOTTOM = 270
 local BELOW_LEFT = 88
-local GAP = 8 -- between a shoulder's bars
+local GAP = 8 -- between bars on one side
 CB.LIT_BARS = { "leftBar", "rightBar", "stanceBar", "bottomBar" }
 
 -- Each button's place in the pad's state (its buttons from 1; ButtonBindingToIndex
@@ -60,14 +57,6 @@ local function indexOf(key)
 	end
 	return INDEX[key] or nil
 end
-local function padDown()
-	local state = C_GamePad.GetDeviceMappedState()
-	return function(key)
-		local index = indexOf(key)
-		return state and index and state.buttons[index]
-	end
-end
-
 -- A chord's press look, on its big bar.
 local function buildWatch(chord)
 	local watch = CB.Watch(nil, chord.face.bar, chord.face.bar)
@@ -79,9 +68,9 @@ local function buildWatch(chord)
 end
 
 -- With a shoulder in it, a chord's cast first spends that shoulder's tab-target.
+local function hasShoulder(chord) return tContains(chord.keys, "PADLSHOULDER") or tContains(chord.keys, "PADRSHOULDER") end
 local function consume(chord)
-	local shoulder = tContains(chord.keys, "PADLSHOULDER") or tContains(chord.keys, "PADRSHOULDER")
-	return shoulder and ("/click %s LeftButton\n"):format(CONSUME) or ""
+	return hasShoulder(chord) and ("/click %s LeftButton\n"):format(CONSUME) or ""
 end
 
 -- The button that casts a chord's slot for key i, made once.
@@ -97,155 +86,155 @@ local function castFor(chord, i)
 	return name
 end
 
--- A group's eight buttons (a shoulder's, or the player's own chords'), one per key,
--- each picking among `all`, every chord on, by `keys` (their buttons), so a press
--- reaches the same chord whichever group has the keys; with none, the button of the
--- active one of `blizzard` (Blizzard's bars; none for the player's own chords). Returns
--- the snippets that bind the keys to them and free them again, run by `binder`.
-local function buildFires(group, all, keys, binder, blizzard)
-	local wants = {}
-	for n, chord in ipairs(all) do
-		wants[n] = CB.Pattern(keys, function(key) return tContains(chord.keys, key) end)
-		binder:SetFrameRef("watch" .. n, chord.watch)
+-- The keeper and its eight buttons, one per key, each picking among `all`, every bar on,
+-- in `order` (SimpleController.Order); with none, the button of the active one of
+-- Blizzard's bars. Run again as each of Blizzard's bars or its prompts shows or hides,
+-- and by each starter's button: its own edges, never the pad's state, which may not have
+-- caught up. The starters are bound by `owner`, written from the chords set (the
+-- player's choice: no Keybindings entry); non-priority, as the extra buttons are, to win
+-- over the gamepad's own hold on a button (L3's auto run).
+local function buildKeeper(all, order, bars, owner)
+	local blizzard = {}
+	for _, bar in pairs(bars) do
+		if bar.actionButtons and bar.actionButtons[8] then blizzard[#blizzard + 1] = bar end
 	end
+	local keeper = CreateFrame("Frame", "SimpleControllerBarsKeeper", UIParent, "SecureHandlerBaseTemplate")
+	for name, value in pairs(order.attrs) do keeper:SetAttribute(name, value) end
+	keeper:SetAttribute("cb-kinds", order.kinds)
+	keeper:SetAttribute("cb-mode", CB.Mode())
+	keeper:SetAttribute("cb-step", SimpleController.STEP)
+	keeper:SetAttribute("cb-pick", SimpleController.PICK)
+	keeper:SetAttribute("cb-hear", CB.HEAR)
+	for k, key in ipairs(order.keys) do
+		keeper:SetAttribute("cb-index" .. k, indexOf(key))
+		if TARGETING[key] then keeper:SetFrameRef("shows" .. k, bars[TARGETING[key]]) end
+	end
+	for n, chord in ipairs(all) do keeper:SetFrameRef("watch" .. n, chord.watch) end
 	local bind = { "self:ClearBindings()" }
-	group.fires = {}
+	local fires = {}
 	for i, key in ipairs(CB.KEYS) do
-		local name = "SimpleControllerBarsFire" .. group.tag .. i
+		local name = "SimpleControllerBarsFire" .. i
 		local fire = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
 		fire:RegisterForClicks("AnyDown", "AnyUp")
 		fire:SetAttribute("useOnKeyDown", true)
 		fire:SetAttribute("type", "macro")
+		fire:SetFrameRef("keys", keeper)
 		for b, bar in ipairs(blizzard) do
-			local pass = bar.actionButtons[i]:GetName()
 			fire:SetFrameRef("bar" .. b, bar)
-			fire:SetAttribute("cb-pass" .. b, ("/click %s LeftButton 1\n/click %s LeftButton"):format(pass, pass))
+			fire:SetFrameRef("pass" .. b, bar.actionButtons[i])
 		end
-		if group.targeting then fire:SetFrameRef("binder", binder) end
-		for k, each in ipairs(keys) do fire:SetAttribute("cb-index" .. k, indexOf(each)) end
 		for n, chord in ipairs(all) do
 			fire:SetAttribute("cb-chord" .. n, consume(chord) .. ("/click %s LeftButton 1"):format(castFor(chord, i)))
 			fire:SetAttribute("cb-slot" .. n, chord.first + i - 1)
-			fire:SetAttribute("cb-want" .. n, wants[n])
 			fire:SetFrameRef("watch" .. n, chord.watch)
 		end
-		SecureHandlerWrapScript(fire, "OnClick", binder, CB.FireSnippet(i, #all, #keys, #blizzard))
-		group.fires[i] = fire
+		SecureHandlerWrapScript(fire, "OnClick", keeper, CB.FireSnippet(i, #blizzard))
+		fires[i] = fire
 		bind[#bind + 1] = ("self:SetBindingClick(true, %q, %q, 'LeftButton')"):format(key, name)
 	end
-	local free = ([[
+	keeper:SetAttribute("cb-bind", table.concat(bind, "\n"))
+	keeper:SetAttribute("cb-free", ([[
 		self:ClearBindings()
 		for n = 1, %d do
 			local watch = self:GetFrameRef("watch" .. n)
 			for i = 1, 8 do watch:RunAttribute("cb-release", i) end
 		end
-	]]):format(#all)
-	return table.concat(bind, "\n"), free
-end
-
--- A shoulder's: while it is held (CB.SYNC), asked as each of Blizzard's bars shows or
--- hides.
-local function buildShoulderKeys(shoulder, bars, all, keys)
-	local blizzard = {}
-	for _, bar in pairs(bars) do
-		if bar.actionButtons and bar.actionButtons[8] then blizzard[#blizzard + 1] = bar end
-	end
-	local binder = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
-	shoulder.binder = binder
-	local bind, free = buildFires(shoulder, all, keys, binder, blizzard)
-	binder:SetFrameRef("targeting", bars[shoulder.targeting])
-	binder:SetAttribute("cb-shoulder", indexOf(shoulder.key))
-	binder:SetAttribute("cb-bind", bind)
-	binder:SetAttribute("cb-free", free)
-	binder:SetAttribute("cb-sync", CB.SYNC)
-	for _, bar in ipairs(blizzard) do
-		local proxy = CreateFrame("Frame", nil, bar, "SecureHandlerBaseTemplate")
-		proxy:SetFrameRef("binder", binder)
+	]]):format(#all))
+	-- Blizzard's bars and their prompts (one per bar: its prompts show and hide together)
+	local function hears(frame)
+		local proxy = CreateFrame("Frame", nil, frame, "SecureHandlerBaseTemplate")
+		proxy:SetFrameRef("keys", keeper)
 		for _, script in ipairs({ "OnShow", "OnHide" }) do
-			SecureHandlerWrapScript(proxy, script, proxy, [[ self:GetFrameRef("binder"):RunAttribute("cb-sync") ]])
+			SecureHandlerWrapScript(proxy, script, proxy, [[ self:GetFrameRef("keys"):RunAttribute("cb-hear") ]])
 		end
 	end
-end
-
-local function starterOf(group, key)
-	for _, chord in ipairs(group.chords) do
-		if tContains(chord.keys, key) then return chord end
+	for _, bar in pairs(bars) do
+		hears(bar)
+		local icon = bar.Left and bar.Left.ActionButton1 and bar.Left.ActionButton1.ButtonIcon
+		if icon then hears(icon) end
 	end
-end
-
--- The player's own chords': while a starter is held, each starter's button keeping
--- whether it is down (its own edges, never the pad's state, which may not have caught
--- up); with no chord, nothing. The starters are bound by `owner`, written from the
--- chords set (the player's choice: no Keybindings entry); non-priority, as the extra
--- buttons are, to win over the gamepad's own hold on a button (L3's auto run).
-local function buildPressedKeys(group, all, keys, owner)
-	local binder = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
-	local bind, free = buildFires(group, all, keys, binder, {})
-	binder:SetAttribute("cb-bind", bind)
-	binder:SetAttribute("cb-free", free)
-	local starters = {}
-	for _, chord in ipairs(group.chords) do
-		for _, key in ipairs(chord.keys) do
-			if CB.IsStarterKey(key) and not tContains(starters, key) then starters[#starters + 1] = key end
-		end
-	end
-	for _, key in ipairs(starters) do
-		local button = CreateFrame("Button", "SimpleControllerBarsStart" .. key, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
-		button:RegisterForClicks("AnyDown", "AnyUp")
-		button:SetFrameRef("binder", binder)
-		button:SetAttribute("cb-key", key)
-		for k, each in ipairs(starters) do button:SetAttribute("cb-starter" .. k, each) end
-		SecureHandlerWrapScript(button, "OnClick", button, ([[
-			local binder = self:GetFrameRef("binder")
-			binder:SetAttribute("cb-held-" .. self:GetAttribute("cb-key"), down and true or nil)
-			local held = false
-			for k = 1, %d do held = held or binder:GetAttribute("cb-held-" .. self:GetAttribute("cb-starter" .. k)) end
-			binder:RunAttribute(held and "cb-bind" or "cb-free")
-			return false
-		]]):format(#starters))
-		SetOverrideBindingClick(owner, false, key, button:GetName(), "LeftButton")
-		-- bound in Keybindings since the chord was set: the bar wins (the extra buttons
-		-- leave it out, CB.IsStarter), and the player is told
-		local action = GetBindingAction(key)
-		if action ~= "" then
-			CB.Say(("%s is bound to %s in Keybindings, but it starts %s: it does only that."):format(
-				GetBindingText(key), CB.BindingName(action), CB.RowName(starterOf(group, key))))
-		end
-	end
-end
-
-local function syncMacros(groups, all)
-	for _, group in ipairs(groups) do
-		for i, fire in ipairs(group.fires) do
-			for n, chord in ipairs(all) do
-				local slot = chord.first + i - 1
-				local body = GetActionInfo(slot) == "macro" and GetMacroBody(GetActionText(slot))
-				fire:SetAttribute("cb-macro" .. n, body and consume(chord) .. body or nil)
+	for k, key in ipairs(order.keys) do
+		if order.kinds:sub(k, k) == "o" then
+			local button = CreateFrame("Button", "SimpleControllerBarsStart" .. key, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
+			button:RegisterForClicks("AnyDown", "AnyUp")
+			button:SetFrameRef("keys", keeper)
+			SecureHandlerWrapScript(button, "OnClick", button, ([[
+				local keys = self:GetFrameRef("keys")
+				keys:SetAttribute("cb-held%d", down and true or nil)
+				keys:RunAttribute("cb-hear")
+				return false
+			]]):format(k))
+			SetOverrideBindingClick(owner, false, key, button:GetName(), "LeftButton")
+			-- bound in Keybindings since the chord was set: the bar wins (the extra buttons
+			-- leave it out, CB.IsStarter), and the player is told
+			local action = GetBindingAction(key)
+			if action ~= "" then
+				local starts
+				for _, chord in ipairs(all) do starts = starts or (tContains(chord.keys, key) and chord) end
+				CB.Say(("%s is bound to %s in Keybindings, but it starts %s: it does only that."):format(
+					GetBindingText(key), CB.BindingName(action), CB.RowName(starts)))
 			end
 		end
 	end
+	return keeper, fires
 end
 
--- faces(chord): that chord's bars on this page unit. A shoulder's beside the bottom
--- bar; the player's own in a row over Blizzard's bars.
+-- A macro's text, for the press that runs it: a macro in a slot does nothing through
+-- that slot's button clicked from a macro, ours or Blizzard's. Each bar's slot's, and
+-- every macro slot's (cb-slotmacro<slot>) for Blizzard's buttons, whose slots page.
+local macroSlots = {}
+local function syncMacros(fires, all)
+	local bodies = {}
+	for slot = 1, 1024 do
+		if GetActionInfo(slot) == "macro" then bodies[slot] = GetMacroBody(GetActionText(slot)) end
+	end
+	for i, fire in ipairs(fires) do
+		for n, chord in ipairs(all) do
+			local body = bodies[chord.first + i - 1]
+			fire:SetAttribute("cb-macro" .. n, body and consume(chord) .. body or nil)
+		end
+		for slot in pairs(macroSlots) do
+			if not bodies[slot] then fire:SetAttribute("cb-slotmacro" .. slot, nil) end
+		end
+		for slot, body in pairs(bodies) do fire:SetAttribute("cb-slotmacro" .. slot, body) end
+	end
+	macroSlots = bodies
+end
+
+-- The bars by where they sit (SIDES), each side's in the bars' order.
+local function bySide(all)
+	local out = {}
+	for _, side in ipairs(SIDES) do out[#out + 1] = { tag = side.tag, dir = side.dir, chords = {} } end
+	for _, chord in ipairs(all) do
+		local tag = CB.Side(chord.keys) or "above"
+		for _, side in ipairs(out) do
+			if side.tag == tag then side.chords[#side.chords + 1] = chord end
+		end
+	end
+	return out
+end
+
+-- faces(chord): that bar's two on this page unit, put on its side (bySide): left or
+-- right of the bottom bar, the first beside it and the rest outward, stacked up; the
+-- others in a row over Blizzard's bars.
 local ABOVE = 210
-local function place(bars, groups, faces)
+local function place(bars, sides, faces)
 	local _, by = bars.bottomBar:GetCenter()
 	local _, ly = bars.leftBar:GetCenter()
 	if not by or not ly then return false end
 	local y = ly * bars.leftBar:GetEffectiveScale() / bars.bottomBar:GetEffectiveScale() - by - BELOW_LEFT
 	local compact = CB.Compact()
-	for _, group in ipairs(groups) do
-		for n, chord in ipairs(group.chords) do
+	for _, side in ipairs(sides) do
+		for n, chord in ipairs(side.chords) do
 			local face = faces(chord)
+			local width, height = face.small:GetWidth() + GAP, face.small:GetHeight() + GAP
 			local x, up
 			if compact then
 				x, up = 0, 0
-			elseif group.pressed then
-				x, up = (n - (#group.chords + 1) / 2) * (face.small:GetWidth() + GAP), ABOVE
+			elseif not side.dir then
+				x, up = (n - (#side.chords + 1) / 2) * width, ABOVE
 			else
-				x = group.dir * (BESIDE_BOTTOM + (n > 1 and face.small:GetWidth() + GAP or 0))
-				up = n > 2 and face.small:GetHeight() + GAP or 0
+				x, up = side.dir * (BESIDE_BOTTOM + (n > 1 and width or 0)), math.max(0, n - 2) * height
 			end
 			for _, bar in ipairs({ face.small, face.bar }) do
 				if compact then CB.Put(bars, bar, 0, 0) else CB.Put(bars, bar, x, y + up, chord) end
@@ -374,12 +363,14 @@ local function buildFace(chord, unit, prefix)
 	return face
 end
 
--- Held: big, Blizzard's lit bar shrunk. Otherwise small.
-local function showFace(face, held, bars)
+-- Held: big, Blizzard's lit bar shrunk. Otherwise small. `lit`: the chord's buttons
+-- under it pressed so far in a way it may go on to (SimpleController.Begun), lit as
+-- Blizzard lights its trigger prompt, with its Show Highlight.
+local function showFace(face, held, bars, lit)
 	-- the chord's buttons under its bar, as Blizzard's trigger prompts are, always; in
 	-- Compact only the held one's, as all sit in one place
 	face.prompt:SetShown(held or not CB.Compact())
-	SimpleController.Glow(face.prompt, held and CB.Highlight())
+	SimpleController.Glow(face.prompt, CB.Highlight() and (held or lit))
 	if held then
 		face.prompt:SetFocused()
 		face.hideBig:Stop()
@@ -402,42 +393,16 @@ local function showFace(face, held, bars)
 	end
 end
 
-local function showShoulder(shoulder, held, bars, faces)
-	for _, chord in ipairs(shoulder.chords) do showFace(faces(chord), chord == held, bars) end
-end
-
-local function show(group, held, bars)
-	if group.held == held then return end
-	local was = group.held
-	group.held = held
-	if held and not was then
-		if group.targeting then C_GamepadTargeting.Disable() end
-		if not CB.Compact() then playAll(group.unfaded) end
-	elseif was and not held then
-		stopAll(group.unfaded)
-	end
-	showShoulder(group, held, bars, function(chord) return chord.face end)
-	if not held and group.targeting and bars[group.targeting]:IsShown() then C_GamepadTargeting.Enable() end
-end
-
--- the chord of `group` held now, of every chord on (`held`): a shoulder's only while
--- its binder has the keys
-local function heldIn(group, held)
-	if not (held and tContains(group.chords, held)) then return nil end
-	if group.binder and not group.binder:GetAttribute("cb-bound") then return nil end
-	return held
-end
-
 -- Blizzard's bind screen and Edit Action Bar hide the bars of play and draw their own:
 -- there ours show greyed beside its copies, for they are edited in our own editor
 -- (Simple Controller's), which a key hands over to.
 local GREYED = 0.5
-local function buildGreyed(edit, groups)
+local function buildGreyed(edit, sides)
 	local unit = edit.PageUnit
 	local box = CB.Mirror(unit)
 	local faces = {}
-	for _, group in ipairs(groups) do
-		for _, chord in ipairs(group.chords) do
+	for _, side in ipairs(sides) do
+		for _, chord in ipairs(side.chords) do
 			local bar = CB.InBox(SimpleController.ActionBar(box), box)
 			for i, button in ipairs(bar.actionButtons) do button:SetAction(chord.first + i - 1) end
 			bar:CollapseActionButtons()
@@ -453,9 +418,23 @@ local function buildGreyed(edit, groups)
 	local placer = CreateFrame("Frame", nil, edit)
 	placer:SetScript("OnUpdate", function()
 		if not placed and unit.actionBars.bottomBar:GetCenter() then
-			placed = place(unit.actionBars, groups, function(chord) return faces[chord] end)
+			placed = place(unit.actionBars, sides, function(chord) return faces[chord] end)
 		end
 	end)
+end
+
+-- Blizzard's prompts on its bars, held invisible while they are on only for the bars to
+-- hear the triggers (CB.Reconcile).
+local function buildFade(bars)
+	local fades = {}
+	for _, bar in pairs(bars) do
+		for _, button in ipairs(bar.actionButtons or {}) do
+			if button.ButtonIcon then fades[#fades + 1] = heldAlpha(button.ButtonIcon, 0) end
+		end
+	end
+	return function()
+		if SimpleControllerBarsDB.hidePrompts then playAll(fades) else stopAll(fades) end
+	end
 end
 
 CB.AtLogin(function()
@@ -465,66 +444,42 @@ CB.AtLogin(function()
 	local pageUnit = GamepadMainActionBarFrame and GamepadMainActionBarFrame.PageUnit
 	if not pageUnit then return end
 	local bars = pageUnit.actionBars
-	local placed = CB.placed
-	-- the groups that take the eight keys: each shoulder with its chords on, and the
-	-- player's own chords
-	local groups, all = {}, {}
-	local pressed = { tag = "P", pressed = true, chords = {} }
-	for _, shoulder in ipairs(SHOULDERS) do
-		shoulder.chords = {}
-		for _, chord in ipairs(CB.CHORDS) do
-			if chord.shoulder == shoulder.tag and placed[chord] then shoulder.chords[#shoulder.chords + 1] = chord end
-		end
-		if #shoulder.chords > 0 then groups[#groups + 1] = shoulder end
-	end
-	for _, row in ipairs(CB.PRESSED) do
-		if placed[row] then pressed.chords[#pressed.chords + 1] = row end
-	end
-	if #pressed.chords > 0 then groups[#groups + 1] = pressed end
-	for _, group in ipairs(groups) do
-		for _, chord in ipairs(group.chords) do
-			chord.first = placed[chord].first
-			all[#all + 1] = chord
-		end
-	end
+	local fade = buildFade(bars)
+	CB.OnRelayout(fade)
 	-- the editor (Simple Controller's) hides our bars of play while it is open, as it
 	-- hides Blizzard's
 	SimpleController.OnEditor(function(open) CB.Mirror(pageUnit):SetAlpha(open and 0 or 1) end)
-	if #groups == 0 then return end
+	local all = {}
+	for _, row in ipairs(CB.BARS) do
+		if CB.placed[row] then
+			row.first = CB.placed[row].first
+			all[#all + 1] = row
+		end
+	end
+	if #all == 0 then return end
 
 	for _, chord in ipairs(all) do
 		if chord.flyout and pageUnit[chord.flyout] then RegisterStateDriver(pageUnit[chord.flyout], "visibility", "hide") end
 		chord.face = buildFace(chord, pageUnit, "SimpleControllerBars")
 		buildWatch(chord)
 	end
-	local keys = SimpleController.ChordKeys(all)
-	local owner = CreateFrame("Frame")
-	for _, group in ipairs(groups) do
-		group.unfaded = {}
-		if group.pressed then
-			buildPressedKeys(group, all, keys, owner)
-		else
-			for _, key in ipairs({ "leftBar", "rightBar", "bottomBar", "stanceBar" }) do
-				group.unfaded[#group.unfaded + 1] = heldAlpha(bars[key], 1)
-			end
-			buildShoulderKeys(group, bars, all, keys)
-		end
-		showShoulder(group, nil, bars, function(chord) return chord.face end)
-	end
+	local order = SimpleController.Order(all)
+	local keeper, fires = buildKeeper(all, order, bars, CreateFrame("Frame"))
+	local sides = bySide(all)
 	local function ours(chord) return chord.face end
-	local function relayout()
-		place(bars, groups, ours)
-		for _, group in ipairs(groups) do showShoulder(group, group.held, bars, ours) end
-	end
-	place(bars, groups, ours)
-	if GamepadActionBarEditFrame then buildGreyed(GamepadActionBarEditFrame, groups) end
-	-- in the editor: each chord's keys, slots and its bars of play, where it is drawn
+	place(bars, sides, ours)
+	if GamepadActionBarEditFrame then buildGreyed(GamepadActionBarEditFrame, sides) end
+	-- in the editor: each bar's keys, order, slots and its bars of play, where it is drawn
 	for _, chord in ipairs(all) do
-		SimpleController.AddBar({ keys = chord.keys, first = chord.first, small = chord.face.small, big = chord.face.bar })
+		SimpleController.AddBar({ keys = chord.keys, order = chord.order, first = chord.first, small = chord.face.small, big = chord.face.bar })
 	end
-	CB.OnRelayout(relayout)
-	local function resync() CB.AfterCombat(function() syncMacros(groups, all) end) end
-	syncMacros(groups, all)
+	local shown = {} -- [chord] = how its face shows now, so each change is played once
+	CB.OnRelayout(function()
+		place(bars, sides, ours)
+		shown = {}
+	end)
+	local function resync() CB.AfterCombat(function() syncMacros(fires, all) end) end
+	syncMacros(fires, all)
 	local events = CreateFrame("Frame")
 	for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "ACTIONBAR_SLOT_CHANGED", "UPDATE_MACROS" }) do
 		events:RegisterEvent(event)
@@ -534,30 +489,58 @@ CB.AtLogin(function()
 		if event ~= "EDIT_MODE_LAYOUTS_UPDATED" then resync() end
 	end)
 
-	-- Compact: Blizzard's bars of play held invisible while a chord of ours is held (each
+	-- the buttons held as the keeper reads them, read every frame
+	local at = {}
+	for k, key in ipairs(order.keys) do at[key] = k end
+	local function isDown(state)
+		return function(key)
+			local k = at[key]
+			if order.kinds:sub(k, k) == "o" then return keeper:GetAttribute("cb-held" .. k) and true or false end
+			local index = indexOf(key)
+			return (state and index and state.buttons[index]) or (TARGETING[key] and bars[TARGETING[key]]:IsShown()) or false
+		end
+	end
+	-- with a shoulder's chord held: no targeting, and none of the fade Blizzard gives the
+	-- other bars during it; in Compact, Blizzard's bars of play held invisible (each
 	-- trigger prompt of theirs is inside its bar, so goes with it)
-	local gone, hidden = {}, false
+	local unfaded, gone = {}, {}
+	for _, key in ipairs({ "leftBar", "rightBar", "bottomBar", "stanceBar" }) do unfaded[#unfaded + 1] = heldAlpha(bars[key], 1) end
 	for _, key in ipairs({ "topBar", "possessBar", "leftBar", "rightBar", "bottomBar", "stanceBar" }) do
 		if bars[key] then gone[#gone + 1] = heldAlpha(bars[key], 0) end
 	end
-	local compact = CB.Compact()
+	local held
+	local function hold(now)
+		local was = held
+		held = now
+		if now and hasShoulder(now) then C_GamepadTargeting.Disable() end
+		if now and hasShoulder(now) and not CB.Compact() then playAll(unfaded) else stopAll(unfaded) end
+		if CB.Compact() and now then playAll(gone) else stopAll(gone) end
+		if was and hasShoulder(was) and not (now and hasShoulder(now)) then
+			for key, bar in pairs(TARGETING) do
+				if tContains(was.keys, key) and bars[bar]:IsShown() then C_GamepadTargeting.Enable() end
+			end
+		end
+	end
+	-- Blizzard's settings change only in Edit Mode, out of a fight: read, never hooked
+	local mode = CB.Mode()
 	local driver = CreateFrame("Frame")
 	driver:SetScript("OnUpdate", function()
-		local held = SimpleController.Exact(all, padDown())
-		local any = false
-		for _, group in ipairs(groups) do
-			show(group, heldIn(group, held), bars)
-			any = any or group.held ~= nil
-		end
-		-- Blizzard's setting changes only in Edit Mode, out of a fight: read, never hooked
-		if CB.Compact() ~= compact then
-			compact = CB.Compact()
+		if CB.Mode() ~= mode then
+			mode = CB.Mode()
+			CB.AfterCombat(function() keeper:SetAttribute("cb-mode", mode) end)
 			CB.Relayout()
 		end
-		local hide = compact and any
-		if hide ~= hidden then
-			hidden = hide
-			if hide then playAll(gone) else stopAll(gone) end
+		local now, seq = SimpleController.Pressed(order, keeper:GetAttribute("cb-seq") or "", isDown(C_GamePad.GetDeviceMappedState()), mode)
+		if not keeper:GetAttribute("cb-bound") then now = nil end
+		if now ~= held then hold(now) end
+		for n, chord in ipairs(all) do
+			local lit = SimpleController.Begun(order, n, seq)
+			local look = chord == now and "held" or ""
+			for i = 1, #chord.keys do look = look .. (lit[i] and i or "") end
+			if shown[chord] ~= look then
+				shown[chord] = look
+				showFace(chord.face, chord == now, bars, next(lit) and lit or false)
+			end
 		end
 	end)
 end)

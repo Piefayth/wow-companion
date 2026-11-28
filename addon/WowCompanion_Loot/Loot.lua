@@ -26,6 +26,11 @@
 --                  z = { [uiMapID] = { [kind] = tally } },
 --                  p = spots of its kills, l = time of the last kill }
 --                  kinds: loot, skin, herb, mine, pick
+--                  w = { [item name] = corpses opened or found empty while a
+--                  quest in the log still needed that item },
+--                  q = { [item name] = items + id }: a quest item while one
+--                  needed it, kept out of the corpse tally (without one, an
+--                  ordinary drop)
 --                  a skin, herb or mine tally also keeps r = { [rank] = tally },
 --                  by the Bountiful Harvest rank in effect (0 when not taken);
 --                  what its n has beyond them was gathered before 2026-11-26
@@ -153,6 +158,50 @@ local function tally(rec, e)
 	addItems(rec.i, e.items)
 end
 
+-- items an unfinished objective of a quest in the log asks for, by name ("2/4
+-- Name" or "Name: 2/4"): the game names them only in the objective's text
+local needed
+local function wanted()
+	if needed then return needed end
+	needed = {}
+	for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
+		local q = C_QuestLog.GetInfo(i)
+		if q and not q.isHeader and q.questID then
+			for _, o in ipairs(C_QuestLog.GetQuestObjectives(q.questID) or {}) do
+				local name = o.type == "item" and not o.finished and o.text
+					and (o.text:match("^%d+/%d+ (.+)$") or o.text:match("^(.-): %d+/%d+$"))
+				if name then needed[name] = true end
+			end
+		end
+	end
+	return needed
+end
+
+-- one more corpse of m seen while each needed item could drop
+local function chance(m)
+	m.w = m.w or {}
+	for name in pairs(wanted()) do m.w[name] = (m.w[name] or 0) + 1 end
+end
+
+-- a quest item a quest needs now leaves the corpse's tally for m.q
+local function questDrops(m, e)
+	local need, rest = wanted(), {}
+	for id, q in pairs(e.items) do
+		local name = e.names[id]
+		local class = select(6, C_Item.GetItemInfoInstant(id))
+		if class == Enum.ItemClass.Questitem and name and need[name] then
+			m.q = m.q or {}
+			local r = m.q[name]
+			if not r then r = { id = id, n = 0, q = 0, h = {} } m.q[name] = r end
+			r.n, r.q = r.n + 1, r.q + q
+			r.h[q] = (r.h[q] or 0) + 1
+		else
+			rest[id] = q
+		end
+	end
+	e.items = rest
+end
+
 local function sub(parent, key)
 	local rec = parent[key]
 	if not rec then rec = { n = 0, c = 0, i = {} } parent[key] = rec end
@@ -241,7 +290,7 @@ local function settle(guid, p)
 	if p.denied == nil or seen(guid, "loot") then return end
 	mark(guid, "loot")
 	local m = mob(p.id)
-	if p.denied then m.t = (m.t or 0) + 1 else m.e = m.e + 1 end
+	if p.denied then m.t = (m.t or 0) + 1 else m.e = m.e + 1 chance(m) end
 end
 
 local function onKill(attacker, target)
@@ -308,10 +357,11 @@ local function read()
 	local per, coin = {}, 0
 	for slot = 1, count do
 		local slotType = GetLootSlotType(slot)
-		local itemID
+		local itemID, itemName
 		if slotType == Enum.LootSlotType.Item then
 			local link = clean(GetLootSlotLink(slot))
 			itemID = link and C_Item.GetItemInfoInstant(link)
+			itemName = link and link:match("|h%[(.-)%]|h")
 		end
 		if itemID or slotType == Enum.LootSlotType.Money then
 			local sources = { GetLootSourceInfo(slot) }
@@ -319,9 +369,10 @@ local function read()
 				local guid, q = clean(sources[j]), clean(sources[j + 1])
 				if guid then
 					local e = per[guid]
-					if not e then e = { items = {}, copper = 0 } per[guid] = e end
+					if not e then e = { items = {}, names = {}, copper = 0 } per[guid] = e end
 					if itemID then
 						e.items[itemID] = (e.items[itemID] or 0) + (q or 1)
+						e.names[itemID] = itemName
 					elseif q then
 						e.copper = e.copper + q
 						coin = coin + q
@@ -348,6 +399,7 @@ local function read()
 				if what == "npc" then
 					local m = mob(id)
 					m.name = m.name or nameOf(guid)
+					if kind == "loot" then questDrops(m, e) chance(m) end
 					m.z = m.z or {}
 					m.z[map] = m.z[map] or {}
 					gathered(sub(m.z[map], kind), e, rank)
@@ -491,6 +543,7 @@ f:RegisterEvent("LOOT_CLOSED")
 f:RegisterEvent("ITEM_LOCK_CHANGED")
 f:RegisterEvent("BAG_UPDATE_DELAYED")
 f:RegisterEvent("PLAYER_LOGOUT")
+f:RegisterEvent("QUEST_LOG_UPDATE")
 f:RegisterEvent("PLAYER_MONEY")
 f:RegisterEvent("PLAYER_TARGET_CHANGED")
 f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
@@ -548,6 +601,8 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 		sighted("softenemy")
 	elseif event == "PLAYER_SOFT_INTERACT_CHANGED" then
 		sighted("softinteract")
+	elseif event == "QUEST_LOG_UPDATE" then
+		needed = nil
 	elseif event == "PLAYER_LOGOUT" then
 		prune()
 	end
@@ -593,6 +648,10 @@ function WowCompanion_LootText(npcID)
 		local line = ("npc %d %s | kills %d opened %d empty %d tagged %d copper %d | maps %s | %s"):format(
 			id, m.name or "?", m.k, m.n, m.e, m.t or 0, m.c, table.concat(maps, ","), items(m.i))
 		for kind, g in pairs(m.g) do line = line .. (" | %s %s"):format(kind, record(g)) end
+		for name, of in pairs(m.w or {}) do
+			local r = m.q and m.q[name]
+			line = line .. (" | quest %s: %d of %d needed corpses"):format(r and (r.id .. " q" .. r.q) or name, r and r.n or 0, of)
+		end
 		lines[#lines + 1] = line
 		if npcID then
 			for map, kinds in pairs(m.z or {}) do

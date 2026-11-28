@@ -1,9 +1,9 @@
 -- Simple Controller: the core the suite's bar addons share. It holds the one editor
 -- (Editor.lua: Blizzard's bind screen and Edit Action Bars, extended), which addons
 -- extend through the global SimpleController:
---   AddBar{ keys, first, small, big }  a bar of eight slots from `first`, picked in the
---       editor by `keys` held (shoulders and triggers), drawn where `small` and `big`
---       (its frames of play, at rest and grown) are
+--   AddBar{ keys, order, first, small, big }  a bar of eight slots from `first`, picked in
+--       the editor by `keys` held (in their order, by `order`: Keys.lua), drawn where
+--       `small` and `big` (its frames of play, at rest and grown) are
 --   AddExtras{ first, bar, keys = fn, copy = fn(parent) }  buttons each on its own key
 --       (keys() gives them by index), their row of play `bar`, a copy of it for the editor
 --   OnEditor(fn(open))  the editor opening and closing (its owner hides its bars of play)
@@ -22,7 +22,7 @@
 --   EditHolding({ func, params } | nil)  the editor opened in Edit Action Bars, holding
 --       what func(params) puts on the cursor, or nothing
 --   Prompt(parent, keys)  the buttons that pick a bar, as a frame to put under it
---   Glow(prompt, on)  its buttons' glow, as Blizzard's active bar shows its triggers'
+--   Glow(prompt, lit)  its buttons' glow (all, or some), as Blizzard's active bar shows its triggers'
 -- Alone, with nothing using it, it says so at login.
 local _, SC = ...
 
@@ -39,7 +39,7 @@ local GLOW_TOP = {
 	PADRTRIGGER = { Generic = "gamepad-actionbar-fx-triggerR-top", Letters = "gamepad-actionbar-fx-triggerR-top",
 		Shapes = "gamepad-actionbar-fx-triggerR-top-ps", Reverse = "gamepad-actionbar-fx-triggerR-top-switch" },
 }
-local glows = {} -- prompt -> { lit, each button's pieces }
+local glows = {} -- prompt -> each button's pieces, each lit or not
 
 local function fade(group, texture, from, to, duration)
 	local alpha = group:CreateAnimation("Alpha")
@@ -80,7 +80,7 @@ local function buildGlow(icon, key)
 	fade(behind.stop, behind.texture, 0.2, 0, 0.33)
 	behind.stop:SetScript("OnFinished", function() behind:Hide() end)
 	behind:Hide()
-	return { key = key, icon = icon, top = top, behind = behind }
+	return { key = key, icon = icon, top = top, behind = behind, lit = false }
 end
 
 -- The flash's picture now: the trigger's by icon set, else the icon's own lit one.
@@ -90,28 +90,32 @@ local function flashAtlas(piece)
 	return piece.icon.ActiveTexture:GetAtlas()
 end
 
--- Lights or dims `prompt`'s glows (a prompt of names: nothing).
-function SC.Glow(prompt, on)
+-- Lights or dims `prompt`'s glows (a prompt of names: nothing): `lit` true or false for
+-- every button, or a set of them by place ({ [1] = true }).
+function SC.Glow(prompt, lit)
 	local glow = glows[prompt]
-	if not glow or glow.lit == on then return end
-	glow.lit = on
-	for _, piece in ipairs(glow) do
-		local top, behind = piece.top, piece.behind
-		if on then
-			behind.stop:Stop()
-			-- under the bars' buttons, as Blizzard's is (its frame level 1)
-			behind:SetFrameLevel(1)
-			behind:Show()
-			behind.start:Play()
-			if top.texture:SetAtlas(flashAtlas(piece) or "") then
-				top:Show()
-				top.start:Play()
+	if not glow then return end
+	for i, piece in ipairs(glow) do
+		local on = lit == true or (type(lit) == "table" and lit[i] == true)
+		if piece.lit ~= on then
+			piece.lit = on
+			local top, behind = piece.top, piece.behind
+			if on then
+				behind.stop:Stop()
+				-- under the bars' buttons, as Blizzard's is (its frame level 1)
+				behind:SetFrameLevel(1)
+				behind:Show()
+				behind.start:Play()
+				if top.texture:SetAtlas(flashAtlas(piece) or "") then
+					top:Show()
+					top.start:Play()
+				end
+			else
+				top.start:Stop()
+				top:Hide()
+				behind.start:Stop()
+				behind.stop:Play()
 			end
-		else
-			top.start:Stop()
-			top:Hide()
-			behind.start:Stop()
-			behind.stop:Play()
 		end
 	end
 end
@@ -128,7 +132,7 @@ function SC.Prompt(parent, keys)
 	for _, key in ipairs(keys) do all = all and pictured(key) end
 	if all then
 		local prompt = CreateFrame("Frame", nil, parent, PROMPTS[#keys])
-		local glow = { lit = false }
+		local glow = {}
 		for i, key in ipairs(keys) do
 			prompt:SetPromptInputIconKey(i, key)
 			glow[i] = buildGlow(prompt.InputIcons[i], key)
@@ -156,6 +160,18 @@ function SC.AddBar(bar) SC.bars[#SC.bars + 1] = bar end
 function SC.AddExtras(extras) SC.extras = extras end
 function SC.OnEditor(fn) SC.onEditor[#SC.onEditor + 1] = fn end
 function SC.AddTargetAction(action) SC.targetActions[#SC.targetActions + 1] = action end
+
+-- some loaded addon lists the core among its dependencies, as the AddOns list reads them
+function SC.Needed()
+	for i = 1, C_AddOns.GetNumAddOns() do
+		if C_AddOns.IsAddOnLoaded(i) then
+			for _, dep in ipairs({ C_AddOns.GetAddOnDependencies(i) }) do
+				if dep == "SimpleController" then return true end
+			end
+		end
+	end
+	return false
+end
 
 -- something extends the editor
 function SC.Used()
@@ -187,8 +203,8 @@ events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_ENTERING_WORLD" then
 		-- once a UI session, at a login or a reload alike
 		events:UnregisterEvent("PLAYER_ENTERING_WORLD")
-		if not SC.Used() then
-			return SC.Say("Simple Controller does nothing on its own: Simple Controller: Bars or Wheels uses it.")
+		if not SC.Needed() then
+			return SC.Say("Simple Controller does nothing on its own: the suite's other addons (Bars, Wheels, Bags, Keyboard) use it.")
 		end
 		-- the editor's copies made under the loading screen: made at its first opening,
 		-- they cost a frame you could feel

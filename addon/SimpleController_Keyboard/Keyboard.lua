@@ -10,11 +10,11 @@
 -- Show and Hide of a plain frame are not, so it is enabled once and only shown.
 -- Sticks are not buttons and stay the player's.
 --
--- The Links row's keys open a flyout of links (Links.lua): those seen in chat
--- (ChatLinks.lua), what is worn and carried, quests, professions; the row under it,
--- of names (People.lua; letters typed first narrow the names to those) and phrases
--- (Phrases.lua). What is picked goes into the line
--- with a space before it, and Delete takes a link out whole.
+-- R2 held shows the shortcuts on the d-pad and face buttons; one pressed opens its
+-- flyout (Links.lua): links seen in chat (ChatLinks.lua), what is worn and carried,
+-- quests, professions, names (People.lua), phrases (Phrases.lua), and for the chat box
+-- its channels and commands. What is picked goes into the line with a space before
+-- it (a channel or command at its start), and Delete takes a link out whole.
 --
 -- Each key writes into the box. Boxes it must not
 -- write into: one Blizzard forbids to addons, or protects (itself or a frame it is in),
@@ -51,6 +51,11 @@ local REPEAT_FIRST, REPEAT_NEXT, CLEAR_AFTER = 0.3, 0.09, 0.6
 local MOVES = { PADDLEFT = { 0, -1 }, PADDRIGHT = { 0, 1 }, PADDUP = { -1, 0 }, PADDDOWN = { 1, 0 } }
 -- Done is circle, which closes the keyboard; R1 and L1 take the suggestions (Words.lua)
 local HOTKEYS = { Shift = "PADLTRIGGER", Space = "PAD4", Delete = "PAD3" }
+local SHORTCUT = "PADRTRIGGER"
+-- in the order they are drawn: the d-pad's, then the face buttons'
+local SHORTCUTS = { { "PADDLEFT", "Channel" }, { "PADDUP", "Names" }, { "PADDRIGHT", "Phrases" }, { "PADDDOWN", "Chat" },
+	{ "PAD3", "Items" }, { "PAD4", "Quests" }, { "PAD2", "Professions" }, { "PAD1", "Commands" } }
+local CHAT_ONLY = { Channel = true, Commands = true }
 -- the modifier names a gamepad binding is written with, and the setting naming the
 -- button that is each
 local EMULATED = { SHIFT = "GamePadEmulateShift", CTRL = "GamePadEmulateCtrl", ALT = "GamePadEmulateAlt" }
@@ -59,7 +64,7 @@ local frame, target, text, shifted, symbols, wrote
 local own -- "search" or "buy": a box the keyboard does the job of, never writing into it
 local quote -- { id, n, total, bought } while a buy is priced, or confirmed and unanswered
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
-local linkKeys = {} -- off for the auction boxes, which take no links, names or phrases
+local layer, shortcutHint -- the shortcuts shown while R2 is held; off for the auction boxes
 local hotkeyed = {} -- pad button -> the key it presses
 local SUGGEST = { "PADRSHOULDER", "PADLSHOULDER" } -- the best, the next
 local suggested, suggestions = {}, {}
@@ -141,6 +146,7 @@ end
 local function close()
 	letGo()
 	KB.CloseLinks()
+	if layer then layer:Hide() end
 	held, own = nil, nil
 	catcher:Hide()
 	frame:Hide()
@@ -291,6 +297,28 @@ local function take(i)
 	edit(new)
 end
 
+-- a flyout's pick: a channel or command goes at the line's start, anything else at
+-- its end; either takes the place of the word that narrowed the list
+local function picked(entry, replaces)
+	if not entry.prefix then return insert(entry.put, replaces) end
+	local line = text:sub(1, #text - replaces):gsub("^%s+", "")
+	if #entry.prefix + #line > limit() then
+		say("That would make the line too long.")
+		return
+	end
+	KB.CloseLinks()
+	edit(entry.prefix .. line)
+end
+
+local function shortcut(kind)
+	layer:Hide()
+	if CHAT_ONLY[kind] and target ~= chatBox() then
+		say(kind .. " are for the chat box.")
+		return
+	end
+	KB.OpenLinks(kind, frame, picked, text:match("[%w']*$"))
+end
+
 -- one character, or a whole link at the line's end (|c..|H..|h[..]|h|r): a typed
 -- pipe is doubled, so a link's codes are the single ones
 local function deleteOne()
@@ -347,7 +375,13 @@ local function startCatching()
 	catcher:SetScript("OnGamePadButtonDown", function(_, key)
 		local bound = boundButtons()
 		if bound and tContains(bound, key) then return end -- the key's own press, read from the pad
-		if KB.LinksOpen() then
+		if key == SHORTCUT then
+			if not own then layer:Show() end
+		elseif layer:IsShown() then
+			for _, s in ipairs(SHORTCUTS) do
+				if s[1] == key then shortcut(s[2]) end
+			end
+		elseif KB.LinksOpen() then
 			KB.LinksKey(key, MOVES[key])
 		elseif key == "PAD1" then
 			grid[row][col]:Click()
@@ -365,6 +399,7 @@ local function startCatching()
 	end)
 	catcher:SetScript("OnGamePadButtonUp", function(_, key)
 		if key == held then held = nil end
+		if key == SHORTCUT then layer:Hide() end
 	end)
 	catcher:SetPropagateKeyboardInput(false)
 	catcher:EnableGamePadButton(true)
@@ -394,7 +429,7 @@ end)
 local function build()
 	frame = CreateFrame("Frame", "SimpleControllerKeyboardFrame", UIParent)
 	local width = PITCH_X * 10 + 44
-	frame:SetSize(width, PITCH_Y * 8 + 56)
+	frame:SetSize(width, PITCH_Y * 6 + 76)
 	frame:SetFrameStrata("FULLSCREEN_DIALOG")
 	frame:SetClampedToScreen(true)
 	frame:Hide()
@@ -463,24 +498,25 @@ local function build()
 	wide("Space", 5, 2, function() press(" ") end)
 	wide("Delete", 7, 2, deleteOne)
 	doneKey = wide("Done", 9, 2, done)
-	y = y - PITCH_Y
-	local links = {}
-	grid[#ROWS + 2] = links
-	local function flyouts(cells, kinds)
-		for _, kind in ipairs(kinds) do
-			local name, first, wide = unpack(kind)
-			local b = key(name, left + PITCH_X * (first - 1), y, PITCH_X * wide - 6, function()
-				if not own then KB.OpenLinks(name, frame, insert, text:match("[%w']*$")) end
-			end)
-			for i = first, first + wide - 1 do cells[i] = b end
-			linkKeys[#linkKeys + 1] = b
-		end
+	-- under the keys, what R2 does; while it is held, the shortcuts over the keys
+	shortcutHint = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	shortcutHint:SetPoint("TOPLEFT", left, y - PITCH_Y + 2)
+	shortcutHint:SetText(glyph(SHORTCUT) .. " Shortcuts")
+	layer = CreateFrame("Frame", nil, frame)
+	layer:SetPoint("TOPLEFT", 8, -8)
+	layer:SetPoint("BOTTOMRIGHT", -8, 8)
+	layer:SetFrameLevel(frame:GetFrameLevel() + 20)
+	layer:EnableMouse(true)
+	layer:Hide()
+	KB.Dialog(layer)
+	local cellW = PITCH_X * 5 - 6
+	for i, s in ipairs(SHORTCUTS) do
+		local b = KB.Button(layer)
+		b:SetSize(cellW, KEY_H + 8)
+		b:SetText(glyph(s[1]) .. " " .. s[2])
+		local column, line = math.floor((i - 1) / 4), (i - 1) % 4
+		b:SetPoint("TOPLEFT", frame, "TOPLEFT", left + column * PITCH_X * 5, -32 - line * (KEY_H + 18))
 	end
-	flyouts(links, { { "Chat", 1, 2 }, { "Items", 3, 2 }, { "Quests", 5, 3 }, { "Professions", 8, 3 } })
-	y = y - PITCH_Y
-	local said = {}
-	grid[#ROWS + 3] = said
-	flyouts(said, { { "Names", 1, 5 }, { "Phrases", 6, 5 } })
 end
 
 -- `said`: words already in the line, with the highlight on Done (Search)
@@ -527,7 +563,7 @@ local function open(box, said)
 		words:SetPoint("BOTTOM", frame, "TOP", 0, GAP)
 	end
 	words:SetShown(isAuction)
-	for _, b in ipairs(linkKeys) do b:SetEnabled(not isAuction) end
+	shortcutHint:SetShown(not isAuction)
 	frame:Show()
 	catcher:Show()
 end

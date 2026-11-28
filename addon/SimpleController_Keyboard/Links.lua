@@ -1,8 +1,10 @@
--- The keyboard's Links and Words keys: each opens a flyout beside the keyboard holding
--- everything of its kind at once (no paging): Chat (links seen in chat, newest first,
--- with who posted them), Items (what is worn, then the bags), Quests (the quest log),
--- Professions, Names (People.lua) and Phrases (Phrases.lua). The d-pad moves over it,
--- cross puts it in the line, circle closes it; the keyboard stays open either way.
+-- The keyboard's shortcuts (R2 held, then a d-pad or face button): each opens a flyout
+-- beside the keyboard holding everything of its kind at once (no paging): Chat (links
+-- seen in chat, newest first, with who posted them), Items (what is worn, then the
+-- bags), Quests (the quest log), Professions, Names (People.lua), Phrases (Phrases.lua),
+-- Channel (where the chat line goes) and Commands. The word being written narrows it,
+-- and what is picked most comes first. The d-pad moves over it, cross puts it in the
+-- line, circle closes it; the keyboard stays open either way.
 --
 -- A link is text with escape codes; written into the chat box it is sent as a link
 -- (measured 2026-11-27). A profession's link is built from the character, the
@@ -73,18 +75,10 @@ local function chat()
 	return list
 end
 
--- `typed`, the word being written: only the names with a part that starts so, and
--- the pick takes that word's place
-local function names(typed)
-	local list, low = {}, (typed or ""):lower()
+local function names()
+	local list = {}
 	for _, p in ipairs(KB.People()) do
-		local match = low == ""
-		for part in p.name:gmatch("[^%s%-]+") do
-			if part:lower():sub(1, #low) == low then match = true end
-		end
-		if match then
-			list[#list + 1] = { put = p.name, replaces = #low, name = ("%s  |cff9d9d9d%s|r"):format(p.name, p.from) }
-		end
+		list[#list + 1] = { put = p.name, name = ("%s  |cff9d9d9d%s|r"):format(p.name, p.from), match = p.name }
 	end
 	return list
 end
@@ -95,8 +89,87 @@ local function phrases()
 	return list
 end
 
-local KINDS = { Chat = chat, Items = items, Quests = quests, Professions = professions, Names = names, Phrases = phrases }
-local EMPTY = { Chat = "No links seen in chat yet.", Names = "Nobody by that name: no alt, and nobody online." }
+-- where the line goes: what the chat box can send to now; a pick puts its command at
+-- the line's start, which the chat box takes out as it switches (Keyboard.lua's edit)
+local function channels()
+	local list = {}
+	local function add(name, prefix) list[#list + 1] = { put = prefix, prefix = prefix, name = name } end
+	add("Say", "/s ")
+	add("Yell", "/y ")
+	if IsInGroup(LE_PARTY_CATEGORY_HOME) then add("Party", "/p ") end
+	if IsInRaid(LE_PARTY_CATEGORY_HOME) then add("Raid", "/raid ") end
+	if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then add("Instance", "/i ") end
+	if IsInGuild() then add("Guild", "/g ") end
+	for i = 1, Constants.ChatFrameConstants.MaxChatChannels do
+		local id, name = GetChannelName(i)
+		if id and id > 0 and name then add(("%d. %s"):format(id, (name:gsub("%s*%-.*$", ""))), ("/%d "):format(id)) end
+	end
+	if ChatFrameUtil and ChatFrameUtil.GetLastTellTarget and ChatFrameUtil.GetLastTellTarget() then add("Reply", "/r ") end
+	for _, p in ipairs(KB.People()) do
+		if p.from == "whispers" then add("Whisper " .. p.name, "/w " .. p.name .. " ") end
+	end
+	return list
+end
+
+-- commands a line can start with, the player sending it; none of the game's secure
+-- ones (/cast, /target...), which our text in the box must never reach
+local COMMANDS = { "/roll", "/who", "/invite", "/afk", "/dnd", "/played", "/wave", "/hello", "/bye", "/thank",
+	"/bow", "/cheer", "/laugh", "/dance", "/salute", "/sit" }
+local function commands()
+	local list = {}
+	for _, c in ipairs(COMMANDS) do list[#list + 1] = { put = c .. " ", prefix = c .. " ", name = c } end
+	return list
+end
+
+local KINDS = { Chat = chat, Items = items, Quests = quests, Professions = professions, Names = names,
+	Phrases = phrases, Channel = channels, Commands = commands }
+local EMPTY = { Chat = "No links seen in chat yet.", Names = "Nobody: no alt, and nobody online." }
+
+-- the words an entry is found by: its name, else a link's [Name]
+local function words(entry)
+	return (entry.match or entry.name or entry.put:match("|h%[(.-)%]|h") or entry.put):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+end
+
+-- only the entries with a word starting with `typed`
+local function narrow(list, typed)
+	if typed == "" then return list end
+	local low, out = typed:lower(), {}
+	for _, entry in ipairs(list) do
+		for part in words(entry):gmatch("[^%s%-/%.%[%]]+") do
+			if part:lower():sub(1, #low) == low then
+				out[#out + 1] = entry
+				break
+			end
+		end
+	end
+	return out
+end
+
+-- what the player picked in each kind, counted through reloads: the most picked first,
+-- on a row of their own; the rest in the list's own order
+local function picks(kind)
+	SimpleControllerKeyboardDB = SimpleControllerKeyboardDB or {}
+	local db = SimpleControllerKeyboardDB
+	db.picks = db.picks or {}
+	db.picks[kind] = db.picks[kind] or {}
+	return db.picks[kind]
+end
+local function favouritesFirst(kind, list)
+	local counts, top, rest = picks(kind), {}, {}
+	for i, entry in ipairs(list) do
+		local n = counts[entry.put]
+		if n then top[#top + 1] = { entry = entry, n = n, i = i } else rest[#rest + 1] = entry end
+	end
+	if #top == 0 then return list end
+	table.sort(top, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.i < b.i end)
+	local out = {}
+	for _, t in ipairs(top) do out[#out + 1] = t.entry end
+	for i, entry in ipairs(rest) do
+		if i == 1 then entry.newRow = true end
+		out[#out + 1] = entry
+	end
+	return out
+end
 
 local function light()
 	local cell = grid[row] and grid[row][col]
@@ -160,15 +233,18 @@ local function close()
 	pick = nil
 end
 
--- `kind` a key of KINDS, by the keyboard `beside`; `onPick(text, replaces)` on cross;
--- `typed` the word being written, which Names narrows to
+-- `kind` a key of KINDS, by the keyboard `beside`; `onPick(entry, replaces)` on cross;
+-- `typed` the word being written: the list narrows to it, and a pick takes its place
 function KB.OpenLinks(kind, beside, onPick, typed)
 	if not panel then build() end
-	local list = KINDS[kind](typed)
+	typed = typed or ""
+	local list = narrow(KINDS[kind](), typed)
 	if #list == 0 then
-		SimpleController.Say(EMPTY[kind] or ("No %s to link."):format(kind:lower()), "Keyboard")
+		SimpleController.Say(typed ~= "" and ("Nothing in %s starts with \"%s\"."):format(kind, typed)
+			or EMPTY[kind] or ("No %s to link."):format(kind:lower()), "Keyboard")
 		return
 	end
+	list = favouritesFirst(kind, list)
 	for _, pool in pairs(cells) do for _, c in ipairs(pool) do c:Hide() end end
 	if lit then lit:SetLit(false) end
 	lit, grid, row, col, pick = nil, {}, 1, 1, onPick
@@ -185,7 +261,12 @@ function KB.OpenLinks(kind, beside, onPick, typed)
 		cell:Fill(entry)
 		cell:ClearAllPoints()
 		cell:SetPoint("TOPLEFT", 22 + (c - 1) * w, -44 - (r - 1) * h)
-		cell:SetScript("OnClick", function() if pick then pick(entry.put, entry.replaces) end end)
+		cell:SetScript("OnClick", function()
+			if not pick then return end
+			local counts = picks(kind)
+			counts[entry.put] = (counts[entry.put] or 0) + 1
+			pick(entry, #typed)
+		end)
 		cell:Show()
 		grid[r] = grid[r] or {}
 		grid[r][c] = cell

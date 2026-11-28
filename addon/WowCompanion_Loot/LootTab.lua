@@ -39,7 +39,7 @@ end
 local function dropRows(drops, of)
 	local out = {}
 	for _, d in ipairs(drops) do
-		out[#out + 1] = itemRow(d.id, ("%d of %d"):format(d.n, of), D.Money(d.worth))
+		out[#out + 1] = itemRow(d.id, ("%d of %d"):format(d.n, d.of or of), D.Money(d.worth))
 	end
 	return out
 end

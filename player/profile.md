@@ -77,6 +77,8 @@ none of this. When the player states a new preference or changes one, write it h
   reload key, every answer whose change needs a /reload ends with a `reload`
   step (the Reload button), in every conversation. `look` alone is not enough:
   only Main's look offers a button.
+- **No Reload while a test needs the session** (2026-11-28): when they are asked to do
+  something before reloading (a recorder catching a clam), no Reload is offered.
 - **Nothing of ours opens itself** (2026-11-10). The Companion window opens only
   when they ask (minus tap, `/wc log`); news goes to the board/toast. No data cards
   left on screen: the data strip shows only for the moment of the shot.
@@ -101,6 +103,10 @@ none of this. When the player states a new preference or changes one, write it h
   feature should feel before building it, and never add pad bindings (d-pad,
   face buttons) to a window or feature unasked. Chat mode lasts one minus hold,
   never longer.
+- **No solution may need a global key binding** (2026-11-28): nothing we build
+  or propose is acceptable if it needs a button given over to it everywhere
+  (a pad button bound to Blizzard's Open Chat was proposed for the chat box).
+  Keys that a window of ours takes only while it has focus are not global.
 - **Never bind the sticks** (2026-11-14): moving and the camera always stay
   the player's, whatever of ours is open or focused. A window that takes the
   pad takes what Blizzard's focused windows take (d-pad, face buttons), no more,
@@ -119,6 +125,9 @@ none of this. When the player states a new preference or changes one, write it h
   ever. When the game seems to forbid it, research harder before calling
   anything impossible.
 
+- **A fight is never a reason to stall** (2026-11-28): when a read or step must
+  wait out combat, queue it to run when the fight ends and finish the job then.
+  Don't answer with "you're in a fight, I can't look yet".
 - **Dungeon prerequisites come as an ordered route** (2026-11-27): asked about a
   dungeon's prerequisites (attunements, keys, quest chains), give the order to do
   them in, with each step's requirements and anything that must be done outside

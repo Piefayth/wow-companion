@@ -885,3 +885,46 @@ with focus back on it. The controller's own circle failed: SmartNavigation's
 `AttemptClose` clicks `activeFrame.CloseButton`, our Lua field, so the click ran
 as ours and the secure hide was refused ("Interface action failed"); circle
 bound by the wrap to the close button closed it cleanly.
+
+**A protected bag window in a fight** (2026-11-27, a trial since removed). Blizzard's
+combined bags bind the face and menu buttons again on every cursor move (their
+footer), so triangle could never be only ours there, and the focus button in
+them enters the hidden search box (bags <-> search, never gameplay; their
+spellbook, talents and professions do the same), which also left L1/R1 targeting
+refused (`IsOnlyCoreBindingSetActive`). A window of ours on
+`GamepadBaseDialogTemplate, SecureHandlerStateTemplate`, shown by a `[combat]`
+state driver while the bags were open, with one `SecureActionButtonTemplate`
+cell per bag slot (`type=item`, `item="bag slot"`) whose wrapped OnEnter bound
+cross to the cell, triangle to an insecure menu button and circle to a secure
+close: in a fight the focus button went to gameplay and back, triangle opened
+only our menu, cross used the item. From insecure code in a fight, picking an
+item up worked but putting it down (a move, a split) was blocked, and
+`UseContainerItem` was blocked. The player wants use on square, as Blizzard's bags.
+Trial 2 (the same night): the slots were Blizzard's `ContainerFrameItemButtonTemplate`
+made protected (`, SecureFrameTemplate`), each under a protected frame per bag whose
+`SetID` is the bag (never the `bagid` attribute: its handler stores the value from
+our call), keys bound by the wrapped OnEnter with `control:SetBindingClick(true, key,
+name, "LeftButton"/"RightButton")`. In a fight square used, cross picked up, put down
+and swapped, a split from our menu (`C_Container.SplitContainerItem`) landed by
+cross, and the focus button went to gameplay and back (the player: "that all works").
+
+Trial 3 (2026-11-28, removed): the window made a child of `ContainerFrameCombinedBags`
+(ignoring its alpha) showed and hid with theirs, in a fight too, and their frame became
+protected. But the focus went to ours and, 0.3 s later, to theirs, every time, in and out
+of a fight: their footer then held the focus button (bags and search, never gameplay) and
+the controller never reached our window. Riding on their frame brings their focus with it;
+the window has to open on its own.
+
+Trial 4 (2026-11-28, the same night): Blizzard's own bag path opening our window. A
+protected child of `ContainerFrameCombinedBags` (SecureHandlerShowHideTemplate) arms a
+secure clock in its `_onshow` (a state driver's 0.2 s set-back, as the talk button's);
+the set-back shows our protected window after the manager has focused theirs
+(`ContainerFrame.OpenBag` → `FrameShown`), so ours, shown last, keeps the focus, in and
+out of a fight (log: focus ours at 0 and 0.3 s). Use, pick up, put down, split from
+our menu and the focus button to gameplay all worked in a fight ("All that seems to
+work"). One gap: circle closed only ours, leaving theirs open and focused (invisible).
+
+The real window (2026-11-28): trial 4's opening became Simple Controller: Bags' own
+(`Open.lua`), its window `Look.lua`'s, made protected; Skin.lua (Blizzard's frame wearing
+ours), the bag icons row, the add-slots cell and the grid switch went with it. The clock
+now also hides theirs as ours shows, closing the gap circle left.

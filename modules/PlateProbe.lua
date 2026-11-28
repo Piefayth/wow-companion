@@ -8,7 +8,14 @@
 -- frame is the only thing touched. Kept in WowCompanionAgentDB.plateProbe:
 -- solo and group fights apart (the last 10 solo, the last 20 grouped), so solo
 -- fights never push out the grouped ones. It stops sampling once 10 grouped
--- samples saw party1target. Remove once read.
+-- samples saw party1target.
+-- The mark trial (2026-11-28): ImprovedForever's notes say reaching into a
+-- nameplate tainted the gamepad interact button (SetPreferredGamepadInteractTarget);
+-- that was an insecure probe of the plate itself. This measures what the marks
+-- would do, only anchoring a shown frame of ours to the target's plate, in and out
+-- of fights, and logs each anchor, clear and blocked action in plateProbe.marks
+-- (the last 200), to read beside taint.log. Run from a module (ForceTaint_Strong),
+-- a stricter case than the addon the marks would ship in. Remove once read.
 local M = WC.Module('PlateProbe')
 
 local function sec(fn, ...)
@@ -60,10 +67,63 @@ local function sample(why)
   if grouped and p1t then p.groupWithP1t = p.groupWithP1t + 1 end
 end
 
+-- Where it was: the instance kind (a dungeon is 'party') and every addon
+-- restriction active then (Combat, Encounter, Map...), since a dungeon may add
+-- restrictions or forbidden plates that the open world never shows.
+local function where()
+  local _, kind = IsInInstance()
+  local on, active = {}, C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive
+  if active then
+    for name, v in pairs(Enum.AddOnRestrictionType) do
+      local ok, a = pcall(active, v)
+      if ok and a then on[#on + 1] = name end
+    end
+  end
+  table.sort(on)
+  return (kind or '?') .. (#on > 0 and ('[' .. table.concat(on, ',') .. ']') or '')
+end
+
+local function note(what)
+  local p = db()
+  p.marks = p.marks or {}
+  table.insert(p.marks, date('%H:%M:%S') .. ' ' .. (InCombatLockdown() and 'fight ' or 'out ') .. where() .. ' ' .. what)
+  while #p.marks > 200 do table.remove(p.marks, 1) end
+end
+
+local markedOn
+local function mark(why)
+  local f = WCPlateMarkTrial or CreateFrame('Frame', 'WCPlateMarkTrial', UIParent)
+  if not f.icon then
+    f:SetSize(20, 20)
+    f.icon = f:CreateTexture(nil, 'OVERLAY')
+    f.icon:SetAllPoints()
+    f.icon:SetTexture('Interface\\TargetingFrame\\UI-RaidTargetingIcon_1')
+  end
+  local ok, plate = pcall(C_NamePlate.GetNamePlateForUnit, 'target', false)
+  plate = ok and plate or nil
+  if not plate and why == 'target' and UnitExists('target') then note('target has no plate') end
+  if plate == markedOn then return end
+  pcall(f.ClearAllPoints, f)
+  f:Hide()
+  if markedOn then note('cleared') end
+  markedOn = nil
+  if not plate then return end
+  local a = pcall(f.SetPoint, f, 'BOTTOM', plate, 'TOP', 0, 4)
+  if a then f:Show() markedOn = plate end
+  note('anchored=' .. tostring(a))
+end
+
 local lastP1 = 0
 function M:Enable()
+  M:Event('NAME_PLATE_UNIT_ADDED', function() mark() end)
+  M:Event('NAME_PLATE_UNIT_REMOVED', function() mark() end)
+  M:Event('ADDON_ACTION_BLOCKED', function(_, who, fn) note('BLOCKED ' .. tostring(who) .. ' ' .. tostring(fn) .. (markedOn and ' (mark up)' or '')) end)
+  M:Event('ADDON_ACTION_FORBIDDEN', function(_, who, fn) note('FORBIDDEN ' .. tostring(who) .. ' ' .. tostring(fn) .. (markedOn and ' (mark up)' or '')) end)
   M:Event('PLAYER_REGEN_DISABLED', function() C_Timer.After(1, function() if UnitAffectingCombat('player') then sample('fight') end end) end)
-  M:Event('PLAYER_TARGET_CHANGED', function() if UnitAffectingCombat('player') then sample('target') end end)
+  M:Event('PLAYER_TARGET_CHANGED', function()
+    mark('target')
+    if UnitAffectingCombat('player') then sample('target') end
+  end)
   M:Event('UNIT_TARGET', function(_, unit)
     if unit ~= 'party1' or not UnitAffectingCombat('player') or GetTime() - lastP1 < 2 then return end
     lastP1 = GetTime()

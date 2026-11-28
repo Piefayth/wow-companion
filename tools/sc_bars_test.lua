@@ -150,16 +150,66 @@ panel:SetScript("OnUpdate", function()
 end)
 
 -- start a suite over every chord switched on: "play" (the editor's suites come with it)
-local SUITES = { play = playSteps }
+-- order: each bar's chord held in its order and Cross pressed: the bar the keeper picked
+-- (the fire button's cb-held) is that bar; and what it heard of the order (cb-seq), with
+-- the mode, for the record
+local placedBars = {}
+local function orderSteps(chord)
+	local name = CB.RowName(chord)
+	local n
+	for i, each in ipairs(placedBars) do if each == chord then n = i end end
+	steps[#steps + 1] = {
+		say = "Let go of everything",
+		ready = function() return noKeys() and not InCombatLockdown() end,
+		settle = 10,
+		check = function() end,
+	}
+	steps[#steps + 1] = {
+		say = ("Hold %s one at a time in that order, then press Cross (it casts that bar's Cross)"):format(name),
+		ready = function() return SimpleControllerBarsFire8:GetAttribute("cb-held") ~= nil end,
+		check = function()
+			local keeper = SimpleControllerBarsKeeper
+			record(SimpleControllerBarsFire8:GetAttribute("cb-held") == n, name .. ": fired its own bar",
+				("fired %s, wanted %s | heard %s in mode %s"):format(tostring(SimpleControllerBarsFire8:GetAttribute("cb-held")), n,
+					tostring(keeper:GetAttribute("cb-seq")), tostring(keeper:GetAttribute("cb-mode"))))
+		end,
+	}
+end
+-- hear: a trigger held, then a shoulder: whether the keeper heard the shoulder (A L1, B R1,
+-- C L2, D R2), in the mode Edit Mode has now
+local function hearSteps()
+	for _, pair in ipairs({ { "PADLTRIGGER", "PADLSHOULDER" }, { "PADLTRIGGER", "PADRSHOULDER" }, { "PADRTRIGGER", "PADLSHOULDER" }, { "PADRTRIGGER", "PADRSHOULDER" } }) do
+		local label = GetBindingText(pair[1]) .. " then " .. GetBindingText(pair[2])
+		steps[#steps + 1] = { say = "Let go of everything", ready = noKeys, settle = 10, check = function() end }
+		steps[#steps + 1] = {
+			say = ("Hold %s, then also %s, and keep holding"):format(GetBindingText(pair[1]), GetBindingText(pair[2])),
+			ready = function() return IsKeyDown(pair[1]) and IsKeyDown(pair[2]) end,
+			settle = 30,
+			check = function()
+				local keeper = SimpleControllerBarsKeeper
+				local seq = tostring(keeper:GetAttribute("cb-seq"))
+				local letter = pair[2] == "PADLSHOULDER" and "A" or "B"
+				record(true, label .. (seq:find(letter) and ": heard" or ": silent"), ("seq %s, mode %s, compact %s"):format(seq,
+					tostring(keeper:GetAttribute("cb-mode")), tostring(CB.Compact())))
+			end,
+		}
+	end
+end
+local SUITES = { play = playSteps, order = orderSteps }
 function T.Start(suite)
 	wipe(steps)
 	wipe(T.results)
 	T.done = false
 	local build = SUITES[suite or "play"]
-	if not build then return "suites: play" end
+	if suite == "hear" then build = hearSteps end
+	if not build then return "suites: play, order, hear" end
 	local placed = CB.placed
-	for _, chord in ipairs(CB.CHORDS) do
-		if placed[chord] then build(chord, placed[chord].first) end
+	wipe(placedBars)
+	for _, chord in ipairs(CB.BARS) do
+		if placed[chord] then placedBars[#placedBars + 1] = chord end
+	end
+	if suite == "hear" then hearSteps() else
+		for _, chord in ipairs(placedBars) do build(chord, placed[chord].first) end
 	end
 	current = 0
 	panel:Show()

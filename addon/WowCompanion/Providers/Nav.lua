@@ -260,11 +260,12 @@ WC.Provide("nav", "Polestar", {
 		local c, a, b = C.GetPlayerWorldPosition()
 		if c then return c, a, b end
 	end,
+	-- drops our aim only (API.Cancel): the arrow goes back to the questing guide
 	clear = function()
 		local N = nav()
-		if not (N and N.ClearTarget) then return nil end
-		local ok = pcall(N.ClearTarget)
-		if ok then return true end
+		if not (N and N.API and N.API.Cancel) then return nil end
+		local ok, done = pcall(N.API.Cancel, OWNER)
+		if ok and done then return true end
 	end,
 }, { addon = "Polestar", rank = 10, check = function()
 	local N = nav()

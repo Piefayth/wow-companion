@@ -15,7 +15,7 @@ f:SetScript("OnEvent", function(_, event, _, msg)
 	if event == "MAIL_SHOW" then open = true
 	elseif event == "MAIL_CLOSED" then open, busy, pending = false, false, nil
 	elseif event == "UI_ERROR_MESSAGE" then
-		if busy and msg then WC.Say("Mail: " .. msg) end
+		if busy and msg then WC.Say("Mail: " .. msg) busy, pending = false, nil end
 	else
 		if busy and event == "MAIL_FAILED" then WC.Say("Mail: the send failed; the items are still attached.") end
 		busy = false

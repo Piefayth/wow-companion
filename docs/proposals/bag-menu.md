@@ -1,7 +1,8 @@
 # The bag item menu, ours
 
 Triangle on a bag item opens a menu of ours in place of Blizzard's, out of a
-fight. In a fight Blizzard's opens as now. Proposed 2026-11-27, not built.
+fight. In a fight Blizzard's opens as now. Proposed 2026-11-27; built the same day
+(`Menu.lua`, `Destroy.lua`) after the trial below passed.
 
 ## Why replace, not add
 

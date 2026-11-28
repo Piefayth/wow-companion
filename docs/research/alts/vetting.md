@@ -20,5 +20,25 @@ Read only, from C:\tmp\vet\ (nothing installed or run).
 - Bears Mailbox (220 downloads, no pad code), Ultimate Postal (hooks SendMail), BetterPostal
   not found.
 
-None is clean; each hook is the class that taints focus or got purchases refused. A real
-answer for any of them is the taint audit before and after installing.
+## Correction, and what their controller code teaches (read by hand, 2026-11-26)
+The first pass called every hook a taint risk. Wrong: our measured harm (taint-model.md) was
+an addon's own call to a protected purchase going through a hooked C_AuctionHouse function.
+Post-hooks on TakeInboxItem/SendMail, which are not protected, are not that case. Only
+measuring says; thousands of controller players say they work.
+
+- Alts Forever Gamepad.lua: `fcm:FrameShown`/`FrameHidden` from its own window's OnShow/OnHide
+  hooks, out of combat, pcall'd (our ban came from firing the manager's events and ShowUIPanel
+  from a secure snippet, not this call: worth measuring). `SmartNavigationCloseHandler` on its
+  frame for B. Menus: MenuUtil menus with addon entries taint under the gamepad
+  (MenuProxy.OnShow reads them; SetPreferredGamepadInteractTarget blamed later), so it draws
+  its own. Frames are prebuilt while windows are closed: the navigator rebuilds an open window
+  when a frame is created in it, from the creating addon's code.
+- Kerzo gamepad.lua: priority override bindings to proxy buttons while its window is up
+  (our pattern); yields the pad when Blizzard has another window focused, read from
+  `FrameControlsManager.focusedFrame` and `GamepadSharedUtility.InputBindingManager.bindingSetStack`;
+  d-pad repeat; glyphs from `C_GamePad.GetDeviceMappedState().labelStyle`; closes Blizzard
+  panels with `securecall(HideUIPanel, f)`.
+- ForeverMail Controller.lua: on `SECURE_TRANSFER_CONFIRM_SEND_MAIL` it hands the pad to
+  Blizzard's cursor (`SetGamePadCursorControl(true)`, checked with
+  `CanAutoSetGamePadCursorControl`) and takes it back on `SECURE_TRANSFER_CANCEL`: the way
+  gold mail stays the player's press on a controller.

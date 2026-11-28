@@ -1,31 +1,63 @@
--- WowCompanion_Bags: files share nothing local; they talk through globals (WC, WCBags).
-
 do
--- What the bags look like: sections, verdicts, Blizzard's bag icons. Blizzard's
--- own bag frame is the window (BagsSkin.lua): it is focused, walked and pressed,
--- and wears this one. Nothing here is secure, so it shows and hides in combat.
--- Each slot is drawn on Blizzard's ContainerFrameItemButtonTemplate under a
--- per-bag holder whose ID is the bag (the template reads bag and slot through
--- GetID); our data about a slot lives in `meta`, never on the button, and we
--- draw through the template's regions (icon, Count, IconBorder, Cooldown).
+-- The bags window: sections (Sections.lua), opened by Blizzard's own bag path
+-- (Open.lua). A protected window on Blizzard's GamepadBaseDialogTemplate, so the
+-- controller focuses, walks and presses it in a fight too, and the focus button goes
+-- to gameplay and back. Each slot is Blizzard's ContainerFrameItemButtonTemplate, made
+-- protected, under a per-bag holder whose ID is the bag (the template reads bag and slot
+-- through GetID: never the bagid attribute, whose handler would store our value for
+-- their click), so a press runs Blizzard's own click code. Each slot's wrapped OnEnter
+-- binds, on the window: cross to its left click (pick up, put down, swap), square to
+-- its right click (use, sell at a vendor), triangle to our menu (Menu.lua), circle to
+-- close. Our data about a slot lives in `meta`, never on the button; we draw through
+-- the template's regions (icon, Count, IconBorder, Cooldown). Over the grid, the bag
+-- row (Blizzard's controller bags' bag buttons): on a bag its slots light up, square
+-- collapses or expands it, cross picks it up or puts what is held in it. In a fight
+-- nothing is laid out again (protected frames do not move then): the slots are painted.
 local COLS, SIZE, GAP = 8, 37, 5
--- Blizzard's bags, slot for slot: the bags they show (the reagent bag, the
--- keyring when shown) and every slot they draw, the backpack's locked ones too
--- (ContainerFrame_GetContainerNumSlots), so each button of theirs has one of ours.
+-- every slot a bag draws, the backpack's locked ones too (ContainerFrame_GetContainerNumSlots)
 local function bagSlots(bag) return (ContainerFrame_GetContainerNumSlots(bag)) or 0 end
+-- the bags Blizzard's controller bags show, in their order: the backpack, each bag
+-- slot (the reagent bag's too), the keyring while it is shown
+local function bagList()
+	local t = {}
+	for bag = BACKPACK_CONTAINER, ENDING_BAG_INDEX do t[#t + 1] = bag end
+	if STARTING_BAG_INDEX == KEYRING_CONTAINER then t[#t + 1] = KEYRING_CONTAINER end
+	return t
+end
 -- every bag's size, as one value: what a layout was built from
 local function sizes()
 	local t = {}
-	for bag = STARTING_BAG_INDEX, ENDING_BAG_INDEX do t[#t + 1] = bagSlots(bag) end
+	for _, bag in ipairs(bagList()) do t[#t + 1] = bagSlots(bag) end
 	return table.concat(t, ",")
 end
+-- the bags collapsed (their slots out of the grid), per character; the keyring
+-- starts collapsed, as Blizzard's does
+local function collapsed()
+	SimpleControllerBagsDB = SimpleControllerBagsDB or {}
+	local all = SimpleControllerBagsDB.collapsed or {}
+	SimpleControllerBagsDB.collapsed = all
+	local who = UnitGUID("player")
+	if not who then return { [KEYRING_CONTAINER] = true } end
+	all[who] = all[who] or { [KEYRING_CONTAINER] = true }
+	return all[who]
+end
 local EDGE, TITLE_H, LEGEND_H, GAP_V = 18, 20, 24, 8
+local B = SimpleControllerBags
 
-WC.Saved("WowCompanion_Bags", "WowCompanionBagsDB")
+-- a legend entry: the pad's glyph and its words, Blizzard's own template
+local function prompt(parent, key, text)
+	local p = CreateFrame("Frame", nil, parent, "InputPromptOneIconWithTextTemplate")
+	p:SetPromptInputIconKey(1, key)
+	p:SetPromptText(text)
+	p:RefreshInputPromptSize()
+	return p
+end
 
 local function build()
-	if WCBags and WCBags.ready then return end
-	local f = CreateFrame("Frame", "WCBags", UIParent, "BackdropTemplate")
+	if B.frame and B.frame.ready then return end
+	local f = CreateFrame("Frame", "SimpleControllerBagsFrame", UIParent,
+		"GamepadBaseDialogTemplate, SecureHandlerBaseTemplate, BackdropTemplate")
+	B.frame = f
 	f:SetFrameStrata("MEDIUM") -- Blizzard's bags' own: the controller's pointer and focus hints draw above it
 	f:SetToplevel(true)
 	f:SetClampedToScreen(true)
@@ -48,19 +80,20 @@ local function build()
 	f.money = money
 	-- the legend: the pad's own glyphs, as Blizzard draws a controller legend,
 	-- in rows no wider than the grid (the grid sets the window's width), each
-	-- centred under it
+	-- centred under it; placed again whenever a prompt's words change
 	f.prompts = {}
-	f.legendRows = 1
-	if WowCompanion_Style then
+	for i, p in ipairs({ { "PAD3", USE or "Use" }, { "PAD1", "Move" }, { "PAD4", "More" },
+		{ "PAD2", CLOSE or "Close" } }) do
+		local pr = prompt(f, p[1], p[2])
+		if i == 1 then f.usePrompt = pr end
+		f.prompts[i] = pr
+		pr:SetHeight(LEGEND_H)
+	end
+	function f:PlaceLegend()
 		local gridW = COLS * (SIZE + GAP) - GAP
 		local rows = { {} }
-		for i, p in ipairs({ { "PAD3", USE or "Use" }, { "PAD1", "Move" }, { "PAD4", "More" },
-			{ "PAD2", CLOSE or "Close" }, { "PADRSHOULDER", "Bag" }, { "PADRSTICK", "Lock" } }) do
-			local pr = WowCompanion_Style.Prompt(f, p[1], p[2])
-			if i == 1 then f.usePrompt = pr end
-			if p[1] == "PADRSTICK" then f.lockPrompt = pr end
-			f.prompts[#f.prompts + 1] = pr
-			pr:SetHeight(LEGEND_H)
+		for _, pr in ipairs(self.prompts) do
+			pr:RefreshInputPromptSize()
 			local w = pr:GetWidth()
 			if pr.ControlDescText and pr.ControlDescText.GetWidth then
 				w = math.max(w, 28 + (pr.ControlDescText.Text and pr.ControlDescText.Text:GetStringWidth() or pr.ControlDescText:GetWidth()))
@@ -71,15 +104,17 @@ local function build()
 			row.w = (row.w and row.w + 12 or 0) + w
 			row[#row + 1] = pr
 		end
-		f.legendRows = #rows
+		self.legendRows = #rows
 		for r, row in ipairs(rows) do
 			local x = EDGE + math.floor((gridW - row.w) / 2)
 			for _, pr in ipairs(row) do
+				pr:ClearAllPoints()
 				pr:SetPoint("BOTTOMLEFT", x, EDGE + (#rows - r) * LEGEND_H)
 				x = x + pr:GetWidth() + 12
 			end
 		end
 	end
+	f:PlaceLegend()
 
 	local hl = CreateFrame("Frame", nil, f)
 	hl:SetSize(SIZE + 8, SIZE + 8)
@@ -102,7 +137,7 @@ local function build()
 	f.order, f.meta = {}, meta
 	local function holder(bag)
 		if holders[bag] then return holders[bag] end
-		local h = CreateFrame("Frame", "WCBagsBag" .. bag, f)
+		local h = CreateFrame("Frame", "SimpleControllerBagsBag" .. bag, f, "SecureFrameTemplate")
 		h:SetID(bag)
 		h:SetAllPoints()
 		holders[bag] = h
@@ -111,18 +146,111 @@ local function build()
 	local function slotButton(bag, slot)
 		local key = bag * 100 + slot
 		if buttons[key] then return buttons[key] end
-		local b = CreateFrame("ItemButton", ("WCBagsSlot%d_%d"):format(bag, slot), holder(bag), "ContainerFrameItemButtonTemplate")
+		local b = CreateFrame("ItemButton", ("SimpleControllerBagsSlot%d_%d"):format(bag, slot), holder(bag),
+			"ContainerFrameItemButtonTemplate, SecureFrameTemplate")
 		b:SetID(slot)
 		b:SetSize(SIZE, SIZE)
 		b:Show()
 		meta[b] = { bag = bag, slot = slot }
-		-- the cursor walks Blizzard's buttons, never these (the template is a
-		-- focusable item button)
-		WC.MarkIgnored(b)
+		SecureHandlerWrapScript(b, "OnEnter", f, [[
+			control:SetBindingClick(true, "PAD1", self:GetName(), "LeftButton")
+			control:SetBindingClick(true, "PAD3", self:GetName(), "RightButton")
+			control:SetBindingClick(true, "PAD4", "SimpleControllerBagsMenuKey")
+			control:SetBindingClick(true, "PAD2", "SimpleControllerBagsClose")
+		]])
+		-- and take them back on leaving, or cross on another window's button (a clam's
+		-- loot) still clicks this slot (2026-11-28)
+		SecureHandlerWrapScript(b, "OnLeave", f, [[ control:ClearBindings() ]])
+		b:HookScript("OnEnter", function(self) f:Mark(self, bag, slot) end)
+		b:HookScript("OnLeave", function() f:Mark(nil) end)
+		SmartNavigation_MarkFrameFocusable(b) -- rules: ok made out of a fight only (Layout waits a fight out)
 		buttons[key] = b
 		return b
 	end
-	function f:SlotFor(bag, slot) return buttons[bag * 100 + slot] end
+
+	-- the bag row: one cell per bag, ours (a protected button, so its wrapped OnEnter
+	-- binds the window's keys as a slot's does)
+	local cells = {}
+	local function cell(bag)
+		if cells[bag] then return cells[bag] end
+		local c = CreateFrame("Button", "SimpleControllerBagsBagCell" .. (bag < 0 and "K" or bag), f, "SecureFrameTemplate")
+		c:SetSize(SIZE, SIZE)
+		c:RegisterForClicks("AnyDown")
+		c.bag = bag
+		c.icon = c:CreateTexture(nil, "ARTWORK")
+		c.icon:SetPoint("TOPLEFT", 2, -2)
+		c.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+		c.frame = c:CreateTexture(nil, "OVERLAY")
+		c.frame:SetAllPoints()
+		c.count = c:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+		c.count:SetPoint("BOTTOMRIGHT", -3, 3)
+		SecureHandlerWrapScript(c, "OnEnter", f, [[
+			control:SetBindingClick(true, "PAD1", self:GetName(), "LeftButton")
+			control:SetBindingClick(true, "PAD3", self:GetName(), "RightButton")
+			control:SetBindingClick(true, "PAD4", "SimpleControllerBagsMenuKey")
+			control:SetBindingClick(true, "PAD2", "SimpleControllerBagsClose")
+		]])
+		SecureHandlerWrapScript(c, "OnLeave", f, [[ control:ClearBindings() ]])
+		c:SetScript("OnClick", function(self, button)
+			if button == "RightButton" then
+				local t = collapsed()
+				t[bag] = not t[bag] or nil
+				if InCombatLockdown() then
+					f.collapseOwed = true
+					B.Say("The bag folds when the fight ends.")
+				else
+					f:Layout()
+				end
+				f:Prompt()
+				return
+			end
+			local inv = bag > 0 and C_Container.ContainerIDToInventoryID(bag)
+			if CursorHasItem() then
+				if bag == BACKPACK_CONTAINER then PutItemInBackpack()
+				elseif bag == KEYRING_CONTAINER then PutKeyInKeyRing()
+				elseif inv then PutItemInBag(inv) end
+			elseif inv then
+				PickupBagFromSlot(inv)
+			end
+		end)
+		c:HookScript("OnEnter", function(self) f:Mark(self) f:Light(bag) end)
+		c:HookScript("OnLeave", function() f:Mark(nil) f:Light(nil) end)
+		SmartNavigation_MarkFrameFocusable(c) -- rules: ok made in Layout, out of a fight only
+		cells[bag] = c
+		return c
+	end
+	local function paintCell(c)
+		local bag = c.bag
+		if bag == BACKPACK_CONTAINER then
+			c.icon:SetTexture("Interface\\Buttons\\Button-Backpack-Up")
+		elseif bag == KEYRING_CONTAINER then
+			c.icon:SetAtlas("UI-HUD-ActionBar-Keyring-Small")
+		else
+			c.icon:SetTexture(GetInventoryItemTexture("player", C_Container.ContainerIDToInventoryID(bag))
+				or "Interface\\PaperDoll\\UI-PaperDoll-Slot-Bag")
+		end
+		local size = bagSlots(bag)
+		c.frame:SetAtlas((size > 0 and collapsed()[bag]) and "BagSlotFrame_Collapsed_Default" or "BagSlotFrame_Expanded_Default")
+		local free = bag ~= KEYRING_CONTAINER and size > 0 and C_Container.GetContainerNumFreeSlots(bag)
+		c.count:SetText(free and ("(%d)"):format(free) or "")
+	end
+	-- the slots of the bag the cursor is on, lit
+	local glows = {}
+	function f:Light(bag)
+		self.lit = bag
+		for b, m in pairs(meta) do
+			local t = glows[b]
+			if not t and m.bag == bag then
+				t = b:CreateTexture(nil, "OVERLAY", nil, 6)
+				t:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+				t:SetBlendMode("ADD")
+				t:SetAllPoints()
+				glows[b] = t
+			end
+			if t then t:SetShown(m.bag == bag) end
+		end
+		self:Prompt()
+	end
 
 	local function region(b, key, global)
 		return b[key] or _G[b:GetName() .. global]
@@ -132,7 +260,7 @@ local function build()
 	-- shown by default, on every slot), the new-item glow, the flash,
 	-- the quest, upgrade and junk marks. Hidden through the regions' own methods;
 	-- paint shows the quest mark and the verdict's coin again.
-	local OVERLAYS = { "BattlepayItemTexture", "NewItemTexture", "flash", "IconQuestTexture", "UpgradeIcon", "JunkIcon" }
+	local OVERLAYS = { "BattlepayItemTexture", "NewItemTexture", "flash", "IconQuestTexture", "UpgradeIcon", "JunkIcon", "SearchOverlay" }
 	local function plain(b)
 		for _, key in ipairs(OVERLAYS) do
 			local r = b[key] or _G[b:GetName() .. key]
@@ -140,7 +268,7 @@ local function build()
 		end
 		if b.newitemglowAnim and b.newitemglowAnim:IsPlaying() then b.newitemglowAnim:Stop() end
 	end
-	-- a locked item's padlock (Lock.lua), ours, on the slot's corner
+	-- a locked item's padlock (Lock.lua), on the slot's corner
 	local padlocks = {}
 	local function padlock(b, on)
 		local t = padlocks[b]
@@ -156,12 +284,17 @@ local function build()
 	local function paint(b)
 		plain(b)
 		local m = meta[b]
-		padlock(b, WC.BagsLock and WC.BagsLock.At(m.bag, m.slot) or false)
+		padlock(b, B.Lock.At(m.bag, m.slot))
 		local info = C_Container.GetContainerItemInfo(m.bag, m.slot)
-		-- the verdict: the template's junk coin, recoloured (bags.md)
+		-- the section's mark, if it has one: the template's junk coin, recoloured
 		local coin = b.JunkIcon or _G[b:GetName() .. "JunkIcon"]
-		local c = info and WC.BagsEval and WC.BagsEval.COIN[WC.BagsEval.Of(m.bag, m.slot)]
-		if coin and c then coin:SetVertexColor(c[1], c[2], c[3]) coin:Show() end
+		local tint = info and B.sections.coin
+		local r, g, bl
+		if tint then r, g, bl = tint(B.sections.of(m.bag, m.slot)) end
+		if coin and r then coin:SetVertexColor(r, g, bl) coin:Show() end
+		-- not what the search asks for (Search.lua): Blizzard's own dimming
+		local dim = b.searchOverlay or _G[b:GetName() .. "SearchOverlay"]
+		if dim and info and info.isFiltered then dim:Show() end
 		-- the quest mark as Blizzard's bags draw it: the bang on an item that
 		-- starts a quest not yet taken, the border on any other quest item
 		if info then
@@ -214,53 +347,20 @@ local function build()
 		end
 	end
 
-	-- Blizzard's bag icons (GamepadBagBar, the controller's bags only), each a
-	-- cell of ours drawn from theirs; a bag collapsed on its icon shows no slots,
-	-- as in theirs (ContainerFrameMixin:UpdateItemLayout)
-	local icons = {}
-	local function theirIcon(bag) return GamepadBagBar and GamepadBagBar:GetBagButton(bag) end
-	local function bagIcon(bag)
-		local theirs = theirIcon(bag)
-		if not theirs then return end
-		local c = icons[theirs]
-		if not c then
-			c = CreateFrame("Frame", nil, f)
-			c:SetSize(SIZE, SIZE)
-			c.icon = c:CreateTexture(nil, "ARTWORK")
-			c.icon:SetAllPoints()
-			c.rim = c:CreateTexture(nil, "OVERLAY")
-			c.rim:SetPoint("TOPLEFT", -3, 3)
-			c.rim:SetPoint("BOTTOMRIGHT", 3, -3)
-			c.count = c:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
-			c.count:SetPoint("BOTTOMRIGHT", -2, 2)
-			c.theirs = theirs
-			icons[theirs] = c
-		end
-		return c
-	end
-	function f:BagIconFor(theirs) local c = icons[theirs] return c and c:IsShown() and c end
-	local function paintIcon(c)
-		local t = c.theirs
-		local tex = t.icon and t.icon:GetTexture()
-		c.icon:SetTexture(tex)
-		c.icon:SetDesaturated(t.isCollapsed == true)
-		local n = t:GetNormalTexture()
-		local atlas = n and n:GetAtlas()
-		if atlas then c.rim:SetAtlas(atlas) c.rim:Show() else c.rim:Hide() end
-		c.count:SetText(t.Count and t.Count:IsShown() and t.Count:GetText() or "")
-	end
 	function f:Paint()
+		for _, b in ipairs(self.order) do paint(b) end
+		for _, c in pairs(cells) do if c:IsShown() then paintCell(c) end end
+		-- the space in the bags, collapsed ones too; never the keyring's or a locked slot
 		local free, total = 0, 0
-		for _, b in ipairs(self.order) do
-			paint(b)
-			total = total + 1
-			local m = meta[b]
-			if not b:IsExtended() and not C_Container.GetContainerItemID(m.bag, m.slot) then free = free + 1 end
+		for b, m in pairs(meta) do
+			if m.bag ~= KEYRING_CONTAINER and m.slot <= bagSlots(m.bag) and not b:IsExtended() then
+				total = total + 1
+				if not C_Container.GetContainerItemID(m.bag, m.slot) then free = free + 1 end
+			end
 		end
 		local held = ""
 		local kind, _, link = GetCursorInfo()
 		if kind == "item" and link then held = "   |cffffffffholding|r " .. link end
-		for _, c in pairs(icons) do if c:IsShown() then paintIcon(c) end end
 		self.title:SetText(("Bags   |cffffffff%d free of %d|r%s"):format(free, total, held))
 		self.money:SetText(GetMoneyString(GetMoney(), true))
 		self:Carry()
@@ -284,35 +384,40 @@ local function build()
 		if InCombatLockdown() and #self.order > 0 then self.layoutOwed = true self:Paint() return end
 		for _, b in pairs(buttons) do b:Hide() end
 		for _, h in pairs(headers) do h:Hide() end
-		for _, c in pairs(icons) do c:Hide() end
+		for _, c in pairs(cells) do c:Hide() end
 		wipe(self.order)
 		self.sizes = sizes()
+		self.collapseOwed = nil
 		local gridW = COLS * (SIZE + GAP) - GAP
 		self.gridX = EDGE
-		local all, bagIcons = {}, {}
-		for bag = STARTING_BAG_INDEX, ENDING_BAG_INDEX do
-			local icon, theirs = bagIcon(bag), theirIcon(bag)
-			if icon and theirs:IsShown() then
-				bagIcons[#bagIcons + 1] = { icon = icon, bag = bag, label = "Bags" }
-			end
-			if not (theirs and theirs.isCollapsed == true) then
-				for slot = 1, bagSlots(bag) do
-					local b = slotButton(bag, slot)
-					-- Blizzard's lock on a slot past the backpack's current size,
-					-- asked again at every layout: the size changes (a moment at
-					-- login reports none)
-					b:UpdateExtended()
-					all[#all + 1] = { b = b, bag = bag, slot = slot }
-				end
+		local folded = collapsed()
+		local all = {}
+		local rowY = EDGE + TITLE_H + GAP_V
+		for i, bag in ipairs(bagList()) do
+			local c = cell(bag)
+			c:ClearAllPoints()
+			c:SetPoint("TOPLEFT", self, "TOPLEFT", self.gridX + (i - 1) * (SIZE + GAP), -rowY)
+			c:Show()
+			for slot = 1, bagSlots(bag) do
+				local b = slotButton(bag, slot)
+				-- Blizzard's lock on a slot past the backpack's current size,
+				-- asked again at every layout: the size changes (a moment at
+				-- login reports none)
+				b:UpdateExtended()
+				if not folded[bag] then all[#all + 1] = { b = b, bag = bag, slot = slot } end
 			end
 		end
-		local rank = {}
-		for k, key in ipairs(WC.BagsEval.ORDER) do rank[key] = k end
+		local rank, sections = {}, B.sections
+		for k, key in ipairs(sections.order) do rank[key] = k end
 		for _, e in ipairs(all) do
-			-- locked slots last, under their own title, as Blizzard sorts them
-			e.key = e.b:IsExtended() and (LOCKED or "Locked") or WC.BagsEval.Of(e.bag, e.slot)
-			e.rank = rank[e.key] or e.b:IsExtended() and 100 or 99
 			e.id = C_Container.GetContainerItemID(e.bag, e.slot) or 0
+			-- locked slots last, under their own title, as Blizzard sorts them
+			if e.b:IsExtended() then e.key, e.rank = LOCKED or "Locked", 101
+			elseif e.id == 0 then e.key, e.rank = "empty", 100
+			else
+				e.key = sections.of(e.bag, e.slot)
+				e.rank = rank[e.key] or 99
+			end
 		end
 		table.sort(all, function(a, b)
 			if a.rank ~= b.rank then return a.rank < b.rank end
@@ -320,14 +425,8 @@ local function build()
 			if a.bag ~= b.bag then return a.bag < b.bag end
 			return a.slot < b.slot
 		end)
-		-- place, in rows: the bag icons, each section in order, its last row as
-		-- short as it is, then the empty slots, the locked ones and Blizzard's
-		-- add-slots button. The d-pad moves by direction over the cells as
-		-- drawn (BagsSkin turns Blizzard's grid off on each open).
-		local max, now = ContainerFrame_GetContainerNumSlots(Enum.BagIndex.Backpack)
-		-- Blizzard's add-slots button (shown while the account has no
-		-- authenticator, ContainerFrameExtendedSlotPack) is the last cell
-		local add = max > now and not IsAccountSecured()
+		-- place, in rows: each section in order, its last row as short as it is,
+		-- then the empty slots and the locked ones (shown, never a stop)
 		local rows = {}
 		local function run(list)
 			for k = 1, #list, COLS do
@@ -347,11 +446,9 @@ local function build()
 				sec[#sec + 1] = e
 			end
 		end
-		run(bagIcons)
 		for _, sec in ipairs(secs) do run(sec) end
 		local rest = free
 		for _, e in ipairs(locked) do rest[#rest + 1] = e end
-		if add then rest[#rest + 1] = { add = true, label = LOCKED or "Locked" } end
 		run(rest)
 		-- titles where the label changes; room above each titled row
 		local titles, prev = {}, nil
@@ -361,27 +458,21 @@ local function build()
 				prev = e.label
 			end
 		end
-		local y = EDGE + TITLE_H + GAP_V
+		local y = rowY + SIZE + GAP_V
 		for _, r in ipairs(rows) do
 			if r.titled then y = y + HDR end
 			r.y = y
 			y = y + SIZE + GAP
 		end
 		y = y - GAP
-		self.addCell = self.addCell or CreateFrame("Frame", nil, self)
-		self.addCell:SetSize(SIZE, SIZE)
-		self.addCell:Hide()
 		for _, r in ipairs(rows) do
 			for c, e in ipairs(r) do
-				local frame = e.add and self.addCell or e.icon or e.b
-				if e.icon then paintIcon(e.icon) end
-				frame:ClearAllPoints()
-				frame:SetPoint("TOPLEFT", self, "TOPLEFT", self.gridX + (c - 1) * (SIZE + GAP), -r.y)
-				frame:Show()
-				if e.b then
-					self.order[#self.order + 1] = e.b
-					e.b:SetParent(holder(e.bag))
-				end
+				local b = e.b
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", self, "TOPLEFT", self.gridX + (c - 1) * (SIZE + GAP), -r.y)
+				b:Show()
+				self.order[#self.order + 1] = b
+				B.Ignore(b, b:IsExtended())
 			end
 		end
 		-- each title as wide as the room to the next title in its row
@@ -393,15 +484,15 @@ local function build()
 			h:SetPoint("BOTTOMLEFT", self, "TOPLEFT", self.gridX + (t.c - 1) * (SIZE + GAP), -(rows[t.ri].y - 2))
 			h:SetWidth((upto - t.c) * (SIZE + GAP) - GAP)
 			h:SetWordWrap(false)
-			h:SetText(WC.BagsEval.TITLE[t.e.label] or t.e.label)
+			h:SetText(t.e.label == "empty" and (EMPTY or "Empty") or B.sections.title[t.e.label] or t.e.label)
 			h:Show()
 		end
 		self:SetSize(EDGE * 2 + gridW, y + GAP_V + LEGEND_H * self.legendRows + EDGE)
 		self:Paint()
 	end
 
-	-- the highlight, on the cell Blizzard's cursor is on (none: hidden);
-	-- on a slot, the carried item is drawn on that slot
+	-- the highlight, on the slot the cursor is on (none: hidden), where the carried
+	-- item is drawn
 	function f:Mark(frame, bag, slot)
 		self.focused = bag and buttons[bag * 100 + slot]
 		hl:ClearAllPoints()
@@ -418,38 +509,47 @@ local function build()
 	f:RegisterEvent("MERCHANT_SHOW")
 	f:RegisterEvent("MERCHANT_CLOSED")
 	f:RegisterEvent("QUEST_ACCEPTED") -- a quest begun from an item: its bang becomes the border
-	-- square sells while a vendor is open, so the legend says so
-	local function sellPrompt(selling)
-		local pr = f.usePrompt
-		if not (pr and pr.SetPromptText) then return end
-		pcall(pr.SetPromptText, pr, selling and (SELL or "Sell") or (USE or "Use"))
-		if pr.RefreshInputPromptSize then pcall(pr.RefreshInputPromptSize, pr) end
+	f:RegisterEvent("INVENTORY_SEARCH_UPDATE")
+	-- square: on a bag it folds or unfolds it, at a vendor it sells, else it uses
+	local selling
+	function f:Prompt()
+		local on = self.lit
+		local text
+		if on then
+			text = collapsed()[on] and (CONTEXT_ACTION_LABEL_EXPAND or "Expand") or (CONTEXT_ACTION_LABEL_COLLAPSE or "Collapse")
+		else
+			text = selling and (SELL or "Sell") or (USE or "Use")
+		end
+		self.usePrompt:SetPromptText(text)
+		self:PlaceLegend()
 	end
 	f:SetScript("OnEvent", function(self, event)
+		if event == "PLAYER_REGEN_ENABLED" and self.collapseOwed then self.layoutOwed = nil self:Layout() return end
 		if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_REGEN_ENABLED" then
 			-- a bag resized is laid out at once; what is in the slots only while
 			-- the bags are closed: open, every slot stays in its cell (a sold item
 			-- leaves its cell empty), since the cursor is on a slot and would go
-			-- with it. Opening lays them out again (BagsSkin.lua). Sizes, not a
-			-- count of our cells: a collapsed bag has none (2026-11-23).
+			-- with it. Opening lays them out again, out of a fight.
 			if sizes() ~= self.sizes or (not self:IsShown() and (self.layoutOwed
 				or not InCombatLockdown())) then self.layoutOwed = nil self:Layout() return end
 		end
-		if event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then sellPrompt(event == "MERCHANT_SHOW") return end
+		if event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then selling = event == "MERCHANT_SHOW" self:Prompt() return end
 		if self:IsShown() or event == "BAG_UPDATE_DELAYED" then self:Paint() end
 	end)
-	f:HookScript("OnShow", function(self) self:Paint() end)
+	f:HookScript("OnShow", function(self)
+		if InCombatLockdown() then self:Paint() else self:Layout() end
+	end)
 
+	SmartNavigation_MarkFrameFocusable(f) -- rules: ok built out of a fight
 	f:Layout()
 	f.ready = true
-	WC.BagsSkin() -- Blizzard's frame wears it (BagsSkin.lua)
+	B.Open(f)
 end
 
 if InCombatLockdown() then
 	local w = CreateFrame("Frame")
 	w:RegisterEvent("PLAYER_REGEN_ENABLED")
 	w:SetScript("OnEvent", function(self) self:UnregisterAllEvents() build() end)
-	WC.Say("bags: will build when this fight ends")
 else
 	build()
 end

@@ -94,7 +94,3 @@ function WowCompanion_ShowItem(what)
 	return true
 end
 
-WC.Items = {
-	Show = function(...) return WowCompanion_ShowItem(...) end,
-	ConfirmDestroy = function(...) return WowCompanion_ConfirmDestroy(...) end,
-}

@@ -16,7 +16,7 @@
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
 --   WC.AfterCombat(fn)               -- now, or when the fight ends
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
---   WC.SetVerticalNav(b, up, down), WC.MoveByDirection(f), WC.CrossPress(b), WC.ShowPanel(f),
+--   WC.SetVerticalNav(b, up, down), WC.CrossPress(b), WC.ShowPanel(f),
 --   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
@@ -102,14 +102,6 @@ do
 	function WC.MarkFocusable(frame)
 		if not (frame and SmartNavigation_MarkFrameFocusable) then return end
 		later(key("focusable", frame), function() SmartNavigation_MarkFrameFocusable(frame) end)
-	end
-	-- The d-pad moves by direction over a shown window's stops as drawn, not by
-	-- Blizzard's grid (a window opened again gets the grid it sets back); refused in
-	-- a fight, so it then waits for the fight's end, if the window is still shown.
-	function WC.MoveByDirection(frame)
-		later(key("direction", frame), function()
-			if frame:IsShown() then SmartNavigation:SetUseGridNavigation(frame, false) end
-		end)
 	end
 	-- The cursor re-reads the window holding parent; refused in a fight, so it
 	-- then waits for the fight's end.

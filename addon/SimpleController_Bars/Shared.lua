@@ -40,20 +40,23 @@ function CB.BindingName(action)
 	return _G["BINDING_NAME_" .. action] or action
 end
 
--- Whether `key` starts one of the player's own bars on (Bars.lua binds it): it does
--- nothing else, the extra buttons included.
+-- Whether `key` starts one of the bars on (Bars.lua binds it): it does nothing else,
+-- the extra buttons included.
 function CB.IsStarter(key)
-	for _, row in ipairs(CB.PRESSED) do
-		if CB.placed[row] and row.keys and tContains(row.keys, key) and CB.IsStarterKey(key) then return true end
+	for _, row in ipairs(CB.BARS) do
+		if CB.placed[row] and tContains(row.keys, key) and CB.IsStarterKey(key) then return true end
 	end
 	return false
 end
 
--- A row by what the player holds: a chord's buttons, the extra buttons, or the
--- player's own bar and its chord.
+-- A chord as the player reads it: its buttons, "+" between them in any order, "then"
+-- in an order.
+function CB.ChordName(keys, order) return CB.KeysText(keys, order == "any" and " + " or " then ") end
+
+-- A row by name: a bar and its chord, or the extra buttons.
 function CB.RowName(row)
-	if row.pressed then return row.name .. (row.keys and ": " .. CB.KeysText(row.keys) or "") end
-	return row.keys and CB.KeysText(row.keys) or "Extra buttons"
+	if row == CB.EXTRAS then return "Extra buttons" end
+	return row.name .. (row.keys and ": " .. CB.ChordName(row.keys, row.order) or "")
 end
 
 local afterCombat = {}
@@ -64,9 +67,11 @@ local atLogin = {}
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
 		SimpleControllerBarsDB = SimpleControllerBarsDB or {}
-		for _, row in ipairs(CB.PRESSED) do
-			local text = SimpleControllerBarsDB[row.setting]
-			row.keys = type(text) == "string" and text ~= "" and CB.ChordKeys(text) or nil
+		local db = SimpleControllerBarsDB
+		for _, row in ipairs(CB.BARS) do
+			row.keys = CB.Enabled(db, row) and CB.ChordKeys(db[row.setting]) or nil
+			row.order = db[row.setting .. "Order"] or "any"
+			row.flyout = row.keys and CB.Flyout(row.keys)
 		end
 		-- where each row keeps its spells, laid out once per load (CB.Layout)
 		CB.placed, CB.paged = CB.Layout(SimpleControllerBarsDB, CB.IsEmpty)
@@ -189,20 +194,108 @@ function CB.Offset(row)
 	return db[row.setting .. "X"] or 0, db[row.setting .. "Y"] or 0
 end
 
--- Whether each button shows its key: Blizzard's own "Show Button Prompts" in Edit Mode,
--- read, for our bars' buttons and the extra buttons alike.
-function CB.ButtonPrompts() return GamepadMainActionBarFrame ~= nil and GamepadMainActionBarFrame.showButtonIcons == true end
+-- Blizzard's own settings of its controller bars (Edit Mode), as its bars read them.
+local function main() return GamepadMainActionBarFrame end
+local function promptsOn() return main() ~= nil and main().showButtonIcons == true end
+function CB.Highlight() return main() ~= nil and main().showHighlight == true end
+function CB.Compact() return main() ~= nil and main().useCompactLayout == true end
+
+-- Whether each button shows its key ("Show Button Prompts"), for our bars' buttons, the
+-- extra buttons and Blizzard's alike: off, unless the bars must hear the triggers through
+-- Blizzard's prompts (CB.Reconcile), which are then on under a fade (db.hidePrompts).
+function CB.ButtonPrompts() return promptsOn() and not SimpleControllerBarsDB.hidePrompts end
 function CB.ButtonIcons(bar)
 	if CB.ButtonPrompts() then bar:ShowButtonIcons() else bar:HideButtonIcons() end
 end
 
--- Blizzard's own "Show Highlight" in Edit Mode, read: whether the active bar is lit,
--- and its trigger prompt glows.
-function CB.Highlight() return GamepadMainActionBarFrame ~= nil and GamepadMainActionBarFrame.showHighlight == true end
+-- How the bars hear presses (Keys.lua's Step): every one with Blizzard's prompts shown
+-- (each press moves them), shoulders after a trigger unheard in Compact, triggers unheard
+-- with neither. `compact` asks what it will be, once reconciled.
+function CB.Mode() return CB.Compact() and "c" or promptsOn() and "a" or "q" end
+function CB.ModeWith(compact) return compact and "c" or "a" end
 
--- Blizzard's own Compact in Edit Mode (its controller bars), read: one bar shows, the
--- one the held chord fires.
-function CB.Compact() return GamepadMainActionBarFrame ~= nil and GamepadMainActionBarFrame.useCompactLayout == true end
+-- Changes Blizzard's settings of its controller bars ({[setting] = true or false},
+-- Enum.EditModeGamepadMainActionBarSetting) in the layout in use, as its Edit Mode
+-- saves them; a preset layout, which cannot change, is first copied to an account
+-- layout of ours, made the one in use. Why not, or nil.
+local LAYOUT = "Simple Controller"
+function CB.SetEditMode(changes)
+	if InCombatLockdown() then return "Blizzard's settings change out of combat." end
+	if EditModeManagerFrame:IsEditModeActive() then return "Close Edit Mode first." end
+	local function apply(layout)
+		for _, system in ipairs(layout.systems) do
+			if system.system == Enum.EditModeSystem.GamepadMainActionBar then
+				for _, each in ipairs(system.settings) do
+					if changes[each.setting] ~= nil then each.value = changes[each.setting] and 1 or 0 end
+				end
+			end
+		end
+	end
+	local info = C_EditMode.GetLayouts()
+	local presets = EditModePresetLayoutManager:GetCopyOfPresetLayouts()
+	if info.activeLayout > #presets then
+		apply(info.layouts[info.activeLayout - #presets])
+		C_EditMode.SaveLayouts(info)
+		C_EditMode.SetActiveLayout(info.activeLayout)
+		return
+	end
+	local accounts, at = 0, 1
+	for i, layout in ipairs(info.layouts) do
+		if layout.layoutType == Enum.EditModeLayoutType.Account then accounts, at = accounts + 1, i + 1 end
+	end
+	if accounts >= Constants.EditModeConsts.EditModeMaxLayoutsPerType then
+		return "Edit Mode has no room for a layout of ours: delete one there."
+	end
+	local copy = presets[info.activeLayout]
+	copy.layoutType, copy.layoutName = Enum.EditModeLayoutType.Account, LAYOUT
+	apply(copy)
+	table.insert(info.layouts, at, copy)
+	C_EditMode.SaveLayouts(info)
+	C_EditMode.OnLayoutAdded(#presets + at, true, false)
+	CB.Say(("Your Edit Mode layout was a preset, which cannot change: it is now a copy, %q."):format(LAYOUT))
+end
+
+-- Whether the bars hear the triggers only through Blizzard's prompts: a bar is on, and
+-- Compact off.
+function CB.NeedsPrompts()
+	if CB.Compact() then return false end
+	for _, row in ipairs(CB.BARS) do
+		if CB.placed[row] then return true end
+	end
+	return false
+end
+
+-- Blizzard's prompts on while the bars need them, faded out if the player has them off;
+-- off again once not needed, as the player had them.
+function CB.Reconcile()
+	local db = SimpleControllerBarsDB
+	if not CB.placed or EditModeManagerFrame:IsEditModeActive() then return end
+	local problem
+	if CB.NeedsPrompts() and not promptsOn() then
+		db.hidePrompts = true
+		problem = CB.SetEditMode({ [Enum.EditModeGamepadMainActionBarSetting.ShowButtonPrompts] = true })
+	elseif not CB.NeedsPrompts() and db.hidePrompts then
+		db.hidePrompts = nil
+		if promptsOn() then problem = CB.SetEditMode({ [Enum.EditModeGamepadMainActionBarSetting.ShowButtonPrompts] = false }) end
+	end
+	if problem then CB.Say("The bars hear the triggers only with Show Input Prompts on: " .. problem) end
+end
+
+-- Blizzard's layouts applied (at login too): the prompts reconciled, then each part
+-- told. A frame later, outside Blizzard's own handling of it, which a change of ours
+-- would run inside of.
+local editModeChanged = {}
+function CB.OnEditMode(fn) editModeChanged[#editModeChanged + 1] = fn end
+local editMode = CreateFrame("Frame")
+editMode:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
+editMode:SetScript("OnEvent", function()
+	C_Timer.After(0, function()
+		CB.AfterCombat(function()
+			CB.Reconcile()
+			for _, fn in ipairs(editModeChanged) do fn() end
+		end)
+	end)
+end)
 
 -- Laying out again after a Layout change: each part adds its own.
 local relayouts = {}

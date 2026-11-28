@@ -5,7 +5,8 @@
 -- ore and pickpocketing each over its own windows, since any corpse of a
 -- creature gives them (another player's kill too, which has no loot result);
 -- a creature's total is its loot plus each gathering; pickpocketing, and a
--- gathering's shares by Bountiful Harvest rank, are apart. Prices are the Horde
+-- gathering's shares by Bountiful Harvest rank, are apart, as are quest items,
+-- each over the corpses seen while a quest needed it. Prices are the Horde
 -- house's after its cut, or the vendor's when that pays more; a container is
 -- worth at least what opening it gives on average (D.Opening).
 
@@ -147,6 +148,22 @@ local function model(id, m)
 			end
 		end
 	end
+	-- a quest item while a quest needed it: each over the corpses then (without the
+	-- quest, it is an ordinary drop)
+	-- (apart from the creature's worth: while a quest needs it, it goes to the quest)
+	local quest, questWorth = {}, 0
+	for name, of in pairs(m.w or {}) do
+		local r = m.q and m.q[name]
+		if r then
+			local worth = r.q * D.Price(r.id) / of
+			questWorth = questWorth + worth
+			quest[#quest + 1] = { id = r.id, n = r.n, q = r.q, of = of, worth = worth }
+		end
+	end
+	if #quest > 0 then
+		table.sort(quest, function(a, b) return a.n / a.of > b.n / b.of end)
+		e.sections[#e.sections + 1] = { label = "While a quest needed it", coin = 0, drops = quest, worth = questWorth, apart = true }
+	end
 	if m.g and m.g.pick then
 		local s = section("Pickpocket", m.g.pick, m.g.pick.n)
 		s.apart = true
@@ -188,7 +205,7 @@ function D.Sources()
 		end
 		for _, e in ipairs(D.Mobs()) do
 			for _, s in ipairs(e.sections) do
-				for _, d in ipairs(s.drops) do add(d.id, e, d.n, s.times) end
+				for _, d in ipairs(s.drops) do add(d.id, e, d.n, d.of or s.times) end
 			end
 		end
 		for _, list in pairs(by) do

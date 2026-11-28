@@ -1,4 +1,4 @@
--- Lines the player says again and again, for the keyboard's Phrases key: every line
+-- Lines the player says again and again, for the keyboard's Phrases shortcut: every line
 -- they send (no links in it) is counted, the most said first, kept through reloads in
 -- SimpleControllerKeyboardDB.phrases. A few common ones start the list, at no uses,
 -- so the player's own pass them as soon as said.

@@ -26,7 +26,7 @@ key:SetAttribute("type", "macro")
 key:SetAttribute("useOnKeyDown", false)
 key:RegisterForClicks("AnyDown", "AnyUp")
 -- a press uses one of the offer's presses; the last one ends it (left 0: it
--- lasts until the next offer replaces it)
+-- lasts until the conversation's next answer)
 key:SetScript("PostClick", function(self, _, down)
 	if down then return end
 	local held = self.slot and offers[self.slot]
@@ -56,7 +56,7 @@ showOffer = function()
 	return held and "shown" or "nothing"
 end
 
--- times: the presses it lasts (1 when not given), 0 until the next offer
+-- times: the presses it lasts (1 when not given), 0 until the conversation's next answer
 local offer
 offer = function(label, macro, slot, times)
 	slot = slot or WC.Link.Current() or WowCompanion_ViewSlot()
@@ -82,6 +82,14 @@ function handlers.reload(inbox)
 end
 function handlers.press(inbox)
 	return offer(inbox.label or "Do it", inbox.macro or "", inbox.slot, inbox.times)
+end
+-- an answer with no button: the conversation's last offer is over
+function handlers.unoffer(inbox)
+	local slot = inbox.slot or WC.Link.Current() or WowCompanion_ViewSlot()
+	if not offers[slot] then return "nothing offered" end
+	offers[slot] = nil
+	WC.AfterCombat(showOffer)
+	return "offer withdrawn"
 end
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 
