@@ -94,14 +94,14 @@ steps[1] = function(s)
 end
 steps[2] = function(s)
 	local loc = bagSlot(s.item)
-	if not loc then return log('no item %d in the bags: take it from the mail first', s.item), true end
+	if not loc then log('no item %d in the bags: take it from the mail first', s.item); return true end
 	s.money = GetMoney()
 	local warn = C_AuctionHouse.PostCommodity(loc, 1, 1, s.high)
 	log('posted 1 at %d copper each (12 h); price warning %s', s.high, tostring(warn))
 	if warn then return true end
 end
 steps[3] = function(s)
-	if not s.cancelID then return log('no listing to cancel yet'), true end
+	if not s.cancelID then log('no listing to cancel yet'); return true end
 	log('cancel cost for %d: %s', s.cancelID, tostring(C_AuctionHouse.GetCancelCost(s.cancelID)))
 	s.money = GetMoney()
 	C_AuctionHouse.CancelAuction(s.cancelID)
@@ -109,7 +109,7 @@ steps[3] = function(s)
 end
 local function wall(s)
 	local loc = bagSlot(s.item)
-	if not loc then return log('no item %d in the bags for the wall', s.item), true end
+	if not loc then log('no item %d in the bags for the wall', s.item); return true end
 	s.money = GetMoney()
 	local warn = C_AuctionHouse.PostCommodity(loc, 3, 1, s.wall)
 	log('wall: posted 1 at %d copper (48 h); price warning %s', s.wall, tostring(warn))
