@@ -88,6 +88,11 @@ Each changes the design if it comes out the other way:
 
 - **The minimum deposit**: 1 copper (Wowhead, Nov 17) or 1 silver. At 1 silver a
   lost deposit is most of a small dip's edge, and reposting stops paying.
+  Measured 2026-11-29: Sunscale Feather (vendor 0) asks 1 copper at every length.
+  **Deposits differ per item** (the player, 2026-11-29: they scale with the item's
+  vendor price and the length), so one item's floor is not a rule: the trader asks
+  `CalculateCommodityDeposit` / `CalculateItemDeposit` for each item and length,
+  every time, and scores a trade with that deposit.
 - **Where a bought commodity goes**: the bags or the mail. A guide and our own
   notice disagree. By mail, a buy cannot be relisted in the same visit without
   the mailbox.
