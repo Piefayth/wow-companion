@@ -130,16 +130,28 @@ local function finish()
 	job = nil
 	local n = #j.nodes - (j.toEnd and 1 or 0)
 	local order, total = solve(n, j.D, j.toEnd, j.J, j.pre, j.layers)
-	local legs, step = {}, 1
+	local legs, seq, isLoose = {}, {}, {}
 	for _, o in ipairs(order) do
 		local node = j.nodes[o.stop]
-		for _, e in ipairs(node.errands or {}) do
-			e.step = step
-			step = step + 1
-		end
-		legs[#legs + 1] = { text = node.errands and node.errands[1].text or node.title, guide = node.errands == nil,
+		for _, e in ipairs(node.errands or {}) do seq[#seq + 1] = e end
+		local text = node.errands and node.errands[1].text or node.title
+		if node.errands and #node.errands > 1 then text = ("%s (and %d more there)"):format(text, #node.errands - 1) end
+		legs[#legs + 1] = { text = text, guide = node.errands == nil,
 			jump = o.jump and j.J[o.jump].name, seconds = o.seconds }
 	end
+	-- each step with no place goes after the last thing it needs, behind the
+	-- placeless ones already there, so they keep the plan's order
+	for _, e in ipairs(j.loose) do
+		local at = 0
+		for i, x in ipairs(seq) do
+			for _, id in ipairs(e.needs or {}) do if x.id == id then at = math.max(at, i) end end
+		end
+		at = at + 1
+		while seq[at] and isLoose[seq[at].id] do at = at + 1 end
+		table.insert(seq, at, e)
+		isLoose[e.id] = true
+	end
+	for i, e in ipairs(seq) do e.step = i end
 	-- every leg the solve was given is kept with it, so an order that looks wrong
 	-- is checked against the times it came from (none were kept when the
 	-- Hinterlands route put Hexx before Torntusk's accept, 2026-11-26)
@@ -211,26 +223,46 @@ end)
 function E.Route(plan, quiet)
 	local nav = WC.Use("nav")
 	if not (nav and nav.travel) then return nil, "routing needs Polestar's travel times (nav.travel)" end
-	local nodes, of = {}, {}
+	-- the steps at one spot are one stop (every buy at the auction house in one
+	-- visit); a step with no place (learn, craft) is done wherever, right after
+	-- what it needs
+	local nodes, of, loose = {}, {}, {}
 	for _, e in ipairs(E.Plan(plan)) do
 		if not e.doneAt then
 			local p = E.Where(e)
-			if not p then return nil, e.text .. ": no place found for it yet" end
-			if p.f then return nil, e.text .. ": its place is in Polestar's own frame, which the travel times do not take" end
-			nodes[#nodes + 1] = { map = p.map, x = p.x, y = p.y, errands = { e } }
-			of[e.id] = #nodes
+			if not e.place then
+				loose[#loose + 1] = e
+			elseif not p then
+				return nil, e.text .. ": no place found for it yet"
+			elseif p.f then
+				return nil, e.text .. ": its place is in Polestar's own frame, which the travel times do not take"
+			else
+				local k
+				for i, node in ipairs(nodes) do if sameSpot(node, p) then k = i break end end
+				if not k then
+					nodes[#nodes + 1] = { map = p.map, x = p.x, y = p.y, errands = {} }
+					k = #nodes
+				end
+				table.insert(nodes[k].errands, e)
+				of[e.id] = k
+			end
 		end
 	end
-	if #nodes == 0 then return nil, "no open step" end
+	if #nodes == 0 then return nil, "no open step with a place" end
+	local isLoose = {}
+	for _, e in ipairs(loose) do isLoose[e.id] = true end
 	local band, bor, shl = bit.band, bit.bor, bit.lshift
 	local pre = {}
 	for k, node in ipairs(nodes) do
 		pre[k] = 0
-		for _, id in ipairs(node.errands[1].needs or {}) do
-			local open = E.Get(id)
-			if open and not open.doneAt then
-				if not of[id] then return nil, ("%s needs errand %d, which is not in %s"):format(node.errands[1].text, id, plan) end
-				pre[k] = bor(pre[k], shl(1, of[id] - 1))
+		for _, e in ipairs(node.errands) do
+			for _, id in ipairs(e.needs or {}) do
+				local open = E.Get(id)
+				if open and not open.doneAt then
+					if isLoose[id] then return nil, ("%s waits on %s, which has no place"):format(e.text, open.text) end
+					if not of[id] then return nil, ("%s needs errand %d, which is not in %s"):format(e.text, id, plan) end
+					if of[id] ~= k then pre[k] = bor(pre[k], shl(1, of[id] - 1)) end
+				end
 			end
 		end
 	end
@@ -288,7 +320,7 @@ function E.Route(plan, quiet)
 		for b = 1, #nodes do asks[#asks + 1] = { from = jp, to = b, into = entry.T } end
 	end
 	job = { plan = plan, here = here, nodes = nodes, D = D, J = J, asks = asks, ask = 1, toEnd = toEnd, say = not quiet,
-		pre = pre, layers = layers }
+		pre = pre, layers = layers, loose = loose }
 	asker:Show()
 	return true
 end

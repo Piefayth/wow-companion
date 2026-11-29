@@ -79,15 +79,24 @@ WC.Provide("nav", "Polestar", {
 	end,
 	-- kinds: innkeeper, repair, vendor, food, reagents, trainer, class, weapon,
 	-- bank, mailbox, auction, flight, stable; line, a trainer's profession skill
-	-- line (165 Leatherworking). Finds; does not aim.
+	-- line (165 Leatherworking). Finds; does not aim. The point is a live map
+	-- point, as every other place is (Polestar's own era frame turned into the
+	-- map's), so travel times and routes take it.
 	nearest = function(kind, line)
 		local N = nav()
 		local near = N and N.nearby
 		if not (near and near.Find) then return nil end
 		local ok, place, seconds = pcall(near.Find, kind, line)
-		if ok and type(place) == "table" then
-			return { name = place.name, npc = place.id, map = place.map, x = place.x, y = place.y, f = place.f }, seconds
+		if not (ok and type(place) == "table") then return nil end
+		local x, y = place.x, place.y
+		if place.f then
+			local C = Polestar and Polestar.Compat
+			local okW, c, a, b = pcall(C.MapToWorld, place.map, x, y, place.f)
+			local okM, mx, my = pcall(C.WorldToMap, c, a, b, place.map)
+			if not (okW and okM and mx) then return nil end
+			x, y = mx, my
 		end
+		return { name = place.name, npc = place.id, map = place.map, x = x, y = y }, seconds
 	end,
 	-- seconds of travel between two points by Polestar's planner (fromMap nil: from the player, the
 	-- Hearthstone included), or nil, "busy" (Polestar's planning budget for this frame is spent: ask

@@ -25,8 +25,10 @@ What it works out:
   - the Favor for the patterns, less what is held, earned by the cheapest Waylaid crate per Favor
   - every material less what this character holds (bags, bank, mail), then what the same
     faction's other characters hold (a mail step), then bought
-Then prints the plan and, with --errands, writes the Lua that adds it as errands, one per
-step, each step's place an NPC or the nearest auction house, never coordinates.
+Then prints the plan and, with --errands, writes the Lua that replaces the plan's errands, one
+per step, each step's place an NPC or the nearest service, never coordinates, each with what it
+waits on (needs), and routes it (WC.Errands.Route): the order walked is the route's, every stop
+at one place in one visit, learning and crafting right after what they wait on.
 """
 import os
 import random
@@ -614,11 +616,44 @@ def lua_str(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def step_needs(steps, data):
+    """What each step truly waits on, by step number: a hand-in on its crates and their fill, a
+    learn on its pattern's step, a craft or levelling on its learn and every step that brings its
+    materials, and each learn, craft and levelling on the one before (skill order). The order
+    walked is the route's (WC.Errands.Route), never this list's."""
+    source, needs, prev = {}, {}, None
+    for i, s in enumerate(steps, 1):
+        if s["kind"] in ("ah", "vendor", "bank", "mailbox", "mail"):
+            source.setdefault(s["item"], []).append(i)
+    for i, s in enumerate(steps, 1):
+        k, n = s["kind"], set()
+        if k == "favor":
+            c = s["crates"]
+            if c:
+                n.update(source.get(c["crate"], []) + source.get(c["bundle"], []))
+            for p in s["patterns"]:
+                source.setdefault(p, []).append(i)
+        elif k in ("learn", "craft", "level"):
+            if k == "learn":
+                n.update(source.get(s["pattern"], []))
+            else:
+                for item in data.recipes[s["spell"]]["reagents"]:
+                    n.update(source.get(item, []))
+            if prev:
+                n.add(prev)
+            prev = i
+        needs[i] = sorted(n)
+    return needs
+
+
 def write_errands(path, steps, data, plan, after, line):
     skill_name = gd.SKILLS[line]
+    needs = step_needs(steps, data)
     adds = []
     for i, s in enumerate(steps, 1):
         k, f = s["kind"], {"plan": lua_str(plan), "step": str(i)}
+        if needs[i]:
+            f["wait"] = "{" + ",".join(str(x) for x in needs[i]) + "}"
         if after:
             f["after"] = lua_str(after)
         if k == "ah":
@@ -664,9 +699,15 @@ def write_errands(path, steps, data, plan, after, line):
         else:
             continue
         adds.append("{" + ",".join("%s=%s" % kv for kv in f.items()) + "}")
-    lua = ("local o = {}\nfor i, e in ipairs({\n" + ",\n".join(adds) + "\n}) do\n"
-           "  local id, why = WC.Errands.Add(e)\n"
+    # the plan's old errands go, the new ones come in with what each waits on, then the route orders them
+    lua = ("local rm = {}\nfor _, e in ipairs(WC.Errands.Store().items) do if e.plan == %s then rm[#rm+1] = e.id end end\n"
+           "for _, id in ipairs(rm) do WC.Errands.Remove(id) end\n" % lua_str(plan) +
+           "local o, ids = {}, {}\nfor i, e in ipairs({\n" + ",\n".join(adds) + "\n}) do\n"
+           "  if e.wait then e.needs = {} for _, k in ipairs(e.wait) do e.needs[#e.needs+1] = ids[k] end e.wait = nil end\n"
+           "  local id, why = WC.Errands.Add(e)\n  ids[i] = id\n"
            "  o[#o+1] = i .. ' ' .. e.text .. ': ' .. tostring(id or why)\nend\n"
+           "local ok, why = WC.Errands.Route(%s)\n" % lua_str(plan) +
+           "o[#o+1] = 'route: ' .. tostring(ok or why)\n"
            "WowCompanion_Strip.Send(table.concat(o, '\\n'))\n")
     open(path, "w", encoding="utf-8").write(lua)
     print("errands: " + path)

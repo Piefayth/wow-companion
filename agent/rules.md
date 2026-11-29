@@ -251,6 +251,10 @@ Other game facts already worked out:
   tools/plan.py counts it and makes each move a step: this character's bags, then a step taking
   from its bank and its mailbox, then a mail step per same-faction alt, then buys (2026-11-29).
   An errand's `have` counts the bags only, never the bank.
+  Its errands carry what each step waits on (`needs`) and are routed (`WC.Errands.Route`):
+  the order walked is the route's, one visit per place, learn and craft after what they wait on;
+  never hand the player plan.py's printed list as the order (crates handed in before the
+  buying was done, back to the auction house twice, 2026-11-29).
 - The player's own drop rates (WowCompanion_Loot, account wide, since
   2026-11-19): kills, corpses opened or found empty, coin, items with stack
   sizes, skinning/herb/mine per creature, nodes, fishing per zone.
