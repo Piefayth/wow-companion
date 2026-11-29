@@ -617,11 +617,12 @@ def lua_str(s):
 
 
 def step_needs(steps, data):
-    """What each step truly waits on, by step number: a hand-in on its crates and their fill, a
-    learn on its pattern's step, a craft or levelling on its learn and every step that brings its
-    materials, and each learn, craft and levelling on the one before (skill order). The order
-    walked is the route's (WC.Errands.Route), never this list's."""
-    source, needs, prev = {}, {}, None
+    """What each step truly waits on, by step number, and nothing else: a hand-in on its crates
+    and their fill; a learn on its pattern and the levelling that reaches its skill; a craft on
+    its learn (or that levelling) and the steps that bring its materials; a levelling on the one
+    before and its materials. A buy, a take or a mail waits on nothing. The order walked is the
+    route's (WC.Errands.Route), never this list's."""
+    source, needs, learned, level = {}, {}, {}, None
     for i, s in enumerate(steps, 1):
         if s["kind"] in ("ah", "vendor", "bank", "mailbox", "mail"):
             source.setdefault(s["item"], []).append(i)
@@ -633,15 +634,18 @@ def step_needs(steps, data):
                 n.update(source.get(c["crate"], []) + source.get(c["bundle"], []))
             for p in s["patterns"]:
                 source.setdefault(p, []).append(i)
-        elif k in ("learn", "craft", "level"):
-            if k == "learn":
-                n.update(source.get(s["pattern"], []))
-            else:
-                for item in data.recipes[s["spell"]]["reagents"]:
-                    n.update(source.get(item, []))
-            if prev:
-                n.add(prev)
-            prev = i
+        elif k == "learn":
+            n.update(source.get(s["pattern"], []))
+            learned[s["spell"]] = i
+        elif k in ("craft", "level"):
+            for item in data.recipes[s["spell"]]["reagents"]:
+                n.update(source.get(item, []))
+            if k == "craft" and s["spell"] in learned:
+                n.add(learned[s["spell"]])
+        if k in ("learn", "craft", "level") and level and not (k == "craft" and s["spell"] in learned):
+            n.add(level)
+        if k == "level":
+            level = i
         needs[i] = sorted(n)
     return needs
 

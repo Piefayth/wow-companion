@@ -254,7 +254,9 @@ Other game facts already worked out:
   Its errands carry what each step waits on (`needs`) and are routed (`WC.Errands.Route`):
   the order walked is the route's, one visit per place, learn and craft after what they wait on;
   never hand the player plan.py's printed list as the order (crates handed in before the
-  buying was done, back to the auction house twice, 2026-11-29).
+  buying was done, back to the auction house twice, 2026-11-29). `python tools/test_plan_route.py`
+  runs that day's plan through plan.py and Route.lua: each place once, each step only after what it
+  truly needs; run it after changing either.
 - The player's own drop rates (WowCompanion_Loot, account wide, since
   2026-11-19): kills, corpses opened or found empty, coin, items with stack
   sizes, skinning/herb/mine per creature, nodes, fishing per zone.
