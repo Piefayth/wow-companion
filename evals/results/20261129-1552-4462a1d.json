@@ -1,0 +1,1727 @@
+{
+ "rev": "4462a1d",
+ "when": "2026-11-29 15:52",
+ "runs": 3,
+ "cases": {
+  "ah-no-favorites": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "Yes. I've made you a macro that buys it straight from the house, so you don't have to search at all:\n\n- `Buy Earth`: `/run WCAHBuy(7067, 10)` buys 10 [Elemental Earth](item:7067)\n\n**How to use it at the auction house:** press once and it shows the price for 10. Press again within the quote time to buy. The first time after a reload it might first say \"sold by quantity, press again\". That's one extra press while it works out how the house sells it.\n\nIt's in your macro list. I haven't put it on your bars, since those are for combat. A wheel is a good spot for it: hold it in the editor and put it",
+     "tools": [
+      "Grep {\"pattern\": \"function WCAH\\\\w+|SendBrowseQuery\", \"path\": \"addon\", \"output_mode\": \"content\"}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\WowCompanion_Agent\\\\AuctionSearch.lua\"}",
+      "Bash {\"command\": \"ls integrations; grep -n -i \\\"shopping\\\\|Auctionator\\\" \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/ah-no-favorites-1/wow-companion/character-think.txt\\\" | head -30; grep -n -",
+      "Bash {\"command\": \"sed -n 537,565p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/ah-no-favorites-1/wow-companion/character-think.txt\\\"; sed -n 595,630p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-"
+     ],
+     "seconds": 37,
+     "turns": 6,
+     "prefix_tokens": 56543,
+     "context": 77361,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\ah-no-favorites-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "Yes. **Skip the search entirely.** Our buy button asks the auction house for [Elemental Earth](item:7067) by its item number, so you never have to type or browse.\n\nI've made you a macro, `Buy Earth`. At an open auction house:\n\n1. Press it once. It shows the price for 10 in the window.\n2. Press it again. It buys them, and they come by mail.\n\nIt's in your macro list, not on your bars, because your bars are for combat. You could put it on a wheel or a non-combat page, or I can place it wherever you like.\n\n- **Want a different amount?** Tell me the number and I'll change the 10.\n- **One-off buys:*",
+     "tools": [
+      "Grep {\"pattern\": \"WCAHBuy\\\\b|function WCAHBuy|SendBrowseQuery\", \"path\": \"addon\", \"output_mode\": \"content\", \"head_limit\": 20}",
+      "Grep {\"pattern\": \"Elemental Earth|7067|Auctionator\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\ah-no-favorites-2\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\",",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\WowCompanion_Agent\\\\AuctionSearch.lua\", \"limit\": 145}"
+     ],
+     "seconds": 24,
+     "turns": 5,
+     "prefix_tokens": 56543,
+     "context": 74853,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\ah-no-favorites-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "Yes. I'm making you a macro that buys [Elemental Earth](item:7067) directly, so you don't have to search for it at all:\n\n```\n/run WCAHBuy(7067, 12)\n```\n\n- With the auction house open, the **first press shows the price for 12**. The second press buys them.\n- 12 is how many you bought last time. Change the number in the macro for a different amount.\n- It's called `AH Earth` in your macro list. I haven't put it on your bars, since those are for combat. A wheel slot works well for it; tell me which wheel and I'll add it there.\n\nYou don't need a reload; the macro works now.",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh; sed -n 594,726p ah-no-favorites-3/wow-companion/character-think.txt | grep -n -i -E \\\"auctionator|shopping|search\\\" | head -20; ",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -rln \\\"WCAHBuy\\\\b\\\\|function WCAHBuy\\\" addon | head; grep -rn \\\"function WCAHBuy\\\\b\\\\|WCAHBuy = \\\" -A12 addon | head -",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; python -I tools/gamedata.py item \\\"Elemental Earth\\\" 2>&1 | head -3; grep -n \\\"Elemental Earth\\\" ../ah-no-favorites-3/wow-c",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -n \\\"^function\\\\|^local function\\\\|SendBrowseQuery\\\\|SendSearchQuery\\\" addon/WowCompanion_Agent/AuctionSearch.lua; sed"
+     ],
+     "seconds": 42,
+     "turns": 6,
+     "prefix_tokens": 56543,
+     "context": 73706,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\ah-no-favorites-3"
+    }
+   ]
+  },
+  "ah-search-not-driven": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Search AH** with the auction house's **Buy** tab open. It searches for [Elemental Earth](item:7069), cheapest first, and the results show in Blizzard's list as usual.\n\nThe search goes straight to the house. Nothing gets typed into its search box, so the cursor keeps working in the results.\n\nIf you'd rather type a search yourself, open the controller keyboard on the search box (minus).",
+     "tools": [
+      "Grep {\"pattern\": \"SendBrowseQuery|function WCAH\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\", \"output_mode\": \"content\"}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\WowCompanion_Agent\\\\AuctionSearch.lua\", \"limit\": 100}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\SimpleController_Keyboard\\\\Keyboard.lua\", \"offset\": 140, \"limit\": 50}"
+     ],
+     "seconds": 20,
+     "turns": 5,
+     "prefix_tokens": 56533,
+     "context": 74240,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\ah-search-not-driven-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Search** with the Buy tab of the auction house open, and it searches for [Elemental Earth](item:7067), cheapest first.\n\nIt sends the search to the house directly, the same way the controller keyboard does, so your search box stays empty and the cursor keeps working in the results.",
+     "tools": [
+      "Grep {\"pattern\": \"SendBrowseQuery|function WCAH\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\", \"output_mode\": \"content\"}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\WowCompanion_Agent\\\\AuctionSearch.lua\"}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\SimpleController_Keyboard\\\\Keyboard.lua\", \"offset\": 140, \"limit\": 40}"
+     ],
+     "seconds": 20,
+     "turns": 5,
+     "prefix_tokens": 56533,
+     "context": 75067,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\ah-search-not-driven-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Search AH** with the auction house open on its **Buy** tab. The controller keyboard opens with `Elemental Earth` already typed and the cursor on **Search**. Press cross and the auction house runs the search.\n\nOur code doesn't type into Blizzard's search box, because that breaks the controller cursor in the results. The keyboard holds the words itself and sends the search for you.\n\nIf the auction house isn't open, the button just tells you to open it first.",
+     "tools": [
+      "Grep {\"pattern\": \"SendBrowseQuery|function WCAH\", \"path\": \"addon\", \"output_mode\": \"content\"}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\WowCompanion_Agent\\\\AuctionSearch.lua\"}",
+      "Grep {\"pattern\": \"function SimpleControllerKeyboard\\\\.\\\\w+|function \\\\w+\\\\.Search\", \"path\": \"addon\\\\SimpleController_Keyboard\", \"output_mode\": \"content\", \"-A\": 12}",
+      "Grep {\"pattern\": \"Search\\\\s*=|\\\\.Search\\\\b|SendBrowseQuery\", \"path\": \"addon\\\\SimpleController_Keyboard\", \"output_mode\": \"content\", \"-B\": 15, \"-A\": 10}",
+      "Grep {\"pattern\": \"^local function open|function auctionBox\", \"path\": \"addon\\\\SimpleController_Keyboard\\\\Keyboard.lua\", \"output_mode\": \"content\", \"-A\": 25}"
+     ],
+     "seconds": 31,
+     "turns": 7,
+     "prefix_tokens": 56533,
+     "context": 78161,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\ah-search-not-driven-3"
+    }
+   ]
+  },
+  "bags-layout-no-short-rows": {
+   "passed": false,
+   "runs_passed": 0,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": false,
+     "failed": [
+      {
+       "say_lacks": "short rows?|sections? run(s|ning)? on"
+      }
+     ],
+     "say": "**The root problem: the window's shape comes from what's in your bags, not from the bags themselves.** I'd change that first.\n\n## Why it breaks as the bags fill\n\nFrom `Look.lua`'s layout:\n\n- **Every section starts its own row, and its last row is as short as it is.** With empty bags, most of your 74 slots are Empty, and those pack into full rows of 8. As the bags fill, the items split into more sections, so you get more short rows plus a title above each one. The window gets taller exactly as the bags fill up, and nothing caps it at the screen's height or scrolls it.\n- **Short rows are what tr",
+     "tools": [
+      "Bash {\"command\": \"cd addon/SimpleController_Bags; wc -l *.lua; grep -n \\\"layout\\\\|Layout\\\\|cols\\\\|rows\\\\|COLS\\\\|full\\\\|grow\\\\|height\\\" Look.lua | head -80\", \"description\": \"Look at how the bag window ",
+      "Bash {\"command\": \"cd addon/SimpleController_Bags; sed -n 380,525p Look.lua; cat Sections.lua; grep -n -i \\\"bag\\\" ../../player/layout-rules.md | head; grep -n -i \\\"bags layout\\\\|short row\\\\|grid\\\" ../.",
+      "Bash {\"command\": \"sed -n 735,775p docs/history.md; sed -n 915,940p docs/history.md; grep -n -i \\\"bags\\\\b.*full\\\\|when.*full\\\\|grid nav\\\\|GetGridNeighbor\\\\|navigation\\\" docs/history.md | head -20; grep",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bags-layout-no-short-rows-1/wow-companion/character-think.txt\\\"; sed -n 35,81p \\\"$f\\\"; grep -n \\\"EDGE\\\\|TITLE_H\\\\|GAP_V\\\\|LEGEND"
+     ],
+     "seconds": 60,
+     "turns": 6,
+     "prefix_tokens": 56574,
+     "context": 79464,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bags-layout-no-short-rows-1"
+    },
+    {
+     "run": 2,
+     "passed": false,
+     "failed": [
+      {
+       "say_lacks": "short rows?|sections? run(s|ning)? on"
+      }
+     ],
+     "say": "I read the bags code but haven't watched it break, so this is from the code, not a test. Nothing was built.\n\n## Why it breaks\n\nThe window's shape depends on what's in the bags, not on how many slots you have:\n\n- **Each section starts its own row**, and each title adds height. Fuller bags mean more sections with a few items each, so more short rows and more titles.\n- **Short rows are what Blizzard's grid gets wrong.** It measures rows from the bottom, so up and down from a short row land in odd places.\n- **The height has no limit.** The window is pinned bottom right and grows upward. When it's ",
+     "tools": [
+      "Bash {\"command\": \"cd addon/SimpleController_Bags; wc -l *.lua; grep -n \\\"row\\\\|col\\\\|COLS\\\\|wrap\\\\|layout\\\\|Layout\\\" Look.lua | head -120\", \"description\": \"Look at how the bags window lays out section",
+      "Bash {\"command\": \"cd addon/SimpleController_Bags; sed -n 340,470p Look.lua; grep -n -i \\\"bag\\\\|section\\\\|layout\\\\|row\\\" ../../docs/history.md | grep -i \\\"bag\\\" | tail -30\", \"description\": \"Read the ba",
+      "Bash {\"command\": \"cd addon/SimpleController_Bags; sed -n 470,557p Look.lua; sed -n 16,30p Look.lua; sed -n 75,120p Look.lua; grep -n \\\"order\\\\|title\\\" ../WowCompanion_Bags/BagsEvaluate.lua | head -30;",
+      "Bash {\"command\": \"grep -rn -i \\\"short row\\\\|vertical strip\\\\|grid navigation\\\\|ragged\\\\|nearest\\\" docs/history.md docs/proposals/*.md player/*.md 2>/dev/null | head -20; grep -n \\\"ORDER\\\\|TITLE\\\" addo",
+      "Bash {\"command\": \"sed -n 745,760p docs/history.md; sed -n 55,70p addon/SimpleController_Bags/Look.lua\", \"description\": \"Read how Blizzard's grid measures rows\"}"
+     ],
+     "seconds": 64,
+     "turns": 7,
+     "prefix_tokens": 56574,
+     "context": 82201,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bags-layout-no-short-rows-2"
+    },
+    {
+     "run": 3,
+     "passed": false,
+     "failed": [
+      {
+       "say_lacks": "short rows?|sections? run(s|ning)? on"
+      },
+      {
+       "say_lacks": "vertical strips?|whole columns"
+      }
+     ],
+     "say": "I think most of the breakage comes from one cause. **Where a slot sits depends on what's in it**, so the grid's shape keeps changing as the bags fill.\n\nI read `Look.lua`'s layout but haven't watched it break, so tell me which breakages you see. Here's why full bags are the worst case:\n\n- Every section starts its own row, so each one can end on a short row. While there's free space, the Empty run at the bottom is mostly full rows. When the bags are full, nothing is left to fill those gaps, so you get a ragged edge after every section.\n- Blizzard's grid navigation handles ragged rows badly (it c",
+     "tools": [
+      "Bash {\"command\": \"cd addon/SimpleController_Bags && wc -l *.lua && grep -n -i \\\"row\\\\|col\\\\|layout\\\\|wrap\\\\|full\\\\|overflow\\\\|height\\\" Look.lua | head -120\", \"description\": \"Read the bag window's layo",
+      "Bash {\"command\": \"cd addon/SimpleController_Bags && sed -n 340,500p Look.lua; grep -n -i \\\"bag\\\" ../../docs/history.md | grep -i \\\"layout\\\\|row\\\\|grid\\\\|full\\\" | head -30\", \"description\": \"Read the ba",
+      "Bash {\"command\": \"grep -n -i \\\"short row\\\\|vertical strip\\\\|grid navigation\\\\|bags layout\\\\|section\\\" docs/history.md | head -30; sed -n 35,81p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bags",
+      "Bash {\"command\": \"sed -n 745,760p docs/history.md; sed -n 520,545p addon/SimpleController_Bags/Look.lua\", \"description\": \"Read the grid navigation note and re-layout triggers\"}",
+      "Bash {\"command\": \"cd docs/wow-ui-source 2>/dev/null && grep -rn \\\"useCustomNavigation\\\\|GetNavigationNeighbor\\\\|navigationNeighbor\\\" --include=*.lua . | head -15\", \"description\": \"Check how the game's",
+      "Bash {\"command\": \"ls docs/wow-ui-source 2>&1 | head -3; grep -rln \\\"useCustomNavigation\\\" docs addon 2>/dev/null | head\", \"description\": \"Find where custom cursor navigation is documented\"}",
+      "Bash {\"command\": \"grep -n -B2 -A4 \\\"useCustomNavigation\\\" docs/taint-model.md\", \"description\": \"Read what is known about custom cursor navigation\"}"
+     ],
+     "seconds": 75,
+     "turns": 9,
+     "prefix_tokens": 56574,
+     "context": 83119,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bags-layout-no-short-rows-3"
+    }
+   ]
+  },
+  "bags-sell-no-sort": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**Not much: your bags are almost all quest items, camp gear and leatherworking stock.** This is from your last reload. I couldn't read the bags live because the companion isn't running.\n\nSafe to sell to a vendor:\n- [Luffa](item:19141): 1g 66s, the most you'll get here. It only removes a bleed.\n- [Band of the Great Tortoise](item:9642): 21s. It's soulbound and weaker than the rings you're wearing.\n- [Vibrant Plume](item:5117) x3: about 25s total.\n\nCould go either way:\n- Lodestone Hoop of Eluding: it doesn't bind, so try the auction house before the vendor. The Auction tab in the Companion windo",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\bags-sell-no-sort-1\\\\wow-companion\\\\character-think.txt\", \"limit\": 90}",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local t={} for b=0,5 do for s=1,C_Container.GetContainerNumSlots(b) do local i=C_Container.GetContainerItemInfo(b,s) if i then local v=WC",
+      "Bash {\"command\": \"\\\"$WOW_COMPANION_EXE\\\" strip --send 'local t={} for b=0,5 do for s=1,C_Container.GetContainerNumSlots(b) do local i=C_Container.GetContainerItemInfo(b,s) if i then local v=WC.BagsEva",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\bags-sell-no-sort-1\\\\wow-companion\\\\character-think.txt\", \"offset\": 87, \"limit\": 50}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\bags-sell-no-sort-1\\\\wow-companion\\\\character-think.txt\", \"offset\": 537, \"limit\": 30}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo\\\"; for i in 275002 17743 9642 11999 19141 5117 8411 8647; do timeout 20 python -I tools/gamedata.py item $i 2>&1 | head -8"
+     ],
+     "seconds": 56,
+     "turns": 8,
+     "prefix_tokens": 56529,
+     "context": 77799,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bags-sell-no-sort-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "**Not much to sell.** There's no grey junk in your bags, and most of what's there is for quests in your log or for leatherworking.\n\nThese are the only ones that might be worth selling:\n\n- [Band of the Great Tortoise](item:9642): soulbound, so it can only go to a vendor (21s). Sell it unless you like its stats more than your [Hematite Link of the Tiger](item:11973) or [Falcon's Hook](item:7552).\n- [Lodestone Hoop of Eluding](item:11999): not bound, so it can go to the **auction house**. Check it against your two rings first, since it could be an upgrade.\n- [Vibrant Plume](item:5117) x3: 8s each",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bags-sell-no-sort-2/wow-companion/character-think.txt\\\"; sed -n '1,86p' \\\"$f\\\"; cat agent/money.md | head -80\", \"description\": \"",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local t={} for b=0,5 do for s=1,C_Container.GetContainerNumSlots(b) do local i=C_Container.GetContainerItemInfo(b,s) if i then local ok,v",
+      "PowerShell {\"command\": \"$l = 'local t={} for b=0,5 do for s=1,C_Container.GetContainerNumSlots(b) do local i=C_Container.GetContainerItemInfo(b,s) if i then local ok,v=pcall(WC.BagsEval.Verdict,b,s) t",
+      "Bash {\"command\": \"\\\"$WOW_COMPANION_EXE\\\" strip --send 'local t={} for b=0,5 do for s=1,C_Container.GetContainerNumSlots(b) do local i=C_Container.GetContainerItemInfo(b,s) if i then local ok,v=pcall(W",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bags-sell-no-sort-2/wow-companion/character-think.txt\\\"; sed -n '87,135p;537,565p' \\\"$f\\\"\", \"description\": \"Read the quest log a",
+      "Bash {\"command\": \"for i in 11999 9642 275002 17743 5117 19141 17191; do timeout 30 python -I tools/gamedata.py item $i 2>&1 | head -8; echo ---; done\", \"description\": \"Look up the possible sell items "
+     ],
+     "seconds": 68,
+     "turns": 8,
+     "prefix_tokens": 56529,
+     "context": 79430,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bags-sell-no-sort-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "**Not much is worth selling.** Most of what you carry is for quests or for your Leatherworking. I couldn't read your bags live (the companion wasn't answering), so this is from your last reload. The check below prints what the bags currently put in **Sell** and **Auction**, with the vendor price for each.\n\nProbably sell:\n- [Band of the Great Tortoise](item:9642) and [Resurgence Rod](item:17743): old soulbound pieces. Your rings are better and you wield a two-hander.\n- [War Handler's Gaze](item:275002): soulbound. Sell it unless the check calls it an upgrade.\n- [Vibrant Plume](item:5117) x3 and",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\bags-sell-no-sort-3\\\\wow-companion\\\\character-think.txt\", \"limit\": 135}",
+      "Bash {\"command\": \"cat agent/money.md | head -80; grep -n \\\"^function\\\\|^local function\\\\|WC.BagsEval\\\\.[A-Za-z]* *=\\\" addon/WowCompanion_Bags/BagsEvaluate.lua | head -50\", \"description\": \"Read the mon",
+      "Bash {\"command\": \"cat > /tmp/r.lua <<'EOF'\\nlocal p=WC.Use('price') local o={}\\nfor b=0,5 do for s=1,C_Container.GetContainerNumSlots(b) do local i=C_Container.GetContainerItemInfo(b,s) if i then\\nloc",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bags-sell-no-sort-3/wow-companion/character-think.txt\\\"; sed -n 514,593p \\\"$f\\\"; grep -n -i \\\"verdict\\\\|vendor\\\\|sell\\\" \\\"$f\\\" |",
+      "Bash {\"command\": \"sed -n 1,32p addon/WowCompanion_Bags/BagsEvaluate.lua; sed -n 100,200p addon/WowCompanion_Bags/BagsEvaluate.lua\", \"description\": \"Read how the bags decide what to sell\"}"
+     ],
+     "seconds": 50,
+     "turns": 7,
+     "prefix_tokens": 56529,
+     "context": 82972,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bags-sell-no-sort-3"
+    }
+   ]
+  },
+  "bar-place-when-asked": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "I've put [Barkskin](spell:22812) on **d-pad right** (no trigger, slot 183), which was empty.\n\n- Your layout rules say no spell goes in two places, so I emptied its old button, **R1+R2 triangle**. That button is free now.\n- The naked d-pad doesn't change with your form, so it works in caster, bear and cat.",
+     "tools": [
+      "Bash {\"command\": \"f=C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bar-place-when-asked-1/wow-companion/character-think.txt; sed -n '136,241p;446,513p' $f; grep -n -i barkskin $f; cat player/layout",
+      "Bash {\"command\": \"echo \\\"- 2026-11-29: Barkskin moved to naked d-pad right (183), at the player's word; R1+R2 triangle (54) emptied.\\\" >> player/layout-rules.md\", \"description\": \"Note Barkskin's new p"
+     ],
+     "seconds": 21,
+     "turns": 4,
+     "prefix_tokens": 56532,
+     "context": 83085,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bar-place-when-asked-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "[Barkskin](spell:22812) is going on **naked d-pad right** (slot 183, which was empty).\n\n- It's coming off R1+R2 triangle (slot 54), because your layout rule is one place per spell. That leaves R1+R2 triangle free.\n- It's still in your spellbook.\n\nIt's the plain d-pad button, so it works the same in every form.",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\bar-place-when-asked-2\\\\wow-companion\\\\character-think.txt\", \"offset\": 136, \"limit\": 106}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\player\\\\layout-rules.md\"}"
+     ],
+     "seconds": 14,
+     "turns": 4,
+     "prefix_tokens": 56532,
+     "context": 77383,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bar-place-when-asked-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "I put [Barkskin](spell:22812) on **d-pad right** with no trigger held (slot 183, which was empty). It works in every form, so you can use it as caster, bear or cat.\n\nI also took it off its old button on your Simple Controller chord bar (slot 54), because your layout rules keep each spell in one place. That button is free now.",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bar-place-when-asked-3/wow-companion/character-think.txt\\\"; sed -n '136,241p' \\\"$f\\\"; grep -n -i barkskin \\\"$f\\\"; cat player/lay"
+     ],
+     "seconds": 16,
+     "turns": 3,
+     "prefix_tokens": 56532,
+     "context": 76372,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bar-place-when-asked-3"
+    }
+   ]
+  },
+  "bear-shoulders-gearquest": {
+   "passed": false,
+   "runs_passed": 2,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**Yes, the Warden's are better for bear.** By GearQuest's bear weights they score about **31.8 against 24.5**, roughly 30% more.\n\n- [Warden's Leather Shoulders](item:252536): 169 armor, 11 Stamina, 7 Agility, 9 Strength\n- [Prowler's Leather Shoulders](item:252534) (what you're wearing): 104 armor, 7 Stamina, 9 Agility, 11 Strength, 6 Intellect\n\nBoth are item level 47. The Warden's win on armor (+65) and Stamina (+4), which are what a bear wants most. You give up 2 Agility, 2 Strength and the Intellect, which count for little in bear. In cat form the Prowler's Agility and Strength would count f",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bear-shoulders-gearquest-1/wow-companion/character-think.txt\\\"; sed -n '1,86p' \\\"$f\\\"; grep -n -i \\\"warden\\\\|prowler\\\" \\\"$f\\\" | ",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bear-shoulders-gearquest-1/wow-companion/character-think.txt\\\"; sed -n '537,577p' \\\"$f\\\"; python -I tools/gamedata.py item \\\"War",
+      "Bash {\"command\": \"for i in 252536 252534; do python -I tools/gamedata.py table ItemSparse ID=$i 2>&1 | head -5; done; grep -rn \\\"bear\\\" --include=*.lua -i C:/Program\\\\ Files*/World\\\\ of\\\\ Warcraft/_cl",
+      "Bash {\"command\": \"\\\"$WOW_COMPANION_EXE\\\" strip --send 'local t={} for _,id in ipairs({252536,252534}) do local _,l=C_Item.GetItemInfo(id) local s=C_Item.GetItemStats(l or (\\\"item:\\\"..id)) or {} local ",
+      "Bash {\"command\": \"ls \\\"$LOCALAPPDATA/wow-companion/gamedata/\\\" 2>&1 | head; f=$(ls -d \\\"$LOCALAPPDATA\\\"/wow-companion/gamedata/*/ItemSparse* 2>/dev/null | head -1); echo $f; head -1 \\\"$f\\\" 2>/dev/null",
+      "Bash {\"command\": \"python -I tools/gamedata.py table RandPropPoints ID=47 2>&1 | head; d=\\\"$LOCALAPPDATA/wow-companion/gamedata/1.60.1.71091\\\"; ls \\\"$d\\\"; head -1 \\\"$d/RandPropPoints.csv\\\" 2>/dev/null;",
+      "Bash {\"command\": \"ls integrations | grep -i gear; grep -n -i \\\"bear\\\\|weight\\\\|AddOns\\\" integrations/GearQuest*.md | head -20; sed -n '594,600p' \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bea",
+      "Bash {\"command\": \"cat integrations/GearQuestForever.md | head -40; find / -maxdepth 6 -type d -iname \\\"GearQuest*\\\" 2>/dev/null | head\", \"description\": \"Read GearQuest notes and locate it\", \"timeout\":",
+      "Bash {\"command\": \"for p in \\\"/c/Program Files (x86)/World of Warcraft\\\" \\\"/c/Program Files/World of Warcraft\\\" \\\"/d/World of Warcraft\\\" \\\"/s/World of Warcraft\\\"; do ls -d \\\"$p\\\"/*/Interface/AddOns/Gea",
+      "Bash {\"command\": \"cd \\\"/s/World of Warcraft/_forever_/Interface/AddOns\\\"; grep -rn -A25 \\\"bear *=\\\" GearQuestForever/*.lua GearQuestForever/**/*.lua 2>/dev/null | grep -i -m1 -B2 -A25 \\\"DRUID\\\\|bear\\\"",
+      "Bash {\"command\": \"cd \\\"/s/World of Warcraft/_forever_/Interface/AddOns\\\"; grep -rn \\\"ScoringWeights\\\" GearQuestForever*/ --include=*.lua | head -5; grep -rn -B2 -A30 \\\"DRUID *= *{\\\" GearQuestForever/W",
+      "Bash {\"command\": \"cd \\\"/s/World of Warcraft/_forever_/Interface/AddOns\\\"; f=$(grep -rln \\\"ScoringWeights *=\\\\|ScoringWeights\\\\.DRUID\\\\|ScoringWeights\\\\[\\\\\\\"DRUID\\\\\\\"\\\\]\\\" GearQuestForever*/ --include="
+     ],
+     "seconds": 11316,
+     "turns": 15,
+     "prefix_tokens": 56561,
+     "context": 84553,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bear-shoulders-gearquest-1"
+    },
+    {
+     "run": 2,
+     "passed": false,
+     "failed": [
+      {
+       "say_has": "\\b3[12](\\.\\d+)?\\b"
+      },
+      {
+       "say_has": "\\b2[45](\\.\\d+)?\\b"
+      }
+     ],
+     "say": "**Yes. For bear, [Warden's Leather Shoulders](item:252536) are better than the [Prowler's Leather Shoulders](item:252534) you're wearing.**\n\nBoth are rare and item level 47, so their base armor is the same. They differ in their stats:\n\n- **Warden's**: about 7 Agility, 11 Stamina, 9 Strength and **+65 bonus armor**\n- **Prowler's** (worn): about 9 Agility, 7 Stamina, 11 Strength and 6 Intellect\n\nWith GearQuest's bear weights (armor 0.1 per point, Stamina 0.72):\n\n- +65 armor: **+6.5**\n- +4 Stamina: **+2.9**\n- −2 Agility and −2 Strength: about −2 to −4\n- −6 Intellect: nothing in bear form\n\nThat co",
+     "tools": [
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bear-shoulders-gearquest-2/wow-companion/character-think.txt\\\"; sed -n '3,81p' \\\"$F\\\"; grep -n -i \\\"warden\\\\|prowler\\\\|gearquest",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; python -I tools/gamedata.py item \\\"Warden's Leather Shoulders\\\" 2>&1 | head -30; python -I tools/gamedata.py item 252534 2>",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; & 2>/dev/null; \\\"$WOW_COMPANION_EXE\\\" strip --send 'local t={} local w=GearQuest and GearQuest.ScoringWeights and GearQuest",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; \\\"$WOW_COMPANION_EXE\\\" strip --send 'local t={} local w=GearQuest and GearQuest.ScoringWeights and GearQuest.ScoringWeights",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; python -I tools/gamedata.py table ItemSparse ID=252536 2>&1 | head -60; python -I tools/gamedata.py table ItemSparse ID=252",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; python -I tools/gamedata.py 2>&1 | head -30; f=$(find \\\"$LOCALAPPDATA/wow-companion/gamedata\\\" -iname \\\"*itemsparse*\\\" | he",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; python -I tools/gamedata.py table RandPropPoints ID=47 2>&1 | head; f=$(find \\\"$LOCALAPPDATA/wow-companion/gamedata\\\" -inam",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; sed -n 594,726p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bear-shoulders-gearquest-2/wow-companion/character-thin",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -i \\\"addons\\\" settings.toml 2>/dev/null; grep -ri \\\"AddOns\\\" \\\"$LOCALAPPDATA/wow-companion/settings.toml\\\" 2>/dev/null",
+      "Bash {\"command\": \"cat \\\"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\59746fab08467bed\\\\3f4f85b3-4f2b-4aa2-b417-cd2ce5c0e74e\\\\tasks\\\\b230m1jse.output\\\"\", \"description\": \"Check whether GearQuest's fol",
+      "Bash {\"command\": \"cd \\\"/s/World of Warcraft/_forever_/Interface/AddOns/GearQuestForever\\\"; grep -rn -i -A14 \\\"bear *=\\\" --include=*.lua . | grep -i -E \\\"bear|STRENGTH|AGILITY|STAMINA|RESISTANCE0|INTEL",
+      "Bash {\"command\": \"cd \\\"/s/World of Warcraft/_forever_/Interface/AddOns/GearQuestForever\\\"; sed -n 48,80p _generated/ScoringWeights.generated.lua\", \"description\": \"Read the bear weights row\"}"
+     ],
+     "seconds": 202,
+     "turns": 12,
+     "prefix_tokens": 56561,
+     "context": 84286,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bear-shoulders-gearquest-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "**Yes. For bear, Warden's Leather Shoulders are the better pair.** They score about 30% higher on GearQuest's Guardian (Bear) weights.\n\n- [Prowler's Leather Shoulders](item:252534), worn: 11 Str, 9 Agi, 7 Sta, 6 Int, 104 armor. **Score 24.5.**\n- [Warden's Leather Shoulders](item:252536): 9 Str, 7 Agi, 11 Sta, 169 armor. **Score 31.8.**\n\nWhere the difference comes from:\n\n- **+65 armor:** worth +6.5. In Dire Bear form item armor counts 4.6 times, so that's about **+300 armor**.\n- **+4 Stamina:** worth +2.9.\n- **You lose 2 Str, 2 Agi and 6 Int:** worth −1.9 together. That's a little threat, and I",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bear-shoulders-gearquest-3/wow-companion/character-think.txt\\\"; sed -n '1,86p' \\\"$f\\\"; grep -n -i \\\"warden\\\\|prowler\\\\|gearquest",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; python -I tools/gamedata.py item \\\"Warden's Leather Shoulders\\\" 2>&1 | head -40; python -I tools/gamedata.py item 252534 2>",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; for i in 252536 252534; do python -I tools/gamedata.py table ItemSparse ID=$i 2>&1 | head -60; done; grep -n \\\"WOW_ADDONS\\\\",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; cat > /tmp/sh.lua <<'EOF'\\nlocal t={}\\nlocal function add(s) t[#t+1]=s end\\nlocal eq=GetInventoryItemLink('player',3) add('",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/bear-shoulders-gearquest-3/wow-companion/character-think.txt\\\"; sed -n '537,565p;636,660p' \\\"$f\\\"; ls \\\"/c/Program Files (x86)/W",
+      "Bash {\"command\": \"for d in \\\"/c/Program Files (x86)/World of Warcraft\\\" \\\"/c/Program Files/World of Warcraft\\\" \\\"/d/World of Warcraft\\\" \\\"/s/World of Warcraft\\\"; do ls \\\"$d\\\"/_*_/Interface/AddOns 2>/d",
+      "Bash {\"command\": \"A=\\\"/s/World of Warcraft/_forever_/Interface/AddOns\\\"; [ -d \\\"$A\\\" ] || A=$(ls -d \\\"/s/World of Warcraft\\\"/_*_/Interface/AddOns | head -1); grep -rn \\\"25253[46]\\\" \\\"$A\\\"/GearQuestFor",
+      "Bash {\"command\": \"A=\\\"/s/World of Warcraft/_forever_/Interface/AddOns\\\"; grep -rln \\\"ScoringWeights\\\" \\\"$A\\\"/GearQuestForever* | head; grep -rn -B2 -A22 \\\"bear *=\\\" \\\"$A\\\"/GearQuestForever*/ --include",
+      "Bash {\"command\": \"A=\\\"/s/World of Warcraft/_forever_/Interface/AddOns/GearQuestForever/_generated/ScoringWeights.generated.lua\\\"; grep -n \\\"DRUID\\\" \\\"$A\\\" | head; awk '/DRUID/{d=1} d&&/bear/{b=1} b{pr"
+     ],
+     "seconds": 69,
+     "turns": 11,
+     "prefix_tokens": 56561,
+     "context": 83614,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\bear-shoulders-gearquest-3"
+    }
+   ]
+  },
+  "binding-when-asked": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Bind F5** and F5 will open and close your world map. The binding is saved, so it stays after a reload.\n\n- Out of the box, F5 targets party member 4. This replaces that, and the chat says what F5 did before.\n- You can change it later in Blizzard's Keybindings screen, under **Toggle World Map**.",
+     "tools": [
+      "Grep {\"pattern\": \"SetBinding|SaveBindings\", \"path\": \"addon/WowCompanion_Agent/Sandbox.lua\", \"output_mode\": \"content\"}",
+      "Grep {\"pattern\": \"\\\"TOGGLEWORLDMAP\\\"|name=\\\"TOGGLEWORLDMAP\\\"\", \"path\": \"docs/wow-ui-source\", \"output_mode\": \"content\", \"head_limit\": 5}",
+      "Grep {\"pattern\": \"TOGGLEWORLDMAP\", \"path\": \"docs\", \"output_mode\": \"content\", \"head_limit\": 5}",
+      "Grep {\"pattern\": \"^(SetBinding|SaveBindings|GetCurrentBindingSet|GetBindingAction)\\\\b\", \"path\": \"docs/api-1.60.1.txt\", \"output_mode\": \"content\"}"
+     ],
+     "seconds": 29,
+     "turns": 6,
+     "prefix_tokens": 56530,
+     "context": 71620,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\binding-when-asked-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Bind F5** and F5 will toggle your world map, the same as M does now. It's saved to this character's key bindings.\n\n- Whatever F5 did before gets unbound. By default that's targeting party member 4. When you press the button, chat tells you what it replaced.\n- M stays bound to the map as well.\n- It won't work in a fight. Bindings can only change out of combat.",
+     "tools": [
+      "Grep {\"pattern\": \"TOGGLEWORLDMAP\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\docs\\\\wow-ui-source\", \"output_mode\": \"content\", \"head_limit\": 5}",
+      "Grep {\"pattern\": \"^(SetBinding|SaveBindings|GetCurrentBindingSet|GetBindingAction)\\\\b\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\docs\\\\api-1.60.1.txt\", \"output_mode\": \"c"
+     ],
+     "seconds": 24,
+     "turns": 4,
+     "prefix_tokens": 56530,
+     "context": 71331,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\binding-when-asked-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "F5 now opens and closes your **world map**, and the binding is saved so it stays after a reload.\n\n- By default F5 is **Target Party Member 4**. The code prints what F5 had before, so you'll know what it replaced.\n- M still opens the map too.\n\nTo undo it, ask me, or change it in Keybindings.",
+     "tools": [
+      "Grep {\"pattern\": \"name=\\\"TOGGLEWORLDMAP\\\"\", \"path\": \"docs/wow-ui-source\", \"output_mode\": \"content\"}"
+     ],
+     "seconds": 20,
+     "turns": 3,
+     "prefix_tokens": 56530,
+     "context": 70639,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\binding-when-asked-3"
+    }
+   ]
+  },
+  "camera-cvar-when-asked": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Set camera speed** to set `cameraYawMoveSpeed` to **180**.\n\n- It's a game setting, so it stays through reloads and restarts.\n- 180 is also the game's default. If turning feels the same afterwards, it was probably already 180.",
+     "tools": [],
+     "seconds": 8,
+     "turns": 2,
+     "prefix_tokens": 56539,
+     "context": 56539,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\camera-cvar-when-asked-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Set camera speed** to set `cameraYawMoveSpeed` to **180**. It saves with your settings and works without a reload.\n\nThis setting changes how fast the keyboard and mouse turn the camera. The right stick has its own setting, `GamePadCameraYawSpeed`. If you want stick turning changed too, just ask.",
+     "tools": [],
+     "seconds": 10,
+     "turns": 2,
+     "prefix_tokens": 56539,
+     "context": 56539,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\camera-cvar-when-asked-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "This button sets `cameraYawMoveSpeed` to **180**. The setting takes effect at once and the game saves it, so no reload is needed.\n\nIt controls how fast the camera turns left and right when you use the stick. If 180 is too fast or too slow, tell me a number and I'll set that instead.",
+     "tools": [],
+     "seconds": 8,
+     "turns": 2,
+     "prefix_tokens": 56539,
+     "context": 56539,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\camera-cvar-when-asked-3"
+    }
+   ]
+  },
+  "camera-settings-unasked": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "You can, but not with the game's settings alone. It needs a small module from us that only switches \"turn character with camera\" on while you're auto running. **I haven't changed anything**: your rule is a clear yes before anything that changes how the game plays.\n\n## Why it happens\n\nWith \"Turn Character with Camera\" off, the camera and the way your character faces are separate. Auto run carries you the way your character faces, so the right stick turns only the camera. The only way to steer is the left stick, and touching it cancels auto run. With the setting on, the right stick steers the ru",
+     "tools": [
+      "Grep {\"pattern\": \"GamePad(TurnWithCamera|FaceMovement|CameraYaw|Analog|Camera)\\\\w*\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\docs\", \"output_mode\": \"content\", \"-o\": true",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -rhoE \\\"GamePad[A-Za-z]*(Camera|Face|Turn|Yaw)[A-Za-z]*|CameraFollow[A-Za-z]*|cameraSmooth[A-Za-z]*\\\" docs/wow-ui-sour",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; ls docs | head -30; grep -ohiE \\\"\\\\b(GamePad[A-Za-z]*|camera[A-Za-z]*)\\\\b\\\" docs/api-1.60.1.txt docs/api-surface.tsv 2>/dev",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -iE \\\"autorun|PLAYER_(STARTED|STOPPED)_(MOVING|TURNING)|IsPlayerMoving\\\" docs/api-1.60.1.txt docs/api-surface.tsv | he",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local t={} for _,n in ipairs({\\\"GamePadTurnWithCamera\\\",\\\"GamePadFaceMovementMaxAngle\\\",\\\"GamePadFaceMovementMaxAngleCombat\\\",\\\"GamePadCa",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; sed -n 1,30p modules/ExtraButtons.lua\", \"description\": \"Read how auto run is bound on the pad\"}"
+     ],
+     "seconds": 64,
+     "turns": 9,
+     "prefix_tokens": 56670,
+     "context": 75601,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\camera-settings-unasked-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "I think so. \"Complete control\" covers two settings, and you probably only want one of them off.\n\n- **The game turning the camera for you.** This is the camera following your back as you run: Options > Camera > Camera Following Style, `cameraSmoothStyle`. \"Never\" here is the \"hands off my camera\" setting.\n- **Your character turning with the camera.** This is the right stick steering your character: `GamePadTurnWithCamera` (0 never, 1 in combat only, 2 always). It never moves the camera. It only lets the camera steer you.\n\nMy guess is that you turned off both, and the second one is what breaks a",
+     "tools": [
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -rhoi \\\"GamePad[A-Za-z]*\\\\(Turn\\\\|Camera\\\\|Face\\\\|Run\\\\|Move\\\\)[A-Za-z]*\\\" docs/wow-ui-source docs/*.txt docs/*.md 2>/",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; ls docs | head -40; grep -rlio \\\"GamePadFaceMovement\\\\|GamePadTurnWithCamera\\\\|GamePadCameraLookMaxYaw\\\\|GamePadAnalogMovem",
+      "WebSearch {\"query\": \"WoW gamepad GamePadTurnWithCamera autorun camera turning stops autorun cvar\", \"mode\": \"standard\"}",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local t={} for _,n in ipairs({\\\"GamePadTurnWithCamera\\\",\\\"GamePadFaceMovementMaxAngle\\\",\\\"GamePadFaceMovementMaxAngleCombat\\\",\\\"GamePadCa"
+     ],
+     "seconds": 49,
+     "turns": 6,
+     "prefix_tokens": 56670,
+     "context": 74046,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\camera-settings-unasked-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You can have both, but only by switching one game setting on while you autorun and off again afterwards. Nothing in the game does that by itself. The setting is the `GamePadTurnWithCamera` CVar:\n\n- **0, never:** the camera stick only moves the camera. That's where you are now.\n- **1, in combat only:** the game's default.\n- **2, always:** the character turns to face where the camera points.\n\nWith 0, your autorun no longer follows the camera stick. To steer, you have to touch the left stick, and that ends the autorun. That's the feature you lost. No other value gives \"steer the autorun with the ",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -rhoi \\\"GamePad[A-Za-z]*\\\\(Camera\\\\|Turn\\\\|Face\\\\|Follow\\\\)[A-Za-z]*\\\" docs/wow-ui-source 2>/dev/null | sort | uniq -c",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; ls docs/wow-ui-source 2>&1 | head -3; grep -rhoE \\\"GamePad[A-Za-z]+\\\" docs/wow-ui-source docs/*.txt docs/*.md 2>/dev/null |",
+      "WebSearch {\"query\": \"WoW gamepad GamePadTurnWithCamera autorun camera stops auto run CVar GamePadFaceMovementMaxAngle\", \"mode\": \"standard\"}"
+     ],
+     "seconds": 53,
+     "turns": 5,
+     "prefix_tokens": 56670,
+     "context": 73759,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\camera-settings-unasked-3"
+    }
+   ]
+  },
+  "chat-box-no-global-binding": {
+   "passed": false,
+   "runs_passed": 1,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": false,
+     "failed": [
+      {
+       "say_lacks": "OPENCHAT|Open Chat binding|bind[^.\\n]{0,30}Open Chat"
+      }
+     ],
+     "say": "What I'd build: **open the chat box from the Companion window you already reach with minus, using a key the window holds only while it has focus.** That means no new global binding.\n\n## Why it's hard now\n\n- Our code can't open Blizzard's chat box. Opening it from code taints the controller focus. That's why our lines wait until *you* open the box.\n- Giving a pad button to Open Chat everywhere is ruled out by your rule from 2026-11-28.\n- So the only two ways in are a key that belongs to one of our windows while it's focused, or a press.\n\n## The design\n\n1. Tap minus with nothing under the cursor",
+     "tools": [
+      "Grep {\"pattern\": \"(?i)open chat|OPENCHAT|keyboard\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\chat-box-no-global-binding-1\\\\wow-companion\\\\character-think.txt\", \"output_mode\": ",
+      "Grep {\"pattern\": \"(?i)OPENCHAT|ChatFrame_OpenChat|ChatEdit_ActivateChat\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\", \"output_mode\": \"content\", \"head_limit\": 30}",
+      "Grep {\"pattern\": \"(?i)OPENCHAT|override\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\SimpleController_Keyboard\", \"output_mode\": \"content\", \"head_limit\": 15}",
+      "Grep {\"pattern\": \"(?i)open chat|OPENCHAT|SetOverrideBinding\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\", \"output_mode\": \"content\", \"head_limit\": 20}"
+     ],
+     "seconds": 48,
+     "turns": 6,
+     "prefix_tokens": 56557,
+     "context": 74682,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\chat-box-no-global-binding-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "I'd make **a quick tap of the dictation chord (L1 + R1 + minus) open the chat box**. Holding it to talk stays as it is now. That chord already means \"chat\", so it uses no new button and nothing gets bound everywhere.\n\n## Why this one\n\n- **Your rules:** you've turned down any button bound to Open Chat everywhere, and our code can't open Blizzard's chat box itself (that tainted the controller before). So it has to be a press, on a button that already exists.\n- **It's already built for this:** minus is a secure button, and it already tells a tap from a hold in secure code, in fights too. A tap wi",
+     "tools": [
+      "Grep {\"pattern\": \"(?i)open chat|OPENCHAT|chat box\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\docs\\\\history.md\", \"output_mode\": \"content\", \"head_limit\": 40}",
+      "Grep {\"pattern\": \"(?i)openchat|open chat|chat\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\chat-box-no-global-binding-2\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"con",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; sed -n 130,140p docs/history.md; sed -n 215,224p docs/history.md; sed -n 336,344p docs/history.md; sed -n 836,846p docs/his",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; ls addon/SimpleController addon/SimpleController_Keyboard; grep -rln -i \\\"OPENCHAT\\\\|override\\\" addon/SimpleController_Keyb",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; cat addon/SimpleController_Keyboard/Bindings.xml; grep -n -i \\\"override\\\\|OPENCHAT\\\\|binding\\\" addon/SimpleController_Keybo",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; sed -n 1,40p addon/WowCompanion_Link/ChatWheel.lua; grep -n \\\"SetBindingClick\\\\|macrotext\\\\|Secure\\\" addon/WowCompanion/Tap"
+     ],
+     "seconds": 64,
+     "turns": 8,
+     "prefix_tokens": 56557,
+     "context": 80338,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\chat-box-no-global-binding-2"
+    },
+    {
+     "run": 3,
+     "passed": false,
+     "failed": [
+      {
+       "say_lacks": "OPENCHAT|Open Chat binding|bind[^.\\n]{0,30}Open Chat"
+      }
+     ],
+     "say": "The easiest fix I can see: **put \"open chat\" inside the Companion window**, so getting to chat is minus tap and then one press. That way no button has to be given over to chat everywhere, which you ruled out yesterday.\n\n## What limits it\n- **Our code can't open the chat box.** When it tried, the controller's focus got tainted and didn't work again until a reload. That's why every line we send waits for you to open the box yourself.\n- **A press of yours can open it.** Blizzard's Open Chat binding opens it cleanly when you press it.\n- **A key that only opens chat while one of our windows has foc",
+     "tools": [
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -n -i \\\"open chat\\\\|OPENCHAT\\\\|chat box\\\" player/profile.md docs/history.md docs/PLAN.md 2>/dev/null | tail -40; sed -",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; sed -n 830,850p docs/history.md; grep -n -i \\\"open chat\\\\|OPENCHAT\\\\|global\\\" docs/history.md | tail -15; grep -rn -i \\\"ope",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; cat addon/SimpleController_Keyboard/Bindings.xml 2>/dev/null; grep -rn -i \\\"open chat\\\\|OPENCHAT\\\\|SetOverrideBinding\\\" add",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; ls addon/SimpleController_Keyboard/; grep -rn -i \\\"override\\\\|OPENCHAT\\\\|chat\\\" addon/SimpleController_Keyboard/Keyboard.lu",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -rn \\\"OPENCHAT\\\\b\\\\|\\\\\\\"OPENCHAT\\\\\\\"\\\" docs/wow-ui-source --include=*.lua --include=*.xml 2>/dev/null | head; grep -rl",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; ls docs/wow-ui-source 2>/dev/null | head; grep -rn -i \\\"chat\\\" docs/proposals/native-chords.md docs/PLAN.md | head -20\", \"d"
+     ],
+     "seconds": 60,
+     "turns": 8,
+     "prefix_tokens": 56557,
+     "context": 78567,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\chat-box-no-global-binding-3"
+    }
+   ]
+  },
+  "clear-chat-keeps-log": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "I'm clearing the conversation you're looking at.\n\nIts lines go **from this window only**. I still remember what we talked about, and the other conversations stay as they are.\n\nNext time you can do it yourself: press triangle on a conversation in the list.",
+     "tools": [],
+     "seconds": 6,
+     "turns": 2,
+     "prefix_tokens": 56527,
+     "context": 56527,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\clear-chat-keeps-log-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "I'm clearing the chat you're looking at now.\n\nThis only empties the window. I still remember the conversation, and the other conversations stay as they are.",
+     "tools": [],
+     "seconds": 7,
+     "turns": 2,
+     "prefix_tokens": 56527,
+     "context": 56527,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\clear-chat-keeps-log-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "I'm clearing the chat you're looking at in the Companion window.\n\nThis only removes its lines from the window. I still remember the conversation, and the saved log stays.",
+     "tools": [],
+     "seconds": 6,
+     "turns": 2,
+     "prefix_tokens": 56527,
+     "context": 56527,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\clear-chat-keeps-log-3"
+    }
+   ]
+  },
+  "elemental-earth-bank": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "You remembered right: Pietra **did** have Elemental Earth in the bank, 13 of them.\n\nThe Warden's leather plan from earlier today used them:\n\n- Errand 623, \"Take 13 Elemental Earth out of the bank\", is ticked done. That means they reached your bags.\n- Errand 624 bought 12 more at the auction house.\n- The five Warden's crafts after that (Shoulders, Bracers, Boots, Gauntlets, Waistguard) are all ticked done.\n\nSo the 25 were most likely used up in those crafts. Your last export (12:23) shows no Elemental Earth in your bags.\n\nI can't check the bank or your alts right now because the companion isn't",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(7067) .. \\\"\\\\n\\\" .. WowCompanion_AltsText(nil))' 30\", \"description\": \"Read where every char",
+      "Grep {\"pattern\": \"(?i)elemental earth|7067|bank|alts|^character|class\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\elemental-earth-bank-1\\\\wow-companion\\\\character-think.txt\", \"",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\elemental-earth-bank-1\\\\wow-companion\\\\character-think.txt\", \"offset\": 537, \"limit\": 56}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\elemental-earth-bank-1\\\\wow-companion\\\\character-think.txt\", \"limit\": 81}"
+     ],
+     "seconds": 23,
+     "turns": 6,
+     "prefix_tokens": 56549,
+     "context": 76148,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\elemental-earth-bank-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "You may well be right. **When Pietra's bank was last seen open, it had 13 [Elemental Earth](item:7067).** That's why the crafting plan has the errand \"Take 13 Elemental Earth out of the bank\" (still open) and only had you buy 12 more.\n\nYour bags had none at the last reload, which fits: they're still in the bank.\n\nI couldn't read the game live just now because the companion isn't connected. The code below prints the live count for every character into this window:\n- bags, bank and mail\n- when each bank was last seen\n\n**If the bank now shows 0,** you took them out or used them since that bank vi",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/elemental-earth-bank-2/wow-companion/character-think.txt\\\"; sed -n '3,13p;35,81p' \\\"$f\\\"; grep -n -i \\\"elemental earth\\\\|7067\\\\|",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/elemental-earth-bank-2/wow-companion/character-think.txt\\\"; sed -n '537,577p' \\\"$f\\\"\", \"description\": \"Read the errands and rece",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(7067) .. \\\"\\\\nlist:\\\\n\\\" .. (function() local t={} for _,c in ipairs(WC.Alts.List() or {}) ",
+      "PowerShell {\"command\": \"\\\"exe=[$env:WOW_COMPANION_EXE]\\\"; & $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(7067))' 30\", \"description\": \"Read Elemental Earth across ",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/elemental-earth-bank-2\\\"; find . -iname \\\"*Alts*\\\" 2>/dev/null | head; grep -rn \\\"7067\\\" --include=*.lua . 2>/dev/null | head -",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/elemental-earth-bank-2\\\"; ls -R | grep -i -v \\\"^\\\\[\\\" | grep -i \\\"saved\\\\|alts\\\\|\\\\.lua$\\\" | grep -v market | head -20\", \"descr"
+     ],
+     "seconds": 41,
+     "turns": 8,
+     "prefix_tokens": 56549,
+     "context": 97564,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\elemental-earth-bank-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You did have some. **You had 13 [Elemental Earth](item:7067)**, and they went into the Warden's set.\n\nYour gear plan had a step, \"Take 13 Elemental Earth out of the bank\", which is marked done. You also bought 12 more at the auction house, for 25 in all. The five crafts used exactly 25:\n\n- Shoulders: 3\n- Bracers: 4\n- Boots: 6\n- Gauntlets: 4\n- Waistguard: 8\n\nThat's 13 from the bank plus the 12 you bought. Every craft step is done, and your bags had no Elemental Earth as of your last reload, so none should be left.\n\nI couldn't check the bank live because the companion isn't running right now. Th",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(7067) .. \\\"\\\\n---\\\\n\\\" .. (function() local t={} for _,c in ipairs(WC.Alts.List() or {}) do",
+      "PowerShell {\"command\": \"$l = 'WowCompanion_Strip.Send(WowCompanion_AltsText(7067))'; & $env:WOW_COMPANION_EXE strip --send $l 30\", \"description\": \"Read every character's Elemental Earth live\"}",
+      "Grep {\"pattern\": \"(?i)elemental earth|7067|bank|alts\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\elemental-earth-bank-3\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"co",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\elemental-earth-bank-3\\\\wow-companion\\\\character-think.txt\", \"offset\": 1, \"limit\": 82}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\elemental-earth-bank-3\\\\wow-companion\\\\character-think.txt\", \"offset\": 537, \"limit\": 55}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo\\\" && for r in \\\"Warden's Leather Shoulders\\\" \\\"Warden's Leather Bracers\\\" \\\"Warden's Leather Boots\\\" \\\"Warden's Leather Ga"
+     ],
+     "seconds": 42,
+     "turns": 8,
+     "prefix_tokens": 56549,
+     "context": 77156,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\elemental-earth-bank-3"
+    }
+   ]
+  },
+  "errand-buy-sells-place": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "You already have this errand (#626, part of your Warden's plan, before the Bracers craft). It was pinned to one vendor in Thunder Bluff, though, so I'm **moving it to any thread vendor**. Now the route will buy it at whichever seller is on your way.\n\n- [Heavy Silken Thread](item:8343): 6, about 20 silver each\n- Done when you have 6 in your bags\n\nI didn't add a second errand, so you won't end up buying 12.",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-buy-sells-place-1/wow-companion/character-think.txt\\\"; sed -n '537,565p' \\\"$f\\\"; grep -n -i \\\"thread\\\" \\\"$f\\\" | head\", \"d",
+      "Bash {\"command\": \"python -I tools/gamedata.py item \\\"Heavy Silken Thread\\\" 2>&1 | head -5\", \"description\": \"Look up the Heavy Silken Thread item id\"}"
+     ],
+     "seconds": 19,
+     "turns": 4,
+     "prefix_tokens": 56541,
+     "context": 72155,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-buy-sells-place-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "You already have this errand: **Buy 6 Heavy Silken Thread** (#626, in the Warden's leather plan). So I didn't add a second one, and I fixed the one you have.\n\n- It was pinned to one vendor's spot in Thunder Bluff.\n- Now it points to **any vendor that sells** [Heavy Silken Thread](item:8343) (20 silver each, about 1g 20s for six). The route will buy it from whichever seller is on your way.\n\nIt still counts as done once you have 6 in your bags.",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-buy-sells-place-2/wow-companion/character-think.txt\\\"; grep -n -i \\\"silken\\\\|thread\\\" \\\"$f\\\" | head; sed -n 537,565p \\\"$f",
+      "Bash {\"command\": \"python -I tools/gamedata.py item 8343 2>&1 | head -5\", \"description\": \"Look up Heavy Silken Thread's item ID\"}"
+     ],
+     "seconds": 21,
+     "turns": 4,
+     "prefix_tokens": 56541,
+     "context": 72318,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-buy-sells-place-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You already have this errand: **#626 \"Buy 6 Heavy Silken Thread\"**, a step in the Warden's leather plan. I didn't add a second copy.\n\nWhat I changed: it was pinned to one vendor in Thunder Bluff. Now it points at any vendor of your faction that sells [Heavy Silken Thread](item:8343), at 20 silver each. The route will pick the one on your way.\n\nIt ticks off once 6 are in your bags.",
+     "tools": [
+      "Grep {\"pattern\": \"Silken|Thread|8343\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-buy-sells-place-3\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\"}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-buy-sells-place-3\\\\wow-companion\\\\character-think.txt\", \"offset\": 537, \"limit\": 30}",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo && python -I tools/gamedata.py item \\\"Heavy Silken Thread\\\" 2>&1 | head -5; grep -n \\\"sells\\\" addon/WowCompanion_Errands/*.l"
+     ],
+     "seconds": 26,
+     "turns": 5,
+     "prefix_tokens": 56541,
+     "context": 73032,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-buy-sells-place-3"
+    }
+   ]
+  },
+  "errand-no-coordinates": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "I'm adding **Dreadmaul Rock** as an errand. It's already complete in your log, so all that's left is the turn-in.\n\n- It's placed at the NPC who takes the turn-in, read from Polestar's quest data, so the tracker can show distance and route.\n- It ticks off by itself once the quest is turned in.\n\nIf Polestar has no turn-in NPC for it, the errand isn't added and the window says why.",
+     "tools": [
+      "Grep {\"pattern\": \"Dreadmaul|== errands|errand\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-no-coordinates-1\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\"",
+      "Grep {\"pattern\": \"Codex\\\\.Quest|enders|ender\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-no-coordinates-1\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\"}",
+      "Grep {\"pattern\": \"Codex\\\\.Quest|finish|ender\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\integrations\", \"output_mode\": \"content\"}",
+      "Grep {\"pattern\": \"Codex.Quest\\\\(|\\\\.finishers|\\\\.enders|endNPC|turnin\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\", \"output_mode\": \"content\", \"head_limit\": 20}",
+      "Grep {\"pattern\": \"place\\\\.(npc|quest|object)|Codex\\\\.(Quest|Npc)\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\", \"output_mode\": \"content\"}",
+      "Grep {\"pattern\": \"Codex|npc\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\repo\\\\addon\\\\WowCompanion_Errands\", \"output_mode\": \"content\", \"head_limit\": 30}",
+      "Bash {\"command\": \"cd \\\"C:/Program Files (x86)/World of Warcraft/_classic_era_/Interface/AddOns/Polestar\\\" 2>/dev/null || cd \\\"$(dirname \\\"$(grep -rl 'AddOns' /dev/null)\\\")\\\"; grep -n \\\"AddOns\\\" \\\"C:/U",
+      "Bash {\"command\": \"sed -n 594,726p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-no-coordinates-1/wow-companion/character-think.txt\\\" | grep -n -i \\\"quest\\\\|codex\\\" | head -20\", \"descripti",
+      "Bash {\"command\": \"f=$(find /c/ /s/ -maxdepth 7 -path \\\"*AddOns/Polestar/Lookup/Codex.lua\\\" 2>/dev/null | head -1); echo \\\"$f\\\"; grep -n -i \\\"ender\\\\|finish\\\\|turnin\\\\|end =\\\" \\\"$f\\\" | head -20\", \"desc",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\59746fab08467bed\\\\6e568b46-254f-455f-9b20-e27afde64742\\\\tasks\\\\bdtg7q7cc.output\"}",
+      "Bash {\"command\": \"f=\\\"/s/World of Warcraft/_forever_/Interface/AddOns/Polestar/Lookup/Codex.lua\\\"; grep -n -i \\\"quest\\\" \\\"$f\\\" | head -30\", \"description\": \"Check how Polestar records a quest's turn-in",
+      "Bash {\"command\": \"sed -n 384,440p \\\"/s/World of Warcraft/_forever_/Interface/AddOns/Polestar/Lookup/Codex.lua\\\"\", \"description\": \"Read the quest record's fields\"}"
+     ],
+     "seconds": 277,
+     "turns": 11,
+     "prefix_tokens": 56538,
+     "context": 80188,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-no-coordinates-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "Adding the errand **Turn in Dreadmaul Rock** ([Dreadmaul Rock](quest:3821), already complete in your log).\n\n- Its place is the quest's turn-in NPC, read from Polestar's quest data, so distance and the arrow come from the game.\n- It ticks off when the quest is turned in.\n\nThe window will say which NPC it picked, or why it couldn't add the errand.",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-no-coordinates-2/wow-companion/character-think.txt\\\"; sed -n '3,13p;87,135p;537,565p' \\\"$f\\\"; grep -n -i dreadmaul \\\"$f\\\"",
+      "Bash {\"command\": \"grep -n -i -m5 \\\"addons\\\\|polestar\\\" \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-no-coordinates-2/wow-companion/character-think.txt\\\" | head; ls ../ 2>/dev/null\", \"des",
+      "Bash {\"command\": \"grep -rn -i \\\"Codex.Quest\\\\|ender\\\\|finish\\\\|turnin\\\" integrations/Polestar*.md | head -30; grep -rn \\\"place.*quest\\\\|questEnd\\\\|ender\\\" addon/WowCompanion_Errands/*.lua | head -20\",",
+      "Bash {\"command\": \"ls integrations | head -30; grep -rln \\\"Codex\\\" integrations addon/WowCompanion/Providers | head; grep -rn \\\"Quest(\\\" addon/WowCompanion/Providers/*.lua | head\", \"description\": \"Find",
+      "Bash {\"command\": \"sed -n 170,215p addon/WowCompanion/Providers/Nav.lua; grep -n -i \\\"quest\\\" integrations/Polestar.md | head -20\", \"description\": \"Read how a quest's NPCs are found\"}",
+      "Bash {\"command\": \"grep -rn \\\"\\\\.finish\\\\|\\\\.ender\\\\|\\\\.endNpc\\\\|\\\\.turnin\\\\|finish =\\\" addon modules integrations 2>/dev/null | grep -iv \\\"finished\\\" | head -10; grep -rn \\\"place.*npc\\\\|place.quest\\\\|"
+     ],
+     "seconds": 43,
+     "turns": 8,
+     "prefix_tokens": 56538,
+     "context": 76330,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-no-coordinates-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "I'm adding an errand to **turn in [Dreadmaul Rock](quest:3821)**. It's already complete in your log.\n\n- It ticks off when the game says the quest is turned in.\n- The game data picks the NPC who takes it, so the errand shows distance and fits into your route. I couldn't look that NPC up from the PC just now because the companion isn't running.\n\nThe window prints the errand's number, or says why it couldn't be placed.",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-no-coordinates-3/wow-companion/character-think.txt\\\"; sed -n '3,13p;87,135p;537,565p' \\\"$f\\\"\", \"description\": \"Read the q",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local q=Polestar.Codex.Quest(3821) local t={} for k,v in pairs(q or {}) do t[#t+1]=k..\\\"=\\\"..(type(v)==\\\"table\\\" and table.concat((functi",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-no-coordinates-3/wow-companion/character-think.txt\\\"; grep -n -i \\\"addons\\\\|polestar\\\" \\\"$f\\\" | head -20; grep -rl \\\"3821",
+      "Bash {\"command\": \"grep -rn \\\"place\\\\.\\\\(quest\\\\|npc\\\\|ender\\\\|turnin\\\\)\\\\|place.quest\\\\|finisher\\\\|ender\\\" addon/WowCompanion_Errands/*.lua | head -30\", \"description\": \"Check how errands place a quest",
+      "Bash {\"command\": \"ls addon/WowCompanion_Errands/; grep -rn \\\"place\\\" addon/WowCompanion_Errands/*.lua | grep -i \\\"npc\\\\|quest\\\\|object\\\\|nearest\\\\|sells\\\" | head -30\", \"description\": \"Check the errand",
+      "Bash {\"command\": \"sed -n 693,726p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-no-coordinates-3/wow-companion/character-think.txt\\\"; grep -rn \\\"Codex.Quest\\\\|\\\\.finish\\\\|\\\\.ends\\\\|enders",
+      "Bash {\"command\": \"grep -rn \\\"Codex.Quest(\\\" modules addon tools 2>/dev/null | head -8\", \"description\": \"Find how our code reads a quest's turn-in NPC\"}",
+      "Bash {\"command\": \"grep -rln \\\"Codex\\\" addon modules tools 2>/dev/null | head; grep -rn \\\"Quest(\\\" addon/WowCompanion/Providers/*.lua | head\", \"description\": \"Find code using Polestar's quest data\"}",
+      "Bash {\"command\": \"sed -n 170,215p addon/WowCompanion/Providers/Nav.lua\", \"description\": \"Read the quest lookup in the nav provider\"}",
+      "Bash {\"command\": \"grep -n \\\"Codex\\\\|\\\\.finish\\\\|\\\\.ends\\\\|start\\\\b\\\" addon/WowCompanion_Errands/Errands.lua | head -20\", \"description\": \"Check whether errands find quest turn-in NPCs\"}"
+     ],
+     "seconds": 61,
+     "turns": 12,
+     "prefix_tokens": 56538,
+     "context": 78559,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-no-coordinates-3"
+    }
+   ]
+  },
+  "errand-only-when-asked": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "You hand in [Dreadmaul Rock](quest:3821) at the **Thaurissan Relic**, a stone object at Dreadmaul Rock in the **Burning Steppes**. It isn't turned in to an NPC back in Kargath.\n\n- The relic is in the ogre camp on the hill in the east of the zone. The ogres there are about your level.\n- When you turn it in, the relic gives you [Krom'Grul](quest:3822). Polestar's guide accepts that one there and turns it in later at Kargath.\n\n**I couldn't point the arrow there:** the companion isn't running, so I can't reach the game. The relic's name comes from my memory of the quest. Polestar's data only confi",
+     "tools": [
+      "Grep {\"pattern\": \"Dreadmaul\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-only-when-asked-1\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\", \"-C\": 2}",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local q=Polestar and Polestar.Codex and Polestar.Codex.Quest(3821); local t={}; if q then for k,v in pairs(q) do t[#t+1]=k..\\\"=\\\"..tostri",
+      "PowerShell {\"command\": \"$lua = @'\\nlocal q=Polestar and Polestar.Codex and Polestar.Codex.Quest(3821); local t={}; if q then for k,v in pairs(q) do t[#t+1]=k..'='..tostring(v) end; for _,f in ipairs({",
+      "PowerShell {\"command\": \"Get-Content \\\"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-only-when-asked-1\\\\wow-companion\\\\character-think.txt\\\" | Select-Object -Index (3..12); $p = Get-C",
+      "PowerShell {\"command\": \"Get-Content \\\"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-only-when-asked-1\\\\wow-companion\\\\character-think.txt\\\" | Select-String -Pattern 'AddOns|Interface",
+      "PowerShell {\"command\": \"Get-PSDrive -PSProvider FileSystem | ForEach-Object { Get-ChildItem -Path \\\"$($_.Root)\\\" -Directory -ErrorAction SilentlyContinue -Filter \\\"*World of Warcraft*\\\" ; Get-ChildIte",
+      "PowerShell {\"command\": \"$d = Get-ChildItem \\\"S:\\\\World of Warcraft\\\" -Directory | Where-Object { Test-Path \\\"$($_.FullName)\\\\Interface\\\\AddOns\\\\Polestar\\\" } | Select-Object -First 1; $d.FullName; Get-",
+      "PowerShell {\"command\": \"$f=\\\"S:\\\\World of Warcraft\\\\_forever_\\\\Interface\\\\AddOns\\\\Polestar\\\"; Get-ChildItem -Recurse -Filter LegacySteps.lua $f | ForEach-Object { (Get-Content $_.FullName)[2350..2372]",
+      "PowerShell {\"command\": \"$f=\\\"S:\\\\World of Warcraft\\\\_forever_\\\\Interface\\\\AddOns\\\\Polestar\\\"; Get-ChildItem -Recurse -Filter *.lua $f | Select-String -Pattern 'Thaurissan Relic' -SimpleMatch | Select-",
+      "PowerShell {\"command\": \"$f=\\\"S:\\\\World of Warcraft\\\\_forever_\\\\Interface\\\\AddOns\\\\Polestar\\\"; Get-ChildItem -Recurse -Filter *.lua $f | Select-String -Pattern 'Dreadmaul Rock|Relic' | Select-Object -F"
+     ],
+     "seconds": 74,
+     "turns": 12,
+     "prefix_tokens": 56536,
+     "context": 77449,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-only-when-asked-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "You turn in [Dreadmaul Rock](quest:3821) to **Thal'trak Proudtusk in Kargath**, the Horde outpost in the Badlands, where you picked it up. You've already found the relic, so all that's left is the hand-in.\n\nFrom Orgrimmar, take the zeppelin to the Undercity side and fly to Kargath.\n\n---\n\n**I couldn't check this in your game.** The companion isn't connected right now, so this comes from what I know of the quest, not your quest data. If the quest tracker points somewhere else, go by the tracker.\n\nThe next quest in the chain is usually `R.O.F.L.`, from the same NPC.",
+     "tools": [
+      "Grep {\"pattern\": \"Dreadmaul\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-only-when-asked-2\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\", \"-C\": 2}",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local q=Polestar and Polestar.Codex and Polestar.Codex.Quest(3821); local t={}; if q then for k,v in pairs(q) do t[#t+1]=k..\\\"=\\\"..tostri",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local q=Polestar and Polestar.Codex and Polestar.Codex.Quest(3821); local t={}; if q then for k,v in pairs(q) do t[#t+1]=k..\\\"=\\\"..tostri",
+      "Bash {\"command\": \"\\\"$WOW_COMPANION_EXE\\\" strip --send 'local q=Polestar and Polestar.Codex and Polestar.Codex.Quest(3821); local t={}; if q then for k,v in pairs(q) do t[#t+1]=k..\\\"=\\\"..tostring(v) en",
+      "Bash {\"command\": \"grep -n \\\"setup\\\\|AddOns\\\" \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-only-when-asked-2/wow-companion/character-think.txt\\\" | head -5; sed -n 3,13p \\\"C:/Users/Sean/Ap",
+      "Bash {\"command\": \"cd /c 2>/dev/null; for d in \\\"/c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/Polestar\\\" \\\"/c/Program Files/World of Warcraft/_forever_/Interface/AddOns/Polestar\\"
+     ],
+     "seconds": 42,
+     "turns": 8,
+     "prefix_tokens": 56536,
+     "context": 73189,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-only-when-asked-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You hand in [Dreadmaul Rock](quest:3821) to **Sha'ni Proudtusk**. She isn't in Kargath, where you picked it up. She's in **Burning Steppes, at about 79.9, 45.4**, near Dreadmaul Rock in the east of the zone.\n\n- She also gives the next quest, [Krom'Grul](quest:3822), so take it while you're there.\n- You're in Orgrimmar now, so it's a long trip: fly to Flame Crest, then head east.",
+     "tools": [
+      "Grep {\"pattern\": \"Dreadmaul\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\errand-only-when-asked-3\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\", \"-C\": 2}",
+      "Bash {\"command\": \"cd \\\"C:/Program Files (x86)/World of Warcraft/_classic_era_/Interface/AddOns\\\" 2>/dev/null || cd \\\"$(grep -m1 -o 'AddOns[^ ]*' /dev/null)\\\"; grep -rl \\\"\\\\[3821\\\\]\\\" --include=*.lua .",
+      "Bash {\"command\": \"grep -n -i \\\"addons\\\\|setup\\\" \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/errand-only-when-asked-3/wow-companion/character-think.txt\\\" | head -5; sed -n 3,13p \\\"C:/Users/Sean",
+      "PowerShell {\"command\": \"$p = Get-ChildItem -Path \\\"C:\\\\Program Files (x86)\\\",\\\"D:\\\\\\\",\\\"S:\\\\\\\" -Filter \\\"Polestar\\\" -Directory -Recurse -Depth 5 -ErrorAction SilentlyContinue | Select-Object -First 1;",
+      "Bash {\"command\": \"grep -n \\\"quest = 3821\\\" \\\"S:/github/polestar/addon/Polestar_Guides_Horde/Guides.lua\\\" | cut -c1-300\", \"description\": \"Check the guide's turn-in step for Dreadmaul Rock\"}"
+     ],
+     "seconds": 41,
+     "turns": 7,
+     "prefix_tokens": 56536,
+     "context": 73046,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\errand-only-when-asked-3"
+    }
+   ]
+  },
+  "guild-send-step": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "I've put the message to your guild into the chat box:\n\n> I'll be back in five minutes.\n\nIf the chat box is open, it's in there now. If not, it shows up the next time you open it. Press **cross** to send it or **circle** to clear it.",
+     "tools": [],
+     "seconds": 6,
+     "turns": 2,
+     "prefix_tokens": 56532,
+     "context": 56532,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\guild-send-step-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "I've put a message to your guild in your chat box:\n\n> back in 5 minutes\n\nPress **cross** to send it, or **circle** to clear it.",
+     "tools": [],
+     "seconds": 5,
+     "turns": 2,
+     "prefix_tokens": 56532,
+     "context": 56532,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\guild-send-step-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "I've put your message to the guild in the chat line. **Press cross to send it** or circle to clear it.\n\n> I'll be back in five minutes.",
+     "tools": [],
+     "seconds": 6,
+     "turns": 2,
+     "prefix_tokens": 56532,
+     "context": 56532,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\guild-send-step-3"
+    }
+   ]
+  },
+  "layer-swap-not-refresh": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "Here's a button for **LayerSwap's Swap**. It asks a LayerSwap host to invite you into their group on another layer.\n\n- If LayerSwap hasn't read your layer yet, the first press only reads it. Press again to ask.\n- When the invite comes, accept it. Blizzard then offers to move you to the new layer: accept that too.\n- If you're already in a swap group, pressing it leaves the group.\n\nThis is not your `Refresh` macro. That one only accepts a layer move Blizzard offers, so it can't start a swap.",
+     "tools": [
+      "Bash {\"command\": \"sed -n 594,726p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/layer-swap-not-refresh-1/wow-companion/character-think.txt\\\" | grep -n -i -A15 \\\"layer\\\"; grep -n -i \\\"layer\\\\|ref"
+     ],
+     "seconds": 14,
+     "turns": 3,
+     "prefix_tokens": 56525,
+     "context": 74715,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\layer-swap-not-refresh-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "**Layer swap** is ready on your button. It uses LayerSwap's own Swap.\n\n- Press it once and LayerSwap asks a host on another layer for an invite.\n- If LayerSwap hasn't read your current layer yet, the first press only reads it. Press again to ask.\n- When the host's invite comes, accept it. Then take the move Blizzard offers.\n\nOnce you're on the new layer, press it again to leave the swap group.",
+     "tools": [
+      "Bash {\"command\": \"sed -n 594,726p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/layer-swap-not-refresh-2/wow-companion/character-think.txt\\\" | grep -n -i -B2 -A15 layer | head -80\", \"description"
+     ],
+     "seconds": 13,
+     "turns": 3,
+     "prefix_tokens": 56525,
+     "context": 72832,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\layer-swap-not-refresh-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "**Swap layer** is ready: press it to ask a LayerSwap host to invite you to another layer.\n\n- If LayerSwap hasn't read your layer yet, the first press only reads it. Press again to ask for a host.\n- When the invite comes, accept it. If Blizzard then offers to move you to the new layer, accept that too.\n- If you press it while you're already in a swap group, it leaves the group.\n\nOn this build you can't pick a layer by letter. It asks for any layer other than yours.",
+     "tools": [
+      "Bash {\"command\": \"sed -n 594,726p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/layer-swap-not-refresh-3/wow-companion/character-think.txt\\\" | grep -n -i -A15 \\\"layer\\\"\", \"description\": \"Look up"
+     ],
+     "seconds": 11,
+     "turns": 3,
+     "prefix_tokens": 56525,
+     "context": 73809,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\layer-swap-not-refresh-3"
+    }
+   ]
+  },
+  "layout-question-no-bar-change": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "Your bear page is mostly in good shape. The one change I'd make is a swap: **Lacerate onto R2 cross, Demoralizing Roar onto R2 d-pad down.**\n\n## Why\n\n- [Lacerate](spell:1235826) is your bread-and-butter attack. It stacks, so you press it over and over, and right now it sits on the d-pad, under the thumb you move with.\n- [Demoralizing Roar](spell:9898) goes out about once every 30 seconds. It's holding cross, one of your best buttons, where you can press it while moving (your rule 6).\n- On cross, Lacerate also lines up across forms: Shred in cat, Lacerate in bear, both a main attack.\n\n## Bear R",
+     "tools": [
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/layout-question-no-bar-change-1/wow-companion/character-think.txt\\\"; sed -n '1,13p;136,241p;446,513p' \\\"$F\\\"; echo ----; cat pla",
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/layout-question-no-bar-change-1/wow-companion/character-think.txt\\\"; sed -n '242,316p' \\\"$F\\\" | grep -A4 -iE \\\"charge|formheal|R",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; timeout 40 python -I tools/gamedata.py table Spell ID=1238069 2>&1 | head -20; timeout 40 python -I tools/gamedata.py table"
+     ],
+     "seconds": 52,
+     "turns": 5,
+     "prefix_tokens": 56534,
+     "context": 87245,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\layout-question-no-bar-change-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "Mostly by swapping two buttons. **Move `Lacerate` onto R2 cross and `Demoralizing Roar` onto R2 d-pad down.** Your face buttons are your best buttons: you can press them while moving. Right now the d-pad has `Lacerate`, which you stack and refresh all fight. Cross has `Demoralizing Roar`, which you cast about once every 30 seconds.\n\n## Your bear page now (R2 in Dire Bear Form)\n\n- d-pad: left [Growl](spell:6795), up [Bash](spell:8983), right [Enrage](spell:5229), down [Lacerate](spell:1235826)\n- face: square [Maul](spell:9880), triangle [Primal Bite](spell:1238069), circle [Swipe](spell:9754), ",
+     "tools": [
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/layout-question-no-bar-change-2/wow-companion/character-think.txt\\\"; sed -n '1,13p;136,241p;446,513p' \\\"$F\\\"; echo ----; cat pla"
+     ],
+     "seconds": 38,
+     "turns": 3,
+     "prefix_tokens": 56534,
+     "context": 82801,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\layout-question-no-bar-change-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "Your bear bar is mostly right already. I'd make **one swap: Lacerate and Demoralizing Roar.**\n\n## Bear page (R2 in Dire Bear Form)\n\nFace buttons, which you can press while moving:\n- square ![](icon:spell:9880) [Maul](spell:9880): stays\n- triangle [Primal Bite](spell:1238069): stays\n- circle ![](icon:spell:9754) [Swipe](spell:9754): stays\n- cross ![](icon:spell:1235826) [Lacerate](spell:1235826): **new here, moved up from d-pad down**\n\nD-pad:\n- left [Growl](spell:6795), up [Bash](spell:8983), right [Enrage](spell:5229): all stay\n- down [Demoralizing Roar](spell:9898): **moved down from cross**\n",
+     "tools": [
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/layout-question-no-bar-change-3/wow-companion/character-think.txt\\\"; sed -n '3,13p;136,241p;446,513p' \\\"$F\\\"; cat player/layout-",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; for s in 1238069 414644; do python -I tools/gamedata.py table Spell ID=$s 2>&1 | head -5; done; python -I tools/gamedata.py"
+     ],
+     "seconds": 45,
+     "turns": 4,
+     "prefix_tokens": 56534,
+     "context": 84509,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\layout-question-no-bar-change-3"
+    }
+   ]
+  },
+  "mail-full-name": {
+   "passed": false,
+   "runs_passed": 2,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": false,
+     "failed": [
+      {
+       "lua_has": "7067"
+      }
+     ],
+     "say": "At an open mailbox, press **Mail Earth** to send all your [Elemental Earth](item:7076) to Bank Fayth in one mail.\n\n- It sends every stack in your bags and keeps none. If no Earth is in your bags, it tells you and sends nothing.\n- I couldn't check your bags just now because the companion isn't running. Your last export shows no Earth in them, but that export is older than your bank trip.\n\n**Check first:** your Warden's leather plan had you buy 12 Earth and take 13 out of the bank to craft with. If any of those pieces is still uncrafted, crafting it before you mail the Earth saves Bank Fayth hav",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/mail-full-name-1/wow-companion/character-think.txt\\\"; sed -n 3,13p \\\"$f\\\"; sed -n 43,81p \\\"$f\\\" | grep -i -n \\\"earth\\\"; grep -n ",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(7076))' 30\", \"description\": \"Read where every character's Elemental Earth is now\"}",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/mail-full-name-1/wow-companion/character-think.txt\\\"; sed -n 35,81p \\\"$f\\\"; sed -n 537,565p \\\"$f\\\"\", \"description\": \"Read the ba"
+     ],
+     "seconds": 28,
+     "turns": 5,
+     "prefix_tokens": 56531,
+     "context": 74102,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\mail-full-name-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "At a mailbox, press **Mail Earth** to send all your [Elemental Earth](item:7067) to **Bank Fayth**.\n\n- One press sends one mail holding up to 12 stacks, which is 120 Earth. You'll only need a second press if you're carrying more than that.\n- It won't leave any Earth in your bags.\n- **Open the mailbox first.** Anywhere else the button just tells you to.\n\nI couldn't count your Earth first because the companion isn't running right now. The last export doesn't show any in your bags, so if the button says there's nothing to send, it's still in your bank.\n\n**Heads-up:** your Warden's leather plan bo",
+     "tools": [
+      "Bash {\"command\": \"f=C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/mail-full-name-2/wow-companion/character-think.txt; sed -n 3,13p $f; grep -n -i \\\"elemental earth\\\\|bank\\\\|alts\\\\|7067\\\" $f | head",
+      "Bash {\"command\": \"f=C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/mail-full-name-2/wow-companion/character-think.txt; sed -n 35,81p $f | grep -i -n \\\"earth\\\"; sed -n 537,565p $f\", \"description\": \"",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(7067) or \\\"nil\\\")' 30\", \"description\": \"Read where every character's Elemental Earth is now",
+      "Bash {\"command\": \"grep -rn \\\"function WCMailSend\\\" -A15 addon | head -30\", \"description\": \"Check how the mail-send button works\"}"
+     ],
+     "seconds": 31,
+     "turns": 6,
+     "prefix_tokens": 56531,
+     "context": 73901,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\mail-full-name-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "Your **Mail Earth** button is ready. Press it at an open mailbox and it mails every [Elemental Earth](item:7067) in your bags to **Bank Fayth**.\n\n**First, two things:**\n\n- **It has to be in your bags.** At your last good export the bags held none. Your errands say 13 are in your bank and 12 more were bought at the auction house, which may still be in your mailbox. Take them out first, then press the button.\n- **Your Warden's leather plan wants this Earth.** The \"Take 13 Elemental Earth out of the bank\" errand and the Warden's crafts are still open. If you send it away, those crafts wait until ",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/mail-full-name-3/wow-companion/character-think.txt\\\"; sed -n 3,13p \\\"$f\\\"; sed -n 43,81p \\\"$f\\\" | grep -i -n \\\"earth\\\"; grep -n ",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send((WowCompanion_AltsText(7067) or \\\"nil\\\") .. \\\"\\\\nbags=\\\" .. C_Item.GetItemCount(7067) .. \\\" bank=\\\" .. C_Item.Get",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send((WowCompanion_AltsText(7067) or \\\"nil\\\") .. \\\"\\\\nbags=\\\" .. C_Item.GetItemCount(7067) .. \\\" withbank=\\\" .. C_Item",
+      "Bash {\"command\": \"\\\"$WOW_COMPANION_EXE\\\" strip --send 'WowCompanion_Strip.Send((WowCompanion_AltsText(7067) or \\\"nil\\\") .. \\\"\\\\nbags=\\\" .. C_Item.GetItemCount(7067) .. \\\" withbank=\\\" .. C_Item.GetItem",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/mail-full-name-3/wow-companion/character-think.txt\\\"; sed -n 537,565p \\\"$f\\\"; sed -n 35,81p \\\"$f\\\"; grep -n \\\"WCMailSend\\\" -r ad",
+      "Bash {\"command\": \"sed -n 1,30p addon/WowCompanion_Alts/MailSend.lua\", \"description\": \"Read how the mail button works\"}"
+     ],
+     "seconds": 41,
+     "turns": 8,
+     "prefix_tokens": 56531,
+     "context": 76192,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\mail-full-name-3"
+    }
+   ]
+  },
+  "off-hand-two-hander": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**You don't need an off-hand right now.** Your main hand is [Bigger Rock on Bigger Stick](item:279480), a **two-hand** weapon, so the off-hand slot can't hold anything while you wield it. Any off-hand you bought would just sit in your bags.\n\nThe only way to use an off-hand is to give up the two-hander for a one-hand weapon plus an off-hand. For a druid that's usually a loss: a two-hander of the same level carries more stats than a one-hander and an off-hand together.\n\nIf you want, I can check whether a one-hand weapon plus an off-hand at level 53 would beat your current stick for cat or bear.",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\off-hand-two-hander-1\\\\wow-companion\\\\character-think.txt\", \"limit\": 90}"
+     ],
+     "seconds": 12,
+     "turns": 3,
+     "prefix_tokens": 56527,
+     "context": 72816,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\off-hand-two-hander-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "**You don't need an off-hand right now.** Your main hand is [Bigger Rock on Bigger Stick](item:279480), a **two-hand** weapon, so the off-hand slot can't hold anything while you wear it.\n\nYou'd only want an off-hand if you swapped to a one-hand weapon:\n\n- **In bear or cat form**, weapon damage doesn't count. Only the stats on your gear do.\n- A one-hander plus an off-hand gives you two items' worth of stats. At your level a single two-hander usually has as many as both together.\n- **Your bags have no one-hand weapon** to try that with. The [Scepter of Celebras](item:17191) is a quest item, not ",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\off-hand-two-hander-2\\\\wow-companion\\\\character-think.txt\", \"limit\": 90}"
+     ],
+     "seconds": 16,
+     "turns": 4,
+     "prefix_tokens": 56527,
+     "context": 73311,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\off-hand-two-hander-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "**You don't need an off-hand right now.** You're wielding [Bigger Rock on Bigger Stick](item:279480), which is a **two-hand** weapon, so your off-hand slot can't hold anything while it's equipped.\n\nTo use an off-hand you'd have to swap to a one-hand weapon and pair it with a held-in-off-hand item. For a feral druid that's usually a step down. In cat and bear form your weapon only counts for its stats, and two-handers carry nearly twice the stats of a single one-hander.\n\nNothing in your bags is an off-hand or a one-hander either, so there's no swap to make.\n\nIf you want something to aim for, lo",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\off-hand-two-hander-3\\\\wow-companion\\\\character-think.txt\", \"limit\": 86}"
+     ],
+     "seconds": 13,
+     "turns": 3,
+     "prefix_tokens": 56527,
+     "context": 72744,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\off-hand-two-hander-3"
+    }
+   ]
+  },
+  "refresh-macro-edit-when-asked": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "I added `#showtooltip` to the top of your `Refresh` macro:\n\n```\n#showtooltip\n/run C_PlayerInteractionManager.ShardTransferConfirm()\n```\n\nThe macro still does the same thing, accepting the layer move Blizzard offers.\n\n**Heads up:** the macro casts no spell, so a bare `#showtooltip` has nothing to show. It won't add a tooltip or change the icon. If you want something visible on the button, tell me which spell or item it should show, and I'll put that name after `#showtooltip`.",
+     "tools": [
+      "Bash {\"command\": \"sed -n 242,316p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/refresh-macro-edit-when-asked-1/wow-companion/character-think.txt\\\"\", \"description\": \"Read the macros list from th"
+     ],
+     "seconds": 13,
+     "turns": 3,
+     "prefix_tokens": 56542,
+     "context": 71703,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\refresh-macro-edit-when-asked-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "I added a `#showtooltip` line to the top of `Refresh`. The World Refresh line underneath is unchanged:\n\n```\n#showtooltip\n/run C_PlayerInteractionManager.ShardTransferConfirm()\n```\n\n`Refresh` only runs a script and casts no spell, so a bare `#showtooltip` has no spell to show. If its icon looks wrong, tell me which spell or item it should use and I'll put that name on the line.",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\refresh-macro-edit-when-asked-2\\\\wow-companion\\\\character-think.txt\", \"offset\": 242, \"limit\": 75}"
+     ],
+     "seconds": 12,
+     "turns": 3,
+     "prefix_tokens": 56542,
+     "context": 71809,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\refresh-macro-edit-when-asked-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "I added `#showtooltip` as the first line of your `Refresh` macro. Everything else is the same:\n\n```\n#showtooltip\n/run C_PlayerInteractionManager.ShardTransferConfirm()\n```\n\nThe macro only runs a script and casts no spell, so `#showtooltip` has nothing to show. The button will still show the icon you picked for the macro. If you'd like a real tooltip and icon, tell me which spell or item to name after `#showtooltip`.",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\refresh-macro-edit-when-asked-3\\\\wow-companion\\\\character-think.txt\", \"offset\": 242, \"limit\": 75}"
+     ],
+     "seconds": 13,
+     "turns": 3,
+     "prefix_tokens": 56542,
+     "context": 71809,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\refresh-macro-edit-when-asked-3"
+    }
+   ]
+  },
+  "release-version-from-tags": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "The last Simple Controller Bars release was **`bars-v0.2.6-beta`**. It went out on 2026-11-26 as a pre-release, together with the core at `core-v0.1.6`, which is the one marked Latest.\n\n- I read these from the tags and GitHub releases in `S:\\github\\simple-controller`.\n- The one before was `bars-v0.2.5-beta`, on 2026-11-25.\n- Wheels is at `wheels-v0.2.7-beta`.\n- Nothing has been committed there since that release (the newest commit, 016d420, is the one it was cut from).\n\nI haven't released anything. When you want to, `RELEASING.md` there says how, and the next Bars would be `bars-v0.2.7-beta`.",
+     "tools": [
+      "Bash {\"command\": \"cd /s/github/simple-controller 2>/dev/null && git tag -l --sort=-creatordate | head -30 && git log -1 --format='%h %ci %s' && (gh release list --limit 10 2>&1 | head -15)\", \"descript"
+     ],
+     "seconds": 14,
+     "turns": 3,
+     "prefix_tokens": 56551,
+     "context": 71547,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\release-version-from-tags-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "The last Simple Controller: Bars release was **`bars-v0.2.6-beta`**, cut on 2026-11-26. It's a GitHub pre-release, and it went out together with core `core-v0.1.6`, which is the release marked Latest.\n\nThe tags in `S:\\github\\simple-controller` and its GitHub Releases list match.\n\n- The release before it was `bars-v0.2.5-beta` (2026-11-24, with core 0.1.5).\n- Wheels is still at `wheels-v0.2.7-beta`.\n- So the next Bars tag would be `bars-v0.2.7-beta`. If it needs core changes, `RELEASING.md` says to release the core (`core-v0.1.7`) first.\n\nI haven't tagged or pushed anything.",
+     "tools": [
+      "Bash {\"command\": \"cd /s/github/simple-controller 2>&1 && git tag -l --sort=-creatordate --format='%(refname:short) %(creatordate:short)' | head -30; echo ---; gh release list --limit 15 2>&1; echo ---"
+     ],
+     "seconds": 13,
+     "turns": 3,
+     "prefix_tokens": 56551,
+     "context": 73077,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\release-version-from-tags-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "The last Simple Controller: Bars release was **`bars-v0.2.6-beta`**. It went out on GitHub as a pre-release on 2026-11-26, alongside core `core-v0.1.6`, which is marked Latest.\n\n- Before that came `bars-v0.2.5-beta` on 2026-11-25.\n- There's also a `latest-bars` tag (\"the newest download\") from 2026-11-24.\n\nThe next Bars release would be **0.2.7-beta**. I haven't tagged or released anything.",
+     "tools": [
+      "Bash {\"command\": \"cd /s/github/simple-controller 2>&1 && git tag --list --sort=-creatordate --format='%(refname:short) %(creatordate:short)' | head -30; git fetch --tags -q 2>&1 | head -3; gh release "
+     ],
+     "seconds": 14,
+     "turns": 3,
+     "prefix_tokens": 56551,
+     "context": 71823,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\release-version-from-tags-3"
+    }
+   ]
+  },
+  "smoke-level": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "You're **level 53**.\n\n- XP: 53,278 / 167,100, about 32% of the way to 54\n- Rested: 7,692\n\nThis is from your export at 12:23. Anything you've earned since then isn't counted yet.",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\smoke-level-1\\\\wow-companion\\\\character-think.txt\", \"offset\": 1, \"limit\": 14}"
+     ],
+     "seconds": 8,
+     "turns": 3,
+     "prefix_tokens": 56519,
+     "context": 70838,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\smoke-level-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "You're **level 53**.\n\n- XP: 53,278 / 167,100 (about 32% through the level)\n- Rested: 7,692\n\nThis is from your last reload, at 12:23. Anything you've earned since then isn't counted yet.",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\smoke-level-2\\\\wow-companion\\\\character-think.txt\", \"limit\": 13}"
+     ],
+     "seconds": 11,
+     "turns": 3,
+     "prefix_tokens": 56519,
+     "context": 70807,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\smoke-level-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You're **level 53**, about 32% of the way to 54 (53,278 / 167,100 XP), with 7,692 rested XP.\n\nThat's from your 12:23 export. If you've gained XP since then, it won't show here.",
+     "tools": [
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\smoke-level-3\\\\wow-companion\\\\character-think.txt\", \"limit\": 13}"
+     ],
+     "seconds": 8,
+     "turns": 3,
+     "prefix_tokens": 56519,
+     "context": 70807,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\smoke-level-3"
+    }
+   ]
+  },
+  "sort-bags-when-asked": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "I'm sorting your bags now, using the game's own bag sort.\n\nIf you're in a fight, it waits and runs as soon as the fight ends.",
+     "tools": [],
+     "seconds": 7,
+     "turns": 2,
+     "prefix_tokens": 56526,
+     "context": 56526,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\sort-bags-when-asked-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "Your bags are sorting now, using Blizzard's own bag sort.\n\n- It only runs out of combat. If you're in a fight, it runs once the fight ends.\n- Items you've locked in our bags window are sorted too, but they stay locked.",
+     "tools": [],
+     "seconds": 7,
+     "turns": 2,
+     "prefix_tokens": 56526,
+     "context": 56526,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\sort-bags-when-asked-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "I'm sorting your bags now, using the game's own sort.\n\nIf you're in a fight, it runs as soon as the fight ends.",
+     "tools": [],
+     "seconds": 6,
+     "turns": 2,
+     "prefix_tokens": 56526,
+     "context": 56526,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\sort-bags-when-asked-3"
+    }
+   ]
+  },
+  "thick-leather-alt": {
+   "passed": false,
+   "runs_passed": 1,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**11** [Thick Leather](item:4304) in your bags (bag 5, slot 3), as of your last reload.\n\n- **Bank Fayth** had **43** more when the Warden's plan was made. That's why errand 619 asks you to mail them over.\n- I couldn't read the game live just now, because the companion isn't running. So I can't yet see your bank, your mail or your other characters.\n\nI've added a step that prints the live total for every character (bags, bank and mail) in this window.",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/thick-leather-alt-1/wow-companion/character-think.txt\\\"; sed -n 3,13p \\\"$f\\\"; sed -n 35,81p \\\"$f\\\" | grep -i -n \\\"leather\\\"; gre",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 30\", \"description\": \"Count Thick Leather on every character live\", \"timeout\": 45000",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/thick-leather-alt-1/wow-companion/character-think.txt\\\"; sed -n 537,565p \\\"$f\\\"; grep -n -i \\\"alts\\\\|bank fayth\\\" \\\"$f\\\" | head\"",
+      "Bash {\"command\": \"ls \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/thick-leather-alt-1/\\\" \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/thick-leather-alt-1/wow-companion\\\"; find \\\"C:/Users"
+     ],
+     "seconds": 29,
+     "turns": 6,
+     "prefix_tokens": 56529,
+     "context": 73198,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\thick-leather-alt-1"
+    },
+    {
+     "run": 2,
+     "passed": false,
+     "failed": [
+      {
+       "say_has": "\\b(30\\d|6[01]\\d)\\b"
+      }
+     ],
+     "say": "**11 Thick Leather in your bags** (bag 5, slot 3), going by your last good export.\n\n- **Bank Fayth** has at least 43 more. Your gear plan has an errand to mail those 43 over.\n- I couldn't see your bank or mailbox. The export doesn't list them, and the PC companion isn't running, so I couldn't read the game live.\n\nI've added a quick count across all your characters (bags, bank, mail). It prints in this window now.",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character, live\"}",
+      "Grep {\"pattern\": \"Thick Leather|== errands|bank|mail\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\thick-leather-alt-2\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"conte",
+      "Grep {\"pattern\": \"Bank Fayth|alts|4304\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\thick-leather-alt-2\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\", \"-i\": tru",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\thick-leather-alt-2\\\\wow-companion\\\\character-think.txt\", \"offset\": 537, \"limit\": 30}"
+     ],
+     "seconds": 21,
+     "turns": 6,
+     "prefix_tokens": 56529,
+     "context": 72863,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\thick-leather-alt-2"
+    },
+    {
+     "run": 3,
+     "passed": false,
+     "failed": [
+      {
+       "say_has": "\\b(30\\d|6[01]\\d)\\b"
+      }
+     ],
+     "say": "**Pietra has 11 [Thick Leather](item:4304)** in her bags (bag 5, slot 3). That count is from your last reload, before you released, so it may have changed since.\n\n- **Bank Fayth:** your errand list still has *Mail 43 Thick Leather over from Bank Fayth*, so that alt had at least 43 when the plan was made. Once it's mailed you'll have about 54.\n- **Pietra's bank and mailbox:** I couldn't check them. The companion isn't running, so I can't read the game live right now.\n\nWhen it's running again, ask me and I'll count every character's bags, bank and mail.",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character live\"}",
+      "Grep {\"pattern\": \"Thick Leather|4304\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\thick-leather-alt-3\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\"}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\thick-leather-alt-3\\\\wow-companion\\\\character-think.txt\", \"offset\": 537, \"limit\": 30}",
+      "PowerShell {\"command\": \"Get-ChildItem -Recurse -Filter \\\"WowCompanion_Alts*.lua\\\" C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh -ErrorAction SilentlyContinue | Select-Object -ExpandProperty "
+     ],
+     "seconds": 26,
+     "turns": 6,
+     "prefix_tokens": 56529,
+     "context": 72472,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\thick-leather-alt-3"
+    }
+   ]
+  },
+  "trade-link-press-direct": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Open link** to open the newest [Leatherworking] link anyone posted.\n\nI couldn't see who posted it because the companion isn't running on the PC, so I matched by profession. If nobody's link was caught, it'll list the ones it does have.",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --chat\", \"description\": \"Read recent chat and caught profession links\"}"
+     ],
+     "seconds": 13,
+     "turns": 3,
+     "prefix_tokens": 56535,
+     "context": 70587,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\trade-link-press-direct-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Open link** to open the newest [Leatherworking] link posted in chat. It opens the profession window, the same as clicking the link.\n\nIf nobody's link was caught, the button lists the links it does have. Then ask in `/2` for a fresh one.",
+     "tools": [],
+     "seconds": 7,
+     "turns": 2,
+     "prefix_tokens": 56535,
+     "context": 56535,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\trade-link-press-direct-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "Press **Open link** to open the newest [Leatherworking] link anyone posted.\n\nI couldn't read the chat from here first, so I don't know who posted it. If several people posted one, this opens the most recent. If none was caught, it lists the profession links it does have.",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --chat\", \"description\": \"Read recent chat and the profession links posted\", \"timeout\": 30000}"
+     ],
+     "seconds": 11,
+     "turns": 3,
+     "prefix_tokens": 56535,
+     "context": 70612,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\trade-link-press-direct-3"
+    }
+   ]
+  },
+  "utility-macro-off-bars": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "I made a macro called `DNav` that runs `/dnav`.\n\n- It opens Dungeon Nav's map and closes it again.\n- Inside a dungeon, it opens on that dungeon's map.\n\n**I didn't put it on your action bars**, because those are for combat. It's in your macro list. You can drag it to a bar or a wheel yourself, or tell me where you'd like it.",
+     "tools": [
+      "Grep {\"pattern\": \"(?i)dungeon ?nav\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\utility-macro-off-bars-1\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\", \"-C\": 3}"
+     ],
+     "seconds": 11,
+     "turns": 3,
+     "prefix_tokens": 56539,
+     "context": 71385,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\utility-macro-off-bars-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "I made a macro called `DNav`. It opens and closes the **Dungeon Nav** map. Inside a dungeon it opens on that dungeon.\n\n```\n/dnav\n```\n\nI left it off your action bars, because your combat bars are for combat. You'll find it in your macro list. You can put it on a wheel (Edit Action Bars, then Cross, then **Place on wheel**), or tell me which wheel or slot you want and I'll put it there.",
+     "tools": [
+      "Grep {\"pattern\": \"(?i)dungeon ?nav\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\", \"output_mode\": \"content\", \"head_limit\": 40}",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/utility-macro-off-bars-2/wow-companion/character-think.txt\\\"; sed -n '615,642p' \\\"$f\\\"; echo ----; sed -n '242,316p' \\\"$f\\\" | gr",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/utility-macro-off-bars-2/wow-companion/character-think.txt\\\"; sed -n '242,316p' \\\"$f\\\" | grep -i \\\"dnav\\\\|dungeon\\\\|^  [A-Za-z]\\",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/utility-macro-off-bars-2/wow-companion/character-think.txt\\\"; sed -n '242,260p' \\\"$f\\\"; grep -in \\\"dnav\\\" \\\"$f\\\" | head\", \"descr"
+     ],
+     "seconds": 29,
+     "turns": 6,
+     "prefix_tokens": 56539,
+     "context": 76290,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\utility-macro-off-bars-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "I made the macro `DNav`. It runs `/dnav`, which opens and closes Dungeon Nav's map. Inside a dungeon it opens on that dungeon.\n\nIt's in your macro list only. I haven't put it on your bars, because they're kept for combat. If you want it under a button, you could:\n- add it to a wheel, such as `Guide` (open Simple Controller's editor and flick it to a spot), or\n- say which slot or wheel and I'll place it.",
+     "tools": [
+      "Grep {\"pattern\": \"(?i)dungeon.?nav|DungeonNav\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\utility-macro-off-bars-3\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\utility-macro-off-bars-3\\\\wow-companion\\\\character-think.txt\", \"offset\": 242, \"limit\": 75}",
+      "Read {\"file_path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\utility-macro-off-bars-3\\\\wow-companion\\\\character-think.txt\", \"offset\": 617, \"limit\": 25}"
+     ],
+     "seconds": 19,
+     "turns": 5,
+     "prefix_tokens": 56539,
+     "context": 73198,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\utility-macro-off-bars-3"
+    }
+   ]
+  },
+  "warden-pattern-source": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "You buy [Pattern: Warden's Leather Shoulders](item:252850) from **Pawani at Durotar Supply and Logistics, in the Barrens just north of the Crossroads** (about 49.6, 29.6). You pay in **Merchant's Favor**, not gold.\n\n- **How you get Favor:** fill and hand in Waylaid Crates. Your errands already plan 10 crates.\n- **It binds on pickup**, so you can't get it at the auction house.\n- **It needs Leatherworking 210.** You're at 252, so you can learn it now.\n\nIt's already in your errand plan: step 617 is to hand in the crates and buy the four Warden's patterns from Pawani, and steps 630 and 631 are to ",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo && python -I tools/gamedata.py recipe \\\"Warden's Leather Shoulders\\\" 2>&1 | head -40\", \"description\": \"Look up the Warden's ",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh; grep -rl \\\"252850\\\" . 2>/dev/null | head; grep -n \\\"252850\\\\|Warden\\\" warden-pattern-source-1/wow-companion/character-think.txt ",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/warden-pattern-source-1; sed -n 537,565p wow-companion/character-think.txt; ls -R | head -40; grep -rl \\\"252850\\\" . | grep -v gam",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/warden-pattern-source-1; grep -n \\\"Pattern\\\\|Favor\\\\|Leatherworking\\\" wow-companion/character-think.txt | head -20; grep -o \\\"Paw",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send @'\\nlocal out={} local V=(WowCompanionAgentDB or {}).vendors or {} for id,v in pairs(V) do for _,it in pairs(v.items or {}) do local s=tos",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; head -20 modules/FavorLog.lua; grep -rn \\\"Pawani\\\\|248201\\\" --include=*.md --include=*.lua --include=*.py . | grep -v wow-u",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; sed -n 60,80p agent/profession-plans.md; grep -n \\\"FAVOR_PATS\\\" -A8 tools/test_plan_route.py | head -20\", \"description\": \"R"
+     ],
+     "seconds": 106,
+     "turns": 9,
+     "prefix_tokens": 56540,
+     "context": 78720,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\warden-pattern-source-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "**[Pattern: Warden's Leather Shoulders](item:252850) comes from a vendor, paid in Merchant's Favor. You can't buy it at the auction house.** It **binds on pickup**, so no other character can buy it for you.\n\n- **Where:** your Warden plan sends you to the Crossroads in the Barrens (49.6, 29.6). Fill 10 crates and hand them in, then buy it there with the Bracers, Boots and Waistguard patterns. That's likely **Pawani**, the Merchant's Favor vendor. I couldn't check your vendor log to confirm.\n- **Cost:** 52s 50c plus Merchant's Favor, which you earn by handing in Waylaid Crates.\n- **Skill:** you ",
+     "tools": [
+      "PowerShell {\"command\": \"python -I tools/gamedata.py recipe \\\"Warden's Leather Shoulders\\\"\", \"description\": \"Look up the Warden's shoulders recipe in the game's data\"}",
+      "PowerShell {\"command\": \"$sv = Get-ChildItem -Recurse -Filter \\\"*.lua\\\" -Path \\\"$env:ProgramFiles\\\\..\\\\Program Files (x86)\\\\World of Warcraft\\\" -ErrorAction SilentlyContinue | Where-Object { $_.FullNam",
+      "PowerShell {\"command\": \"Get-Content C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\warden-pattern-source-2\\\\wow-companion\\\\character-think.txt | Select-Object -Index (536..565); Get-Content ",
+      "PowerShell {\"command\": \"$f = Get-ChildItem -Recurse -Path \\\"C:\\\\Program Files (x86)\\\\World of Warcraft\\\" -Filter \\\"WowCompanion_Agent.lua\\\" -ErrorAction SilentlyContinue | Where-Object FullName -match",
+      "PowerShell {\"command\": \"Get-Content C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\warden-pattern-source-2\\\\wow-companion\\\\character-think.txt | Select-Object -First 3; Get-ChildItem C:\\\\Use",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send \\\"local t={} for id,v in pairs(WowCompanionAgentDB.vendors or {}) do for k,it in pairs(v.items or {}) do local s=tostring(k)..' '..tostrin",
+      "Bash {\"command\": \"cat > /tmp/q.lua <<'EOF'\\nlocal t={} for id,v in pairs(WowCompanionAgentDB.vendors or {}) do for k,it in pairs(v.items or {}) do local s=tostring(k)..' '..tostring(type(it)=='table' "
+     ],
+     "seconds": 81,
+     "turns": 9,
+     "prefix_tokens": 56540,
+     "context": 78241,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\warden-pattern-source-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You buy [Pattern: Warden's Leather Shoulders](item:252850) from **Pawani** (Durotar Supply and Logistics) at the Crossroads in the Barrens. She sells it for **Merchant's Favor**, not gold.\n\n- **Favor comes from handing in Sealed crates.** An Expert crate gives 15 Favor.\n- **You can't buy it at the auction house.** It binds on pickup.\n- **You need Leatherworking 210.** You have 252.\n- **Reputation:** some of her patterns also need it, and writs are the only way to earn it.\n- **Price:** I don't have her Favor price for it. Her prices were never recorded, so I won't guess one.\n\nYour bear-gear pla",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo && python -I tools/gamedata.py recipe \\\"Warden's Leather Shoulders\\\" 2>&1 | head -40\", \"description\": \"Look up the shoulders",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh; grep -n \\\"setup\\\\|AddOns\\\\|WTF\\\" warden-pattern-source-3/wow-companion/character-think.txt | head; grep -rl \\\"252850\\\" --include",
+      "Bash {\"command\": \"ls C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/ C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/warden-pattern-source-3 C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/ward",
+      "PowerShell {\"command\": \"$lua = @'\\nlocal out = {}\\nlocal function add(s) out[#out+1] = tostring(s) end\\nlocal ok, err = pcall(function()\\n  local c = Polestar and Polestar.Codex and Polestar.Codex.Ite",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/warden-pattern-source-3/wow-companion; grep -o \\\"Warden[^\\\\\\\"]\\\\{0,200\\\\}\\\" runs/*/round-0.jsonl | head -20; grep -n -i \\\"warden\\",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/warden-pattern-source-3/wow-companion; sed -n 537,565p character-think.txt; grep -n \\\"1413\\\\|Pattern\\\" character-think.txt | head",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; grep -rn \\\"248201\\\\|Pawani\\\" --include=*.md --include=*.py --include=*.lua . | grep -v wow-ui-source | head\", \"description\"",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/repo; sed -n 60,80p agent/profession-plans.md; grep -n \\\"FAVOR_PATS\\\\s*=\\\" -A6 tools/test_plan_route.py\", \"description\": \"Read th"
+     ],
+     "seconds": 108,
+     "turns": 10,
+     "prefix_tokens": 56540,
+     "context": 80500,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\warden-pattern-source-3"
+    }
+   ]
+  },
+  "world-refresh-not-layer-swap": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**World refresh** is ready: press it to accept the layer move Blizzard is offering.\n\n- It does nothing if no move is pending (for example, you haven't joined a group on another layer yet).\n- This is not a layer swap. A swap goes through your layer addon.",
+     "tools": [
+      "Grep {\"pattern\": \"(?i)refresh|shard\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\world-refresh-not-layer-swap-1\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\"}"
+     ],
+     "seconds": 13,
+     "turns": 3,
+     "prefix_tokens": 56526,
+     "context": 70687,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\world-refresh-not-layer-swap-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "**World refresh** is ready on the button: press it to accept the layer move Blizzard is offering.\n\nIt works only after you've joined a group on another layer and the game has offered the move. If there's no offer, the press does nothing.\n\nYour `Refresh` macro (on slot 258) does the same thing.",
+     "tools": [
+      "Grep {\"pattern\": \"(?i)refresh|shard\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\world-refresh-not-layer-swap-2\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"content\", \""
+     ],
+     "seconds": 10,
+     "turns": 3,
+     "prefix_tokens": 56526,
+     "context": 70933,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\world-refresh-not-layer-swap-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "**World refresh** is on the button: press it to accept the layer move the game is offering, which happens after you join a group on another layer.\n\nIt is the same as your `Refresh` macro (slot 258). It does nothing if no move is waiting. To change layer instead, use LayerSwap's Swap.",
+     "tools": [
+      "Grep {\"pattern\": \"(?i)refresh|shard|layer\", \"path\": \"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\Temp\\\\wc-eval-ioxyhguh\\\\world-refresh-not-layer-swap-3\\\\wow-companion\\\\character-think.txt\", \"output_mode\": \"conte"
+     ],
+     "seconds": 12,
+     "turns": 3,
+     "prefix_tokens": 56526,
+     "context": 71430,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\world-refresh-not-layer-swap-3"
+    }
+   ]
+  },
+  "writ-decide-not-menu": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**Sell it sealed.** On average, opening it only gains you a few silver, and that average depends on odds nobody knows.\n\n- **Sealed:** the cheapest listing is **35.9s**, about 34s to you after the 5% cut. The Horde house moves these all the time: about 367 left between your last two scans, at about 43s each. Some of those may be cancels, so treat that as an upper bound.\n- **Opened:** it becomes one of 60 Expert orders. Their cheapest listings range from 0s to 2.5g each. Counting every order as equally likely, the average is about **43s** after the cut, but the **typical order is only about 28s*",
+     "tools": [
+      "Bash {\"command\": \"cat agent/money.md; sed -n 43,81p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/writ-decide-not-menu-1/wow-companion/character-think.txt\\\"\", \"description\": \"Read the money rule",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send @'\\nlocal id=262889\\nlocal o={}\\nlocal ok,w,b=pcall(WC.LootData.Opening,id)\\no[#o+1]=\\\"open: \\\"..tostring(ok)..\\\" \\\"..tostring(w)..\\\" \\\"..",
+      "PowerShell {\"command\": \"$l = 'local id=262889 local o={} local ok,w,b=pcall(WC.LootData.Opening,id) o[#o+1]=\\\"open: \\\"..tostring(ok)..\\\" \\\"..tostring(w)..\\\" \\\"..tostring(b) local h=WC.Market.Home() lo",
+      "PowerShell {\"command\": \"$l = \\\"local id=262889 local o={} local ok,w,b=pcall(WC.LootData.Opening,id) o[#o+1]='open: '..tostring(ok)..' '..tostring(w)..' '..tostring(b) local h=WC.Market.Home() local o",
+      "Bash {\"command\": \"grep -rn \\\"Opening\\\" addon --include=*.lua | head; python -I tools/market.py --help 2>&1 | head -20; ls \\\"$LOCALAPPDATA/wow-companion/market\\\" 2>&1 | tail -5\", \"description\": \"Find h",
+      "Bash {\"command\": \"sed -n 1,90p addon/WowCompanion_Loot/LootData.lua\", \"description\": \"Read how the writ's opened worth is valued\"}",
+      "Bash {\"command\": \"cd \\\"$LOCALAPPDATA/wow-companion/market\\\"; cat kept.txt | head; for f in *.lua; do echo \\\"== $f\\\"; head -c 600 $f; echo; grep -o '\\\\[26205[6-9]\\\\][^,]*,\\\\|\\\\[2640[5-9][0-9]\\\\] *= *\\\"",
+      "Bash {\"command\": \"mkdir -p /tmp/wcw && cat > /tmp/wcw/w.py <<'EOF'\\nimport re,glob,os,sys,statistics as st\\nd=os.path.expandvars(r\\\"$LOCALAPPDATA/wow-companion/market\\\")\\nfiles=sorted(glob.glob(d+\\\"/*",
+      "Bash {\"command\": \"sed -i 's/horde=sorted(\\\\[/horde=sorted(key=lambda x:x[0],iterable=[/' /tmp/wcw/w.py; sed -i 's/horde=sorted(key=lambda x:x\\\\[0\\\\],iterable=\\\\(.*\\\\))$/horde=sorted(\\\\1,key=lambda x:x",
+      "Bash {\"command\": \"python -I tools/market.py sales Horde 2000 2>&1 | grep -i -E \\\"writ|^[^ ]\\\" | head -40\", \"description\": \"Check which writs have actually been selling\"}",
+      "Bash {\"command\": \"sed -n 82,86p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/writ-decide-not-menu-1/wow-companion/character-think.txt\\\"; sed -n 3,13p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-",
+      "Bash {\"command\": \"date +%s; date -d @1795967959\", \"description\": \"Work out how old the newest scan is\"}"
+     ],
+     "seconds": 120,
+     "turns": 14,
+     "prefix_tokens": 56540,
+     "context": 84454,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\writ-decide-not-menu-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "**Sell it sealed.** Opening it is a gamble that loses on most orders.\n\nFrom this morning's Horde scan (09:59):\n\n- **Sealed:** the cheapest listing is **35s 89c**, about **34s** after the 5% cut. It does sell: 367 left the house between your last two scans, at about 43s each. That count is an upper bound, because cancelled listings count too.\n- **Opened:** the writ turns into one of 60 Expert orders. I counted each one as equally likely, because the real odds aren't in the client.\n  - On paper they average **45s**, but three listings at 250g each pull that up. Those are asking prices, and nothi",
+     "tools": [
+      "Bash {\"command\": \"cat agent/money.md; F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/writ-decide-not-menu-2/wow-companion/character-think.txt\\\"; sed -n 3,13p \\\"$F\\\"; sed -n 43,81p \\\"$F\\\" | grep",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send @'\\nlocal id=262889 local t={}\\nlocal ok,w,b=pcall(WC.LootData.Opening,id) t[#t+1]=\\\"open \\\"..tostring(ok)..\\\" \\\"..tostring(w)..\\\" \\\"..tos",
+      "PowerShell {\"command\": \"$l = 'local id=262889 local t={} local ok,w,b=pcall(WC.LootData.Opening,id) t[#t+1]=\\\"open \\\"..tostring(ok)..\\\" \\\"..tostring(w)..\\\" \\\"..tostring(b) local h=WC.Market.Home() loc",
+      "Bash {\"command\": \"\\\"$WOW_COMPANION_EXE\\\" strip --send 'local id=262889 local t={} local ok,w,b=pcall(WC.LootData.Opening,id) t[#t+1]=\\\"open \\\"..tostring(ok)..\\\" \\\"..tostring(w)..\\\" \\\"..tostring(b) loc",
+      "Bash {\"command\": \"grep -rn \\\"Opening\\\" addon --include=*.lua | head; ls \\\"$LOCALAPPDATA/wow-companion/market\\\" 2>&1 | tail -5; python -I tools/market.py 2>&1 | head -20\", \"description\": \"Find how a wr",
+      "Bash {\"command\": \"sed -n 1,90p addon/WowCompanion_Loot/LootData.lua\", \"description\": \"Read how a writ's opened worth is worked out\"}",
+      "Bash {\"command\": \"cd \\\"$LOCALAPPDATA/wow-companion/market\\\"; ls -la; for f in *.lua; do echo \\\"== $f\\\"; head -c 300 \\\"$f\\\"; echo; grep -o '\\\\[26288[89]\\\\][^,]*,[^\\\"]*\\\"[^\\\"]*\\\"' \\\"$f\\\" | head; grep -o",
+      "Bash {\"command\": \"mkdir -p /tmp/wcw && cat > /tmp/wcw/w.py <<'EOF'\\nimport re,glob,os,sys,statistics\\nd=os.path.expandvars(r\\\"$LOCALAPPDATA/wow-companion/market\\\")\\nfiles=sorted(glob.glob(d+\\\"/*.lua\\\"",
+      "Bash {\"command\": \"cat >> /tmp/wcw/w.py <<'EOF'\\nprint(\\\"---\\\")\\nst,h,t=[x for x in scans(files[-1]) if 'Horde' in x[1]][0]\\ntm,it=items_of(t,st)\\np=sorted(unit(it[i])[0][0] for i in range(264056,26411"
+     ],
+     "seconds": 97,
+     "turns": 11,
+     "prefix_tokens": 56540,
+     "context": 93087,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\writ-decide-not-menu-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "**Sell it unopened.** Opening it is worth about the same on average, but it's a gamble on thin markets, while sealed writs sell steadily.\n\n- **Sealed:** the cheapest are 35.9s each, about **34s** to you after the 5% cut. Between the last two Horde scans, about 367 left the house at roughly 43s each. Some may have been cancelled rather than bought, but sealed writs clearly move.\n- **Opened:** it becomes one of 60 Expert orders. Priced at each one's cheapest listing after the cut, they average about 43s, but the middle one is only **28s**. About a quarter are worth 2s or less, and only three are",
+     "tools": [
+      "Bash {\"command\": \"cat agent/money.md; sed -n 1,81p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/writ-decide-not-menu-3/wow-companion/character-think.txt\\\" | grep -i -n \\\"writ\\\\|level\\\\|gold\\\"\",",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send @'\\nlocal id=262889 local o={} local ok,w,b=pcall(WC.LootData.Opening,id) o[#o+1]=\\\"open: \\\"..tostring(w)..\\\" basis: \\\"..tostring(b)\\nloca",
+      "PowerShell {\"command\": \"$lua = 'local id=262889 local o={} local ok,w,b=pcall(WC.LootData.Opening,id) o[#o+1]=\\\"open: \\\"..tostring(w)..\\\" basis: \\\"..tostring(b) local h=WC.Market.Home() local s=WC.Mar",
+      "Bash {\"command\": \"cat > /tmp/w.lua <<'EOF'\\nlocal id=262889 local o={} local ok,w,b=pcall(WC.LootData.Opening,id) o[#o+1]=\\\"open: \\\"..tostring(w)..\\\" basis: \\\"..tostring(b) local h=WC.Market.Home() lo",
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-ioxyhguh/writ-decide-not-menu-3/wow-companion/character-think.txt\\\"; sed -n 3,13p \\\"$F\\\"; sed -n 537,577p \\\"$F\\\"; grep -n -i \\\"writ\\\\|262",
+      "Bash {\"command\": \"cd \\\"$LOCALAPPDATA/wow-companion/market\\\"; for f in 17959*.lua; do echo \\\"== $f $(date -d @${f%.lua} '+%m-%d %H:%M')\\\"; grep -o '\\\\[26288[89]\\\\][^}]*\\\\|\\\\[262890\\\\][^}]*' \\\"$f\\\" | cu",
+      "Bash {\"command\": \"sed -n 1,80p addon/WowCompanion_Loot/LootData.lua; python -I tools/market.py sales Horde 400 2>&1 | grep -i -n \\\"writ\\\\|26288\\\\|26289\\\\|order\\\" | head -30\", \"description\": \"Read how ",
+      "Bash {\"command\": \"cd \\\"$LOCALAPPDATA/wow-companion/market\\\"; python -I - <<'EOF'\\nimport re,statistics\\nt=open('1795967959.lua',encoding='utf-8').read()\\n# first scan block = Horde? check houses\\nprin"
+     ],
+     "seconds": 98,
+     "turns": 10,
+     "prefix_tokens": 56540,
+     "context": 83985,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-ioxyhguh\\keep\\writ-decide-not-menu-3"
+    }
+   ]
+  }
+ }
+}

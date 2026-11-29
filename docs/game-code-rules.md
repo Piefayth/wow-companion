@@ -1,0 +1,143 @@
+# Rules for game code
+
+Every addon and module of ours, and every `lua` step an agent writes, follows these.
+Measured in this game, each with its date; the stories are in `docs/history.md`, the
+whole taint model in `docs/taint-model.md`.
+
+- **Never write Lua state into Blizzard's frames (fields, scripts, functions),
+  open their windows from code, or replace their globals.** That taints them, and
+  Blizzard's controller state (the focus manager, the binding stack) then holds a
+  value of ours and its protected calls are refused until a reload
+  (`SetPreferredGamepadInteractTarget`, the focus switch; modules/TaintWatch.lua
+  names the state and the stack the moment it turns). Chat text goes only into a box the player opened. Our
+  frames are fine. **Their art is not state**: `SetAtlas`/`SetTexture` on their
+  textures changes no Lua value (the controller pointer's texture swapped from
+  agent code, 2026-11-12: no taint); Blizzard may set it back, so
+  re-apply from a `hooksecurefunc` post-hook.
+- **Our keys are addon keybindings in WoW's own Keybindings screen** (a
+  Bindings.xml per owning addon, category "WoW Companion"), never slash commands
+  or override bindings that take a key. The companion's own buttons (talk, the
+  conversation chords) are the exception: the companion holds them, set on our
+  settings page by pressing, and WoW's binding of the talk button is a copy our
+  code writes (docs/proposals/settings-in-game.md). So are the starters of Simple
+  Controller: Bars' own chords, bound from the chord held on its settings page.
+- **In Blizzard's Settings list (Options > AddOns), no row shows or hides by a
+  predicate** (even one built from Blizzard's own functions): its redraw on moving up
+  or down then marked its rows for the controller tainted, "Interface action failed"
+  (measured 2026-11-24, commit f0fbc13). A dropdown's options function (the API's only
+  form) was measured clean (Bars' Order dropdowns, 2026-11-26); button text from a
+  function is untested, never banned by analogy. Rows never show or hide by a setting; a second page is a second
+  top-level entry (a controller cannot open a sub-page). Words beside a row are ours,
+  drawn over it by reading the list (Simple Controller: Bars' Settings.lua).
+- **Settings in our windows are one column of rows, as Blizzard's Settings
+  are**: each row one controller stop (`WC.RowStop`, Rows.lua); left/right
+  change its value (a slider steps, a dropdown cycles its choices), confirm
+  opens a dropdown's list, up/down move between rows, a long page scrolls
+  vertically; the window's legend shows the left/right prompt. Done with our
+  own override bindings while the row has the cursor, never by hooking
+  SmartNavigation or its prompted binding footer.
+- **Protected things are a button the player presses**: a `SecureActionButtonTemplate`
+  with `macrotext`, registered for `"AnyDown"` (other edges misfire, unless
+  `useOnKeyDown` is false: then a key's macro runs on the up edge, which the
+  offer uses to act on release). The
+  cursor's cross presses from Lua, which runs PostClick but never the macro
+  (measured 2026-11-14); a key bound to the button runs it, so cross is bound
+  to the button while the cursor is on it (`WC.CrossPress`). `ReloadUI()`
+  is protected.
+- **A window of ours the controller can focus**: `SmartNavigation_MarkFrameFocusable`,
+  an entry in `UIPanelWindows`, shown with `ShowUIPanel`, and `OnHide` calling
+  `GamepadMode.FrameControlsManager:FrameHidden(self)`, or the bars stay dead after
+  it closes. **Never fire the panel manager's events or call its `FrameShown` /
+  `Focus*` yourself** (`EventRegistry:TriggerEvent("UIParentPanelManager...")`): its
+  focus code then runs tainted and `SetPreferredGamepadInteractTarget` is blocked
+  (the bag window, 2026-11-10). `ShowUIPanel` called from a secure snippet's
+  `CallMethod` tainted it too (the same night). Each of those was our insecure
+  code calling the manager; a protected window whose secure OnShow does it keeps
+  the focus, in a fight too (the Companion window and the bags, below).
+  **Never set `useCustomNavigation` or define `FocusGamepad`/`UnfocusGamepad` on
+  an unprotected window**: the manager reads them while switching focus, so the
+  switch runs tainted (on a protected window: untested). And a window the
+  controller manages must live in the addon's own files, never in a module
+  (modules run ForceTaint_Strong). Both measured on the bag window, 2026-11-10.
+  **Our unprotected windows open and close with `WC.ShowPanel` / `WC.HidePanel` and are
+  asked open with `WC.PanelShown`, never a Hide of ours in a fight**:
+  SmartNavigation hooks the hide of every window it has focused, and that hook
+  is a wrapped call, refused in a fight (the window closed, "Interface action
+  failed", and the pad stayed on it until the fight ended, 2026-11-14). As a
+  fight begins (`ADDON_RESTRICTION_STATE_CHANGED`, Combat, Activating: during its
+  dispatch the manager still takes our calls) each open unprotected window leaves
+  the controller's focus and stays to be read; one closed in a fight is stowed off
+  screen and hidden when the fight ends. **The Companion window is protected and
+  keeps the controller** (WindowKeys.lua: minus opens and closes it, the Chat tab
+  alone, its keys set by secure code): a protected window on Blizzard's `GamepadBaseDialogTemplate`, shown
+  by a state driver, is focused, walked and pressed by the controller mid-fight
+  (its OnShow calls `FrameShown` from a secure show; measured 2026-11-26,
+  docs/history.md). Secure code tells a tap from a hold there too (the state
+  driver's 0.2 s set-back as its clock) and sets the window's keys with
+  `SetBindingClick` from a secure OnShow, and from protected buttons' wrapped
+OnEnter, the window owning the bindings, so its keys follow the cursor; the
+controller's own circle there clicks our `CloseButton` field as ours and is
+refused, so circle is bound the same way (measured 2026-11-27).
+  **Standing in for a Blizzard window works** out of combat (the bags,
+  below): never close or set
+  anything of theirs. React with
+  `EventRegistry:RegisterCallback` (dispatched through secureexecuterange) and
+  `hooksecurefunc` post-hooks (the caller stays secure); hide theirs with an alpha
+  animation of ours aimed at their frame (`anim:SetTarget`, `SetToFinalAlpha`);
+  drop it from the focus cycle with `GamepadMode.FrameControlsManager:FrameHidden`,
+  the one manager call Blizzard wraps for insecure callers. Wrapped is not always
+  clean: taking the spellbook's focus that way from our editor ran its binding
+  update into `SetPreferredGamepadInteractTarget` tainted, refused (taint.log,
+  2026-11-24); when only the controller's pointer must not show, hide
+  `SmartNavigation.Pointer` with an alpha animation of ours instead. Calling their
+  `CloseAllBags` from our code, by contrast, tainted the next focus switch.
+- **The bags are a protected window of ours that Blizzard's bag path opens**
+  (Simple Controller: Bags, 2026-11-28; trials in docs/history.md). Blizzard's bags
+  cannot be the window: their footer binds the focus button to their search box
+  (bags and search, never gameplay), sets it again at every cursor move, and a
+  fight forbids setting it back. Ours is on `GamepadBaseDialogTemplate` (its secure
+  OnShow focuses it); a protected child of `ContainerFrameCombinedBags` arms a secure
+  clock as theirs shows, and the clock's set-back (0.2 s) shows ours after the
+  manager has focused theirs, then hides theirs: ours keeps the focus, in a fight
+  too. Its slots are Blizzard's `ContainerFrameItemButtonTemplate` made protected
+  (bag from the parent holder's `GetID`, never the `bagid` attribute, whose handler
+  would store our value for their click; slot from the button's), so a press runs
+  Blizzard's own click code: use, pick up, put down, swap, sell, in a fight too.
+  Each slot's wrapped OnEnter binds the window's keys (`SetBindingClick`) and its OnLeave clears them: cross
+  its left click, square its right click, triangle our menu, circle our secure
+  close. Over the grid, a bag row of ours (Blizzard's controller bags' bag buttons): on a
+  bag its slots light up, square collapses it (per character; the keyring starts
+  collapsed), cross picks it up or puts what is held in it. Never write Lua fields on
+  those slot buttons; keep our data in a side table.
+  Protected frames do not move in a fight, so the layout waits for its end.
+  **SmartNavigation's `SecureHelper` wraps `FrameHidden` and `MarkFrame*`**: an
+  addon calling one in a fight gets "Interface action failed" with no
+  `ADDON_ACTION_BLOCKED`. Use `WC.FrameHidden(frame)`, which waits for the fight's
+  end, and mark frames out of combat. `WowCompanionAgentDB.blockedNotices` records
+  every such notice with our calling line.
+- **Nothing of ours in Blizzard's shared state** (taint audit, 2026-11-24): a value our code
+  writes where Blizzard's secure code later reads it runs that code as ours until a reload.
+  So never a frame from Blizzard's action-bar button templates (`ActionBarButtonTemplate` and
+  what inherits it, the gamepad bars' too: each joins Blizzard's button lists, walked with
+  plain `pairs`; the shoulder switch and casts were refused), never `EditMacro`/`SetMacroSpell`
+  at runtime (Blizzard's bars update inside the call), never a line in Blizzard's chat frame, never `hooksecurefunc` on the game's API (`C_AuctionHouse.*`: the server refused
+  our button's purchases for days, 2026-11-25; read its events).
+  `PlaceAction` from our editor was measured clean (the slot event comes after the call).
+  `python -I tools/taint_audit.py` before and after a change says which. **`docs/taint-model.md`
+  is the whole model**: how taint spreads, and every thing measured safe or not.
+- **Look before calling.** `docs/api-surface.md` and `.tsv` give every one of the
+  10,957 names a tier and its terms (protected, press only, out of combat, secret
+  results in combat, read, change, dormant, Blizzard's own Lua). `docs/wow-ui-source`
+  is Blizzard's UI for this exact build (gitignored; `git clone --depth 1 -b forever
+  https://github.com/Gethe/wow-ui-source docs/wow-ui-source`): read how Blizzard
+  calls a thing. Never call the API blind or in bulk: one blind read crashed the
+  client in C, which `pcall` cannot catch.
+- The API is **retail 11.x behind a 1.60.1 version string**, with 12.0's secret
+  values: `C_Spell`, `C_SpellBook`, `C_ClassTalents`; no `GetSpellInfo`. Forever's
+  game type in Blizzard's manifests is `camelot`.
+- New addon *folders* need a full game restart, not a reload. A new file added to
+  an existing addon's .toc was picked up by a plain /reload (`Modules.lua`, measured
+  2026-11-10: the game had run since 01:20, the file was added at 03:10).
+- Agent Lua runs out of combat and out of the game's restrictions, which outlast a fight with secret values (sent then, it waits; a read is told WAITING at once) in a sandbox that refuses a short list by name
+  (deleting items, sending chat, trading, gold, leaving groups) and is followed by
+  an `issecurevariable` taint diff. `PlaceAction` was measured clean.

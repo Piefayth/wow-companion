@@ -307,6 +307,9 @@ impl Session {
         claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT.to_string());
         // every tool's definition up front: a dozen tools need no deferring
         claude.env("ENABLE_TOOL_SEARCH", "false");
+        // no CLAUDE.md, the repo's or the user's: they are the developers', and the
+        // agent's rules are its system prompt (game code: docs/game-code-rules.md)
+        claude.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
         // the message goes on stdin (a file, src/runs.rs)
         claude.arg("--print");
         if let Some(thread) = &self.thread {
@@ -326,7 +329,7 @@ impl Session {
         // no better than medium and took 86 s to its 48 (median); low was no faster
         // and answered worse. Named, not left to the CLI's default.
         claude.args(["--effort", if quick { "low" } else { "medium" }]);
-        // the repository root: docs, this code, the addon, and its CLAUDE.md
+        // the repository root: docs, this code, the addon
         claude.current_dir(crate::home());
         claude
             // no prompts: nothing should ever block on a prompt nobody is at the

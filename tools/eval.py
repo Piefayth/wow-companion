@@ -38,6 +38,7 @@ HOME = os.path.join(os.environ["LOCALAPPDATA"], "wow-companion")
 FIXTURES = os.path.join(HOME, "evals", "fixtures")
 EXE = os.path.join(REPO, "target", "debug", "wow-companion.exe")
 NO_WINDOW = 0x08000000
+TIMEOUT = 900  # seconds a run may take, answer included; the slowest baseline answer took 202
 
 
 def settings_addons():
@@ -135,13 +136,21 @@ def one(case, n, root, tree, addons_of):
     keep = os.path.join(root, "keep", label)
     env = dict(os.environ, LOCALAPPDATA=local, WOW_COMPANION_SOURCE_EXE=os.path.join(tree, "wow-companion.exe"))
     started = time.time()
-    proc = subprocess.run([EXE, "think", addons_of(case["fixture"]), case["request"], keep], env=env,
-                          capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    proc = subprocess.Popen([EXE, "think", addons_of(case["fixture"]), case["request"], keep], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                            errors="replace", creationflags=NO_WINDOW)
+    try:
+        out, err = proc.communicate(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # the whole tree: a shell the agent left in the background outlived its answer
+        # and held the run open for three hours (bear-shoulders-gearquest, 2026-11-29)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        out, err = proc.communicate()
     seconds = time.time() - started
     try:
         answer = json.load(open(os.path.join(keep, "answer.json"), encoding="utf-8"))
     except (OSError, ValueError):
-        return {"run": n, "passed": False, "error": (proc.stderr or proc.stdout)[-800:], "seconds": round(seconds)}
+        return {"run": n, "passed": False, "error": (err or out)[-800:], "seconds": round(seconds)}
     calls = tool_calls(keep)
     result = next((c[1] for c in calls if isinstance(c, tuple) and c[0] == "result"), {})
     failed = grade(case["checks"], answer, calls)
