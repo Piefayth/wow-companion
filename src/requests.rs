@@ -291,9 +291,10 @@ pub(crate) fn watch_commands(addons: &Path, session: impl Fn(&str) -> std::sync:
             // forgotten once a request it is running ends: a session is held for
             // the whole request, so the wait is on a thread of its own
             ["WCCMD", _nonce, "fresh", slot] => {
-                let (slot, held) = (main(slot), session(&main(slot)));
+                let (slot, held, addons) = (main(slot), session(&main(slot)), addons.to_path_buf());
                 thread::spawn(move || {
                     held.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).forget();
+                    started_over(&addons, &slot);
                     println!("  [{slot}] starts over (the conversation menu)");
                 });
             }
@@ -549,6 +550,11 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     // so there is no second bell and no two-second gap between reading the answer
     // and being offered the button. This one carries no `pending`, which stops the
     // spinner.
+    // asked to start over: the game empties the chat first, so this answer is
+    // the new conversation's first line
+    if answer.fresh {
+        started_over(addons, &session.slot);
+    }
     let reply = Line::new(&session.slot, "claude", &answer.say)
         .job(lead, jobs::State::Answered)
         .ended(ended)
@@ -566,6 +572,14 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
         println!("  waiting for the reload to look at the results");
     }
     Ok(answer.look)
+}
+
+/// A conversation started over: the game empties its chat and shows its
+/// context as empty.
+fn started_over(addons: &Path, slot: &str) {
+    if let Err(err) = send(addons, &Msg::new("context").text("slot", slot).flag("fresh", true)) {
+        eprintln!("  [{slot}] start over not delivered: {err}");
+    }
 }
 
 pub(crate) fn think(addons: &Path, spoken: &str) -> io::Result<()> {

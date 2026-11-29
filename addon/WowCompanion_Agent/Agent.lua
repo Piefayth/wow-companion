@@ -376,13 +376,17 @@ function handlers.progress()
 	return "progress"
 end
 
--- A conversation's context: a compaction starting (compacting, no size), or
--- its size after an answer or a compaction (tokens of window; a missing
--- window keeps the last one known)
+-- A conversation's context: started over (fresh: its chat emptied, its size
+-- none), a compaction starting (compacting, no size), or its size after an
+-- answer or a compaction (tokens of window; a missing window keeps the last
+-- one known)
 function handlers.context(inbox)
 	local slot = inbox.slot or ""
 	local was = contextSet()[slot] or {}
-	if inbox.compacting then
+	if inbox.fresh then
+		WC.Companion.clear(slot)
+		contextSet()[slot] = was.window and { tokens = 0, window = was.window } or nil
+	elseif inbox.compacting then
 		contextSet()[slot] = { tokens = was.tokens, window = was.window, compacting = true }
 	else
 		local tokens, window = tonumber(inbox.tokens), tonumber(inbox.window) or was.window

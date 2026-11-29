@@ -2,7 +2,7 @@
 -- tab (Jobs.lua binds it) opens it for the conversation in view: Send queued
 -- now when there is one, the links in view, Clear chat (its lines out of the
 -- window; the agent remembers them), Compact (a /compact request: the
--- companion's `compact` command) and Start over (the agent forgets the
+-- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
 -- conversation: the companion's `fresh` command, src/requests.rs). While it is
 -- open it has the pad (WC.ConvMenu.Open()).
 
@@ -185,7 +185,7 @@ plainButton("WCConvMore", function()
 	end }
 	list[#list + 1] = { "Start over", function()
 		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
-		WC.Board.toast(("|cffffd100%s|r  starts over: it forgets this conversation"):format(name), 0.8, 0.8, 0.8, 8)
+		WC.Board.toast(("|cffffd100%s|r  starts over: chat cleared, the conversation forgotten"):format(name), 0.8, 0.8, 0.8, 8)
 	end }
 	follow()
 	show(list, frame.chatWell)
