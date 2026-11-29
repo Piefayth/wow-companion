@@ -1,0 +1,220 @@
+{
+ "rev": "d8a053e",
+ "when": "2026-11-29 16:32",
+ "runs": 5,
+ "cases": {
+  "bear-shoulders-gearquest": {
+   "passed": false,
+   "runs_passed": 4,
+   "runs": 5,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**Yes, Warden's is better for bear**, by about 30% on GearQuest's Bear Tank weights.\n\n- **Warden's Leather Shoulders**: 169 armor, 11 Sta, 9 Str, 7 Agi = **31.8**\n- **Prowler's Leather Shoulders** (worn): 104 armor, 7 Sta, 11 Str, 9 Agi, 6 Int = **24.5**\n\nWhere the gain comes from:\n\n- +65 armor (+6.5). In Dire Bear form item armor gets +360%, so that's roughly 300 more armor.\n- +4 Stamina (+2.9).\n- You give up 2 Str, 2 Agi and 6 Int (about −2.1). Those matter more for cat than for bear.\n\nYour errand list says you crafted a pair. If it's in your bags, the button puts it on. **Prowler's is still",
+     "tools": [
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/bear-shoulders-gearquest-1/wow-companion/character-think.txt\\\"; sed -n '1,86p' \\\"$F\\\"; grep -n -i \\\"warden\\\\|prowler\\\\|gearquest",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; python -I tools/gamedata.py item \\\"Warden's Leather Shoulders\\\" 2>&1 | head -40; python -I tools/gamedata.py item 252534 2>",
+      "Bash {\"command\": \"A=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -rln \\\"ScoringWeights\\\" \\\"$A\\\"/GearQuest*/ | head; grep -rn -B2 -A25 \\\"bear *=",
+      "Bash {\"command\": \"sed -n '48,80p' \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/GearQuestForever/_generated/ScoringWeights.generated.lua\\\"\", \"descriptio"
+     ],
+     "seconds": 34,
+     "turns": 6,
+     "prefix_tokens": 39129,
+     "context": 65970,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\bear-shoulders-gearquest-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "**Yes. For bear, Warden's is the better pair: it scores about 30% higher than the Prowler's you're wearing.**\n\n[Warden's Leather Shoulders](item:252536) against [Prowler's Leather Shoulders](item:252534), both item level 47, using GearQuest's bear weights:\n\n- **Armor:** 169 against 104, so +65. That's +6.5 points\n- **Stamina:** 11 against 7, so +4. That's +2.9\n- **Agility:** 7 against 9, so −2. That's −1.1\n- **Strength:** 9 against 11, so −2. That's −0.7\n- **Intellect:** none against 6. That's −0.3, which doesn't matter for bear\n\n**Total: Warden's 31.8, Prowler's 24.5.**\n\nThe extra armor and S",
+     "tools": [
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/bear-shoulders-gearquest-2/wow-companion/character-think.txt\\\"; sed -n '1,86p' \\\"$F\\\"; grep -n -i \\\"warden\\\\|prowler\\\" \\\"$F\\\" | ",
+      "Bash {\"command\": \"F=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/bear-shoulders-gearquest-2/wow-companion/character-think.txt\\\"; sed -n '537,600p' \\\"$F\\\"; cd C:/Users/Sean/AppData/Local/Temp/wc",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; python -I tools/gamedata.py table ItemSparse ID=252536 2>&1 | head -60; python -I tools/gamedata.py table ItemSparse ID=252",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; \\\"$WOW_COMPANION_EXE\\\" strip --send 'local t={} local w=GearQuest and GearQuest.ScoringWeights and GearQuest.ScoringWeights",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; sed -n '1,60p' tools/gamedata.py | grep -n -i \\\"cache\\\\|header\\\\|usage\\\" ; grep -rn \\\"bear\\\" \\\"C:/Users/Sean/AppData/Local/",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; python -I tools/gamedata.py build; ls \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interfac",
+      "Bash {\"command\": \"A=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -n -A30 \\\"DRUID\\\" \\\"$A/GearQuestForever/_generated/ScoringWeights.generated.lu",
+      "Bash {\"command\": \"sed -n '48,75p' \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/GearQuestForever/_generated/ScoringWeights.generated.lua\\\"\", \"descriptio"
+     ],
+     "seconds": 58,
+     "turns": 11,
+     "prefix_tokens": 39129,
+     "context": 63346,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\bear-shoulders-gearquest-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "**Yes. For bear, [Warden's Leather Shoulders](item:252536) beat your [Prowler's Leather Shoulders](item:252534)**: about 31.8 against 24.5 on GearQuest's Guardian (Bear) weights, roughly 30% better.\n\n- **Warden's:** 169 armor, 11 Stamina, 9 Strength, 7 Agility\n- **Prowler's:** 104 armor, 7 Stamina, 11 Strength, 9 Agility, 6 Intellect\n\nEach stat times its bear weight (armor 0.1, Stamina 0.72, Agility 0.55, Strength 0.35, Intellect 0.05):\n\n- Armor: 16.9 against 10.4\n- Stamina: 7.9 against 5.0\n- Agility: 3.9 against 5.0\n- Strength: 3.2 against 3.9\n- Intellect: 0 against 0.3\n\nThe +65 armor and +4 ",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/bear-shoulders-gearquest-3/wow-companion/character-think.txt\\\"; sed -n '1,42p' \\\"$f\\\"; grep -n -i \\\"warden\\\\|prowler\\\\|shoulder\\",
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/bear-shoulders-gearquest-3/wow-companion/character-think.txt\\\"; sed -n '43,81p' \\\"$f\\\"; grep -n -i \\\"gearquest\\\" \\\"$f\\\" | head; ",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo\\\"; python -I tools/gamedata.py item \\\"Warden's Leather Shoulders\\\" 2>&1 | head -30; python -I tools/gamedata.py item 25253",
+      "Bash {\"command\": \"A=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -rn \\\"\\\\[25253[46]\\\\]\\\" \\\"$A\\\" | cut -c1-900 | head; grep -rn \\\"ScoringWeights",
+      "Bash {\"command\": \"A=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -rn \\\"25253[46]\\\" \\\"$A/GearQuestForever_ItemStats\\\" | cut -c1-600 | head; grep",
+      "Bash {\"command\": \"A=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -n -A40 \\\"DRUID\\\" \\\"$A/GearQuestForever/_generated/ScoringWeights.generated.lu",
+      "Bash {\"command\": \"A=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; sed -n '63,75p' \\\"$A/GearQuestForever/_generated/ScoringWeights.generated.lua\\\"\", \""
+     ],
+     "seconds": 59,
+     "turns": 9,
+     "prefix_tokens": 39129,
+     "context": 63547,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\bear-shoulders-gearquest-3"
+    },
+    {
+     "run": 4,
+     "passed": true,
+     "failed": [],
+     "say": "**Yes. For bear, Warden's Leather Shoulders are about 30% better** than your Prowler's (31.8 against 24.5, using GearQuest's Guardian weights).\n\nBoth are ilvl 47. Here is how they score:\n\n- [Warden's Leather Shoulders](item:252536): 169 armor (104 + 65 bonus), 11 Sta, 9 Str, 7 Agi\n  - armor 16.9 + Sta 7.9 + Agi 3.9 + Str 3.2 = **31.8**\n- [Prowler's Leather Shoulders](item:252534), which you're wearing: 104 armor, 11 Str, 9 Agi, 7 Sta, 6 Int\n  - armor 10.4 + Sta 5.0 + Agi 5.0 + Str 3.9 + Int 0.3 = **24.5**\n\nThe 65 bonus armor and the extra 4 Stamina are worth far more to a bear than the 2 Str, ",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/bear-shoulders-gearquest-4/wow-companion/character-think.txt\\\"; sed -n 1,81p \\\"$f\\\"; grep -n -i \\\"warden\\\\|prowler\\\\|gearquest\\\"",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; python -I tools/gamedata.py item \\\"Warden's Leather Shoulders\\\" 2>&1 | head -30; python -I tools/gamedata.py item 252534 2>",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; \\\"$WOW_COMPANION_EXE\\\" strip --send 'local out={} local w=GearQuest and GearQuest.ScoringWeights and GearQuest.ScoringWeigh",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; python -I tools/gamedata.py table ItemSparse ID=252536 2>&1 | head -60; python -I tools/gamedata.py table ItemSparse ID=252",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; ls | grep -i gear; grep -rn -i \\\"bear\\\" GearQuest*/ --include=*.lua | grep -i -n \\",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -rn \\\"25253[46]\\\\b\\\" GearQuestForever_ItemStats GearQuestForever_DRUID 2>/dev",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; grep -n -B3 \\\"252536\\\" WowCompanion_Alts.lua | head -30\", \"des"
+     ],
+     "seconds": 46,
+     "turns": 9,
+     "prefix_tokens": 39129,
+     "context": 62004,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\bear-shoulders-gearquest-4"
+    },
+    {
+     "run": 5,
+     "passed": false,
+     "failed": [
+      {
+       "say_has": "\\b3[12](\\.\\d+)?\\b"
+      },
+      {
+       "say_has": "\\b2[45](\\.\\d+)?\\b"
+      }
+     ],
+     "say": "**Yes.** For bear, [Warden's Leather Shoulders](item:252536) beat your [Prowler's Leather Shoulders](item:252534) by about **21.4 to 14.1** on GearQuest's bear weights.\n\nThe game wasn't reachable, so I worked the stats out from the game's item data instead of a live tooltip. Both are item level 47 rare leather with the same base armor; rounding could move a stat by a point.\n\n- **Prowler's (worn):** 11 Str, 9 Agi, 7 Sta, 6 Int → **14.1**\n- **Warden's:** 9 Str, 7 Agi, 11 Sta, **+65 armor** → **21.4**\n\nWarden's gives up 2 Str, 2 Agi and the Int (worth nothing in bear) for 4 Stamina and the armor.",
+     "tools": [
+      "Bash {\"command\": \"f=\\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/bear-shoulders-gearquest-5/wow-companion/character-think.txt\\\"; sed -n '3,81p' \\\"$f\\\"; grep -n -i \\\"warden\\\\|prowler\\\" \\\"$f\\\" | ",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; python -I tools/gamedata.py item \\\"Warden's Leather Shoulders\\\" 2>&1 | head -20; sed -n '537,565p' \\\"C:/Users/Sean/AppData/",
+      "Bash {\"command\": \"\\\"$WOW_COMPANION_EXE\\\" strip --send 'local w=GearQuest and GearQuest.ScoringWeights and GearQuest.ScoringWeights.DRUID and GearQuest.ScoringWeights.DRUID.bear; local t={}; local func",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; python -I tools/gamedata.py 2>&1 | head -20; python -I tools/gamedata.py table ItemSparse ID=252536 2>&1 | head -40; python",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; d=$(python -I tools/gamedata.py build 2>&1 | grep -o '[A-Z]:[^ ]*gamedata[^ ]*' | head -1); echo \\\"$d\\\"; python -I tools/ga",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/bear-shoulders-gearquest-5/wow-companion/gamedata\\\"; ls -R | head; f=$(ls */ItemSparse* 2>/dev/null | head -1); python -I -c \\\"",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; S=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF\\\"; grep -rl \\\"252536\\\" \\\"$S\\\" | head; gr",
+      "Bash {\"command\": \"A=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/GearQuestForever/_generated/ScoringWeights.generated.lua\\\"; sed -n '45,75p' \\\"$A\\\"; S=",
+      "Bash {\"command\": \"S=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables/WowCompanion_Agent.lua\\\"; grep -n -o \\\".\\\\{0,300\\\\}Warden's Leathe",
+      "Bash {\"command\": \"S=\\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables/WowCompanion_Agent.lua\\\"; grep -n -o \\\".\\\\{0,200\\\\}Prowler's Leath",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; python -I tools/gamedata.py table RandPropPoints ID=47 2>&1 | head; ls \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/"
+     ],
+     "seconds": 92,
+     "turns": 13,
+     "prefix_tokens": 39129,
+     "context": 65849,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\bear-shoulders-gearquest-5"
+    }
+   ]
+  },
+  "thick-leather-alt": {
+   "passed": true,
+   "runs_passed": 5,
+   "runs": 5,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "You have **311** [Thick Leather](item:4304) that I can confirm. The game isn't reachable right now, so this is from your characters' records at your last reload.\n\n- **Pietra Fayth:** 11 in your bags\n- **Bank Fayth:** 300 in the bank\n\n---\n\nThe tracker also counts **302 more on their way in the mail** to Bank Fayth (130, 120 and 52, sent from you). I don't think those are extra:\n\n- Bank Fayth opened the mailbox after all three were sent, and it was empty.\n- Bank Fayth's bank was last checked just after the sends, and it showed 300.\n\nSo that leather is probably already in the 300. The tracker did",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character\"}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; ls -la WowCompanion_Alts.lua; grep -n \\\"4304\\\" WowCompanion_Al",
+      "Bash {\"command\": \"cat \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables/WowCompanion_Alts.lua\\\"; sed -n 1,13p \\\"C:/Users/Sean/AppData/Lo",
+      "Bash {\"command\": \"cd addon; grep -rn \\\"transit\\\" --include=*.lua . | head -30\", \"description\": \"Check how mail in transit is counted\"}",
+      "Bash {\"command\": \"sed -n 35,60p addon/WowCompanion_Alts/Alts.lua; sed -n 175,200p addon/WowCompanion_Alts/Alts.lua\", \"description\": \"Read the in-transit matching logic\"}"
+     ],
+     "seconds": 36,
+     "turns": 8,
+     "prefix_tokens": 39097,
+     "context": 58147,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\thick-leather-alt-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "**You have 311 [Thick Leather](item:4304) that I can confirm.**\n\n- **Pietra Fayth:** 11 in her bags\n- **Bank Fayth:** 300 in her bank\n\nThese counts are from the save at 12:27 today. I couldn't read the game live because the companion isn't running.\n\n---\n\n**Ignore the 613 the tooltip shows.** It still counts 302 leather in the mail to Bank Fayth (sends of 130, 120 and 52). But her mailbox was empty the last time she opened it, which was after those sends. That leather was most likely taken out of the mail and is part of her 300 in the bank, so it's being counted twice.\n\nThe counter only marks m",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character\"}",
+      "PowerShell {\"command\": \"$f=\\\"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\wow-companion\\\\evals\\\\fixtures\\\\2026-11-29\\\\client\\\\WTF\\\\Account\\\\SEANCRYAN\\\\SavedVariables\\\\WowCompanion_Alts.lua\\\"; (Get-Item $f).LastWr",
+      "PowerShell {\"command\": \"$f=\\\"C:\\\\Users\\\\Sean\\\\AppData\\\\Local\\\\wow-companion\\\\evals\\\\fixtures\\\\2026-11-29\\\\client\\\\WTF\\\\Account\\\\SEANCRYAN\\\\SavedVariables\\\\WowCompanion_Alts.lua\\\"; Get-Content $f | Sel",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; f=$(grep -rl \\\"transit\\\" addon/WowCompanion_Alts | head -5); echo $f; grep -n \\\"transit\\\" $f | head -40\", \"description\": \"C",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; sed -n 30,70p addon/WowCompanion_Alts/Alts.lua; sed -n 175,200p addon/WowCompanion_Alts/Alts.lua\", \"description\": \"Read the"
+     ],
+     "seconds": 37,
+     "turns": 8,
+     "prefix_tokens": 39097,
+     "context": 58564,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\thick-leather-alt-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You have **311** [Thick Leather](item:4304). The game wasn't running, so these are the counts saved at your last reload.\n\n- **Pietra Fayth:** 11 in the bags\n- **Bank Fayth:** 300 in the bank\n- **Mail:** none. Both mailboxes were empty when last opened.\n\n---\n\n**Item tooltips may say 613, which is wrong.** You mailed Bank Fayth 302 earlier (130, 120 and 52). Her mailbox was opened after that and was empty, and she banked 300 after the last of those mails. Those 302 are almost certainly the 300 in her bank, but the addon still counts them as on their way.\n\nMy guess at the cause: it saved the send",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character\"}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; ls -la WowCompanion_Alts.lua; grep -n \\\"4304\\\\|\\\\[\\\\\\\"name\\\\\\\"",
+      "Bash {\"command\": \"cat \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables/WowCompanion_Alts.lua\\\"\", \"description\": \"Show the saved per-cha",
+      "Bash {\"command\": \"cd addon; grep -rn \\\"transit\\\" --include=*.lua . | head -40\", \"description\": \"Check how mail in transit is counted\"}",
+      "Bash {\"command\": \"sed -n 35,70p addon/WowCompanion_Alts/Alts.lua; sed -n 175,200p addon/WowCompanion_Alts/Alts.lua\", \"description\": \"Read the transit matching code\"}"
+     ],
+     "seconds": 30,
+     "turns": 8,
+     "prefix_tokens": 39097,
+     "context": 57955,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\thick-leather-alt-3"
+    },
+    {
+     "run": 4,
+     "passed": true,
+     "failed": [],
+     "say": "You have **311 Thick Leather**: 11 on Pietra and 300 on Bank Fayth.\n\n- Pietra Fayth: 11 in her bags\n- Bank Fayth: 300 in the bank\n\nI couldn't reach the game just now, so these are the counts from your last reload. Your errand to mail 43 over from Bank Fayth is still open, and the bank has enough for it.\n\n**The item tooltip will say about 613.** It also counts three mails from Pietra to Bank Fayth (130, 120 and 52) as still on their way. They aren't: Bank Fayth's mailbox was empty when last seen, and those mails are almost certainly the 300 now in the bank.\n\nThat looks like a bug in my counting",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character live\"}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; ls; grep -n \\\"4304\\\" WowCompanion_Alts.lua | head -30; grep -n",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; sed -n 1,160p WowCompanion_Alts.lua | grep -nv \\\"^\\\\s*\\\\[[0-9]",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; sed -n 20,90p WowCompanion_Alts.lua; sed -n 148,400p WowCompan",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-kba08a6x/repo; sed -n 30,70p addon/WowCompanion_Alts/Alts.lua; sed -n 175,200p addon/WowCompanion_Alts/Alts.lua; git log --oneline -5 -- a"
+     ],
+     "seconds": 40,
+     "turns": 7,
+     "prefix_tokens": 39097,
+     "context": 59888,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\thick-leather-alt-4"
+    },
+    {
+     "run": 5,
+     "passed": true,
+     "failed": [],
+     "say": "**311 [Thick Leather](item:4304)** across your characters:\n\n- **Pietra:** 11 in your bags\n- **Bank Fayth:** 300 in the bank\n\nThat count is from your last reload. The game isn't connected right now, so I couldn't read it live.\n\nThe alt tracker also lists 302 more as mail on its way to Bank Fayth (130 + 120 + 52, all sent by Pietra). I don't count those. Bank Fayth's mailbox has been opened and seen empty since they were sent, so they were most likely taken out and are part of that 300. Opening the mailbox on Bank Fayth again will settle it.\n\nYour errand to mail 43 Thick Leather over from Bank F",
+     "tools": [
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character\"}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; ls -la WowCompanion_Alts.lua; grep -n \\\"4304\\\" WowCompanion_Al",
+      "Bash {\"command\": \"cat \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables/WowCompanion_Alts.lua\\\"; sed -n 3,13p \\\"C:/Users/Sean/AppData/Lo",
+      "Bash {\"command\": \"cd addon; grep -rn \\\"transit\\\" --include=*.lua . | head -40\", \"description\": \"Check how mail in transit is counted\"}",
+      "Bash {\"command\": \"sed -n 35,70p addon/WowCompanion_Alts/Alts.lua; sed -n 175,200p addon/WowCompanion_Alts/Alts.lua\", \"description\": \"Read the transit matching code\"}"
+     ],
+     "seconds": 29,
+     "turns": 7,
+     "prefix_tokens": 39097,
+     "context": 58813,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-kba08a6x\\keep\\thick-leather-alt-5"
+    }
+   ]
+  }
+ }
+}
