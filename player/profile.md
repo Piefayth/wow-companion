@@ -1,7 +1,7 @@
 # Player profile
 
 This player's own preferences and terms. Every agent request carries this file;
-the rules in `src/agent.rs` and `CLAUDE.md` are the same for every player and hold
+the rules in `agent/rules.md` and `CLAUDE.md` are the same for every player and hold
 none of this. When the player states a new preference or changes one, write it here
 (short, dated), not into the rules. Another player starts from an empty copy.
 

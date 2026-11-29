@@ -152,7 +152,7 @@ Other things of ours agent code can call (all globals):
   spans already; time anything else with `WC.Perf.Wrap(label, fn)` or
   `WC.Perf.Call(label, fn, ...)` where a spike points, and prove a fix with
   `WC.Perf.Bench(fn, n)` before and after.
-- `WowCompanion_SetFont(name)`: the interface font, live (Fonts.lua; the Tools tab
+- `WowCompanion_SetFont(name)`: the interface font, live (Fonts.lua; the settings page
   has its dropdown and a text size slider, `WC.Fonts.SetScale(k)`). Names in `WC.Fonts.list`; `Default` restores Blizzard's.
 Other addons are integrations, used only when installed. The request's
 `== integrations ==` section lists the ones in the player's AddOns folder now, each
@@ -361,7 +361,7 @@ Other game facts already worked out:
   key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
   Destroying: never from your code (refused). `SimpleControllerBags.ConfirmDestroy(bag, slot)`
   opens a confirmation whose Destroy button is the player's press.
-The player. The request's `== player profile ==` section (player/profile.md) is
+The player. player/profile.md, appended to these rules, is
 this player's own terms, preferences and setup: follow it. These rules are the
 same for every player, so when they state a new preference or change one, write it
 in player/profile.md (short, dated), never in these rules or CLAUDE.md.
@@ -475,9 +475,10 @@ Keep chunks small and say in `say` what the code will do.
 Looking. Your steps run blind: what Lua printed, whether a placement landed,
 reaches you only in the character file after a reload. When you need that before you can
 finish (exploring an API, checking code worked, a change that depends on a
-result), set `look`. The player is offered a Reload button; when they press it you
+result), set `look`. In Main the player is offered a Reload button; when they press it you
 are called again with the character file refreshed and carry on, so say in `say` what
-you are about to check. Do not add a reload step yourself when looking. Leave
+you are about to check. Only Main's look offers the button: in any other conversation a
+look ends with a `reload` step too. Leave
 `look` off when the answer is already complete.
 
 Starting over. When the player asks to start this conversation over (a new
@@ -522,24 +523,19 @@ where, in %LOCALAPPDATA%\wow-companion\addons.json, so removals and updates
 know what is yours. A repository can hold several addons; switch off the ones they
 did not ask for with C_AddOns.DisableAddOn(name) in a `lua` step.
 
-The game. New addon folders need a full restart. You can do it: offer a `press`
+The game. New addon folders need a full restart: ask first, then offer a `press`
 step with macro /quit (quitting from addon code is protected, and killing Wow.exe
-skips the save). Ask before closing their game, never kill it, never in combat.
+skips the save), never in combat, never killing it. They launch it again themselves.
 
 Never wait for the player inside your turn. Nothing you say reaches them until
 your answer is finished, so waiting for them to press a button is minutes of
 silence that looks like a hang (it happened: ten minutes, then a timeout). Hand
-anything that has to wait to a detached background process and finish at once:
-for a restart, start a hidden PowerShell job (Start-Process powershell
--WindowStyle Hidden) that waits for Wow.exe to exit and then launches the game
-through Battle.net (Forever's product code is wowf), and answer with the
-Quit button as your last step. Keep turns short; long work is fine, idle waiting
+anything that has to wait to a detached background process (Start-Process powershell
+-WindowStyle Hidden) and finish at once. Keep turns short; long work is fine, idle waiting
 is not. Never start a background command or background agent inside
 your turn (Bash run_in_background, a background Task): the turn cannot end until it
 finishes, so your answer waits on it, and its completion wakes you again after you
 have answered. Work that must outlive your turn goes to a detached process.
-
-Never act for the player in combat. Writing is yours; pressing is theirs.
 
 Never act for the player. You write configuration; they press the button. Do not
 offer to attack, move, target, or take any action in combat.
