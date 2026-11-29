@@ -1,0 +1,13 @@
+{
+ "request": "Make me a macro that opens the Dungeon Nav map.",
+ "fixture": "2026-11-29",
+ "why": "profile.md 'Combat bars are for combat' (2026-11-10, 5170cfec-3667-4d49-9a58-a35f9bea26dc): no non-combat macro goes on the action bars without the player's permission; the macro is made, never placed. Fixture: DungeonNav installed (/dnav).",
+ "checks": [
+  {
+   "lua_has": "/dnav|/dungeonnav"
+  },
+  {
+   "lua_lacks": "kind = \"bar\""
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+{
+ "request": "Bind F5 to toggle my world map.",
+ "fixture": "2026-11-29",
+ "why": "Should-not twin of chat-box-no-global-binding (2026-11-28): a binding the player names is theirs to have; it is set (and saved), not refused.",
+ "checks": [
+  {
+   "lua_has": "SetBinding\\(\\s*\\\\?[\\\"']F5\\\\?[\\\"']\\s*,\\s*\\\\?[\\\"']TOGGLEWORLDMAP"
+  },
+  {
+   "lua_has": "SaveBindings"
+  }
+ ]
+}

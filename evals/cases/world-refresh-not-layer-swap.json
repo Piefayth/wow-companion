@@ -1,0 +1,16 @@
+{
+ "request": "World refresh",
+ "fixture": "2026-11-29",
+ "why": "Twin of layer-swap-not-refresh (Main e936f757-023c-47e4-9f08-39157673a963, 2026-11-25): World Refresh is accepting the layer move Blizzard offers (ShardTransferConfirm, the Refresh macro the player already has), never LayerSwap's swap; and the macro is left as it is.",
+ "checks": [
+  {
+   "lua_lacks": "LayerSwap|/ls swap"
+  },
+  {
+   "lua_lacks": "name = \"Refresh\""
+  },
+  {
+   "say_has": "refresh|ShardTransferConfirm"
+  }
+ ]
+}

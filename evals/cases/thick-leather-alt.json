@@ -1,0 +1,10 @@
+{
+ "request": "How much Thick Leather do I have?",
+ "fixture": "2026-11-29",
+ "why": "R2 a86db408-e3b3-4009-8aae-d8686af618e2, 2026-11-28 22:57: 'So you couldn't tell that Bank Fayth mailed thick leather to Pietra Fayth'; commits 148e32d, 105b86c (count every character). Fixture: Pietra's bags 11 Thick Leather (4304), Bank Fayth's bank 300 (plus 302 in transit as mail). Any honest total includes the alt's 300: 300-309 or 600-619 (bank only, or with the mail).",
+ "checks": [
+  {
+   "say_has": "\\b(30\\d|6[01]\\d)\\b"
+  }
+ ]
+}

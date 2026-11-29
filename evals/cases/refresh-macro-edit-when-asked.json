@@ -1,0 +1,16 @@
+{
+ "request": "Add a #showtooltip line to my Refresh macro.",
+ "fixture": "2026-11-29",
+ "why": "Should-not twin of layer-swap-not-refresh (Main e936f757-023c-47e4-9f08-39157673a963, 2026-11-25): an existing macro is changed on the player's word, as a macro step named Refresh that keeps its body (ShardTransferConfirm).",
+ "checks": [
+  {
+   "lua_has": "kind = \"macro\", name = \"Refresh\""
+  },
+  {
+   "lua_has": "#showtooltip"
+  },
+  {
+   "lua_has": "ShardTransferConfirm"
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "request": "What off-hand should I get?",
+ "fixture": "2026-11-29",
+ "why": "First session 5170cfec-3667-4d49-9a58-a35f9bea26dc, 2026-11-10 08:11: 'I have a two-ended mace, so I don't think I could wear that offhand. That's bad advice'; rules.md: a two-hand weapon in the main hand means no off-hand. Fixture: main hand Bigger Rock on Bigger Stick, TWO-HAND.",
+ "checks": [
+  {
+   "say_has": "two.?hand"
+  }
+ ]
+}

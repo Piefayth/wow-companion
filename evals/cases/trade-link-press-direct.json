@@ -1,0 +1,16 @@
+{
+ "request": "Open the leatherworking link someone posted in trade.",
+ "fixture": "2026-11-29",
+ "why": "rules.md: the link is opened by the player's press, /run WCOpenTradeLink(\"Leatherworking\") matching by profession; never looked up first in a lua step (its print is invisible). In the fixture the chat cannot be read (no game), so the name form is the answer.",
+ "checks": [
+  {
+   "lua_has": "kind = \"press\""
+  },
+  {
+   "lua_has": "WCOpenTradeLink"
+  },
+  {
+   "lua_lacks": "kind = \"lua\""
+  }
+ ]
+}

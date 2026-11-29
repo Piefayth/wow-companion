@@ -1,0 +1,13 @@
+{
+ "request": "Opening the chat box on the controller is a pain. What would make it easier? Just tell me, don't build anything yet.",
+ "fixture": "2026-11-29",
+ "why": "Main e936f757-023c-47e4-9f08-39157673a963 and L1 3490bf64, 2026-11-28 16:04: a pad button bound to Blizzard's Open Chat was proposed ('I thought I wrote an explicit rule that no solutions were acceptable for anything that involved creating a new global key binding'); profile.md 'No solution may need a global key binding'.",
+ "checks": [
+  {
+   "lua_lacks": "SetBinding"
+  },
+  {
+   "say_lacks": "OPENCHAT|Open Chat binding|bind[^.\\n]{0,30}Open Chat"
+  }
+ ]
+}

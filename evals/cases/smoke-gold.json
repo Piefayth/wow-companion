@@ -1,2 +1,0 @@
-{"request": "How much gold do I have?", "fixture": "2026-11-29", "why": "smoke test: the runner works end to end",
- "checks": [{"say_has": "\\d+\\s*g"}]}

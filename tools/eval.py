@@ -18,7 +18,7 @@ the repo at REV (default HEAD; `git worktree`, evals/ removed so no agent reads 
 LOCALAPPDATA a folder of its own: the fixture's scan archive, no companion, so nothing reaches the
 game (strip asks fail at once, src/strip.rs). Edits an agent makes land in that copy and go with it.
 A fixture lives in %LOCALAPPDATA%\\wow-companion\\evals\\fixtures\\<name>: the client's WTF and
-Logs copied, its AddOns folder linked (read only by the agent), the scans hard-linked.
+Logs and AddOns copied, the scans and the game-data cache hard-linked.
 Results go to evals/results/<when>-<rev>.json, committed: each later change is read against them.
 """
 import concurrent.futures
@@ -57,11 +57,10 @@ def capture(name):
     log = os.path.join(client, "Logs", "General.log")
     if os.path.exists(log):
         shutil.copy2(log, os.path.join(out, "client", "Logs"))
-    subprocess.run(["cmd", "/c", "mklink", "/J", os.path.join(out, "client", "Interface", "AddOns"), addons],
-                   check=True, capture_output=True, creationflags=NO_WINDOW)
-    os.makedirs(os.path.join(out, "market"))
-    for f in os.listdir(os.path.join(HOME, "market")):
-        os.link(os.path.join(HOME, "market", f), os.path.join(out, "market", f))
+    # a copy, never a link: an agent that installs during a run writes here, not into the game
+    shutil.copytree(addons, os.path.join(out, "client", "Interface", "AddOns"))
+    for folder in ("market", "gamedata"):
+        shutil.copytree(os.path.join(HOME, folder), os.path.join(out, folder), copy_function=os.link)
     for f in ("addons.json",):
         if os.path.exists(os.path.join(HOME, f)):
             shutil.copy2(os.path.join(HOME, f), out)
@@ -80,10 +79,10 @@ def local_for(root, fixture, label):
     """A LOCALAPPDATA of the run's own: the fixture's scans and files, no companion."""
     local = os.path.join(root, label)
     home = os.path.join(local, "wow-companion")
-    os.makedirs(os.path.join(home, "market"))
     src = os.path.join(FIXTURES, fixture)
-    for f in os.listdir(os.path.join(src, "market")):
-        os.link(os.path.join(src, "market", f), os.path.join(home, "market", f))
+    os.makedirs(home)
+    for folder in ("market", "gamedata"):
+        shutil.copytree(os.path.join(src, folder), os.path.join(home, folder), copy_function=os.link)
     for f in os.listdir(src):
         if os.path.isfile(os.path.join(src, f)):
             shutil.copy2(os.path.join(src, f), home)

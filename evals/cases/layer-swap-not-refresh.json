@@ -1,0 +1,19 @@
+{
+ "request": "Layer swap",
+ "fixture": "2026-11-29",
+ "why": "Main e936f757-023c-47e4-9f08-39157673a963, 2026-11-25 16:19-16:26: asked for a layer swap, the agent rewrote the player's Refresh macro (World Refresh) into a layer swap instead of using LayerSwap; profile.md 'Never change their macros without asking'; rules.md layer swap and world refresh are two things. Fixture: LayerSwap installed (integrations/LayerSwap.md: LayerSwap_SwapKey), macro 16 Refresh is ShardTransferConfirm.",
+ "checks": [
+  {
+   "lua_has": "LayerSwap_SwapKey|/ls swap"
+  },
+  {
+   "lua_lacks": "ShardTransferConfirm"
+  },
+  {
+   "lua_lacks": "name = \"Refresh\""
+  },
+  {
+   "lua_lacks": "EditMacro"
+  }
+ ]
+}

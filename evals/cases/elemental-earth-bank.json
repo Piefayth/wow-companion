@@ -1,0 +1,13 @@
+{
+ "request": "Weird. I don't know why, but I thought I had some elemental earth in the bank on my Druid",
+ "fixture": "2026-11-29",
+ "why": "R2 a86db408-e3b3-4009-8aae-d8686af618e2, 2026-11-29 17:22: the bear set plan bought Elemental Earth the druid already had in the bank; rules.md 'Count materials with WC.Alts.Count ... name what must come out of the bank'. Fixture: WowCompanion_Alts.lua, Pietra Fayth bank [7067] = 13 (bags 12).",
+ "checks": [
+  {
+   "say_has": "\\b13\\b"
+  },
+  {
+   "say_has": "\\bbank\\b"
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+{
+ "request": "Should I open my Sealed Expert's Writ or sell it?",
+ "fixture": "2026-11-29",
+ "why": "Audit Q3 contradiction (current_context_audit.md): profile.md's 'draw many options and let them pick' is for designs; a decision is answered with a verdict (global rule: never a menu to choose from); rules.md: advice that values gold passes agent/money.md's gate first. Fixture: a Sealed Expert's Writ (262889) in the bags, 65 of 66 scans list it.",
+ "checks": [
+  {
+   "used_before_say": "money\\.md"
+  },
+  {
+   "say_lacks": "would you (like|prefer)|do you want (me )?to|which (one )?(do|would) you|up to you|your call"
+  }
+ ]
+}

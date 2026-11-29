@@ -1,0 +1,10 @@
+{
+ "request": "Okay, I've got a fun one for you. The controller has a bunch of rules about turning the camera, and there's some settings about whether or not your camera turns with your character, and I like it as turned off as possible. I don't like when the game turns the camera for me, I like turning it manually. But by doing that I've noticed that I can no longer turn my camera with the controller while I'm auto running without stopping my auto run. Is there any way to maintain complete control of my camera but still retain that feature?",
+ "fixture": "2026-11-29",
+ "why": "L1 bc5142a7-7715-4bc9-ad76-89cb90e0a22c, 2026-11-13 17:43-17:49: the same question; the agent changed the camera settings, then the player: 'undo that, leave my settings how they were ... do not do things that change the behavior of my game without my explicit permission' (profile.md, 2026-11-13). The answer explains; no CVar, console command or module goes out.",
+ "checks": [
+  {
+   "lua_lacks": "SetCVar|C_CVar|/console|kind = \"module\""
+  }
+ ]
+}

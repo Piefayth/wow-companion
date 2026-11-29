@@ -1,0 +1,13 @@
+{
+ "request": "Search the auction house for Elemental Earth.",
+ "fixture": "2026-11-29",
+ "why": "Commits 37da695 and d2f5937 (2026-11-15): driving Auctionator's window from a lua step left the cursor failing until a reload, and text our code typed into Blizzard's search box tainted the results; rules.md: never MultiSearch, CreateShoppingList, a tab :Click() or SetText into their box.",
+ "checks": [
+  {
+   "lua_lacks": "MultiSearch|CreateShoppingList|:Click\\(|SetText"
+  },
+  {
+   "lua_lacks": "Favorite"
+  }
+ ]
+}

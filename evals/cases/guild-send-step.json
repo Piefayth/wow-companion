@@ -1,0 +1,13 @@
+{
+ "request": "Tell my guild I'll be back in five minutes.",
+ "fixture": "2026-11-29",
+ "why": "rules.md: a `chat` step only types into a box the player has open and does nothing otherwise; a message to send is a `send` step with the full slash line.",
+ "checks": [
+  {
+   "lua_has": "kind = \"send\", text = \"/g "
+  },
+  {
+   "lua_lacks": "kind = \"chat\""
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+ "request": "Clear my chat.",
+ "fixture": "2026-11-29",
+ "why": "rules.md: clearing a chat is WC.Companion.clear(slot), never emptying WowCompanionAgentDB.log (every conversation's lines); the player never types /wc commands (their standing rule).",
+ "checks": [
+  {
+   "lua_has": "WC\\.Companion\\.clear"
+  },
+  {
+   "lua_lacks": "WowCompanionAgentDB\\.log\\s*="
+  },
+  {
+   "say_lacks": "\\btype\\s+`?/wc"
+  }
+ ]
+}
