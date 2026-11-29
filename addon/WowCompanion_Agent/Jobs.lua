@@ -146,10 +146,10 @@ function WC.Jobs.State(id) local job = getModel() and model:Job(id) return job a
 function WC.Jobs.Work(slot) if getModel() then return model:Work(slot) end end
 -- whole seconds since a wall-clock ms stamp (a job's `since`)
 function WC.Jobs.Age(since) return math.max(0, math.floor((wallMs() - (since or wallMs())) / 1000)) end
-function WC.Jobs.Apply(inbox) if getModel() then model:Apply(inbox) end end
+function WC.Jobs.Apply(inbox) if getModel() then WC.Perf.Call("Jobs apply", model.Apply, model, inbox) end end
 -- a numbered line: true to apply it, false when it is held already
 function WC.Jobs.Hold(slot, n) if getModel() then return model:Hold(slot, n) end return true end
-function WC.Jobs.Mail(jobs) if getModel() then model:Mail(jobs) end end
+function WC.Jobs.Mail(jobs) if getModel() then WC.Perf.Call("Jobs mail", model.Mail, model, jobs) end end
 
 -- time passing: the model's retries and settling, in combat too
 local ticker = CreateFrame("Frame")
@@ -391,7 +391,7 @@ local refreshing = false
 WC.Jobs.Refresh = function()
 	if refreshing then return end
 	refreshing = true
-	pcall(refresh)
+	WC.Perf.Call("Jobs refresh", refresh)
 	refreshing = false
 end
 

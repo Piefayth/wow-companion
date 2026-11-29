@@ -17,17 +17,13 @@ local say = WC.Link.say
 local function replySlot() return WC.Link.Current() end
 
 
--- Every module to run, name -> { code, disk }. modules/<Name>.lua in the repo is
--- the source of truth, reaching the game as Modules.lua (WowCompanion_DiskModules,
--- reread at every /reload); WowCompanionAgentDB.modules keeps a module sent
--- before its file landed. The file wins.
+-- Every module to run, name -> { code }: modules/<Name>.lua in the repo, the one
+-- copy, reaching the game as Modules.lua (WowCompanion_DiskModules, reread at every
+-- /reload). A module sent this session already ran; a removed one's file is gone.
 local function effectiveModules()
 	local all = {}
-	for name, entry in pairs(WowCompanionAgentDB and WowCompanionAgentDB.modules or {}) do
-		if type(entry) == "table" and entry.code then all[name] = { code = entry.code } end
-	end
 	for name, code in pairs(type(WowCompanion_DiskModules) == "table" and WowCompanion_DiskModules or {}) do
-		if type(code) == "string" then all[name] = { code = code, disk = true } end
+		if type(code) == "string" then all[name] = { code = code } end
 	end
 	return all
 end
@@ -45,7 +41,7 @@ local function logFrame()
 end
 
 local function toast(...) return WC.Board.toast(...) end
-local function toastBoard(...) return WC.Board.toastBoard(...) end
+local toastBoard = WC.Perf.Wrap("Agent board", function(...) return WC.Board.toastBoard(...) end)
 local function toastIdleShown(...) return WC.Board.toastIdleShown(...) end
 -- a UI panel, so the window joins the controller's focus cycle (WC.ShowPanel;
 -- in a fight only minus opens it, WindowKeys.lua)
@@ -223,7 +219,7 @@ local function paintConversations()
 	if WC.Jobs then WC.Jobs.Refresh() end
 end
 
-paintHook = paintConversations
+paintHook = WC.Perf.Wrap("Agent paint tabs", paintConversations)
 
 -- `quiet`: not news (a notice about the player's own clip), so it lights nothing
 local function remember(who, text, continued, slot, job, quiet)

@@ -213,7 +213,7 @@ local function dispatch(inbox, label)
 			inbox.who and (" who=" .. inbox.who) or "", #list > 0 and (" list{" .. table.concat(list, ",") .. "}") or "",
 			inbox.text and (" " .. tostring(inbox.text):sub(1, 60)) or ""))
 	end
-	local ok, result = pcall(handler, inbox)
+	local ok, result = WC.Perf.Call("Link handle " .. tostring(inbox.kind), handler, inbox)
 	if not ok then report(label, "error: " .. tostring(result)) end
 	if result == HELD then
 		current = nil
@@ -257,7 +257,7 @@ local function receive(bell)
 	local slot = nextSlot
 	nextSlot = nextSlot + 1
 	WowCompanion_Mail = nil
-	local loaded, reason = C_AddOns.LoadAddOn(slotName(slot))
+	local _, loaded, reason = WC.Perf.Call("Link slot load", C_AddOns.LoadAddOn, slotName(slot))
 	local inbox = WowCompanion_Mail
 	WowCompanion_Mail = nil
 	if not loaded or type(inbox) ~= "table" then
@@ -359,7 +359,7 @@ local polling = false
 local function setPolling(on)
 	polling = on
 	pollFrame:SetScript("OnUpdate", on and function(_, elapsed)
-		safely("slot bells", check, elapsed)
+		WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
 	end or nil)
 end
 

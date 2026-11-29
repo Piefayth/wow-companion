@@ -21,7 +21,7 @@ end
 -- are taken first (one bare pass over _G, and over a table's fields when it is
 -- reached; the filtering is in the budgeted steps), since a table must not be
 -- walked across frames while others add to it.
-local BUDGET_MS = 2
+local BUDGET_MS = 0.5 -- a slice of a frame; at 2 the scan cost every frame 2 ms while it ran (WC.Perf, 2026-11-28)
 local scanner = CreateFrame("Frame")
 local scans = {}
 local function startScan(scan)
@@ -413,13 +413,10 @@ function handlers.module(inbox)
 	if not name:match("^[%w_]+$") then
 		return "refused: a module name is letters, digits and underscores"
 	end
-	WowCompanionAgentDB.modules = WowCompanionAgentDB.modules or {}
 	if inbox.remove then
-		WowCompanionAgentDB.modules[name] = nil
 		remember("claude", ("module %s removed; what it already did stays until /reload"):format(name))
 		return "removed " .. name
 	end
-	WowCompanionAgentDB.modules[name] = { code = inbox.code or "", at = time() }
 	return runMeasured("module " .. name, inbox.code or "")
 end
 
@@ -427,6 +424,7 @@ end
 -- was scanned when it was first written, so none is scanned again. Agent code
 -- never runs in a fight, so a login already locked runs them when it ends.
 local function loadModules()
+	WowCompanionAgentDB.modules = nil -- the old saved copies, which outlived their files
 	if InCombatLockdown() then return WC.AfterCombat(loadModules) end
 	local all = effectiveModules()
 	local names = {}

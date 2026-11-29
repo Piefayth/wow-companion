@@ -86,7 +86,7 @@ do
 			return
 		end
 		local shown = showing
-		local ok, err = pcall(draw, shown.text)
+		local ok, err = WC.Perf.Call("Link strip draw", draw, shown.text)
 		if not ok then
 			geterrorhandler()(err)
 			return nextStrip()
