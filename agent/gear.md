@@ -30,3 +30,15 @@ the VendorLog (`WowCompanionAgentDB.vendors[id].name`, e.g. Pawani, 248201, for
 Merchant's Favor), never an id to the player (2026-11-29: a bear plan named "vendors
 248201/256734" and missed the Favor patterns, the alt's leather and the earlier bear
 plan).
+
+**Feral weapons in Forever: weapon DPS counts in cat and bear form** (2026-11-29). This is not
+Classic, where forms ignored the weapon. Blizzard's wording, as the guides quote it: "shapeshifted
+auto attack DPS is now the same as the DPS of the Druid's equipped weapon". Procs, enchants and
+oils work in form too. Cat swings every 1.0 s and bear every 2.5 s, whatever the weapon's speed.
+Guides value 1 weapon DPS at about 14 attack power, so a feral weapon is ranked by its DPS first,
+then its stats (timesaver.gg feral leveling weapons; kami-labs.fr feral weapons; Blizzard forums
+"Feral Druid Weapons - Normalization"). I told the player the opposite, from Classic memory, and
+was corrected. Inferred, not measured: a flat "+N weapon damage" enchant counts against the
+weapon's own speed (+7 on a 2.9 s polearm is about +2.4 DPS), about a tie with +15 Agility for cat.
+Forever has no 2H tanking enchant (no Stamina, Defense or armor ones; the game's own
+SpellItemEnchantment data).
