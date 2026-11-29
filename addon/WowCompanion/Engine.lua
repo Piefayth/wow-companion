@@ -29,6 +29,7 @@ do
 	local mods, order = {}, {}
 	local listeners = {}            -- message -> { [owner] = fn }
 	local events = {}               -- event -> { [owner] = fn }
+	local labels = {}               -- event or message -> { [owner] = "Module EVENT" }, for WC.Perf
 	local afterCombat = {}
 	local atLogin = {}
 	local bus = CreateFrame("Frame")
@@ -45,7 +46,7 @@ do
 			end
 		end
 		for owner, fn in pairs(events[event] or {}) do
-			local ok, err = pcall(fn, event, ...)
+			local ok, err = WC.Perf.Call(labels[event][owner], fn, event, ...)
 			if not ok then geterrorhandler()(("%s %s: %s"):format(tostring(owner.name or owner), event, tostring(err))) end
 		end
 	end)
@@ -300,7 +301,7 @@ do
 
 	function WC.Send(msg, ...)
 		for owner, fn in pairs(listeners[msg] or {}) do
-			local ok, err = pcall(fn, ...)
+			local ok, err = WC.Perf.Call(labels[msg][owner], fn, ...)
 			if not ok then geterrorhandler()(("%s on %s: %s"):format(tostring(owner.name or owner), msg, tostring(err))) end
 		end
 	end
@@ -322,6 +323,8 @@ do
 	function proto:On(msg, fn)
 		listeners[msg] = listeners[msg] or {}
 		listeners[msg][self] = fn
+		labels[msg] = labels[msg] or {}
+		labels[msg][self] = tostring(self.name) .. " " .. msg
 	end
 	function proto:Event(event, fn)
 		if not events[event] then
@@ -329,6 +332,8 @@ do
 			if event ~= "PLAYER_REGEN_ENABLED" then pcall(bus.RegisterEvent, bus, event) end
 		end
 		events[event][self] = fn
+		labels[event] = labels[event] or {}
+		labels[event][self] = tostring(self.name) .. " " .. event
 	end
 	function proto:Drop()
 		for _, t in pairs(listeners) do t[self] = nil end

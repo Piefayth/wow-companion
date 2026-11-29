@@ -7,6 +7,7 @@
 ## Category: WoW Companion
 
 Engine.lua
+Perf.lua
 Conversations.lua
 Bars.lua
 Style.lua

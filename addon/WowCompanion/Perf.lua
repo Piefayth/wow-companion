@@ -1,0 +1,145 @@
+-- How fast our Lua is, kept so the slow parts can be found and made faster.
+-- Two layers:
+--   * the game's own profiler (C_AddOnProfiler, on in this client): time per
+--     addon, every frame. A frame where any addon took over SPIKE_MS is a spike,
+--     saved with when, where and what of ours ran in it (WowCompanionDB.perf,
+--     through reloads)
+--   * spans, inside an addon: WC.Perf.Call(label, fn, ...) runs fn under pcall
+--     and times it; WC.Perf.Wrap(label, fn) gives fn timed. The engine runs every
+--     module's events and messages through it ("Module EVENT"); anything else of
+--     ours is wrapped where a spike points
+-- Read it: WC.Perf.Text() through the strip (python -I tools/perf.py).
+-- Measure a change: WC.Perf.Bench(fn, n), the game's MeasureCall n times.
+WC.Perf = WC.Perf or {}
+do
+	local P = WC.Perf
+	local SPIKE_MS = 5
+	local KEEP = 300
+	local clock = debugprofilestop
+	local spans = {}            -- label -> { n, total, max, at }
+	local frame, last = {}, {}  -- label -> ms in this frame, and in the one before
+
+	function P.Call(label, fn, ...)
+		local t = clock()
+		local ok, a, b, c, d = pcall(fn, ...)
+		local ms = clock() - t
+		label = label or "?"
+		local s = spans[label]
+		if not s then s = { n = 0, total = 0, max = 0 }; spans[label] = s end
+		s.n, s.total = s.n + 1, s.total + ms
+		if ms > s.max then s.max, s.at = ms, time() end
+		frame[label] = (frame[label] or 0) + ms
+		return ok, a, b, c, d
+	end
+
+	function P.Wrap(label, fn)
+		return function(...)
+			local ok, a, b, c, d = P.Call(label, fn, ...)
+			if not ok then geterrorhandler()(label .. ": " .. tostring(a)) end
+			return a, b, c, d
+		end
+	end
+
+	local function db()
+		WowCompanionDB = WowCompanionDB or {}
+		WowCompanionDB.perf = WowCompanionDB.perf or { spikes = {} }
+		return WowCompanionDB.perf
+	end
+
+	local function context()
+		local bits = {}
+		if InCombatLockdown() then bits[#bits + 1] = "combat" end
+		if WorldMapFrame and WorldMapFrame:IsShown() then bits[#bits + 1] = "map" end
+		local w = WC.Companion and WC.Companion.window
+		if w and w:IsShown() then bits[#bits + 1] = "window" end
+		local b = SimpleControllerBags and SimpleControllerBags.frame
+		if b and b:IsShown() then bits[#bits + 1] = "bags" end
+		return table.concat(bits, ",")
+	end
+
+	-- the profiler's LastTime is the tick before this OnUpdate, so the spans
+	-- it is matched with are the previous frame's (assumed, not measured)
+	local M = Enum.AddOnProfilerMetric
+	local watcher = CreateFrame("Frame")
+	watcher:SetScript("OnUpdate", function()
+		last, frame = frame, last
+		wipe(frame)
+		if not (C_AddOnProfiler.IsEnabled() and M) then return end
+		local top = C_AddOnProfiler.GetTopKAddOnsForMetric(M.LastTime, 3)
+		local worst = top and top[1]
+		if not (worst and worst.metricValue >= SPIKE_MS) then return end
+		local ran, addons = {}, {}
+		for label, ms in pairs(last) do
+			if ms >= 0.5 then ran[#ran + 1] = ("%s %.1f"):format(label, ms) end
+		end
+		for _, r in ipairs(top) do
+			if r.metricValue >= 1 then addons[#addons + 1] = ("%s %.1f"):format(r.addOnName, r.metricValue) end
+		end
+		local list = db().spikes
+		list[#list + 1] = { t = time(), ms = worst.metricValue, addons = table.concat(addons, ", "),
+			spans = table.concat(ran, ", "), where = (GetRealZoneText() or "") .. (context() ~= "" and " [" .. context() .. "]" or "") }
+		while #list > KEEP do table.remove(list, 1) end
+	end)
+
+	-- ours: every addon of the WowCompanion and Simple Controller suites but the slots
+	local function ours(name)
+		return (name:find("^WowCompanion") or name:find("^SimpleController")) and not name:find("^WowCompanion_S%d")
+	end
+
+	function P.Text(n)
+		local out = {}
+		local function add(s) out[#out + 1] = s end
+		if not C_AddOnProfiler.IsEnabled() then add("the game's addon profiler is off") end
+		add(("all addons: now %.2f ms/frame, session %.2f, peak %.0f (game %.1f)"):format(
+			C_AddOnProfiler.GetOverallMetric(M.RecentAverageTime), C_AddOnProfiler.GetOverallMetric(M.SessionAverageTime),
+			C_AddOnProfiler.GetOverallMetric(M.PeakTime), C_AddOnProfiler.GetApplicationMetric(M.RecentAverageTime)))
+		add("== addons (ms/frame now, session; peak ms; frames over 5/50 ms) ==")
+		local rows = {}
+		for i = 1, C_AddOns.GetNumAddOns() do
+			local name = C_AddOns.GetAddOnInfo(i)
+			if C_AddOns.IsAddOnLoaded(i) then
+				local s = C_AddOnProfiler.GetAddOnMetric(name, M.SessionAverageTime)
+				if s >= 0.001 then rows[#rows + 1] = { name = name, s = s } end
+			end
+		end
+		table.sort(rows, function(a, b) return a.s > b.s end)
+		for _, r in ipairs(rows) do
+			local g = function(m) return C_AddOnProfiler.GetAddOnMetric(r.name, m) end
+			add(("%s%s %.3f %.3f; %.0f; %d/%d"):format(ours(r.name) and "* " or "", r.name, g(M.RecentAverageTime), r.s,
+				g(M.PeakTime), g(M.CountTimeOver5Ms), g(M.CountTimeOver50Ms)))
+		end
+		add("== spans (total ms, calls, avg, max) ==")
+		local list = {}
+		for label, s in pairs(spans) do list[#list + 1] = { label = label, s = s } end
+		table.sort(list, function(a, b) return a.s.total > b.s.total end)
+		for i = 1, math.min(#list, 25) do
+			local s = list[i].s
+			add(("%s %.1f %d %.3f %.1f"):format(list[i].label, s.total, s.n, s.total / s.n, s.max))
+		end
+		local spikes = db().spikes
+		add(("== spikes over %d ms (%d kept, newest first) =="):format(SPIKE_MS, #spikes))
+		for i = #spikes, math.max(1, #spikes - (n or 30) + 1), -1 do
+			local k = spikes[i]
+			add(("%s %.0f ms: %s | %s | %s"):format(date("%H:%M:%S", k.t), k.ms, k.addons, k.spans ~= "" and k.spans or "no span", k.where))
+		end
+		return table.concat(out, "\n")
+	end
+
+	function P.Reset()
+		wipe(spans)
+		db().spikes = {}
+	end
+
+	-- n runs of fn under the game's MeasureCall: median and worst ms, bytes made
+	function P.Bench(fn, n, ...)
+		local ms, bytes = {}, 0
+		n = n or 20
+		for i = 1, n do
+			local r = C_AddOnProfiler.MeasureCall(fn, ...)
+			ms[i] = r.elapsedMilliseconds
+			bytes = bytes + (r.allocatedBytes or 0)
+		end
+		table.sort(ms)
+		return ("median %.3f ms, worst %.3f, %d bytes a run"):format(ms[math.ceil(n / 2)], ms[n], bytes / n)
+	end
+end

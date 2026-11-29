@@ -89,4 +89,5 @@ def main():
             print(f"  {table}  {shown}")
 
 
-main()
+if __name__ == "__main__":
+    main()

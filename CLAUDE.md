@@ -97,6 +97,9 @@ extras a player may use, never required (the player, 2026-11-11).
   the game.
   - `WowCompanion` (Core, needs nothing of the PC): `Engine.lua` (`WC`: modules,
     bus, settings, `WC.AfterCombat`, the focus helpers, capabilities, `WC.Saved`),
+    `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
+    what of ours ran in them, timed spans; every module event and message is one;
+    read live with `python -I tools/perf.py`),
     `Conversations.lua` (the conversations as the PC names them, their labels;
     `WC.Conversations`), `Bars.lua` (the gamepad action bars: frames, slots,
     triggers, `WC.GamepadBars`), `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
@@ -208,8 +211,8 @@ extras a player may use, never required (the player, 2026-11-11).
     a box Blizzard forbids or locks against addon text; two auction boxes it does the
     job of, the words on a strip of its own: the search (straight to
     `C_AuctionHouse.SendBrowseQuery`) and a commodity's buy quantity (Done prices that
-    many, Done again buys). R2 held shows its eight shortcuts on the d-pad and
-    face buttons, each a flyout (`Links.lua`; the word being written narrows it, the most
+    many, Done again buys). R2 held shows its eight shortcuts as the pad's two diamonds
+    (a panel under the keys says so; R3 is Symbols), each a flyout (`Links.lua`; the word being written narrows it, the most
     picked first, `SimpleControllerKeyboardDB.picks`): links seen in chat (`ChatLinks.lua`,
     kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read),
     what is worn and carried, quests, professions, who is online (`People.lua`,
@@ -241,8 +244,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
-  (gitignored, reread at every /reload) and also runs it at once. The save file's
-  copy is only a fallback; the file wins.
+  (gitignored, reread at every /reload) and also runs it at once. The file is the only copy: deleting it removes the
+  module at the next /reload (saved copies outlived their files, 2026-11-28).
 
 **Art is drawn by tools (`tools/make_*.py`), and every round shown to the player
 is committed before the next is drawn**: a tool clears its old textures only

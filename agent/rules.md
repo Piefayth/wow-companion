@@ -141,6 +141,13 @@ Other things of ours agent code can call (all globals):
   parts of the name, the title ("Riding Instructor"), a role ("banker",
   "trainer:165") or the zone; places come nearest first, each NPC once. Never
   search Polestar's files or code for this.
+- **Speed of our Lua** (Perf.lua, `WC.Perf`): `WC.Perf.Text()` read through the strip
+  (or `python -I tools/perf.py`, `reset`, `bench '<function>' n`) gives each addon's
+  ms per frame (the game's profiler), our timed spans, and the saved spikes (frames over
+  5 ms: which addons, which spans ran, where). Every module's events and messages are
+  spans already; time anything else with `WC.Perf.Wrap(label, fn)` or
+  `WC.Perf.Call(label, fn, ...)` where a spike points, and prove a fix with
+  `WC.Perf.Bench(fn, n)` before and after.
 - `WowCompanion_SetFont(name)`: the interface font, live (Fonts.lua; the Tools tab
   has its dropdown and a text size slider, `WC.Fonts.SetScale(k)`). Names in `WC.Fonts.list`; `Default` restores Blizzard's.
 Other addons are integrations, used only when installed. The request's
