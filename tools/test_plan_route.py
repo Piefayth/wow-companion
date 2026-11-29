@@ -4,9 +4,10 @@ game's own route code (addon/WowCompanion_Errands/Route.lua), run under LuaJIT.
     python -I tools/test_plan_route.py        (needs `pip install lupa`)
 
 Its steps are the plan exactly as plan.py made it that day. What must hold:
-  1. each step waits on what it truly needs and nothing else: the hand-in on the crates and
-     the struts, a learn on its pattern, a craft on its learn and its materials; every buy,
-     take and mail on nothing
+  1. each step waits on what it truly needs and nothing else: filling the crates on the crates
+     and the struts, the hand-in on the filling, each pattern bought with Favor on the hand-in,
+     a learn on its pattern, a craft on its learn and its materials; every other buy, take and
+     mail on nothing
   2. the order walked keeps every step after what it needs
   3. no place is visited twice: every step at one place (the auction house, the bank, the
      mailbox, a vendor) is done in one visit
@@ -26,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import plan  # noqa: E402
 
-CRATE, STRUT = "248710", "4387"
+CRATE, STRUT, SEALED = "248710", "4387", "248772"
 FAVOR_PATS = ["252850", "252855", "252862", "252874"]
 GAUNT_PAT = "252869"
 THICK, CHEAVY, PHIDE, SILK, EARTH, PLEATH, HSILK, CTHICK, RUGGED = (
@@ -50,11 +51,14 @@ class Data:
 
 
 def bear_steps():
-    crates = {"crate": CRATE, "bundle": STRUT, "per": 8, "count": 10}
+    crates = {"crate": CRATE, "bundle": STRUT, "per": 8, "count": 10, "sealed": SEALED, "need": 400}
     s = [
         {"kind": "ah", "item": CRATE, "n": 10, "cost": 32},
         {"kind": "ah", "item": STRUT, "n": 80, "cost": 880},
-        {"kind": "favor", "npc": "248201", "patterns": FAVOR_PATS, "crates": crates},
+        {"kind": "fill", "crates": crates, "n": 10},
+        {"kind": "handin", "npc": "248201", "crates": crates},
+    ] + [{"kind": "vendor", "item": p, "n": 1, "have": 1, "npc": "248201", "favor": 100, "cost": 0}
+         for p in FAVOR_PATS] + [
         {"kind": "ah", "item": GAUNT_PAT, "n": 1, "cost": 43},
         {"kind": "mail", "item": THICK, "n": 43, "from": "Bank Fayth", "have": 43},
         {"kind": "ah", "item": CHEAVY, "n": 7, "cost": 87},
@@ -128,14 +132,19 @@ def main():
     for i, s in enumerate(steps, 1):
         if "item" in s and s["kind"] != "craft":
             by_item.setdefault(s["item"], []).append(i)
-    favor = next(i for i, s in enumerate(steps, 1) if s["kind"] == "favor")
+    fill = next(i for i, s in enumerate(steps, 1) if s["kind"] == "fill")
+    handin = next(i for i, s in enumerate(steps, 1) if s["kind"] == "handin")
     want = {}
     for i, s in enumerate(steps, 1):
         k = s["kind"]
-        if k == "favor":
+        if k == "fill":
             want[i] = sorted(by_item[CRATE] + by_item[STRUT])
+        elif k == "handin":
+            want[i] = [fill]
+        elif k == "vendor" and s.get("favor"):
+            want[i] = [handin]
         elif k == "learn":
-            want[i] = [favor] if s["pattern"] in FAVOR_PATS else by_item[s["pattern"]]
+            want[i] = by_item[s["pattern"]]
         elif k == "craft":
             n = {i - 1}
             for item in data.recipes[s["spell"]]["reagents"]:

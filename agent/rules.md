@@ -74,7 +74,7 @@ Other things of ours agent code can call (all globals):
   place={npc=id}, item=, done={...} }` returns id or nil and why; it refuses an
   errand without a `done` condition the game reports: have={item,count},
   visit={npc,kind=merchant|trainer|gossip|bank|any}, reach={zone=uiMapID} or {map,x,y,r},
-  quest={id,state=accepted|complete|turnedin}, level=n, skill={name,rank} (rank 1: learn a profession not known yet), known={spell} (a recipe learned: a pattern step, never visit, which any visit to that vendor ticks). If you
+  quest={id,state=accepted|complete|turnedin}, level=n, currency={id,count} (held at least, e.g. Merchant's Favor 3402 after a hand-in), skill={name,rank} (rank 1: learn a profession not known yet), known={spell} (a recipe learned: a pattern step, never visit, which any visit to that vendor ticks). If you
   cannot name one, say so and make none. Print the why when refused.
   **Give every errand a `place` the game can name** (the player, 2026-11-13):
   distance, travel time and "on route, step n" (the guide's coming steps) all

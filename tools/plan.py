@@ -43,6 +43,7 @@ import market  # noqa: E402
 
 FAVOR = 3402
 WAYLAID = range(248682, 248714)
+SEALED = range(248765, 248780)  # a Waylaid crate filled
 HOUSE = "Horde"  # the player's profile: farm and plan prices are the Horde house's
 # Favor a turn-in gives: measured by the FavorLog module per Sealed crate (248765 + 5 x
 # (colour - 1) + tier); until one is measured, the beta fan sites' numbers, said as such.
@@ -274,6 +275,7 @@ def main(argv):
         every_item.add(data.recipes[g]["makes"] or "0")
     crate_ids = [c for c in WAYLAID if str(c) in data.sparse]
     every_item.update(str(c) for c in crate_ids)
+    every_item.update(str(c) for c in SEALED)
     st = read_state(data, list(data.recipes), sorted(every_item - {"0"}), crate_ids)
     skill = st["skill"]
     notes = []
@@ -361,8 +363,13 @@ def main(argv):
             sys.exit("%d Favor short and no Waylaid crate is priceable on the %s house" % (short, HOUSE))
         _, c, item, n, per, measured = best
         count = -(-short // per)
-        crates = {"crate": str(c), "bundle": item, "per": n, "count": count, "favor": per,
-                  "held": st["have"].get(str(c), 0)}
+        r = data.sparse[str(c)]
+        sealed = str(248765 + 5 * (int(r["OverallQualityID"]) - 1)
+                     + TIERS.index(next(t for t in TIERS if t in r["Display_lang"])))
+        # crates already filled count, then crates already held
+        filled = min(count, st["have"].get(sealed, 0))
+        crates = {"crate": str(c), "bundle": item, "per": n, "count": count, "favor": per, "sealed": sealed,
+                  "filled": filled, "held": st["have"].get(str(c), 0), "need": favor_need}
         if not measured:
             notes.append("Favor per crate (%d) is the beta fan sites' number: the FavorLog measures it at the"
                          " first hand-in" % per)
@@ -504,21 +511,25 @@ def main(argv):
             total += ah
 
     if crates:
-        to_buy = max(0, crates["count"] - crates["held"])
+        to_fill = crates["count"] - crates["filled"]
+        to_buy = max(0, to_fill - crates["held"])
         if to_buy:
             ah = book.cost(crates["crate"], to_buy)
             steps.append({"kind": "ah", "item": crates["crate"], "n": to_buy, "cost": ah or 0, "why": "crates"})
             total += ah or 0
-        emit(crates["bundle"], crates["per"] * crates["count"], "the crates")
+        if to_fill:
+            emit(crates["bundle"], crates["per"] * to_fill, "the crates")
+            steps.append({"kind": "fill", "crates": crates, "n": to_fill})
     pats = [e for e in learn if e["pattern"] and not e["src"].get("held")]
     if pats:
         favor_pats = [e for e in pats if e["src"]["favor"]]
-        if favor_pats:
-            npc = favor_pats[0]["src"]["npc"]
-            steps.append({"kind": "favor", "npc": npc, "patterns": [e["pattern"] for e in favor_pats],
-                          "crates": crates})
+        if favor_pats and crates:
+            steps.append({"kind": "handin", "npc": favor_pats[0]["src"]["npc"], "crates": crates})
         for e in pats:
-            if not e["src"]["favor"]:
+            if e["src"]["favor"]:
+                steps.append({"kind": "vendor", "item": e["pattern"], "n": 1, "have": 1, "npc": e["src"]["npc"],
+                              "favor": e["src"]["favor"], "cost": 0, "why": "pattern"})
+            else:
                 if e["src"]["npc"]:
                     steps.append({"kind": "vendor", "item": e["pattern"], "n": 1, "have": 1, "npc": e["src"]["npc"],
                                   "cost": e["src"]["each"], "why": "pattern"})
@@ -581,7 +592,15 @@ def main(argv):
             out.append("%d. buy %d %s at the auction house, %s" % (i, s["n"], data.name(s["item"]), gold(s["cost"])))
         elif k == "vendor":
             at = st["npcname"].get(s["npc"], s["npc"]) if "npc" in s else "a vendor on the way (the route picks)"
-            out.append("%d. buy %d %s from %s, %s" % (i, s["n"], data.name(s["item"]), at, gold(s["cost"])))
+            price = "%d Merchant's Favor" % s["favor"] if s.get("favor") else gold(s["cost"])
+            out.append("%d. buy %d %s from %s, %s" % (i, s["n"], data.name(s["item"]), at, price))
+        elif k == "fill":
+            c = s["crates"]
+            out.append("%d. fill %d %s with %d %s each" % (i, s["n"], data.name(c["crate"]), c["per"],
+                                                          data.name(c["bundle"])))
+        elif k == "handin":
+            out.append("%d. hand the crates in to %s, until %d Merchant's Favor"
+                       % (i, st["npcname"].get(s["npc"], s["npc"]), s["crates"]["need"]))
         elif k == "bank":
             out.append("%d. take %d %s out of the bank" % (i, s["n"], data.name(s["item"])))
         elif k == "mailbox":
@@ -591,11 +610,6 @@ def main(argv):
                        % (i, s["n"], data.name(s["item"]), s["from"]))
         elif k == "missing":
             out.append("%d. %d %s: not on the house and no logged vendor sells it" % (i, s["n"], data.name(s["item"])))
-        elif k == "favor":
-            c = s["crates"]
-            fill = "fill %d crates with %d %s each and hand them in, then " % (
-                c["count"], c["per"], data.name(c["bundle"])) if c else ""
-            out.append("%d. at %s: %sbuy %s" % (i, st["npcname"].get(s["npc"], s["npc"]), fill, ", ".join(data.name(p) for p in s["patterns"])))
         elif k == "level":
             out.append("%d. %s" % (i, level_text(s, data)))
         elif k == "learn":
@@ -619,23 +633,27 @@ def lua_str(s):
 
 
 def step_needs(steps, data):
-    """What each step truly waits on, by step number, and nothing else: a hand-in on its crates
-    and their fill; a learn on its pattern and the levelling that reaches its skill; a craft on
+    """What each step truly waits on, by step number, and nothing else: filling the crates on the
+    crates and what fills them; the hand-in on the filling; a pattern bought with Favor on the
+    hand-in; a learn on its pattern and the levelling that reaches its skill; a craft on
     its learn (or that levelling) and the steps that bring its materials; a levelling on the one
     before and its materials. A buy, a take or a mail waits on nothing. The order walked is the
     route's (WC.Errands.Route), never this list's."""
     source, needs, learned, level = {}, {}, {}, None
+    fill = [i for i, s in enumerate(steps, 1) if s["kind"] == "fill"]
+    handin = [i for i, s in enumerate(steps, 1) if s["kind"] == "handin"]
     for i, s in enumerate(steps, 1):
         if s["kind"] in ("ah", "vendor", "bank", "mailbox", "mail"):
             source.setdefault(s["item"], []).append(i)
     for i, s in enumerate(steps, 1):
         k, n = s["kind"], set()
-        if k == "favor":
+        if k == "fill":
             c = s["crates"]
-            if c:
-                n.update(source.get(c["crate"], []) + source.get(c["bundle"], []))
-            for p in s["patterns"]:
-                source.setdefault(p, []).append(i)
+            n.update(source.get(c["crate"], []) + source.get(c["bundle"], []))
+        elif k == "handin":
+            n.update(fill)
+        elif k == "vendor" and s.get("favor"):
+            n.update(handin)
         elif k == "learn":
             n.update(source.get(s["pattern"], []))
             learned[s["spell"]] = i
@@ -670,7 +688,8 @@ def write_errands(path, steps, data, plan, after, line):
             f["press"] = "{label=%s,macro=%s}" % (lua_str("Buy %d %s" % (s["n"], name)[:40]),
                                                   lua_str("/run WCAHBuy(%s, %d)" % (s["item"], s["n"])))
         elif k == "vendor":
-            f["text"] = lua_str("Buy %d %s" % (s["n"], data.name(s["item"])))
+            f["text"] = lua_str("Buy %d %s" % (s["n"], data.name(s["item"])) +
+                                (" (%d Favor)" % s["favor"] if s.get("favor") else ""))
             f["place"] = "{npc=%s}" % s["npc"] if "npc" in s else "{sells=%s}" % s["item"]
             f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
         elif k in ("bank", "mailbox"):
@@ -684,14 +703,15 @@ def write_errands(path, steps, data, plan, after, line):
                                 " from the mailbox here" % s["from"])
             f["place"] = "{nearest='mailbox'}"
             f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
-        elif k == "favor":
+        elif k == "fill":
             c = s["crates"]
-            text = "Buy " + ", ".join(data.name(p).replace("Pattern: ", "") for p in s["patterns"])
-            if c:
-                text = "Fill %d crates, hand them in. %s" % (c["count"], text)
-            f["text"] = lua_str(text)
+            f["text"] = lua_str("Fill %d %s with %d %s each" % (s["n"], data.name(c["crate"]), c["per"],
+                                                                data.name(c["bundle"])))
+            f["done"] = "{have={item=%s,count=%d}}" % (c["sealed"], c["count"])
+        elif k == "handin":
+            f["text"] = lua_str("Hand in %d %s" % (s["crates"]["count"], data.name(s["crates"]["sealed"])))
             f["place"] = "{npc=%s}" % s["npc"]
-            f["done"] = "{have={items={%s}}}" % ",".join(s["patterns"])
+            f["done"] = "{currency={id=%d,count=%d}}" % (FAVOR, s["crates"]["need"])
         elif k == "level":
             f["text"] = lua_str(level_text(s, data, skill_name))
             f["done"] = "{skill={name=%s,rank=%d}}" % (lua_str(skill_name), s["to"])

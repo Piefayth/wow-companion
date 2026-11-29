@@ -151,6 +151,10 @@ local function holds(kind, c)
 	if kind == "level" then return UnitLevel("player") >= c end
 	if kind == "skill" then return (skillRank(c.name) or 0) >= c.rank end
 	if kind == "known" then return C_SpellBook.IsSpellKnown(c.spell, Enum.SpellBookSpellBank.Player) end
+	if kind == "currency" then
+		local ci = C_CurrencyInfo.GetCurrencyInfo(c.id)
+		return ci ~= nil and (ci.quantity or 0) >= c.count
+	end
 	if kind == "scanned" then
 		local s = WC.Market and WC.Market.Latest(c.house)
 		return s ~= nil and s.taken > (c.after or 0)
@@ -165,12 +169,12 @@ local function allHold(done)
 end
 
 -- validating a `done` -----------------------------------------------------------
-local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true, known = true, scanned = true }
+local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true, known = true, scanned = true, currency = true }
 local VISITS = { merchant = true, trainer = true, gossip = true, bank = true, any = true }
 local function num(v) return type(v) == "number" and v == v end
 local function checkDone(done)
 	if type(done) ~= "table" or next(done) == nil then
-		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill, known, scanned)"
+		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill, known, scanned, currency)"
 	end
 	for kind, c in pairs(done) do
 		if not KINDS[kind] then return "unknown done kind " .. tostring(kind) end
@@ -222,6 +226,10 @@ local function checkDone(done)
 			if not isProfession(c.name) then return "skill: " .. c.name .. " is not a profession" end
 		elseif kind == "known" then
 			if type(c) ~= "table" or not num(c.spell) or not C_Spell.GetSpellInfo(c.spell) then return "known needs { spell = id }" end
+		elseif kind == "currency" then
+			if type(c) ~= "table" or not num(c.id) or not num(c.count) or not C_CurrencyInfo.GetCurrencyInfo(c.id) then
+				return "currency needs { id = currencyID, count = n }"
+			end
 		elseif kind == "scanned" then
 			if type(c) ~= "table" or type(c.house) ~= "string" then return "scanned needs { house = \"Horde\"|\"Alliance\"|\"Neutral\", after = time() }" end
 			c.after = c.after or time()

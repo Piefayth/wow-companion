@@ -270,7 +270,6 @@ function E.Route(plan, quiet)
 		for _, id in ipairs(e.needs or {}) do
 			local x = byId[id]
 			if x then
-				if isLoose[id] and not isLoose[e.id] then return nil, ("%s waits on %s, which has no place"):format(e.text, x.text) end
 				after[e.id][id] = true
 				local more, why = waits(x)
 				if not more then return nil, why end
@@ -323,11 +322,13 @@ function E.Route(plan, quiet)
 		end
 	end
 	local band, bor, shl = bit.band, bit.bor, bit.lshift
+	-- a step waits on every placed step before it, a placeless one between included (filling the
+	-- crates, done anywhere, between buying them and handing them in)
 	local pre = {}
 	for g, list in ipairs(groups) do
 		pre[g] = 0
 		for _, e in ipairs(list) do
-			for _, id in ipairs(e.needs or {}) do
+			for id in pairs(after[e.id]) do
 				if of[id] and of[id] ~= g then pre[g] = bor(pre[g], shl(1, of[id] - 1)) end
 			end
 		end
