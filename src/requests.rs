@@ -587,6 +587,7 @@ fn started_over(addons: &Path, slot: &str) {
 /// send, its context, seconds), for tools/eval.py.
 pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Result<()> {
     let mut session = agent::Session::scratch();
+    session.setup = agent::setup(addons);
     let started = Instant::now();
     let context = agent_context_for(addons, &session.slot);
     // a run of its own, with no job: its folder goes when it is done

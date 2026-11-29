@@ -145,7 +145,7 @@ pub struct Session {
     pub context: Option<(u64, u64)>,
     /// when its last answer came
     answered: Option<std::time::Instant>,
-    /// told once, at the start of the thread: where the game and this project are
+    /// where the game, its saved variables and this project are (setup), in every request's prompt
     pub setup: String,
     /// which conversation this is: "" for the main one, else the trigger held
     /// with the talk button ("l1", "l2", "r1", "r2"), each kept in its own file
@@ -196,10 +196,27 @@ fn character_note(context: &str) -> String {
     )
 }
 
+/// Where things are, for the agent: the game, its AddOns, the saved variables
+/// (each addon's data as of the last reload, readable with the game closed), this
+/// project and the helper.
+pub(crate) fn setup(addons: &std::path::Path) -> String {
+    let game = addons.parent().and_then(std::path::Path::parent).unwrap_or(addons);
+    let saved = crate::context::saved_variables(addons, "WowCompanion")
+        .and_then(|file| file.parent().map(|dir| dir.display().to_string()))
+        .unwrap_or_else(|| "(none yet)".to_string());
+    format!(
+        "game: {}\nAddOns: {}\nsaved variables: {saved}\nthis project: {}\nhelper: {}",
+        game.display(),
+        addons.display(),
+        crate::home().display(),
+        std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default()
+    )
+}
+
 /// The system prompt's second half, written for each run: Quick's own rules,
 /// the player's profile, and where their character is. The CLI takes one file
 /// to append.
-fn appended_prompt(slot: &str, quick: Option<&std::path::Path>) -> io::Result<std::path::PathBuf> {
+fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> io::Result<std::path::PathBuf> {
     let mut text = String::new();
     if let Some(quick) = quick {
         text.push_str(&std::fs::read_to_string(quick)?);
@@ -217,6 +234,7 @@ fn appended_prompt(slot: &str, quick: Option<&std::path::Path>) -> io::Result<st
          sections the request needs.\n",
         character_file(slot)?.display()
     ));
+    text.push_str(&format!("\n# Where things are\n\n{setup}\n"));
     let file = slot_file(slot, "agent-prompt", "md").ok_or_else(|| io::Error::other("no LOCALAPPDATA for the agent's prompt"))?;
     std::fs::write(&file, text)?;
     Ok(file)
@@ -285,11 +303,6 @@ impl Session {
             None if transcript == COMPACT => COMPACT.to_string(),
             None => format!("The player said: {transcript}"),
         };
-        let message = if self.thread.is_none() && !self.setup.is_empty() && transcript != COMPACT {
-            format!("<setup>\n{}\n</setup>\n\n{message}", self.setup)
-        } else {
-            message
-        };
         self.offered = fresh;
         let mut claude = Command::new("claude");
         // the companion's own exe, for the strip reader the rules have the agent
@@ -324,7 +337,7 @@ impl Session {
         claude.arg("--system-prompt-file").arg(rules.join("rules.md")).args(["--system-prompt-snapshot", "off"]);
         let quick = self.slot == QUICK_SLOT;
         let quick_rules = rules.join("quick.md");
-        claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, quick.then_some(quick_rules.as_path()))?);
+        claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, quick.then_some(quick_rules.as_path()), &self.setup)?);
         // measured on 22 past requests replayed at each (2026-11-22): high answered
         // no better than medium and took 86 s to its 48 (median); low was no faster
         // and answered worse. Named, not left to the CLI's default.

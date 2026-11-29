@@ -259,14 +259,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
     } else {
         println!("agents off: dictation only, everything said goes to the chat box");
     }
-    let game = addons.parent().and_then(Path::parent).unwrap_or(addons);
-    session.setup = format!(
-        "game: {}\nAddOns: {}\nthis project: {}\nhelper: {}",
-        game.display(),
-        addons.display(),
-        home().display(),
-        env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default()
-    );
+    session.setup = agent::setup(addons);
     // one conversation, reached from the voice loop and from the reload watcher
     let session = Arc::new(Mutex::new(session));
     // The voice loop never sends anything itself. A send waits for any other send,

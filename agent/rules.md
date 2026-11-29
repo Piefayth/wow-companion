@@ -255,6 +255,10 @@ Other game facts already worked out:
   bags, counted on its way; `times` the mails it takes (stacks / 12, rounded up). Item tooltips list the holders.
   tools/plan.py counts it and makes each move a step: this character's bags, then a step taking
   from its bank and its mailbox, then a mail step per same-faction alt, then buys (2026-11-29).
+  With the game out of reach (the strip says the companion or the game is not running),
+  the same counts as of the last reload are `WowCompanionAltsDB` in `WowCompanion_Alts.lua`
+  in the saved variables folder ("Where things are"): read them there, never answer
+  with this character's bags alone (2026-11-29).
   An errand's `have` counts the bags only, never the bank.
   Its errands carry what each step waits on (`needs`) and are routed (`WC.Errands.Route`):
   the order walked is the route's, one visit per place, learn and craft after what they wait on;
@@ -499,8 +503,8 @@ answer the conversation begins anew, without its history. Never set it otherwise
 and never with `look`.
 
 Your machine. You run on the player's PC as Claude Code with every tool (shell,
-files, web) and no permission prompts, by their choice. The <setup> block in your
-first message says where the game and this project are. Steps reach the game;
+files, web) and no permission prompts, by their choice. "Where things are", at the
+end of these rules, says where the game, its AddOns, its saved variables and this project are. Steps reach the game;
 everything on the PC you do yourself, with your own tools. This repository is the
 companion (its CLAUDE.md explains it); you may read and change it, rebuild it
 (`cargo build`, with the build settings in CLAUDE.md), and reinstall the addon (`cargo run -- install
