@@ -1,6 +1,7 @@
 # Trading at the auction house: one buy, one post, one record
 
-Proposal, 2026-11-29. Not built. The case it is built for: the player gives an agent
+Proposal, 2026-11-29. Built the same day (Market's `Trade.lua`), with the
+differences under "As built". The case it is built for: the player gives an agent
 10 gold on a new level 1 character with no professions, and the agent picks every
 buy and sale. The research behind it is
 `docs/research/reports/Auction house trading playbook.md` (strategy, backtests on
@@ -135,3 +136,20 @@ the whole house). The agent may still find them; nothing is built for them.
   Pietra's mail): Collect() needs no press for money. Mail indexes shift as mails go.
 - Still open: the fill order (ours at 1 copper sat behind ~4,000 others): read from the
   record's first real sales, it does not hold up the build.
+
+## As built, 2026-11-29
+
+- The presses keep short global names (`WCAHBuy`, `WCAHBuyEach`, `WCAHPost`,
+  `WCAHCancel`, `WCMailCollect`), all `WC.Trade`'s; `WCPriceBuy` stays as the Prices
+  tab's press of a tier and calls `WC.Trade.Buy` with the deal's limit.
+- `Post` takes the length as the house does, 1..3, not hours (lengths are 2 h/8 h/24 h).
+- The keyboard's quantity buy stays its own: Simple Controller: Keyboard needs nothing
+  of ours, and it buys the quote it showed. Its purchases reach the record through
+  `OnBought(id, units, total)`.
+- `Listings()` returns the house's last answer; it is asked as the house opens and
+  after each post and cancel.
+- Collect takes, beside every invoice's gold and items, only what the record says the
+  house owes by mail (bought, cancelled, expired, less collected): nothing tells a
+  returned post's mail apart but its sender's name.
+- A purchase of a listing seen in a search is recorded whoever made it (Blizzard's
+  window too); a cancel only when ours.

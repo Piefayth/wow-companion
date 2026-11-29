@@ -149,6 +149,10 @@ none of this. When the player states a new preference or changes one, write it h
 ## Their setup
 
 - **Wheel slices** (2026-11-14): they liked equal slices, but a pad profile
+- **Auction house trading is Penny Fayth's only, for now** (2026-11-29): the agent-run
+  trading of the 10 gold fund (docs/proposals/ah-trading.md) is for that character alone;
+  no other character trades unless the player says so.
+
   (`C_GamePad.SetConfig`) broke Blizzard's own radial (the forms wheel) and the
   game drops it at a /reload; removed. Even slices must come from our wheel alone.
 - Controller: a Switch pad through a switch2connect adapter in DS5 mode

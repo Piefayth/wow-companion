@@ -202,7 +202,7 @@ local function done()
 	close()
 end
 
--- told each purchase made here (itemID, quantity): the game's own
+-- told each purchase made here (itemID, quantity, total paid): the game's own
 -- COMMODITY_PURCHASED never fires on this client
 local boughtWatchers = {}
 
@@ -219,7 +219,7 @@ house:SetScript("OnEvent", function(_, ev, _, total)
 		doneLabel("Buy")
 		draw()
 	elseif ev == "COMMODITY_PURCHASE_SUCCEEDED" and quote.bought then
-		for _, fn in ipairs(boughtWatchers) do pcall(fn, quote.id, quote.n) end
+		for _, fn in ipairs(boughtWatchers) do pcall(fn, quote.id, quote.n, quote.total) end
 		say(("Bought %s x%d for %s; it comes by mail."):format(name, quote.n, money(quote.total)))
 		quote = nil
 	elseif ev ~= "COMMODITY_PRICE_UPDATED" then

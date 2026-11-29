@@ -1,0 +1,538 @@
+-- Trading at the auction house (docs/proposals/ah-trading.md): one buy, one post,
+-- the player's listings and their cancel, one mail collect, and one record of
+-- what happened. Starting a purchase, posting, bidding and cancelling need the
+-- player's press; confirming a quoted commodity price, asking for the listings
+-- and taking mail work from code (measured 2026-11-29). Every notice is the
+-- house's answer, never the request.
+--
+-- WowCompanionMarketDB.trades["First Last"], forward only, each { at, ev, house, ... }:
+--   bought    id, units, total, commodity
+--   posted    auction, id, units, each, length (1..3), deposit (asked before posting)
+--   cancelled auction, id, units, each, cost
+--   expired   auction, id, units
+--   sold      auction, id, units, each
+--   collected kind (an invoice's: buyer, seller; returned; taken for an errand), id, count, money, name
+--
+-- Presses (agents offer them; the record is read with WC.Trade.Text()):
+--   WCAHBuy(itemID, units, limit)  a commodity at most `limit` each: one press,
+--     the house's price confirmed only when within it; with no limit the first
+--     press shows the price and the second buys at it. Anything else: units 1,
+--     its cheapest buyout (refused over the limit), the second press buys.
+--   WCAHBuyEach({id, ...})         one of each not owned (held anywhere, or bought
+--     since this character's mail was last seen), a WCAHBuy press at a time
+--   WCAHPost(itemID, units, each, length)   one post from the bags
+--   WCAHCancel(auctionID)          one of the player's listings
+--   WCMailCollect()                at a mailbox: every auction invoice's money and
+--     items, and the items of this character's cancelled or expired posts
+
+local T = {}
+WC.Trade = T
+
+local house, mailOpen
+local buy      -- { id, n, limit, onDone, total, auctionID, at } while a purchase is open
+local post     -- { id, link, units, each, length, deposit, onDone, at } until the house answers
+local cancel   -- { auction, id, units, each, cost, at } until the house answers
+local commodity = {} -- itemID -> whether the house sells it by quantity
+local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
+local listed = {}    -- auctionID -> { id, buyout } seen in a search this visit
+local owned = {}     -- the player's listings as the house last sent them
+local function ask() if house then C_AuctionHouse.QueryOwnedAuctions({}) end end
+
+local function name(id) return select(2, C_Item.GetItemInfo(id)) or ("item " .. id) end
+local function money(c) return GetMoneyString(math.max(0, math.floor(c or 0)), true) end
+local function me()
+	local first, last = UnitName("player")
+	return last and last ~= "" and (first .. " " .. last) or first
+end
+local function trades(who)
+	local db = WowCompanionMarketDB
+	db.trades = db.trades or {}
+	who = who or me()
+	db.trades[who] = db.trades[who] or {}
+	return db.trades[who]
+end
+local function note(ev, t)
+	t.ev, t.at, t.house = ev, time(), house
+	table.insert(trades(), t)
+	return t
+end
+local function find(ev, auction)
+	for _, t in ipairs(trades()) do
+		if t.ev == ev and t.auction == auction then return t end
+	end
+end
+
+-- Buying -------------------------------------------------------------------
+
+local function bought(id, units, total, isCommodity)
+	note("bought", { id = id, units = units, total = total, commodity = isCommodity })
+	WC.Send("AH_BOUGHT", id, units)
+end
+
+local function endBuy(ok, said)
+	local b = buy
+	buy = nil
+	if said then WC.Say(said) end
+	if b and b.onDone then b.onDone(ok) end
+	if WC.Jobs then WC.Jobs.Refresh() end
+end
+
+-- the price the house quoted for this many, while the next press would buy them
+function T.Quote(itemID, units)
+	local b = buy
+	if b and b.id == itemID and b.n == units and b.total
+		and (b.auctionID or C_AuctionHouse.GetQuoteDurationRemaining() > 0) then
+		return b.total
+	end
+end
+
+-- onDone(ok) when the house answers: true bought, false not, nil the house closed.
+-- Returns true when a purchase was started.
+function T.Buy(itemID, units, limit, onDone)
+	if not house then return WC.Say("Open the auction house first.") end
+	if T.Quote(itemID, units) then
+		if buy.auctionID then
+			C_AuctionHouse.PlaceBid(buy.auctionID, buy.total)
+		else
+			C_AuctionHouse.ConfirmCommoditiesPurchase(itemID, units)
+		end
+		return
+	end
+	if buy and GetTime() - buy.at < 5 then return WC.Say(("Still buying %s."):format(name(buy.id))) end
+	if commodity[itemID] == nil then
+		local info = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(itemID))
+		if info then commodity[itemID] = info.isCommodity end
+	end
+	buy = { id = itemID, n = units, limit = limit, onDone = onDone, at = GetTime() }
+	if commodity[itemID] then
+		C_AuctionHouse.StartCommoditiesPurchase(itemID, units)
+		return true
+	else
+		-- a single item, or not known yet: the results say which
+		WC.Say(("Looking for %s on the house..."):format(name(itemID)))
+		C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(itemID),
+			{ { sortOrder = Enum.AuctionHouseSortOrder.Buyout, reverseSort = false } }, false)
+		local b = buy
+		C_Timer.After(5, function()
+			if buy == b and not b.total then
+				endBuy(false, ("The house did not answer the search for %s; press again."):format(name(itemID)))
+			end
+		end)
+		return true
+	end
+end
+
+-- One of each not owned, a press at a time: a press prices the next missing one,
+-- the next buys it; one not listed, or failed, is passed over until the house closes.
+local function owns(id)
+	local total, rows = WC.Alts.Count(id)
+	if total > 0 then
+		for _, r in ipairs(rows) do if r.me and r.total > 0 then return true end end
+	end
+	local mailAt
+	for _, c in ipairs(WC.Alts.List()) do if c.me then mailAt = c.mailAt end end
+	for _, t in ipairs(trades()) do
+		if t.ev == "bought" and t.id == id and t.at >= (mailAt or 0) then return true end
+	end
+	return false
+end
+function T.BuyEach(ids)
+	if buy and buy.total and buy.n == 1 and tContains(ids, buy.id) then return T.Buy(buy.id, 1) end
+	for _, id in ipairs(ids) do
+		if not skipped[id] and not owns(id) then return T.Buy(id, 1, nil, function(ok) if not ok then skipped[id] = true end end) end
+	end
+	WC.Say("Nothing left to buy: you have one of each, or the rest are not listed.")
+end
+
+local function onBuyEvent(event, a, b)
+	if event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
+		local key = a
+		for i = 1, C_AuctionHouse.GetNumItemSearchResults(key) do
+			local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+			if r and r.buyoutAmount then listed[r.auctionID] = { id = key.itemID, buyout = r.buyoutAmount } end
+		end
+		if not buy or key.itemID ~= buy.id or buy.auctionID then return end
+		commodity[buy.id] = false
+		if buy.n ~= 1 then return endBuy(false, ("%s is sold one listing at a time: buy it one at a time."):format(name(buy.id))) end
+		local best
+		for i = 1, C_AuctionHouse.GetNumItemSearchResults(key) do
+			local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
+			if r and r.buyoutAmount and not r.containsOwnerItem and (not best or r.buyoutAmount < best.buyoutAmount) then best = r end
+		end
+		if not best then return endBuy(false, ("%s: none listed with a buyout."):format(name(buy.id))) end
+		if buy.limit and best.buyoutAmount > buy.limit then
+			return endBuy(false, ("%s: the cheapest is %s, over your limit of %s; not bought."):format(
+				name(buy.id), money(best.buyoutAmount), money(buy.limit)))
+		end
+		buy.auctionID, buy.total = best.auctionID, best.buyoutAmount
+		WC.Say(("%s for %s. Press again to buy."):format(name(buy.id), money(buy.total)))
+	elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+		-- any purchase of a listing seen this visit, by our press or Blizzard's window
+		local l = listed[a]
+		listed[a] = nil
+		if l then bought(l.id, 1, l.buyout, false) end
+		if buy and buy.auctionID == a then
+			endBuy(true, ("Bought %s for %s; it comes by mail."):format(name(buy.id), money(buy.total)))
+		end
+	end
+	if not buy then return end
+	if event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+		if a ~= buy.id or buy.total then return end
+		commodity[a] = true
+		endBuy(false, ("%s is sold by quantity: press again for the price."):format(name(a)))
+	elseif event == "COMMODITY_PRICE_UPDATED" then
+		local total = b
+		if buy.limit then
+			if total / buy.n <= buy.limit then
+				buy.total = total
+				C_AuctionHouse.ConfirmCommoditiesPurchase(buy.id, buy.n)
+			else
+				C_AuctionHouse.CancelCommoditiesPurchase()
+				endBuy(false, ("%s x%d costs %s now (%s each), over your limit of %s each; not bought."):format(
+					name(buy.id), buy.n, money(total), money(total / buy.n), money(buy.limit)))
+			end
+		else
+			buy.total = total
+			WC.Say(("%s x%d for %s. Press again to buy."):format(name(buy.id), buy.n, money(total)))
+			-- the errands' legend names the price until the quote runs out
+			if WC.Jobs then C_Timer.After(C_AuctionHouse.GetQuoteDurationRemaining() + 0.1, WC.Jobs.Refresh) end
+		end
+	elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
+		endBuy(false, ("%s: not %d listed at any price."):format(name(buy.id), buy.n))
+	elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
+		bought(buy.id, buy.n, buy.total, true)
+		endBuy(true, ("Bought %s x%d for %s; it comes by mail."):format(name(buy.id), buy.n, money(buy.total)))
+	elseif event == "COMMODITY_PURCHASE_FAILED" then
+		endBuy(false, ("Buying %s x%d failed; press again for a new price."):format(name(buy.id), buy.n))
+	end
+end
+
+-- Posting ------------------------------------------------------------------
+
+-- One post from a bag slot: `units` of it (a commodity may take more than the
+-- stack holds), at `each` per unit, for `length` 1..3 (WC.AuctionLength.Names).
+-- onDone(ok) when the house answers.
+function T.Post(bag, slot, units, each, length, onDone)
+	if not house then return WC.Say("Open the auction house first.") end
+	if post and GetTime() - post.at > 5 then
+		WC.Say(("No answer for %s; check your auctions."):format(post.link))
+		post = nil
+	end
+	if post then return WC.Say(("Still posting %s: press again in a moment."):format(post.link)) end
+	local info = C_Container.GetContainerItemInfo(bag, slot)
+	if not info then return WC.Say("That item is no longer in your bags.") end
+	local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
+	local isCommodity = C_AuctionHouse.GetItemCommodityStatus(loc) == Enum.ItemCommodityStatus.Commodity
+	local deposit
+	if isCommodity then deposit = C_AuctionHouse.CalculateCommodityDeposit(info.itemID, length, units)
+	else deposit = C_AuctionHouse.CalculateItemDeposit(loc, length, units) end
+	if not deposit then return WC.Say(("%s: the house names no deposit for it."):format(info.hyperlink)) end
+	local warn
+	if isCommodity then
+		warn = C_AuctionHouse.PostCommodity(loc, length, units, each)
+	else
+		-- the buyout is per unit (Blizzard's total: quantity * buyout)
+		warn = C_AuctionHouse.PostItem(loc, length, units, nil, each)
+	end
+	if warn then
+		WC.Say(("%s needs the game's price warning confirmed: post it by hand."):format(info.hyperlink))
+		if onDone then onDone(false) end
+		return
+	end
+	post = { id = info.itemID, link = info.hyperlink, units = units, each = each, length = length,
+		deposit = deposit, onDone = onDone, at = GetTime() }
+end
+
+local function onPostEvent(event, auctionID)
+	local p = post
+	if not p then return end
+	post = nil
+	if event == "AUCTION_HOUSE_AUCTION_CREATED" then
+		note("posted", { auction = auctionID, id = p.id, units = p.units, each = p.each, length = p.length, deposit = p.deposit })
+		WC.Send("AUCTION_POSTED", auctionID, p.id, p.length)
+		WC.Say(("Posted %s x%d at %s each for %s (deposit %s)."):format(p.link, p.units, money(p.each),
+			WC.AuctionLength and WC.AuctionLength.Names()[p.length] or p.length, money(p.deposit)))
+		ask()
+	else
+		WC.Say(("The auction house refused %s."):format(p.link))
+	end
+	if p.onDone then p.onDone(event == "AUCTION_HOUSE_AUCTION_CREATED") end
+end
+
+-- The listings, and their cancel -------------------------------------------
+
+-- the player's listings as the house last sent them (asked as it opens and after
+-- each post and cancel): { auction, id, link, units, each, status ("active" or
+-- "sold"), left (seconds) }
+function T.Listings() return owned end
+
+local function onOwned()
+	wipe(owned)
+	for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
+		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
+		if a then
+			local sold = a.status == Enum.AuctionStatus.Sold
+			owned[#owned + 1] = { auction = a.auctionID, id = a.itemKey.itemID, link = a.itemLink, units = a.quantity,
+				each = a.buyoutAmount, status = sold and "sold" or "active", left = a.timeLeftSeconds }
+			if sold and not find("sold", a.auctionID) then
+				note("sold", { auction = a.auctionID, id = a.itemKey.itemID, units = a.quantity, each = a.buyoutAmount })
+			end
+		end
+	end
+end
+
+function T.Cancel(auctionID)
+	if not house then return WC.Say("Open the auction house first.") end
+	if cancel and GetTime() - cancel.at < 5 then return WC.Say("Still cancelling the last one.") end
+	local a
+	for _, x in ipairs(owned) do if x.auction == auctionID then a = x end end
+	if not a then return WC.Say(("No listing %s of yours: read the listings again."):format(tostring(auctionID))) end
+	if not C_AuctionHouse.CanCancelAuction(auctionID) then return WC.Say(("%s cannot be cancelled."):format(a.link or name(a.id))) end
+	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, each = a.each,
+		cost = C_AuctionHouse.GetCancelCost(auctionID), at = GetTime() }
+	C_AuctionHouse.CancelAuction(auctionID)
+end
+
+-- the event's argument is not the auction (0 in a purchase, 114 for a cancel,
+-- measured 2026-11-29): the cancel asked for is the one answered
+local function onCancelled()
+	local c = cancel
+	if not c or buy then return end
+	cancel = nil
+	note("cancelled", { auction = c.auction, id = c.id, units = c.units, each = c.each, cost = c.cost })
+	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
+		c.link or name(c.id), c.units, money(c.cost)))
+	ask()
+end
+
+local function onExpired(auctionID)
+	local p = find("posted", auctionID)
+	if p and not find("expired", auctionID) then note("expired", { auction = auctionID, id = p.id, units = p.units }) end
+end
+
+-- Mail ---------------------------------------------------------------------
+
+-- units of each item the house owes this character by mail: bought, or a post
+-- cancelled or expired, less what was collected
+local function owed()
+	local out = {}
+	for _, t in ipairs(trades()) do
+		if t.ev == "bought" or t.ev == "cancelled" or t.ev == "expired" then out[t.id] = (out[t.id] or 0) + t.units
+		elseif t.ev == "collected" and t.id then out[t.id] = (out[t.id] or 0) - t.count end
+	end
+	return out
+end
+
+local collect -- { want = fn(id) or nil, took, wait = fn, since, refreshes, refresh, told, label }
+local loop = CreateFrame("Frame")
+loop:Hide()
+
+local function finish(why)
+	local c = collect
+	collect = nil
+	loop:Hide()
+	WC.Say(("Mail: took %d.%s"):format(c.took, why and (" " .. why) or ""))
+	if c.onDone then c.onDone() end
+end
+
+local function freeSlots()
+	local n = 0
+	for bag = 0, NUM_BAG_SLOTS do n = n + (C_Container.GetContainerNumFreeSlots(bag) or 0) end
+	return n
+end
+
+-- the next thing to take, and takes it: true when it did
+local function takeNext(c)
+	local due = not c.want and owed()
+	local shown = GetInboxNumItems()
+	for i = 1, shown do
+		local _, _, _, _, cash, _, _, items = GetInboxHeaderInfo(i)
+		-- as Blizzard's mail window reads an invoice: its text first
+		local kind, itemName, count
+		if not c.want and select(5, GetInboxText(i)) then
+			kind, itemName, _, _, _, _, _, _, _, _, count = GetInboxInvoiceInfo(i)
+		end
+		if kind and cash and cash > 0 then
+			note("collected", { kind = kind, name = itemName, count = count, money = cash })
+			local before = GetMoney()
+			TakeInboxMoney(i)
+			c.wait = function() return GetMoney() ~= before end
+			return true
+		end
+		for a = 1, items and ATTACHMENTS_MAX_RECEIVE or 0 do
+			local _, id, _, n = GetInboxItem(i, a)
+			local take
+			if c.want then take = id and c.want(id)
+			else take = id and (kind == "buyer" or (due[id] or 0) > 0) end
+			if take then
+				if freeSlots() == 0 then return finish("Your bags are full.") end
+				note("collected", { kind = kind or (c.want and "taken" or "returned"), id = id, count = n })
+				local before = C_Item.GetItemCount(id)
+				TakeInboxItem(i, a)
+				c.wait = function() return C_Item.GetItemCount(id) ~= before end
+				return true
+			end
+		end
+	end
+end
+
+local at = 0
+loop:SetScript("OnUpdate", function(_, dt)
+	at = at + dt
+	if at < 0.25 or not collect then return end
+	at = 0
+	local c = collect
+	if not mailOpen then return finish("The mailbox closed.") end
+	if c.wait then
+		if c.wait() or GetTime() - c.since > 3 then c.wait = nil end
+		return
+	end
+	c.since = GetTime()
+	if takeNext(c) then c.took, c.refreshes = c.took + 1, 0 return end
+	if not collect then return end
+	-- nothing to take in the shown mails: more past them, once the server lets us ask
+	-- (twice found nothing new: what is left is not in the mail)
+	local shown, total = GetInboxNumItems()
+	if total > shown and c.refreshes < 2 then
+		if not c.told then c.told = true WC.Say("Mail: waiting for the server to show the mail past the first 50.") end
+		if C_Mail.CanCheckInbox() and GetTime() - (c.refresh or 0) > 5 then
+			c.refresh, c.refreshes = GetTime(), c.refreshes + 1
+			CheckInbox()
+		end
+		return
+	end
+	finish()
+end)
+
+-- At a mailbox: want(itemID) -> take that attachment (nil: the auction house's
+-- mail, as WCMailCollect says). onDone() when nothing is left to take.
+function T.Collect(want, onDone)
+	if not mailOpen then return WC.Say("Mail: open a mailbox first.") end
+	if collect then return end
+	collect = { want = want, onDone = onDone, took = 0, refreshes = 0, since = GetTime() }
+	loop:Show()
+end
+
+-- Reading the record -------------------------------------------------------
+
+-- every character's purchases and cancels at a house between two times, for the
+-- market's history: bought[id] = { units (commodities), buyouts = { [buyout] = n } },
+-- cancelled[id] = { [each] = units }
+function T.Mine(where, from, to)
+	local got, gone = {}, {}
+	for _, list in pairs(WowCompanionMarketDB.trades or {}) do
+		for _, t in ipairs(list) do
+			if t.house == where and t.at > from and t.at <= to then
+				if t.ev == "bought" then
+					local b = got[t.id] or { units = 0, buyouts = {} }
+					got[t.id] = b
+					if t.commodity then b.units = b.units + t.units
+					else b.buyouts[t.total] = (b.buyouts[t.total] or 0) + 1 end
+				elseif t.ev == "cancelled" then
+					local c = gone[t.id] or {}
+					gone[t.id] = c
+					c[t.each] = (c[t.each] or 0) + t.units
+				end
+			end
+		end
+	end
+	return got, gone
+end
+
+-- posts of an item at a length, on any character: it expired there at least
+-- twice and never sold
+function T.Failed(id, length)
+	local posts, expired, sold = {}, 0, 0
+	for _, list in pairs(WowCompanionMarketDB.trades or {}) do
+		for _, t in ipairs(list) do
+			if t.ev == "posted" and t.id == id and t.length == length then posts[t.auction] = true end
+		end
+		for _, t in ipairs(list) do
+			if posts[t.auction] then
+				if t.ev == "expired" then expired = expired + 1 elseif t.ev == "sold" then sold = sold + 1 end
+			end
+		end
+	end
+	return sold == 0 and expired >= 2
+end
+
+-- for a strip read: gold, the listings, and the newest `n` records (default 40)
+function T.Text(n)
+	local lines = { ("%s: %s, house %s"):format(me(), money(GetMoney()), house or "closed"), "== listings ==" }
+	for _, a in ipairs(owned) do
+		lines[#lines + 1] = ("%d %s x%d at %s each, %s%s"):format(a.auction, name(a.id), a.units or 0, money(a.each),
+			a.status, a.left and (", " .. math.floor(a.left / 60) .. " min left") or "")
+	end
+	lines[#lines + 1] = "== record =="
+	local list = trades()
+	for i = math.max(1, #list - (n or 40) + 1), #list do
+		local t, parts = list[i], {}
+		for k, v in pairs(t) do
+			if k ~= "at" and k ~= "ev" then parts[#parts + 1] = k .. "=" .. tostring(v) end
+		end
+		table.sort(parts)
+		lines[#lines + 1] = ("%s %s %s"):format(date("%m-%d %H:%M", t.at), t.ev, table.concat(parts, " "))
+	end
+	return table.concat(lines, "\n")
+end
+
+-- The presses ---------------------------------------------------------------
+
+function WCAHBuy(itemID, units, limit) T.Buy(itemID, units or 1, limit) end
+function WCAHBuyEach(ids) T.BuyEach(ids) end
+function WCAHPost(itemID, units, each, length)
+	for bag = 0, NUM_BAG_SLOTS do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			if info and info.itemID == itemID then return T.Post(bag, slot, units, each, length) end
+		end
+	end
+	WC.Say(("%s is not in your bags."):format(name(itemID)))
+end
+function WCAHCancel(auctionID) T.Cancel(auctionID) end
+function WCMailCollect() T.Collect() end
+
+-- The events ---------------------------------------------------------------
+
+local f = CreateFrame("Frame")
+for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", "MAIL_CLOSED",
+	"ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
+	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
+	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
+	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "OWNED_AUCTIONS_UPDATED",
+	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED" }) do
+	f:RegisterEvent(e)
+end
+f:SetScript("OnEvent", function(_, event, a, b)
+	if event == "AUCTION_HOUSE_SHOW" then
+		house = WC.House.Here()
+		C_Timer.After(0.5, ask)
+	elseif event == "AUCTION_HOUSE_CLOSED" then
+		if buy then endBuy(nil) end
+		house, post, cancel = nil, nil, nil
+		wipe(skipped)
+		wipe(listed)
+	elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
+		mailOpen = event == "MAIL_SHOW"
+	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
+		-- the house's refusal answers whichever press is waiting
+		if post then onPostEvent(event)
+		elseif buy then endBuy(false, ("The auction house refused %s x%d (its error %s)."):format(name(buy.id), buy.n, tostring(a))) end
+	elseif event == "AUCTION_HOUSE_AUCTION_CREATED" or event == "AUCTION_HOUSE_POST_ERROR" then
+		onPostEvent(event, a)
+	elseif event == "OWNED_AUCTIONS_UPDATED" then
+		onOwned()
+	elseif event == "AUCTION_CANCELED" then
+		onCancelled()
+	elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then
+		onExpired(a)
+	else
+		onBuyEvent(event, a, b)
+	end
+end)
+
+-- the controller keyboard's own quantity buy (Simple Controller: Keyboard, which
+-- needs nothing of ours) is recorded as any other
+if SimpleControllerKeyboard and SimpleControllerKeyboard.OnBought then
+	SimpleControllerKeyboard.OnBought(function(id, units, total) bought(id, units, total, true) end)
+end

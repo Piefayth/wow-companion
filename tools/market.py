@@ -8,6 +8,9 @@ every scan there and compares each house's last two:
                                                 last two scans, the top n by gold
   python -I tools/market.py gaps [n]            stackable goods that sold on both
                                                 faction houses at different prices
+  python -I tools/market.py dips [house] [gold]  stackable goods listed now well under
+                                                their 48 h floor, with buyers: what to
+                                                buy, the limit, where to relist
 
 Gone is sold or cancelled: a listing missing from the next scan whose
 time-left band says it could not have expired in between (the band's fewest
@@ -175,6 +178,134 @@ def gaps(n=20):
         print(f"   {names.get(item, item)}: Horde {hp:.2f} g x{hu}, Alliance {ap:.2f} g x{au} ({way})")
 
 
+DIP, RATE, MED_H, MIN_SEEN, PAIR_MAX = 0.2, 100, 48, 5, 12 * 3600
+CUT = {"Neutral": 0.15}
+
+
+def levels(rows):
+    """[(each copper, units)] cheapest first."""
+    d = defaultdict(int)
+    for n, buyout, _ in rows:
+        if n > 0 and buyout > 0:
+            d[round(buyout / n)] += n
+    return sorted(d.items())
+
+
+def buyers(a, b, item):
+    """The eligible units of item that left between a and b at or under the
+    cheapest unit still listed (a cheapest-first house sells the cheap ones first,
+    so a dearer unit gone was cancelled), less reposts; None when nothing of it
+    stayed to compare with."""
+    gap = b["taken"] - a["taken"]
+    still = Counter((n, bo) for n, bo, _ in b["items"].get(item, []) if n > 0 and bo > 0)
+    stayed, left = [], []
+    for n, bo, band in a["items"].get(item, []):
+        if n <= 0 or bo <= 0:
+            continue
+        if still[(n, bo)] > 0:
+            still[(n, bo)] -= 1
+            stayed.append(bo / n)
+        elif a["bands"].get(band - 1, 0) > gap:
+            left.append((bo / n, n))
+    if not stayed:
+        return None
+    s = min(stayed)
+    # a stack of the same count listed anew at another price is a repost, not a sale
+    # (the research's NR rule: it took the dip backtest from 32.1 g to 20.1 g)
+    new = Counter(n for (n, bo), c in still.items() for _ in range(c))
+    sold = 0
+    for each, n in sorted(left):
+        if new[n] > 0:
+            new[n] -= 1
+        elif each <= s + 0.5:
+            sold += n
+    return sold
+
+
+def dips(house="Horde", gold=None):
+    """The dip rule of the trading research (docs/research/research_notes/Auction
+    house trading playbook/backtests.md): the cheapest listing at least DIP under
+    the median floor of the scans in the MED_H hours before the newest (seen in
+    MIN_SEEN of them), and at least RATE units a day leaving at the floor over the
+    pairs of scans in those hours under PAIR_MAX apart (12 h of them at least).
+    Buy the units under the line, at most a quarter of a day's buyers; relist at
+    the median."""
+    names = item_names()
+    lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
+    if len(lst) < 2:
+        print(f"{house}: fewer than two scans archived")
+        return
+    now = lst[-1]
+    back = [s for s in lst[:-1] if now["taken"] - s["taken"] <= MED_H * 3600]
+    floors = defaultdict(list)
+    for s in back:
+        for item, rows in s["items"].items():
+            lv = levels(rows)
+            if lv:
+                floors[item].append(lv[0][0])
+    pairs = [(a, b) for a, b in zip(back, back[1:] + [now]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+    hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
+    import time
+    age = (time.time() - now["taken"]) / 3600
+    print(f"{house}: newest scan {age:.1f} h old; {len(back)} scans in the {MED_H} h before it, "
+          f"{len(pairs)} pairs covering {hours:.1f} h")
+    if hours < 12:
+        print("   under 12 h of scan pairs: no rate to trust; scan again under 2 h apart")
+        return
+    stack = {item for s in lst for item, rows in s["items"].items() if any(r[0] > 1 for r in rows)}
+    cut = CUT.get(house, 0.05)
+    found = []
+    for item, rows in now["items"].items():
+        if item not in stack or len(floors[item]) < MIN_SEEN:
+            continue
+        med = sorted(floors[item])[len(floors[item]) // 2]
+        lv = levels(rows)
+        if not lv or lv[0][0] > (1 - DIP) * med:
+            continue
+        rate = sum(buyers(a, b, item) or 0 for a, b in pairs) / hours * 24
+        if rate < RATE:
+            continue
+        line = int((1 - DIP) * med)
+        units, cost = 0, 0
+        for each, n in lv:
+            if each > line:
+                break
+            take = min(n, int(rate / 4) - units)
+            if take <= 0:
+                break
+            units, cost = units + take, cost + take * each
+        if units:
+            gain = units * int(med) * (1 - cut) - cost
+            # listed at or under the relist, beyond what is bought: sold first, or beside
+            # it (which of equal prices sells first is not measured yet)
+            ahead = sum(n for each, n in lv if each <= int(med)) - units
+            found.append((gain / cost, item, lv[0][0], med, rate, units, cost, line, int(med), gain, ahead))
+    found.sort(reverse=True)
+    left = gold * 1e4 if gold else None
+    print(f"   {len(found)} dips (floor {DIP:.0%}+ under its median, {RATE}+ a day buying); copper each:")
+    for edge, item, low, med, rate, units, cost, line, relist, gain, ahead in found:
+        if left is not None:
+            if left < low:
+                continue
+            fit = 0
+            spent = 0
+            for each, n in levels(now["items"][item]):
+                if each > line or fit >= units:
+                    break
+                take = min(n, units - fit, int((left - spent) // each))
+                if take <= 0:
+                    break
+                fit, spent = fit + take, spent + take * each
+            if not fit:
+                continue
+            units, cost, gain = fit, spent, fit * relist * (1 - cut) - spent
+            left -= spent
+        print(f"   {names.get(item, item)} ({item}): floor {low:.0f}, median {med:.0f} ({1 - low / med:.0%} under), "
+              f"{rate:.0f} a day; buy {units} for {cost:.0f} (limit {line} each), relist at {relist}: "
+              f"+{gain:.0f} after the {cut:.0%} cut; {ahead} listed at or under it ({ahead / rate:.1f} days of buyers)")
+    print("   before the deposit, which the house names per item at posting: lost if it does not sell")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args[:1] == ["sales"]:
@@ -184,5 +315,10 @@ if __name__ == "__main__":
         sales(word[0] if word else None, num[0] if num else 12)
     elif args[:1] == ["gaps"]:
         gaps(int(args[1]) if len(args) > 1 else 20)
+    elif args[:1] == ["dips"]:
+        rest = args[1:]
+        num = [float(x) for x in rest if x.replace(".", "", 1).isdigit()]
+        word = [x for x in rest if not x.replace(".", "", 1).isdigit()]
+        dips(word[0] if word else "Horde", num[0] if num else None)
     else:
         print(__doc__)

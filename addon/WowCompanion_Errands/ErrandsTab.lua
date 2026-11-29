@@ -366,8 +366,8 @@ WC.Companion.AddTab("Errands", function(p)
 			if e and e.press then
 				-- a buy the house has priced: the next press buys, at this price
 				local b = e.done.bought
-				local total = b and b.item and WCAHQuote and WCAHQuote(b.item, b.count)
-				for _, id in ipairs(b and b.items or {}) do total = total or (WCAHQuote and WCAHQuote(id, 1)) end
+				local total = b and b.item and WC.Trade.Quote(b.item, b.count)
+				for _, id in ipairs(b and b.items or {}) do total = total or WC.Trade.Quote(id, 1) end
 				if total then return ("Confirm: %s for %s"):format(e.press.label, GetMoneyString(total)) end
 				return e.press.label
 			end

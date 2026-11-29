@@ -1,6 +1,6 @@
 -- How long one post stays up. The settings page's length is the floor; a post
 -- goes longer only on high confidence, and never shorter:
--- - the player's own results: it expired twice at this length and never sold;
+-- - the trade record (WC.Trade.Failed): it expired twice at this length and never sold;
 -- - demand (WC.Market.Demand): at least MIN_SALES separate scans saw units leave
 --   at or under this price, over WC.Market.MIN_DAYS covered, the newest scan
 --   within MAX_AGE hours. The wait is the units to sell through (those ahead, then this post)
@@ -35,7 +35,7 @@ WC.AuctionLength = {
 		local length, why = floor, nil
 		local wanted, reason = byDemand(e)
 		if wanted and wanted > length then length, why = wanted, reason end
-		while length < 3 and WC.AuctionResults.Failed(e.id, length) do
+		while length < 3 and WC.Trade.Failed(e.id, length) do
 			length, why = length + 1, "expired twice at the shorter length"
 		end
 		if length > floor and depositOf then

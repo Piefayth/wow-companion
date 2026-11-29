@@ -15,13 +15,11 @@
 -- kind: never a copy while one is posted this visit or among the player's
 -- auctions the house has shown, so the copies do not undercut each other.
 --
--- One post at a time: the house answers each (created, or an error), and a
--- press before the answer would be dropped by its throttle, so it waits. What
--- is said is the house's answer, never the request.
+-- The post itself is WC.Trade.Post (Market's Trade.lua): one at a time, its
+-- deposit asked and said, and recorded.
 
 local E = WC.BagsEval
 local open = false
-local pending -- { at, key, id, link, q, p, length, deposit, commodity } while the house has not answered
 local failed = {} -- kind -> true: refused this visit, passed over
 local posted = {} -- kind -> true: a non-commodity listed this visit
 
@@ -29,47 +27,24 @@ local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, m
 WC.AuctionMoney = money
 
 local events = CreateFrame("Frame")
-for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_AUCTION_CREATED",
-	"AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_POST_ERROR" }) do
-	events:RegisterEvent(e)
-end
-events:SetScript("OnEvent", function(_, event, auctionID)
-	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
-		open = event == "AUCTION_HOUSE_SHOW"
-		E.house = open and WC.House.Here() or nil
-		pending = nil
-		wipe(failed)
-		wipe(posted)
-		WC.Send("AUCTION_PLAN_CHANGED")
-		return
-	end
-	local post = pending
-	if not post then return end
-	pending = nil
-	if event == "AUCTION_HOUSE_AUCTION_CREATED" then
-		if not post.commodity then posted[post.key] = true end
-		WC.Send("AUCTION_POSTED", auctionID, post.id, post.length)
-		WC.Say(("Posted %s x%d at %s each for %s (deposit %s)."):format(post.link, post.q, money(post.p),
-			WC.AuctionLength.Names()[post.length], money(post.deposit)))
-	else
-		failed[post.key] = true
-		WC.Say(("The auction house refused %s; skipped."):format(post.link))
-	end
+events:RegisterEvent("AUCTION_HOUSE_SHOW")
+events:RegisterEvent("AUCTION_HOUSE_CLOSED")
+events:SetScript("OnEvent", function(_, event)
+	open = event == "AUCTION_HOUSE_SHOW"
+	E.house = open and WC.House.Here() or nil
+	wipe(failed)
+	wipe(posted)
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
 -- non-commodities already up: this visit's posts and the player's active
--- auctions as the house last sent them (it does when its Auctions tab opens);
--- one whose link the house has not sent yet holds back every version, by item ID
+-- auctions as the house last sent them; one whose link the house has not sent
+-- yet holds back every version, by item ID
 local function listed(price)
 	local up = CopyTable(posted)
 	if not open then return up end
-	local ok, n = pcall(C_AuctionHouse.GetNumOwnedAuctions)
-	for k = 1, ok and n or 0 do
-		local got, a = pcall(C_AuctionHouse.GetOwnedAuctionInfo, k)
-		if got and a and a.status == Enum.AuctionStatus.Active then
-			up[a.itemLink and price.kind(a.itemLink) or a.itemKey.itemID] = true
-		end
+	for _, a in ipairs(WC.Trade.Listings()) do
+		if a.status == "active" then up[a.link and price.kind(a.link) or a.id] = true end
 	end
 	return up
 end
@@ -165,11 +140,6 @@ end
 
 function WCAuctionPost(key)
 	if not open then return WC.Say("Open the auction house first.") end
-	if pending and GetTime() - pending.at > 5 then
-		WC.Say(("No answer for %s; check your auctions."):format(pending.link))
-		pending = nil
-	end
-	if pending then return WC.Say(("Still posting %s: press again in a moment."):format(pending.link)) end
 	local plan, why = WC.AuctionPlan()
 	if why then return WC.Say(why) end
 	local e
@@ -178,21 +148,11 @@ function WCAuctionPost(key)
 	end
 	if not e then return WC.Say(key == nil and "Nothing left worth posting." or "That item is no longer in your bags.") end
 	if e.blocked then return WC.Say(("%s: %s."):format(e.link, e.blocked)) end
-	local loc = ItemLocation:CreateFromBagAndSlot(e.bag, e.slot)
-	local warn
-	if e.commodity then
-		warn = C_AuctionHouse.PostCommodity(loc, e.length, e.q, e.p)
-	else
-		-- the buyout is per unit (Blizzard's total: quantity * buyout)
-		warn = C_AuctionHouse.PostItem(loc, e.length, e.q, nil, e.p)
-	end
-	if warn then
-		failed[e.key] = true
+	WC.Trade.Post(e.bag, e.slot, e.q, e.p, e.length, function(ok)
+		if ok and not e.commodity then posted[e.key] = true end
+		if not ok then failed[e.key] = true end
 		WC.Send("AUCTION_PLAN_CHANGED")
-		return WC.Say(("%s needs the game's price warning confirmed: post it by hand."):format(e.link))
-	end
-	pending = { at = GetTime(), key = e.key, id = e.id, link = e.link, q = e.q, p = e.p, length = e.length,
-		deposit = e.deposit, commodity = e.commodity }
+	end)
 end
 
 -- the player's terms, on the settings page

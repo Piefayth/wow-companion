@@ -327,12 +327,20 @@ Other game facts already worked out:
   `C_AuctionHouse.SendBrowseQuery` instead. Never use the auction house's favorites,
   for anything (the player banned it, 2026-11-20).
   `WCAHResults()` returns the last search's rows (name, item key, count, price).
-  Buying at the auction house: a press, `times` 2, `/run WCAHBuy(itemID, quantity)`:
-  the first press shows the price, the second buys. A commodity (leather, cloth,
-  herbs) takes any quantity (Blizzard's quantity box needs typing); any other item
-  (gear, revealed writs) is one listing, quantity 1, its cheapest buyout.
+  **Trading at the auction house is Market's Trade.lua (`WC.Trade`), one buy, post,
+  cancel and mail collect, each recorded** (`WC.Trade.Text()` through the strip: gold,
+  the listings, the record). Buying: a press, `/run WCAHBuy(itemID, quantity, limit)`:
+  with `limit` (copper each) one press, bought only if the house's price is within it,
+  else nothing and why; without, `times` 2, the first press shows the price, the second
+  buys. A commodity (leather, cloth, herbs) takes any quantity; any other item (gear,
+  revealed writs) is one listing, quantity 1, its cheapest buyout (refused over `limit`).
   One of each of several items (a quest's pages): a press, `times` 0,
   `/run WCAHBuyEach({id, ...})`: each press prices the next one not owned, the next buys it.
+  Posting one item: `/run WCAHPost(itemID, units, each, length)` (length 1..3, 2 h/8 h/24 h;
+  its deposit is asked of the house and said: it differs per item); cancelling:
+  `/run WCAHCancel(auctionID)` (ids in the listings); at a mailbox, `/run WCMailCollect()`
+  takes every auction invoice's money and items and the returned posts. Trading a fund
+  for the player: read `agent/trading.md` first.
   Auctioning the bags: `WCAuctionPost()` (addon/WowCompanion_Bags/AuctionPost.lua),
   one item per press at the auction house, at the price scan's price for the length set:
   exactly what the bags' verdict puts in Auction (`WC.BagsEval.Verdict(bag, slot)
@@ -356,7 +364,7 @@ Other game facts already worked out:
   gone, what the player's characters bought or cancelled left out), per day; a day of listings covered at least, so a quick rescan adds nothing); one good only at a spike is listed apart. Each shows its price chart
   (`WC.PriceChart`, real time, step line, its tools in a column; from
   `WC.Market.Series(house, id)` and `Times(house)`), as does anything in the bags
-  with history. Its Buy press is `WCPriceBuy()` (PricesTab.lua), commodities only. Point the player there for arbitrage checks.
+  with history. Its Buy press is `WCPriceBuy()` (PricesTab.lua), commodities only, never over the deal's limit. Point the player there for arbitrage checks.
   Locking an item against sale on their word: `SimpleControllerBags.Lock.Toggle(bag, slot)` (SimpleController_Bags/Lock.lua: that one item, by its GUID; `.At(bag, slot)`; the player's own way is Lock in the item's triangle menu in the bags). Putting an item
   in a section on the player's word: `WC.BagsEval.Mark(itemID, 'sell')` (any section
   key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
@@ -439,7 +447,7 @@ empty: say so and ask them to shift into that form once.
   announce with `WC.Send('MESSAGE', ...)`; keep settings in `WC.Settings('Name',
   defaults)`; defer protected work with `WC.AfterCombat(fn)`. Call our helpers
   through `WC.Board.Post`, `WC.Chat.Line`, `WC.Pins`, `WC.Strip`, `WC.Style`.
-  Messages sent today: BAGS_FULL, MARKET_SCAN (a replicate scan saved), AUCTION_POSTED (auctionID, itemID, length), AH_BOUGHT (itemID, quantity: any of our buy presses, a commodity or not; the game's COMMODITY_PURCHASED never fires here). Reuse frames by
+  Messages sent today: BAGS_FULL, MARKET_SCAN (a replicate scan saved), AUCTION_POSTED (auctionID, itemID, length), AH_BOUGHT (itemID, quantity: any purchase the trade record saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here). Reuse frames by
   global name in Enable (frames cannot be destroyed). `WC.List()` lists modules.
 
 Writing Lua. The client is 1.60.1 but its API is retail 11.x: C_Spell.GetSpellInfo,

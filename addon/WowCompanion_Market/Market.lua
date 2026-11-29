@@ -26,11 +26,8 @@
 -- in time: an item's days covered are the time between neighbouring scans that
 -- both found it listed, so a quick rescan adds almost none, and its normal price
 -- weighs each low by how long it held.
--- WowCompanionMarketDB.bought[house][itemID]: the player's purchases since that
--- house's last scan, { units = commodity units (the house sells the cheapest
--- first), buyouts = { [a listing's buyout] = how many } }.
--- WowCompanionMarketDB.cancelled[house][itemID]: the player's cancels since that
--- house's last scan, { [price each] = units }.
+-- The player's own purchases and cancels come from the trade record (Trade.lua,
+-- WC.Trade.Mine), every character's, between the two scans.
 
 WC.Saved("WowCompanion_Market", "WowCompanionMarketDB")
 
@@ -144,10 +141,7 @@ local function record(scan, prev, done)
 	db.history = db.history or {}
 	local h = db.history[scan.house] or { times = {}, items = {} }
 	db.history[scan.house] = h
-	local mine = db.bought and db.bought[scan.house] or {}
-	if db.bought then db.bought[scan.house] = nil end
-	local cancels = db.cancelled and db.cancelled[scan.house] or {}
-	if db.cancelled then db.cancelled[scan.house] = nil end
+	local mine, cancels = WC.Trade.Mine(scan.house, prev and prev.taken or scan.taken, scan.taken)
 	h.times[#h.times + 1] = scan.taken
 	local ids, seen = {}, {}
 	for _, from in ipairs({ scan.items, prev and prev.items or {}, h.items }) do
@@ -215,66 +209,15 @@ local function read(scan, from, total)
 	end
 end
 
--- the player's purchases and cancels: commodities from our buy presses'
--- AH_BOUGHT (the game's COMMODITY_PURCHASED never fires on this client),
--- the rest from the game's events; a hook on C_AuctionHouse's own functions had
--- the server refuse an addon's purchase ("internal auction error", 2026-11-25)
-local function boughtOf(id)
-	if not house then return nil end
-	local db = WowCompanionMarketDB
-	db.bought = db.bought or {}
-	db.bought[house] = db.bought[house] or {}
-	db.bought[house][id] = db.bought[house][id] or { units = 0, buyouts = {} }
-	return db.bought[house][id]
-end
--- listings seen with a buyout, and the player's own (an owned auction's buyout is
--- per unit, as Auctionator's cancelling tab reads it), by auction, until the house closes
-local listed, owned = {}, {}
-
 local f = CreateFrame("Frame")
-f:RegisterEvent("AUCTION_CANCELED")
 f:RegisterEvent("AUCTION_HOUSE_SHOW")
 f:RegisterEvent("AUCTION_HOUSE_CLOSED")
 f:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-f:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
-f:RegisterEvent("OWNED_AUCTIONS_UPDATED")
-f:RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED")
-f:SetScript("OnEvent", function(_, event, auctionID)
-	if event == "ITEM_SEARCH_RESULTS_UPDATED" then
-		local key = auctionID -- an item key here
-		for i = 1, C_AuctionHouse.GetNumItemSearchResults(key) do
-			local r = C_AuctionHouse.GetItemSearchResultInfo(key, i)
-			if r and r.buyoutAmount then listed[r.auctionID] = { id = key.itemID, buyout = r.buyoutAmount } end
-		end
-	elseif event == "OWNED_AUCTIONS_UPDATED" then
-		for i = 1, C_AuctionHouse.GetNumOwnedAuctions() do
-			local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
-			if a and a.buyoutAmount then
-				owned[a.auctionID] = { id = a.itemKey.itemID, each = a.buyoutAmount, units = a.quantity }
-			end
-		end
-	elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" and listed[auctionID] then
-		local p = listed[auctionID]
-		listed[auctionID] = nil
-		local b = boughtOf(p.id)
-		if b then b.buyouts[p.buyout] = (b.buyouts[p.buyout] or 0) + 1 end
-	elseif event == "AUCTION_CANCELED" and owned[auctionID] then
-		local c = owned[auctionID]
-		owned[auctionID] = nil
-		if house then
-			local db = WowCompanionMarketDB
-			db.cancelled = db.cancelled or {}
-			db.cancelled[house] = db.cancelled[house] or {}
-			db.cancelled[house][c.id] = db.cancelled[house][c.id] or {}
-			local at = db.cancelled[house][c.id]
-			at[c.each] = (at[c.each] or 0) + c.units
-		end
-	elseif event == "AUCTION_HOUSE_SHOW" then
+f:SetScript("OnEvent", function(_, event)
+	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		house = nil
-		wipe(listed)
-		wipe(owned)
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
 		local total = C_AuctionHouse.GetNumReplicateItems()
 		if not total or total < 1 then return end
@@ -391,10 +334,3 @@ WC.Market = {
 	end,
 }
 
-local Bought = WC.Module("MarketBought")
-function Bought:Enable()
-	self:On("AH_BOUGHT", function(id, n)
-		local b = boughtOf(id)
-		if b then b.units = b.units + n end
-	end)
-end

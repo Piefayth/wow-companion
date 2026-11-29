@@ -369,52 +369,11 @@ local function check()
 end
 
 -- The press on Buy: the chosen deal's next tier, at the house it is listed
--- at, one press a tier. A commodity (the house's own word, its item key) is
--- bought cheapest first, so asking for a tier's count buys that tier: the
--- press asks the house's price (StartCommoditiesPurchase, the press's own),
--- and when the price comes it is bought only if each is still within the
--- deal's limit, as the tab showed; dearer, nothing is bought and it says why.
--- Then the next tier is shown for the next press. Anything else needs its
--- listing found by a search, which our code never sends (AuctionSearch.lua).
-local buying -- { e, tier } while the house is pricing or buying a tier
-local function tierDone(e, said)
-	buying = nil
-	if said then WC.Say(said) end
-	e.tier = e.tier + 1
-	draw()
-end
-local events = CreateFrame("Frame")
-for _, ev in ipairs({ "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED",
-	"COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_CLOSED" }) do
-	events:RegisterEvent(ev)
-end
-events:SetScript("OnEvent", function(_, ev, _, paid)
-	if not buying then return end
-	local e, t = buying.e, buying.tier
-	local name = e.link or e.name or ("item " .. e.id)
-	if ev == "AUCTION_HOUSE_CLOSED" then
-		buying = nil
-		draw()
-	elseif ev == "COMMODITY_PRICE_UPDATED" and not buying.asked then
-		buying.asked = true
-		if paid / t.n <= e.limit then
-			C_AuctionHouse.ConfirmCommoditiesPurchase(e.id, t.n)
-			buying.total = paid
-		else
-			C_AuctionHouse.CancelCommoditiesPurchase()
-			tierDone(e, ("%s x%d now costs %s (%s each): no longer a deal, not bought."):format(
-				name, t.n, money(paid), money(paid / t.n)))
-		end
-	elseif ev == "COMMODITY_PRICE_UNAVAILABLE" then
-		tierDone(e, ("%s x%d: not that many listed any more, not bought."):format(name, t.n))
-	elseif ev == "COMMODITY_PURCHASE_SUCCEEDED" then
-		WC.Send("AH_BOUGHT", e.id, t.n)
-		tierDone(e, ("Bought %s x%d for %s; it comes by mail."):format(name, t.n, money(buying.total or 0)))
-	elseif ev == "COMMODITY_PURCHASE_FAILED" then
-		tierDone(e, ("Buying %s x%d failed; skipped."):format(name, t.n))
-	end
-end)
-
+-- at, one press a tier. A commodity is bought cheapest first, so asking for a
+-- tier's count buys that tier, only while each is within the deal's limit
+-- (WC.Trade.Buy); dearer, nothing is bought and it says why. Then the next tier
+-- is shown for the next press.
+local buying -- the deal whose tier the house is pricing or buying
 function WCPriceBuy()
 	local e = chosen and byKey[chosen]
 	if not (e and e.tiers) then WC.Say("Pick a deal in the Prices tab first.") return end
@@ -438,8 +397,12 @@ function WCPriceBuy()
 		WC.Say(("%s is not a commodity: Buy cannot buy it yet."):format(e.link or e.name or e.id))
 		return
 	end
-	buying = { e = e, tier = t }
-	C_AuctionHouse.StartCommoditiesPurchase(e.id, t.n)
+	-- the house's answer ends the tier; its closing leaves the tier for the next visit
+	buying = WC.Trade.Buy(e.id, t.n, e.limit, function(ok)
+		buying = nil
+		if ok ~= nil then e.tier = e.tier + 1 end
+		draw()
+	end) and e
 	draw()
 end
 
@@ -528,7 +491,7 @@ local function ago(taken)
 end
 local function nextTier(e)
 	local t = e.tiers[e.tier]
-	if t and buying and buying.e == e then
+	if t and buying == e then
 		return S.WHITE .. ("Buying %d at %s each..."):format(t.n, money(t.each)) .. "|r"
 	elseif t then
 		return S.WHITE .. ("%d at %s each"):format(t.n, money(t.each)) .. "|r"

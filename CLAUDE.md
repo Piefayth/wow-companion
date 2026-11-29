@@ -233,14 +233,17 @@ extras a player may use, never required (the player, 2026-11-11).
     (`SimpleControllerBags.ConfirmDestroy`, Destroy the player's press), `LootReturn.lua` (focus back to
     the bags after a container's loot). Saved: `SimpleControllerBagsDB`.
   - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Simple
-    Controller: Bags: `BagsEvaluate.lua` a verdict per item, given as its sections,
-    `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` the plan and
-    the post, `AuctionTab.lua` its tab in the Companion window),
+    Controller: Bags and Market: `BagsEvaluate.lua` a verdict per item, given as its sections,
+    `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` what to post (posted through
+    `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
     `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
     (live interface fonts, `Fonts/`),     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Buffs` (watched buffs per character, the glow), `WowCompanion_Alts`
-    (every character's bags, bank, mail and gold, `WC.Alts.Count`; item tooltips). And
-    `WowCompanion_Errands` (needs the Agent: agents add errands).
+    (every character's bags, bank, mail and gold, `WC.Alts.Count`; item tooltips),
+    `WowCompanion_Market` (needs Alts: `Market.lua` every replicate scan and the price
+    history, `Remind.lua` the scan errands, `Trade.lua` trading: the one buy, post, cancel
+    and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md).
+    And `WowCompanion_Errands` (needs the Agent and Market: agents add errands).
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
