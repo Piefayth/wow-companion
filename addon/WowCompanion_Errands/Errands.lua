@@ -50,6 +50,7 @@
 --   known = { spell = id }                    that spell or recipe known (a pattern learned: the item is gone)
 --   scanned = { house = "Horde"|"Alliance"|"Neutral", after = time() }  a replicate scan of that house
 --                                             saved after that time, by any character (WowCompanion_Market's scans)
+--   currency = { id = currencyID, count = n }  that much held (Merchant's Favor, 3402, after a hand-in)
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
 -- (under the board), ErrandsTab.lua (the tab, and the press).
 WC.Errands = WC.Errands or {}
