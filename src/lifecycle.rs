@@ -42,6 +42,14 @@ pub(crate) fn running() -> bool {
     platform::lock_exists(platform::COMPANION_LOCK)
 }
 
+/// Whether a companion serves this folder: the one its pid file names is alive.
+/// A process given another folder (an eval's snapshot, src/requests.rs think)
+/// finds none there, so what it asks of the game fails at once.
+pub(crate) fn serves_here() -> bool {
+    let pid = pid_file().and_then(fs::read_to_string).ok().and_then(|text| text.trim().parse::<u32>().ok());
+    running() && pid.and_then(platform::Process::open).is_some_and(|process| process.running())
+}
+
 /// Before `run` does anything: refuse when a companion already runs.
 pub(crate) fn refuse_second() -> io::Result<()> {
     // the copy restart starts is meant to overlap the one it replaces

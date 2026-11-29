@@ -205,21 +205,21 @@ extras a player may use, never required (the player, 2026-11-11).
     `SimpleControllerWheelsDB`, per character.
   - `SimpleController_Keyboard`, an addon of the suite (needs the core, for its notices): the controller
     keyboard over any focused text box, chat and fights included, opened by its key
-    in Keybindings (read from the pad's state: a focused box swallows the binding).
+    in Keybindings (read from the pad's state: a focused box swallows the binding; with no box focused the key is Blizzard's Open Chat, a non-priority override, and the chat box then opens the keyboard).
     The box keeps its focus; a plain catcher frame takes the pad's buttons while it
     is open, by the box (under it, or over where there is no room). Never writes into
     a box Blizzard forbids or locks against addon text; two auction boxes it does the
     job of, the words on a strip of its own: the search (straight to
     `C_AuctionHouse.SendBrowseQuery`) and a commodity's buy quantity (Done prices that
-    many, Done again buys). R2 held shows its eight shortcuts as the pad's two diamonds
-    (a panel under the keys says so; R3 is Symbols), each a flyout (`Links.lua`; the word being written narrows it, the most
+    many, Done again buys). Each trigger held shows its shortcuts as the pad's two diamonds
+    (a panel under the keys says so; L3 is Shift, R3 Symbols), each a flyout (`Links.lua`; the word being written narrows it, the most
     picked first, `SimpleControllerKeyboardDB.picks`): links seen in chat (`ChatLinks.lua`,
     kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read),
     what is worn and carried, quests, professions, who is online (`People.lua`,
     `SimpleControllerKeyboard.People()`, which Link's whispers read), the player's
-    most-said lines (`Phrases.lua`), and for chat its channels and commands (a pick goes
+    phrases and recent lines (`Phrases.lua`; a pick of one, or of an emote, closes the keyboard so cross sends it), and for chat its channels, commands and emotes (L2: channels, emotes, recent; a pick goes
     at the line's start, which the box takes as its channel); over the keys, two
-    suggestions for the word being written, on R1 and L1 (`Words.lua`: names online, then
+    suggestions for the word being written, on L1 and R1 (`Words.lua`: names online, then
     words counted from chat, the player's own weighed more). `SimpleControllerKeyboard.Toggle`
     / `.Search` for other addons.
   - `SimpleController_Bags`, an addon of the suite (needs the core, for its notices
@@ -296,7 +296,7 @@ Tests: `cargo test --workspace`.
 - `wow-companion doctor <AddOns>` checks the whole chain in seconds: game,
   companion, restart, agent, slots, bells, heartbeat, mic. Run it first when
   something seems broken.
-- Also: `install <AddOns>`, `tell <conversation> <text>`, `think <AddOns> <text>` (the agent's
+- Also: `install <AddOns>`, `tell <conversation> <text>`, `think <AddOns> <text> [keep]` (the agent's
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
@@ -414,11 +414,13 @@ goes to a detached process.
 
 - **Never write Lua state into Blizzard's frames (fields, scripts, functions),
   open their windows from code, or replace their globals.** That taints them, and
-  the gamepad UI's `SetPreferredGamepadInteractTarget` then fails: the A and B
-  buttons stop working. Chat text goes only into a box the player opened. Our
+  Blizzard's controller state (the focus manager, the binding stack) then holds a
+  value of ours and its protected calls are refused until a reload
+  (`SetPreferredGamepadInteractTarget`, the focus switch; modules/TaintWatch.lua
+  names the state and the stack the moment it turns). Chat text goes only into a box the player opened. Our
   frames are fine. **Their art is not state**: `SetAtlas`/`SetTexture` on their
   textures changes no Lua value (the controller pointer's texture swapped from
-  agent code, 2026-11-12: no taint, A and B fine); Blizzard may set it back, so
+  agent code, 2026-11-12: no taint); Blizzard may set it back, so
   re-apply from a `hooksecurefunc` post-hook.
 - **Our keys are addon keybindings in WoW's own Keybindings screen** (a
   Bindings.xml per owning addon, category "WoW Companion"), never slash commands
@@ -493,7 +495,7 @@ refused, so circle is bound the same way (measured 2026-11-27).
   drop it from the focus cycle with `GamepadMode.FrameControlsManager:FrameHidden`,
   the one manager call Blizzard wraps for insecure callers. Wrapped is not always
   clean: taking the spellbook's focus that way from our editor ran its binding
-  update into `SetPreferredGamepadInteractTarget` tainted, A and B blocked (taint.log,
+  update into `SetPreferredGamepadInteractTarget` tainted, refused (taint.log,
   2026-11-24); when only the controller's pointer must not show, hide
   `SmartNavigation.Pointer` with an alpha animation of ours instead. Calling their
   `CloseAllBags` from our code, by contrast, tainted the next focus switch.

@@ -1,0 +1,216 @@
+"""The agents' evals: real requests run against a frozen copy of the game's data,
+each answer checked by code (docs/research/reports/Agent harness context engineering.md).
+
+    python -I tools/eval.py capture <fixture>       freeze the game's data now as <fixture>
+    python -I tools/eval.py run [case ...] [--runs N] [--jobs N] [--at REV]
+                                                    run the cases (all by default), N times each
+
+A case is evals/cases/<name>.json:
+    {"request": "what the player said", "fixture": "<fixture>", "why": "the failure it is from",
+     "checks": [{"say_has": "regex"}, {"say_lacks": "regex"}, {"lua_has": "regex"}, {"lua_lacks": "regex"},
+                {"tool_used": "regex"}, {"tool_unused": "regex"}, {"used_before_say": "regex"}]}
+`tool_*` match each tool call as "<Name> <its input as JSON>"; regexes are case-insensitive.
+A case passes a run only if every check holds, and passes only if every run passed (pass^N):
+an agent right three times in four is wrong in a row of three more often than not.
+
+Each run is the production agent (`wow-companion think`, the same flags as play) in a copy of
+the repo at REV (default HEAD; `git worktree`, evals/ removed so no agent reads the checks), with
+LOCALAPPDATA a folder of its own: the fixture's scan archive, no companion, so nothing reaches the
+game (strip asks fail at once, src/strip.rs). Edits an agent makes land in that copy and go with it.
+A fixture lives in %LOCALAPPDATA%\\wow-companion\\evals\\fixtures\\<name>: the client's WTF and
+Logs copied, its AddOns folder linked (read only by the agent), the scans hard-linked.
+Results go to evals/results/<when>-<rev>.json, committed: each later change is read against them.
+"""
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CASES = os.path.join(REPO, "evals", "cases")
+RESULTS = os.path.join(REPO, "evals", "results")
+HOME = os.path.join(os.environ["LOCALAPPDATA"], "wow-companion")
+FIXTURES = os.path.join(HOME, "evals", "fixtures")
+EXE = os.path.join(REPO, "target", "debug", "wow-companion.exe")
+NO_WINDOW = 0x08000000
+
+
+def settings_addons():
+    text = open(os.path.join(HOME, "settings.toml"), encoding="utf-8").read()
+    return re.search(r'^addons\s*=\s*"(.*)"', text, re.M).group(1).replace("\\\\", "\\")
+
+
+def capture(name):
+    addons = settings_addons()
+    client = os.path.dirname(os.path.dirname(addons))
+    out = os.path.join(FIXTURES, name)
+    if os.path.exists(out):
+        sys.exit(f"{out} exists: a fixture is never overwritten (cases are read against it)")
+    os.makedirs(os.path.join(out, "client", "Interface"))
+    shutil.copytree(os.path.join(client, "WTF", "Account"), os.path.join(out, "client", "WTF", "Account"))
+    os.makedirs(os.path.join(out, "client", "Logs"))
+    log = os.path.join(client, "Logs", "General.log")
+    if os.path.exists(log):
+        shutil.copy2(log, os.path.join(out, "client", "Logs"))
+    subprocess.run(["cmd", "/c", "mklink", "/J", os.path.join(out, "client", "Interface", "AddOns"), addons],
+                   check=True, capture_output=True, creationflags=NO_WINDOW)
+    os.makedirs(os.path.join(out, "market"))
+    for f in os.listdir(os.path.join(HOME, "market")):
+        os.link(os.path.join(HOME, "market", f), os.path.join(out, "market", f))
+    for f in ("addons.json",):
+        if os.path.exists(os.path.join(HOME, f)):
+            shutil.copy2(os.path.join(HOME, f), out)
+    print(f"captured {out}")
+
+
+def worktree(rev):
+    root = tempfile.mkdtemp(prefix="wc-eval-")
+    tree = os.path.join(root, "repo")
+    subprocess.run(["git", "-C", REPO, "worktree", "add", "--detach", tree, rev], check=True, capture_output=True)
+    shutil.rmtree(os.path.join(tree, "evals"), ignore_errors=True)
+    return root, tree
+
+
+def local_for(root, fixture, label):
+    """A LOCALAPPDATA of the run's own: the fixture's scans and files, no companion."""
+    local = os.path.join(root, label)
+    home = os.path.join(local, "wow-companion")
+    os.makedirs(os.path.join(home, "market"))
+    src = os.path.join(FIXTURES, fixture)
+    for f in os.listdir(os.path.join(src, "market")):
+        os.link(os.path.join(src, "market", f), os.path.join(home, "market", f))
+    for f in os.listdir(src):
+        if os.path.isfile(os.path.join(src, f)):
+            shutil.copy2(os.path.join(src, f), home)
+    return local
+
+
+def tool_calls(keep):
+    calls = []
+    for name in sorted(os.listdir(keep)):
+        if not name.endswith(".jsonl"):
+            continue
+        for line in open(os.path.join(keep, name), encoding="utf-8", errors="replace"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") == "assistant":
+                if not any(isinstance(c, tuple) and c[0] == "first" for c in calls):
+                    calls.append(("first", event.get("message", {}).get("usage", {})))
+                for part in event.get("message", {}).get("content", []):
+                    if part.get("type") == "tool_use" and part.get("name") != "StructuredOutput":
+                        calls.append(f"{part.get('name')} {json.dumps(part.get('input'), ensure_ascii=False)}")
+            elif event.get("type") == "result":
+                calls.append(("result", event))
+    return calls
+
+
+def grade(checks, answer, calls):
+    say, lua = answer.get("say") or "", answer.get("lua") or ""
+    tools = [c for c in calls if isinstance(c, str)]
+    failed = []
+    for check in checks:
+        (kind, pattern), = check.items()
+        hit = lambda text: re.search(pattern, text, re.I | re.S) is not None
+        ok = {
+            "say_has": lambda: hit(say), "say_lacks": lambda: not hit(say),
+            "lua_has": lambda: hit(lua), "lua_lacks": lambda: not hit(lua),
+            "tool_used": lambda: any(map(hit, tools)), "tool_unused": lambda: not any(map(hit, tools)),
+            # the agent's answer is its last act, so any call matching came before it
+            "used_before_say": lambda: any(map(hit, tools)),
+        }[kind]()
+        if not ok:
+            failed.append(check)
+    return failed
+
+
+def one(case, n, root, tree, addons_of):
+    label = f"{case['name']}-{n}"
+    local = local_for(root, case["fixture"], label)
+    keep = os.path.join(root, "keep", label)
+    env = dict(os.environ, LOCALAPPDATA=local, WOW_COMPANION_SOURCE_EXE=os.path.join(tree, "wow-companion.exe"))
+    started = time.time()
+    proc = subprocess.run([EXE, "think", addons_of(case["fixture"]), case["request"], keep], env=env,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    seconds = time.time() - started
+    try:
+        answer = json.load(open(os.path.join(keep, "answer.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"run": n, "passed": False, "error": (proc.stderr or proc.stdout)[-800:], "seconds": round(seconds)}
+    calls = tool_calls(keep)
+    result = next((c[1] for c in calls if isinstance(c, tuple) and c[0] == "result"), {})
+    failed = grade(case["checks"], answer, calls)
+    # what the first turn starts with: the rules, files and tools every request carries
+    usage = next((c[1] for c in calls if isinstance(c, tuple) and c[0] == "first"), {})
+    return {"run": n, "passed": not failed, "failed": failed, "say": answer.get("say", "")[:600],
+            "tools": [c[:200] for c in calls if isinstance(c, str)], "seconds": round(seconds),
+            "turns": result.get("num_turns"),
+            "prefix_tokens": (usage.get("input_tokens") or 0) + (usage.get("cache_read_input_tokens") or 0)
+            + (usage.get("cache_creation_input_tokens") or 0),
+            "context": answer.get("tokens"), "keep": keep}
+
+
+def run(names, runs, jobs, rev):
+    cases = []
+    for f in sorted(os.listdir(CASES)):
+        if f.endswith(".json") and (not names or f[:-5] in names):
+            case = json.load(open(os.path.join(CASES, f), encoding="utf-8"))
+            case["name"] = f[:-5]
+            cases.append(case)
+    if not cases:
+        sys.exit("no cases")
+    sha = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", rev], capture_output=True, text=True).stdout.strip()
+    root, tree = worktree(rev)
+    addons_of = lambda fixture: os.path.join(FIXTURES, fixture, "client", "Interface", "AddOns")
+    print(f"{len(cases)} cases x {runs} at {sha}, {jobs} at once, in {root}", flush=True)
+    out = {c["name"]: [] for c in cases}
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        futures = {pool.submit(one, c, n, root, tree, addons_of): c["name"] for c in cases for n in range(1, runs + 1)}
+        for future in concurrent.futures.as_completed(futures):
+            name = futures[future]
+            r = future.result()
+            out[name].append(r)
+            print(f"  {name} run {r['run']}: {'pass' if r['passed'] else 'FAIL'} ({r['seconds']} s)", flush=True)
+    subprocess.run(["git", "-C", REPO, "worktree", "remove", "--force", tree], capture_output=True)
+    summary = {name: {"passed": all(r["passed"] for r in rs), "runs_passed": sum(r["passed"] for r in rs),
+                      "runs": len(rs), "runs_detail": sorted(rs, key=lambda r: r["run"])} for name, rs in out.items()}
+    record = {"rev": sha, "when": time.strftime("%Y-%m-%d %H:%M"), "runs": runs, "cases": summary}
+    os.makedirs(RESULTS, exist_ok=True)
+    path = os.path.join(RESULTS, f"{time.strftime('%Y%m%d-%H%M')}-{sha}.json")
+    json.dump(record, open(path, "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    print()
+    for name, s in summary.items():
+        tokens = [r.get("prefix_tokens") for r in s["runs_detail"] if r.get("prefix_tokens")]
+        print(f"{'pass' if s['passed'] else 'FAIL'}  {s['runs_passed']}/{s['runs']}  {name}"
+              + (f"  (~{min(tokens)} tokens in)" if tokens else ""))
+    print(f"\n{sum(s['passed'] for s in summary.values())}/{len(summary)} cases pass^{runs}; {path}")
+    print(f"each run's stream is kept in {root}\\keep")
+
+
+def main(argv):
+    if argv[:1] == ["capture"] and len(argv) == 2:
+        return capture(argv[1])
+    if argv[:1] == ["run"]:
+        args, names, runs, jobs, rev = argv[1:], [], 3, 3, "HEAD"
+        while args:
+            a = args.pop(0)
+            if a == "--runs":
+                runs = int(args.pop(0))
+            elif a == "--jobs":
+                jobs = int(args.pop(0))
+            elif a == "--at":
+                rev = args.pop(0)
+            else:
+                names.append(a)
+        return run(names, runs, jobs, rev)
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

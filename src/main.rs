@@ -122,7 +122,8 @@ fn main() {
         [command, slot, words @ ..] if command == "tell" && !words.is_empty() => tell(slot, &words.join(" ")),
         // the agent's answer, printed and never delivered: for trying the agent
         // without a game to send into
-        [command, addons, spoken] if command == "think" => think(Path::new(addons), spoken),
+        [command, addons, spoken] if command == "think" => think(Path::new(addons), spoken, None),
+        [command, addons, spoken, keep] if command == "think" => think(Path::new(addons), spoken, Some(Path::new(keep))),
         // everything from this PC's settings file (the setup window writes it)
         [command] if command == "run" => {
             let settings = Settings::load();
@@ -206,7 +207,7 @@ fn main() {
             eprintln!("  run <AddOns> <model> [options]   the whole thing");
             eprintln!("  start                            wake with WoW, hidden, with a tray icon");
             eprintln!("  stop                             end the companion (and the watcher) cleanly");
-            eprintln!("  think <AddOns> <text>            the agent's answer, sent nowhere");
+            eprintln!("  think <AddOns> <text> [keep]     the agent's answer, sent nowhere (keep: a folder for its stream and answer.json)");
             eprintln!("  context <AddOns> <out>           bars, bindings, macros, spellbook");
             eprintln!("  context <AddOns>                 what the agent and Whisper are given");
             eprintln!("    options: talk=<byte:mask PADNAME> mic=<name> cue=<name> volume=<0..1>");

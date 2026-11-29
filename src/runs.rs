@@ -139,6 +139,15 @@ pub(crate) fn left() -> Vec<Run> {
 }
 
 /// The job's run is over (answered, failed or cancelled): its folder goes.
+/// Copy job `job`'s folder (its rounds' streams and stderr) into `into`.
+pub(crate) fn keep(job: u64, into: &std::path::Path) -> io::Result<()> {
+    fs::create_dir_all(into)?;
+    for entry in fs::read_dir(folder(job)?)?.flatten() {
+        fs::copy(entry.path(), into.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn finished(job: u64) {
     if let Ok(dir) = folder(job) {
         let _ = fs::remove_dir_all(dir);

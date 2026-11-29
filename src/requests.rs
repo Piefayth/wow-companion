@@ -582,7 +582,10 @@ fn started_over(addons: &Path, slot: &str) {
     }
 }
 
-pub(crate) fn think(addons: &Path, spoken: &str) -> io::Result<()> {
+/// The agent's answer to `spoken`, sent nowhere. `keep`, a folder: the run's
+/// stream and stderr are copied there with `answer.json` (say, the Lua it would
+/// send, its context, seconds), for tools/eval.py.
+pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Result<()> {
     let mut session = agent::Session::scratch();
     let started = Instant::now();
     let context = agent_context_for(addons, &session.slot);
@@ -598,13 +601,24 @@ pub(crate) fn think(addons: &Path, spoken: &str) -> io::Result<()> {
         },
         || false,
     );
+    if let Some(keep) = keep {
+        crate::runs::keep(id, keep)?;
+    }
     crate::runs::finished(id);
     session.forget();
     let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
-    println!("({:.1}s) say: {}", started.elapsed().as_secs_f32(), answer.say);
-    println!("would send: {}", answer.inbox.as_ref().map(Msg::lua).unwrap_or_else(|| "nothing".into()));
+    let seconds = started.elapsed().as_secs_f32();
+    let lua = answer.inbox.as_ref().map(Msg::lua);
+    println!("({seconds:.1}s) say: {}", answer.say);
+    println!("would send: {}", lua.as_deref().unwrap_or("nothing"));
     if let Some((tokens, window)) = session.context {
         println!("context: {tokens} of {window} tokens");
+    }
+    if let Some(keep) = keep {
+        let (tokens, window) = session.context.unzip();
+        let json = serde_json::json!({ "say": answer.say, "lua": lua, "look": answer.look, "fresh": answer.fresh,
+            "tokens": tokens, "window": window, "seconds": seconds });
+        fs::write(keep.join("answer.json"), serde_json::to_string_pretty(&json)?)?;
     }
     Ok(())
 }

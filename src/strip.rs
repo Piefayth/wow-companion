@@ -247,7 +247,7 @@ fn asks_dir() -> io::Result<PathBuf> {
 /// companion gives each agent `WOW_COMPANION_SLOT`), so what the game says about
 /// the run lands in that conversation, not the one in view.
 fn ask(lua: &str, seconds: f64) -> io::Result<Vec<u8>> {
-    if !crate::lifecycle::running() {
+    if !crate::lifecycle::serves_here() {
         return Err(io::Error::other("the companion is not running: nothing can reach the game"));
     }
     let dir = asks_dir()?;
