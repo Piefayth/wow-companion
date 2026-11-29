@@ -9,7 +9,7 @@
 
 What it reads, every time (nothing remembered):
   - the character, live through the data strip (the running companion): skill, the recipes
-    known, bags and bank, Merchant's Favor, gold, every logged vendor's offers (VendorLog),
+    known, bags, bank and mail of every character (WC.Alts), Merchant's Favor, gold, every logged vendor's offers (VendorLog),
     each recipe's station (GetRecipeRequirements), the Waylaid crates' bundles (their tooltips)
   - the game's tables (tools/gamedata.py): colour ranks, reagents, products, the patterns
     that teach a craft and the skill they need, vendor sell prices
@@ -23,7 +23,8 @@ What it works out:
   - the goal crafts in learn order, each made as soon as its pattern and skill allow (their
     points counted by the same chance)
   - the Favor for the patterns, less what is held, earned by the cheapest Waylaid crate per Favor
-  - every material less what the bags and bank hold
+  - every material less what this character holds (bags, bank, mail), then what the same
+    faction's other characters hold (a mail step), then bought
 Then prints the plan and, with --errands, writes the Lua that adds it as errands, one per
 step, each step's place an NPC or the nearest auction house, never coordinates.
 """
@@ -135,7 +136,15 @@ for _, s in ipairs(spells) do
 end
 o[#o+1] = 'known ' .. table.concat(k, ' ')
 for _, i in ipairs(items) do
-  local b, a = C_Item.GetItemCount(i), C_Item.GetItemCount(i, true)
+  -- bags, bank and mail of every character (WC.Alts): this one's held, the others' to mail over
+  local b, a = C_Item.GetItemCount(i), 0
+  local _, rows = WC.Alts.Count(i)
+  for _, r in ipairs(rows or {}) do
+    if r.me then a = r.total
+    elseif r.total > 0 and r.faction == UnitFactionGroup('player') then
+      o[#o+1] = 'alt ' .. i .. ' ' .. r.total .. ' ' .. r.name
+    end
+  end
   if C_Item.IsEquippedItem(i) then b, a = b + 1, a + 1 end
   if a > 0 then o[#o+1] = 'have ' .. i .. ' ' .. b .. ' ' .. a end
 end
@@ -170,7 +179,7 @@ def read_state(data, spells, items, crates):
     for _ in range(2):  # tooltips come back empty the first time they are asked
         out = subprocess.run([companion(), "strip", "--send", lua, "30"], capture_output=True, text=True,
                              encoding="utf-8", timeout=60).stdout
-    st = {"skill": None, "known": set(), "have": {}, "bank": {}, "vendor": {}, "bundles": {}, "station": {},
+    st = {"skill": None, "known": set(), "have": {}, "bank": {}, "alts": {}, "vendor": {}, "bundles": {}, "station": {},
           "favor": 0, "gold": 0, "favorlog": {}}
     for line in out.splitlines():
         f = line.split(" ")
@@ -180,6 +189,8 @@ def read_state(data, spells, items, crates):
             st["known"] = set(f[1:])
         elif f[0] == "have":
             st["have"][f[1]], st["bank"][f[1]] = int(f[2]), int(f[3])
+        elif f[0] == "alt":
+            st["alts"].setdefault(f[1], []).append([" ".join(f[3:]), int(f[2])])
         elif f[0] == "vendor":
             npc, item, price, stack, fav = f[1:6]
             st["vendor"].setdefault(item, []).append({"npc": npc, "each": int(price) / max(1, int(stack)),
@@ -329,15 +340,18 @@ def main(argv):
             per = st["favorlog"].get(sealed)
             measured = per is not None
             per = per if measured else FAVOR_PER_CRATE.get((tier, colour))
-            price = book.cost(str(c), 1)
-            if not per or price is None:
+            if not per:
+                continue
+            count = -(-short // per)  # each crate and its fill priced for the whole count, the book walked
+            price = book.cost(str(c), count)
+            if price is None:
                 continue
             for n, what in st["bundles"].get(c, []):
                 item = by_name.get(what.lower())
-                fill = item and book.cost(item, n)
+                fill = item and book.cost(item, n * count)
                 if fill is None or not item:
                     continue
-                cand = ((price + fill) / per, c, item, n, per, measured)
+                cand = ((price + fill) / (per * count), c, item, n, per, measured)
                 best = min(best, cand) if best else cand
         if not best:
             sys.exit("%d Favor short and no Waylaid crate is priceable on the %s house" % (short, HOUSE))
@@ -458,6 +472,16 @@ def main(argv):
         short_n, held = buy(item, n)
         if not short_n:
             return
+        for alt in st["alts"].get(item, []):
+            take = min(short_n, alt[1])
+            if take:
+                alt[1] -= take
+                held += take
+                short_n -= take
+                steps.append({"kind": "mail", "item": item, "n": take, "from": alt[0], "have": held, "why": why})
+        st["bank"][item] = held
+        if not short_n:
+            return
         vend = vendor_each(item)
         ah = book.cost(item, short_n)
         if vend is not None and (ah is None or vend * short_n <= ah):
@@ -550,6 +574,8 @@ def main(argv):
             out.append("%d. buy %d %s at the auction house, %s" % (i, s["n"], data.name(s["item"]), gold(s["cost"])))
         elif k == "vendor":
             out.append("%d. buy %d %s from npc %s, %s" % (i, s["n"], data.name(s["item"]), s["npc"], gold(s["cost"])))
+        elif k == "mail":
+            out.append("%d. mail %d %s from %s (on that character)" % (i, s["n"], data.name(s["item"]), s["from"]))
         elif k == "missing":
             out.append("%d. %d %s: not on the house and no logged vendor sells it" % (i, s["n"], data.name(s["item"])))
         elif k == "favor":
@@ -596,6 +622,11 @@ def write_errands(path, steps, data, plan, after, line):
         elif k == "vendor":
             f["text"] = lua_str("Buy %d %s" % (s["n"], data.name(s["item"])))
             f["place"] = "{npc=%s}" % s["npc"]
+            f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
+        elif k == "mail":
+            f["text"] = lua_str("Mail %d %s over from %s" % (s["n"], data.name(s["item"]), s["from"]))
+            f["note"] = lua_str("Log in on %s at a mailbox and mail them to this character" % s["from"])
+            f["place"] = "{nearest='mailbox'}"
             f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
         elif k == "favor":
             c = s["crates"]
