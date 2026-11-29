@@ -491,8 +491,10 @@ def main(argv):
         vend = vendor_each(item)
         ah = book.cost(item, short_n)
         if vend is not None and (ah is None or vend * short_n <= ah):
-            npc = min(st["vendor"][item], key=lambda v: v["each"])["npc"]
-            steps.append({"kind": "vendor", "item": item, "n": short_n, "have": have + short_n, "npc": npc,
+            # which vendor is the route's to choose (WC.Errands.Route, place {sells=}): any that
+            # sells it, on the way, never the cheapest alone (Thunder Bluff for thread the
+            # vendor beside the hand-in sold, 2026-11-29)
+            steps.append({"kind": "vendor", "item": item, "n": short_n, "have": have + short_n,
                           "cost": vend * short_n, "why": why})
             total += vend * short_n
         elif ah is None:
@@ -578,8 +580,8 @@ def main(argv):
         if k == "ah":
             out.append("%d. buy %d %s at the auction house, %s" % (i, s["n"], data.name(s["item"]), gold(s["cost"])))
         elif k == "vendor":
-            out.append("%d. buy %d %s from %s, %s" % (i, s["n"], data.name(s["item"]), st["npcname"].get(s["npc"], s["npc"]),
-                                                    gold(s["cost"])))
+            at = st["npcname"].get(s["npc"], s["npc"]) if "npc" in s else "a vendor on the way (the route picks)"
+            out.append("%d. buy %d %s from %s, %s" % (i, s["n"], data.name(s["item"]), at, gold(s["cost"])))
         elif k == "bank":
             out.append("%d. take %d %s out of the bank" % (i, s["n"], data.name(s["item"])))
         elif k == "mailbox":
@@ -669,7 +671,7 @@ def write_errands(path, steps, data, plan, after, line):
                                                   lua_str("/run WCAHBuy(%s, %d)" % (s["item"], s["n"])))
         elif k == "vendor":
             f["text"] = lua_str("Buy %d %s" % (s["n"], data.name(s["item"])))
-            f["place"] = "{npc=%s}" % s["npc"]
+            f["place"] = "{npc=%s}" % s["npc"] if "npc" in s else "{sells=%s}" % s["item"]
             f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
         elif k in ("bank", "mailbox"):
             f["text"] = lua_str("Take %d %s %s" % (s["n"], data.name(s["item"]),

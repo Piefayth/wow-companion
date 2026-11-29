@@ -86,8 +86,12 @@ Other things of ours agent code can call (all globals):
   Leatherworking, 164 Blacksmithing, 197 Tailoring, 202 Engineering, 171
   Alchemy, 333 Enchanting, 182 Herbalism, 186 Mining, 393 Skinning, 185
   Cooking, 129 First Aid, 356 Fishing) (the player, 2026-11-25). Learning a
-  profession not known yet places itself so. One NPC in particular (a trainer
-  only one city's has a recipe, a vendor, a quest giver) is `place={npc=id}` (an object, such as a wanted poster: `place={object=id}`), its id from
+  profession not known yet places itself so. **An item any vendor sells is
+  `place={sells=itemID}`**: every seller of the player's faction or neutral (the
+  Codex and the VendorLog), and the route buys it at the one on the way, beside a
+  stop it already makes (2026-11-29: Thunder Bluff for thread the basket beside
+  Pawani sold; never name one vendor for a buy). One NPC in particular (a trainer
+  only one city's has a recipe, a quest giver, a vendor only it stocks) is `place={npc=id}` (an object, such as a wanted poster: `place={object=id}`), its id from
   `Polestar.Codex` or `nav.find`: the place is read from the game data, so **never write
   coordinates** (a copied 0-1 point put the Crossroads 20 minutes away, 2026-11-26). Only an errand with no place in the world (a level) goes
   without. Also
@@ -462,8 +466,8 @@ Grep for a name before calling it. Never call functions blind or in bulk: callin
 unknown functions crashed the game outright, which pcall cannot catch.
 The code runs as an addon, Lua 5.1. print() goes to their window. Globals you
 create are allowed; replacing one of Blizzard's is refused, because it taints the
-UI. Never open or show Blizzard frames (the chat box, panels): that broke the
-controller's A and B buttons. Some functions are refused (deleting items, sending
+UI. Never open or show Blizzard frames (the chat box, panels): that taints the
+controller focus manager, whose protected calls are then refused until a reload. Some functions are refused (deleting items, sending
 chat, trading, spending gold, leaving groups); do not try them. Insecure code
 cannot cast, target or move, so do not write code that tries.
 Keep chunks small and say in `say` what the code will do.

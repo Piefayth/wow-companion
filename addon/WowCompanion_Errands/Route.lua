@@ -14,6 +14,11 @@
 -- stop. A step that must wait on another (`needs`: accept, then complete, then
 -- turn in) is weighed only in orders that keep it after what it needs, so
 -- several quest chains are routed together, interleaved where that is faster.
+-- A step that can be done at any of several spots (an item any of its vendors
+-- sells, an NPC with several spawns: WC.Errands.Spots) is a stop at whichever of
+-- them makes the whole route fastest, weighed with the rest, and the spot chosen
+-- is kept on it (`e.at`): the thread bought at the vendor beside the hand-in,
+-- never across the world because one vendor was named first (2026-11-29).
 --   WC.Errands.Route(plan) -> true | nil, why   order it, then aim the first stop
 --   WC.Errands.RouteText(plan) -> the last solve: each leg's minutes and jump, the total
 local E = WC.Errands
@@ -45,15 +50,16 @@ local function sets(n, pre)
 	return layers
 end
 
--- The fastest order through stops 1..n from the player (0), then to the
--- guide's place n+1 when toEnd, each stop after its pre (a mask of the stops
--- it needs). D[a][b] the legs; J the jumps, each with
+-- The fastest order through stops 1..n from the player (node 0), then to the
+-- guide's place (node #G + 1) when toEnd, each stop after its pre (a mask of
+-- the stops it needs), each stop done at one of its spots: G[k] the stop node
+-- k is a spot of, nodes 1..#G. D[a][b] the legs between nodes; J the jumps, each with
 -- T[b] (seconds from where it lands to b), cast, ready (seconds until
 -- castable) and cooldown (nil: none). Each way to (stops done, stop) keeps its
 -- time and when each cooldown jump is ready again; one is dropped only when
 -- another is no later in all of them, so the answer stays exact.
--- -> legs { stop, jump = index | nil, seconds }, total seconds
-local function solve(n, D, toEnd, J, pre, layers)
+-- -> legs { stop (a node), jump = index | nil, seconds }, total seconds | nil: no way
+local function solve(n, G, D, toEnd, J, pre, layers)
 	local band, bor, shl = bit.band, bit.bor, bit.lshift
 	local free, cd = {}, {}
 	for i, jp in ipairs(J) do
@@ -80,7 +86,7 @@ local function solve(n, D, toEnd, J, pre, layers)
 		for x = 1, #cd do if a.r[x] > b.r[x] then return false end end
 		return true
 	end
-	local F = {} -- F[m][k]: the ways not beaten, stops m done, standing at k
+	local F = {} -- F[m][k]: the ways not beaten, stops m done, standing at node k
 	local function insert(m, k, l)
 		F[m] = F[m] or {}
 		local list = F[m][k] or {}
@@ -96,9 +102,10 @@ local function solve(n, D, toEnd, J, pre, layers)
 		for _, m in ipairs(layers[c]) do
 			for _, list in pairs(F[m] or {}) do
 				for _, l in ipairs(list) do
-					for k = 1, n do
-						local b = shl(1, k - 1)
-						if band(m, b) == 0 and band(m, pre[k]) == pre[k] then
+					for k = 1, #G do
+						local g = G[k]
+						local b = shl(1, g - 1)
+						if band(m, b) == 0 and band(m, pre[g]) == pre[g] then
 							extend(l, k, function(nl) insert(bor(m, b), k, nl) end)
 						end
 					end
@@ -111,12 +118,13 @@ local function solve(n, D, toEnd, J, pre, layers)
 	for _, list in pairs(F[full] or {}) do
 		for _, l in ipairs(list) do
 			if toEnd then
-				extend(l, n + 1, function(nl) if not best or nl.t < best.t then best = nl end end)
+				extend(l, #G + 1, function(nl) if not best or nl.t < best.t then best = nl end end)
 			elseif not best or l.t < best.t then
 				best = l
 			end
 		end
 	end
+	if not best or best.t == math.huge then return nil end
 	local legs, l = {}, best
 	while l.prev do
 		table.insert(legs, 1, { stop = l.stop, jump = l.jump, seconds = l.t - l.prev.t })
@@ -128,15 +136,24 @@ end
 local function finish()
 	local j = job
 	job = nil
-	local n = #j.nodes - (j.toEnd and 1 or 0)
-	local order, total = solve(n, j.D, j.toEnd, j.J, j.pre, j.layers)
+	local n = #j.groups
+	local order, total = solve(n, j.G, j.D, j.toEnd, j.J, j.pre, j.layers)
+	if not order then
+		WC.Say(("%s: Polestar finds no way through its stops%s."):format(j.plan,
+			#j.noway > 0 and (" (none to " .. table.concat(j.noway, ", ") .. ")") or ""))
+		return
+	end
 	local legs, seq, isLoose = {}, {}, {}
 	for _, o in ipairs(order) do
 		local node = j.nodes[o.stop]
-		for _, e in ipairs(node.errands or {}) do seq[#seq + 1] = e end
-		local text = node.errands and node.errands[1].text or node.title
-		if node.errands and #node.errands > 1 then text = ("%s (and %d more there)"):format(text, #node.errands - 1) end
-		legs[#legs + 1] = { text = text, guide = node.errands == nil,
+		local errands = j.G[o.stop] and j.groups[j.G[o.stop]] or {}
+		for _, e in ipairs(errands) do
+			seq[#seq + 1] = e
+			e.at = { map = node.map, x = node.x, y = node.y, name = node.name }
+		end
+		local text = errands[1] and errands[1].text or node.title
+		if #errands > 1 then text = ("%s (and %d more there)"):format(text, #errands - 1) end
+		legs[#legs + 1] = { text = text, guide = errands[1] == nil, where = errands[1] and node.name,
 			jump = o.jump and j.J[o.jump].name, seconds = o.seconds }
 	end
 	-- each step with no place goes after the last thing it needs, behind the
@@ -162,15 +179,15 @@ local function finish()
 		end
 	end
 	local at = {}
-	for k, node in ipairs(j.nodes) do at[k] = ("%d %.1f,%.1f %s"):format(node.map, node.x, node.y,
-		node.errands and node.errands[1].text or node.title or "") end
+	for k, node in ipairs(j.nodes) do at[k] = ("%d %.1f,%.1f %s%s"):format(node.map, node.x, node.y,
+		j.G[k] and j.groups[j.G[k]][1].text or node.title or "", node.name and (" at " .. node.name) or "") end
 	E.Store().routes = E.Store().routes or {}
 	E.Store().routes[j.plan] = { at = time(), legs = legs, total = total, given = given, stops = at,
 		from = ("%d %.1f,%.1f"):format(j.here.map, j.here.x, j.here.y) }
 	E.Show()
-	E.Aim(j.nodes[order[1].stop].errands[1])
+	E.Aim(j.groups[j.G[order[1].stop]][1])
 	if j.say then WC.Say(("%s: %d stops, about %s, ending at the guide's %s."):format(j.plan, n,
-		E.MinutesText(total), j.toEnd and j.nodes[n + 1].title or "(no guide)")) end
+		E.MinutesText(total), j.toEnd and j.nodes[#j.nodes].title or "(no guide)")) end
 end
 
 
@@ -205,13 +222,10 @@ asker:SetScript("OnUpdate", function()
 			j.asks[#j.asks + 1] = q
 			return
 		end
-		if not s then
-			job = nil
-			asker:Hide()
-			WC.Say(("%s: Polestar finds no way to %s."):format(j.plan, to.errands and to.errands[1].text or to.title))
-			return
-		end
-		q.into[q.to] = s
+		-- no way, after asking again: that leg is never taken (another spot of
+		-- the stop may still be reachable); the solve says when none is
+		if not s then j.noway[#j.noway + 1] = to.name or to.title or "?" end
+		q.into[q.to] = s or math.huge
 		j.ask = j.ask + 1
 		return
 	end
@@ -223,64 +237,125 @@ end)
 function E.Route(plan, quiet)
 	local nav = WC.Use("nav")
 	if not (nav and nav.travel) then return nil, "routing needs Polestar's travel times (nav.travel)" end
-	-- the steps at one spot are one stop (every buy at the auction house in one
-	-- visit); a step with no place (learn, craft) is done wherever, right after
-	-- what it needs
-	local nodes, of, loose = {}, {}, {}
+	-- each open step and the spots it can be done at; a step with no place
+	-- (learn, craft) is done wherever, right after what it needs
+	local placed, loose, spotsOf, byId = {}, {}, {}, {}
 	for _, e in ipairs(E.Plan(plan)) do
 		if not e.doneAt then
-			local p = E.Where(e)
+			byId[e.id] = e
 			if not e.place then
 				loose[#loose + 1] = e
-			elseif not p then
-				return nil, e.text .. ": no place found for it yet"
-			elseif p.f then
-				return nil, e.text .. ": its place is in Polestar's own frame, which the travel times do not take"
 			else
-				local k
-				for i, node in ipairs(nodes) do if sameSpot(node, p) then k = i break end end
-				if not k then
-					nodes[#nodes + 1] = { map = p.map, x = p.x, y = p.y, errands = {} }
-					k = #nodes
+				local list = {}
+				for _, p in ipairs(E.Spots(e)) do
+					if p.f then return nil, e.text .. ": its place is in Polestar's own frame, which the travel times do not take" end
+					local dup
+					for _, q in ipairs(list) do if sameSpot(p, q) then dup = true break end end
+					if not dup then list[#list + 1] = p end
 				end
-				table.insert(nodes[k].errands, e)
-				of[e.id] = k
+				if #list == 0 then return nil, e.text .. ": no place found for it yet" end
+				placed[#placed + 1] = e
+				spotsOf[e.id] = list
 			end
 		end
 	end
-	if #nodes == 0 then return nil, "no open step with a place" end
+	if #placed == 0 then return nil, "no open step with a place" end
 	local isLoose = {}
 	for _, e in ipairs(loose) do isLoose[e.id] = true end
+	-- every open step each one waits on, through the steps between
+	local after = {}
+	local function waits(e)
+		if after[e.id] then return after[e.id] end
+		after[e.id] = {}
+		for _, id in ipairs(e.needs or {}) do
+			local x = byId[id]
+			if x then
+				if isLoose[id] and not isLoose[e.id] then return nil, ("%s waits on %s, which has no place"):format(e.text, x.text) end
+				after[e.id][id] = true
+				local more, why = waits(x)
+				if not more then return nil, why end
+				for k in pairs(more) do after[e.id][k] = true end
+			elseif E.Get(id) and not E.Get(id).doneAt then
+				return nil, ("%s needs errand %d, which is not in %s"):format(e.text, id, plan)
+			end
+		end
+		return after[e.id]
+	end
+	for _, e in ipairs(placed) do
+		local ok, why = waits(e)
+		if not ok then return nil, why end
+	end
+	-- the steps that can be done at exactly the same spots are one stop (every buy
+	-- at the auction house in one visit), unless a step elsewhere must come
+	-- between two of them (an accept and a turn-in at one NPC)
+	local function key(list)
+		local t = {}
+		for _, p in ipairs(list) do t[#t + 1] = ("%d %.2f %.2f"):format(p.map, p.x, p.y) end
+		table.sort(t)
+		return table.concat(t, ";")
+	end
+	local byKey, keys = {}, {}
+	for _, e in ipairs(placed) do
+		local k = key(spotsOf[e.id])
+		if not byKey[k] then byKey[k] = {} keys[#keys + 1] = k end
+		table.insert(byKey[k], e)
+	end
+	local groups, of = {}, {}
+	for _, k in ipairs(keys) do
+		local list, between = byKey[k], false
+		local inList = {}
+		for _, e in ipairs(list) do inList[e.id] = true end
+		for _, x in ipairs(placed) do
+			if not inList[x.id] then
+				local needsX, xNeeds = false, false
+				for _, e in ipairs(list) do
+					if after[e.id][x.id] then needsX = true end
+					if after[x.id][e.id] then xNeeds = true end
+				end
+				if needsX and xNeeds then between = true break end
+			end
+		end
+		if between then
+			for _, e in ipairs(list) do groups[#groups + 1] = { e } of[e.id] = #groups end
+		else
+			groups[#groups + 1] = list
+			for _, e in ipairs(list) do of[e.id] = #groups end
+		end
+	end
 	local band, bor, shl = bit.band, bit.bor, bit.lshift
 	local pre = {}
-	for k, node in ipairs(nodes) do
-		pre[k] = 0
-		for _, e in ipairs(node.errands) do
+	for g, list in ipairs(groups) do
+		pre[g] = 0
+		for _, e in ipairs(list) do
 			for _, id in ipairs(e.needs or {}) do
-				local open = E.Get(id)
-				if open and not open.doneAt then
-					if isLoose[id] then return nil, ("%s waits on %s, which has no place"):format(e.text, open.text) end
-					if not of[id] then return nil, ("%s needs errand %d, which is not in %s"):format(e.text, id, plan) end
-					if of[id] ~= k then pre[k] = bor(pre[k], shl(1, of[id] - 1)) end
-				end
+				if of[id] and of[id] ~= g then pre[g] = bor(pre[g], shl(1, of[id] - 1)) end
 			end
 		end
 	end
-	local layers = sets(#nodes, pre)
-	if not layers then return nil, ("%d stops leave more than %d ways to weigh"):format(#nodes, MAX) end
-	if #layers[#nodes] == 0 then return nil, "the steps' needs go round in a circle" end
-	-- before[k]: every stop that must come before k, so legs that can never be
+	local layers = sets(#groups, pre)
+	if not layers then return nil, ("%d stops leave more than %d ways to weigh"):format(#groups, MAX) end
+	if #layers[#groups] == 0 then return nil, "the steps' needs go round in a circle" end
+	-- before[g]: every stop that must come before g, so legs that can never be
 	-- taken are not asked
 	local before = {}
-	local function closure(k)
-		if before[k] then return before[k] end
-		before[k] = pre[k]
-		for x = 1, #nodes do
-			if band(pre[k], shl(1, x - 1)) ~= 0 then before[k] = bor(before[k], closure(x)) end
+	local function closure(g)
+		if before[g] then return before[g] end
+		before[g] = pre[g]
+		for x = 1, #groups do
+			if band(pre[g], shl(1, x - 1)) ~= 0 then before[g] = bor(before[g], closure(x)) end
 		end
-		return before[k]
+		return before[g]
 	end
-	for k = 1, #nodes do closure(k) end
+	for g = 1, #groups do closure(g) end
+	-- the nodes: every spot of every stop, G[k] its stop
+	local nodes, G = {}, {}
+	for g, list in ipairs(groups) do
+		for _, p in ipairs(spotsOf[list[1].id]) do
+			nodes[#nodes + 1] = { map = p.map, x = p.x, y = p.y, name = p.name }
+			G[#nodes] = g
+		end
+	end
+	local spots = #nodes
 	local guide = WC.Use("guide")
 	local toEnd = false
 	for _, p in ipairs(guide and guide.places and guide.places(3) or {}) do
@@ -296,14 +371,14 @@ function E.Route(plan, quiet)
 	local here = { map = map, x = pos.x * 100, y = pos.y * 100 }
 	E.Store().routed = E.Store().routed or {}
 	E.Store().routed[plan] = true
-	local stops = #nodes - (toEnd and 1 or 0)
 	local asks, D = {}, {}
-	for a = 0, stops do
+	for a = 0, spots do
 		D[a] = {}
 		for b = 1, #nodes do
 			local from = a == 0 and here or nodes[a]
-			local can = a ~= b and (b > stops or (a == 0 and before[b] == 0)
-				or (a > 0 and band(before[a], shl(1, b - 1)) == 0))
+			local ga, gb = G[a], G[b]
+			local can = b > spots or (a == 0 and before[gb] == 0)
+				or (a > 0 and ga ~= gb and band(before[ga], shl(1, gb - 1)) == 0)
 			if can and sameSpot(from, nodes[b]) then
 				D[a][b] = 0
 			elseif can then
@@ -319,8 +394,8 @@ function E.Route(plan, quiet)
 		J[#J + 1] = entry
 		for b = 1, #nodes do asks[#asks + 1] = { from = jp, to = b, into = entry.T } end
 	end
-	job = { plan = plan, here = here, nodes = nodes, D = D, J = J, asks = asks, ask = 1, toEnd = toEnd, say = not quiet,
-		pre = pre, layers = layers, loose = loose }
+	job = { plan = plan, here = here, nodes = nodes, G = G, groups = groups, D = D, J = J, asks = asks, ask = 1,
+		toEnd = toEnd, say = not quiet, pre = pre, layers = layers, loose = loose, noway = {} }
 	asker:Show()
 	return true
 end
@@ -332,8 +407,8 @@ function E.RouteText(plan)
 	if not r then return plan .. ": not routed" end
 	local out = { ("%s, solved %s ago: about %s"):format(plan, E.MinutesText(time() - r.at), E.MinutesText(r.total)) }
 	for i, l in ipairs(r.legs) do
-		out[#out + 1] = ("%d. %s%s%s  %s"):format(i, l.jump and (l.jump .. ", then ") or "",
-			l.guide and "the guide: " or "", l.text, E.MinutesText(l.seconds))
+		out[#out + 1] = ("%d. %s%s%s%s  %s"):format(i, l.jump and (l.jump .. ", then ") or "",
+			l.guide and "the guide: " or "", l.text, l.where and (" (" .. l.where .. ")") or "", E.MinutesText(l.seconds))
 	end
 	return table.concat(out, "\n")
 end

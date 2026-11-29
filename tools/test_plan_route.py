@@ -10,8 +10,11 @@ Its steps are the plan exactly as plan.py made it that day. What must hold:
   2. the order walked keeps every step after what it needs
   3. no place is visited twice: every step at one place (the auction house, the bank, the
      mailbox, a vendor) is done in one visit
+  4. no place is visited only for steps another place on the walk does too: an item many
+     vendors sell is bought at one already on the way
 The plan that sent the player to Pawani before the buying was done and back to the auction
-house failed 1 and 3.
+house failed 1 and 3; the one that sent them to Thunder Bluff for Heavy Silken Thread, which
+the basket beside Pawani and Orgrimmar's vendors sell, failed 4.
 """
 import os
 import sys
@@ -60,7 +63,7 @@ def bear_steps():
         {"kind": "bank", "item": EARTH, "n": 13, "have": 13},
         {"kind": "ah", "item": EARTH, "n": 12, "cost": 312},
         {"kind": "ah", "item": PLEATH, "n": 14, "cost": 18},
-        {"kind": "vendor", "item": HSILK, "n": 6, "have": 6, "npc": "8363", "cost": 108},
+        {"kind": "vendor", "item": HSILK, "n": 6, "have": 6, "cost": 108},
         {"kind": "ah", "item": CTHICK, "n": 8, "cost": 83},
         {"kind": "mail", "item": RUGGED, "n": 7, "from": "Bank Fayth", "have": 7},
         {"kind": "ah", "item": RUGGED, "n": 5, "cost": 97},
@@ -73,11 +76,14 @@ def bear_steps():
 
 # where each place is, and the player in Ashenvale
 NEAREST = {"auction": (1454, 55.8, 64.8), "bank": (1454, 49.0, 69.0), "mailbox": (1454, 50.7, 70.4)}
-NPCS = {248201: (1413, 49.6, 29.6), 8363: (1456, 40.6, 63.2)}
+NPCS = {248201: (1413, 49.6, 29.6)}
+# who sells what, of the Horde's or neutral (Polestar's Codex, 2026-11-29): Shadi Mistrunner in
+# Thunder Bluff, the Basket of Textile Supplies beside Pawani, two in Orgrimmar
+SELLERS = {int(HSILK): [(1456, 40.6, 63.2), (1413, 49.6, 29.6), (1454, 63.0, 51.0), (1454, 62.0, 46.0)]}
 PLAYER = (1440, 73.6, 60.9)
 
 STUBS = r"""
-local nearest, npcs, here = ...
+local nearest, npcs, sellers, here = ...
 local scripts = {}
 function CreateFrame() local f = {} function f:SetScript(_, fn) scripts[#scripts+1] = fn end
   function f:Show() end function f:Hide() end return f end
@@ -91,9 +97,11 @@ function E.Plan(name) local all = {}
   for _, e in ipairs(items) do if e.plan == name then all[#all+1] = e end end
   table.sort(all, function(a, b) return (a.step or 0) < (b.step or 0) end) return all end
 function E.Get(id) for _, e in ipairs(items) do if e.id == id then return e end end end
-function E.Where(e) local p = e.place if not p then return nil end
-  local t = p.nearest and nearest[p.nearest] or npcs[p.npc]
-  return t and { map = t[1], x = t[2], y = t[3] } end
+function E.Spots(e) local p, out = e.place, {}
+  local list = p.nearest and { nearest[p.nearest] } or p.npc and { npcs[p.npc] } or sellers[p.sells]
+  for _, t in ipairs(list) do out[#out+1] = { map = t[1], x = t[2], y = t[3] } end
+  return out end
+function E.Where(e) if e.at then return e.at end return E.Spots(e)[1] end
 function E.Add(e) for _, id in ipairs(e.needs or {}) do assert(E.Get(id), "needs no errand " .. id) end
   e.id = nextId nextId = nextId + 1 items[#items+1] = e return e.id end
 function E.Remove(id) for i, e in ipairs(items) do if e.id == id then table.remove(items, i) return true end end end
@@ -144,7 +152,8 @@ def main():
     plan.write_errands(path, steps, data, "Bear set", None, "165")
     lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
     tbl = lambda d: lua.table_from({k: lua.table_from(list(v)) for k, v in d.items()})
-    lua.execute(STUBS, tbl(NEAREST), tbl(NPCS), lua.table_from(list(PLAYER)))
+    sellers = lua.table_from({k: lua.table_from([lua.table_from(list(t)) for t in v]) for k, v in SELLERS.items()})
+    lua.execute(STUBS, tbl(NEAREST), tbl(NPCS), sellers, lua.table_from(list(PLAYER)))
     lua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf-8").read())
     lua.execute(open(path, encoding="utf-8").read())
     strip = lua.globals().STRIP or ""
@@ -163,17 +172,28 @@ def main():
         for x in w:
             if pos.get(x, -1) > pos.get(i, -1):
                 fails.append("step %d is walked before step %d, which it needs" % (i, x))
-    # 3. one visit per place
-    places, last = [], None
+    # 3. one visit per place, where the route chose to do each step
+    spot = lambda t: "%d %.1f,%.1f" % (t[1], t[2], t[3])
+    places, at, last = [], {}, None
     for e in walked:
-        p = e.place
-        key = p and (p.nearest or p.npc)
-        if key is not None and key != last:
+        if e.place is None:
+            continue
+        if e.at is None:
+            fails.append("%s: the route chose no spot" % e.text)
+            continue
+        key = spot((None, e.at.map, e.at.x, e.at.y))
+        at.setdefault(key, []).append(e)
+        if key != last:
             places.append(key)
             last = key
     for p in set(places):
         if places.count(p) > 1:
-            fails.append("%s visited %d times: %s" % (p, places.count(p), " > ".join(map(str, places))))
+            fails.append("%s visited %d times: %s" % (p, places.count(p), " > ".join(places)))
+    # 4. no place only for steps another place on the walk does
+    for p, es in at.items():
+        if all(any(spot((None, s.map, s.x, s.y)) in at and spot((None, s.map, s.x, s.y)) != p
+                   for s in lua.eval("WC.Errands.Spots")(e).values()) for e in es):
+            fails.append("%s visited only for %s, which another stop does too" % (p, ", ".join(e.text for e in es)))
 
     print("walked: " + " > ".join(map(str, places)))
     for f in fails:

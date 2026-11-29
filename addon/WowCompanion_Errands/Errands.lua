@@ -10,8 +10,10 @@
 --                   press={ label, macro }, plan=, step=, after=, needs=, due= } -> id | nil, why
 --     due: { from = time(), to = time() }, a deadline: the tracker draws the
 --     time left as a draining bar (not minutes, which read as travel time).
---     place: { npc = id }, that NPC (its nearest spawn, from itemSource.npc), or
---     { object = id }, that object (a wanted poster; itemSource.object); a kind
+--     place: { npc = id }, that NPC (any of its spawns, from itemSource.npc), or
+--     { object = id }, that object (a wanted poster; itemSource.object); { sells =
+--     itemID }, any vendor of the player's faction or neutral that sells it (the
+--     route picks the one on the way, Route.lua); a kind
 --     of service, the nearest one from wherever the player is: { nearest = "auction" }
 --     (nav.nearest's kinds; line = a trainer's skill line); or, from our own code
 --     only, a point { map, x, y, f } (0-100).
@@ -24,7 +26,9 @@
 --     (a quest accepted before it is completed): Route keeps each step after them.
 --   WC.Errands.Get(id) -> the errand with that id, done or not | nil
 --   WC.Errands.Plan(name) -> all its errands, done ones too, in step order
---   WC.Errands.Where(errand) -> { map, x, y, f, name } | nil (a nearest not found yet)
+--   WC.Errands.Where(errand) -> { map, x, y, f, name } | nil: the spot the route picked
+--     (`e.at`), else the nearest of its spots (nil: none found yet)
+--   WC.Errands.Spots(errand) -> every spot it can be done at
 --   WC.Errands.Aim(errand) -> true | nil: the arrow on it; a plan's step makes the
 --     arrow follow the plan, on to its next open step as each one completes
 --   WC.Errands.Route(plan) -> true | nil, why: a plan's stops ordered fastest by
@@ -226,21 +230,15 @@ local function checkDone(done)
 	if allHold(done) then return "already done now: it would vanish at once" end
 end
 
--- where each errand is now: a point is itself; an NPC is its nearest spawn and a
--- nearest service the nearest one, looked up as the player moves (at login, on
--- entering a zone, while not found yet)
-local found = {} -- errand id -> the point its NPC or nearest service is now
-local function spot(kind, id)
-	local src = WC.Use("itemSource")
-	local rec = src and src[kind] and src[kind](id)
-	if not rec then return nil end
-	local best, bestYards
-	for _, s in ipairs(rec.spawns) do
-		local y = yardsTo(s)
-		if not best or (y and (not bestYards or y < bestYards)) then best, bestYards = s, y end
-	end
-	if not best then return nil end
-	local p = { map = best.map, x = best.x, y = best.y, f = best.f, name = rec.name }
+-- where each errand can be done: a point is itself; an NPC or object at any of
+-- its spawns; an item sold (`sells`) at any spawn of any seller of the player's
+-- faction or neutral (Polestar's Codex and every vendor the player opened); a
+-- nearest service the nearest one. The route picks among them (`e.at`, Route.lua);
+-- until it has, an errand is at the nearest, looked up as the player moves (at
+-- login, on entering a zone, while not found yet)
+local found = {} -- errand id -> the nearest of its spots now
+local function liveSpot(s, name)
+	local p = { map = s.map, x = s.x, y = s.y, f = s.f, name = name }
 	-- in the live map's frame where it can be, which the travel times take
 	local nav = p.f and WC.Use("nav")
 	if nav and nav.live then
@@ -249,18 +247,62 @@ local function spot(kind, id)
 	end
 	return p
 end
-local function resolve(e)
-	local p = e.place
-	if p and (p.npc or p.object) then
-		found[e.id] = spot(p.npc and "npc" or "object", p.npc or p.object) or found[e.id]
-	elseif p and p.nearest then
-		local nav = WC.Use("nav")
-		found[e.id] = nav and nav.nearest and nav.nearest(p.nearest, p.line) or found[e.id]
-	end
+local function spawnsOf(kind, id, out)
+	local src = WC.Use("itemSource")
+	local rec = src and src[kind] and src[kind](id)
+	for _, s in ipairs(rec and rec.spawns or {}) do out[#out + 1] = liveSpot(s, rec.name) end
+	return rec
 end
+-- every npc that sells the item, from the Codex and the VendorLog, that the
+-- player's faction may buy from
+local function sellers(item)
+	local src, ids, out = WC.Use("itemSource"), {}, {}
+	for _, s in ipairs(src and src.sources and src.sources(item) or {}) do
+		if s.type == "vendor" and s.npc then ids[s.npc] = true end
+	end
+	local log = WowCompanionAgentDB and WowCompanionAgentDB.vendors or {}
+	for npc, v in pairs(log) do
+		for _, i in ipairs(v.items or {}) do if i.item == item then ids[npc] = true end end
+	end
+	local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
+	for npc in pairs(ids) do
+		local rec = src and src.npc and src.npc(npc)
+		if rec and (rec.faction == nil or rec.faction:find(mine)) then out[#out + 1] = npc end
+	end
+	table.sort(out)
+	return out
+end
+-- -> every spot the errand can be done at: { { map, x, y, f, name }, ... }
+function E.Spots(e)
+	local p, out = e.place, {}
+	if not p then return out end
+	if p.npc or p.object then
+		spawnsOf(p.npc and "npc" or "object", p.npc or p.object, out)
+	elseif p.sells then
+		for _, npc in ipairs(sellers(p.sells)) do spawnsOf("npc", npc, out) end
+	elseif p.nearest then
+		local nav = WC.Use("nav")
+		local n = nav and nav.nearest and nav.nearest(p.nearest, p.line)
+		if n then out[1] = n end
+	else
+		out[1] = p
+	end
+	return out
+end
+local function nearestOf(list)
+	local best, bestYards
+	for _, s in ipairs(list) do
+		local y = yardsTo(s)
+		if not best or (y and (not bestYards or y < bestYards)) then best, bestYards = s, y end
+	end
+	return best
+end
+local function resolve(e) found[e.id] = nearestOf(E.Spots(e)) or found[e.id] end
 function E.Where(e)
 	local p = e.place
-	if p and (p.nearest or p.npc or p.object) then return found[e.id] end
+	if not p then return nil end
+	if e.at then return e.at end
+	if p.nearest or p.npc or p.object or p.sells then return found[e.id] end
 	return p
 end
 
@@ -283,7 +325,7 @@ local function measure(full)
 		end
 	end
 	for _, e in ipairs(E.List()) do
-		if full and e.place and (e.place.nearest or e.place.npc or e.place.object) and not found[e.id] then resolve(e) end
+		if full and e.place and not e.at and not found[e.id] then resolve(e) end
 		local p = E.Where(e)
 		if p then
 			local m = measured[e.id] or {}
@@ -427,15 +469,20 @@ local function checkPlace(place)
 		end
 		return nil
 	end
+	if type(place) == "table" and place.sells ~= nil then
+		if not num(place.sells) then return "place: sells is an item id" end
+		if #E.Spots({ place = place }) == 0 then return ("place: no seller of item %d known to your faction"):format(place.sells) end
+		return nil
+	end
 	for _, kind in ipairs({ "npc", "object" }) do
 		if type(place) == "table" and place[kind] ~= nil then
 			if not num(place[kind]) then return ("place: %s is its id"):format(kind) end
-			if not spot(kind, place[kind]) then return ("place: no spawn known for %s %d"):format(kind, place[kind]) end
+			if #E.Spots({ place = place }) == 0 then return ("place: no spawn known for %s %d"):format(kind, place[kind]) end
 			return nil
 		end
 	end
 	if type(place) ~= "table" or not (num(place.map) and num(place.x) and num(place.y)) then
-		return "place needs { npc = id }, { object = id } or { nearest = kind }"
+		return "place needs { npc = id }, { object = id }, { sells = itemID } or { nearest = kind }"
 	end
 	if not C_Map.GetMapInfo(place.map) then return "place: no map " .. place.map end
 end
@@ -481,7 +528,7 @@ function E.Edit(what, fields)
 	if fields.due ~= nil then e.due = fields.due or nil end
 	if fields.note then e.note = fields.note end
 	if fields.place then
-		e.place, found[e.id] = fields.place, nil
+		e.place, e.at, found[e.id] = fields.place, nil, nil
 		resolve(e)
 	end
 	E.Show()
