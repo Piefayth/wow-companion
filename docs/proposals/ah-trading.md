@@ -113,3 +113,22 @@ on, read from its result and `taint.log`.
 Crafting, cooldowns and the Neutral house (a level 1 has none and cannot reach
 it); resets (lost 4 to 31% in the backtest); vendor flips (about 2.6g a day for
 the whole house). The agent may still find them; nothing is built for them.
+
+## Measured, 2026-11-29 (Penny Fayth, level 1, Orgrimmar; Sunscale Feather, vendor 0)
+
+- Deposit: 1 copper per post at every length (money 99997 to 99994 over three posts);
+  `CalculateCommodityDeposit` said 1 beforehand. Per item, so asked every time.
+- A bought commodity comes **by mail** (pending mail at once, in the inbox ~13 s later),
+  never the bags: a buy is relisted only after a mailbox visit.
+- A cancelled commodity goes **to the mail** too (pending mail at the cancel; the bags
+  did not get it back). `GetCancelCost` 0 here; the deposit is not returned.
+- Odd-copper (7) and 1-copper unit prices post with no warning.
+- `QueryOwnedAuctions` from a timer (no press behind it) answers with
+  `OWNED_AUCTIONS_UPDATED` (each fires twice): Listings() needs no press.
+- Lengths 1 and 3 gave 7199 s and 86399 s left: **2 h and 24 h** (2 presumably 8 h),
+  not 12/24/48.
+- `AUCTION_CANCELED`'s argument is not the auction ID (0 during a purchase, 114 on the
+  real cancel of 278050293): the record keys a cancel on what was asked, not the event.
+- `AUCTION_HOUSE_AUCTION_CREATED` gives the auction ID; money read in that handler has
+  not yet dropped by the deposit.
+- Still open: `TakeInboxMoney` from code (needs a sale's mail) and the fill order.
