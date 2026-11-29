@@ -70,7 +70,7 @@ local function objectiveLine(e)
 		-- one of a thing is the title itself; "0/1 Half Pendant of..." only repeated and wrapped
 		if d.have.count <= 1 then return "" end
 		local name = C_Item.GetItemNameByID(d.have.item) or "item"
-		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item, true) or 0, d.have.count), d.have.count, name)
+		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item) or 0, d.have.count), d.have.count, name)
 	end
 	if d.bought and d.bought.items then
 		local n, nx = E.BoughtOf(d.bought)

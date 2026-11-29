@@ -104,7 +104,7 @@ local function rowLine2(e)
 	local d = distText(m)
 	if d ~= "" then return E.C_PLACE .. d .. "|r" end
 	local h = e.done.have
-	if h and h.item and h.count > 1 then return S.WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r" end
+	if h and h.item and h.count > 1 then return S.WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item) or 0, h.count), h.count) .. "|r" end
 	local p = E.Where(e)
 	if p then
 		local info = C_Map.GetMapInfo(p.map)
@@ -273,7 +273,7 @@ drawPage = function()
 	local when = describeDone(e.done)
 	if h and h.item then
 		local name = C_Item.GetItemNameByID(h.item) or "the item"
-		when = h.count > 1 and ("Collect %s: %d/%d"):format(name, math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count)
+		when = h.count > 1 and ("Collect %s: %d/%d"):format(name, math.min(C_Item.GetItemCount(h.item) or 0, h.count), h.count)
 			or ("Get %s into your bags"):format(name)
 	end
 	detail.when:SetText("- " .. S.WHITE .. when .. "|r")

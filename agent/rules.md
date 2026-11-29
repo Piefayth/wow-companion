@@ -248,8 +248,9 @@ Other game facts already worked out:
   (MailSend.lua, at an open mailbox; the full name, Forever refuses a first name): each press
   sends one mail of up to 12 whole stacks of those items, leaving at least `keep` of each in the
   bags, counted on its way; `times` the mails it takes (stacks / 12, rounded up). Item tooltips list the holders.
-  tools/plan.py counts it (this character's bags, bank and mail, then a mail step per
-  same-faction alt holding the rest, then buys; 2026-11-29).
+  tools/plan.py counts it and makes each move a step: this character's bags, then a step taking
+  from its bank and its mailbox, then a mail step per same-faction alt, then buys (2026-11-29).
+  An errand's `have` counts the bags only, never the bank.
 - The player's own drop rates (WowCompanion_Loot, account wide, since
   2026-11-19): kills, corpses opened or found empty, coin, items with stack
   sizes, skinning/herb/mine per creature, nodes, fishing per zone.

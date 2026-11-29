@@ -136,17 +136,17 @@ for _, s in ipairs(spells) do
 end
 o[#o+1] = 'known ' .. table.concat(k, ' ')
 for _, i in ipairs(items) do
-  -- bags, bank and mail of every character (WC.Alts): this one's held, the others' to mail over
-  local b, a = C_Item.GetItemCount(i), 0
+  -- bags, bank and mail of every character (WC.Alts): this one's each, the others' to mail over
+  local b, k, m = C_Item.GetItemCount(i), 0, 0
   local _, rows = WC.Alts.Count(i)
   for _, r in ipairs(rows or {}) do
-    if r.me then a = r.total
+    if r.me then k, m = r.bank, r.mail
     elseif r.total > 0 and r.faction == UnitFactionGroup('player') then
       o[#o+1] = 'alt ' .. i .. ' ' .. r.total .. ' ' .. r.name
     end
   end
-  if C_Item.IsEquippedItem(i) then b, a = b + 1, a + 1 end
-  if a > 0 then o[#o+1] = 'have ' .. i .. ' ' .. b .. ' ' .. a end
+  if C_Item.IsEquippedItem(i) then b = b + 1 end
+  if b + k + m > 0 then o[#o+1] = 'have ' .. i .. ' ' .. b .. ' ' .. k .. ' ' .. m end
 end
 local want = {}
 for _, i in ipairs(items) do want[i] = true end
@@ -155,7 +155,7 @@ for npc, v in pairs(WowCompanionAgentDB.vendors or {}) do
     if e.item and want[e.item] then
       local fav = 0
       for _, c in ipairs(e.cost or {}) do if c.currency then fav = fav + c.count end end
-      o[#o+1] = 'vendor ' .. npc .. ' ' .. e.item .. ' ' .. (e.price or 0) .. ' ' .. (e.stack or 1) .. ' ' .. fav
+      o[#o+1] = 'vendor ' .. npc .. ' ' .. e.item .. ' ' .. (e.price or 0) .. ' ' .. (e.stack or 1) .. ' ' .. fav .. ' ' .. (v.name or npc)
     end
   end
 end
@@ -179,8 +179,8 @@ def read_state(data, spells, items, crates):
     for _ in range(2):  # tooltips come back empty the first time they are asked
         out = subprocess.run([companion(), "strip", "--send", lua, "30"], capture_output=True, text=True,
                              encoding="utf-8", timeout=60).stdout
-    st = {"skill": None, "known": set(), "have": {}, "bank": {}, "alts": {}, "vendor": {}, "bundles": {}, "station": {},
-          "favor": 0, "gold": 0, "favorlog": {}}
+    st = {"skill": None, "known": set(), "have": {}, "held": {}, "bank": {}, "mail": {}, "alts": {}, "vendor": {}, "bundles": {}, "station": {},
+          "favor": 0, "gold": 0, "favorlog": {}, "npcname": {}}
     for line in out.splitlines():
         f = line.split(" ")
         if f[0] == "skill":
@@ -188,11 +188,13 @@ def read_state(data, spells, items, crates):
         elif f[0] == "known":
             st["known"] = set(f[1:])
         elif f[0] == "have":
-            st["have"][f[1]], st["bank"][f[1]] = int(f[2]), int(f[3])
+            st["have"][f[1]], st["bank"][f[1]], st["mail"][f[1]] = int(f[2]), int(f[3]), int(f[4])
+            st["held"][f[1]] = int(f[2]) + int(f[3]) + int(f[4])
         elif f[0] == "alt":
             st["alts"].setdefault(f[1], []).append([" ".join(f[3:]), int(f[2])])
         elif f[0] == "vendor":
             npc, item, price, stack, fav = f[1:6]
+            st["npcname"][npc] = " ".join(f[6:]) or npc
             st["vendor"].setdefault(item, []).append({"npc": npc, "each": int(price) / max(1, int(stack)),
                                                       "favor": int(fav)})
         elif f[0] == "bundle":
@@ -303,7 +305,7 @@ def main(argv):
                          " vendor that sells it once" % (rec["name"], ", ".join(pats), HOUSE))
             _, p, v = best
             entry.update(pattern=p, src=v, need=max(rec["learn"], data.need(p)))
-            if st["have"].get(p, 0) or st["bank"].get(p, 0):
+            if st["held"].get(p, 0):
                 entry["src"] = {"npc": None, "each": 0, "favor": 0, "held": True}
             favor_need += entry["src"]["favor"]
         learn.append(entry)
@@ -320,7 +322,7 @@ def main(argv):
             notes.append("%s: left out, %s goes in the same slot at a higher item level"
                          % (e["rec"]["name"], higher[0]["rec"]["name"]))
     for e in list(learn):
-        if st["bank"].get(e["rec"]["makes"], 0):
+        if st["held"].get(e["rec"]["makes"], 0):
             learn.remove(e)
             notes.append("%s: already owned, left out" % e["rec"]["name"])
     favor_need = sum(e["src"]["favor"] for e in learn if e["pattern"])
@@ -452,41 +454,43 @@ def main(argv):
             break
         counts = new
 
-    # the buys: what the plan uses, less the bags and bank
-    def buy(item, n):
-        held = st["bank"].get(item, 0)
-        short_n = max(0, n - held)
-        return short_n, held
-
+    # what the plan uses: from the bags, then this character's bank and mailbox, then the alts', then bought;
+    # every step's done is the count carried in the bags once it is done
     order = sorted(need, key=lambda s: data.recipes[s]["yellow"])
     steps = []
     total = 0.0
-
     wanted = {}
+    carried = {}
 
     def buy_step(item, n, why):
         wanted[item] = wanted.get(item, 0) + n
 
     def emit(item, n, why):
         nonlocal total
-        short_n, held = buy(item, n)
-        if not short_n:
-            return
+        have = carried.setdefault(item, st["have"].get(item, 0))
+        short_n = max(0, n - have)
+        for kind, pool in (("bank", st["bank"]), ("mailbox", st["mail"])):
+            take = min(short_n, pool.get(item, 0))
+            if take:
+                pool[item] -= take
+                have += take
+                short_n -= take
+                steps.append({"kind": kind, "item": item, "n": take, "have": have, "why": why})
         for alt in st["alts"].get(item, []):
             take = min(short_n, alt[1])
             if take:
                 alt[1] -= take
-                held += take
+                have += take
                 short_n -= take
-                steps.append({"kind": "mail", "item": item, "n": take, "from": alt[0], "have": held, "why": why})
-        st["bank"][item] = held
+                steps.append({"kind": "mail", "item": item, "n": take, "from": alt[0], "have": have, "why": why})
+        carried[item] = have + short_n
         if not short_n:
             return
         vend = vendor_each(item)
         ah = book.cost(item, short_n)
         if vend is not None and (ah is None or vend * short_n <= ah):
             npc = min(st["vendor"][item], key=lambda v: v["each"])["npc"]
-            steps.append({"kind": "vendor", "item": item, "n": short_n, "have": held + short_n, "npc": npc,
+            steps.append({"kind": "vendor", "item": item, "n": short_n, "have": have + short_n, "npc": npc,
                           "cost": vend * short_n, "why": why})
             total += vend * short_n
         elif ah is None:
@@ -494,7 +498,6 @@ def main(argv):
         else:
             steps.append({"kind": "ah", "item": item, "n": short_n, "cost": ah, "why": why})
             total += ah
-        st["bank"][item] = held + short_n
 
     if crates:
         to_buy = max(0, crates["count"] - crates["held"])
@@ -573,16 +576,22 @@ def main(argv):
         if k == "ah":
             out.append("%d. buy %d %s at the auction house, %s" % (i, s["n"], data.name(s["item"]), gold(s["cost"])))
         elif k == "vendor":
-            out.append("%d. buy %d %s from npc %s, %s" % (i, s["n"], data.name(s["item"]), s["npc"], gold(s["cost"])))
+            out.append("%d. buy %d %s from %s, %s" % (i, s["n"], data.name(s["item"]), st["npcname"].get(s["npc"], s["npc"]),
+                                                    gold(s["cost"])))
+        elif k == "bank":
+            out.append("%d. take %d %s out of the bank" % (i, s["n"], data.name(s["item"])))
+        elif k == "mailbox":
+            out.append("%d. take %d %s from the mailbox" % (i, s["n"], data.name(s["item"])))
         elif k == "mail":
-            out.append("%d. mail %d %s from %s (on that character)" % (i, s["n"], data.name(s["item"]), s["from"]))
+            out.append("%d. mail %d %s from %s (on that character), then take them from the mailbox"
+                       % (i, s["n"], data.name(s["item"]), s["from"]))
         elif k == "missing":
             out.append("%d. %d %s: not on the house and no logged vendor sells it" % (i, s["n"], data.name(s["item"])))
         elif k == "favor":
             c = s["crates"]
             fill = "fill %d crates with %d %s each and hand them in, then " % (
                 c["count"], c["per"], data.name(c["bundle"])) if c else ""
-            out.append("%d. at npc %s: %sbuy %s" % (i, s["npc"], fill, ", ".join(data.name(p) for p in s["patterns"])))
+            out.append("%d. at %s: %sbuy %s" % (i, st["npcname"].get(s["npc"], s["npc"]), fill, ", ".join(data.name(p) for p in s["patterns"])))
         elif k == "level":
             out.append("%d. %s" % (i, level_text(s, data)))
         elif k == "learn":
@@ -623,9 +632,15 @@ def write_errands(path, steps, data, plan, after, line):
             f["text"] = lua_str("Buy %d %s" % (s["n"], data.name(s["item"])))
             f["place"] = "{npc=%s}" % s["npc"]
             f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
+        elif k in ("bank", "mailbox"):
+            f["text"] = lua_str("Take %d %s %s" % (s["n"], data.name(s["item"]),
+                                                  "out of the bank" if k == "bank" else "from the mailbox"))
+            f["place"] = "{nearest='%s'}" % k
+            f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
         elif k == "mail":
             f["text"] = lua_str("Mail %d %s over from %s" % (s["n"], data.name(s["item"]), s["from"]))
-            f["note"] = lua_str("Log in on %s at a mailbox and mail them to this character" % s["from"])
+            f["note"] = lua_str("Log in on %s at a mailbox and mail them to this character, then take them"
+                                " from the mailbox here" % s["from"])
             f["place"] = "{nearest='mailbox'}"
             f["done"] = "{have={item=%s,count=%d}}" % (s["item"], s["have"])
         elif k == "favor":

@@ -128,7 +128,7 @@ end
 -- whether one condition holds now (momentary ones remember being seen)
 local function holds(kind, c)
 	if kind == "have" and c.items then return E.HaveOf(c) == #c.items end
-	if kind == "have" then return (C_Item.GetItemCount(c.item, true) or 0) >= (c.count or 1) end
+	if kind == "have" then return (C_Item.GetItemCount(c.item) or 0) >= (c.count or 1) end
 	if kind == "bought" then
 		if c.items then return E.BoughtOf(c) == #c.items end
 		return (c.got or 0) >= c.count
