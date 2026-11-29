@@ -349,6 +349,9 @@ impl Session {
             // keyboard to answer
             .arg("--dangerously-skip-permissions")
             .args(["--tools", &TOOLS.join(",")])
+            // no MCP servers, the claude.ai connectors (Drive, Gmail, Docs) above all:
+            // they connected into agents' later turns as tools (an eval, 2026-11-29)
+            .arg("--strict-mcp-config")
             // streamed, so the player sees what it is doing; the last event is
             // the same result the plain json format would have printed
             .args(["--output-format", "stream-json", "--verbose"])

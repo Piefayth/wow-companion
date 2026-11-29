@@ -38,7 +38,7 @@ HOME = os.path.join(os.environ["LOCALAPPDATA"], "wow-companion")
 FIXTURES = os.path.join(HOME, "evals", "fixtures")
 EXE = os.path.join(REPO, "target", "debug", "wow-companion.exe")
 NO_WINDOW = 0x08000000
-TIMEOUT = 900  # seconds a run may take, answer included; the slowest baseline answer took 202
+TIMEOUT = 900  # seconds a run may take; the slowest answer so far took 404
 
 
 def settings_addons():
@@ -136,21 +136,24 @@ def one(case, n, root, tree, addons_of):
     keep = os.path.join(root, "keep", label)
     env = dict(os.environ, LOCALAPPDATA=local, WOW_COMPANION_SOURCE_EXE=os.path.join(tree, "wow-companion.exe"))
     started = time.time()
-    proc = subprocess.Popen([EXE, "think", addons_of(case["fixture"]), case["request"], keep], env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                            errors="replace", creationflags=NO_WINDOW)
-    try:
-        out, err = proc.communicate(timeout=TIMEOUT)
-    except subprocess.TimeoutExpired:
-        # the whole tree: a shell the agent left in the background outlived its answer
-        # and held the run open for three hours (bear-shoulders-gearquest, 2026-11-29)
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
-        out, err = proc.communicate()
+    # its output to a file, never a pipe: a process the agent started inherits the pipe
+    # and held a run open three hours after its answer, until it ended
+    # (bear-shoulders-gearquest's `find /`, 2026-11-29); the run is over when think exits
+    log = os.path.join(root, f"{label}.out")
+    with open(log, "w", encoding="utf-8") as sink:
+        proc = subprocess.Popen([EXE, "think", addons_of(case["fixture"]), case["request"], keep], env=env,
+                                stdout=sink, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+        try:
+            proc.wait(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            proc.wait()
     seconds = time.time() - started
+    out = open(log, encoding="utf-8", errors="replace").read()
     try:
         answer = json.load(open(os.path.join(keep, "answer.json"), encoding="utf-8"))
     except (OSError, ValueError):
-        return {"run": n, "passed": False, "error": (err or out)[-800:], "seconds": round(seconds)}
+        return {"run": n, "passed": False, "error": out[-800:], "seconds": round(seconds)}
     calls = tool_calls(keep)
     result = next((c[1] for c in calls if isinstance(c, tuple) and c[0] == "result"), {})
     failed = grade(case["checks"], answer, calls)
