@@ -131,4 +131,7 @@ the whole house). The agent may still find them; nothing is built for them.
   real cancel of 278050293): the record keys a cancel on what was asked, not the event.
 - `AUCTION_HOUSE_AUCTION_CREATED` gives the auction ID; money read in that handler has
   not yet dropped by the deposit.
-- Still open: `TakeInboxMoney` from code (needs a sale's mail) and the fill order.
+- `TakeInboxMoney(i)` from a timer (no press behind it) took a mail's money (+1 copper,
+  Pietra's mail): Collect() needs no press for money. Mail indexes shift as mails go.
+- Still open: the fill order (ours at 1 copper sat behind ~4,000 others): read from the
+  record's first real sales, it does not hold up the build.
