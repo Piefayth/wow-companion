@@ -50,8 +50,6 @@ do
 		local bits = {}
 		if InCombatLockdown() then bits[#bits + 1] = "combat" end
 		if WorldMapFrame and WorldMapFrame:IsShown() then bits[#bits + 1] = "map" end
-		local w = WC.Companion and WC.Companion.window
-		if w and w:IsShown() then bits[#bits + 1] = "window" end
 		local b = SimpleControllerBags and SimpleControllerBags.frame
 		if b and b:IsShown() then bits[#bits + 1] = "bags" end
 		return table.concat(bits, ",")
