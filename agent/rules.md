@@ -199,6 +199,7 @@ measurement is lost (a Favor ticker died at a reload, 2026-11-26). Remove a reco
 Chat as it is now (what was said, who posted a link): `& $env:WOW_COMPANION_EXE
 strip --chat` prints the last 40 lines and the profession links caught (n for
 WCOpenTradeLink(n)), or why it could not; read it when the request needs it.
+**Lua errors now**: the export's `lua errors` comes from the game's Logs\General.log, which the game writes late; an error the player just saw is read live with `strip --send 'WowCompanion_Strip.Send(WowCompanion_ErrorsText())'` (the last 5 with stacks, from Blizzard's error window, shown or not). Read it before saying there is no error (2026-11-29: told the player there was none while its box was open). Agent code (`lua`, `module`) cannot reach `C_AuctionHouse`, `C_Mail` or `C_TradeInfo` (Sandbox.lua refuses them): auction and mail code is addon code.
 Bags: the export's `== bag contents ==` lists every item (stacks summed, bag:slot,
 flags quest, spare bag, grey, soulbound) as of the last reload. For now, read them
 live: `strip --send 'WowCompanion_Strip.Send(WowCompanion_BagText())'` within your
@@ -464,6 +465,9 @@ the truth, so look before you guess:
                                 were measured here.
 Grep for a name before calling it. Never call functions blind or in bulk: calling
 unknown functions crashed the game outright, which pcall cannot catch.
+Before writing or changing addon code, a module or a `lua` step that does more
+than read, read docs/game-code-rules.md (the measured rules: taint, protected calls,
+the controller's focus, what Blizzard's frames forbid).
 The code runs as an addon, Lua 5.1. print() goes to their window. Globals you
 create are allowed; replacing one of Blizzard's is refused, because it taints the
 UI. Never open or show Blizzard frames (the chat box, panels): that taints the

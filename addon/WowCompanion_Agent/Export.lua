@@ -581,8 +581,7 @@ local function exportContext()
 	end)
 
 	section("modules", function()
-		line("-- Lua the agent stored; each runs at every login. A module from a file is")
-		line("-- modules/<Name>.lua in the repo: read it there, it is the current code")
+		line("-- Lua the agent stored; each runs at every login: modules/<Name>.lua in the repo")
 		local all = effectiveModules()
 		local stored = {}
 		for name in pairs(all) do
@@ -590,15 +589,10 @@ local function exportContext()
 		end
 		table.sort(stored)
 		for _, name in ipairs(stored) do
-			if all[name].disk then
-				local _, lines = tostring(all[name].code):gsub(newline, "")
-				local m = WC.Get and WC.Get(name)
-				local needs = m and m.missing and (", needs " .. table.concat(m.missing, ", ")) or ""
-				line(("%s: modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
-			else
-				line(name .. ": (only in the save file, not in modules/ yet)")
-				line("    " .. (tostring(all[name].code):gsub(newline, newline .. "    ")))
-			end
+			local _, lines = tostring(all[name].code):gsub(newline, "")
+			local m = WC.Get and WC.Get(name)
+			local needs = m and m.missing and (", needs " .. table.concat(m.missing, ", ")) or ""
+			line(("%s: modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
 		end
 		if #stored == 0 then
 			line("none")
@@ -685,3 +679,17 @@ end
 
 
 WC.Export = { Context = exportContext, NoteForms = noteForms }
+
+-- The Lua errors the game holds now, newest last, for a strip read: the game's
+-- Logs\General.log (the export's `lua errors`) is written late, so an error the
+-- player sees may not be there yet. Blizzard's error window keeps every one
+-- (ScriptErrorsFrame.errorData, read only), shown or not.
+function WowCompanion_ErrorsText(n)
+	local data = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
+	local out = { ("%d errors this session"):format(#data) }
+	for i = math.max(1, #data - (n or 5) + 1), #data do
+		local e = data[i]
+		out[#out + 1] = ("-- %d x%s: %s\n%s"):format(i, tostring(e.count), tostring(e.message), tostring(e.stack or ""):sub(1, 900))
+	end
+	return table.concat(out, "\n")
+end

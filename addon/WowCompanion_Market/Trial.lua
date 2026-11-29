@@ -4,13 +4,14 @@
 -- price, cancel it, post a wall of 2 single units; at a mailbox, read the invoices
 -- and take the money from code. Everything seen goes to WowCompanionAgentDB.ahTrial
 -- (a recorder, through reloads); WCTrialText() is the read. Removed once read.
-local M = WC.Module('AHTrial')
+-- Addon code, not a module: agent code's sandbox refuses C_AuctionHouse and C_Mail.
 
 local function key()
 	local n, r = UnitFullName('player')
 	return (n or '?') .. '-' .. (r or '?')
 end
 local function S()
+	if not WowCompanionAgentDB then return end
 	WowCompanionAgentDB.ahTrial = WowCompanionAgentDB.ahTrial or {}
 	return WowCompanionAgentDB.ahTrial[key()]
 end
@@ -143,8 +144,10 @@ function WCTrialText()
 	return table.concat(out, '\n')
 end
 
-function M:Enable()
-	local function on(event, fn) M:Event(event, function(...) if S() then fn(...) end end) end
+do
+	local frame, handlers = CreateFrame('Frame'), {}
+	local function on(event, fn) handlers[event] = fn; frame:RegisterEvent(event) end
+	frame:SetScript('OnEvent', function(_, event, ...) if S() then handlers[event](event, ...) end end)
 	on('COMMODITY_PRICE_UPDATED', function(_, unit, total)
 		local s = S()
 		if not s.buying then return end
