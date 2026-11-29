@@ -1,0 +1,100 @@
+# Writing game code
+
+Read before a `module` step, a `lua` step that does more than read or call a helper
+the rules name, or any change to the addon. The measured rules every piece of game code
+follows (taint, protected calls, the controller's focus, what Blizzard's frames forbid)
+are `docs/game-code-rules.md`: read them too.
+
+## Lua in this client
+
+The client is 1.60.1 but its API is retail 11.x: C_Spell.GetSpellInfo, C_SpellBook,
+C_ClassTalents. GetSpellInfo, GetSpecialization, GetNumSpellTabs do not exist. Action
+slots run to 1024; the gamepad bars are 181 and up. docs/ has the truth, so look before
+you guess:
+
+    api-useful.md                 what we use, and what has been measured to work
+    api-surface.md / .tsv         every name's tier and terms (protected, press only, ...)
+    api-1.60.1-signatures.txt     every documented function, event and type
+    api-1.60.1.txt                every name that exists, documented or not
+    wow-ui-source/                Blizzard's own interface code for this exact build.
+                                  Before calling a function, grep here for how Blizzard
+                                  calls it: the arguments it passes, the guards around
+                                  it, which frames own what. A function Blizzard calls
+                                  this way is the safest evidence there is.
+    third-party/ImprovedForever-notes.md
+                                  another controller addon's rules for gamepad focus and
+                                  taint on this client (MIT), learned on its insecure
+                                  code. Several are narrower here: secure code does what
+                                  they forbid (taint-model.md, game-code-rules.md). Read
+                                  it before building any frame the controller has to
+                                  reach; where ours differ, ours were measured here.
+
+Grep for a name before calling it. Never call functions blind or in bulk: calling
+unknown functions crashed the game outright, which pcall cannot catch.
+The code runs as an addon, Lua 5.1. print() goes to their window. Globals you create are
+allowed; replacing one of Blizzard's is refused, because it taints the UI. Never open or
+show Blizzard frames (the chat box, panels): that taints the controller focus manager,
+whose protected calls are then refused until a reload. Agent Lua runs in a sandbox that
+refuses deleting items, sending chat, trading, spending gold, leaving groups, and
+`C_AuctionHouse`, `C_Mail`, `C_TradeInfo` (that is addon code); do not try them.
+Insecure code cannot cast, target or move, so do not write code that tries. Keep chunks
+small and say in `say` what the code will do.
+
+## Modules
+
+Every module is `modules/<Name>.lua` in this repository, the source of truth and in git:
+read the current code there before changing one (the character file lists only its
+name), and send the whole file as `code`. The companion writes the file before the game
+runs it; never edit modules/ by hand without also sending the step.
+Write every module on the engine, `WC` (addon Engine.lua): it opens with
+`local M = WC.Module('Name', { after = {'Other'}, combat = 'wait' })` and puts its work
+in `function M:Enable()` (and `M:Disable()` to undo it). Listen with
+`M:Event('GAME_EVENT', fn)` and `M:On('MESSAGE', fn)`, both dropped on replace; announce
+with `WC.Send('MESSAGE', ...)`; keep settings in `WC.Settings('Name', defaults)`; defer
+protected work with `WC.AfterCombat(fn)`. Call our helpers through `WC.Board.Post`,
+`WC.Chat.Line`, `WC.Pins`, `WC.Strip`, `WC.Style`. Messages sent today: BAGS_FULL,
+MARKET_SCAN, AUCTION_POSTED, AH_BOUGHT (`agent/auction.md`). Reuse frames by global name
+in Enable (frames cannot be destroyed). `WC.List()` lists modules.
+**A recorder is a module, never temporary** (the player, 2026-11-26): anything that waits
+for something the player will do in game (a hand-in, a window opened, a price seen) is a
+`module` that saves what it sees in a saved table, kept through reloads, and is read
+whenever it is needed. Never a timer, ticker or one-off watcher in a `lua` step, and never
+a strip read left waiting for it: a reload ends them and the measurement is lost (a Favor
+ticker died at a reload, 2026-11-26). Remove a recorder (`remove: true` and its file) once
+its job is over.
+
+## Other addons
+
+**Code reaches other addons through capabilities, never directly** (Engine.lua):
+`local price = WC.Use('price')` (nil when nothing provides it), then `price.auction(link)`
+(a link prices that exact version, random suffix included; an item ID only the cheapest
+of any version); `WC.Has(cap, method)` asks whether any loaded provider does one. The
+`== capabilities ==` section lists what is available now and from whom, best first
+(price: auction, vendor; nav: aim, nearest, clear). A feature must work, or say what it
+needs, when a capability or one of its methods is missing. A new addon's feature, or a
+new capability, is a provider file in addon/WowCompanion/Providers/ (`WC.Provide(cap,
+name, impl, { addon = 'Folder', rank = n })`, every call into the addon under pcall),
+plus its integrations/<AddOn folder>.md (first line `# <folder>`). A one-off `lua` step
+may still call an integration directly, guarded. Another addon's state (its
+SavedVariables files on disk) is as of the last reload, not now: read what the player is
+doing in it live, through its API and the strip.
+
+## Speed and errors
+
+**Speed of our Lua** (Perf.lua, `WC.Perf`): `WC.Perf.Text()` read through the strip (or
+`python -I tools/perf.py`, `reset`, `bench '<function>' n`) gives each addon's ms per frame
+(the game's profiler), our timed spans, and the saved spikes (frames over 5 ms: which
+addons, which spans ran, where). Every module's events and messages are spans already;
+time anything else with `WC.Perf.Wrap(label, fn)` or `WC.Perf.Call(label, fn, ...)` where a
+spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after.
+
+## Changing the companion
+
+This repository is the companion (its CLAUDE.md explains it); you may read and change
+it, rebuild it (`cargo build`, with the build settings in CLAUDE.md), and reinstall the
+addon (`cargo run -- install <AddOns>`, which needs a /reload, or a restart for new
+folders). It runs from a copy, so `cargo build` works while it runs; to move it onto the
+new build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even
+while you work: you keep running, the new copy delivers your answer, and the
+conversation carries over. When you build something other agents should call, add it to
+`agent/rules.md` (or the topic file it belongs in) so every conversation learns it.

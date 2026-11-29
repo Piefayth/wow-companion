@@ -312,7 +312,8 @@ Tests: `cargo test --workspace`.
   only the server knows (who trains, sells, drops) is never in them.
 - The conversation survives restarts (`%LOCALAPPDATA%\wow-companion\thread.txt`;
   delete it to start fresh). The agent's rules are `agent/rules.md` (and
-  `agent/quick.md` for Quick), read by the CLI at every request
+  `agent/quick.md` for Quick; the core, whose first section names the topic files in
+  `agent/` an agent reads before that work: money, auction, bags, gear, errands, code...), read by the CLI at every request
   (`--system-prompt-file`, `--system-prompt-snapshot off`): an edit applies at the
   next request, with no build.
 

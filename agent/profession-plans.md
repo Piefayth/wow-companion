@@ -3,6 +3,41 @@
 Read before any profession plan (leatherworking first, any craft). Each line is a
 mistake the player had to catch (2026-11-24/25).
 
+## Recipes: from the game, never a guide
+
+Before recommending a recipe, read what it needs from the game:
+`C_TradeSkillUI.GetRecipeSchematic(id, false)` (reagents) and
+`C_TradeSkillUI.GetRecipeRequirements(id)` (a station such as Forever's Tanning Rack,
+which no town has: only a camp). Recipe ids come from
+`C_TradeSkillUI.GetFilteredRecipeIDs()`. Colours too: `GetRecipeInfo(id).relativeDifficulty`
+is right only for learned recipes (0 for every unlearned one); `maxTrivialLevel` (grey) is
+right for all. Forever moved trainer requirements, so a site's colour numbers are only
+trusted when its grey matches `maxTrivialLevel` (SeeMeta's trainer triples are
+yellow/green/grey) (2026-11-17). `IsPlayerSpell(craftSpellID)` says whether it is known,
+with no window open, and the schematic and requirements work without the window too. A
+plan that sends the player to buy for a craft they cannot make is worse than none
+(2026-11-15). Count materials with `WC.Alts.Count(id)` (`agent/bags.md`).
+
+**Where a recipe comes from is in the game, never asked of the player and never guessed**
+(2026-11-24, 2026-11-25). Two kinds of fact, two sources:
+- **What the client holds: `python -I tools/gamedata.py`** (the game's own tables for this
+  exact build, from wago.tools, cached): `recipe <spell|name>` gives the reagents, colour
+  ranks, what it makes and **the item that teaches it, with its skill need and bind, or
+  that no item does**; `item <id|name>` what an item teaches or casts; `table <Table>
+  col=value` any table. Read it first, always: it is the truth, and it is complete.
+- **What only the server knows (who trains, sells or drops it):** what was seen.
+  `Polestar.Codex.Item(patternID).sources` (vendor, drop, world drop; recordings),
+  `WowCompanionAgentDB.trainers[npcID]` (the TrainerLog module: every trainer the player
+  opened, what it listed), `WowCompanionAgentDB.vendors[npcID]` (the VendorLog module:
+  every vendor opened, each item's gold price, extended costs such as Merchant's Favor,
+  stock and "Requires" lines), the auction scans (a bindless pattern listed there is
+  bought there), Wowhead's Forever data where it reads. `status=nosource` means only that
+  nothing was recorded, **never that a trainer teaches it**. A craft no item teaches is a
+  trainer's, but which trainer is known only from the TrainerLog or a page that lists it:
+  when none has, say it is not known and how to learn it (open a trainer of the right
+  rank), never name one. `Codex.Npc(id)` gives the name, faction, title (the trainer's
+  rank) and spawn (map, x, y).
+
 ## The tool first: `python -I tools/plan.py` (2026-11-26)
 
 `python -I tools/plan.py 165 <target> "<goal craft>" ... --plan "<name>" [--after "<plan>"]

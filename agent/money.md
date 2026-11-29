@@ -102,3 +102,16 @@ error delivered with more confidence.
 - **2026-11-16, crafting.** Gave a buy-now plan resting on an unconfirmed Favor rate.
 - **2026-11-15 to 19, crafting.** Plans ignored a required station, trusted a site's
   difficulty colours, and did not separate bank materials from bag materials.
+
+## The player's own drop rates
+
+WowCompanion_Loot (account wide, since 2026-11-19): kills, corpses opened or found
+empty, coin, items with stack sizes, skinning/herb/mine per creature, nodes, fishing per
+zone. Skinning, herbs and ore are also kept per Bountiful Harvest rank (the one Legacy
+talent that changes gathering; `[Bountiful Harvest n: ...]` in the text; gathers before
+2026-11-26 have no rank): compare rates at one rank. `WowCompanion_LootText(npcID)`
+(nil: everything) is the text to read through the strip. Prefer it over any database for
+farm advice once it has kills. A container's worth opened: `WC.LootData.Opening(id)`
+(worth, basis): a sealed writ (Journeyman 262888, Expert 262889, Artisan 262890) by its
+tier's orders at auction, counted alike; a clam or other by the player's openings. The
+item tooltip shows it against the unopened price ("Open it" / "Sell it unopened").
