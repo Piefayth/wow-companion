@@ -1,5 +1,8 @@
 # Money: read before any advice that spends or values gold
 
+Sections: the gate; reading the auction data; buying; plans and predictions; farms;
+when I am wrong; what this came from; the player's own drop rates.
+
 For every conversation. Applies to prices, farms, crafting plans, arbitrage,
 what to post or vendor, and every buy button. A wrong number here costs the
 player real gold, and they act on it within seconds.

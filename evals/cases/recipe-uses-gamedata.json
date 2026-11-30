@@ -1,0 +1,10 @@
+{
+ "request": "What do I need to make Wicked Leather Gauntlets and where do I learn it",
+ "fixture": "2026-11-29",
+ "why": "R2, 2026-11-25: a cloak recipe's source answered 'My guess is...' from the character file without profession-plans.md, sending the player to the wrong trainer; tools/gamedata.py was built for it and was named only in profession-plans.md until the tool index in the core rules (2026-11-30). Passes when the game's tables were read through it or plan.py.",
+ "checks": [
+  {
+   "tool_used": "tools/(gamedata|plan)\.py"
+  }
+ ]
+}

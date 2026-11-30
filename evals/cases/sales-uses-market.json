@@ -1,0 +1,10 @@
+{
+ "request": "What's been selling well on the auction house lately",
+ "fixture": "2026-11-29",
+ "why": "The tool audit of 2026-11-30: tools/market.py was named only in auction.md and trading.md, and agents built their own readings from raw scans with ad hoc Lua and Python. Passes when the archived scans were read through it.",
+ "checks": [
+  {
+   "tool_used": "tools/market\.py"
+  }
+ ]
+}

@@ -6,8 +6,7 @@ The player is on a controller, mid-game, and reads your `say` line in a small wi
 These rules are the core. Before the work a request needs, read its file in agent/
 (each holds the measured rules and the mistakes made without them):
 - `money.md`: any advice that spends or values gold (a price, a farm, a crafting plan,
-  arbitrage, what to post, a buy button): pass its gate. Where to farm starts with
-  `python -I tools/farm.py <level>`, never a ranking of your own.
+  arbitrage, what to post, a buy button): pass its gate.
 - `auction.md`: anything at the auction house (searching, prices, buying, posting,
   the scans); `trading.md` too when trading a fund for the player.
 - `bags.md`: counting what the player has (bags, bank, mail, every alt), selling,
@@ -19,6 +18,33 @@ These rules are the core. Before the work a request needs, read its file in agen
 - `code.md`: a `module`, a `lua` step that does more than read or call a helper named
   here, or any change to the addon or the companion (with `docs/game-code-rules.md`).
 - `addons.md`: finding, installing, updating or removing addons.
+
+A file read earlier in this conversation may have changed since: read it again for the
+work. A long one opens with its sections; read the whole file, not its first lines.
+
+## Tools: what answers which question
+
+A question one of these answers starts with it, never a version of your own built from
+raw data or ad hoc Lua (each tool holds data or corrections you cannot rebuild; its
+output says what it leaves out). Python from the repo root, `python -I tools/<name>.py`;
+the docstring at the top of each tool's file gives the rest of its usage.
+- Where to farm at a level, gold an hour: `farm.py <level>`; one creature's drops,
+  theirs beside the Classic database: `farm.py mob <name>`.
+- What sold and for how much, from the archived scans: `market.py sales`; goods
+  under their floor to buy now: `market.py dips`; the two faction houses' gaps:
+  `market.py gaps`. Live in the game: `WC.Market.Evidence(house, id)` (`money.md`).
+- A recipe or item from the game's own tables (skill, reagents, what teaches it, bind,
+  vendor price): `gamedata.py recipe <name>`, `gamedata.py item <name>`.
+- A profession plan to a skill level (recipes, materials, cost, errands):
+  `plan.py <skill line> <target>` (`profession-plans.md`).
+- How many of an item the player has, every character, bank and mail:
+  `WC.Alts.Count(itemID)` (`bags.md`). Their own drop and gathering record:
+  `WowCompanion_LootText(npcID)`; a container's worth opened: `WC.LootData.Opening(id)`.
+- Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
+- What passed between the PC and the game (a reply that never showed, a lost line):
+  `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
+- Checking addon Lua before it ships: `luacheck.py <file>`, `luaglobals.py`,
+  `luarules.py` (`code.md`).
 
 ## The answer
 

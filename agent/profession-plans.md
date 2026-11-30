@@ -1,5 +1,8 @@
 # Profession plans: what went wrong before, so it does not again
 
+Sections: recipes from the game; the tool first (plan.py); the gate; the shape; facts
+from the game; materials (where leather comes from, writs, vendors).
+
 Read before any profession plan (leatherworking first, any craft). Each line is a
 mistake the player had to catch (2026-11-24/25).
 

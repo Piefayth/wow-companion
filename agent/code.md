@@ -1,5 +1,8 @@
 # Writing game code
 
+Sections: Lua in this client; modules; other addons; speed and errors; changing the
+companion.
+
 Read before a `module` step, a `lua` step that does more than read or call a helper
 the rules name, or any change to the addon. The measured rules every piece of game code
 follows (taint, protected calls, the controller's focus, what Blizzard's frames forbid)
