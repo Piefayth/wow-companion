@@ -9,3 +9,5 @@ Core.lua
 Buttons.lua
 Editor.lua
 ChatSend.lua
+GearSets.lua
+GearSetForm.lua

@@ -125,6 +125,14 @@ none of this. When the player states a new preference or changes one, write it h
   ever. When the game seems to forbid it, research harder before calling
   anything impossible.
 
+- **The on-screen keyboard is only for typing** (2026-11-29): never a fix for a
+  form or window (saving, choosing, leaving a box), never required. Players may type
+  on their OS keyboard; every form must work fully by pad without ours. (Proposed and
+  refused: the keyboard's Done saving the gear set form, an icon page in it.)
+
+- **Name controller breakage technically** (2026-11-29): never "breaks the A and
+  B buttons"; say which state turned an addon's (the focus manager, the binding
+  stack) and which protected call is refused.
 - **A fight is never a reason to stall** (2026-11-28): when a read or step must
   wait out combat, queue it to run when the fight ends and finish the job then.
   Don't answer with "you're in a fight, I can't look yet".
@@ -146,13 +154,15 @@ none of this. When the player states a new preference or changes one, write it h
 - Bar layouts: read `player/layout-rules.md` before proposing or
   changing any layout. It holds their rules and the layouts already rejected.
 
-## Their setup
-
-- **Wheel slices** (2026-11-14): they liked equal slices, but a pad profile
 - **Auction house trading is Penny Fayth's only, for now** (2026-11-29): the agent-run
   trading of the 10 gold fund (docs/proposals/ah-trading.md) is for that character alone;
   no other character trades unless the player says so.
+- **Trades may be timed** (2026-11-29): the agent may ask for a buy or post at a later
+  time of day when a pattern favours it, instead of at once.
 
+## Their setup
+
+- **Wheel slices** (2026-11-14): they liked equal slices, but a pad profile
   (`C_GamePad.SetConfig`) broke Blizzard's own radial (the forms wheel) and the
   game drops it at a /reload; removed. Even slices must come from our wheel alone.
 - Controller: a Switch pad through a switch2connect adapter in DS5 mode
@@ -160,8 +170,8 @@ none of this. When the player states a new preference or changes one, write it h
 - **Minus tap is the universal contextual companion button** (2026-11-14):
   on something under the controller's cursor it opens our menu for that
   thing, else the Companion window. Spend as few bindings as possible; this
-  player has extra buttons, most players don't. With a text box focused, it
-  opens the controller keyboard (2026-11-23).
+  player has extra buttons, most players don't. Minus never opens the controller
+  keyboard: it has its own key binding (2026-11-29, replacing 2026-11-23).
 - Headset: AirPods Max (8 kHz hands-free link, hisses when audio plays), so
   push-to-talk feedback is rumble and beeps are off.
 - GPU: RTX 4090, Whisper large-v3-turbo on CUDA (`CUDAARCHS=89`).
@@ -196,3 +206,4 @@ none of this. When the player states a new preference or changes one, write it h
   suite's folders here; `RELEASING.md` there says how (a tag per addon, the core
   first). Read its tags and releases before saying anything about a release:
   never assume (the agent once proposed a "first release" at 0.2.5).
+

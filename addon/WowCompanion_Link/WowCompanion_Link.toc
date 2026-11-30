@@ -12,7 +12,6 @@ Pad.lua
 Link.lua
 Strip.lua
 Chat.lua
-Keyboard.lua
 ChatWheel.lua
 Status.lua
 CompanionSettings.lua

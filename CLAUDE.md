@@ -128,8 +128,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `Chat.lua` whisper lookup and the chat line (a line goes into the chat box the
     player opened, or waits for the next one; nothing opens it; dictation goes
     into another focused text box; for the auction search, onto the keyboard), the
-    `chat` and `send` kinds. `Keyboard.lua` the talk button's tap on a focused text
-    box opens `SimpleController_Keyboard` (which Link needs). `ChatWheel.lua` dictation without the agent (L1+R1).
+    `chat` and `send` kinds (dictation into the auction search needs
+    `SimpleController_Keyboard`). `ChatWheel.lua` dictation without the agent (L1+R1).
     `Strip.lua`, `Status.lua` (minimap status). `Signals/`
     the bells. Saved: `WowCompanionLinkDB`. Core and Link with the agents off is
     the dictation product: the setup window's agent "Off" (`agent = "off"`), where
@@ -186,6 +186,8 @@ extras a player may use, never required (the player, 2026-11-11).
     Classic hides the box from the cursor): while the box has focus, confirm is bound to a
     secure macro clicking Blizzard's own Send then Back buttons, out of a fight only (a
     protected frame inside Blizzard's chat frame, to bind it securely, broke the chat's layout).
+    `GearSets.lua`: the character sheet's gear set list anchored in its pane (Blizzard's
+    controller layout pins it to `CharacterFrame.InsetRight`, which Forever lacks: 0 wide).
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
     scored, its bests in `SimpleControllerSpinDB`.
   - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
