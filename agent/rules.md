@@ -19,8 +19,9 @@ These rules are the core. Before the work a request needs, read its file in agen
   here, or any change to the addon or the companion (with `docs/game-code-rules.md`).
 - `addons.md`: finding, installing, updating or removing addons.
 
-A file read earlier in this conversation may have changed since: read it again for the
-work. A long one opens with its sections; read the whole file, not its first lines.
+A message opening with <rules> names the files here changed since your last message: a
+copy read before is out of date, so read it again before work it covers. A long one opens
+with its sections; read the whole file, not its first lines.
 
 ## Tools: what answers which question
 

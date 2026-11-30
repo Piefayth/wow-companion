@@ -245,6 +245,34 @@ fn character_note(context: &str) -> String {
     )
 }
 
+/// The topic files in agent/ (all but the core, which the system prompt rereads at every
+/// request) changed since this conversation's last request, as a line for its message;
+/// the time of this request is kept in `rules-seen-<slot>.txt`. None on a conversation's
+/// first request (nothing read yet) or when none changed. A file read earlier stays in the
+/// conversation as it was then (R2 ranked farms from a money.md read before farm.py was
+/// added to it, 2026-11-30).
+fn rules_note(slot: &str, resumed: bool) -> Option<String> {
+    let seen = slot_file(slot, "rules-seen", "txt")?;
+    let now = std::time::SystemTime::now();
+    let last = std::fs::read_to_string(&seen).ok().and_then(|text| text.trim().parse::<u64>().ok());
+    let _ = std::fs::write(&seen, now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs().to_string());
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(last.filter(|_| resumed)?);
+    let mut changed: Vec<String> = std::fs::read_dir(crate::home().join("agent"))
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name() != "rules.md" && entry.path().extension().is_some_and(|ext| ext == "md"))
+        .filter(|entry| entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at > since))
+        .map(|entry| format!("agent/{}", entry.file_name().to_string_lossy()))
+        .collect();
+    changed.sort();
+    (!changed.is_empty()).then(|| {
+        format!(
+            "<rules>\nChanged since your last message: {}. A copy read earlier in this conversation is out of date: read it again before work it covers.\n</rules>",
+            changed.join(", ")
+        )
+    })
+}
+
 /// Where things are, for the agent: the game, its AddOns, the saved variables
 /// (each addon's data as of the last reload, readable with the game closed), this
 /// project and the helper.
@@ -396,6 +424,10 @@ impl Session {
                 format!("<character>\n{}\n</character>\n\n{said}", character_note(context))
             }
             None => said.to_string(),
+        };
+        let message = match (said != COMPACT).then(|| rules_note(&self.slot, self.thread.is_some())).flatten() {
+            Some(rules) => format!("{rules}\n\n{message}"),
+            None => message,
         };
         self.offered = fresh;
         let mut claude = Command::new("claude");
