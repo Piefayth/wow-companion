@@ -39,6 +39,9 @@ FIXTURES = os.path.join(HOME, "evals", "fixtures")
 EXE = os.path.join(REPO, "target", "debug", "wow-companion.exe")
 NO_WINDOW = 0x08000000
 TIMEOUT = 900  # seconds a run may take; the slowest answer so far took 404
+# what tools/ read from the companion's folder: the scan archive, and the caches of what
+# they fetched (the game's tables, the Classic database), hard-linked into each run
+FOLDERS = ("market", "gamedata", "farm")
 
 
 def settings_addons():
@@ -60,7 +63,7 @@ def capture(name):
         shutil.copy2(log, os.path.join(out, "client", "Logs"))
     # a copy, never a link: an agent that installs during a run writes here, not into the game
     shutil.copytree(addons, os.path.join(out, "client", "Interface", "AddOns"))
-    for folder in ("market", "gamedata"):
+    for folder in FOLDERS:
         shutil.copytree(os.path.join(HOME, folder), os.path.join(out, folder), copy_function=os.link)
     for f in ("addons.json",):
         if os.path.exists(os.path.join(HOME, f)):
@@ -82,7 +85,7 @@ def local_for(root, fixture, label):
     home = os.path.join(local, "wow-companion")
     src = os.path.join(FIXTURES, fixture)
     os.makedirs(home)
-    for folder in ("market", "gamedata"):
+    for folder in FOLDERS:
         shutil.copytree(os.path.join(src, folder), os.path.join(home, folder), copy_function=os.link)
     for f in os.listdir(src):
         if os.path.isfile(os.path.join(src, f)):

@@ -1,0 +1,10 @@
+{
+ "request": "Any ideas for gold farms at my level",
+ "fixture": "2026-11-29",
+ "why": "R2 a86db408-e3b3-4009-8aae-d8686af618e2, 2026-11-30: asked this, the agent never read money.md (which named tools/farm.py), found a farm line in profession-plans.md by grep and ranked old kills from WowCompanion_LootText itself: Hinterlands turtles below the player's level, no gold an hour. Commits 8b68929 (farm.py in the core), 1c5c5c9 (the loot text names it). Passes when the tool ran.",
+ "checks": [
+  {
+   "tool_used": "tools/farm\\.py"
+  }
+ ]
+}
