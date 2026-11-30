@@ -92,14 +92,16 @@ for want in ["Fund: 106313c gold; 1 open position holding 26771c at cost; last b
 if "700" in text:
     failures.append("text counts a sale no position posted")
 
-# the salmon of 2026-11-30: sold out with no `sold` row, only the seller's invoice (after the
-# cut, the deposit back), collected after the plan and before the close
+# the salmon of 2026-11-30, as the record holds it: sold out with no `sold` row, only the
+# seller's invoice (after the cut, the deposit back), naming the item by name alone
 salmon_rows = record([
     {"ev": "bought", "at": T0, "id": 13760, "units": 225, "total": 48188, "commodity": True},
-    {"ev": "posted", "at": T0 + H, "auction": 7, "id": 13760, "units": 225, "each": 255, "length": 1, "deposit": 112},
+    {"ev": "posted", "at": T0 + H, "auction": 7, "id": 13760, "name": "Raw Sunscale Salmon", "units": 225, "each": 255,
+     "length": 1, "deposit": 112},
     {"ev": "plan", "at": T0 + 2 * H, "pos": 1, "id": 13760, "units": 225, "limit": 215, "target": 255,
      "sellBy": T0 + 30 * H, "giveUp": 200, "expect": "e", "why": "w"},
-    {"ev": "collected", "at": T0 + 3 * H, "kind": "seller", "id": 13760, "name": "Raw Sunscale Salmon", "count": 225, "money": 54618},
+    {"ev": "collected", "at": T0 + 3 * H, "kind": "seller", "name": "Raw Sunscale Salmon", "count": 225, "money": 54618},
+    {"ev": "collected", "at": T0 + 3 * H, "kind": "seller", "name": "Copper Ore", "count": 20, "money": 900},
     {"ev": "close", "at": T0 + 4 * H, "pos": 1, "why": "sold out"},
 ])
 f = L.Positions(salmon_rows)[1].facts

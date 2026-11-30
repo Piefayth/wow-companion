@@ -7,7 +7,7 @@
 --
 -- WowCompanionMarketDB.trades["First Last"], forward only, each { at, ev, house, ... }:
 --   bought    id, units, total, commodity
---   posted    auction, id, units, each, length (1..3), deposit (asked before posting)
+--   posted    auction, id, name, units, each, length (1..3), deposit (asked before posting)
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost
 --   expired   auction, id, units
 --   sold      auction, id, units, total (the listing's, as the house gives it)
@@ -444,7 +444,9 @@ local function onPostEvent(event, auctionID)
 	if not p then return end
 	post = nil
 	if event == "AUCTION_HOUSE_AUCTION_CREATED" then
-		note("posted", { auction = auctionID, id = p.id, units = p.units, each = p.each, length = p.length, deposit = p.deposit })
+		-- the name, as an invoice names what sold (Ledger.lua matches them)
+		note("posted", { auction = auctionID, id = p.id, name = p.link:match("%[(.-)%]"), units = p.units, each = p.each,
+			length = p.length, deposit = p.deposit })
 		WC.Send("AUCTION_POSTED", auctionID, p.id, p.length)
 		WC.Say(("Posted %s x%d at %s each for %s (deposit %s)."):format(p.link, p.units, money(p.each),
 			WC.AuctionLength and WC.AuctionLength.Names()[p.length] or p.length, money(p.deposit)))
@@ -552,8 +554,7 @@ local function takeNext(c)
 			kind, itemName, _, _, _, _, _, _, _, _, count = GetInboxInvoiceInfo(i)
 		end
 		if kind and cash and cash > 0 then
-			note("collected", { kind = kind, name = itemName, count = count, money = cash,
-				id = itemName and C_Item.GetItemInfoInstant(itemName) or nil })
+			note("collected", { kind = kind, name = itemName, count = count, money = cash })
 			local before = GetMoney()
 			TakeInboxMoney(i)
 			c.wait = function() return GetMoney() ~= before end
@@ -747,8 +748,10 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		for _, list in pairs(WowCompanionMarketDB.trades or {}) do
 			for _, t in ipairs(list) do
 				if (t.ev == "sold" or t.ev == "cancelled") and t.each and not t.total then t.total, t.each = t.each, nil end
-				-- an invoice collected before 2026-11-30 names its item only
-				if t.ev == "collected" and t.name and not t.id then t.id = C_Item.GetItemInfoInstant(t.name) end
+				-- a post before 2026-11-30 has no name: the item's, once the game has loaded it
+				if t.ev == "posted" and t.id and not t.name then
+					Item:CreateFromItemID(t.id):ContinueOnItemLoad(function() t.name = C_Item.GetItemNameByID(t.id) end)
+				end
 			end
 		end
 	elseif event == "AUCTION_HOUSE_SHOW" then

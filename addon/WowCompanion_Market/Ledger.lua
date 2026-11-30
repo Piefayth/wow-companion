@@ -9,10 +9,10 @@
 --   close   pos, why
 -- One position per item is open at a time. A position owns every buy and post of its
 -- item since that item's last close (so a plan made after a buy adopts it), every sale,
--- cancel and expiry of an auction it posted, and the seller's invoices of its item
--- collected while it is open or after it is its item's last position. The invoice is the
--- sale (a commodity sold out may never show as sold): its money is after the cut, with
--- the deposit back. The plan only ever restricts
+-- cancel and expiry of an auction it posted, and the seller's invoices of what it posted
+-- (an invoice names the item only by name, as its posts record it), the last position to
+-- post that item. The invoice is the sale (a commodity sold out may never show as sold):
+-- its money is after the cut, with the deposit back. The plan only ever restricts
 -- entering: a buy for the fund must fit an open plan (Fits); selling, cancelling and
 -- vendoring are never refused.
 
@@ -23,7 +23,7 @@ local FIELDS = { "units", "limit", "target", "sellBy", "giveUp", "expect", "test
 
 -- every position in the record, oldest first
 function L.Positions(list)
-	local positions, byPos, open, segment, ofAuction, last = {}, {}, {}, {}, {}, {}
+	local positions, byPos, open, segment, ofAuction, ofName = {}, {}, {}, {}, {}, {}
 	-- events of an item since its last close, waiting for the plan they belong to
 	local function claim(p, t) p.events[#p.events + 1] = t end
 	for _, t in ipairs(list) do
@@ -32,10 +32,13 @@ function L.Positions(list)
 			for _, k in ipairs(FIELDS) do p.plan[k], p.first[k] = t[k], t[k] end
 			p.why = t.why
 			positions[#positions + 1], byPos[t.pos] = p, p
-			open[t.id], last[t.id] = p, p
+			open[t.id] = p
 			for _, e in ipairs(segment[t.id] or {}) do
 				claim(p, e)
-				if e.ev == "posted" and e.auction then ofAuction[e.auction] = p end
+				if e.ev == "posted" then
+					if e.auction then ofAuction[e.auction] = p end
+					if e.name then ofName[e.name] = p end
+				end
 			end
 			segment[t.id] = nil
 		elseif t.ev == "revise" then
@@ -56,14 +59,17 @@ function L.Positions(list)
 		elseif t.ev == "sold" or t.ev == "cancelled" or t.ev == "expired" then
 			local p = t.auction and ofAuction[t.auction]
 			if p then claim(p, t) end
-		elseif t.ev == "collected" and t.kind == "seller" and t.id then
-			local p = open[t.id] or last[t.id]
+		elseif t.ev == "collected" and t.kind == "seller" and t.name then
+			local p = ofName[t.name]
 			if p then claim(p, t) end
 		elseif (t.ev == "bought" or t.ev == "posted") and t.id then
 			local p = open[t.id]
 			if p then
 				claim(p, t)
-				if t.ev == "posted" and t.auction then ofAuction[t.auction] = p end
+				if t.ev == "posted" then
+					if t.auction then ofAuction[t.auction] = p end
+					if t.name then ofName[t.name] = p end
+				end
 			else
 				segment[t.id] = segment[t.id] or {}
 				table.insert(segment[t.id], t)
