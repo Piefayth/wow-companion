@@ -128,6 +128,13 @@ local function buildKeeper(all, order, bars, owner)
 			fire:SetAttribute("cb-slot" .. n, chord.first + i - 1)
 			fire:SetFrameRef("watch" .. n, chord.watch)
 		end
+		-- the tap timer of a slot given a tap and a hold (API.lua, CB.FireSnippet): shown at
+		-- the press, it hides itself after the tap's time; still shown at the release: a tap
+		local tap = CreateFrame("Frame", name .. "Tap", UIParent, "SecureHandlerBaseTemplate")
+		tap:SetSize(1, 1)
+		tap:SetPoint("BOTTOMLEFT")
+		tap:Hide()
+		fire:SetFrameRef("tap", tap)
 		SecureHandlerWrapScript(fire, "OnClick", keeper, CB.FireSnippet(i, #blizzard))
 		fires[i] = fire
 		bind[#bind + 1] = ("self:SetBindingClick(true, %q, %q, 'LeftButton')"):format(key, name)
@@ -193,6 +200,20 @@ local function syncMacros(fires, all)
 			local body = bodies[chord.first + i - 1]
 			fire:SetAttribute("cb-macro" .. n, body and consume(chord) .. body or nil)
 		end
+		-- presses other addons set (API.lua): true is what the slot casts on its own
+		for n, chord in ipairs(all) do
+			local slot = chord.first + i - 1
+			local press = CB.PressFor(slot)
+			local own = bodies[slot] and consume(chord) .. bodies[slot] or fire:GetAttribute("cb-chord" .. n)
+			local function text(v)
+				if v == true then return own elseif v then return consume(chord) .. v end
+			end
+			fire:SetAttribute("cb-xon" .. n, press and true or nil)
+			fire:SetAttribute("cb-xtime" .. n, press and (press.time or 0.25) or nil)
+			fire:SetAttribute("cb-xdown" .. n, press and text(press.down) or nil)
+			fire:SetAttribute("cb-xtap" .. n, press and text(press.tap) or nil)
+			fire:SetAttribute("cb-xhold" .. n, press and text(press.hold) or nil)
+		end
 		for slot in pairs(macroSlots) do
 			if not bodies[slot] then fire:SetAttribute("cb-slotmacro" .. slot, nil) end
 		end
@@ -218,12 +239,13 @@ end
 -- right of the bottom bar, the first beside it and the rest outward, stacked up; the
 -- others in a row over Blizzard's bars.
 local ABOVE = 210
-local function place(bars, sides, faces)
+-- `spread`: as with Compact off whatever it is (Blizzard's editor, whose bars never use it).
+local function place(bars, sides, faces, spread)
 	local _, by = bars.bottomBar:GetCenter()
 	local _, ly = bars.leftBar:GetCenter()
 	if not by or not ly then return false end
 	local y = ly * bars.leftBar:GetEffectiveScale() / bars.bottomBar:GetEffectiveScale() - by - BELOW_LEFT
-	local compact = CB.Compact()
+	local compact = not spread and CB.Compact()
 	for _, side in ipairs(sides) do
 		for n, chord in ipairs(side.chords) do
 			local face = faces(chord)
@@ -413,14 +435,18 @@ local function buildGreyed(edit, sides)
 			faces[chord] = { small = bar, bar = bar }
 		end
 	end
-	local placed = false
-	CB.OnRelayout(function() placed = false end)
-	local placer = CreateFrame("Frame", nil, edit)
-	placer:SetScript("OnUpdate", function()
-		if not placed and unit.actionBars.bottomBar:GetCenter() then
-			placed = place(unit.actionBars, sides, function(chord) return faces[chord] end)
+	-- placed as with Compact off, as Blizzard's editor lays its bars (it never uses
+	-- Compact), and placed while it is hidden too: our own editor draws each of our bars
+	-- where its copy here is, in Compact (in play they all sit in one place)
+	local placer = CreateFrame("Frame")
+	local function placeAll()
+		if unit.actionBars.bottomBar:GetCenter() and place(unit.actionBars, sides, function(chord) return faces[chord] end, true) then
+			placer:SetScript("OnUpdate", nil)
 		end
-	end)
+	end
+	CB.OnRelayout(function() placer:SetScript("OnUpdate", placeAll) end)
+	placer:SetScript("OnUpdate", placeAll)
+	return faces
 end
 
 -- Blizzard's prompts on its bars, held invisible while they are on only for the bars to
@@ -468,10 +494,11 @@ CB.AtLogin(function()
 	local sides = bySide(all)
 	local function ours(chord) return chord.face end
 	place(bars, sides, ours)
-	if GamepadActionBarEditFrame then buildGreyed(GamepadActionBarEditFrame, sides) end
+	local greyed = GamepadActionBarEditFrame and buildGreyed(GamepadActionBarEditFrame, sides) or {}
 	-- in the editor: each bar's keys, order, slots and its bars of play, where it is drawn
 	for _, chord in ipairs(all) do
-		SimpleController.AddBar({ keys = chord.keys, order = chord.order, first = chord.first, small = chord.face.small, big = chord.face.bar })
+		SimpleController.AddBar({ keys = chord.keys, order = chord.order, first = chord.first, small = chord.face.small, big = chord.face.bar,
+			spread = greyed[chord] and greyed[chord].small })
 	end
 	local shown = {} -- [chord] = how its face shows now, so each change is played once
 	CB.OnRelayout(function()
@@ -479,6 +506,12 @@ CB.AtLogin(function()
 		shown = {}
 	end)
 	local function resync() CB.AfterCombat(function() syncMacros(fires, all) end) end
+	CB.Resync = resync
+	local list = {}
+	for _, chord in ipairs(all) do
+		for i = 1, #CB.KEYS do list[#list + 1] = chord.first + i - 1 end
+	end
+	CB.SetSlots(list)
 	syncMacros(fires, all)
 	local events = CreateFrame("Frame")
 	for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "EDIT_MODE_LAYOUTS_UPDATED", "ACTIONBAR_SLOT_CHANGED", "UPDATE_MACROS" }) do

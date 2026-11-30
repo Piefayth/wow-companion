@@ -242,6 +242,19 @@ function CB.FireSnippet(i, bars)
 			local held = self:GetAttribute("cb-held")
 			if held then self:GetFrameRef("watch" .. held):RunAttribute("cb-release", %d) end
 			self:SetAttribute("cb-held", nil)
+			-- a slot given a tap and a hold (API.lua): its line for a tap (the timer still
+			-- shown) or a hold, cast on this edge
+			local tapping = self:GetAttribute("cb-tapping")
+			if tapping then
+				self:SetAttribute("cb-tapping", nil)
+				local tap = self:GetFrameRef("tap")
+				local quick = tap:IsShown()
+				tap:UnregisterAutoHide()
+				tap:Hide()
+				self:SetAttribute("useOnKeyDown", false)
+				self:SetAttribute("macrotext", self:GetAttribute((quick and "cb-xtap" or "cb-xhold") .. tapping) or "")
+				return
+			end
 			local passed = self:GetAttribute("cb-passed")
 			self:SetAttribute("cb-passed", nil)
 			if not passed then return false end
@@ -257,6 +270,16 @@ function CB.FireSnippet(i, bars)
 		if n then
 			self:GetFrameRef("watch" .. n):RunAttribute("cb-press", %d)
 			self:SetAttribute("cb-held", n)
+			if self:GetAttribute("cb-xon" .. n) then
+				-- its down line now; tap or hold is known at the release, by a timer that
+				-- hides itself after the tap's time
+				local tap = self:GetFrameRef("tap")
+				tap:Show()
+				tap:RegisterAutoHide(self:GetAttribute("cb-xtime" .. n))
+				self:SetAttribute("cb-tapping", n)
+				self:SetAttribute("macrotext", self:GetAttribute("cb-xdown" .. n) or "")
+				return
+			end
 			local macro = GetActionInfo(self:GetAttribute("cb-slot" .. n)) == "macro" and self:GetAttribute("cb-macro" .. n)
 			self:SetAttribute("macrotext", macro or self:GetAttribute("cb-chord" .. n))
 			return

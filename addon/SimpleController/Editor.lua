@@ -224,8 +224,14 @@ end
 
 local function setAll()
 	local played = GamepadMainActionBarFrame.PageUnit.actionBars
-	local right = played.stanceBar:IsShown() and played.stanceBar or played.rightBar
-	local blizzard = { { played.topBar, 4 }, { played.leftBar, 8 }, { right, 8 }, { played.bottomBar, 8 } }
+	-- with Blizzard's Compact on, every bar of play sits in one place: each is drawn
+	-- where Blizzard's editor lays it, Compact off (it never uses it), and each of ours
+	-- where its copy there is (`spread`, from the addon that adds it)
+	local compact = GamepadMainActionBarFrame.useCompactLayout == true and GamepadActionBarEditFrame ~= nil
+	local laid = compact and GamepadActionBarEditFrame.PageUnit.actionBars or played
+	local stance = played.stanceBar:IsShown()
+	local right = stance and played.stanceBar or played.rightBar
+	local blizzard = { { played.topBar, 4, "topBar" }, { played.leftBar, 8, "leftBar" }, { right, 8, stance and "stanceBar" or "rightBar" }, { played.bottomBar, 8, "bottomBar" } }
 	for n, bar in ipairs(blizzard) do
 		local entry, slots = entries[n], {}
 		for i = 1, bar[2] do
@@ -234,13 +240,15 @@ local function setAll()
 			if type(slot) == "number" and slot > 0 then slots[i] = slot end
 		end
 		entry.slots = slots
-		setPair(entry.pair, slots, bar[1], bar[1])
+		local at = compact and laid[bar[3]] or bar[1]
+		setPair(entry.pair, slots, at, at)
 	end
 	for _, entry in ipairs(entries) do
 		if entry.row then
 			entry.slots = {}
 			for i = 1, 8 do entry.slots[i] = entry.row.first + i - 1 end
-			setPair(entry.pair, entry.slots, entry.row.small, entry.row.big)
+			local spread = compact and entry.row.spread
+			setPair(entry.pair, entry.slots, spread or entry.row.small, spread or entry.row.big)
 		end
 	end
 	extraSlot = {}

@@ -166,7 +166,12 @@ extras a player may use, never required (the player, 2026-11-11).
     press, each step checks the real slots; started and read through the strip). The extra buttons are bound
     in Blizzard's Keybindings screen, mirrored as non-priority overrides so L3 works
     (docs/proposals/native-chords.md). Its bars are edited in the core's editor; it requires
-    `SimpleController`.
+    `SimpleController`. Its public API (`API.lua`, `SimpleControllerBars`): `SetPresses(owner, {[slot] =
+    {down, tap, hold, time}})` gives a chord-bar slot a press line and a tap or hold release line
+    (macro text, or `true` for the slot's own cast), applied out of a fight; `Slots()`.
+  - `SimpleController_QuickCast`, the player's own, **never released or copied to simple-controller**:
+    ground spells and items on the chord bars (`GroundSpells.lua`, from `tools/ground_spells.py`)
+    tap to cast at the aim point, hold for Blizzard's circle, through that API.
   - `SimpleController`, the suite's core (Bars and Wheels require it): `Editor.lua`,
     Blizzard's bind screen and Edit Action Bars remade on frames of ours over the bars
     of play. Blizzard's editor edits only its own slots, so ours show greyed there and

@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: Simple Controller: Quick Cast
+## Notes: Private (not released). On Simple Controller: Bars, a spell or item placed on the ground: tap to cast it at once where you aim; hold to see Blizzard's circle, and let go to cast it there.
+## IconTexture: Interface\Icons\Spell_Nature_Cyclone
+## Category: Simple Controller
+## Dependencies: SimpleController_Bars
+
+GroundSpells.lua
+QuickCast.lua

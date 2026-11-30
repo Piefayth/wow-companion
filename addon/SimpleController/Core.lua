@@ -3,7 +3,8 @@
 -- extend through the global SimpleController:
 --   AddBar{ keys, order, first, small, big }  a bar of eight slots from `first`, picked in
 --       the editor by `keys` held (in their order, by `order`: Keys.lua), drawn where
---       `small` and `big` (its frames of play, at rest and grown) are
+--       `small` and `big` (its frames of play, at rest and grown) are; with Compact on, at
+--       `spread` if given (where it sits with Compact off)
 --   AddExtras{ first, bar, keys = fn, copy = fn(parent) }  buttons each on its own key
 --       (keys() gives them by index), their row of play `bar`, a copy of it for the editor
 --   OnEditor(fn(open))  the editor opening and closing (its owner hides its bars of play)
