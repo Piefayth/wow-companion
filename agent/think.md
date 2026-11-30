@@ -22,7 +22,8 @@ What this time is for: understanding this market better than you did an hour ago
 - The archive is every scan kept since 11-20 (`tools/market.py`: `scans()`, `levels()`,
   `buyers()`, `history`, `dips`, `gaps`; `tools/gamedata.py` for what the game says of an
   item). Write whatever analysis a question needs; scratch scripts go in
-  `%LOCALAPPDATA%\wow-companion\think\`, not the repo.
+  `%LOCALAPPDATA%\wow-companion\think\<your conversation>\` (`WOW_COMPANION_SLOT`), not
+  the repo.
 - Make predictions the next scans will settle, for what you believe and for what you would
   do: they are how the fund learns whether you are right.
 

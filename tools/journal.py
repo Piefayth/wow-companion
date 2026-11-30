@@ -4,8 +4,10 @@ scores against the scans and the trade record. The agent writes beliefs, questio
 predictions; only `resolve` writes an outcome. Every change is one entry, kept with when
 and why: the file is never rewritten whole by hand.
 
-    python -I tools/journal.py show [--of l2]                  the journal as text (--of: the conversation;
-                                                               by default the one the agent runs as)
+    python -I tools/journal.py show [--of l2]                  the journal as it stands, each belief with its
+                                                               newest evidence (--of: the conversation; by
+                                                               default the one the agent runs as)
+    python -I tools/journal.py evidence B3                     a belief's every piece of evidence and change
     python -I tools/journal.py belief "<about>" --alt "<explanation>=0.6" --alt "...=0.4"
                                       [--evidence "<where it shows>"] [--why "..."]
     python -I tools/journal.py belief B3 [--alt ...] [--evidence ...] --why "<what changed it>"
@@ -187,8 +189,10 @@ def show(of):
                    f"{sum(p['outcome'] for p in scored)} came true)")
         for a in b["alternatives"]:
             out.append(f"     {a['p']:.0%} {a['text']}")
-        for e in b["evidence"][-4:]:
-            out.append(f"     evidence: {e}")
+        if b["evidence"]:
+            older = len(b["evidence"]) - 1
+            out.append(f"     evidence: {b['evidence'][-1]}"
+                       + (f" ({older} older: journal.py evidence {k})" if older else ""))
         if b["history"]:
             h = b["history"][-1]
             out.append(f"     last changed {when(h['at'])}: {h['why']}")
@@ -216,6 +220,20 @@ def show(of):
     print("\n".join(out))
 
 
+def evidence(of, key):
+    j = load(of)
+    b = j["beliefs"].get(key)
+    if not b:
+        sys.exit(f"no belief {key}")
+    when = lambda t: time.strftime("%m-%d %H:%M", time.localtime(t))
+    out = [f"{key} {b['about']} (since {when(b['at'])})"]
+    out += [f"  evidence {n}: {e}" for n, e in enumerate(b["evidence"], 1)]
+    for h in b["history"]:
+        was = "; ".join(f"{a['p']:.0%} {a['text'][:60]}" for a in h.get("from", []))
+        out.append(f"  changed {when(h['at'])}: {h['why']}" + (f" (was {was})" if was else ""))
+    print("\n".join(out))
+
+
 # Writing -----------------------------------------------------------------------
 
 def main(argv):
@@ -239,6 +257,8 @@ def main(argv):
         return show(a.of)
     if a.cmd == "resolve":
         return resolve(a.of)
+    if a.cmd == "evidence":
+        return evidence(a.of, a.subject)
     j = load(a.of)
     if a.cmd == "belief" and a.subject in j["beliefs"]:
         b = j["beliefs"][a.subject]
