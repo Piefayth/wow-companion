@@ -90,7 +90,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
                 }
                 if let Some(ids) = crate::market::keep(&addons) {
                     println!("  market: kept {}", ids.join(", "));
-                    crate::market::tell_watcher(&addons, &ids);
+                    crate::market::tell_watcher(&ids);
                 }
             }
             let (show, hide) = if on_a { (&a, &b) } else { (&b, &a) };

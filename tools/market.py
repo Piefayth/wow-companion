@@ -472,7 +472,7 @@ def ledger_text(record, gold, scan_at, cut=0.05):
     return lua.eval("WC.TradeLedger").Text(rows, o)
 
 
-def visit(of="l2", house="Horde"):
+def visit(of=os.environ.get("WOW_COMPANION_SLOT") or "l2", house="Horde"):
     """What a visit opens from, for the trading conversation's wake: its predictions now
     due scored against the scans (tools/journal.py), the fund's ledger (the Market save's
     `fund`, its gold as Alts last saw it), and the conversation's own journal. Nothing

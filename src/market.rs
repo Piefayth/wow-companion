@@ -51,60 +51,18 @@ pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
 }
 
 /// A conversation woken by every scan kept (`scan_watch` in settings.toml, a
-/// conversation's name), on a thread of its own, since this takes minutes and the caller
-/// is the heartbeat. A scan is new data, so first the conversation's thinking time
-/// (agent.rs `reflect`): `market.py visit` scores what came due and gives it the ledger
-/// and its journal, it works on its questions and leaves a brief; then `visit` again, now
-/// with that brief, into a file the note names (the note is also the line the player
-/// sees in the window), and the conversation is woken.
-pub(crate) fn tell_watcher(addons: &Path, ids: &[String]) {
+/// conversation's name): a request from `Sender::Scan`, so its run begins with the
+/// conversation's thinking time on the new data, then its own turn (requests.rs `ask`).
+/// Both start from `python tools/market.py visit`: what came due, scored, the ledger and
+/// the journal.
+pub(crate) fn tell_watcher(ids: &[String]) {
     let Some(slot) = wow_companion_settings::Settings::load().get("scan_watch").map(str::to_string) else { return };
-    let ids = ids.join(", ");
-    let setup = crate::agent::setup(addons);
-    std::thread::spawn(move || {
-        let out = crate::restart::companion_dir().ok().map(|dir| dir.join("visit.txt"));
-        let started = std::time::Instant::now();
-        let thought = match out.as_ref().map(|path| fs::write(path, visit(&slot)).map(|()| path)) {
-            Some(Ok(path)) => crate::agent::reflect(
-                &slot,
-                &setup,
-                &format!("A new auction house scan was kept: {ids}. This is your thinking time: {} holds what came due, scored, the fund's ledger and your journal.", path.display()),
-            ),
-            _ => Err(std::io::Error::other("visit.txt could not be written")),
-        };
-        let note = match &thought {
-            Ok(()) => format!("after {} min of thinking time", started.elapsed().as_secs() / 60),
-            Err(err) => {
-                eprintln!("market: thinking time for {slot}: {err}");
-                format!("the thinking time failed ({err})")
-            }
-        };
-        let words = match out.as_ref().map(|path| fs::write(path, visit(&slot)).map(|()| path)) {
-            Some(Ok(path)) => format!(
-                "A new auction house scan was kept: {ids}, {note}. Your predictions now due, scored, the fund's ledger and your journal with its brief are in {}.",
-                path.display()
-            ),
-            _ => format!("A new auction house scan was kept: {ids}, {note}. Run `python tools/market.py visit {slot}`: your predictions due, the ledger, your journal."),
-        };
-        if let Err(err) = crate::requests::tell(crate::agent::Sender::Companion, &slot, &words) {
-            eprintln!("market: scan_watch {slot}: {err}");
-        }
-    });
-}
-
-/// `python tools/market.py visit <conversation>`'s output, or why there is none. Not `-I`:
-/// the ledger runs Ledger.lua through lupa, a package of the user's own site.
-fn visit(slot: &str) -> String {
-    let tool = crate::home().join("tools").join("market.py");
-    if !tool.is_file() {
-        return "(no tools/market.py here: read the ledger through the strip and your journal yourself)".into();
-    }
-    let mut command = std::process::Command::new("python");
-    command.arg(&tool).arg("visit").arg(slot).current_dir(crate::home());
-    match wow_companion_settings::platform::background(&mut command).output() {
-        Ok(out) if out.status.success() => format!("market.py visit:\n{}", String::from_utf8_lossy(&out.stdout).trim_end()),
-        Ok(out) => format!("market.py visit failed: {}", String::from_utf8_lossy(&out.stderr).trim_end()),
-        Err(err) => format!("market.py visit could not start ({err}): run it yourself"),
+    let words = format!(
+        "A new auction house scan was kept: {}. `python tools/market.py visit` has your predictions due, scored, the fund's ledger and your journal with your thinking time's brief.",
+        ids.join(", ")
+    );
+    if let Err(err) = crate::requests::tell(crate::agent::Sender::Scan, &slot, &words) {
+        eprintln!("market: scan_watch {slot}: {err}");
     }
 }
 

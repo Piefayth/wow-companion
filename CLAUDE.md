@@ -314,11 +314,12 @@ Tests: `cargo test --workspace`.
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
   Each scan kept is new data for the conversation named by `scan_watch` in
-  settings.toml (`market::tell_watcher`): first its thinking time (`agent::reflect`,
-  `agent/think.md`: a fresh high-effort session, no player, nothing sent to the game, that
-  works on its own questions and leaves its journal and a brief), then it is woken with
-  `market.py visit` (its predictions due, scored; the fund's ledger; its journal) in
-  `visit.txt`. The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
+  settings.toml (`market::tell_watcher`): a request in that conversation like any other
+  (its line, progress, cancel; a takeover follows it), whose run begins with its thinking
+  time (`Session::start_thinking`, `agent/think.md`: a fresh high-effort session, below
+  normal priority, that works on its own questions and leaves its journal and a brief),
+  then its own turn. Both start from `market.py visit` (its predictions due, scored; the
+  fund's ledger; its journal). The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
   beliefs as explanations with probabilities, questions, predictions only the tool scores.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`, `dips`, `history`, `visit`): what left each house between its last two

@@ -14,12 +14,15 @@ who buys (docs/research/reports/Agent curiosity and strategic depth.md).
                 real money)
     --of        the replay's conversation, journal and logs (default replay-<today>)
 
-Each session runs as `wow-companion reflect <of> <message>`, the companion's own launch,
-below normal priority. At the end every prediction is resolved against the whole archive
+Each session runs as `wow-companion reflect <of> <message>`, the companion's own thinking
+run, from a copy of the build (with its DLLs) taken at the start, so a rebuild meanwhile
+changes nothing mid-replay. Its tools see the moment through WC_MARKET_AS_OF. At the end every prediction is resolved against the whole archive
 and the journal printed with its calibration.
 """
 import argparse
+import glob
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -48,23 +51,24 @@ def main(argv):
     if os.path.exists(journal):
         sys.exit(f"{journal} exists: a replay starts from an empty journal (another --of, or delete it)")
     start = first_scan() + a.start * 3600
+    copy = os.path.join(HOME, "replay-bin", a.of)
+    os.makedirs(copy, exist_ok=True)
+    for built in [EXE] + glob.glob(os.path.join(os.path.dirname(EXE), "*.dll")):
+        shutil.copy2(built, copy)
+    exe = os.path.join(copy, os.path.basename(EXE))
     for n in range(a.sessions):
         at = int(start + n * a.every * 3600)
         if at > time.time():
             break
         env = dict(os.environ, WC_MARKET_AS_OF=str(at))
         when = time.strftime("%m-%d %H:%M", time.localtime(at))
-        visit = os.path.join(HOME, f"visit-{a.of}.txt")
-        out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "market.py"), "visit", a.of], env=env,
-                             capture_output=True, text=True, creationflags=0x4000).stdout
-        open(visit, "w", encoding="utf-8").write(out)
-        said = (f"A replay of your thinking time as of {when}: the market as it stood then. {visit} holds what "
-                f"came due, scored, and your journal (yours alone, `--of {a.of}` by default). The tools hold to "
-                f"that moment; read nothing of the live fund (its notes, journal, saves or the trade record) "
-                f"and nothing dated after {when}.")
+        said = (f"A replay of your thinking time as of {when}: the market as it stood then. `python "
+                f"tools/market.py visit` gives what came due, scored, and your journal (yours alone, "
+                f"`--of {a.of}` by default). The tools hold to that moment; read nothing of the live fund "
+                f"(its notes, journal, saves or the trade record) and nothing dated after {when}.")
         started = time.time()
         print(f"session {n + 1}: as of {when} ...", flush=True)
-        r = subprocess.run([EXE, "reflect", a.of, said], env=env, creationflags=0x4000)
+        r = subprocess.run([exe, "reflect", a.of, said], env=env)
         print(f"  {'done' if r.returncode == 0 else 'failed'} in {(time.time() - started) / 60:.1f} min "
               f"(transcript: {os.path.join(HOME, f'think-{a.of}.log')})", flush=True)
     # every prediction against the whole archive

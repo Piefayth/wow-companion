@@ -380,7 +380,14 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
         );
         &told
     };
-    let run = match session.start(lead, 0, said_with_withdrawn, context) {
+    // a scan's run begins with the conversation's thinking time; its own turn follows
+    // in the same job (`follow`), with the request kept beside the run for a takeover
+    let begun = match jobs::take_thinking(&session.slot) {
+        Some(scan) => crate::runs::then(lead, said_with_withdrawn)
+            .and_then(|()| session.start_thinking(lead, &agent::Sender::Companion.said(&scan))),
+        None => session.start(lead, 0, said_with_withdrawn, context),
+    };
+    let run = match begun {
         Ok(run) => run,
         Err(err) => return failed(addons, &session.slot, lead, err),
     };
@@ -487,6 +494,25 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             }
             if jobs::state(lead).is_some_and(jobs::State::ended) {
                 break Err(io::Error::other("stopped"));
+            }
+            // the thinking time is over, however it ended: the conversation's own turn,
+            // with the request kept for it and the character as it is now
+            if run.thinking {
+                match &finished {
+                    Ok(thought) => progress(agent::Progress::Doing(&format!("thought: {}", thought.say))),
+                    Err(err) => progress(agent::Progress::Doing(&format!("the thinking time failed ({err})"))),
+                }
+                let next = crate::runs::after_thinking(lead)
+                    .and_then(|said| session.start(lead, run.round + 1, &said, agent_context_for(addons, &slot)));
+                run = match next {
+                    Ok(next) if jobs::set_pid(&slot, next.pid) => next,
+                    Ok(next) => {
+                        end_processes(&[next.pid]);
+                        break Err(io::Error::other("stopped"));
+                    }
+                    Err(err) => break Err(err),
+                };
+                continue;
             }
             let answer = match finished {
                 Ok(answer) => answer,

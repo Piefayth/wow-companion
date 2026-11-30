@@ -49,6 +49,9 @@ pub enum Sender {
     Dev,
     /// The companion's own note: a strip arrived, the step limit, a look's reload.
     Companion,
+    /// An auction house scan kept, for the conversation `scan_watch` names
+    /// (market::tell_watcher): its run begins with the conversation's thinking time.
+    Scan,
 }
 
 impl Sender {
@@ -57,11 +60,12 @@ impl Sender {
             Sender::Player => "player",
             Sender::Dev => "dev",
             Sender::Companion => "companion",
+            Sender::Scan => "scan",
         }
     }
 
     pub fn named(name: &str) -> Option<Sender> {
-        [Sender::Player, Sender::Dev, Sender::Companion].into_iter().find(|sender| sender.name() == name)
+        [Sender::Player, Sender::Dev, Sender::Companion, Sender::Scan].into_iter().find(|sender| sender.name() == name)
     }
 
     /// The words as the agent is given them; a compaction is the command alone.
@@ -72,7 +76,7 @@ impl Sender {
         match self {
             Sender::Player => format!("The player said: {words}"),
             Sender::Dev => format!("Dev said: {words}"),
-            Sender::Companion => format!("The companion (automatic; not the player): {words}"),
+            Sender::Companion | Sender::Scan => format!("The companion (automatic; not the player): {words}"),
         }
     }
 
@@ -81,7 +85,7 @@ impl Sender {
         match self {
             Sender::Player => words.to_string(),
             Sender::Dev => format!("Dev: {words}"),
-            Sender::Companion => format!("Companion: {words}"),
+            Sender::Companion | Sender::Scan => format!("Companion: {words}"),
         }
     }
 }
@@ -405,42 +409,17 @@ fn command(slot: &str) -> Command {
     claude
 }
 
-/// A conversation's thinking time (agent/think.md): a fresh session, no player waiting
-/// and nothing sent to the game, at high effort, that works on the conversation's own
-/// questions with the archive and leaves its journal and a brief for the next request.
-/// Its state is the journal, so it never resumes a thread (docs/research/reports/Agent
-/// curiosity and strategic depth.md). Waits for it; the transcript goes to
-/// `think-<slot>.log` in the companion's folder.
+/// `reflect <slot> <said>`: a thinking time run by hand (tools/replay.py), with no job
+/// in the game; what it does is printed, and its stream kept in `think-<slot>.log`.
 pub(crate) fn reflect(slot: &str, setup: &str, said: &str) -> io::Result<()> {
-    let rules = crate::home().join("agent");
-    let mut claude = command(slot);
-    claude
-        .arg("--system-prompt-file")
-        .arg(rules.join("think.md"))
-        .args(["--system-prompt-snapshot", "off"])
-        .arg("--append-system-prompt-file")
-        .arg(appended_prompt(slot, None, setup)?)
-        .args(["--effort", "high", "--model", DEFAULT_MODEL, "--max-turns", TURNS, "--output-format", "text"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    wow_companion_settings::platform::background(&mut claude);
-    let mut child = claude.spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write as _;
-        stdin.write_all(said.as_bytes())?;
-    }
-    let out = child.wait_with_output()?;
-    if let Some(log) = slot_file(slot, "think", "log") {
-        // appended, each session under its time: the record of what each thinking did
-        use std::io::Write as _;
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|at| at.as_secs()).unwrap_or_default();
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
-            let _ = file.write_all(format!("\n=== session at {stamp} ===\n").as_bytes());
-            let _ = file.write_all(&[out.stdout.as_slice(), b"\n--- stderr\n", out.stderr.as_slice()].concat());
-        }
-    }
-    if out.status.success() { Ok(()) } else { Err(io::Error::other(format!("the thinking session ended with {}", out.status))) }
+    let mut session = Session::resumed_slot(slot);
+    session.setup = setup.to_string();
+    let id = crate::jobs::now_ms() as u64;
+    let run = session.start_thinking(id, said)?;
+    let answer = session.finish(&run, |event| if let Progress::Doing(doing) = event { println!("  ... {doing}") }, || false);
+    crate::runs::finished(id);
+    println!("say: {}", answer?.ok_or_else(|| io::Error::other("the run was left"))?.say);
+    Ok(())
 }
 
 impl Session {
@@ -531,15 +510,45 @@ impl Session {
             .args(["--json-schema", SCHEMA])
             .args(["--model", if quick { QUICK_MODEL } else if self.model.is_empty() { DEFAULT_MODEL } else { &self.model }])
             .args(["--max-turns", if quick { QUICK_TURNS } else { TURNS }]);
-        crate::runs::start(job, &self.slot, round, claude, &message)
+        crate::runs::start(job, &self.slot, round, false, claude, &message)
+    }
+
+    /// The conversation's thinking time (agent/think.md) as round 0 of job `job`, before
+    /// its own turn: at high effort, works on the conversation's questions with the
+    /// archive and leaves its journal and a brief. A fresh session every time, never this
+    /// conversation's thread: its state is the journal (docs/research/reports/Agent
+    /// curiosity and strategic depth.md).
+    pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<crate::runs::Run> {
+        let rules = crate::home().join("agent");
+        let mut claude = command(&self.slot);
+        claude
+            .arg("--system-prompt-file")
+            .arg(rules.join("think.md"))
+            .args(["--system-prompt-snapshot", "off"])
+            .arg("--append-system-prompt-file")
+            .arg(appended_prompt(&self.slot, None, &self.setup)?)
+            .args(["--effort", "high", "--model", DEFAULT_MODEL, "--max-turns", TURNS])
+            .args(["--output-format", "stream-json", "--verbose"])
+            .args(["--json-schema", SCHEMA]);
+        crate::runs::start(job, &self.slot, 0, true, claude, said)
     }
 
     /// Follow the run to its answer, handing each thing the agent does to
     /// `progress` as it happens ("reading StanceBar.lua"), so a minute of work is
     /// not a minute of silence. None when `leave()` says this copy is handing
-    /// over: the run goes on, and the next copy follows it.
+    /// over: the run goes on, and the next copy follows it. A thinking round leaves
+    /// the conversation as it was; its stream is appended to `think-<slot>.log`.
     pub fn finish(&mut self, run: &crate::runs::Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Spoken>> {
         let Some(answer) = read(run, progress, leave)? else { return Ok(None) };
+        if run.thinking {
+            if let (Some(log), Ok(stream)) = (slot_file(&self.slot, "think", "log"), crate::runs::transcript(run)) {
+                use std::io::Write as _;
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+                    let _ = file.write_all(format!("\n=== thinking time, job {} ===\n{stream}", run.job).as_bytes());
+                }
+            }
+            return Ok(Some(answer.spoken));
+        }
         // remember the thread even on the first reply, so the next utterance resumes
         if let Some(thread) = answer.thread {
             save_thread(&self.slot, &thread);

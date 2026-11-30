@@ -243,11 +243,6 @@ mod imp {
         command.creation_flags(NO_WINDOW)
     }
 
-    pub fn background(command: &mut Command) -> &mut Command {
-        // BELOW_NORMAL_PRIORITY_CLASS: the game keeps the CPU it wants
-        command.creation_flags(NO_WINDOW | 0x0000_4000)
-    }
-
     pub fn open(path: &Path) -> io::Result<()> {
         Command::new("explorer.exe").arg(path).creation_flags(NO_WINDOW).spawn().map(|_| ())
     }
@@ -314,9 +309,6 @@ mod imp {
     pub fn hide_window(command: &mut Command) -> &mut Command {
         command
     }
-    pub fn background(command: &mut Command) -> &mut Command {
-        command
-    }
     pub fn open(_path: &Path) -> io::Result<()> {
         Err(unsupported())
     }
@@ -358,12 +350,6 @@ pub fn windowed_count(image: &str) -> usize {
 /// Start `command` with no window of its own.
 pub fn hide_window(command: &mut Command) -> &mut Command {
     imp::hide_window(command)
-}
-
-/// Start `command` with no window, below normal priority: work the player is not waiting
-/// on, run while they play.
-pub fn background(command: &mut Command) -> &mut Command {
-    imp::background(command)
 }
 
 /// Open a file with the program the user has for it.

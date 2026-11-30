@@ -40,6 +40,8 @@ pub(crate) struct Run {
     pub(crate) slot: String,
     pub(crate) round: u32,
     pub(crate) pid: u32,
+    /// the conversation's thinking time (agent.rs `start_thinking`), not its turn
+    pub(crate) thinking: bool,
     /// the process's start time (platform::Process::started): a later process
     /// given the same id is not this one
     started: u64,
@@ -64,7 +66,7 @@ fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
 /// Start `agent` as round `round` of job `job`, detached: `prompt` as its stdin,
 /// its stream and complaints to files. It keeps a console of its own, hidden, so
 /// the shells it starts open no window over the game.
-pub(crate) fn start(job: u64, slot: &str, round: u32, mut agent: Command, prompt: &str) -> io::Result<Run> {
+pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent: Command, prompt: &str) -> io::Result<Run> {
     let dir = folder(job)?;
     fs::create_dir_all(&dir)?;
     let asked = dir.join(format!("round-{round}.prompt"));
@@ -76,16 +78,17 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, mut agent: Command, prompt
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
-        agent.creation_flags(0x0800_0000 | 0x0000_0200);
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP; a thinking time, which nobody
+        // waits on, BELOW_NORMAL_PRIORITY_CLASS too: the game keeps the CPU it wants
+        agent.creation_flags(0x0800_0000 | 0x0000_0200 | if thinking { 0x0000_4000 } else { 0 });
     }
     let child = agent.spawn()?;
     let pid = child.id();
     // the process was just made: if it is gone already, started is 0 and the
     // follower finds it ended, which it is
     let started = Process::open(pid).map(|process| process.started()).unwrap_or_default();
-    let run = Run { job, slot: slot.to_string(), round, pid, started };
-    let record = json!({ "slot": slot, "round": round, "pid": pid, "started": started.to_string() });
+    let run = Run { job, slot: slot.to_string(), round, pid, thinking, started };
+    let record = json!({ "slot": slot, "round": round, "pid": pid, "thinking": thinking, "started": started.to_string() });
     fs::write(dir.join("run.json"), record.to_string())?;
     // it was waiting in its conversation's queue; now it runs
     let _ = fs::remove_file(dir.join("queued.json"));
@@ -133,10 +136,29 @@ pub(crate) fn left() -> Vec<Run> {
         let (Some(round), Some(pid)) = (number("round"), number("pid")) else { continue };
         let started = record.get("started").and_then(Value::as_str).and_then(|text| text.parse().ok()).unwrap_or_default();
         let slot = record.get("slot").and_then(Value::as_str).unwrap_or_default().to_string();
-        found.push(Run { job, slot, round: round as u32, pid: pid as u32, started });
+        let thinking = record.get("thinking").and_then(Value::as_bool).unwrap_or_default();
+        found.push(Run { job, slot, round: round as u32, pid: pid as u32, thinking, started });
     }
     found.sort_by_key(|run| run.job);
     found
+}
+
+/// Job `job`'s request as its conversation is given it once its thinking time is over,
+/// kept beside the thinking round for a companion that takes over.
+pub(crate) fn then(job: u64, said: &str) -> io::Result<()> {
+    let dir = folder(job)?;
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("then.prompt"), said)
+}
+
+/// What `then` kept for job `job`.
+pub(crate) fn after_thinking(job: u64) -> io::Result<String> {
+    fs::read_to_string(folder(job)?.join("then.prompt"))
+}
+
+/// A round's stream as written.
+pub(crate) fn transcript(run: &Run) -> io::Result<String> {
+    fs::read_to_string(stream(run.job, run.round)?)
 }
 
 /// The job's run is over (answered, failed or cancelled): its folder goes.
