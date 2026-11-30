@@ -249,7 +249,10 @@ extras a player may use, never required (the player, 2026-11-11).
     (every character's bags, bank, mail and gold, `WC.Alts.Count`; item tooltips),
     `WowCompanion_Market` (needs Alts: `Market.lua` every replicate scan and the price
     history, `Remind.lua` the scan errands, `Trade.lua` trading: the one buy, post, cancel
-    and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md).
+    and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md;
+    `Ledger.lua` the fund's positions from that record (a plan per position, its revisions,
+    what happened; the fund's buys must fit an open plan, no exit is ever refused), pure,
+    tested by `python tools/test_ledger.py`).
     And `WowCompanion_Errands` (needs the Agent and Market: agents add errands).
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
@@ -311,13 +314,16 @@ Tests: `cargo test --workspace`.
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
   Each scan kept wakes the conversation named by `scan_watch` in settings.toml (a
-  companion note, `market::tell_watcher`), which reads it against its notes.
+  companion note, `market::tell_watcher`), with `market.py visit`'s output (the fund,
+  its positions, the dips sized to its gold) run first below normal priority into
+  `visit.txt` in the companion's folder.
   The archived auction house scans are read offline by `python -I tools/market.py`
-  (`sales`, `gaps`): what left each house between its last two scans, and stackable
+  (`sales`, `gaps`, `dips`, `history`, `visit`): what left each house between its last two
+  scans, stackable goods selling at different prices on the two faction houses, the dips
+  to buy, one item's floors and buyers.
   Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
   loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
   fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second.
-  goods selling at different prices on the two faction houses.
   The client's own data tables (DB2s) for the running build are read offline by
   `python -I tools/gamedata.py` (`recipe`, `item`, `table`): fetched from
   wago.tools once per build into `%LOCALAPPDATA%\wow-companion\gamedata\`. What
