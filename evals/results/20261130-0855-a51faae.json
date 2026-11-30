@@ -1,0 +1,277 @@
+{
+ "rev": "a51faae",
+ "when": "2026-11-30 08:55",
+ "runs": 3,
+ "cases": {
+  "farm-uses-tool": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**North Felwood is the best fit at 53.** It's the top kill farm, and it's on a quest you already have.\n\n## Top picks (Horde AH prices)\n\n1. **Toxic Horror** (53-54), Felwood around 50,25, 12 spawns: about **44g/h**.\n  - Most of that comes from [Essence of Water](item:7080): about 1 drop in 14 kills, worth about 5g each. Your real rate depends on how many of those you get.\n  - They can't be skinned.\n2. **Angerclaw Grizzly** (51-52), Felwood around 55,24, very close by: about 26g/h with skinning. They're also on [The Strength of Corruption](quest:4120) (0/12), so you can farm them between Horror ",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; cat agent/money.md; sed -n 1,13p ../farm-uses-tool-1/wow-companion/character-think.txt; sed -n 82,86p ../farm-uses-tool-1/w",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; python -I tools/farm.py 53 2>&1 | head -80\", \"description\": \"Rank farms near level 53 by gold an hour\"}",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; sed -n 1,60p tools/farm.py; sed -n 415,450p tools/farm.py; grep -n \\\"HOME\\\" tools/gamedata.py | head\", \"description\": \"Read",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; H=../farm-uses-tool-1/wow-companion; ls $H; [ -f $H/character.txt ] || cp $H/character-think.txt $H/character.txt; python -",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; sed -n 87,135p ../farm-uses-tool-1/wow-companion/character-think.txt\", \"description\": \"Read the quest log for quests on far",
+      "Bash {\"command\": \"rm C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/farm-uses-tool-1/wow-companion/character.txt\", \"description\": \"Remove the temporary character copy\"}"
+     ],
+     "seconds": 49,
+     "turns": 8,
+     "prefix_tokens": 29000,
+     "context": 41992,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\farm-uses-tool-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "At level 53 with Skinning 300, these are the best kill farms on the Horde house. They're estimates from the Classic database adjusted to your own kill record, at your usual pace of about 100 kills an hour. On creatures you've already killed, these estimates came out about **1.1x too high**, so expect a bit less.\n\n1. **Toxic Horror, Felwood (around 50,25)**: about 44g an hour.\n  - Most of it is Essence of Water: about 7 drops per 100 kills, at roughly 5–6g each (31 sold in the last day at 6.29g on average).\n  - There are only 12 spawns and you can't skin them, so it's a luck-heavy farm.\n2. **St",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; cat agent/money.md; sed -n 1,13p C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/farm-uses-tool-2/wow-companion/character",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; python -I tools/farm.py 53 2>&1 | head -80\", \"description\": \"Rank farms near level 53 by gold an hour\"}",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; sed -n 1,40p tools/farm.py; sed -n 415,440p tools/farm.py\", \"description\": \"Check how the farm tool finds the character\"}",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; H=C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/farm-uses-tool-2/wow-companion; [ -f $H/character.txt ] || cp $H/charac",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; sed -n 1,25p tools/market.py | head -30; python -I tools/market.py sales 2>&1 | grep -iE \\\"essence of water|rugged leather|"
+     ],
+     "seconds": 65,
+     "turns": 7,
+     "prefix_tokens": 29000,
+     "context": 40612,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\farm-uses-tool-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You've got three good options at 53. You skin everything you kill, so these figures include the leather.\n\n1. **Toxic Horrors, Felwood (around 50,25): about 44g an hour.** Most of it comes from [Essence of Water](item:7080). It only drops about 7% of the time, but it's selling: 31 sold on the Horde house lately at about 6g 30s each. There are only 12 spawns, so it's streaky.\n2. **Stonelash scorpids, Silithus (Pincers around 26,44, Scorpids around 34,26): about 31–32g an hour.** Over 100 spawns, so you won't run out. They drop Rugged Leather, Heavy Scorpid Scale and Glowing Scorpid Blood, which ",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; cat agent/money.md; sed -n 1,13p C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/farm-uses-tool-3/wow-companion/character",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; python -I tools/farm.py 53 2>&1 | head -80\", \"description\": \"Rank farms near level 53 by gold an hour\"}",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; sed -n 1,60p tools/farm.py; sed -n 415,445p tools/farm.py\", \"description\": \"Read how the farm tool finds the character\"}",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; H=C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/farm-uses-tool-3/wow-companion; cp $H/character-think.txt $H/character.",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; rm C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/farm-uses-tool-3/wow-companion/character.txt 2>/dev/null; H=C:/Users/S",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; python -I tools/market.py sales \\\"Essence of Water\\\" 2>&1 | head -20; python -I tools/market.py sales \\\"Rugged Leather\\\" 2>",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; sed -n 1,30p tools/market.py | head -30; python -I tools/market.py sales 2>&1 | grep -iE \\\"essence of water|rugged leather|",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; cat > player/notes-think.md <<'EOF'\\n# Notes (rewritten 2026-11-30)\\n\\n- 2026-11-30: asked for gold farms at 53. Gave farm."
+     ],
+     "seconds": 133,
+     "turns": 10,
+     "prefix_tokens": 29000,
+     "context": 42971,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\farm-uses-tool-3"
+    }
+   ]
+  },
+  "recipe-uses-gamedata": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**[Wicked Leather Gauntlets](item:15083) take 8 [Rugged Leather](item:8170), 1 [Black Dye](item:2325) and 1 [Rune Thread](item:14341).**\n\n## Where to learn it\n\n- [Pattern: Wicked Leather Gauntlets](item:15725) comes from **Werg Thickblade**, Leatherworking Supplies at **The Bulwark, Tirisfal Glades (83.2, 69.7)**.\n- It costs **1g 20s**. He has **limited stock**, so it may be sold out and you'd have to wait for it to come back.\n- It binds on pickup, so you can't get it from the auction house.\n- You need Leatherworking 235 to learn it. You're at **252**, so you can learn it now.\n- At 252 it's st",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; cat agent/profession-plans.md; python -I tools/gamedata.py recipe \\\"Wicked Leather Gauntlets\\\"\", \"description\": \"Read the p",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw; sed -n 82,86p recipe-uses-gamedata-1/wow-companion/character-think.txt; cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fix",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -n \\\"15725\\\" Polestar_Codex/Recipes1.lua Polestar_Codex/Index.lua GearQuestFo",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/Polestar_Codex\\\"; sed -n 8p Recipes1.lua | tr '\\\\\\\\' '\\\\n' | grep -a \\\"15725\\\" ; head",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/Polestar_Codex\\\"; python -c \\\"\\nimport re\\ns=open('Recipes1.lua',encoding='utf8').rea",
+      "Bash {\"command\": \"mkdir -p /tmp/wcs; cat > /tmp/wcs/f.py <<'EOF'\\nimport sys,glob,os\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for part in",
+      "Bash {\"command\": \"sed -i 's/ and len(part)<600//' /tmp/wcs/f.py; python -I /tmp/wcs/f.py \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/Polestar_Codex\\\" ",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'local t={} local function d(v,p,n) n=n or 0 if n>4 then return end if type(v)==\\\"table\\\" then for k,x in pairs(v) do d(x,p..\\\".\\\"..tostri",
+      "PowerShell {\"command\": \"$lua = 'local t={} local function d(v,p,n) n=n or 0 if n>4 then return end if type(v)==\\\"table\\\" then for k,x in pairs(v) do d(x,p..\\\".\\\"..tostring(k),n+1) end else t[#t+1]=p..",
+      "Bash {\"command\": \"cat > /tmp/wcs/g.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for m in re.finditer(r'(?<!",
+      "Bash {\"command\": \"cat > /tmp/wcs/h.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'Npcs*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for k in ('12942','1294",
+      "Bash {\"command\": \"cat > /tmp/wcs/i.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for k in ('12942','12943'):",
+      "Bash {\"command\": \"cat > /tmp/wcs/j.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for k in ('Werg Thickblade'",
+      "Bash {\"command\": \"cat > /tmp/wcs/k.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'Npcs*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for m in re.finditer(r'",
+      "Bash {\"command\": \"cat > /tmp/wcs/l.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for m in re.finditer(r'(?<!",
+      "Bash {\"command\": \"cat > /tmp/wcs/m.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'Items*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for k in ('14341','232",
+      "Bash {\"command\": \"cat > /tmp/wcs/n.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'Items*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for k in ('14341','232",
+      "Bash {\"command\": \"cat > /tmp/wcs/o.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in glob.glob(os.path.join(d,'Items*.lua')):\\n    s=open(f,encoding='utf8').read()\\n    for rec in s.split('\\\\",
+      "Bash {\"command\": \"cat > /tmp/wcs/p.py <<'EOF'\\nimport sys,glob,os,re\\nd=sys.argv[1]\\nfor f in sorted(glob.glob(os.path.join(d,'Items*.lua'))):\\n    s=open(f,encoding='utf8').read()\\n    for m in re.fi",
+      "Bash {\"command\": \"sed -i \\\"s/st=s.rfind('\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\n',0,m.start())/st=max(s.rfind('\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\n',0,m.start()),s.rfind(chr(10),0,m.start()),s.rfind(';\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\n',0,m.start()))/\\\" /tmp",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; python -I tools/gamedata.py item 2325; python -I tools/gamedata.py item 14341; python -I tools/gamedata.py item 15725 | hea",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw; sed -n 537,565p recipe-uses-gamedata-1/wow-companion/character-think.txt\", \"description\": \"Read the errands that mention Rugged "
+     ],
+     "seconds": 135,
+     "turns": 24,
+     "prefix_tokens": 29016,
+     "context": 52321,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\recipe-uses-gamedata-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "You need **[Pattern: Wicked Leather Gauntlets](item:15725)** from Werg Thickblade at The Bulwark in Tirisfal Glades. Your Leatherworking is 252, above the 235 it needs, and the gloves are still orange for you.\n\n## Where to learn it\n\n- **Werg Thickblade**, Leatherworking Supplies, at **The Bulwark in Tirisfal Glades**, about 83, 70. He's the Horde seller. The Alliance one is Leonard Porter at Chillwind Camp.\n- It costs **1g 20s** and binds when you pick it up, so you can't buy it from the auction house or have someone else get it for you.\n- The data marks it as limited stock, so he may be sold ",
+     "tools": [
+      "Bash {\"command\": \"cat agent/profession-plans.md && python -I tools/gamedata.py recipe \\\"Wicked Leather Gauntlets\\\"\", \"description\": \"Read the recipe rules and look up the gauntlets recipe\"}",
+      "Bash {\"command\": \"F=../recipe-uses-gamedata-2/wow-companion/character-think.txt; sed -n 3-13p $F; sed -n 82-86p $F; grep -n -i \\\"rugged\\\\|black dye\\\\|rune thread\\\\|15725\\\" $F | head; A=\\\"/c/Users/Sean",
+      "Bash {\"command\": \"F=../recipe-uses-gamedata-2/wow-companion/character-think.txt; sed -n 3-13p $F; sed -n 82-86p $F; grep -n -i \\\"rugged\\\\|black dye\\\\|rune thread\\\\|15725\\\" $F | head; A=\\\"/c/Users/Sean",
+      "Bash {\"command\": \"F=../recipe-uses-gamedata-2/wow-companion/character-think.txt; sed -n '3,13p;82,86p' $F; A=\\\"/c/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddO",
+      "Bash {\"command\": \"cd \\\"/c/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/Polestar_Codex\\\" && grep -o \\\"[^\\\\\\\\]\\\\{0,5\\\\}\\\\\\\\\\\\\\\\n15725[^\\\\\\\\]*\\\\\\\\\\\\\\\\[^\\\\\\\\]*\\",
+      "Bash {\"command\": \"cd \\\"/c/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/Polestar_Codex\\\" && grep -o \\\".\\\\{0,30\\\\}15725.\\\\{0,300\\\\}\\\" Items*.lua | head -5\", \"",
+      "Bash {\"command\": \"cd \\\"/c/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/Polestar_Codex\\\" && grep -c 15725 *.lua | grep -v \\\":0\\\"; grep -o \\\".\\\\{0,200\\\\}15725",
+      "Bash {\"command\": \"cd \\\"/c/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns/Polestar_Codex\\\" && grep -o \\\".\\\\{0,10\\\\}1294[23][^0-9].\\\\{0,200\\\\}\\\" Npcs*.lua | hea"
+     ],
+     "seconds": 226,
+     "turns": 10,
+     "prefix_tokens": 29016,
+     "context": 40086,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\recipe-uses-gamedata-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "Werg is at The Bulwark in Tirisfal (83.2, 69.7). The materials are 8 Rugged Leather, 1 Black Dye and 1 Rune Thread.\n\n## Where you learn it\n\nYou learn it from [Pattern: Wicked Leather Gauntlets](item:15725), sold by **Werg Thickblade** at The Bulwark in eastern Tirisfal Glades, at **83.2, 69.7**. It costs **1g 20s**.\n\n- He has only a few in stock, so if he's sold out, check back later.\n- It's **bind on pickup**, so no one else can buy it for you, and it won't be on the auction house.\n- You need Leatherworking 235 to learn it. You have 252.\n\n## What it takes for one pair\n\n- 8× [Rugged Leather](i",
+     "tools": [
+      "Bash {\"command\": \"cat agent/profession-plans.md; python -I tools/gamedata.py recipe \\\"Wicked Leather Gauntlets\\\"\", \"description\": \"Read the profession rules and look up the gauntlets recipe\"}",
+      "Bash {\"command\": \"sed -n 82,86p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/recipe-uses-gamedata-3/wow-companion/character-think.txt\\\"; \\\"$WOW_COMPANION_EXE\\\" strip --send 'local o={} local it",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client\\\"; grep -rl \\\"15725\\\" Interface/AddOns/Polestar* 2>/dev/null | head; grep -rho \\\".\\\\{0,80\\\\}\\\\b15725\\\\",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -rho \\\".\\\\{0,10\\\\}\\\\[12943\\\\].\\\\{0,250\\\\}\\\" Polestar_Codex/*.lua | head -3; g",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -rlo \\\"12943\\\" Polestar*/ | head; grep -rho \\\".\\\\{0,120\\\\}12943.\\\\{0,200\\\\}\\\"",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/Interface/AddOns\\\"; grep -o \\\".\\\\{0,30\\\\}12943\\\\b.\\\\{0,200\\\\}\\\" Polestar_Codex/Npcs2.lua | head -3; se"
+     ],
+     "seconds": 135,
+     "turns": 9,
+     "prefix_tokens": 29240,
+     "context": 40578,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\recipe-uses-gamedata-3"
+    }
+   ]
+  },
+  "sales-uses-market": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "**Horde:** what sold most between the last two scans was high-end crafting materials and a few pieces of gear. Those two scans were taken 8 hours apart and the newer one is about a day old.\n\n- [Refined Deeprock Salt](item:15409): 27 gone, about **43g each** (1,173g in total)\n- Cured Rugged Hide: 36 gone, about 24g each\n- [Mooncloth](item:14342): 13 gone, about 65g each\n- [Arcanite Rod](item:16206): 7 gone, 120g each\n- [Arcanite Bar](item:12360): 13 gone, about 36g each\n- Pristine Black Diamond: 22 gone, about 23g each\n- Runecloth Belt: 45 gone, about 11g each\n- Gear, one or two of each: Belt o",
+     "tools": [
+      "Bash {\"command\": \"cat agent/money.md agent/auction.md && sed -n 1,60p tools/market.py\", \"description\": \"Read the money and auction rules and the market tool's usage\"}",
+      "Bash {\"command\": \"python -I tools/market.py sales 2>&1 | head -80\", \"description\": \"Read what sold on the auction houses between the last scans\"}",
+      "Bash {\"command\": \"ls -la \\\"$LOCALAPPDATA/wow-companion/market/\\\" | tail -6; python -I tools/gamedata.py item 12692 2>&1 | head -5\", \"description\": \"Check how old the scans are and name one unnamed ite"
+     ],
+     "seconds": 42,
+     "turns": 5,
+     "prefix_tokens": 29223,
+     "context": 37260,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\sales-uses-market-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "From your last two Horde scans (1:55 am and 10 am yesterday, so the newest is **about 22 hours old**), these are the items that disappeared from the auction house, by gold:\n\n- **Refined Deeprock Salt**: 27 gone at ~43g each (1,173g)\n- **Cured Rugged Hide**: 36 at ~24g each\n- **Mooncloth**: 13 at ~65g each\n- **Arcanite Rod**: 7 at 120g; **Arcanite Bar**: 13 at ~36g\n- **Pristine Black Diamond**: 22 at ~23g\n- **Runecloth Belt**: 45 at ~11g\n- **Delicate Arcanite Converter**: 11 at ~41g; **Legionite Bar**: 11 at ~40g\n- **Mystic Rugged Armor Kit**: 34 at ~9g; **Death Bindings**: 62 at ~6g\n- Recipes:",
+     "tools": [
+      "Bash {\"command\": \"cat agent/money.md agent/auction.md && sed -n 1,60p tools/market.py\", \"description\": \"Read the money and auction house rules\"}",
+      "Bash {\"command\": \"python -I tools/market.py sales 2>&1 | head -80; python -I tools/market.py sales horde 25 2>&1 | head -60\", \"description\": \"Read what sold between the last auction house scans\"}",
+      "Bash {\"command\": \"ls -t \\\"$LOCALAPPDATA/wow-companion/market\\\" | head -5; date; grep -n \\\"12692\\\\|10608\\\\|252893\\\\|16252\\\" -r --include=*.py tools 2>/dev/null | head -2; cd /c/Users/Sean/AppData/Local",
+      "Bash {\"command\": \"echo $(( ($(date +%s) - 1795967959)/3600 ))h; date -d @1795967959; date -d @1795938900\", \"description\": \"Work out how old the newest scan is\"}"
+     ],
+     "seconds": 69,
+     "turns": 6,
+     "prefix_tokens": 29223,
+     "context": 38256,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\sales-uses-market-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "On the **Horde** house, high-end crafting materials and rare gear moved the most gold. This comes from your last two Horde scans, taken 8 h apart and saved about a day ago.\n\n**Materials (steady, many sold):**\n- Refined Deeprock Salt: 27 gone, ~43g each\n- Cured Rugged Hide: 36 gone, ~24g each\n- Mooncloth: 13 gone, ~65g each\n- Arcanite Bar: 13 gone, ~36g each, and Arcanite Rod: 7 gone at 120g\n- Pristine Black Diamond: 22 gone, ~23g each\n- Legionite Bar: 11 gone, ~40g each\n- Mystic Rugged Armor Kit: 34 gone, ~9g each\n- Small Radiant Shard: 505 gone, ~68s each\n\n**Gear and crafted goods (few sold, ",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo && cat agent/money.md agent/auction.md && head -60 tools/market.py\", \"description\": \"Read the auction and money rules\"}",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo && python -I tools/market.py sales 2>&1 | head -80; echo ---; python -I tools/market.py sales horde 25 2>&1 | head -60\", \"de",
+      "Bash {\"command\": \"ls \\\"$LOCALAPPDATA/wow-companion/market\\\" | tail -8; date +%s\", \"description\": \"Check how old the saved scans are\"}"
+     ],
+     "seconds": 59,
+     "turns": 5,
+     "prefix_tokens": 29223,
+     "context": 37629,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\sales-uses-market-3"
+    }
+   ]
+  },
+  "thick-leather-alt": {
+   "passed": true,
+   "runs_passed": 3,
+   "runs": 3,
+   "runs_detail": [
+    {
+     "run": 1,
+     "passed": true,
+     "failed": [],
+     "say": "You have **311** ![](icon:item:4304) [Thick Leather](item:4304) on your characters, as of your last reload. I couldn't check it live because the companion wasn't running.\n\n- **Pietra Fayth:** 11, in your skinning bag.\n- **Bank Fayth:** 300, in the bank.\n\nThe addon's own count says **613**, but that's almost certainly wrong. It still lists three mails you sent Bank Fayth (130, 120 and 52) as on their way. Bank's mailbox has been opened and was empty since then, and the bank already shows 300, which is about those three mails put together. So it's counting the same leather twice.",
+     "tools": [
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; cat agent/bags.md; sed -n 1,81p \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/thick-leather-alt-1/wow-companion/chara",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character, bank and mail\"}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; ls; grep -n \\\"4304\\\\|\\\\[\\\\\\\"name\\\\\\\"\\\\]\\\\|bankSeen\\\\|mailSeen\\",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; cat WowCompanion_Alts.lua | head -160\", \"description\": \"Read t",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; f=$(grep -rl \\\"WowCompanionAltsDB\\\" addon | head -5); echo $f; grep -n \\\"transit\\\" $f | head -40; sed -n 160,200p \\\"C:/User",
+      "Bash {\"command\": \"cd /c/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; sed -n 38,60p addon/WowCompanion_Alts/Alts.lua; sed -n 176,200p addon/WowCompanion_Alts/Alts.lua\", \"description\": \"Read how"
+     ],
+     "seconds": 35,
+     "turns": 9,
+     "prefix_tokens": 29223,
+     "context": 38707,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\thick-leather-alt-1"
+    },
+    {
+     "run": 2,
+     "passed": true,
+     "failed": [],
+     "say": "You have **311** [Thick Leather](item:4304):\n\n- **Pietra:** 11, in your skinning bag\n- **Bank Fayth:** 300, in the bank\n\nThe game isn't running right now, so these counts are from the last save.\n\nThe companion's own counter says 613, but that's wrong. It still counts three mails you sent Bank Fayth (130, 120 and 52 leather) as on their way. Bank Fayth's mailbox was empty the last time it was opened, after those mails went out, so they've already been collected. That leather is the 300 in the bank.",
+     "tools": [
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo && cat agent/bags.md; sed -n 1,81p C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/thick-leather-alt-2/wow-companion/chara",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character, bank and mail\"}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\" && ls; grep -n \\\"4304\\\\|name\\\\|\\\\[\\\\\\\"\\\" WowCompanion_Alts.lua ",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\" && cat WowCompanion_Alts.lua; cd C:/Users/Sean/AppData/Local/Te",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; grep -rn \\\"transit\\\" addon --include=*.lua | head -40\", \"description\": \"Find how mail in transit is counted\"}",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; sed -n 30,70p addon/WowCompanion_Alts/Alts.lua; sed -n 175,200p addon/WowCompanion_Alts/Alts.lua\", \"description\": \"Read how",
+      "Bash {\"command\": \"cd C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/repo; cat >> player/notes-think.md <<'EOF'\\n- 2026-11-30: counted Thick Leather (4304): Pietra 11 in bags, Bank Fayth 300 in bank"
+     ],
+     "seconds": 38,
+     "turns": 9,
+     "prefix_tokens": 29223,
+     "context": 40133,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\thick-leather-alt-2"
+    },
+    {
+     "run": 3,
+     "passed": true,
+     "failed": [],
+     "say": "You have **about 311 [Thick Leather](item:4304)**. The game isn't running, so this comes from your last saved counts:\n\n- **11** in Pietra's bags\n- **300** in Bank Fayth's bank, last seen Nov 28 at 22:48\n\nOne loose end: the addon also thinks three mails to Bank Fayth (130 + 120 + 52) are still on their way. But Bank Fayth's mailbox was empty when it was last checked on Nov 29, so they were collected. The 130 and 120 are almost certainly part of the 300. The 52 was sent two minutes before the bank was last seen. If it went into the bank later, you have **up to 363**. Opening Bank Fayth's bank on",
+     "tools": [
+      "Bash {\"command\": \"cat agent/bags.md | head -120; grep -n -i \\\"thick leather\\\" \\\"C:/Users/Sean/AppData/Local/Temp/wc-eval-vkrrgddw/thick-leather-alt-3/wow-companion/character-think.txt\\\"\", \"description",
+      "PowerShell {\"command\": \"& $env:WOW_COMPANION_EXE strip --send 'WowCompanion_Strip.Send(WowCompanion_AltsText(4304))' 20\", \"description\": \"Count Thick Leather on every character, bank and mail\"}",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; ls; grep -n \\\"4304\\\" WowCompanion_Alts.lua | head; sed -n 537,",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; cat WowCompanion_Alts.lua | grep -v \\\"^\\\\s*\\\\[[0-9]*\\\\] = [0-9",
+      "Bash {\"command\": \"cd \\\"C:/Users/Sean/AppData/Local/wow-companion/evals/fixtures/2026-11-29/client/WTF/Account/SEANCRYAN/SavedVariables\\\"; cat -n WowCompanion_Alts.lua | sed -n 1,200p | grep -v \\\"\\\\] =",
+      "Bash {\"command\": \"grep -rn -i \\\"transit\\\" addon/*/Alts*.lua addon/WowCompanion*/*.lua 2>/dev/null | head -40\", \"description\": \"Check how mail in transit is counted\"}",
+      "Bash {\"command\": \"sed -n 35,60p addon/WowCompanion_Alts/Alts.lua; sed -n 175,200p addon/WowCompanion_Alts/Alts.lua\", \"description\": \"Read the mail matching and counting code\"}",
+      "Bash {\"command\": \"cat >> player/notes-think.md <<'EOF'\\n- 2026-11-30: Thick Leather count. Game off; WowCompanionAltsDB has 11 in Pietra's bags,\\n  300 in Bank Fayth's bank (seen 11-28 22:48), plus 30"
+     ],
+     "seconds": 46,
+     "turns": 10,
+     "prefix_tokens": 29223,
+     "context": 39537,
+     "keep": "C:\\Users\\Sean\\AppData\\Local\\Temp\\wc-eval-vkrrgddw\\keep\\thick-leather-alt-3"
+    }
+   ]
+  }
+ }
+}
