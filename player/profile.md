@@ -159,6 +159,9 @@ none of this. When the player states a new preference or changes one, write it h
   no other character trades unless the player says so.
 - **Trades may be timed** (2026-11-29): the agent may ask for a buy or post at a later
   time of day when a pattern favours it, instead of at once.
+- **Within the game's rules, nothing is off the table** (2026-11-30): competing hard
+  against other players, adversarial or "mean" play included, is fine with them. The
+  fund is for making gold and learning how.
 
 ## Their setup
 

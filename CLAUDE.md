@@ -435,6 +435,26 @@ as the request runs. Locks, sends and lookups go on the request's own thread. Th
 wait for the player inside a turn (its answer is invisible until done): waiting
 goes to a detached process.
 
+## Designing for the agents (the player's terms, 2026-11-30)
+
+The in-game agents are meant to think, not to follow a script; every change to their
+rules, tools or wakes is judged by whether it widens or narrows what they consider.
+- **Tools, information and permission, never strategies.** No lists of strategies,
+  options or tactics in their rules or wakes: a list becomes the edge of their search
+  ("a more featureful box"; L2 stopped at the dip list it was handed, 2026-11-30). A
+  permission is written generally, in the profile, never by naming tactics.
+- **Facts, not verdicts.** Numbers they reason with (idle gold, gold efficiency, stale
+  stock, scores of their own predictions) are shown as information; no black-box score,
+  cap or threshold decides for them, and no limit the player sets on their choices.
+- **Findings, not "never".** A measurement goes in as a finding with its evidence, a
+  belief to test; piled-up cautionary rules are a measured cause of agents stopping.
+- **Fix the setup, never the decision.** A Dev message never tells an agent what to do
+  in its own domain (make a position, buy, look somewhere); when an agent misses, find
+  what in its rules, tools or wakes made the miss natural. "Don't tip it off" means no
+  message at all.
+- **Judged by evidence, not one answer**: evals, the replay (`tools/replay.py`), the
+  ledger and journal over weeks.
+
 ## Rules for game code
 
 @docs/game-code-rules.md
