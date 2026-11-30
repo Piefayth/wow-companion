@@ -367,6 +367,76 @@ fn save_thread(slot: &str, thread: &str) {
     }
 }
 
+/// The CLI as every agent of ours runs it, a request or a thinking session: the hooks,
+/// the companion's exe, the conversation, no CLAUDE.md, every tool up front, no MCP, no
+/// prompts, the repo as its folder, the message on stdin.
+fn command(slot: &str) -> Command {
+    let mut claude = Command::new("claude");
+    // the companion's own exe, for the strip reader the rules have the agent
+    // start: this running copy, so a reader never locks the build itself
+    if let Ok(exe) = std::env::current_exe() {
+        // hook.rs: nothing started in the background, no fetch of a silent site
+        claude.arg("--settings").arg(crate::hook::settings(&exe));
+        claude.env("WOW_COMPANION_EXE", exe);
+    }
+    // its conversation, for the strip asks it makes (src/strip.rs ask)
+    claude.env(crate::strip::SLOT_ENV, slot);
+    // a conversation compacts at a fifth of the window (about 200k tokens of
+    // 1M) rather than near its end, where an agent works worse and every step
+    // rereads it all (measured: honoured by --print on a resumed session)
+    claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT.to_string());
+    // every tool's definition up front: a dozen tools need no deferring
+    claude.env("ENABLE_TOOL_SEARCH", "false");
+    // no CLAUDE.md, the repo's or the user's: they are the developers', and the
+    // agent's rules are its system prompt (game code: docs/game-code-rules.md)
+    claude.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
+    // the message goes on stdin (a file, src/runs.rs)
+    claude.arg("--print");
+    // the repository root: docs, this code, the addon
+    claude.current_dir(crate::home());
+    claude
+        // no prompts: nothing should ever block on a prompt nobody is at the
+        // keyboard to answer
+        .arg("--dangerously-skip-permissions")
+        .args(["--tools", &TOOLS.join(",")])
+        // no MCP servers, the claude.ai connectors (Drive, Gmail, Docs) above all:
+        // they connected into agents' later turns as tools (an eval, 2026-11-29)
+        .arg("--strict-mcp-config");
+    claude
+}
+
+/// A conversation's thinking time (agent/think.md): a fresh session, no player waiting
+/// and nothing sent to the game, at high effort, that works on the conversation's own
+/// questions with the archive and leaves its journal and a brief for the next request.
+/// Its state is the journal, so it never resumes a thread (docs/research/reports/Agent
+/// curiosity and strategic depth.md). Waits for it; the transcript goes to
+/// `think-<slot>.log` in the companion's folder.
+pub(crate) fn reflect(slot: &str, setup: &str, said: &str) -> io::Result<()> {
+    let rules = crate::home().join("agent");
+    let mut claude = command(slot);
+    claude
+        .arg("--system-prompt-file")
+        .arg(rules.join("think.md"))
+        .args(["--system-prompt-snapshot", "off"])
+        .arg("--append-system-prompt-file")
+        .arg(appended_prompt(slot, None, setup)?)
+        .args(["--effort", "high", "--model", DEFAULT_MODEL, "--max-turns", TURNS, "--output-format", "text"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    wow_companion_settings::platform::background(&mut claude);
+    let mut child = claude.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write as _;
+        stdin.write_all(said.as_bytes())?;
+    }
+    let out = child.wait_with_output()?;
+    if let Some(log) = slot_file(slot, "think", "log") {
+        let _ = std::fs::write(log, [out.stdout.as_slice(), b"\n--- stderr\n", out.stderr.as_slice()].concat());
+    }
+    if out.status.success() { Ok(()) } else { Err(io::Error::other(format!("the thinking session ended with {}", out.status))) }
+}
+
 impl Session {
     /// The conversation the companion was last in, if any; delete thread.txt to
     /// start over.
@@ -430,27 +500,7 @@ impl Session {
             None => message,
         };
         self.offered = fresh;
-        let mut claude = Command::new("claude");
-        // the companion's own exe, for the strip reader the rules have the agent
-        // start: this running copy, so a reader never locks the build itself
-        if let Ok(exe) = std::env::current_exe() {
-            // hook.rs: nothing started in the background, no fetch of a silent site
-            claude.arg("--settings").arg(crate::hook::settings(&exe));
-            claude.env("WOW_COMPANION_EXE", exe);
-        }
-        // its conversation, for the strip asks it makes (src/strip.rs ask)
-        claude.env(crate::strip::SLOT_ENV, &self.slot);
-        // a conversation compacts at a fifth of the window (about 200k tokens of
-        // 1M) rather than near its end, where an agent works worse and every step
-        // rereads it all (measured: honoured by --print on a resumed session)
-        claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT.to_string());
-        // every tool's definition up front: a dozen tools need no deferring
-        claude.env("ENABLE_TOOL_SEARCH", "false");
-        // no CLAUDE.md, the repo's or the user's: they are the developers', and the
-        // agent's rules are its system prompt (game code: docs/game-code-rules.md)
-        claude.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
-        // the message goes on stdin (a file, src/runs.rs)
-        claude.arg("--print");
+        let mut claude = command(&self.slot);
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
         }
@@ -468,16 +518,7 @@ impl Session {
         // no better than medium and took 86 s to its 48 (median); low was no faster
         // and answered worse. Named, not left to the CLI's default.
         claude.args(["--effort", if quick { "low" } else { "medium" }]);
-        // the repository root: docs, this code, the addon
-        claude.current_dir(crate::home());
         claude
-            // no prompts: nothing should ever block on a prompt nobody is at the
-            // keyboard to answer
-            .arg("--dangerously-skip-permissions")
-            .args(["--tools", &TOOLS.join(",")])
-            // no MCP servers, the claude.ai connectors (Drive, Gmail, Docs) above all:
-            // they connected into agents' later turns as tools (an eval, 2026-11-29)
-            .arg("--strict-mcp-config")
             // streamed, so the player sees what it is doing; the last event is
             // the same result the plain json format would have printed
             .args(["--output-format", "stream-json", "--verbose"])

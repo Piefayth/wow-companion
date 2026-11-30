@@ -313,10 +313,13 @@ Tests: `cargo test --workspace`.
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
-  Each scan kept wakes the conversation named by `scan_watch` in settings.toml (a
-  companion note, `market::tell_watcher`), with `market.py visit`'s output (the fund,
-  its positions, the dips sized to its gold) run first below normal priority into
-  `visit.txt` in the companion's folder.
+  Each scan kept is new data for the conversation named by `scan_watch` in
+  settings.toml (`market::tell_watcher`): first its thinking time (`agent::reflect`,
+  `agent/think.md`: a fresh high-effort session, no player, nothing sent to the game, that
+  works on its own questions and leaves its journal and a brief), then it is woken with
+  `market.py visit` (its predictions due, scored; the fund's ledger; its journal) in
+  `visit.txt`. The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
+  beliefs as explanations with probabilities, questions, predictions only the tool scores.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`, `dips`, `history`, `visit`): what left each house between its last two
   scans, stackable goods selling at different prices on the two faction houses, the dips
