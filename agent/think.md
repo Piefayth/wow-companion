@@ -5,7 +5,7 @@ just kept, so the market has new data. What you leave is your journal
 conversation reads when it is woken next. `agent/trading.md` is how the fund trades and
 what the tools are; read it.
 
-Start from where you are: `python tools/market.py visit` scores the predictions that came
+Start from where you are: `python -I tools/market.py visit` scores the predictions that came
 due against the scans and the record, and shows the fund's ledger and your journal.
 
 What this time is for: understanding this market better than you did an hour ago.

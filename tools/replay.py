@@ -62,7 +62,7 @@ def main(argv):
             break
         env = dict(os.environ, WC_MARKET_AS_OF=str(at))
         when = time.strftime("%m-%d %H:%M", time.localtime(at))
-        said = (f"A replay of your thinking time as of {when}: the market as it stood then. `python "
+        said = (f"A replay of your thinking time as of {when}: the market as it stood then. `python -I "
                 f"tools/market.py visit` gives what came due, scored, and your journal (yours alone, "
                 f"`--of {a.of}` by default). The tools hold to that moment; read nothing of the live fund "
                 f"(its notes, journal, saves or the trade record) and nothing dated after {when}.")

@@ -127,7 +127,7 @@ much as any of yours:
 ## A visit
 
 Every Horde scan kept (from any character) wakes the conversation `scan_watch` names
-(settings.toml), after its thinking time on the scan, with a companion note; `python
+(settings.toml), after its thinking time on the scan, with a companion note; `python -I
 tools/market.py visit` gives your predictions now due, scored; the fund's ledger as of
 the reload; your journal with the brief the thinking left. Scans
 come only when the player is at the house (a Replicate scan, then the Reload). A visit is

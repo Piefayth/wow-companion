@@ -32,6 +32,9 @@ import re
 import sys
 from collections import Counter, defaultdict
 
+# journal.py beside it, under -I too (which leaves the script's folder off the path)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 BS = chr(92)
 MARKET = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "market")
 # the market as it stood at a moment (seconds), for a replay (tools/replay.py): no scan
