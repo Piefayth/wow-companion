@@ -8,8 +8,8 @@ use crate::savedvars::{skip, Lua};
 use std::{fs, path::Path};
 
 /// Write out the scans of the Market save not kept yet. Cheap otherwise:
-/// called when a save lands. Says what it kept.
-pub(crate) fn keep(addons: &Path) -> Option<String> {
+/// called when a save lands. Gives the ids it kept.
+pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
     let save = crate::context::saved_variables(addons, "WowCompanion_Market")?;
     let text = crate::savedvars::read(&save).ok()?;
     let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("wow-companion").join("market");
@@ -35,8 +35,20 @@ pub(crate) fn keep(addons: &Path) -> Option<String> {
         all.push('\n');
     }
     fs::write(&index, all).ok()?;
-    let names: Vec<&str> = new.iter().map(|(id, _)| id.as_str()).collect();
-    Some(format!("market: kept {}", names.join(", ")))
+    Some(new.into_iter().map(|(id, _)| id).collect())
+}
+
+/// A conversation woken by every scan kept (`scan_watch` in settings.toml, a
+/// conversation's name), told which: the agent reads it against its notes.
+pub(crate) fn tell_watcher(ids: &[String]) {
+    let Some(slot) = wow_companion_settings::Settings::load().get("scan_watch").map(str::to_string) else { return };
+    let words = format!(
+        "A new auction house scan was kept: {}. Read it against your notes and plan;          tell the player only what needs them now.",
+        ids.join(", ")
+    );
+    if let Err(err) = crate::requests::tell(crate::agent::Sender::Companion, &slot, &words) {
+        eprintln!("market: scan_watch {slot}: {err}");
+    }
 }
 
 /// Every scan in a save: its id and its text as the game wrote it.

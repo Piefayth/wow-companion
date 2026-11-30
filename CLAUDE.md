@@ -303,6 +303,8 @@ Tests: `cargo test --workspace`.
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
+  Each scan kept wakes the conversation named by `scan_watch` in settings.toml (a
+  companion note, `market::tell_watcher`), which reads it against its notes.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`): what left each house between its last two scans, and stackable
   goods selling at different prices on the two faction houses.

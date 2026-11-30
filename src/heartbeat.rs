@@ -88,8 +88,9 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
                         let _ = crate::post(&addons, crate::message::Line::new("", "error", &note));
                     }
                 }
-                if let Some(note) = crate::market::keep(&addons) {
-                    println!("  {note}");
+                if let Some(ids) = crate::market::keep(&addons) {
+                    println!("  market: kept {}", ids.join(", "));
+                    crate::market::tell_watcher(&ids);
                 }
             }
             let (show, hide) = if on_a { (&a, &b) } else { (&b, &a) };

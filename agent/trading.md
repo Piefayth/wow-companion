@@ -64,6 +64,10 @@ Measured in backtests, which are inferences about buyers, never observed sales:
 
 ## A visit
 
+Every Horde scan kept (from any character) wakes the conversation `scan_watch` names
+(settings.toml) with a companion note: read it against the notes, update them, and
+tell the player only what needs them now ("log on Penny": why, and what to press).
+
 1. At the house: the player runs a full scan (Auctionator, Replicate Scan on), then
    the Reload. Without a fresh scan, say so and stop: the dips are an hour old at most.
 2. Read `WC.Trade.Text()` and run the dips tool with the fund's gold.
