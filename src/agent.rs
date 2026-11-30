@@ -213,11 +213,39 @@ pub(crate) fn setup(addons: &std::path::Path) -> String {
     )
 }
 
+/// The most a conversation's notes may hold (about a page): an answer is held
+/// until they are rewritten under it (hook.rs `stop`).
+pub(crate) const NOTES_CAP: u64 = 4096;
+
+/// How the notes header dates them: when the file was last written and how many of
+/// the conversation's requests have run since (this one counted), kept in
+/// `notes-seen-<slot>.txt` as "<written ms> <requests>". Facts, for the agent to
+/// judge what is stale.
+fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
+    let written = std::fs::metadata(notes).ok()?.modified().ok()?;
+    let written_ms = written.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    let seen = slot_file(slot, "notes-seen", "txt")?;
+    let before = std::fs::read_to_string(&seen).unwrap_or_default();
+    let mut parts = before.split_whitespace();
+    let requests = match (parts.next().and_then(|t| t.parse::<u128>().ok()), parts.next().and_then(|t| t.parse::<u64>().ok())) {
+        (Some(at), Some(count)) if at == written_ms => count + 1,
+        _ => 1,
+    };
+    let _ = std::fs::write(&seen, format!("{written_ms} {requests}"));
+    let minutes = written.elapsed().map(|age| age.as_secs() / 60).unwrap_or(0);
+    let age = match minutes {
+        0..=59 => format!("{minutes} min"),
+        60..=2879 => format!("{} h", minutes / 60),
+        _ => format!("{} days", minutes / 1440),
+    };
+    Some(format!("last rewritten {age} ago; this is request {requests} of this conversation since"))
+}
+
 /// A conversation's own notes, `player/notes-<conversation>.md` ("main" for Main):
 /// its standing work and plan, kept by the agent, sent with each of its requests so
 /// neither a compaction nor starting over loses them. In player/, so a release never
 /// ships them.
-fn notes_file(slot: &str) -> std::path::PathBuf {
+pub(crate) fn notes_file(slot: &str) -> std::path::PathBuf {
     crate::home().join("player").join(format!("notes-{}.md", if slot.is_empty() { "main" } else { slot }))
 }
 
@@ -236,7 +264,12 @@ fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> 
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
     );
     let notes = notes_file(slot);
-    text.push_str(&format!("\n\n# Your notes ({})\n\n", notes.display()));
+    text.push_str(&format!(
+        "\n\n# Your notes ({}; {}; cap {} KB)\n\n",
+        notes.display(),
+        notes_age(slot, &notes).unwrap_or_else(|| "never written".to_string()),
+        NOTES_CAP / 1024
+    ));
     text.push_str(&std::fs::read_to_string(&notes).unwrap_or_else(|_| "(none yet: the file does not exist)".to_string()));
     text.push_str(&format!(
         "\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors \

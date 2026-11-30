@@ -109,7 +109,9 @@ player corrected. Your conversation is compacted when it grows and may be starte
 over; the notes are sent with every request, so they are what you keep. Rewrite the
 file whenever the plan or its state changes, in the same turn, not only at the end of
 a task: what is true now, dated, never only appended; drop what is done or wrong.
-Keep it under a page (about 4 KB). The details live elsewhere (the trade record, the
+Keep it under a page (4 KB: an answer is held until they are under it). The heading
+says when they were last rewritten and how many requests ago: read it against what
+has happened since. The details live elsewhere (the trade record, the
 errands, the repo); the notes say where.
 
 Their character is a file your system prompt names (under "Their character"):

@@ -4,6 +4,12 @@
 //! - `background`: nothing is started in the background. An agent's turn is one
 //!   process that ends with its answer, so a background helper or command dies
 //!   with it and its work is lost (R1's art helper, 2026-11-12).
+//! - `stop`: an answer is held while the conversation's notes are over
+//!   `agent::NOTES_CAP`, and the agent told to rewrite them shorter first (once per
+//!   answer: a second stop goes through, and the next answer is held again).
+//! - `precompact`: what a compaction's summary must keep (the player's corrections,
+//!   what is pending), its stdout being the summary's instructions.
+//! Both measured in `claude -p` with `--json-schema` (2026-11-29).
 //! - `fetch`: a web page whose site sends nothing in FETCH_PROBE is not fetched.
 //!   WebFetch waits 60 s on a silent site, with no setting to shorten it, and a
 //!   retry waits again: two tries of one hung site were 120 s of a 208 s answer
@@ -65,6 +71,45 @@ pub(crate) fn fetch() -> io::Result<()> {
     Ok(())
 }
 
+/// `hook stop`: holds the answer while this conversation's notes are over the cap.
+pub(crate) fn stop() -> io::Result<()> {
+    let call = tool_call()?;
+    if call.get("stop_hook_active").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let slot = std::env::var(crate::strip::SLOT_ENV).unwrap_or_default();
+    let notes = crate::agent::notes_file(&slot);
+    let size = std::fs::metadata(&notes).map(|meta| meta.len()).unwrap_or(0);
+    if size > crate::agent::NOTES_CAP {
+        let reason = format!(
+            "Your notes ({}) are {:.1} KB, over the {} KB cap. Rewrite them under it now, then give the \
+             same answer: keep what is true now and still needed (the plan, what is pending, the \
+             player's corrections), drop what is done, wrong or stale, and point to where details live \
+             (the trade record, the errands, the repo) instead of copying them.",
+            notes.display(),
+            size as f64 / 1024.0,
+            crate::agent::NOTES_CAP / 1024
+        );
+        println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
+    }
+    Ok(())
+}
+
+/// What a compaction's summary keeps, beyond the CLI's own summary prompt.
+const COMPACT_KEEP: &str = "This conversation is a player's companion in World of Warcraft, and its \
+notes file is sent with every request, so the summary need not repeat the notes. Keep, verbatim and \
+dated: every correction or rule the player gave (what they said was wrong, what they banned or asked \
+for), every promise made to them, and work begun but not finished. Under a heading \"Not yet in the \
+notes\", list each decision, plan change or pending item from the conversation that the notes file \
+does not hold, so the next turn writes it there.";
+
+/// `hook precompact`: its stdout is the compaction summary's instructions.
+pub(crate) fn precompact() -> io::Result<()> {
+    let _ = tool_call()?;
+    println!("{COMPACT_KEEP}");
+    Ok(())
+}
+
 /// The settings an agent run is started with: the hooks above, and no
 /// auto-memory (the memory in this project's folder is the developers' notes;
 /// the agent's are the profile and the rules).
@@ -75,7 +120,9 @@ pub(crate) fn settings(exe: &std::path::Path) -> String {
         "hooks": { "PreToolUse": [
             { "matcher": "Agent|Task|Bash|PowerShell", "hooks": hook("background") },
             { "matcher": "WebFetch", "hooks": hook("fetch") }
-        ] }
+        ],
+        "Stop": [ { "hooks": hook("stop") } ],
+        "PreCompact": [ { "hooks": hook("precompact") } ] }
     })
     .to_string()
 }

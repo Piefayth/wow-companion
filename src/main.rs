@@ -161,6 +161,8 @@ fn main() {
         [command, words @ ..] if command == "video" && !words.is_empty() => video::command(words),
         [command, what] if command == "hook" && what == "background" => hook::background(),
         [command, what] if command == "hook" && what == "fetch" => hook::fetch(),
+        [command, what] if command == "hook" && what == "stop" => hook::stop(),
+        [command, what] if command == "hook" && what == "precompact" => hook::precompact(),
         [command] if command == "pads" => pad::list(),
         [command] if command == "buzz" => match Settings::load().get("pad") {
             Some(id) => pad::buzz(id),
