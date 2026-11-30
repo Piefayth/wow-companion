@@ -11,6 +11,9 @@ every scan there and compares each house's last two:
   python -I tools/market.py dips [house] [gold]  stackable goods listed now well under
                                                 their 48 h floor, with buyers: what to
                                                 buy, the limit, where to relist
+  python -I tools/market.py visit [fund name]   what a visit starts from: the fund's gold,
+                                                open positions, dips sized to the gold,
+                                                each position's item history
   python -I tools/market.py history <id|name> ... [--house H]   one item over the last
                                                 30 scans: floor and units listed at
                                                 each, the book now, buyers per pair
@@ -86,10 +89,19 @@ def bands_of(table):
     return out
 
 
+_SCANS = {}
+
+
 def scans(since=0):
     """Every scan archived, once each, by id; with `since` (seconds), only from the saves
     made after it (each is named by its time): every scan taken after it, and the ones
-    before it those saves still held."""
+    before it those saves still held. Read once a run."""
+    if since not in _SCANS:
+        _SCANS[since] = _read_scans(since)
+    return _SCANS[since]
+
+
+def _read_scans(since):
     found = {}
     for path in sorted(glob.glob(os.path.join(MARKET, "*.lua"))):
         if int(os.path.basename(path)[:-4]) < since:
@@ -339,6 +351,120 @@ def history(wanted, house="Horde", last=30):
         print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, item)}" for a, b in pairs))
 
 
+def saved(addon):
+    """The newest account's save of an addon (`<addon>.lua` in WTF), as text, or None."""
+    settings = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "settings.toml")
+    try:
+        m = re.search(r'^addons\s*=\s*"(.*)"', open(settings, encoding="utf-8").read(), re.M)
+    except OSError:
+        return None
+    addons = m.group(1).replace(BS + BS, BS) if m else ""
+    client = os.path.dirname(os.path.dirname(addons))
+    paths = glob.glob(os.path.join(client, "WTF", "Account", "*", "SavedVariables", addon + ".lua"))
+    if not paths:
+        return None
+    return open(max(paths, key=os.path.getmtime), encoding="utf-8").read()
+
+
+# a Lua literal's tokens as the game writes a save: strings, numbers, keys, braces
+LUA_TOKENS = re.compile(r'--[^\n]*|"([^"\\]*(?:\\.[^"\\]*)*)"|(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)|\[|\]|=|,|\{|\}|true|false|nil', re.I)
+
+
+def lua_table(text, at):
+    """The table literal whose `{` is at text[at], as Python (dicts; a list where the keys
+    are 1..n), and where it ended."""
+    toks = LUA_TOKENS.finditer(text, at)
+
+    def value(m):
+        t = m.group()
+        if t == "{":
+            return table()
+        if m.group(1) is not None:
+            return re.sub(r"\\(.)", lambda e: {"n": "\n", "t": "\t"}.get(e.group(1), e.group(1)), m.group(1))
+        if m.group(2) is not None:
+            return float(t) if any(c in t for c in ".eE") else int(t)
+        return {"true": True, "false": False}.get(t)
+
+    def table():
+        out, n = {}, 0
+        for m in toks:
+            t = m.group()
+            if t == "}":
+                break
+            if t == "," or t.startswith("--"):
+                continue
+            if t == "[":
+                key = value(next(toks))
+                next(toks)  # ]
+                next(toks)  # =
+                out[key] = value(next(toks))
+            else:
+                n += 1
+                out[n] = value(m)
+        if out and all(isinstance(k, int) for k in out) and sorted(out) == list(range(1, len(out) + 1)):
+            return [out[k] for k in range(1, len(out) + 1)]
+        return out
+
+    next(toks)  # the opening brace
+    return table()
+
+
+def fund_record(text, who):
+    """The trade record of `who` in the Market save: its events, oldest first."""
+    start = text.find('["trades"] = {')
+    if start < 0:
+        return []
+    key = text.find('["%s"] = {' % who, start)
+    if key < 0:
+        return []
+    return lua_table(text, text.index("{", key))
+
+
+def open_positions(record):
+    """{pos: its plan event} of the plans not closed: the record's own rule (Ledger.lua)."""
+    plans = {t["pos"]: t for t in record if t.get("ev") == "plan"}
+    for t in record:
+        if t.get("ev") == "close":
+            plans.pop(t.get("pos"), None)
+    return plans
+
+
+def visit(who=None, house="Horde"):
+    """What a scan's visit starts from, for the trading conversation's wake: the fund
+    (the Market save's `fund`, or `who`), its gold as of its last session, its open
+    positions, the dips sized to its gold, and each open position's item history."""
+    import time
+    market = saved("WowCompanion_Market") or ""
+    m = re.search(r'\["fund"\] = "([^"]+)"', market)
+    who = who or (m.group(1) if m else None)
+    if not who:
+        print("No fund named yet: WC.Trade.Fund(\"First Last\") in a lua step names it.")
+        dips(house)
+        return
+    alts = saved("WowCompanion_Alts") or ""
+    at = alts.find('["%s"] = {' % who)
+    gold = re.search(r'\["money"\] = (\d+)', alts[at:]) if at >= 0 else None
+    copper = int(gold.group(1)) if gold else None
+    print(f"Fund: {who}; gold {copper / 1e4:.2f} g as of their last session" if copper is not None
+          else f"Fund: {who}; gold unknown (no Alts record)")
+    record = fund_record(market, who)
+    names = item_names()
+    plans = open_positions(record)
+    if plans:
+        print("Open positions (WC.Trade.Ledger for the whole of each):")
+        for pos, t in sorted(plans.items()):
+            print(f"  #{pos} {names.get(t['id'], t['id'])} ({t['id']}): {t.get('units')} at most {t.get('limit')} each, "
+                  f"target {t.get('target')}, give up under {t.get('giveUp')}, sell by "
+                  f"{time.strftime('%m-%d %H:%M', time.localtime(t.get('sellBy', 0)))} (as first planned)")
+    else:
+        print("Open positions: none")
+    print()
+    dips(house, copper / 1e4 if copper is not None else None)
+    if plans:
+        print()
+        history([str(t["id"]) for t in plans.values()], house)
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args[:1] == ["sales"]:
@@ -353,6 +479,8 @@ if __name__ == "__main__":
         num = [float(x) for x in rest if x.replace(".", "", 1).isdigit()]
         word = [x for x in rest if not x.replace(".", "", 1).isdigit()]
         dips(word[0] if word else "Horde", num[0] if num else None)
+    elif args[:1] == ["visit"]:
+        visit(" ".join(args[1:]) or None)
     elif args[:1] == ["history"] and len(args) > 1:
         rest = args[1:]
         house = rest[rest.index("--house") + 1] if "--house" in rest else "Horde"

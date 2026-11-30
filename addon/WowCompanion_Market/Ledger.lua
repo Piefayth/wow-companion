@@ -1,0 +1,182 @@
+-- The fund's positions, worked out from the trade record (Trade.lua) alone: pure, no
+-- game calls, so the same code answers live in the game and can be checked anywhere.
+--
+-- A position is one item, from the agent's plan to its close. The record holds:
+--   plan    pos, id, units, limit (copper each at most), target (each), sellBy (time),
+--           giveUp (each: under it, list at the floor or vendor), expect, why
+--   revise  pos, any of units limit target sellBy giveUp expect, why
+--   close   pos, why
+-- One position per item is open at a time. A position owns every buy and post of its
+-- item since that item's last close (so a plan made after a buy adopts it), and every
+-- sale, cancel and expiry of an auction it posted. The plan only ever restricts
+-- entering: a buy for the fund must fit an open plan (Fits); selling, cancelling and
+-- vendoring are never refused.
+
+local L = {}
+WC.TradeLedger = L
+
+local FIELDS = { "units", "limit", "target", "sellBy", "giveUp", "expect" }
+
+-- every position in the record, oldest first
+function L.Positions(list)
+	local positions, byPos, open, segment, ofAuction = {}, {}, {}, {}, {}
+	-- events of an item since its last close, waiting for the plan they belong to
+	local function claim(p, t) p.events[#p.events + 1] = t end
+	for _, t in ipairs(list) do
+		if t.ev == "plan" then
+			local p = { pos = t.pos, id = t.id, at = t.at, plan = {}, first = {}, revisions = {}, events = {} }
+			for _, k in ipairs(FIELDS) do p.plan[k], p.first[k] = t[k], t[k] end
+			p.why = t.why
+			positions[#positions + 1], byPos[t.pos] = p, p
+			open[t.id] = p
+			for _, e in ipairs(segment[t.id] or {}) do
+				claim(p, e)
+				if e.ev == "posted" and e.auction then ofAuction[e.auction] = p end
+			end
+			segment[t.id] = nil
+		elseif t.ev == "revise" then
+			local p = byPos[t.pos]
+			if p then
+				local change = { at = t.at, why = t.why, from = {}, to = {} }
+				for _, k in ipairs(FIELDS) do
+					if t[k] ~= nil then change.from[k], change.to[k], p.plan[k] = p.plan[k], t[k], t[k] end
+				end
+				p.revisions[#p.revisions + 1] = change
+			end
+		elseif t.ev == "close" then
+			local p = byPos[t.pos]
+			if p then
+				p.closed, p.closeWhy = t.at, t.why
+				if open[p.id] == p then open[p.id] = nil end
+			end
+		elseif t.ev == "sold" or t.ev == "cancelled" or t.ev == "expired" then
+			local p = t.auction and ofAuction[t.auction]
+			if p then claim(p, t) end
+		elseif (t.ev == "bought" or t.ev == "posted") and t.id then
+			local p = open[t.id]
+			if p then
+				claim(p, t)
+				if t.ev == "posted" and t.auction then ofAuction[t.auction] = p end
+			else
+				segment[t.id] = segment[t.id] or {}
+				table.insert(segment[t.id], t)
+			end
+		end
+	end
+	for _, p in ipairs(positions) do
+		local f = { bought = 0, cost = 0, posted = 0, sold = 0, proceeds = 0, back = 0, deposits = 0 }
+		for _, e in ipairs(p.events) do
+			if e.ev == "bought" then f.bought, f.cost = f.bought + (e.units or 0), f.cost + (e.total or 0)
+			elseif e.ev == "posted" then f.posted, f.deposits = f.posted + (e.units or 0), f.deposits + (e.deposit or 0)
+			elseif e.ev == "sold" then f.sold, f.proceeds = f.sold + (e.units or 0), f.proceeds + (e.total or 0)
+			elseif e.ev == "cancelled" or e.ev == "expired" then f.back = f.back + (e.units or 0) end
+		end
+		-- on the house now, and in the bags or the mail (bought, not listed, or back)
+		f.listed = f.posted - f.sold - f.back
+		f.held = f.bought - f.posted + f.back
+		p.facts = f
+	end
+	return positions
+end
+
+-- the plan's `key` as it stood at time `at` (its revisions up to then applied)
+local function planAt(p, key, at)
+	local v = p.first[key]
+	for _, r in ipairs(p.revisions) do
+		if r.at <= at and r.to[key] ~= nil then v = r.to[key] end
+	end
+	return v
+end
+
+-- the open position of an item, if any
+function L.Open(list, id)
+	local found
+	for _, p in ipairs(L.Positions(list)) do
+		if p.id == id and not p.closed then found = p end
+	end
+	return found
+end
+
+-- the next position number
+function L.Next(list)
+	local n = 0
+	for _, t in ipairs(list) do if t.pos and t.pos > n then n = t.pos end end
+	return n + 1
+end
+
+-- whether a buy of `units` at most `limit` each fits the item's open plan: true, or
+-- false and why
+function L.Fits(list, id, units, limit)
+	local p = L.Open(list, id)
+	if not p then return false, "no open plan for it (WC.Trade.Plan first)" end
+	local room = (p.plan.units or 0) - p.facts.bought
+	if units > room then
+		return false, ("position %d plans %d and has bought %d: room for %d"):format(p.pos, p.plan.units or 0, p.facts.bought, room)
+	end
+	if not limit then return false, ("position %d: give the buy its limit (the plan's is %d each)"):format(p.pos, p.plan.limit or 0) end
+	if limit > (p.plan.limit or 0) then
+		return false, ("position %d: limit %d each is over the plan's %d"):format(p.pos, limit, p.plan.limit or 0)
+	end
+	return true
+end
+
+-- The positions as text, open first, then the newest `closed` closed ones (default 5).
+-- o = { name = fn(id), money = fn(copper), now = time, cut = 0.05 }
+function L.Text(list, o)
+	local name, money, now, cut = o.name, o.money, o.now, o.cut or 0.05
+	local function when(t) return t and date("%m-%d %H:%M", t) or "?" end
+	local all = L.Positions(list)
+	local shown, closed = {}, {}
+	for _, p in ipairs(all) do
+		if p.closed then closed[#closed + 1] = p else shown[#shown + 1] = p end
+	end
+	for i = math.max(1, #closed - (o.closed or 5) + 1), #closed do shown[#shown + 1] = closed[i] end
+	if #shown == 0 then return "No positions: none planned yet (WC.Trade.Plan)." end
+	local out = {}
+	for _, p in ipairs(shown) do
+		local q, f = p.plan, p.facts
+		out[#out + 1] = ("#%d %s (%d), planned %s%s"):format(p.pos, name(p.id), p.id, when(p.at),
+			p.closed and (", closed " .. when(p.closed) .. ": " .. (p.closeWhy or "")) or ", open")
+		out[#out + 1] = ("  plan: %d at most %s each; sell at %s each by %s; give up under %s"):format(q.units or 0,
+			money(q.limit), money(q.target), when(q.sellBy), money(q.giveUp))
+		out[#out + 1] = ("  expected: %s"):format(q.expect or "?")
+		out[#out + 1] = ("  why: %s"):format(p.why or "?")
+		for _, r in ipairs(p.revisions) do
+			local parts = {}
+			for _, k in ipairs(FIELDS) do
+				if r.to[k] ~= nil then
+					local show = (k == "sellBy") and when or ((k == "units" or k == "expect") and tostring or money)
+					parts[#parts + 1] = ("%s %s -> %s"):format(k, show(r.from[k]), show(r.to[k]))
+				end
+			end
+			out[#out + 1] = ("  revised %s: %s; why: %s"):format(when(r.at), table.concat(parts, ", "), r.why or "?")
+		end
+		for _, e in ipairs(p.events) do
+			if e.ev == "bought" then
+				out[#out + 1] = ("  %s bought %d for %s (%s each)%s"):format(when(e.at), e.units or 0, money(e.total),
+					money((e.total or 0) / math.max(1, e.units or 1)),
+					(planAt(p, "limit", e.at) or math.huge) < (e.total or 0) / math.max(1, e.units or 1) and ", over the plan's limit then" or "")
+			elseif e.ev == "posted" then
+				local target = planAt(p, "target", e.at)
+				local off = target and e.each and e.each ~= target
+					and (", %s the plan's target of %s then"):format(e.each < target and "under" or "over", money(target)) or ""
+				out[#out + 1] = ("  %s posted %d at %s each, length %s, deposit %s%s"):format(when(e.at), e.units or 0,
+					money(e.each), tostring(e.length), money(e.deposit), off)
+			elseif e.ev == "sold" then
+				out[#out + 1] = ("  %s sold %d for %s (%s each before the cut)"):format(when(e.at), e.units or 0,
+					money(e.total), money((e.total or 0) / math.max(1, e.units or 1)))
+			else
+				out[#out + 1] = ("  %s %s %d (back by mail)"):format(when(e.at), e.ev, e.units or 0)
+			end
+		end
+		out[#out + 1] = ("  now: bought %d for %s; sold %d for %s, %s after the %d%% cut; deposits %s; on the house %d; in bags or mail %d")
+			:format(f.bought, money(f.cost), f.sold, money(f.proceeds), money(f.proceeds * (1 - cut)), math.floor(cut * 100 + 0.5),
+				money(f.deposits), f.listed, f.held)
+		if not p.closed and q.sellBy then
+			local left = q.sellBy - now
+			out[#out + 1] = left >= 0 and ("  sell-by in %.0f h"):format(left / 3600)
+				or ("  sell-by passed %.0f h ago with %d unsold"):format(-left / 3600, f.listed + f.held)
+		end
+	end
+	return table.concat(out, "\n")
+end

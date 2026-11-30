@@ -12,6 +12,14 @@
 --   expired   auction, id, units
 --   sold      auction, id, units, total (the listing's, as the house gives it)
 --   collected kind (an invoice's: buyer, seller; returned; taken for an errand), id, count, money, name
+--   plan, revise, close: the fund's positions (Ledger.lua)
+--
+-- The fund (WC.Trade.Fund(name), the character the player trades with) plans each
+-- position before buying it, and its buys must fit an open plan; nothing else is held to
+-- a plan, and no sale, post, cancel or vendor is ever refused for one:
+--   WC.Trade.Plan{ id=, units=, limit=, target=, hours= (or sellBy=), giveUp=, expect=, why= }
+--   WC.Trade.Revise(pos, { target=, ..., why= })   WC.Trade.Close(pos, why)
+--   WC.Trade.Ledger(who)                           each position: plan, revisions, what happened
 --
 -- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)):
 --   WCAHBuy(itemID, units, limit)  a commodity at most `limit` each: one press,
@@ -65,6 +73,79 @@ local function find(ev, auction)
 	end
 end
 
+-- The fund's plans ------------------------------------------------------------
+
+local Ledger = WC.TradeLedger
+
+-- the character the player trades with ("First Last"); with a name, sets it
+function T.Fund(who)
+	if who then WowCompanionMarketDB.fund = who end
+	return WowCompanionMarketDB.fund
+end
+
+local function need(t, key, kind)
+	local v = t[key]
+	if kind == "number" and not (type(v) == "number" and v >= 0) then return key .. " (copper or units, a number)" end
+	if kind == "string" and not (type(v) == "string" and v ~= "") then return key .. " (words)" end
+end
+
+-- a position for the character logged in: returns what the record now says of it, or why not
+function T.Plan(p)
+	local missing = {}
+	for _, k in ipairs({ "id", "units", "limit", "target", "giveUp" }) do missing[#missing + 1] = need(p, k, "number") end
+	for _, k in ipairs({ "expect", "why" }) do missing[#missing + 1] = need(p, k, "string") end
+	local sellBy = p.sellBy or (type(p.hours) == "number" and time() + p.hours * 3600)
+	if not sellBy then missing[#missing + 1] = "hours (or sellBy, a time)" end
+	if #missing > 0 then return "Not planned: it needs " .. table.concat(missing, ", ") .. "." end
+	local list = trades()
+	local open = Ledger.Open(list, p.id)
+	if open then return ("Not planned: position %d holds %s open; revise or close it."):format(open.pos, name(p.id)) end
+	local pos = Ledger.Next(list)
+	note("plan", { pos = pos, id = p.id, units = p.units, limit = p.limit, target = p.target, sellBy = sellBy,
+		giveUp = p.giveUp, expect = p.expect, why = p.why })
+	return T.Ledger(nil, 0)
+end
+
+local REVISABLE = { units = "number", limit = "number", target = "number", sellBy = "number", giveUp = "number", expect = "string" }
+
+-- changes to an open position's plan, with why: its earlier plan stays in the record
+function T.Revise(pos, changes)
+	if type(changes) ~= "table" or not (type(changes.why) == "string" and changes.why ~= "") then
+		return "Not revised: say why."
+	end
+	local list = trades()
+	local found
+	for _, p in ipairs(Ledger.Positions(list)) do if p.pos == pos then found = p end end
+	if not found or found.closed then return ("Not revised: no open position %s."):format(tostring(pos)) end
+	local t = { pos = pos, why = changes.why }
+	if type(changes.hours) == "number" then t.sellBy = time() + changes.hours * 3600 end
+	for k, kind in pairs(REVISABLE) do
+		if changes[k] ~= nil then
+			if type(changes[k]) ~= kind then return ("Not revised: %s is a %s."):format(k, kind) end
+			t[k] = changes[k]
+		end
+	end
+	note("revise", t)
+	return T.Ledger(nil, 0)
+end
+
+function T.Close(pos, why)
+	if not (type(why) == "string" and why ~= "") then return "Not closed: say why." end
+	local open
+	for _, p in ipairs(Ledger.Positions(trades())) do if p.pos == pos and not p.closed then open = p end end
+	if not open then return ("Not closed: no open position %s."):format(tostring(pos)) end
+	note("close", { pos = pos, why = why })
+	return T.Ledger(nil, 0)
+end
+
+-- `who`'s positions as text (nil: the character logged in), with the newest `closed`
+-- closed ones (default 5)
+function T.Ledger(who, closed)
+	local list = (WowCompanionMarketDB.trades or {})[who or me()] or {}
+	local cut = WC.Market and WC.Market.Cut and WC.Market.Home and WC.Market.Cut(WC.Market.Home()) or 0.05
+	return Ledger.Text(list, { name = name, money = money, now = time(), cut = cut, closed = closed })
+end
+
 -- Buying -------------------------------------------------------------------
 
 local function bought(id, units, total, isCommodity)
@@ -93,6 +174,10 @@ end
 -- Returns true when a purchase was started.
 function T.Buy(itemID, units, limit, onDone)
 	if not house then return WC.Say("Open the auction house first.") end
+	if T.Fund() == me() then
+		local ok, why = Ledger.Fits(trades(), itemID, units, limit)
+		if not ok then return WC.Say(("Not bought: %s: %s."):format(name(itemID), why)) end
+	end
 	if T.Quote(itemID, units) then
 		if buy.auctionID then
 			C_AuctionHouse.PlaceBid(buy.auctionID, buy.total)

@@ -51,15 +51,42 @@ pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
 }
 
 /// A conversation woken by every scan kept (`scan_watch` in settings.toml, a
-/// conversation's name), told which: the agent reads it against its notes.
+/// conversation's name), told which, with what the visit starts from: `market.py
+/// visit`'s output (the fund, its open positions, the dips sized to its gold, each
+/// position's history), run on a thread of its own below normal priority, since it
+/// reads every archived scan (about 25 s) and the caller is the heartbeat.
 pub(crate) fn tell_watcher(ids: &[String]) {
     let Some(slot) = wow_companion_settings::Settings::load().get("scan_watch").map(str::to_string) else { return };
-    let words = format!(
-        "A new auction house scan was kept: {}. Read it against your notes and plan;          tell the player only what needs them now.",
-        ids.join(", ")
-    );
-    if let Err(err) = crate::requests::tell(crate::agent::Sender::Companion, &slot, &words) {
-        eprintln!("market: scan_watch {slot}: {err}");
+    let ids = ids.join(", ");
+    std::thread::spawn(move || {
+        // the output goes to a file the note names: the note is also the line the
+        // player sees in the window
+        let out = crate::restart::companion_dir().ok().map(|dir| dir.join("visit.txt"));
+        let words = match out.as_ref().map(|path| fs::write(path, visit()).map(|()| path)) {
+            Some(Ok(path)) => format!(
+                "A new auction house scan was kept: {ids}. What this visit starts from (the fund, its positions, the dips sized to its gold, each position's history) is in {}: read it, then the ledger and your notes; tell the player only what needs them now.",
+                path.display()
+            ),
+            _ => format!("A new auction house scan was kept: {ids}. Run `python -I tools/market.py visit`, read the ledger and your notes; tell the player only what needs them now."),
+        };
+        if let Err(err) = crate::requests::tell(crate::agent::Sender::Companion, &slot, &words) {
+            eprintln!("market: scan_watch {slot}: {err}");
+        }
+    });
+}
+
+/// `python -I tools/market.py visit`'s output, or why there is none.
+fn visit() -> String {
+    let tool = crate::home().join("tools").join("market.py");
+    if !tool.is_file() {
+        return "(no tools/market.py here: run the dips and read the ledger yourself)".into();
+    }
+    let mut command = std::process::Command::new("python");
+    command.arg("-I").arg(&tool).arg("visit").current_dir(crate::home());
+    match wow_companion_settings::platform::background(&mut command).output() {
+        Ok(out) if out.status.success() => format!("market.py visit:\n{}", String::from_utf8_lossy(&out.stdout).trim_end()),
+        Ok(out) => format!("market.py visit failed: {}", String::from_utf8_lossy(&out.stderr).trim_end()),
+        Err(err) => format!("market.py visit could not start ({err}): run it yourself"),
     }
 }
 
