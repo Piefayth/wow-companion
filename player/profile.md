@@ -158,7 +158,9 @@ none of this. When the player states a new preference or changes one, write it h
   trading of the 10 gold fund (docs/proposals/ah-trading.md) is for that character alone;
   no other character trades unless the player says so.
 - **Trades may be timed** (2026-11-29): the agent may ask for a buy or post at a later
-  time of day when a pattern favours it, instead of at once.
+  time of day when a pattern favours it, instead of at once. **It calls the player to log
+  on Penny when it judges the time about right** (2026-11-30), rather than being at the
+  mercy of when they happen to scan: "so we don't waste money".
 - **Every tactic within the game's rules is open** (2026-11-30): none is ruled out for
   being hard on other players; the one test is whether it makes the fund gold. The fund
   is for making gold and learning how.
