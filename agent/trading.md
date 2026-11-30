@@ -2,6 +2,9 @@
 
 Read before any trading request: buying to resell, posting what was bought,
 repricing, scoring the fund. `agent/money.md`'s gate applies to every number here.
+**`agent/market-notes.md` is the living notes** (the fund now, how to read this
+data, the state of the game, each item seen, the trades): read it first, rewrite it
+after every visit.
 **Only the character the player named trades** (their profile says which); never
 another, whatever its gold. The design is `docs/proposals/ah-trading.md`; the
 research is `docs/research/reports/Auction house trading playbook.md` and its
