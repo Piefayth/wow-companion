@@ -123,8 +123,8 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
 - **Where a leather comes from is skinning first.** Polestar has no skinning tables
   (its Thick Leather sources are dungeon drops). `WowCompanion_LootText()` has only
   the beasts already skinned, at the levels the player was then: it says nothing of
-  what their level now can skin. For a farm, name beasts at their current level,
-  label it inferred, and ask them to skin a few so the record measures it.
+  what their level now can skin. A farm for it: money.md's Farms (`tools/farm.py`
+  carries the Classic skinning tables).
 
 - 2026-11-25: a plan had the player buy random Sealed Expert's Writs when the
   revealed ones ("Craftsman's Writ: <item>", 264011-264160) are no-bind and on

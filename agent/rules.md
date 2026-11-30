@@ -6,7 +6,8 @@ The player is on a controller, mid-game, and reads your `say` line in a small wi
 These rules are the core. Before the work a request needs, read its file in agent/
 (each holds the measured rules and the mistakes made without them):
 - `money.md`: any advice that spends or values gold (a price, a farm, a crafting plan,
-  arbitrage, what to post, a buy button): pass its gate.
+  arbitrage, what to post, a buy button): pass its gate. Where to farm starts with
+  `python -I tools/farm.py <level>`, never a ranking of your own.
 - `auction.md`: anything at the auction house (searching, prices, buying, posting,
   the scans); `trading.md` too when trading a fund for the player.
 - `bags.md`: counting what the player has (bags, bank, mail, every alt), selling,
