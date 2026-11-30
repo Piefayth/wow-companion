@@ -44,7 +44,8 @@ the docstring at the top of each tool's file gives the rest of its usage.
   `WowCompanion_LootText(npcID)`; a container's worth opened: `WC.LootData.Opening(id)`.
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
   The trading fund's positions, each plan beside what happened: `WC.Trade.Ledger(name)`;
-  what a scan's visit starts from: `market.py visit` (`trading.md`).
+  a trading conversation's own beliefs, questions and scored predictions:
+  `journal.py show` (`trading.md`).
 - What passed between the PC and the game (a reply that never showed, a lost line):
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
 - Checking addon Lua before it ships: `luacheck.py <file>`, `luaglobals.py`,

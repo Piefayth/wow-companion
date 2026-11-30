@@ -5,13 +5,17 @@ repricing, scoring the fund. `agent/money.md`'s gate applies to every number her
 **Positions live in the trade record, never the notes:** each is planned before its buy
 (`WC.Trade.Plan`), changed only by a revision with its reason, closed with one, and read
 back as the ledger (`WC.Trade.Ledger`): the plan, every revision, and what happened, from
-the record. **The trading conversation's notes** (`player/notes-<conversation>.md`, sent
-with each of its requests under "Your notes") hold what you have learned and are
-watching: one dated line per lesson, each with its evidence (the position, the scans, the
-measurement) and whether it was measured or inferred. Edit the lines a result changes,
-add one, drop one shown wrong; never rewrite the file whole (a whole rewrite is how such
-files lose what they knew). A lesson that contradicts a measured finding below, or the
-playbook's, goes to the player with that measurement before you act on it.
+the record. **Your journal** (`player/journal-<conversation>.json`, only through
+`python -I tools/journal.py`) is your own research into this market: what you believe,
+each belief as the explanations you hold with their probabilities and the evidence for
+them; the questions you are working on; and your predictions, each a line the scans or the
+record settle, which only the tool scores (Brier, by probability band). Nobody else writes
+it, and nothing in it is a rule: it is yours to grow, test and prune. A belief moves only
+with a reason that cites what was seen or scored; a question closes with its answer and
+evidence or is deferred with what it waits on. **The notes** (`player/notes-<conversation>.md`)
+keep what the journal does not: how to read this data, how the tools behave, the player's
+terms. A belief that contradicts a measured finding below, or the playbook's, goes to the
+player with that measurement before you act on it.
 **Only the character the player named trades** (their profile says which); never
 another, whatever its gold. The design is `docs/proposals/ah-trading.md`; the
 research is `docs/research/reports/Auction house trading playbook.md` and its
@@ -24,20 +28,25 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
   - `WC.Trade.Fund("First Last")` once: the character the player trades with. From then
     on its buys must fit an open plan (units and limit within it); nothing else is held
     to a plan, and no post, cancel or vendor is ever refused for one.
-  - `WC.Trade.Plan{ id=, units=, limit=, target=, hours=, giveUp=, expect=, why= }`:
+  - `WC.Trade.Plan{ id=, units=, limit=, target=, hours=, giveUp=, expect=, why=, tests= }`:
     units and the most you pay each (copper), the price each you mean to sell at, the
     hours by which it should be sold, the price each under which you stop holding out
     (list at the floor, or vendor), what you expect to happen (your prediction, in words
     you can check later), and why. Your own sizes and prices: decide them from the
-    evidence, the fund and what you have learned. A plan made after a buy adopts the
-    item's buys since its last close (the salmon).
+    evidence, the fund and what you have learned; `tests` names the journal belief or
+    prediction the position tests. A plan made after a buy adopts the item's buys since
+    its last close (the salmon).
   - `WC.Trade.Revise(pos, { target=, hours=, giveUp=, units=, limit=, expect=, why= })`:
     the change and why; the earlier plan stays in the record.
   - `WC.Trade.Close(pos, why)`: sold out, or given up.
-  - `WC.Trade.Ledger("First Last")`: every open position and the last 5 closed, each
-    with its plan, revisions, buys, posts (a post off the plan's target then says so),
-    sales, returns, what is on the house and in the bags, and its sell-by. Your
-    predictions beside what happened: read them before deciding anything about an item.
+  - `WC.Trade.Ledger("First Last")`: the fund's gold, what its open positions hold at
+    cost, its last buy and the newest scan's age; then every open position and the last 5
+    closed, each with its plan, revisions, buys, posts (a post off the plan's target then
+    says so), sales (a collected invoice is the sale), returns, what is on the house and
+    in the bags, the net so far per day held, and its sell-by.
+- **Your journal:** `python -I tools/journal.py show`, and its commands (its docstring):
+  `belief`, `retire`, `question`, `close`, `defer`, `predict`, `brief`. `resolve` scores
+  what is due (the wake runs it).
 
 - **Read first, live:** `strip --send 'WowCompanion_Strip.Send(WC.Trade.Text(40, "<fund
   character, First Last>"))'`: that character's newest records (bought; posted with
@@ -50,11 +59,12 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
 - **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
-- **What to buy:** `python -I tools/market.py dips Horde <gold>`, from the archived
-  scans: every item passing the dip rule, sized to the gold, with the buy limit, the
-  relist price, the gain after the cut, and how much is listed at or under the relist
-  (in days of buyers). It needs the newest scan young (it prints its age) and 12 h of
-  scan pairs under 12 h apart.
+- **The backtested dip screen:** `python -I tools/market.py dips Horde <gold>`, from the
+  archived scans: every item passing the dip rule below, sized to the gold, with its buy
+  limit, relist price, gain after the cut, and how much is listed at or under the relist
+  (in days of buyers). It needs the newest scan young and 12 h of scan pairs under 12 h
+  apart. The archive itself (`market.py`'s `scans()`, `levels()`, `buyers()`) is there
+  for any question of yours the tools do not ask.
 - **The presses** (the player's; `send` nothing for them):
   - `/run WCAHBuy(itemID, units, limit)`, `limit` copper each: one press, bought only
     while the house's price is within it, else nothing and the notice says why.
@@ -90,14 +100,15 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
 - Not measured: which of equal prices sells first. Read it from the record's first
   sales; until then a relist at a price others share is said to compete with them.
 
-## The rule (backtests, our own scans)
+## What the backtests measured (our own scans, before the fund traded)
 
-Measured in backtests, which are inferences about buyers, never observed sales:
+Inferences about buyers from scans, never observed sales; each is a belief to test, as
+much as any of yours:
 
-- **Buy dips in liquid stackables**: the floor 20 to 30% under its 48 h median, 100+
-  units a day leaving at the floor, at most a quarter of a day's buyers per buy,
-  relisted at the median. The 10 g backtest ended at 20 to 32 g over 8 days, the low
-  end once reposts were not counted as sales (the tool leaves them out).
+- **Dips in liquid stackables**: the floor 20 to 30% under its 48 h median, 100+ units a
+  day leaving at the floor, at most a quarter of a day's buyers per buy, relisted at the
+  median: the 10 g backtest ended at 20 to 32 g over 8 days, the low end once reposts
+  were not counted as sales.
 - **What lost**: floors that keep falling (about one dip in five is lower a day
   later); markets that never clear (ammunition, Linen Bandage: the tool's "days of
   buyers" at or under the relist shows the wall); dips taken before the player gets
@@ -110,30 +121,29 @@ Measured in backtests, which are inferences about buyers, never observed sales:
 - **Unsold at 48 h**: in 21% of dips the floor was still under the dip price 48 h
   later; the backtest valued what was left at the later floor (listed at the floor
   when that is above the vendor price, else vendored).
-- Never buy what cannot be relisted in this visit's plan, and never more than the
-  record says sells: the fund's whole value is its gold plus what it holds and has
-  listed at each floor less the 5% cut.
+- The fund's whole value is its gold plus what it holds and has listed at each floor
+  less the 5% cut.
 
 ## A visit
 
 Every Horde scan kept (from any character) wakes the conversation `scan_watch` names
-(settings.toml) with a companion note carrying `market.py visit`'s output: the newest
-scan's age, the fund's gold, the dips sized to it, and each open position's item
-history. Scans come only when the player is at the house (a Replicate scan, then the
-Reload). A visit is any time the fund's gold or positions change while the newest scan is
-under an hour old: the scan's wake, and as much a sale collected or a position closed
-mid-visit (`market.py visit` runs again at any time; the ledger's first line gives the
-fund's gold and the scan's age). Without a fresh scan, say so: dips are gone within the
-hour.
-1. Read the ledger (`WC.Trade.Ledger("<fund character>")` through the strip, from any
-   character: the record is account wide, as of the fund's last session). For each
-   position: what you expected against what happened.
-2. Decide per position: hold, revise (with why), repost (a cancel and a post: count the
-   lost deposit), mark down, close. Then new buys from the dips, each planned before it
-   is offered, and say why each: the edge after the cut and the deposit, its days of
-   buyers, how much of the fund it ties up.
-3. The mailbox: `WCMailCollect()`, then the posts (the record says which lengths sell).
-4. Edit the notes' lessons that this visit's results confirm or contradict.
+(settings.toml) with a companion note naming visit.txt (`python tools/market.py visit`):
+your predictions now due, scored; the fund's ledger as of the reload; your journal. Scans
+come only when the player is at the house (a Replicate scan, then the Reload). A visit is
+any time the fund's gold or positions change while the newest scan is under an hour old:
+the scan's wake, and as much a sale collected or a position closed mid-visit (`visit`
+runs again at any time). An old scan is an old market: say so.
+1. What was scored and what the ledger shows against what you expected: update the
+   journal from it (a belief's probabilities, with why; a question closed or deferred).
+2. Then the work your questions call for, with any tool or the archive itself. Positions:
+   hold, revise (with why), repost (a cancel and a post: count the lost deposit), mark
+   down, close. A new position is planned before it is offered, with `tests=`, and says
+   why: the edge after the cut and the deposit, its days of buyers, how much of the fund
+   it ties up.
+3. Before you answer, whatever you did, put what you now expect into the journal as
+   predictions the next scans settle. A visit that buys nothing makes a claim about the
+   market too, and it is scored like any other.
+4. The mailbox: `WCMailCollect()`, then the posts (the record says which lengths sell).
 5. Tell the player only what needs them now ("log on Penny": why, and what to press),
    and the fund: gold, plus what is held and listed at the floor less the cut, against
    the 10 g start.

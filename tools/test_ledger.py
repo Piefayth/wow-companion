@@ -84,7 +84,7 @@ check("no limit given", "give the buy its limit" in fits(one, 1, 1, None)[1], Tr
 check("next position", L.Next(lst), 3)
 
 text = L.Text(lst, lua.table_from({"name": lambda i: f"item{i}", "money": lambda c: f"{int(c or 0)}c", "now": T0 + 10 * H, "gold": 106313, "scanAt": T0 + 10 * H - 420}))
-for want in ["Fund: 106313c gold; 1 open position holding 26771c at cost; newest scan", "(7 min old)", "#1 item13889", "revised", "target 300c -> 255c", "posted 125 at 250c each, length 3, deposit 300c, under the plan's target of 255c then",
+for want in ["Fund: 106313c gold; 1 open position holding 26771c at cost; last buy 11-29", "(10 h ago)", "(7 min old)", "so far: net +6683c over 10 h held", "#1 item13889", "revised", "target 300c -> 255c", "posted 125 at 250c each, length 3, deposit 300c, under the plan's target of 255c then",
              "posted 100 at 300c each, length 1, deposit 100c\n",  # at the target then: no remark
              "sold 100 for 30000c", "expired 125", "in bags or mail 125", "sell-by in 38 h", "closed", "test close"]:
     if want not in text:
@@ -92,8 +92,26 @@ for want in ["Fund: 106313c gold; 1 open position holding 26771c at cost; newest
 if "700" in text:
     failures.append("text counts a sale no position posted")
 
+# the salmon of 2026-11-30: sold out with no `sold` row, only the seller's invoice (after the
+# cut, the deposit back), collected after the plan and before the close
+salmon_rows = record([
+    {"ev": "bought", "at": T0, "id": 13760, "units": 225, "total": 48188, "commodity": True},
+    {"ev": "posted", "at": T0 + H, "auction": 7, "id": 13760, "units": 225, "each": 255, "length": 1, "deposit": 112},
+    {"ev": "plan", "at": T0 + 2 * H, "pos": 1, "id": 13760, "units": 225, "limit": 215, "target": 255,
+     "sellBy": T0 + 30 * H, "giveUp": 200, "expect": "e", "why": "w"},
+    {"ev": "collected", "at": T0 + 3 * H, "kind": "seller", "id": 13760, "name": "Raw Sunscale Salmon", "count": 225, "money": 54618},
+    {"ev": "close", "at": T0 + 4 * H, "pos": 1, "why": "sold out"},
+])
+f = L.Positions(salmon_rows)[1].facts
+check("invoice counts as the sale", (f.sold, f.paid, f.paidMoney, f.listed, f.held), (225, 225, 54618, 0, 0))
+salmon_text = L.Text(salmon_rows, lua.table_from({"name": lambda i: f"item{i}", "money": lambda c: f"{int(c or 0)}c", "now": T0 + 5 * H}))
+for want in ["collected the sale of 225: 54618c", "net +6318c"]:
+    if want not in salmon_text:
+        failures.append(f"salmon text lacks {want!r}")
+
 if failures:
     print(text)
+    print(salmon_text)
     print("\n".join(failures))
     sys.exit(1)
 print(f"ledger: all checks pass")

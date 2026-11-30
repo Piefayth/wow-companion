@@ -11,9 +11,9 @@ every scan there and compares each house's last two:
   python -I tools/market.py dips [house] [gold]  stackable goods listed now well under
                                                 their 48 h floor, with buyers: what to
                                                 buy, the limit, where to relist
-  python -I tools/market.py visit [fund name]   what a visit starts from: the fund's gold,
-                                                open positions, dips sized to the gold,
-                                                each position's item history
+  python tools/market.py visit [conversation]   what a visit opens from: its predictions
+                                                due, scored; the fund's ledger (Ledger.lua,
+                                                through lupa); the conversation's journal
   python -I tools/market.py history <id|name> ... [--house H]   one item over the last
                                                 30 scans: floor and units listed at
                                                 each, the book now, buyers per pair
@@ -420,49 +420,55 @@ def fund_record(text, who):
     return lua_table(text, text.index("{", key))
 
 
-def open_positions(record):
-    """{pos: its plan event} of the plans not closed: the record's own rule (Ledger.lua)."""
-    plans = {t["pos"]: t for t in record if t.get("ev") == "plan"}
-    for t in record:
-        if t.get("ev") == "close":
-            plans.pop(t.get("pos"), None)
-    return plans
+LEDGER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "addon", "WowCompanion_Market", "Ledger.lua")
 
 
-def visit(who=None, house="Horde"):
-    """What a scan's visit starts from, for the trading conversation's wake: the fund
-    (the Market save's `fund`, or `who`), its gold as of its last session, its open
-    positions, the dips sized to its gold, and each open position's item history."""
+def gold_text(c):
+    c = int(c or 0)
+    return f"{c // 10000}g {c // 100 % 100}s {c % 100}c" if c >= 10000 else f"{c // 100 % 100}s {c % 100}c"
+
+
+def ledger_text(record, gold, scan_at, cut=0.05):
+    """The fund's ledger as the game writes it (Ledger.lua, run here under LuaJIT, so it is
+    worked out in one place), or why it cannot be."""
+    try:
+        from lupa import luajit21
+    except ImportError:
+        return "(lupa is not installed here: read WC.Trade.Ledger through the strip)"
     import time
+    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute("WC = {} date = os.date")
+    lua.execute(open(LEDGER, encoding="utf-8").read())
+    names = item_names()
+    rows = lua.table_from([lua.table_from(r) for r in record])
+    o = lua.table_from({"name": lambda i: names.get(int(i), f"item {int(i)}"), "money": gold_text,
+                        "now": int(time.time()), "cut": cut, "gold": gold, "scanAt": scan_at})
+    return lua.eval("WC.TradeLedger").Text(rows, o)
+
+
+def visit(of="l2", house="Horde"):
+    """What a visit opens from, for the trading conversation's wake: its predictions now
+    due scored against the scans (tools/journal.py), the fund's ledger (the Market save's
+    `fund`, its gold as Alts last saw it), and the conversation's own journal. Nothing
+    here picks what to look at next: the tools are there to run."""
+    import journal
+    journal.resolve(of)
+    print()
     market = saved("WowCompanion_Market") or ""
     m = re.search(r'\["fund"\] = "([^"]+)"', market)
-    who = who or (m.group(1) if m else None)
-    if not who:
-        print("No fund named yet: WC.Trade.Fund(\"First Last\") in a lua step names it.")
-        dips(house)
-        return
-    alts = saved("WowCompanion_Alts") or ""
-    at = alts.find('["%s"] = {' % who)
-    gold = re.search(r'\["money"\] = (\d+)', alts[at:]) if at >= 0 else None
-    copper = int(gold.group(1)) if gold else None
-    print(f"Fund: {who}; gold {copper / 1e4:.2f} g as of their last session" if copper is not None
-          else f"Fund: {who}; gold unknown (no Alts record)")
-    record = fund_record(market, who)
-    names = item_names()
-    plans = open_positions(record)
-    if plans:
-        print("Open positions (WC.Trade.Ledger for the whole of each):")
-        for pos, t in sorted(plans.items()):
-            print(f"  #{pos} {names.get(t['id'], t['id'])} ({t['id']}): {t.get('units')} at most {t.get('limit')} each, "
-                  f"target {t.get('target')}, give up under {t.get('giveUp')}, sell by "
-                  f"{time.strftime('%m-%d %H:%M', time.localtime(t.get('sellBy', 0)))} (as first planned)")
+    if not m:
+        print('No fund named yet: WC.Trade.Fund("First Last") in a lua step names it.')
     else:
-        print("Open positions: none")
+        who = m.group(1)
+        alts = saved("WowCompanion_Alts") or ""
+        at = alts.find('["%s"] = {' % who)
+        gold = re.search(r'\["money"\] = (\d+)', alts[at:]) if at >= 0 else None
+        newest = max((s["taken"] for s in scans().values() if s["house"] == house), default=None)
+        print(f"{who}'s ledger, as of the last reload:")
+        print(ledger_text(fund_record(market, who), int(gold.group(1)) if gold else None, newest, CUT.get(house, 0.05)))
     print()
-    dips(house, copper / 1e4 if copper is not None else None)
-    if plans:
-        print()
-        history([str(t["id"]) for t in plans.values()], house)
+    journal.show(of)
 
 
 if __name__ == "__main__":
@@ -480,7 +486,7 @@ if __name__ == "__main__":
         word = [x for x in rest if not x.replace(".", "", 1).isdigit()]
         dips(word[0] if word else "Horde", num[0] if num else None)
     elif args[:1] == ["visit"]:
-        visit(" ".join(args[1:]) or None)
+        visit(*args[1:2])
     elif args[:1] == ["history"] and len(args) > 1:
         rest = args[1:]
         house = rest[rest.index("--house") + 1] if "--house" in rest else "Horde"

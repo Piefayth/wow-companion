@@ -12,12 +12,14 @@
 --   expired   auction, id, units
 --   sold      auction, id, units, total (the listing's, as the house gives it)
 --   collected kind (an invoice's: buyer, seller; returned; taken for an errand), id, count, money, name
+--             (a seller's invoice is the sale: money after the cut, with the deposit back; a
+--             commodity listing sold out may never show as `sold`, measured 2026-11-30)
 --   plan, revise, close: the fund's positions (Ledger.lua)
 --
 -- The fund (WC.Trade.Fund(name), the character the player trades with) plans each
 -- position before buying it, and its buys must fit an open plan; nothing else is held to
 -- a plan, and no sale, post, cancel or vendor is ever refused for one:
---   WC.Trade.Plan{ id=, units=, limit=, target=, hours= (or sellBy=), giveUp=, expect=, why= }
+--   WC.Trade.Plan{ id=, units=, limit=, target=, hours= (or sellBy=), giveUp=, expect=, why=, tests= }
 --   WC.Trade.Revise(pos, { target=, ..., why= })   WC.Trade.Close(pos, why)
 --   WC.Trade.Ledger(who)                           each position: plan, revisions, what happened
 --
@@ -102,11 +104,12 @@ function T.Plan(p)
 	if open then return ("Not planned: position %d holds %s open; revise or close it."):format(open.pos, name(p.id)) end
 	local pos = Ledger.Next(list)
 	note("plan", { pos = pos, id = p.id, units = p.units, limit = p.limit, target = p.target, sellBy = sellBy,
-		giveUp = p.giveUp, expect = p.expect, why = p.why })
+		giveUp = p.giveUp, expect = p.expect, why = p.why, tests = type(p.tests) == "string" and p.tests or nil })
 	return T.Ledger(nil, 0)
 end
 
-local REVISABLE = { units = "number", limit = "number", target = "number", sellBy = "number", giveUp = "number", expect = "string" }
+local REVISABLE = { units = "number", limit = "number", target = "number", sellBy = "number", giveUp = "number", expect = "string",
+	tests = "string" }
 
 -- changes to an open position's plan, with why: its earlier plan stays in the record
 function T.Revise(pos, changes)
@@ -549,7 +552,8 @@ local function takeNext(c)
 			kind, itemName, _, _, _, _, _, _, _, _, count = GetInboxInvoiceInfo(i)
 		end
 		if kind and cash and cash > 0 then
-			note("collected", { kind = kind, name = itemName, count = count, money = cash })
+			note("collected", { kind = kind, name = itemName, count = count, money = cash,
+				id = itemName and C_Item.GetItemInfoInstant(itemName) or nil })
 			local before = GetMoney()
 			TakeInboxMoney(i)
 			c.wait = function() return GetMoney() ~= before end
@@ -743,6 +747,8 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		for _, list in pairs(WowCompanionMarketDB.trades or {}) do
 			for _, t in ipairs(list) do
 				if (t.ev == "sold" or t.ev == "cancelled") and t.each and not t.total then t.total, t.each = t.each, nil end
+				-- an invoice collected before 2026-11-30 names its item only
+				if t.ev == "collected" and t.name and not t.id then t.id = C_Item.GetItemInfoInstant(t.name) end
 			end
 		end
 	elseif event == "AUCTION_HOUSE_SHOW" then
