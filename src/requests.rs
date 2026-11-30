@@ -163,10 +163,12 @@ pub(crate) fn watch_for_looks(addons: &Path, session: &Mutex<agent::Session>) {
         stop_looking();
         // sent at once: a message made before the new UI polls waits on its rung
         // bell for it (docs/proposals/reliable-channel.md)
-        let note = "(I reloaded so you can look. Your steps' results are in <character>, \
-                    under code runs and the slots; carry on with what I asked.)";
+        let note = "the game reloaded so you can look. Your steps' results are in <character>, \
+                    under code runs and the slots; carry on with what the player asked.";
+        let from = agent::Sender::Companion;
         let _in_flight = InFlight::start();
-        match ask(addons, &mut session.lock().unwrap(), note, false, None) {
+        let job = jobs::create("", from, note, jobs::State::Queued);
+        match ask(addons, &mut session.lock().unwrap(), &from.said(note), Some(&from.shown(note)), job) {
             Ok(true) => look_after_reload(addons),
             Ok(false) => {}
             Err(err) => {
@@ -246,21 +248,21 @@ pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool
 pub(crate) fn run_queued(addons: &Path, slot: &str, lead: u64) -> Option<String> {
     let taken = jobs::take_queued(slot, lead)?;
     // the others' lines leave the queue too: their request starts with this one
-    for (id, _, interrupted) in &taken {
-        if *id != lead && !interrupted {
-            let _ = send(addons, &started(slot, *id));
+    for job in &taken {
+        if job.id != lead && !job.interrupted {
+            let _ = send(addons, &started(slot, job.id));
         }
     }
-    if taken.len() == 1 {
-        return taken.into_iter().next().map(|(_, text, _)| text);
+    if let [job] = taken.as_slice() {
+        return Some(job.from.said(&job.text));
     }
-    let mut out = if taken.iter().any(|(_, _, interrupted)| *interrupted) {
-        String::from("(The player pressed Send now while you were on the first of these: that run was interrupted, not cancelled. Answer them all together:)")
+    let mut out = agent::Sender::Companion.said(if taken.iter().any(|job| job.interrupted) {
+        "the player pressed Send now while you were on the first of these: that run was interrupted, not cancelled. Answer them all together:"
     } else {
-        String::from("(Several messages, said one after another while you were busy; answer them together:)")
-    };
-    for (i, (_, text, _)) in taken.iter().enumerate() {
-        out.push_str(&format!("\n{}. {}", i + 1, text));
+        "several messages came one after another while you were busy; answer them together:"
+    });
+    for (i, job) in taken.iter().enumerate() {
+        out.push_str(&format!("\n{}. {}", i + 1, job.from.said(&job.text)));
     }
     Some(out)
 }
@@ -300,7 +302,7 @@ pub(crate) fn watch_commands(addons: &Path, session: impl Fn(&str) -> std::sync:
             }
             // a request like any other (agent::COMPACT), so it waits its turn
             ["WCCMD", _nonce, "compact", slot] => {
-                if let Err(err) = tell(slot, agent::COMPACT) {
+                if let Err(err) = tell(agent::Sender::Player, slot, agent::COMPACT) {
                     eprintln!("  compact {slot}: {err}");
                 }
             }
@@ -344,12 +346,12 @@ pub(crate) fn failed(addons: &Path, slot: &str, run: u64, err: io::Error) -> io:
 
 /// Hand what was said to the agent, show its line in the window, and deliver
 /// what it chose, the reply and its steps in one message. Returns whether the
-/// agent wants to look at the results before it is done. `job`: the request's
-/// job, queued or already running (a run taken from the queue); None makes one
-/// (a resumed look).
-pub(crate) fn ask(addons: &Path, session: &mut agent::Session, spoken: &str, shown: bool, job: Option<u64>) -> io::Result<bool> {
-    println!("asking: {spoken}");
-    let lead = job.unwrap_or_else(|| jobs::create(&session.slot, spoken, jobs::State::Queued));
+/// agent wants to look at the results before it is done. `said`: the request as
+/// the agent is given it, framed by its senders (agent::Sender). `line`: its
+/// line for the window, None when a queued line already shows it. `lead`: the
+/// request's job, queued or already running (a run taken from the queue).
+pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line: Option<&str>, lead: u64) -> io::Result<bool> {
+    println!("asking: {said}");
     // a panic on this thread ends this job failed (src/crash.rs)
     let _working = crate::crash::working_on(lead);
     if let Err(state) = jobs::advance(lead, jobs::State::Running) {
@@ -363,19 +365,22 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, spoken: &str, sho
     // what you cancelled after the agent had it is in its conversation; it
     // must know those words were withdrawn (told at the next request, not a
     // compaction, whose message is the command alone)
-    let withdrawn = if spoken == agent::COMPACT { Vec::new() } else { jobs::take_withdrawn(&session.slot) };
+    let withdrawn = if said == agent::COMPACT { Vec::new() } else { jobs::take_withdrawn(&session.slot) };
     let told;
-    let spoken_for_agent = if withdrawn.is_empty() {
-        spoken
+    let said_with_withdrawn = if withdrawn.is_empty() {
+        said
     } else {
         let list: Vec<String> = withdrawn.iter().map(|text| format!("- \"{}\"", text.replace('\n', " "))).collect();
         told = format!(
-            "(The player cancelled these earlier messages while you were on them; they are withdrawn: do not answer or act on them, and do not count them as said:\n{})\n\n{spoken}",
-            list.join("\n")
+            "{}\n\n{said}",
+            agent::Sender::Companion.said(&format!(
+                "these earlier messages were cancelled while you were on them; they are withdrawn: do not answer or act on them, and do not count them as said:\n{}",
+                list.join("\n")
+            ))
         );
         &told
     };
-    let run = match session.start(lead, 0, spoken_for_agent, context) {
+    let run = match session.start(lead, 0, said_with_withdrawn, context) {
         Ok(run) => run,
         Err(err) => return failed(addons, &session.slot, lead, err),
     };
@@ -390,12 +395,11 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, spoken: &str, sho
     // The agent is already running: an announcement that can't go out (the game
     // closed) must not end the request, or the agent works on unheard and its
     // reply is lost
-    let announced = if shown {
+    let announced = match line {
+        Some(line) => post(addons, Line::new(&session.slot, "you", line).pending("thinking").job(lead, jobs::State::Running)),
         // a `started` progress is never dropped on a busy channel: it is what
         // ends the queued mark on the request's line
-        send(addons, &started(&session.slot, lead))
-    } else {
-        post(addons, Line::new(&session.slot, "you", spoken).pending("thinking").job(lead, jobs::State::Running))
+        None => send(addons, &started(&session.slot, lead)),
     };
     if let Err(err) = announced {
         println!("  not announced ({err}); the request goes on");
@@ -503,7 +507,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             run = match session.start(
                 lead,
                 round,
-                "(The step limit ended your last turn before you answered. Carry on where you left off, then answer as usual.)",
+                &agent::Sender::Companion.said("the step limit ended your last turn before you answered. Carry on where you left off, then answer as usual."),
                 None,
             ) {
                 Ok(next) => {
@@ -592,7 +596,7 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
     let context = agent_context_for(addons, &session.slot);
     // a run of its own, with no job: its folder goes when it is done
     let id = jobs::now_ms() as u64;
-    let run = session.start(id, 0, spoken, context)?;
+    let run = session.start(id, 0, &agent::Sender::Player.said(spoken), context)?;
     let answer = session.finish(
         &run,
         |event| match event {
@@ -632,6 +636,36 @@ pub(crate) fn tell_failure(addons: &Path, slot: &str, err: &io::Error) {
     }
 }
 
+/// A typed request's file: its sender, its conversation, its words.
+fn typed_file(from: agent::Sender, slot: &str, words: &str) -> String {
+    format!("{}\n{slot}\n{words}\n", from.name())
+}
+
+/// A typed request's file read back: None for one with no words.
+pub(crate) fn typed_request(file: &str) -> Option<(agent::Sender, String, String)> {
+    let mut parts = file.splitn(3, '\n');
+    let from = agent::Sender::named(parts.next()?.trim())?;
+    let (slot, words) = (parts.next()?.trim(), parts.next()?.trim());
+    Some((from, slot.to_string(), words.to_string())).filter(|_| !words.is_empty())
+}
+
+#[cfg(test)]
+mod typed_tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_request_reads_back_as_written() {
+        for from in [agent::Sender::Player, agent::Sender::Dev, agent::Sender::Companion] {
+            for slot in ["", "l2"] {
+                let back = typed_request(&typed_file(from, slot, "sell the ore\nthen mail it"));
+                assert_eq!(back, Some((from, slot.to_string(), "sell the ore\nthen mail it".to_string())));
+            }
+        }
+        assert_eq!(typed_request(&typed_file(agent::Sender::Dev, "l2", "  ")), None);
+        assert_eq!(typed_request("l2\nhello\n"), None, "no sender");
+    }
+}
+
 /// Where typed requests wait for the running companion.
 pub(crate) fn typed_dir() -> Option<PathBuf> {
     let dir = PathBuf::from(env::var_os("LOCALAPPDATA")?).join("wow-companion").join("typed");
@@ -639,10 +673,10 @@ pub(crate) fn typed_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// `tell <conversation> <words>` (and an agent's `strip --then`): a typed request
-/// for the running companion. The conversation is one of `voice::Slot`'s, by
-/// its name ("main" for the main one).
-pub(crate) fn tell(slot: &str, words: &str) -> io::Result<()> {
+/// `tell <conversation> <words>` (Dev's) and an agent's `strip --then` (the
+/// companion's): a typed request for the running companion. The conversation is
+/// one of `voice::Slot`'s, by its name ("main" for the main one).
+pub(crate) fn tell(from: agent::Sender, slot: &str, words: &str) -> io::Result<()> {
     let named = slot.to_lowercase();
     let slot = voice::Slot::CONVERSATIONS
         .iter()
@@ -653,7 +687,7 @@ pub(crate) fn tell(slot: &str, words: &str) -> io::Result<()> {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_millis()).unwrap_or_default();
     // written whole under another name, then renamed: never read half-written
     let part = dir.join(format!("{stamp}.part"));
-    fs::write(&part, format!("{slot}\n{words}\n"))?;
+    fs::write(&part, typed_file(from, slot, words))?;
     fs::rename(&part, dir.join(format!("{stamp}.txt")))?;
     println!("left for the companion: [{}] {words}", if slot.is_empty() { "main" } else { slot });
     Ok(())

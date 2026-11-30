@@ -137,7 +137,7 @@ mod tests {
         let addons = PathBuf::from(&base).join("AddOns");
         fs::create_dir_all(&addons).unwrap();
         install(&addons);
-        let job = jobs::create("crashtest", "a request that panics", jobs::State::Running);
+        let job = jobs::create("crashtest", crate::agent::Sender::Player, "a request that panics", jobs::State::Running);
         let boom = thread::Builder::new()
             .name("boom".into())
             .spawn(move || {

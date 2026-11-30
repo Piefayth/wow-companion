@@ -94,18 +94,18 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, mut agent: Command, prompt
 
 /// Job `job` waits behind another request in conversation `slot`: its words,
 /// kept for a companion that takes over.
-pub(crate) fn queue(job: u64, slot: &str, text: &str) {
+pub(crate) fn queue(job: u64, slot: &str, from: crate::agent::Sender, text: &str) {
     let written = folder(job).and_then(|dir| {
         fs::create_dir_all(&dir)?;
-        fs::write(dir.join("queued.json"), json!({ "slot": slot, "text": text }).to_string())
+        fs::write(dir.join("queued.json"), json!({ "slot": slot, "from": from.name(), "text": text }).to_string())
     });
     if let Err(err) = written {
         eprintln!("  the queued request's words could not be kept for a restart: {err}");
     }
 }
 
-/// Every request a companion left waiting in a queue: job, conversation, words.
-pub(crate) fn queued() -> Vec<(u64, String, String)> {
+/// Every request a companion left waiting in a queue: job, conversation, sender, words.
+pub(crate) fn queued() -> Vec<(u64, String, crate::agent::Sender, String)> {
     let Ok(dir) = crate::restart::companion_dir().map(|dir| dir.join("runs")) else { return Vec::new() };
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -113,9 +113,10 @@ pub(crate) fn queued() -> Vec<(u64, String, String)> {
         let Ok(text) = fs::read_to_string(entry.path().join("queued.json")) else { continue };
         let Ok(record) = serde_json::from_str::<Value>(&text) else { continue };
         let field = |key: &str| record.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-        found.push((job, field("slot"), field("text")));
+        let Some(from) = crate::agent::Sender::named(&field("from")) else { continue };
+        found.push((job, field("slot"), from, field("text")));
     }
-    found.sort();
+    found.sort_by_key(|(job, ..)| *job);
     found
 }
 

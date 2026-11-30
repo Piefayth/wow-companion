@@ -37,6 +37,55 @@ pub const QUICK_SLOT: &str = crate::voice::Slot::Quick.key();
 /// waits its turn behind the conversation's others and outlives a restart; its
 /// answer is the compaction.
 pub const COMPACT: &str = "/compact";
+
+/// Who a request's words are from, carried with them from where they enter (the
+/// voice loop, a typed file) to the agent: the one place they are framed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sender {
+    /// Spoken by the player.
+    Player,
+    /// `wow-companion tell`: the Claude Code session building the companion
+    /// with the player (agent/rules.md says how to take it).
+    Dev,
+    /// The companion's own note: a strip arrived, the step limit, a look's reload.
+    Companion,
+}
+
+impl Sender {
+    pub fn name(self) -> &'static str {
+        match self {
+            Sender::Player => "player",
+            Sender::Dev => "dev",
+            Sender::Companion => "companion",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Sender> {
+        [Sender::Player, Sender::Dev, Sender::Companion].into_iter().find(|sender| sender.name() == name)
+    }
+
+    /// The words as the agent is given them; a compaction is the command alone.
+    pub fn said(self, words: &str) -> String {
+        if words == COMPACT {
+            return COMPACT.to_string();
+        }
+        match self {
+            Sender::Player => format!("The player said: {words}"),
+            Sender::Dev => format!("Dev said: {words}"),
+            Sender::Companion => format!("The companion (automatic; not the player): {words}"),
+        }
+    }
+
+    /// The words as the game's window shows them, on the request's line.
+    pub fn shown(self, words: &str) -> String {
+        match self {
+            Sender::Player => words.to_string(),
+            Sender::Dev => format!("Dev: {words}"),
+            Sender::Companion => format!("Companion: {words}"),
+        }
+    }
+}
+
 /// Where a conversation compacts by itself inside a request: this percent of the
 /// model's window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).
 const AUTOCOMPACT_PCT: u64 = 20;
@@ -335,17 +384,18 @@ impl Session {
     /// follow). A request takes seconds, and the caller has its own seconds of
     /// work to do (announcing itself in game), so the two should overlap rather
     /// than queue.
-    pub fn start(&mut self, job: u64, round: u32, transcript: &str, context: Option<String>) -> io::Result<crate::runs::Run> {
+    /// `said`: the request as the agent is given it, each part framed by its
+    /// `Sender` (or COMPACT alone).
+    pub fn start(&mut self, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<crate::runs::Run> {
         // a compaction is the command alone: a changed character waits for the
         // next request
-        let fresh = context.filter(|context| self.seen.as_ref() != Some(context) && transcript != COMPACT);
+        let fresh = context.filter(|context| self.seen.as_ref() != Some(context) && said != COMPACT);
         let message = match &fresh {
             Some(context) => {
                 std::fs::write(character_file(&self.slot)?, context)?;
-                format!("<character>\n{}\n</character>\n\nThe player said: {transcript}", character_note(context))
+                format!("<character>\n{}\n</character>\n\n{said}", character_note(context))
             }
-            None if transcript == COMPACT => COMPACT.to_string(),
-            None => format!("The player said: {transcript}"),
+            None => said.to_string(),
         };
         self.offered = fresh;
         let mut claude = Command::new("claude");

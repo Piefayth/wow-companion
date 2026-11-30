@@ -217,11 +217,11 @@ pub(crate) fn watch_to_file(id: &str, seconds: f64, out: &Path, then: Option<&st
 /// A typed request into `slot`'s conversation (`tell`).
 fn follow_up(slot: &str, out: &Path, arrived: bool) -> io::Result<()> {
     let text = format!(
-        "(automatic: the data strip you started has {}, in {}. Read it and finish what was asked; the player has not said anything new.)",
+        "the data strip you started has {}, in {}. Read it and finish what was asked.",
         if arrived { "arrived" } else { "failed" },
         out.display()
     );
-    crate::requests::tell(slot, &text)
+    crate::requests::tell(crate::agent::Sender::Companion, slot, &text)
 }
 
 /// The Lua that has the game draw its recent chat and the profession links it

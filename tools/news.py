@@ -287,8 +287,8 @@ def daily():
     first = text.splitlines()[0] if text else ""
     if first.startswith("HIGH:") and first.split(":")[1].strip() not in ("", "0"):
         exe = REPO / "target" / "debug" / "wow-companion.exe"
-        subprocess.run([str(exe), "tell", "r2",
-                        f"Typed by the news digest for the player: today's economy digest has {first.split(':')[1].strip()} "
+        subprocess.run([str(exe), "note", "r2",
+                        f"the daily news digest: today's economy digest has {first.split(':')[1].strip()} "
                         f"high item(s), in {digest}. Read its High section and tell the player in a few short lines "
                         "what could move and what, if anything, to do about it. No research unless they ask."],
                        check=False, stdout=sys.stdout, stderr=sys.stderr, creationflags=NO_WINDOW)

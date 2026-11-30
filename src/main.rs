@@ -118,8 +118,11 @@ fn main() {
         [command] if command == "start" => watcher::start(),
         [command] if command == "stop" => lifecycle::stop(),
         // a request typed into a conversation (main, l1, l2, r1, r2, quick), for
-        // the running companion to ask that conversation's agent
-        [command, slot, words @ ..] if command == "tell" && !words.is_empty() => tell(slot, &words.join(" ")),
+        // the running companion to ask that conversation's agent: `tell` is Dev's
+        // (the developers' session), `note` the companion's own (its tools, such
+        // as the news digest)
+        [command, slot, words @ ..] if command == "tell" && !words.is_empty() => tell(agent::Sender::Dev, slot, &words.join(" ")),
+        [command, slot, words @ ..] if command == "note" && !words.is_empty() => tell(agent::Sender::Companion, slot, &words.join(" ")),
         // the agent's answer, printed and never delivered: for trying the agent
         // without a game to send into
         [command, addons, spoken] if command == "think" => think(Path::new(addons), spoken, None),
@@ -200,7 +203,8 @@ fn main() {
         _ => {
             eprintln!("usage: wow-companion <command> [args]");
             eprintln!("  install <AddOns>                 lay down the addon and its slots");
-            eprintln!("  tell <conversation> <text>       a typed request to the running companion");
+            eprintln!("  tell <conversation> <text>       a typed request to the running companion, from Dev");
+            eprintln!("  note <conversation> <text>       the same, from the companion's own tools");
             eprintln!("  pads                            list HID devices");
             eprintln!("  pads <vid:pid>                   one pad's buttons going down and up");
             eprintln!("  mics                             list input devices");
@@ -369,18 +373,18 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
             for _ in 0..following {
                 let _ = taken.recv();
             }
-            for (job, slot, text) in queued {
+            for (job, slot, from, text) in queued {
                 if jobs::state(job) != Some(jobs::State::Queued) {
                     runs::finished(job);
                     continue;
                 }
                 println!("queueing request {job} [{}] again where the last companion left it", if slot.is_empty() { "main" } else { &slot });
-                jobs::requeue(job, &text);
+                jobs::requeue(job, from, &text);
                 let (addons, session, courier) = (addons.clone(), find_session(&slot), courier.clone());
                 let in_flight = InFlight::start();
                 thread::spawn(move || {
                     let _in_flight = in_flight;
-                    request(&addons, &slot, text, job, &session, &courier, true);
+                    request(&addons, &slot, from, text, job, &session, &courier, true);
                 });
             }
             // the main conversation's look, resumed after the reload it asked for
@@ -410,7 +414,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                         let due = session.try_lock().map(|session| session.idle_compaction_due()).unwrap_or(false);
                         if due && !jobs::busy(&slot) {
                             let name = if slot.is_empty() { "main" } else { slot.as_str() };
-                            if let Err(err) = tell(name, agent::COMPACT) {
+                            if let Err(err) = tell(agent::Sender::Companion, name, agent::COMPACT) {
                                 eprintln!("  idle compaction [{name}]: {err}");
                             }
                         }
@@ -419,9 +423,10 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
             }
             // other processes' asks to read the game (an agent's `strip --chat`)
             strip::serve_asks(&addons);
-        // Typed requests (`wow-companion tell <slot> <text>`): a file per request in
-        // %LOCALAPPDATA%\wow-companion\typed: a request to that conversation's agent
-        // (the spoken shortcuts are for speech only), asked from a terminal.
+        // Typed requests (`wow-companion tell <slot> <text>`, a strip's follow-up): a
+        // file per request in %LOCALAPPDATA%\wow-companion\typed, its sender, slot and
+        // words: a request to that conversation's agent (the spoken shortcuts are
+        // for speech only).
         {
             let (addons, find_session, courier) = (addons.clone(), find_session.clone(), courier.clone());
             thread::spawn(move || loop {
@@ -434,18 +439,14 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                     if fs::remove_file(&path).is_err() {
                         continue;
                     }
-                    let Some((slot, text)) = text.split_once('\n') else { continue };
-                    let (slot, text) = (slot.trim().to_string(), text.trim().to_string());
-                    if text.is_empty() {
-                        continue;
-                    }
-                    println!("typed ({}): {text}", if slot.is_empty() { "main" } else { &slot });
-                    let job = jobs::create(&slot, &text, jobs::State::Queued);
+                    let Some((from, slot, text)) = typed_request(&text) else { continue };
+                    println!("typed ({}, {}): {text}", from.name(), if slot.is_empty() { "main" } else { &slot });
+                    let job = jobs::create(&slot, from, &text, jobs::State::Queued);
                     let (addons, session, courier) = (addons.clone(), find_session(&slot), courier.clone());
                     let in_flight = InFlight::start();
                     thread::spawn(move || {
                         let _in_flight = in_flight;
-                        request(&addons, &slot, text, job, &session, &courier, false);
+                        request(&addons, &slot, from, text, job, &session, &courier, false);
                     });
                 }
             });
@@ -555,7 +556,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                         }
                     };
                     voice::mark("gathered");
-                    request(&addons, &slot, text, job, &session, &courier, false);
+                    request(&addons, &slot, agent::Sender::Player, text, job, &session, &courier, false);
                 });
                 Ok(())
             }
@@ -573,12 +574,14 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
 
 /// A request to the agent in conversation `slot`, as its job `job`, on the
 /// request's own thread: spoken or typed, shown as waiting while one runs in
-/// the same conversation, its reply sent, a failure said. `requeued`: one a
-/// companion left waiting in a queue, already shown, put back by the one that
-/// took over.
+/// the same conversation, its reply sent, a failure said. `from`: who said it.
+/// `requeued`: one a companion left waiting in a queue, already shown, put back
+/// by the one that took over.
+#[allow(clippy::too_many_arguments)]
 fn request(
     addons: &Path,
     slot: &str,
+    from: agent::Sender,
     text: String,
     job: u64,
     session: &Mutex<agent::Session>,
@@ -606,8 +609,8 @@ fn request(
         Err(std::sync::TryLockError::Poisoned(poisoned)) => (poisoned.into_inner(), requeued),
         Err(std::sync::TryLockError::WouldBlock) => {
             if !requeued {
-                runs::queue(job, slot, &words);
-                let line = Line::new(slot, "you", &text).queued().job(job, jobs::state(job).unwrap_or(jobs::State::Queued));
+                runs::queue(job, slot, from, &words);
+                let line = Line::new(slot, "you", &from.shown(&text)).queued().job(job, jobs::state(job).unwrap_or(jobs::State::Queued));
                 let _ = courier.send(Out::Line(line));
             }
             let _waiting = Waiting::start();
@@ -622,29 +625,27 @@ fn request(
     // a compaction runs alone, so messages Send now interrupted are answered first
     if words == agent::COMPACT {
         while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(addons, slot, first)?))) {
-            answer(addons, &mut held, slot, &all.1, true, all.0);
+            answer(addons, &mut held, slot, &all.1, None, all.0);
             if leaving() {
                 return;
             }
         }
     }
-    let text = if queued {
+    if queued {
         match run_queued(addons, slot, job) {
-            Some(all) => all,
+            Some(all) => answer(addons, &mut held, slot, &all, None, job),
             // another waiting request already took this one, or it was cancelled
-            None => {
-                runs::finished(job);
-                return;
-            }
+            None => runs::finished(job),
         }
     } else {
-        text
-    };
-    answer(addons, &mut held, slot, &text, queued, job);
+        answer(addons, &mut held, slot, &from.said(&text), Some(&from.shown(&text)), job);
+    }
 }
 
-fn answer(addons: &Path, session: &mut agent::Session, slot: &str, text: &str, shown: bool, job: u64) {
-    match ask(addons, session, text, shown, Some(job)) {
+/// `said`: the request as the agent is given it; `line`: its line for the
+/// window, unless a queued one already shows it.
+fn answer(addons: &Path, session: &mut agent::Session, slot: &str, said: &str, line: Option<&str>, job: u64) {
+    match ask(addons, session, said, line, job) {
         Ok(true) if slot.is_empty() => look_after_reload(addons),
         Ok(_) => {}
         Err(err) => {
