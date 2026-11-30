@@ -8,12 +8,12 @@
 -- WowCompanionMarketDB.trades["First Last"], forward only, each { at, ev, house, ... }:
 --   bought    id, units, total, commodity
 --   posted    auction, id, units, each, length (1..3), deposit (asked before posting)
---   cancelled auction, id, units, each, cost
+--   cancelled auction, id, units, total (the listing's, as the house gives it), cost
 --   expired   auction, id, units
---   sold      auction, id, units, each
+--   sold      auction, id, units, total (the listing's, as the house gives it)
 --   collected kind (an invoice's: buyer, seller; returned; taken for an errand), id, count, money, name
 --
--- Presses (agents offer them; the record is read with WC.Trade.Text()):
+-- Presses (agents offer them; the record is read with WC.Trade.Text(n, who)):
 --   WCAHBuy(itemID, units, limit)  a commodity at most `limit` each: one press,
 --     the house's price confirmed only when within it; with no limit the first
 --     press shows the price and the second buys at it. Anything else: units 1,
@@ -34,7 +34,7 @@ WC.Trade = T
 local house, mailOpen
 local buy      -- { id, n, limit, onDone, total, auctionID, at } while a purchase is open
 local post     -- { id, link, units, each, length, deposit, onDone, at } until the house answers
-local cancel   -- { auction, id, units, each, cost, at } until the house answers
+local cancel   -- { auction, id, units, total, cost, at } until the house answers
 local commodity = {} -- itemID -> whether the house sells it by quantity
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
 local listed = {}    -- auctionID -> { id, buyout } seen in a search this visit
@@ -361,8 +361,9 @@ end
 -- The listings, and their cancel -------------------------------------------
 
 -- the player's listings as the house last sent them (asked as it opens and after
--- each post and cancel): { auction, id, link, units, each, status ("active" or
--- "sold"), left (seconds) }
+-- each post and cancel): { auction, id, link, units, total, each, status ("active" or
+-- "sold"), left (seconds) }. The house's buyoutAmount here is the listing's total
+-- (a sold row of 28 Mageweave read 11172, 3s 99c each; 2026-11-30).
 function T.Listings() return owned end
 
 local function onOwned()
@@ -371,10 +372,12 @@ local function onOwned()
 		local a = C_AuctionHouse.GetOwnedAuctionInfo(i)
 		if a then
 			local sold = a.status == Enum.AuctionStatus.Sold
+			local total = a.buyoutAmount or 0
 			owned[#owned + 1] = { auction = a.auctionID, id = a.itemKey.itemID, link = a.itemLink, units = a.quantity,
-				each = a.buyoutAmount, status = sold and "sold" or "active", left = a.timeLeftSeconds }
+				total = total, each = math.floor(total / math.max(1, a.quantity)), status = sold and "sold" or "active",
+				left = a.timeLeftSeconds }
 			if sold and not find("sold", a.auctionID) then
-				note("sold", { auction = a.auctionID, id = a.itemKey.itemID, units = a.quantity, each = a.buyoutAmount })
+				note("sold", { auction = a.auctionID, id = a.itemKey.itemID, units = a.quantity, total = total })
 			end
 		end
 	end
@@ -387,7 +390,7 @@ function T.Cancel(auctionID)
 	for _, x in ipairs(owned) do if x.auction == auctionID then a = x end end
 	if not a then return WC.Say(("No listing %s of yours: read the listings again."):format(tostring(auctionID))) end
 	if not C_AuctionHouse.CanCancelAuction(auctionID) then return WC.Say(("%s cannot be cancelled."):format(a.link or name(a.id))) end
-	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, each = a.each,
+	cancel = { auction = auctionID, id = a.id, link = a.link, units = a.units, total = a.total,
 		cost = C_AuctionHouse.GetCancelCost(auctionID), at = GetTime() }
 	C_AuctionHouse.CancelAuction(auctionID)
 end
@@ -398,7 +401,7 @@ local function onCancelled()
 	local c = cancel
 	if not c or buy then return end
 	cancel = nil
-	note("cancelled", { auction = c.auction, id = c.id, units = c.units, each = c.each, cost = c.cost })
+	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost })
 	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
 		c.link or name(c.id), c.units, money(c.cost)))
 	ask()
@@ -516,7 +519,7 @@ end
 
 -- every character's purchases and cancels at a house between two times, for the
 -- market's history: bought[id] = { units (commodities), buyouts = { [buyout] = n } },
--- cancelled[id] = { [each] = units }
+-- cancelled[id] = { [each] = units }, each the listing's total over its units
 function T.Mine(where, from, to)
 	local got, gone = {}, {}
 	for _, list in pairs(WowCompanionMarketDB.trades or {}) do
@@ -530,7 +533,8 @@ function T.Mine(where, from, to)
 				elseif t.ev == "cancelled" then
 					local c = gone[t.id] or {}
 					gone[t.id] = c
-					c[t.each] = (c[t.each] or 0) + t.units
+					local each = math.floor(t.total / math.max(1, t.units))
+					c[each] = (c[each] or 0) + t.units
 				end
 			end
 		end
@@ -555,15 +559,24 @@ function T.Failed(id, length)
 	return sold == 0 and expired >= 2
 end
 
--- for a strip read: gold, the listings, and the newest `n` records (default 40)
-function T.Text(n)
-	local lines = { ("%s: %s, house %s"):format(me(), money(GetMoney()), house or "closed"), "== listings ==" }
-	for _, a in ipairs(owned) do
+-- for a strip read: `who`'s record ("First Last"; nil: the character logged in), its
+-- newest `n` (default 40); with the gold and listings when it is the one logged in
+function T.Text(n, who)
+	who = who or me()
+	if not (WowCompanionMarketDB.trades or {})[who] then
+		local known = {}
+		for k in pairs(WowCompanionMarketDB.trades or {}) do known[#known + 1] = k end
+		return ("No trade record for %s (records: %s)."):format(who, table.concat(known, ", "))
+	end
+	local here = who == me()
+	local lines = { here and ("%s: %s, house %s"):format(who, money(GetMoney()), house or "closed")
+		or ("%s (not logged in: gold and listings unknown here)"):format(who), "== listings ==" }
+	for _, a in ipairs(here and owned or {}) do
 		lines[#lines + 1] = ("%d %s x%d at %s each, %s%s"):format(a.auction, name(a.id), a.units or 0, money(a.each),
 			a.status, a.left and (", " .. math.floor(a.left / 60) .. " min left") or "")
 	end
 	lines[#lines + 1] = "== record =="
-	local list = trades()
+	local list = trades(who)
 	for i = math.max(1, #list - (n or 40) + 1), #list do
 		local t, parts = list[i], {}
 		for k, v in pairs(t) do
@@ -626,11 +639,19 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
 	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "OWNED_AUCTIONS_UPDATED",
-	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED" }) do
+	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN" }) do
 	f:RegisterEvent(e)
 end
 f:SetScript("OnEvent", function(_, event, a, b)
-	if event == "AUCTION_HOUSE_SHOW" then
+	if event == "PLAYER_LOGIN" then
+		-- sold and cancelled rows written before 2026-11-30 hold the listing's total as
+		-- `each`: named for what it is (remove once every account has loaded it)
+		for _, list in pairs(WowCompanionMarketDB.trades or {}) do
+			for _, t in ipairs(list) do
+				if (t.ev == "sold" or t.ev == "cancelled") and t.each and not t.total then t.total, t.each = t.each, nil end
+			end
+		end
+	elseif event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		C_Timer.After(0.5, ask)
 	elseif event == "AUCTION_HOUSE_CLOSED" then

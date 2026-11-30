@@ -11,6 +11,9 @@ every scan there and compares each house's last two:
   python -I tools/market.py dips [house] [gold]  stackable goods listed now well under
                                                 their 48 h floor, with buyers: what to
                                                 buy, the limit, where to relist
+  python -I tools/market.py history <id|name> ... [--house H]   one item over the last
+                                                30 scans: floor and units listed at
+                                                each, the book now, buyers per pair
 
 Gone is sold or cancelled: a listing missing from the next scan whose
 time-left band says it could not have expired in between (the band's fewest
@@ -307,6 +310,35 @@ def dips(house="Horde", gold=None):
     print("   before the deposit, which the house names per item at posting: lost if it does not sell")
 
 
+def history(wanted, house="Horde", last=30):
+    """Each item's floor and units listed at the house's last `last` scans, the book
+    now (copper each, units), and the buyers between scan pairs under PAIR_MAX apart."""
+    import time
+    names = item_names()
+    by_name = {v.lower(): k for k, v in names.items()}
+    lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
+    if not lst:
+        print(f"{house}: no scans archived")
+        return
+    now = lst[-1]
+    day = lambda t: time.strftime("%d %H:%M", time.localtime(t))
+    print(f"{house}: {len(lst)} scans from {day(lst[0]['taken'])}; newest {day(now['taken'])}")
+    for w in wanted:
+        item = int(w) if w.isdigit() else by_name.get(w.lower())
+        if item is None:
+            print(f"== {w}: no item by that name")
+            continue
+        print(f"== {names.get(item, item)} ({item})")
+        row = []
+        for s in lst[-last:]:
+            lv = levels(s["items"].get(item, []))
+            row.append(f"{day(s['taken'])} floor {lv[0][0] if lv else '-'} n{sum(n for _, n in lv)}")
+        print("   " + " | ".join(row))
+        print("   book now:", levels(now["items"].get(item, []))[:14])
+        pairs = [(a, b) for a, b in zip(lst[-last:], lst[-last + 1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+        print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, item)}" for a, b in pairs))
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args[:1] == ["sales"]:
@@ -321,5 +353,9 @@ if __name__ == "__main__":
         num = [float(x) for x in rest if x.replace(".", "", 1).isdigit()]
         word = [x for x in rest if not x.replace(".", "", 1).isdigit()]
         dips(word[0] if word else "Horde", num[0] if num else None)
+    elif args[:1] == ["history"] and len(args) > 1:
+        rest = args[1:]
+        house = rest[rest.index("--house") + 1] if "--house" in rest else "Horde"
+        history([x for i, x in enumerate(rest) if x != "--house" and (i == 0 or rest[i - 1] != "--house")], house)
     else:
         print(__doc__)

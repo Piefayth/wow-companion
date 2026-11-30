@@ -18,7 +18,8 @@ them): auction and mail code is addon code.
 `WCAHResults()` returns the last search's rows (name, item key, count, price).
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post, cancel and mail collect,
-each recorded** (`WC.Trade.Text()` through the strip: gold, the listings, the record).
+each recorded** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
+while it is logged in).
 Buying: a press, `/run WCAHBuy(itemID, quantity, limit)`: with `limit` (copper each) one
 press, bought only if the house's price is within it, else nothing and why; without,
 `times` 2, the first press shows the price, the second buys. A commodity (leather,

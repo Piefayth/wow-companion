@@ -12,11 +12,17 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
 
 ## The tools (Market's Trade.lua, `WC.Trade`)
 
-- **Read first, live:** `strip --send 'WowCompanion_Strip.Send(WC.Trade.Text())'`:
-  gold, the listings (auction ID, units, price each, time left, sold or active) as
-  the house last sent them, and the newest records (bought, posted with its deposit,
-  cancelled, expired, sold, collected). The bags and mail: `WowCompanion_BagText()`,
+- **Read first, live:** `strip --send 'WowCompanion_Strip.Send(WC.Trade.Text(40, "<fund
+  character, First Last>"))'`: that character's newest records (bought; posted with
+  its each and deposit; cancelled and sold with the listing's `total`, so each is
+  total / units; expired; collected), and while it is the one logged in its gold and
+  listings (auction ID, units, price each, time left, sold or active). Without the
+  name it reads whoever is logged in (a bank alt's record was read as the fund's,
+  2026-11-29). The bags and mail: `WowCompanion_BagText()`,
   `WowCompanion_AltsText(id)`.
+- **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
+  units listed at each of the last 30 scans, the book now, and the buyers between
+  close scan pairs. Read it before calling a price high, low or a pattern.
 - **What to buy:** `python -I tools/market.py dips Horde <gold>`, from the archived
   scans: every item passing the dip rule, sized to the gold, with the buy limit, the
   relist price, the gain after the cut, and how much is listed at or under the relist
@@ -68,7 +74,15 @@ Measured in backtests, which are inferences about buyers, never observed sales:
 - **What lost**: floors that keep falling (about one dip in five is lower a day
   later); markets that never clear (ammunition, Linen Bandage: the tool's "days of
   buyers" at or under the relist shows the wall); dips taken before the player gets
-  there (36% gone within an hour of the scan); resets and gap-filling.
+  there (36% gone within an hour of the scan); resets and gap-filling; **trading the
+  clock** (buying evenings to sell mornings: median −3.3%, 41% of trades positive, in
+  the playbook's backtest).
+- **Listing**: same-price commodity listings are said to sell newest first, so the
+  playbook lists at the trailing median matching the lowest ask there, not a copper
+  under it (untested on Forever: the record's first sales will say).
+- **Unsold at 48 h**: in 21% of dips the floor was still under the dip price 48 h
+  later; the backtest valued what was left at the later floor (listed at the floor
+  when that is above the vendor price, else vendored).
 - Never buy what cannot be relisted in this visit's plan, and never more than the
   record says sells: the fund's whole value is its gold plus what it holds and has
   listed at each floor less the 5% cut.
@@ -81,7 +95,7 @@ tell the player only what needs them now ("log on Penny": why, and what to press
 
 1. At the house: the player runs a full scan (Auctionator, Replicate Scan on), then
    the Reload. Without a fresh scan, say so and stop: the dips are an hour old at most.
-2. Read `WC.Trade.Text()` and run the dips tool with the fund's gold.
+2. Read `WC.Trade.Text(40, "<fund character>")` and run the dips tool with the fund's gold.
 3. Choose, and say why each: the edge after the cut and the deposit, its days of
    buyers, how many of the gold it ties up. Offer the buys as a plan, each with its limit.
 4. The mailbox: `WCMailCollect()`. Back at the house: post each at its relist price,
