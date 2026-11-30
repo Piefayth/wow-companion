@@ -1,80 +1,90 @@
--- When to scan again, kept as one standing errand per house scanned (the
--- player, 2026-11-25: board notices go by too fast for this). A listing gone
--- between two scans counts as sold only if its time band could not have run out
--- between them (Market.lua, leftBetween), so the gap between a house's scans
--- decides how much of it is evidence: under the long band's least time left
--- (2 h), the long and very long listings count; under the very long band's
--- (12 h), only those; past it, none. The errand carries the time to scan by
--- (its `due`, the tracker's bar), and once that has passed says to scan twice
--- under 2 h apart; it completes at that house's next scan (Errands' `scanned`),
--- whichever character scanned (the scans are account wide), and the scan
--- makes the next one. Its place is where the player last opened
--- that house. Needs WowCompanion_Errands.
-local counts = {} -- scan id -> listings in each band
-local function share(scan, gap)
-	local c = counts[scan.id]
-	if not c then
-		c = {}
-		for _, raw in pairs(scan.items) do
-			for band in raw:gmatch("%d+,%d+,(%-?%d+)") do c[band] = (c[band] or 0) + 1 end
+-- When to scan next, as one standing account errand (`everyone`: on every
+-- character's list, done on all once any character scans; the scans are account wide). The player, 2026-11-30: four Horde scans a
+-- day spread across the clock, for the trading fund's day-night study (L2's journal,
+-- B3 and Q4), replacing the per-house "scan within 2 h / twice under 2 h apart"
+-- errands of 2026-11-25 (board notices go by too fast: errands, not notices).
+-- The errand is the slot open now, or the next one: its `due` is the slot's window
+-- (the tracker's bar), and any Horde scan inside the slot completes it, whichever
+-- character scanned; the next slot's errand follows. A slot that passes unscanned
+-- gives way to the next. Its place is where the player last opened that house.
+-- Needs WowCompanion_Errands.
+local SLOTS = { -- local hours; late evening runs past midnight
+	{ name = "morning", from = 6, to = 11 },
+	{ name = "midday", from = 11, to = 15 },
+	{ name = "late afternoon", from = 15, to = 19 },
+	{ name = "late evening", from = 21, to = 26 },
+}
+
+local function windows(now)
+	local t, out = date("*t", now), {}
+	for d = -1, 1 do
+		for _, s in ipairs(SLOTS) do
+			out[#out + 1] = { name = s.name,
+				from = time({ year = t.year, month = t.month, day = t.day + d, hour = s.from }),
+				to = time({ year = t.year, month = t.month, day = t.day + d, hour = s.to }) }
 		end
-		counts[scan.id] = c
 	end
-	local all, counted = 0, 0
-	for band, n in pairs(c) do
-		all = all + n
-		if (scan.bands[tonumber(band) - 1] or 0) > gap then counted = counted + n end
-	end
-	return all > 0 and math.floor(counted * 100 / all + 0.5) or 0
+	table.sort(out, function(a, b) return a.from < b.from end)
+	return out
 end
 
-local function errandOf(h)
-	for _, e in ipairs(WC.Errands.List()) do
-		if e.done.scanned and e.done.scanned.house == h then return e end
+-- the first slot not over and not yet scanned in
+local function slot(now, last)
+	for _, w in ipairs(windows(now)) do
+		if w.to > now and not (last and last >= w.from) then return w end
 	end
 end
 
-local timers = {}
-local function keep(h)
-	local E, s = WC.Errands, WC.Market.Latest(h)
-	if not (E and E.Add and s and s.bands and s.bands[2]) then return end
-	local window = s.bands[2]
-	local due = s.taken + window
-	local text, note
-	if due > time() then
-		text = ("Scan the %s auction house"):format(h)
-		note = ("Within 2 h of the last scan, %d%% of its listings' sales count; after, %d%%."):format(
-			share(s, window - 1), share(s, window))
-	else
-		text = ("Scan the %s auction house twice, under 2 h apart"):format(h)
-		note = ("Its last scan was %s; a pair under 2 h apart counts %d%% of the listings' sales."):format(
-			date("%d %b %H:%M", s.taken), share(s, window - 1))
+local timer
+local function keep()
+	local E = WC.Errands
+	if not (E and E.Add and E.List) then return end
+	local h = WC.Market.Home()
+	local s = WC.Market.Latest(h)
+	local now = time()
+	local w = slot(now, s and s.taken)
+	if not w then return end
+	local text = ("Scan the %s auction house (%s)"):format(h, w.name)
+	local note = w.from > now
+		and ("From %s to %s. A second scan within 2 h of it also shows what sold."):format(date("%H:%M", w.from), date("%H:%M", w.to))
+		or ("Until %s. A second scan within 2 h of it also shows what sold."):format(date("%H:%M", w.to))
+	-- the per-character copies made before account errands (2026-11-30), on every
+	-- character, so another character's list is clean before it logs on
+	for k, c in pairs(WowCompanionErrandsDB or {}) do
+		if k ~= "account" and type(c) == "table" and type(c.items) == "table" then
+			for i = #c.items, 1, -1 do
+				local e = c.items[i]
+				if e.done and e.done.scanned and not e.doneAt then table.remove(c.items, i) end
+			end
+		end
 	end
-	local at = WowCompanionMarketDB.where and WowCompanionMarketDB.where[h]
-	local fields = { text = text, note = note, place = at, due = due > time() and { from = s.taken, to = due } or false }
-	local e = errandOf(h)
-	-- one set for an older scan (another character's scan since): done, a new one in its place
-	if e and (e.done.scanned.after or 0) < s.taken then
-		E.Remove(e.id)
-		e = nil
+	local mine
+	for _, e in ipairs(E.List()) do
+		if e.done.scanned then
+			if not mine and e.everyone and e.done.scanned.house == h and e.done.scanned.after == w.from then mine = e
+			else E.Remove(e.id) end -- other houses, a passed slot
+		end
 	end
-	if e then
-		E.Edit(e.id, fields)
+	local fields = { text = text, note = note, due = { from = w.from, to = w.to },
+		place = WowCompanionMarketDB.where and WowCompanionMarketDB.where[h] }
+	if mine then
+		E.Edit(mine.id, fields)
 	else
-		fields.done = { scanned = { house = h, after = s.taken } }
-		fields.due = fields.due or nil
+		fields.done = { scanned = { house = h, after = w.from } }
+		fields.everyone = true
 		local _, why = E.Add(fields)
 		if why then WC.Say("Market: no scan errand: " .. why) end
 	end
-	if timers[h] then timers[h]:Cancel() timers[h] = nil end
-	if due > time() then timers[h] = C_Timer.NewTimer(due - time() + 1, function() timers[h] = nil keep(h) end) end
+	if timer then timer:Cancel() end
+	local at = (w.from > now and w.from or w.to) - now + 1
+	timer = C_Timer.NewTimer(at, function() timer = nil keep() end)
 end
 
 local M = WC.Module("MarketRemind")
 function M:Enable()
-	for _, h in ipairs({ WC.Market.Home(), WC.Market.Neutral() }) do keep(h) end
+	keep()
 	-- after Errands has completed the old errand on the same message
-	self:On("MARKET_SCAN", function(scan) C_Timer.After(0, function() keep(scan.house) end) end)
+	self:On("MARKET_SCAN", function() C_Timer.After(0, keep) end)
 	self:Event("AUCTION_HOUSE_SHOW", function()
 		local h = WC.House.Here()
 		local map = C_Map.GetBestMapForUnit("player")
