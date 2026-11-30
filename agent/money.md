@@ -76,6 +76,29 @@ end
   so being wrong costs little.
 - Farm rates come from the player's own loot records once they exist. A model's
   number is an estimate: say what it leaves out, and compare it with results.
+
+## Farms
+
+**`python -I tools/farm.py [level]` first, for any question about where to farm** (its
+docstring says what it reads). It ranks open-world creatures near the level by gold an
+hour: the player's own record where a creature has 20+ corpses, else the Classic
+database corrected by how the player's kills compared with it, kind by kind
+(`farm.py calibrate`: on Forever coin came out at 2.2x Classic's and recipes at half,
+2026-11-29). Its header says how far a corrected estimate has landed from what was got
+on the creatures already killed (median 1.13x, 2026-11-29): quote that with any database
+figure. `farm.py mob <name>` sets one creature's record beside the database.
+
+- Pace is the player's own (their runs of kills); a creature that hits back or stands
+  apart is slower (the turtles' thorns: 50 an hour against 92 on kodos). Say which
+  pace a figure used.
+- A creature in no database (Forever's own: Mount Hyjal, Riverglades) has no figure.
+  The way to know it is 20 kills there, then ask again: say so, and offer the top
+  database pick beside it.
+- It ranks killing only. Before calling something the best farm, weigh the other kinds
+  the gold guides use: gathering (herbs, ore, skins and fish, from nodes, which
+  `WowCompanionLootDB.nodes` records), dungeons below the player's level, quests that pay
+  gold (Forever's from 48), crafting, the auction house, class farms. Profile: farms
+  come on top of questing, priced on the Horde house.
 - A claim about how the game works needs a test or a good source. Never delete or
   merge data on an inference, since that destroys the means of checking it.
 

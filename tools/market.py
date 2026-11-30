@@ -46,27 +46,24 @@ def scan_tables(text):
     start = text.find('["scans"]')
     if start < 0:
         return []
-    k, depth, cur, out = text.index("{", start), 0, None, []
-    while k < len(text):
-        c = text[k]
-        if c == '"':
-            m = k + 1
-            while text[m] != '"':
-                m += 2 if text[m] == BS else 1
-            k = m + 1
-            continue
+    depth, cur, out = 0, None, []
+    for m in TOKENS.finditer(text, text.index("{", start)):
+        c = m.group()
         if c == "{":
             depth += 1
             if depth == 2:
-                cur = k
+                cur = m.start()
         elif c == "}":
             if depth == 2:
-                out.append(text[cur:k + 1])
+                out.append(text[cur:m.end()])
             depth -= 1
             if depth == 0:
                 break
-        k += 1
     return out
+
+
+# a string (its braces are not the table's) or a brace
+TOKENS = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[{}]')
 
 
 def bands_of(table):
@@ -86,10 +83,14 @@ def bands_of(table):
     return out
 
 
-def scans():
-    """Every scan archived, once each, by id."""
+def scans(since=0):
+    """Every scan archived, once each, by id; with `since` (seconds), only from the saves
+    made after it (each is named by its time): every scan taken after it, and the ones
+    before it those saves still held."""
     found = {}
     for path in sorted(glob.glob(os.path.join(MARKET, "*.lua"))):
+        if int(os.path.basename(path)[:-4]) < since:
+            continue
         for table in scan_tables(open(path, encoding="utf-8").read()):
             sid = re.search(r'\["id"\] = "([^"]+)"', table).group(1)
             if sid in found:

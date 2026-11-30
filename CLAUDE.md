@@ -307,6 +307,9 @@ Tests: `cargo test --workspace`.
   companion note, `market::tell_watcher`), which reads it against its notes.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`): what left each house between its last two scans, and stackable
+  Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
+  loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
+  fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second.
   goods selling at different prices on the two faction houses.
   The client's own data tables (DB2s) for the running build are read offline by
   `python -I tools/gamedata.py` (`recipe`, `item`, `table`): fetched from
