@@ -432,7 +432,13 @@ pub(crate) fn reflect(slot: &str, setup: &str, said: &str) -> io::Result<()> {
     }
     let out = child.wait_with_output()?;
     if let Some(log) = slot_file(slot, "think", "log") {
-        let _ = std::fs::write(log, [out.stdout.as_slice(), b"\n--- stderr\n", out.stderr.as_slice()].concat());
+        // appended, each session under its time: the record of what each thinking did
+        use std::io::Write as _;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|at| at.as_secs()).unwrap_or_default();
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+            let _ = file.write_all(format!("\n=== session at {stamp} ===\n").as_bytes());
+            let _ = file.write_all(&[out.stdout.as_slice(), b"\n--- stderr\n", out.stderr.as_slice()].concat());
+        }
     }
     if out.status.success() { Ok(()) } else { Err(io::Error::other(format!("the thinking session ended with {}", out.status))) }
 }

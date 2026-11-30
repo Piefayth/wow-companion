@@ -193,6 +193,12 @@ fn main() {
             let vocabulary = Settings::load().get("addons").map(|addons| context::vocabulary(Path::new(addons))).unwrap_or_default();
             voice::transcribe_stream_file(Path::new(folder), Path::new(wav), &vocabulary)
         }
+        // a conversation's thinking time, as a kept scan runs it (tools/replay.py runs it
+        // as of earlier moments)
+        [command, slot, said] if command == "reflect" => {
+            let addons = Settings::load().get("addons").map(PathBuf::from).unwrap_or_default();
+            agent::reflect(slot, &agent::setup(&addons), said)
+        }
         [command] if command == "speakers" => voice::speakers(),
         [command, fragment] if command == "formats" => voice::formats(fragment),
         [command, fragment] if command == "miccheck" => voice::miccheck(Some(fragment), None),

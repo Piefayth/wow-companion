@@ -4,7 +4,8 @@ scores against the scans and the trade record. The agent writes beliefs, questio
 predictions; only `resolve` writes an outcome. Every change is one entry, kept with when
 and why: the file is never rewritten whole by hand.
 
-    python -I tools/journal.py show [--of l2]                  the journal as text
+    python -I tools/journal.py show [--of l2]                  the journal as text (--of: the conversation;
+                                                               by default the one the agent runs as)
     python -I tools/journal.py belief "<about>" --alt "<explanation>=0.6" --alt "...=0.4"
                                       [--evidence "<where it shows>"] [--why "..."]
     python -I tools/journal.py belief B3 [--alt ...] [--evidence ...] --why "<what changed it>"
@@ -13,6 +14,8 @@ and why: the file is never rewritten whole by hand.
     python -I tools/journal.py close Q2 --answer "<the answer and its evidence>"
     python -I tools/journal.py defer Q2 --reason "<what it waits on>" [--hours N]
     python -I tools/journal.py predict B3 --claim "<claim>" --p 0.7 --hours 24 [--why "..."]
+    python -I tools/journal.py withdraw P4 --why "..."          a prediction made in error, before it is due
+                                                               (kept, shown as withdrawn, never scored)
     python -I tools/journal.py resolve                         score every prediction due
     python -I tools/journal.py brief "<text>"                  what the last thinking left for next time
 
@@ -91,7 +94,7 @@ def item_id(word):
 
 
 def hours_or_time(h):
-    return int(time.time() + float(h) * 3600)
+    return int(market.now() + float(h) * 3600)
 
 
 # Scoring ---------------------------------------------------------------------
@@ -127,12 +130,12 @@ def settle(claim, made, by, scans, record):
 def resolve(of):
     j = load(of)
     due = [(k, p) for k, p in j["predictions"].items()
-           if p.get("outcome") is None and not p.get("void") and p["by"] <= time.time()]
+           if p.get("outcome") is None and not p.get("void") and not p.get("withdrawn") and p["by"] <= market.now()]
     if not due:
         print("nothing due")
         return
     scans = horde_scans()
-    market_save = market.saved("WowCompanion_Market") or ""
+    market_save = "" if market.AS_OF else (market.saved("WowCompanion_Market") or "")
     fund = re.search(r'\["fund"\] = "([^"]+)"', market_save)
     record = market.fund_record(market_save, fund.group(1)) if fund else []
     for key, p in due:
@@ -143,11 +146,11 @@ def resolve(of):
         _, _, op, number = CLAIM.match(p["claim"]).groups()
         if value is None:
             # nothing to measure (not listed then, no scan pairs in the window): no score
-            p.update(void="the scans give no value for it", resolved=int(time.time()))
+            p.update(void="the scans give no value for it", resolved=market.now())
             print(f"{key} {p['claim']}: no value in the scans: void, not scored")
             continue
         happened = OPS[op](value, float(number))
-        p.update(outcome=happened, value=round(value, 1), resolved=int(time.time()),
+        p.update(outcome=happened, value=round(value, 1), resolved=market.now(),
                  brier=round((p["p"] - (1 if happened else 0)) ** 2, 4))
         print(f"{key} {p['claim']}: {value} -> {'true' if happened else 'false'} (said {p['p']:.0%}; Brier {p['brier']})")
     save(of, j)
@@ -198,6 +201,8 @@ def show(of):
                        + (f" (until {when(q['until'])})" if q.get("until") else ""))
     out.append("Predictions open:")
     for k, p in j["predictions"].items():
+        if p.get("withdrawn"):
+            continue
         if p.get("outcome") is None and not p.get("void"):
             out.append(f"  {k} ({p['belief']}) {p['claim']} by {when(p['by'])}: {p['p']:.0%}")
         elif p.get("void"):
@@ -217,7 +222,8 @@ def main(argv):
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("cmd")
     ap.add_argument("subject", nargs="?")
-    ap.add_argument("--of", default="l2")
+    # the conversation the agent runs as (the companion sets it for every agent), else L2
+    ap.add_argument("--of", default=os.environ.get("WOW_COMPANION_SLOT") or "l2")
     ap.add_argument("--alt", action="append", default=[])
     ap.add_argument("--evidence", action="append", default=[])
     ap.add_argument("--why")
@@ -228,7 +234,7 @@ def main(argv):
     ap.add_argument("--claim")
     ap.add_argument("--p", type=float)
     a = ap.parse_args(argv)
-    now = int(time.time())
+    now = market.now()
     if a.cmd == "show":
         return show(a.of)
     if a.cmd == "resolve":
@@ -286,6 +292,14 @@ def main(argv):
         j["predictions"][key] = {"belief": a.subject, "claim": a.claim.strip(), "p": a.p, "made": now,
                                  "by": hours_or_time(a.hours), "why": a.why}
         print(key)
+    elif a.cmd == "withdraw":
+        p = j["predictions"].get(a.subject)
+        if not p or not a.why:
+            sys.exit("withdraw P<n> --why '...'")
+        if p.get("outcome") is not None or p.get("void") or p["by"] <= now:
+            sys.exit(f"{a.subject} is due or scored: it stands")
+        p["withdrawn"] = {"at": now, "why": a.why}
+        print(f"{a.subject} withdrawn")
     elif a.cmd == "brief":
         j["brief"] = {"at": now, "text": a.subject}
         print("brief kept")

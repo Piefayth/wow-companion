@@ -34,6 +34,14 @@ from collections import Counter, defaultdict
 
 BS = chr(92)
 MARKET = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "market")
+# the market as it stood at a moment (seconds), for a replay (tools/replay.py): no scan
+# taken after it exists, and nothing of the live game is read
+AS_OF = int(os.environ["WC_MARKET_AS_OF"]) if os.environ.get("WC_MARKET_AS_OF") else None
+
+
+def now():
+    import time
+    return AS_OF or int(time.time())
 CODEX = r"S:\World of Warcraft\_forever_\Interface\AddOns\Polestar_Codex"
 
 
@@ -97,8 +105,22 @@ def scans(since=0):
     made after it (each is named by its time): every scan taken after it, and the ones
     before it those saves still held. Read once a run."""
     if since not in _SCANS:
-        _SCANS[since] = _read_scans(since)
+        _SCANS[since] = _once(_read_scans(since))
     return _SCANS[since]
+
+
+def _once(found):
+    """Each scan once: the archive holds some twice under ids from two naming schemes,
+    taken seconds apart (11-20: 'CAMWOW US1 Realm 3 PvE Horde@1795212601' and '...605'),
+    which counted them twice in every median. The later of two of a house within a
+    minute is kept."""
+    keep = {}
+    for sid, s in sorted(found.items(), key=lambda kv: kv[1]["taken"]):
+        twin = next((k for k, t in keep.items() if t["house"] == s["house"] and abs(t["taken"] - s["taken"]) <= 60), None)
+        if twin:
+            del keep[twin]
+        keep[sid] = s
+    return keep
 
 
 def _read_scans(since):
@@ -109,6 +131,8 @@ def _read_scans(since):
         for table in scan_tables(open(path, encoding="utf-8").read()):
             sid = re.search(r'\["id"\] = "([^"]+)"', table).group(1)
             if sid in found:
+                continue
+            if AS_OF and int(re.search(r'\["taken"\] = (\d+)', table).group(1)) > AS_OF:
                 continue
             items = {}
             body = re.search(r'\["items"\] = \{(.*)\}', table, re.S)
@@ -262,7 +286,7 @@ def dips(house="Horde", gold=None):
     pairs = [(a, b) for a, b in zip(back, back[1:] + [now]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
     hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
     import time
-    age = (time.time() - now["taken"]) / 3600
+    age = ((AS_OF or time.time()) - now["taken"]) / 3600
     print(f"{house}: newest scan {age:.1f} h old; {len(back)} scans in the {MED_H} h before it, "
           f"{len(pairs)} pairs covering {hours:.1f} h")
     if hours < 12:
@@ -347,7 +371,8 @@ def history(wanted, house="Horde", last=30):
             row.append(f"{day(s['taken'])} floor {lv[0][0] if lv else '-'} n{sum(n for _, n in lv)}")
         print("   " + " | ".join(row))
         print("   book now:", levels(now["items"].get(item, []))[:14])
-        pairs = [(a, b) for a, b in zip(lst[-last:], lst[-last + 1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+        window = lst[-last:]
+        pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
         print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, item)}" for a, b in pairs))
 
 
@@ -455,9 +480,12 @@ def visit(of="l2", house="Horde"):
     import journal
     journal.resolve(of)
     print()
-    market = saved("WowCompanion_Market") or ""
+    market = "" if AS_OF else (saved("WowCompanion_Market") or "")
     m = re.search(r'\["fund"\] = "([^"]+)"', market)
-    if not m:
+    if AS_OF:
+        import time
+        print(f"A replay as of {time.strftime('%m-%d %H:%M', time.localtime(AS_OF))}: no fund, no ledger; the scans up to then.")
+    elif not m:
         print('No fund named yet: WC.Trade.Fund("First Last") in a lua step names it.')
     else:
         who = m.group(1)
