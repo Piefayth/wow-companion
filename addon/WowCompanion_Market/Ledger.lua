@@ -163,6 +163,24 @@ function L.Text(list, o)
 		o.gold and money(o.gold) or "unknown", open, open == 1 and "" or "s", money(atCost),
 		lastBuy and ("%s (%.0f h ago)"):format(when(lastBuy), (now - lastBuy) / 3600) or "none",
 		o.scanAt and ("%s (%.0f min old)"):format(when(o.scanAt), (now - o.scanAt) / 60) or "none") }
+	-- the most the positions ever held at once (each its cost from its first buy to its
+	-- close, or now), against the fund at its value now (gold and open positions at cost):
+	-- the rest has never been in a position
+	if o.gold and list[1] then
+		local steps = {}
+		for _, p in ipairs(all) do
+			if p.facts.firstBuy then
+				steps[#steps + 1] = { at = p.facts.firstBuy, by = p.facts.cost }
+				steps[#steps + 1] = { at = p.closed or now + 1, by = -p.facts.cost }
+			end
+		end
+		table.sort(steps, function(x, y) return x.at < y.at or (x.at == y.at and x.by < y.by) end)
+		local held, most = 0, 0
+		for _, s in ipairs(steps) do held = held + s.by; most = math.max(most, held) end
+		local fund = o.gold + atCost
+		out[#out + 1] = ("Never in a position since the record began (%s): %s of the fund's %s (%.0f%%); the most held at once %s.")
+			:format(when(list[1].at), money(math.max(0, fund - most)), money(fund), 100 * math.max(0, fund - most) / fund, money(most))
+	end
 	if #shown == 0 then
 		out[#out + 1] = "No positions: none planned yet (WC.Trade.Plan)."
 		return table.concat(out, "\n")

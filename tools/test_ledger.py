@@ -84,7 +84,7 @@ check("no limit given", "give the buy its limit" in fits(one, 1, 1, None)[1], Tr
 check("next position", L.Next(lst), 3)
 
 text = L.Text(lst, lua.table_from({"name": lambda i: f"item{i}", "money": lambda c: f"{int(c or 0)}c", "now": T0 + 10 * H, "gold": 106313, "scanAt": T0 + 10 * H - 420}))
-for want in ["Fund: 106313c gold; 1 open position holding 26771c at cost; last buy 11-29", "(10 h ago)", "(7 min old)", "so far: net +6683c over 10 h held", "#1 item13889", "revised", "target 300c -> 255c", "posted 125 at 250c each, length 3, deposit 300c, under the plan's target of 255c then",
+for want in ["Never in a position since the record began", "Fund: 106313c gold; 1 open position holding 26771c at cost; last buy 11-29", "(10 h ago)", "(7 min old)", "so far: net +6683c over 10 h held", "#1 item13889", "revised", "target 300c -> 255c", "posted 125 at 250c each, length 3, deposit 300c, under the plan's target of 255c then",
              "posted 100 at 300c each, length 1, deposit 100c\n",  # at the target then: no remark
              "sold 100 for 30000c", "expired 125", "in bags or mail 125", "sell-by in 38 h", "closed", "test close"]:
     if want not in text:
