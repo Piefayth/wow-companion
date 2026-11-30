@@ -120,7 +120,10 @@ Every Horde scan kept (from any character) wakes the conversation `scan_watch` n
 (settings.toml) with a companion note carrying `market.py visit`'s output: the newest
 scan's age, the fund's gold, the dips sized to it, and each open position's item
 history. Scans come only when the player is at the house (a Replicate scan, then the
-Reload), so each one is the visit; without a fresh scan, say so: dips are gone within the
+Reload). A visit is any time the fund's gold or positions change while the newest scan is
+under an hour old: the scan's wake, and as much a sale collected or a position closed
+mid-visit (`market.py visit` runs again at any time; the ledger's first line gives the
+fund's gold and the scan's age). Without a fresh scan, say so: dips are gone within the
 hour.
 1. Read the ledger (`WC.Trade.Ledger("<fund character>")` through the strip, from any
    character: the record is account wide, as of the fund's last session). For each

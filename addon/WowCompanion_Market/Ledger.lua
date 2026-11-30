@@ -120,19 +120,32 @@ function L.Fits(list, id, units, limit)
 	return true
 end
 
--- The positions as text, open first, then the newest `closed` closed ones (default 5).
--- o = { name = fn(id), money = fn(copper), now = time, cut = 0.05 }
+-- The positions as text, under a line of the fund as a whole: its gold, what its open
+-- positions hold at cost, and the newest scan's age; then the open positions, then the
+-- newest `closed` closed ones (default 5).
+-- o = { name = fn(id), money = fn(copper), now = time, cut = 0.05, gold = copper or nil,
+--       scanAt = the newest scan's time or nil, closed = n }
 function L.Text(list, o)
 	local name, money, now, cut = o.name, o.money, o.now, o.cut or 0.05
 	local function when(t) return t and date("%m-%d %H:%M", t) or "?" end
 	local all = L.Positions(list)
-	local shown, closed = {}, {}
+	local shown, closed, open, atCost = {}, {}, 0, 0
 	for _, p in ipairs(all) do
-		if p.closed then closed[#closed + 1] = p else shown[#shown + 1] = p end
+		if p.closed then closed[#closed + 1] = p
+		else
+			shown[#shown + 1] = p
+			local f = p.facts
+			open, atCost = open + 1, atCost + f.cost * (f.listed + f.held) / math.max(1, f.bought)
+		end
 	end
 	for i = math.max(1, #closed - (o.closed or 5) + 1), #closed do shown[#shown + 1] = closed[i] end
-	if #shown == 0 then return "No positions: none planned yet (WC.Trade.Plan)." end
-	local out = {}
+	local out = { ("Fund: %s gold; %d open position%s holding %s at cost; newest scan %s"):format(
+		o.gold and money(o.gold) or "unknown", open, open == 1 and "" or "s", money(atCost),
+		o.scanAt and ("%s (%.0f min old)"):format(when(o.scanAt), (now - o.scanAt) / 60) or "none") }
+	if #shown == 0 then
+		out[#out + 1] = "No positions: none planned yet (WC.Trade.Plan)."
+		return table.concat(out, "\n")
+	end
 	for _, p in ipairs(shown) do
 		local q, f = p.plan, p.facts
 		out[#out + 1] = ("#%d %s (%d), planned %s%s"):format(p.pos, name(p.id), p.id, when(p.at),

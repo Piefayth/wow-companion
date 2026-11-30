@@ -141,9 +141,18 @@ end
 -- `who`'s positions as text (nil: the character logged in), with the newest `closed`
 -- closed ones (default 5)
 function T.Ledger(who, closed)
-	local list = (WowCompanionMarketDB.trades or {})[who or me()] or {}
-	local cut = WC.Market and WC.Market.Cut and WC.Market.Home and WC.Market.Cut(WC.Market.Home()) or 0.05
-	return Ledger.Text(list, { name = name, money = money, now = time(), cut = cut, closed = closed })
+	who = who or me()
+	local list = (WowCompanionMarketDB.trades or {})[who] or {}
+	local home = WC.Market and WC.Market.Home and WC.Market.Home()
+	local cut = home and WC.Market.Cut(home) or 0.05
+	local scan = home and WC.Market.Latest(home)
+	-- gold: live when it is the one logged in, else as Alts last saw it
+	local gold = who == me() and GetMoney() or nil
+	if not gold and WC.Alts and WC.Alts.List then
+		for _, c in ipairs(WC.Alts.List()) do if c.name == who then gold = c.money end end
+	end
+	return Ledger.Text(list, { name = name, money = money, now = time(), cut = cut, closed = closed, gold = gold,
+		scanAt = scan and scan.taken })
 end
 
 -- Buying -------------------------------------------------------------------
