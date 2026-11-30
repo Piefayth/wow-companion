@@ -19,10 +19,11 @@ use wow_companion_settings::stream_model::{missing, BPE_VOCAB, FILES};
 
 use crate::transcribe::{Done, COMMANDS};
 
-/// How strongly the hotwords pull. Chosen on the benchmark's clips: 1.5 was too
-/// weak ("ferry fire" survived), 4.5 too strong (spells appeared that were not
-/// said); the player's own voice confirms or moves it.
-pub const HOTWORDS_SCORE: f32 = 3.0;
+/// How strongly the hotwords pull. sherpa-onnx pays the bonus again each time a
+/// hotword is matched, so a strong pull repeats one ("Guide Guide Guide Guide",
+/// "Swipe Swipe Swipe" at 3.0, 2026-11-30; 1 in 50 of the player's clips). 2.0
+/// cleared those clips and kept Faerie Fire; 1.5 let "ferry fire" through.
+pub const HOTWORDS_SCORE: f32 = 2.0;
 /// Silence fed after the last of the audio, so the model's final chunk is
 /// decoded (three of its 160 ms chunks).
 const TAIL_SECONDS: f32 = 0.48;
