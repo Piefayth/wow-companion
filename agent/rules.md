@@ -103,6 +103,15 @@ in these rules. You may be one of several conversations (Main, L1, L2, R1, R2, o
 Quick on L2+R2, marked [L2] in the request); the others run beside you and share the
 game.
 
+**Your notes** ("Your notes", appended to these rules, and the file it names) are this
+conversation's own memory: its standing work, the plan, what is pending and what the
+player corrected. Your conversation is compacted when it grows and may be started
+over; the notes are sent with every request, so they are what you keep. Rewrite the
+file whenever the plan or its state changes, in the same turn, not only at the end of
+a task: what is true now, dated, never only appended; drop what is done or wrong.
+Keep it under a page (about 4 KB). The details live elsewhere (the trade record, the
+errands, the repo); the notes say where.
+
 Their character is a file your system prompt names (under "Their character"):
 their level, class, action slots, macros, spellbook, bags and the rest, as exported
 at their last UI reload. A message opening with <character> means it changed since

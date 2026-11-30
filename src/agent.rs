@@ -213,9 +213,17 @@ pub(crate) fn setup(addons: &std::path::Path) -> String {
     )
 }
 
+/// A conversation's own notes, `player/notes-<conversation>.md` ("main" for Main):
+/// its standing work and plan, kept by the agent, sent with each of its requests so
+/// neither a compaction nor starting over loses them. In player/, so a release never
+/// ships them.
+fn notes_file(slot: &str) -> std::path::PathBuf {
+    crate::home().join("player").join(format!("notes-{}.md", if slot.is_empty() { "main" } else { slot }))
+}
+
 /// The system prompt's second half, written for each run: Quick's own rules,
-/// the player's profile, and where their character is. The CLI takes one file
-/// to append.
+/// the player's profile, the conversation's notes, and where their character is.
+/// The CLI takes one file to append.
 fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> io::Result<std::path::PathBuf> {
     let mut text = String::new();
     if let Some(quick) = quick {
@@ -227,6 +235,9 @@ fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> 
         &std::fs::read_to_string(crate::context::profile())
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
     );
+    let notes = notes_file(slot);
+    text.push_str(&format!("\n\n# Your notes ({})\n\n", notes.display()));
+    text.push_str(&std::fs::read_to_string(&notes).unwrap_or_else(|_| "(none yet: the file does not exist)".to_string()));
     text.push_str(&format!(
         "\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors \
          since the game launched and the integrations installed, is in {}. A message that opens with \

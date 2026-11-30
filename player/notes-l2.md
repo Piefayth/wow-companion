@@ -1,6 +1,6 @@
-# Market notes (Horde, Orgrimmar): the living file
+# L2's notes: the market fund (Horde, Orgrimmar)
 
-Read with `agent/trading.md`. Rewrite this file whenever it is touched, never only
+With `agent/trading.md`. Rewrite this file whenever it is touched, never only
 append: each line is what is true now, dated, marked **measured** (from scans or the
 trade record) or **inferred**. Drop a line when it is wrong or stale. Keep it under a page.
 
