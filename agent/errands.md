@@ -46,6 +46,8 @@ Only an errand with no place in the world (a level) goes without.
 
 A deadline is `due={from=time(),to=time()}`: the tracker draws it as a draining
 bar with its clock time, never minutes (they read as travel time).
+Errands are per character; `everyone=true` makes one the account's, on every
+character's list until it is done on any of them (log on another character, a scan).
 `.SetTracker(shown)` hides the tracker (or shows it again) for this character, through
 reloads; the Errands tab's menu has the same switch.
 `.Remove(idOrText)`, `.Edit(idOrText, {text,note,place,due})` (due=false clears),

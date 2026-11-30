@@ -1,5 +1,7 @@
 -- Errands (design: docs/proposals/capabilities-errands.md): a to-do list the
--- player and every conversation share, per character, in WowCompanionErrandsDB.
+-- player and every conversation share, per character, in WowCompanionErrandsDB; an
+-- errand added with `everyone = true` is the account's, on every character's list
+-- (its `done` is checked on whichever character is playing). Ids are account wide.
 -- It uses capabilities, each optional: pins (where), nav (take me there),
 -- itemSource (where to get it), price (what it is worth).
 --
@@ -7,7 +9,7 @@
 -- the kinds below, each checked here, and refuses one already true. Adding,
 -- removing and editing happen only when the player asks, through agent code.
 --   WC.Errands.Add{ text=, note=, place=, item=, done={...},
---                   press={ label, macro }, plan=, step=, after=, needs=, due= } -> id | nil, why
+--                   press={ label, macro }, plan=, step=, after=, needs=, due=, everyone= } -> id | nil, why
 --     due: { from = time(), to = time() }, a deadline: the tracker draws the
 --     time left as a draining bar (not minutes, which read as travel time).
 --     place: { npc = id }, that NPC (any of its spawns, from itemSource.npc), or
@@ -64,10 +66,39 @@ local function charKey()
 end
 local function store()
 	local k = charKey()
-	WowCompanionErrandsDB[k] = WowCompanionErrandsDB[k] or { items = {}, next = 1 }
+	WowCompanionErrandsDB[k] = WowCompanionErrandsDB[k] or { items = {} }
 	return WowCompanionErrandsDB[k]
 end
 E.Store = store
+-- the account's errands, on every character
+local function account()
+	WowCompanionErrandsDB.account = WowCompanionErrandsDB.account or { items = {} }
+	return WowCompanionErrandsDB.account
+end
+-- this character's errands and the account's, as one list
+local function all()
+	local out = {}
+	for _, list in ipairs({ store().items, account().items }) do
+		for _, e in ipairs(list) do out[#out + 1] = e end
+	end
+	return out
+end
+-- the next id, one count for the account (from past each character's own count of
+-- before 2026-11-30, so no id repeats)
+local function nextId()
+	local db = WowCompanionErrandsDB
+	if not db.next then
+		db.next = 1
+		for _, s in pairs(db) do
+			if type(s) == "table" then
+				db.next = math.max(db.next, s.next or 1)
+				for _, e in ipairs(s.items or {}) do db.next = math.max(db.next, e.id + 1) end
+			end
+		end
+	end
+	db.next = db.next + 1
+	return db.next - 1
+end
 
 -- the game's answers ---------------------------------------------------------
 local function npcID(unit)
@@ -374,7 +405,7 @@ E.SkillRank, E.ZoneName = skillRank, zoneName
 -- in one second tie on time); then the rest newest first
 function E.List()
 	local out, planAt, waits = {}, {}, {}
-	for _, e in ipairs(store().items) do
+	for _, e in ipairs(all()) do
 		if e.plan and e.after then waits[e.plan] = e.after end
 		if not e.doneAt then
 			out[#out + 1] = e
@@ -406,12 +437,12 @@ function E.List()
 	return out
 end
 function E.Plan(name)
-	local all = {}
-	for _, e in ipairs(store().items) do
-		if e.plan == name then all[#all + 1] = e end
+	local steps = {}
+	for _, e in ipairs(all()) do
+		if e.plan == name then steps[#steps + 1] = e end
 	end
-	table.sort(all, function(a, b) return (a.step or 0) < (b.step or 0) end)
-	return all
+	table.sort(steps, function(a, b) return (a.step or 0) < (b.step or 0) end)
+	return steps
 end
 -- "Step 3 of 11": where an errand stands in its plan
 function E.StepText(e)
@@ -450,11 +481,14 @@ end
 
 -- the agent's calls ------------------------------------------------------------------
 function E.Get(id)
-	for _, e in ipairs(store().items) do if e.id == id then return e end end
+	for _, e in ipairs(all()) do if e.id == id then return e end end
 end
+-- the list holding it, its index there, the errand
 local function find(what)
-	for i, e in ipairs(store().items) do
-		if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return i, e end
+	for _, list in ipairs({ store().items, account().items }) do
+		for i, e in ipairs(list) do
+			if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return list, i, e end
+		end
 	end
 end
 local function checkPress(e)
@@ -510,25 +544,25 @@ function E.Add(e)
 	local skill = e.done.skill
 	local line = skill and not e.place and not skillRank(skill.name) and professionLine(skill.name)
 	if line then e.place = { nearest = "trainer", line = line } end
-	local s = store()
-	local item = { id = s.next, added = time(), text = e.text, note = e.note, place = e.place,
+	local list = e.everyone and account().items or store().items
+	local item = { id = nextId(), added = time(), text = e.text, note = e.note, place = e.place,
 		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item), done = e.done,
-		press = e.press, plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due }
-	s.next = s.next + 1
-	s.items[#s.items + 1] = item
+		press = e.press, plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due,
+		everyone = e.everyone and true or nil }
+	list[#list + 1] = item
 	resolve(item)
 	E.Show()
 	return item.id
 end
 function E.Remove(what)
-	local i = find(what)
-	if not i then return nil, "no errand like " .. tostring(what) end
-	table.remove(store().items, i)
+	local list, i = find(what)
+	if not list then return nil, "no errand like " .. tostring(what) end
+	table.remove(list, i)
 	E.Show()
 	return true
 end
 function E.Edit(what, fields)
-	local _, e = find(what)
+	local _, _, e = find(what)
 	if not e then return nil, "no errand like " .. tostring(what) end
 	if type(fields) ~= "table" then return nil, "nothing to change" end
 	local why = checkPlace(fields.place) or checkDue(fields.due)
@@ -577,7 +611,7 @@ local function finish(e)
 end
 local function sweep()
 	local changed, followed, aimedDone = false, nil, false
-	for _, e in ipairs(store().items) do
+	for _, e in ipairs(all()) do
 		if not e.doneAt and allHold(e.done) then
 			finish(e)
 			changed = true

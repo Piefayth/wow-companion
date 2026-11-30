@@ -136,7 +136,7 @@ the scan's wake, and as much a sale collected or a position closed mid-visit (`v
 runs again at any time). An old scan is an old market: say so. A buy needs no scan:
 `WCAHBuy`'s limit is checked against the house at the press, and a Look gives the live
 price. To have the player at the house when you judge the time right, an errand with a
-`due` window (agent/errands.md) puts it on their tracker, on the character they play.
+`due` window (agent/errands.md) puts it on their tracker, on every character (`everyone=true`).
 1. What was scored and what the ledger shows against what you expected: update the
    journal from it (a belief's probabilities, with why; a question closed or deferred).
 2. Then the work your questions call for, with any tool or the archive itself. Positions:
