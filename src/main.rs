@@ -195,9 +195,9 @@ fn main() {
         }
         // a conversation's thinking time, as a kept scan runs it (tools/replay.py runs it
         // as of earlier moments)
-        [command, slot, said] if command == "reflect" => {
+        [command, slot, said, model @ ..] if command == "reflect" && model.len() <= 1 => {
             let addons = Settings::load().get("addons").map(PathBuf::from).unwrap_or_default();
-            agent::reflect(slot, &agent::setup(&addons), said)
+            agent::reflect(slot, &agent::setup(&addons), said, model.first().map(String::as_str))
         }
         [command] if command == "speakers" => voice::speakers(),
         [command, fragment] if command == "formats" => voice::formats(fragment),

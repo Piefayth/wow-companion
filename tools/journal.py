@@ -5,7 +5,7 @@ predictions; only `resolve` writes an outcome. Every change is one entry, kept w
 and why: the file is never rewritten whole by hand.
 
     python -I tools/journal.py show [--of l2]                  the journal as it stands, each belief with its
-                                                               newest evidence (--of: the conversation; by
+                                                               newest four pieces of evidence (--of: the conversation; by
                                                                default the one the agent runs as)
     python -I tools/journal.py evidence B3                     a belief's every piece of evidence and change
     python -I tools/journal.py belief "<about>" --alt "<explanation>=0.6" --alt "...=0.4"
@@ -189,10 +189,11 @@ def show(of):
                    f"{sum(p['outcome'] for p in scored)} came true)")
         for a in b["alternatives"]:
             out.append(f"     {a['p']:.0%} {a['text']}")
-        if b["evidence"]:
-            older = len(b["evidence"]) - 1
-            out.append(f"     evidence: {b['evidence'][-1]}"
-                       + (f" ({older} older: journal.py evidence {k})" if older else ""))
+        # the newest four: one alone scored worse in a replay (2026-11-30, Brier 0.250 vs 0.203)
+        for e in b["evidence"][-4:]:
+            out.append(f"     evidence: {e}")
+        if len(b["evidence"]) > 4:
+            out.append(f"     ({len(b['evidence']) - 4} older: journal.py evidence {k})")
         if b["history"]:
             h = b["history"][-1]
             out.append(f"     last changed {when(h['at'])}: {h['why']}")

@@ -13,6 +13,7 @@ who buys (docs/research/reports/Agent curiosity and strategic depth.md).
     --sessions  how many (default 3: each is a full high-effort Opus session, minutes and
                 real money)
     --of        the replay's conversation, journal and logs (default replay-<today>)
+    --model     the thinking's model (default the companion's: Opus), e.g. claude-fable-5-2
 
 Each session runs as `wow-companion reflect <of> <message>`, the companion's own thinking
 run, from a copy of the build (with its DLLs) taken at the start, so a rebuild meanwhile
@@ -44,6 +45,7 @@ def main(argv):
     ap.add_argument("--start", type=float, default=48)
     ap.add_argument("--every", type=float, default=12)
     ap.add_argument("--sessions", type=int, default=3)
+    ap.add_argument("--model")
     a = ap.parse_args(argv)
     if a.of in ("l1", "l2", "r1", "r2", "main", "quick"):
         sys.exit("a replay keeps a journal of its own: name it something other than a conversation")
@@ -68,7 +70,7 @@ def main(argv):
                 f"(its notes, journal, saves or the trade record) and nothing dated after {when}.")
         started = time.time()
         print(f"session {n + 1}: as of {when} ...", flush=True)
-        r = subprocess.run([exe, "reflect", a.of, said], env=env)
+        r = subprocess.run([exe, "reflect", a.of, said] + ([a.model] if a.model else []), env=env)
         print(f"  {'done' if r.returncode == 0 else 'failed'} in {(time.time() - started) / 60:.1f} min "
               f"(transcript: {os.path.join(HOME, f'think-{a.of}.log')})", flush=True)
     # every prediction against the whole archive

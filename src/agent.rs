@@ -409,11 +409,13 @@ fn command(slot: &str) -> Command {
     claude
 }
 
-/// `reflect <slot> <said>`: a thinking time run by hand (tools/replay.py), with no job
-/// in the game; what it does is printed, and its stream kept in `think-<slot>.log`.
-pub(crate) fn reflect(slot: &str, setup: &str, said: &str) -> io::Result<()> {
+/// `reflect <slot> <said> [model]`: a thinking time run by hand (tools/replay.py), with
+/// no job in the game, on `model` if given; what it does is printed, and its stream kept
+/// in `think-<slot>.log`.
+pub(crate) fn reflect(slot: &str, setup: &str, said: &str, model: Option<&str>) -> io::Result<()> {
     let mut session = Session::resumed_slot(slot);
     session.setup = setup.to_string();
+    session.model = model.unwrap_or_default().to_string();
     let id = crate::jobs::now_ms() as u64;
     let run = session.start_thinking(id, said)?;
     let answer = session.finish(&run, |event| if let Progress::Doing(doing) = event { println!("  ... {doing}") }, || false);
@@ -527,7 +529,7 @@ impl Session {
             .args(["--system-prompt-snapshot", "off"])
             .arg("--append-system-prompt-file")
             .arg(appended_prompt(&self.slot, None, &self.setup)?)
-            .args(["--effort", "high", "--model", DEFAULT_MODEL, "--max-turns", TURNS])
+            .args(["--effort", "high", "--model", if self.model.is_empty() { DEFAULT_MODEL } else { &self.model }, "--max-turns", TURNS])
             .args(["--output-format", "stream-json", "--verbose"])
             .args(["--json-schema", SCHEMA]);
         crate::runs::start(job, &self.slot, 0, true, claude, said)
