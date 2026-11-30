@@ -608,8 +608,9 @@ f:SetScript("OnEvent", function(_, event, a, b, c)
 	end
 end)
 
--- The record as text, one line per creature, node, container or fishing
--- source, most kills first:
+-- The record as text, under one line naming the tool that ranks farms from it (an
+-- agent reading this to rank farms is going around that tool), then one line per
+-- creature, node, container or fishing source, most kills first:
 --   npc 4397 Mudrock Spikeshell | kills 40 opened 36 empty 2 tagged 1
 --     copper 5120 | maps 1413x40 | 5503:9 q9 (1x9) ... | skin 30 copper 0: ...
 -- An item "id:n qQ (stack x times)" was in n windows, Q in all; a gathering's
@@ -640,7 +641,7 @@ function WowCompanion_LootText(npcID)
 		if not npcID or id == npcID then ids[#ids + 1] = id end
 	end
 	table.sort(ids, function(x, y) return d.mobs[x].k > d.mobs[y].k end)
-	local lines = {}
+	local lines = { "-- where to farm, ranked in gold an hour from this record and the Classic database: python -I tools/farm.py <level> (farm.py mob <name>: one creature)" }
 	for _, id in ipairs(ids) do
 		local m = d.mobs[id]
 		local maps = {}
