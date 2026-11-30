@@ -27,7 +27,8 @@ quantity 1, its cheapest buyout (refused over `limit`). One of each of several i
 quest's pages): a press, `times` 0, `/run WCAHBuyEach({id, ...})`: each press prices the
 next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, units,
 each, length)` (length 1..3, 2 h/8 h/24 h; its deposit is asked of the house and said:
-it differs per item); cancelling: `/run WCAHCancel(auctionID)` (ids in the listings); at
+it differs per item; refused when anyone lists under `each`, checked by a look:
+`WC.Trade.Look(itemID, fn)` reads one item's listings now with no press, trading.md); cancelling: `/run WCAHCancel(auctionID)` (ids in the listings); at
 a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and

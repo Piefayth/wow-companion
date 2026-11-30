@@ -9,3 +9,4 @@
 Market.lua
 Remind.lua
 Trade.lua
+QuickScan.lua

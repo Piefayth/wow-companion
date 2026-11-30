@@ -27,7 +27,18 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
     while the house's price is within it, else nothing and the notice says why.
     Always pass the limit for a trade.
   - `/run WCAHPost(itemID, units, each, length)`: length 1 = 2 h, 2 = 8 h (inferred),
-    3 = 24 h. The notice says the deposit.
+    3 = 24 h. The notice says the deposit. It checks the price first against a look
+    under 3 minutes old and refuses when anyone else lists under `each`; with none
+    fresh, its first press looks and the second posts (offer it `times` 2, or look
+    first yourself so one press posts).
+- **One item now, no press** (while the player's character has the house open):
+  `strip --send 'WC.Trade.Look(13760, function(t) WowCompanion_Strip.Send(t, 8) end)' 15`
+  prints `LOOK <house> <time> <id> (<name>) ...: N listed, cheapest first: each xunits
+  (ours), ...` from one search. Look before every post and buy; it is the fresh
+  price, the scans are the history. Closed house: it says so.
+- **Quick scans:** Auctionator's Full Scan without Replicate is kept too (QuickScan.lua;
+  archived with ids ending `/quick`, under `["quick"]`): each item's floor and units
+  listed, no listings, so never departures. Fine for floors between replicate scans.
   - `/run WCAHCancel(auctionID)`: says the cost; the deposit is lost; the item comes
     back by mail.
   - `/run WCMailCollect()` at a mailbox: every auction invoice's gold and items, and

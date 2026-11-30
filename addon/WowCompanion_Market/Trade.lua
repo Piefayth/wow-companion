@@ -20,7 +20,10 @@
 --     its cheapest buyout (refused over the limit), the second press buys.
 --   WCAHBuyEach({id, ...})         one of each not owned (held anywhere, or bought
 --     since this character's mail was last seen), a WCAHBuy press at a time
---   WCAHPost(itemID, units, each, length)   one post from the bags
+--   WCAHPost(itemID, units, each, length)   one post from the bags, refused when
+--     anyone lists under `each` (checked by a look: with none fresh, the first press
+--     looks and the second posts)
+--   WC.Trade.Look(itemID, fn)      the house's listings of one item now (no press)
 --   WCAHCancel(auctionID)          one of the player's listings
 --   WCMailCollect()                at a mailbox: every auction invoice's money and
 --     items, and the items of this character's cancelled or expired posts
@@ -205,6 +208,102 @@ local function onBuyEvent(event, a, b)
 	elseif event == "COMMODITY_PURCHASE_FAILED" then
 		endBuy(false, ("Buying %s x%d failed; press again for a new price."):format(name(buy.id), buy.n))
 	end
+end
+
+-- Looking one item up ---------------------------------------------------------
+
+-- T.Look(itemID, onDone): the house's listings of one item now, by one search
+-- (no press needed: SendSearchQuery is not a hardware call). onDone(text, look)
+-- when it answers, or with why not (the house closed, no answer in 5 s).
+-- look = { id, house, at, commodity, total (units listed), rows = { { each,
+-- units, mine } ... } cheapest first }, kept in WowCompanionMarketDB.looks[house][id]
+-- so a post can check against it (T.Fresh). An agent reads it through the strip:
+--   WC.Trade.Look(13760, function(t) WowCompanion_Strip.Send(t, 8) end)
+local looking = {} -- itemID -> { onDone = { fn, ... }, at } while a search is out
+local LOOK_ROWS = 15
+
+local function looks()
+	local db = WowCompanionMarketDB
+	db.looks = db.looks or {}
+	db.looks[house] = db.looks[house] or {}
+	return db.looks[house]
+end
+
+function T.LookText(l)
+	local rows = {}
+	for i = 1, math.min(#l.rows, LOOK_ROWS) do
+		local r = l.rows[i]
+		rows[i] = ("%d x%d%s"):format(r.each, r.units, r.mine and " (ours)" or "")
+	end
+	return ("LOOK %s %s %d (%s) %s: %d listed, %s; cheapest first: %s"):format(l.house, date("%m-%d %H:%M:%S", l.at),
+		l.id, name(l.id), l.commodity and "by quantity" or "single listings", l.total, #l.rows .. " prices",
+		#rows > 0 and table.concat(rows, ", ") or "none listed")
+end
+
+local function endLook(id, text, l)
+	local w = looking[id]
+	looking[id] = nil
+	if not w then return end
+	for _, fn in ipairs(w.onDone) do
+		local ok, err = pcall(fn, text, l)
+		if not ok then geterrorhandler()(err) end
+	end
+end
+
+function T.Look(itemID, onDone)
+	onDone = onDone or function(text) WC.Say(text) end
+	if not house then return onDone("LOOK closed: open the auction house first.") end
+	if looking[itemID] then return table.insert(looking[itemID].onDone, onDone) end
+	local w = { onDone = { onDone }, at = GetTime() }
+	looking[itemID] = w
+	C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(itemID),
+		{ { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, true)
+	C_Timer.After(5, function()
+		if looking[itemID] == w then endLook(itemID, ("LOOK %d: the house did not answer in 5 s (throttled?); ask again."):format(itemID)) end
+	end)
+end
+
+-- the newest look at this house within `seconds` (default 180)
+function T.Fresh(itemID, seconds)
+	if not house then return end
+	local l = looks()[itemID]
+	if l and time() - l.at <= (seconds or 180) then return l end
+end
+
+local function onLookEvent(event, a)
+	local id, l
+	if event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+		id = a
+		if not looking[id] then return end
+		l = { id = id, house = house, at = time(), commodity = true, rows = {},
+			total = C_AuctionHouse.GetCommoditySearchResultsQuantity(id) or 0 }
+		for i = 1, C_AuctionHouse.GetNumCommoditySearchResults(id) do
+			local r = C_AuctionHouse.GetCommoditySearchResultInfo(id, i)
+			if r and r.unitPrice then
+				local last = l.rows[#l.rows]
+				local mine = (r.numOwnerItems or 0) > 0 or r.containsOwnerItem or false
+				if last and last.each == r.unitPrice and last.mine == mine then last.units = last.units + r.quantity
+				else l.rows[#l.rows + 1] = { each = r.unitPrice, units = r.quantity, mine = mine } end
+			end
+		end
+	elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
+		id = a and a.itemID
+		if not id or not looking[id] then return end
+		l = { id = id, house = house, at = time(), commodity = false, rows = {},
+			total = C_AuctionHouse.GetItemSearchResultsQuantity(a) or 0 }
+		for i = 1, C_AuctionHouse.GetNumItemSearchResults(a) do
+			local r = C_AuctionHouse.GetItemSearchResultInfo(a, i)
+			if r and r.buyoutAmount and (r.quantity or 0) > 0 then
+				l.rows[#l.rows + 1] = { each = math.floor(r.buyoutAmount / r.quantity), units = r.quantity,
+					mine = r.containsOwnerItem or false }
+			end
+		end
+		table.sort(l.rows, function(x, y) return x.each < y.each end)
+	else
+		return
+	end
+	looks()[id] = l
+	endLook(id, T.LookText(l), l)
 end
 
 -- Posting ------------------------------------------------------------------
@@ -480,14 +579,41 @@ end
 
 function WCAHBuy(itemID, units, limit) T.Buy(itemID, units or 1, limit) end
 function WCAHBuyEach(ids) T.BuyEach(ids) end
+-- A post checks the price first: against a look under 3 minutes old (an agent's,
+-- or this press's own: then the next press posts), refusing when anyone else lists
+-- under `each`.
 function WCAHPost(itemID, units, each, length)
-	for bag = 0, NUM_BAG_SLOTS do
-		for slot = 1, C_Container.GetContainerNumSlots(bag) do
-			local info = C_Container.GetContainerItemInfo(bag, slot)
-			if info and info.itemID == itemID then return T.Post(bag, slot, units, each, length) end
+	local bag, slot
+	for b = 0, NUM_BAG_SLOTS do
+		for s = 1, C_Container.GetContainerNumSlots(b) do
+			local info = C_Container.GetContainerItemInfo(b, s)
+			if not bag and info and info.itemID == itemID then bag, slot = b, s end
 		end
 	end
-	WC.Say(("%s is not in your bags."):format(name(itemID)))
+	if not bag then return WC.Say(("%s is not in your bags."):format(name(itemID))) end
+	if not house then return WC.Say("Open the auction house first.") end
+	local l = T.Fresh(itemID)
+	if not l then
+		WC.Say(("Checking the price of %s..."):format(name(itemID)))
+		return T.Look(itemID, function(text, got)
+			if not got then return WC.Say(text) end
+			local under
+			for _, r in ipairs(got.rows) do if not r.mine and r.each < each then under = r break end end
+			if under then
+				WC.Say(("%s: someone lists %d at %s, under your %s: not posted. Ask for a new price."):format(
+					name(itemID), under.units, money(under.each), money(each)))
+			else
+				WC.Say(("%s: no one is under %s. Press again to post."):format(name(itemID), money(each)))
+			end
+		end)
+	end
+	for _, r in ipairs(l.rows) do
+		if not r.mine and r.each < each then
+			return WC.Say(("%s: someone lists %d at %s, under your %s: not posted. Ask for a new price."):format(
+				name(itemID), r.units, money(r.each), money(each)))
+		end
+	end
+	T.Post(bag, slot, units, each, length)
 end
 function WCAHCancel(auctionID) T.Cancel(auctionID) end
 function WCMailCollect() T.Collect() end
@@ -509,6 +635,7 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		C_Timer.After(0.5, ask)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		if buy then endBuy(nil) end
+		for id in pairs(looking) do endLook(id, ("LOOK %d: the auction house closed first."):format(id)) end
 		house, post, cancel = nil, nil, nil
 		wipe(skipped)
 		wipe(listed)
@@ -527,6 +654,7 @@ f:SetScript("OnEvent", function(_, event, a, b)
 	elseif event == "AUCTION_HOUSE_AUCTIONS_EXPIRED" then
 		onExpired(a)
 	else
+		onLookEvent(event, a)
 		onBuyEvent(event, a, b)
 	end
 end)
