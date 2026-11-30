@@ -162,6 +162,8 @@ none of this. When the player states a new preference or changes one, write it h
 - **Every tactic within the game's rules is open** (2026-11-30): none is ruled out for
   being hard on other players; the one test is whether it makes the fund gold. The fund
   is for making gold and learning how.
+- **The 10 gold is the agent's to spend however it wants** (2026-11-30, the player's
+  words): "it is my gift to it, in exchange for its diligent effort".
 
 ## Their setup
 
