@@ -353,6 +353,11 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
             let (took, taken) = std::sync::mpsc::channel::<()>();
             let mut following = 0;
             for run in left {
+                // a run with no job of the ledger is a command's (`think`, `reflect`):
+                // not ours to follow, nor to clear while it runs
+                if jobs::state(run.job).is_none() && runs::alive(&run) {
+                    continue;
+                }
                 if jobs::state(run.job) != Some(jobs::State::Running) || !jobs::set_pid(&run.slot, run.pid) {
                     runs::finished(run.job);
                     continue;

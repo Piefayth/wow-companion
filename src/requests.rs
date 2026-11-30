@@ -421,20 +421,21 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     let _following = Following::start();
     let answer = {
         // Progress goes to the window, newest only, every PROGRESS_EVERY at most:
-        // each update costs a slot. Its own thread, so the agent never waits on
-        // the game; it ends the moment the request does, so a reply never waits
-        // on it.
-        let (tell, heard) = std::sync::mpsc::channel::<String>();
+        // each update costs a slot. A line marked `now` (a thinking time's
+        // hand-off) goes at once, so the next one cannot replace it unseen. Its own
+        // thread, so the agent never waits on the game; it ends the moment the
+        // request does, so a reply never waits on it.
+        let (tell, heard) = std::sync::mpsc::channel::<(String, bool)>();
         let courier = {
             let addons = addons.to_path_buf();
             let slot = session.slot.clone();
             thread::spawn(move || {
                 let mut sent = 0;
-                while let Ok(mut latest) = heard.recv() {
+                while let Ok((mut latest, mut now)) = heard.recv() {
                     let due = Instant::now() + PROGRESS_EVERY;
-                    loop {
+                    while !now {
                         match heard.recv_timeout(due.saturating_duration_since(Instant::now())) {
-                            Ok(newer) => latest = newer,
+                            Ok(newer) => (latest, now) = newer,
                             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
                             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
                         }
@@ -455,7 +456,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             agent::Progress::Doing(doing) => {
                 voice::mark(&format!("agent: {}", doing.chars().take(60).collect::<String>()));
                 println!("  ... {doing}");
-                let _ = tell.send(doing.to_string());
+                let _ = tell.send((doing.to_string(), false));
             }
             // a compaction is the conversation's state, told at once on the
             // context message, not a progress line waiting its turn
@@ -498,10 +499,12 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
             // the thinking time is over, however it ended: the conversation's own turn,
             // with the request kept for it and the character as it is now
             if run.thinking {
-                match &finished {
-                    Ok(thought) => progress(agent::Progress::Doing(&format!("thought: {}", thought.say))),
-                    Err(err) => progress(agent::Progress::Doing(&format!("the thinking time failed ({err})"))),
-                }
+                let handoff = match &finished {
+                    Ok(thought) => format!("thought: {}", thought.say),
+                    Err(err) => format!("the thinking time failed ({err})"),
+                };
+                println!("  ... {handoff}");
+                let _ = tell.send((handoff, true));
                 let next = crate::runs::after_thinking(lead)
                     .and_then(|said| session.start(lead, run.round + 1, &said, agent_context_for(addons, &slot)));
                 run = match next {

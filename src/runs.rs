@@ -182,6 +182,11 @@ pub(crate) fn complaints(run: &Run) -> String {
     folder(run.job).and_then(|dir| fs::read_to_string(dir.join(format!("round-{}.err", run.round)))).unwrap_or_default()
 }
 
+/// Whether the round's process still runs.
+pub(crate) fn alive(run: &Run) -> bool {
+    running(&Process::open(run.pid), run)
+}
+
 /// Whether the round's process still runs (and is the one that started it).
 fn running(process: &Option<Process>, run: &Run) -> bool {
     process.as_ref().is_some_and(|process| process.started() == run.started && process.running())
