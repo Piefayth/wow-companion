@@ -8,11 +8,12 @@
 -- WowCompanionMarketDB.scans: the last KEEP per house, oldest first, each
 --   { id = "<house>@<time>", house, taken, n listings, bands = { [band] =
 --     its fewest seconds left, 0 to 3 }, items = { [itemID] =
---     "count,buyout,band[,suffix];..." } }
+--     "count,buyout,band[,bonuses];..." } }
 --     (a listing's band is one above the bands table's: 1 short .. 4 very long;
---     suffix: a weapon's or armour's random suffix from its link, "of the Bear",
---     which share one item ID; absent when it has none or the link was not loaded,
---     those counted in `unlinked`)
+--     bonuses: a weapon's or armour's bonus IDs from its link, "a:b", which on
+--     Forever name its random suffix, "of the Bear" (versions share one item ID);
+--     absent when it has none, or when the house closed before the game loaded
+--     the item's link, those counted in `unlinked`)
 -- The PC copies each new one for good (src/market.rs, %LOCALAPPDATA%\
 -- wow-companion\market), so the game keeps only enough for one comparison.
 --
@@ -192,8 +193,62 @@ local function finish(scan)
 	end)
 end
 
-local function read(scan, from, total)
+local function add(scan, itemID, row)
 	local items = scan.items
+	items[itemID] = items[itemID] and (items[itemID] .. ";" .. row) or row
+	scan.n = scan.n + 1
+end
+
+-- A gear version on Forever is its bonus IDs, the link's 14th field on
+-- (item:id:enchant:gem1-4:suffix:unique:level:spec:modifiers:context:count:bonus...;
+-- Auctionator reads its "of the Bear" there too): kept as "bonus:bonus", none
+-- when it has none.
+local function withBonuses(row, link)
+	local fields = {}
+	for field in ((link:match("item:([^|]+)") or "") .. ":"):gmatch("([^:]*):") do
+		fields[#fields + 1] = field
+	end
+	local n = tonumber(fields[13]) or 0
+	if n < 1 then return row end
+	local bonuses = {}
+	for k = 14, 13 + n do bonuses[#bonuses + 1] = fields[k] end
+	return row .. "," .. table.concat(bonuses, ":")
+end
+
+-- The gear whose links waited on the game's item data: read again every half
+-- second, its data asked for again, until each has its link, the game says its
+-- data cannot load (ITEM_DATA_LOAD_RESULT), or the house closes (then kept
+-- without, counted in `unlinked`).
+local unloadable = {}
+local function settle(scan)
+	local left, unready = {}, {}
+	for _, w in ipairs(scan.waiting) do
+		-- an item's data loads once for all its listings: one look per item
+		local link = house and not unready[w.id] and C_AuctionHouse.GetReplicateItemLink(w.i)
+		if link then
+			add(scan, w.id, withBonuses(w.row, link))
+		elseif house and not unloadable[w.id] then
+			left[#left + 1] = w
+			if not unready[w.id] then
+				unready[w.id] = true
+				C_Item.RequestLoadItemDataByID(w.id)
+			end
+		else
+			add(scan, w.id, w.row)
+			scan.unlinked = (scan.unlinked or 0) + 1
+		end
+	end
+	scan.waiting = left
+	if #left > 0 then
+		C_Timer.After(0.5, function() settle(scan) end)
+	else
+		scan.waiting = nil
+		unloadable = {}
+		finish(scan)
+	end
+end
+
+local function read(scan, from, total)
 	local last = math.min(from + STEP, total) - 1
 	for i = from, last do
 		local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
@@ -204,22 +259,22 @@ local function read(scan, from, total)
 			local class = select(6, C_Item.GetItemInfoInstant(itemID))
 			if class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor then
 				local link = C_AuctionHouse.GetReplicateItemLink(i)
-				-- item:id:enchant:gem1:gem2:gem3:gem4:suffix:...
-				local suffix = link and link:match("item:%-?%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d+)")
-				if not link then
-					scan.unlinked = (scan.unlinked or 0) + 1
-				elseif suffix and suffix ~= "0" then
-					row = row .. "," .. suffix
+				if link then
+					row = withBonuses(row, link)
+				else
+					-- no link until the game has the item's data: asked for, read again
+					scan.waiting[#scan.waiting + 1] = { i = i, id = itemID, row = row }
+					C_Item.RequestLoadItemDataByID(itemID)
+					row = nil
 				end
 			end
-			items[itemID] = items[itemID] and (items[itemID] .. ";" .. row) or row
-			scan.n = scan.n + 1
+			if row then add(scan, itemID, row) end
 		end
 	end
 	if last + 1 < total then
 		C_Timer.After(0, function() read(scan, last + 1, total) end)
 	else
-		finish(scan)
+		settle(scan)
 	end
 end
 
@@ -227,8 +282,11 @@ local f = CreateFrame("Frame")
 f:RegisterEvent("AUCTION_HOUSE_SHOW")
 f:RegisterEvent("AUCTION_HOUSE_CLOSED")
 f:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
-f:SetScript("OnEvent", function(_, event)
-	if event == "AUCTION_HOUSE_SHOW" then
+f:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+f:SetScript("OnEvent", function(_, event, itemID, success)
+	if event == "ITEM_DATA_LOAD_RESULT" then
+		if not success then unloadable[itemID] = true end
+	elseif event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		house = nil
@@ -240,7 +298,7 @@ f:SetScript("OnEvent", function(_, event)
 		local bands = {}
 		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
 		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
-			items = {} }
+			items = {}, waiting = {} }
 		read(reading, 0, total)
 	end
 end)
