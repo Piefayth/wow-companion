@@ -125,8 +125,14 @@ def settle(claim, made, by, scans, record):
         hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
         value = sum(market.buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
     else:
-        value = sum(t.get("units", 0) for t in record if t.get("ev") == "sold" and t.get("id") == item
-                    and made < t.get("at", 0) <= by)
+        # seen as sold on the house, or paid by invoice, whichever is more (as Ledger.lua):
+        # a commodity auction bought in several purchases shows as sold only once
+        seen = sum(t.get("units", 0) for t in record if t.get("ev") == "sold" and t.get("id") == item
+                   and made < t.get("at", 0) <= by)
+        names = {t.get("name") for t in record if t.get("ev") == "posted" and t.get("id") == item and t.get("name")}
+        paid = sum(t.get("count", 0) for t in record if t.get("ev") == "collected" and t.get("kind") == "seller"
+                   and t.get("name") in names and made < t.get("at", 0) <= by)
+        value = max(seen, paid)
     return value, True
 
 
