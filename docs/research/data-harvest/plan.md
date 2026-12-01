@@ -70,7 +70,7 @@ measured. Nothing here is built; nothing existing was edited.
   which removes name scrubbing, locale handling and every privacy risk that free text brings.
 - **The collector interprets nothing it can leave to the pipeline.** It decides only what
   cannot be decided later: which kind of window this was (from the cast that opened it), and
-  what became of a corpse. Everything else (rates, spawn clusters, quest givers, restock) is
+  what became of a corpse. Everything else (rates, places seen, quest givers, restock) is
   derived offline. Questie-Epoch's in-game rules polluted its database; Polestar could fix its
   `tapped` rule only because it had kept the events (`addons.md`, Parts B and D).
 - **The checklist is the store's weakest facts that a player can fix here and now**, generated
@@ -81,8 +81,8 @@ they sit in the Simple Controller suite, are the player's to give.
 
 ## 3. The collector addon
 
-Standalone: needs nothing of ours, one file per job, no window, one setting (recording, off
-until turned on, on its own page in Options > AddOns as the suite's addons do). It reads events
+Standalone: needs nothing of ours, one file per job, no window, one setting (recording, on
+once installed: installing it is the choice; on its own page in Options > AddOns as the suite's addons do). It reads events
 and windows the player opened; it clicks, sends, opens and changes nothing.
 
 ### 3.1 Conduct (the rules it is built under)
@@ -230,13 +230,13 @@ pipeline; changing one rebuilds every fact. **These are judgement calls, flagged
 | | Rule | Reason | What is arbitrary in it |
 |---|---|---|---|
 | C1 | A rate is shown with a 95% Wilson interval over the pooled trials | the standard interval for a proportion; honest at small `n` and near 0 | the 95% |
-| C2 | Before pooling, one install counts at most 300 kills (or windows) per source | one contributor cannot own a number (Drop Tables' cap) | the 300 |
-| C3 | A fact is **confirmed** when 2 installs hold it in the same build; until then it is **seen** | one player's addon bug or edited file should not look like knowledge | the 2 |
+| C2 | Before pooling, one install counts its latest 300 kills (or windows) per source | one contributor cannot own a number: a bad actor, a bug in one install, or one player's own circumstances (a Bountiful Harvest rank) would otherwise set it alone; the latest, so the pooled number is the freshest | the 300 |
+| C3 | A fact is **confirmed** when 2 installs hold it in the same build; until then it is **seen** | one player's addon bug or edited file should not look like knowledge | the 2: approved for the first few contributors (2026-12-01), to be measured once there are more |
 | C4 | A fact is **current** if observed in the newest build that has at least 7 days of data, else **stale**; nothing decays by age alone | loot and vendors change by patch and hotfix, not by time; a build stamp is the only signal we have | the 7 days; hotfixes inside a build are invisible to this rule |
-| C5 | A fact is **disputed** when one install's rate lies outside the 99.7% interval of the others' pooled rate (each with 30 or more trials), or when lists or attributes disagree in one build. Disputed facts are published as disputed, with both sides | disagreement is information: a hotfix, a faction difference, or a bad contributor | the 99.7% and the 30. **This is a heuristic.** |
+| C5 | A fact is **disputed** when one install's rate lies outside the 99.7% interval of the others' pooled rate (each with 30 or more trials), or when lists or attributes disagree in one build. Disputed facts are published as disputed, with both sides | disagreement is information: a hotfix, a faction difference, or a bad contributor | the 99.7% and the 30. **A heuristic, approved by the player (2026-12-01).** |
 | C6 | Solo and group observations are never pooled | a group cannot tell empty from someone else's | none |
 | C7 | A sample that needed a value the game hid is dropped, never guessed | a wrong attribution is worse than a lost one | none |
-| C8 | Places are published as the observed points with counts; clustering into "spawns" (a radius in yards) is a display step of the site, not a fact | the points are the player's position, up to interaction range off | the radius, when the site picks one. **A heuristic, kept out of the store.** |
+| C8 | Places are published as the observed points with counts; grouping them (a radius in yards) is a display step of the site, not a fact, and never called spawns: the points are where it was seen, not where the server places it | the points are the player's position, up to interaction range off | the radius, when the site picks one. **A heuristic, kept out of the store.** |
 | C9 | XP and reputation are credited to a kill only when it was the single kill between two readings | no time window to tune | none; loses samples in area fights |
 | C10 | With one contributor (the first months), C3 and C5 cannot fire; facts are `seen`, and the site says "one observer" | honest about what one player's data is | none |
 
@@ -333,13 +333,13 @@ longer weak. There is no hand-written task, no quest-like reward, no tutorial.
   only dates. Raw chunks would carry server time to the second under a random install ID, never
   published. Acceptable, or should the reader coarsen to the hour and give up those bounds?
 - **Q5. The numbers in C1-C5 and T1.** Especially T1's 100 and C3's 2.
-- **Q6. Recording off until turned on.** That is what I would ship to others (a plain setting,
-  no prompt). For your own install it is one toggle. Polestar turns sharing on by default once
-  its desktop client finds the game; I would not.
-- **Q7. The combat log file.** `LoggingCombat` makes the client write a text log that EG Link
-  reads for creature casts, health and creature positions (reported, `addons.md` Part D). It is
-  the only route to abilities and true positions. It costs disk and is a setting the player
-  must own. Worth a measurement stage, or out of scope?
+- **Recording is on once the collector is installed** (the player, 2026-12-01): it is its own
+  addon, so installing it is the choice.
+- **The combat log file is the player's setting, never turned on by us** (the player,
+  2026-12-01: some keep it off for performance). `LoggingCombat` makes the client write a text
+  log that EG Link reads for creature casts, health and creature positions (reported,
+  `addons.md` Part D), the only route to abilities and true positions. The reader reads it
+  when the player has it on; a measurement stage says what it adds.
 - **Q8. Names.** The two addons' names and whether they join the Simple Controller suite.
 
 ## 9. Build order
