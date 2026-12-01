@@ -1,0 +1,283 @@
+-- Harvest's rules, with no game calls (property-tested: python -I tools/test_harvest.py):
+-- what became of each corpse, which loot windows are new, containers that pay with no
+-- window, and a record's journal line. The game files read the game, hand what they
+-- read to these, and every record made here goes out through `emit`.
+--
+-- A corpse. A kill starts a life of its GUID, numbered k (the journal's lines of one
+-- corpse carry it; the GUID itself is never written). Its result is said once known:
+--   lootable  the game said it holds loot for us (by read), or we opened it (by open)
+--   empty     the game said it holds none, it was not another player's, and we were
+--             alone at the kill and at the reading: in a group it may be someone else's
+--   tagged    it holds none for us and was another player's
+--   unknown   the life ended first: seen alive again (by alive), or kept KEEP seconds
+--             (by expire)
+-- The game is asked once: the first reading it answers decides (by read), and a life
+-- kept through a reload is not asked again, since a corpse that has gone reads as
+-- holding nothing. A corpse skinned unopened held nothing for us (by skin: it is
+-- skinnable only once nothing is left on it). Opening one already called empty or
+-- tagged says lootable again: the last line of a k is its result.
+--
+-- A loot window's source is recorded once per life and kind of window; a stack of
+-- containers shares one GUID, so an opening is told by how many are left.
+local M = {}
+Harvest.Model = M
+
+M.KEEP = 1800 -- seconds a GUID is remembered
+
+function M.new(store, emit)
+	store.lives = store.lives or {}
+	store.k = store.k or 0
+	for _, l in pairs(store.lives) do l.asked = true end
+	return { store = store, emit = emit, pend = {} }
+end
+
+local function settle(m, l, result, by)
+	local was = l.result
+	l.result = result
+	m.emit({ kind = "corpse", k = l.k, npc = l.npc, result = result, was = was, by = by, tap = l.denied })
+end
+
+-- a life over: its corpse, never resolved, is unknown
+local function over(m, guid, by)
+	local l = m.store.lives[guid]
+	if l.k and not l.result then settle(m, l, "unknown", by) end
+	m.store.lives[guid] = nil
+end
+
+-- the life of this GUID now, nil when none or kept too long
+local function life(m, guid, now)
+	local l = m.store.lives[guid]
+	if l and now - l.t >= M.KEEP then over(m, guid, "expire") return nil end
+	return l
+end
+
+-- A kill by the player or the pet: rec holds npc, group (0 alone) and the place.
+-- Returns its k, nil for a GUID already killed in this life.
+function M.Kill(m, guid, now, rec)
+	local l = life(m, guid, now)
+	if l and l.k then return nil end
+	local store = m.store
+	store.k = store.k + 1
+	store.lives[guid] = { t = now, k = store.k, npc = rec.npc, solo = rec.group == 0 }
+	rec.kind, rec.k = "kill", store.k
+	m.emit(rec)
+	return rec.k
+end
+
+-- whether the corpse was another player's, when the game says
+function M.Tap(m, guid, denied)
+	local l = m.store.lives[guid]
+	if l and l.k and denied ~= nil then l.denied = denied end
+end
+
+-- nothing on it for us: whose it was decides, and unknown stays unresolved
+local function nothing(m, l, group, by)
+	if l.denied then
+		settle(m, l, "tagged", by)
+	elseif l.denied == false and l.solo and group == 0 then
+		settle(m, l, "empty", by)
+	end
+end
+
+-- The game's answer to whether a kill's corpse holds loot for us (nil: no answer).
+function M.Verdict(m, guid, has, group)
+	local l = m.store.lives[guid]
+	if not l or not l.k or l.asked or has == nil then return end
+	l.asked = true
+	if l.result then return end
+	if has then settle(m, l, "lootable", "read") else nothing(m, l, group, "read") end
+end
+
+-- the kills still to ask about: { guid, k } each
+function M.Unasked(m)
+	local out = {}
+	for guid, l in pairs(m.store.lives) do
+		if l.k and not l.asked then out[#out + 1] = { guid = guid, k = l.k } end
+	end
+	return out
+end
+
+-- A creature seen alive is on a new life, even under a GUID already recorded; a
+-- pickpocket is taken from the living, so its mark stays until the kill.
+function M.Alive(m, guid)
+	local l = m.store.lives[guid]
+	if not l then return end
+	local picked = l.w and l.w.pick
+	over(m, guid, "alive")
+	if picked then m.store.lives[guid] = { t = l.t, w = { pick = true } } end
+end
+
+function M.Expire(m, now)
+	local old = {}
+	for guid, l in pairs(m.store.lives) do
+		if now - l.t >= M.KEEP then old[#old + 1] = guid end
+	end
+	for _, guid in ipairs(old) do over(m, guid, "expire") end
+end
+
+-- A loot window read: one rec per source, each with window (its kind), src ("npc",
+-- "object", "item", nil when its GUID names none of them), id, what it gave, and two
+-- fields that stay here: guid, and left (how many of a container are left).
+function M.Window(m, now, group, recs)
+	m.payee = nil -- the coin that follows is this window's
+	for _, rec in ipairs(recs) do
+		local guid, left = rec.guid, rec.left
+		rec.guid, rec.left = nil, nil
+		rec.kind = "loot"
+		if rec.window == "fish" or not rec.src then
+			-- a bobber is one cast's; a source with no name cannot be told from the next
+			m.emit(rec)
+		else
+			local l = life(m, guid, now)
+			if not l then
+				l = { t = now }
+				m.store.lives[guid] = l
+			end
+			l.w = l.w or {}
+			local key = rec.src == "item" and "open" .. left or rec.window
+			if not l.w[key] then
+				l.w[key] = true
+				if rec.src == "npc" and l.k then
+					rec.k = l.k
+					if rec.window == "kill" then
+						if l.result ~= "lootable" then settle(m, l, "lootable", "open") end
+					elseif rec.window ~= "pick" and not l.result then
+						nothing(m, l, group, "skin")
+					end
+				end
+				m.emit(rec)
+			end
+		end
+	end
+end
+
+-- Containers opened with no loot window to read (2026-11-26, measured on Coin
+-- Pouches: the slot locks, an unshown window closes, the coin arrives at once, the
+-- pouch leaves its slot at the next bag change). The lock names the slot whichever
+-- way the item was used (the bags, a bar, a macro). Several may be in flight when
+-- they are opened quickly, so each is its own entry, in lock order: the coin after
+-- a window closes is the one that closed it; the items that arrive go to the one
+-- that left its slot at that bag change, and when several left at the same change,
+-- which gave what cannot be told: their items are not recorded and each says so
+-- (mixed).
+-- m.pend: { id, bag, slot, stack, closed, copper, seen }, in lock order
+-- m.payee: the opening whose window closed last: the coin arriving is its
+-- m.have: every bag item's count, from before the openings settling now
+-- m.purse: the player's money as last seen
+
+-- A slot's lock changed: info is { id, locked, loot, stack } of what it holds now
+-- (nil: nothing), holding whether the cursor holds something (a pick-up locks too),
+-- counts() every bag item's count.
+function M.Lock(m, bag, slot, info, holding, counts)
+	if info and info.locked then
+		if info.loot and not holding then
+			if #m.pend == 0 then m.have = counts() end
+			m.pend[#m.pend + 1] = { id = info.id, bag = bag, slot = slot, stack = info.stack, copper = 0 }
+		end
+		return
+	end
+	-- unlocked before its window closed: not opened (a refused use)
+	for i, o in ipairs(m.pend) do
+		if o.bag == bag and o.slot == slot and not o.closed then table.remove(m.pend, i) return end
+	end
+end
+
+-- A loot window closed: the oldest opening still waiting for one is the window's;
+-- read (a container showing its loot) it was recorded from its sources.
+function M.Closed(m, read)
+	for i, o in ipairs(m.pend) do
+		if not o.closed then
+			if read then table.remove(m.pend, i) else o.closed, m.payee = true, o end
+			return
+		end
+	end
+end
+
+function M.Money(m, money)
+	if m.payee and m.purse and money > m.purse then m.payee.copper = m.payee.copper + money - m.purse end
+	m.purse = money
+end
+
+-- A bag change: the openings whose container has left its slot are settled; one
+-- whose window closed and that stays through a second change was not opened.
+-- slot(bag, slot) gives the id and stack there now, counts() as for Lock.
+function M.Bags(m, slot, counts)
+	local gone, i = {}, 1
+	while m.pend[i] do
+		local o = m.pend[i]
+		local id, stack = slot(o.bag, o.slot)
+		if o.closed and not (id == o.id and stack >= o.stack) then
+			gone[#gone + 1] = table.remove(m.pend, i)
+		elseif o.closed and o.seen then
+			table.remove(m.pend, i)
+		else
+			o.seen = o.closed
+			i = i + 1
+		end
+	end
+	if #gone == 0 then return end
+	local now, items, opened = counts(), {}, {}
+	for _, o in ipairs(gone) do opened[o.id] = true end
+	for id, n in pairs(now) do
+		local got = n - (m.have[id] or 0)
+		if got > 0 and not opened[id] then items[id] = got end
+	end
+	local mixed = #gone > 1 and next(items) ~= nil
+	for _, o in ipairs(gone) do
+		m.emit({ kind = "container", id = o.id, items = mixed and {} or items, copper = o.copper, mixed = mixed })
+		if m.payee == o then m.payee = nil end
+	end
+	m.have = now
+end
+
+-- A record's journal line: "<seconds since the chunk began> <kind> <fields>", the
+-- fields in this order, "-" for one not known. tools/harvest.py reads them back by
+-- the same table (FIELDS there).
+M.FIELDS = {
+	kill = { "k", "npc", "group", "map", "x", "y" },
+	corpse = { "k", "npc", "result", "by", "tap" },
+	can = { "k", "stage", "has", "may" },
+	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" },
+	container = { "id", "copper", "items", "mixed" },
+	at = { "map", "x", "y", "as" },
+	unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" },
+	dialog = { "what", "source", "map", "x", "y" },
+	quest = { "open" },
+}
+local SOURCE = { npc = "n", object = "o", item = "i" }
+
+local function word(v)
+	if v == nil then return "-" end
+	if v == true then return "1" end
+	if v == false then return "0" end
+	if type(v) ~= "table" then return (tostring(v):gsub("%s", "_")) end
+	local out = {}
+	for id, n in pairs(v) do out[#out + 1] = id .. ":" .. n end
+	table.sort(out)
+	return #out > 0 and table.concat(out, ",") or "-"
+end
+
+function M.Line(rec, dt)
+	local out = { dt, rec.kind }
+	local fields = M.FIELDS[rec.kind]
+	if fields then
+		for _, name in ipairs(fields) do
+			if name == "source" then
+				out[#out + 1] = rec.src and SOURCE[rec.src] .. rec.id or "-"
+			else
+				out[#out + 1] = word(rec[name])
+			end
+		end
+	else
+		-- a session header or a chunk's counts: key=value, sorted
+		local keys = {}
+		for key in pairs(rec) do
+			if key ~= "kind" then keys[#keys + 1] = key end
+		end
+		table.sort(keys)
+		for _, key in ipairs(keys) do out[#out + 1] = key .. "=" .. word(rec[key]) end
+	end
+	return table.concat(out, " ")
+end
+
+return M

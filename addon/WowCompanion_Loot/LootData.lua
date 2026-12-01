@@ -18,10 +18,8 @@ D.HOME_CUT = HOME_CUT
 local SOURCES = { { "skin", "Skinning" }, { "herb", "Herbalism" }, { "mine", "Mining" } }
 local cache = {}
 
+-- the record changed (Loot.lua, at each of Harvest's records)
 function D.Changed() wipe(cache) end
-local watcher = CreateFrame("Frame")
-watcher:RegisterEvent("LOOT_CLOSED")
-watcher:SetScript("OnEvent", D.Changed)
 
 local function cached(key, make)
 	local v = cache[key]
@@ -114,8 +112,8 @@ local function section(label, tally, corpses)
 	return { label = label, times = tally.n, coin = coin, drops = drops, worth = coin + worth }
 end
 
--- a creature killed before it was ever seen as a unit has no name of ours
-local function codexName(id)
+-- a creature's name from Polestar's database: the record keeps none of its own
+function D.NpcName(id)
 	local C = D.Codex()
 	local r = C and C.Npc(id)
 	return r and r.name
@@ -123,7 +121,7 @@ end
 
 local function model(id, m)
 	local corpses = m.n + m.e
-	local e = { id = id, m = m, name = m.name or codexName(id) or ("Creature " .. id), kills = m.k, last = m.l, corpses = corpses }
+	local e = { id = id, m = m, name = m.name or D.NpcName(id) or ("Creature " .. id), kills = m.k, last = m.l, corpses = corpses }
 	local body = section("Corpses", m, corpses)
 	body.times = corpses
 	e.sections = { body }

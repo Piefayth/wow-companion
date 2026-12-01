@@ -255,6 +255,17 @@ extras a player may use, never required (the player, 2026-11-11).
     tested by `python tools/test_ledger.py`).
     And `WowCompanion_Errands` (needs the Agent and Market: agents add errands).
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
+  - `Harvest` (a working name), a standalone addon (needs nothing of ours, no window;
+    docs/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
+    numbers only, in `HarvestDB` (chunks of plain lines). `Core.lua` (`Harvest`: `Read`, the one
+    boundary where a hidden value is unknown and counted; `Parse`, a GUID's kind and ID),
+    `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
+    a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
+    chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
+    `Containers`, `Units`, `Quests`, `Path`), `Settings.lua` (Record, on once installed). Read on
+    the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path).
+    `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
+    and `WowCompanion_LootText` are written from Harvest's records.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
   (gitignored, reread at every /reload) and also runs it at once. The file is the only copy: deleting it removes the

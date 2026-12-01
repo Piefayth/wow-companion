@@ -1,0 +1,386 @@
+"""What Harvest's journal says: this player's rates, the stage-0 measurements, the path.
+
+    python -I tools/harvest.py            everything below
+    python -I tools/harvest.py rates [npc id]
+                                          per source, each rate with its 95% Wilson interval
+    python -I tools/harvest.py measure    the measurements built into the collector
+    python -I tools/harvest.py path       the ground walked, per map
+    python -I tools/harvest.py compare    its creature rates beside WowCompanion_Loot's tallies
+                                          (what tools/farm.py reads) for the same creatures
+
+It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
+chunk kept there. IDs only: the journal holds no names (docs/research/data-harvest/plan.md).
+
+A creature's rate per kill is two steps (plan.md, 3.2), solo kills only:
+
+    P(item per kill) = lootable / (lootable + empty)  x  corpses with the item / corpses opened
+
+so a corpse left unopened is neutral and an empty one counts. The first step is over the
+kills whose corpse the game answered for and whose tap was read (not another player's): a
+corpse with loot is known without its tap and an empty one is not, so kills with the tap
+unread would lean to "lootable". Its interval is the product of the two steps' Wilson
+intervals, each at 97.5%, which holds 95% between them. In a group an unlootable corpse may
+be another player's, so a group's rate is per opened corpse only, and reads high.
+
+Not yet told apart: a quest item drops only while its objective is open, and which item an
+objective asks for is in the quest data the cache reader will bring (stage 4); until then a
+quest item's rate here is over every corpse, and reads low.
+"""
+import math
+import os
+import sys
+from collections import Counter, defaultdict
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import market  # noqa: E402
+
+# a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them)
+FIELDS = {
+    "kill": ["k", "npc", "group", "map", "x", "y"],
+    "corpse": ["k", "npc", "result", "by", "tap"],
+    "can": ["k", "stage", "has", "may"],
+    "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"],
+    "container": ["id", "copper", "items", "mixed"],
+    "at": ["map", "x", "y", "as"],
+    "unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
+    "dialog": ["what", "source", "map", "x", "y"],
+    "quest": ["open"],
+}
+WORDS = {"result", "by", "window", "stage", "via", "class", "what", "as", "open"}  # kept as text
+FLAGS = {"tap", "has", "may", "mixed"}
+SOURCES = {"n": "npc", "o": "object", "i": "item"}
+Z95, Z975 = 1.959964, 2.241403
+
+
+def number(text):
+    try:
+        return int(text)
+    except ValueError:
+        try:
+            return float(text)
+        except ValueError:
+            return text
+
+
+def parse_line(line):
+    """One journal line as a record: its `dt`, `kind` and fields; None for an unknown value."""
+    dt, kind, *words = line.split(" ")
+    rec = {"dt": number(dt), "kind": kind}
+    fields = FIELDS.get(kind)
+    if fields is None:  # a session header or a chunk's counts: key=value
+        for word in words:
+            key, _, value = word.partition("=")
+            rec[key] = None if value == "-" else int(value) if value.lstrip("-").isdigit() else value
+        return rec
+    for name, word in zip(fields, words):
+        if name == "source":
+            rec["src"], rec["id"] = (None, None) if word == "-" else (SOURCES[word[0]], int(word[1:]))
+        elif word == "-":
+            rec[name] = {} if name == "items" else None
+        elif name == "items":
+            rec[name] = {int(i): int(n) for i, n in (pair.split(":") for pair in word.split(","))}
+        elif name in FLAGS:
+            rec[name] = word == "1"
+        elif name in WORDS:
+            rec[name] = word
+        else:
+            rec[name] = number(word)
+    return rec
+
+
+def records(chunks):
+    """Every record of the chunks, in order, each with `at` (the server's time) when its
+    chunk's header gives one."""
+    out = []
+    for text in chunks:
+        began = None
+        for line in text.split("\n"):
+            if not line:
+                continue
+            rec = parse_line(line)
+            if rec["kind"] == "session":
+                began = rec.get("time")
+            rec["at"] = began + rec["dt"] if began is not None else None
+            out.append(rec)
+    return out
+
+
+def journal():
+    """(HarvestDB as Python, its chunks in order) from the newest save; (None, []) without one."""
+    text = market.saved("Harvest")
+    at = text.find("HarvestDB = {") if text else -1
+    if at < 0:
+        return None, []
+    db = market.lua_table(text, text.index("{", at))
+    chunks = db.get("chunks") or []
+    if isinstance(chunks, dict):
+        chunks = [chunks[k] for k in sorted(chunks)]
+    return db, chunks
+
+
+def wilson(k, n, z=Z95):
+    """The Wilson score interval of k hits in n trials, or None with no trial."""
+    if n == 0:
+        return None
+    centre = (k + z * z / 2) / (n + z * z)
+    half = z * math.sqrt(k * (n - k) / n + z * z / 4) / (n + z * z)
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def pct(k, n, z=Z95):
+    lo, hi = wilson(k, n, z)
+    return "%d/%d = %.1f%% [%.1f-%.1f%%]" % (k, n, 100 * k / n, 100 * lo, 100 * hi)
+
+
+class Tally:
+    """Windows of one source: how many, their coin, and per item the windows it was in, the
+    total and the stacks."""
+
+    def __init__(self):
+        self.n = self.copper = self.mixed = 0
+        self.items = defaultdict(lambda: [0, 0, Counter()])
+
+    def add(self, rec, items=True):
+        self.n += 1
+        self.copper += rec.get("copper") or 0
+        for item, q in (rec["items"] if items else {}).items():
+            r = self.items[item]
+            r[0], r[1] = r[0] + 1, r[1] + q
+            r[2][q] += 1
+
+
+class Creature:
+    def __init__(self):
+        self.kills = 0
+        self.results = Counter()  # the corpses' last word, and "unsaid"
+        self.had, self.none = 0, 0  # the first step's lootable and empty: tap read, not denied
+        self.opened = Tally()
+
+
+def facts(recs):
+    """The journal's counts: creatures per bucket ("solo", "group"), every other kind of
+    window per source, and how many windows were left out for a hidden slot."""
+    kills, last = {}, {}
+    for rec in recs:
+        if rec["kind"] == "kill":
+            kills[rec["k"]] = rec
+        elif rec["kind"] == "corpse":
+            last[rec["k"]] = rec
+    creatures = {"solo": defaultdict(Creature), "group": defaultdict(Creature)}
+    for k, kill in kills.items():
+        c = creatures["solo" if kill["group"] == 0 else "group"][kill["npc"]]
+        c.kills += 1
+        corpse = last.get(k)
+        c.results[corpse["result"] if corpse else "unsaid"] += 1
+        if corpse and corpse["tap"] is False:
+            c.had += corpse["result"] == "lootable"
+            c.none += corpse["result"] == "empty"
+    other, hidden = defaultdict(Tally), 0
+    for rec in recs:
+        if rec["kind"] == "container":
+            # several opened at once: the coin is each one's own, the items nobody's
+            t = other[("container", "item", rec["id"])]
+            t.add(rec, items=not rec["mixed"])
+            t.mixed += bool(rec["mixed"])
+        elif rec["kind"] == "loot":
+            if rec["hid"]:
+                hidden += 1
+            elif rec["window"] == "kill" and rec["src"] == "npc":
+                creatures["solo" if rec["group"] == 0 else "group"][rec["id"]].opened.add(rec)
+            elif rec["window"] == "fish":
+                other[("fish", "map", rec["map"])].add(rec)
+            elif rec["src"]:
+                other[(rec["window"], rec["src"], rec["id"])].add(rec)
+            else:
+                other[(rec["window"], "unnamed", None)].add(rec)
+    return creatures, other, hidden
+
+
+def item_lines(tally, first=None):
+    """One line per item of a tally, most windows first; `first` is the first step's (had, of)."""
+    out = []
+    for item, (n, q, stacks) in sorted(tally.items.items(), key=lambda e: (-e[1][0], e[0])):
+        line = "    item %d: %s of its windows" % (item, pct(n, tally.n))
+        if first and sum(first):
+            a, b = wilson(first[0], sum(first), Z975), wilson(n, tally.n, Z975)
+            line += "; per kill %.1f%% [%.1f-%.1f%%]" % (100 * first[0] / sum(first) * n / tally.n, 100 * a[0] * b[0], 100 * a[1] * b[1])
+        out.append(line + "; %d in all (%s)" % (q, " ".join("%dx%d" % (s, t) for s, t in sorted(stacks.items()))))
+    return out
+
+
+def print_rates(recs, only=None):
+    creatures, other, hidden = facts(recs)
+    for bucket in ("solo", "group"):
+        for npc, c in sorted(creatures[bucket].items(), key=lambda e: (-e[1].kills, e[0])):
+            if only and npc != only:
+                continue
+            r = c.results
+            print("npc %d %s: kills %d | corpses lootable %d empty %d tagged %d unknown %d not said yet %d | opened %d" % (
+                npc, bucket, c.kills, r["lootable"], r["empty"], r["tagged"], r["unknown"], r["unsaid"], c.opened.n))
+            first = None
+            if bucket == "solo":
+                first = (c.had, c.none)
+                print("    held loot: %s" % (pct(c.had, c.had + c.none) if sum(first) else "no corpse answered for with its tap read"))
+            if c.opened.n:
+                print("    copper %.1f a corpse opened" % (c.opened.copper / c.opened.n))
+                for line in item_lines(c.opened, first):
+                    print(line)
+    for (window, src, ident), t in sorted(other.items(), key=lambda e: (e[0][0], -e[1].n, str(e[0][2]))):
+        if only:
+            continue
+        mixed = ", %d with their items mixed (coin only)" % t.mixed if t.mixed else ""
+        print("%s %s %s: %d windows%s, copper %.1f each" % (window, src, ident, t.n, mixed, t.copper / t.n))
+        of = Tally()
+        of.n, of.items = t.n - t.mixed, t.items
+        for line in item_lines(of):
+            print(line)
+    if hidden and not only:
+        print("left out: %d window sources with a slot the game hid" % hidden)
+
+
+def counts(recs):
+    total = Counter()
+    for rec in recs:
+        if rec["kind"] == "count":
+            for key, n in rec.items():
+                if key not in ("dt", "kind", "at") and isinstance(n, int):
+                    total[key] += n
+    return total
+
+
+def print_measure(recs):
+    total = counts(recs)
+
+    def group(prefix):
+        return ", ".join("%s %d" % (k[len(prefix):], n) for k, n in sorted(total.items()) if k.startswith(prefix)) or "nothing yet"
+
+    print("m1  PARTY_KILL payloads (who was fighting . where . GUIDs): " + group("m1."))
+    print("m4  loot windows by how many corpses they held: " + group("m4.npcs."))
+    stages = defaultdict(Counter)
+    by_kill = defaultdict(dict)
+    for rec in recs:
+        if rec["kind"] == "can":
+            stages[rec["stage"]][rec["has"]] += 1
+            by_kill[rec["k"]].setdefault(rec["stage"], rec["has"])
+    print("m5  CanLootUnit after a kill (yes / no / no answer):")
+    for stage in ("0", "1.5", "4", "end"):
+        s = stages[stage]
+        print("      at %-3s  %d / %d / %d" % (stage, s[True], s[False], s[None]))
+    for a, b in (("0", "1.5"), ("1.5", "4"), ("0", "end"), ("end", "4")):
+        both = [(r[a], r[b]) for r in by_kill.values() if r.get(a) is not None and r.get(b) is not None]
+        print("      %s then %s: %d kills answered at both, %d changed (no to yes %d, yes to no %d)" % (
+            a, b, len(both), sum(x != y for x, y in both), sum((x, y) == (False, True) for x, y in both),
+            sum((x, y) == (True, False) for x, y in both)))
+    said = Counter(rec["k"] for rec in recs if rec["kind"] == "corpse")
+    ways = Counter((rec["result"], rec["by"]) for rec in recs if rec["kind"] == "corpse")
+    print("      corpses said twice (called empty or tagged, then opened): %d of %d" % (sum(n > 1 for n in said.values()), len(said)))
+    print("      results by how they were known: " + (", ".join("%s by %s %d" % (r, b, n) for (r, b), n in sorted(ways.items())) or "nothing yet"))
+    print("m6  UnitHealthMax out of a fight: %d reads, %d hidden" % (total["unit.health"], total["unit.health!"]))
+    plates, dialogs = defaultdict(list), defaultdict(list)
+    for rec in recs:
+        if rec["kind"] == "unit" and rec["via"] == "plate" and rec["x"] is not None:
+            plates[(rec["npc"], rec["map"])].append((rec["x"], rec["y"]))
+        elif rec["kind"] == "dialog" and rec["src"] == "npc" and rec["x"] is not None:
+            dialogs[(rec["id"], rec["map"])].append((rec["x"], rec["y"]))
+    print("m10 a creature's nameplate first shown, against where its dialog opened (thousandths of the map;")
+    print("    the map's size in yards, m13, turns them into a distance; only a creature standing alone counts):")
+    pairs = sorted(set(plates) & set(dialogs))
+    for npc, where in pairs:
+        dx, dy = dialogs[(npc, where)][0]
+        print("      npc %d map %d: dialog at %d,%d; plates first shown %s away" % (
+            npc, where, dx, dy, ", ".join("%.1f" % math.hypot(x - dx, y - dy) for x, y in plates[(npc, where)])))
+    if not pairs:
+        print("      no creature with both yet")
+    print("m11 nameplates (fight . who . reaction . GUID): " + group("m11."))
+    for name in ("nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs"):
+        values = sorted({str(rec.get(name)) for rec in recs if rec["kind"] == "session"})
+        print("      %s: %s" % (name, ", ".join(values) or "no session yet"))
+    print("read sites (reads, hidden by the game):")
+    for key in sorted(k for k in total if not k.endswith("!") and not k.startswith(("m1.", "m4.", "m11."))):
+        print("      %-18s %8d %8d" % (key, total[key], total[key + "!"]))
+
+
+def print_path(recs):
+    maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "walked": 0.0, "as": Counter()})
+    before = None
+    for rec in recs:
+        if rec["kind"] == "session":
+            before = None  # a new session: no step from the last one's end
+        if rec["kind"] != "at":
+            continue
+        m = maps[rec["map"]]
+        m["n"] += 1
+        m["as"][rec["as"] or "on foot"] += 1
+        if rec["x"] is not None:
+            m["xs"].append(rec["x"])
+            m["ys"].append(rec["y"])
+            if before and before["map"] == rec["map"] and before["x"] is not None:
+                m["walked"] += math.hypot(rec["x"] - before["x"], rec["y"] - before["y"])
+        before = rec
+    if not maps:
+        print("no ground walked yet")
+    for where, m in sorted(maps.items(), key=lambda e: -e[1]["n"]):
+        extent = "x %.1f-%.1f%%, y %.1f-%.1f%%" % (min(m["xs"]) / 10, max(m["xs"]) / 10, min(m["ys"]) / 10, max(m["ys"]) / 10) if m["xs"] else "no position given there"
+        print("map %s: %d breadcrumbs (%s), %s, path %.1f%% of the map's width" % (
+            where, m["n"], ", ".join("%s %d" % e for e in sorted(m["as"].items())), extent, m["walked"] / 10))
+
+
+def print_compare(recs):
+    text = market.saved("WowCompanion_Loot")
+    at = text.find("WowCompanionLootDB = {") if text else -1
+    if at < 0:
+        print("no WowCompanion_Loot save to compare with")
+        return
+    mobs = market.lua_table(text, text.index("{", at)).get("mobs") or {}
+    creatures, _, _ = facts(recs)
+    shown = 0
+    for npc, c in sorted(creatures["solo"].items(), key=lambda e: (-e[1].opened.n, e[0])):
+        m = mobs.get(npc)
+        if not m or not c.opened.n:
+            continue
+        shown += 1
+        corpses = m.get("n", 0) + m.get("e", 0)
+        print("npc %d: journal %d kills, %d opened, held loot %d of %d | tallies %d kills, %d opened + %d empty" % (
+            npc, c.kills, c.opened.n, c.had, c.had + c.none, m.get("k", 0), m.get("n", 0), m.get("e", 0)))
+        first = (c.had, c.none)
+        theirs = m.get("i") or {}
+        for item, (n, _, _) in sorted(c.opened.items.items(), key=lambda e: (-e[1][0], e[0])):
+            ours = "%.1f%%" % (100 * first[0] / sum(first) * n / c.opened.n) if sum(first) else "per kill unknown"
+            lo, hi = wilson(n, c.opened.n)
+            r = theirs.get(item)
+            print("    item %d: journal %s (%d/%d opened, [%.1f-%.1f%%] of them) | tallies %s" % (
+                item, ours, n, c.opened.n, 100 * lo, 100 * hi,
+                "%.1f%% (%d/%d)" % (100 * r["n"] / corpses, r["n"], corpses) if r and corpses else "never"))
+    if not shown:
+        print("no creature in both yet")
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else "all"
+    db, chunks = journal()
+    if db is None:
+        print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")
+        return
+    recs = records(chunks)
+    sessions = [r for r in recs if r["kind"] == "session"]
+    print("install %s, schema %s: %d chunks kept (%d KB), %d records, recording %s" % (
+        db.get("install"), db.get("schema"), len(chunks), sum(len(c) for c in chunks) // 1024, len(recs),
+        "on" if db.get("on") else "off"))
+    if sessions:
+        print("builds %s; %d kills" % (", ".join(sorted({str(s.get("build")) for s in sessions})), sum(r["kind"] == "kill" for r in recs)))
+    if what in ("all", "rates"):
+        print("\n-- rates")
+        print_rates(recs, int(sys.argv[2]) if len(sys.argv) > 2 else None)
+    if what in ("all", "measure"):
+        print("\n-- measurements")
+        print_measure(recs)
+    if what in ("all", "path"):
+        print("\n-- path")
+        print_path(recs)
+    if what == "compare":
+        print("\n-- beside WowCompanion_Loot's tallies")
+        print_compare(recs)
+
+
+if __name__ == "__main__":
+    main()

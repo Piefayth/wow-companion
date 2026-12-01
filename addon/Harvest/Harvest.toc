@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Harvest
+## Notes: Keeps a journal of what your play shows about the game: kills, loot, the creatures you see and the ground you walk, as IDs and numbers only. Options > AddOns > Harvest.
+## SavedVariables: HarvestDB
+
+Core.lua
+Model.lua
+Journal.lua
+Quests.lua
+Kills.lua
+Windows.lua
+Containers.lua
+Units.lua
+Path.lua
+Settings.lua

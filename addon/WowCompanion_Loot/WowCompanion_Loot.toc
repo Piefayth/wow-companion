@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WoW Companion: Loot
-## Notes: Records what your kills, skinning, gathering and fishing give, per creature, node and zone, for the agents to read.
-## Dependencies: WowCompanion
+## Notes: What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Loot tab and the agents.
+## Dependencies: WowCompanion, Harvest
 ## OptionalDeps: WowCompanion_Agent
 ## SavedVariables: WowCompanionLootDB
 ## Group: WowCompanion
