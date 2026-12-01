@@ -317,11 +317,9 @@ longer weak. There is no hand-written task, no quest-like reward, no tutorial.
 
 ## 8. Open questions for the player
 
-- **Q1. Reading the client's cache files.** The reader would open three files the game writes
-  in its own `Cache` folder (no memory reading, no network capture). EG Link does this
-  publicly. It is the difference between exact names, types and quest templates for free, and
-  recording them through the addon with all the text handling that brings. I would do it; it is
-  your call whether it sits right with you.
+- **The reader opens the client's cache files** (the player, 2026-12-01): the three files the
+  game writes in its own `Cache` folder, for names, types and quest templates; no memory
+  reading, no network capture.
 - **Q2. Other projects' data and our licence.** Publishing imports binds the site: CC BY-SA
   (Drop Tables, Everloot) makes the merged data share-alike; GPL tables likewise. Using them
   only as leads and as a shown second opinion with credit is lighter. What licence do you want
