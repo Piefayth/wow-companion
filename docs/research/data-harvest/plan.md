@@ -362,6 +362,14 @@ longer weak. There is no hand-written task, no quest-like reward, no tutorial.
   log that EG Link reads for creature casts, health and creature positions (reported,
   `addons.md` Part D), the only route to abilities and true positions. The reader reads it
   when the player has it on; a measurement stage says what it adds.
+- **Later: signed data packages passed between players in game** (the player's idea,
+  2026-12-01). A newer `Tasks.lua` or facts snapshot, signed by us, handed over an addon
+  channel to opted-in players whose addon is older, so they stay current without updating.
+  The addon channel carries about 255 bytes a message at about one a second per prefix
+  (retail's measured throttle; Forever's is m14), so a 100 KB package is minutes of trickle.
+  Open: a schema version an older addon can refuse cleanly; a signature check in the game's
+  Lua; whether Forever's custom channels carry addon messages, across factions, in fights and
+  instances (m14). Parked by the player for now.
 - **Q8. Names.** The two addons' names and whether they join the Simple Controller suite.
 
 ## 9. Build order
