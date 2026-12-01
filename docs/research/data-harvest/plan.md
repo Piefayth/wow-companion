@@ -1,0 +1,438 @@
+# Plan: the collector, the store with confidence, and the generated checklist
+
+2026-12-01. Built on `addons.md` (what exists) and `fields.md` (what a data site shows and where
+each field can come from). Scope: World of Warcraft: Forever only. Marks as in `fields.md`:
+**[M]** measured in this repository, **[Q]** measured on Forever by QuestieTrace, **[D]** read
+in the client's API docs, **[C]** read in another addon's code, **[I]** inferred and to be
+measured. Nothing here is built; nothing existing was edited.
+
+## 1. What is true
+
+1. **The field is not empty.** Forever is harvested today by QuestieTrace (3.0 M sessions, no
+   rates), Polestar Recorder (12,469 sessions of 388 players, desktop uploader, server), EG Link
+   (desktop uploader, per-build JSON with counts, CC BY 4.0), Forever Drop Tables (counts,
+   CC BY-SA 4.0), the Wowhead client, WoWDB Profiler, and six personal recorders
+   (`addons.md`, "The field as a whole"). A collector that only repeats them adds nothing.
+2. **What none of them has** (same section): a fact published with its confidence (sample,
+   freshness, agreement); a checklist generated from the weakest facts; clean rates for
+   containers, pick pocket, disenchant, fishing, nodes and coin; Forever's own modifiers
+   (Bountiful Harvest rank, XP preset); vendor stock over time; negative evidence. The player's
+   brief (one store, confidence on every fact, checklist generated from it) is exactly the
+   unfilled part. **The evidence supports the preferred shape; I found nothing against it and
+   one sharpening**: a checklist ordered by weakness alone asks for the impossible (a 0.1% drop
+   is weak after 5,000 kills), so a task must be the part of a weakness one sitting can fix
+   (rule T2 below).
+3. **The client tables cover items, spells, recipes, talents, factions, maps and flight
+   routes; nothing about creatures, world objects or quests** (`Creature` 189 rows,
+   `GameObjects` 1,526 decor rows, `QuestV2` IDs only: `fields.md`) [M]. Classic's server data
+   cannot stand in (`tools/farm.py calibrate`) [M].
+4. **The addon API on Forever** (`fields.md`, the constraints table): no combat log; kills from
+   `PARTY_KILL` [M]; loot per source GUID [M][Q]; object IDs only from loot, `npc` and
+   `questnpc` GUIDs [Q]; unit identity hidden in instances [Q]; only the player's own position;
+   the GUID's spawn part obfuscated [C].
+5. **The game reaches the PC only through SavedVariables** [M], and the PC reaches an addon
+   through a Lua file the game reads at load (this repo's `Mail.lua`; Polestar's `Ack.lua`).
+6. **The client keeps the server's own answers on disk**: `Cache\WDB\enUS\creaturecache.wdb`
+   (432 KB here), `gameobjectcache.wdb` (51 KB), `questcache.wdb` (1.3 MB) [M: listed
+   2026-12-01]. They hold each creature's name, title, type, family and rank, each object's
+   type, and the whole quest template, exactly as the server sent them; EG Link uploads them and
+   vanThosDB ships data read from them [C]. Their record layout for this build is not parsed
+   yet [I].
+7. **This repository already has the best loot denominator of the personal recorders**
+   (`addon/WowCompanion_Loot/Loot.lua`: kills, opened, empty, tagged, per-kind tallies,
+   quest-item denominators, Bountiful Harvest rank, no-window containers) and the PC half every
+   automatic pipeline needs (a companion that reads SavedVariables: `src/savedvars.rs`).
+
+## 2. The design in one page
+
+```
+ in game                          on the PC                               published
+ ┌───────────────────┐  SavedVariables  ┌─────────────┐  raw, immutable   ┌──────────────┐
+ │ Collector addon   │ ───────────────> │ reader      │ ────────────────> │ observations │
+ │ (journal of what  │   Ack.lua  <──── │ (companion) │                   │  per install │
+ │  was seen; IDs    │                  │             │   WDB cache files │  per build   │
+ │  and numbers only)│                  │             │ ────────────────> │              │
+ └───────────────────┘                  └─────────────┘                   └──────┬───────┘
+ ┌───────────────────┐    Tasks.lua                                             │ pipeline (pure, rerun whole)
+ │ Checklist addon   │ <──────────────────────────────────────────────── ┌──────▼───────┐
+ │ (shows tasks, live│                                                    │ facts, each  │──> per-thing JSON
+ │  progress)        │                                                    │ with evidence│    for the site
+ └───────────────────┘                                                    └──────────────┘
+```
+
+- **One store.** Observations go in raw and are never edited. Facts are derived from them by a
+  pipeline that is rerun whole when a rule changes. Every fact carries its evidence. The site's
+  JSON and the checklist's tasks are both printed from the facts: neither is written by hand.
+- **Two inputs, each for a different kind of truth, never the same fact twice.** What a thing
+  *is* (name, title, type, quest template) comes from the client's cache files: exact, no
+  counting. What *happens* (drops, prices, who offers what, where) comes from the collector's
+  journal: counted. The collector therefore records **IDs and numbers only, no text at all**,
+  which removes name scrubbing, locale handling and every privacy risk that free text brings.
+- **The collector interprets nothing it can leave to the pipeline.** It decides only what
+  cannot be decided later: which kind of window this was (from the cast that opened it), and
+  what became of a corpse. Everything else (rates, spawn clusters, quest givers, restock) is
+  derived offline. Questie-Epoch's in-game rules polluted its database; Polestar could fix its
+  `tapped` rule only because it had kept the events (`addons.md`, Parts B and D).
+- **The checklist is the store's weakest facts that a player can fix here and now**, generated
+  as a data file, filtered in game by who the character is and where they stand.
+
+Working names in this document: "the collector", "the checklist". Their real names, and whether
+they sit in the Simple Controller suite, are the player's to give.
+
+## 3. The collector addon
+
+Standalone: needs nothing of ours, one file per job, no window, one setting (recording, off
+until turned on, on its own page in Options > AddOns as the suite's addons do). It reads events
+and windows the player opened; it clicks, sends, opens and changes nothing.
+
+### 3.1 Conduct (the rules it is built under)
+
+- **Reads only.** No `SetMerchantFilter`, no trainer filter changes, no `SetSelectedQuest`, no
+  replaced globals, no `hooksecurefunc` on the game's API (the Looter, the Profiler and
+  Polestar Recorder each do some of these: `addons.md` Parts A, D; this repo measured an API
+  hook breaking purchases for days, `docs/taint-model.md`). What a filter hides is recorded as
+  hidden: the snapshot carries the filter's state, and a filtered list proves no absence.
+- **Secret values**: every read goes through one boundary function (as `Loot.lua:72`); a secret
+  is "unknown", never 0, and the sample that needed it is dropped. Each read site counts its
+  secret results in the session header, so the store itself says how much the API hides (a
+  measurement nobody has).
+- **Privacy by construction**: a GUID is parsed only if it is a Creature, Vehicle, GameObject
+  or Item, and only its kind and ID are kept (server, instance, zone and spawn parts are
+  dropped before anything is written). No unit names, no chat, no text. No character, realm,
+  account or guild name anywhere. Identity is a random install ID made at first run.
+  `CHAT_MSG_OPENING` is never registered (it carries other players' names [Q]).
+- **Nothing in a fight that can wait**: positions and the kill line are written at once (cheap);
+  corpse results are settled at `PLAYER_REGEN_ENABLED`, as `Loot.lua:331` does.
+- **A pure model under it**: the corpse state machine and the window reader's bookkeeping are a
+  Lua file with no game calls, property-tested from Python (`lupa`), as `JobsModel.lua` and
+  Simple Controller's `Model.lua` are. Both big collectors ship latent bugs in exactly this
+  code (`addons.md`, Part A).
+
+### 3.2 What it records
+
+One journal line per observation. Every line has a time offset from its chunk's start; every
+chunk starts with a header. `P` = uiMapID and the player's position at 0.1% of the map (the
+precision Wowhead publishes; nothing gives the unit's own position).
+
+| Kind | Written when | Read from | Fields | Evidence the API works |
+|---|---|---|---|---|
+| `session` | login, and each new chunk | `GetBuildInfo`, `GetLocale`, region, faction, race, class, level, professions and ranks, Bountiful Harvest rank (`C_Traits`), XP preset (`C_GameRules.GetForeverExperiencePreset`), game mode, group size, schema and addon version, install ID, server time, secret-read counts | | [M] `Loot.lua:212`; [D] |
+| `kill` | `PARTY_KILL` by the player or pet | target GUID | npc ID, P, group size | [M] thousands in the log |
+| `corpse` | once per kill, when known | `CanLootUnit(guid)`, `UnitIsTapDenied` | npc ID, result: `lootable`, `empty`, `tagged`, `unknown` | [M] `Loot.lua:281-343`; [C] Drop Tables |
+| `loot` | `LOOT_READY`, else `LOOT_OPENED`; one line per source GUID | `GetLootSourceInfo`, `GetLootSlotType/Link`, `IsFishingLoot`, the cast before it | window kind (`kill`, `skin`, `herb`, `mine`, `pick`, `fish`, `open`, `item`, `disenchant`), source kind and ID, items `id:count`, copper, P, harvest rank, the item objectives open in the quest log (IDs), group size | [M] `Loot.lua:347-424`; [Q] |
+| `container` | a bag item opened that pays with no window | slot lock, coin and bag changes | item ID, items, copper, `mixed` when several opened at once | [M] `Loot.lua:426-520` |
+| `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction`, `UnitHealthMax` when plain and the unit is out of a fight | npc ID, level, classification, reaction, health, P | [D]; health [I] |
+| `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `modules/VendorLog.lua`; [Q] rows arrive late |
+| `trainer` | `TRAINER_SHOW` | `GetTrainerService*`, filter state | npc ID, P, filters, per row: spell or skill line, cost, level and skill need, state (available, unavailable, known) | [M] `modules/TrainerLog.lua`; [Q] known rows are wrong, so the pipeline ignores them |
+| `offer` / `accept` / `progress` / `complete` / `turnin` | the quest dialogs and log events | `GetQuestID`, `UnitGUID("questnpc")`, `C_QuestLog.GetInfo/GetQuestObjectives/GetQuestTagInfo/IsPushableQuest`, reward APIs, XP, coin and reputation deltas around the turn-in | quest ID, giver or ender kind and ID, P, level, objectives as type:target:count, each tick of progress with P, rewards and choices as IDs, coin, XP, reputation by faction ID | [D]; [Q] |
+| `refuse` | a quest refused by the game | `UI_ERROR_MESSAGE`'s error number | quest ID if a dialog is open, the error's number | [C] Polestar; [I] here |
+| `service` | a service window opens on an NPC or object | which event (`BANKFRAME_OPENED`, `MAIL_SHOW`, `TAXIMAP_OPENED` with its node, `CONFIRM_BINDER`, `PET_STABLE_SHOW`, `AUCTION_HOUSE_SHOW`...) and `UnitGUID("npc")` | kind and ID, service, P | [C] Looter, Profiler |
+| `gain` | XP or reputation changed with exactly one kill since the last reading | `UnitXP`, `GetXPExhaustion`, `C_Reputation.GetFactionDataByID` deltas | npc ID, its level, the player's level, XP, rested or not, faction ID and amount | [D]; attribution [I] |
+| `gone` / `back` | a creature of ours died; a creature of that ID is next seen alive in the same map cell, same session | the kill line and the next `unit` | npc ID, P, seconds between | bounds only, see §7 |
+
+Numbers, not strings, for everything the game localizes: XP and reputation from deltas, never
+from the chat line; coin from the slot type and the money change, never from text
+(`Loot.lua` already does both).
+
+**The loot denominator, stated exactly.** For a creature, in one bucket (solo, or group):
+`K` kills; each resolves to `lootable`, `empty`, `tagged` or `unknown`; `O` corpses opened, of
+which `k_i` held item `i`. The pipeline's rate is
+
+    P(item i per kill) = lootable / (lootable + empty)  x  k_i / O
+
+so a corpse left unopened is neutral and an empty one counts (Drop Tables' estimator,
+`addons.md` Part D). Today's readers divide by opened + empty (`LootData.lua:125`,
+`tools/farm.py:504`), which reads low whenever lootable corpses are left behind, since every
+empty one is counted and an unopened full one is not; the per-kill `corpse` line fixes that at
+the source.
+`empty` is only ever written solo: in a group an unlootable corpse may be another player's.
+Quest items are counted only over corpses opened while their objective was open (`Loot.lua:164-203`).
+Skinning, herbs and ore from corpses, pick pocket, nodes, chests, fishing, containers and
+disenchanting each have their own denominator: their own windows.
+
+### 3.3 What it deliberately does not record
+
+| Not recorded | Why |
+|---|---|
+| Names, titles, quest and gossip text | the cache files have them exactly; text is where privacy leaks |
+| Creature abilities, auras | the combat log is closed [D]; unit casts are secret-flagged |
+| Anything keyed by a GUID's spawn part | obfuscated per session [C] |
+| Other players, in any form | not game data |
+| Instance content that needs unit identity | hidden [Q]; loot whose source GUID is readable is still recorded, with the instance in P |
+| Auction prices | `WowCompanion_Market` has them; they are per realm, a different store key |
+
+### 3.4 Storage
+
+`CollectorDB = { install, schema, seq, acked, chunks = { [n] = "line\nline..." } }`, account
+wide. A chunk closes every 15 minutes of play or at logout. The reader's `Ack.lua` (in the
+collector's folder, read at load) names the highest chunk safely stored; the addon deletes up
+to it. Plain text lines: about 25 bytes a kill and 50 a loot window, so an hour of heavy
+grinding (500 kills) is about 40 KB [I, from the line shapes; this player's whole tally file is
+590 KB after ~3,000 logged kills [M], so the journal is smaller than what it replaces].
+Compression is the reader's job, not the game's. With no reader running the journal grows
+without limit and the addon says so in its settings row once it passes 20 MB; it never drops
+data silently.
+
+## 4. The PC side
+
+- **The reader** is part of the companion (it already reads SavedVariables and runs while the
+  game does) and also a small program of its own from the same crate, for players without the
+  companion. After each save it copies new chunks into the raw store (`raw/<install>/<seq>`,
+  compressed, never rewritten), reads the three cache files into `raw/cache/<build>/`, writes
+  `Ack.lua`, and writes `Tasks.lua` for the checklist. It is the only way out of the game:
+  there is no export string, no in-game message, no second path.
+- **The pipeline** (`tools/harvest.py`, beside `market.py` and `farm.py`) reads the whole raw
+  store and prints the facts. Pure and rerun whole: when a rule changes, every fact is rebuilt
+  from the same observations. Its rules are a tested module, the same discipline as
+  `Ledger.lua`.
+- **Uploading to a shared store** is the same reader sending the same chunk files to an
+  endpoint that only appends. It comes last (§9): everything before it works on this player's
+  own files, and a second contributor changes nothing but the number of `raw/<install>`
+  folders.
+
+## 5. The data model
+
+### 5.1 A fact and its evidence
+
+A fact is `subject, predicate, object` (npc 3242 drops item 2589; npc 3482 sells item 2320;
+quest 844 starts at npc 3338) with a value where it has one, and always this evidence:
+
+| Field | Meaning |
+|---|---|
+| `n`, `k` | trials and hits (rates); or times seen (lists, attributes) |
+| `installs` | how many independent contributors saw it |
+| `per` | each contributor's own `k/n` (capped list), so agreement can be read, not asserted |
+| `first`, `last` | dates first and last observed |
+| `builds` | first and last client build observed |
+| `against` | observations that contradict it (a complete vendor list without the item; a level outside the range) |
+| `source` | `measured` (our journal), `cache` (the server's own answer), or a named import |
+
+The site's per-thing JSON is these facts as they are. For agents this is the point: they get
+`k`, `n`, `installs`, `last` and decide for themselves; no score is computed for them
+(the project's own terms: facts, not verdicts).
+
+Kinds of fact and what evidence means for each:
+
+| Kind | Examples | Value | Weak when |
+|---|---|---|---|
+| Definition | name, type, quest template, object type | from the cache, per build | not in any cache yet |
+| Rate | drops, skins, node yields, fishing, containers, disenchant | `k/n` with its interval, stack histogram, coin sum | `n` small; one install; not seen in the current build |
+| List membership | vendor sells, trainer teaches, quest starts/ends, service | present, with price or cost | seen once; one install; a later complete list lacks it |
+| Attribute | level range, classification, reaction per faction, health per level | values with counts | few sightings; values disagree; one faction's observers only |
+| Place | where a creature, node, NPC stands | points with their kind (loot, dialog, kill) and counts | few points; no dialog-range point |
+| Bound | respawn "back by", vendor restock | lower and upper bounds | one sample |
+
+### 5.2 Rules that need the player's approval
+
+Each is a rule with its reason. None is hidden in code; each is a named constant in the
+pipeline; changing one rebuilds every fact. **These are judgement calls, flagged as such.**
+
+| | Rule | Reason | What is arbitrary in it |
+|---|---|---|---|
+| C1 | A rate is shown with a 95% Wilson interval over the pooled trials | the standard interval for a proportion; honest at small `n` and near 0 | the 95% |
+| C2 | Before pooling, one install counts at most 300 kills (or windows) per source | one contributor cannot own a number (Drop Tables' cap) | the 300 |
+| C3 | A fact is **confirmed** when 2 installs hold it in the same build; until then it is **seen** | one player's addon bug or edited file should not look like knowledge | the 2 |
+| C4 | A fact is **current** if observed in the newest build that has at least 7 days of data, else **stale**; nothing decays by age alone | loot and vendors change by patch and hotfix, not by time; a build stamp is the only signal we have | the 7 days; hotfixes inside a build are invisible to this rule |
+| C5 | A fact is **disputed** when one install's rate lies outside the 99.7% interval of the others' pooled rate (each with 30 or more trials), or when lists or attributes disagree in one build. Disputed facts are published as disputed, with both sides | disagreement is information: a hotfix, a faction difference, or a bad contributor | the 99.7% and the 30. **This is a heuristic.** |
+| C6 | Solo and group observations are never pooled | a group cannot tell empty from someone else's | none |
+| C7 | A sample that needed a value the game hid is dropped, never guessed | a wrong attribution is worse than a lost one | none |
+| C8 | Places are published as the observed points with counts; clustering into "spawns" (a radius in yards) is a display step of the site, not a fact | the points are the player's position, up to interaction range off | the radius, when the site picks one. **A heuristic, kept out of the store.** |
+| C9 | XP and reputation are credited to a kill only when it was the single kill between two readings | no time window to tune | none; loses samples in area fights |
+| C10 | With one contributor (the first months), C3 and C5 cannot fire; facts are `seen`, and the site says "one observer" | honest about what one player's data is | none |
+
+### 5.3 Other people's data
+
+EG Link (CC BY 4.0) and Drop Tables (CC BY-SA 4.0) publish counts, which fit this evidence
+model as named imports; Polestar's forever-db (GPL tables, CC BY recordings) has spawn points
+and vendor lists without counts. What I would build: imports enter the same store as their own
+`source`, **never added into measured `k/n`**, and are used first as *leads* for the checklist
+("said to stand at 51.6, 30.0": where to look) and as a second opinion beside our figure
+("we measure 31% of 240; EG Link has 44% of 55"), which is exactly the disagreement an agent
+wants to see. Whether they are also *published* on the site is a licence decision (§8, Q2).
+Polestar stays an integration that is called, never copied, in the addons.
+
+## 6. The checklist addon
+
+### 6.1 Generated, not written
+
+`Tasks.lua` is printed by the pipeline from the facts and delivered by the reader into a
+load-on-demand data addon (loaded when the checklist opens; Polestar's Codex pattern). It ships
+a snapshot with each release for players without the reader. A task is one weak fact turned
+around:
+
+| Task kind | From which weakness | Done when (counted live from the collector) |
+|---|---|---|
+| Sample | a rate whose source has few resolved trials: kill and loot X, skin X, mine or pick node Y, fish in zone Z, open container C, disenchant an item of bucket B, pick X's pocket | the collector has written the missing number of `corpse`/`loot` lines for it |
+| Visit | a vendor, trainer, quest giver or service that is unseen, seen by one install, stale, or disputed | one complete snapshot written |
+| Find | a thing known only by its definition (cache) or by an import's lead, with no measured place | one `unit`, `loot` or dialog line for it |
+| Other side | a reaction or quest offer seen by one faction only | a line from a character of the other faction |
+| Return | a limited-stock row or a named creature with one bound | a second reading |
+
+Rules (for approval, as §5.2):
+
+| | Rule | Reason |
+|---|---|---|
+| T1 | A Sample task aims at 100 resolved trials per source and bucket | at 100, an item dropping 10% of the time has a 95% interval of about 5 to 17%: enough to rank sources. **The 100 is the player's number to set.** |
+| T2 | A task is offered only if one sitting can finish it: at most 100 trials, or one visit. No task chases a rare drop's interval | a list of the impossible is a list nobody opens; the site shows the wide interval instead |
+| T3 | Order: tasks the character can do where they stand first (same zone, by distance), then by fewest observations; ties by ID. No weighting by gold value or popularity | the order must be explainable in one line; value weighting would be a heuristic about what matters |
+| T4 | A task is shown only to a character who can do it: faction, level against the creature's, class (a trainer's own class; Pick Pocket), profession and rank (from the node's or corpse's known need) | nothing class- or player-specific ships; the filter runs on the character, from data in the file |
+| T5 | A task never asks for anything the game makes a player's own choice in a way that costs them: no "disenchant your gear", no "buy from this vendor". Disenchant and container tasks are counted when the player does them anyway | the checklist observes; it spends nothing |
+
+Progress is live (the collector's counters), survives reloads in the checklist's own saved
+table, and a finished task disappears for good at the next `Tasks.lua` because the fact is no
+longer weak. There is no hand-written task, no quest-like reward, no tutorial.
+
+### 6.2 The window, on a standard controller
+
+- Opened by one addon keybinding in WoW's Keybindings screen (the project's rule for keys).
+- One window on our own frames: a list beside the chosen task's details (what to do, how many,
+  where, why it is weak: "6 corpses, one observer, last seen build 70888"). One column of
+  rows, each one controller stop; up and down move, cross on a task sets it as the tracked
+  one, square aims the map (and Polestar's arrow when Polestar is installed, guarded:
+  `integrations/Polestar.md`), circle closes. L1/R1 turn between "Here" (this zone, by
+  distance), "Near my level" and "All".
+- An unprotected window, focused through `SmartNavigation_MarkFrameFocusable`, a
+  `UIPanelWindows` entry and `ShowUIPanel`, its `OnHide` calling `FrameHidden`: the measured
+  recipe in `docs/game-code-rules.md`. It leaves the controller's focus when a fight starts and
+  never writes a field on a Blizzard frame.
+- The tracked task shows as one line under the minimap on a frame of ours ("Mudrock
+  Spikeshell 14 / 40 corpses"), updated as the collector writes. Nothing in Blizzard's chat
+  frame.
+- Its first row, when recording is off, says so and opens the collector's setting.
+
+## 7. What Forever makes impossible or hard
+
+| Thing | Verdict | Why |
+|---|---|---|
+| Creature abilities and their timers | impossible for an addon | combat log closed [D] |
+| A creature's or node's own position, patrol paths, orientation | impossible | only the player's position exists; a vignette is the one exception |
+| A stable spawn-point identity, exact respawn time | impossible; bounds only | the GUID's spawn part is obfuscated [C]. `gone`/`back` gives an upper bound, and only for creatures with one spawn in a map cell; where several of an ID share a cell the bound is worthless and the pipeline discards it |
+| Anything needing unit identity inside instances | hidden | [Q]; boss loot is recorded only where the loot source GUID is readable (the Looter relies on this on retail; on Forever untested) |
+| Empty corpses in a group | unknowable | group rates use opened corpses only and are published as a separate, biased-high bucket |
+| An object that is clicked and gives no loot or dialog | name only, no ID | [Q]; it reaches the store only through the object cache, by name |
+| A vendor's or NPC's faction template; quest conditions; loot groups | not exposed | reaction per observer faction and refusals are the reachable shadows |
+| Trainer lists for classes nobody plays with the addon | needs that class | a task for that class (T4) |
+| Hotfixes inside one build | invisible to C4 | only disagreement over time (C5) shows them; a `since` date per fact is then set by hand, as Drop Tables does |
+| Tampered uploads | not preventable on the client | SavedVariables are plain files; defence is C2, C3, C5 and nothing stronger until there are many contributors |
+
+## 8. Open questions for the player
+
+- **Q1. Reading the client's cache files.** The reader would open three files the game writes
+  in its own `Cache` folder (no memory reading, no network capture). EG Link does this
+  publicly. It is the difference between exact names, types and quest templates for free, and
+  recording them through the addon with all the text handling that brings. I would do it; it is
+  your call whether it sits right with you.
+- **Q2. Other projects' data and our licence.** Publishing imports binds the site: CC BY-SA
+  (Drop Tables, Everloot) makes the merged data share-alike; GPL tables likewise. Using them
+  only as leads and as a shown second opinion with credit is lighter. What licence do you want
+  on our own measurements?
+- **Q3. Where the shared store lives and who runs it.** One append-only endpoint and a bucket
+  is all the design needs, but someone owns it, and its accept rules (size, rate, shape) are a
+  small server to keep alive. Not needed until a second contributor exists.
+- **Q4. Times in raw uploads.** Restock and respawn bounds need seconds; published facts need
+  only dates. Raw chunks would carry server time to the second under a random install ID, never
+  published. Acceptable, or should the reader coarsen to the hour and give up those bounds?
+- **Q5. The numbers in C1-C5 and T1.** Especially T1's 100 and C3's 2.
+- **Q6. Recording off until turned on.** That is what I would ship to others (a plain setting,
+  no prompt). For your own install it is one toggle. Polestar turns sharing on by default once
+  its desktop client finds the game; I would not.
+- **Q7. The combat log file.** `LoggingCombat` makes the client write a text log that EG Link
+  reads for creature casts, health and creature positions (reported, `addons.md` Part D). It is
+  the only route to abilities and true positions. It costs disk and is a setting the player
+  must own. Worth a measurement stage, or out of scope?
+- **Q8. Names.** The two addons' names and whether they join the Simple Controller suite.
+
+## 9. Build order
+
+Each stage ends with something that works on this player's own data. Timeliness: every test
+here is a Python run over files or a `lupa` model test, seconds each; nothing needs the game
+restarted except new addon folders (once, at stages 2 and 7).
+
+**0. Measure first (one evening, a module and the strip; no design depends on a guess after it).**
+
+| | Question | How |
+|---|---|---|
+| m1 | How often is a `PARTY_KILL` GUID secret in open-world fights, and in a dungeon? | count plain and secret payloads |
+| m2 | Is a loot source GUID readable after a dungeon fight? | one dungeon run |
+| m3 | Is the GUID's spawn part stable within a session, across a reload, across a relog? | log parts 5-7 for one named NPC |
+| m4 | Does a Forever loot window ever have two source corpses? (vanThosDB says never; five addons handle it) | area-loot a pile |
+| m5 | `CanLootUnit` after a kill: when is it final (1.5 s, 4 s, end of fight)? What does it return in a group? | log it at each |
+| m6 | `UnitHealthMax` on an unfought creature: plain? | read it out of a fight |
+| m7 | Can the three WDB files be parsed for build 71139, and does a hyperlink lookup by ID add a row to them? | parse on the PC; look up ten unmet IDs, log out, parse again |
+| m8 | XP and reputation deltas around a single kill and a turn-in: exact? | compare with the chat line once, by eye |
+| m9 | Which API gives the subzone as an ID (for fishing)? | read Blizzard's callers first |
+
+**1. The collector's core, from `WowCompanion_Loot`.** New standalone addon: journal, session
+header, the privacy boundary, `kill`, `corpse`, `loot`, `container`; the pure model and its
+tests. `WowCompanion_Loot` then **stops reading the game's events** and is fed by the
+collector (below). `tools/harvest.py` reads the journal from SavedVariables and prints this
+player's rates with intervals; compare them against `farm.py`'s for the same creatures as the
+acceptance test.
+
+**2. The reader and the raw store.** In the companion: copy chunks, write `Ack.lua`, keep
+`raw/`. The addon deletes acknowledged chunks.
+
+**3. Snapshots and quests.** `vendor`, `trainer`, `service`, the quest kinds, `unit`, `gain`.
+The modules `TrainerLog` and `VendorLog` are removed in the same change, their saved tables
+converted once into observations with their own dates, and their readers moved
+(`agent/profession-plans.md:32-41`, `agent/gear.md:29`, `addon/WowCompanion_Errands/Errands.lua:303`)
+to the store: agents through `tools/harvest.py`, in-game code through the generated data file.
+
+**4. The cache reader** (if Q1 is yes): definitions per build; a throttled lookup sweep by ID
+on this one machine fills names and quest templates for everything, visited or not.
+
+**5. Facts with evidence, and the per-thing JSON.** Rules C1-C10 as approved; imports as
+leads; a report of where our measured rates disagree with others' figures (the first finding
+the store pays back).
+
+**6. The checklist.** `Tasks.lua`, the window, live progress. From here the player's own play
+is steered by the store's gaps.
+
+**7. A second contributor.** The reader as its own program; the endpoint (Q3); C3 and C5
+start to mean something.
+
+**8. The site.** Static pages and JSON printed from the facts. Not this plan's work; its
+input is finished at stage 5.
+
+## 10. What happens to what exists
+
+### `addon/WowCompanion_Loot`
+
+| Part | Verdict | Detail |
+|---|---|---|
+| The boundary `clean` and GUID parser (`Loot.lua:71-98`) | **move** to the collector | the parser keeps kind and ID only |
+| Kill from `PARTY_KILL` by player or pet (`:296-318`) | **move** | add group size |
+| Tap and empty-corpse settling (`:281-343`) | **move, change** | write a `corpse` line for *every* kill (lootable too), so the rate is the two-step estimator of §3.2; never `empty` in a group |
+| The window reader: kind from the cast, per-source split, coin by slot type (`:245-262`, `:347-424`) | **move** | `disenchant` is recorded instead of dropped (`:354`); match the cast by its cast GUID rather than "the last cast" |
+| No-window containers (`:426-520`) | **move** as is | measured on Coin Pouches; nobody else has it |
+| Quest-item denominators (`:157-203`) | **move, change** | the journal carries the open item objectives as the game gives them; matching objective text to items moves to the pipeline, where the cache has item names |
+| Bountiful Harvest rank (`:212-221`) | **move** | into each gathering line and the session header |
+| GUID dedupe across reloads, 30 minutes, "seen alive is a new life" (`:57`, `:229-243`, `:266-279`) | **move** | stays local; never uploaded |
+| Spots on a 1% grid (`:103-113`) | **change** | 0.1% in the journal |
+| Creature names by ID (`:126-133`) | **drop** from the collector | names come from the cache; the Loot tab asks the pack |
+| The tallies `WowCompanionLootDB`, `WowCompanion_LootText`, `LootData.lua`, `LootTab.lua`, `LootTips.lua` | **keep**, in `WowCompanion_Loot` | they are this player's own view for the Loot tab, tooltips and agents; written from the collector's records by subscription, at the same moment as the journal line. The addon then needs the collector and has no event code of its own |
+| The kill `log` (`:312-313`, read by `farm.py` for the pace) | **drop at stage 5** | the journal's `kill` lines are the log; it goes when `farm.py` reads the store |
+| The `coin` check list (the last 20 windows' coin against the money gained) | **drop** | a development check, now the model's test |
+| `tools/farm.py` reading the tallies (`farm.py:169-174`) | **change at stage 5** | reads this install's facts from the store, so the PC has one source |
+
+Its correctness gaps as a seed, to fix on the way in: rates over "opened + empty" are biased
+low when lootable corpses are left unopened, and `empty` is counted in groups too
+(`Loot.lua:289-294` has no group check) [read in code; the size of either bias in this
+player's record is not measured].
+
+### `addon/WowCompanion_Market`
+
+Unchanged. Its scans are already complete observations with times. The store's item pages take
+prices from `tools/market.py`'s archive, keyed by realm and faction; the collector records no
+prices.
+
+### Modules `TrainerLog`, `VendorLog`
+
+Replaced at stage 3 by the collector's snapshots and removed in that change (the project's
+rule: a replacement removes what it replaces). The collector's version drops TrainerLog's
+hard-coded recipe watch and its chat line.
+
+### Polestar
+
+Stays an integration: its arrow for "aim", its Codex as the Loot tab's fallback. Its open
+tables are a candidate import (Q2). We do not copy its code or ship its data in our addons.
