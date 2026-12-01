@@ -155,7 +155,7 @@ none of this. When the player states a new preference or changes one, write it h
   changing any layout. It holds their rules and the layouts already rejected.
 
 - **Auction house trading is Penny Fayth's only, for now** (2026-11-29): the agent-run
-  trading of the 10 gold fund (docs/proposals/ah-trading.md) is for that character alone;
+  trading of the fund (10 gold to start; docs/proposals/ah-trading.md) is for that character alone;
   no other character trades unless the player says so.
 - **Trades may be timed** (2026-11-29): the agent may ask for a buy or post at a later
   time of day when a pattern favours it, instead of at once. **It calls the player to log
@@ -164,8 +164,9 @@ none of this. When the player states a new preference or changes one, write it h
 - **Every tactic within the game's rules is open** (2026-11-30): none is ruled out for
   being hard on other players; the one test is whether it makes the fund gold. The fund
   is for making gold and learning how.
-- **The 10 gold is the agent's to spend however it wants** (2026-11-30, the player's
-  words): "it is my gift to it, in exchange for its diligent effort".
+- **The fund's gold is the agent's to spend however it wants** (2026-11-30, the player's
+  words of the 10 gold it started with): "it is my gift to it, in exchange for its
+  diligent effort".
 
 ## Their setup
 

@@ -59,12 +59,13 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
 - **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
-- **The backtested dip screen:** `python -I tools/market.py dips Horde <gold>`, from the
-  archived scans: every item passing the dip rule below, sized to the gold, with its buy
-  limit, relist price, gain after the cut, and how much is listed at or under the relist
-  (in days of buyers). It needs the newest scan young and 12 h of scan pairs under 12 h
-  apart. The archive itself (`market.py`'s `scans()`, `levels()`, `buyers()`) is there
-  for any question of yours the tools do not ask.
+- **The backtested dip screen:** `python -I tools/market.py dips Horde`, from the
+  archived scans: every item passing the dip rule below, with everything listed under its
+  line (units, cost, and in days of buyers), its gain at the median after the cut, and
+  how much more is listed between the line and the median. It needs the newest scan
+  young and 12 h of scan pairs under 12 h apart. The archive itself (`market.py`'s
+  `scans()`, `levels()`, `buyers()`) is there for any question of yours the tools do not
+  ask.
 - **The presses** (the player's; `send` nothing for them):
   - `/run WCAHBuy(itemID, units, limit)`, `limit` copper each: one press, bought only
     while the house's price is within it, else nothing and the notice says why.
@@ -106,15 +107,13 @@ Inferences about buyers from scans, never observed sales; each is a belief to te
 much as any of yours:
 
 - **Dips in liquid stackables**: the floor 20 to 30% under its 48 h median, 100+ units a
-  day leaving at the floor, at most a quarter of a day's buyers per buy, relisted at the
-  median: the 10 g backtest ended at 20 to 32 g over 8 days, the low end once reposts
-  were not counted as sales.
-- **What lost**: floors that keep falling (about one dip in five is lower a day
-  later); markets that never clear (ammunition, Linen Bandage: the tool's "days of
-  buyers" at or under the relist shows the wall); dips taken before the player gets
-  there (36% gone within an hour of the scan); resets and gap-filling; **trading the
-  clock** (buying evenings to sell mornings: median −3.3%, 41% of trades positive, in
-  the playbook's backtest).
+  day leaving at the floor, relisted at the median: a 10 g fund ended at 20 to 32 g over
+  8 days, the low end once reposts were not counted as sales. That backtest bought at
+  most a quarter of a day's buyers per dip; no other size was tested. Within it, about
+  one dip in five was lower a day later; markets that never clear (ammunition, Linen
+  Bandage) showed as days of buyers at or under the relist; 36% of dips were gone
+  within an hour of the scan; resets and gap-filling lost; buying evenings to sell
+  mornings had a median of −3.3%, 41% of trades positive.
 - **Listing**: same-price commodity listings are said to sell newest first, so the
   playbook lists at the trailing median matching the lowest ask there, not a copper
   under it (untested on Forever: the record's first sales will say).
@@ -143,11 +142,11 @@ price. To have the player at the house when you judge the time right, an errand 
    hold, revise (with why), repost (a cancel and a post: count the lost deposit), mark
    down, close. A new position is planned before it is offered, with `tests=`, and says
    why: the edge after the cut and the deposit, its days of buyers, how much of the fund
-   it ties up.
+   it puts to work (gold in no position earns nothing).
 3. Before you answer, whatever you did, put what you now expect into the journal as
    predictions the next scans settle. A visit that buys nothing makes a claim about the
    market too, and it is scored like any other.
 4. The mailbox: `WCMailCollect()`, then the posts (the record says which lengths sell).
 5. Tell the player only what needs them now ("log on Penny": why, and what to press),
    and the fund: gold, plus what is held and listed at the floor less the cut, against
-   the 10 g start.
+   its start.

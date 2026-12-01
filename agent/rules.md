@@ -33,7 +33,7 @@ the docstring at the top of each tool's file gives the rest of its usage.
   [item]`; what killing is worth at a level: `farm.py <level>`; one creature's drops,
   theirs beside the Classic database: `farm.py mob <name>`.
 - What sold and for how much, from the archived scans: `market.py sales`; goods
-  under their floor to buy now: `market.py dips`; the two faction houses' gaps:
+  listed well under their floor: `market.py dips`; the two faction houses' gaps:
   `market.py gaps`; one item's floor, book and buyers over the last 30 scans:
   `market.py history <id or name>`. Live in the game: `WC.Market.Evidence(house, id)` (`money.md`).
 - A recipe or item from the game's own tables (skill, reagents, what teaches it, bind,
