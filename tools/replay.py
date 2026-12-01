@@ -1,13 +1,13 @@
 """The trading conversation replayed over the archived scans: at each moment a scan was
 taken, as a kept scan wakes it live, its request runs as live (its thinking time, then its
 own turn), seeing only the scans taken up to then (market.py's WC_MARKET_AS_OF). It keeps
-a journal of its own from empty, and a paper fund from 10 g (tools/paper.py: the fund's
+a journal of its own from empty, and a paper fund from 10 g or --gold (tools/paper.py: the fund's
 tools, with what sold settled by the scans after). Its predictions are scored by the
 scans that came after; the fund is valued at the end by both of paper.py's counts of what
 sold, the truth between them.
 
     python tools/replay.py [--of NAME] [--start HOURS] [--every HOURS] [--sessions N]
-                           [--thinking MODEL] [--turn MODEL]
+                           [--gold G] [--thinking MODEL] [--turn MODEL]
 
     --start     hours after the first archived scan to begin (default 48: the screens need
                 that much history)
@@ -17,6 +17,7 @@ sold, the truth between them.
                 real money)
     --of        the replay's conversation, journal, paper fund and logs (default
                 replay-<today>)
+    --gold      the paper fund's starting gold (default 10)
     --thinking  the thinking time's model, --turn the turn's (default the companion's:
                 Opus), e.g. claude-fable-5-2
 
@@ -55,6 +56,7 @@ def main(argv):
     ap.add_argument("--start", type=float, default=48)
     ap.add_argument("--every", type=float, default=12)
     ap.add_argument("--sessions", type=int, default=3)
+    ap.add_argument("--gold", type=float, default=10)
     ap.add_argument("--thinking", default="")
     ap.add_argument("--turn", default="")
     a = ap.parse_args(argv)
@@ -70,6 +72,8 @@ def main(argv):
         if taken >= at and len(moments) < a.sessions:
             moments.append(taken)
             at = taken + a.every * 3600
+    import paper
+    paper.save(a.of, {"start": int(a.gold * 10000), "acts": []})
     copy = os.path.join(HOME, "replay-bin", a.of)
     os.makedirs(copy, exist_ok=True)
     for built in [EXE] + glob.glob(os.path.join(os.path.dirname(EXE), "*.dll")):
@@ -82,7 +86,7 @@ def main(argv):
         said = (f"A Horde auction house scan was kept, and the player is at the house. This is a replay, as of "
                 f"{when}: the market as it stood then. `python -I tools/market.py visit` gives your predictions "
                 f"due, scored, the fund's ledger and your journal (yours alone, `--of {a.of}` by default). The "
-                f"fund is a paper fund from 10 g: `python -I tools/paper.py` (its docstring) does what WC.Trade, "
+                f"fund is a paper fund from {a.gold:g} g: `python -I tools/paper.py` (its docstring) does what WC.Trade, "
                 f"the Look and the presses do in the game, so there is no strip, no game and no step to send, and "
                 f"what you would ask of the player is done there. The tools hold to that moment; read nothing of "
                 f"the live fund (its notes, journal, saves or the trade record) and nothing dated after {when}.")

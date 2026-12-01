@@ -55,7 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import market  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-START = 100000  # the fund's 10 g
+START = 100000  # the fund's 10 g, unless the replay gave it another (`start`)
 CUT = 0.05
 HOURS = {1: 2, 2: 8, 3: 24}
 DEPOSIT = {1: 0.05, 2: 0.20, 3: 0.60}
@@ -70,7 +70,7 @@ def load(of):
     try:
         return json.load(open(path(of), encoding="utf-8"))
     except FileNotFoundError:
-        return {"acts": []}
+        return {"start": START, "acts": []}
 
 
 def save(of, paper):
@@ -154,12 +154,12 @@ def new_at_or_under(a, b, item, each):
 
 
 class Fund:
-    """The fund as of `upto`, its acts replayed against the scans with sales counted by
-    `fills`: gold, bags, lots on the house, and the trade record as the game writes it."""
+    """The paper fund as of `upto`, its acts replayed against the scans with sales counted
+    by `fills`: gold, bags, lots on the house, and the trade record as the game writes it."""
 
-    def __init__(self, acts, upto, fills="low"):
-        self.fills, self.upto = fills, upto
-        self.gold, self.bags, self.lots, self.events, self.notes = START, Counter(), {}, [], []
+    def __init__(self, paper, upto, fills="low"):
+        self.fills, self.upto, acts = fills, upto, paper["acts"]
+        self.gold, self.bags, self.lots, self.events, self.notes = paper.get("start", START), Counter(), {}, [], []
         self.bought_at = defaultdict(Counter)  # scan taken -> item -> units the fund took from it
         scans = [s for s in horde() if s["taken"] <= upto]
         pending, todo, prev = [], sorted(acts, key=lambda t: t["at"]), None
@@ -334,12 +334,12 @@ def lua_list(events):
 def record(of, fills="low"):
     """The paper fund's trade record and gold as of now: what market.py's visit and
     journal.py's `sold` read in a replay."""
-    fund = Fund(load(of)["acts"], market.now(), fills)
+    fund = Fund(load(of), market.now(), fills)
     return sorted(fund.events, key=lambda e: e["at"]), fund.gold
 
 
 def ledger(of):
-    fund = Fund(load(of)["acts"], market.now())
+    fund = Fund(load(of), market.now())
     newest = fund.newest["taken"] if fund.newest else None
     text = market.ledger_text(sorted(fund.events, key=lambda e: e["at"]), fund.gold, newest, CUT)
     for at, note in sorted(fund.notes):
@@ -378,8 +378,8 @@ def main(argv):
         print(ledger(a.of))
         return
     if a.cmd == "value":
-        fund = Fund(acts, now, a.fills)
-        print(f"{fund.value()} c ({market.gold_text(fund.value())}) by the {a.fills} count; started at {market.gold_text(START)}")
+        fund = Fund(paper, now, a.fills)
+        print(f"{fund.value()} c ({market.gold_text(fund.value())}) by the {a.fills} count; started at {market.gold_text(paper.get('start', START))}")
         return
     if a.cmd == "look":
         newest = horde()[-1]
@@ -392,9 +392,9 @@ def main(argv):
         missing = [k for k in ("id", "units", "limit", "target", "give_up", "hours", "expect", "why") if getattr(a, k) is None]
         if missing:
             sys.exit("Not planned: it needs " + ", ".join(missing))
-        if ledger_lib().Open(lua_list(Fund(acts, now).events), a.id):
+        if ledger_lib().Open(lua_list(Fund(paper, now).events), a.id):
             sys.exit(f"Not planned: a position holds {a.id} open; revise or close it")
-        pos = ledger_lib().Next(lua_list(Fund(acts, now).events))
+        pos = ledger_lib().Next(lua_list(Fund(paper, now).events))
         t.update(ev="plan", pos=pos, id=a.id, units=a.units, limit=a.limit, target=a.target, giveUp=a.give_up,
                  sellBy=int(now + a.hours * 3600), expect=a.expect, why=a.why, **({"tests": a.tests} if a.tests else {}))
     elif a.cmd == "revise":
@@ -430,9 +430,9 @@ def main(argv):
         save(a.of, paper)
         print(f"waiting: {describe(t)}, at the first scan from {when(t['at'])} to {when(t['window'])}")
         return
-    before = Fund(acts, now)
+    before = Fund(paper, now)
     notes = len(before.notes)
-    after = Fund(acts + [t], now)
+    after = Fund(dict(paper, acts=acts + [t]), now)
     if len(after.notes) > notes:
         sys.exit(after.notes[-1][1])
     acts.append(t)
