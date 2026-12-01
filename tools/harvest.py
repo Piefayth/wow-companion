@@ -5,7 +5,8 @@
                                           per source, each rate with its 95% Wilson interval
     python -I tools/harvest.py measure    the measurements built into the collector
     python -I tools/harvest.py path       the ground walked, per map
-    python -I tools/harvest.py compare    its creature rates beside WowCompanion_Loot's tallies
+    python -I tools/harvest.py compare    its kills beside WowCompanion_Loot's kill log, and its
+                                          creature rates beside Loot's tallies
                                           (what tools/farm.py reads) for the same creatures
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
@@ -326,13 +327,32 @@ def print_path(recs):
 
 
 def print_compare(recs):
+    """Loot's kills since the journal's first record, from its kill log, beside the
+    journal's (equal while Loot is fed by Harvest alone); and each item's share of the
+    corpses opened, the journal's beside Loot's over all its time (its item tallies
+    carry no times), quest items from its quest tally."""
     text = market.saved("WowCompanion_Loot")
     at = text.find("WowCompanionLootDB = {") if text else -1
     if at < 0:
         print("no WowCompanion_Loot save to compare with")
         return
-    mobs = market.lua_table(text, text.index("{", at)).get("mobs") or {}
+    db = market.lua_table(text, text.index("{", at))
+    mobs = db.get("mobs") or {}
+    since = min((r["at"] for r in recs if r["at"] is not None), default=None)
+    logged = Counter()
+    for line in (db.get("log") or {}).values() if isinstance(db.get("log"), dict) else db.get("log") or []:
+        t, npc, _ = line.split(" ")
+        if since is not None and int(t) >= since:
+            logged[int(npc)] += 1
     creatures, _, _ = facts(recs)
+    journal_kills = {npc: c.kills for npc, c in creatures["solo"].items()}
+    for npc, c in creatures.get("group", {}).items():
+        journal_kills[npc] = journal_kills.get(npc, 0) + c.kills
+    differ = {npc for npc in set(journal_kills) | set(logged) if journal_kills.get(npc, 0) != logged[npc]}
+    print("kills since the journal began: journal %d, Loot's log %d; %s" % (
+        sum(journal_kills.values()), sum(logged.values()),
+        "every creature the same" if not differ else "differ for " + ", ".join(
+            "npc %d (%d against %d)" % (n, journal_kills.get(n, 0), logged[n]) for n in sorted(differ))))
     shown = 0
     for npc, c in sorted(creatures["solo"].items(), key=lambda e: (-e[1].opened.n, e[0])):
         m = mobs.get(npc)
@@ -340,17 +360,16 @@ def print_compare(recs):
             continue
         shown += 1
         corpses = m.get("n", 0) + m.get("e", 0)
-        print("npc %d: journal %d kills, %d opened, held loot %d of %d | tallies %d kills, %d opened + %d empty" % (
-            npc, c.kills, c.opened.n, c.had, c.had + c.none, m.get("k", 0), m.get("n", 0), m.get("e", 0)))
-        first = (c.had, c.none)
-        theirs = m.get("i") or {}
+        theirs = {r["id"]: r.get("n", 0) for r in (m.get("q") or {}).values() if isinstance(r, dict) and "id" in r}
+        theirs.update({item: r["n"] for item, r in (m.get("i") or {}).items()})
+        print("npc %d: journal %d corpses opened | Loot, all its time, %d opened + %d empty" % (
+            npc, c.opened.n, m.get("n", 0), m.get("e", 0)))
         for item, (n, _, _) in sorted(c.opened.items.items(), key=lambda e: (-e[1][0], e[0])):
-            ours = "%.1f%%" % (100 * first[0] / sum(first) * n / c.opened.n) if sum(first) else "per kill unknown"
             lo, hi = wilson(n, c.opened.n)
             r = theirs.get(item)
-            print("    item %d: journal %s (%d/%d opened, [%.1f-%.1f%%] of them) | tallies %s" % (
-                item, ours, n, c.opened.n, 100 * lo, 100 * hi,
-                "%.1f%% (%d/%d)" % (100 * r["n"] / corpses, r["n"], corpses) if r and corpses else "never"))
+            print("    item %d: journal %d/%d opened [%.1f-%.1f%%] | Loot %s" % (
+                item, n, c.opened.n, 100 * lo, 100 * hi,
+                "%d/%d, %.1f%%" % (r, corpses, 100 * r / corpses) if r and corpses else "never"))
     if not shown:
         print("no creature in both yet")
 

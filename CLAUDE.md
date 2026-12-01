@@ -327,8 +327,8 @@ Tests: `cargo test --workspace`.
   Each scan kept is new data for the conversation named by `scan_watch` in
   settings.toml (`market::tell_watcher`): a request in that conversation like any other
   (its line, progress, cancel; a takeover follows it), whose run begins with its thinking
-  time (`Session::start_thinking`, `agent/think.md`: a fresh high-effort session, below
-  normal priority, that works on its own questions and leaves its journal and a brief),
+  time (`Session::start_thinking`, `agent/think.md`: a fresh high-effort session on the
+  model `think` names in settings.toml (else the conversation's), below normal priority, that works on its own questions and leaves its journal and a brief),
   then its own turn. Both start from `market.py visit` (its predictions due, scored; the
   fund's ledger; its journal). The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
   beliefs as explanations with probabilities, questions, predictions only the tool scores.
