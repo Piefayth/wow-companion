@@ -94,7 +94,8 @@ class World(Lua):
         self.next = 0
         self.creatures = {}  # guid -> the life it is on
         self.kills = {}      # k -> life
-        self.sent = set()    # (life number, key) of windows that must be recorded once
+        self.sent = set()    # (life number or GUID, key) of windows that must be recorded once
+        self.first = {}      # GUID of a node or container -> when the model first heard of it
         self.expect = []     # loot records owed, as (life number or None, window, source id)
         self.lives = 0
         super().__init__()
@@ -135,7 +136,8 @@ class World(Lua):
         return self.now - life["at"] >= 300
 
     def fight_end(self):
-        for kill in list(self.M.Unasked(self.m).values()):
+        # in k order: Lua's own order of a table's keys differs from run to run
+        for kill in sorted(self.M.Unasked(self.m).values(), key=lambda kill: kill.k):
             life = self.kills.get(kill.k)
             if not life or life["guid"] != kill.guid:
                 self.problems.append(f"2 asked about {kill.guid} as kill {kill.k}, which it is not")
@@ -155,6 +157,11 @@ class World(Lua):
         recs = []
         for life, guid, src, ident, window, key, left in sources:
             once = (life["n"] if life else guid, key)
+            if not life and window != "fish":
+                # a GUID is remembered KEEP seconds from its first record, then it is a new one
+                if self.now - self.first.setdefault(guid, self.now) >= KEEP:
+                    self.first[guid] = self.now
+                    self.sent = {e for e in self.sent if e[0] != guid}
             if window == "fish" or once not in self.sent:
                 self.expect.append((life and life.get("k"), window, ident))
             self.sent.add(once)
@@ -388,6 +395,7 @@ def main():
     for line in fixed():
         failed += 1
         print("fixed:", line)
+    print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")
     for seed in range(base, base + runs):
         problems = World(random.Random(seed)).run() + Pouches().run(random.Random(seed))
         if problems:
