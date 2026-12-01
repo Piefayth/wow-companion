@@ -15,12 +15,13 @@ every scan there and compares each house's last two:
                                                 due, scored; the fund's ledger (Ledger.lua,
                                                 through lupa); the conversation's journal
   python -I tools/market.py board [house]        every item in the newest scan, one row
-                                                each, written to a file (its path printed):
+                                                each (gear: each version), written to a file (its path printed):
                                                 floor now, over 48 h and 7 days, units
                                                 listed, buyers a day, gold a day
   python -I tools/market.py history <id|name> ... [--house H]   one item over the last
                                                 30 scans: floor and units listed at
-                                                each, the book now, buyers per pair
+                                                each, the book now, buyers per pair;
+                                                gear: every version, then each
 
 Gone is sold or cancelled: a listing missing from the next scan whose
 time-left band says it could not have expired in between (the band's fewest
@@ -141,16 +142,23 @@ def _read_scans(since):
                 continue
             if AS_OF and int(re.search(r'\["taken"\] = (\d+)', table).group(1)) > AS_OF:
                 continue
-            items = {}
+            items, versions = {}, {}
+            marked = re.search(r'\["versions"\] = 1', table)
             body = re.search(r'\["items"\] = \{(.*)\}', table, re.S)
             for m in re.finditer(r'\[(\d+)\] = "([^"]*)"', body.group(1) if body else ""):
-                rows = [r.split(",") for r in m.group(2).split(";")]
-                items[int(m.group(1))] = [(int(f[0]), float(f[1]), int(f[2])) for f in rows if len(f) >= 3]
+                item = int(m.group(1))
+                rows = [f for f in (r.split(",") for r in m.group(2).split(";")) if len(f) >= 3]
+                items[item] = [(int(f[0]), float(f[1]), int(f[2])) for f in rows]
+                if marked and any(len(f) > 3 for f in rows):
+                    for f in rows:
+                        versions.setdefault((item, f[3] if len(f) > 3 else ""), []).append(
+                            (int(f[0]), float(f[1]), int(f[2])))
             found[sid] = {
                 "house": sid.split("@")[0].split(" ")[-1],
                 "taken": int(re.search(r'\["taken"\] = (\d+)', table).group(1)),
                 "bands": bands_of(table),
                 "items": items,
+                "versions": versions,
             }
     return found
 
@@ -238,15 +246,34 @@ def levels(rows):
     return sorted(d.items())
 
 
+def rows_of(scan, good):
+    """A good's listings in a scan: an item ID, every version of it; (item ID, bonuses),
+    one version of a weapon or armour, read only from scans marked `versions` (gear
+    rows carry their bonuses there; "" is the version with none)."""
+    if isinstance(good, tuple):
+        return scan["versions"].get(good, [])
+    return scan["items"].get(good, [])
+
+
+def goods(scan):
+    """{good: rows} for a scan: each item by its ID, except an item with versions in
+    this scan, which is one entry per version instead."""
+    out = {item: rows for item, rows in scan["items"].items()}
+    for (item, bonuses), rows in scan["versions"].items():
+        out.pop(item, None)
+        out[(item, bonuses)] = rows
+    return out
+
+
 def buyers(a, b, item):
     """The eligible units of item that left between a and b at or under the
     cheapest unit still listed (a cheapest-first house sells the cheap ones first,
     so a dearer unit gone was cancelled), less reposts; None when nothing of it
     stayed to compare with."""
     gap = b["taken"] - a["taken"]
-    still = Counter((n, bo) for n, bo, _ in b["items"].get(item, []) if n > 0 and bo > 0)
+    still = Counter((n, bo) for n, bo, _ in rows_of(b, item) if n > 0 and bo > 0)
     stayed, left = [], []
-    for n, bo, band in a["items"].get(item, []):
+    for n, bo, band in rows_of(a, item):
         if n <= 0 or bo <= 0:
             continue
         if still[(n, bo)] > 0:
@@ -330,14 +357,15 @@ def dips(house="Horde"):
     print("   before the deposit, which the house names per item at posting: lost if it does not sell")
 
 
-BOARD = ("item", "name", "stacks", "floor", "median48", "min7", "max7", "listed", "under48",
+BOARD = ("item", "version", "name", "stacks", "floor", "median48", "min7", "max7", "listed", "under48",
          "buyers_day", "gold_day", "days_listed", "next_level", "scans7")
 
 
 def board(house="Horde"):
-    """One row per item in the newest scan, tab-separated, copper each: whether it is
-    ever listed in a stack over one (gear is not, and its random suffixes share one id,
-    so its row is every version at once); its floor now; the median, lowest and highest
+    """One row per good in the newest scan (`goods`: a weapon or armour one row per
+    version, its bonuses, from the scans marked with them; before those, its versions
+    are one row), tab-separated, copper each: whether it is ever listed in a stack over
+    one; its floor now; the median, lowest and highest
     floor over the scans of the last 48 h and 7 days; units listed now and under the
     48 h median; units a day leaving at the floor (`buyers`) over the scan pairs of the
     last 48 h under PAIR_MAX apart, and that at today's floor in gold; days of those
@@ -356,17 +384,17 @@ def board(house="Horde"):
     floors7, floors48 = defaultdict(list), defaultdict(list)
     for s in week:
         recent = last["taken"] - s["taken"] <= MED_H * 3600
-        for item, rows in s["items"].items():
+        for item, rows in goods(s).items():
             lv = levels(rows)
             if lv:
                 floors7[item].append(lv[0][0])
                 if recent:
                     floors48[item].append(lv[0][0])
-    stack = {item for s in week for item, rows in s["items"].items() if any(r[0] > 1 for r in rows)}
+    stack = {item for s in week for item, rows in goods(s).items() if any(r[0] > 1 for r in rows)}
     path = os.path.join(os.path.dirname(MARKET), f"board-{house.lower()}-{last['taken']}.tsv")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\t".join(BOARD) + "\n")
-        for item, rows in last["items"].items():
+        for item, rows in goods(last).items():
             lv = levels(rows)
             if not lv:
                 continue
@@ -374,7 +402,7 @@ def board(house="Horde"):
             med = f48[len(f48) // 2] if f48 else None
             rate = sum(buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
             listed = sum(n for _, n in lv)
-            row = (item, names.get(item, ""), int(item in stack), lv[0][0], "" if med is None else med,
+            row = (*(item if isinstance(item, tuple) else (item, "")), names.get(item[0] if isinstance(item, tuple) else item, ""), int(item in stack), lv[0][0], "" if med is None else med,
                    min(floors7[item]), max(floors7[item]), listed,
                    "" if med is None else sum(n for each, n in lv if each < med),
                    "" if rate is None else f"{rate:.1f}",
@@ -385,13 +413,15 @@ def board(house="Horde"):
             f.write("\t".join(str(x) for x in row) + "\n")
     print(f"{house}: newest scan {(now() - last['taken']) / 3600:.1f} h old; {len(week)} scans in 7 days, "
           f"{len(pairs)} pairs covering {hours:.1f} h of the last 48 h (the buyers come from those)")
-    print(f"   {len(last['items'])} items, one row each: {path}")
+    print(f"   {len(goods(last))} goods, one row each: {path}")
     print("   columns: " + ", ".join(BOARD))
 
 
 def history(wanted, house="Horde", last=30):
     """Each item's floor and units listed at the house's last `last` scans, the book
-    now (copper each, units), and the buyers between scan pairs under PAIR_MAX apart."""
+    now (copper each, units), and the buyers between scan pairs under PAIR_MAX apart;
+    a weapon or armour with versions in the newest scan, every version, then each
+    (`goods`)."""
     import time
     names = item_names()
     by_name = {v.lower(): k for k, v in names.items()}
@@ -407,16 +437,22 @@ def history(wanted, house="Horde", last=30):
         if item is None:
             print(f"== {w}: no item by that name")
             continue
-        print(f"== {names.get(item, item)} ({item})")
-        row = []
-        for s in lst[-last:]:
-            lv = levels(s["items"].get(item, []))
-            row.append(f"{day(s['taken'])} floor {lv[0][0] if lv else '-'} n{sum(n for _, n in lv)}")
-        print("   " + " | ".join(row))
-        print("   book now:", levels(now["items"].get(item, []))[:14])
-        window = lst[-last:]
-        pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
-        print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, item)}" for a, b in pairs))
+        versions = sorted(k for k in goods(now) if isinstance(k, tuple) and k[0] == item)
+        for good in [item] + versions:
+            print(f"== {names.get(item, item)} ({item})" + (f" version {good[1] or 'without bonuses'}" if good in versions
+                  else ", every version" if versions else ""))
+            row = []
+            for s in lst[-last:]:
+                if good in versions and not s["versions"]:
+                    row.append(f"{day(s['taken'])} versions not read")
+                    continue
+                lv = levels(rows_of(s, good))
+                row.append(f"{day(s['taken'])} floor {lv[0][0] if lv else '-'} n{sum(n for _, n in lv)}")
+            print("   " + " | ".join(row))
+            print("   book now:", levels(rows_of(now, good))[:14])
+            window = lst[-last:]
+            pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+            print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, good)}" for a, b in pairs))
 
 
 def saved(addon):

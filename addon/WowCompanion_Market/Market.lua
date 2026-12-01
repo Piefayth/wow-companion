@@ -6,7 +6,8 @@
 -- hands over (C_AuctionHouse.GetReplicateItemInfo, as Auctionator reads it).
 --
 -- WowCompanionMarketDB.scans: the last KEEP per house, oldest first, each
---   { id = "<house>@<time>", house, taken, n listings, bands = { [band] =
+--   { id = "<house>@<time>", house, taken, n listings, versions = 1 (its gear
+--     rows carry their bonuses; scans without it never read them), bands = { [band] =
 --     its fewest seconds left, 0 to 3 }, items = { [itemID] =
 --     "count,buyout,band[,bonuses];..." } }
 --     (a listing's band is one above the bands table's: 1 short .. 4 very long;
@@ -298,7 +299,7 @@ f:SetScript("OnEvent", function(_, event, itemID, success)
 		local bands = {}
 		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
 		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
-			items = {}, waiting = {} }
+			items = {}, waiting = {}, versions = 1 }
 		read(reading, 0, total)
 	end
 end)
