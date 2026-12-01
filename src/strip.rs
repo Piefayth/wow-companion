@@ -398,6 +398,10 @@ fn print(payload: &[u8]) -> io::Result<()> {
 /// the agents' detached reader (src/agent.rs, "Reading the game live"), for the
 /// strip the agent's own `lua` step draws opening with `WCREQ <id>` and a newline.
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
+    // a replay (tools/replay.py) is an earlier moment: the game now is not it
+    if std::env::var_os("WC_MARKET_AS_OF").is_some() {
+        return Err(io::Error::other("strip: a replay is an earlier moment, not the game now; its fund is tools/paper.py"));
+    }
     match args {
         [] => match read() {
             Ok(payload) => print(&payload),

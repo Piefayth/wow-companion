@@ -193,11 +193,12 @@ fn main() {
             let vocabulary = Settings::load().get("addons").map(|addons| context::vocabulary(Path::new(addons))).unwrap_or_default();
             voice::transcribe_stream_file(Path::new(folder), Path::new(wav), &vocabulary)
         }
-        // a conversation's thinking time, as a kept scan runs it (tools/replay.py runs it
-        // as of earlier moments)
-        [command, slot, said, model @ ..] if command == "reflect" && model.len() <= 1 => {
+        // a scan's request (the thinking time, then the turn) run by hand: tools/replay.py
+        // runs it as of earlier moments
+        [command, slot, said, models @ ..] if command == "reflect" && models.len() <= 2 => {
             let addons = Settings::load().get("addons").map(PathBuf::from).unwrap_or_default();
-            agent::reflect(slot, &agent::setup(&addons), said, model.first().map(String::as_str))
+            let model = |n: usize| models.get(n).map(String::as_str).filter(|m| !m.is_empty());
+            agent::reflect(slot, &agent::setup(&addons), said, model(0), model(1))
         }
         [command] if command == "speakers" => voice::speakers(),
         [command, fragment] if command == "formats" => voice::formats(fragment),

@@ -99,6 +99,9 @@ const AUTOCOMPACT_PCT: u64 = 20;
 pub const IDLE_COMPACT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// `think`'s conversation: no conversation the player talks to.
 const SCRATCH_SLOT: &str = "think";
+/// Which round of a request a run is and its model ("thinking <model>", "turn <model>"):
+/// tools/journal.py records it with each prediction, so each is scored by who made it.
+const ROUND_ENV: &str = "WOW_COMPANION_ROUND";
 /// Every tool that works in a turn that ends with its answer. Left out, each
 /// definition costing every call: what waits or schedules past the turn
 /// (Monitor, ScheduleWakeup, the Cron tools, RemoteTrigger, PushNotification;
@@ -409,18 +412,27 @@ fn command(slot: &str) -> Command {
     claude
 }
 
-/// `reflect <slot> <said> [model]`: a thinking time run by hand (tools/replay.py), with
-/// no job in the game, on `model` if given; what it does is printed, and its stream kept
-/// in `think-<slot>.log`.
-pub(crate) fn reflect(slot: &str, setup: &str, said: &str, model: Option<&str>) -> io::Result<()> {
+/// `reflect <slot> <said> [thinking model] [turn model]`: a scan's request run by hand
+/// (tools/replay.py), with no job in the game: the conversation's thinking time, then its
+/// own turn, each on its model if given. What each does is printed and nothing is sent;
+/// the thinking's stream is kept in `think-<slot>.log`, the turn goes on the slot's thread.
+pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str>, turn: Option<&str>) -> io::Result<()> {
     let mut session = Session::resumed_slot(slot);
     session.setup = setup.to_string();
-    session.model = model.unwrap_or_default().to_string();
-    let id = crate::jobs::now_ms() as u64;
-    let run = session.start_thinking(id, said)?;
-    let answer = session.finish(&run, |event| if let Progress::Doing(doing) = event { println!("  ... {doing}") }, || false);
-    crate::runs::finished(id);
-    println!("say: {}", answer?.ok_or_else(|| io::Error::other("the run was left"))?.say);
+    let said = Sender::Companion.said(said);
+    let shown = |event: Progress| if let Progress::Doing(doing) = event { println!("  ... {doing}") };
+    for (round, model) in [thinking, turn].into_iter().enumerate() {
+        session.model = model.unwrap_or_default().to_string();
+        let id = crate::jobs::now_ms() as u64;
+        let run = if round == 0 { session.start_thinking(id, &said)? } else { session.start(id, 1, &said, None)? };
+        let answer = session.finish(&run, shown, || false);
+        crate::runs::finished(id);
+        let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
+        println!("{}: {}", if round == 0 { "thought" } else { "said" }, answer.say);
+        if let Some(inbox) = &answer.inbox {
+            println!("would send: {}", inbox.lua());
+        }
+    }
     Ok(())
 }
 
@@ -505,13 +517,16 @@ impl Session {
         // no better than medium and took 86 s to its 48 (median); low was no faster
         // and answered worse. Named, not left to the CLI's default.
         claude.args(["--effort", if quick { "low" } else { "medium" }]);
+        let model = if quick { QUICK_MODEL } else if self.model.is_empty() { DEFAULT_MODEL } else { &self.model };
         claude
             // streamed, so the player sees what it is doing; the last event is
             // the same result the plain json format would have printed
             .args(["--output-format", "stream-json", "--verbose"])
             .args(["--json-schema", SCHEMA])
-            .args(["--model", if quick { QUICK_MODEL } else if self.model.is_empty() { DEFAULT_MODEL } else { &self.model }])
-            .args(["--max-turns", if quick { QUICK_TURNS } else { TURNS }]);
+            .args(["--model", model])
+            .args(["--max-turns", if quick { QUICK_TURNS } else { TURNS }])
+            // who writes a journal entry (tools/journal.py)
+            .env(ROUND_ENV, format!("turn {model}"));
         crate::runs::start(job, &self.slot, round, false, claude, &message)
     }
 
@@ -522,6 +537,7 @@ impl Session {
     /// curiosity and strategic depth.md).
     pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<crate::runs::Run> {
         let rules = crate::home().join("agent");
+        let model = if self.model.is_empty() { DEFAULT_MODEL } else { &self.model };
         let mut claude = command(&self.slot);
         claude
             .arg("--system-prompt-file")
@@ -529,9 +545,10 @@ impl Session {
             .args(["--system-prompt-snapshot", "off"])
             .arg("--append-system-prompt-file")
             .arg(appended_prompt(&self.slot, None, &self.setup)?)
-            .args(["--effort", "high", "--model", if self.model.is_empty() { DEFAULT_MODEL } else { &self.model }, "--max-turns", TURNS])
+            .args(["--effort", "high", "--model", model, "--max-turns", TURNS])
             .args(["--output-format", "stream-json", "--verbose"])
-            .args(["--json-schema", SCHEMA]);
+            .args(["--json-schema", SCHEMA])
+            .env(ROUND_ENV, format!("thinking {model}"));
         crate::runs::start(job, &self.slot, 0, true, claude, said)
     }
 

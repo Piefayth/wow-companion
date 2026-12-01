@@ -453,7 +453,7 @@ rules, tools or wakes is judged by whether it widens or narrows what they consid
   in its own domain (make a position, buy, look somewhere); when an agent misses, find
   what in its rules, tools or wakes made the miss natural. "Don't tip it off" means no
   message at all.
-- **Judged by evidence, not one answer**: evals, the replay (`tools/replay.py`), the
+- **Judged by evidence, not one answer**: evals, the replay (`tools/replay.py`: a scan's request as live, thinking time then turn, on any models, with a paper fund, `tools/paper.py`, settled by the later scans), the
   ledger and journal over weeks.
 
 ## Rules for game code

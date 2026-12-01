@@ -137,9 +137,13 @@ def resolve(of):
         print("nothing due")
         return
     scans = horde_scans()
-    market_save = "" if market.AS_OF else (market.saved("WowCompanion_Market") or "")
-    fund = re.search(r'\["fund"\] = "([^"]+)"', market_save)
-    record = market.fund_record(market_save, fund.group(1)) if fund else []
+    if market.AS_OF:
+        import paper
+        record = paper.record(of)[0]
+    else:
+        market_save = market.saved("WowCompanion_Market") or ""
+        fund = re.search(r'\["fund"\] = "([^"]+)"', market_save)
+        record = market.fund_record(market_save, fund.group(1)) if fund else []
     for key, p in due:
         value, ready = settle(p["claim"], p["made"], p["by"], scans, record)
         if not ready:
@@ -164,12 +168,17 @@ def calibration(j):
     done = [p for p in j["predictions"].values() if p.get("outcome") is not None]
     if not done:
         return ["Predictions scored: none yet."]
-    lines = [f"Predictions scored: {len(done)}, mean Brier {sum(p['brier'] for p in done) / len(done):.3f} "
-             "(0 perfect, 0.25 a coin); by the probability given:"]
-    for lo, hi in ((0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.01)):
-        band = [p for p in done if lo <= p["p"] < hi]
-        if band:
-            lines.append(f"  {lo:.0%}-{min(hi, 1):.0%}: {len(band)} said, {sum(p['outcome'] for p in band)} happened")
+    lines = []
+    authors = sorted({p.get("author") for p in done}, key=str)
+    for author in authors:
+        mine = [p for p in done if p.get("author") == author]
+        by = (f" by the {author}" if author else " before their makers were recorded") if len(authors) > 1 else ""
+        lines.append(f"Predictions scored{by}: {len(mine)}, mean Brier {sum(p['brier'] for p in mine) / len(mine):.3f} "
+                     "(0 perfect, 0.25 a coin); by the probability given:")
+        for lo, hi in ((0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.01)):
+            band = [p for p in mine if lo <= p["p"] < hi]
+            if band:
+                lines.append(f"  {lo:.0%}-{min(hi, 1):.0%}: {len(band)} said, {sum(p['outcome'] for p in band)} happened")
     return lines
 
 
@@ -311,7 +320,9 @@ def main(argv):
         item_id(CLAIM.match(a.claim.strip()).group(2))
         key = new_id(j, "P")
         j["predictions"][key] = {"belief": a.subject, "claim": a.claim.strip(), "p": a.p, "made": now,
-                                 "by": hours_or_time(a.hours), "why": a.why}
+                                 "by": hours_or_time(a.hours), "why": a.why,
+                                 # the request's round and model that made it (src/agent.rs ROUND_ENV)
+                                 **({"author": os.environ["WOW_COMPANION_ROUND"]} if os.environ.get("WOW_COMPANION_ROUND") else {})}
         print(key)
     elif a.cmd == "withdraw":
         p = j["predictions"].get(a.subject)

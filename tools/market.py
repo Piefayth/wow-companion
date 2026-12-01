@@ -457,22 +457,32 @@ def gold_text(c):
     return f"{c // 10000}g {c // 100 % 100}s {c % 100}c" if c >= 10000 else f"{c // 100 % 100}s {c % 100}c"
 
 
-def ledger_text(record, gold, scan_at, cut=0.05):
-    """The fund's ledger as the game writes it (Ledger.lua, run here under LuaJIT, so it is
-    worked out in one place), or why it cannot be."""
-    try:
+_LEDGER = []
+
+
+def ledger_lua():
+    """(the Lua runtime, Ledger.lua's WC.TradeLedger) under LuaJIT, so the ledger is worked
+    out in one place; lupa is needed."""
+    if not _LEDGER:
         from lupa import luajit21
+        lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+        lua.execute("WC = {} date = os.date")
+        lua.execute(open(LEDGER, encoding="utf-8").read())
+        _LEDGER.append((lua, lua.eval("WC.TradeLedger")))
+    return _LEDGER[0]
+
+
+def ledger_text(record, gold, scan_at, cut=0.05):
+    """The fund's ledger as the game writes it (Ledger.lua), or why it cannot be."""
+    try:
+        lua, ledger = ledger_lua()
     except ImportError:
         return "(lupa is not installed here: read WC.Trade.Ledger through the strip)"
-    import time
-    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute("WC = {} date = os.date")
-    lua.execute(open(LEDGER, encoding="utf-8").read())
     names = item_names()
     rows = lua.table_from([lua.table_from(r) for r in record])
     o = lua.table_from({"name": lambda i: names.get(int(i), f"item {int(i)}"), "money": gold_text,
-                        "now": int(time.time()), "cut": cut, "gold": gold, "scanAt": scan_at})
-    return lua.eval("WC.TradeLedger").Text(rows, o)
+                        "now": now(), "cut": cut, "gold": gold, "scanAt": scan_at})
+    return ledger.Text(rows, o)
 
 
 def visit(of=os.environ.get("WOW_COMPANION_SLOT") or "l2", house="Horde"):
@@ -487,7 +497,10 @@ def visit(of=os.environ.get("WOW_COMPANION_SLOT") or "l2", house="Horde"):
     m = re.search(r'\["fund"\] = "([^"]+)"', market)
     if AS_OF:
         import time
-        print(f"A replay as of {time.strftime('%m-%d %H:%M', time.localtime(AS_OF))}: no fund, no ledger; the scans up to then.")
+        import paper
+        print(f"A replay as of {time.strftime('%m-%d %H:%M', time.localtime(AS_OF))}: the paper fund's ledger "
+              f"(tools/paper.py), and the scans up to then.")
+        print(paper.ledger(of))
     elif not m:
         print('No fund named yet: WC.Trade.Fund("First Last") in a lua step names it.')
     else:
