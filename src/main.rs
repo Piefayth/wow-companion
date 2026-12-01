@@ -267,8 +267,15 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
     if let Some(chosen) = options.iter().find_map(|option| option.strip_prefix("agent=")) {
         session.model = chosen.to_string();
     }
+    // the thinking time's model, `think` in settings.toml (read as `scan_watch` is)
+    if let Some(chosen) = wow_companion_settings::Settings::load().get("think") {
+        session.thinking = chosen.to_string();
+    }
     if agents {
         println!("agent: claude -p --model {}", if session.model.is_empty() { agent::DEFAULT_MODEL } else { &session.model });
+        if !session.thinking.is_empty() {
+            println!("thinking time: --model {}", session.thinking);
+        }
     } else {
         println!("agents off: dictation only, everything said goes to the chat box");
     }
@@ -303,9 +310,9 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
     // Copied now, while nothing holds the main session: it is held for a whole
     // request, so locking it to make a conversation would leave the voice loop,
     // the pad and the rumble waiting until that request finishes.
-    let (base_model, base_setup) = {
+    let (base_model, base_thinking, base_setup) = {
         let main = session.lock().unwrap();
-        (main.model.clone(), main.setup.clone())
+        (main.model.clone(), main.thinking.clone(), main.setup.clone())
     };
     let slot_session = {
         let slots = Arc::clone(&slots);
@@ -316,6 +323,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
             }
             let mut fresh = agent::Session::resumed_slot(slot);
             fresh.model = base_model.clone();
+            fresh.thinking = base_thinking.clone();
             fresh.setup = base_setup.clone();
             let fresh = Arc::new(Mutex::new(fresh));
             map.insert(slot.to_string(), Arc::clone(&fresh));

@@ -191,6 +191,8 @@ pub struct Spoken {
 pub struct Session {
     /// the `--model` to ask for; empty means DEFAULT_MODEL
     pub model: String,
+    /// the thinking time's `--model` (`think` in settings.toml); empty means `model`
+    pub thinking: String,
     thread: Option<String>,
     /// the context this thread has already been told of
     seen: Option<String>,
@@ -421,8 +423,9 @@ pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str
     session.setup = setup.to_string();
     let said = Sender::Companion.said(said);
     let shown = |event: Progress| if let Progress::Doing(doing) = event { println!("  ... {doing}") };
-    for (round, model) in [thinking, turn].into_iter().enumerate() {
-        session.model = model.unwrap_or_default().to_string();
+    session.thinking = thinking.unwrap_or_default().to_string();
+    session.model = turn.unwrap_or_default().to_string();
+    for round in 0..2 {
         let id = crate::jobs::now_ms() as u64;
         let run = if round == 0 { session.start_thinking(id, &said)? } else { session.start(id, 1, &said, None)? };
         let answer = session.finish(&run, shown, || false);
@@ -449,7 +452,7 @@ impl Session {
             .and_then(|file| std::fs::read_to_string(file).ok())
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty());
-        Session { model: String::new(), thread, seen: None, offered: None, context: None, answered: None, setup: String::new(), slot: slot.to_string() }
+        Session { model: String::new(), thinking: String::new(), thread, seen: None, offered: None, context: None, answered: None, setup: String::new(), slot: slot.to_string() }
     }
 
     /// Whether to compact it now, in the background: idle IDLE_COMPACT since its
@@ -537,7 +540,7 @@ impl Session {
     /// curiosity and strategic depth.md).
     pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<crate::runs::Run> {
         let rules = crate::home().join("agent");
-        let model = if self.model.is_empty() { DEFAULT_MODEL } else { &self.model };
+        let model = [&self.thinking, &self.model].into_iter().find(|m| !m.is_empty()).map_or(DEFAULT_MODEL, |m| m.as_str());
         let mut claude = command(&self.slot);
         claude
             .arg("--system-prompt-file")
