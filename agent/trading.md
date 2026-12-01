@@ -108,8 +108,10 @@ much as any of yours:
 
 - **Dips in liquid stackables**: the floor 20 to 30% under its 48 h median, 100+ units a
   day leaving at the floor, relisted at the median: a 10 g fund ended at 20 to 32 g over
-  8 days, the low end once reposts were not counted as sales. That backtest bought at
-  most a quarter of a day's buyers per dip; no other size was tested. Within it, about
+  8 days, the low end once reposts were not counted as sales. From 100 g over the same
+  scans, buying a quarter, one or two days of buyers per dip, every copper put in: 107 to
+  122 g, 111 to 113 g and 94 to 107 g, valued at the last floor less the cut (strict count
+  first); the larger sizes made fewer, larger buys and held more unsold at the end. Within it, about
   one dip in five was lower a day later; markets that never clear (ammunition, Linen
   Bandage) showed as days of buyers at or under the relist; 36% of dips were gone
   within an hour of the scan; resets and gap-filling lost; buying evenings to sell
