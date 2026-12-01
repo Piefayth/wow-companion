@@ -82,8 +82,12 @@ end
 
 ## Farms
 
-**`python -I tools/farm.py [level]` first, for any question about where to farm** (its
-docstring says what it reads). It ranks open-world creatures near the level by gold an
+A farm is worth what its goods fetch at the house; `tools/farm.py` reads both ends (its
+docstring says what it reads). `farm.py sources [item]` starts from the market: what gold
+left the Horde house in its last days of scans, most first, and every way the Classic
+database and the game's recipes know each item comes (creatures, skins, nodes and chests,
+fishing, containers, vendors, crafts). `farm.py [level]` starts from killing: it ranks
+open-world creatures near the level, each with its type, by gold an
 hour: the player's own record where a creature has 20+ corpses, else the Classic
 database corrected by how the player's kills compared with it, kind by kind
 (`farm.py calibrate`: on Forever coin came out at 2.2x Classic's and recipes at half,
@@ -97,11 +101,7 @@ figure. `farm.py mob <name>` sets one creature's record beside the database.
 - A creature in no database (Forever's own: Mount Hyjal, Riverglades) has no figure.
   The way to know it is 20 kills there, then ask again: say so, and offer the top
   database pick beside it.
-- It ranks killing only. Before calling something the best farm, weigh the other kinds
-  the gold guides use: gathering (herbs, ore, skins and fish, from nodes, which
-  `WowCompanionLootDB.nodes` records), dungeons below the player's level, quests that pay
-  gold (Forever's from 48), crafting, the auction house, class farms. Profile: farms
-  come on top of questing, priced on the Horde house.
+- The player's own gathering is in the loot record too (`WowCompanionLootDB.nodes`).
 - A claim about how the game works needs a test or a good source. Never delete or
   merge data on an inference, since that destroys the means of checking it.
 

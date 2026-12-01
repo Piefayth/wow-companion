@@ -327,7 +327,9 @@ Tests: `cargo test --workspace`.
   to buy, one item's floors and buyers.
   Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
   loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
-  fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second.
+  fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;
+  `farm.py sources` goes from the market back: what gold left the house and every way
+  each item comes (drops, skins, nodes, fishing, containers, vendors, recipes).
   The client's own data tables (DB2s) for the running build are read offline by
   `python -I tools/gamedata.py` (`recipe`, `item`, `table`): fetched from
   wago.tools once per build into `%LOCALAPPDATA%\wow-companion\gamedata\`. What

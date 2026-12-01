@@ -29,7 +29,8 @@ A question one of these answers starts with it, never a version of your own buil
 raw data or ad hoc Lua (each tool holds data or corrections you cannot rebuild; its
 output says what it leaves out). Python from the repo root, `python -I tools/<name>.py`;
 the docstring at the top of each tool's file gives the rest of its usage.
-- Where to farm at a level, gold an hour: `farm.py <level>`; one creature's drops,
+- Farms: what gold leaves the house and where each item comes from: `farm.py sources
+  [item]`; what killing is worth at a level: `farm.py <level>`; one creature's drops,
   theirs beside the Classic database: `farm.py mob <name>`.
 - What sold and for how much, from the archived scans: `market.py sales`; goods
   under their floor to buy now: `market.py dips`; the two faction houses' gaps:

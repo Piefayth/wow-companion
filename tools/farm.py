@@ -7,6 +7,14 @@
                                          kind of drop: the corrections the ranking applies
     python -I tools/farm.py mob <npc id | name>
                                          one creature, measured and database side by side
+    python -I tools/farm.py sources [item id | name] [--top N] [--days N]
+                                         the other way round: what gold left the house in its
+                                         scans of the last days, most first, and where each item
+                                         comes from (creatures, skins, nodes and chests, fishing,
+                                         containers, vendors, the game's recipes); one item: all
+                                         of its sources
+
+Each creature is named with its type (beast, elemental, undead...) from the Classic database.
 
 What it reads, every time (nothing remembered but the database download):
   - the loot recorder (WowCompanion_Loot's saved variables, as of the last reload): kills,
@@ -62,7 +70,10 @@ MEASURED = 20     # corpses with a known result before a creature's own record i
 RUN_GAP = 120     # seconds between kills that still make one run
 RUN_KILLS = 10    # kills before a run counts toward a pace
 PACE_DAYS = 7     # the usual pace is the runs of these last days: the level and gear of now
-CRITTER = 8       # cmangos CreatureType
+DB_FORM = 2       # what classic_db keeps: a change makes a new cache
+TYPES = {1: "beast", 2: "dragonkin", 3: "demon", 4: "elemental", 5: "giant", 6: "undead", 7: "humanoid",
+         8: "critter", 9: "mechanical", 11: "totem"}  # cmangos CreatureType
+CRITTER = 8
 KINDS = ("coin", "grey", "cloth", "trade goods", "gear", "recipe", "other", "skin")
 LUCK = ("gear", "recipe")
 TELLS = 5  # items a kind must be expected over the recorded kills before its ratio is used  # rare by nature: shown on top of the steady worth, never ranked on
@@ -264,7 +275,7 @@ def classic_db():
         with urllib.request.urlopen(urllib.request.Request(DB_URL, headers=gd.UA), timeout=300) as r:
             open(gz + ".part", "wb").write(r.read())
         os.replace(gz + ".part", gz)
-    cache = os.path.join(FOLDER, "classicdb-%d.pkl" % os.path.getsize(gz))
+    cache = os.path.join(FOLDER, "classicdb-%d-%d.pkl" % (DB_FORM, os.path.getsize(gz)))
     if os.path.exists(cache):
         return pickle.load(open(cache, "rb"))
     print("reading the Classic database (once per download, a minute)...", file=sys.stderr)
@@ -295,7 +306,9 @@ def classic_db():
 
     templates = {int(r["Entry"]): {"type": int(r["CreatureType"]), "rank": int(r["Rank"]),
                                    "coin": (int(r["MinLootGold"]) + int(r["MaxLootGold"])) / 2,
-                                   "loot": int(r["LootId"]), "skin": int(r["SkinningLootId"])}
+                                   "loot": int(r["LootId"]), "skin": int(r["SkinningLootId"]),
+                                   "name": re.sub(r"\\(.)", r"\1", r["Name"]),
+                                   "levels": (int(r["MinLevel"]), int(r["MaxLevel"]))}
                  for r in rows("creature_template")}
     respawn = collections.defaultdict(list)
     for r in rows("creature"):
@@ -305,6 +318,12 @@ def classic_db():
                                       re.sub(r"\\(.)", r"\1", r["name"]))
                     for r in rows("item_template")},
           "skin": loot("skinning_loot_template"),
+          "node": loot("gameobject_loot_template"), "fish": loot("fishing_loot_template"),
+          "container": loot("item_loot_template"),
+          # chests, herbs and ore (type 3) and fishing pools (25): their loot table is data1
+          "objects": {int(r["entry"]): (re.sub(r"\\(.)", r"\1", r["name"]), int(r["data1"]))
+                      for r in rows("gameobject_template") if r["type"] in ("3", "25")},
+          "vendor": [(int(r["entry"]), int(r["item"]), int(r["maxcount"])) for r in rows("npc_vendor")],
           "respawn": {k: statistics.median(v) for k, v in respawn.items()},
           "spawns": {k: len(v) for k, v in respawn.items()}}
     pickle.dump(db, open(cache, "wb"))
@@ -374,31 +393,44 @@ def kind(info):
     return "other"
 
 
-def prices():
-    """{item: (copper each at auction after the cut, how it is known)} and the newest scan's time."""
-    since = time.time() - (PRICE_DAYS + 1) * 86400
+def left_house(days):
+    """The house's scans of the last days, oldest first, and {item: [units, copper, pairs]}: what
+    left between each two (sold or cancelled, market.gone) and in how many of the pairs."""
+    since = time.time() - (days + 1) * 86400
     scans = sorted((s for s in market.scans(since).values() if s["house"] == HOUSE and s["taken"] >= since + 86400),
                    key=lambda s: s["taken"])
     if not scans:
-        sys.exit("no %s auction house scan in the last %d days: scan there first" % (HOUSE, PRICE_DAYS))
-    newest = scans[-1]
-    low = {}
-    for item, rows in newest["items"].items():
-        each = [b / n for n, b, _ in rows if n > 0 and b > 0]
-        if each:
-            low[item] = min(each)
-    left = collections.defaultdict(lambda: [0, 0.0])
+        sys.exit("no %s auction house scan in the last %d days: scan there first" % (HOUSE, days))
+    left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
         for item, (units, g) in market.gone(a, b).items():
             left[item][0] += units
             left[item][1] += g * 1e4
+            left[item][2] += 1
+    return scans, left
+
+
+def lowest(scan):
+    """{item: lowest copper each} listed in a scan."""
+    low = {}
+    for item, rows in scan["items"].items():
+        each = [b / n for n, b, _ in rows if n > 0 and b > 0]
+        if each:
+            low[item] = min(each)
+    return low
+
+
+def prices():
+    """{item: (copper each at auction after the cut, how it is known)} and the newest scan's time."""
+    scans, left = left_house(PRICE_DAYS)
+    low = lowest(scans[-1])
     # listed now and seen leaving, both: what left alone can be one joke listing gone
     # (a Moist Cornbread at 1,000,000 g, 2026-11-29), and the lowest now caps it
     out = {}
-    for item, (units, copper) in left.items():
+    for item, (units, copper, _) in left.items():
         if item in low:
             out[item] = (min(copper / units, low[item]) * (1 - CUT), "%d left the house in %d scans" % (units, len(scans)))
-    return out, newest["taken"]
+    return out, scans[-1]["taken"]
 
 
 class Values:
@@ -634,7 +666,9 @@ def rank(args):
         if per_hour > supply:
             per_hour, pace_basis = supply, "capped by %d spawns at %.0f min" % (count, respawn / 60)
         steady = worth - sum(by.get(k, 0) for k in LUCK)
-        rows.append((steady * per_hour, worth * per_hour, steady, per_hour, pace_basis, basis, n, zone, count, centre, drops))
+        kind_of = TYPES.get(t["type"], "no type") if t else "type unknown"
+        rows.append((steady * per_hour, worth * per_hour, steady, per_hour, pace_basis, basis, n, zone, count, centre, drops,
+                     kind_of))
     rows.sort(key=lambda r: -r[0])
     age = (time.time() - v.scanned) / 3600
     print("Farms for level %d (creatures %d-%d), %s, Skinning %d. Gold an hour = worth a kill x kills an hour,"
@@ -652,10 +686,10 @@ def rank(args):
         print("got (middle half x%.2f to x%.2f): read every database figure below as about that much high."
               % (test[len(test) // 4], test[(3 * len(test)) // 4]))
     print()
-    for per, lucky, steady, kills, pace_basis, basis, n, zone, count, centre, drops in rows[:top]:
+    for per, lucky, steady, kills, pace_basis, basis, n, zone, count, centre, drops, kind_of in rows[:top]:
         lv = "%d-%d" % (n["level"], n["levelMax"] or n["level"])
-        print("%7s/h  (%s with luck)  %s (%s), %s around %.0f,%.0f: %s spawns" % (
-            gold(per), gold(lucky), n["name"], lv, zone, centre[0], centre[1], count or "no count of"))
+        print("%7s/h  (%s with luck)  %s (%s %s), %s around %.0f,%.0f: %s spawns" % (
+            gold(per), gold(lucky), n["name"], lv, kind_of, zone, centre[0], centre[1], count or "no count of"))
         print("           %s a kill steady (%s) x %.0f an hour (%s)" % (gold(steady), basis, kills, pace_basis))
         print("           " + "; ".join("%s %s %s" % (v.name(i), rate, gold(c)) for c, i, rate in drops[:4]))
     if unknown:
@@ -726,7 +760,8 @@ def one(what):
         nid = hits[0]
     n = npcs.get(nid, {"name": "creature %d" % nid})
     m = (record.get("mobs") or {}).get(nid)
-    print("%s (%d)" % (n["name"], nid))
+    t = db["ct"].get(nid)
+    print("%s (%d), %s" % (n["name"], nid, TYPES.get(t["type"], "no type") if t else "type unknown"))
     if m:
         worth, by, drops = measured(m, v)
         corpses = m.get("n", 0) + m.get("e", 0)
@@ -742,10 +777,134 @@ def one(what):
         print("  %s %.2f a kill %s (%s)" % (v.name(i), q, gold(c), v.each(i)[1]))
 
 
+HOW = (("drop", "dropped by", "a kill"), ("skin", "skinned from", "a skin"), ("node", "gathered from", "an opening"),
+       ("fish", "fished in", "a catch"), ("container", "inside", "an opening"), ("vendor", "sold by", ""),
+       ("craft", "made by", ""))
+
+
+def whence(db):
+    """{item: [(how, source, amount)]}: every way the Classic database and the game's recipes
+    say an item comes, the amount the expected count of one kill, skin, opening or catch (a
+    vendor's: its limited stock, 0 for none; a craft's: (skill line, rank))."""
+    out, memo = collections.defaultdict(list), {}
+    for nid, t in db["ct"].items():
+        if t["type"] == CRITTER:
+            continue
+        for table, how in (("loot", "drop"), ("skin", "skin")):
+            if t[table]:
+                for item, q in expected(db, table, t[table], memo).items():
+                    out[item].append((how, nid, q))
+    for oid, (_, loot_id) in db["objects"].items():
+        if loot_id:
+            for item, q in expected(db, "node", loot_id, memo).items():
+                out[item].append(("node", oid, q))
+    for how, table in (("fish", "fish"), ("container", "container")):
+        for entry in db[table]:
+            for item, q in expected(db, table, entry, memo).items():
+                out[item].append((how, entry, q))
+    for npc, item, stock in db["vendor"]:
+        out[item].append(("vendor", npc, stock))
+    makes = {r["SpellID"]: int(r["EffectItemType"]) for r in gd.table("SpellEffect")
+             if r["Effect"] == "24" and r["EffectItemType"] not in ("0", "")}
+    for r in gd.table("SkillLineAbility"):
+        if r["Spell"] in makes and r["SkillLine"] in gd.SKILLS:
+            out[makes[r["Spell"]]].append(("craft", r["Spell"], (gd.SKILLS[r["SkillLine"]], r["TrivialSkillLineRankLow"],
+                                                                  r["TrivialSkillLineRankHigh"])))
+    return out
+
+
+def sources(args):
+    top, days, wanted, it = 25, PRICE_DAYS, [], iter(args)
+    for a in it:
+        if a == "--top":
+            top = int(next(it))
+        elif a == "--days":
+            days = int(next(it))
+        else:
+            wanted.append(a)
+    db = classic_db()
+    info = items(db)
+    npcs, zones = codex_npcs(), codex_zones()
+    scans, left = left_house(days)
+    low = lowest(scans[-1])
+    # what left at its own prices, each capped by the lowest listed now (prices(): one joke
+    # listing gone, a Moist Cornbread at 1,000,000 g, would otherwise top it)
+    worth = {i: min(c, n * low[i]) if i in low else c for i, (n, c, _) in left.items()}
+    known = whence(db)
+    areas = {int(r["ID"]): r["AreaName_lang"] for r in gd.table("AreaTable")}
+    spells = gd.names("spell")
+    if wanted:
+        what = " ".join(wanted)
+        chosen = [int(what)] if what.isdigit() else [i for i, v in info.items() if v[4].lower() == what.lower()]
+        if not chosen:
+            sys.exit("no item named %r" % what)
+        shown = 10
+    else:
+        chosen = sorted((i for i in left if kind(info.get(i)) not in (None, "grey")), key=lambda i: -worth[i])[:top]
+        shown = 3
+
+    def creature(nid):
+        t, n = db["ct"].get(nid), npcs.get(nid)
+        if not n:
+            lo, hi = t["levels"]
+            return "%s (%d-%d %s, not in the Codex: not on Forever's map)" % (t["name"], lo, hi, TYPES.get(t["type"], "no type"))
+        where = "in " + n["instance"] if n["instance"] else (
+            zones.get(collections.Counter(s[0] for s in n["spawns"]).most_common(1)[0][0], "?") if n["spawns"] else "no spawn")
+        return "%s (%s-%s %s%s, %s)" % (n["name"], n["level"], n["levelMax"] or n["level"],
+                                       "elite " if n["elite"] else "", TYPES.get(t["type"], "no type") if t else "?", where)
+
+    def source(how, s, amount):
+        if how in ("drop", "skin", "vendor"):
+            name = creature(s) if s in db["ct"] else "creature %d" % s
+            return name + (", %d in stock" % amount if how == "vendor" and amount else "")
+        if how == "node":
+            return db["objects"][s][0]
+        if how == "fish":
+            return areas.get(s, "area %d" % s)
+        if how == "container":
+            return info.get(s, (0, 0, 0, 0, "item %d" % s))[4]
+        skill, yellow, grey = amount
+        return "%s (%s, yellow at %s, grey at %s)" % (spells.get(s, "spell %s" % s), skill, yellow, grey)
+
+    print("What left the %s house between its scans of the last %d days (%d pairs; sold or cancelled, never an"
+          % (HOUSE, days, len(scans) - 1))
+    print("auction that could have expired), most gold first (at its own prices, capped by the lowest listed now), and where")
+    print("each comes from: the Classic database (Classic's, not Forever's: Forever's own creatures and changes are")
+    print("missing) and the game's own recipes.")
+    for item in chosen:
+        units, copper, pairs = left.get(item, (0, 0.0, 0))
+        name = info.get(item, (0, 0, 0, 0, "item %d" % item))[4]
+        print()
+        print("%s (%d): %d left in %d of %d pairs, %s%s; lowest now %s" % (
+            name, item, units, pairs, len(scans) - 1, gold(worth.get(item, 0)),
+            " at %s each" % gold(copper / units) if units else "", gold(low[item]) if item in low else "none listed"))
+        ways = known.get(item, [])
+        if not ways:
+            print("   no source in either: a Forever item, a quest's, or one this tool cannot see (disenchanting, pickpockets)")
+        for how, said, per in HOW:
+            these = [w for w in ways if w[0] == how]
+            if not these:
+                continue
+            if how not in ("vendor", "craft"):
+                these.sort(key=lambda w: -w[2])
+            seen, parts = set(), []
+            for _, s, amount in these:
+                text = source(how, s, amount)
+                if text in seen:
+                    continue
+                seen.add(text)
+                if len(parts) < shown:
+                    parts.append(text + (" %.2f %s" % (amount, per) if per else ""))
+            more = len(seen) - len(parts)
+            print("   %s: %s%s" % (said, "; ".join(parts), "; and %d more" % more if more else ""))
+
+
 if __name__ == "__main__":
     argv = sys.argv[1:]
     if argv[:1] == ["calibrate"]:
         calibrate()
+    elif argv[:1] == ["sources"]:
+        sources(argv[1:])
     elif argv[:1] == ["mob"] and len(argv) > 1:
         one(" ".join(argv[1:]))
     else:
