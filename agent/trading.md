@@ -59,6 +59,10 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
 - **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
+- **The whole house:** `python -I tools/market.py board Horde` writes every item in the
+  newest scan, one row each, to a file (it prints the path and the columns): its floor now
+  and over 48 h and 7 days, units listed, buyers a day and their gold at the floor, days of
+  buyers listed, the second price level. Read it with your own code.
 - **The backtested dip screen:** `python -I tools/market.py dips Horde`, from the
   archived scans: every item passing the dip rule below, with everything listed under its
   line (units, cost, and in days of buyers), its gain at the median after the cut, and

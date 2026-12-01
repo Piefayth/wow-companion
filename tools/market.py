@@ -14,6 +14,10 @@ every scan there and compares each house's last two:
   python tools/market.py visit [conversation]   what a visit opens from: its predictions
                                                 due, scored; the fund's ledger (Ledger.lua,
                                                 through lupa); the conversation's journal
+  python -I tools/market.py board [house]        every item in the newest scan, one row
+                                                each, written to a file (its path printed):
+                                                floor now, over 48 h and 7 days, units
+                                                listed, buyers a day, gold a day
   python -I tools/market.py history <id|name> ... [--house H]   one item over the last
                                                 30 scans: floor and units listed at
                                                 each, the book now, buyers per pair
@@ -326,6 +330,65 @@ def dips(house="Horde"):
     print("   before the deposit, which the house names per item at posting: lost if it does not sell")
 
 
+BOARD = ("item", "name", "stacks", "floor", "median48", "min7", "max7", "listed", "under48",
+         "buyers_day", "gold_day", "days_listed", "next_level", "scans7")
+
+
+def board(house="Horde"):
+    """One row per item in the newest scan, tab-separated, copper each: whether it is
+    ever listed in a stack over one (gear is not, and its random suffixes share one id,
+    so its row is every version at once); its floor now; the median, lowest and highest
+    floor over the scans of the last 48 h and 7 days; units listed now and under the
+    48 h median; units a day leaving at the floor (`buyers`) over the scan pairs of the
+    last 48 h under PAIR_MAX apart, and that at today's floor in gold; days of those
+    buyers listed now; the second price level over the floor; scans of 7 days with it
+    listed."""
+    names = item_names()
+    lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
+    if len(lst) < 2:
+        print(f"{house}: fewer than two scans archived")
+        return
+    last = lst[-1]
+    week = [s for s in lst if last["taken"] - s["taken"] <= 7 * 86400]
+    back = [s for s in week if last["taken"] - s["taken"] <= MED_H * 3600]
+    pairs = [(a, b) for a, b in zip(back, back[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
+    hours = sum(b["taken"] - a["taken"] for a, b in pairs) / 3600
+    floors7, floors48 = defaultdict(list), defaultdict(list)
+    for s in week:
+        recent = last["taken"] - s["taken"] <= MED_H * 3600
+        for item, rows in s["items"].items():
+            lv = levels(rows)
+            if lv:
+                floors7[item].append(lv[0][0])
+                if recent:
+                    floors48[item].append(lv[0][0])
+    stack = {item for s in week for item, rows in s["items"].items() if any(r[0] > 1 for r in rows)}
+    path = os.path.join(os.path.dirname(MARKET), f"board-{house.lower()}-{last['taken']}.tsv")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\t".join(BOARD) + "\n")
+        for item, rows in last["items"].items():
+            lv = levels(rows)
+            if not lv:
+                continue
+            f48 = sorted(floors48[item])
+            med = f48[len(f48) // 2] if f48 else None
+            rate = sum(buyers(a, b, item) or 0 for a, b in pairs) / hours * 24 if hours else None
+            listed = sum(n for _, n in lv)
+            row = (item, names.get(item, ""), int(item in stack), lv[0][0], "" if med is None else med,
+                   min(floors7[item]), max(floors7[item]), listed,
+                   "" if med is None else sum(n for each, n in lv if each < med),
+                   "" if rate is None else f"{rate:.1f}",
+                   "" if rate is None else f"{rate * lv[0][0] / 1e4:.2f}",
+                   f"{listed / rate:.1f}" if rate else "",
+                   f"{lv[1][0] / lv[0][0]:.2f}" if len(lv) > 1 else "",
+                   len(floors7[item]))
+            f.write("\t".join(str(x) for x in row) + "\n")
+    print(f"{house}: newest scan {(now() - last['taken']) / 3600:.1f} h old; {len(week)} scans in 7 days, "
+          f"{len(pairs)} pairs covering {hours:.1f} h of the last 48 h (the buyers come from those)")
+    print(f"   {len(last['items'])} items, one row each: {path}")
+    print("   columns: " + ", ".join(BOARD))
+
+
 def history(wanted, house="Horde", last=30):
     """Each item's floor and units listed at the house's last `last` scans, the book
     now (copper each, units), and the buyers between scan pairs under PAIR_MAX apart."""
@@ -504,6 +567,8 @@ if __name__ == "__main__":
     elif args[:1] == ["dips"]:
         rest = args[1:]
         dips(rest[0] if rest else "Horde")
+    elif args[:1] == ["board"]:
+        board(args[1] if len(args) > 1 else "Horde")
     elif args[:1] == ["visit"]:
         visit(*args[1:2])
     elif args[:1] == ["history"] and len(args) > 1:
