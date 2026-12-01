@@ -31,7 +31,8 @@ conclusion. A claim is one line the scans or the record settle, with no judgemen
                                       between the prediction and `by` (market.py's buyers)
     sold <item> <op> <units>          the fund's own sales of it between the prediction and `by`
 <item> is an id or a name in quotes; <op> is one of < <= > >= ==. A prediction is scored
-by the Brier score of its probability against what happened (0 is perfect, 0.25 is a coin).
+by the Brier score of its probability against what happened (0 is perfect), shown beside the
+score of always giving the share that happened.
 """
 import argparse
 import json
@@ -173,8 +174,10 @@ def calibration(j):
     for author in authors:
         mine = [p for p in done if p.get("author") == author]
         by = (f" by the {author}" if author else " before their makers were recorded") if len(authors) > 1 else ""
+        rate = sum(p["outcome"] for p in mine) / len(mine)
         lines.append(f"Predictions scored{by}: {len(mine)}, mean Brier {sum(p['brier'] for p in mine) / len(mine):.3f} "
-                     "(0 perfect, 0.25 a coin); by the probability given:")
+                     f"(0 perfect); {rate:.0%} happened, and always saying {rate:.0%} scores "
+                     f"{rate * (1 - rate):.3f}; by the probability given:")
         for lo, hi in ((0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.01)):
             band = [p for p in mine if lo <= p["p"] < hi]
             if band:
