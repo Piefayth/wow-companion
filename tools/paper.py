@@ -159,38 +159,51 @@ class Fund:
     """The paper fund as of `upto`, its acts replayed against the scans with sales counted
     by `fills`: gold, bags, lots on the house, and the trade record as the game writes it."""
 
-    def __init__(self, paper, upto, fills="low"):
-        self.fills, self.upto, acts = fills, upto, paper["acts"]
+    def __init__(self, paper, upto=None, fills="low"):
+        """Replayed through every scan to `upto`; with none, at no scan yet, for `step`
+        (tools/backtest.py)."""
+        self.fills = fills
         self.gold, self.bags, self.lots, self.events, self.notes = paper.get("start", START), Counter(), {}, [], []
         self.bought_at = defaultdict(Counter)  # scan taken -> item -> units the fund took from it
-        scans = [s for s in horde() if s["taken"] <= upto]
-        pending, todo, prev = [], sorted(acts, key=lambda t: t["at"]), None
-        for s in scans:
-            while todo and todo[0]["at"] < s["taken"]:
-                act = todo.pop(0)
-                if act.get("window"):
-                    pending.append(act)
-                elif prev:
-                    self.act(act, prev)
-            self.expire(s["taken"])
-            if prev:
-                self.settle(prev, s)
-            for act in [a for a in pending if a["at"] <= s["taken"] <= a["window"]]:
-                pending.remove(act)
-                self.act(act, s)
-            for act in [a for a in pending if a["window"] < s["taken"]]:
-                pending.remove(act)
-                self.notes.append((act["window"], f"{describe(act)}: no scan from {when(act['at'])} to "
-                                                  f"{when(act['window'])}, so the player was not at the house: lapsed"))
-            prev = s
-        for act in todo:
+        self.pending, self.todo, self.newest = [], sorted(paper["acts"], key=lambda t: t["at"]), None
+        if upto is None:
+            return
+        for s in horde():
+            if s["taken"] <= upto:
+                self.step(s)
+        self.finish(upto)
+
+    def step(self, s):
+        """Scan s is taken: the acts made before it, against the scan before; the lots it
+        outlived; the sales since the scan before; the acts that waited for a scan."""
+        prev = self.newest
+        while self.todo and self.todo[0]["at"] < s["taken"]:
+            act = self.todo.pop(0)
             if act.get("window"):
-                pending.append(act)
+                self.pending.append(act)
             elif prev:
                 self.act(act, prev)
+        self.expire(s["taken"])
+        if prev:
+            self.settle(prev, s)
+        for act in [a for a in self.pending if a["at"] <= s["taken"] <= a["window"]]:
+            self.pending.remove(act)
+            self.act(act, s)
+        for act in [a for a in self.pending if a["window"] < s["taken"]]:
+            self.pending.remove(act)
+            self.notes.append((act["window"], f"{describe(act)}: no scan from {when(act['at'])} to "
+                                              f"{when(act['window'])}, so the player was not at the house: lapsed"))
+        self.newest = s
+
+    def finish(self, upto):
+        """The acts made after the newest scan, against it, and the lots ended by `upto`."""
+        for act in self.todo:
+            if act.get("window"):
+                self.pending.append(act)
+            elif self.newest:
+                self.act(act, self.newest)
+        self.todo = []
         self.expire(upto)
-        self.pending = pending
-        self.newest = prev
 
     def record(self, ev, at, **fields):
         self.events.append(dict(fields, ev=ev, at=at))

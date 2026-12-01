@@ -336,7 +336,9 @@ Tests: `cargo test --workspace`.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`, `dips`, `history`, `visit`): what left each house between its last two
   scans, stackable goods selling at different prices on the two faction houses, the dips
-  to buy, one item's floors and buyers.
+  to buy, one item's floors and buyers. `python -I tools/backtest.py RULE.py` runs an agent's
+  own trading code scan by scan on `paper.py`'s Fund (`step`), so a backtest settles as a
+  replay's paper fund does.
   Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
   loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
   fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;

@@ -64,6 +64,11 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
   scans record them), to a file (it prints the path and the columns): its floor now
   and over 48 h and 7 days, units listed, buyers a day and their gold at the floor, days of
   buyers listed, the second price level. Read it with your own code.
+- **Testing a rule of your own:** `python -I tools/backtest.py RULE.py [--from "MM-DD HH:MM"]`
+  runs your code at each archived scan with only the scans up to it, and does its plans,
+  buys, posts and cancels by the fund's own rules (a buy fits a plan, a post is refused under
+  a cheaper listing, deposits, the cut), its sales settled by the later scans counted two ways,
+  as a replay's paper fund is; the tool's docstring is its whole interface.
 - **The backtested dip screen:** `python -I tools/market.py dips Horde`, from the
   archived scans: every item passing the dip rule below, with everything listed under its
   line (units, cost, and in days of buyers), its gain at the median after the cut, and
