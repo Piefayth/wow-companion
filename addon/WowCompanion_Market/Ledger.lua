@@ -144,6 +144,14 @@ end
 -- newest `closed` closed ones (default 5).
 -- o = { name = fn(id), money = fn(copper), now = time, cut = 0.05, gold = copper or nil,
 --       scanAt = the newest scan's time or nil, closed = n }
+-- A position's gold in for what it sold (the invoices paid, and sales still in the mail
+-- at their price after the cut), what those units cost, and its deposits.
+local function earned(f, cut)
+	local unpaid = math.max(0, f.sold - f.paid)
+	local gotIn = f.paidMoney + (f.seen > 0 and f.proceeds * (1 - cut) * unpaid / f.seen or 0)
+	return gotIn, f.cost * f.sold / math.max(1, f.bought), f.deposits
+end
+
 function L.Text(list, o)
 	local name, money, now, cut = o.name, o.money, o.now, o.cut or 0.05
 	local function when(t) return t and date("%m-%d %H:%M", t) or "?" end
@@ -180,6 +188,20 @@ function L.Text(list, o)
 		local fund = o.gold + atCost
 		out[#out + 1] = ("Never in a position since the record began (%s): %s of the fund's %s (%.0f%%); the most held at once %s.")
 			:format(when(list[1].at), money(math.max(0, fund - most)), money(fund), 100 * math.max(0, fund - most) / fund, money(most))
+	end
+	-- every position's gold summed: what sold, what it cost, the deposits, what is unsold
+	local units, sold, gotIn, soldCost, deposits, unsold, unsoldCost = 0, 0, 0, 0, 0, 0, 0
+	for _, p in ipairs(all) do
+		local f = p.facts
+		local g, c, d = earned(f, cut)
+		units, sold, gotIn, soldCost, deposits = units + f.bought, sold + f.sold, gotIn + g, soldCost + c, deposits + d
+		unsold, unsoldCost = unsold + f.listed + f.held, unsoldCost + f.cost * (f.listed + f.held) / math.max(1, f.bought)
+	end
+	if units > 0 then
+		local net = gotIn - soldCost - deposits
+		out[#out + 1] = ("Every position: %d units bought; %d sold for %s after the cut, against %s they cost; deposits %s; net of what sold %s%s; %d unsold, %s at cost.")
+			:format(units, sold, money(gotIn), money(soldCost), money(deposits), net < 0 and "-" or "+", money(math.abs(net)),
+				unsold, money(unsoldCost))
 	end
 	if #shown == 0 then
 		out[#out + 1] = "No positions: none planned yet (WC.Trade.Plan)."
@@ -230,10 +252,8 @@ function L.Text(list, o)
 		-- what the gold earned for the time it was tied up: sold units' net (after the cut,
 		-- less what they cost and every deposit) over the cost held, per day held
 		if f.firstBuy and f.cost > 0 then
-			-- gold in: the invoices paid, and sales still in the mail at their price after the cut
-			local unpaid = math.max(0, f.sold - f.paid)
-			local unpaidMoney = f.seen > 0 and f.proceeds * (1 - cut) * unpaid / f.seen or 0
-			local net = f.paidMoney + unpaidMoney - f.cost * f.sold / math.max(1, f.bought) - f.deposits
+			local gotIn, soldCost, deposits = earned(f, cut)
+			local net = gotIn - soldCost - deposits
 			local days = math.max(1 / 24, ((p.closed or now) - f.firstBuy) / 86400)
 			out[#out + 1] = ("  so far: net %s%s over %.0f h held, %.1f%% of its cost a day"):format(net < 0 and "-" or "+",
 				money(math.abs(net)), days * 24, 100 * net / f.cost / days)
