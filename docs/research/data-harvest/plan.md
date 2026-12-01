@@ -25,7 +25,10 @@ measured. Nothing here is built; nothing existing was edited.
 3. **The client tables cover items, spells, recipes, talents, factions, maps and flight
    routes; nothing about creatures, world objects or quests** (`Creature` 189 rows,
    `GameObjects` 1,526 decor rows, `QuestV2` IDs only: `fields.md`) [M]. Classic's server data
-   cannot stand in (`tools/farm.py calibrate`) [M].
+   cannot stand in (`tools/farm.py calibrate`) [M]. **So what creatures and objects exist is
+   unknown until someone stands near them**: the cache files hold only what this client has
+   met. **The ground is known**: the map tables list every map, zone and subzone with its
+   bounds [D; which tables hold the bounds is m13].
 4. **The addon API on Forever** (`fields.md`, the constraints table): no combat log; kills from
    `PARTY_KILL` [M]; loot per source GUID [M][Q]; object IDs only from loot, `npc` and
    `questnpc` GUIDs [Q]; unit identity hidden in instances [Q]; only the player's own position;
@@ -73,8 +76,12 @@ measured. Nothing here is built; nothing existing was edited.
   what became of a corpse. Everything else (rates, places seen, quest givers, restock) is
   derived offline. Questie-Epoch's in-game rules polluted its database; Polestar could fix its
   `tapped` rule only because it had kept the events (`addons.md`, Parts B and D).
-- **The checklist is the store's weakest facts that a player can fix here and now**, generated
-  as a data file, filtered in game by who the character is and where they stand.
+- **The checklist starts from the ground, not the things on it.** The server sends a client
+  every creature and object within some radius of the character [I: m10], so ground walked is
+  ground seen; ground nobody has walked is where the unknown things are. Its first tasks are
+  cells of the map nobody has covered; a thing seen there becomes a fact, and its weak facts
+  (kills, visits) become tasks in turn. All of it is generated as a data file, filtered in game
+  by who the character is and where they stand.
 
 Working names in this document: "the collector", "the checklist". Their real names, and whether
 they sit in the Simple Controller suite, are the player's to give.
@@ -121,6 +128,7 @@ precision Wowhead publishes; nothing gives the unit's own position).
 | `corpse` | once per kill, when known | `CanLootUnit(guid)`, `UnitIsTapDenied` | npc ID, result: `lootable`, `empty`, `tagged`, `unknown` | [M] `Loot.lua:281-343`; [C] Drop Tables |
 | `loot` | `LOOT_READY`, else `LOOT_OPENED`; one line per source GUID | `GetLootSourceInfo`, `GetLootSlotType/Link`, `IsFishingLoot`, the cast before it | window kind (`kill`, `skin`, `herb`, `mine`, `pick`, `fish`, `open`, `item`, `disenchant`), source kind and ID, items `id:count`, copper, P, harvest rank, the item objectives open in the quest log (IDs), group size | [M] `Loot.lua:347-424`; [Q] |
 | `container` | a bag item opened that pays with no window | slot lock, coin and bag changes | item ID, items, copper, `mixed` when several opened at once | [M] `Loot.lua:426-520` |
+| `cell` | the player enters a map cell (the grid of §6.1), once per cell per session | the player's position | uiMapID, cell, time of day on the server, phase if the API names one [I] | [M] position |
 | `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction`, `UnitHealthMax` when plain and the unit is out of a fight | npc ID, level, classification, reaction, health, P | [D]; health [I] |
 | `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `modules/VendorLog.lua`; [Q] rows arrive late |
 | `trainer` | `TRAINER_SHOW` | `GetTrainerService*`, filter state | npc ID, P, filters, per row: spell or skill line, cost, level and skill need, state (available, unavailable, known) | [M] `modules/TrainerLog.lua`; [Q] known rows are wrong, so the pipeline ignores them |
@@ -221,6 +229,7 @@ Kinds of fact and what evidence means for each:
 | Attribute | level range, classification, reaction per faction, health per level | values with counts | few sightings; values disagree; one faction's observers only |
 | Place | where a creature, node, NPC stands | points with their kind (loot, dialog, kill) and counts | few points; no dialog-range point |
 | Bound | respawn "back by", vendor restock | lower and upper bounds | one sample |
+| Coverage | a map cell walked | walks, with builds, installs and server hours | never walked; walked in one build only; walked only by day or only by night |
 
 ### 5.2 Rules that need the player's approval
 
@@ -258,15 +267,29 @@ Polestar stays an integration that is called, never copied, in the addons.
 `Tasks.lua` is printed by the pipeline from the facts and delivered by the reader into a
 load-on-demand data addon (loaded when the checklist opens; Polestar's Codex pattern). It ships
 a snapshot with each release for players without the reader. A task is one weak fact turned
-around:
+around.
+
+**The ground comes first.** Creatures and objects are not in the client's tables, so no list
+can name what is still unseen; the map tables do name every piece of ground. Each map is cut
+into square cells whose side is the radius in which the server sends a client what stands
+there (m10: measured, not chosen), so walking through a cell sees all of it. A cell nobody has
+walked is the checklist's first kind of task; walking it puts whatever stands there into the
+cache and the journal, and that thing's own weak facts become the next tasks. The ground is
+finite: this part of the list can be finished.
 
 | Task kind | From which weakness | Done when (counted live from the collector) |
 |---|---|---|
+| Walk | a cell never walked, or walked in an older build only | a `cell` line for it |
+| Enter | a dungeon or raid nobody has recorded inside | a `cell` line inside its map |
 | Sample | a rate whose source has few resolved trials: kill and loot X, skin X, mine or pick node Y, fish in zone Z, open container C, disenchant an item of bucket B, pick X's pocket | the collector has written the missing number of `corpse`/`loot` lines for it |
-| Visit | a vendor, trainer, quest giver or service that is unseen, seen by one install, stale, or disputed | one complete snapshot written |
-| Find | a thing known only by its definition (cache) or by an import's lead, with no measured place | one `unit`, `loot` or dialog line for it |
+| Visit | a vendor, trainer, quest giver or service that is seen but never opened, opened by one install, stale, or disputed | one complete snapshot written |
 | Other side | a reaction or quest offer seen by one faction only | a line from a character of the other faction |
-| Return | a limited-stock row or a named creature with one bound | a second reading |
+| Return | a cell walked only by day or only by night; a limited-stock row or a named creature with one bound | a second reading at the other time |
+
+What walking cannot find, and the list says so rather than pretending: things that appear only
+at times nobody has walked a cell (rare spawns, events: Return covers day and night, not the
+rest), ground behind a phase a character has not unlocked (a quest changes what a cell shows),
+and anything no cell walked so far has hinted at.
 
 Rules (for approval, as §5.2):
 
@@ -312,6 +335,7 @@ longer weak. There is no hand-written task, no quest-like reward, no tutorial.
 | An object that is clicked and gives no loot or dialog | name only, no ID | [Q]; it reaches the store only through the object cache, by name |
 | A vendor's or NPC's faction template; quest conditions; loot groups | not exposed | reaction per observer faction and refusals are the reachable shadows |
 | Trainer lists for classes nobody plays with the addon | needs that class | a task for that class (T4) |
+| What exists on ground nobody has walked | unknowable until walked | creatures and objects are not in the client's tables; the Walk tasks of §6.1 are the answer |
 | Hotfixes inside one build | invisible to C4 | only disagreement over time (C5) shows them; a `since` date per fact is then set by hand, as Drop Tables does |
 | Tampered uploads | not preventable on the client | SavedVariables are plain files; defence is C2, C3, C5 and nothing stronger until there are many contributors |
 
@@ -359,9 +383,14 @@ restarted except new addon folders (once, at stages 2 and 7).
 | m7 | Can the three WDB files be parsed for build 71139, and does a hyperlink lookup by ID add a row to them? | parse on the PC; look up ten unmet IDs, log out, parse again |
 | m8 | XP and reputation deltas around a single kill and a turn-in: exact? | compare with the chat line once, by eye |
 | m9 | Which API gives the subzone as an ID (for fishing)? | read Blizzard's callers first |
+| m10 | The radius in which the server sends a client what stands there (the cell size) | walk straight at a lone NPC: the player's position when its nameplate appears and when its dialog opens give the distance; the cache files' new rows after a walk through unvisited ground say whether objects arrive at the same range |
+| m11 | Does `NAME_PLATE_UNIT_ADDED` give a plain GUID out of a fight, for friendly and hostile units, and how far does it reach at the player's own nameplate setting (read, never changed)? | count plain and secret GUIDs over a walk |
+| m12 | Do the cache files grow while playing or only at logout? | their sizes before and after a walk, then after a logout |
+| m13 | Which map tables hold every map's and zone's bounds, for the grid? | `tools/gamedata.py table`, and Blizzard's callers |
 
 **1. The collector's core, from `WowCompanion_Loot`.** New standalone addon: journal, session
-header, the privacy boundary, `kill`, `corpse`, `loot`, `container`; the pure model and its
+header, the privacy boundary, `cell` (so coverage accrues from the first day), `kill`, `corpse`,
+`loot`, `container`; the pure model and its
 tests. `WowCompanion_Loot` then **stops reading the game's events** and is fed by the
 collector (below). `tools/harvest.py` reads the journal from SavedVariables and prints this
 player's rates with intervals; compare them against `farm.py`'s for the same creatures as the
@@ -376,15 +405,16 @@ converted once into observations with their own dates, and their readers moved
 (`agent/profession-plans.md:32-41`, `agent/gear.md:29`, `addon/WowCompanion_Errands/Errands.lua:303`)
 to the store: agents through `tools/harvest.py`, in-game code through the generated data file.
 
-**4. The cache reader** (if Q1 is yes): definitions per build; a throttled lookup sweep by ID
-on this one machine fills names and quest templates for everything, visited or not.
+**4. The cache reader** (the player's yes, 2026-12-01): definitions per build. Items and
+quests can be asked for by ID, so a throttled sweep on this one machine may fill them whether
+visited or not (m7 says whether it adds rows); creatures and objects come only by walking.
 
 **5. Facts with evidence, and the per-thing JSON.** Rules C1-C10 as approved; imports as
 leads; a report of where our measured rates disagree with others' figures (the first finding
 the store pays back).
 
-**6. The checklist.** `Tasks.lua`, the window, live progress. From here the player's own play
-is steered by the store's gaps.
+**6. The checklist.** `Tasks.lua`, the window, live progress; the grid from m10 and m13, the
+Walk tasks first. From here the player's own play is steered by the store's gaps.
 
 **7. A second contributor.** The reader as its own program; the endpoint (Q3); C3 and C5
 start to mean something.
