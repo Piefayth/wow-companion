@@ -40,8 +40,13 @@ HOME = os.path.join(os.environ["LOCALAPPDATA"], "wow-companion")
 
 
 def horde_scans():
-    import market
-    return sorted(s["taken"] for s in market.scans().values() if s["house"] == "Horde")
+    """The Horde scans' times, read in a process of its own: the archive read whole is about
+    2 GB, which this process would otherwise hold for the hours the replay runs (six
+    replays at once ran the PC out of memory, 2026-11-30)."""
+    out = subprocess.check_output([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import market; "
+                                   "print(*sorted(s['taken'] for s in market.scans().values() if s['house'] == 'Horde'))",
+                                   os.path.join(ROOT, "tools")], text=True)
+    return [int(t) for t in out.split()]
 
 
 def main(argv):
