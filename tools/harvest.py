@@ -283,13 +283,17 @@ def print_measure(recs):
             plates[(rec["npc"], rec["map"])].append((rec["x"], rec["y"]))
         elif rec["kind"] == "dialog" and rec["src"] == "npc" and rec["x"] is not None:
             dialogs[(rec["id"], rec["map"])].append((rec["x"], rec["y"]))
-    print("m10 a creature's nameplate first shown, against where its dialog opened (thousandths of the map;")
-    print("    the map's size in yards, m13, turns them into a distance; only a creature standing alone counts):")
+    print("m10 a creature's nameplate first shown, against where its dialog opened (in yards, by the map's")
+    print("    size, m13; only a creature standing alone counts):")
     pairs = sorted(set(plates) & set(dialogs))
+    size = map_yards() if pairs else {}
     for npc, where in pairs:
         dx, dy = dialogs[(npc, where)][0]
-        print("      npc %d map %d: dialog at %d,%d; plates first shown %s away" % (
-            npc, where, dx, dy, ", ".join("%.1f" % math.hypot(x - dx, y - dy) for x, y in plates[(npc, where)])))
+        w, h = size.get(where, (None, None))
+        away = ", ".join("%.0f yd" % math.hypot((x - dx) * w / 1000, (y - dy) * h / 1000) if w else
+                         "%.1f thousandths" % math.hypot(x - dx, y - dy) for x, y in plates[(npc, where)])
+        print("      npc %d map %d: dialog at %d,%d; plates first shown %s away%s" % (
+            npc, where, dx, dy, away, "" if w else " (the map's size is not in UiMapAssignment)"))
     if not pairs:
         print("      no creature with both yet")
     print("m11 nameplates (fight . who . reaction . GUID): " + group("m11."))
@@ -299,6 +303,23 @@ def print_measure(recs):
     print("read sites (reads, hidden by the game):")
     for key in sorted(k for k in total if not k.endswith("!") and not k.startswith(("m1.", "m4.", "m11."))):
         print("      %-18s %8d %8d" % (key, total[key], total[key + "!"]))
+
+
+def map_yards():
+    """{uiMapID: (width, height) in yards} for each map drawn whole from one world region
+    (UiMapAssignment, UiMin 0,0 to UiMax 1,1: every zone, city and battleground of
+    Forever's; Azeroth is drawn from two). The map's x runs along world Y (Region_1 to
+    Region_4), its y along world X (Region_0 to Region_3)."""
+    import gamedata
+    rows = gamedata.by(gamedata.table("UiMapAssignment"), "UiMapID")
+    out = {}
+    for ui, assigned in rows.items():
+        a = assigned[0]
+        whole = [float(a[k]) for k in ("UiMin_0", "UiMin_1", "UiMax_0", "UiMax_1")] == [0, 0, 1, 1]
+        if len(assigned) == 1 and whole:
+            r = [float(a["Region_%d" % i]) for i in range(6)]
+            out[int(ui)] = (r[4] - r[1], r[3] - r[0])
+    return out
 
 
 def print_path(recs):

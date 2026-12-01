@@ -263,7 +263,8 @@ extras a player may use, never required (the player, 2026-11-11).
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
     `Containers`, `Units`, `Quests`, `Path`), `Settings.lua` (Record, on once installed). Read on
-    the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path).
+    the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path); the client's
+    WDB caches (every creature, object and quest it was sent, by ID) by `python -I tools/wdb.py`.
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step

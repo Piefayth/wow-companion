@@ -396,6 +396,47 @@ restarted except new addon folders (once, at stages 2 and 7).
 | m12 | Do the cache files grow while playing or only at logout? | their sizes before and after a walk, then after a logout |
 | m13 | Which map tables hold every map's and zone's bounds, for the grid? | `tools/gamedata.py table`, and Blizzard's callers |
 
+Measured on the PC, 2026-12-01 (build 71139):
+- **m13: `UiMapAssignment` holds the bounds.** Each row: `UiMin`/`UiMax` (the part of the map
+  drawn, 0..1) and `Region_0..5` (world min x, y, z, then max x, y, z, in yards); the map's x
+  runs along world Y (`Region_1`..`Region_4`), its y along world X. Forever has 60 UiMaps in
+  61 assignment rows: every zone, city and battleground drawn whole from one region (Moonglade
+  2308 by 1540 yards, Felwood 5750 by 3833, Orgrimmar 1403 by 935), the two continents, and
+  Azeroth from two. Its own lands are in it (Mount Hyjal 2482, Zephras Isle 2521 and 2665,
+  Darkspear Islands 2524, Riverglades 2548, Shen'dralas 2652). **No dungeon or cave has a
+  UiMap**: their ground has no bounds in the tables, so the grid covers the outdoor maps and
+  an instance is a task by name. `harvest.py measure` turns m10 into yards with it.
+- **m10 (one sample, not yet the radius):** npc 12740 in Moonglade, its nameplate first added
+  32 yards from where its dialog opened, 5 s before. The player's settings show no friendly
+  NPC plates (`nameplateShowFriendlyNpcs` 0) and cap plates at 45 yards, so this plate may
+  have come from the soft target, not the server's send range; a hostile creature walked
+  at from afar is the clean sample.
+- **m12: the WDB files are written when the game closes, not while it runs.** With the game
+  running since 14:48 and played through 16:50, every `Cache\WDB\enUS\*.wdb` still had its
+  14:48 time and size (creature 436,091 bytes, gameobject 33,344, quest 201,649, pagetext
+  6,588, npc and petition 32, empty); the `ADB` hotfix caches (`DBCache.bin<pid>.tmp`, 9.5 MB)
+  are written during play. A logout before and after a walk is still to be compared.
+- **m7: the WDB files parse** (`python -I tools/wdb.py`): a 24-byte header (magic, build 71139,
+  locale, a size, version: 4 creatures and objects, 12 quests), then (ID, length, payload)
+  records ending in ID 0. This install's: 3,108 creatures, 176 gameobjects, 177 quests, 17
+  pages. A gameobject's payload begins type, display ID, name; a creature's is bit-packed
+  and not read yet. Every creature and object the client has kept from the server is listed by
+  ID, across this install's characters: ground already walked. Whether a hyperlink
+  lookup adds a row needs the game (look ten IDs up, log out, read again).
+- **m9: the subzone as an ID** is `C_MapExplorationInfo.GetExploredAreaIDsAtPosition(uiMapID,
+  position)`: AreaTable IDs at a map position, explored ones only (Blizzard's own use,
+  `MapUtil.FindBestAreaNameAtMouse`, then names them with `C_Map.GetAreaInfo`); where the
+  character stands is explored by standing there. `GetSubZoneText` gives only the name, and
+  a name is no key: AreaTable (1,404 areas) has 28 names used twice under one parent. Not
+  yet called in game.
+- **m3: a GUID is `Kind-0-server-map-zone-ID-spawn`** (`Creature-0-25458-1-2068005-9464-62C3EBF190`:
+  server 25458, map 1 Kalimdor, zone 2068005, npc 9464, spawn 62C3EBF190; Harvest's `Parse`
+  takes only the kind and the ID). The server and zone parts are not one per zone: two
+  objects of 164798 opened 16 s apart, about 8 yards apart in Feralas carried server 35964 zone
+  3678593 and server 38611 zone 6539192. Whether one creature's spawn part survives a reload
+  or a relog needs one named NPC's GUID logged across both in game; the journal keeps no
+  GUID (only Harvest's in-session `live` table holds them).
+
 **1. The collector's core, from `WowCompanion_Loot`.** New standalone addon: journal, session
 header, the privacy boundary, `cell` (so coverage accrues from the first day), `kill`, `corpse`,
 `loot`, `container`; the pure model and its
