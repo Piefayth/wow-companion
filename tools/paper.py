@@ -35,9 +35,11 @@ What sold is read from the scans, which see departures, not buyers, so a lot's s
 counted two ways, each from the units that left the house between two scans in its life
 (a lot whose life holds no two scans sells nothing):
   low   buyers took the cheapest first, and only units that left with time to spare
-        (not expiry), less reposts (market.buyers' rule), and with no cheaper unit left
-        standing; the lot sells what is left of them after every unit listed at or under
-        its price, others' new listings included: last in line at its price
+        (not expiry), less reposts (market.buyers' rule), with no cheaper unit left
+        standing, and less the units the fund itself bought from the house (their real
+        buyers may not have paid the fund's price); the lot sells what is left of them
+        after every unit listed at or under its price, others' new listings included:
+        last in line at its price
   high  every unit that left the house counts as bought, expiry too; the lot sells what
         is left after the units listed under its price: first in line at its price
 The fund lives by the low count (its gold, what it holds); `value --fills high` settles
@@ -278,6 +280,11 @@ class Fund:
         for item, lots in by_item.items():
             wanted = demand(a, b, item, self.fills)
             taken = self.bought_at[a["taken"]][item]
+            if self.fills == "low":
+                # units the fund bought from scan a that left the house were bought by someone
+                # in the real market; whether that buyer would have paid the fund's price
+                # instead is not in the scans
+                wanted = max(0, wanted - taken)
             ours = 0
             for each, auction, lot in sorted(lots, key=lambda x: x[0]):
                 if self.fills == "low":
@@ -379,7 +386,9 @@ def main(argv):
         return
     if a.cmd == "value":
         fund = Fund(paper, now, a.fills)
-        print(f"{fund.value()} c ({market.gold_text(fund.value())}) by the {a.fills} count; started at {market.gold_text(paper.get('start', START))}")
+        print(f"{fund.value()} c ({market.gold_text(fund.value())}) by the {a.fills} count: {market.gold_text(fund.gold)} "
+              f"gold and {market.gold_text(fund.value() - fund.gold)} held or listed, at the floor less the cut; "
+              f"started at {market.gold_text(paper.get('start', START))}")
         return
     if a.cmd == "look":
         newest = horde()[-1]
