@@ -8,8 +8,11 @@
 -- WowCompanionMarketDB.scans: the last KEEP per house, oldest first, each
 --   { id = "<house>@<time>", house, taken, n listings, bands = { [band] =
 --     its fewest seconds left, 0 to 3 }, items = { [itemID] =
---     "count,buyout,band;..." } }
---     (a listing's band is one above the bands table's: 1 short .. 4 very long)
+--     "count,buyout,band[,suffix];..." } }
+--     (a listing's band is one above the bands table's: 1 short .. 4 very long;
+--     suffix: a weapon's or armour's random suffix from its link, "of the Bear",
+--     which share one item ID; absent when it has none or the link was not loaded,
+--     those counted in `unlinked`)
 -- The PC copies each new one for good (src/market.rs, %LOCALAPPDATA%\
 -- wow-companion\market), so the game keeps only enough for one comparison.
 --
@@ -198,6 +201,17 @@ local function read(scan, from, total)
 			local band = C_AuctionHouse.GetReplicateItemTimeLeft(i) or -1
 			-- %d is a 32-bit int in the game's format: a buyout over 214,748 g overflows it
 			local row = ("%d,%.0f,%d"):format(count or 0, buyout or 0, band)
+			local class = select(6, C_Item.GetItemInfoInstant(itemID))
+			if class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor then
+				local link = C_AuctionHouse.GetReplicateItemLink(i)
+				-- item:id:enchant:gem1:gem2:gem3:gem4:suffix:...
+				local suffix = link and link:match("item:%-?%d+:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:(%-?%d+)")
+				if not link then
+					scan.unlinked = (scan.unlinked or 0) + 1
+				elseif suffix and suffix ~= "0" then
+					row = row .. "," .. suffix
+				end
+			end
 			items[itemID] = items[itemID] and (items[itemID] .. ";" .. row) or row
 			scan.n = scan.n + 1
 		end
