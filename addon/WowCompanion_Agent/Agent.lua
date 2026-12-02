@@ -40,12 +40,10 @@ local function logFrame()
 	return logWindow
 end
 
-local function toast(...) return WC.Board.toast(...) end
 local toastBoard = WC.Perf.Wrap("Agent board", function(...) return WC.Board.toastBoard(...) end)
 -- a UI panel, so the window joins the controller's focus cycle (WC.ShowPanel;
 -- in a fight only minus opens it, WindowKeys.lua)
 local function reveal(frame)
-	toast(nil)
 	toastBoard(nil)
 	WC.ShowPanel(frame)
 end

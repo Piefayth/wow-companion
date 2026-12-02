@@ -217,15 +217,15 @@ plainButton("WCConvMore", function()
 	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
 	list[#list + 1] = { "Clear chat", function()
 		WC.Companion.clear(slot)
-		WC.Board.toast(("|cffffd100%s|r  chat cleared"):format(name), 0.8, 0.8, 0.8, 5)
+		WC.Say(("%s: chat cleared"):format(name))
 	end }
 	list[#list + 1] = { "Compact", function()
 		WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
-		WC.Board.toast(("|cffffd100%s|r  compacts: its answer says the new size"):format(name), 0.8, 0.8, 0.8, 8)
+		WC.Say(("%s compacts: its answer says the new size"):format(name))
 	end }
 	list[#list + 1] = { "Start over", function()
 		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
-		WC.Board.toast(("|cffffd100%s|r  starts over: chat cleared, the conversation forgotten"):format(name), 0.8, 0.8, 0.8, 8)
+		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
 	end }
 	follow()
 	show(list, frame.chatWell)

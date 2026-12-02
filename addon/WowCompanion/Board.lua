@@ -1,21 +1,16 @@
--- The board (Core): a notice, and rows of what is going on, at the top left;
--- and the problems, in chat.
---   WC.Board.toast(text, r, g, b, hold)     a notice; nil text hides it
+-- The board (Core): rows of what the agents are doing, at the top left; and
+-- every notice and problem of ours, as lines in the game's chat frame.
 --   WC.Board.toastBoard(rows, hint)         rows { { label, state, detail, r, g, b } };
 --                                           nil hides them
 --   WC.Board.Post(slot, text, opts)         a line for the player: the agents' rows
 --                                           when WowCompanion_Agent set a poster, else a notice
---   WC.Problem(text)                        a problem: a line in chat, the Problems list
+--   WC.Say(text)                            a notice: a line in chat
+--   WC.Problem(text)                        a problem: a line in chat, once a session, the Problems list
 
-
--- A one-line notice at the top of the screen, instead of opening the window:
--- the window only opens when the player asks for it.
--- It cannot take the mouse or the gamepad focus, so it never gets in the way,
--- and it shows in combat too.
--- two frames, one job each: a notice (`toast`, held a few seconds) and the agents'
--- board (`toastBoard`, redrawn while any conversation shows a row); the notice sits
--- under the board when both show, so a redraw never wipes a notice
-local noticeFrame, noticeTimer, boardFrame
+-- The agents' board at the top of the screen, instead of opening the window: the
+-- window only opens when the player asks for it. It cannot take the mouse or the
+-- gamepad focus, so it never gets in the way, and it shows in combat too.
+local boardFrame
 -- Styled like the game's own tooltips: tooltip background and border, a gold
 -- title over a thin divider, then one aligned row per conversation with the
 -- ready-check mark for its state. A plain notice is one wrapped string instead.
@@ -145,45 +140,11 @@ local function boardMode(frame, on)
 	end
 end
 
--- the notice under the board when the board is up, else where the board would be
-local function placeNotice()
-	if boardFrame and boardFrame:IsShown() then
-		noticeFrame:ClearAllPoints()
-		noticeFrame:SetPoint("TOPLEFT", boardFrame, "BOTTOMLEFT", 0, -4)
-		noticeFrame:SetWidth(TOAST_W)
-	else
-		placeToast(noticeFrame)
-	end
-end
-
-local function toast(text, r, g, b, hold)
-	if not text then
-		if noticeFrame then noticeFrame:Hide() end
-		return
-	end
-	noticeFrame = noticeFrame or buildToast()
-	placeNotice()
-	boardMode(noticeFrame, false)
-	noticeFrame.text:SetText(text)
-	local rows = select(2, text:gsub("\n", "")) + 1
-	noticeFrame:SetHeight(2 * PAD + rows * 15 + (rows - 1) * 3)
-	noticeFrame.text:SetTextColor(r or 1, g or 1, b or 1)
-	noticeFrame:Show()
-	if noticeTimer then noticeTimer:Cancel() end
-	noticeTimer = nil
-	if hold then
-		noticeTimer = C_Timer.NewTimer(hold, function() noticeFrame:Hide() end)
-	end
-end
-
 -- The agents at work: rows = { { label, state, detail, r, g, b }, ... }
 
 local function toastBoard(rows, hint)
 	if not rows then
-		if boardFrame and boardFrame:IsShown() then
-			boardFrame:Hide()
-			if noticeFrame and noticeFrame:IsShown() then placeNotice() end
-		end
+		if boardFrame and boardFrame:IsShown() then boardFrame:Hide() end
 		return
 	end
 	local toastFrame = boardFrame or buildToast()
@@ -218,23 +179,23 @@ local function toastBoard(rows, hint)
 	end
 	toastFrame:SetHeight(2 * PAD + header + math.min(#rows, fit) * ROW_H)
 	toastFrame:Show()
-	if noticeFrame and noticeFrame:IsShown() then placeNotice() end
 end
 
 
 WC.Board = WC.Board or {}
-WC.Board.toast = toast
 WC.Board.toastBoard = toastBoard
--- A notice that must be on screen (an offer, an errand done, the answer to a
--- press), on the toast. A problem is WC.Problem's.
-function WC.Say(text) toast(text, 0.9, 0.9, 0.9, 8) end
+-- Our lines in the game's chat frame, where players read an addon's messages
+-- (the player, 2026-12-02: no notice window of ours). The one place our code
+-- writes Blizzard's chat frame (docs/game-code-rules.md).
+local function chat(text, r, g, b)
+	DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Companion|r: " .. tostring(text), r, g, b)
+end
+-- A notice (an offer, an errand done, the answer to a press): a chat line.
+function WC.Say(text) chat(text, 0.9, 0.9, 0.9) end
 
 -- A problem the player should know of (a step that failed, a link not made):
--- one line in the game's chat frame, where players look for an addon's
--- errors, once per text a session, and kept newest first in the Problems list
--- (WC.Problems(), the Status tab), so a line scrolled past is not lost. The
--- one place our code writes Blizzard's chat frame (docs/game-code-rules.md:
--- an addon's line there is what opening chat in a fight then runs as).
+-- a chat line once per text a session, and kept newest first in the Problems
+-- list (WC.Problems(), the Status tab), so a line scrolled past is not lost.
 local PROBLEMS_KEPT = 30
 local told = {}
 function WC.Problem(text)
@@ -247,7 +208,7 @@ function WC.Problem(text)
 	while #list > PROBLEMS_KEPT do table.remove(list) end
 	if told[text] then return end
 	told[text] = true
-	DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Companion|r: " .. text, 1, 0.47, 0.47)
+	chat(text, 1, 0.47, 0.47)
 end
 -- { { at, text } }, newest first, kept through reloads
 function WC.Problems()
@@ -256,5 +217,5 @@ end
 -- poster(slot, text, opts): set by WowCompanion_Agent (its conversation rows)
 function WC.Board.Post(slot, text, opts)
 	if WC.Board.poster then return WC.Board.poster(slot, text, opts) end
-	if text then toast(text, 0.9, 0.9, 0.9, 10) end
+	if text then WC.Say(text) end
 end

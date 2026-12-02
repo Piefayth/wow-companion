@@ -18,7 +18,6 @@
 local BUTTON = "WowCompanionDo"
 local offers = {} -- [slot] = { label, macro, left }; saved at login (below)
 local remember = WC.Companion.remember
-local function toast(...) return WC.Board.toast(...) end
 local showOffer
 
 -- our button's look, hidden until the mouse needs it (a hidden button is still
@@ -76,8 +75,7 @@ offer = function(label, macro, slot, times)
 	-- L3 is the press with the controller; with the mouse, the button in the window
 	local l3 = WC.Mouse() and "" or WowCompanion_Glyph("PADLSTICK")
 	remember("claude", ("%s |cffffffff%s|r runs |cff9ad5ff%s|r"):format(l3, label, macro), nil, slot)
-	toast(("|cffffd100%s|r  offers %s |cffffffff%s|r")
-		:format(WC.Conversations.Label(slot), l3, label), 0.8, 0.8, 0.8, 30)
+	WC.Say(("%s offers %s |cffffffff%s|r"):format(WC.Conversations.Label(slot), l3, label))
 	return ("offering %q which runs %q, %s"):format(label, macro, bound)
 end
 

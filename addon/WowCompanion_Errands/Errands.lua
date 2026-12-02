@@ -572,7 +572,7 @@ function E.Aim(e)
 	local nav, p = WC.Use("nav"), E.Where(e)
 	if not (nav and nav.aim and p and nav.aim(p.map, p.x, p.y, e.text)) then return end
 	store().following, store().aimed = e.plan, e.id
-	WC.Board.toast("|cffffd100Arrow|r  " .. e.text, 0.9, 0.9, 0.9, 4)
+	WC.Say("Arrow: " .. e.text)
 	return true
 end
 -- the followed plan's next open step after the one just done, else its first open one
@@ -596,7 +596,7 @@ local function openStep(plan)
 end
 local function finish(e)
 	e.doneAt = time()
-	WC.Board.toast("|cffffd100Errand done|r  " .. e.text, 0.9, 0.9, 0.9, 6)
+	WC.Say("Errand done: " .. e.text)
 end
 local function sweep()
 	local changed, followed, aimedDone = false, nil, false

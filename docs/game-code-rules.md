@@ -134,11 +134,11 @@ refused, so circle is bound the same way (measured 2026-11-27).
   three: the controller UI, chat opened in a fight, an addon's line among the visible lines;
   when the line was written does not matter (Simple Controller: Bars' login notice did it).
   Any addon's line does it, and the player's other addons print there (Polestar,
-  GearQuest), so the chat frame holds addon lines whatever we do. So our lines there are
-  few and short, problems the player should know of, written by `WC.Problem` (Board.lua)
-  alone, once per text a session; `tools/luarules.py` allows `AddMessage` there only and
-  `print` nowhere. Notices that must be on screen are the toast's (`WC.Say`); Simple
-  Controller's are its own message frame's (`SimpleController.Say`).
+  GearQuest), so the chat frame holds addon lines whatever we do, and in practice it was
+  fine (the player, 2026-12-02): every notice and problem of ours is a chat line, through
+  `WC.Say` and `WC.Problem` (Board.lua) and Simple Controller's `SimpleController.Say`,
+  never a notice window of ours; `tools/luarules.py` allows `AddMessage` there only and
+  `print` nowhere.
 - **No frame is made with a parent once its window is built**: `CreateFrame` given a parent
   runs SmartNavigation's hook, which re-reads the window holding it, refused in a fight
   ("Interface action failed" nine at a time as a reply was drawn in the Companion window,

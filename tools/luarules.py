@@ -74,7 +74,7 @@ OPEN_BLIZZARD = ("ChatFrame_OpenChat|ChatFrameUtil%.OpenChat|ChatFrameUtil%.Acti
                  "ToggleGameMenu|ToggleWorldMap|ToggleQuestLog|ToggleCollectionsJournal").replace("%.", r"\.")
 ENGINE = "addon/WowCompanion/Engine.lua"
 # WC.Problem's file: the one place our code writes Blizzard's chat frame
-CHAT_WRITER = "addon/WowCompanion/Board.lua"
+CHAT_WRITERS = {"addon/WowCompanion/Board.lua", "addon/SimpleController/Core.lua"}
 UI_SOURCE = os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "AddOns")
 
 
@@ -177,8 +177,8 @@ def check(path, ours, locked):
         if click and click.group(1) in secure_buttons and re.search(r"RegisterForClicks\s*\(\s*[\"']AnyUp[\"']\s*\)", rawline):
             report(index, "error", "click-edge", "a secure action button on \"AnyUp\" alone: its macro never runs; register \"AnyDown\"")
         if not in_module and (re.search(r"(?<![\w.:])print\s*\(", line)
-                              or rel != CHAT_WRITER and re.search(r"\b(DEFAULT_CHAT_FRAME|SELECTED_CHAT_FRAME|ChatFrame\d+)\s*:\s*AddMessage\s*\(", line)):
-            report(index, "error", "chat-print", "writes Blizzard's chat frame outside WC.Problem: a problem is WC.Problem's, a notice WC.Say's")
+                              or rel not in CHAT_WRITERS and re.search(r"\b(DEFAULT_CHAT_FRAME|SELECTED_CHAT_FRAME|ChatFrame\d+)\s*:\s*AddMessage\s*\(", line)):
+            report(index, "error", "chat-print", "writes Blizzard's chat frame outside WC.Say/WC.Problem (Board.lua) and SimpleController.Say")
         if in_module and re.search(r"\b(SmartNavigation_MarkFrameFocusable|ShowUIPanel)\s*\(|UIPanelWindows\s*\[", line):
             report(index, "error", "module-window", "a controller-managed window in a module (modules run force-tainted)")
         m = re.search(r"\bhooksecurefunc\s*\(\s*(C_\w+)\s*,", line)

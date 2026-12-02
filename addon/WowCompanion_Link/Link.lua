@@ -210,11 +210,11 @@ function handlers.status(inbox)
 end
 
 -- With the agents off (dictation only), what would be a conversation line (a
--- clip that sent nothing, a reconnected headset, a crash) comes as a notice,
--- on the toast, as an answer to the press. With the agents on it is never sent.
+-- clip that sent nothing, a reconnected headset, a crash) comes as a notice, a
+-- chat line, as an answer to the press. With the agents on it is never sent.
 function handlers.notice(inbox)
 	local text = tostring(inbox.text or "")
-	WC.Board.toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10)
+	WC.Say("|cffff7777" .. text .. "|r")
 	return "notice shown"
 end
 
