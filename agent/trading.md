@@ -72,7 +72,7 @@ another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
   price, units and auctions, on all three houses. The scans' buyers above are guessed
   from listings without IDs; these are not. The raw store and its rules:
   `tools/auctions.py`'s docstring.
-- **The backtested dip screen:** `python -I tools/market.py dips [house]`, from the
+- **Dips under the median:** `python -I tools/market.py dips [house]`, from the
   archived scans: every item passing the dip rule (its floor well under its 48 h
   median, with enough units a day leaving at the floor; the numbers are in
   `market.py`), with everything listed under its line (units, cost, and in days of
