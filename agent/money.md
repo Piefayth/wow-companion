@@ -53,8 +53,9 @@ end
   scan's high is a spike, not a price. No proven sale means say so and do not
   count it as income.
 - Plan and value on the house the profile names. Cuts, lengths and deposits come
-  from the game or `WC.BagsEval`, never memory. A deposit returns on a sale and is
-  lost on expiry or cancel.
+  from the game or `WC.BagsEval`, never memory: a deposit is quoted live while the house
+  is open and kept in the trade record for every post (`trading.md`). A deposit returns
+  on a sale and is lost on expiry or cancel.
 
 ## Buying
 

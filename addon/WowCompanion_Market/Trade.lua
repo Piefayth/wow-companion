@@ -758,7 +758,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
 	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "OWNED_AUCTIONS_UPDATED",
-	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGOUT" }) do
+	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY" }) do
 	f:RegisterEvent(e)
 end
 f:SetScript("OnEvent", function(_, event, a, b)
@@ -771,9 +771,10 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		house, post, cancel = nil, nil, nil
 		wipe(skipped)
 		wipe(listed)
-	elseif event == "PLAYER_LOGOUT" then
-		-- each character's gold as it leaves (a reload too), for the fund's ledger read
-		-- from another character and on the PC (tools/market.py visit)
+	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
+		-- each character's gold at every change, for the fund's ledger read from another
+		-- character and on the PC (tools/market.py visit); GetMoney() at
+		-- PLAYER_LOGOUT answered 0 for every character (2026-12-02)
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()
 	elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then

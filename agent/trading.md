@@ -121,8 +121,12 @@ another, whatever its gold.
 
 - **A bought commodity comes by mail** (~13 s), never the bags: buy, mailbox, post.
 - A cancelled listing comes back by mail; its deposit is lost (cancel cost was 0).
-- **The deposit differs per item and length**: the house names it at posting, the
-  record keeps it. Score a post with that deposit, never a guess or another item's.
+- **The deposit differs per item and length, and is read, never inferred**: while the
+  house is open it quotes one live for any item, units and length
+  (`C_AuctionHouse.CalculateCommodityDeposit(itemID, length, units)`, or
+  `CalculateItemDeposit(itemLocation, length, units)` for an item that is not a
+  commodity), and every post through `WC.Trade` keeps the deposit charged in the trade
+  record (`posted ... deposit`). Score a post with those, never a guess or another item's.
 - Odd-copper and 1-copper unit prices post with no warning.
 - Not measured: which of equal prices sells first. Read it from the record's first
   sales; until then a relist at a price others share is said to compete with them.
