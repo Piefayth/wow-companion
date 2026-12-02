@@ -258,6 +258,16 @@ M.FIELDS = {
 	poi = { "map", "rows" },
 	recipes = { "line", "rank", "filtered", "rows" },
 }
+-- An older schema's fields where they differ from FIELDS (Journal.lua's SCHEMA says what
+-- each changed): the save keeps every chunk, and a reader takes each by its header's schema
+-- (none: 1). tools/harvest.py's BEFORE is the same table.
+local UNIT3 = { "via", "npc", "level", "class", "reaction", "map", "x", "y" }
+local VENDOR2 = { "npc", "map", "x", "y", "filtered", "hid", "rows" }
+M.BEFORE = {
+	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2 },
+	{ unit = UNIT3, vendor = VENDOR2 },
+	{ unit = UNIT3 },
+}
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
 	trainer = { "spell", "cost", "level", "rank", "state" },
