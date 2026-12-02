@@ -19,7 +19,7 @@
 -- Bus messages sent: TALK_DOWN and TALK_UP (the talk button's press and release), TALK_HOLD (the press outlasted a tap),
 -- JOB_MESSAGE(inbox) (a handled message that names a job or lists jobs: their
 -- states for whoever keeps them), LINK_STEP(step, ok, outcome) (a follow-up step
--- ran), LINK_FAILED(text), MAILBOX_JOBS(jobs), COMPANION_STATUS(inbox).
+-- ran), MAILBOX_JOBS(jobs), COMPANION_STATUS(inbox).
 
 local SLOTS_PREFIX = "WowCompanion"
 local SIGNALS = "Interface\\AddOns\\WowCompanion_Link\\Signals\\"
@@ -211,7 +211,7 @@ end
 
 -- With the agents off (dictation only), what would be a conversation line (a
 -- clip that sent nothing, a reconnected headset, a crash) comes as a notice,
--- shown as Link shows its own problems. With the agents on it is never sent.
+-- on the toast, as an answer to the press. With the agents on it is never sent.
 function handlers.notice(inbox)
 	local text = tostring(inbox.text or "")
 	WC.Board.toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10)
@@ -319,9 +319,7 @@ local function safely(label, fn, ...)
 		local key = label .. tostring(err)
 		if not reportedFailures[key] then
 			reportedFailures[key] = true
-			local text = ("%s failed: %s"):format(label, tostring(err))
-			WC.Board.toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10)
-			WC.Send("LINK_FAILED", text)
+			WC.Problem(("%s failed: %s"):format(label, tostring(err)))
 		end
 	end
 end
@@ -376,7 +374,7 @@ local function heartbeat(fresh)
 	every = fresh and EVERY or SLOW
 	if not fresh and was ~= SLOW then
 		channel.slowed = channel.slowed + 1
-		WC.Send("LINK_FAILED", "the heartbeat went stale, so the game may be holding sound files: checking for messages every 0.5 s until it is back")
+		WC.Problem("the heartbeat went stale, so the game may be holding sound files: checking for messages every 0.5 s until it is back")
 	end
 end
 

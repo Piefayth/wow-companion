@@ -16,7 +16,7 @@ end
 function WC.Tap.Fire()
 	for _, answer in ipairs(answers) do
 		local ok, mine = pcall(answer.fn)
-		if not ok then WC.Say("Companion button: " .. tostring(mine)) end
+		if not ok then WC.Problem("Companion button: " .. tostring(mine)) end
 		if ok and mine then return end
 	end
 	WC.SettingsPage.Toggle()

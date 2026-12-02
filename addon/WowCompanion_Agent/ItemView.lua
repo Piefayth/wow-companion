@@ -70,7 +70,7 @@ function WowCompanion_ShowItem(what)
 	if type(what) == "string" then
 		entry = { link = what }
 	elseif not SimpleControllerKeyboard then
-		WC.Companion.remember("error", "The links seen in chat are kept by Simple Controller: Keyboard, which is not loaded.")
+		WC.Problem("The links seen in chat are kept by Simple Controller: Keyboard, which is not loaded.")
 		return false
 	else
 		links = SimpleControllerKeyboard.Links("item")
@@ -78,7 +78,7 @@ function WowCompanion_ShowItem(what)
 		entry = links[index]
 	end
 	if not entry then
-		WC.Companion.remember("error", "No item link remembered yet: link one in chat, then ask again.")
+		WC.Problem("No item link remembered yet: link one in chat, then ask again.")
 		return false
 	end
 	viewer = viewer or buildViewer()

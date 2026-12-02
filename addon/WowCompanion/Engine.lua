@@ -124,7 +124,7 @@ do
 		owed[k] = fn
 	end
 	local function later(k, fn)
-		if InCombatLockdown() then return owe(k, fn) end
+		if fight() then return owe(k, fn) end
 		owed[k] = nil
 		local ok, err = pcall(fn)
 		if not ok then geterrorhandler()(err) end
@@ -155,15 +155,20 @@ do
 	function WC.RereadCursor(parent)
 		later(key("reread", parent), function() SmartNavigation:UpdateParent(parent) end)
 	end
-	-- A frame made while a window of ours may be open. CreateFrame with a parent makes
-	-- the cursor re-read that window (7 ms a row, measured 2026-11-23, and refused
-	-- in a fight), so the frame is parented after. deferred: one of a batch, whose
-	-- maker calls WC.RereadCursor once when the batch is done.
-	function WC.ChildFrame(kind, parent, deferred)
-		local frame = CreateFrame(kind)
+	-- Every frame made after its window was built. CreateFrame given a parent
+	-- runs SmartNavigation's hook on it, which re-reads the window holding that
+	-- parent (7 ms a row, measured 2026-11-23); in a fight that re-read is
+	-- refused, "Interface action failed" for each frame (a reply drawn in the
+	-- Companion window mid-fight, nine at a time, 2026-12-01). So the frame is
+	-- made with no parent, which runs nothing of Blizzard's, and parented after;
+	-- the re-read is WC.RereadCursor's, which waits out a fight. quiet: no
+	-- re-read (nothing in it for the cursor, or its maker re-reads once for a
+	-- batch). name and template as CreateFrame's.
+	function WC.ChildFrame(kind, parent, quiet, name, template)
+		local frame = CreateFrame(kind, name, nil, template)
 		frame:SetParent(parent)
 		frame:SetFrameLevel(parent:GetFrameLevel() + 1)
-		if not deferred then WC.RereadCursor(parent) end
+		if not quiet then WC.RereadCursor(parent) end
 		return frame
 	end
 	-- the controller's cursor skips frame (and its children)

@@ -126,8 +126,25 @@ refused, so circle is bound the same way (measured 2026-11-27).
   So never a frame from Blizzard's action-bar button templates (`ActionBarButtonTemplate` and
   what inherits it, the gamepad bars' too: each joins Blizzard's button lists, walked with
   plain `pairs`; the shoulder switch and casts were refused), never `EditMacro`/`SetMacroSpell`
-  at runtime (Blizzard's bars update inside the call), never a line in Blizzard's chat frame, never `hooksecurefunc` on the game's API (`C_AuctionHouse.*`: the server refused
+  at runtime (Blizzard's bars update inside the call), never `hooksecurefunc` on the game's API (`C_AuctionHouse.*`: the server refused
   our button's purchases for days, 2026-11-25; read its events).
+- **A line in Blizzard's chat frame belongs to the addon that wrote it** (2026-11-24): the
+  chat frame's visible lines hold its fields, so opening chat in a fight with the controller
+  UI ran the focus switch as that addon ("Interface action failed", in bursts). It took all
+  three: the controller UI, chat opened in a fight, an addon's line among the visible lines;
+  when the line was written does not matter (Simple Controller: Bars' login notice did it).
+  Any addon's line does it, and the player's other addons print there (Polestar,
+  GearQuest), so the chat frame holds addon lines whatever we do. So our lines there are
+  few and short, problems the player should know of, written by `WC.Problem` (Board.lua)
+  alone, once per text a session; `tools/luarules.py` allows `AddMessage` there only and
+  `print` nowhere. Notices that must be on screen are the toast's (`WC.Say`); Simple
+  Controller's are its own message frame's (`SimpleController.Say`).
+- **No frame is made with a parent once its window is built**: `CreateFrame` given a parent
+  runs SmartNavigation's hook, which re-reads the window holding it, refused in a fight
+  ("Interface action failed" nine at a time as a reply was drawn in the Companion window,
+  2026-12-01). A frame made later (a pool's next, a lazily made row) is `WC.ChildFrame`'s,
+  made with no parent and parented after; `python -I tools/test_window_frames.py` draws
+  every kind of line the transcript knows and fails on a parented frame.
   `PlaceAction` from our editor was measured clean (the slot event comes after the call).
   `python -I tools/taint_audit.py` before and after a change says which. **`docs/taint-model.md`
   is the whole model**: how taint spreads, and every thing measured safe or not.

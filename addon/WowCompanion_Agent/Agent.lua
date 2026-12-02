@@ -337,7 +337,7 @@ function handlers.log(inbox)
 	-- window opened by a plain Show never becomes a panel and the controller's
 	-- window toggle cannot reach it until it is closed and opened again
 	-- never opens the window: a reply's first line shows as a toast, errors in
-	-- red, and step results and code output only go in the log
+	-- red, and step results only go in the log
 	if not (logWindow and WC.PanelShown(logWindow)) then
 		local first = text:match("^%s*([^\n]+)") or ""
 		first = first:gsub("%*%*", ""):gsub("`", "")
@@ -517,7 +517,6 @@ bus:On("TALK_UP", function()
 	talking.slot, talking.on = nil, nil
 	renderPending()
 end)
-bus:On("LINK_FAILED", function(text) remember("error", text) end)
 -- every job's state, as each message that names one is handled, and the
 -- mailbox's at load: the model is the window's one truth of what runs
 bus:On("JOB_MESSAGE", function(inbox) if WC.Jobs then WC.Safely("jobs Apply", WC.Jobs.Apply, inbox) end end)
@@ -554,7 +553,7 @@ end)
 -- locals: a file that needs something here calls one of these.
 WC.Companion = {
 	LOG_KEEP = LOG_KEEP,
-	remember = remember,            -- a line in the conversation window
+	remember = remember,            -- a line in the conversation window (a problem is WC.Problem's)
 	window = logFrame,              -- the Companion window, built on first use
 	modules = effectiveModules,     -- every agent module, name -> code
 	-- the window if it has been built, else nil (never builds it)

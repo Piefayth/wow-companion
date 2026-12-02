@@ -52,8 +52,6 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 			pcall(scan, SmartNavigation, "SmartNavigation", 2)
 			WowCompanionAgentDB.blockedTaint = stamp .. " " .. (#found > 0 and table.concat(found, "; ") or "nothing tainted")
 		end
-		-- the window's log must never break this hook
-		pcall(remember, "probe", "interface action failed notice at " .. stamp)
 	end)
 end
 
@@ -107,10 +105,10 @@ local function refuse(name)
 	end
 end
 
-local function sandbox(output)
+-- run: its record (runCode), whose printed lines a print adds to, during the
+-- run and after it (from a slash command or an event the code set up)
+local function sandbox(run)
 	local env = {}
-	-- the conversation the code came from: a print after the run lands there
-	local whose = WC.Link.Current()
 	-- C functions that take or return a vector or a color look its mixin up in
 	-- the calling code's environment directly, so the proxy below is not
 	-- enough: "unable to find mixin or metatable (Vector2DMixin)". Put the
@@ -131,13 +129,7 @@ local function sandbox(output)
 						parts[#parts + 1] = tostring((select(i, ...)))
 					end
 					local text = table.concat(parts, " ")
-					-- after the run, from a slash command or an event the code set up:
-					-- nobody is collecting any more, so straight to its conversation
-					if output.done then
-						remember("probe", text, nil, whose)
-					else
-						output[#output + 1] = text
-					end
+					run.printed = run.printed == "" and text or run.printed .. "\n" .. text
 				end
 			end
 			if REFUSED[key] then
@@ -187,44 +179,36 @@ local function tellRead(code, text)
 	if id and strip and strip.Send then strip.Send("WCREQ " .. id .. "\n" .. text) end
 end
 
--- Run one chunk. Returns the outcome line. Everything lands in the window and in
--- WowCompanionAgentDB.runs, which reaches disk at the next reload -- the agent's way
--- of seeing what happened. No taint scan around it: one walked every global before
+-- Run one chunk. Returns the outcome line. What it printed and how it ended go to
+-- WowCompanionAgentDB.runs (the export's "code runs"), which reaches disk at the
+-- next reload -- the agent's way of seeing what happened; never the conversation,
+-- which is the player's. A live read hears its errors on its strip (tellRead).
+-- No taint scan around it: one walked every global before
 -- and after each run (~10 s at 0.5 ms a frame), runs waited on it, and in 20 kept
 -- results it flagged 3, all false (addons' own globals and slash commands); what
 -- shows real harm is the blocked-action record above, and tools/taint_audit.py on
 -- demand (2026-12-01).
 local function runCode(label, code)
-	local chunk, syntax = loadstring(code, "=" .. label)
-	if not chunk then
-		remember("probe", ("%s did not compile: %s"):format(label, tostring(syntax)))
-		tellRead(code, "LUA SYNTAX ERROR: " .. tostring(syntax))
-		return "syntax error: " .. tostring(syntax)
-	end
-	local output = {}
-	setfenv(chunk, sandbox(output))
-	local ok, outcome = (function(okay, ...)
-		return okay, okay and results(...) or tostring((...))
-	end)(pcall(chunk))
-	output.done = true
-	if not ok then tellRead(code, "LUA ERROR: " .. outcome) end
-	local line = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
-		or ("failed: " .. outcome)
-	for _, printed in ipairs(output) do
-		remember("probe", label .. ": " .. printed)
-	end
-	-- the window hears of a run only when it says something: a failure or a value
-	-- (prints are posted above); the run record keeps every run
-	if not ok or outcome ~= "" then
-		remember("probe", ("%s %s"):format(label, line))
-	end
+	local run = { at = time(), label = label, printed = "" }
 	WowCompanionAgentDB.runs = WowCompanionAgentDB.runs or {}
-	local run = { at = time(), label = label, outcome = line, printed = table.concat(output, "\n") }
 	table.insert(WowCompanionAgentDB.runs, run)
 	while #WowCompanionAgentDB.runs > 50 do
 		table.remove(WowCompanionAgentDB.runs, 1)
 	end
-	return line
+	local chunk, syntax = loadstring(code, "=" .. label)
+	if not chunk then
+		run.outcome = "did not compile: " .. tostring(syntax)
+		tellRead(code, "LUA SYNTAX ERROR: " .. tostring(syntax))
+		return "syntax error: " .. tostring(syntax)
+	end
+	setfenv(chunk, sandbox(run))
+	local ok, outcome = (function(okay, ...)
+		return okay, okay and results(...) or tostring((...))
+	end)(pcall(chunk))
+	if not ok then tellRead(code, "LUA ERROR: " .. outcome) end
+	run.outcome = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
+		or ("failed: " .. outcome)
+	return run.outcome
 end
 
 -- Agent code runs one chunk at a time; whatever must follow one (the rest of its

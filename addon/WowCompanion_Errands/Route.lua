@@ -231,7 +231,7 @@ asker:SetScript("OnUpdate", function()
 	end
 	asker:Hide()
 	local ok, err = pcall(finish)
-	if not ok then WC.Say("Routing failed: " .. tostring(err)) end
+	if not ok then WC.Problem("Routing failed: " .. tostring(err)) end
 end)
 
 function E.Route(plan, quiet)

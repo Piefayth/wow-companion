@@ -68,7 +68,7 @@ WC.Jobs = WC.Jobs or {}
 -- own common set
 local ICONS = { cancel = "common-icon-redx", now = "common-icon-forwardarrow" }
 local function icon(parent, kind, tip, onClick)
-	local b = WC.ChildFrame("Button", parent)
+	local b = WC.ChildFrame("Button", parent, true) -- ignored by the cursor (below)
 	b:SetSize(20, 20)
 	b:SetSize(16, 16)
 	b:SetNormalAtlas(ICONS[kind])
@@ -489,7 +489,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 				b:SetScript("OnClick", function() cancel(newest()) end)
 				window.cancelButton = b
 				-- the offer alone: an anchor where the button would stand
-				window.cancelEdge = CreateFrame("Frame", nil, window)
+				window.cancelEdge = WC.ChildFrame("Frame", window, true)
 				window.cancelEdge:SetSize(1, 1)
 				window.cancelEdge:SetPoint("RIGHT", window, "BOTTOMRIGHT", -18, WC.Window.FOOT_MID)
 			end

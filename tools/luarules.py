@@ -17,9 +17,9 @@ files (it never runs in the game) and reports each place a rule is broken:
   error  panel-event     firing the panel manager's or bags' events ourselves
   error  click-edge      a SecureActionButtonTemplate on "AnyUp" alone: the
                          wrapper runs and the macro does not ("AnyDown")
-  error  chat-print     print() or AddMessage on Blizzard's chat frame in an
-                         addon file: its fields written from our code, tainted
-                         (WC.Say instead; modules print into the sandbox)
+  error  chat-print     print() or AddMessage on Blizzard's chat frame outside
+                         WC.Problem (Board.lua), the one writer of our lines
+                         there (modules print into the sandbox's run record)
   error  module-window  a controller-managed window in modules/ (modules run
                          force-tainted; such windows live in the addon's files)
   error  engine-only     a call Blizzard refuses to an addon in a fight, outside
@@ -73,6 +73,8 @@ OPEN_BLIZZARD = ("ChatFrame_OpenChat|ChatFrameUtil%.OpenChat|ChatFrameUtil%.Acti
                  "ToggleBackpack_Combined|ToggleCharacter|ToggleSpellBook|ToggleFriendsFrame|"
                  "ToggleGameMenu|ToggleWorldMap|ToggleQuestLog|ToggleCollectionsJournal").replace("%.", r"\.")
 ENGINE = "addon/WowCompanion/Engine.lua"
+# WC.Problem's file: the one place our code writes Blizzard's chat frame
+CHAT_WRITER = "addon/WowCompanion/Board.lua"
 UI_SOURCE = os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "AddOns")
 
 
@@ -175,8 +177,8 @@ def check(path, ours, locked):
         if click and click.group(1) in secure_buttons and re.search(r"RegisterForClicks\s*\(\s*[\"']AnyUp[\"']\s*\)", rawline):
             report(index, "error", "click-edge", "a secure action button on \"AnyUp\" alone: its macro never runs; register \"AnyDown\"")
         if not in_module and (re.search(r"(?<![\w.:])print\s*\(", line)
-                              or re.search(r"\b(DEFAULT_CHAT_FRAME|SELECTED_CHAT_FRAME|ChatFrame\d+)\s*:\s*AddMessage\s*\(", line)):
-            report(index, "error", "chat-print", "writes Blizzard's chat frame from our code (taints it): use WC.Say")
+                              or rel != CHAT_WRITER and re.search(r"\b(DEFAULT_CHAT_FRAME|SELECTED_CHAT_FRAME|ChatFrame\d+)\s*:\s*AddMessage\s*\(", line)):
+            report(index, "error", "chat-print", "writes Blizzard's chat frame outside WC.Problem: a problem is WC.Problem's, a notice WC.Say's")
         if in_module and re.search(r"\b(SmartNavigation_MarkFrameFocusable|ShowUIPanel)\s*\(|UIPanelWindows\s*\[", line):
             report(index, "error", "module-window", "a controller-managed window in a module (modules run force-tainted)")
         m = re.search(r"\bhooksecurefunc\s*\(\s*(C_\w+)\s*,", line)
