@@ -14,3 +14,4 @@ Phrases.lua
 Words.lua
 Links.lua
 Keyboard.lua
+ChatSend.lua
