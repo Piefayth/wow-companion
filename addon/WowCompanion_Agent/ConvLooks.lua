@@ -34,7 +34,7 @@ local OVERLAP = 10 -- each tab over the next
 -- is tiled a whole number of times across the middle (stretched a little to
 -- fit): every piece meets the next where the slate is the same, so no join
 -- shows. All in units.
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\ConvTab-Taper-%s-5]]
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\ConvTab-Taper-%s-6]]
 local OUT, IN, UP, ART_H, P = 8, 16, 2, 36, 96
 
 -- One tab at its body (x, y, w): o.shade (its cast shadow's alpha, under it),
@@ -91,11 +91,13 @@ function C.Lay(W, H, open, hover, down)
 	for i, c in ipairs(cs) do if c.on then at = i end end
 	for i, c in ipairs(cs) do
 		local away = math.abs(i - at)
-		local y = c.on and 0 or 5 + (c.down and 1.5 or 0)
-		local k = c.on and 1 or c.hover and 0.95 or c.down and 0.5 or 0.76
+		local y = c.on and 0 or 5 + (c.down and 2.5 or 0)
+		-- at the slate's own saturation, light alone tells the states apart: the open
+		-- one lit most, under the mouse between it and the rest, held darker and sunk
+		local k = c.on and 1 or c.hover and 0.9 or c.down and 0.55 or 0.76
 		-- nearer, higher in the draw order (sublevels -6 to 7: shadow, tab, light)
 		tab(pieces, c.x, y, c.w, H, { rgb = { k, k, k }, shade = 1, sub = 5 - 2 * away,
-			glow = c.on and 0.35 or c.hover and not c.down and 0.4 or nil })
+			glow = c.on and 0.6 or c.hover and not c.down and 0.2 or nil })
 		-- each tab's words on its uncovered part
 		local r = { x = c.x, y = 0, w = c.w, h = H, name = NAME_X, chord = c.w - CHORD_RIGHT, dy = (y + 1) / 2 }
 		if i > at then r.name = r.name + OVERLAP end

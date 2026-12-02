@@ -1,7 +1,7 @@
 """The conversation tabs (ConvLooks.lua; the player's pick of round 7's M2,
 docs/looks.md): a tab of the window's own blue, its lighter slate (Style.lua's
-"claude" stone, at the game's grain), its sides leaning in toward its top, its
-shoulders round, given its form by the frame's light alone (make_frame_art.py's
+"claude" stone, at the game's grain and its own saturation), its sides leaning
+in toward its top, its top corners hard, given its form by the frame's light alone (make_frame_art.py's
 light: lit where it faces it, dark where it turns away), never a rim, a trim or
 another material.
 
@@ -37,7 +37,7 @@ import artout
 from make_frame_art import fit
 from make_scrollbar_art import HALF, LIGHT, write_tga
 
-VERSION = 5
+VERSION = 6
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 16  # samples a unit drawn
@@ -136,16 +136,13 @@ def stone(t, sd, hgt, k=1.0):
     diff = np.clip(n @ LIGHT, 0, 1)
     flat = LIGHT[2]
     f = np.where(diff < flat, 0.3 + 0.7 * diff / flat, 1 + 2.0 * (diff - flat) / (1 - flat))
-    spec = np.clip(n @ HALF, 0, 1) ** 24 * 0.08
-    col = slate(t) * k * f[..., None] + spec[..., None] * np.array((130, 145, 175.0))
-    # the slate's own blue, its chroma raised so it reads at a glance (its hue
-    # kept: only its distance from grey grows)
-    grey = col.mean(-1, keepdims=True)
-    col = grey + (col - grey) * BLUE
+    # the highlight the slate's own colour too: the tabs are as saturated as the
+    # window's slate, no more (raised, they were the most saturated thing in the
+    # UI, the player, 2026-12-02)
+    spec = np.clip(n @ HALF, 0, 1) ** 24 * 0.48
+    col = slate(t) * (k * f + spec)[..., None]
     return col * (1 - 0.6 * np.exp(-np.maximum(sd, 0) / 0.3))[..., None]
 
-
-BLUE = 3.2  # how far the slate's chroma is raised
 
 
 def bevel(sd, w, rise=1.6):
@@ -155,14 +152,14 @@ def bevel(sd, w, rise=1.6):
 
 def taper():
     """A tab of the slate whose sides lean in toward its top over its top 16
-    units, its shoulders round, its edge worn round; its foot runs on down out
-    of the art (ConvLooks.lua stands it behind the chat's border)."""
+    units, its top corners hard (the UI rounds no corner so; the player,
+    2026-12-02), its edge worn round; its foot runs on down out of the art
+    (ConvLooks.lua stands it behind the chat's border)."""
     t = Tab("Taper")
-    R, SLANT = 3.5, 4.5
+    SLANT = 4.5
     inset = SLANT * np.clip(1 - t.y / 16, 0, 1)
     u = (np.minimum(t.x, t.TW - t.x) - inset) * np.cos(np.arctan(SLANT / 16))
-    qx, qy = np.maximum(R - u, 0), np.maximum(R - t.y, 0)
-    sd = np.where((qx > 0) & (qy > 0), R - np.hypot(qx, qy), np.minimum(u, t.y))
+    sd = np.minimum(u, t.y)
     hgt = bevel(sd, 1.8) + 0.04 * t.noise(1.5, 1.5)
     # its leaning sides in shade, so each tab stands apart from the panel
     col = stone(t, sd, hgt) * (1 - 0.4 * np.exp(-np.maximum(sd, 0) / 1.4) * (t.y > 1.5))[..., None]
@@ -455,8 +452,7 @@ def g6_well(sh, x0, x1, top, tx, tw):
     yt = y - WELL_TOP
     inset = 4.5 * np.clip(1 - yt / 16, 0, 1)
     u = (np.minimum(x - tx, tx + tw - x) - inset) * np.cos(np.arctan(4.5 / 16))
-    qx, qy = np.maximum(3.5 - u, 0), np.maximum(3.5 - yt, 0)
-    tab = np.where((qx > 0) & (qy > 0), 3.5 - np.hypot(qx, qy), np.minimum(u, yt)) > 0
+    tab = np.minimum(u, yt) > 0
     shape = well | (tab & (y < top + 2))
     # the corners where they meet filled by a fillet (a closing by G6_FILLET)
     grown = ndimage.distance_transform_edt(~shape) / k <= G6_FILLET
