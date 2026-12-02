@@ -49,6 +49,21 @@ function G.Steps(text, fn)
 	end
 end
 
+-- fn(first, last) for each run of unseen cells along row of map m, columns from 0, left
+-- to right: the map's fog drawn as one piece a run
+function G.Runs(m, seen, row, fn)
+	local base, first = row * m.cols, nil
+	for col = 0, m.cols do
+		local open = col < m.cols and not seen[base + col]
+		if open and not first then
+			first = col
+		elseif not open and first then
+			fn(first, col - 1)
+			first = nil
+		end
+	end
+end
+
 -- The n cells of map m nearest the point px, py (in yards), none in seen, nearest
 -- first, ties by cell: { cell, col, row, d (yards to its centre), east, south (yards
 -- from the point to its centre) }. Searched ring by ring outward from the point's
