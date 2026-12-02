@@ -398,6 +398,17 @@ def fixed():
         back.pop("dt")
         if back != rec:
             p.append(f"6 {line!r} reads back {back}, was {rec}")
+    # each chunk is read by its header's schema: a unit line of schema 1 held health, and a
+    # can line (a kind no longer written) reads as its kind alone
+    unit = {"via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499}
+    now = lua.M.Line(lua.table(kind="unit", **unit), 3)
+    old = "0 session schema=1 time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1"
+    carried = "0 session start=carried time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499"
+    for chunks, want in ((["0 session schema=2 time=100\n" + now], unit), ([old], dict(unit, health=None)), ([carried], dict(unit, health=None))):
+        recs = harvest.records(chunks)
+        back = {k: v for k, v in recs[1].items() if k not in ("dt", "kind", "at")}
+        if back != want or recs[1]["at"] != 103 or recs[2:] not in ([], [{"dt": 4, "kind": "can", "at": 104}]):
+            p.append(f"6 {chunks} read back as {recs}")
     lo, hi = harvest.wilson(5, 10)
     if harvest.wilson(0, 0) is not None or abs(lo - 0.2366) > 1e-3 or abs(hi - 0.7634) > 1e-3:
         p.append("the Wilson interval of 5 in 10 is not 23.7-76.3%")

@@ -40,6 +40,7 @@ quest item's rate here is over every corpse, and reads low.
 import collections
 import math
 import os
+import re
 import sys
 import time
 from collections import Counter, defaultdict
@@ -47,15 +48,16 @@ from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import market  # noqa: E402
 
-# a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them)
+# a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
+# in the schema Journal.lua writes now
+SCHEMA = 2
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
-    "can": ["k", "stage", "has", "may"],
     "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"],
     "container": ["id", "copper", "items", "mixed"],
     "at": ["map", "x", "y", "as"],
-    "unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
+    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y"],
     "dialog": ["what", "source", "map", "x", "y"],
     "quest": ["open"],
     "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
@@ -74,8 +76,15 @@ ROWS = {
     "taxi": ["node", "x", "y", "faction", "known"],
     "poi": ["poi", "x", "y", "texture", "faction", "link"],
 }
-WORDS = {"result", "by", "window", "stage", "via", "class", "what", "as", "open", "state"}  # kept as text
-FLAGS = {"tap", "has", "may", "mixed", "filtered", "usable", "known"}
+# An older schema's fields where they differ from FIELDS: the chunks copied off the save are
+# kept forever, and each chunk is read by the schema its session header names (none: 1). A
+# kind no longer written (schema 1's "can", the m5 measurement's) reads as its kind alone.
+BEFORE = {
+    1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"]},
+}
+HEADERS = {"session", "count"}  # key=value lines
+WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
+FLAGS = {"tap", "mixed", "filtered", "usable", "known"}
 TABLES = {"items", "currencies"}  # {id: n}, empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
@@ -104,16 +113,17 @@ def value(name, word, pair=":", sep=","):
     return number(word)
 
 
-def parse_line(line):
-    """One journal line as a record: its `dt`, `kind` and fields; None for an unknown value."""
+def parse_line(line, schema=SCHEMA):
+    """One journal line of a chunk in `schema` as a record: its `dt`, `kind` and fields; None
+    for an unknown value."""
     dt, kind, *words = line.split(" ")
     rec = {"dt": number(dt), "kind": kind}
-    fields = FIELDS.get(kind)
-    if fields is None:  # a session header or a chunk's counts: key=value
+    if kind in HEADERS:
         for word in words:
             key, _, v = word.partition("=")
             rec[key] = None if v == "-" else int(v) if v.lstrip("-").isdigit() else v
         return rec
+    fields = BEFORE.get(schema, {}).get(kind) or FIELDS.get(kind, [])
     for name, word in zip(fields, words):
         if name == "source":
             rec["src"], rec["id"] = (None, None) if word == "-" else (SOURCES[word[0]], int(word[1:]))
@@ -130,13 +140,13 @@ def records(chunks):
     chunk's header gives one."""
     out = []
     for text in chunks:
-        began = None
+        began, schema = None, 1
         for line in text.split("\n"):
             if not line:
                 continue
-            rec = parse_line(line)
+            rec = parse_line(line, schema)
             if rec["kind"] == "session":
-                began = rec.get("time")
+                began, schema = rec.get("time"), rec.get("schema") or 1
             rec["at"] = began + rec["dt"] if began is not None else None
             out.append(rec)
     return out
@@ -369,31 +379,6 @@ def counts(recs):
 def print_measure(recs):
     total = counts(recs)
 
-    def group(prefix):
-        return ", ".join("%s %d" % (k[len(prefix):], n) for k, n in sorted(total.items()) if k.startswith(prefix)) or "nothing yet"
-
-    print("m1  PARTY_KILL payloads (who was fighting . where . GUIDs): " + group("m1."))
-    print("m4  loot windows by how many corpses they held: " + group("m4.npcs."))
-    stages = defaultdict(Counter)
-    by_kill = defaultdict(dict)
-    for rec in recs:
-        if rec["kind"] == "can":
-            stages[rec["stage"]][rec["has"]] += 1
-            by_kill[rec["k"]].setdefault(rec["stage"], rec["has"])
-    print("m5  CanLootUnit after a kill (yes / no / no answer):")
-    for stage in ("0", "1.5", "4", "end"):
-        s = stages[stage]
-        print("      at %-3s  %d / %d / %d" % (stage, s[True], s[False], s[None]))
-    for a, b in (("0", "1.5"), ("1.5", "4"), ("0", "end"), ("end", "4")):
-        both = [(r[a], r[b]) for r in by_kill.values() if r.get(a) is not None and r.get(b) is not None]
-        print("      %s then %s: %d kills answered at both, %d changed (no to yes %d, yes to no %d)" % (
-            a, b, len(both), sum(x != y for x, y in both), sum((x, y) == (False, True) for x, y in both),
-            sum((x, y) == (True, False) for x, y in both)))
-    said = Counter(rec["k"] for rec in recs if rec["kind"] == "corpse")
-    ways = Counter((rec["result"], rec["by"]) for rec in recs if rec["kind"] == "corpse")
-    print("      corpses said twice (called empty or tagged, then opened): %d of %d" % (sum(n > 1 for n in said.values()), len(said)))
-    print("      results by how they were known: " + (", ".join("%s by %s %d" % (r, b, n) for (r, b), n in sorted(ways.items())) or "nothing yet"))
-    print("m6  UnitHealthMax out of a fight: %d reads, %d hidden" % (total["unit.health"], total["unit.health!"]))
     plates, dialogs = defaultdict(list), defaultdict(list)
     for rec in recs:
         if rec["kind"] == "unit" and rec["via"] == "plate" and rec["x"] is not None:
@@ -413,7 +398,7 @@ def print_measure(recs):
             npc, where, dx, dy, away, "" if w else " (the map's size is not in UiMapAssignment)"))
     if not pairs:
         print("      no creature with both yet")
-    print("m11 nameplates (fight . who . reaction . GUID): " + group("m11."))
+    print("    the player's nameplate settings, read at each session:")
     for name in ("nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs"):
         values = sorted({str(rec.get(name)) for rec in recs if rec["kind"] == "session" and rec.get("start") != "carried"})
         print("      %s: %s" % (name, ", ".join(values) or "no session yet"))
@@ -421,9 +406,9 @@ def print_measure(recs):
         print("m%d %s: %d read, %d holding any" % (m, what, total["m%d.calls" % m], total["m%d.some" % m]))
         if m == 17:
             print("      looks at a map said to show none: %d" % total["m17.unshown"])
-    worlds = ("m15.", "m16.", "m17.", "m18.")
     print("read sites (reads, hidden by the game):")
-    for key in sorted(k for k in total if not k.endswith("!") and not k.startswith(("m1.", "m4.", "m11.") + worlds)):
+    # a measurement's counts are "mNN.<...>", answered ones' too in older chunks
+    for key in sorted(k for k in total if not k.endswith("!") and not re.match(r"m\d+\.", k)):
         print("      %-18s %8d %8d" % (key, total[key], total[key + "!"]))
 
 

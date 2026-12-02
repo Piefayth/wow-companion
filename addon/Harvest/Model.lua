@@ -234,14 +234,15 @@ end
 -- fields in this order, "-" for one not known. A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
 -- joined by "+". tools/harvest.py reads them back by the same tables (FIELDS, ROWS there).
+-- A change to them is a new schema (Journal.lua's SCHEMA, in every session header), and
+-- harvest.py keeps the older schemas' fields, since the PC keeps every chunk.
 M.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y" },
 	corpse = { "k", "npc", "result", "by", "tap" },
-	can = { "k", "stage", "has", "may" },
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" },
 	container = { "id", "copper", "items", "mixed" },
 	at = { "map", "x", "y", "as" },
-	unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" },
+	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y" },
 	dialog = { "what", "source", "map", "x", "y" },
 	quest = { "open" },
 	vendor = { "npc", "map", "x", "y", "filtered", "hid", "rows" },

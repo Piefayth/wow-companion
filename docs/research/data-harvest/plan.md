@@ -131,7 +131,7 @@ precision Wowhead publishes; nothing gives the unit's own position).
 | `loot` | `LOOT_READY`, else `LOOT_OPENED`; one line per source GUID | `GetLootSourceInfo`, `GetLootSlotType/Link`, `IsFishingLoot`, the cast before it | window kind (`kill`, `skin`, `herb`, `mine`, `pick`, `fish`, `open`, `item`, `disenchant`), source kind and ID, items `id:count`, copper, P, harvest rank, the item objectives open in the quest log (IDs), group size | [M] `Loot.lua:347-424`; [Q] |
 | `container` | a bag item opened that pays with no window | slot lock, coin and bag changes | item ID, items, copper, `mixed` when several opened at once | [M] `Loot.lua:426-520` |
 | `cell` | the player enters a map cell (the grid of §6.1), once per cell per session | the player's position | uiMapID, cell, time of day on the server, phase if the API names one [I] | [M] position |
-| `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction`, `UnitHealthMax` when plain and the unit is out of a fight | npc ID, level, classification, reaction, health, P | [D]; health [I] |
+| `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction` | npc ID, level, classification, reaction, P (no health: hidden even out of a fight, m6; the combat log file has it) | [D]; [M] m6, m11 |
 | `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `addon/Harvest/Vendors.lua`; [Q] rows arrive late |
 | `trainer` | `TRAINER_SHOW` | `GetTrainerService*`, filter state | npc ID, P, filters, per row: spell or skill line, cost, level and skill need, state (available, unavailable, known) | [M] `addon/Harvest/Trainers.lua`; [Q] known rows are wrong, so the pipeline ignores them |
 | `offer` / `accept` / `progress` / `complete` / `turnin` | the quest dialogs and log events | `GetQuestID`, `UnitGUID("questnpc")`, `C_QuestLog.GetInfo/GetQuestObjectives/GetQuestTagInfo/IsPushableQuest`, reward APIs, XP, coin and reputation deltas around the turn-in | quest ID, giver or ender kind and ID, P, level, objectives as type:target:count, each tick of progress with P, rewards and choices as IDs, coin, XP, reputation by faction ID | [D]; [Q] |
@@ -450,6 +450,30 @@ Measured on the PC, 2026-12-01 (build 71139):
   3678593 and server 38611 zone 6539192. Whether one creature's spawn part survives a reload
   or a relog needs one named NPC's GUID logged across both in game; the journal keeps no
   GUID (only Harvest's in-session `live` table holds them).
+
+Measured in game by Harvest's own counts, 2026-12-02 (build 71139; the journal's 71 chunks
+since 2026-11-30, 68 kills, all solo in the open world; `harvest.py measure` printed them, and
+the code that counted them is gone):
+- **m1: `PARTY_KILL` gave plain GUIDs for all 68 kills** (solo, open world). Nothing
+  in a group or a dungeon yet; m2 is still that question.
+- **m4: a loot window held one creature corpse or none, never two**: 58 windows of one, 7 of
+  none (objects, items, fishing). The window code still
+  records each source GUID of a window, so a window of two would be read right.
+- **m5: `CanLootUnit` at the kill never says yes** (0 of 68; every one no). At 1.5 s 35 yes,
+  31 no, 2 no answer; at 4 s 26 yes, 40 no, 2 none; at the fight's end 43 yes, 22 no, 18 none
+  (83 reads: a corpse given no answer is asked again at the next fight's end). From the kill
+  to 1.5 s, 35 changed no to yes; from 1.5 s to 4 s, 9 changed, all yes to no (none no to
+  yes). So the answer is there by 1.5 s, and a later yes can turn to no (the corpse looted
+  meanwhile, most likely; not checked); the first answer is the one to take. Harvest asks at the fight's end, or 4 s after a kill with no
+  fight around it, and the first answer decides (Model.lua): the corpses came out lootable by
+  that read 37, lootable by opening 23, empty 5, unknown 3, and none was called empty and then
+  opened.
+- **m6: `UnitHealthMax` out of a fight is hidden, always**: 2,898 reads of creatures not in a
+  fight, every one secret. The `unit` record's health is dropped (journal schema 2); a
+  creature's health comes from the combat log file (`tools/combatlog.py`).
+- **m11: every nameplate's GUID is plain**: 12,081 plates, friendly and hostile (reactions 1,
+  2, 4, 5 and 6), creatures and players, in a fight (425) and out of one, none hidden. A plate is as
+  good a sighting as a target. How far plates reach is m10's question.
 
 **1. The collector's core, from `WowCompanion_Loot`.** New standalone addon: journal, session
 header, the privacy boundary, `cell` (so coverage accrues from the first day), `kill`, `corpse`,

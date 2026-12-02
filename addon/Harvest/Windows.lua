@@ -6,9 +6,6 @@
 -- "open". Coin is told by the slot's type. A slot the game hid any part of is left
 -- out, and every record of that window says how many were (hid): what it lists is
 -- not all the window held.
---
--- Measurement m4 (does a window ever have two source corpses): counts
--- "m4.npcs.<creature sources in the window>".
 local H = Harvest
 local M = H.Model
 
@@ -71,7 +68,7 @@ local function read()
 			hid = hid + 1
 		end
 	end
-	local group, npcs = H.Group(), 0
+	local group = H.Group()
 	local map, x, y = H.Place()
 	for _, rec in ipairs(recs) do
 		rec.src, rec.id = H.Parse(rec.guid)
@@ -83,11 +80,9 @@ local function read()
 			windowItem = true
 			rec.left = C_Item.GetItemCount(rec.id)
 		elseif rec.src == "npc" then
-			npcs = npcs + 1
 			H.Tap(rec.guid)
 		end
 	end
-	H.Count("m4.npcs." .. npcs)
 	M.Window(H.model, GetServerTime(), group, recs)
 	return true
 end
