@@ -195,7 +195,7 @@ function WC.Say(text) chat(text, 0.9, 0.9, 0.9) end
 
 -- A problem the player should know of (a step that failed, a link not made):
 -- a chat line once per text a session, and kept newest first in the Problems
--- list (WC.Problems(), the Status tab), so a line scrolled past is not lost.
+-- list (WC.Problems(), Settings' Status), so a line scrolled past is not lost.
 local PROBLEMS_KEPT = 30
 local told = {}
 function WC.Problem(text)

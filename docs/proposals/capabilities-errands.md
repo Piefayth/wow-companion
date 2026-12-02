@@ -78,7 +78,7 @@ Blizzard_ObjectiveTracker.lua:267). The whole tracker collapses through
 - Documented public APIs first (Polestar Nav.API, TomTom); internals only where an
   addon has none, and said so in its provider file.
 - Each provider lists the functions it relies on; at login the engine checks they
-  exist. A missing one disables that provider, shows in the Status tab and goes into
+  exist. A missing one disables that provider, shows in Settings' Status and goes into
   the export, so an agent repairs it instead of the feature degrading silently.
 - Providers only for addons the player runs; small capabilities, a method added only
   when a feature needs it.

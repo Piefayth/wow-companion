@@ -16,7 +16,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## The Companion window
 
-- **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings, Status, plus Auction, Prices, Errands, Loot from the extra addons.
+- **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings (Status its last section), plus Auction, Prices, Errands, Loot from the extra addons.
 - **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Clear chat, Compact, Start over.
 - **Offers** (SHIPS). At most one button per answer, pressed with L3 (or clicked with the mouse).
 - **Minimap status** (SHIPS). Coloured while the companion hears you, yellow without a mic, grey/red when not running.

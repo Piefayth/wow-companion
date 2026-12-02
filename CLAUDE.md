@@ -146,7 +146,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Board.lua` (the agents'
     board; `WC.Board.Post`; `WC.Say`, our addons' notices, each a chat line, never a notice window;
     `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
-    and the Status tab's Problems list), `Providers/` (price, nav, gear, itemSource,
+    and Settings' Status), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
   - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC keys them,
     and their names: the player's, kept in the companion's settings as `name_<key>` and
@@ -184,7 +184,7 @@ extras a player may use, never required (the player, 2026-11-11).
     (`Rename.lua`: a box of ours; with the controller, on Simple Controller: Keyboard's
     `Edit`), Compact, Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps,
     blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
-    addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
+    addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status its last section;
     other addons add theirs with `WC.Companion.AddTab`; with the keyboard and mouse, the
     request box under the chat: Enter draws `ask <conversation> <words>` on the strip,
     which the companion begins as it does a heard clip's words, `begin` in main.rs), `Transcript.lua` (lines

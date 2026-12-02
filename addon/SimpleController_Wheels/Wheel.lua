@@ -806,7 +806,7 @@ function W.Macro(name)
 end
 
 -- every wheel, name and definition (slots, label), for the addons that read
--- them (the export's reach, the Status tab, the buff glow); nothing before login
+-- them (the export's reach, the settings page's Status, the buff glow); nothing before login
 function W.Each(fn)
     for name, wheel in pairs(SimpleControllerWheelsDB and SimpleControllerWheelsDB.wheels or {}) do fn(name, wheel) end
 end

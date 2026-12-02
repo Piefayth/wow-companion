@@ -10,7 +10,7 @@
 -- Shown in a window of its own (the minimap mark, Blizzard's AddOns settings)
 -- or inside another frame (the Companion window's Settings tab).
 --
---   WC.SettingsPage.Add(row)     row: { kind = "dropdown" | "slider" | "button" | "key",
+--   WC.SettingsPage.Add(row)     row: { kind = "dropdown" | "slider" | "button" | "key" | "fact",
 --                                section (its name in the names well), label and text
 --                                (its note; each a string or a function giving it), order (lower
 --                                first; a section goes where its first row does),
@@ -18,7 +18,9 @@
 --                                options()/get()/set(name);
 --                                min, max, steps, get()/set(value), format(value);
 --                                button (its text, or a function giving it), onClick();
---                                key: as button, drawn as Blizzard's key-binding button }
+--                                key: as button, drawn as Blizzard's key-binding button;
+--                                fact: value() the words in the control's place, nothing to
+--                                change; read again every second while the page is shown }
 --   WC.SettingsPage.Refresh()    the rows' values and notes drawn again, for rows
 --                                whose values change by themselves
 --   WC.SettingsPage.Open()       the page in its own window
@@ -33,6 +35,7 @@ WC.SettingsPage = Page
 
 local rows = {}    -- every row added: { row = the caller's table, frame = once made }
 local refreshers = {} -- one per made row whose shown value can change
+local facts = {}      -- one per made fact row: its name and value read again
 local headers = {} -- section name -> its name in the names well
 -- the controls 200 wide: Blizzard's 250 is for a 920-wide Settings window;
 -- in ours it took half of each row and dwarfed the names
@@ -195,6 +198,7 @@ local function settingRow(row, step, prompt)
 	r.OnRowFocus = function() describe(row) end
 	WC.SetCursorAnchor(r, LABEL_X - 4)
 	WC.RowStop(r, step, prompt)
+	r.name = fs
 	return r
 end
 -- the control against the right edge; a slider leaves room for its value
@@ -424,7 +428,27 @@ local function key(row)
 	WC.MarkIgnored(b)
 	return r
 end
-local KINDS = { dropdown = dropdown, slider = slider, button = button, key = key }
+-- A fact (the companion's state, a problem): its name as wide as its words, the value
+-- in the rest of the row on one line, against the controls' edge (the note can hold
+-- the whole of a long one); a stop still, so the note is read
+local function fact(row)
+	local r = settingRow(row)
+	r.name:ClearAllPoints()
+	r.name:SetPoint("LEFT", LABEL_X, 0)
+	local value = bronze(r)
+	value:SetPoint("LEFT", r.name, "RIGHT", 12, 0)
+	value:SetPoint("RIGHT", r, "RIGHT", -EDGE, 0)
+	value:SetJustifyH("RIGHT")
+	value:SetWordWrap(false)
+	local function read()
+		r.name:SetText(textOf(row.label))
+		value:SetText(row.value() or "")
+	end
+	facts[#facts + 1] = read
+	read()
+	return r
+end
+local KINDS = { dropdown = dropdown, slider = slider, button = button, key = key, fact = fact }
 
 -- a section's name in the names well, right-aligned beside its first row, and the
 -- divider over the section (shown for every section but the first), from the
@@ -440,7 +464,7 @@ local function header(name)
 	-- the divider), never the scroll child's: what a scroll frame holds draws
 	-- at the scroll frame's level, under the spine whatever its own level, and
 	-- the spine then cut across every joint (seen on screen, 2026-11-12)
-	-- every other section on the dark stone, as Status's rows alternate
+	-- every other section on the dark stone
 	h.band = content:CreateTexture(nil, "BACKGROUND")
 	WC.Style.Stone(h.band, "you")
 	h.divider = CreateFrame("Frame", nil, content)
@@ -546,9 +570,23 @@ local function layout()
 	joints()
 	C_Timer.After(0, joints) -- once the new layout's positions are resolved
 end
+-- the facts read fresh while the page is shown: at once, then every second
+local function readFacts()
+	for _, read in ipairs(facts) do WC.Safely("a settings fact", read) end
+	if described and described.kind == "fact" then describe(described) end
+end
+local since = 0
 page:SetScript("OnShow", function()
 	layout()
 	describe(nil)
+	since = 0
+	readFacts()
+end)
+page:SetScript("OnUpdate", function(_, elapsed)
+	since = since + elapsed
+	if since < 1 then return end
+	since = 0
+	readFacts()
 end)
 
 function Page.Add(row)
