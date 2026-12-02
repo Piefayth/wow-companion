@@ -354,28 +354,31 @@ extras a player may use, never required (the player, 2026-11-11).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records.
     `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
-    the ground never walked and each cell's tasks (plan.md 6.1), the Companion window's Explore tab, no key
+    the ground never walked and each cell's open questions (plan.md 6.1), the Companion window's Explore tab, no key
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
-    player's arrow, a zone's cells over it, walked clear and the rest under a fog, across the page with a band of details under it; the d-pad
+    player's arrow, a zone's cells over it, walked clear and the rest under a fog, a bronze dot sized by a cell's
+    open questions, across the page with a band of details under it (the chosen cell's questions, open first); the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
-    opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked;
+    opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
+    or nearest open question;
     a zone's map zooms from whole to a cell `CELL_PX` screen pixels wide (the mouse's wheel, its left
     button dragged pans; the view follows the d-pad's cursor), drawing only what is in view; square
     aims Polestar's arrow and pins. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
     `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
     and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
-    and the path live through `Harvest.On`; no saved table; a seen cell complete when walked with
-    friendly and enemy nameplates on and reaching it (each chunk's session header), else visited,
-    shown under a thinner veil than the unwalked fog; `C.Walk` reads Polestar's walking maps: cells with no
-    ground or water (fatigue sea included) and cells whose ground no walk from Polestar's fixed places or the
-    walked path reaches ("unreachable") are no task, water-only cells are tasks counted apart ("in water"),
-    and a cell whose levels lie more than RADIUS apart is never complete ("levels unknown": the path has no
-    height)), `Records.lua` (the journal's lines read back as the records `Harvest.On` hands over:
-    one path for both, `C.OnRecord`), `TaskRules.lua` (pure: each cell's task list, plan.md 6.1:
-    visit, object, sample; done only by Harvest's records; a gathering node never blocks) and `Tasks.lua`
-    (`C.CellTasks(map, cell)`, `C.TaskCounts(map)`; not yet shown by the window), `Window.lua`.
+    and the path live through `Harvest.On`; no saved table; a seen cell whole when walked with
+    friendly and enemy nameplates on and reaching it (each chunk's session header); `C.Walk` reads
+    Polestar's walking maps: cells with no ground or water (fatigue sea included) and cells whose ground no
+    walk from Polestar's fixed places or the walked path reaches ("unreachable") have nothing to ask, and
+    water and stacked levels (more than RADIUS apart) are facts of a cell), `Records.lua` (the journal's
+    lines read back as the records `Harvest.On` hands over: one path for both, `C.OnRecord`),
+    `QuestionRules.lua` (pure: what a record could still fill in about what stands in a cell; a cell is never
+    complete (the player, 2026-12-02): a question is open until Harvest records an answer, then kept as a
+    fact with what it said and when; nothing ranked or weighed) and `Questions.lua` (the ground's own
+    questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
+    cell)`, `C.OpenCells(map)`, `C.QuestionCounts(map)`), `Window.lua`.
     **Every read of another addon is `Sources.lua`'s** (Polestar's database, gathering nodes and walking maps
-    behind an interface of ours; without it, tasks of what Harvest saw and no cell groundless;
+    behind an interface of ours; without it, questions of what Harvest saw and no cell groundless;
     the test holds every other file to it).
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
