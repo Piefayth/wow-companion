@@ -31,6 +31,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CASES = os.path.join(REPO, "evals", "cases")
 RESULTS = os.path.join(REPO, "evals", "results")
@@ -44,14 +47,8 @@ TIMEOUT = 900  # seconds a run may take; the slowest answer so far took 404
 FOLDERS = ("market", "gamedata", "farm")
 
 
-def settings_addons():
-    text = open(os.path.join(HOME, "settings.toml"), encoding="utf-8").read()
-    return re.search(r'^addons\s*=\s*"(.*)"', text, re.M).group(1).replace("\\\\", "\\")
-
-
 def capture(name):
-    addons = settings_addons()
-    client = os.path.dirname(os.path.dirname(addons))
+    client = game.need()
     out = os.path.join(FIXTURES, name)
     if os.path.exists(out):
         sys.exit(f"{out} exists: a fixture is never overwritten (cases are read against it)")
@@ -62,7 +59,7 @@ def capture(name):
     if os.path.exists(log):
         shutil.copy2(log, os.path.join(out, "client", "Logs"))
     # a copy, never a link: an agent that installs during a run writes here, not into the game
-    shutil.copytree(addons, os.path.join(out, "client", "Interface", "AddOns"))
+    shutil.copytree(game.addons(), os.path.join(out, "client", "Interface", "AddOns"))
     for folder in FOLDERS:
         shutil.copytree(os.path.join(HOME, folder), os.path.join(out, folder), copy_function=os.link)
     for f in ("addons.json",):

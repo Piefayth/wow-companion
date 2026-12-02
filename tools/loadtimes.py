@@ -13,7 +13,10 @@ import os
 import statistics
 import sys
 
-DEFAULT = r"S:\World of Warcraft\_forever_\Logs"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+
+DEFAULT = os.path.join(game.need(), "Logs")
 
 
 def seconds(clock):

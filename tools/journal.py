@@ -42,6 +42,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
 import market  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -102,8 +103,8 @@ def hours_or_time(h):
 
 # Scoring ---------------------------------------------------------------------
 
-def horde_scans():
-    return sorted((s for s in market.scans().values() if s["house"] == "Horde"), key=lambda s: s["taken"])
+def home_scans():
+    return sorted((s for s in market.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
 
 
 def settle(claim, made, by, scans, record):
@@ -143,7 +144,7 @@ def resolve(of):
     if not due:
         print("nothing due")
         return
-    scans = horde_scans()
+    scans = home_scans()
     if market.AS_OF:
         import paper
         record = paper.record(of)[0]

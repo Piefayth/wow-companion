@@ -27,7 +27,7 @@ What it reads, every time (nothing remembered but the database download):
     is Classic's, not Forever's: Forever changed some of it (no Turtle Scale in 12 skins where
     it says 25%, 2026-11-20)
   - the game's tables (tools/gamedata.py): each item's class, quality and vendor price
-  - the Horde house's scans of the last 3 days (tools/market.py): an item's auction value is
+  - the scans of the house played, the last 3 days (tools/market.py): an item's auction value is
     the lower of its lowest price each in the newest scan and the mean price each of what
     left the house between scans (sold or cancelled), after the 5% cut. An item not both
     listed now and seen leaving is worth its vendor price only (`mob` says which each is)
@@ -60,12 +60,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamedata as gd  # noqa: E402
 import market  # noqa: E402
 
-GAME = r"S:\World of Warcraft\_forever_"
+import game  # noqa: E402
+
+GAME = game.need()
 CODEX = os.path.join(GAME, "Interface", "AddOns", "Polestar_Codex")
 SAVED = os.path.join(GAME, "WTF", "Account")
 FOLDER = os.path.join(gd.HOME, "farm")
 DB_URL = "https://raw.githubusercontent.com/cmangos/classic-db/master/Full_DB/ClassicDB_1_12_1_z2815.sql.gz"
-HOUSE, CUT, PRICE_DAYS = "Horde", 0.05, 3
+CUT, PRICE_DAYS = 0.05, 3
 MEASURED = 20     # corpses with a known result before a creature's own record is its worth
 RUN_GAP = 120     # seconds between kills that still make one run
 RUN_KILLS = 10    # kills before a run counts toward a pace
@@ -397,10 +399,10 @@ def left_house(days):
     """The house's scans of the last days, oldest first, and {item: [units, copper, pairs]}: what
     left between each two (sold or cancelled, market.gone) and in how many of the pairs."""
     since = time.time() - (days + 1) * 86400
-    scans = sorted((s for s in market.scans(since).values() if s["house"] == HOUSE and s["taken"] >= since + 86400),
+    scans = sorted((s for s in market.scans(since).values() if s["house"] == game.house() and s["taken"] >= since + 86400),
                    key=lambda s: s["taken"])
     if not scans:
-        sys.exit("no %s auction house scan in the last %d days: scan there first" % (HOUSE, days))
+        sys.exit("no %s auction house scan in the last %d days: scan there first" % (game.house(), days))
     left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
         for item, (units, g) in market.gone(a, b).items():
@@ -675,7 +677,7 @@ def rank(args):
           % (level, level - band, level + band, side, skinning))
     print("ranked by the steady part; gear and recipe drops (luck) are added after it.")
     print("Prices: the %s house, newest scan %.0f h old; the loot record as of %s."
-          % (HOUSE, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+          % (game.house(), age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
     print("Your usual pace: %s (%d runs of kills in the last %d days)." % (
         "%.0f kills an hour" % usual if usual else "unknown", runs, PACE_DAYS))
     print("Database corrections (your kills over the Classic database, per kind): " + ", ".join(
@@ -867,7 +869,7 @@ def sources(args):
         return "%s (%s, yellow at %s, grey at %s)" % (spells.get(s, "spell %s" % s), skill, yellow, grey)
 
     print("What left the %s house between its scans of the last %d days (%d pairs; sold or cancelled, never an"
-          % (HOUSE, days, len(scans) - 1))
+          % (game.house(), days, len(scans) - 1))
     print("auction that could have expired), most gold first (at its own prices, capped by the lowest listed now), and where")
     print("each comes from: the Classic database (Classic's, not Forever's: Forever's own creatures and changes are")
     print("missing) and the game's own recipes.")

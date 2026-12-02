@@ -35,17 +35,18 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(ROOT, "target", "debug", "wow-companion.exe")
 HOME = os.path.join(os.environ["LOCALAPPDATA"], "wow-companion")
 
 
-def horde_scans():
-    """The Horde scans' times, read in a process of its own: the archive read whole is about
+def home_scans():
+    """The times of the scans of the house played (tools/game.py), read in a process of its own: the archive read whole is about
     2 GB, which this process would otherwise hold for the hours the replay runs (six
     replays at once ran the PC out of memory, 2026-11-30)."""
-    out = subprocess.check_output([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import market; "
-                                   "print(*sorted(s['taken'] for s in market.scans().values() if s['house'] == 'Horde'))",
+    out = subprocess.check_output([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import market, game; "
+                                   "print(*sorted(s['taken'] for s in market.scans().values() if s['house'] == game.house()))",
                                    os.path.join(ROOT, "tools")], text=True)
     return [int(t) for t in out.split()]
 
@@ -66,7 +67,7 @@ def main(argv):
                  os.path.join(HOME, f"thread-{a.of}.txt")):
         if os.path.exists(kept):
             sys.exit(f"{kept} exists: a replay starts from nothing (another --of, or delete it)")
-    scans = horde_scans()
+    scans = home_scans()
     moments, at = [], scans[0] + a.start * 3600
     for taken in scans:
         if taken >= at and len(moments) < a.sessions:
@@ -83,7 +84,7 @@ def main(argv):
         at = taken + 60
         env = dict(os.environ, WC_MARKET_AS_OF=str(at))
         when = time.strftime("%m-%d %H:%M", time.localtime(at))
-        said = (f"A Horde auction house scan was kept, and the player is at the house. This is a replay, as of "
+        said = (f"A {game.house()} auction house scan was kept, and the player is at the house. This is a replay, as of "
                 f"{when}: the market as it stood then. `python -I tools/market.py visit` gives your predictions "
                 f"due, scored, the fund's ledger and your journal (yours alone, `--of {a.of}` by default). The "
                 f"fund is a paper fund from {a.gold:g} g: `python -I tools/paper.py` (its docstring) does what WC.Trade, "

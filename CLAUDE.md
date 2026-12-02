@@ -345,6 +345,9 @@ Tests: `cargo test --workspace`.
   then its own turn. Both start from `market.py visit` (its predictions due, scored; the
   fund's ledger; its journal). The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
   beliefs as explanations with probabilities, questions, predictions only the tool scores.
+  Every tool finds the game's folder and the house it reads by default through
+  `tools/game.py` (settings.toml's `addons`; the faction of the character the export
+  last saw), never a path or a faction written into it.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`, `dips`, `history`, `visit`): what left each house between its last two
   scans, stackable goods selling at different prices on the two faction houses, the dips

@@ -37,8 +37,9 @@ import re
 import sys
 from collections import Counter, defaultdict
 
-# journal.py beside it, under -I too (which leaves the script's folder off the path)
+# journal.py and game.py beside it, under -I too (which leaves the script's folder off the path)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
 
 BS = chr(92)
 MARKET = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "market")
@@ -50,12 +51,11 @@ AS_OF = int(os.environ["WC_MARKET_AS_OF"]) if os.environ.get("WC_MARKET_AS_OF") 
 def now():
     import time
     return AS_OF or int(time.time())
-CODEX = r"S:\World of Warcraft\_forever_\Interface\AddOns\Polestar_Codex"
-
-
 def item_names():
+    """Item names from Polestar's codex, when it is installed: {} without it."""
     names = {}
-    for path in glob.glob(os.path.join(CODEX, "Items*.lua")):
+    addons = game.addons()
+    for path in glob.glob(os.path.join(addons, "Polestar_Codex", "Items*.lua")) if addons else []:
         for rec in open(path, encoding="utf-8").read().split(BS + "n"):
             f = rec.split(BS + "t")
             if len(f) >= 3 and f[0].isdigit():
@@ -296,7 +296,8 @@ def buyers(a, b, item):
     return sold
 
 
-def dips(house="Horde"):
+def dips(house=None):
+    house = house or game.house()
     """The dip rule of the trading research (docs/research/research_notes/Auction
     house trading playbook/backtests.md): the cheapest listing at least DIP under
     the median floor of the scans in the MED_H hours before the newest (seen in
@@ -361,7 +362,8 @@ BOARD = ("item", "version", "name", "stacks", "floor", "median48", "min7", "max7
          "buyers_day", "gold_day", "days_listed", "next_level", "scans7")
 
 
-def board(house="Horde"):
+def board(house=None):
+    house = house or game.house()
     """One row per good in the newest scan (`goods`: a weapon or armour one row per
     version, its bonuses, from the scans marked with them; before those, its versions
     are one row), tab-separated, copper each: whether it is ever listed in a stack over
@@ -417,7 +419,8 @@ def board(house="Horde"):
     print("   columns: " + ", ".join(BOARD))
 
 
-def history(wanted, house="Horde", last=30):
+def history(wanted, house=None, last=30):
+    house = house or game.house()
     """Each item's floor and units listed at the house's last `last` scans, the book
     now (copper each, units), and the buyers between scan pairs under PAIR_MAX apart;
     a weapon or armour with versions in the newest scan, every version, then each
@@ -457,13 +460,9 @@ def history(wanted, house="Horde", last=30):
 
 def saved(addon):
     """The newest account's save of an addon (`<addon>.lua` in WTF), as text, or None."""
-    settings = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "settings.toml")
-    try:
-        m = re.search(r'^addons\s*=\s*"(.*)"', open(settings, encoding="utf-8").read(), re.M)
-    except OSError:
+    client = game.client()
+    if not client:
         return None
-    addons = m.group(1).replace(BS + BS, BS) if m else ""
-    client = os.path.dirname(os.path.dirname(addons))
     paths = glob.glob(os.path.join(client, "WTF", "Account", "*", "SavedVariables", addon + ".lua"))
     if not paths:
         return None
@@ -561,12 +560,16 @@ def ledger_text(record, gold, scan_at, cut=0.05):
     return ledger.Text(rows, o)
 
 
-def visit(of=os.environ.get("WOW_COMPANION_SLOT") or "l2", house="Horde"):
+def visit(of=None, house=None):
     """What a visit opens from, for the trading conversation's wake: its predictions now
     due scored against the scans (tools/journal.py), the fund's ledger (the Market save's
     `fund`, its gold as Alts last saw it), and the conversation's own journal. Nothing
     here picks what to look at next: the tools are there to run."""
     import journal
+    of = of or os.environ.get("WOW_COMPANION_SLOT")
+    if not of:
+        sys.exit("visit whose journal? name the conversation (visit l2), or run it in one")
+    house = house or game.house()
     journal.resolve(of)
     print()
     market = "" if AS_OF else (saved("WowCompanion_Market") or "")
@@ -602,14 +605,14 @@ if __name__ == "__main__":
         gaps(int(args[1]) if len(args) > 1 else 20)
     elif args[:1] == ["dips"]:
         rest = args[1:]
-        dips(rest[0] if rest else "Horde")
+        dips(rest[0] if rest else None)
     elif args[:1] == ["board"]:
-        board(args[1] if len(args) > 1 else "Horde")
+        board(args[1] if len(args) > 1 else None)
     elif args[:1] == ["visit"]:
         visit(*args[1:2])
     elif args[:1] == ["history"] and len(args) > 1:
         rest = args[1:]
-        house = rest[rest.index("--house") + 1] if "--house" in rest else "Horde"
+        house = rest[rest.index("--house") + 1] if "--house" in rest else None
         history([x for i, x in enumerate(rest) if x != "--house" and (i == 0 or rest[i - 1] != "--house")], house)
     else:
         print(__doc__)

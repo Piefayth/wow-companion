@@ -48,6 +48,7 @@ import urllib.request
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
 
 BASE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
 DIR = os.path.join(BASE, "api")
@@ -271,22 +272,12 @@ def fetch():
     return 1 if failed else 0
 
 
-def addons():
-    """The game's AddOns folder, from the companion's settings.toml."""
-    try:
-        text = open(os.path.join(BASE, "settings.toml"), encoding="utf-8").read()
-    except FileNotFoundError:
-        return None
-    m = re.search(r'^addons\s*=\s*"(.*)"', text, re.M)
-    return m.group(1).replace("\\\\", "\\") if m else None
-
-
 def sales_lua(cfg, now=None):
     """WowCompanion_Market\\Sales.lua in the game's AddOns: per item, per house of the
     ruleset, the units gone early and not relisted over the last day, and their median
     price, for the item tooltip (Market's Tips.lua). The game reads it at a reload."""
     now = now or time.time()
-    folder = addons()
+    folder = game.addons()
     if not folder or not os.path.isdir(os.path.join(folder, "WowCompanion_Market")):
         return None
     out = ["-- written by tools/auctions.py from Blizzard's auction data; never edited by hand",
@@ -370,8 +361,9 @@ def house_of(name):
     return dict((f.lower(), h) for h, f in houses(cfg)).get(name.lower())
 
 
-def sold(wanted, house="Horde", hours=24):
+def sold(wanted, house=None, hours=24):
     import market
+    house = house or game.house()
     names = market.item_names()
     by_name = {v.lower(): k for k, v in names.items()}
     hid = house_of(house)
@@ -428,7 +420,7 @@ if __name__ == "__main__":
     elif args[:1] == ["status"]:
         status()
     elif args[:1] == ["sold"] and len(args) > 1:
-        rest, house, hours = args[1:], "Horde", 24
+        rest, house, hours = args[1:], None, 24
         if "--house" in rest:
             i = rest.index("--house")
             house = rest[i + 1]

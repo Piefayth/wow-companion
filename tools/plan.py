@@ -13,7 +13,7 @@ What it reads, every time (nothing remembered):
     each recipe's station (GetRecipeRequirements), the Waylaid crates' bundles (their tooltips)
   - the game's tables (tools/gamedata.py): colour ranks, reagents, products, the patterns
     that teach a craft and the skill they need, vendor sell prices
-  - the newest Horde scan (tools/market.py): every buy is the order book walked for its count
+  - the newest scan of the house played (tools/market.py): every buy is the order book walked for its count
 
 What it works out:
   - levelling: at each skill point the known recipe with the least expected net cost per point
@@ -39,12 +39,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamedata as gd  # noqa: E402
+import game  # noqa: E402
 import market  # noqa: E402
 
 FAVOR = 3402
 WAYLAID = range(248682, 248714)
 SEALED = range(248765, 248780)  # a Waylaid crate filled
-HOUSE = "Horde"  # the player's profile: farm and plan prices are the Horde house's
 # Favor a turn-in gives: measured by the FavorLog module per Sealed crate (248765 + 5 x
 # (colour - 1) + tier); until one is measured, the beta fan sites' numbers, said as such.
 TIERS = ("Apprentice", "Journeyman", "Expert", "Artisan", "Elite")
@@ -219,9 +219,9 @@ class Book:
     """The newest scan of the house: each item's listings, cheapest each first."""
 
     def __init__(self):
-        lst = sorted((s for s in market.scans().values() if s["house"] == HOUSE), key=lambda s: s["taken"])
+        lst = sorted((s for s in market.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
         if not lst:
-            sys.exit("no %s scan archived" % HOUSE)
+            sys.exit("no %s scan archived" % game.house())
         self.scan = lst[-1]
         self.rows = {str(i): sorted(((b / n, n) for n, b, _ in rows if n > 0 and b > 0))
                      for i, rows in self.scan["items"].items()}
@@ -306,7 +306,7 @@ def main(argv):
                     best = min(best, cand) if best else cand
             if not best:
                 sys.exit("%s: its pattern (%s) is in no logged vendor's list and not on the %s house: open the"
-                         " vendor that sells it once" % (rec["name"], ", ".join(pats), HOUSE))
+                         " vendor that sells it once" % (rec["name"], ", ".join(pats), game.house()))
             _, p, v = best
             entry.update(pattern=p, src=v, need=max(rec["learn"], data.need(p)))
             if st["held"].get(p, 0):
@@ -360,7 +360,7 @@ def main(argv):
                 cand = ((price + fill) / (per * count), c, item, n, per, measured)
                 best = min(best, cand) if best else cand
         if not best:
-            sys.exit("%d Favor short and no Waylaid crate is priceable on the %s house" % (short, HOUSE))
+            sys.exit("%d Favor short and no Waylaid crate is priceable on the %s house" % (short, game.house()))
         _, c, item, n, per, measured = best
         count = -(-short // per)
         r = data.sparse[str(c)]
@@ -572,7 +572,7 @@ def main(argv):
     # --- the words ---
     out = []
     out.append("skill %d -> %d; gold %s; Favor %d held, %d needed; %s scan %.1f h old"
-               % (skill, target, gold(st["gold"]), st["favor"], favor_need, HOUSE,
+               % (skill, target, gold(st["gold"]), st["favor"], favor_need, game.house(),
                   (time.time() - book.scan["taken"]) / 3600))
     for spell in order:
         rec = data.recipes[spell]

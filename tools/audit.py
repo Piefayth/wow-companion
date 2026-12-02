@@ -20,6 +20,9 @@ import re
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+
 
 def pc_lines():
     path = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "audit.log")
@@ -32,7 +35,8 @@ def pc_lines():
 
 
 def game_lines():
-    roots = [r"S:\World of Warcraft\_forever_\WTF\Account"]
+    client = game.client()
+    roots = [os.path.join(client, "WTF", "Account")] if client else []
     files = []
     for root in roots:
         files += glob.glob(os.path.join(root, "*", "SavedVariables", "WowCompanion_Link.lua"))

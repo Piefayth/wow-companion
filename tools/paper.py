@@ -54,6 +54,7 @@ import time
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
 import market  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -61,7 +62,6 @@ START = 100000  # the fund's 10 g, unless the replay gave it another (`start`)
 CUT = 0.05
 HOURS = {1: 2, 2: 8, 3: 24}
 DEPOSIT = {1: 0.05, 2: 0.20, 3: 0.60}
-HOUSE = "Horde"
 
 
 def path(of):
@@ -105,7 +105,7 @@ def deposit(item, units, length):
 
 
 def horde():
-    return sorted((s for s in market.scans().values() if s["house"] == HOUSE), key=lambda s: s["taken"])
+    return sorted((s for s in market.scans().values() if s["house"] == game.house()), key=lambda s: s["taken"])
 
 
 def book(scan, item):
@@ -240,7 +240,7 @@ class Fund:
             self.gold -= total
             self.bags[item] += got
             self.bought_at[scan["taken"]][item] += got
-            self.record("bought", at, id=item, units=got, total=total, house=HOUSE, commodity=True)
+            self.record("bought", at, id=item, units=got, total=total, house=game.house(), commodity=True)
             return True, None
         if t["ev"] == "post":
             if self.bags[item] < t["units"]:
@@ -256,7 +256,7 @@ class Fund:
             self.lots[t["auction"]] = {"id": item, "units": t["units"], "left": t["units"], "each": t["each"],
                                       "deposit": dep, "ends": at + HOURS[t["length"]] * 3600, "from": scan["taken"]}
             self.record("posted", at, id=item, units=t["units"], each=t["each"], length=t["length"], deposit=dep,
-                        auction=t["auction"], name=name(item), house=HOUSE)
+                        auction=t["auction"], name=name(item), house=game.house())
             return True, None
         if t["ev"] == "cancel":
             lot = self.lots.pop(t["auction"], None)
@@ -406,7 +406,7 @@ def main(argv):
     if a.cmd == "look":
         newest = horde()[-1]
         lv = book(newest, int(a.args[0]))
-        print(f"LOOK {HOUSE} {when(newest['taken'])} {a.args[0]} ({name(int(a.args[0]))}): "
+        print(f"LOOK {game.house()} {when(newest['taken'])} {a.args[0]} ({name(int(a.args[0]))}): "
               f"{sum(n for _, n in lv)} listed, cheapest first: " + ", ".join(f"{e} x{n}" for e, n in lv[:20]))
         return
     t = {"at": now}
