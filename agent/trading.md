@@ -64,6 +64,15 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
   scans record them), to a file (it prints the path and the columns): its floor now
   and over 48 h and 7 days, units listed, buyers a day and their gold at the floor, days of
   buyers listed, the second price level. Read it with your own code.
+- **What was bought, hour by hour:** `python -I tools/auctions.py sold <id|name> ...
+  [--house Horde|Alliance|Neutral] [--hours N]`, from Blizzard's own auction data, fetched
+  by the companion every few minutes without the game (since 2026-12-01; Blizzard's terms
+  keep it 30 days). Each auction has its own ID there: one gone while its time-left band
+  still had time is `early` (bought, or cancelled), with how many were relisted at once
+  (a cancel and repost looks the same as a sale and a twin); `late` may have run out. By
+  price, units and auctions, on all three houses. The scans' buyers above are guessed
+  from listings without IDs; these are not. The raw store and its rules:
+  `tools/auctions.py`'s docstring.
 - **The backtested dip screen:** `python -I tools/market.py dips Horde`, from the
   archived scans: every item passing the dip rule below, with everything listed under its
   line (units, cost, and in days of buyers), its gain at the median after the cut, and

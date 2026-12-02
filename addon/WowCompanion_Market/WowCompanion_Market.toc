@@ -11,3 +11,5 @@ Remind.lua
 Ledger.lua
 Trade.lua
 QuickScan.lua
+Sales.lua
+Tips.lua

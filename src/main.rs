@@ -34,6 +34,7 @@ mod watcher;
 mod backups;
 mod market;
 mod harvest;
+mod auctions;
 mod settings_page;
 mod runs;
 mod hook;
@@ -263,6 +264,8 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
     heartbeat::start(addons, || {
         voice::READY.load(Ordering::SeqCst) && !voice::SHUTDOWN.load(Ordering::SeqCst)
     });
+    // Blizzard's auction data, fetched while the companion runs (src/auctions.rs)
+    auctions::start();
     // the same conversation as before a restart: it remembers what you were doing
     let mut session = agent::Session::resumed();
     if let Some(chosen) = options.iter().find_map(|option| option.strip_prefix("agent=")) {

@@ -10,3 +10,4 @@ crates/setup/target/
 dist/
 
 addon/WowCompanion_Agent/Shots/
+addon/WowCompanion_Market/Sales.lua

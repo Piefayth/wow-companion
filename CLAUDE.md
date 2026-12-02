@@ -340,6 +340,15 @@ Tests: `cargo test --workspace`.
   to buy, one item's floors and buyers. `python -I tools/backtest.py RULE.py` (the developers'; the
   agents are never pointed at it) runs trading code scan by scan on `paper.py`'s Fund (`step`), so a backtest settles as a
   replay's paper fund does.
+  **Blizzard's auction data** (docs/proposals/auction-api.md): every auction of the three
+  houses of the player's ruleset with its own ID and time-left band, from Blizzard's API
+  with the player's client (`%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo).
+  The companion runs `python -I tools/auctions.py tick` every 5 minutes (`src/auctions.rs`,
+  hidden, below normal priority); the tool fetches what is due, keeps new content, derives
+  each auction gone `early` (its band outlasted the pair: bought or cancelled) and writes
+  `WowCompanion_Market\Sales.lua` into the game's AddOns (gitignored) for Market's item
+  tooltip (`Tips.lua`). Nothing past 30 days (Blizzard's terms). `auctions.py sold <item>`
+  reads it; `tools/test_auctions.py` tests the rule.
   Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
   loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
   fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;
