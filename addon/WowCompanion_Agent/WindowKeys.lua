@@ -6,6 +6,8 @@
 --   pad.square(), pad.squareLabel()
 --   pad.squareButton()             a secure button's name for square to click instead
 --                                  (a macro, which a protected call needs), or nil
+--   pad.spot                       the page's details pane: square's action is also a
+--                                  button at its bottom left, in either mode (below)
 --   pad.first()                    the button the cursor goes to as the page comes up
 --   pad.menu()                     triangle: { { name, fn }, ... } for the window's
 --                                  drawer (ConvMenu.lua), level with the page's top
@@ -278,6 +280,43 @@ keys:SetScript("OnEvent", function(_, event)
 	aim(w)
 end)
 
+-- The page's button: square's action as a button at the bottom left of the
+-- page's details (pad.spot), where the Loot tab first had its own (the player,
+-- 2026-12-02: the best place for a page's buttons), clicked with the mouse and
+-- wearing the square glyph with the controller, whose square presses it through
+-- its binding. Protected, so a page whose action is a protected press
+-- (pad.squareButton) has it clicked; a page's own action runs after the click.
+-- On the page, so it hides with it; placed out of a fight only.
+local pageButton = WC.Style.Button(UIParent, "WCPageButton", "SecureActionButtonTemplate")
+pageButton:Hide()
+pageButton:RegisterForClicks("AnyDown")
+pageButton:SetAttribute("type", "click")
+pageButton:SetScript("PostClick", function(self)
+	if not self.target and self.pad and self.pad.square then self.pad.square() end
+end)
+WC.MarkIgnored(pageButton)
+function WC.Window.PageButton(w)
+	if InCombatLockdown() then return end
+	local p = page(w)
+	local pad = p and p.pad
+	local label = pad and pad.spot and pad.squareLabel and pad.squareLabel()
+	if not label then return pageButton:Hide() end
+	local target = pad.squareButton and pad.squareButton()
+	if target ~= pageButton.target then
+		pageButton:SetAttribute("clickbutton", target and _G[target] or nil)
+		pageButton.target = target
+	end
+	pageButton.pad = pad
+	if pageButton:GetParent() ~= p then
+		pageButton:SetParent(p)
+		pageButton:ClearAllPoints()
+		pageButton:SetPoint("BOTTOMLEFT", pad.spot, "BOTTOMLEFT", -2, 0)
+	end
+	pageButton:SetFrameLevel(pad.spot:GetFrameLevel() + 5)
+	pageButton:SetLabel(WC.Mouse() and label or WowCompanion_Glyph("PAD3") .. " " .. label)
+	pageButton:Show()
+end
+
 -- Tab over the window, with the keyboard and mouse: the page's next view (the
 -- Chat tab's next conversation), Shift+Tab the one before, bound while the
 -- pointer is over the window and out of a fight. Anywhere else, and in a fight,
@@ -316,8 +355,11 @@ function WC.Window.KeyPrompts(w, glyph)
 	local out = {}
 	local pad = page(w) and page(w).pad
 	if pad and pad.scroll then out[#out + 1] = glyph("PADDUP") .. glyph("PADDDOWN") .. " Scroll" end
-	local label = pad and pad.squareLabel and pad.squareLabel()
-	if label then out[#out + 1] = glyph("PAD3") .. " " .. label end
+	-- square's own words are on the page's button (WC.Window.PageButton)
+	if not (pad and pad.spot) then
+		local label = pad and pad.squareLabel and pad.squareLabel()
+		if label then out[#out + 1] = glyph("PAD3") .. " " .. label end
+	end
 	local menu = pad and pad.menu and pad.menu()
 	if menu and #menu > 0 then out[#out + 1] = glyph("PAD4") .. " Menu" end
 	return out

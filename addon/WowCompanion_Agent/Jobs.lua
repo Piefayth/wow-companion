@@ -509,6 +509,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		if not mouse and anyTab and not menuOpen then
 			for _, prompt in ipairs(WC.Window.KeyPrompts(window, glyph)) do parts[#parts + 1] = prompt end
 		end
+		WC.Window.PageButton(window)
 		window.jobsLegend:SetText(table.concat(parts, "     "))
 		window.jobsLegend:SetShown(#parts > 0)
 		if window.jobsCancelPrompt then window.jobsCancelPrompt:Hide() window.jobsNowPrompt:Hide() end

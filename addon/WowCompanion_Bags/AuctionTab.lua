@@ -143,6 +143,7 @@ WC.Companion.AddTab("Auction", function(p)
 	page = p
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
+		spot = detail,
 		squareButton = function() return chosenEntry and not chosenEntry.blocked and POST or nil end,
 		squareLabel = function()
 			local e = chosenEntry

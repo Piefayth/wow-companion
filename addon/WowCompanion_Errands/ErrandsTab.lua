@@ -353,6 +353,7 @@ WC.Companion.AddTab("Errands", function(p)
 	local function arrow(e) E.Aim(e) end
 	local function arrowLabel(e) return e.plan and "Follow plan from here" or "Point arrow" end
 	p.pad = {
+		spot = detail,
 		square = function()
 			local e = chosen()
 			if aimable(e) then arrow(e) end

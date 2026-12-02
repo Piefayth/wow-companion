@@ -655,6 +655,7 @@ WC.Companion.AddTab("Prices", function(p)
 		return e and e.tiers and e.tiers[e.tier] and e
 	end
 	p.pad = {
+		spot = detail,
 		step = function(dir) setView(view + dir) end,
 		first = function() return chosenRow end,
 		squareButton = function() return buyable() and "WCPriceBuyButton" or nil end,

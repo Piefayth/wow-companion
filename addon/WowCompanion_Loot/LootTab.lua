@@ -14,10 +14,10 @@ local TOP_ROOM, SECTION_ROOM, FOOT, MAX_ROW, MIN_ROW = 66, 30, 34, 24, 16
 local COUNT_W, WORTH_W = 66, 96
 local PIN_LAYER = "loot"
 local OWN, DATABASE = { 1, 0.82, 0 }, { 0.45, 0.7, 1 }
-local page, list, content, detail, rows, mapButton
+local page, list, content, detail, rows
 local views -- the row of views (WC.Window.Views)
 local view, picked = 1, {}
-local chosen, chosenRow, pinned, mapWord
+local chosen, chosenRow, pinned, mapWord, mapAct
 local open = {}
 local draw, drawChosen
 
@@ -457,14 +457,10 @@ local function press(node)
 	draw()
 end
 
--- the d-pad's left and right change view, so the cursor never reaches this
--- button: it wears the square that presses it
-local function setMapButton(word, enabled, act)
-	mapWord = enabled and word or nil
-	mapButton:SetLabel(enabled and (WowCompanion_Glyph("PAD3") .. " " .. word) or word)
-	mapButton:SetEnabled(enabled)
-	mapButton.act = act
-	mapButton:Show()
+-- the map action of the chosen thing: the page's button (WC.Window.PageButton),
+-- square with the controller
+local function setMap(word, act)
+	mapWord, mapAct = word, act
 end
 
 local function paintViews() views:Paint(view) end
@@ -498,11 +494,6 @@ local function build(p)
 	local parts = S.ListPage(views.body, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
 	rows = S.List(content, hover, press)
-	mapButton = S.Button(detail)
-	mapButton:SetPoint("BOTTOMLEFT", -2, 0)
-	mapButton:SetWidth(176)
-	mapButton:SetScript("OnClick", function(self) if self.act then self.act() end end)
-	WC.MarkIgnored(mapButton)
 end
 
 local function childLine(node)
@@ -537,14 +528,14 @@ drawChosen = function(found)
 	if detail:GetWidth() < 10 or detail:GetHeight() < 10 then return end
 	if not found then
 		text(0, -2, S.GREY .. "Nothing here yet.|r", "GameFontNormalLarge", detail:GetWidth())
-		mapButton:Hide()
+		setMap(nil)
 	elseif found.doc then
 		local doc = found.doc()
 		drawDoc(doc)
 		if doc.session then
-			setMapButton("New session", true, function() D.NewSession() draw() end)
+			setMap("New session", function() D.NewSession() draw() end)
 		elseif pinned == found.key then
-			setMapButton("Clear map", true, function()
+			setMap("Clear map", function()
 				WC.Use("pins").clear(PIN_LAYER)
 				pinned = nil
 				draw()
@@ -552,7 +543,7 @@ drawChosen = function(found)
 		else
 			local points = WC.Use("pins") and found.pins and found.pins()
 			local any = points and #points > 0 or false
-			setMapButton(any and "Show on map" or "No map spots", any, function()
+			setMap(any and "Show on map" or nil, function()
 				WC.Use("pins").set(PIN_LAYER, points)
 				pinned = found.key
 				draw()
@@ -561,7 +552,7 @@ drawChosen = function(found)
 	else
 		text(0, -2, found.name, "GameFontNormalLarge", detail:GetWidth()):SetTextColor(unpack(S.NAME_LIT))
 		text(0, -30, S.GREY .. "Press to open or close this list.|r", "GameFontHighlightSmall", detail:GetWidth())
-		mapButton:Hide()
+		setMap(nil)
 	end
 end
 
@@ -586,12 +577,9 @@ WC.Companion.AddTab("Loot", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
 		step = function(dir) setView(view + dir) end,
-		square = function()
-			if mapButton and mapButton:IsShown() and mapButton:IsEnabled() then mapButton:Click() end
-		end,
-		squareLabel = function()
-			return mapButton and mapButton:IsShown() and mapWord or nil
-		end,
+		spot = detail,
+		square = function() if mapWord and mapAct then mapAct() end end,
+		squareLabel = function() return mapWord end,
 		first = function() return chosenRow end,
 	}
 	p:HookScript("OnShow", function()
