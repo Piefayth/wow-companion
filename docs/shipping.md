@@ -58,7 +58,7 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (18)
+## Tools (19)
 
 - tools/auctions.py
 - tools/audit.py
@@ -76,10 +76,11 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - tools/paper.py
 - tools/perf.py
 - tools/plan.py
+- tools/requirements.txt
 - tools/taint_audit.py
 - tools/test_plan_route.py
 
-## Source (58)
+## Source (59)
 
 - Cargo.lock
 - Cargo.toml
@@ -89,6 +90,7 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - crates/pad/src/lib.rs
 - crates/pad/src/xinput.rs
 - crates/settings/Cargo.toml
+- crates/settings/src/blizzard.rs
 - crates/settings/src/changes.rs
 - crates/settings/src/lib.rs
 - crates/settings/src/platform.rs

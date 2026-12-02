@@ -1,7 +1,7 @@
 """The Bear set plan of 2026-11-29, made into errands by tools/plan.py and ordered by the
 game's own route code (addon/WowCompanion_Errands/Route.lua), run under LuaJIT.
 
-    python -I tools/test_plan_route.py        (needs `pip install lupa`)
+    python -I tools/test_plan_route.py        (needs lupa: tools/requirements.txt)
 
 Its steps are the plan exactly as plan.py made it that day. What must hold:
   1. each step waits on what it truly needs and nothing else: filling the crates on the crates
@@ -21,11 +21,10 @@ import os
 import sys
 import tempfile
 
-from lupa import luajit21
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import plan  # noqa: E402
+import plan  # noqa: E402  (first: through game, it puts the tools' packages in reach)
+from lupa import luajit21  # noqa: E402
 
 CRATE, STRUT, SEALED = "248710", "4387", "248772"
 FAVOR_PATS = ["252850", "252855", "252862", "252874"]

@@ -391,7 +391,11 @@ Tests: `cargo test --workspace`.
   beliefs as explanations with probabilities, questions, predictions only the tool scores.
   Every tool finds the game's folder and the house it reads by default through
   `tools/game.py` (settings.toml's `addons`; the faction of the character the export
-  last saw), never a path or a faction written into it.
+  last saw), never a path or a faction written into it. Importing game also puts the
+  tools' packages (`tools/requirements.txt`, checked by `python tools/test_requirements.py`)
+  in reach: the setup window's Python card installs them with pip into
+  `%LOCALAPPDATA%\wow-companion\python\<version>` (`game.PACKAGES`), since `python -I`
+  never reads the user's site-packages.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`, `dips`, `history`, `visit`): what left each house between its last two
   scans, stackable goods selling at different prices on the two faction houses, the dips
@@ -400,13 +404,20 @@ Tests: `cargo test --workspace`.
   replay's paper fund does.
   **Blizzard's auction data** (docs/proposals/auction-api.md): every auction of the three
   houses of the player's ruleset with its own ID and time-left band, from Blizzard's API
-  with the player's client (`%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo).
+  with the player's client (`%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo;
+  written by the setup window's Auction data card, `crates/settings/src/blizzard.rs`: the
+  region from the game's Config.wtf `portal`, the realm type chosen; its Test is
+  `auctions.py test`).
   The companion runs `python -I tools/auctions.py tick` every 5 minutes (`src/auctions.rs`,
   hidden, below normal priority); the tool fetches what is due, keeps new content, derives
   each auction gone `early` (its band outlasted the pair: bought or cancelled) and writes
   `WowCompanion_Market\Sales.lua` into the game's AddOns (gitignored) for Market's item
   tooltip (`Tips.lua`). Nothing past 30 days (Blizzard's terms). `auctions.py sold <item>`
-  reads it; `tools/test_auctions.py` tests the rule.
+  reads it; `tools/test_auctions.py` tests the rule. The snapshots are scans to
+  `market.py` too (`auctions.scans`, ids `api:<house>@<time>`, kept `market.MED_H` before
+  each house's newest; their bands narrowed by how late each was fetched), beside the
+  game's, a scan and a snapshot within a minute counted once; a scan's items are read
+  when a tool first asks for them; `tools/test_scans.py`.
   Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
   loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
   fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;

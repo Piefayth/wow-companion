@@ -16,12 +16,12 @@ down to at most W pixels wide (a 4K crop is often wider than the chat).
 import os
 import sys
 
-from PIL import Image
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402  (first: it puts the tools' packages in reach)
+from PIL import Image  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SHOTS = os.path.join("WowCompanion_Agent", "Shots")
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import game  # noqa: E402
 
 ADDONS = game.addons() or ""
 

@@ -9,7 +9,8 @@ and streaming dictation.
 * Windows (other platforms WIP)
 * WoW: Forever, a microphone, and a controller or a keyboard and mouse
 * (For agentic features) [Claude Code](https://claude.com/claude-code), and
-  [Python 3](https://www.python.org/downloads/) for the agents' tools
+  [Python 3.10 or newer](https://www.python.org/downloads/) on PATH for the agents'
+  tools (the settings window installs the packages they use)
 
 ## Install
 
@@ -27,6 +28,15 @@ Download the [latest release](https://github.com/Piefayth/wow-companion/releases
   * Whisper: More accurate, uses GPU, slower, doesn't begin until you stop talking
   * Streaming: Less accurate, uses CPU, faster, begins when you start talking
 * Agent: Which Claude model answers, or Off for dictation only
+* Python: Checks Python for the agents' tools and installs the packages they use
+  (lupa, Pillow) into the companion's own folder, with pip
+* Auction data (optional): a free Blizzard API client of your own (create one at
+  [develop.battle.net](https://develop.battle.net/access/clients)), its ID and secret,
+  and your realm's type; the region is read from the game. Test fetches one snapshot
+  of your house. While the companion runs it fetches your realm's three houses every
+  15 minutes, and the agents' price and market tools read them; nothing is kept past
+  Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate
+  on) is optional and adds the moments you are at the house
 * Start: Start now, or Start with Windows
 
 ## Controls

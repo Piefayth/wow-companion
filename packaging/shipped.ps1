@@ -26,7 +26,8 @@ $Docs = @(
     "docs/proposals/ah-trading.md"
 )
 
-# every tool agent/ and the companion (src/) run, and what those import; the art
+# every tool agent/ and the companion (src/) run, what those import, and the list of
+# packages the setup window installs for them (tools/requirements.txt); the art
 # makers, the tests, the replays and evals, and the trials are the developers'
 $Tools = @(
     "tools/auctions.py",
@@ -45,6 +46,7 @@ $Tools = @(
     "tools/paper.py",
     "tools/perf.py",
     "tools/plan.py",
+    "tools/requirements.txt",
     "tools/taint_audit.py",
     "tools/test_plan_route.py"
 )
