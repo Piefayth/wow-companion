@@ -515,6 +515,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                 println!("  ... {handoff}");
                 let _ = tell.send((handoff, true));
                 let next = crate::runs::after_thinking(lead)
+                    .map(|said| crate::market::with_brief(&slot, said))
                     .and_then(|said| session.start(lead, run.round + 1, &said, agent_context_for(addons, &slot)));
                 run = match next {
                     Ok(next) if jobs::set_pid(&slot, next.pid) => next,

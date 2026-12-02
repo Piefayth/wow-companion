@@ -54,7 +54,7 @@ pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
 /// conversation's name): a request from `Sender::Scan`, so its run begins with the
 /// conversation's thinking time on the new data, then its own turn (requests.rs `ask`).
 /// Both start from `python tools/market.py visit`: what came due, scored, the ledger and
-/// the journal.
+/// the journal; the turn is also handed the brief its thinking left (`with_brief`).
 pub(crate) fn tell_watcher(ids: &[String]) {
     let Some(slot) = wow_companion_settings::Settings::load().get("scan_watch").map(str::to_string) else { return };
     let words = format!(
@@ -63,6 +63,19 @@ pub(crate) fn tell_watcher(ids: &[String]) {
     );
     if let Err(err) = crate::requests::tell(crate::agent::Sender::Scan, &slot, &words) {
         eprintln!("market: scan_watch {slot}: {err}");
+    }
+}
+
+/// The turn after a thinking time: its request with the brief the thinking left in
+/// the conversation's journal (tools/journal.py's `brief`), so the turn starts from it.
+/// Found only at the end of `visit`'s long output, it was cut off: L2's turn of
+/// 2026-12-02 read `visit | head -12` and told the player the opposite of its brief.
+pub(crate) fn with_brief(slot: &str, said: String) -> String {
+    let path = crate::home().join("player").join(format!("journal-{slot}.json"));
+    let brief = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    match brief.as_ref().and_then(|j| j.get("brief")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
+        Some(text) => format!("{said}\n\nThe brief your thinking time left:\n{text}"),
+        None => said,
     }
 }
 
