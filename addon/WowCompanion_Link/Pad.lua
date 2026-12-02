@@ -1,7 +1,7 @@
 -- WowCompanion_Link: the pad as the client maps it, and which conversation the
--- buttons held pick.
+-- buttons held pick (a chord's buttons may be keys and mouse buttons too).
 --   WC.Pad.State() -> modifiers (sorted names), bases ({ [PADDUP] = true, ... }) | nil
---   WC.Pad.Down()  -> every button down now, by WoW name: { PADSOCIAL = true, ... }
+--   WC.Pad.Down()  -> every button down now, by WoW name: { PADSOCIAL = true, LSHIFT = true, ... }
 --   WC.Pad.Chord(key) -> the button names of a companion key ("talk", "l1", ...;
 --                     "" is Main's, the talk button), none until it has reported
 --   WC.Pad.ChordDown(key) -> that whole chord is held
@@ -51,16 +51,6 @@ end
 -- ("say" is WC.Conversations.DICTATION)
 local KEYS = { "l1", "l2", "r1", "r2", "quick", "say" }
 
--- every button down now, by WoW name
-local function down()
-	local set = {}
-	local modifiers, bases = padState()
-	if not modifiers then return set end
-	for _, name in ipairs(modifiers) do set[name] = true end
-	for name in pairs(bases) do set[name] = true end
-	return set
-end
-
 local function chordOf(key)
 	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
 	local value = settings and settings[key == "" and "talk" or key]
@@ -69,6 +59,21 @@ local function chordOf(key)
 		for name in value:gmatch("[^+]+") do names[#names + 1] = name end
 	end
 	return names
+end
+
+-- every pad button down now, and every key or mouse button of the companion's
+-- chords that is down (`LSHIFT`, `BUTTON4`), by WoW name
+local function down()
+	local set = {}
+	local modifiers, bases = padState()
+	for _, name in ipairs(modifiers or {}) do set[name] = true end
+	for name in pairs(bases or {}) do set[name] = true end
+	for _, key in ipairs(KEYS) do
+		for _, name in ipairs(chordOf(key)) do
+			if not name:find("^PAD") and IsKeyDown(name) then set[name] = true end
+		end
+	end
+	return set
 end
 
 -- the conversations' chords: { key = { names... } }, the unset left out

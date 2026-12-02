@@ -10,9 +10,11 @@
 //! Which bits are buttons comes from the pad, never from a guess: Sony's fixed
 //! layout (the USB report 0x01; the Bluetooth report 0x31 is turned into it), the
 //! XInput button word (xinput.rs), and for any other pad its own HID report
-//! descriptor (descriptor.rs). Buttons have no names here: the companion's keys
-//! are set by pressing them in the game, which names them, and stored as the bits
-//! plus WoW's names (`Bound`; docs/proposals/settings-in-game.md).
+//! descriptor (descriptor.rs). The keyboard and mouse are read beside it
+//! (keyboard.rs), so a key or mouse button is a companion key as a pad button is.
+//! Buttons have no names here: the companion's keys are set by pressing them in
+//! the game, which names them, and stored as what was read plus WoW's names
+//! (`Bound`; docs/proposals/settings-in-game.md).
 
 use std::{
     fmt, io, thread,
@@ -22,6 +24,7 @@ use std::{
 use hidapi::{HidApi, HidDevice};
 
 mod descriptor;
+pub mod keyboard;
 mod xinput;
 
 /// The id the setup window and `pad=` use for an Xbox (XInput) controller,
@@ -62,31 +65,67 @@ impl fmt::Display for Press {
     }
 }
 
+/// One button a companion key holds: a pad's bit, or a key or mouse button by
+/// its Windows virtual-key code (`vk:0x05`, the fourth mouse button).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    Pad(Press),
+    Key(u8),
+}
+
+impl Button {
+    pub fn spec(&self) -> String {
+        match self {
+            Button::Pad(press) => press.spec(),
+            Button::Key(vk) => format!("vk:{vk:#04x}"),
+        }
+    }
+
+    pub fn parse(spec: &str) -> io::Result<Button> {
+        match spec.strip_prefix("vk:") {
+            Some(vk) => u8::from_str_radix(vk.trim_start_matches("0x"), 16)
+                .map(Button::Key)
+                .map_err(|_| io::Error::other(format!("{vk:?} isn't a hex key code"))),
+            None => Press::parse(spec).map(Button::Pad),
+        }
+    }
+}
+
+impl fmt::Display for Button {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Button::Pad(press) => press.fmt(f),
+            Button::Key(vk) => write!(f, "key {vk:#04x}"),
+        }
+    }
+}
+
 /// The companion's keys: the talk button, then each conversation's chord (the
 /// voice loop's `Slot` names them).
 pub const KEYS: [&str; 7] = ["talk", "l1", "l2", "r1", "r2", "quick", "say"];
 
-/// A key's buttons, held together (one for most keys): their bits here and
+/// A key's buttons, held together (one for most keys): as read here and by
 /// their names in WoW, captured from one press on the game's settings page.
-/// Written `9:0x04+9:0x08 PADLTRIGGER+PADRTRIGGER`. The two lists are the same
-/// buttons but not paired one to one (two pressed at once cannot be told
-/// apart): the companion reads the bits and the game the names.
+/// Written `9:0x04+9:0x08 PADLTRIGGER+PADRTRIGGER`, or `vk:0x05 BUTTON4`. The
+/// two lists are the same buttons but not paired one to one (two pressed at
+/// once cannot be told apart): the companion reads the buttons and the game the
+/// names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bound {
-    pub presses: Vec<Press>,
+    pub presses: Vec<Button>,
     pub names: Vec<String>,
 }
 
 impl Bound {
     pub fn spec(&self) -> String {
-        let presses: Vec<String> = self.presses.iter().map(Press::spec).collect();
+        let presses: Vec<String> = self.presses.iter().map(Button::spec).collect();
         format!("{} {}", presses.join("+"), self.name())
     }
 
     pub fn parse(text: &str) -> io::Result<Bound> {
         let (presses, names) =
             text.trim().split_once(' ').ok_or_else(|| io::Error::other(format!("{text:?} isn't \"byte:mask+... NAME+...\"")))?;
-        let presses = presses.split('+').map(Press::parse).collect::<io::Result<Vec<_>>>()?;
+        let presses = presses.split('+').map(Button::parse).collect::<io::Result<Vec<_>>>()?;
         let names: Vec<String> = names.split('+').map(|name| name.trim().to_string()).collect();
         if presses.len() != names.len() {
             return Err(io::Error::other(format!("{text:?} has {} buttons and {} names", presses.len(), names.len())));
@@ -106,8 +145,8 @@ impl Bound {
 }
 
 /// `key`'s buttons on the pad `vid:pid`: as set (`set`, the settings file's
-/// value), else where the two layouts we know put them; None on another pad
-/// until they are pressed in the game.
+/// value), else where the two layouts we know put them; None on another pad, or
+/// with no pad, until they are pressed in the game.
 pub fn bound(key: &str, set: Option<&str>, vid: u16, pid: u16) -> io::Result<Option<Bound>> {
     if let Some(text) = set {
         return Bound::parse(text).map(Some);
@@ -118,7 +157,7 @@ pub fn bound(key: &str, set: Option<&str>, vid: u16, pid: u16) -> io::Result<Opt
         _ => &[],
     };
     Ok(defaults.iter().find(|(each, _)| *each == key).map(|(_, buttons)| Bound {
-        presses: buttons.iter().map(|(press, _)| *press).collect(),
+        presses: buttons.iter().map(|(press, _)| Button::Pad(*press)).collect(),
         names: buttons.iter().map(|(_, name)| name.to_string()).collect(),
     }))
 }
@@ -226,11 +265,6 @@ impl Pad {
 
     pub fn held(&self, press: &Press) -> bool {
         self.latest.get(press.byte).is_some_and(|byte| byte & press.mask != 0)
-    }
-
-    /// Every button of the key held.
-    pub fn holds(&self, key: &Bound) -> bool {
-        key.presses.iter().all(|press| self.held(press))
     }
 
     /// The buttons held now.
@@ -445,13 +479,22 @@ mod tests {
     #[test]
     fn a_key_is_its_setting_or_the_layouts_default() {
         let set = bound("talk", Some("10:0x20 PADPADDLE2"), 0x054c, EDGE).unwrap().unwrap();
-        assert_eq!(set, Bound { presses: vec![Press { byte: 10, mask: 0x20 }], names: vec!["PADPADDLE2".into()] });
+        assert_eq!(set, Bound { presses: vec![Button::Pad(Press { byte: 10, mask: 0x20 })], names: vec!["PADPADDLE2".into()] });
         assert_eq!(Bound::parse(&set.spec()).unwrap(), set);
         let chord = bound("say", Some("10:0x20+9:0x01 PADPADDLE2+PADLSHOULDER"), 0x054c, EDGE).unwrap().unwrap();
-        assert_eq!(chord.presses, [Press { byte: 10, mask: 0x20 }, Press { byte: 9, mask: 0x01 }]);
+        assert_eq!(chord.presses, [Button::Pad(Press { byte: 10, mask: 0x20 }), Button::Pad(Press { byte: 9, mask: 0x01 })]);
         assert_eq!(chord.name(), "PADPADDLE2+PADLSHOULDER");
         assert_eq!(Bound::parse(&chord.spec()).unwrap(), chord);
         assert!(Bound::parse("10:0x20+9:0x01 PADPADDLE2").is_err());
+        // a key or mouse button, alone or with a pad's
+        let mouse = bound("talk", Some("vk:0x05 BUTTON4"), 0, 0).unwrap().unwrap();
+        assert_eq!(mouse.presses, [Button::Key(0x05)]);
+        assert_eq!(Bound::parse(&mouse.spec()).unwrap(), mouse);
+        let mixed = Bound::parse("vk:0xa0+9:0x01 LSHIFT+PADLSHOULDER").unwrap();
+        assert_eq!(mixed.presses, [Button::Key(0xa0), Button::Pad(Press { byte: 9, mask: 0x01 })]);
+        assert_eq!(Bound::parse(&mixed.spec()).unwrap(), mixed);
+        // no pad: nothing until pressed
+        assert_eq!(bound("talk", None, 0, 0).unwrap(), None);
         let minus = bound("talk", None, 0x054c, 0x0ce6).unwrap().unwrap();
         assert_eq!(minus.spec(), "9:0x10 PADSOCIAL");
         let quick = bound("quick", None, 0x054c, 0x0ce6).unwrap().unwrap();

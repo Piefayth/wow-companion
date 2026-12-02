@@ -445,15 +445,18 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	if InCombatLockdown() then return end
 	local window = WC.Companion.window()
 	-- the Chat tab has the square and triangle; every tab has the window keys and
-	-- L3, the offer's press
-	local anyTab = window and WC.IsFocused(window) or false
+	-- L3, the offer's press. With the keyboard and mouse they are buttons in the
+	-- window's foot instead, while it is open
+	local mouse = WC.Mouse()
+	local anyTab = window and (mouse and window:IsShown() or WC.IsFocused(window)) or false
 	local focused = anyTab and (window.currentTab or 1) == 1
 	local offered = WC.Offer.Waiting()
 	-- the window's menu (ConvMenu.lua): open, it has the pad
 	local menuOpen = WC.ConvMenu and WC.ConvMenu.Open()
-	-- the menu lives only while the window has the pad: focus gone (the chat
-	-- box, another window) closes it, as any menu closes when it is left;
-	-- left open, the focus coming back took the d-pad and the menu was dead
+	-- the menu lives only while the window has the pad (with the mouse, while it
+	-- is open): focus gone (the chat box, another window) closes it, as any menu
+	-- closes when it is left; left open, the focus coming back took the d-pad and
+	-- the menu was dead
 	if menuOpen and not anyTab then
 		WC.ConvMenu.Close()
 		menuOpen = false
@@ -474,13 +477,58 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		end
 		local function glyph(key) return WowCompanion_Glyph(key) end
 		local parts = {}
-		if anyTab and not menuOpen and offered then parts[#parts + 1] = glyph("PADLSTICK") .. " " .. offered end
-		if focused and newest() then parts[#parts + 1] = glyph("PAD3") .. " Cancel newest" end
-		if focused and not menuOpen then parts[#parts + 1] = glyph("PAD4") .. " Menu" end
+		if mouse then
+			-- the legend's three, clicked: from the right, Menu, Cancel newest, the offer
+			if not window.mouseBar then
+				local function button(label, fn)
+					local b = WC.Style.Button(window)
+					b:SetLabel(label)
+					b:SetHeight(20)
+					b:SetFrameLevel(window:GetFrameLevel() + 5)
+					b:SetScript("OnClick", fn)
+					return b
+				end
+				window.mouseBar = {
+					menu = button("Menu", function()
+						if WC.ConvMenu.Open() then WC.ConvMenu.Close() else _G[WC.ConvMenu.BUTTON]:Click() end
+					end),
+					cancel = button("Cancel newest", function() cancel(newest()) end),
+				}
+			end
+			local bar = window.mouseBar
+			local right
+			for _, part in ipairs({ { bar.menu, focused }, { bar.cancel, focused and newest() ~= nil } }) do
+				local b, shown = part[1], part[2]
+				b:SetShown(shown)
+				if shown then
+					b:ClearAllPoints()
+					if right then b:SetPoint("RIGHT", right, "LEFT", -8, 0)
+					else b:SetPoint("RIGHT", window, "BOTTOMRIGHT", -26, WC.Window.FOOT_MID) end
+					right = b
+				end
+			end
+			if not right then
+				-- the offer alone: an anchor where the others would stand
+				bar.edge = bar.edge or CreateFrame("Frame", nil, window)
+				bar.edge:SetSize(1, 1)
+				bar.edge:SetPoint("RIGHT", window, "BOTTOMRIGHT", -18, WC.Window.FOOT_MID)
+				right = bar.edge
+			end
+			WC.Offer.Place(window, offered and right or nil)
+		else
+			if window.mouseBar then
+				window.mouseBar.menu:Hide()
+				window.mouseBar.cancel:Hide()
+			end
+			WC.Offer.Place(window, nil)
+		end
+		if not mouse and anyTab and not menuOpen and offered then parts[#parts + 1] = glyph("PADLSTICK") .. " " .. offered end
+		if not mouse and focused and newest() then parts[#parts + 1] = glyph("PAD3") .. " Cancel newest" end
+		if not mouse and focused and not menuOpen then parts[#parts + 1] = glyph("PAD4") .. " Menu" end
 		-- a settings row under the cursor, on any tab (WC.RowStop binds the keys)
 		local adjust = WC.RowPrompt(window)
 		if adjust then parts[#parts + 1] = adjust end
-		if anyTab and not menuOpen then
+		if not mouse and anyTab and not menuOpen then
 			for _, prompt in ipairs(WC.Window.KeyPrompts(window, glyph)) do parts[#parts + 1] = prompt end
 		end
 		window.jobsLegend:SetText(table.concat(parts, "     "))
@@ -488,8 +536,8 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		if window.jobsCancelPrompt then window.jobsCancelPrompt:Hide() window.jobsNowPrompt:Hide() end
 	end
 	-- what is bound follows what the legend shows; rebound only on a change
-	local want = menuOpen and "menu"
-		or anyTab and (focused and "chat" or "") .. (offered and "offer" or "") or nil
+	local want = not mouse and (menuOpen and "menu"
+		or anyTab and (focused and "chat" or "") .. (offered and "offer" or "")) or nil
 	if want ~= bound then
 		ClearOverrideBindings(keyOwner)
 		if want and want:find("chat") then

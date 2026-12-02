@@ -225,7 +225,7 @@ fn main() {
             eprintln!("  think <AddOns> <text> [keep]     the agent's answer, sent nowhere (keep: a folder for its stream and answer.json)");
             eprintln!("  context <AddOns> <out>           bars, bindings, macros, spellbook");
             eprintln!("  context <AddOns>                 what the agent and Whisper are given");
-            eprintln!("    options: talk=<byte:mask PADNAME> mic=<name> cue=<name> volume=<0..1>");
+            eprintln!("    options: talk=<byte:mask|vk:0x.. NAME> mic=<name> cue=<name> volume=<0..1>");
             std::process::exit(2);
         }
     };

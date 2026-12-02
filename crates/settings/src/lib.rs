@@ -7,10 +7,10 @@
 //!
 //! Keys: `addons` (the game's Interface\AddOns folder), `model` (the Whisper
 //! model file), `engine` (`cpu` to use the CPU build a release ships beside the
-//! GPU one), and the run options: `pad` (vid:pid), `talk`, `l1`, `l2`, `r1`,
-//! `r2`, `quick`, `say` (the talk button and the conversations' chords,
-//! `byte:mask+... PADNAME+...`, set on the game's settings page), `feedback`,
-//! `chat`, `mic`, `cue`, `volume`,
+//! GPU one), and the run options: `pad` (vid:pid; unset with no controller),
+//! `talk`, `l1`, `l2`, `r1`, `r2`, `quick`, `say` (the talk button and the
+//! conversations' chords, `byte:mask+vk:0x..+... NAME+...`, set on the game's
+//! settings page), `feedback`, `chat`, `mic`, `cue`, `volume`,
 //! `agent`, `speech` (`whisper` or `streaming`) and `stream_model` (the
 //! streaming model's folder).
 
@@ -33,7 +33,7 @@ pub const VERSION: &str = match option_env!("WOW_COMPANION_VERSION") {
 
 /// The run options a settings file may carry, in the order they are written.
 pub const OPTIONS: &[&str] =
-    &["pad", "talk", "l1", "l2", "r1", "r2", "feedback", "chat", "mic", "cue", "volume", "agent", "speech", "stream_model"];
+    &["pad", "talk", "l1", "l2", "r1", "r2", "quick", "say", "feedback", "chat", "mic", "cue", "volume", "agent", "speech", "stream_model"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {

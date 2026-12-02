@@ -57,7 +57,7 @@ fn now() -> Running {
     }
     Running {
         keys,
-        feedback: option(&options, "feedback").unwrap_or("rumble").to_string(),
+        feedback: voice::feedback_of(&options).to_string(),
         speech: option(&options, "speech").unwrap_or("whisper").to_string(),
         mic: option(&options, "mic").map(str::to_string),
         engines,
@@ -107,8 +107,9 @@ fn refuse(addons: &Path, field: &'static str, key: &str, why: &str) {
     send(addons, current().msg(field, Msg::table().text("key", key).text("error", why)));
 }
 
-/// `bind <key> start|cancel|<PADNAME>+...`: a key set by pressing its buttons
-/// on the page, every button that went down named.
+/// `bind <key> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
+/// pad's, the keyboard's or the mouse's) on the page, every button that went
+/// down named as WoW names it.
 pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
     let Some(key) = pad::KEYS.iter().find(|each| **each == key).copied() else {
         return refuse(addons, "bind", key, "The companion has no such button.");
@@ -136,7 +137,7 @@ pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
                     }
                 }
             };
-            let mut presses: Vec<pad::Press> = Vec::new();
+            let mut presses: Vec<pad::Button> = Vec::new();
             for press in pressed {
                 if !presses.contains(&press) {
                     presses.push(press);
@@ -160,7 +161,8 @@ pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
 
 /// The talk button is one button, in no chord; a chord is no other key's.
 fn bound(key: &'static str, bound: pad::Bound) -> Result<(), String> {
-    if let Some(name) = bound.names.iter().find(|name| !name.starts_with("PAD") || !name.chars().all(|c| c.is_ascii_alphanumeric())) {
+    // names go between `+` and after one space (`Bound::spec`)
+    if let Some(name) = bound.names.iter().find(|name| name.is_empty() || name.contains('+') || name.contains(char::is_whitespace)) {
         return Err(format!("{name:?} is not a WoW button name."));
     }
     let running = now();

@@ -1,8 +1,11 @@
 -- WowCompanion_Agent: the offer, what an agent left for the player to press.
--- No button on screen: L3 presses it while the Companion window has the
--- controller's focus, and the legend names it (Jobs.lua). The other files reach
--- it through WC.Offer: Show() to follow the conversation in view, Waiting() (its
--- label while a press waits, else nil), BUTTON (the key's target).
+-- With the controller no button is on screen: L3 presses it while the Companion
+-- window has the controller's focus, and the legend names it. With the keyboard
+-- and mouse (WC.Mouse()) it is a button in the window's foot, clicked (Jobs.lua
+-- places both). The other files reach it through WC.Offer: Show() to follow the
+-- conversation in view, Waiting() (its label while a press waits, else nil),
+-- BUTTON (the key's target), Place(window, right) (out of combat: the button
+-- shown left of `right` in the window's foot, or hidden with nil).
 --
 -- Protected calls are refused from insecure code, but a key's press is trusted,
 -- so what we cannot do ourselves is a macro on a secure button the key clicks.
@@ -18,11 +21,13 @@ local remember = WC.Companion.remember
 local function toast(...) return WC.Board.toast(...) end
 local showOffer
 
--- no size and no art; outside the window, so the window stays unprotected
-local key = CreateFrame("Button", BUTTON, UIParent, "SecureActionButtonTemplate")
+-- our button's look, hidden until the mouse needs it (a hidden button is still
+-- clicked by its binding)
+local key = WC.Style.Button(UIParent, BUTTON, "SecureActionButtonTemplate")
+key:Hide()
 key:SetAttribute("type", "macro")
 -- it acts as the key is let go: with useOnKeyDown off a key's macro runs on the
--- up edge alone (SecureActionButton_OnClick)
+-- up edge alone, and a mouse click always does (SecureActionButton_OnClick)
 key:SetAttribute("useOnKeyDown", false)
 key:RegisterForClicks("AnyDown", "AnyUp")
 -- a press uses one of the offer's presses; the last one ends it (left 0: it
@@ -68,7 +73,8 @@ offer = function(label, macro, slot, times)
 	local bound = showOffer()
 	-- show the macro, not just the label: the player is the one authorising this, and
 	-- "Do it" tells them nothing about what they would be running
-	local l3 = WowCompanion_Glyph("PADLSTICK")
+	-- L3 is the press with the controller; with the mouse, the button in the window
+	local l3 = WC.Mouse() and "" or WowCompanion_Glyph("PADLSTICK")
 	remember("claude", ("%s |cffffffff%s|r runs |cff9ad5ff%s|r"):format(l3, label, macro), nil, slot)
 	toast(("|cffffd100%s|r  offers %s |cffffffff%s|r")
 		:format(WC.Conversations.Label(slot), l3, label), 0.8, 0.8, 0.8, 30)
@@ -112,6 +118,17 @@ end)
 WC.Offer = {
 	BUTTON = BUTTON,
 	Show = showOffer,
+	Place = function(window, right)
+		local held = right and key.slot and offers[key.slot]
+		if not held then return key:Hide() end
+		key:SetParent(window)
+		key:SetFrameLevel(window:GetFrameLevel() + 5)
+		key:SetLabel(labelOf(held))
+		key:ClearAllPoints()
+		key:SetPoint("RIGHT", right, "LEFT", -8, 0)
+		key:Show()
+		return key
+	end,
 	Waiting = function()
 		local held = key.slot and offers[key.slot]
 		return held and labelOf(held) or nil
