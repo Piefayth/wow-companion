@@ -60,6 +60,11 @@ end
 local function build()
 	local f = CreateFrame("Frame", "WowCompanionConvTrial", UIParent)
 	WC.Style.Dialog(f)
+	-- a solid base under the stone: nothing behind the preview shows through it
+	local base = f:CreateTexture(nil, "BACKGROUND", nil, -4)
+	base:SetColorTexture(0.05, 0.04, 0.03, 0.97)
+	base:SetPoint("TOPLEFT", 8, -8)
+	base:SetPoint("BOTTOMRIGHT", -8, 8)
 	local bg = f:CreateTexture(nil, "BACKGROUND", nil, -3)
 	WC.Style.Stone(bg, "you", 0.5)
 	bg:SetPoint("TOPLEFT", 8, -8)
@@ -87,9 +92,21 @@ local function toggle()
 	if preview:IsShown() then
 		preview:Hide()
 	else
-		preview:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
+		-- beside the window on the side with more room, never over it: at the window's
+		-- scale when it fits there, else as large as fits (the window filled the right
+		-- and the screen's clamp pushed the preview over it, 2026-12-02)
+		local k = window:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		local left = window:GetLeft() * k
+		local right = UIParent:GetWidth() - window:GetRight() * k
+		local room = math.max(left, right) - 16
+		local fit = math.min(k, room / preview:GetWidth(), (UIParent:GetHeight() - 16) / preview:GetHeight())
+		preview:SetScale(math.max(0.3, fit))
 		preview:ClearAllPoints()
-		preview:SetPoint("TOPLEFT", window, "TOPRIGHT", 8, 0)
+		if right >= left then
+			preview:SetPoint("TOPLEFT", UIParent, "TOPLEFT", (window:GetRight() * k + 8) / preview:GetScale(), -8 / preview:GetScale())
+		else
+			preview:SetPoint("TOPRIGHT", UIParent, "TOPLEFT", (left - 8) / preview:GetScale(), -8 / preview:GetScale())
+		end
 		preview:Show()
 		if not preview.follows then
 			preview.follows = true
