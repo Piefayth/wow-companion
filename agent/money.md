@@ -1,14 +1,36 @@
 # Money: read before any advice that spends or values gold
 
-Sections: the gate; reading the auction data; buying; plans and predictions; farms;
+Sections: what this is for; the gate; reading the auction data; buying; plans; farms;
 when I am wrong; the player's own drop rates. The cases this came from are this
 player's findings (player/findings.md, Money).
 
-For every conversation. Applies to prices, farms, crafting plans, arbitrage,
-what to post or vendor, and every buy button. A wrong number here costs the
-player real gold, and they act on it within seconds.
+## What this is for
 
-## The gate: all of these before `say`
+Gold the player is not making yet. How much they want, and what they will and will not
+do for it, is in their profile (today: as much as possible, a high score); what they already
+do is what they have told you (the profile, the findings, your notes). Ideas reach past one
+character, one profession or one tool's list as far as the profile allows. An idea is worth
+saying when it is new to them and the numbers behind it hold.
+
+- **What anyone else has written is a hypothesis about a mechanism** (a guide, a forum, a
+  remembered Classic rule, our own `docs/research/`): it says where to look; whether it
+  holds here is for Forever's data to say. Forever changed recipes, drops, vendors and
+  cooldowns; its own tables, houses and the player's records test each idea (a guide's
+  "curing the salt loses gold" counted one hide where the craft makes two).
+- **The money journal** (`python -I tools/journal.py show --of money`, its docstring has
+  the commands) is what every conversation has learned about making gold: each idea a
+  belief with its rival explanations and the evidence, the questions that would settle it,
+  predictions the scans settle. Read it before a money question; put what you test there, refuted ideas
+  too (retired, with why). A trading conversation's own journal is readable the same way
+  (`--of <its key>`).
+- **A broad question takes thinking time** (ways to make gold, a plan across characters):
+  `ponder`, rules.md's "Your machine".
+
+## The gate: every number said to the player
+
+Exploring is free: any idea, any data, any analysis. Before a number reaches `say` (a
+price, a margin, a rate, a cost), it passes all of these. A wrong number here costs the
+player real gold, and they act on it within seconds.
 
 1. **Units.** Every price I quote is labelled per unit or total, and I have read
    which one the field holds.
@@ -72,36 +94,27 @@ end
   it. (I marked unbought items as bought to stop one: that also corrupts everything
   else reading those flags.)
 
-## Plans and predictions
+## Plans
 
 - Crafting: read reagents, station, learned state and grey level from the game
   (`agent/profession-plans.md`) for **every** step before they buy for the first. Name
   what is unconfirmed, such as a trainer's location, **before** the spending step.
 - An assumption a purchase depends on is resolved first, or the purchase is sized
   so being wrong costs little.
-- Farm rates come from the player's own loot records once they exist. A model's
-  number is an estimate: say what it leaves out, and compare it with results.
 
 ## Farms
 
 A farm is worth what its goods fetch at the house; `tools/farm.py` reads both ends (its
-docstring says what it reads). `farm.py sources [item]` starts from the market: what gold
-left the house played in its last days of scans, most first, and every way the Classic
-database and the game's recipes know each item comes (creatures, skins, nodes and chests,
-fishing, containers, vendors, crafts). `farm.py [level]` starts from killing: it ranks
-open-world creatures near the level, each with its type, by gold an
-hour: the player's own record where a creature has 20+ corpses, else the Classic
-database corrected by how the player's kills compared with it, kind by kind
-(`farm.py calibrate`). Its header says how far a corrected estimate has landed from what
-was got on the creatures already killed: quote that with any database figure.
-`farm.py mob <name>` sets one creature's record beside the database.
+docstring says what it reads and how a figure is made). Rates come from the player's own
+loot record where a creature has 20+ corpses, else the Classic database corrected by how
+their kills compared with it (`farm.py calibrate`); quote the header's measure of how far a
+corrected estimate has landed with any database figure. Name the character (`--character`):
+its level, side and Skinning price the skins.
 
 - Pace is the player's own (their runs of kills); a creature that hits back or stands
   apart is slower. Say which pace a figure used.
-- A creature in no database (Forever's own: Mount Hyjal, Riverglades) has no figure.
-  The way to know it is 20 kills there, then ask again: say so, and offer the top
-  database pick beside it.
-- The player's own gathering is in the loot record too (`WowCompanionLootDB.nodes`).
+- A creature in no database (Forever's own: Mount Hyjal, Riverglades) has no figure until
+  the player's 20 kills there measure it.
 - A claim about how the game works needs a test or a good source. Never delete or
   merge data on an inference, since that destroys the means of checking it.
 

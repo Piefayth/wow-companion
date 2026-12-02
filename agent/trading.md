@@ -12,7 +12,8 @@ them; the questions you are working on; and your predictions, each a line the sc
 record settle, which only the tool scores (Brier, by probability band). Nobody else writes
 it, and nothing in it is a rule: it is yours to grow, test and prune. A belief moves only
 with a reason that cites what was seen or scored; a question closes with its answer and
-evidence or is deferred with what it waits on. **The notes** (`player/notes-<conversation>.md`)
+evidence or is deferred with what it waits on. What you learn about making gold beyond the
+fund goes in the money journal too, every conversation's (`--of money`, `money.md`). **The notes** (`player/notes-<conversation>.md`)
 keep what the journal does not: how to read this data, how the tools behave, the player's
 terms. A belief that contradicts a measured finding below, or one in this player's
 findings (player/findings.md, Trading), goes to the player with that measurement before

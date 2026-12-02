@@ -35,7 +35,7 @@ These rules hold on Horde, the only house with enough closely spaced scans. The 
 
 | # | Rule | Evidence |
 |---|---|---|
-| 1 | **Spend the first 3.6g on a Salt Shaker and Deeprock Salt.** Refine once every 71 h and sell the salt. Never cure it into Cured Rugged Hide. | [measured] +40.06g a use at the Nov 28 scan; the Shaker needs Leatherworking 250 per client data. Curing loses about 20g. The cooldown length is [source] ([timesaver.gg](https://timesaver.gg/blog/wow-forever-profession-cooldowns-gold)). |
+| 1 | **Spend the first 3.6g on a Salt Shaker and Deeprock Salt.** Refine once every 71 h and sell the salt. (Corrected 2026-12-02: "never cure it" counted one hide; the craft makes 2, and curing nets about +2.5g a use more than selling the salt.) | [measured] +40.06g a use at the Nov 28 scan; the Shaker needs Leatherworking 250 per client data. The cooldown length is [source] ([timesaver.gg](https://timesaver.gg/blog/wow-forever-profession-cooldowns-gold)). |
 | 2 | **Trade only stackables that move 100 or more units a day (LB)**, with a floor of 1s to about 3g while the fund is under 30g. | [measured] 524 Horde items qualify. A rate of 100+ ended at 32.1g, against 22.0g for 30+ and 21.5g for 300+. |
 | 3 | **Never trade ammunition, bandages, low raw fish or Ruined Leather Scraps**, and never list on Neutral. | [measured] Heavy Shot sold 0 of 1.5 million units. Neutral sold 1 to 7% of units in 48 h. |
 | 4 | **Buy only floor units 20% or more under the trailing 48 h median floor**, the median taken over at least 5 scans. Prefer 30%. | [measured] Batch +8.0% at 20%, +15.7% at 30%, −0.1% at 10%. |

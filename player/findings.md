@@ -26,6 +26,17 @@ Farms:
 - The loot record runs since 2026-11-19; gathers before 2026-11-26 have no Bountiful
   Harvest rank.
 
+Crafts (`crafts.py`, Horde, 2026-12-02 15:00, 19 h of Blizzard's snapshot pairs):
+- Salt Shaker (Pietra has it, LW 250): 1 Deeprock Salt (9.9s) makes 1 Refined Deeprock Salt
+  (floor 39.99g; a day, 497 gone at or under the cheapest that stayed, 117 cancelled above
+  it). Cooldown 71 h (the client's SpellCooldowns).
+- Cure Rugged Hide makes **2** Cured Rugged Hide (the client's SpellEffect; not yet seen in a
+  craft in game). Two hides at the 21.35g floor less the cut, less a Rugged Hide (5s) and the
+  salt at its floor: +0.53g a craft (+0.07g at the hides' buy-consistent mean, 21.11g). Against
+  selling one's own salt after the cut, curing it nets about +2.5g a craft at floors (+3.1g at
+  the means). Hide demand a day: 320 buy-consistent, 512 cancelled. (An earlier line here, "sells
+  under its salt: never craft it to sell", counted one hide, as the 11-29 report's guide did.)
+
 The cases the gate came from:
 - **2026-11-23, leatherworking.** Told them to press again after a server error
   (double-buy risk). Then "corrected" 184 Heavy Leather from 4g 97s to 18g 38s by
