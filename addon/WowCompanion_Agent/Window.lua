@@ -762,7 +762,7 @@ WC.Window.buildLog = buildLog
 -- (ConvTrial.lua) to draw the window's top as it is; they go with it
 WC.Window.Dress, WC.Window.Inset, WC.Window.ChatInsides = dress, inset, chatInsides
 WC.Window.LAYOUT = {
-	RIM = RIM, TOP = TOP, BAND = BAND, GAP = GAP, WELL_TOP = WELL_TOP, FOOT = FOOT,
+	RIM = RIM, TOP = TOP, BAND = BAND, RULE_FOOT = RULE_FOOT, GAP = GAP, WELL_TOP = WELL_TOP, FOOT = FOOT, INSET = INSET,
 	CLOSE = CLOSE, CLOSE_PAD = CLOSE_PAD, CLOSE_ART = ART:format("Close", "Normal"), TITLE = TITLE,
 	TAB_ART = TAB_ART, PLAQUE_W = PLAQUE_W, PLAQUE_H = PLAQUE_H, PLAQUE_UP = PLAQUE_UP,
 	IDLE_HEAD = IDLE_HEAD, CHOSEN_HEAD = CHOSEN_HEAD, TABS_X = TABS_X, STEP = STEP, TAB_W = TAB_W, TAB_H = TAB_H,

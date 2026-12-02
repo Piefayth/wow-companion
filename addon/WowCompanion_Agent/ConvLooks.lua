@@ -5,16 +5,17 @@
 -- glyph. Pure: a look says where every texture and cell goes in a strip W by H
 -- with one cell open and one under the mouse; ConvList.lua draws it.
 --
--- Looks round 2 (docs/looks.md; ConvTrial.lua shows each as the window's real
--- top): round 1's Now, A Plaques and F Raised, and three of each of A and F.
--- A look may restyle the window's own tabs too (tabs, drawn only by the
--- preview: Window.lua draws the plaques). The window wears C.LOOK.
+-- Looks round 3 (docs/looks.md; ConvTrial.lua shows each as the window's real
+-- top): Now and round 2's F1 and F2 to compare, and G1..G6, the open tab and
+-- the border it stands on one piece. A look may restyle the window's own tabs
+-- too (tabs, drawn only by the preview: Window.lua draws the plaques). The
+-- window wears C.LOOK.
 local C = {}
 WC.ConvLooks = C
 
 C.IDLE_GLYPH = 0.6 -- a resting tab's chord, sunk
--- the strip's art over the chat well's top (its turns and its shadow), for a
--- look whose open cell casts its shadow down onto the chat
+-- the strip's art over the chat well's top (its border, its turns and its
+-- shadow), for a look whose open cell casts down onto the chat or joins its border
 C.OVER = 6
 
 local CAP = 28 -- the d-pad glyph's room at each end
@@ -41,17 +42,6 @@ local function vVine(t, x, y, h, lit)
 	t[#t + 1] = { tex = tex, coord = { 0, 0, n, 0, 0, 1, n, 1 }, wrapH = true,
 		x = x - 8, y = y, w = 16, h = h, layer = "BORDER", sub = lit and 2 or 1 }
 end
--- the thick vine lying centred on y, from x, w long, its stretch lit or not;
--- ends: its round caps outside x and x + w
-local function hThick(t, x, y, w, lit, ends)
-	local tex = lit and AGENT .. "ConvVine-RuleThick-Lit" or WC.Style.Vine("ThickMid")
-	t[#t + 1] = { tex = tex, coord = { 0, w / RUN, 0, 1 }, wrapH = true,
-		x = x, y = y - 8, w = w, h = 16, layer = "BORDER", sub = lit and 2 or 1 }
-	if ends then
-		t[#t + 1] = { tex = WC.Style.Vine("ThickLeft"), x = x - 32, y = y - 8, w = 32, h = 16, layer = "BORDER", sub = 1 }
-		t[#t + 1] = { tex = WC.Style.Vine("ThickRight"), x = x + w, y = y - 8, w = 32, h = 16, layer = "BORDER", sub = 1 }
-	end
-end
 -- Blizzard's shadow overlay inside a cell's side ("Top", "Left")
 local function shade(t, side, x, y, w, h, alpha)
 	t[#t + 1] = { tex = SHADOW .. side, x = x, y = y, w = w, h = h, layer = "BACKGROUND", sub = 3, alpha = alpha }
@@ -71,36 +61,60 @@ local function lit(t, x, y, w, h)
 	color(t, { 1, 1, 1, 0.08 }, x, y, w, 1, 2, true)
 	color(t, { 1, 1, 1, 0.08 }, x, y, 1, h, 2, true)
 end
--- a dark edge along a block's top and sides, where it stands on lighter stone
-local function edge(t, x, y, w, h)
-	local dark = { 0, 0, 0, 0.6 }
-	color(t, dark, x, y, w, 1, 4)
-	color(t, dark, x, y, 1, h, 4)
-	color(t, dark, x + w - 1, y, 1, h, 4)
-end
--- the main tabs' plaque (tools/make_tab_art.py, Window.lua's TAB_ART), cut at
--- the rim's line (30 of its 34): its 30 units drawn h tall, its ends kept round
--- (as wide as the art's at that scale), its middle stretched to w
-local PLAQUE_V, END_U, END = 30 / 34, 10 / 80, 10
-local function plaque(t, kind, x, w, h, sub, add, alpha)
-	local tex = WC.Window.LAYOUT.TAB_ART:format(kind)
+-- the main tabs' idle plaque (tools/make_tab_art.py, Window.lua's TAB_ART), cut
+-- at the rim's line (30 of its 34), its head at top and its foot's tuck at
+-- foot: its ends kept round (as wide as the art's at that scale), its middle
+-- stretched to w
+local PLAQUE_V, END_U, END, HEAD = 30 / 34, 10 / 80, 10, 7 / 30
+local function plaque(t, x, w, top, foot, add, alpha)
+	local y = (top - HEAD * foot) / (1 - HEAD) -- the art's top, its head at top
+	local h = foot - y
+	local tex = WC.Window.LAYOUT.TAB_ART:format("Idle")
 	local e = END * h / 30
 	for _, p in ipairs({ { 0, END_U, x, e }, { END_U, 1 - END_U, x + e, w - 2 * e }, { 1 - END_U, 1, x + w - e, e } }) do
-		t[#t + 1] = { tex = tex, coord = { p[1], p[2], 0, PLAQUE_V }, x = p[3], y = 0, w = p[4], h = h,
-			layer = "BACKGROUND", sub = sub or 0, add = add, alpha = alpha }
+		t[#t + 1] = { tex = tex, coord = { p[1], p[2], 0, PLAQUE_V }, x = p[3], y = y, w = p[4], h = h,
+			layer = "BACKGROUND", sub = add and 1 or 0, add = add, alpha = alpha }
 	end
 end
--- a plaque's face's middle below its top, at its art's head (Window.lua's 2 or 7 of 30)
-local function face(on, h) return (on and 2 or 7) * h / 30 / 2 end
+
+-- A joined tab (tools/make_convtab_art.py, its sets): the border running up
+-- round the open tab, its feet bent into the border by a fillet, drawn in three
+-- columns (its left join, the run stretched across the tab, its right join)
+-- from fillet + 3 outside each side. Each set: { rise, fillet, corner }, and
+-- its border: the chat well's rim (the art down to the well's top shadow's
+-- end; the tab's face is the well's floor, the look's stone) or the window's
+-- (the art down to the title rule's foot; its face the title band, in the art).
+local JOIN_ART = AGENT .. "JoinTab-%s-%s-1"
+local LIP_END = 16.3 -- the chat's top shadow's reach (make_frame_art.py's LIP)
+local JOINS = { Fillet = { 28, 4, 3 }, Low = { 20, 3, 2.5 }, Elbow = { 28, 8, 4 }, Mitre = { 28, 1.2, 1.2 },
+	Frame = { 26, 5, 4.5, frame = true } }
+-- the art for set between xa and xb, the tab's top at top; returns how far
+-- outside each side the art reaches
+local function join(t, set, xa, xb, top)
+	local L, j = WC.Window.LAYOUT, JOINS[set]
+	local rise, fillet, corner = j[1], j[2], j[3]
+	local side = fillet + 3
+	local inner = j.frame and L.RIM + corner + 2 or math.max(L.INSET, corner) + 1
+	local h = j.frame and rise + 1 + L.RULE_FOOT or rise + L.INSET + LIP_END + 1
+	for _, p in ipairs({ { "Left", xa - side, side + inner }, { "Run", xa + inner, xb - xa - 2 * inner },
+		{ "Right", xb - inner, inner + side } }) do
+		t[#t + 1] = { tex = JOIN_ART:format(set, p[1]), x = p[2], y = top - 1, w = p[3], h = h, layer = "BORDER", sub = 1 }
+	end
+	return side
+end
 
 -- The cells: n of them from x0 to x1, gap apart; each { key, x, w, on, hover }
-local function cells(W, open, hover, x0, x1, gap)
-	x0, x1, gap = x0 or CAP, x1 or W - CAP, gap or 0
+-- (the open one wide shares to the others' one)
+local function cells(W, open, hover, x0, x1, gap, wide)
+	x0, x1, gap, wide = x0 or CAP, x1 or W - CAP, gap or 0, wide or 1
 	local keys = WC.Conversations.list
-	local w = (x1 - x0 - (#keys - 1) * gap) / #keys
-	local out = {}
+	local w = (x1 - x0 - (#keys - 1) * gap) / (#keys + wide - 1)
+	local out, x = {}, x0
 	for i, key in ipairs(keys) do
-		out[i] = { key = key, i = i, x = x0 + (i - 1) * (w + gap), w = w, on = key == open, hover = key == hover and key ~= open }
+		local on = key == open
+		local cw = on and w * wide or w
+		out[i] = { key = key, i = i, x = x, w = cw, on = on, hover = key == hover and not on }
+		x = x + cw + gap
 	end
 	return out
 end
@@ -126,7 +140,8 @@ function C.PlaqueTabs(n, chosen, L)
 end
 
 -- Each look: { height, desc, lay = (W, H, open, hover) -> { pieces, rows (by
--- key), caps? ({ x, y, w, h } each end) }, tabs? = (n, chosen, L) as PlaqueTabs }
+-- key), lip? (where the chat's top shadow starts) }, tabs? = (n, chosen, L) as
+-- PlaqueTabs, with over: pieces drawn over the window's rim }
 local looks = {}
 
 looks.Now = { height = 28, desc = "As now: the light slate, the open cell lit, vines between.",
@@ -139,98 +154,6 @@ looks.Now = { height = 28, desc = "As now: the light slate, the open cell lit, v
 			stone(pieces, "claude", c.on and 1 or 0.8, c.x, 0, c.w, H)
 			if c.on then stone(pieces, "claude", 1, c.x, 0, c.w, H, 1, true, 0.75) end
 			if i > 1 then vVine(pieces, c.x, 0, H, c.on or cs[i - 1].on) end
-			rows[c.key] = row(c, H)
-		end
-		return { pieces = pieces, rows = rows }
-	end }
-
--- A, the plaques: the window's own tab in small, one a cell; the open one
--- taller, on the lighter slate, as the main tabs' chosen. Hover: the plaque
--- added over itself, as the main tabs light.
-local function plaques(cs, H, rows, pieces)
-	for _, c in ipairs(cs) do
-		plaque(pieces, c.on and "Chosen" or "Idle", c.x, c.w, H)
-		if c.hover then plaque(pieces, "Idle", c.x, c.w, H, 1, true, 0.4) end
-		rows[c.key] = row(c, H, face(c.on, H))
-	end
-end
-
-looks.A = { height = 28, desc = "Round 1's Plaques: the main tabs' plaque stretched over each cell, the open one taller and light.",
-	lay = function(W, H, open, hover)
-		local pieces, rows = {}, {}
-		local cs = cells(W, open, hover)
-		for _, c in ipairs(cs) do c.x, c.w = c.x + 1.5, c.w - 3 end
-		plaques(cs, H, rows, pieces)
-		return { pieces = pieces, rows = rows }
-	end }
-
--- A1, Tier: a smaller tier of the main tabs: shorter plaques, the main tabs'
--- gap between them, the chat a few units higher
-looks.A1 = { height = 22, desc = "Tier: a smaller tier of the main tabs, shorter plaques apart by the main tabs' gap; the chat starts higher.",
-	lay = function(W, H, open, hover)
-		local pieces, rows = {}, {}
-		plaques(cells(W, open, hover, CAP, W - CAP, 3), H, rows, pieces)
-		return { pieces = pieces, rows = rows }
-	end }
-
--- A2, Rail: the plaques' feet behind a thick vine across the chat's top, as
--- the main tabs' feet run behind the window's rim; the open one's stretch of
--- the rail lit
-looks.A2 = { height = 28, desc = "Rail: the plaques tucked behind a thick vine along the chat's top, as the main tabs behind the rim; the open one's stretch lit.",
-	lay = function(W, H, open, hover)
-		local pieces, rows = {}, {}
-		local RAIL = H - 4
-		local cs = cells(W, open, hover, CAP, W - CAP, 3)
-		hThick(pieces, CAP, RAIL, W - 2 * CAP, false, true)
-		for _, c in ipairs(cs) do
-			-- the plaque down to the rail's middle, its tuck under the vine
-			plaque(pieces, c.on and "Chosen" or "Idle", c.x, c.w, RAIL + 2)
-			if c.hover then plaque(pieces, "Idle", c.x, c.w, RAIL + 2, 1, true, 0.4) end
-			if c.on then hThick(pieces, c.x - 1.5, RAIL, c.w + 3, true) end
-			rows[c.key] = row(c, RAIL - 3, face(c.on, RAIL + 2))
-		end
-		return { pieces = pieces, rows = rows }
-	end }
-
--- A3, Grid: the main tabs' own plaque at their own size and step, each under
--- a main tab's column, the d-pad's glyphs beside the row's ends as L1's and
--- R1's are beside theirs: the two rows one system, the lower one the
--- conversations'
-looks.A3 = { height = 30, desc = "Grid: the main tabs' own plaque, size and step, each under a main tab's column; d-pad glyphs at the row's ends as L1 and R1 are.",
-	lay = function(W, H, open, hover)
-		local L = WC.Window.LAYOUT
-		local pieces, rows = {}, {}
-		local x0 = L.TABS_X - (L.RIM + L.GAP)
-		local cs = cells(W, open, hover, x0, x0 + #WC.Conversations.list * L.STEP, 0)
-		for _, c in ipairs(cs) do
-			plaque(pieces, c.on and "Chosen" or "Idle", c.x, L.PLAQUE_W, H)
-			if c.hover then plaque(pieces, "Idle", c.x, L.PLAQUE_W, H, 1, true, 0.4) end
-			-- the words in the plaque proper (its art is 3 clear each side)
-			local r = row({ x = c.x + 3, w = L.PLAQUE_W - 6 }, H, face(c.on, H))
-			r.name, r.chord = 7, L.PLAQUE_W - 6 - 21
-			rows[c.key] = r
-		end
-		local first, last = cs[1].x + 1.5 - L.KEY_GAP, cs[#cs].x + L.PLAQUE_W - 1.5 + L.KEY_GAP
-		return { pieces = pieces, rows = rows, caps = { { first - 20, 7, 20, H - 7 }, { last, 7, 20, H - 7 } } }
-	end }
-
--- F, raised: the cells sunk in the dark slate; the open one raised out of them
--- as the Settings and Status pages' raised wells are (WC.Style.Well): the light
--- slate, a faint lit line along its top and left, its shadow cast on the cell
--- to its right
-looks.F = { height = 28, desc = "Round 1's Raised: the cells sunk in the dark slate, the open one a raised well casting its shadow on the next.",
-	lay = function(W, H, open, hover)
-		local pieces, rows = {}, {}
-		local cs = cells(W, open, hover)
-		for i, c in ipairs(cs) do
-			if c.on then
-				stone(pieces, "claude", 0.95, c.x, 0, c.w, H)
-				lit(pieces, c.x, 0, c.w, H)
-				if cs[i + 1] then castRight(pieces, c.x + c.w, 0, H) end
-			else
-				stone(pieces, c.hover and "claude" or "you", c.hover and 0.75 or 0.6, c.x, 0, c.w, H)
-				shade(pieces, "Top", c.x, 0, c.w, 12, c.hover and 0.35 or 0.7)
-			end
 			rows[c.key] = row(c, H)
 		end
 		return { pieces = pieces, rows = rows }
@@ -294,57 +217,92 @@ looks.F2 = { height = 28, desc = "Ledge: the strip a raised ledge casting onto t
 		return { pieces = pieces, rows = rows }
 	end }
 
--- F3, One system: the main tabs drawn in the raised language too (the pair
--- restyles Window.lua's tabs): every tab a block of stone, the resting ones
--- the dark slate sunk under its top shadow, the chosen one raised on the light
--- slate, standing taller and casting on the next; the conversations the same
--- blocks a tier smaller, the main tabs' gap between them.
-local function block(t, x, top, w, foot, on, hover, nextTop)
-	local h = foot - top
-	if on then
-		stone(t, "claude", 0.95, x, top, w, h)
-		lit(t, x, top, w, h)
-		if nextTop then castRight(t, x + w, nextTop, foot - nextTop) end
-	else
-		stone(t, hover and "claude" or "you", hover and 0.75 or 0.7, x, top, w, h)
-		shade(t, "Top", x, top, w, 10, hover and 0.35 or 0.7)
-	end
-	edge(t, x, top, w, h)
-end
-looks.F3 = { height = 26, desc = "One system (restyles the main tabs): every tab a stone block, the chosen raised and casting on the next; conversations the same, smaller.",
-	lay = function(W, H, open, hover)
-		local pieces, rows = {}, {}
-		local REST = 5
-		local cs = cells(W, open, hover, CAP, W - CAP, 3)
-		for i, c in ipairs(cs) do
-			local top = c.on and 0 or REST
-			block(pieces, c.x, top, c.w, H, c.on, c.hover, cs[i + 1] and REST)
+-- G, joined (round 3): the open tab and the chat well's border one piece, as
+-- a folder's tab: the well's rim runs up its sides and across its top, its
+-- feet bend into the rim, and its face is the well's floor, with no edge
+-- between: the well rising. The resting tabs stand behind the rim, which
+-- passes unbroken in front of them. Hover: a resting tab lifts toward the
+-- rim, unjoined. The well's top shadow follows the outline: the joins carry
+-- it, the look draws it left of them, and the window's own (Window.lua's lip)
+-- starts right of them (lay.lip).
+-- o: set (JOINS), rest (a resting tab's top), lift (its hover), resting
+-- (draws a resting tab), wide (the open cell's share), cast (on the next)
+local function joined(o)
+	return function(W, H, open, hover)
+		local INSET = WC.Window.LAYOUT.INSET
+		local pieces, rows, lip = {}, {}, nil
+		for _, c in ipairs(cells(W, open, hover, CAP, W - CAP, 4, o.wide)) do
+			local top = c.on and H - JOINS[o.set][1] or o.rest - (c.hover and o.lift or 0)
+			if c.on then
+				stone(pieces, "you", 1, c.x, top, c.w, H + INSET - top, 2)
+				local side = join(pieces, o.set, c.x, c.x + c.w, top)
+				shade(pieces, "Top", INSET, H + INSET, c.x - side - INSET, 24, 1)
+				lip = c.x + c.w + side
+				if o.cast then castRight(pieces, c.x + c.w, top + 4, H - top - 4) end
+			else
+				o.resting(pieces, c, top, H)
+			end
 			rows[c.key] = row(c, H, top / 2)
 		end
-		return { pieces = pieces, rows = rows }
-	end,
+		return { pieces = pieces, rows = rows, lip = lip }
+	end
+end
+-- resting tabs: the main tabs' idle plaque in small, its foot tucked behind the rim
+local function plaques(t, c, top, H)
+	plaque(t, c.x, c.w, top, H)
+	if c.hover then plaque(t, c.x, c.w, top, H, true, 0.4) end
+end
+-- slots: the dark slate sunk in the panel, shaded under its top, darker at
+-- its foot where it runs behind the rim
+local function slots(t, c, top, H)
+	stone(t, "you", c.hover and 0.75 or 0.6, c.x, top, c.w, H - top)
+	shade(t, "Top", c.x, top, c.w, 10, c.hover and 0.35 or 0.7)
+	shade(t, "Bottom", c.x, H - 8, c.w, 8, 0.6)
+end
+-- bare: no tab at all, the names on the panel, a groove before each but the first
+local function bare(t, c, top, H)
+	if c.hover then stone(t, "you", 0.8, c.x, top, c.w, H - top, 1, true, 0.25) end
+	if c.i > 1 then
+		color(t, { 0, 0, 0, 0.5 }, c.x - 2.5, top + 2, 1, H - top - 2, 1)
+		color(t, { 1, 1, 1, 0.05 }, c.x - 1.5, top + 2, 1, H - top - 2, 1, true)
+	end
+end
+
+looks.G1 = { height = 28, desc = "Folder: the chat well's rim runs up round the open tab and across its top, fillet feet, its face the chat's floor; resting tabs the main tabs' plaque, feet behind the rim.",
+	lay = joined({ set = "Fillet", rest = 7, lift = 2, resting = plaques }) }
+looks.G2 = { height = 28, desc = "Low: the open tab rises two thirds of the strip, small fillets; resting tabs dark slots sunk in the panel, their feet behind the rim.",
+	lay = joined({ set = "Low", rest = 12, lift = 2, resting = slots }) }
+looks.G3 = { height = 28, desc = "Elbow: the rim bends up by a wide elbow (as the conversation menu's drawer joins the window), the open tab casting its shadow on the next plaque.",
+	lay = joined({ set = "Elbow", rest = 7, lift = 2, resting = plaques, cast = true }) }
+looks.G4 = { height = 28, desc = "Mitre: tight joins, the well's own corner turned; resting tabs bare names on the panel, a groove between.",
+	lay = joined({ set = "Mitre", rest = 7, lift = 2, resting = bare }) }
+looks.G5 = { height = 28, desc = "Wide: G1 with the open tab half as wide again as the rest, its name and chord never cramped.",
+	lay = joined({ set = "Fillet", rest = 7, lift = 2, resting = plaques, wide = 1.5 }) }
+-- G6, the pair: G1, and the chosen main tab joined to the window's rim the
+-- same way (its face the title band rising, the rim round it; the idle ones
+-- the plaques behind the rim, as now)
+looks.G6 = { height = 28, desc = "Pair (main tabs too): G1, and the chosen main tab the window's rim rising round the title band, joined as the conversation tab is.",
+	lay = looks.G1.lay,
 	tabs = function(n, chosen, L)
 		local lay = C.PlaqueTabs(n, chosen, L)
-		local pieces = {}
-		for i = 1, n do
-			local x = L.TABS_X + 3 + (i - 1) * L.STEP
-			local top = -(L.PLAQUE_UP - (i == chosen and L.CHOSEN_HEAD or L.IDLE_HEAD))
-			block(pieces, x, top, L.STEP - 6, L.PLAQUE_H - L.PLAQUE_UP, i == chosen, false,
-				i < n and -(L.PLAQUE_UP - L.IDLE_HEAD))
-		end
-		lay.pieces = pieces
+		table.remove(lay.pieces, chosen)
+		local rise = JOINS.Frame[1]
+		local xa = L.TABS_X + (chosen - 1) * L.STEP + 3 -- the plaque's own sides (3 to 77 of its piece)
+		lay.over = {}
+		join(lay.over, "Frame", xa, xa + L.PLAQUE_W - 6, -rise)
+		lay.names[chosen][2] = -(rise - L.RIM) / 2
 		return lay
 	end }
 
 C.LOOKS = looks
--- the preview's pages, each beside round 1's Now
-C.PAGES = { { "Now", "A", "A1", "A2", "A3" }, { "Now", "F", "F1", "F2", "F3" } }
+-- the preview's pages, each beside Now
+C.PAGES = { { "Now", "F1", "F2", "G1", "G2" }, { "Now", "G3", "G4", "G5", "G6" } }
 -- the look the window wears: the pick goes here
 C.LOOK = "Now"
 C.HEIGHT = looks[C.LOOK].height -- the strip
 
 function C.Lay(W, H, open, hover, look)
 	local lay = looks[look or C.LOOK].lay(W, H, open, hover)
-	lay.caps = lay.caps or { { 0, 0, CAP, H }, { W - CAP, 0, CAP, H } }
+	lay.caps = { { 0, 0, CAP, H }, { W - CAP, 0, CAP, H } }
 	return lay
 end
