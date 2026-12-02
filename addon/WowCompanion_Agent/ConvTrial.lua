@@ -1,4 +1,4 @@
--- Conversation tabs, looks round 5 (docs/looks.md): each look of ConvLooks.lua
+-- Conversation tabs, looks round 6 (docs/looks.md): each look of ConvLooks.lua
 -- as the Companion window's real top at the window's own width, drawn with the
 -- window's own parts: the main tabs as Window.lua draws them (Chat chosen),
 -- the title band, the conversations' strip (L2 open, R1 under the mouse) and
@@ -110,17 +110,16 @@ local function sample(parent, key, y, W, tabNames)
 	local words = CreateFrame("Frame", nil, layer)
 	words:SetAllPoints()
 	words:SetFrameLevel(layer:GetFrameLevel() + 2)
-	local texts, widths = {}, {}
+	local texts = {}
 	for _, k in ipairs(WC.Conversations.list) do
 		local name = words:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		name:SetText(WC.Conversations.Label(k))
 		local chord = words:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		chord:SetText(C.ChordText(k))
 		texts[k] = { name, chord, words:CreateFontString(nil, "OVERLAY", "GameFontNormal") }
-		widths[k] = name:GetStringWidth()
 	end
 	local Ws = W - 2 * (L.RIM + L.GAP)
-	local lay = C.Lay(Ws, H, OPEN, HOVER, widths, key)
+	local lay = C.Lay(Ws, H, OPEN, HOVER, key)
 	C.Paint(layer, strip, {}, lay.pieces)
 	for i, c in ipairs(lay.caps) do
 		local g = WC.Window.KeyGlyph(words, i == 1 and "PADDLEFT" or "PADDRIGHT")
@@ -162,7 +161,7 @@ local function build(W, window)
 		page:SetAllPoints()
 		local title = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		title:SetPoint("TOPLEFT", EDGE, -EDGE)
-		title:SetText(("Conversation tabs, round 4, page %d of %d: L2 open, R1 under the mouse"):format(n, #C.PAGES))
+		title:SetText(("Conversation tabs, round 6, page %d of %d: L2 open, R1 under the mouse"):format(n, #C.PAGES))
 		-- the main tabs stand PLAQUE_UP over each look's window
 		local y = EDGE + 24
 		for _, key in ipairs(keys) do y = y + sample(page, key, y, W, tabNames) + GAP end
