@@ -143,10 +143,10 @@ extras a player may use, never required (the player, 2026-11-11).
     `Tap.lua` (the Companion button, one binding for everything of ours:
     `WC.Tap.Answer(order, fn)` in order, the Agent's window, the Wheel's placing,
     else the settings window; the talk button's tap is it, no WoW binding of its own),
-    `Board.lua` (the toast
-    and board; `WC.Board.Post`; `WC.Say`, our addons' notices that must be on screen;
+    `Board.lua` (the agents'
+    board; `WC.Board.Post`; `WC.Say`, our addons' notices, each a chat line, never a notice window;
     `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
-    and the Status tab's Problems list, our one writer of that frame), `Providers/` (price, nav, gear, itemSource,
+    and the Status tab's Problems list), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
   - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC names them,
     their labels; `WC.Conversations`). `Link.lua` the channel
@@ -234,8 +234,8 @@ extras a player may use, never required (the player, 2026-11-11).
     binding stack sets its keys again at every change, so ours is set again whenever
     it is not ours, which a fight forbids; the editor itself is out of a fight only: a
     fight refuses an addon's `PickupAction`). Addons extend it through `SimpleController`
-    (`Core.lua`: AddBar, AddExtras, OnEditor, AddTargetAction; `Say`, the suite's notices on a
-    message frame of its own, never Blizzard's chat); `Keys.lua` the pure bar-picking rule,
+    (`Core.lua`: AddBar, AddExtras, OnEditor, AddTargetAction; `Say`, the suite's notices as
+    chat lines); `Keys.lua` the pure bar-picking rule,
     tested with the Bars model; `Buttons.lua` the suite's action buttons and bars
     (`ActionButton`, `ActionBar`): shown, pressing nothing, on the base `ActionButtonTemplate`
     with Blizzard's gamepad art and our own updates (docs/proposals/own-bar-buttons.md).
