@@ -62,38 +62,41 @@ def check():
                 assert kind == ("early" if span is not None and auctions.LEAST[r[5]] > span else "late")
             assert commodity == (r[1] in commodities)
             assert low == min((s[4] for s in a if s[1] == r[1] and s[0] in stayed), default=None)
-            got = auctions.side(kind, relisted, low, commodity, r)
-            # a commodity gone above a cheaper one that stayed is never buy-consistent
-            if kind == "early" and low is not None and r[4] > low:
-                assert got == ("cancelled" if commodity else "unproven")
-            if got == "under":
-                assert kind == "early" and not relisted and r[4] <= low
+            got = auctions.side(kind, low, r)
+            # gone early: cheap at or under the cheapest that stayed, dear above it, alone without
+            if kind == "early":
+                assert got == ("alone" if low is None else "cheap" if r[4] <= low else "dear")
+            else:
+                assert got == ("filled" if kind == "filled" else None)
         assert sum(relisted for _, relisted, *_ in out) <= len(new)
     check_demand()
     print("auctions: all checks pass")
 
 
 def check_demand():
-    """Recorded, read back and counted: the sides of one pair, and a line from before the
-    split (no cheapest, no commodity mark) counted unproven."""
+    """Recorded, read back and counted: the sides of one pair; a line from before the split
+    (no cheapest, no commodity mark) and a pair spanning LONG's least time count nowhere."""
     home = tempfile.mkdtemp(prefix="wc-auctions-")
     auctions.DIR = home
     try:
         a = [row(1, item=7, units=5, each=100, band="VERY_LONG"),  # stays, 2 bought from it
              row(2, item=7, units=4, each=90, band="VERY_LONG"),  # under the cheapest stayed
-             row(3, item=7, units=6, each=150, band="VERY_LONG"),  # above it: cancelled
-             row(4, item=8, units=1, each=500, band="VERY_LONG"),  # an item, above: unproven
+             row(3, item=7, units=6, each=150, band="VERY_LONG"),  # above it: dear
+             row(4, item=8, units=1, each=500, band="VERY_LONG"),  # an item, above: dear
              row(5, item=8, units=1, each=400, band="VERY_LONG"),  # stays
-             row(6, item=9, units=2, each=10, band="VERY_LONG")]  # none stayed: unproven
+             row(6, item=9, units=2, each=10, band="VERY_LONG")]  # none stayed: alone
         b = [row(1, item=7, units=3, each=100, band="VERY_LONG"), row(5, item=8, units=1, each=400, band="VERY_LONG")]
         now = int(time.time())
         auctions.record(1, now - 3600, now - 60, 3600, auctions.derive(a, b, 3600, {7, 9}))
+        auctions.record(1, now - 20000, now - 10000, 9000, auctions.derive(a, b, 9000, {7, 9}))
         with open(os.path.join(home, "left", "1", time.strftime("%Y-%m-%d", time.localtime(now - 60)) + ".tsv"),
                   "a", encoding="utf-8", newline="\n") as f:
             f.write("\t".join(str(x) for x in (now - 3600, now - 60, 3600, "early", 0, 11, 7, "", 3, 80, "VERY_LONG")) + "\n")
         got, covered = auctions.demand(1, 24, now)
-        assert got[7] == (6, 90, 2, 6, 3), got[7]
-        assert got[8] == (0, None, 0, 0, 1) and got[9] == (0, None, 0, 0, 2), got
+        assert got[7] == {"filled": 2, "cheap": 4, "dear": 6, "alone": 0, "bc_mean": 93, "bc_median": 90}, got[7]
+        assert (got[8]["dear"], got[8]["bc_mean"], got[9]["alone"]) == (1, None, 2), got
+        row7 = auctions.demand_row(got[7], covered)
+        assert row7["filled_day"] == round(2 / covered * 24, 1) and row7["bc_median"] == 90, row7
         assert abs(covered - (3600 - 60) / 3600) < 0.01, covered
     finally:
         shutil.rmtree(home, ignore_errors=True)

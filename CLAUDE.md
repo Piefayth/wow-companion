@@ -444,12 +444,13 @@ Tests: `cargo test --workspace`.
   (`src/auctions.rs`, hidden, below normal priority), game open or not, until `stop` or its
   Quit ends it; a failed tick goes to crash.log, and doctor says how long since each house
   was fetched (`auctions.py last`); the tool fetches what is due, keeps new content, derives
-  each auction gone `early` (its band outlasted the pair: bought or cancelled), split by
-  `auctions.side` into buy-consistent (at or under the cheapest of its item that stayed,
-  or filled: bought out of an auction that stayed), cancelled (a commodity above a cheaper
-  one that stayed: the house fills cheapest first) and unproven, and writes
+  each auction gone `early` (its band outlasted the pair: bought or cancelled) and each
+  `filled` (units bought out of one that stayed), split by `auctions.side` into filled, cheap
+  (at or under the cheapest of its item that stayed: buy-consistent), dear (above it: a
+  commodity's cancelled, the house filling cheapest first) and alone; `auctions.demand` is
+  the one count of them (the board, `crafts.py`, the tooltip), and writes
   `WowCompanion_Market\Sales.lua` into the game's AddOns (gitignored) for Market's item
-  tooltip (`Tips.lua`, the buy-consistent units). Nothing past 30 days (Blizzard's terms). `auctions.py gone <item>`
+  tooltip (`Tips.lua`, filled and cheap). Nothing past 30 days (Blizzard's terms). `auctions.py gone <item>`
   reads it; `tools/test_auctions.py` tests the rule. The snapshots are scans to
   `market.py` too (`auctions.scans`, ids `api:<house>@<time>`, kept `market.MED_H` before
   each house's newest; their bands narrowed by how late each was fetched), beside the

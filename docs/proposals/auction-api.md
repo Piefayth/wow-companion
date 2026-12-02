@@ -93,11 +93,11 @@ Steps 1-3 and an item tooltip: `tools/auctions.py` (fetch, derive, `gone`, `stat
 game does; `stop` ends the fetching with the watcher), each house fetched
 when 15 minutes old; `tools/test_auctions.py`; Market's `Tips.lua` reads the generated
 `Sales.lua` (per house, the units gone at the floor over a day and their median price:
-since 2026-12-02 only the buy-consistent, `auctions.side`, at or under the cheapest of the
-item that stayed through the pair, and units bought out of auctions that stayed; a
-commodity gone above a cheaper one that stayed was cancelled, the house filling cheapest
-first: Poached Sunscale Salmon over 18 h, 4,343 buy-consistent against 7,006 cancelled,
-which the earlier count took as bought). Departures and fetch logs kept 30 days. Step 4 as planned (the ID-proven
+since 2026-12-02 filled and cheap only, `auctions.side`: units bought out of auctions that
+stayed, and those gone at or under the cheapest of the item that stayed through the pair; a
+commodity gone above a cheaper one that stayed (dear) was cancelled, the house filling
+cheapest first: Poached Sunscale Salmon over 18 h, 4,343 filled and cheap against 7,006
+dear, which the earlier count took as bought). Departures and fetch logs kept 30 days. Step 4 as planned (the ID-proven
 departures in place of the band rule) is not built; built instead (2026-12-02), for a
 player who never scans in the game:
 

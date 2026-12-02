@@ -164,7 +164,7 @@ def check_tools():
     # each hour 3 + k units bought from under a stack still listed at the same price
     assert float(r[cols.index("buyers_day")]) > market.RATE, r
     # Blizzard's departures are of the last 24 h, and these snapshots are older: empty
-    assert len(r) == len(cols) and r[cols.index("buy_consistent24"):] == [""] * 5, r
+    assert len(r) == len(cols) and r[cols.index("filled_day"):] == [""] * 6, r
     assert ("200", "1:2") in rows and ("200", "") in rows, sorted(rows)
     out = quiet(market.dips, "Horde")
     assert "(100): floor 70, median 100" in out, out

@@ -1,10 +1,10 @@
 -- Item tooltips: one line, the units gone at the floor on the player's own faction's house
 -- over the last day and their median price, from Blizzard's auction data (tools/auctions.py
 -- writes Sales.lua beside this file; the game reads it at a reload). Gone at the floor:
--- bought out of an auction that stayed, or gone early at or under the cheapest auction of
--- the item that stayed (bought, or cancelled at that price); one gone above a cheaper one
--- is left out. Blizzard is named as the source, as its terms ask. The other houses, and
--- what was cancelled, are in tools/auctions.py gone.
+-- auctions.py's filled (bought out of an auction that stayed) and cheap (gone early at or
+-- under the cheapest auction of the item that stayed: bought, or cancelled at that price);
+-- dear (above a cheaper one) is left out. Blizzard is named as the source, as its terms
+-- ask. The other houses and sides are in tools/auctions.py gone.
 local function item(tooltip, data)
 	local demand = WowCompanionMarketDemand
 	local id = data and data.id
