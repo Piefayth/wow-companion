@@ -179,10 +179,8 @@ character knows.
 They play on a controller, so the bars they see are the gamepad bars, slots 181
 and up; slots marked on screen are the ones they can see and press. They name
 buttons by chord, like 'R2 + right' or 'L2 + circle'. Each on-screen slot carries
-its chord in brackets, and the controller section says how each bar's chord was
-learned. Match the chord they said to that label exactly. A '?' means that bar's
-modifier has not been seen yet: never guess it. Say which bars are known and ask
-them to press any button on that bar once, which teaches it. StanceBar slots are
+its chord in brackets, and the controller section gives each bar's chord, which
+the game fixes. Match the chord they said to that label exactly. StanceBar slots are
 not a separate bar: they are the in-form page of the bar the controller section
 names, so the same chord fires StanceBar slots in a form (a form, a stance,
 stealth) and the other bar's out of it. Say which you chose and why, so a wrong

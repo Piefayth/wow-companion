@@ -65,7 +65,7 @@ for arbitrage checks.
 
 **The scans** (WowCompanion_Market): every replicate scan
 (Auctionator's Full Scan, when Auctionator is installed, with its Advanced option Replicate Scan on; off, the button
-runs a summary scan with no listings, and nothing is saved) saves each listing per house
+runs a summary scan with no listings, kept only as a quick scan: floors and counts, agent/trading.md) saves each listing per house
 (count, buyout, time band 1 short..4 very long); the game keeps the last 2 per house, and
 the companion copies each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a
 save, so after a reload or logout; read offline with `python -I tools/market.py`). A

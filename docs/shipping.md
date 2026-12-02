@@ -8,13 +8,13 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 ## Addons (10)
 
 - `Harvest` (18 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach and hand-ins give, and what the map marks beyond sight (rares, treasures, quest givers, flight masters, points of interest), as IDs and numbers only. Options > AddOns > Harvest.
-- `WowCompanion` (87 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
-- `WowCompanion_Agent` (135 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
+- `WowCompanion` (86 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
+- `WowCompanion_Agent` (61 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
 - `WowCompanion_Bags` (7 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room.
 - `WowCompanion_Errands` (7 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Link` (9 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 - `WowCompanion_Loot` (5 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Loot tab and the agents.
-- `WowCompanion_Mailbox` (1 file): Conversation lines the game has not saved yet, written by the companion (src/ledger.rs). Read at every load.
+- `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
 - `WowCompanion_Market` (10 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale; and the Prices tab.
 - `WowCompanion_Pins` (3 files): Pins on the minimap and the world map.
 
@@ -41,7 +41,7 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - integrations/LayerSwap.md
 - integrations/Polestar.md
 
-## Docs (9)
+## Docs (8)
 
 - docs/api-1.60.1-signatures.txt
 - docs/api-1.60.1.txt
@@ -49,11 +49,10 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - docs/api-surface.tsv
 - docs/api-useful.md
 - docs/game-code-rules.md
-- docs/proposals/ah-trading.md
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (20)
+## Tools (18)
 
 - tools/auctions.py
 - tools/audit.py
@@ -69,12 +68,10 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - tools/luarules.py
 - tools/luarules_control.lua
 - tools/market.py
-- tools/paper.py
 - tools/perf.py
 - tools/plan.py
 - tools/requirements.txt
 - tools/taint_audit.py
-- tools/test_plan_route.py
 
 ## Source (60)
 

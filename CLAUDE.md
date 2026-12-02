@@ -131,8 +131,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
     what of ours ran in them, timed spans; every module event and message is one;
     read live with `python -I tools/perf.py`),
-    `Bars.lua` (the gamepad action bars: frames, slots,
-    triggers, `WC.GamepadBars`), `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
+    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
     `ScrollBar.lua` (our windows' scroll bar and the chat's dividers, `WC.ScrollBar`),
     `Rows.lua` (settings rows as controller stops, `WC.RowStop`, `WC.SliderStop`),
     `SettingsPage.lua` (the one settings page, `WC.SettingsPage.Add` for each
@@ -187,7 +186,8 @@ extras a player may use, never required (the player, 2026-11-11).
     only append; the player's conversation: agent code's output goes to the run record;
     its frames, made in fights too, are `WC.ChildFrame`'s: `python -I tools/test_window_frames.py`), `JobsModel.lua` (pure, property-tested: `python
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
-    (name lookups, chord learning), `Export.lua` (the context
+    (name lookups; each gamepad bar's chord, fixed by the game, the in-form page's from
+    `GamepadStanceBarOverride`), `Export.lua` (the context
     export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `ItemView.lua`, `LinkCatcher.lua`
     (recent chat; with the keyboard, the agents' ways into its chat links), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
@@ -214,6 +214,10 @@ extras a player may use, never required (the player, 2026-11-11).
   - `player/addons/SimpleController_QuickCast`, this player's own, installed by hand, never released:
     ground spells and items on the chord bars (`GroundSpells.lua`, from `player/tools/ground_spells.py`)
     tap to cast at the aim point, hold for Blizzard's circle, through that API.
+  - `player/addons/WowCompanion_Preferences`, this player's own, installed by hand, never released: their
+    changes to other addons' interfaces and the game's (`AuctionatorButtons.lua`: Replicate Scan and Quick
+    Scan buttons on Auctionator's tab in place of its Full Scan; `ChatDraft.lua`: a chat draft emptied when
+    the chat box loses focus).
   - `player/addons/WowCompanion_FocusLog`, the developers', installed by hand, never released: every
     step of the controller's window focus (post-hooks on the controls manager), its impossible states
     marked `!!`, in `WowCompanionFocusLogDB.lines`.
@@ -575,8 +579,8 @@ rules, tools or wakes is judged by whether it widens or narrows what they consid
 ## Facts about the game and this kind of setup
 
 - **Gamepad bars are slots 181–272**: top 181–184 (d-pad alone), left 185–192 (L2),
-  right 193–200 (R2), bottom 201–208 (L2+R2), the in-form page 265–272 on R2
-  (`GamepadStanceBarOverride` = 3), extra action 397. On every bar, buttons 1–4 are
+  right 193–200 (R2), bottom 201–208 (L2+R2), the in-form page 265–272 stands in for the bar
+  `GamepadStanceBarOverride` names (3: R2), extra action 397. On every bar, buttons 1–4 are
   d-pad left/up/right/down and 5–8 the face buttons (square/triangle/circle/cross;
   X/Y/B/A on an Xbox pad).
 - **The headset is in the profile.** A Bluetooth headset's hands-free link can be
