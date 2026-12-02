@@ -208,7 +208,7 @@ local function valueRow(key, order, label, what, options)
 end
 valueRow("feedback", 110, "Talk feedback", "What you feel or hear when the companion starts and stops listening.",
 	function() return { "rumble", "beep", "both" } end)
-valueRow("speech", 111, "Speech engine", "Whisper is more accurate; streaming is much faster.",
+valueRow("speech", 111, "Speech engine", "Whisper is more accurate; streaming is much faster; none: no speech, requests are typed.",
 	function()
 		local now = settings()
 		return now and type(now.engines) == "table" and now.engines or {}

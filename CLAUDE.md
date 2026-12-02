@@ -1,7 +1,7 @@
 # WoW Companion
 
 Voice and agent control for World of Warcraft: Forever, played on a controller.
-Hold a button, speak, and the PC side turns it into something done in game: chat
+Hold a button and speak, or type, and the PC side turns it into something done in game: chat
 in the box, macros, bars, wheels, addon code, addons installed.
 
 This file is what is true now, for the developers; the in-game agents never load it
@@ -72,10 +72,13 @@ extras a player may use, never required (the player, 2026-11-11).
   state becomes a 4-byte report; Guide via `XInputGetStateEx`; rumble works.
 - `crates/voice`: mic (`cpal`) and speech, its own crate
   so the CUDA build is not invalidated by edits elsewhere. **Two engines, both
-  kept** (the player, 2026-11-11: Whisper is more accurate, streaming much faster;
-  `speech=whisper|streaming`, chosen in the setup window): Whisper (the model and
-  GPU backend the setup window chose) and the streaming engine (NVIDIA Nemotron via
-  sherpa-onnx on the CPU, fed while the button is held; `stream_model=` its folder).
+  kept, or none** (the player, 2026-11-11: Whisper is more accurate, streaming much faster;
+  `speech=whisper|streaming|none`, chosen in the setup window or on the game's settings
+  page; unset is none): Whisper (`model=`, the model file, and the GPU backend the setup
+  window chose) and the streaming engine (NVIDIA Nemotron via sherpa-onnx on the CPU, fed
+  while the button is held; `stream_model=` its folder). With none no engine loads and no
+  mic opens: requests are typed, the voice loop still reads the keys, and the talk
+  button's hold does nothing.
   sherpa-onnx is linked as DLLs (its static build's C runtime clashes with
   Whisper's), so they sit beside every exe: the bin copy and the release copy them.
   Files: `lib.rs` (the push-to-talk loop), `mic.rs`, `transcribe.rs`, `stream.rs`,
@@ -368,7 +371,7 @@ Tests: `cargo test --workspace`.
 ## Running it
 
 - `wow-companion run` (options from `settings.toml`, written by the setup window;
-  `run <AddOns> <model> mic=<name>` overrides them)
+  `run <AddOns> mic=<name> …` overrides them)
   (one talk button, everything said to the agent; L1+R1 by default is dictation
   into chat)
   **Conversation slots**: a chord (L1, L2, R1, R2 by default) held with the talk
@@ -588,7 +591,7 @@ rules, tools or wakes is judged by whether it widens or narrows what they consid
   pulse on press, one soft on release), with beeps off (`cue=hands-free`), and the
   mic stays open since switching to hands-free outlasts a press. A mic Windows
   still lists that delivers nothing for 1.5 s is reconnected in place
-  (`KSPROPERTY_ONESHOT_RECONNECT`, as Sound settings' Connect does) and the window
+  (`KSPROPERTY_ONESHOT_RECONNECT` on that mic's own endpoint only, as Sound settings' Connect does) and the window
   says so; a mic that is gone (unplugged, or the headset taken by a phone) is
   waited for quietly and picked up when it is back.
 - **Every dropped clip says why in the window**: too little audio, nothing heard,
