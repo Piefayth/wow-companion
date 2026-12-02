@@ -7,16 +7,19 @@ local replySlot_now = WC.Companion.replySlot
 local handlers = {}
 
 -- The taint scan. issecurevariable asks of every global, and every
--- string-keyed field of every global table, who last wrote it; a name that
--- turns insecure between a scan before agent code and one after, and is not
--- ours, is taint that code caused, named by variable.
+-- string-keyed field of every secure global table (Blizzard's: an addon's own
+-- tables, its saved data among them, can taint nothing of Blizzard's), who last
+-- wrote it; a name that turns insecure between the newest scan before agent code
+-- and the one after, and is not ours, is taint that code caused, named by variable.
+-- It prevents nothing: it names the cause once the harm is done.
 local function ours(name)
 	name = tostring(name)
 	return name:find("WowCompanion", 1, true) or name:find("WOWCOMPANION", 1, true)
 end
 
--- The scan asks about some 265,000 variables, about 300 ms in one go: a frame the
--- player sees freeze. So it is spread over frames, at most BUDGET_MS of each, and
+-- Walking every table, addons' too, it asked about some 279,000 variables, ~10 s
+-- at BUDGET_MS (2026-12-01); in one go a frame the player sees freeze. So it is
+-- spread over frames, at most BUDGET_MS of each, and
 -- done(tainted, checked) is called when it has asked about every one. The names
 -- are taken first (one bare pass over _G, and over a table's fields when it is
 -- reached; the filtering is in the budgeted steps), since a table must not be
@@ -53,7 +56,7 @@ local function step(scan)
 	if ok and not secure then scan.tainted[name] = tostring(by) end
 	local value = rawget(_G, name)
 	scan.fields, scan.f, scan.name, scan.table = nil, 0, name, nil
-	if type(value) == "table" then
+	if type(value) == "table" and ok and secure then
 		-- forbidden frames refuse to be walked; pcall keeps one from ending the scan
 		local list = {}
 		if pcall(function()
@@ -88,23 +91,28 @@ local function taintScan(done)
 	scanner:Show()
 end
 
--- A whole scan walks ~279,000 entries at BUDGET_MS a frame: ~10 s (measured
--- 2026-12-01). Each run waiting for its own scan first, behind the last run's
--- scan after, kept back-to-back reads waiting ~25 s, so live auction house reads
--- timed out (L2, 2026-12-01). So a run starts at once from the newest scan
--- that finished within BASE_SECONDS, and its scan after is compared with the newest
--- one finished before it (scans run one at a time), so a taint is said once, by the
--- first scan that sees it. Runs within one scan's span may share the blame.
-local BASE_SECONDS = 120
-local lastScan, lastScanAt -- the newest finished scan, and when it finished
+-- Agent code never waits for a scan (a wait per run kept back-to-back auction
+-- house reads ~25 s and they timed out, L2, 2026-12-01): a run starts from the
+-- newest scan finished, whatever its age, and its scan after is compared with
+-- that one (scans run one at a time), so a taint is said once, by the first scan
+-- that sees it. Taint from anything else since that scan is named with the run.
+-- One scan a few seconds into each session gives the first run its base.
+local lastScan -- the newest finished scan
 local afterScans = 0 -- runs whose scan after has not finished: a scan before
 -- taken meanwhile must not become the base, or their taint would never be said
 local function noteScan(result)
-	lastScan, lastScanAt = result, GetTime()
+	lastScan = result
 end
-local function freshBase()
-	if lastScan and GetTime() - lastScanAt <= BASE_SECONDS then return lastScan end
-end
+local firstScan = CreateFrame("Frame")
+firstScan:RegisterEvent("PLAYER_ENTERING_WORLD")
+firstScan:SetScript("OnEvent", function(self)
+	self:UnregisterAllEvents()
+	C_Timer.After(5, function()
+		taintScan(function(result)
+			if not lastScan then noteScan(result) end
+		end)
+	end)
+end)
 
 -- the variables newly tainted between two scans, each with who tainted it
 local function fresh(before, after, skip)
@@ -351,8 +359,8 @@ local function runCode(label, code, before)
 	return line
 end
 
--- Agent code waits for a taint scan, spread over frames (Tests.lua), so no frame
--- freezes; whatever must follow it (the rest of its batch) waits in this queue.
+-- Agent code runs one chunk at a time; whatever must follow one (the rest of its
+-- batch) waits in this queue.
 -- One job at a time; a job calls done() when it has finished.
 local queue, busy = {}, false
 local function pump()
@@ -387,16 +395,15 @@ local function whenFree(fn)
 	WC.AfterCombat(fn, held)
 end
 
--- a chunk from an agent: scanned before, run in its conversation, scanned after;
--- never while held (one sent then waits)
+-- a chunk from an agent: run in its conversation from the newest scan, scanned
+-- after; never while held (one sent then waits)
 local function runMeasured(label, code)
 	local slot = WC.Link.Current()
 	enqueue(function(done)
 		local function go()
 			if held() then return whenFree(go) end
-			local base = freshBase()
-			if base then
-				WC.Link.As(slot, runCode, label, code, base)
+			if lastScan then
+				WC.Link.As(slot, runCode, label, code, lastScan)
 				return done()
 			end
 			taintScan(function(before)
@@ -413,7 +420,7 @@ local function runMeasured(label, code)
 		tellRead(code, "WAITING: " .. why .. "; this runs when it ends (read again then)")
 		return "waits, " .. why
 	end
-	return freshBase() and "runs now" or "runs after a taint scan (~10 s)"
+	return lastScan and "runs now" or "runs after the session's first taint scan"
 end
 
 function handlers.lua(inbox)
