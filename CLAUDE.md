@@ -455,7 +455,10 @@ Tests: `cargo test --workspace`.
   each house's newest; their bands narrowed by how late each was fetched), beside the
   game's, a scan and a snapshot within a minute counted once; a scan's items are read
   when a tool first asks for them; `tools/test_scans.py`.
-  Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
+  Farms for a level are listed by `python -I tools/farm.py` (`calibrate`, `mob`; the
+  character named with `--character`, its export's Skinning; each farm's expected gold an
+  hour with and without gear and recipe drops, an hour's standard deviation and kills per
+  rare drop, sorted on any column with `--sort`): the
   loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
   fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;
   `farm.py sources` goes from the market back: what gold left the house and every way
