@@ -16,6 +16,8 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 		-- who asked: SecureHelper's wrapped calls (FrameHidden, MarkFrame*) fail
 		-- here without ADDON_ACTION_BLOCKED, so the stack is the only name for it
 		local stack = debugstack and debugstack(2, 40, 0) or ""
+		-- a stack through secret values comes back secret itself (2026-11-29): unreadable
+		if issecretvalue and issecretvalue(stack) then stack = "" end
 		local ours = stack:match("(WowCompanion[%w_]*[/%.%w_]*:%d+)")
 		-- where the controller's cursor was: its window and the button it moved from
 		local sn = SmartNavigation
@@ -30,10 +32,10 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 		table.insert(WowCompanionAgentDB.blockedStacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 6000))
 		while #WowCompanionAgentDB.blockedStacks > 10 do table.remove(WowCompanionAgentDB.blockedStacks, 1) end
 		while #WowCompanionAgentDB.blockedNotices > 40 do table.remove(WowCompanionAgentDB.blockedNotices, 1) end
-		-- the controller cursor's state, which of it is tainted and by whom, once
-		-- a session: its Navigate fails as soon as it reads one tainted value
 		-- who holds what in Blizzard's state, audited once the fight is over (TaintAudit.lua)
 		if WowCompanion_TaintAudit then WowCompanion_TaintAudit.OnBlocked() end
+		-- the controller cursor's state, which of it is tainted and by whom, once
+		-- a session: its Navigate fails as soon as it reads one tainted value
 		if not blockedTaintTaken and SmartNavigation then
 			blockedTaintTaken = true
 			local found = {}
@@ -105,10 +107,113 @@ local function refuse(name)
 	end
 end
 
+-- Frames and tickers agent code makes keep running after its run, in a fight too,
+-- where the sandbox's combat wait no longer covers them. A recorder's OnUpdate
+-- compared a secret value in combat, errored 1269 times, held the pad and left the
+-- gamepad bars blocked until a reload (L1, 2026-11-30). So every script agent code
+-- sets runs under pcall: its first error stops the frame (script gone, pad and
+-- keyboard let go, hidden) and says so once; and when a fight starts, every agent
+-- frame gives the pad and keyboard back.
+local agentFrames = setmetatable({}, { __mode = "k" })
+local stopped = setmetatable({}, { __mode = "k" })
+
+local function letGo(frame)
+	if frame.IsGamePadButtonEnabled and frame:IsGamePadButtonEnabled() then pcall(frame.EnableGamePadButton, frame, false) end
+	if frame.IsGamePadStickEnabled and frame:IsGamePadStickEnabled() then pcall(frame.EnableGamePadStick, frame, false) end
+	if frame.IsKeyboardEnabled and frame:IsKeyboardEnabled() then pcall(frame.EnableKeyboard, frame, false) end
+end
+
+-- a note after the run, in its record (agent output never enters a conversation)
+local function note(run, text)
+	run.printed = run.printed == "" and text or run.printed .. "\n" .. text
+end
+
+local function stop(frame, run, script, err)
+	if stopped[frame] then return end
+	stopped[frame] = true
+	local set = agentFrames[frame]
+	if set then pcall(set, frame, script, nil) end
+	letGo(frame)
+	pcall(frame.Hide, frame)
+	note(run, ("its %s errored, so that frame was stopped (script removed, pad let go, hidden): %s")
+		:format(tostring(script), tostring(err)))
+end
+
+local function guarded(frame, run, script, fn)
+	local function pass(ok, ...)
+		if ok then return ... end
+		stop(frame, run, script, (...))
+	end
+	return function(...)
+		if stopped[frame] then return end
+		return pass(pcall(fn, ...))
+	end
+end
+
+local function guardFrame(frame, run)
+	if type(frame) ~= "table" or agentFrames[frame] then return frame end
+	local set, hook = frame.SetScript, frame.HookScript
+	if type(set) ~= "function" then return frame end
+	agentFrames[frame] = set
+	frame.SetScript = function(self, script, fn, ...)
+		if type(fn) == "function" then fn = guarded(self, run, script, fn) end
+		return set(self, script, fn, ...)
+	end
+	if type(hook) == "function" then
+		frame.HookScript = function(self, script, fn, ...)
+			if type(fn) == "function" then fn = guarded(self, run, script, fn) end
+			return hook(self, script, fn, ...)
+		end
+	end
+	return frame
+end
+
+local fightWatch = CreateFrame("Frame")
+fightWatch:RegisterEvent("PLAYER_REGEN_DISABLED")
+fightWatch:SetScript("OnEvent", function()
+	local n = 0
+	for frame in pairs(agentFrames) do
+		local held = (frame.IsGamePadButtonEnabled and frame:IsGamePadButtonEnabled())
+			or (frame.IsGamePadStickEnabled and frame:IsGamePadStickEnabled())
+			or (frame.IsKeyboardEnabled and frame:IsKeyboardEnabled())
+		if held then letGo(frame); n = n + 1 end
+	end
+	if n > 0 then
+		WowCompanionAgentDB.runs = WowCompanionAgentDB.runs or {}
+		table.insert(WowCompanionAgentDB.runs, { at = time(), label = "fight", printed = "",
+			outcome = ("a fight started: %d frame(s) of agent code let go of the pad and keyboard"):format(n) })
+	end
+end)
+
+-- C_Timer for agent code: a ticker's callback that errors cancels the ticker
+local function guardedTimers(run)
+	local T = _G.C_Timer
+	local function wrap(fn, ticker)
+		if type(fn) ~= "function" then return fn end
+		local dead
+		return function(handle, ...)
+			if dead then if handle and handle.Cancel then handle:Cancel() end return end
+			local ok, err = pcall(fn, handle, ...)
+			if not ok then
+				dead = true
+				if ticker and handle and handle.Cancel then pcall(handle.Cancel, handle) end
+				note(run, ("a timer errored%s: %s"):format(ticker and ", so its ticker was cancelled" or "", tostring(err)))
+			end
+		end
+	end
+	return setmetatable({
+		After = function(s, fn) return T.After(s, wrap(fn)) end,
+		NewTimer = function(s, fn) return T.NewTimer(s, wrap(fn)) end,
+		NewTicker = function(s, fn, n) return T.NewTicker(s, wrap(fn, true), n) end,
+	}, { __index = T })
+end
+
 -- run: its record (runCode), whose printed lines a print adds to, during the
 -- run and after it (from a slash command or an event the code set up)
 local function sandbox(run)
 	local env = {}
+	rawset(env, "CreateFrame", function(...) return guardFrame(CreateFrame(...), run) end)
+	rawset(env, "C_Timer", guardedTimers(run))
 	-- C functions that take or return a vector or a color look its mixin up in
 	-- the calling code's environment directly, so the proxy below is not
 	-- enough: "unable to find mixin or metatable (Vector2DMixin)". Put the

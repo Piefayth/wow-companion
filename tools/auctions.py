@@ -288,6 +288,7 @@ def fetch_house(cfg, house):
     span = asked - a_before if a_before else None
     left = derive(a_rows, rows, span)
     record(house, a_first, asked, span, left)
+    hist_record(house, asked, a_rows, rows, span, left)
     early = sum(1 for k, _, _ in left if k == "early")
     return (f"{house}: {len(rows)} auctions; since {time.strftime('%H:%M', time.localtime(a_first))} "
             f"(at most {span / 3600:.1f} h): {len(left)} left, {early} early" if span else
@@ -300,6 +301,11 @@ def prune():
         kept = snaps(int(house))
         for first, path in kept:
             if kept[-1][0] - first > market.MED_H * 3600 or now - first > KEEP_DAYS * 86400:
+                os.remove(path)
+    hist = os.path.join(DIR, "hist")
+    for house in os.listdir(hist) if os.path.isdir(hist) else []:
+        for first, path in hist_since(int(house), 0):
+            if now - first > KEEP_DAYS * 86400:
                 os.remove(path)
     left = os.path.join(DIR, "left")
     for house in os.listdir(left) if os.path.isdir(left) else []:
@@ -375,8 +381,139 @@ def sales_lua(cfg, now=None):
         out.append(f"[{item}] = {{ {cells} }},")
     out.append("}, hours = { " + ", ".join(f"{h:.1f}" for h in covered) + " } }")
     path = os.path.join(folder, "WowCompanion_Market", "Sales.lua")
-    write(path, "\n".join(out) + "\n")
+    write(path, "\n".join(out) + "\n" + api_lua(cfg, now))
     return path, len(per)
+
+
+HIST_DAYS = 2  # days of history records written for the game (Market's MIN_DAYS is 1)
+
+
+def hist_path(house, first):
+    return os.path.join(DIR, "hist", str(house), f"{first}.tsv")
+
+
+def hist_record(house, first, a_rows, b_rows, span, left):
+    """api/hist/<house>/<first>.tsv: the snapshot as one record of Market.lua's history
+    per item (WowCompanionMarketDB.history), so the game reads Blizzard's snapshots as
+    it reads its own scans. A line: item, low (its lowest price each, 0 with none
+    listed), the units gone early and not relisted by price each ("each:units ...", the
+    auction IDs proving them where a scan's band rule estimates), eligible (the units of
+    the snapshot before whose band outlasted the span, those that could prove a
+    departure), stock (all it listed), gap (the span; 0 when none was eligible). Kept
+    KEEP_DAYS, as the departures are."""
+    low, stock, eligible, gone = {}, Counter(), Counter(), defaultdict(Counter)
+    for _, item, _, units, each, _ in b_rows:
+        if each > 0 and (item not in low or each < low[item]):
+            low[item] = each
+    for _, item, _, units, each, band in a_rows:
+        stock[item] += units
+        if span is not None and LEAST.get(band, 0) > span:
+            eligible[item] += units
+    for kind, relisted, r in left:
+        if kind == "early" and not relisted and r[4] > 0:
+            gone[r[1]][r[4]] += r[3]
+    lines = []
+    for item in sorted(set(low) | set(eligible)):
+        el = eligible[item]
+        pairs = " ".join(f"{each}:{n}" for each, n in sorted(gone[item].items()))
+        lines.append(f"{item}\t{low.get(item, 0)}\t{pairs}\t{el}\t{stock[item]}\t{span if el else 0}\n")
+    path = hist_path(house, first)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write(path, "".join(lines))
+
+
+def hist_backfill(house):
+    """The history records of every kept snapshot pair that has none yet."""
+    kept = snaps(house)
+    pending = [(a, b) for a, b in zip(kept, kept[1:]) if not os.path.exists(hist_path(house, b[0]))]
+    if not pending:
+        return 0
+    by_pair = defaultdict(list)
+    for a, b, span, kind, relisted, r in departures(house, pending[0][1][0]):
+        by_pair[b].append((kind, relisted, r))
+    for (a_first, a_path), (b_first, b_path) in pending:
+        a_before, a_rows = load(a_path)
+        _, b_rows = load(b_path)
+        span = b_first - a_before if a_before else None
+        hist_record(house, b_first, a_rows, b_rows, span, by_pair.get(b_first, []))
+    return len(pending)
+
+
+def hist_since(house, since):
+    """[(first, path)] of the house's history records from `since` on, oldest first."""
+    d = os.path.join(DIR, "hist", str(house))
+    if not os.path.isdir(d):
+        return []
+    return sorted((int(n[:-4]), os.path.join(d, n)) for n in os.listdir(d)
+                  if n.endswith(".tsv") and n[:-4].isdigit() and int(n[:-4]) >= since)
+
+
+def game_newest():
+    """{faction: the newest time in the game's own history of that house}, from
+    Market's saved variables as of the game's last save. The game takes Blizzard's
+    records only after its own, so only those are written (Horde, scanned in the game,
+    needs few)."""
+    text = market.saved("WowCompanion_Market") or ""
+    out = {}
+    at = text.find('["history"] = {')
+    if at < 0:
+        return out
+    for m in re.finditer(r'\n\["(Alliance|Horde|Neutral)"\] = \{\n\["items"\]', text[at:]):
+        start = at + m.end()
+        times = re.search(r'\["times"\] = \{([^}]*)\}', text[start:])
+        if times and m.group(1) not in out:
+            got = [int(x) for x in re.findall(r"\b1\d{9}\b", times.group(1))]
+            if got:
+                out[m.group(1)] = max(got)
+    return out
+
+
+def api_lua(cfg, now=None):
+    """WowCompanionMarketAPI, Lua for the game (written into Sales.lua, which the toc
+    already loads): per faction house, Blizzard's newest snapshot as a scan of Market's
+    shape (`scan`, id `api:<house>@<first>`) and the history records after the game's
+    own newest and within HIST_DAYS (`history`, Market's { times, items }), so the
+    Prices tab and every reader of WC.Market sees the houses as they were within the
+    hour with no scan in the game (Market.lua reads the game's and these together).
+    Only the houses played: about 6 MB for Horde and Neutral (2026-12-02)."""
+    now = now or time.time()
+    newest = game_newest()
+    out = [f"WowCompanionMarketAPI = {{ at = {int(now)}, houses = {{"]
+    # the houses played: the neutral one, the faction played last, and any the game
+    # scanned within a week (another faction's alone is megabytes no one reads)
+    played = {"Neutral", game.faction()} | {f for f, t in newest.items() if now - t < 7 * 86400}
+    for house, faction in houses(cfg):
+        kept = snaps(house)
+        if not kept or faction not in played:
+            continue
+        hist_backfill(house)
+        first, path = kept[-1]
+        before, rows = load(path)
+        lag = first - before if before else None
+        bands = ", ".join(f"[{BAND[b] - 1}] = {max(0, least - lag) if lag is not None else 0}" for b, least in LEAST.items())
+        gear = {r[1] for r in rows if r[2]}
+        items = defaultdict(list)
+        for _, item, bonuses, units, each, band in rows:
+            row = f"{units},{units * each},{BAND.get(band, 0)}"
+            if item in gear and bonuses:
+                row += "," + bonuses
+            items[item].append(row)
+        out.append(f'{faction} = {{ scan = {{ id = "api:{house}@{first}", house = "{faction}", taken = {first}, '
+                   f"n = {len(rows)}, versions = 1, api = true, bands = {{ {bands} }}, items = {{")
+        out.extend(f'[{item}] = "{";".join(r)}",' for item, r in sorted(items.items()))
+        out.append("} },")
+        since = max(int(now) - HIST_DAYS * 86400, newest.get(faction, 0) + 1)
+        recs = hist_since(house, since)
+        per = defaultdict(list)
+        for taken, p in recs:
+            for line in open(p, encoding="utf-8"):
+                item, low, pairs, el, stock, gap = line.rstrip("\n").split("\t")
+                per[int(item)].append(f"{taken},{low},{pairs},{el},{stock},{gap}")
+        out.append("history = { times = { " + ", ".join(str(t) for t, _ in recs) + " }, items = {")
+        out.extend(f'[{item}] = "{";".join(r)}",' for item, r in sorted(per.items()))
+        out.append("} } },")
+    out.append("} }")
+    return "\n".join(out) + "\n"
 
 
 def tick():
