@@ -1,26 +1,25 @@
-"""A syntax sanity check for Lua we cannot run.
+"""Compile every Lua file of ours as the game does, with Lua 5.1 (lupa's lua51).
 
 The addon only ever executes inside the game, so a mistake in it costs a full
-write-reload-read cycle to discover -- and twice now that mistake was mechanical:
-an unterminated string literal, and a block left open. Both are catchable here in
-milliseconds, so they should be.
-
-This is deliberately not a Lua parser. It tokenizes far enough to know what is a
-string and what is a comment, then checks the two things that have actually gone
-wrong. It will not catch a misspelled function name or a bad argument; `luac -p`
-would, and if Lua is ever on the PATH that is the better check.
+write-reload-read cycle to discover. Compiling catches every syntax error and the
+compiler's limits: a function closing over more than 60 upvalues failed the whole
+Explore tab at load (Harvest_Checklist/Window.lua's build, 2026-12-02), which a
+bracket count never could. It will not catch a misspelled name or a bad argument
+(tools/luaglobals.py and luarules.py look further). `strip` blanks strings and
+comments for those two.
 
     python -I tools/luacheck.py addon/WowCompanion_Link/Link.lua
+    python -I tools/luacheck.py            (every addon, player addon and module file)
 """
 
+import os
 import re
 import sys
 
-# `end` closes function/do/if; `until` closes repeat. `if` rather than `then` is
-# the opener to count, so that `elseif ... then` -- which opens nothing -- does not
-# inflate the total. `while x do` and `for x do` are counted by their `do`.
-OPENERS = ("function", "do", "if", "repeat")
-CLOSERS = ("end", "until")
+from lupa import lua51
+
+COMPILE = lua51.LuaRuntime().eval(
+    "function(source, name) local _, err = loadstring(source, name) return err end")
 
 
 def strip(source):
@@ -74,34 +73,29 @@ def strip(source):
 
 
 def check(path):
-    with open(path, encoding="utf-8") as handle:
+    """Compile errors from Lua 5.1, the game's: syntax, and the compiler's limits
+    (60 upvalues a function, 200 locals), which a file over them meets only at load."""
+    with open(path, "rb") as handle:
         source = handle.read()
-    code, unterminated = strip(source)
-    complaints = []
-    if unterminated:
-        complaints.append(f"{path}:{unterminated}: string literal is not closed")
+    error = COMPILE(source, "@" + path)
+    return [error] if error else []
 
-    words = re.findall(r"\b\w+\b", code)
-    opened = sum(words.count(word) for word in OPENERS)
-    closed = sum(words.count(word) for word in CLOSERS)
-    if opened != closed:
-        over = "unclosed" if opened > closed else "extra end/until"
-        complaints.append(
-            f"{path}: {opened} openers vs {closed} closers ({over}); "
-            + ", ".join(f"{word}={words.count(word)}" for word in OPENERS + CLOSERS)
-        )
 
-    for name, kind in (("(", ")"), ("{", "}"), ("[", "]")):
-        if code.count(name) != code.count(kind):
-            complaints.append(
-                f"{path}: {code.count(name)} {name} vs {code.count(kind)} {kind}"
-            )
-    return complaints
+def every():
+    """Every Lua file the game loads from this repository: the addons, this player's own
+    and the agent's modules."""
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    found = []
+    for top in ("addon", os.path.join("player", "addons"), "modules"):
+        for folder, _, files in os.walk(os.path.join(root, top)):
+            found += [os.path.relpath(os.path.join(folder, name), root) for name in files if name.endswith(".lua")]
+    return sorted(found)
 
 
 if __name__ == "__main__":
-    found = [complaint for path in sys.argv[1:] for complaint in check(path)]
+    paths = sys.argv[1:] or every()
+    found = [complaint for path in paths for complaint in check(path)]
     for complaint in found:
         print(complaint)
-    print("looks syntactically sound" if not found else f"{len(found)} problem(s)")
+    print(f"{len(paths)} file(s) compile under Lua 5.1" if not found else f"{len(found)} problem(s)")
     sys.exit(1 if found else 0)
