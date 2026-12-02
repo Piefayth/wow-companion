@@ -61,6 +61,7 @@ local CHAT_ONLY = { Channel = true, Commands = true }
 local EMULATED = { SHIFT = "GamePadEmulateShift", CTRL = "GamePadEmulateCtrl", ALT = "GamePadEmulateAlt" }
 
 local frame, target, text, shifted, symbols, wrote
+local finishing -- SimpleControllerKeyboard.Edit's caller, told once the keyboard closes
 local own -- "search" or "buy": a box the keyboard does the job of, never writing into it
 local quote -- { id, n, total, bought } while a buy is priced, or confirmed and unanswered
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
@@ -144,6 +145,8 @@ local function letGo()
 end
 
 local function close()
+	local finish = finishing
+	finishing = nil
 	letGo()
 	KB.CloseLinks()
 	if layer then layer:Hide() end
@@ -151,6 +154,7 @@ local function close()
 	catcher:Hide()
 	frame:Hide()
 	target = nil
+	if finish then finish() end
 end
 
 local function search()
@@ -583,6 +587,13 @@ SimpleControllerKeyboard = {
 	Toggle = function()
 		local box = focusedBox()
 		if target then close() elseif box then open(box) end
+	end,
+	-- opens by another addon's box (focused, and named safe in Boxes.lua) and calls
+	-- finish() once the keyboard closes, however it closes: what is written is kept
+	Edit = function(box, finish)
+		if target then close() end
+		open(box)
+		if target == box then finishing = finish end
 	end,
 	IsAuctionBox = function(box) return box == auctionBox() end,
 	-- whether addon text may go into `box` (Boxes.lua): for dictation too

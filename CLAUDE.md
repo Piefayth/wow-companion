@@ -148,8 +148,9 @@ extras a player may use, never required (the player, 2026-11-11).
     `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
     and the Status tab's Problems list), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
-  - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC names them,
-    their labels; `WC.Conversations`). `Link.lua` the channel
+  - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC keys them,
+    and their names: the player's, kept in the companion's settings as `name_<key>` and
+    read from its status, else Main, Two, Three, Four, Five, Quick; `WC.Conversations`, `.Rename`). `Link.lua` the channel
     (slots, bells, polling, the mailbox, dispatch to handlers registered with
     `WC.Link.Handle`), the companion's `status` (`WC.Link.Settings()`), the talk
     button (WoW's binding of it written from the companion's `settings.talk`, never
@@ -179,8 +180,9 @@ extras a player may use, never required (the player, 2026-11-11).
     it). `Offer.lua` (what an agent offers:
     no button on screen, L3 presses it while the window has focus, the legend
     names it; `WC.Offer`), `WindowKeys.lua` (the window's pad: L1/R1 tabs, a page's d-pad and square; in a fight the Chat tab's),
-    `ConvMenu.lua` (triangle on the Chat tab: links in view, Clear chat, Compact,
-    Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps,
+    `ConvMenu.lua` (triangle on the Chat tab: links in view, Clear chat, Rename
+    (`Rename.lua`: a box of ours; with the controller, on Simple Controller: Keyboard's
+    `Edit`), Compact, Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps,
     blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
     addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
     other addons add theirs with `WC.Companion.AddTab`; with the keyboard and mouse, the
@@ -285,7 +287,7 @@ extras a player may use, never required (the player, 2026-11-11).
     at the line's start, which the box takes as its channel); over the keys, two
     suggestions for the word being written, on L1 and R1 (`Words.lua`: names online, then
     words counted from chat, the player's own weighed more). `SimpleControllerKeyboard.Toggle`
-    / `.Search` for other addons.
+    / `.Search` / `.Edit` (a box of theirs, told when the keyboard closes) for other addons.
   - `SimpleController_Bags`, an addon of the suite (needs the core, for its notices
     and fight waits): the controller bags. `Look.lua` the window, `Open.lua` how
     Blizzard's bag path opens it, `Sections.lua` (what section an item shows in:
@@ -375,8 +377,9 @@ Tests: `cargo test --workspace`.
   (one talk button, everything said to the agent; L1+R1 by default is dictation
   into chat)
   **Conversation slots**: a chord (L1, L2, R1, R2 by default) held with the talk
-  button sends the request to that slot's own conversation (`thread-l2.txt`…),
-  shown as "[L2] …"; slots run side by side. **L2+R2 by default is Quick** (`agent::QUICK_SLOT`): Sonnet at low effort (Haiku was too weak, the player, 2026-11-10), 12 turns, a trimmed export, for chat, links and buttons. Asked to start over, the agent sets `fresh` and the
+  button sends the request to that slot's own conversation (`thread-l2.txt`…; files
+  and commands use the key, the player sees the name they gave it, and the agent's
+  prompt names both); slots run side by side. **L2+R2 by default is Quick** (`agent::QUICK_SLOT`): Sonnet at low effort (Haiku was too weak, the player, 2026-11-10), 12 turns, a trimmed export, for chat, links and buttons. Asked to start over, the agent sets `fresh` and the
   conversation begins anew after its answer. Home is free. Only the main conversation can `look`.
   starts the companion. It runs from a copy (with its DLLs) in its own folder under
   `%LOCALAPPDATA%\wow-companion\bin`, so `cargo build` works while it runs.

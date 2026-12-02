@@ -335,6 +335,7 @@ pub(crate) fn notes_file(slot: &str) -> std::path::PathBuf {
 }
 
 /// The system prompt's second half, written for each run: Quick's own rules,
+/// which conversation this is (its name as the player gave it, and its key),
 /// the player's profile, the conversation's notes, and where their character is.
 /// The CLI takes one file to append.
 fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> io::Result<std::path::PathBuf> {
@@ -343,6 +344,11 @@ fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> 
         text.push_str(&std::fs::read_to_string(quick)?);
         text.push_str("\n\n");
     }
+    text.push_str(&format!(
+        "# This conversation\n\n{} (key `{}`)\n\n",
+        crate::settings_page::name(slot),
+        if slot.is_empty() { "main" } else { slot }
+    ));
     text.push_str("# The player's profile (player/profile.md)\n\n");
     text.push_str(
         &std::fs::read_to_string(crate::context::profile())

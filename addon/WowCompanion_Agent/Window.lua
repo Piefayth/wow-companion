@@ -407,6 +407,7 @@ local function buildTabs(frame, messages)
 	box:SetScript("OnTextChanged", paintHint)
 	box:SetScript("OnShow", paintHint)
 	hooksecurefunc("WowCompanion_SetConversation", paintHint)
+	WC.Module("RequestBox"):On("COMPANION_STATUS", paintHint)
 	box:SetScript("OnEscapePressed", box.ClearFocus)
 	-- Tab and Shift+Tab pick the conversation the line goes to, as Tab in
 	-- Blizzard's chat box cycles who a line goes to: the box has the keyboard,

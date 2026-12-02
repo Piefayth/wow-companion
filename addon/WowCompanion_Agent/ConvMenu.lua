@@ -1,7 +1,7 @@
 -- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
 -- tab (Jobs.lua binds it) opens it for the conversation in view: Send queued
 -- now when there is one, the links in view, Clear chat (its lines out of the
--- window; the agent remembers them), Compact (a /compact request: the
+-- window; the agent remembers them), Rename (Rename.lua), Compact (a /compact request: the
 -- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
 -- conversation: the companion's `fresh` command, src/requests.rs). While it is
 -- open it has the pad (WC.ConvMenu.Open()). With the keyboard and mouse it has
@@ -219,6 +219,7 @@ plainButton("WCConvMore", function()
 		WC.Companion.clear(slot)
 		WC.Say(("%s: chat cleared"):format(name))
 	end }
+	if WC.Companion.CanRename() then list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end } end
 	list[#list + 1] = { "Compact", function()
 		WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
 		WC.Say(("%s compacts: its answer says the new size"):format(name))
