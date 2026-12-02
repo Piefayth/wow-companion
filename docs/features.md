@@ -42,7 +42,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Auction data from Blizzard
 
 - **Blizzard API fetch** (SHIPS, opt-in). With your own develop.battle.net client entered in setup, the watcher (Start) runs `tools/auctions.py` every 5 minutes, game open or not, fetching each house once its snapshot is 15 minutes old: network to Blizzard, needs Python, data deleted after 30 days. The secret is stored in `%LOCALAPPDATA%\wow-companion\blizzard.toml`.
-- **Sales on tooltips** (SHIPS). Units bought in the last day and their median price; `auctions.py` writes `Sales.lua` into the game's AddOns folder.
+- **Sales on tooltips** (SHIPS). Units gone at the floor in the last day (bought, or cancelled at the cheapest price that stayed; a commodity gone above a cheaper one is left out) and their median price; `auctions.py` writes `Sales.lua` into the game's AddOns folder.
 
 ## Bags and items
 

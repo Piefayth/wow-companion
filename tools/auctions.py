@@ -1,7 +1,12 @@
 """Blizzard's auction data for the player's Forever houses (docs/proposals/auction-api.md):
 each auction with its own ID and time-left band, fetched outside the game, so an auction
 gone between two snapshots while its band says it still had time left was bought or
-cancelled, never expired.
+cancelled, never expired. Which of the two is split as far as the house's rules prove it
+(`side`): a commodity is bought cheapest first, so one gone above a cheaper auction of
+its item that stayed through the pair was cancelled; one gone at or under it is
+buy-consistent (bought, or cancelled at the floor); an auction that stayed with fewer
+units was bought from (filled). An item that is not a commodity is bought by the
+buyer's pick, so being above the cheapest proves nothing for it.
 
     python -I tools/auctions.py fetch            each house of the ruleset: a snapshot kept
                                                  when its content is new, its departures
@@ -11,9 +16,10 @@ cancelled, never expired.
                                                  the houses not fetched for FETCH_EVERY,
                                                  then the item tooltip's Sales.lua in the
                                                  game's AddOns
-    python -I tools/auctions.py sold <id|name> ... [--house H] [--hours N]
-                                                 what left early, by price, over the last N
-                                                 hours (default 24)
+    python -I tools/auctions.py gone <id|name> ... [--house H] [--hours N]
+                                                 what left and what was filled, by side
+                                                 and price, over the last N hours
+                                                 (default 24)
     python -I tools/auctions.py status           what is kept, and when each house changed
     python -I tools/auctions.py last             one line: how long since each house was
                                                  fetched (doctor's)
@@ -39,7 +45,13 @@ Kept under %LOCALAPPDATA%\\wow-companion\\api\\, nothing past 30 days (Blizzard'
                           band at the first outlasts the most the pair can span (bought or
                           cancelled), `late` when it may have run out; `relisted` when a
                           new auction of the same item, version, size and price appeared
-                          in the same pair (a cancel and repost, or another seller's twin)
+                          in the same pair (a cancel and repost, or another seller's twin);
+                          `filled` for an auction that stayed with fewer units (the units
+                          it lost, bought). Each line ends with the cheapest price each of
+                          its item among the auctions that stayed through the pair (empty
+                          when none did) and 1 when Blizzard serves the item as a
+                          commodity; lines written before 2026-12-02 lack both, and their
+                          side is unproven
 
 How long a pair spans is not given (the API sends no time with a snapshot): a snapshot is
 taken as the house at some moment after the last fetch that returned an older one and at
@@ -144,14 +156,15 @@ def rows_of(data):
 
 
 def snapshot(cfg, house):
-    """Every auction of the house now: its items and its commodities."""
+    """(every auction of the house now, the item IDs of its commodities): its items, then
+    its commodities, which Blizzard serves apart (measured 2026-12-02: `commodities` in
+    the answer is a link)."""
     path = f"/data/wow/ruleset/{cfg['ruleset']}/auctions/{house}"
     data = get(cfg, path)
     rows = rows_of(data)
     commodities = data.get("commodities")
-    if not isinstance(commodities, list):
-        rows += rows_of(get(cfg, path + "/commodities"))
-    return rows
+    goods = rows_of({"auctions": commodities} if isinstance(commodities, list) else get(cfg, path + "/commodities"))
+    return rows + goods, {r[1] for r in goods}
 
 
 def digest(rows):
@@ -229,23 +242,53 @@ def keep(house, first, before, rows):
     os.replace(path + ".part", path)
 
 
-def derive(a_rows, b_rows, span):
-    """Each auction of a not in b: (kind, relisted, row). Early when its band's least time
-    left at a outlasts `span`, the most the pair can cover."""
-    b_ids = {r[0] for r in b_rows}
+def derive(a_rows, b_rows, span, commodities):
+    """Each auction of a not in b, and each that stayed with fewer units:
+    (kind, relisted, cheapest, commodity, row). Early when its band's least time left at
+    a outlasts `span`, the most the pair can cover, else late; filled for one that stayed,
+    its row's units the units it lost. `cheapest`: the lowest price each of the item among
+    a's auctions still in b (None when none stayed); `commodity`: the item is one of
+    `commodities` (bought cheapest first)."""
+    b_units = {r[0]: r[3] for r in b_rows}
     a_ids = {r[0] for r in a_rows}
     fresh = Counter((r[1], r[2], r[3], r[4]) for r in b_rows if r[0] not in a_ids)
+    cheapest = {}
+    for r in a_rows:
+        if r[0] in b_units and r[4] > 0 and r[4] < cheapest.get(r[1], r[4] + 1):
+            cheapest[r[1]] = r[4]
     out = []
     for r in a_rows:
-        if r[0] in b_ids:
+        low, commodity = cheapest.get(r[1]), r[1] in commodities
+        if r[0] in b_units:
+            if b_units[r[0]] < r[3]:
+                out.append(("filled", False, low, commodity, r[:3] + (r[3] - b_units[r[0]],) + r[4:]))
             continue
         kind = "early" if span is not None and LEAST.get(r[5], 0) > span else "late"
         key = (r[1], r[2], r[3], r[4])
         relisted = fresh[key] > 0
         if relisted:
             fresh[key] -= 1
-        out.append((kind, relisted, r))
+        out.append((kind, relisted, low, commodity, r))
     return out
+
+
+def side(kind, relisted, cheapest, commodity, row):
+    """What the house's rules prove of a departure (a `derive` line): "filled" (bought out
+    of an auction that stayed), "under" (gone early at or under the cheapest auction of its
+    item that stayed, not relisted: buy-consistent, bought or cancelled at the floor),
+    "cancelled" (a commodity gone early above a cheaper one that stayed: the house fills
+    the cheapest first, so it was not bought), "unproven" (gone early with nothing to
+    compare: none of it stayed, a relist at once, no buyout, an item's buyer's pick above
+    the cheapest, or a line from before the split), None for late (it may have run out)."""
+    if kind == "filled":
+        return "filled"
+    if kind != "early":
+        return None
+    if commodity is None or cheapest is None or row[4] <= 0:
+        return "unproven"
+    if row[4] <= cheapest:
+        return "unproven" if relisted else "under"
+    return "cancelled" if commodity else "unproven"
 
 
 def record(house, a_first, b_first, span, left):
@@ -253,8 +296,9 @@ def record(house, a_first, b_first, span, left):
     d = os.path.join(DIR, "left", str(house))
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, day + ".tsv"), "a", encoding="utf-8", newline="\n") as f:
-        f.writelines(f"{a_first}\t{b_first}\t{span}\t{kind}\t{int(relisted)}\t" + "\t".join(str(x) for x in r) + "\n"
-                     for kind, relisted, r in left)
+        f.writelines(f"{a_first}\t{b_first}\t{span}\t{kind}\t{int(relisted)}\t" + "\t".join(str(x) for x in r)
+                     + f"\t{'' if low is None else low}\t{int(commodity)}\n"
+                     for kind, relisted, low, commodity, r in left)
 
 
 def fetched(house):
@@ -268,7 +312,7 @@ def fetched(house):
 
 def fetch_house(cfg, house):
     asked = int(time.time())
-    rows = snapshot(cfg, house)
+    rows, commodities = snapshot(cfg, house)
     h = digest(rows)
     history = fetched(house)
     with open(os.path.join(DIR, f"fetches-{house}.log"), "a", encoding="utf-8", newline="\n") as f:
@@ -286,13 +330,14 @@ def fetch_house(cfg, house):
     # after a_before and b's at or before `asked`, so the pair spans at most asked -
     # a_before; unknown when a was the first snapshot (no fetch before it)
     span = asked - a_before if a_before else None
-    left = derive(a_rows, rows, span)
+    left = derive(a_rows, rows, span, commodities)
     record(house, a_first, asked, span, left)
     hist_record(house, asked, a_rows, rows, span, left)
-    early = sum(1 for k, _, _ in left if k == "early")
+    kinds = Counter(k for k, *_ in left)
     return (f"{house}: {len(rows)} auctions; since {time.strftime('%H:%M', time.localtime(a_first))} "
-            f"(at most {span / 3600:.1f} h): {len(left)} left, {early} early" if span else
-            f"{house}: {len(rows)} auctions; {len(left)} left since the last, the span unknown")
+            f"(at most {span / 3600:.1f} h): {kinds['early'] + kinds['late']} left, {kinds['early']} early, "
+            f"{kinds['filled']} filled" if span else
+            f"{house}: {len(rows)} auctions; {kinds['early'] + kinds['late']} left since the last, the span unknown")
 
 
 def prune():
@@ -337,45 +382,50 @@ def fetch():
     return 1 if failed else 0
 
 
-def bought(house, hours=24, now=None):
-    """({item: (units, median copper each)}, hours covered): the auctions of the house gone
-    early and not relisted at once over the last `hours`, and how many of those hours lie
-    in snapshot pairs whose span is known (only those can prove anything). Gear's versions
-    are one item here."""
+def demand(house, hours=24, now=None):
+    """({item: (buy-consistent, their median, filled, cancelled, unproven)}, hours covered)
+    over the last `hours`, units by `side`: the buy-consistent units (filled, and gone early at or under the cheapest that stayed)
+    and their median copper each, the filled units alone, the cancelled, the unproven; and
+    how many of those hours lie in snapshot pairs whose span is known (only those can
+    prove anything). Gear's versions are one item here."""
     now = now or time.time()
     since = now - hours * 3600
     rows = departures(house, since)
     pairs = {(a, b) for a, b, span, *_ in rows if span is not None}
     covered = sum(min(b, now) - max(a, since) for a, b in pairs) / 3600
-    prices = defaultdict(list)
-    for _, _, _, kind, relisted, r in rows:
-        if kind == "early" and not relisted:
+    prices, units = defaultdict(list), defaultdict(Counter)
+    for _, _, _, kind, relisted, r, low, commodity in rows:
+        got = side(kind, relisted, low, commodity, r)
+        if got:
+            units[r[1]][got] += r[3]
+        if got in ("filled", "under"):
             prices[r[1]] += [r[4]] * r[3]
     out = {}
-    for item, each in prices.items():
-        each.sort()
-        out[item] = (len(each), each[len(each) // 2])
+    for item, n in units.items():
+        each = sorted(prices[item])
+        out[item] = (len(each), each[len(each) // 2] if each else None, n["filled"], n["cancelled"], n["unproven"])
     return out, covered
 
 
 def sales_lua(cfg, now=None):
     """WowCompanion_Market\\Sales.lua in the game's AddOns: per item, per house of the
-    ruleset, the units gone early and not relisted over the last day, and their median
-    price, for the item tooltip (Market's Tips.lua). The game reads it at a reload."""
+    ruleset, the buy-consistent units over the last day (`demand`) and their median price,
+    for the item tooltip (Market's Tips.lua). The game reads it at a reload."""
     now = now or time.time()
     folder = game.addons()
     if not folder or not os.path.isdir(os.path.join(folder, "WowCompanion_Market")):
         return None
     out = ["-- written by tools/auctions.py from Blizzard's auction data; never edited by hand",
-           f"WowCompanionMarketSales = {{ at = {int(now)}, houses = {{ " +
+           f"WowCompanionMarketDemand = {{ at = {int(now)}, houses = {{ " +
            ", ".join(f'"{f}"' for _, f in houses(cfg)) + " }, items = {"]
     per = defaultdict(dict)
     covered = []
     for house, faction in houses(cfg):
-        got, hours = bought(house, 24, now)
+        got, hours = demand(house, 24, now)
         covered.append(hours)
         for item, cell in got.items():
-            per[item][faction] = cell
+            if cell[0]:
+                per[item][faction] = cell[:2]
     for item in sorted(per):
         cells = ", ".join(f'{f} = "{n},{p}"' for f, (n, p) in sorted(per[item].items()))
         out.append(f"[{item}] = {{ {cells} }},")
@@ -409,7 +459,7 @@ def hist_record(house, first, a_rows, b_rows, span, left):
         stock[item] += units
         if span is not None and LEAST.get(band, 0) > span:
             eligible[item] += units
-    for kind, relisted, r in left:
+    for kind, relisted, _, _, r in left:
         if kind == "early" and not relisted and r[4] > 0:
             gone[r[1]][r[4]] += r[3]
     lines = []
@@ -429,8 +479,8 @@ def hist_backfill(house):
     if not pending:
         return 0
     by_pair = defaultdict(list)
-    for a, b, span, kind, relisted, r in departures(house, pending[0][1][0]):
-        by_pair[b].append((kind, relisted, r))
+    for a, b, span, kind, relisted, r, low, commodity in departures(house, pending[0][1][0]):
+        by_pair[b].append((kind, relisted, low, commodity, r))
     for (a_first, a_path), (b_first, b_path) in pending:
         a_before, a_rows = load(a_path)
         _, b_rows = load(b_path)
@@ -554,7 +604,8 @@ def tick():
 
 
 def departures(house, since):
-    """[(a, b, span, kind, relisted, row)] recorded for the house since `since`."""
+    """[(a, b, span, kind, relisted, row, cheapest, commodity)] recorded for the house
+    since `since`; cheapest and commodity None on a line from before they were kept."""
     d = os.path.join(DIR, "left", str(house))
     out = []
     for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
@@ -562,8 +613,10 @@ def departures(house, since):
             f = line.rstrip("\n").split("\t")
             if int(f[1]) < since:
                 continue
+            kept = len(f) > 11
             out.append((int(f[0]), int(f[1]), None if f[2] == "None" else int(f[2]), f[3], f[4] == "1",
-                        (int(f[5]), int(f[6]), f[7], int(f[8]), int(f[9]), f[10])))
+                        (int(f[5]), int(f[6]), f[7], int(f[8]), int(f[9]), f[10]),
+                        int(f[11]) if kept and f[11] else None, f[12] == "1" if kept else None))
     return out
 
 
@@ -573,7 +626,14 @@ def house_of(name):
     return dict((f.lower(), h) for h, f in houses(cfg)).get(name.lower()) if cfg else None
 
 
-def sold(wanted, house=None, hours=24):
+SIDES = (("filled", "filled: bought out of an auction that stayed"),
+         ("under", "gone early at or under the cheapest that stayed (buy-consistent: bought, or cancelled at the floor)"),
+         ("cancelled", "gone early above a cheaper commodity auction that stayed (cancelled: never bought)"),
+         ("unproven", "gone early, unproven (none stayed, relisted at once, an item's pick above the cheapest, or recorded before the split)"),
+         (None, "late: may have run out"))
+
+
+def gone(wanted, house=None, hours=24):
     house = house or game.house()
     names = market.item_names()
     by_name = {v.lower(): k for k, v in names.items()}
@@ -583,27 +643,33 @@ def sold(wanted, house=None, hours=24):
     pairs = sorted({(a, b, span) for a, b, span, *_ in rows})
     covered = sum(min(b, time.time()) - max(a, since) for a, b, _ in pairs) / 3600
     print(f"{house} ({hid}): {len(pairs)} snapshot pairs in the last {hours} h, covering {covered:.1f} h; "
-          f"early = gone while its band still had time left (bought or cancelled), late = may have run out")
+          f"buy-consistent = filled + under")
     for w in wanted:
         item = int(w) if w.isdigit() else by_name.get(w.lower())
         if item is None:
             print(f"== {w}: no item by that name")
             continue
         mine = [x for x in rows if x[5][1] == item]
-        print(f"== {names.get(item, item)} ({item})")
+        commodity = next((x[7] for x in mine if x[7] is not None), None)
+        print(f"== {names.get(item, item)} ({item})" + {True: ", a commodity", False: ", not a commodity (bought by pick)",
+                                                       None: ""}[commodity])
         if not mine:
             print("   nothing left")
             continue
-        for kind in ("early", "late"):
-            k = [x for x in mine if x[3] == kind]
+        by_side = defaultdict(list)
+        for x in mine:
+            by_side[side(x[3], x[4], x[6], x[7], x[5])].append(x)
+        consistent = sum(x[5][3] for s in ("filled", "under") for x in by_side[s])
+        print(f"   buy-consistent: {consistent} units, {consistent / covered * 24:.0f} a day" if covered else
+              f"   buy-consistent: {consistent} units")
+        for key, label in SIDES:
+            k = by_side[key]
             if not k:
                 continue
-            units = sum(x[5][3] for x in k)
-            relisted = sum(x[5][3] for x in k if x[4])
             by_price = Counter()
             for x in k:
                 by_price[x[5][4]] += x[5][3]
-            print(f"   {kind}: {units} units in {len(k)} auctions ({relisted} of them relisted at once); "
+            print(f"   {label}: {sum(x[5][3] for x in k)} units in {len(k)} auctions; "
                   f"copper each x units: " + ", ".join(f"{p} x{n}" for p, n in sorted(by_price.items())[:12]))
 
 
@@ -648,7 +714,7 @@ def test():
     played = game.faction()
     house, faction = next((h, f) for h, f in houses(cfg) if f == (played or "Neutral"))
     try:
-        rows = snapshot(cfg, house)
+        rows, _ = snapshot(cfg, house)
     except urllib.error.HTTPError as e:
         if e.url.startswith("https://oauth."):
             print(f"Blizzard refused the client ID and secret ({e.code}): check them at develop.battle.net.")
@@ -678,7 +744,7 @@ if __name__ == "__main__":
         status()
     elif args[:1] == ["last"]:
         last()
-    elif args[:1] == ["sold"] and len(args) > 1:
+    elif args[:1] == ["gone"] and len(args) > 1:
         rest, house, hours = args[1:], None, 24
         if "--house" in rest:
             i = rest.index("--house")
@@ -688,6 +754,6 @@ if __name__ == "__main__":
             i = rest.index("--hours")
             hours = float(rest[i + 1])
             del rest[i:i + 2]
-        sold(rest, house, hours)
+        gone(rest, house, hours)
     else:
         print(__doc__)

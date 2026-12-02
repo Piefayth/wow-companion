@@ -386,7 +386,8 @@ def dips(house=None):
 
 
 BOARD = ("item", "version", "name", "stacks", "floor", "median48", "min7", "max7", "listed", "under48",
-         "buyers_day", "gold_day", "days_listed", "next_level", "scans7", "bought24", "bought24_median")
+         "buyers_day", "gold_day", "days_listed", "next_level", "scans7", "buy_consistent24",
+         "buy_consistent24_median", "filled24", "cancelled24", "unproven24")
 
 
 def board(house=None):
@@ -398,9 +399,11 @@ def board(house=None):
     48 h median; units a day leaving at the floor (`buyers`) over the scan pairs of the
     last 48 h under PAIR_MAX apart, and that at today's floor in gold; days of those
     buyers listed now; the second price level over the floor; scans of 7 days with it
-    listed; from Blizzard's auction data (tools/auctions.py `bought`), the units of the
-    item (every version) gone early and not relisted over the last 24 h, and their median
-    price, empty where there is none (the hours it covers are printed)."""
+    listed; from Blizzard's auction data (tools/auctions.py `demand`), the item's units
+    (every version) over the last 24 h by what the house's rules prove of them: the
+    buy-consistent (filled, and gone early at or under the cheapest that stayed) and
+    their median price, the filled alone, the cancelled, the unproven; empty where none
+    left (the hours it covers are printed)."""
     house = house or game.house()
     names = item_names()
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
@@ -424,7 +427,7 @@ def board(house=None):
     stack = {item for s in week for item, rows in goods(s).items() if any(r[0] > 1 for r in rows)}
     import auctions
     hid = auctions.house_of(house)
-    api, api_hours = auctions.bought(hid, 24) if hid else ({}, 0)
+    api, api_hours = auctions.demand(hid, 24) if hid else ({}, 0)
     path = os.path.join(os.path.dirname(MARKET), f"board-{house.lower()}-{last['taken']}.tsv")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\t".join(BOARD) + "\n")
@@ -444,12 +447,12 @@ def board(house=None):
                    f"{listed / rate:.1f}" if rate else "",
                    f"{lv[1][0] / lv[0][0]:.2f}" if len(lv) > 1 else "",
                    len(floors7[item]),
-                   *(api.get(item[0] if isinstance(item, tuple) else item) or ("", "")))
+                   *("" if x is None else x for x in api.get(item[0] if isinstance(item, tuple) else item) or [None] * 5))
             f.write("\t".join(str(x) for x in row) + "\n")
     print(f"{house}: newest scan {(now() - last['taken']) / 3600:.1f} h old; {len(week)} scans in 7 days, "
           f"{len(pairs)} pairs covering {hours:.1f} h of the last 48 h (the buyers come from those)")
     print(f"   {len(goods(last))} goods, one row each: {path}")
-    print(f"   bought24 from Blizzard's data: {api_hours:.1f} h of the last 24 proven")
+    print(f"   the 24 h columns from Blizzard's data: {api_hours:.1f} h of the last 24 proven")
     print("   columns: " + ", ".join(BOARD))
 
 
@@ -471,7 +474,7 @@ def history(wanted, house=None, last=30):
     print(f"{house}: {len(lst)} scans from {day(lst[0]['taken'])}; newest {day(now['taken'])}")
     import auctions
     hid = auctions.house_of(house)
-    api, api_hours = auctions.bought(hid, 24) if hid else ({}, 0)
+    api, api_hours = auctions.demand(hid, 24) if hid else ({}, 0)
     for w in wanted:
         item = int(w) if w.isdigit() else by_name.get(w.lower())
         if item is None:
@@ -496,8 +499,9 @@ def history(wanted, house=None, last=30):
         if hid:
             got = api.get(item)
             print(f"   Blizzard's data, last 24 h ({api_hours:.1f} h of it proven): " +
-                  (f"{got[0]} units bought or cancelled and not relisted, median {got[1]} each" if got else "none gone early")
-                  + f" (python -I tools/auctions.py sold {item})")
+                  (f"{got[0]} units buy-consistent ({got[2]} of them filled), median {got[1]} each; "
+                   f"{got[3]} cancelled, {got[4]} unproven" if got else "none gone early")
+                  + f" (python -I tools/auctions.py gone {item})")
 
 
 def saved(addon):

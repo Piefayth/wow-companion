@@ -60,15 +60,20 @@ another, whatever its gold.
   newest scan, one row each (a weapon or armour one row per version, its bonus IDs, once
   scans record them), to a file (it prints the path and the columns): its floor now
   and over 48 h and 7 days, units listed, buyers a day and their gold at the floor, days of
-  buyers listed, the second price level, and from Blizzard's data (below) the units bought
-  over the last 24 h and their median price. Read it with your own code.
-- **What was bought, hour by hour:** `python -I tools/auctions.py sold <id|name> ...
+  buyers listed, the second price level, and from Blizzard's data (below) the units of the
+  last 24 h by what the house's rules prove of them: `buy_consistent24` and its median
+  price, `filled24`, `cancelled24`, `unproven24`. Read it with your own code.
+- **What left, hour by hour:** `python -I tools/auctions.py gone <id|name> ...
   [--house Horde|Alliance|Neutral] [--hours N]` (the house defaults to the faction played: tools/game.py), from Blizzard's own auction data, fetched
   by the companion every few minutes without the game (since 2026-12-01; Blizzard's terms
   keep it 30 days). Each auction has its own ID there: one gone while its time-left band
-  still had time is `early` (bought, or cancelled), with how many were relisted at once
-  (a cancel and repost looks the same as a sale and a twin); `late` may have run out. By
-  price, units and auctions, on all three houses. The scans' buyers above are guessed
+  still had time is `early` (bought, or cancelled), split by what the house proves: at or
+  under the cheapest auction of the item that stayed through the pair (buy-consistent:
+  bought, or cancelled at the floor), a commodity above a cheaper one that stayed
+  (cancelled: the house fills the cheapest first), and unproven (none stayed, relisted at
+  once, or an item that is not a commodity, which a buyer picks); `filled` is units
+  bought out of an auction that stayed; `late` may have run out. By price, units and
+  auctions, on all three houses. The scans' buyers above are guessed
   from listings without IDs; these are not. The raw store and its rules:
   `tools/auctions.py`'s docstring.
 - **Dips under the median:** `python -I tools/market.py dips [house]`, from the

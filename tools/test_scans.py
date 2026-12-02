@@ -111,7 +111,7 @@ def check_rule():
                  for b, least in auctions.LEAST.items()}
         scans_rule = bands.get(auctions.BAND[band] - 1, 0) > b_first - a_first
         span = b_first - (a_first - lag) if lag is not None else None
-        derive_rule = auctions.derive([(1, 1, "", 1, 1, band)], [], span)[0][0] == "early"
+        derive_rule = auctions.derive([(1, 1, "", 1, 1, band)], [], span, {1})[0][0] == "early"
         assert scans_rule == derive_rule, (lag, b_first - a_first, band)
 
 
@@ -163,6 +163,8 @@ def check_tools():
     assert r[cols.index("floor")] == "70" and r[cols.index("median48")] == "100", r
     # each hour 3 + k units bought from under a stack still listed at the same price
     assert float(r[cols.index("buyers_day")]) > market.RATE, r
+    # Blizzard's departures are of the last 24 h, and these snapshots are older: empty
+    assert len(r) == len(cols) and r[cols.index("buy_consistent24"):] == [""] * 5, r
     assert ("200", "1:2") in rows and ("200", "") in rows, sorted(rows)
     out = quiet(market.dips, "Horde")
     assert "(100): floor 70, median 100" in out, out

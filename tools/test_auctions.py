@@ -1,8 +1,12 @@
-"""auctions.py's rule for what left early, on made-up snapshots:
+"""auctions.py's rules for what left early and what the house's rules prove of it, on
+made-up snapshots:
     python -I tools/test_auctions.py"""
 import os
 import random
+import shutil
 import sys
+import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
@@ -18,21 +22,21 @@ def check():
     # gone while its band outlasts the span: early; else late; still there: nothing
     a = [row(1, band="LONG"), row(2, band="MEDIUM"), row(3, band="SHORT"), row(4, band="VERY_LONG"), row(5)]
     b = [row(5)]
-    got = {r[0]: k for k, _, r in auctions.derive(a, b, 3600)}
+    got = {r[0]: k for k, _, _, _, r in auctions.derive(a, b, 3600, set())}
     assert got == {1: "early", 2: "late", 3: "late", 4: "early"}, got
     # a span of exactly a band's least time left proves nothing for it
-    assert auctions.derive([row(1, band="LONG")], [], 7200)[0][0] == "late"
-    assert auctions.derive([row(1, band="LONG")], [], 7199)[0][0] == "early"
+    assert auctions.derive([row(1, band="LONG")], [], 7200, set())[0][0] == "late"
+    assert auctions.derive([row(1, band="LONG")], [], 7199, set())[0][0] == "early"
     # an unknown span proves nothing
-    assert all(k == "late" for k, _, _ in auctions.derive(a, b, None))
+    assert all(k == "late" for k, *_ in auctions.derive(a, b, None, set()) if k != "filled")
     # relisted: a new auction of the same item, version, size and price, each matched once
     a = [row(1, units=5, each=10), row(2, units=5, each=10), row(3, units=5, each=11)]
     b = [row(9, units=5, each=10)]
-    rel = sorted(r[0] for _, relisted, r in auctions.derive(a, b, 60) if relisted)
+    rel = sorted(r[0] for _, relisted, _, _, r in auctions.derive(a, b, 60, set()) if relisted)
     assert rel == [1], rel
     # another version or size is not a relist
     b = [row(9, bonuses="12728", units=5, each=10), row(10, units=4, each=10)]
-    assert not any(relisted for _, relisted, _ in auctions.derive(a, b, 60))
+    assert not any(relisted for _, relisted, *_ in auctions.derive(a, b, 60, set()))
 
     # random snapshots: every auction of a missing from b is reported once, nothing else;
     # early exactly when its band's least time left exceeds the span
@@ -44,13 +48,55 @@ def check():
         new = [row(1000 + i, rnd.randint(1, 4), rnd.choice(["", "1:2"]), rnd.randint(1, 3), rnd.randint(1, 3), rnd.choice(BANDS))
                for i in range(rnd.randint(0, 10))]
         span = rnd.choice([None, 600, 3600, 7200, 50000])
-        out = auctions.derive(a, keep + new, span)
+        # some that stayed lost units (filled)
+        keep = [r[:3] + (rnd.randint(1, r[3]),) + r[4:] for r in keep]
+        commodities = {1, 2}
+        out = auctions.derive(a, keep + new, span, commodities)
         gone = {r[0] for r in a} - {r[0] for r in keep}
-        assert sorted(r[0] for _, _, r in out) == sorted(gone)
-        for kind, _, r in out:
-            assert kind == ("early" if span is not None and auctions.LEAST[r[5]] > span else "late")
-        assert sum(relisted for _, relisted, _ in out) <= len(new)
+        assert sorted(r[0] for k, _, _, _, r in out if k != "filled") == sorted(gone)
+        stayed = {r[0]: r[3] for r in keep}
+        filled = sorted((r[0], r[3]) for k, _, _, _, r in out if k == "filled")
+        assert filled == sorted((r[0], r[3] - stayed[r[0]]) for r in a if r[0] in stayed and stayed[r[0]] < r[3])
+        for kind, relisted, low, commodity, r in out:
+            if kind != "filled":
+                assert kind == ("early" if span is not None and auctions.LEAST[r[5]] > span else "late")
+            assert commodity == (r[1] in commodities)
+            assert low == min((s[4] for s in a if s[1] == r[1] and s[0] in stayed), default=None)
+            got = auctions.side(kind, relisted, low, commodity, r)
+            # a commodity gone above a cheaper one that stayed is never buy-consistent
+            if kind == "early" and low is not None and r[4] > low:
+                assert got == ("cancelled" if commodity else "unproven")
+            if got == "under":
+                assert kind == "early" and not relisted and r[4] <= low
+        assert sum(relisted for _, relisted, *_ in out) <= len(new)
+    check_demand()
     print("auctions: all checks pass")
+
+
+def check_demand():
+    """Recorded, read back and counted: the sides of one pair, and a line from before the
+    split (no cheapest, no commodity mark) counted unproven."""
+    home = tempfile.mkdtemp(prefix="wc-auctions-")
+    auctions.DIR = home
+    try:
+        a = [row(1, item=7, units=5, each=100, band="VERY_LONG"),  # stays, 2 bought from it
+             row(2, item=7, units=4, each=90, band="VERY_LONG"),  # under the cheapest stayed
+             row(3, item=7, units=6, each=150, band="VERY_LONG"),  # above it: cancelled
+             row(4, item=8, units=1, each=500, band="VERY_LONG"),  # an item, above: unproven
+             row(5, item=8, units=1, each=400, band="VERY_LONG"),  # stays
+             row(6, item=9, units=2, each=10, band="VERY_LONG")]  # none stayed: unproven
+        b = [row(1, item=7, units=3, each=100, band="VERY_LONG"), row(5, item=8, units=1, each=400, band="VERY_LONG")]
+        now = int(time.time())
+        auctions.record(1, now - 3600, now - 60, 3600, auctions.derive(a, b, 3600, {7, 9}))
+        with open(os.path.join(home, "left", "1", time.strftime("%Y-%m-%d", time.localtime(now - 60)) + ".tsv"),
+                  "a", encoding="utf-8", newline="\n") as f:
+            f.write("\t".join(str(x) for x in (now - 3600, now - 60, 3600, "early", 0, 11, 7, "", 3, 80, "VERY_LONG")) + "\n")
+        got, covered = auctions.demand(1, 24, now)
+        assert got[7] == (6, 90, 2, 6, 3), got[7]
+        assert got[8] == (0, None, 0, 0, 1) and got[9] == (0, None, 0, 0, 2), got
+        assert abs(covered - (3600 - 60) / 3600) < 0.01, covered
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
 
 
 if __name__ == "__main__":
