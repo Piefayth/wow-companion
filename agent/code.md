@@ -78,8 +78,8 @@ of any version); `WC.Has(cap, method)` asks whether any loaded provider does one
 needs, when a capability or one of its methods is missing. A new addon's feature, or a
 new capability, is a provider file in addon/WowCompanion/Providers/ (`WC.Provide(cap,
 name, impl, { addon = 'Folder', rank = n })`, every call into the addon under pcall),
-plus its integrations/<AddOn folder>.md (first line `# <folder>`; for an addon only this
-player has, player/integrations/<AddOn folder>.md). A one-off `lua` step
+plus its integrations/<AddOn folder>.md (first line `# <folder>`; for an addon we wrote,
+an `Agents.md` in its own folder instead, which goes wherever the addon goes). A one-off `lua` step
 may still call an integration directly, guarded. Another addon's state (its
 SavedVariables files on disk) is as of the last reload, not now: read what the player is
 doing in it live, through its API and the strip.

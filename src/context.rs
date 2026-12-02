@@ -124,27 +124,40 @@ fn errors_in(log: &str) -> String {
 }
 
 /// The notes for each addon whose folder is in the AddOns folder now (read from
-/// disk, so an install counts before any reload): `<folder>.md` in integrations/,
-/// which ships, and in player/integrations/, this player's own. Other players have
-/// other addons: the agent is told only about the ones present.
+/// disk, so an install counts before any reload): another author's addon,
+/// `<folder>.md` in integrations/ (which ships); an addon of ours, its own
+/// `Agents.md`, which travels with it, so a note is there exactly when its addon is.
+/// Other players have other addons: the agent is told only about the ones present.
+/// An addon of ours carries its agents' note in its own folder, under this name.
+pub(crate) const OWN_NOTE: &str = "Agents.md";
+
 pub(crate) fn integrations(addons: &Path) -> String {
-    let home = crate::home();
-    integration_notes(&[home.join("integrations"), home.join("player").join("integrations")], addons)
+    integration_notes(&crate::home().join("integrations"), addons)
 }
 
-fn integration_notes(dirs: &[PathBuf], addons: &Path) -> String {
-    let mut notes: Vec<PathBuf> = dirs
-        .iter()
-        .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten())
+fn integration_notes(dir: &Path, addons: &Path) -> String {
+    let mut notes: Vec<(String, PathBuf)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .map(|path| (path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path))
         .collect();
-    notes.sort_by_key(|path| path.file_stem().map(|stem| stem.to_os_string()));
+    let installed = |folder: &str| addons.join(folder).join(format!("{folder}.toc")).exists();
+    notes.extend(
+        fs::read_dir(addons)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.path().join(OWN_NOTE)))
+            .filter(|(folder, note)| note.exists() && installed(folder)),
+    );
+    notes.sort();
     let mut present = Vec::new();
     let mut absent = Vec::new();
-    for path in notes {
-        let folder = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        if addons.join(&folder).join(format!("{folder}.toc")).exists() {
+    for (folder, path) in notes {
+        if installed(&folder) {
             present.push(fs::read_to_string(&path).unwrap_or_default());
         } else {
             absent.push(folder);
@@ -244,28 +257,29 @@ mod integration_tests {
     use super::integration_notes;
     use std::fs;
 
-    /// The shipped notes and the player's own, each given only while its addon's
-    /// folder is installed.
+    /// Other authors' notes from integrations/, ours from inside each addon, each
+    /// given only while its addon's folder is installed.
     #[test]
-    fn notes_from_both_folders_only_for_installed_addons() {
+    fn notes_only_for_installed_addons() {
         let root = std::env::temp_dir().join(format!("wc-integrations-{}", std::process::id()));
-        let (shipped, own, addons) = (root.join("integrations"), root.join("player").join("integrations"), root.join("AddOns"));
-        for dir in [&shipped, &own] {
-            fs::create_dir_all(dir).unwrap();
-        }
-        fs::write(shipped.join("Shipped.md"), "shipped note").unwrap();
+        let (shipped, addons) = (root.join("integrations"), root.join("AddOns"));
+        fs::create_dir_all(&shipped).unwrap();
+        fs::write(shipped.join("Theirs.md"), "their note").unwrap();
         fs::write(shipped.join("Absent.md"), "absent note").unwrap();
         fs::write(shipped.join("notes.txt"), "not a note").unwrap();
-        fs::write(own.join("Mine.md"), "my note").unwrap();
-        for folder in ["Shipped", "Mine"] {
+        for folder in ["Theirs", "Mine", "Bare"] {
             fs::create_dir_all(addons.join(folder)).unwrap();
             fs::write(addons.join(folder).join(format!("{folder}.toc")), "").unwrap();
         }
+        fs::write(addons.join("Mine").join(super::OWN_NOTE), "my note").unwrap();
+        // a folder without its .toc is not an addon
+        fs::create_dir_all(addons.join("Loose")).unwrap();
+        fs::write(addons.join("Loose").join(super::OWN_NOTE), "loose note").unwrap();
         assert_eq!(
-            integration_notes(&[shipped, own], &addons),
-            "my note\nshipped note\nNot installed: Absent (do not call them)."
+            integration_notes(&shipped, &addons),
+            "my note\ntheir note\nNot installed: Absent (do not call them)."
         );
-        assert_eq!(integration_notes(&[root.join("none")], &addons), "none installed");
+        assert_eq!(integration_notes(&root.join("none"), &root.join("nothing")), "none installed");
         fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -1,4 +1,4 @@
-# WowCompanion_Alts (this player's own addon, installed by hand)
+# WowCompanion_Alts (this player's own addon)
 
 Every character's bags, bank, mail and gold, account wide.
 

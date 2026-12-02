@@ -33,18 +33,13 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - agent/think.md
 - agent/trading.md
 
-## Integrations (10)
+## Integrations (5)
 
 - integrations/Auctionator.md
 - integrations/DungeonNav.md
 - integrations/GearQuestForever.md
 - integrations/LayerSwap.md
 - integrations/Polestar.md
-- integrations/SimpleController_Bags.md
-- integrations/SimpleController_Keyboard.md
-- integrations/SimpleController_Wheels.md
-- integrations/WowCompanion_Buffs.md
-- integrations/WowCompanion_Fonts.md
 
 ## Docs (9)
 
