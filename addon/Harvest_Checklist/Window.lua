@@ -51,6 +51,7 @@ local function cell(map, col, row)
 	return { map = map, col = col, row = row, cell = row * C.Map(map).cols + col }
 end
 local function walked(e) return C.Seen(e.map)[e.cell] end
+local function groundless(e) return C.Off(e.map)[e.cell] end
 
 -- yards and the compass from the player to cell e, when they stand on its map
 local function away(e)
@@ -194,7 +195,7 @@ local function drawFog()
 	dirty = false
 	local n = 0
 	if grid and layer then
-		local set = C.Seen(view)
+		local set = C.Closed(view)
 		local W, H = map:GetWidth(), map:GetHeight()
 		local cw, ch = G.CELL / grid.w * W, G.CELL / grid.h * H
 		for row = 0, grid.rows - 1 do
@@ -265,7 +266,7 @@ local function drawUnder()
 		local e = cell(view, cellAt(cursor.x, cursor.y))
 		local x, y = spot(e)
 		local where = away(e)
-		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, walked(e) and "walked" or "not walked", where and ("   " .. where) or ""))
+		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, groundless(e) and "no ground" or walked(e) and "walked" or "not walked", where and ("   " .. where) or ""))
 		return
 	end
 	local child = childAt(cursor.x, cursor.y)
@@ -304,8 +305,8 @@ local function drawHeading()
 	if not C.Ready() then
 		heading:SetText(("%s  %sreading the path you have walked...|r"):format(name, S.GREY))
 	elseif grid then
-		local _, n = C.Seen(view)
-		heading:SetText(("%s  %s%d of %d seen|r"):format(name, S.GREY, n, grid.cols * grid.rows))
+		local n, total = C.Count(view)
+		heading:SetText(("%s  %s%d of %d seen|r"):format(name, S.GREY, n, total))
 	else
 		heading:SetText(("%s  %sno cells: a zone's map has them|r"):format(name, S.GREY))
 	end
@@ -314,7 +315,8 @@ end
 -- a walked cell needs no reason; an unwalked one says why it is listed
 local SEEN = ("Your path passed within %.0f yd of all of it: whatever stands there was sent to you."):format(G.RADIUS)
 local WHY = ("No path of yours has passed within %.0f yd of all of it, the reach in which the server sends what stands there (measured by nameplates)."):format(G.RADIUS)
-local NO_AIM = "Polestar's arrow or WoW Companion: Pins would point the way here."
+local NO_GROUND = "Polestar's walking map has no ground here to stand on (water, walls, slopes too steep to climb): not a task, and not counted."
+local NO_AIM ="Polestar's arrow or WoW Companion: Pins would point the way here."
 local RECORD_OFF = "Harvest's Record is off (Options > AddOns > Harvest): what is walked now counts until the next reload only."
 
 -- The band's height for its width: the longest of what its lines can hold, so it never
@@ -326,7 +328,7 @@ local function bandHeight()
 	-- the fact's words' width: the column less its insets and the label (DetailFacts: 10 after it)
 	measure:SetWidth(math.max(1, detail:GetWidth() - 2 * PAD - FACT_LABEL - 10))
 	local tallest = 0
-	for _, text in ipairs({ SEEN, WHY }) do
+	for _, text in ipairs({ SEEN, WHY, NO_GROUND }) do
 		measure:SetText(text)
 		tallest = math.max(tallest, measure:GetStringHeight())
 	end
@@ -361,8 +363,8 @@ local function drawDetail()
 		detail:ShowHead(true)
 		detail.title:SetText(child.name)
 		local m = C.Map(child.mapID)
-		local _, n = C.Seen(child.mapID)
-		detail.state:SetText(m and ("%d of %d cells seen"):format(n, m.cols * m.rows) or "No cells on this map.")
+		local n, total = C.Count(child.mapID)
+		detail.state:SetText(m and ("%d of %d cells seen"):format(n, total) or "No cells on this map.")
 		detail:Fact(1, "Open", (WC.Mouse() and "A click" or WowCompanion_Glyph("PAD1")) .. " opens its map.")
 		return fit()
 	end
@@ -375,11 +377,15 @@ local function drawDetail()
 	detail:ShowHead(true)
 	local seen = walked(e)
 	local x, y = spot(e)
-	detail.title:SetText(seen and "Walked" or "Walk here")
+	detail.title:SetText(groundless(e) and "No ground" or seen and "Walked" or "Walk here")
 	detail.state:SetText(("%s   %s%.1f, %.1f%s|r"):format(away(e) or "You are not on this map.", S.GREY, x, y,
 		aimedAt(e) and ", aimed at" or ""))
-	detail:Fact(1, seen and "Seen" or "Why", seen and SEEN or WHY)
-	hint:SetShown(not aimLabel())
+	if groundless(e) then
+		detail:Fact(1, "Why", NO_GROUND)
+	else
+		detail:Fact(1, seen and "Seen" or "Why", seen and SEEN or WHY)
+		hint:SetShown(not aimLabel())
+	end
 	fit()
 end
 
@@ -428,7 +434,7 @@ local function nearest()
 		if not cursor then return end
 		px, py = cursor.x * grid.w, cursor.y * grid.h
 	end
-	local e = G.Nearest(grid, C.Seen(view), px, py, 1)[1]
+	local e = G.Nearest(grid, C.Closed(view), px, py, 1)[1]
 	if not e then return end
 	moveTo((e.col + 0.5) * G.CELL / grid.w, (e.row + 0.5) * G.CELL / grid.h)
 	choose(e.col, e.row)
@@ -438,6 +444,7 @@ end
 -- its middle), the chosen cell the nearest unwalked when the player stands there
 local function go(mapID, x, y)
 	view, grid = mapID, C.Map(mapID)
+	if grid then C.Walk(view) end
 	drawArt()
 	local pos = C_Map.GetPlayerMapPosition(view, "player")
 	if not x and pos and not hidden(pos.x) and not hidden(pos.y) then x, y = pos.x, pos.y end
@@ -690,7 +697,7 @@ local function build(p)
 			end
 		end,
 		square = function() if chosen and chosen.map == view then aim(chosen) drawDetail() end end,
-		squareLabel = function() return grid and chosen and chosen.map == view and aimLabel() or nil end,
+		squareLabel = function() return grid and chosen and chosen.map == view and not groundless(chosen) and aimLabel() or nil end,
 		menu = menu,
 		first = function() return map end,
 	}

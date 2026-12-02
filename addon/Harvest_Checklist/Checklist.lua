@@ -1,11 +1,14 @@
 -- The checklist's state, all of it computed here: each map's grid from the game's own size
--- of it, and the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks:
--- the save keeps every chunk) and this session's path as Harvest writes it (Harvest.On).
--- The checklist keeps no table of its own.
+-- of it, the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks: the
+-- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), and the
+-- cells with no walkable ground from Polestar's walking maps, when they are in memory. The
+-- checklist keeps no table of its own.
 local C = HarvestChecklist
 local G = C.Grid
 
 local seen = {}   -- uiMapID -> { [cell] = true }
+local off = {}    -- uiMapID -> { [cell] = true }: no walkable ground in it (C.Walk)
+local closed = {} -- uiMapID -> the cells that are no task: seen, or with no ground
 local listeners = {}
 
 -- fn() runs whenever a cell turns seen, and once the journal is read
@@ -40,10 +43,11 @@ local function see(map, x, y)
 	local m = C.Map(map)
 	if not m then return false end
 	seen[map] = seen[map] or {}
-	local set, new = seen[map], false
+	closed[map] = closed[map] or {}
+	local set, shut, new = seen[map], closed[map], false
 	G.Seen(m, x, y, function(cell)
 		if not set[cell] then
-			set[cell], new = true, true
+			set[cell], shut[cell], new = true, true, true
 		end
 	end)
 	return new
@@ -82,11 +86,79 @@ function C.Read()
 end
 function C.Ready() return ready end
 
--- map's cells seen, { [cell] = true }, and how many of them
-function C.Seen(map)
-	local set, n = seen[map] or {}, 0
-	for _ in pairs(set) do n = n + 1 end
-	return set, n
+-- Walkable ground (Polestar_Nav's Path.Ground, its walking maps: terrain, water, buildings,
+-- slopes too steep to climb): map's cells with none read once a session, when first asked,
+-- tile by tile (a decompress and a pass over a tile's 16,384 cells; a zone has 15 to 280
+-- tiles), out of a fight. A cell is called groundless only when every tile it lies in was
+-- read and none has ground in it: where the walking maps are not in memory (Polestar loads a
+-- continent's when it first walks there) or do not reach (instances, other maps), cells stay
+-- tasks, and the map is read again when next asked. Without Polestar, nothing is read.
+local reads = {}  -- uiMapID -> "reading", "done", or "partial" (some tiles unread)
+local jobs = {}   -- { map, m, inst, top, left, tiles, found, unknown, partial }, oldest first
+local reader
+local function finish(job)
+	local set, shut = {}, closed[job.map] or {}
+	for cell = 0, job.m.cols * job.m.rows - 1 do
+		if not job.found[cell] and not job.unknown[cell] then set[cell], shut[cell] = true, true end
+	end
+	off[job.map], closed[job.map] = set, shut
+	reads[job.map] = job.partial and "partial" or "done"
+	tell()
+end
+local function readTiles(self)
+	if InCombatLockdown() then return end
+	local engine, start = Polestar_NavEngine, debugprofilestop()
+	while jobs[1] and debugprofilestop() - start < BUDGET do
+		local job = jobs[1]
+		local tile = table.remove(job.tiles)
+		if tile then
+			local ok, s, x0, y0, cs, cells = pcall(engine.Ground, job.inst, tile.x, tile.y)
+			if not ok or s == nil then
+				job.partial = true
+				tile.cells(function(cell) job.unknown[cell] = true end)
+			elseif s then
+				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, job.found)
+			end
+		else
+			table.remove(jobs, 1)
+			finish(job)
+		end
+	end
+	if not jobs[1] then self:SetScript("OnUpdate", nil) end
+end
+function C.Walk(map)
+	local engine = Polestar_NavEngine
+	if reads[map] == "reading" or reads[map] == "done" or not C.Map(map)
+		or not (type(engine) == "table" and type(engine.Ground) == "function") then return end
+	-- the map's top left in the world (x north, y west) and the instance map it lies on
+	local inst, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
+	if not (inst and pos) or hidden(inst) or hidden(pos.x) or hidden(pos.y) then return end
+	local job = { map = map, m = C.Map(map), inst = inst, top = pos.x, left = pos.y, tiles = {}, found = {}, unknown = {} }
+	G.Tiles(job.m, job.top, job.left, function(x, y, cells)
+		job.tiles[#job.tiles + 1] = { x = x, y = y, cells = cells }
+	end)
+	reads[map] = "reading"
+	jobs[#jobs + 1] = job
+	reader = reader or CreateFrame("Frame")
+	reader:SetScript("OnUpdate", readTiles)
+end
+
+-- map's cells seen, { [cell] = true }
+function C.Seen(map) return seen[map] or {} end
+-- map's cells with no walkable ground, { [cell] = true }, as far as read
+function C.Off(map) return off[map] or {} end
+-- map's cells that are no task (seen, or with no ground), { [cell] = true }
+function C.Closed(map) return closed[map] or {} end
+-- the walkable cells of map seen, and of all of them: n, total
+function C.Count(map)
+	local m, groundless, n = C.Map(map), C.Off(map), 0
+	if not m then return 0, 0 end
+	local total = m.cols * m.rows
+	for _ in pairs(groundless) do total = total - 1 end
+	for cell in pairs(C.Seen(map)) do
+		if not groundless[cell] then n = n + 1 end
+	end
+	return n, total
 end
 
 -- Where the player stands: uiMapID, and x, y in yards from the map's top left, on a

@@ -11,6 +11,8 @@ Grid.lua runs under Lua 5.1 (as the game's). For random maps and path points:
   4. Nearest gives the n unseen cells nearest the player, nearest first, as a search of
      every cell does
   5. Runs (the fog) covers each unseen cell of a row once, and no seen one
+  6. Tiles covers every cell with the walking maps' tiles, and Ground calls a cell ground
+     exactly when a ground cell of a tile overlaps it
 """
 import math
 import os
@@ -107,6 +109,35 @@ def main():
         check(covered == [col for col in range(cols) if row * cols + col not in seen],
               "run %d: row %d's runs %s" % (run, row, fog))
         check(all(fog[i][1] + 1 < fog[i + 1][0] for i in range(len(fog) - 1)), "run %d: runs %s touch" % (run, fog))
+        # 6: the walking maps' tiles cover every cell, and a cell holds ground exactly when a
+        # ground cell of a tile overlaps it (by a search of every ground cell)
+        T = G.TILE
+        top, left = rnd.uniform(-9000, 9000), rnd.uniform(-9000, 9000)
+        covered = set()
+        tiles = []
+        G.Tiles(m, top, left, lambda x, y, cells: (tiles.append((x, y)), cells(lambda c: covered.add(int(c)))))
+        check(covered == set(range(cols * rows)), "run %d: the tiles leave cells out" % run)
+        C = rnd.choice([4, 8, 16])
+        cs = T / C
+        tx, ty = rnd.choice(tiles)
+        x0, y0 = tx - T / 2, ty - T / 2
+        cells_on = [rnd.random() < 0.3 for _ in range(C * C)]
+        s = "".join("\1" if on else "\0" for on in cells_on)
+        into = lua.table()
+        G.Ground(m, top, left, s, x0, y0, cs, C, into)
+        got_ground = {int(k) for k in into.keys()}
+        want_ground = set()
+        for i in range(C):
+            for j in range(C):
+                if not cells_on[i * C + j]:
+                    continue
+                v0, v1 = top - x0 - (i + 1) * cs, top - x0 - i * cs
+                u0, u1 = left - y0 - (j + 1) * cs, left - y0 - j * cs
+                for c in range(cols * rows):
+                    bx0, by0, bx1, by1 = box(c)
+                    if bx0 < u1 and u0 < bx1 and by0 < v1 and v0 < by1:
+                        want_ground.add(c)
+        check(got_ground == want_ground, "run %d: ground in %s, overlapped %s" % (run, sorted(got_ground - want_ground)[:5], sorted(want_ground - got_ground)[:5]))
     for p in problems:
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))

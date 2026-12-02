@@ -40,6 +40,67 @@ function G.Seen(m, x, y, fn)
 	end
 end
 
+-- Walkable ground, from Polestar's walking maps (Polestar_Nav's Path.Ground), in the world's
+-- frame: x north, y west. A map's top left lies at world x top, y left, and its yards run
+-- east as y falls and south as x falls. The walking maps' tiles are the world's ADT tiles,
+-- TILE yards a side from the world's origin.
+G.TILE = 1600 / 3
+
+-- [rows' first, last] or [columns' first, last] that the run lo..hi of a map's yards
+-- (south from its top, or east from its left; size of them in all) overlaps, nil when none
+local function span(lo, hi, size)
+	local s = G.CELL
+	lo, hi = math.max(0, lo), math.min(size, hi)
+	if lo < hi then return math.floor(lo / s), math.ceil(hi / s) - 1 end
+end
+-- fn(cell) for each cell of map m overlapping the yards east u0..u1 and south v0..v1
+local function cellsIn(m, u0, u1, v0, v1, fn)
+	local r0, r1 = span(v0, v1, m.h)
+	local c0, c1 = span(u0, u1, m.w)
+	if not (r0 and c0) then return end
+	for row = r0, r1 do
+		for col = c0, c1 do fn(row * m.cols + col) end
+	end
+end
+
+-- fn(x, y, cells) for each tile map m overlaps, its top left at world top, left: x, y the
+-- tile's middle, cells(each) calling each(cell) for every cell of m it overlaps
+function G.Tiles(m, top, left, fn)
+	local T = G.TILE
+	for i = math.floor((top - m.h) / T), math.ceil(top / T) - 1 do
+		for j = math.floor((left - m.w) / T), math.ceil(left / T) - 1 do
+			fn((i + 0.5) * T, (j + 0.5) * T, function(each)
+				cellsIn(m, left - (j + 1) * T, left - j * T, top - (i + 1) * T, top - i * T, each)
+			end)
+		end
+	end
+end
+
+-- into[cell] = true for each cell of map m (its top left at world top, left) that ground of
+-- one tile lies in: s its C * C cells of cs yards, a byte each, 1 for ground, cell i along x
+-- and j along y from the tile's corner x0, y0 at byte i * C + j + 1. A cell any part of a
+-- ground cell overlaps holds ground.
+function G.Ground(m, top, left, s, x0, y0, cs, C, into)
+	local rows, cols = {}, {}
+	for k = 0, C - 1 do
+		local v1, u1 = top - x0 - k * cs, left - y0 - k * cs
+		rows[2 * k + 1], rows[2 * k + 2] = span(v1 - cs, v1, m.h)
+		cols[2 * k + 1], cols[2 * k + 2] = span(u1 - cs, u1, m.w)
+	end
+	local p = s:find("\1", 1, true)
+	while p do
+		local i = math.floor((p - 1) / C)
+		local j = p - 1 - i * C
+		local r0, c0 = rows[2 * i + 1], cols[2 * j + 1]
+		if r0 and c0 then
+			for row = r0, rows[2 * i + 2] do
+				for col = c0, cols[2 * j + 2] do into[row * m.cols + col] = true end
+			end
+		end
+		p = s:find("\1", p + 1, true)
+	end
+end
+
 -- fn(map, x, y, as) for each "at" line of a journal chunk (Harvest's Model.lua: FIELDS.at
 -- is map, x, y, as; "-" for none)
 function G.Steps(text, fn)
