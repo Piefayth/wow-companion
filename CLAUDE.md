@@ -197,7 +197,7 @@ extras a player may use, never required (the player, 2026-11-11).
     (macro text, or `true` for the slot's own cast), applied out of a fight; `Slots()`.
   - `player/addons/WowCompanion_Alts`, this player's own, installed by hand, never released:
     every character's bags, bank, mail and gold (`WC.Alts.Count`, item tooltips); the agents'
-    note on it is integrations/WowCompanion_Alts.md (given only while it is installed). Market
+    note on it is player/integrations/WowCompanion_Alts.md (given only while it is installed). Market
     keeps each character's gold and mailbox time itself, so nothing shipped needs it.
   - `player/addons/SimpleController_QuickCast`, this player's own, installed by hand, never released:
     ground spells and items on the chord bars (`GroundSpells.lua`, from `tools/ground_spells.py`)
@@ -554,7 +554,8 @@ rules, tools or wakes is judged by whether it widens or narrows what they consid
 - **Names are first and last** ("First Last"; `UnitName` gives only "First"). The
   addon resolves a spoken name for whispers.
 - **Other addons are integrations, optional**: `integrations/<AddOn folder>.md`
-  holds what we know of each (API, terms) as the stock addon is; the agent is given
-  only those whose folder is installed (`integrations` in context.rs). Our code guards every call
+  holds what we know of each (API, terms) as the stock addon is, and
+  `player/integrations/<AddOn folder>.md` this player's own addons' (never shipped); the
+  agent is given only those whose folder is installed (`integrations` in context.rs). Our code guards every call
   (`if Polestar then`, pcall) and works without them. Another player has others.
 - One client per install: two running at once both consume slots and bells.
