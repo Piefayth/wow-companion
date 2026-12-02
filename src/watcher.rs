@@ -80,7 +80,11 @@ fn setup_exe() -> Option<PathBuf> {
 
 fn launch() -> io::Result<()> {
     let mut command = std::process::Command::new(source());
-    command.arg("run").env(lifecycle::WATCHED, "1");
+    // never the marker of a companion copy this watcher may have been started from
+    // (a watcher restarted from inside a running companion inherits it): with it, `run`
+    // takes itself for a copy, runs from the build and locks it against rebuilding
+    // (2026-12-02)
+    command.arg("run").env(lifecycle::WATCHED, "1").env_remove(crate::restart::SOURCE_EXE);
     platform::hide_window(&mut command).spawn().map(|_| ())
 }
 
