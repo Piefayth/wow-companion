@@ -22,7 +22,9 @@ function C.Paint(layer, anchor, pool, pieces)
 		elseif d.fade then
 			t:SetColorTexture(1, 1, 1, 1)
 			local r, g, b, a = unpack(d.fade)
-			t:SetGradient("HORIZONTAL", CreateColor(r, g, b, a), CreateColor(r, g, b, 0))
+			local dark, clear = CreateColor(r, g, b, a), CreateColor(r, g, b, 0)
+			-- dark at its left, or at its top (a vertical gradient runs from the foot)
+			if d.vertical then t:SetGradient("VERTICAL", clear, dark) else t:SetGradient("HORIZONTAL", dark, clear) end
 		else
 			t:SetTexture(d.tex, d.wrapH and "REPEAT" or "CLAMP", d.wrapV and "REPEAT" or "CLAMP")
 			if d.coord then t:SetTexCoord(unpack(d.coord)) end
@@ -59,7 +61,7 @@ end
 function WC.Companion.ConvList(frame, well)
 	local layer = CreateFrame("Frame", nil, well)
 	layer:SetAllPoints()
-	layer:SetFrameLevel(well:GetFrameLevel() + 1)
+	layer:SetFrameLevel(well:GetFrameLevel() + C.OVER)
 	local pool = {}
 	frame.convButtons = {}
 	local buttons, open, hovered = {}, nil, nil

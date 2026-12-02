@@ -55,6 +55,8 @@ local INSET = 4 -- the wells' border, as wide as its art
 -- the border's fade lay on the dark panel and drew a dark line along the
 -- wells' inner edge (measured, 2026-11-12)
 local FLOOR = WC.Style.FLOOR
+-- the title: a soft old gold, not Blizzard's bright yellow: the window's bronze lit
+local TITLE = { 0.90, 0.79, 0.55 }
 local CLOSE, CLOSE_PAD = 14, 3 -- the close button, inside the title band, CLOSE_PAD from the rim
 
 -- Our own frame art (tools/make_frame_art.py) on an owner's NineSlice pieces,
@@ -92,6 +94,59 @@ local function dress(owner, art, rim, top)
 	p.LeftEdge:SetPoint("BOTTOMRIGHT", p.BottomLeftCorner, "TOPRIGHT")
 	p.RightEdge:SetPoint("TOPLEFT", p.TopRightCorner, "BOTTOMLEFT")
 	p.RightEdge:SetPoint("BOTTOMRIGHT", p.BottomRightCorner, "TOPRIGHT")
+end
+
+-- A well: Blizzard's inset in our art. CreateFrame throws on a template this
+-- build lacks, and a bare frame beats a window that fails to build.
+local function inset(parent)
+	local made, well = pcall(CreateFrame, "Frame", nil, parent, "InsetFrameTemplate")
+	if not made or not well then well = CreateFrame("Frame", nil, parent) end
+	dress(well, "Inset", INSET, INSET)
+	return well
+end
+
+-- The chat well's insides (docs/ui-layout.md): inside the inset's border
+-- (EDGE, its whole carved wall: the text clips there and never scrolls across
+-- the wall) the transcript fills the well, and the scroll bar (Core's
+-- ScrollBar.lua) stands over its right end, so each turn's stone runs on behind
+-- the bar to the edge. Returns the bar's column, its arrows and the top shadow.
+local function chatInsides(chatWell, messages)
+	local EDGE = INSET
+	local level = chatWell:GetFrameLevel()
+	-- the floor under the wall's foot, where the turns' stone (from EDGE) does
+	-- not reach: the darker slate, as the player's turns are
+	local floor = chatWell:CreateTexture(nil, "BACKGROUND", nil, 1)
+	WC.Style.Stone(floor, "you")
+	floor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
+	floor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
+	messages.scroll:ClearAllPoints()
+	messages.scroll:SetPoint("TOPLEFT", chatWell, "TOPLEFT", EDGE, -EDGE)
+	messages.scroll:SetPoint("BOTTOMRIGHT", chatWell, "BOTTOMRIGHT", -EDGE, EDGE)
+	messages.scroll:SetFrameLevel(level + 1)
+	messages.content:SetFrameLevel(level + 2)
+	local column, up, down = WC.ScrollBar.Build(chatWell, messages.scroll, EDGE, level)
+	-- A shadow cast down from the chat well's top edge, under the title rule, so the
+	-- well reads as sunk into the panel: Blizzard's own ShadowOverlay-Top
+	-- (SharedUIPanelTemplates.xml:195), above the scrolling text and its
+	-- dividers so they slide under it. It covers the turns only, fading out
+	-- sideways as it nears the bar, so the bar stands above the chat, unshaded,
+	-- with no edge where the shadow stops.
+	local FADE = 48
+	local lip = CreateFrame("Frame", nil, chatWell)
+	lip:SetPoint("TOPLEFT", messages.scroll, "TOPLEFT")
+	lip:SetPoint("TOPRIGHT", column, "TOPLEFT", -6, 0)
+	lip:SetHeight(24)
+	lip:SetFrameLevel(level + 5)
+	local shade = lip:CreateTexture(nil, "OVERLAY")
+	shade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
+	shade:SetPoint("TOPLEFT")
+	shade:SetPoint("BOTTOMRIGHT", -FADE, 0)
+	local fade = lip:CreateTexture(nil, "OVERLAY")
+	fade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
+	fade:SetPoint("TOPLEFT", shade, "TOPRIGHT")
+	fade:SetPoint("BOTTOMRIGHT")
+	fade:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 0))
+	return column, up, down, lip
 end
 
 local function buildTabs(frame, messages)
@@ -276,9 +331,7 @@ local function buildTabs(frame, messages)
 	table.insert(frame.chatParts, well)
 	-- The transcript sits in a well of its own under them, with its scroll
 	-- arrows inside it; the raised frame around them keeps only the waiting line.
-	local madeChat, chatWell = pcall(CreateFrame, "Frame", nil, frame, "InsetFrameTemplate")
-	if not madeChat or not chatWell then chatWell = CreateFrame("Frame", nil, frame) end
-	dress(chatWell, "Inset", INSET, INSET)
+	local chatWell = inset(frame)
 	chatWell:SetPoint("TOPLEFT", well, "BOTTOMLEFT")
 	table.insert(frame.chatParts, chatWell)
 	-- with the mouse, a right click on the chat opens its menu, as triangle does
@@ -291,9 +344,7 @@ local function buildTabs(frame, messages)
 	-- request a heard clip does. The box keeps the line until the companion has
 	-- read it; one it never reads (no companion) stays, and a problem says so.
 	local ASK_H = 28
-	local madeAsk, askWell = pcall(CreateFrame, "Frame", nil, frame, "InsetFrameTemplate")
-	if not madeAsk or not askWell then askWell = CreateFrame("Frame", nil, frame) end
-	dress(askWell, "Inset", INSET, INSET)
+	local askWell = inset(frame)
 	askWell:SetPoint("BOTTOMLEFT", RIM + GAP, RIM + FOOT)
 	askWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
 	askWell:SetHeight(ASK_H)
@@ -353,26 +404,8 @@ local function buildTabs(frame, messages)
 	end
 	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
 	WC.Module("RequestBox"):On("INPUT_MODE", frame.placeAsk)
-	-- The chat well's geometry, in one place (docs/ui-layout.md): inside the
-	-- inset's border (EDGE, its whole carved wall: the text clips there and
-	-- never scrolls across the wall) the transcript fills the well, and the
-	-- scroll bar (Core's ScrollBar.lua) stands over its right end, so each turn's stone
-	-- runs on behind the bar to the edge.
-	local EDGE = INSET
-	local level = chatWell:GetFrameLevel()
-	-- the floor under the wall's foot, where the turns' stone (from EDGE) does
-	-- not reach: the darker slate, as the player's turns are
-	local floor = chatWell:CreateTexture(nil, "BACKGROUND", nil, 1)
-	WC.Style.Stone(floor, "you")
-	floor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
-	floor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
-	messages.scroll:ClearAllPoints()
-	messages.scroll:SetPoint("TOPLEFT", chatWell, "TOPLEFT", EDGE, -EDGE)
-	messages.scroll:SetPoint("BOTTOMRIGHT", chatWell, "BOTTOMRIGHT", -EDGE, EDGE)
-	messages.scroll:SetFrameLevel(level + 1)
-	messages.content:SetFrameLevel(level + 2)
-	local column, up, down = WC.ScrollBar.Build(chatWell, messages.scroll, EDGE, level)
-	for _, part in ipairs({ column, up, down }) do table.insert(frame.chatParts, part) end
+	local column, up, down, lip = chatInsides(chatWell, messages)
+	for _, part in ipairs({ column, up, down, lip }) do table.insert(frame.chatParts, part) end
 	-- the d-pad scrolls the chat (WindowKeys.lua): the arrows are the mouse's
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
@@ -381,33 +414,9 @@ local function buildTabs(frame, messages)
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
 	frame.chatWell = chatWell
-	-- A shadow cast down from the chat well's top edge, under the title rule, so the
-	-- well reads as sunk into the panel: Blizzard's own ShadowOverlay-Top
-	-- (SharedUIPanelTemplates.xml:195), above the scrolling text and its
-	-- dividers so they slide under it. It covers the turns only, fading out
-	-- sideways as it nears the bar, so the bar stands above the chat, unshaded,
-	-- with no edge where the shadow stops.
-	local FADE = 48
-	local lip = CreateFrame("Frame", nil, chatWell)
-	lip:SetPoint("TOPLEFT", messages.scroll, "TOPLEFT")
-	lip:SetPoint("TOPRIGHT", column, "TOPLEFT", -6, 0)
-	lip:SetHeight(24)
-	lip:SetFrameLevel(level + 5)
-	local shade = lip:CreateTexture(nil, "OVERLAY")
-	shade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
-	shade:SetPoint("TOPLEFT")
-	shade:SetPoint("BOTTOMRIGHT", -FADE, 0)
-	local fade = lip:CreateTexture(nil, "OVERLAY")
-	fade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
-	fade:SetPoint("TOPLEFT", shade, "TOPRIGHT")
-	fade:SetPoint("BOTTOMRIGHT")
-	fade:SetGradient("HORIZONTAL", CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 0))
-	table.insert(frame.chatParts, lip)
 
 	-- the page well, over both wells' area, for the other tabs
-	local madePage, pageWell = pcall(CreateFrame, "Frame", nil, frame, "InsetFrameTemplate")
-	if not madePage or not pageWell then pageWell = CreateFrame("Frame", nil, frame) end
-	dress(pageWell, "Inset", INSET, INSET)
+	local pageWell = inset(frame)
 	pageWell:SetPoint("TOPLEFT", well, "TOPLEFT")
 	pageWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
 	pageWell:Hide()
@@ -596,8 +605,7 @@ local function buildLog()
 			bar.TitleText:ClearAllPoints()
 			bar.TitleText:SetPoint("LEFT")
 			bar.TitleText:SetPoint("RIGHT")
-			-- a soft old gold, not Blizzard's bright yellow: the window's bronze lit
-			bar.TitleText:SetTextColor(0.90, 0.79, 0.55)
+			bar.TitleText:SetTextColor(unpack(TITLE))
 		end
 	end
 	-- our close button inside the title band's right end, centred in it; the
@@ -750,8 +758,16 @@ end
 
 WC.Window = WC.Window or {}
 WC.Window.buildLog = buildLog
--- our art on a template's NineSlice (the window's wells' borders)
-WC.Window.Dress = dress
+-- The window's own parts and numbers, for the conversation tabs' looks preview
+-- (ConvTrial.lua) to draw the window's top as it is; they go with it
+WC.Window.Dress, WC.Window.Inset, WC.Window.ChatInsides = dress, inset, chatInsides
+WC.Window.LAYOUT = {
+	RIM = RIM, TOP = TOP, BAND = BAND, GAP = GAP, WELL_TOP = WELL_TOP, FOOT = FOOT,
+	CLOSE = CLOSE, CLOSE_PAD = CLOSE_PAD, CLOSE_ART = ART:format("Close", "Normal"), TITLE = TITLE,
+	TAB_ART = TAB_ART, PLAQUE_W = PLAQUE_W, PLAQUE_H = PLAQUE_H, PLAQUE_UP = PLAQUE_UP,
+	IDLE_HEAD = IDLE_HEAD, CHOSEN_HEAD = CHOSEN_HEAD, TABS_X = TABS_X, STEP = STEP, TAB_W = TAB_W, TAB_H = TAB_H,
+	KEY_GAP = KEY_GAP,
+}
 -- the middle of the strip under the wells, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2
 -- the chat well's left edge, the outside of its border
