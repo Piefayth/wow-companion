@@ -161,7 +161,6 @@ pub(crate) fn transcript(run: &Run) -> io::Result<String> {
     fs::read_to_string(stream(run.job, run.round)?)
 }
 
-/// The job's run is over (answered, failed or cancelled): its folder goes.
 /// Copy job `job`'s folder (its rounds' streams and stderr) into `into`.
 pub(crate) fn keep(job: u64, into: &std::path::Path) -> io::Result<()> {
     fs::create_dir_all(into)?;
@@ -171,6 +170,7 @@ pub(crate) fn keep(job: u64, into: &std::path::Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The job's run is over (answered, failed or cancelled): its folder goes.
 pub(crate) fn finished(job: u64) {
     if let Ok(dir) = folder(job) {
         let _ = fs::remove_dir_all(dir);

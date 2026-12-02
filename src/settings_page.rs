@@ -6,33 +6,23 @@
 //! settings.toml and handed to the voice loop, which takes it between presses
 //! (`voice::change`): no restart, so a request in flight never holds one up.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-    time::Instant,
-};
+use std::{path::Path, time::Instant};
 
 use wow_companion_settings::Settings;
 
 use crate::message::Msg;
 use crate::{pad, voice};
 
-/// The Whisper model file `run` was given: Whisper is there to pick when it is.
-static MODEL: OnceLock<PathBuf> = OnceLock::new();
-
 const FEEDBACK: [&str; 3] = ["rumble", "beep", "both"];
-const SPEECH: [&str; 2] = ["whisper", "streaming"];
+const SPEECH: [&str; 3] = ["whisper", "streaming", "none"];
 
 fn option<'a>(options: &'a [String], key: &str) -> Option<&'a str> {
     options.iter().find_map(|each| each.strip_prefix(key)?.strip_prefix('='))
 }
 
-pub(crate) fn running(model: &Path) {
-    let _ = MODEL.set(model.to_path_buf());
-}
-
 /// What the voice loop runs with now: the keys, feedback, the engine and the
-/// mic, and the engines there are to pick.
+/// mic, and the engines there are to pick: each whose model is on this PC, and
+/// none, which needs nothing.
 struct Running {
     keys: Vec<(&'static str, pad::Bound)>,
     feedback: String,
@@ -49,41 +39,39 @@ fn now() -> Running {
         .filter_map(|key| pad::bound(key, option(&options, key), vid, pid).ok().flatten().map(|bound| (*key, bound)))
         .collect();
     let mut engines = Vec::new();
-    if MODEL.get().is_some_and(|model| model.is_file()) {
+    if option(&options, "model").is_some_and(|model| Path::new(model).is_file()) {
         engines.push("whisper".to_string());
     }
     if option(&options, "stream_model").is_some_and(|folder| Path::new(folder).is_dir()) {
         engines.push("streaming".to_string());
     }
+    engines.push("none".to_string());
     Running {
         keys,
         feedback: voice::feedback_of(&options).to_string(),
-        speech: option(&options, "speech").unwrap_or("whisper").to_string(),
+        speech: voice::speech_of(&options).to_string(),
         mic: option(&options, "mic").map(str::to_string),
         engines,
     }
 }
 
-/// `{ kind = "status", mic = ..., settings = {...}, binding = "<key>" }`: whether
-/// the mic is open, the settings this companion runs with (each key's buttons
+/// `{ kind = "status", mic = ..., settings = {...}, binding = "<key>" }`: false
+/// while the speech engine's mic is gone, the settings this companion runs with (each key's buttons
 /// as WoW names joined with `+`) with the mics Windows lists (`mics`), and the
 /// key being set while the page waits for its press. Sent again when the mics
 /// listed change (heartbeat.rs).
 pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
-    let mut msg = Msg::new("status").flag("mic", mic);
     let running = now();
-    if !running.keys.is_empty() || !running.engines.is_empty() {
-        let mut settings = Msg::table();
-        for (key, bound) in &running.keys {
-            settings = settings.text(key, &bound.name());
-        }
-        settings = settings.text("feedback", &running.feedback).text("speech", &running.speech);
-        if let Some(mic) = &running.mic {
-            settings = settings.text("mic", mic);
-        }
-        settings = settings.texts("engines", running.engines.clone()).texts("mics", mics.to_vec());
-        msg = msg.msg("settings", settings);
+    let mut settings = Msg::table();
+    for (key, bound) in &running.keys {
+        settings = settings.text(key, &bound.name());
     }
+    settings = settings.text("feedback", &running.feedback).text("speech", &running.speech);
+    if let Some(mic) = &running.mic {
+        settings = settings.text("mic", mic);
+    }
+    settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
+    let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);
     if let Some(binding) = voice::BINDING.lock().unwrap().as_ref() {
         msg = msg.text("binding", &binding.key);
     }
@@ -98,7 +86,7 @@ fn send(addons: &Path, msg: Msg) {
 
 /// `status` as it stands now.
 fn current() -> Msg {
-    status(voice::MIC.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
+    status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
 }
 
 /// `status` with what went wrong in the row of `key`: `bind` or `set`.

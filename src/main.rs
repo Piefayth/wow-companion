@@ -135,19 +135,13 @@ fn main() {
         // everything from this PC's settings file (the setup window writes it)
         [command] if command == "run" => {
             let settings = Settings::load();
-            match (settings.get("addons"), settings.get("model")) {
-                (Some(addons), Some(model)) => run(Path::new(addons), Path::new(model), &settings.options()),
-                _ => Err(io::Error::other(
-                    "no AddOns folder or Whisper model set: run wow-companion-setup, or give `run <AddOns> <model>`",
-                )),
+            match settings.get("addons") {
+                Some(addons) => run(Path::new(addons), &settings.options()),
+                None => Err(io::Error::other("no AddOns folder set: run wow-companion-setup, or give `run <AddOns>`")),
             }
         }
         // options given here win over the settings file's (the first one found counts)
-        [command, addons, model, options @ ..] if command == "run" => {
-            let mut all = options.to_vec();
-            all.extend(Settings::load().options());
-            run(Path::new(addons), Path::new(model), &all)
-        }
+        [command, addons, options @ ..] if command == "run" => run(Path::new(addons), &with_settings(options)),
         [command, addons, out] if command == "context" => {
             pull(Path::new(addons), "context", Path::new(out))
         }
@@ -176,7 +170,7 @@ fn main() {
             Some(id) => pad::buzz(id),
             None => Err(io::Error::other("no controller chosen: pick it in the setup window")),
         },
-        [command] if command == "reconnect" => voice::reconnect(),
+        [command] if command == "reconnect" => voice::reconnect(Settings::load().get("mic")),
         // every link of the chain, checked: is it broken, and where
         [command, addons] if command == "doctor" => doctor::run(Path::new(addons)),
         [command] if command == "doctor" => match Settings::load().get("addons") {
@@ -209,9 +203,7 @@ fn main() {
         [command, fragment] if command == "formats" => voice::formats(fragment),
         [command, fragment] if command == "miccheck" => voice::miccheck(Some(fragment), None),
         [command, fragment, wake] if command == "miccheck" => voice::miccheck(Some(fragment), Some(wake)),
-        [command, model, options @ ..] if command == "voice" => {
-            voice::listen(Path::new(model), options, Vec::new, || {}, |_| Ok(()))
-        }
+        [command, options @ ..] if command == "voice" => voice::listen(&with_settings(options), Vec::new, || {}, |_| Ok(())),
         _ => {
             eprintln!("usage: wow-companion <command> [args]");
             eprintln!("  install <AddOns>                 lay down the addon and its slots");
@@ -221,14 +213,14 @@ fn main() {
             eprintln!("  pads <vid:pid>                   one pad's buttons going down and up");
             eprintln!("  mics                             list input devices");
             eprintln!("  speakers                         list output devices");
-            eprintln!("  voice <model> [options]          hold the button and speak");
-            eprintln!("  run <AddOns> <model> [options]   the whole thing");
+            eprintln!("  voice [options]                  hold the button and speak");
+            eprintln!("  run <AddOns> [options]           the whole thing");
             eprintln!("  start                            wake with WoW, hidden, with a tray icon");
             eprintln!("  stop                             end the companion (and the watcher) cleanly");
             eprintln!("  think <AddOns> <text> [keep]     the agent's answer, sent nowhere (keep: a folder for its stream and answer.json)");
             eprintln!("  context <AddOns> <out>           bars, bindings, macros, spellbook");
             eprintln!("  context <AddOns>                 what the agent and Whisper are given");
-            eprintln!("    options: talk=<byte:mask|vk:0x.. NAME> mic=<name> cue=<name> volume=<0..1>");
+            eprintln!("    options: speech=<whisper|streaming|none> model=<file> stream_model=<folder> talk=<byte:mask|vk:0x.. NAME> mic=<name> cue=<name> volume=<0..1>");
             std::process::exit(2);
         }
     };
@@ -238,10 +230,19 @@ fn main() {
     }
 }
 
+/// Options given on the command line, then the settings file's: the first of a
+/// key found counts.
+fn with_settings(given: &[String]) -> Vec<String> {
+    let mut all = given.to_vec();
+    all.extend(Settings::load().options());
+    all
+}
+
 /// The whole thing: controller, microphone, speech, the channel, and the
 /// conversations with the agent. One talk button: a trigger held with it picks the
-/// conversation, and L1+R1 dictates into the chat box.
-fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
+/// conversation, and L1+R1 dictates into the chat box. With speech off
+/// (`speech=none`) the same companion runs on typed requests alone.
+fn run(addons: &Path, options: &[String]) -> io::Result<()> {
     // one companion at a time (src/lifecycle.rs)
     lifecycle::refuse_second()?;
     // run from a copy, so `cargo build` can replace the real one while we run
@@ -260,10 +261,8 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
         let args: Vec<String> = env::args().skip(1).collect();
         thread::spawn(move || watch_for_restart(args));
     }
-    // what the game's settings page shows (src/settings_page.rs)
-    settings_page::running(model);
-    // the in-game "companion" mark: beats while the voice loop can hear the player,
-    // and stops when a restart hands over
+    // the in-game "companion" mark: beats while the voice loop is up, and stops
+    // when a restart hands over
     heartbeat::start(addons, || {
         voice::READY.load(Ordering::SeqCst) && !voice::SHUTDOWN.load(Ordering::SeqCst)
     });
@@ -483,7 +482,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
         }
     };
     let dictation = Slot::Dictation.key();
-    voice::listen(model, options, || vocabulary(addons), take_over, |event| {
+    voice::listen(options, || vocabulary(addons), take_over, |event| {
         // dictation only: every clip is dictation's (its words to the chat box,
         // its notices as dictation's)
         let event = if agents { event } else { event.for_slot(Slot::Dictation) };

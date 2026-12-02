@@ -76,7 +76,8 @@ struct Setup {
     agent: String,
     /// `cpu` when the player chose the CPU build
     engine: String,
-    /// `whisper` or `streaming`, and the streaming model's folder
+    /// `whisper`, `streaming` or `none` (unset is none: requests are typed), and
+    /// the streaming model's folder
     speech: String,
     stream_model: String,
     found_addons: Vec<String>,
@@ -216,7 +217,6 @@ impl Setup {
                 setup.pad = format!("{vid:04x}:{pid:04x}");
             }
         }
-        setup.meter.watch(&setup.mic);
         setup.watch_pad();
         setup.check_agents();
         python::check(Arc::clone(&setup.python), tools());
@@ -286,7 +286,7 @@ impl Setup {
                 *value = file.get(key).unwrap_or_default().to_string();
             }
         }
-        if self.mic != mic {
+        if self.mic != mic && self.meter.on() {
             self.meter.watch(&self.mic);
         }
         self.other_model = !self.model.is_empty() && !self.models.contains(&self.model);
@@ -313,7 +313,7 @@ impl eframe::App for Setup {
                         |ui| {
                             ui.label(RichText::new("WoW Companion").size(26.0).strong().color(look::TEXT));
                             ui.label(
-                                RichText::new("Hold a button, speak, and it happens in game. Eight things to set up; the auction data is optional.")
+                                RichText::new("Say or type what you want, and it happens in game. Eight things to set up; speech and the auction data are optional.")
                                     .color(look::MUTED),
                             );
                             ui.add_space(14.0);
@@ -419,7 +419,26 @@ impl Setup {
         });
     }
 
+    /// Whether a speech engine is chosen: without one no mic is used.
+    fn hears(&self) -> bool {
+        matches!(self.speech.as_str(), "whisper" | "streaming")
+    }
+
     fn microphone(&mut self, ui: &mut egui::Ui) {
+        // the meter listens only while speech is on
+        if self.hears() != self.meter.on() {
+            if self.hears() {
+                self.meter.watch(&self.mic);
+            } else {
+                self.meter = Meter::default();
+            }
+        }
+        if !self.hears() {
+            look::card(ui, 3, "Microphone", Status::Ready("not used"), |ui| {
+                ui.label(RichText::new("Speech is off (below), so no microphone is used.").color(look::MUTED));
+            });
+            return;
+        }
         let level = self.meter.level();
         let status = if self.meter.error().is_some() {
             Status::Problem("no signal")
@@ -458,33 +477,37 @@ impl Setup {
     fn speech(&mut self, ui: &mut egui::Ui) {
         let talk = self.talk.lock().unwrap().clone();
         let status = match &talk {
+            _ if !self.hears() => Status::Ready("off: requests are typed"),
             Talk::Heard { .. } => Status::Ready("works"),
             Talk::Failed { .. } => Status::Problem("failed"),
             Talk::Listening(_) | Talk::Transcribing => Status::Busy("testing"),
             Talk::Idle if self.speech == "streaming" && !self.streaming_ready() => Status::Todo("needs a model"),
-            Talk::Idle if self.speech != "streaming" && self.model.is_empty() => Status::Todo("needs a model"),
+            Talk::Idle if self.speech == "whisper" && self.model.is_empty() => Status::Todo("needs a model"),
             Talk::Idle => Status::Todo("untested"),
         };
         look::card(ui, 4, "Speech recognition", status, |ui| {
             ui.label(RichText::new("Engine").color(look::MUTED));
             ui.horizontal(|ui| {
-                if ui.radio(self.speech != "streaming", "Whisper (graphics card)").clicked() {
+                if ui.radio(self.speech == "whisper", "Whisper (graphics card)").clicked() {
                     self.speech = "whisper".into();
                 }
                 if ui.radio(self.speech == "streaming", "Streaming (CPU)").clicked() {
                     self.speech = "streaming".into();
                 }
+                if ui.radio(!self.hears(), "None: type instead").clicked() {
+                    self.speech = "none".into();
+                }
             });
             ui.label(
-                RichText::new("Whisper is the more accurate: it hears the whole clip when you let go, then writes it, which takes half a second or more. Streaming hears you while you talk and has the text the moment you let go, and leaves the graphics card to the game, but gets a few more words wrong.")
+                RichText::new("Whisper is the more accurate: it hears the whole clip when you let go, then writes it, which takes half a second or more. Streaming hears you while you talk and has the text the moment you let go, and leaves the graphics card to the game, but gets a few more words wrong. With none, nothing is downloaded and no microphone is used: you type your requests in the game's Companion window, and can turn speech on later here or on the game's settings page.")
                     .small()
                     .color(look::MUTED),
             );
             ui.add_space(6.0);
-            if self.speech == "streaming" {
-                self.streaming(ui);
-            } else {
-                self.whisper_model(ui);
+            match self.speech.as_str() {
+                "whisper" => self.whisper_model(ui),
+                "streaming" => self.streaming(ui),
+                _ => return,
             }
             ui.add_space(10.0);
             self.try_it(ui, &talk);
@@ -580,7 +603,7 @@ impl Setup {
         }
         let held = !busy && (mouse_held || (via_pad && self.held_on_pad.load(Ordering::Relaxed)));
         self.hold(held);
-        let whisper = self.speech != "streaming";
+        let whisper = self.speech == "whisper";
 
         match talk {
             Talk::Heard { text, timing, device } => {
@@ -839,7 +862,7 @@ impl Setup {
         let game_region = self.game_region();
         look::card(ui, 7, "Auction data", status, |ui| {
             ui.label(
-                RichText::new("Blizzard's own auction data: every auction of your realm's three auction houses, every hour, without scanning in the game. The agents' price and market tools read it. It needs a free API client of your own: sign in at develop.battle.net, create a client (any name, no redirect URL), and paste its ID and secret here. They stay on this PC.")
+                RichText::new("Blizzard's own auction data: every auction of your realm's three auction houses, each fetched once its last snapshot is 15 minutes old, without scanning in the game. The agents' price and market tools read it. It needs a free API client of your own: sign in at develop.battle.net, create a client (any name, no redirect URL), and paste its ID and secret here. They stay on this PC.")
                     .color(look::MUTED),
             );
             ui.hyperlink_to("Create a client at develop.battle.net", "https://develop.battle.net/access/clients");
@@ -911,7 +934,7 @@ impl Setup {
                 AuctionTest::Idle => {}
             }
             ui.label(
-                RichText::new("While the companion's watcher runs (Start, game open or not) it fetches the houses every 15 minutes and keeps nothing past Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate on) is optional and adds the moments you are at the house.")
+                RichText::new("While the companion's watcher runs (Start, game open or not) it looks every 5 minutes, fetches each house whose snapshot is 15 minutes old, and keeps nothing past Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate on) is optional and adds the moments you are at the house.")
                     .small()
                     .color(look::MUTED),
             );
@@ -1184,10 +1207,12 @@ impl Setup {
                 *self.download.lock().unwrap() = models::Download::Idle;
                 if models::streaming_folder().is_some_and(|folder| folder == path) {
                     self.stream_model = path.display().to_string();
+                    self.speech = "streaming".into();
                 } else {
                     self.models = find_models();
                     self.model = path.display().to_string();
                     self.other_model = false;
+                    self.speech = "whisper".into();
                 }
                 self.save();
                 *self.report.lock().unwrap() = "Model downloaded and checked. Hold the button below and say something.".into();
@@ -1292,8 +1317,9 @@ impl Setup {
                     .arg(model)
                     .arg(&wav)
                     .creation_flags(NO_WINDOW)
-                    .output()
-                    .map_err(|e| e.to_string())?;
+                    .output();
+                let _ = std::fs::remove_file(&wav);
+                let out = out.map_err(|e| e.to_string())?;
                 Ok::<_, String>((String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
             })();
             *talk.lock().unwrap() = match result {
@@ -1471,6 +1497,11 @@ impl Meter {
         .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
         Ok(stream)
+    }
+
+    /// Whether it watches a mic (open, or failed to open).
+    fn on(&self) -> bool {
+        self.stream.is_some() || self.error.is_some()
     }
 
     fn level(&self) -> f32 {

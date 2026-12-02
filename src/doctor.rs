@@ -186,6 +186,26 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
             if neither > 0 { format!(" ({neither} of 18 samples caught both quiet mid-swap)") } else { String::new() })
     });
 
+    // speech off opens no mic: requests are typed
+    let speech = crate::voice::speech_of(&settings.options()).to_string();
+    // the engine's model, where the setup window put it
+    let (key, found): (&str, fn(&Path) -> bool) = match speech.as_str() {
+        "whisper" => ("model", Path::is_file),
+        "streaming" => ("stream_model", Path::is_dir),
+        "none" => {
+            line(true, "speech", "off: requests are typed in the game, and no mic is used");
+            return Ok(());
+        }
+        other => {
+            line(false, "speech", &format!("speech = {other:?}: it is whisper, streaming or none"));
+            return Ok(());
+        }
+    };
+    match settings.get(key) {
+        Some(at) if found(Path::new(at)) => line(true, "speech", &format!("{speech}, on {at}")),
+        Some(at) => line(false, "speech", &format!("{speech}: its model is missing ({at}); download it in the setup window")),
+        None => line(false, "speech", &format!("{speech}: no {key} set; download it in the setup window")),
+    }
     // the mic: is audio actually arriving?
     println!("checking the mic for 2 s (say nothing, or anything)...");
     // the mic the setup window chose (settings.toml), else the default input

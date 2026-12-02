@@ -1,10 +1,9 @@
 //! The controller, read as raw HID.
 //!
-//! Windows.Gaming.Input never enumerated this pad (a Switch controller behind
-//! switch2connect, presenting itself as a DualSense through the Virtual HID
-//! Framework), and WGI omits the PS/Home button from its gamepad button set even for
-//! pads it does see. gilrs on Windows offers only WGI or XInput, so neither reaches
-//! this pad. HID does, and it needs no window focus, which push-to-talk during a game
+//! Windows.Gaming.Input does not enumerate every pad (a virtual DualSense made
+//! through the Virtual HID Framework was never listed), and WGI omits the PS/Home
+//! button from its gamepad button set even for pads it does see. gilrs on Windows
+//! offers only WGI or XInput, so neither reaches such a pad. HID does, and it needs no window focus, which push-to-talk during a game
 //! very much does.
 //!
 //! Which bits are buttons comes from the pad, never from a guess: Sony's fixed

@@ -1,18 +1,17 @@
 //! A heartbeat the game can see, so the player knows whether the companion is
-//! listening before they speak into it.
+//! up before they speak or type to it.
 //!
 //! The only thing an addon can learn from the PC is whether a sound file plays.
-//! So while the companion is ready, exactly one of two bells rings (the other is
+//! So while the companion is up, exactly one of two bells rings (the other is
 //! the quiet bell), and which one swaps every few seconds. The addon (Status.lua) checks both: a swap
 //! seen recently means up; no swap for a while, or neither file, means down. A
 //! crash freezes the swapping, so it reads as down within seconds.
 //!
-//! The bells follow bells.rs: short, over the cache threshold, created to ring
-//! and deleted to silence.
+//! The bells follow bells.rs: `ring` and `silence`, never deleted.
 
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::Ordering,
     thread,
     time::{Duration, Instant},
 };
@@ -23,15 +22,12 @@ const EVERY: Duration = Duration::from_secs(4);
 /// the settings page's "applying" ends about as soon as the change is taken.
 const TICK: Duration = Duration::from_millis(250);
 
-/// Cleared to stop the heartbeat.
-pub static BEATING: AtomicBool = AtomicBool::new(true);
-
 fn bells(addons: &Path) -> [PathBuf; 2] {
     let signals = addons.join(crate::LINK).join("Signals");
     [signals.join("pulse-a.wav"), signals.join("pulse-b.wav")]
 }
 
-/// Beat while `ready()` says the companion can hear the player.
+/// Beat while `ready()` says the companion is up, for as long as it runs.
 pub fn start(addons: &Path, ready: fn() -> bool) {
     let addons = addons.to_path_buf();
     thread::spawn(move || {
@@ -50,7 +46,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
         let mut stamp = None;
         let mut mics = Vec::new();
         let mut beat_at = Instant::now();
-        while BEATING.load(Ordering::SeqCst) {
+        loop {
             // nothing until this copy has taken over (the ledger, the channel)
             // and nothing once it is leaving: the other copy has them then
             if !ready() {
@@ -62,7 +58,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
                 stamp = crate::session_key(&addons);
                 mics = crate::voice::input_names();
             }
-            let now = (stamp.clone(), crate::voice::MIC.load(Ordering::Relaxed), crate::voice::APPLIED.load(Ordering::SeqCst), mics.clone());
+            let now = (stamp.clone(), !crate::voice::MIC_GONE.load(Ordering::Relaxed), crate::voice::APPLIED.load(Ordering::SeqCst), mics.clone());
             if told.as_ref() != Some(&now) {
                 if crate::send(&addons, &crate::settings_page::status(now.1, &now.3)).is_ok() {
                     told = Some(now);

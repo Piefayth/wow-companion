@@ -5,7 +5,6 @@
 
 use std::{
     io,
-    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::TryRecvError,
@@ -65,9 +64,10 @@ pub fn mark(what: &str) {
 /// True while the talk button is held: a restart waits for the release, so no
 /// clip is cut off halfway.
 pub static HOLDING: AtomicBool = AtomicBool::new(false);
-/// The chosen mic is open: false while it is gone (unplugged, or a headset
-/// taken by a phone) until it is back. The game shows it on its status mark.
-pub static MIC: AtomicBool = AtomicBool::new(false);
+/// The speech engine's mic is gone (unplugged, or a headset taken by a phone)
+/// until it is back; never with speech off, which opens no mic. The game shows
+/// it on its status mark.
+pub static MIC_GONE: AtomicBool = AtomicBool::new(false);
 /// Clips handed to the speech engine whose words (or why there are none) have not
 /// been handed on yet: a restart waits for none.
 pub static PENDING: AtomicUsize = AtomicUsize::new(0);
@@ -82,8 +82,9 @@ pub static STOPPED: AtomicBool = AtomicBool::new(false);
 /// Set by the companion when something could not reach the game (every slot
 /// spent): the voice loop answers with three quick pulses, which need no slot.
 pub static ALERT: AtomicBool = AtomicBool::new(false);
-/// True once the loop is reading the keys with a model loaded: the companion can
-/// hear the player. The in-game "companion" mark beats only while this holds.
+/// True once the loop is reading the keys, its speech engine loaded (or speech
+/// off): the companion is up. The in-game "companion" mark beats only while this
+/// holds.
 pub static READY: AtomicBool = AtomicBool::new(false);
 /// Set by a companion handing over to a newer copy once that copy is listening:
 /// this one stops reading the keys, so a press is never handled twice, while its
@@ -201,14 +202,17 @@ fn feedback(options: &[String]) -> (bool, bool) {
     (feedback == "rumble" || feedback == "both", feedback == "beep" || feedback == "both")
 }
 
-/// The speech engine `speech=` names: Whisper, or the streaming engine
-/// (stream.rs). Loading is the slow part, so it is done once and kept resident;
-/// its results come back on the receiver, in order.
-fn load_engine(model: &Path, options: &[String]) -> io::Result<(Engine, std::sync::mpsc::Receiver<Done>)> {
+/// The speech engine `speech=` names: Whisper on `model=`, the streaming engine
+/// (stream.rs) on `stream_model=`, or none (`none` or unset: requests are typed).
+/// Loading is the slow part, so it is done once and kept resident; its results
+/// come back on the receiver, in order.
+fn load_engine(options: &[String]) -> io::Result<Option<(Engine, std::sync::mpsc::Receiver<Done>)>> {
     let (outbox, results) = std::sync::mpsc::channel::<Done>();
-    let engine = match option(options, "speech").unwrap_or("whisper") {
+    let engine = match speech_of(options) {
+        "none" => return Ok(None),
         "whisper" => {
-            let path = model.to_str().ok_or_else(|| io::Error::other("model path isn't UTF-8"))?;
+            let path = option(options, "model")
+                .ok_or_else(|| io::Error::other("speech=whisper needs model=<file>: download it in the setup window"))?;
             println!("loading {path}");
             let whisper = WhisperContext::new_with_params(path, WhisperContextParameters::default())
                 .map_err(|err| io::Error::other(format!("{err:?}")))?;
@@ -250,9 +254,15 @@ fn load_engine(model: &Path, options: &[String]) -> io::Result<(Engine, std::syn
                 .map_err(io::Error::other)?;
             Engine::Streaming(feed)
         }
-        other => return Err(io::Error::other(format!("speech={other}: it is whisper or streaming"))),
+        other => return Err(io::Error::other(format!("speech={other}: it is whisper, streaming or none"))),
     };
-    Ok((engine, results))
+    Ok(Some((engine, results)))
+}
+
+/// The speech engine the options name: `whisper`, `streaming`, or `none` (unset
+/// too: nothing chosen hears nothing).
+pub fn speech_of(options: &[String]) -> &str {
+    option(options, "speech").unwrap_or("none")
 }
 
 /// The speech engine the loop feeds: Whisper takes a whole clip at release; the
@@ -346,6 +356,9 @@ impl Event<'_> {
 }
 
 /// Hold the talk button, speak, release; `heard` is told each clip's events.
+/// With speech off (`speech_of`) no engine loads and no mic opens: the loop still
+/// reads the keys (the settings page sets them by pressing, and a change of
+/// `speech` turns hearing on), and the talk button's hold does nothing.
 ///
 /// The talk button and the conversations' chords are the options `pad::KEYS`
 /// names, set by pressing them on the game's settings page (`BINDING`): pad
@@ -358,7 +371,6 @@ impl Event<'_> {
 /// `vocabulary` is asked afresh for every clip, so names learned at the last reload
 /// are in the prompt without restarting.
 pub fn listen(
-    model: &Path,
     options: &[String],
     vocabulary: impl Fn() -> Vec<String>,
     take_over: impl FnOnce(),
@@ -370,10 +382,21 @@ pub fn listen(
     let chosen = option(&options, "pad").map(pad::split).transpose()?;
     let mut keys = Keys::read(&options, chosen)?;
     let mut wanted_mic = option(&options, "mic").map(str::to_string);
-    // Neither has to be there at startup: the model loads either way, and each device
+    // One engine (`load_engine`), or none with speech off; a change of `speech`
+    // loads the next beside it, and the replaced one's results are read until it
+    // has finished its clips
+    let (mut engine, mut results) = match load_engine(&options)? {
+        Some((engine, results)) => (Some(engine), vec![results]),
+        None => (None, Vec::new()),
+    };
+    // an engine loading for a change of `speech`, and that change: the options
+    // say the new engine only once it runs
+    type Loaded = io::Result<Option<(Engine, std::sync::mpsc::Receiver<Done>)>>;
+    let mut loading: Option<(std::sync::mpsc::Receiver<Loaded>, Vec<String>)> = None;
+    // Neither has to be there at startup: the engine loads either way, and each device
     // is picked up when it appears. A mistyped `mic=` looks exactly like an unplugged
     // headset from here, so the wait names the inputs it can see; a typo shows up
-    // as a name missing from that list.
+    // as a name missing from that list. The mic is opened only for an engine.
     let mut controller = match chosen.map(|(vid, pid)| Pad::open(vid, pid)) {
         Some(Ok(opened)) => Some(opened),
         Some(Err(err)) => {
@@ -382,15 +405,16 @@ pub fn listen(
         }
         None => None,
     };
-    let mut microphone = match Microphone::open(wanted_mic.as_deref()) {
-        Ok(opened) => Some(opened),
-        Err(err) => {
+    let mut microphone = match engine.as_ref().map(|_| Microphone::open(wanted_mic.as_deref())) {
+        Some(Ok(opened)) => Some(opened),
+        Some(Err(err)) => {
             println!("{err}; will pick it up when it connects");
             println!("  inputs I can see now: {}", input_names().join(", "));
             None
         }
+        None => None,
     };
-    MIC.store(microphone.is_some(), Ordering::Relaxed);
+    MIC_GONE.store(engine.is_some() && microphone.is_none(), Ordering::Relaxed);
     // A Bluetooth headset holding HFP for the mic has its A2DP render endpoint
     // switched off, so the cue has to name the hands-free one or it plays into a
     // dead device. Nothing is audible and nothing errors.
@@ -399,19 +423,12 @@ pub fn listen(
         .and_then(|given| given.parse().ok())
         .unwrap_or(CUE_VOLUME);
 
-    // One engine (`load_engine`); a change of `speech` loads the next beside it,
-    // and the replaced one's results are read until it has finished its clips
-    let (mut engine, first) = load_engine(model, &options)?;
-    let mut results = vec![first];
-    // an engine loading for a change of `speech`, and that change: the options
-    // say the new engine only once it runs
-    let mut loading: Option<(std::sync::mpsc::Receiver<io::Result<(Engine, std::sync::mpsc::Receiver<Done>)>>, Vec<String>)> = None;
-
-    match &keys.talk {
-        Some(talk) => println!("ready: hold {} to talk", talk.spec()),
-        None => println!("ready, with no talk button yet: set it on the game's settings page"),
+    match (&engine, &keys.talk) {
+        (None, _) => println!("ready, with speech off: requests are typed in the game"),
+        (Some(_), Some(talk)) => println!("ready: hold {} to talk", talk.spec()),
+        (Some(_), None) => println!("ready, with no talk button yet: set it on the game's settings page"),
     }
-    // Started by a restart: the mic is already open (above), so the headset's
+    // Started by a restart: any mic is already open (above), so the headset's
     // hands-free link never dropped between copies. Say so, then wait for the old
     // copy to close its mic and step away (it deletes the flag) before reading the
     // keys, so a press is never handled twice.
@@ -453,19 +470,18 @@ pub fn listen(
         // transcripts finished by the engine's thread, delivered in order (the
         // echo and silence checks below are for Whisper's habits; streaming text
         // passes them unless a near-silent clip reads as one of Whisper's phrases)
-        loop {
-            let done = match results[0].try_recv() {
+        while let Some(oldest) = results.first() {
+            let done = match oldest.try_recv() {
                 Ok(done) => done,
                 Err(TryRecvError::Empty) => break,
-                // an engine a change of `speech` replaced has finished its clips
-                Err(TryRecvError::Disconnected) if results.len() > 1 => {
-                    results.remove(0);
-                    continue;
-                }
-                // the engine's thread is gone: no clip it held will come back
+                // an engine a change of `speech` replaced has finished its clips,
+                // or the last engine's thread is gone: no clip it held will come back
                 Err(TryRecvError::Disconnected) => {
-                    PENDING.store(0, Ordering::SeqCst);
-                    break;
+                    results.remove(0);
+                    if results.is_empty() {
+                        PENDING.store(0, Ordering::SeqCst);
+                    }
+                    continue;
                 }
             };
             let Done { slot, level, seconds, result } = done;
@@ -539,10 +555,10 @@ pub fn listen(
                     }
                     // loaded beside the engine in use, swapped in below
                     "speech" => {
-                        let (model, wanted) = (model.to_path_buf(), next.clone());
+                        let wanted = next.clone();
                         let (done, outcome) = std::sync::mpsc::channel();
                         thread::spawn(move || {
-                            let _ = done.send(load_engine(&model, &wanted));
+                            let _ = done.send(load_engine(&wanted));
                         });
                         loading = Some((outcome, next));
                         continue;
@@ -557,10 +573,17 @@ pub fn listen(
             }
             if let Some((outcome, wanted)) = &loading {
                 match outcome.try_recv() {
-                    Ok(Ok((next, its_results))) => {
-                        engine = next;
-                        results.push(its_results);
-                        let speech = option(wanted, "speech").unwrap_or("whisper").to_string();
+                    Ok(Ok(next)) => {
+                        engine = next.map(|(next, its_results)| {
+                            results.push(its_results);
+                            next
+                        });
+                        // speech off closes the mic; turned on, it opens below
+                        if engine.is_none() {
+                            drop(microphone.take());
+                        }
+                        retry_mic = Instant::now();
+                        let speech = speech_of(wanted).to_string();
                         options.retain(|each| each.split_once('=').is_none_or(|(name, _)| name != "speech"));
                         options.push(format!("speech={speech}"));
                         loading = None;
@@ -591,23 +614,34 @@ pub fn listen(
         {
             healed_at = Some(Instant::now());
             eprintln!("mic stopped delivering audio; reconnecting the headset's voice link");
-            drop(microphone.take());
-            let reconnected = reconnect_bluetooth_audio();
-            eprintln!("  reconnect sent to {reconnected} endpoint(s)");
+            let endpoint = microphone.take().and_then(|mic| mic.endpoint.clone());
+            let reconnected = match endpoint.as_deref().map(reconnect_bluetooth_audio) {
+                Some(Ok(())) => true,
+                Some(Err(why)) => {
+                    eprintln!("  reconnect refused: {why}");
+                    false
+                }
+                None => {
+                    eprintln!("  the mic's endpoint is unknown: nothing to reconnect");
+                    false
+                }
+            };
             thread::sleep(Duration::from_millis(1500));
             microphone = Microphone::open_quietly(wanted_mic.as_deref(), true).ok();
-            let _ = heard(Event::Notice(
-                "The headset's mic stopped sending audio, so I reconnected its voice link. If I still cannot hear you, reconnect the headset.",
-            ));
+            let _ = heard(Event::Notice(if reconnected {
+                "The headset's mic stopped sending audio, so I reconnected its voice link. If I still cannot hear you, reconnect the headset."
+            } else {
+                "The mic stopped sending audio, so I opened it again. If I still cannot hear you, reconnect it."
+            }));
         }
-        if microphone.is_none() && Instant::now() >= retry_mic {
+        if engine.is_some() && microphone.is_none() && Instant::now() >= retry_mic {
             retry_mic = Instant::now() + RETRY;
             // open prints the device it found, which doubles as "it's back"
             if let Ok(opened) = Microphone::open(wanted_mic.as_deref()) {
                 microphone = Some(opened);
             }
         }
-        MIC.store(microphone.is_some(), Ordering::Relaxed);
+        MIC_GONE.store(engine.is_some() && microphone.is_none(), Ordering::Relaxed);
         if let Some((vid, pid)) = chosen.filter(|_| controller.is_none() && Instant::now() >= retry_pad) {
             retry_pad = Instant::now() + RETRY;
             if let Ok(opened) = Pad::open(vid, pid) {
@@ -624,7 +658,9 @@ pub fn listen(
                 if let Some(mic) = &microphone {
                     mic.stop();
                 }
-                engine.drop_clip();
+                if let Some(engine) = &engine {
+                    engine.drop_clip();
+                }
                 println!("  discarded the clip in progress");
             }
             continue;
@@ -657,7 +693,9 @@ pub fn listen(
                 if let Some(mic) = &microphone {
                     mic.stop();
                 }
-                engine.drop_clip();
+                if let Some(engine) = &engine {
+                    engine.drop_clip();
+                }
             }
             HOLDING.store(false, Ordering::Relaxed);
             thread::sleep(POLL);
@@ -666,13 +704,14 @@ pub fn listen(
         if ALERT.swap(false, Ordering::SeqCst) && rumbles {
             rumble(&[(0, PULSE, PULSE), (60, 0, 0), (120, PULSE, PULSE), (180, 0, 0), (240, PULSE, PULSE), (300, 0, 0)]);
         }
-        let talking = keys.talk.as_ref().is_some_and(|talk| talk.presses.iter().all(held)) && !binding;
+        // only an engine hears: with speech off the hold is nothing of ours
+        let talking = engine.is_some() && keys.talk.as_ref().is_some_and(|talk| talk.presses.iter().all(held)) && !binding;
         // the pick at the press, and the one a button pressed since the last
         // read makes during the hold
         let picked = keys.pick(held, None);
         let pulled = pressed.iter().filter_map(|button| keys.pick(held, Some(button))).last();
         let held = talking;
-        let Some(mic) = &microphone else {
+        let (Some(engine), Some(mic)) = (&engine, &microphone) else {
             if held && !holding {
                 println!("no microphone yet; still waiting for it");
             }
@@ -687,7 +726,7 @@ pub fn listen(
                 pressed_at = Instant::now();
                 slot = picked;
                 mic.start();
-                if let Engine::Streaming(feed) = &engine {
+                if let Engine::Streaming(feed) = engine {
                     let _ = feed.send(stream::Feed::Start { hotwords: stream::hotwords(&vocabulary()), rate: mic.rate });
                 }
                 if beeps {
@@ -736,7 +775,7 @@ pub fn listen(
                     // live: slipping back onto the button while this clip is
                     // transcribed starts the next one at once. Results come back
                     // in order, above.
-                    let sent = match &engine {
+                    let sent = match engine {
                         Engine::Whisper(jobs) => {
                             let prompt = prompt(&vocabulary());
                             mark("prompt built");
@@ -774,11 +813,6 @@ pub fn listen(
     }
 }
 
-/// The transcript with any echo of Whisper's own prompt taken off the front.
-/// Given silence it writes the prompt out ("Commands: the first one."), and given
-/// speech it sometimes starts with it ("Commands: and, uh, ..."): dropping every
-/// clip that began that way threw away real speech at normal volume. So the echo
-/// is cut and what is left is the clip; empty means there was nothing else.
 #[cfg(test)]
 mod slot_tests {
     use super::{pad, Event, Keys, Slot};
