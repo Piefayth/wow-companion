@@ -8,7 +8,8 @@
 --   cell 5 on: the bytes, 3 per cell, zero padded
 -- Cells fill left to right along the bottom row, then rows upward.
 --   WowCompanion_Strip.Send(text, seconds)   a payload (a data read), queued
---   WowCompanion_Strip.Command(words)        a command for the companion, queued
+--   WowCompanion_Strip.Command(words, done)  a command for the companion, queued;
+--                                            done(read) once it is read or gives way
 WowCompanion_Strip = WowCompanion_Strip or {}
 WC.Strip = WowCompanion_Strip
 do
@@ -91,10 +92,14 @@ do
 			geterrorhandler()(err)
 			return nextStrip()
 		end
-		hideTimer = C_Timer.NewTimer(shown.seconds, function() if showing == shown then nextStrip() end end)
+		hideTimer = C_Timer.NewTimer(shown.seconds, function()
+			if showing ~= shown then return end
+			if shown.done then shown.done(false) end
+			nextStrip()
+		end)
 	end
-	local function enqueue(text, key, seconds)
-		queue[#queue + 1] = { text = text, key = key, seconds = seconds }
+	local function enqueue(text, key, seconds, done)
+		queue[#queue + 1] = { text = text, key = key, seconds = seconds, done = done }
 		if not showing then nextStrip() end
 	end
 	-- text: the payload (any bytes); seconds: how long it may wait to be read once
@@ -108,15 +113,18 @@ do
 	-- A command for the companion: "WCCMD <nonce> <words>" (src/requests.rs). A
 	-- fresh nonce for every draw gets a repeated command past the companion's
 	-- same-strip dedupe; one it never reads (no companion) gives way after
-	-- COMMAND_SECONDS.
+	-- COMMAND_SECONDS. done(read), when given, is told which.
 	local COMMAND_SECONDS = 2.5
-	function WowCompanion_Strip.Command(words)
+	function WowCompanion_Strip.Command(words, done)
 		local nonce = ("%d%04d"):format(time(), math.random(0, 9999))
-		enqueue(("WCCMD %s %s"):format(nonce, words), nonce, COMMAND_SECONDS)
+		enqueue(("WCCMD %s %s"):format(nonce, words), nonce, COMMAND_SECONDS, done)
 	end
 	WC.Link.Handle("read", function(inbox)
 		local key = tostring(inbox.key)
-		if showing and showing.key == key then nextStrip() end
+		if showing and showing.key == key then
+			if showing.done then showing.done(true) end
+			nextStrip()
+		end
 		return "read: " .. key
 	end)
 end

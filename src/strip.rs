@@ -10,8 +10,9 @@
 //!
 //! The companion is the one reader (`serve`): the game shows one strip at a
 //! time and queues the rest, and each strip with a key stays until the companion
-//! answers `read` with it. Its strips: the game's commands (Stop, cancel, send
-//! now, drawn as "WCCMD <nonce> ..."), handed on as read; and reads, each opening
+//! answers `read` with it. Its strips: the game's commands (a cancel, a menu
+//! pick, a setting, a typed request, drawn as "WCCMD <nonce> ..."), handed on as
+//! read; and reads, each opening
 //! with a fresh id (`WCREQ <id>`, a newline, then the text), filed by that id for
 //! whoever waits on it (`watch`): an ask from another process (`serve_asks`: an
 //! agent's `strip --chat`, a developer's `strip --send <lua>`, put through this
@@ -346,7 +347,7 @@ fn serve_one(addons: &Path, slot: &str, lua: &str, seconds: f64) -> Result<Vec<u
 /// For the running companion, the one reader of the corner: each new strip with
 /// a key is answered `read` with it through `ack` (the game then draws the next),
 /// a read's text is filed by its id (`watch`), and a command strip ("WCCMD ...",
-/// drawn when the player presses Stop, cancel or send now in the window) goes to
+/// drawn for a cancel, a menu pick, a setting or a typed request) goes to
 /// `command`, newlines made spaces. Never returns. A look at the bottom row ten
 /// times a second, so a strip waits about 50 ms: with the game kept composited
 /// (composited.rs) a look switches nothing and is one small copy; a full read

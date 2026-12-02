@@ -159,31 +159,71 @@ pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
     }
 }
 
-/// The talk button is one button, in no chord; a chord is no other key's.
-fn bound(key: &'static str, bound: pad::Bound) -> Result<(), String> {
+/// The talk button and the keys running now: `key` may hold `bound`, or why not.
+/// The talk button is one button, or one key held with Shift, Ctrl or Alt
+/// (Ctrl+P); no chord holds any of its buttons, a modifier of it too, since
+/// holding the talk button would then always pick that conversation; a chord is
+/// no other key's.
+fn allowed(key: &str, bound: &pad::Bound, keys: &[(&'static str, pad::Bound)]) -> Result<(), String> {
     // names go between `+` and after one space (`Bound::spec`)
     if let Some(name) = bound.names.iter().find(|name| name.is_empty() || name.contains('+') || name.contains(char::is_whitespace)) {
         return Err(format!("{name:?} is not a WoW button name."));
     }
-    let running = now();
-    let talk = running.keys.iter().find(|(each, _)| *each == "talk").map(|(_, talk)| talk);
+    let shared = |a: &pad::Bound, b: &pad::Bound| a.presses.iter().any(|press| b.presses.contains(press));
     if key == "talk" {
-        if bound.presses.len() > 1 {
-            return Err("The talk button is one button. Press only the one you want.".to_string());
+        let modifier = |press: &pad::Button| matches!(press, pad::Button::Key(vk) if pad::keyboard::modifier(*vk));
+        if bound.presses.iter().filter(|press| !modifier(press)).count() > 1 {
+            return Err("The talk button is one button, or one key with Shift, Ctrl or Alt. Press only those.".to_string());
         }
-        if let Some((other, _)) = running.keys.iter().find(|(each, chord)| *each != "talk" && chord.presses.contains(&bound.presses[0])) {
-            return Err(format!("That button is in the {other} chord."));
+        if let Some((other, _)) = keys.iter().find(|(each, chord)| *each != "talk" && shared(chord, bound)) {
+            return Err(format!("That holds a button of the {other} chord: talking would always pick {other}. Change that chord first."));
         }
     } else {
-        if talk.is_some_and(|talk| bound.presses.contains(&talk.presses[0])) {
-            return Err("That holds the talk button.".to_string());
+        if keys.iter().any(|(each, talk)| *each == "talk" && shared(talk, bound)) {
+            return Err("That holds a button of the talk button: talking would always pick it.".to_string());
         }
-        if let Some((other, _)) = running.keys.iter().find(|(each, chord)| *each != key && chord.same_buttons(&bound)) {
+        if let Some((other, _)) = keys.iter().find(|(each, chord)| *each != key && chord.same_buttons(bound)) {
             return Err(format!("That is already the {other} chord."));
         }
     }
+    Ok(())
+}
+
+fn bound(key: &'static str, bound: pad::Bound) -> Result<(), String> {
+    let running = now();
+    allowed(key, &bound, &running.keys)?;
     let now = running.keys.iter().find(|(each, _)| *each == key).map(|(_, held)| held.spec());
     apply(key, &bound.spec(), now.as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(specs: &[(&'static str, &str)]) -> Vec<(&'static str, pad::Bound)> {
+        specs.iter().map(|(key, spec)| (*key, pad::Bound::parse(spec).unwrap())).collect()
+    }
+
+    #[test]
+    fn the_talk_button_may_be_a_key_with_its_modifiers_and_no_chord_holds_them() {
+        let ctrl_p = pad::Bound::parse("vk:0xa2+vk:0x50 LCTRL+P").unwrap();
+        let none = keys(&[]);
+        assert_eq!(allowed("talk", &ctrl_p, &none), Ok(()));
+        assert_eq!(allowed("talk", &pad::Bound::parse("vk:0xa2+vk:0xa0 LCTRL+LSHIFT").unwrap(), &none), Ok(()));
+        assert!(allowed("talk", &pad::Bound::parse("vk:0x4f+vk:0x50 O+P").unwrap(), &none).is_err(), "two keys");
+        assert!(allowed("talk", &pad::Bound::parse("9:0x10+9:0x01 PADSOCIAL+PADLSHOULDER").unwrap(), &none).is_err(), "two pad buttons");
+        assert_eq!(allowed("talk", &pad::Bound::parse("9:0x10 PADSOCIAL").unwrap(), &none), Ok(()));
+        // a chord holding its modifier: either way round, refused
+        let with_ctrl = keys(&[("l1", "vk:0xa2 LCTRL")]);
+        assert!(allowed("talk", &ctrl_p, &with_ctrl).is_err());
+        let talking = keys(&[("talk", "vk:0xa2+vk:0x50 LCTRL+P")]);
+        assert!(allowed("l1", &pad::Bound::parse("vk:0xa2 LCTRL").unwrap(), &talking).is_err());
+        assert!(allowed("l1", &pad::Bound::parse("vk:0xa2+vk:0xa0 LCTRL+LSHIFT").unwrap(), &talking).is_err());
+        assert_eq!(allowed("l1", &pad::Bound::parse("vk:0xa0 LSHIFT").unwrap(), &talking), Ok(()));
+        // a chord is no other key's
+        let l1 = keys(&[("l1", "vk:0xa0 LSHIFT")]);
+        assert!(allowed("l2", &pad::Bound::parse("vk:0xa0 LSHIFT").unwrap(), &l1).is_err());
+    }
 }
 
 /// `set <key> <value>`: feedback, the speech engine or the mic.

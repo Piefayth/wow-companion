@@ -57,7 +57,10 @@ extras a player may use, never required (the player, 2026-11-11).
   pressing them on our settings page in the game (a pad button, a key or a mouse
   button, mixed in a chord as the player likes) and stored as what was read plus
   WoW's names (`talk = "9:0x10 PADSOCIAL"`, `talk = "vk:0x05 BUTTON4"`, `quick =
-  "9:0x04+9:0x08 PADLTRIGGER+PADRTRIGGER"`); the two pad layouts we know default
+  "9:0x04+9:0x08 PADLTRIGGER+PADRTRIGGER"`); talk is one button, or one key held
+  with Shift, Ctrl or Alt (`talk = "vk:0xa2+vk:0x50 LCTRL+P"`, bound in WoW as
+  `CTRL-P`), and no chord holds any of its buttons (`settings_page::allowed`: talking
+  would always pick it); the two pad layouts we know default
   to minus (Guide on Xbox), the shoulders, L2+R2 Quick and L1+R1 dictation; with no
   pad nothing is set until pressed. The held chord with the
   most buttons picks the conversation (`Keys::pick`, and Pad.lua in game).
@@ -118,7 +121,9 @@ extras a player may use, never required (the player, 2026-11-11).
     (`C_InputInterfaceStyle`, which Enable Controller sets and Blizzard's bars follow;
     `GamePadEnable` stays 1), read and never set, `INPUT_MODE` on a change. Off, our
     windows are clicked: no pad glyphs or legends, the window's Menu, Cancel newest
-    and offer are buttons in its foot, the chat wheel aims at the pointer; the talk
+    and offer are buttons in its foot, a row or tab under the pointer lights
+    (`WC.Style.Hover`), a right click opens the menu of what it is on (`WC.Window.Menu`),
+    the Chat tab has a request box, the chat wheel aims at the pointer; the talk
     and chord buttons work in either mode),
     `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
     what of ours ran in them, timed spans; every module event and message is one;
@@ -170,7 +175,9 @@ extras a player may use, never required (the player, 2026-11-11).
     Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps,
     blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
     addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
-    other addons add theirs with `WC.Companion.AddTab`), `Transcript.lua` (lines
+    other addons add theirs with `WC.Companion.AddTab`; with the keyboard and mouse, the
+    request box under the chat: Enter draws `ask <conversation> <words>` on the strip,
+    which the companion begins as it does a heard clip's words, `begin` in main.rs), `Transcript.lua` (lines
     only append), `JobsModel.lua` (pure, property-tested: `python
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
     (name lookups, chord learning), `Export.lua` (the context

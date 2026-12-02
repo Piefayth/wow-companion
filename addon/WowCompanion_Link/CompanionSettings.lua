@@ -8,15 +8,19 @@
 -- Buttons are set by pressing, as in any game's key settings: confirming a row
 -- draws `bind <key> start`; once the companion's status says it is collecting
 -- (`binding`), the row says so and takes the press: a pad's button, a key or a
--- mouse button (the companion reads all three). The talk button is one button;
--- a conversation's is a chord, every button that goes down from the first press
+-- mouse button (the companion reads all three). The talk button is one button,
+-- or one key held with Shift, Ctrl or Alt (Ctrl+P: the modifiers down first, the
+-- key's press ends it; a modifier let go alone is the button itself); a
+-- conversation's is a chord, every button that goes down from the first press
 -- until all are let go. The row draws `bind <key> <NAMES>` (WoW names joined
 -- with +); the companion takes the buttons that went down between the two, so
 -- both sides learn it from the same press, and refuses a chord another key has
--- or one holding the talk button. While the row waits, the whole screen takes
--- the press: Escape or a left or right click lets it go. The talk button's tap
--- is a WoW binding we write (Link.lua), so a talk button WoW already binds to
--- something else is refused here, never taken from it.
+-- or one holding any of the talk button's buttons (its modifier too: talking
+-- would always pick that conversation), saying so in the row's note. While the
+-- row waits, the whole screen takes the press: Escape or a left or right click
+-- lets it go. The talk button's tap is a WoW binding we write (Link.lua), so a
+-- talk button WoW already binds to something else is refused here, never taken
+-- from it.
 
 local SECTION = "Companion"
 local BIND_SECONDS = 30
@@ -26,6 +30,8 @@ local REFUSED = { PADBACK = true, PADFORWARD = true }
 -- cancel the press, as Escape does
 local MOUSE = { MiddleButton = "BUTTON3", Button4 = "BUTTON4", Button5 = "BUTTON5" }
 local LET_GO = { LeftButton = true, RightButton = true, ESCAPE = true }
+-- the keys a talk key may be held with
+local MODIFIER = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true }
 
 local function command(words)
 	if WowCompanion_Strip and WowCompanion_Strip.Command then WowCompanion_Strip.Command(words) end
@@ -60,54 +66,12 @@ local function cancelBind()
 	stopCapture()
 	refresh()
 end
-local function finish()
-	local key, names = bindKey, table.concat(pressed, "+")
-	command(("bind %s %s"):format(key, names))
-	pending[key], errors[key] = names, nil
-	bindKey, waiting = nil, nil
-	stopCapture()
-	refresh()
-end
 -- what WoW binds the button to, by Key Bindings' name, when that is not our talk tap
 local function takenBy(name)
 	local action = GetBindingAction(name)
 	if action == "" or action:find("^CLICK WCTalkKey:") then return nil end
 	return GetBindingName(action) or action
 end
-local function down(name)
-	if not (bindKey and waiting) or isDown[name] then return end
-	if LET_GO[name] then return cancelBind() end
-	if REFUSED[name] then
-		errors[bindKey] = ("%s is the game's own; press another."):format(name)
-		pressed, holding, isDown = {}, 0, {}
-		refresh()
-		return
-	end
-	local taken = bindKey == "talk" and takenBy(name)
-	if taken then
-		errors[bindKey] = ("%s is %s in Key Bindings. Unbind it there, or press another."):format(WowCompanion_Glyph(name), taken)
-		refresh()
-		return
-	end
-	isDown[name] = true
-	pressed[#pressed + 1] = name
-	holding = holding + 1
-	-- the talk button is one button: the first press is it
-	if bindKey == "talk" then finish() end
-end
-local function up(name)
-	if not (bindKey and waiting) or not isDown[name] then return end
-	isDown[name] = nil
-	holding = holding - 1
-	if holding == 0 then finish() end
-end
-capture:SetScript("OnGamePadButtonDown", function(_, name) down(name) end)
-capture:SetScript("OnGamePadButtonUp", function(_, name) up(name) end)
-capture:SetScript("OnKeyDown", function(_, name) down(name) end)
-capture:SetScript("OnKeyUp", function(_, name) up(name) end)
-capture:SetScript("OnMouseDown", function(_, button) down(MOUSE[button] or button) end)
-capture:SetScript("OnMouseUp", function(_, button) up(MOUSE[button] or button) end)
-
 local function startBind(key)
 	if InCombatLockdown() then
 		errors[key] = "Set buttons out of combat."
@@ -125,12 +89,55 @@ local function startBind(key)
 	capture:Show()
 	refresh()
 end
+-- a press refused here: the row says why and waits for another, the companion
+-- collecting afresh too, so both sides see the same next press
+local function retry(why)
+	local key = bindKey
+	startBind(key)
+	errors[key] = why
+	refresh()
+end
+local function finish()
+	local key, names = bindKey, table.concat(pressed, "+")
+	local binding = key == "talk" and WC.Link.Binding(names)
+	local taken = binding and takenBy(binding)
+	if taken then
+		return retry(("%s is %s in Key Bindings. Unbind it there, or press another."):format(WowCompanion_Glyph(binding), taken))
+	end
+	command(("bind %s %s"):format(key, names))
+	pending[key], errors[key] = names, nil
+	bindKey, waiting = nil, nil
+	stopCapture()
+	refresh()
+end
+local function down(name)
+	if not (bindKey and waiting) or isDown[name] then return end
+	if LET_GO[name] then return cancelBind() end
+	if REFUSED[name] then return retry(("%s is the game's own; press another."):format(name)) end
+	isDown[name] = true
+	pressed[#pressed + 1] = name
+	holding = holding + 1
+	-- the talk button is one button, after any modifiers held for it
+	if bindKey == "talk" and not MODIFIER[name] then finish() end
+end
+local function up(name)
+	if not (bindKey and waiting) or not isDown[name] then return end
+	isDown[name] = nil
+	holding = holding - 1
+	if holding == 0 then finish() end
+end
+capture:SetScript("OnGamePadButtonDown", function(_, name) down(name) end)
+capture:SetScript("OnGamePadButtonUp", function(_, name) up(name) end)
+capture:SetScript("OnKeyDown", function(_, name) down(name) end)
+capture:SetScript("OnKeyUp", function(_, name) up(name) end)
+capture:SetScript("OnMouseDown", function(_, button) down(MOUSE[button] or button) end)
+capture:SetScript("OnMouseUp", function(_, button) up(MOUSE[button] or button) end)
 
 local function buttonText(key)
 	return function()
 		if bindKey == key then
 			if not waiting then return "Waiting..." end
-			return key == "talk" and "Press a button or key" or "Hold the buttons, then let go"
+			return key == "talk" and "Press a button, or a key and its modifiers" or "Hold the buttons, then let go"
 		end
 		local now = settings()
 		if not now then return "Not reported" end
@@ -152,7 +159,7 @@ local function note(key, what)
 end
 
 local BUTTON_ROWS = {
-	{ "talk", "Talk button", "Hold to talk to the conversation the buttons held pick; tap to open the Companion window. A controller button, a key or a mouse button: press the row, then it." },
+	{ "talk", "Talk button", "Hold to talk to the conversation the buttons held pick; tap to open the Companion window. A controller button, a key (with Shift, Ctrl or Alt if you like) or a mouse button: press the row, then it." },
 	{ "l1", "L1 conversation", "Held with the talk button, talks to L1. Press the row, then hold the buttons and let go." },
 	{ "l2", "L2 conversation", "Held with the talk button, talks to L2." },
 	{ "r1", "R1 conversation", "Held with the talk button, talks to R1." },

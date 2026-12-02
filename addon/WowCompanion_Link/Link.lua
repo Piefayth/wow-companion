@@ -147,6 +147,25 @@ function handlers.heard()
 	return "heard"
 end
 
+-- The talk button's names as WoW binds a key: a key held with modifiers
+-- ("LCTRL+P") is "CTRL-P", its modifiers in WoW's order (either side's Ctrl
+-- presses it, as in Key Bindings); one button is its own name.
+local MODIFIER = { LALT = "ALT", RALT = "ALT", LCTRL = "CTRL", RCTRL = "CTRL", LSHIFT = "SHIFT", RSHIFT = "SHIFT" }
+local function binding(names)
+	local held, key = {}, nil
+	for name in tostring(names):gmatch("[^+]+") do
+		if MODIFIER[name] then held[MODIFIER[name]] = true else key = name end
+	end
+	-- modifiers alone: the last of them is the key
+	if not key then return (tostring(names):match("([^+]+)$")) end
+	local out = {}
+	for _, m in ipairs({ "ALT", "CTRL", "SHIFT" }) do
+		if held[m] then out[#out + 1] = m end
+	end
+	out[#out + 1] = key
+	return table.concat(out, "-")
+end
+
 -- WoW's binding of the talk button, written from the companion's settings.talk
 -- (out of combat): the button the companion reports, and no other, clicks ours.
 -- A key that holds ours and is no longer the talk button is cleared. A talk
@@ -185,7 +204,7 @@ function handlers.status(inbox)
 	if inbox.mic ~= nil then mic = inbox.mic and true or false end
 	lastStatus = inbox
 	local talk = type(inbox.settings) == "table" and inbox.settings.talk
-	if talk then WC.AfterCombat(function() writeTalkBinding(talk) end) end
+	if talk then WC.AfterCombat(function() writeTalkBinding(binding(talk)) end) end
 	WC.Send("COMPANION_STATUS", inbox)
 	return "status: mic " .. tostring(mic)
 end
@@ -438,9 +457,13 @@ WC.Link = {
 	say = say,
 	Slots = function() return nextSlot - 1, slotCount end,
 	Audit = audit,
-	-- the talk button by WoW's name, for prompts that name it, or nil while the
-	-- companion has reported none
-	TalkKey = function() return type(lastStatus.settings) == "table" and lastStatus.settings.talk or nil end,
+	-- the talk button as WoW binds it ("PADSOCIAL", "CTRL-P"), for prompts that
+	-- name it, or nil while the companion has reported none
+	TalkKey = function()
+		local talk = type(lastStatus.settings) == "table" and lastStatus.settings.talk
+		return talk and binding(talk) or nil
+	end,
+	Binding = binding,
 	Settings = function() return type(lastStatus.settings) == "table" and lastStatus.settings or nil end,
 	Status = function() return lastStatus end,
 	-- false while the companion has no microphone (handlers.status)

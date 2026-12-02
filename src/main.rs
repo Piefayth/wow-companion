@@ -416,11 +416,26 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                 let (addons, session) = (addons.clone(), find_session(""));
                 thread::spawn(move || watch_for_looks(&addons, &session));
             }
-            // Cancel and Send now in the window, and the settings page: the game's
-            // commands, read off the data strip
+            // A typed request (the Chat tab's box, a compaction, a `tell`): a job in
+            // its conversation, run from here as a heard clip's words are (`request`)
+            let begin = {
+                let (addons, find_session, courier) = (addons.clone(), find_session.clone(), courier.clone());
+                move |slot: &str, from: agent::Sender, text: String| {
+                    println!("typed ({}, {}): {text}", from.name(), if slot.is_empty() { "main" } else { slot });
+                    let job = jobs::create(slot, from, &text, jobs::State::Queued);
+                    let (addons, slot, session, courier) = (addons.clone(), slot.to_string(), find_session(slot), courier.clone());
+                    let in_flight = InFlight::start();
+                    thread::spawn(move || {
+                        let _in_flight = in_flight;
+                        request(&addons, &slot, from, text, job, &session, &courier, false);
+                    });
+                }
+            };
+            // Cancel and Send now in the window, the request box and the settings
+            // page: the game's commands, read off the data strip
             {
-                let (addons, find_session) = (addons.clone(), find_session.clone());
-                thread::spawn(move || watch_commands(&addons, move |slot: &str| find_session(slot)));
+                let (addons, find_session, begin) = (addons.clone(), find_session.clone(), begin.clone());
+                thread::spawn(move || watch_commands(&addons, move |slot: &str| find_session(slot), begin));
             }
             // the bells of the sets no session uses, emptied (docs/proposals/reliable-channel.md)
             {
@@ -429,7 +444,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
             }
             // an idle conversation compacts now, not inside the player's next request
             {
-                let slots = Arc::clone(&slots);
+                let (slots, begin) = (Arc::clone(&slots), begin.clone());
                 thread::spawn(move || loop {
                     thread::sleep(Duration::from_secs(60));
                     let sessions: Vec<_> = slots.lock().unwrap().iter().map(|(slot, session)| (slot.clone(), Arc::clone(session))).collect();
@@ -437,22 +452,18 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                         // held: a request of its own is under way
                         let due = session.try_lock().map(|session| session.idle_compaction_due()).unwrap_or(false);
                         if due && !jobs::busy(&slot) {
-                            let name = if slot.is_empty() { "main" } else { slot.as_str() };
-                            if let Err(err) = tell(agent::Sender::Companion, name, agent::COMPACT) {
-                                eprintln!("  idle compaction [{name}]: {err}");
-                            }
+                            begin(&slot, agent::Sender::Companion, agent::COMPACT.to_string());
                         }
                     }
                 });
             }
             // other processes' asks to read the game (an agent's `strip --chat`)
             strip::serve_asks(&addons);
-        // Typed requests (`wow-companion tell <slot> <text>`, a strip's follow-up): a
-        // file per request in %LOCALAPPDATA%\wow-companion\typed, its sender, slot and
-        // words: a request to that conversation's agent (the spoken shortcuts are
-        // for speech only).
+        // Typed requests from other processes (`wow-companion tell <slot> <text>`, a
+        // strip's follow-up, a scan): a file per request in
+        // %LOCALAPPDATA%\wow-companion\typed, its sender, slot and words, begun here
+        // (the spoken shortcuts are for speech only).
         {
-            let (addons, find_session, courier) = (addons.clone(), find_session.clone(), courier.clone());
             thread::spawn(move || loop {
                 thread::sleep(Duration::from_secs(2));
                 let Some(dir) = typed_dir() else { continue };
@@ -464,14 +475,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                         continue;
                     }
                     let Some((from, slot, text)) = typed_request(&text) else { continue };
-                    println!("typed ({}, {}): {text}", from.name(), if slot.is_empty() { "main" } else { &slot });
-                    let job = jobs::create(&slot, from, &text, jobs::State::Queued);
-                    let (addons, session, courier) = (addons.clone(), find_session(&slot), courier.clone());
-                    let in_flight = InFlight::start();
-                    thread::spawn(move || {
-                        let _in_flight = in_flight;
-                        request(&addons, &slot, from, text, job, &session, &courier, false);
-                    });
+                    begin(&slot, from, text);
                 }
             });
         }

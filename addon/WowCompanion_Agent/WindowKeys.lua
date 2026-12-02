@@ -12,7 +12,8 @@
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
 -- their release, and only when no other button (minus too) was down in the hold.
 -- With the keyboard and mouse (WC.Mouse()) none of this is drawn: the tabs, the
--- views and the rows are clicked, the chat scrolled with the wheel.
+-- views and the rows are clicked, the chat scrolled with the wheel, the menu
+-- opened with a right click (WC.Window.Menu).
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local keys = CreateFrame("Frame")
@@ -103,6 +104,15 @@ pagePress("WCWindowTriangle", function(pad)
 	local list = pad.menu and pad.menu()
 	if list and #list > 0 then WC.ConvMenu.Show(list, page(window())) end
 end)
+-- The menu of the page in view, as triangle opens it: the Chat tab's (ConvMenu.lua)
+-- or the page's own. The mouse's way in: a right click on what it acts on (the
+-- chat, a conversation, a list's row, Style.lua).
+function WC.Window.Menu()
+	local w = window()
+	if not w or InCombatLockdown() then return end
+	if (w.currentTab or 1) == 1 then return _G[WC.ConvMenu.BUTTON]:Click() end
+	_G.WCWindowTriangle:Click()
+end
 
 local function scrollKey(name, dir)
 	local b = CreateFrame("Button", name, UIParent)
