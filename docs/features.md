@@ -41,7 +41,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Auction data from Blizzard
 
-- **Blizzard API fetch** (SHIPS, opt-in). With your own develop.battle.net client entered in setup, the companion runs `tools/auctions.py` every 15 minutes while it runs: network to Blizzard, needs Python, data deleted after 30 days. The secret is stored in `%LOCALAPPDATA%\wow-companion\blizzard.toml`.
+- **Blizzard API fetch** (SHIPS, opt-in). With your own develop.battle.net client entered in setup, the watcher (Start) runs `tools/auctions.py` every 5 minutes, game open or not, fetching each house once its snapshot is 15 minutes old: network to Blizzard, needs Python, data deleted after 30 days. The secret is stored in `%LOCALAPPDATA%\wow-companion\blizzard.toml`.
 - **Sales on tooltips** (SHIPS). Units bought in the last day and their median price; `auctions.py` writes `Sales.lua` into the game's AddOns folder.
 
 ## Bags and items
@@ -104,12 +104,12 @@ Simple Controller suite (Bars, Wheels, Keyboard, Bags, Spin, Interact, QuickCast
 - **YouTube overlay** (`video`, `src/video.rs`): in the exe; no shipped addon opens it.
 - **Shipped dev tooling in game**: Perf profiler (always on, spikes saved to `WowCompanionDB`), TaintAudit, FocusLog. Shipped tools: `perf.py`, `taint_audit.py`, `audit.py`, `luacheck/luaglobals/luarules`, `paper.py`, `test_plan_route.py`. 
 
-## Worth a decision
+## Decisions before shipping (the player, 2026-12-02)
 
-1. **Agent has unrestricted PC access** and can rewrite the companion itself (`--dangerously-skip-permissions`, cwd is the release). A friend should agree to this explicitly.
-2. **Harvest records play by default, even in dictation-only installs** (Loot requires it, `src/install.rs` `needs_agent`), including your map path; kept forever on the PC, unbounded in the game save.
-3. **Standing scan errand is this player's study**: four fixed daily slots "for the trading fund's day-night study (L2's journal)" (`Remind.lua`), on every character, with no setting to turn it off.
-4. **"Conversation tab looks" button on the settings page** is a design trial (`ConvTrial.lua`, docs/looks.md) shipping to players.
-5. **Claude usage**: Opus by default, up to 4 x 60 turns a request, and idle compactions that spend usage while nobody is talking.
+1. **Agent has unrestricted PC access** and can rewrite the companion itself (`--dangerously-skip-permissions`, cwd is the release). Decided: the friend agrees; a permission design is a later task.
+2. **Harvest records play by default, even in dictation-only installs** (Loot requires it), including the map path; kept forever on the PC, unbounded in the game save. Decided: as is.
+3. **Standing scan errand** (`Remind.lua`, four fixed daily slots for L2's day-night study). Decided: does not ship; being removed (Blizzard's hourly data covers the study).
+4. **"Conversation tab looks" button** (`ConvTrial.lua`). Decided: does not ship; goes when the tab look is picked.
+5. **Claude usage**: Opus by default, up to 4 x 60 turns a request, idle compactions. Decided: the player warns the friend (smaller plan).
 
-Also: Perf and FocusLog run for everyone; the trading rules cite `player/findings.md`, which a friend lacks; `integrations/WowCompanion_Buffs.md` and `Fonts.md` ship without their addons.
+Also decided: Perf stays (the agents measure their Lua with it, `agent/code.md`); FocusLog becomes developer-only; each of our own addons carries its agent note in its own folder, so the Buffs and Fonts notes no longer ship without their addons (`integrations/` keeps other people's addons only). The trading rules' `player/findings.md` is fine: a friend's agents start it from his own play.
