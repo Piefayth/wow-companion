@@ -24,13 +24,17 @@ local function glyphAlpha() return WC.Mouse() and 0 or bound and 1 or DIM end
 
 local function window() return WC.Companion.window() end
 
+-- the conversation dir (1 or -1) on from the one in view, round the ends: the
+-- d-pad's, and Tab's in the request box (Window.lua)
+function WC.Window.StepConversation(dir)
+	local list, view = WC.Conversations.list, WowCompanion_ViewSlot()
+	for i, slot in ipairs(list) do
+		if slot == view then return WowCompanion_SetConversation(list[(i - 1 + dir) % #list + 1]) end
+	end
+end
+
 local chat = { pad = {
-	step = function(dir)
-		local list, view = WC.Conversations.list, WowCompanion_ViewSlot()
-		for i, slot in ipairs(list) do
-			if slot == view then return WowCompanion_SetConversation(list[(i - 1 + dir) % #list + 1]) end
-		end
-	end,
+	step = WC.Window.StepConversation,
 	scroll = function(pixels)
 		local s = window().messages.scroll
 		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))

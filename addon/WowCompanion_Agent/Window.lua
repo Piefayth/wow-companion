@@ -295,7 +295,9 @@ local function buildTabs(frame, messages)
 	local box = CreateFrame("EditBox", "WowCompanionAskBox", askWell)
 	box:SetPoint("TOPLEFT", INSET + 6, -INSET)
 	box:SetPoint("BOTTOMRIGHT", -(INSET + 6), INSET)
+	-- the typed line in the bronze of a control's value, not the chat font's white
 	box:SetFontObject(ChatFontNormal)
+	box:SetTextColor(unpack(WC.Style.BRONZE))
 	box:SetAutoFocus(false)
 	box:SetHistoryLines(32)
 	local hint = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -305,7 +307,7 @@ local function buildTabs(frame, messages)
 	hint:SetWordWrap(false)
 	hint:SetTextColor(unpack(WC.Style.DIM))
 	local function paintHint()
-		hint:SetText(("Ask %s: type, then Enter"):format(WC.Conversations.Label(WowCompanion_ViewSlot())))
+		hint:SetText(("Ask %s: type, then Enter (Tab: another conversation)"):format(WC.Conversations.Label(WowCompanion_ViewSlot())))
 		hint:SetShown(box:GetText() == "" and not box:HasFocus())
 	end
 	box:SetScript("OnEditFocusGained", paintHint)
@@ -314,6 +316,10 @@ local function buildTabs(frame, messages)
 	box:SetScript("OnShow", paintHint)
 	hooksecurefunc("WowCompanion_SetConversation", paintHint)
 	box:SetScript("OnEscapePressed", box.ClearFocus)
+	-- Tab and Shift+Tab pick the conversation the line goes to, as Tab in
+	-- Blizzard's chat box cycles who a line goes to: the box has the keyboard,
+	-- so no key is taken from play
+	box:SetScript("OnTabPressed", function() WC.Window.StepConversation(IsShiftKeyDown() and -1 or 1) end)
 	box:SetScript("OnEnterPressed", function(self)
 		local text = strtrim(self:GetText())
 		self:ClearFocus()
@@ -735,6 +741,8 @@ end
 
 WC.Window = WC.Window or {}
 WC.Window.buildLog = buildLog
+-- our art on a template's NineSlice (the window's wells' borders)
+WC.Window.Dress = dress
 -- the middle of the strip under the wells, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2
 -- the chat well's left edge, the outside of its border

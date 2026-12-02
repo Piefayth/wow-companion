@@ -478,48 +478,26 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		local function glyph(key) return WowCompanion_Glyph(key) end
 		local parts = {}
 		if mouse then
-			-- the legend's three, clicked: from the right, Menu, Cancel newest, the offer
-			if not window.mouseBar then
-				local function button(label, fn)
-					local b = WC.Style.Button(window)
-					b:SetLabel(label)
-					b:SetHeight(20)
-					b:SetFrameLevel(window:GetFrameLevel() + 5)
-					b:SetScript("OnClick", fn)
-					return b
-				end
-				window.mouseBar = {
-					menu = button("Menu", function()
-						if WC.ConvMenu.Open() then WC.ConvMenu.Close() else _G[WC.ConvMenu.BUTTON]:Click() end
-					end),
-					cancel = button("Cancel newest", function() cancel(newest()) end),
-				}
+			-- with the mouse, Cancel newest is a button in the foot, the offer
+			-- left of it (the menu is a right click, WC.Window.Menu)
+			if not window.cancelButton then
+				local b = WC.Style.Button(window)
+				b:SetLabel("Cancel newest")
+				b:SetHeight(20)
+				b:SetFrameLevel(window:GetFrameLevel() + 5)
+				b:SetPoint("RIGHT", window, "BOTTOMRIGHT", -26, WC.Window.FOOT_MID)
+				b:SetScript("OnClick", function() cancel(newest()) end)
+				window.cancelButton = b
+				-- the offer alone: an anchor where the button would stand
+				window.cancelEdge = CreateFrame("Frame", nil, window)
+				window.cancelEdge:SetSize(1, 1)
+				window.cancelEdge:SetPoint("RIGHT", window, "BOTTOMRIGHT", -18, WC.Window.FOOT_MID)
 			end
-			local bar = window.mouseBar
-			local right
-			for _, part in ipairs({ { bar.menu, focused }, { bar.cancel, focused and newest() ~= nil } }) do
-				local b, shown = part[1], part[2]
-				b:SetShown(shown)
-				if shown then
-					b:ClearAllPoints()
-					if right then b:SetPoint("RIGHT", right, "LEFT", -8, 0)
-					else b:SetPoint("RIGHT", window, "BOTTOMRIGHT", -26, WC.Window.FOOT_MID) end
-					right = b
-				end
-			end
-			if not right then
-				-- the offer alone: an anchor where the others would stand
-				bar.edge = bar.edge or CreateFrame("Frame", nil, window)
-				bar.edge:SetSize(1, 1)
-				bar.edge:SetPoint("RIGHT", window, "BOTTOMRIGHT", -18, WC.Window.FOOT_MID)
-				right = bar.edge
-			end
-			WC.Offer.Place(window, offered and right or nil)
+			local shown = focused and newest() ~= nil
+			window.cancelButton:SetShown(shown)
+			WC.Offer.Place(window, offered and (shown and window.cancelButton or window.cancelEdge) or nil)
 		else
-			if window.mouseBar then
-				window.mouseBar.menu:Hide()
-				window.mouseBar.cancel:Hide()
-			end
+			if window.cancelButton then window.cancelButton:Hide() end
 			WC.Offer.Place(window, nil)
 		end
 		if not mouse and anyTab and not menuOpen and offered then parts[#parts + 1] = glyph("PADLSTICK") .. " " .. offered end
