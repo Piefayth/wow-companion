@@ -52,12 +52,13 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (19)
+## Tools (20)
 
 - tools/auctions.py
 - tools/audit.py
 - tools/chatshot.py
 - tools/combatlog.py
+- tools/crafts.py
 - tools/farm.py
 - tools/game.py
 - tools/gamedata.py
