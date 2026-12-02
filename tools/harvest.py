@@ -18,6 +18,10 @@
                                           (id: a map or a quest)
     python -I tools/harvest.py taxis [id]     the flight masters on each map (id: a map or a node)
     python -I tools/harvest.py pois [id]      the points of interest on each map (id: a map or a POI)
+    python -I tools/harvest.py respawns [npc] each kill and the creatures of its ID first seen after
+                                          it, nearer and nearer its spot, with the seconds between
+    python -I tools/harvest.py recipes [character]  the recipes each character knows per
+                                          profession, its rank, and when each cooldown is ready
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there. IDs only: the journal holds no names (docs/research/data-harvest/plan.md).
@@ -38,6 +42,7 @@ objective asks for is in the quest data the cache reader will bring (stage 4); u
 quest item's rate here is over every corpse, and reads low.
 """
 import collections
+import glob
 import math
 import os
 import re
@@ -46,18 +51,20 @@ import time
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
 import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 3
+SCHEMA = 4
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
     "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"],
     "container": ["id", "copper", "items", "mixed"],
     "at": ["map", "x", "y", "as"],
-    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y"],
+    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"],
+    "back": ["k", "npc"],
     "dialog": ["what", "source", "map", "x", "y"],
     "quest": ["open"],
     "vendor": ["npc", "map", "x", "y", "hid", "rows"],
@@ -67,6 +74,7 @@ FIELDS = {
     "questline": ["map", "rows"],
     "taxi": ["map", "rows"],
     "poi": ["map", "rows"],
+    "recipes": ["line", "rank", "filtered", "rows"],
 }
 # a list's row values, as Model.lua's ROWS
 ROWS = {
@@ -75,18 +83,21 @@ ROWS = {
     "questline": ["quest", "line", "x", "y"],
     "taxi": ["node", "x", "y", "faction", "known"],
     "poi": ["poi", "x", "y", "texture", "faction", "link"],
+    "recipes": ["spell", "ready"],
 }
 # An older schema's fields where they differ from FIELDS: the chunks copied off the save are
 # kept forever, and each chunk is read by the schema its session header names (none: 1). A
 # kind no longer written (schema 1's "can", the m5 measurement's) reads as its kind alone.
+UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 BEFORE = {
     1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
         "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"]},
-    2: {"vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"]},
+    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"]},
+    3: {"unit": UNIT3},
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known"}
+FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead"}
 TABLES = {"items", "currencies"}  # {id: n}, empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
@@ -411,6 +422,9 @@ def print_measure(recs):
         print("m%d %s: %d read, %d holding any" % (m, what, total["m%d.calls" % m], total["m%d.some" % m]))
         if m == 17:
             print("      looks at a map said to show none: %d" % total["m17.unshown"])
+    print("m19 ClosestUnitPosition at a sighting out of a fight: %d asked (%d in a fight, not asked), %d gave a place"
+          " (%d hidden), %d placed on the map" % (total["m19.calls"], total["m19.fight"], total["m19.some"],
+                                                  total["m19.x!"], total["m19.placed"]))
     print("read sites (reads, hidden by the game):")
     # a measurement's counts are "mNN.<...>", answered ones' too in older chunks
     for key in sorted(k for k in total if not k.endswith("!") and not re.match(r"m\d+\.", k)):
@@ -642,6 +656,141 @@ def print_pois(recs, only=None):
         ", %s %s" % (name, r[name]) for name in ("texture", "faction", "link") if r[name] is not None))
 
 
+def respawns(recs):
+    """Each kill of a creature and what was seen after it: {npc: [kill]}, a kill
+    {"at", "map", "x", "y", "back", "seen"}. `back`: seconds until the killed GUID itself was
+    seen alive again (a "back" line), None if never. `seen`: the creatures of the same ID seen
+    for the first time after the death (a first nameplate, not dead) on the same map in the
+    same session, each nearer the death's spot than every one seen before it, as (seconds,
+    x, y, own): own when the place is the creature's (m19's nearest of its ID) rather than the
+    player's when its plate showed. A nameplate is recorded once per creature a session, so a
+    plate after the death is a creature not plated before it; a session is from a login or
+    reload, or Record turned on, to the next (the game forgets which plates it showed)."""
+    out, kills, plates, back = defaultdict(list), [], defaultdict(list), {}
+    session = 0
+    for rec in recs:
+        kind = rec["kind"]
+        if kind == "session" and rec.get("start") != "chunk":
+            session += 1
+        elif kind == "kill" and rec["at"] is not None:
+            kills.append((session, rec))
+        elif kind == "back":
+            back.setdefault(rec["k"], rec["at"])
+        elif kind == "unit" and rec["via"] == "plate" and rec.get("dead") is not True and rec["at"] is not None:
+            own = rec.get("cx") is not None
+            x, y = (rec["cx"], rec["cy"]) if own else (rec["x"], rec["y"])
+            if x is not None:
+                plates[(session, rec["npc"], rec["map"])].append((rec["at"], x, y, own))
+    for session, kill in kills:
+        k = {"at": kill["at"], "map": kill["map"], "x": kill["x"], "y": kill["y"], "seen": [],
+             "back": back[kill["k"]] - kill["at"] if kill["k"] in back else None}
+        if kill["x"] is not None:
+            nearest = None
+            for at, x, y, own in plates[(session, kill["npc"], kill["map"])]:
+                d = math.hypot(x - kill["x"], y - kill["y"])
+                if at > kill["at"] and (nearest is None or d < nearest):
+                    nearest = d
+                    k["seen"].append((at - kill["at"], x, y, own))
+        out[kill["npc"]].append(k)
+    return dict(out)
+
+
+def span(seconds):
+    m, s = divmod(int(seconds), 60)
+    return "%dh%02dm" % divmod(m, 60) if m >= 60 else "%dm%02ds" % (m, s)
+
+
+def print_respawns(recs, only=None):
+    found = {npc: ks for npc, ks in respawns(recs).items() if only in (None, npc)}
+    size = map_yards() if found else {}
+
+    def off(k, x, y):
+        w, h = size.get(k["map"], (None, None))
+        if w:
+            return "%.0f yd" % math.hypot((x - k["x"]) * w / 1000, (y - k["y"]) * h / 1000)
+        return "%.1f thousandths" % math.hypot(x - k["x"], y - k["y"])
+
+    if found:
+        print("each kill: where the player stood, then each creature of its ID first seen after it nearer than the"
+              " last, how long after and how far off (where the player stood when its plate showed, unless"
+              " its own place, m19)")
+    for npc, ks in sorted(found.items(), key=lambda e: (-len(e[1]), e[0])):
+        backs = sorted(k["back"] for k in ks if k["back"] is not None)
+        print("npc %d: %d kills, %d with a new one seen after; its own GUID alive again: %s" % (
+            npc, len(ks), sum(bool(k["seen"]) for k in ks), ", ".join(span(b) for b in backs) or "never"))
+        for k in ks:
+            seen = "; ".join("%s later %s off%s" % (span(s), off(k, x, y), " (its own place)" if own else "")
+                             for s, x, y, own in k["seen"]) or "none seen after"
+            print("    %s map %s %s: %s" % (time.strftime("%m-%d %H:%M:%S", time.localtime(k["at"])), k["map"], spot(k["x"], k["y"]), seen))
+    if not found:
+        print("no kill recorded yet" + ("" if only is None else " of %d" % only))
+
+
+def characters():
+    """{character ID: its folder name, "First-Last"}: each character's own Harvest save
+    (WTF\\Account\\<account>\\<realm>\\<character>\\SavedVariables\\Harvest.lua) holds the
+    random ID the journal's session headers name it by."""
+    out = {}
+    for path in glob.glob(os.path.join(game.client() or "", "WTF", "Account", "*", "*", "*", "SavedVariables", "Harvest.lua")):
+        text = open(path, encoding="utf-8").read()
+        at = text.find("HarvestCharacterDB = {")
+        if at >= 0:
+            ident = market.lua_table(text, text.index("{", at)).get("id")
+            if ident:
+                out[ident] = os.path.basename(os.path.dirname(os.path.dirname(path)))
+    return out
+
+
+def recipes(recs):
+    """What each character knows, by the character ID of the session each record is in:
+    {character: {line: {"rank", "at", "spells": {spell: {"ready", "at"}}}}}. A list with no
+    filter on replaces the profession's; any other only adds and updates, since what it
+    lacks proves nothing. `ready` is when the recipe could next be made, as of `at`; None
+    when it could be then (or has no cooldown)."""
+    out, who = defaultdict(dict), None
+    for rec in recs:
+        if rec["kind"] == "session":
+            who = rec.get("character")
+        elif rec["kind"] == "recipes" and who:
+            known = out[who].get(rec["line"])
+            spells = {} if rec["filtered"] is False or not known else known["spells"]
+            for row in rec["rows"]:
+                spells[row["spell"]] = {"ready": row["ready"], "at": rec["at"]}
+            out[who][rec["line"]] = {"rank": rec["rank"], "at": rec["at"], "spells": spells}
+    return dict(out)
+
+
+def print_recipes(recs, who=None):
+    names = characters()
+    want = who and who.replace(" ", "-").lower()
+    # a character asked for by its whole name or its first
+    known = {c: lines for c, lines in recipes(recs).items()
+             if want is None or want in (names.get(c, "").lower(), names.get(c, "").lower().split("-")[0])}
+    if not known:
+        print("no profession window recorded yet" + ("" if who is None else " for %s" % who))
+        return
+    import gamedata
+    cooldowns = gamedata.cooldowns()
+    now = time.time()
+    for c, lines in sorted(known.items(), key=lambda e: names.get(e[0], e[0])):
+        print("%s (character %s):" % (names.get(c, "a character with no save here"), c))
+        for line, p in sorted(lines.items()):
+            print("    skill line %d, rank %s (seen %s): %d recipes known: %s" % (
+                line, p["rank"], when(p["at"]), len(p["spells"]), " ".join(str(s) for s in sorted(p["spells"]))))
+            for spell, r in sorted(p["spells"].items()):
+                cd = cooldowns.get(str(spell))
+                if r["ready"] is None and not cd:
+                    continue
+                every = " (cooldown %s%s)" % (gamedata.hours(cd[0]), ", shared: " + cd[1] if cd[1] else "") if cd else ""
+                if r["ready"] is None:
+                    state = "ready when seen, %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(r["at"]))
+                elif r["ready"] <= now:
+                    state = "ready since %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ready"]))
+                else:
+                    state = "ready at %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ready"]))
+                print("        spell %d%s: %s" % (spell, every, state))
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
     db, chunks = journal()
@@ -649,9 +798,12 @@ def main():
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")
         return
     recs = records(chunks)
+    if what == "recipes":
+        print_recipes(recs, " ".join(sys.argv[2:]) or None)
+        return
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None
     readers = {"vendors": print_vendors, "stock": print_stock, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
-               "questgivers": print_questgivers, "taxis": print_taxis, "pois": print_pois}
+               "questgivers": print_questgivers, "taxis": print_taxis, "pois": print_pois, "respawns": print_respawns}
     if what in readers:
         readers[what](recs, only)
         return

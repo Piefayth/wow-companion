@@ -6,9 +6,11 @@ every login, as /combatlog does.
 
     python -I tools/combatlog.py creature <id|name>   one creature: health, kills, spells
     python -I tools/combatlog.py status               the files, what is read, what is kept
+    python -I tools/combatlog.py read                 only the reading, silent unless it fails
 
-Nothing runs it on a clock: each command first reads what the game wrote since the last
-read, from a byte offset per file, whole lines only.
+Each command first reads what the game wrote since the last read, from a byte offset per
+file, whole lines only. The watcher (`wow-companion start`, src/combatlog.rs) runs `read`
+every 5 minutes while the game runs, and once after it closes.
 
 Files: %WoW%\\_forever_\\Logs\\WoWCombatLog*.txt, only read, never changed or deleted: they
 are the player's (`status` gives their sizes, so the player knows when to clear them). What
@@ -239,10 +241,14 @@ def describe(npc, c):
 
 
 def main(args):
-    if not args or args[0] not in ("creature", "status") or (args[0] == "creature" and len(args) < 2):
+    if not args or args[0] not in ("creature", "status", "read") or (args[0] == "creature" and len(args) < 2):
         sys.exit(__doc__)
     state, done = read()
-    if args[0] == "status":
+    if args[0] == "read":
+        for name, what in done.items():
+            if what != "read":
+                sys.exit(f"{name}: {what}")
+    elif args[0] == "status":
         print(f"{folder()}: {len(done)} combat log files")
         for name, what in done.items():
             e = state["files"].get(name)

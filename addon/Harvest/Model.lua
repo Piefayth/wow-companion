@@ -98,11 +98,14 @@ function M.Unasked(m)
 end
 
 -- A creature seen alive is on a new life, even under a GUID already recorded; a
--- pickpocket is taken from the living, so its mark stays until the kill.
+-- pickpocket is taken from the living, so its mark stays until the kill. A GUID killed
+-- and then seen alive says so ("back", with its kill's k): whether a creature comes back
+-- under its old GUID is what that answers (plan.md, m3).
 function M.Alive(m, guid)
 	local l = m.store.lives[guid]
 	if not l then return end
 	local picked = l.w and l.w.pick
+	if l.k then m.emit({ kind = "back", k = l.k, npc = l.npc }) end
 	over(m, guid, "alive")
 	if picked then m.store.lives[guid] = { t = l.t, w = { pick = true } } end
 end
@@ -242,7 +245,8 @@ M.FIELDS = {
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" },
 	container = { "id", "copper", "items", "mixed" },
 	at = { "map", "x", "y", "as" },
-	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y" },
+	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd" },
+	back = { "k", "npc" },
 	dialog = { "what", "source", "map", "x", "y" },
 	quest = { "open" },
 	vendor = { "npc", "map", "x", "y", "hid", "rows" },
@@ -252,6 +256,7 @@ M.FIELDS = {
 	questline = { "map", "rows" },
 	taxi = { "map", "rows" },
 	poi = { "map", "rows" },
+	recipes = { "line", "rank", "filtered", "rows" },
 }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
@@ -259,6 +264,7 @@ M.ROWS = {
 	questline = { "quest", "line", "x", "y" },
 	taxi = { "node", "x", "y", "faction", "known" },
 	poi = { "poi", "x", "y", "texture", "faction", "link" },
+	recipes = { "spell", "ready" },
 }
 local SOURCE = { npc = "n", object = "o", item = "i" }
 

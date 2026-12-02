@@ -177,7 +177,7 @@ where Classic says 25%) [M].
 | Reputation per kill | harvest | reputation line right after a `PARTY_KILL`, with the raw amount and the player's race and buffs left to the pipeline |
 | XP per kill | harvest | XP line after the kill, with level difference, rested state and the **XP preset** |
 | Respawn time | harvest, bounded | only "died at T, next seen alive at T2" in one session and layer: an upper bound. No spawn time in the GUID [C] |
-| Patrol path, exact spawn point | **impossible** | no unit position API; a sniff has them, an addon cannot |
+| Patrol path, exact spawn point | **impossible** | no unit position API (`ClosestUnitPosition` gives the nearest creature of an ID, out of a fight: m19); a sniff has them, an addon cannot |
 | Outfit, sounds, model, "same model as" | not needed | cosmetic; and the client has no display row for most creatures (189 `Creature` rows) |
 | Quotes (say, yell) | not needed now | `CHAT_MSG_MONSTER_*`; low value, privacy scrub needed |
 

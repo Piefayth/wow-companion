@@ -1,8 +1,11 @@
 -- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live },
 -- account wide. A chunk is plain lines (Model.lua's Line), the first a session header,
 -- the last the chunk's counts; it closes after 15 minutes or at logout and is then never
--- changed. `install` is a random ID made at first run, the only identity anywhere;
--- `live` is the model's memory of GUIDs across reloads, which stays on this PC.
+-- changed. `install` is a random ID made at first run, and HarvestCharacterDB.id one
+-- made at a character's first login (per character), named in every session header as
+-- `character`: the only identities anywhere; the PC finds a character's by the folder
+-- its save is in. `live` is the model's memory of GUIDs across reloads, which stays on
+-- this PC.
 --
 -- H.Write(rec) is the one way in: the record's line joins the open chunk while
 -- recording is on, and every subscriber (H.On) is handed the record either way,
@@ -10,7 +13,9 @@
 local H = Harvest
 local M = H.Model
 
-local SCHEMA = 3 -- Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line; 3 vendor's filtered
+-- Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line; 3 vendor's
+-- filtered; 4 unit's dead, cx, cy, cd, and the back and recipes lines
+local SCHEMA = 4
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}
@@ -39,7 +44,7 @@ local function session()
 	local prof = {}
 	H.Professions(function(line, rank) prof[line] = rank end)
 	local rec = {
-		kind = "session", start = why, schema = SCHEMA, addon = H.VERSION, install = HarvestDB.install,
+		kind = "session", start = why, schema = SCHEMA, addon = H.VERSION, install = HarvestDB.install, character = HarvestCharacterDB.id,
 		time = GetServerTime(), build = version .. "." .. build, locale = GetLocale(),
 		faction = UnitFactionGroup("player"), race = H.Read("session.race", race), class = H.Read("session.class", class),
 		level = UnitLevel("player"), prof = prof, harvest = H.HarvestRank(),
@@ -118,6 +123,8 @@ frame:SetScript("OnEvent", function(_, event, a)
 		d.chunks = d.chunks or {}
 		d.live = d.live or {}
 		if d.on == nil then d.on = true end
+		HarvestCharacterDB = HarvestCharacterDB or {}
+		HarvestCharacterDB.id = HarvestCharacterDB.id or id()
 		H.model = M.new(d.live, H.Write)
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		if why then return end

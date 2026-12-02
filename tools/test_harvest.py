@@ -22,6 +22,7 @@ After each random schedule, these must hold:
   5. a kill's own window carries its k and leaves it lootable; a record never carries a GUID
   6. every record's line reads back as the record (tools/harvest.py's parse_line), and the
      reader's counts are the journal's
+  7. a GUID killed and then seen alive says "back" with that kill's k, once; no other does
 And for containers that pay with no window: one record per opening, its coin its own; its
 items its own when it settled alone, none and `mixed` when several settled at once; a use
 refused, or a container that showed its loot, makes none.
@@ -98,6 +99,7 @@ class World(Lua):
         self.first = {}      # GUID of a node or container -> when the model first heard of it
         self.expect = []     # loot records owed, as (life number or None, window, source id)
         self.lives = 0
+        self.backs = []      # the k of each kill whose GUID was seen alive again
         super().__init__()
 
     def note(self, rec):
@@ -211,6 +213,8 @@ class World(Lua):
         if life and life.get("dead"):
             # it is back under its old GUID: a new life, its pickpocket mark not carried over a kill
             self.creatures[guid] = None
+            if "k" in life:
+                self.backs.append(life["k"])
         self.M.Alive(self.m, guid)
 
     def node(self):
@@ -276,6 +280,9 @@ class World(Lua):
         for r in self.out:
             if r["kind"] == "loot" and r["window"] == "kill" and r.get("k") and said.get(r["k"]) != "lootable":
                 p.append(f"5 kill {r['k']} was opened and ended {said.get(r['k'])}")
+        backs = [r["k"] for r in self.out if r["kind"] == "back"]
+        if backs != self.backs:
+            p.append(f"7 back lines for kills {backs}, owed {self.backs}")
         recs = [harvest.parse_line(r["line"]) for r in self.out]
         creatures, _, _ = harvest.facts(recs)
         kills = sum(c.kills for b in creatures.values() for c in b.values())
@@ -391,6 +398,10 @@ def fixed():
         {"kind": "poi", "map": 1440, "rows": [
             {"poi": 1171, "x": 452, "y": 551, "texture": 9, "faction": None, "link": 1450},
             {"poi": 1172, "x": 1, "y": 2, "texture": None, "faction": 469, "link": None}]},
+        {"kind": "recipes", "line": 165, "rank": 230, "filtered": False, "rows": [
+            {"spell": 2152, "ready": None}, {"spell": 19047, "ready": 1800086400}]},
+        {"kind": "recipes", "line": 185, "rank": None, "filtered": None, "rows": []},
+        {"kind": "back", "k": 12, "npc": 3242},
     ):
         given = dict(rec, rows=[{k: v for k, v in row.items() if v is not None} for row in rec["rows"]]) if "rows" in rec else rec
         line = lua.M.Line(lua.lua.table_from({k: v for k, v in given.items() if v is not None}, recursive=True), 7)
@@ -398,17 +409,55 @@ def fixed():
         back.pop("dt")
         if back != rec:
             p.append(f"6 {line!r} reads back {back}, was {rec}")
-    # each chunk is read by its header's schema: a unit line of schema 1 held health, and a
-    # can line (a kind no longer written) reads as its kind alone
+    # each chunk is read by its header's schema: a unit line of schema 1 held health, of 2 and
+    # 3 nothing past its place, and a can line (a kind no longer written) reads as its kind alone
     unit = {"via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499}
-    now = lua.M.Line(lua.table(kind="unit", **unit), 3)
+    whole = dict(unit, dead=False, cx=503, cy=497, cd=12)
+    now = lua.M.Line(lua.table(kind="unit", **whole), 3)
     old = "0 session schema=1 time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1"
+    three = "0 session schema=3 time=100\n3 unit plate 3242 12 normal 2 1413 501 499"
     carried = "0 session start=carried time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499"
-    for chunks, want in ((["0 session schema=2 time=100\n" + now], unit), ([old], dict(unit, health=None)), ([carried], dict(unit, health=None))):
+    for chunks, want in ((["0 session schema=4 time=100\n" + now], whole), ([three], unit), ([old], dict(unit, health=None)),
+                         ([carried], dict(unit, health=None))):
         recs = harvest.records(chunks)
         back = {k: v for k, v in recs[1].items() if k not in ("dt", "kind", "at")}
         if back != want or recs[1]["at"] != 103 or recs[2:] not in ([], [{"dt": 4, "kind": "can", "at": 104}]):
             p.append(f"6 {chunks} read back as {recs}")
+    # respawns: a kill pairs with the plates first shown after it in its session, each nearer
+    # than the last; a dead one, another map's, one before the kill or after a reload do not
+    # count, and the creature's own place (m19) is taken over the player's
+    chunks = ["0 session start=login schema=4 time=1000 character=c1\n"
+              "5 unit plate 3242 12 normal 2 1413 500 500 0 - - -\n"
+              "10 kill 1 3242 0 1413 500 500\n"
+              "20 unit plate 3242 12 normal 2 1413 540 500 0 - - -\n"
+              "25 unit plate 3242 12 normal 2 1413 501 500 1 - - -\n"
+              "30 unit plate 3242 12 normal 2 1414 500 500 0 - - -\n"
+              "40 unit plate 3242 12 normal 2 1413 560 500 0 - - -\n"
+              "50 unit plate 3242 12 normal 2 1413 600 600 0 505 500 40\n"
+              "60 back 1 3242",
+              "0 session start=chunk schema=4 time=1100 character=c1\n"
+              "5 unit plate 3242 12 normal 2 1413 502 500 0 - - -",
+              "0 session start=reload schema=4 time=1200 character=c1\n"
+              "5 unit plate 3242 12 normal 2 1413 500 500 0 - - -"]
+    got = harvest.respawns(harvest.records(chunks))
+    want = {3242: [{"at": 1010, "map": 1413, "x": 500, "y": 500, "back": 50,
+                    "seen": [(10, 540, 500, False), (40, 505, 500, True), (95, 502, 500, False)]}]}
+    if got != want:
+        p.append(f"respawns read {got}, want {want}")
+    # recipes: per character by its session; a list with no filter replaces, a filtered one adds
+    chunks = ["0 session schema=4 time=1000 character=c1\n"
+              "1 recipes 165 200 0 2152/-,3753/-\n"
+              "2 recipes 165 205 1 9058/1001000",
+              "0 session schema=4 time=2000 character=c2\n"
+              "1 recipes 185 75 0 2538/-",
+              "0 session schema=4 time=3000 character=c1\n"
+              "1 recipes 165 210 0 2152/-"]
+    got = harvest.recipes(harvest.records(chunks))
+    want = {"c1": {165: {"rank": 210, "at": 3001, "spells": {2152: {"ready": None, "at": 3001}}}},
+            "c2": {185: {"rank": 75, "at": 2001, "spells": {2538: {"ready": None, "at": 2001}}}}}
+    mid = harvest.recipes(harvest.records(chunks[:1]))["c1"][165]
+    if got != want or sorted(mid["spells"]) != [2152, 3753, 9058] or mid["spells"][9058]["ready"] != 1001000:
+        p.append(f"recipes read {got} (after the first chunk {mid}), want {want}")
     lo, hi = harvest.wilson(5, 10)
     if harvest.wilson(0, 0) is not None or abs(lo - 0.2366) > 1e-3 or abs(hi - 0.7634) > 1e-3:
         p.append("the Wilson interval of 5 in 10 is not 23.7-76.3%")

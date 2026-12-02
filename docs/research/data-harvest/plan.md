@@ -131,7 +131,7 @@ precision Wowhead publishes; nothing gives the unit's own position).
 | `loot` | `LOOT_READY`, else `LOOT_OPENED`; one line per source GUID | `GetLootSourceInfo`, `GetLootSlotType/Link`, `IsFishingLoot`, the cast before it | window kind (`kill`, `skin`, `herb`, `mine`, `pick`, `fish`, `open`, `item`, `disenchant`), source kind and ID, items `id:count`, copper, P, harvest rank, the item objectives open in the quest log (IDs), group size | [M] `Loot.lua:347-424`; [Q] |
 | `container` | a bag item opened that pays with no window | slot lock, coin and bag changes | item ID, items, copper, `mixed` when several opened at once | [M] `Loot.lua:426-520` |
 | `cell` | the player enters a map cell (the grid of §6.1), once per cell per session | the player's position | uiMapID, cell, time of day on the server, phase if the API names one [I] | [M] position |
-| `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction` | npc ID, level, classification, reaction, P (no health: hidden even out of a fight, m6; the combat log file has it) | [D]; [M] m6, m11 |
+| `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction` | npc ID, level, classification, reaction, P, dead or not; out of a fight, the nearest creature of that ID's own place and yards off (`ClosestUnitPosition`, m19) (no health: hidden even out of a fight, m6; the combat log file has it) | [D]; [M] m6, m11 |
 | `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `addon/Harvest/Vendors.lua`; [Q] rows arrive late |
 | `trainer` | `TRAINER_SHOW` | `GetTrainerService*`, filter state | npc ID, P, filters, per row: spell or skill line, cost, level and skill need, state (available, unavailable, known) | [M] `addon/Harvest/Trainers.lua`; [Q] known rows are wrong, so the pipeline ignores them |
 | `offer` / `accept` / `progress` / `complete` / `turnin` | the quest dialogs and log events | `GetQuestID`, `UnitGUID("questnpc")`, `C_QuestLog.GetInfo/GetQuestObjectives/GetQuestTagInfo/IsPushableQuest`, reward APIs, XP, coin and reputation deltas around the turn-in | quest ID, giver or ender kind and ID, P, level, objectives as type:target:count, each tick of progress with P, rewards and choices as IDs, coin, XP, reputation by faction ID | [D]; [Q] |
@@ -142,7 +142,8 @@ precision Wowhead publishes; nothing gives the unit's own position).
 | `questline` | a map's list of offered quests changed, out of a fight: the server asked at each change of map (`C_QuestLine.RequestQuestLinesForMap`, as Blizzard's map does), read at `QUESTLINE_UPDATE` and quest log changes | `C_QuestLine.GetAvailableQuestLines` (Blizzard's `QuestOfferDataProvider`) | uiMapID; per quest: quest ID, quest line ID, its giver's place | [D]; m16 |
 | `taxi` | a map's flight masters, at each change of map and `TAXI_NODE_STATUS_CHANGED`, when the list changed; out of a fight | `C_TaxiMap.ShouldMapShowTaxiNodes`, `GetTaxiNodesForMap` (Blizzard's `FlightPointDataProvider`) | uiMapID; per node: TaxiNodes ID, place, faction, known by this character | [D]; m17 |
 | `poi` | a map's points of interest, at each change of map and `AREA_POIS_UPDATED`, when the list changed; out of a fight | `C_AreaPoiInfo.GetAreaPOIForMap`, `GetAreaPOIInfo` (Blizzard's `AreaPOIDataProvider`) | uiMapID; per POI: AreaPOI ID, place, texture index, faction, the map it leads into | [D]; m18 |
-| `gone` / `back` | a creature of ours died; a creature of that ID is next seen alive in the same map cell, same session | the kill line and the next `unit` | npc ID, P, seconds between | bounds only, see §7 |
+| `back` | a GUID killed this session (or before a reload) seen alive again | the model's live GUIDs | the kill's k, npc ID | whether a creature comes back under its old GUID (m3); the respawn listing (`harvest.py respawns`) is read from `kill` and `unit` lines, by place: bounds only, see §7 |
+| `recipes` | a profession window of the character's own opens, and whenever what it says changes in the session | `C_TradeSkillUI.GetBaseProfessionInfo`, `GetFilteredRecipeIDs`, `GetRecipeInfo`, `GetRecipeCooldown`, the window's filters (Blizzard's `Professions.IsUsingDefaultFilters`) | skill line, rank, whether a filter was on; per learned recipe: spell ID, when it is ready if it cools; the character by the session header's random `character` ID | [D] `addon/Harvest/Recipes.lua` |
 
 Numbers, not strings, for everything the game localizes: XP and reputation from deltas, never
 from the chat line; coin from the slot type and the money change, never from text
@@ -335,7 +336,7 @@ Progress is live (the collector's records) and survives reloads because the jour
 |---|---|---|
 | Creature abilities and their timers | impossible for an addon | combat log closed [D]; the PC reads them from the log file (`tools/combatlog.py`) |
 | A creature's or node's own position, patrol paths, orientation | impossible | only the player's position exists; a vignette is the one exception |
-| A stable spawn-point identity, exact respawn time | impossible; bounds only | the GUID's spawn part is obfuscated [C]. `gone`/`back` gives an upper bound, and only for creatures with one spawn in a map cell; where several of an ID share a cell the bound is worthless and the pipeline discards it |
+| A stable spawn-point identity, exact respawn time | impossible; bounds only | the GUID's spawn part names a life, not its spawn point (m3 [M]). A kill and the creatures of its ID first seen after it (`harvest.py respawns`) give an upper bound, and only for creatures with one spawn in a map cell; where several of an ID share a cell the bound is worthless and the pipeline discards it |
 | Anything needing unit identity inside instances | hidden | [Q]; boss loot is recorded only where the loot source GUID is readable (the Looter relies on this on retail; on Forever untested) |
 | Empty corpses in a group | unknowable | group rates use opened corpses only and are published as a separate, biased-high bucket |
 | An object that is clicked and gives no loot or dialog | name only, no ID | [Q]; it reaches the store only through the object cache, by name |
@@ -407,6 +408,7 @@ restarted except new addon folders (once, at stages 2 and 7).
 | m12 | Do the cache files grow while playing or only at logout? | their sizes before and after a walk, then after a logout |
 | m13 | Which map tables hold every map's and zone's bounds, for the grid? | `tools/gamedata.py table`, and Blizzard's callers |
 | m15-m18 | Does Forever supply the map's lists beyond sight: vignettes (m15), offered quest lines (m16), flight masters (m17), area POIs (m18)? | Harvest counts each list read (`mNN.calls`) and each holding anything (`mNN.some`); `harvest.py measure` |
+| m19 | Does `ClosestUnitPosition(npcID)` give a creature's place out of a fight (secret-flagged; in a fight never asked)? | asked at each `unit` sighting out of a fight, counted (`m19.calls`, `.some`, `.placed`, `.fight`); the place against the player's and its yards say whether x and y are read the right way round; `harvest.py measure` |
 
 Measured on the PC, 2026-12-01 (build 71139):
 - **m13: `UiMapAssignment` holds the bounds.** Each row: `UiMin`/`UiMax` (the part of the map
@@ -454,6 +456,16 @@ Measured on the PC, 2026-12-01 (build 71139):
   3678593 and server 38611 zone 6539192. Whether one creature's spawn part survives a reload
   or a relog needs one named NPC's GUID logged across both in game; the journal keeps no
   GUID (only Harvest's in-session `live` table holds them).
+  **The spawn part names a life, not a spawn point** (the combat log file of 2026-12-02, 427
+  creature deaths over six hours, 3,730 creature GUIDs): no GUID died twice, and no killed
+  GUID acted again beyond auras it left running; the spawn part's low 23 bits climb through
+  the day (median 0FB4C5 among the GUIDs first met at 08h, 107B42 at 14h), a counter given at
+  spawning, and creatures spawned together share it (one camp of 1783, 1784 and 1791 all
+  ...104022, differing only in the bits above, dying over five minutes). So a death pairs
+  with its spawn's next creature by place only: `harvest.py respawns` lists, per kill, the
+  creatures of its ID first plated after it, nearer and nearer the kill's spot, and Harvest's
+  `back` line says whether a killed GUID is ever seen alive (none yet). Advanced Combat
+  Logging (the player's option) would put each creature's own position in the file.
 
 Measured in game by Harvest's own counts, 2026-12-02 (build 71139; the journal's 71 chunks
 since 2026-11-30, 68 kills, all solo in the open world; `harvest.py measure` printed them, and
