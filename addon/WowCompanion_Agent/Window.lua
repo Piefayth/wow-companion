@@ -207,14 +207,14 @@ local function buildTabs(frame, messages)
 		add("Messages", ("%d of %d %s(a reload resets it)|r"):format(taken, slots, grey))
 		local pins = WCPins and #WCPins.List() or 0
 		add("Map pins", pins == 0 and grey .. "none|r" or tostring(pins))
-		local wheels = {}
 		if WCWheel then
+			local wheels = {}
 			WCWheel.Each(function(key, wheel)
 				wheels[#wheels + 1] = (wheel.label or key) .. " " .. grey .. "(" .. #(wheel.slots or {}) .. ")|r"
 			end)
+			table.sort(wheels)
+			add("Wheels", #wheels > 0 and table.concat(wheels, ", ") or grey .. "none|r")
 		end
-		table.sort(wheels)
-		add("Wheels", #wheels > 0 and table.concat(wheels, ", ") or grey .. "none|r")
 		local modules = {}
 		for name in pairs(effectiveModules()) do modules[#modules + 1] = name end
 		table.sort(modules)

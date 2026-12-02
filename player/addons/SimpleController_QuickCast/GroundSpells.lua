@@ -1,7 +1,7 @@
 -- Spells placed on the ground (a circle to place), from the client's own data: every
 -- spell with an effect whose target is a spot on the ground (SpellEffect ImplicitTarget
 -- 87, TARGET_DEST_DEST), 409 of them, for Quick cast (QuickCast.lua). Items count by the
--- spell they cast. Built offline by tools/ground_spells.py from the build's DB2.
+-- spell they cast. Built offline by player/tools/ground_spells.py from the build's DB2.
 local _, qc = ...
 qc.GROUND = {
 	[10]=1, [1510]=1, [1543]=1, [2120]=1, [2121]=1, [5740]=1, [6141]=1, [6219]=1, [6535]=1, [8422]=1,

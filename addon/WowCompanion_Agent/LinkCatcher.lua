@@ -1,6 +1,6 @@
--- Recent chat lines for the agents' live look (WCChatText, this session only), and
--- the agents' ways into the links seen in chat, which Simple Controller: Keyboard keeps
--- (SimpleControllerKeyboard.Links, through reloads; Link needs the keyboard).
+-- Recent chat lines for the agents' live look (WCChatText, this session only), and,
+-- with Simple Controller: Keyboard loaded, the agents' ways into the links seen in chat,
+-- which it keeps (SimpleControllerKeyboard.Links, through reloads).
 local M = WC.Module('LinkCatcher')
 local EVENTS = { 'CHAT_MSG_GUILD', 'CHAT_MSG_OFFICER', 'CHAT_MSG_PARTY', 'CHAT_MSG_PARTY_LEADER', 'CHAT_MSG_RAID', 'CHAT_MSG_RAID_LEADER', 'CHAT_MSG_INSTANCE_CHAT', 'CHAT_MSG_SAY', 'CHAT_MSG_YELL', 'CHAT_MSG_WHISPER', 'CHAT_MSG_BN_WHISPER', 'CHAT_MSG_CHANNEL' }
 
@@ -17,18 +17,27 @@ local function heard(event, text, sender, _, channelName)
   while #WCRecentChat > 40 do table.remove(WCRecentChat) end
 end
 
-local function tradeLinks() return SimpleControllerKeyboard.Links('trade') end
-
 function M:Enable()
-  -- the lists this module kept before the keyboard kept them
-  WowCompanionAgentDB.links, WowCompanionAgentDB.tradeLinks = nil, nil
   for _, e in ipairs(EVENTS) do self:Event(e, heard) end
 end
 
-function WCShowLink(n)
-  if WowCompanion_ShowItem then return WowCompanion_ShowItem(n or 1) end
-  WC.Say('item viewer not loaded yet: reload')
+-- recent chat as text, and the caught profession links when the keyboard keeps them;
+-- the companion's strip --chat sends it (WowCompanion_Strip.Send(WCChatText(), 6))
+function WCChatText()
+  local out = { 'recent chat (newest first, this session):' }
+  for _, line in ipairs(WCRecentChat) do out[#out + 1] = line end
+  if SimpleControllerKeyboard then
+    out[#out + 1] = 'profession links caught (n for WCOpenTradeLink(n), newest first):'
+    for i, e in ipairs(SimpleControllerKeyboard.Links('trade')) do
+      out[#out + 1] = ('%d: %s from %s in %s at %s'):format(i, e.label or '?', e.from or '?', e.where or '?', e.at and date('%H:%M', e.at) or '?')
+    end
+  end
+  return table.concat(out, '\n')
 end
+
+if not SimpleControllerKeyboard then return end
+
+function WCShowLink(n) return WowCompanion_ShowItem(n or 1) end
 
 -- the caught links, one line each, for a notice
 local function caught(list)
@@ -42,7 +51,7 @@ end
 -- ("Mira", "Enchanting"), newest match first, so one press needs no lookup;
 -- or a function(entry) returning true for the one wanted.
 function WCOpenTradeLink(n)
-  local list = tradeLinks()
+  local list = SimpleControllerKeyboard.Links('trade')
   local t
   if type(n) == 'function' then
     -- the agent's own test, so any request fits one press: each entry has
@@ -59,7 +68,7 @@ function WCOpenTradeLink(n)
     for _, e in ipairs(list) do
       if (e.from or ''):lower():find(want, 1, true) or (e.label or ''):lower():find(want, 1, true) then t = e break end
     end
-    if not t and WowCompanion_Closest then
+    if not t then
       -- speech-to-text spells invented names a letter off: take the closest
       local names, owner = {}, {}
       for _, e in ipairs(list) do
@@ -79,16 +88,4 @@ function WCOpenTradeLink(n)
   WC.Say(('opening %s from %s (%s)'):format(t.label, t.from, t.where))
   local ok, err = pcall(SetItemRef, t.data, t.link, 'LeftButton', ChatFrame1)
   if not ok then WC.Say('could not open it: ' .. tostring(err)) end
-end
-
--- recent chat and the caught profession links as text; the companion's
--- strip --chat sends it (WowCompanion_Strip.Send(WCChatText(), 6))
-function WCChatText()
-  local out = { 'recent chat (newest first, this session):' }
-  for _, line in ipairs(WCRecentChat) do out[#out + 1] = line end
-  out[#out + 1] = 'profession links caught (n for WCOpenTradeLink(n), newest first):'
-  for i, e in ipairs(tradeLinks()) do
-    out[#out + 1] = ('%d: %s from %s in %s at %s'):format(i, e.label or '?', e.from or '?', e.where or '?', e.at and date('%H:%M', e.at) or '?')
-  end
-  return table.concat(out, '\n')
 end

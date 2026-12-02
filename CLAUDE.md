@@ -22,9 +22,13 @@ and kept minus-to-send beside it; the player found it.)
 **What we do next is `docs/PLAN.md`**, with the
 player's standing terms. Read it before starting anything sizeable. It is the
 developers' plan and lives in the source repository only: a release ships
-without it, and an agent without it works from the player's requests. Of `docs/`,
-a release ships only what the agents are pointed at (`$docs` in
-`packaging/package.ps1`); a doc newly named in `agent/` joins that list.
+without it, and an agent without it works from the player's requests. **What a
+release ships is one rule, `packaging/shipped.ps1`** (package.ps1 copies by it); its
+list is `docs/shipping.md`, written by `packaging/index.ps1` and never by hand (a test
+fails while it is stale). Of `docs/` and `tools/` only what the agents are pointed at
+or run (`$Docs`, `$Tools` there; a tool the agents' rules name, or one it imports, that
+is missing fails a test); never this file, `player/` (this player's own addons,
+integration notes and tools) or the Simple Controller suite.
 
 ## The player
 
@@ -109,9 +113,8 @@ extras a player may use, never required (the player, 2026-11-11).
   Each addon owns its saved table, made by `WC.Saved` at its load. **Install and the release lay down the
   companion's addons, the `## Group: WowCompanion` ones, and what they require** (`## Dependencies`,
   `## RequiredDeps`, transitively; `install::companion_addons`, mirrored by `packaging/addons.ps1`
-  and held to it by a test): today that brings in `SimpleController`, its Keyboard and Wheels (Link's)
-  and Bags (WowCompanion_Bags'), and Harvest (Loot's); the suite's standalone addons (Bars, Spin) are
-  installed by hand. What install wrote is its ledger, which is what uninstall removes, saved data by
+  and held to it by a test): today that brings in Harvest (Loot's). The Simple Controller suite,
+  Buffs and Fonts are installed by hand; nothing of the companion's requires them. What install wrote is its ledger, which is what uninstall removes, saved data by
   those folders' names. **Nothing class- or player-specific ships** (no default
   wheels, buffs or layouts): it is made per character on request or read from
   the game.
@@ -154,11 +157,13 @@ extras a player may use, never required (the player, 2026-11-11).
     on the chord names from `status`). `CompanionSettings.lua` the companion's
     settings rows (docs/proposals/settings-in-game.md: the companion holds them, the
     rows edit them with strip commands, `WowCompanion_Strip.Command`, one at a time).
-    `Chat.lua` whisper lookup and the chat line (a line goes into the chat box the
-    player opened, or waits for the next one; nothing opens it; dictation goes
-    into another focused text box; for the auction search, onto the keyboard), the
-    `chat` and `send` kinds (dictation into the auction search needs
-    `SimpleController_Keyboard`). `ChatWheel.lua` dictation without the agent (L1+R1).
+    `Chat.lua` the chat line (a line goes into the chat box the player opened, or
+    waits for the next one; nothing opens it), the `chat` and `send` kinds; with
+    `SimpleController_Keyboard` loaded, whisper lookup and dictation into another
+    focused text box (for the auction search, onto the keyboard). `ChatWheel.lua`
+    dictation without the agent (L1+R1; its channel ring with `SimpleController_Wheels`).
+    The Simple Controller suite never ships with the companion: what of ours uses it
+    takes it as an optional integration (OptionalDeps), present only when it is loaded.
     `Strip.lua`, `Status.lua` (minimap status). `Signals/`
     the bells. Saved: `WowCompanionLinkDB`. Core and Link with the agents off is
     the dictation product: the setup window's agent "Off" (`agent = "off"`), where
@@ -182,7 +187,7 @@ extras a player may use, never required (the player, 2026-11-11).
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
     (name lookups, chord learning), `Export.lua` (the context
     export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`
-    (recent chat and the agents' ways into the keyboard's chat links), `Modules.lua` (generated). Saved:
+    (recent chat; with the keyboard, the agents' ways into its chat links), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
     group; settings on its own page in Options > AddOns): up to six chord bars (the core's own
@@ -202,10 +207,10 @@ extras a player may use, never required (the player, 2026-11-11).
     (macro text, or `true` for the slot's own cast), applied out of a fight; `Slots()`.
   - `player/addons/WowCompanion_Alts`, this player's own, installed by hand, never released:
     every character's bags, bank, mail and gold (`WC.Alts.Count`, item tooltips); the agents'
-    note on it is integrations/WowCompanion_Alts.md (given only while it is installed). Market
+    note on it is player/integrations/WowCompanion_Alts.md (given only while it is installed). Market
     keeps each character's gold and mailbox time itself, so nothing shipped needs it.
   - `player/addons/SimpleController_QuickCast`, this player's own, installed by hand, never released:
-    ground spells and items on the chord bars (`GroundSpells.lua`, from `tools/ground_spells.py`)
+    ground spells and items on the chord bars (`GroundSpells.lua`, from `player/tools/ground_spells.py`)
     tap to cast at the aim point, hold for Blizzard's circle, through that API.
   - `SimpleController`, the suite's core (Bars and Wheels require it): `Editor.lua`,
     Blizzard's bind screen and Edit Action Bars remade on frames of ours over the bars
@@ -228,13 +233,16 @@ extras a player may use, never required (the player, 2026-11-11).
     protected frame inside Blizzard's chat frame, to bind it securely, broke the chat's layout).
     `GearSets.lua`: the character sheet's gear set list anchored in its pane (Blizzard's
     controller layout pins it to `CharacterFrame.InsetRight`, which Forever lacks: 0 wide).
+  - `SimpleController_Interact`, an addon of the suite (needs the core, for its notices and
+    fight waits): one key, bound in Keybindings > Simple Controller, loots the nearest corpse
+    or interacts, in combat too.
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
     scored, its bests in `SimpleControllerSpinDB`.
   - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
     from a bar slot (`/click WCWheel_<key> Macro`), secure, in fights too.
     `Ring.lua` the one radial ring (look, layout, stick aim, the stick capture and
-    camera hold; `SimpleControllerRing`, which Link's chat wheel builds on, so Link
-    needs it), `Wheel.lua` the secure wheels and `WCWheel` (agents fill wheels
+    camera hold; `SimpleControllerRing`, which Link's chat wheel builds on when it is
+    loaded), `Wheel.lua` the secure wheels and `WCWheel` (agents fill wheels
     through it), `Place.lua` its part of the core's editor (needs `SimpleController`):
     bare Cross on Blizzard's bind screen ("Place on wheel") or Edit Action Bars ("Add Wheel") and,
     holding something in ours, "Place on wheel": a wheel on the bars, or any other slot
@@ -256,7 +264,8 @@ extras a player may use, never required (the player, 2026-11-11).
     many, Done again buys). Each trigger held shows its shortcuts as the pad's two diamonds
     (a panel under the keys says so; L3 is Shift, R3 Symbols), each a flyout (`Links.lua`; the word being written narrows it, the most
     picked first, `SimpleControllerKeyboardDB.picks`): links seen in chat (`ChatLinks.lua`,
-    kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read),
+    kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read
+    when it is loaded),
     what is worn and carried, quests, professions, who is online (`People.lua`,
     `SimpleControllerKeyboard.People()`, which Link's whispers read), the player's
     phrases and recent lines (`Phrases.lua`; a pick of one, or of an emote, closes the keyboard so cross sends it), and for chat its channels, commands and emotes (L2: channels, emotes, recent; a pick goes
@@ -274,13 +283,11 @@ extras a player may use, never required (the player, 2026-11-11).
     `SimpleControllerBags.MenuEntry` for other addons), `Search.lua` (Search in that menu: a box of ours, the controller keyboard, `C_Container.SetItemSearch`), `Destroy.lua`
     (`SimpleControllerBags.ConfirmDestroy`, Destroy the player's press), `LootReturn.lua` (focus back to
     the bags after a container's loot). Saved: `SimpleControllerBagsDB`.
-  - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Simple
-    Controller: Bags and Market: `BagsEvaluate.lua` a verdict per item, given as its sections,
+  - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
+    `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
     `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
     `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
-    `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
-    (live interface fonts, `Fonts/`),     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
-    `WowCompanion_Buffs` (watched buffs per character, the glow),
+    `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel
     and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md;
@@ -297,6 +304,10 @@ extras a player may use, never required (the player, 2026-11-11).
     bus (`WC.Send`/`M:On`) or through a registry it offers (`WC.Companion.AddTab`,
     `WC.Export.Section`); left: Core's `Tap.lua` asks whether Link is loaded.
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
+  - Outside the WowCompanion group, never installed by the companion (need Core only;
+    their rows on our settings page and their integration notes appear only when
+    installed): `WowCompanion_Fonts` (live interface fonts, `Fonts/`),
+    `WowCompanion_Buffs` (watched buffs per character, the glow).
   - `Harvest` (a working name), a standalone addon (needs nothing of ours, no window;
     docs/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
     numbers only, in `HarvestDB` (chunks of plain lines). `Core.lua` (`Harvest`: `Read`, the one
@@ -553,7 +564,8 @@ rules, tools or wakes is judged by whether it widens or narrows what they consid
 - **Names are first and last** ("First Last"; `UnitName` gives only "First"). The
   addon resolves a spoken name for whispers.
 - **Other addons are integrations, optional**: `integrations/<AddOn folder>.md`
-  holds what we know of each (API, terms) as the stock addon is; the agent is given
-  only those whose folder is installed (`integrations` in context.rs). Our code guards every call
+  holds what we know of each (API, terms) as the stock addon is, and
+  `player/integrations/<AddOn folder>.md` this player's own addons' (never shipped); the
+  agent is given only those whose folder is installed (`integrations` in context.rs). Our code guards every call
   (`if Polestar then`, pcall) and works without them. Another player has others.
 - One client per install: two running at once both consume slots and bells.

@@ -65,8 +65,8 @@ const ADDON: &str = "WowCompanion";
 // set on a build started by another to honour `engine`, so it does not hand off again
 const ENGINE_CHOSEN: &str = "WOW_COMPANION_ENGINE";
 
-/// Where the companion's own files are (addon/, modules/, integrations/,
-/// player/, CLAUDE.md): the folder of the exe in a release, this checkout in
+/// Where the companion's own files are (addon/, agent/, modules/, integrations/,
+/// player/): the folder of the exe in a release, this checkout in
 /// development. `run` executes from a copy in %LOCALAPPDATA%, which names the
 /// exe it came from, so that one counts.
 fn home() -> PathBuf {

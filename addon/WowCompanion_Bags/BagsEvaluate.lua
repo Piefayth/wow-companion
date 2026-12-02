@@ -1,5 +1,6 @@
 -- Bags: a verdict for every item (docs/proposals/bags.md), given to Simple
--- Controller: Bags as its sections (the junk coin recoloured by verdict).
+-- Controller: Bags as its sections when it is loaded (the junk coin recoloured by
+-- verdict).
 --
 -- WC.BagsEval.Of(bag, slot) -> section key, reason (E.Verdict the same, never
 -- "new"; "empty" for an empty slot). Keys, in display order:
@@ -157,12 +158,12 @@ function E.ForQuest(bag, slot, info)
 	return q.isQuestItem and info.itemName and questWants()[info.itemName] or false
 end
 
--- what the item is, new or not: the one verdict WCAuctionPost posts by; a
--- locked item (Simple Controller: Bags' Lock.lua) stays in its section, but never one for selling
+-- what the item is, new or not: the one verdict WCAuctionPost posts by; an item
+-- locked with Simple Controller: Bags (its Lock.lua) stays in its section, but never one for selling
 local verdict
 function E.Verdict(bag, slot)
 	local v, why = verdict(bag, slot)
-	if (v == "sell" or v == "auction") and SimpleControllerBags.Lock.At(bag, slot) then return "keep", "locked" end
+	if (v == "sell" or v == "auction") and SimpleControllerBags and SimpleControllerBags.Lock.At(bag, slot) then return "keep", "locked" end
 	return v, why
 end
 function verdict(bag, slot)
@@ -216,12 +217,14 @@ function E.SlotsOf(bag, slot)
 	return n
 end
 
-SimpleControllerBags.Sections{
-	order = E.ORDER,
-	title = E.TITLE,
-	of = E.Of,
-	coin = function(key)
-		local c = E.COIN[key]
-		if c then return c[1], c[2], c[3] end
-	end,
-}
+if SimpleControllerBags then
+	SimpleControllerBags.Sections{
+		order = E.ORDER,
+		title = E.TITLE,
+		of = E.Of,
+		coin = function(key)
+			local c = E.COIN[key]
+			if c then return c[1], c[2], c[3] end
+		end,
+	}
+end

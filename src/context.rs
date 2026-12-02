@@ -123,18 +123,26 @@ fn errors_in(log: &str) -> String {
 ")
 }
 
-/// The notes in integrations/<folder>.md for each addon whose folder is in the
-/// AddOns folder now (read from disk, so an install counts before any reload).
-/// Other players have other addons: the agent is told only about the ones present.
+/// The notes for each addon whose folder is in the AddOns folder now (read from
+/// disk, so an install counts before any reload): `<folder>.md` in integrations/,
+/// which ships, and in player/integrations/, this player's own. Other players have
+/// other addons: the agent is told only about the ones present.
 pub(crate) fn integrations(addons: &Path) -> String {
-    let notes = crate::home().join("integrations");
+    let home = crate::home();
+    integration_notes(&[home.join("integrations"), home.join("player").join("integrations")], addons)
+}
+
+fn integration_notes(dirs: &[PathBuf], addons: &Path) -> String {
+    let mut notes: Vec<PathBuf> = dirs
+        .iter()
+        .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+        .collect();
+    notes.sort_by_key(|path| path.file_stem().map(|stem| stem.to_os_string()));
     let mut present = Vec::new();
     let mut absent = Vec::new();
-    for entry in fs::read_dir(&notes).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|ext| ext != "md") {
-            continue;
-        }
+    for path in notes {
         let folder = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         if addons.join(&folder).join(format!("{folder}.toc")).exists() {
             present.push(fs::read_to_string(&path).unwrap_or_default());
@@ -228,5 +236,36 @@ mod lua_error_tests {
         );
         assert_eq!(errors_in("11/11 00:00:00.000  [N][Lua] fine
 "), "none since the game launched");
+    }
+}
+
+#[cfg(test)]
+mod integration_tests {
+    use super::integration_notes;
+    use std::fs;
+
+    /// The shipped notes and the player's own, each given only while its addon's
+    /// folder is installed.
+    #[test]
+    fn notes_from_both_folders_only_for_installed_addons() {
+        let root = std::env::temp_dir().join(format!("wc-integrations-{}", std::process::id()));
+        let (shipped, own, addons) = (root.join("integrations"), root.join("player").join("integrations"), root.join("AddOns"));
+        for dir in [&shipped, &own] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(shipped.join("Shipped.md"), "shipped note").unwrap();
+        fs::write(shipped.join("Absent.md"), "absent note").unwrap();
+        fs::write(shipped.join("notes.txt"), "not a note").unwrap();
+        fs::write(own.join("Mine.md"), "my note").unwrap();
+        for folder in ["Shipped", "Mine"] {
+            fs::create_dir_all(addons.join(folder)).unwrap();
+            fs::write(addons.join(folder).join(format!("{folder}.toc")), "").unwrap();
+        }
+        assert_eq!(
+            integration_notes(&[shipped, own], &addons),
+            "my note\nshipped note\nNot installed: Absent (do not call them)."
+        );
+        assert_eq!(integration_notes(&[root.join("none")], &addons), "none installed");
+        fs::remove_dir_all(&root).unwrap();
     }
 }

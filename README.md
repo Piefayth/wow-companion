@@ -38,17 +38,15 @@ With WoW's Enable Controller off (Options > Controls), the windows are used
 with the mouse.
 
 * Push to talk: the agent
-* Tap push to talk: on a spell, item or macro, puts it on a wheel; anywhere
-  else, opens the Companion window
+* Tap push to talk: opens the Companion window
 * Push to talk + L1 / L2 / R1 / R2: separate conversations
 * Push to talk + L2+R2: quick agent (faster model, for chat and links)
-* Push to talk + L1+R1: dictation, no agent. Into the focused text box, else
-  the chat box on the channel picked with the right stick
+* Push to talk + L1+R1: dictation, no agent, into the chat box. With Simple
+  Controller: Keyboard, into the focused text box instead; with Simple
+  Controller: Wheels, on the channel picked with the right stick
 
-On the Companion window's Settings tab:
-
-* Loot button: loots the nearest corpse, else interacts, in combat too. Set it
-  by pressing it
+The Simple Controller addons (bars, wheels, bags, keyboard, interact) are
+separate, installed on their own; the companion works with them when they are.
 
 ## Uninstall
 

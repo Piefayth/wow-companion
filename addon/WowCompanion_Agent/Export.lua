@@ -325,11 +325,9 @@ local function exportContext()
 			line(("hearthstone: %s"):format(tostring(GetBindLocation())))
 		end)
 		part(function()
-			-- the character's own watch list (WowCompanion_Buffs), empty until asked for
-			if not WC.BuffWatch then
-				line("buffs watched: the WowCompanion_Buffs addon is not loaded")
-				return
-			end
+			-- the character's own watch list (WowCompanion_Buffs, when installed), empty
+			-- until asked for
+			if not WC.BuffWatch then return end
 			local watched = WC.BuffWatch.List()
 			if #watched == 0 then
 				line("buffs watched: none (set with WowCompanion_WatchBuffs when the player asks)")

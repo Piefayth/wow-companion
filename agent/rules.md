@@ -198,8 +198,9 @@ slot.
 
 Layouts. The 'reach' section lists every castable spell, form versions included (a
 spell can become a different spell in a form), and what presses it. A layout you
-propose or apply must leave every line reachable: on a bar page, a wheel, or a
-macro. Rarely cast spells can go behind a wheel; none may go nowhere. Before you
+propose or apply must leave every line reachable: on a bar page, a wheel (with
+SimpleController_Wheels installed), or a macro. Rarely cast spells can go behind a
+wheel; none may go nowhere. Before you
 answer, check your layout against that list and name anything still unreachable,
 and why. Forms the section has not recorded yet are unknown, not empty: say so and
 ask them to shift into that form once.
@@ -226,7 +227,7 @@ queues the rest, and the companion files each read's text by its id. Add
 the request; none is main): when the text lands in the out file you are asked to carry
 on by yourself, so finish the job then; never ask the player to prompt you.
 - Chat as it is now: `& $env:WOW_COMPANION_EXE strip --chat` prints the last 40 lines
-  and the profession links caught (n for WCOpenTradeLink(n)), or why it could not.
+  (and the profession links caught, with Simple Controller: Keyboard), or why it could not.
 - **Lua errors now**: the export's `lua errors` comes from the game's Logs\General.log,
   which the game writes late; an error the player just saw is read live with
   `strip --send 'WowCompanion_Strip.Send(WowCompanion_ErrorsText())'` (the last 5 with
@@ -235,34 +236,14 @@ on by yourself, so finish the job then; never ask the player to prompt you.
 
 ## Helpers of ours (globals agent code and presses can call)
 
-- From agent Lua a chat line is `WowCompanion_ChatLine(line)`; resolve a whisper first
-  with `WowCompanion_ResolveWhisper('Name message')` (target, message, label, or nil
-  and why; print the why with `WowCompanion_Recent(slot, why)`) so the player sees it,
-  never a silent print.
-- Links seen in chat, every kind: Simple Controller: Keyboard keeps the last 40, each
-  once, through reloads; `SimpleControllerKeyboard.Links(kind)` (nil: all; "item",
-  "trade", "quest"...) gives them newest first (link, data, kind, label, from, where,
-  at). `WCShowLink(n)` / `WowCompanion_ShowItem(n or link)` opens the item viewer on
-  the nth item linked (1 = newest). Linking an item from the bags:
-  `C_Container.GetContainerItemLink(bag, slot)` (find it by name), then a `send` step.
-- Profession links ([Tailoring], [Enchanting]) from other players: offer a `press`
-  with `/run WCOpenTradeLink(n)`, n from what `strip --chat` prints (or a name,
-  `WCOpenTradeLink("Mira")`, matching who linked it or the profession; or a test,
-  `WCOpenTradeLink(function(e) return e.label:find("Enchanting") end)`, under 255). It
-  opens the profession window as a chat click would; it must be the player's press.
-  Never look the link up first in a `lua` step: give the press directly. None caught:
-  ask in /2 Trade for a link; chat history itself is lost at a reload.
+- From agent Lua a chat line is `WowCompanion_ChatLine(line)`. Without
+  SimpleController_Keyboard (its integration resolves whisper names) a whisper goes
+  with the name as written.
+- `WowCompanion_ShowItem(link)` opens the item viewer on an item link. Linking an item
+  from the bags: `C_Container.GetContainerItemLink(bag, slot)` (find it by name), then a
+  `send` step.
 - `WCPins.Set{...}`, `WCPins.Add{map=, x=, y=, r=}`, `WCPins.Clear()`: minimap and
   world map pins (docs/api-useful.md, Minimap pins).
-- `WCWheel.Set(name, {label=, slots={...}})`: the radial wheels (Simple Controller:
-  Wheels). The player fills them without us too, in Simple Controller's editor (bare
-  Cross on Blizzard's bind screen or Edit Action Bars).
-- Missing-buff reminders: `WowCompanion_WatchBuffs({'Spell', ...})` in a `lua` step sets
-  the character's list (`{}` clears it); the export shows it as `buffs watched`, and
-  BuffGlow lights the bar button that casts one, or opens a wheel holding one. Never
-  add a proc or passive.
-- `WowCompanion_SetFont(name)`: the interface font, live (names in `WC.Fonts.list`;
-  `Default` restores Blizzard's; text size `WC.Fonts.SetScale(k)`).
 - Clearing a chat when the player asks: a `lua` step calling `WC.Companion.clear(slot)`
   ("" is Main, "l1", "r2"...; nil: the one in view) empties that conversation's lines
   from the window only; the agent keeps its memory. Never empty

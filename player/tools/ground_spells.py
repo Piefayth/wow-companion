@@ -1,6 +1,6 @@
 """Builds player/addons/SimpleController_QuickCast/GroundSpells.lua: every spell with an effect aimed at a
 spot on the ground (SpellEffect ImplicitTarget 87), from the build's DB2 that
-tools/gamedata.py fetched. Run: python -I tools/ground_spells.py <SpellEffect csv>"""
+tools/gamedata.py fetched. Run: python -I player/tools/ground_spells.py <SpellEffect csv>"""
 import csv
 import sys
 
@@ -15,7 +15,7 @@ def main(path):
     out = ("-- Spells placed on the ground (a circle to place), from the client's own data: every\n"
            "-- spell with an effect whose target is a spot on the ground (SpellEffect ImplicitTarget\n"
            f"-- 87, TARGET_DEST_DEST), {len(ids)} of them, for Quick cast (QuickCast.lua). Items count by the\n"
-           "-- spell they cast. Built offline by tools/ground_spells.py from the build's DB2.\n"
+           "-- spell they cast. Built offline by player/tools/ground_spells.py from the build's DB2.\n"
            "local _, qc = ...\nQC.GROUND = {\n" + "\n".join(rows) + "\n}\n")
     with open("player/addons/SimpleController_QuickCast/GroundSpells.lua", "w", encoding="utf-8", newline="\n") as fh:
         fh.write(out)

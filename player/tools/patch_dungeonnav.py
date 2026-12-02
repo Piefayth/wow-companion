@@ -1,5 +1,5 @@
 """Our two changes to a DungeonNav release (player/integrations-notes.md), applied
-to its installed folder: python -I tools/patch_dungeonnav.py "<AddOns>/DungeonNav"
+to its installed folder: python -I player/tools/patch_dungeonnav.py "<AddOns>/DungeonNav"
 
 1. Its ToggleWorldMap hook goes: it closed Blizzard's world map from addon code
    (HideUIPanel), which taints the controller's focus.

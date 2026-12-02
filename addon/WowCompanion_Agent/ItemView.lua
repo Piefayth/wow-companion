@@ -1,10 +1,10 @@
 -- WowCompanion_Agent: the item viewer.
 
 -- The item viewer: an item someone linked, shown in a
--- window the controller can focus, closed with a button or circle, with
--- Previous / Next through the item links seen in chat (SimpleControllerKeyboard.Links,
--- kept by Simple Controller: Keyboard). The tooltip is our own GameTooltip, a
--- child of this window, so nothing of Blizzard's is shown or touched.
+-- window the controller can focus, closed with a button or circle; with Simple
+-- Controller: Keyboard loaded, Newer / Older through the item links seen in chat
+-- (SimpleControllerKeyboard.Links, which it keeps). The tooltip is our own
+-- GameTooltip, a child of this window, so nothing of Blizzard's is shown or touched.
 local viewer
 local function buildViewer()
 	local made, frame = pcall(CreateFrame, "Frame", "WowCompanionItemView", UIParent, "BackdropTemplate")
@@ -43,12 +43,14 @@ local function buildViewer()
 	frame.closeButton = button("Close")
 	frame.closeButton:SetPoint("BOTTOMRIGHT", -36, 16)
 	frame.closeButton:SetScript("OnClick", function() WC.HidePanel(frame) end)
-	frame.nextButton = button("Older")
-	frame.nextButton:SetPoint("RIGHT", frame.closeButton, "LEFT", -24, 0)
-	frame.nextButton:SetScript("OnClick", function() WowCompanion_ShowItem((frame.index or 1) + 1) end)
-	frame.prevButton = button("Newer")
-	frame.prevButton:SetPoint("RIGHT", frame.nextButton, "LEFT", -24, 0)
-	frame.prevButton:SetScript("OnClick", function() WowCompanion_ShowItem((frame.index or 1) - 1) end)
+	if SimpleControllerKeyboard then
+		frame.nextButton = button("Older")
+		frame.nextButton:SetPoint("RIGHT", frame.closeButton, "LEFT", -24, 0)
+		frame.nextButton:SetScript("OnClick", function() WowCompanion_ShowItem((frame.index or 1) + 1) end)
+		frame.prevButton = button("Newer")
+		frame.prevButton:SetPoint("RIGHT", frame.nextButton, "LEFT", -24, 0)
+		frame.prevButton:SetScript("OnClick", function() WowCompanion_ShowItem((frame.index or 1) - 1) end)
+	end
 
 	WC.MarkFocusable(frame)
 	if UIPanelWindows then
@@ -61,13 +63,17 @@ local function buildViewer()
 	return frame
 end
 
--- what: an index into the remembered links (1 = newest) or an item link
+-- what: an item link, or (Simple Controller: Keyboard keeping them) an index into the
+-- item links seen in chat (1 = newest)
 function WowCompanion_ShowItem(what)
-	local links = SimpleControllerKeyboard.Links("item")
-	local index, entry
+	local links, index, entry
 	if type(what) == "string" then
 		entry = { link = what }
+	elseif not SimpleControllerKeyboard then
+		WC.Companion.remember("error", "The links seen in chat are kept by Simple Controller: Keyboard, which is not loaded.")
+		return false
 	else
+		links = SimpleControllerKeyboard.Links("item")
 		index = math.max(1, math.min(tonumber(what) or 1, #links))
 		entry = links[index]
 	end
@@ -80,8 +86,10 @@ function WowCompanion_ShowItem(what)
 	viewer.index = index
 	viewer.caption:SetText(entry.from and ("Linked by %s in %s%s"):format(entry.from, entry.where or "chat",
 		index and ("  (%d of %d)"):format(index, #links) or "") or "")
-	viewer.prevButton:SetEnabled(index ~= nil and index > 1)
-	viewer.nextButton:SetEnabled(index ~= nil and index < #links)
+	if viewer.prevButton then
+		viewer.prevButton:SetEnabled(index ~= nil and index > 1)
+		viewer.nextButton:SetEnabled(index ~= nil and index < #links)
+	end
 	local tip = viewer.tip
 	tip:SetOwner(viewer, "ANCHOR_NONE")
 	tip:ClearAllPoints()

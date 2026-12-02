@@ -15,7 +15,7 @@ DeserializeCBOR's 100 MiB limit had loaded empty).
 
 ## DungeonNav
 
-Our copy is changed in two places (`python -I tools/patch_dungeonnav.py
+Our copy is changed in two places (`python -I player/tools/patch_dungeonnav.py
 "<AddOns>/DungeonNav"` makes both; every new release gets it before it is installed):
 its hook on `ToggleWorldMap` is taken out, so M opens Blizzard's map in a dungeon too;
 and `DungeonNavView` is added (`Pan(dx, dy)`, `Turn(dyaw, dtilt)`, `Fit()`,

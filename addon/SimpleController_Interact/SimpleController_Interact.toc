@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Simple Controller: Interact
+## Notes: One key loots the nearest corpse or interacts with the nearest thing, in combat too: bind it in Keybindings > Simple Controller.
+## IconTexture: Interface\Icons\INV_Misc_Bag_10
+## Category: Simple Controller
+## Dependencies: SimpleController
+
+Interact.lua
