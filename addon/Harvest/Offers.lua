@@ -4,7 +4,8 @@
 -- as GossipFrame updates: C_GossipInfo.GetAvailableQuests, GetActiveQuests), the quest
 -- greeting (QUEST_GREETING: GetAvailableQuestInfo's questID, GetActiveQuestID) and a quest's
 -- detail window (QUEST_DETAIL: GetQuestID, the one quest it shows). Per quest its ID and
--- whether it is offered or the player's, active ("offer", "active"); a quest whose ID the game
+-- whether it is offered, the player's ("active"), or the player's and complete ("ready", from
+-- schema 7: the gossip row's isComplete, GetActiveTitle's second value); a quest whose ID the game
 -- hid is left out and counted (hid). What this character is offered then, not all the giver
 -- has: quests done, or out of reach, are not in it.
 local H = Harvest
@@ -32,7 +33,9 @@ local gossiping -- the gossip window is open
 local function gossip()
 	local rows, hid = {}, 0
 	for _, q in ipairs(C_GossipInfo.GetAvailableQuests() or {}) do hid = hid + add(rows, q.questID, "offer") end
-	for _, q in ipairs(C_GossipInfo.GetActiveQuests() or {}) do hid = hid + add(rows, q.questID, "active") end
+	for _, q in ipairs(C_GossipInfo.GetActiveQuests() or {}) do
+		hid = hid + add(rows, q.questID, H.Read("offer.complete", q.isComplete) and "ready" or "active")
+	end
 	write("gossip", "npc", rows, hid)
 end
 
@@ -50,7 +53,9 @@ H.Events({
 		local available = H.Read("offer.availables", GetNumAvailableQuests())
 		if not (active and available) then return end
 		local rows, hid = {}, 0
-		for i = 1, active do hid = hid + add(rows, GetActiveQuestID(i), "active") end
+		for i = 1, active do
+			hid = hid + add(rows, GetActiveQuestID(i), H.Read("offer.complete", (select(2, GetActiveTitle(i)))) and "ready" or "active")
+		end
 		for i = 1, available do hid = hid + add(rows, (select(5, GetAvailableQuestInfo(i))), "offer") end
 		write("greeting", "questnpc", rows, hid)
 	end,

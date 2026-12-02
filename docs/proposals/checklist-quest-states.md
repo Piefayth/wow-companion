@@ -1,6 +1,7 @@
 # The checklist, quest states and phasing
 
-Proposed 2026-12-02. A design on paper: nothing here is built, and no code was changed. It
+Proposed 2026-12-02. Step 1, the recording, is built (Harvest schema 7, §9: what was measured
+and how it differs from §4); the rest is a design on paper. It
 continues `docs/research/data-harvest/plan.md` (the store with confidence, the generated
 checklist, rules T1 to T5) and uses its marks: **[M]** measured in this repository, **[C]** read
 in another addon's code, **[D]** read in the client's API documentation, **[I]** inferred and
@@ -433,6 +434,31 @@ after it).**
 
 Tests: `harvest.py measure` prints each; the counting code is removed once read, as the
 plan's earlier measurements were.
+
+**Measured 2026-12-02** (build 71139, live, read-only, out of a fight, on a level 1 bank
+character with no quest done: it shows whether each call works, not its cost at scale):
+
+- m20: `GetAllCompletedQuestIDs` answers, a table, 0 IDs, in 2.5 to 2.6 ms (twice). Asking
+  `IsQuestFlaggedCompleted` for every ID from 1 to 120,000 (5,000 a frame, 34 ms in all, 0.28 µs
+  each) found none flagged either, so the two agree here; whether the set holds what a
+  levelled character has done, and its time with hundreds of IDs, is unmeasured. So the
+  seeding by flags was not built; Harvest counts, for each quest turned in, whether the next
+  read's set holds it and whether its flag is set (`m20.turnin`, `.set`, `.flag`).
+- m23 settled otherwise: a creature GUID's server and zone parts are each creature's own
+  (four creatures in Orgrimmar, four of each, two of them of one ID; steady over 6 s), as
+  LayerSwap found from build 71037. They name no layer, so D5's "the layer per sighting" is
+  recorded by time instead: a `layer` line at each `SHARD_TRANSFER`, every sighting between
+  two of them on one layer. What a login lands on is unknown; whether every move fires the
+  event is unmeasured.
+- m24: the log was empty; the reputation list held 5 factions under one expanded header, read
+  in 0.27 ms. Whether a collapsed header hides its rows is unmeasured (counted:
+  `rep.collapsed`); Harvest reads each faction it held before by its ID as well.
+
+Built (Harvest schema 7, `addon/Harvest/Quests.lua`, `Character.lua`, `Layers.lua`): §4's
+`log`, `done` (kept in `HarvestCharacterDB.held`), `level` and `rep` (as changes of reaction),
+`layer`, the re-sighting of §6.3, and `offer`'s `ready` state; `harvest.py quests` and `reps`.
+Not built: `offer`'s `direct` mark and gossip option IDs, and the session-local layer number
+(D5 replaced it).
 
 **1. Record the state (Harvest schema 7).** §4's records; `log` replaces `quest`; the header
 changes; `harvest.py` and `Records.lua` read both schemas. Tests (`tools/test_harvest.py`,
