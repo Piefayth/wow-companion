@@ -135,9 +135,9 @@ def check_files():
         assert combatlog.read_file(state, path) == "read", "held open: kept"
         assert state["creatures"]["100"]["sums"] == [1000]
         held.close()
-        if os.name == "nt":
-            assert combatlog.read_file(state, path).startswith("read, and deleted")
-            assert not os.path.exists(path) and state["files"] == {}
+        # the player's file: read, never deleted, even once closed and fully read
+        assert combatlog.read_file(state, path) == "read"
+        assert os.path.exists(path)
         # a file stopped at an unknown layout is kept, and read again once known
         path = os.path.join(d, "WoWCombatLog-old.txt")
         with open(path, "w", encoding="utf-8", newline="") as f:

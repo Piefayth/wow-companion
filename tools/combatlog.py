@@ -10,12 +10,9 @@ every login, as /combatlog does.
 Nothing runs it on a clock: each command first reads what the game wrote since the last
 read, from a byte offset per file, whole lines only.
 
-Files: %WoW%\\_forever_\\Logs\\WoWCombatLog*.txt. The game holds the file it writes open, and
-that file is never touched. A file the game no longer has open, every line of it read, is
-deleted (opened without sharing, so a file the game holds cannot be; that the game holds
-the file it writes is retail's behaviour, unverified on Forever): what it said is kept here,
-per creature, and its raw lines nowhere. A player who wants the files kept copies them away
-first; nothing else trims them.
+Files: %WoW%\\_forever_\\Logs\\WoWCombatLog*.txt, only read, never changed or deleted: they
+are the player's (`status` gives their sizes, so the player knows when to clear them). What
+they said is kept here, per creature, and their raw lines nowhere.
 
 Kept: %LOCALAPPDATA%\\wow-companion\\combatlog\\read.json, the offsets beside the results:
   files      per file: its offset, layout version, whether it is advanced, and the units
@@ -44,7 +41,6 @@ than that line, and `status` says so. Not yet checked against a real Forever fil
 none existed when this was written (2026-12-02).
 """
 import csv
-import ctypes
 import json
 import os
 import statistics
@@ -184,26 +180,6 @@ def save(state):
     os.replace(STATE + ".new", STATE)
 
 
-def delete_if_closed(path, size):
-    """Deletes the file when no one else has it open and it is still `size` bytes."""
-    if os.name != "nt":
-        return False
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.CreateFileW.restype = ctypes.c_void_p
-    # GENERIC_READ | DELETE, no sharing: refused while the game holds it
-    h = k32.CreateFileW(path, 0x80000000 | 0x00010000, 0, None, 3, 0, None)
-    if h in (None, ctypes.c_void_p(-1).value):
-        return False
-    try:
-        now = ctypes.c_longlong()
-        if not k32.GetFileSizeEx(ctypes.c_void_p(h), ctypes.byref(now)) or now.value != size:
-            return False
-        flag = ctypes.c_ubyte(1)  # FILE_DISPOSITION_INFO.DeleteFile
-        return bool(k32.SetFileInformationByHandle(ctypes.c_void_p(h), 4, ctypes.byref(flag), 1))
-    finally:
-        k32.CloseHandle(ctypes.c_void_p(h))
-
-
 def folder():
     return os.path.join(game.need(), "Logs")
 
@@ -227,9 +203,6 @@ def read_file(state, path):
                 entry["stopped"] = text.split("  ", 1)[-1].strip()[:80]
                 break
             entry["offset"] += len(raw)
-    if entry["stopped"] is None and entry["offset"] == st.st_size and delete_if_closed(path, st.st_size):
-        del state["files"][name]
-        return "read, and deleted: the game no longer had it open"
     if entry["stopped"]:
         return f"stopped at a layout not known here: {entry['stopped']} (LAYOUTS in tools/combatlog.py)"
     return "read"
@@ -275,7 +248,8 @@ def main(args):
             e = state["files"].get(name)
             at = (f", {e['offset']:,} bytes read, layout {e['version']}{' advanced' if e['advanced'] else ''},"
                   f" {len(e['units'])} units alive") if e else ""
-            print(f"  {name}: {what}{at}")
+            size = os.path.getsize(os.path.join(folder(), name)) / 1e6
+            print(f"  {name} ({size:.1f} MB, yours to clear): {what}{at}")
         cs = state["creatures"]
         print(f"kept: {len(cs)} creatures, {sum(c['kills'] for c in cs.values())} kills,"
               f" {sum(1 for c in cs.values() if c['health'] or c['sums'])} with health ({STATE})")
