@@ -274,9 +274,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
     `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
     `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
-    `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
-    (live interface fonts, `Fonts/`),     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
-    `WowCompanion_Buffs` (watched buffs per character, the glow),
+    `WowCompanion_Interact` (combat loot, an addon keybinding),
+    `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel
     and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md;
@@ -293,6 +292,10 @@ extras a player may use, never required (the player, 2026-11-11).
     bus (`WC.Send`/`M:On`) or through a registry it offers (`WC.Companion.AddTab`,
     `WC.Export.Section`); left: Core's `Tap.lua` asks whether Link is loaded.
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
+  - Outside the WowCompanion group, never installed by the companion (need Core only;
+    their rows on our settings page and their integration notes appear only when
+    installed): `WowCompanion_Fonts` (live interface fonts, `Fonts/`),
+    `WowCompanion_Buffs` (watched buffs per character, the glow).
   - `Harvest` (a working name), a standalone addon (needs nothing of ours, no window;
     docs/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
     numbers only, in `HarvestDB` (chunks of plain lines). `Core.lua` (`Harvest`: `Read`, the one

@@ -242,6 +242,10 @@ mod tests {
         // uses it takes it as an optional integration
         let suite_addons: Vec<&String> = all.iter().filter(|addon| addon.starts_with("SimpleController")).collect();
         assert!(suite_addons.is_empty(), "the companion requires {suite_addons:?}");
+        // standalone, installed by hand: nothing of the companion's requires them
+        for name in ["WowCompanion_Buffs", "WowCompanion_Fonts"] {
+            assert!(!all.iter().any(|addon| addon == name), "{name} is not the companion's");
+        }
         let dictation = companion_addons(&suite, false).unwrap();
         let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
         assert_eq!(left_out, ["WowCompanion_Agent", "WowCompanion_Errands"]);
