@@ -3,13 +3,12 @@
 //!
 //! `install` records each addon folder it writes in a ledger,
 //! `%LOCALAPPDATA%\wow-companion\changes.txt`, one `folder<TAB><path>` line each.
-//! Uninstall removes exactly:
-//! - our addon folders: the ledger's, plus any `WowCompanion`/`WowCompanion_*`/
-//!   `SimpleController_*` folder in the game's AddOns (ours by name, so an install
-//!   from before the ledger is covered too). A ledger line naming anything else is
-//!   ignored. Install removes a folder it wrote before and no longer writes.
-//! - our addons' saved data in the game's WTF folder (`WowCompanion*.lua`,
-//!   `SimpleController*.lua`).
+//! The ledger is what is ours. Uninstall removes exactly:
+//! - the ledger's addon folders (a line naming anything not directly inside an
+//!   AddOns folder is ignored). Install removes a folder it wrote before and no
+//!   longer writes.
+//! - those addons' saved data in the game's WTF folder (`<folder>.lua` and the
+//!   game's `.bak` copies).
 //! - addons the agent installed (`addons.json`), only when asked to.
 //! - `%LOCALAPPDATA%\wow-companion`: settings, conversations, logs, backups.
 //! - starting with Windows (the setup window's checkbox), if it was ticked.
@@ -54,7 +53,7 @@ pub fn record_folders(folders: &[PathBuf]) -> io::Result<()> {
 /// Remove the addon folders an earlier install wrote into `addons` that this one
 /// did not (`written`): an addon retired or replaced (WowCompanion_Wheel by
 /// SimpleController_Wheels) would otherwise stay installed beside its
-/// replacement. Only our names. Returns each removed, and each the game holds.
+/// replacement. Returns each removed, and each the game holds.
 pub fn retire(addons: &Path, written: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
     let ledger = ledger().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
     retire_in(&ledger, addons, written)
@@ -63,7 +62,7 @@ pub fn retire(addons: &Path, written: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>)
 fn retire_in(ledger: &str, addons: &Path, written: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
     let (mut removed, mut failed) = (Vec::new(), Vec::new());
     for folder in ledger.lines().filter_map(|line| line.strip_prefix("folder\t")).map(PathBuf::from) {
-        if folder.parent() != Some(addons) || !ours(&folder) || written.contains(&folder) || !folder.is_dir() {
+        if folder.parent() != Some(addons) || written.contains(&folder) || !folder.is_dir() {
             continue;
         }
         match fs::remove_dir_all(&folder) {
@@ -74,19 +73,18 @@ fn retire_in(ledger: &str, addons: &Path, written: &[PathBuf]) -> (Vec<PathBuf>,
     (removed, failed)
 }
 
-/// An addon folder of ours: named so, directly inside an AddOns folder.
-fn ours(path: &Path) -> bool {
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-    let in_addons = path.parent().and_then(Path::file_name).is_some_and(|parent| parent.eq_ignore_ascii_case("AddOns"));
-    in_addons && (name == "WowCompanion" || name.starts_with("WowCompanion_") || name.starts_with("SimpleController_"))
+/// A folder directly inside an AddOns folder: the only kind a ledger line may name.
+fn in_addons(path: &Path) -> bool {
+    let plain = path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name != "." && name != "..");
+    plain && path.parent().and_then(Path::file_name).is_some_and(|parent| parent.eq_ignore_ascii_case("AddOns"))
 }
 
 /// Everything uninstall would remove, found on disk now.
 #[derive(Default, Debug)]
 pub struct Changes {
-    /// Our addon folders (the 512 message slots among them).
+    /// Our addon folders, the ledger's (the 512 message slots among them).
     pub folders: Vec<PathBuf>,
-    /// Our addon's saved data in WTF.
+    /// Those addons' saved data in WTF.
     pub saved: Vec<PathBuf>,
     /// Addons the agent installed: name, and its folders that exist.
     pub agent_addons: Vec<(String, Vec<PathBuf>)>,
@@ -113,17 +111,15 @@ impl Changes {
             .lines()
             .filter_map(|line| line.strip_prefix("folder\t"))
             .map(PathBuf::from)
+            .filter(|folder| in_addons(folder))
             .collect();
-        if let Some(addons) = addons {
-            if let Ok(entries) = fs::read_dir(addons) {
-                folders.extend(entries.flatten().map(|entry| entry.path()));
-            }
-            changes.saved = saved_data(addons);
-            changes.agent_addons = agent_addons(addons, agent);
-        }
-        folders.retain(|folder| ours(folder) && folder.is_dir());
         folders.sort();
         folders.dedup();
+        if let Some(addons) = addons {
+            changes.saved = saved_data(addons, &folders);
+            changes.agent_addons = agent_addons(addons, agent);
+        }
+        folders.retain(|folder| folder.is_dir());
         changes.folders = folders;
         changes.data = data.filter(|dir| dir.is_dir());
         changes
@@ -166,26 +162,29 @@ impl Changes {
     }
 }
 
-/// `WowCompanion*.lua` (and the game's `.bak` copies) in every SavedVariables
-/// folder of the install: per account, and per character.
-fn saved_data(addons: &Path) -> Vec<PathBuf> {
+/// The saved data of the addons in `folders` (`<folder>.lua`, and the game's
+/// `.bak` copies) in every SavedVariables folder of the install: per account,
+/// and per character.
+fn saved_data(addons: &Path, folders: &[PathBuf]) -> Vec<PathBuf> {
     let Some(accounts) = addons.parent().and_then(Path::parent).map(|root| root.join("WTF").join("Account")) else {
         return Vec::new();
     };
-    let mut folders = Vec::new();
+    let mut places = Vec::new();
     for account in children(&accounts) {
-        folders.push(account.join("SavedVariables"));
+        places.push(account.join("SavedVariables"));
         for realm in children(&account) {
             for character in children(&realm) {
-                folders.push(character.join("SavedVariables"));
+                places.push(character.join("SavedVariables"));
             }
         }
     }
+    let names: Vec<String> = folders.iter().filter_map(|folder| folder.file_name()).map(|name| name.to_string_lossy().into_owned()).collect();
     let mut files = Vec::new();
-    for folder in folders {
-        for file in fs::read_dir(&folder).into_iter().flatten().flatten() {
+    for place in places {
+        for file in fs::read_dir(&place).into_iter().flatten().flatten() {
             let name = file.file_name().to_string_lossy().to_string();
-            if (name.starts_with("WowCompanion") || name.starts_with("SimpleController")) && (name.ends_with(".lua") || name.ends_with(".lua.bak")) {
+            let addon = name.strip_suffix(".lua.bak").or_else(|| name.strip_suffix(".lua"));
+            if addon.is_some_and(|addon| names.iter().any(|ours| ours == addon)) {
                 files.push(file.path());
             }
         }
@@ -291,17 +290,15 @@ mod tests {
     }
 
     #[test]
-    fn only_our_names_in_an_addons_folder_count_as_ours() {
-        assert!(ours(Path::new(r"C:\Game\Interface\AddOns\WowCompanion")));
-        assert!(ours(Path::new(r"C:\Game\Interface\AddOns\WowCompanion_S001")));
-        assert!(ours(Path::new(r"C:\Game\Interface\AddOns\SimpleController_Bars")));
-        assert!(!ours(Path::new(r"C:\Game\Interface\AddOns\Polestar")));
-        assert!(!ours(Path::new(r"C:\Windows\WowCompanion")));
-        assert!(!ours(Path::new(r"C:\Game\Interface\AddOns\WowCompanionEvil\..")));
+    fn a_ledger_line_names_a_folder_directly_in_an_addons_folder() {
+        assert!(in_addons(Path::new(r"C:\Game\Interface\AddOns\WowCompanion")));
+        assert!(in_addons(Path::new(r"C:\Game\Interface\AddOns\Harvest")));
+        assert!(!in_addons(Path::new(r"C:\Windows\WowCompanion")));
+        assert!(!in_addons(Path::new(r"C:\Game\Interface\AddOns\WowCompanionEvil\..")));
     }
 
     #[test]
-    fn install_removes_only_our_folders_it_no_longer_writes() {
+    fn install_removes_the_ledger_folders_it_no_longer_writes() {
         let root = std::env::temp_dir().join(format!("wc-retire-{}", std::process::id()));
         let addons = root.join("Interface").join("AddOns");
         for folder in ["WowCompanion", "WowCompanion_Wheel", "Polestar"] {
@@ -309,10 +306,9 @@ mod tests {
         }
         let elsewhere = root.join("Other").join("AddOns").join("WowCompanion_Wheel");
         fs::create_dir_all(&elsewhere).unwrap();
-        let ledger: String = [addons.join("WowCompanion"), addons.join("WowCompanion_Wheel"), addons.join("Polestar"), elsewhere.clone()]
+        let ledger: String = [addons.join("WowCompanion"), addons.join("WowCompanion_Wheel"), elsewhere.clone()]
             .iter()
-            .map(|folder| format!("folder	{}
-", folder.display()))
+            .map(|folder| format!("folder\t{}\n", folder.display()))
             .collect();
         let (removed, failed) = retire_in(&ledger, &addons, &[addons.join("WowCompanion")]);
         assert_eq!(removed, vec![addons.join("WowCompanion_Wheel")]);
@@ -338,36 +334,44 @@ mod tests {
     fn a_whole_install_is_found_and_removed() {
         let root = std::env::temp_dir().join(format!("wc-changes-{}", std::process::id()));
         let addons = root.join("Interface").join("AddOns");
-        for folder in ["WowCompanion", "WowCompanion_Wheel", "WowCompanion_S001", "SomeoneElses"] {
+        let ours = ["WowCompanion", "WowCompanion_Wheel", "WowCompanion_S001", "Harvest"];
+        for folder in ours.iter().chain(&["SomeoneElses", "SimpleController_Bars"]) {
             fs::create_dir_all(addons.join(folder)).unwrap();
         }
         let saved = root.join("WTF").join("Account").join("ME").join("SavedVariables");
         let character = root.join("WTF").join("Account").join("ME").join("Realm").join("Hero").join("SavedVariables");
         fs::create_dir_all(&saved).unwrap();
         fs::create_dir_all(&character).unwrap();
-        for file in [saved.join("WowCompanion.lua"), saved.join("WowCompanion.lua.bak"), saved.join("Other.lua"), character.join("WowCompanion_Wheel.lua")] {
+        for file in [
+            saved.join("WowCompanion.lua"),
+            saved.join("WowCompanion.lua.bak"),
+            saved.join("Harvest.lua"),
+            saved.join("Other.lua"),
+            saved.join("SimpleController_Bars.lua"),
+            character.join("WowCompanion_Wheel.lua"),
+        ] {
             fs::write(file, "x").unwrap();
         }
         fs::create_dir_all(addons.join("Polestar")).unwrap();
         let data = root.join("data");
         fs::create_dir_all(&data).unwrap();
-        // a ledger line for something not ours is ignored
-        let ledger = format!("folder	{}
-folder	{}
-", addons.join("WowCompanion").display(), root.join("WTF").display());
+        // the ledger is what is ours; a line naming anything outside an AddOns folder is ignored
+        let mut ledger: String = ours.iter().map(|folder| format!("folder\t{}\n", addons.join(folder).display())).collect();
+        ledger.push_str(&format!("folder\t{}\n", root.join("WTF").display()));
         let changes = Changes::find_in(Some(&addons), &ledger, r#"[{"name": "Polestar", "folders": ["Polestar", "..\x"]}]"#, Some(data.clone()));
-        assert_eq!(changes.folders.len(), 3);
-        assert_eq!(changes.saved.len(), 3);
+        assert_eq!(changes.folders.len(), 4);
+        assert_eq!(changes.saved.len(), 4);
         assert_eq!(changes.agent_addons, vec![("Polestar".to_string(), vec![addons.join("Polestar")])]);
         assert!(changes.remove(false).is_empty());
         assert!(addons.join("Polestar").is_dir());
         assert!(!data.exists());
         assert!(changes.remove(true).is_empty());
         assert!(!addons.join("Polestar").exists());
-        assert!(addons.join("SomeoneElses").is_dir());
-        assert!(!addons.join("WowCompanion").exists());
-        assert!(saved.join("Other.lua").exists());
-        assert!(!saved.join("WowCompanion.lua").exists());
+        // not in the ledger: someone else's, or one of the suite placed by hand
+        assert!(addons.join("SomeoneElses").is_dir() && addons.join("SimpleController_Bars").is_dir());
+        assert!(!addons.join("WowCompanion").exists() && !addons.join("Harvest").exists());
+        assert!(saved.join("Other.lua").exists() && saved.join("SimpleController_Bars.lua").exists());
+        assert!(!saved.join("WowCompanion.lua").exists() && !saved.join("Harvest.lua").exists());
         fs::remove_dir_all(root).unwrap();
     }
 }

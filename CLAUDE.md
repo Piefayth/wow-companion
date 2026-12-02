@@ -22,13 +22,19 @@ and kept minus-to-send beside it; the player found it.)
 **What we do next is `docs/PLAN.md`**, with the
 player's standing terms. Read it before starting anything sizeable. It is the
 developers' plan and lives in the source repository only: a release ships
-without it, and an agent without it works from the player's requests.
+without it, and an agent without it works from the player's requests. Of `docs/`,
+a release ships only what the agents are pointed at (`$docs` in
+`packaging/package.ps1`); a doc newly named in `agent/` joins that list.
 
 ## The player
 
 **`player/profile.md` is this player's terms, preferences and setup**, sent with
 every agent request. This file and the agent's rules are the same for every
-player: a new preference goes in the profile, never here. Product rules that hold
+player: a new preference goes in the profile, never here; what their own play
+taught (their characters, house, class, the cases behind a rule) goes in
+`player/findings.md`, a section per `agent/` topic file, and how their copies of
+other addons differ from stock in `player/integrations-notes.md`. Their own addons
+are in `player/addons/`, installed by hand. `player/` never ships. Product rules that hold
 for everyone: never play for them (casting, targeting, moving, and the step that
 spends or sends are their press); addons are vetted and installed only after a
 yes; don't reinvent what Claude Code has. Everything works with a standard
@@ -97,7 +103,13 @@ extras a player may use, never required (the player, 2026-11-11).
   all under one collapsible entry in the AddOns list (`## Group: WowCompanion`;
   the 512 slots fold under a category of their own). One file per job inside each; files share nothing local
   and talk through globals (`WC`, `WowCompanion_*`) and the bus (`WC.Send`, `M:On`).
-  Each addon owns its saved table, made by `WC.Saved` at its load. **Nothing class- or player-specific ships** (no default
+  Each addon owns its saved table, made by `WC.Saved` at its load. **Install and the release lay down the
+  companion's addons, the `## Group: WowCompanion` ones, and what they require** (`## Dependencies`,
+  `## RequiredDeps`, transitively; `install::companion_addons`, mirrored by `packaging/addons.ps1`
+  and held to it by a test): today that brings in `SimpleController`, its Keyboard and Wheels (Link's)
+  and Bags (WowCompanion_Bags'), and Harvest (Loot's); the suite's standalone addons (Bars, Spin) are
+  installed by hand. What install wrote is its ledger, which is what uninstall removes, saved data by
+  those folders' names. **Nothing class- or player-specific ships** (no default
   wheels, buffs or layouts): it is made per character on request or read from
   the game.
   - `WowCompanion` (Core, needs nothing of the PC): `Engine.lua` (`WC`: modules,
@@ -144,7 +156,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Strip.lua`, `Status.lua` (minimap status). `Signals/`
     the bells. Saved: `WowCompanionLinkDB`. Core and Link with the agents off is
     the dictation product: the setup window's agent "Off" (`agent = "off"`), where
-    install leaves out every addon that needs the Agent (by the .tocs) and the
+    install leaves out every addon that requires the Agent (by the .tocs) and the
     companion sends everything said to the chat box, with no conversation and no
     ledger: what would be a line is a `notice` message, which Link shows.
   - `WowCompanion_Agent` (needs Link): `Agent.lua` the Companion window's
@@ -180,7 +192,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `SimpleController`. Its public API (`API.lua`, `SimpleControllerBars`): `SetPresses(owner, {[slot] =
     {down, tap, hold, time}})` gives a chord-bar slot a press line and a tap or hold release line
     (macro text, or `true` for the slot's own cast), applied out of a fight; `Slots()`.
-  - `SimpleController_QuickCast`, the player's own, **never released or copied to simple-controller**:
+  - `player/addons/SimpleController_QuickCast`, this player's own, installed by hand, never released:
     ground spells and items on the chord bars (`GroundSpells.lua`, from `tools/ground_spells.py`)
     tap to cast at the aim point, hold for Blizzard's circle, through that API.
   - `SimpleController`, the suite's core (Bars and Wheels require it): `Editor.lua`,
@@ -527,7 +539,7 @@ rules, tools or wakes is judged by whether it widens or narrows what they consid
 - **Names are first and last** ("First Last"; `UnitName` gives only "First"). The
   addon resolves a spoken name for whispers.
 - **Other addons are integrations, optional**: `integrations/<AddOn folder>.md`
-  holds what we know of each (API, terms); the agent is given only those whose
-  folder is installed (`integrations` in context.rs). Our code guards every call
+  holds what we know of each (API, terms) as the stock addon is; the agent is given
+  only those whose folder is installed (`integrations` in context.rs). Our code guards every call
   (`if Polestar then`, pcall) and works without them. Another player has others.
 - One client per install: two running at once both consume slots and bells.

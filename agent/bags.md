@@ -3,10 +3,9 @@
 Read before counting what the player has, or anything in or about the bags: selling,
 sorting, swapping a bag, locking, destroying, mailing items to an alt.
 
-**Counting: `WC.Alts.Count(itemID)`** (WowCompanion_Alts, account wide, since
-2026-11-28) gives the total and rows {name, bags, bank, mail, total, faction, me}: each
-character's bags (every change), bank (while open), inbox (while the mailbox is open;
-mail one sends another through Blizzard's window counts on the receiver from the send
+**Counting: `WC.Alts.Count(itemID)`** (WowCompanion_Alts, account wide) gives the total
+and rows {name, bags, bank, mail, total, faction, me}: each character's bags (every
+change), bank (while open), inbox (while the mailbox is open; mail one sends another through Blizzard's window counts on the receiver from the send
 until their inbox shows it, once) and gold, as last seen on that character: one never
 logged in since is unknown, never empty. `WC.Alts.List()` gives each character's gold
 and when its bank and mail were seen; `WowCompanion_AltsText(itemID)` (nil: every

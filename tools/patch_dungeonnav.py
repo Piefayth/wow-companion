@@ -1,4 +1,4 @@
-"""Our two changes to a DungeonNav release (integrations/DungeonNav.md), applied
+"""Our two changes to a DungeonNav release (player/integrations-notes.md), applied
 to its installed folder: python -I tools/patch_dungeonnav.py "<AddOns>/DungeonNav"
 
 1. Its ToggleWorldMap hook goes: it closed Blizzard's world map from addon code

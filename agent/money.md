@@ -1,7 +1,8 @@
 # Money: read before any advice that spends or values gold
 
 Sections: the gate; reading the auction data; buying; plans and predictions; farms;
-when I am wrong; what this came from; the player's own drop rates.
+when I am wrong; the player's own drop rates. The cases this came from are this
+player's findings (player/findings.md, Money).
 
 For every conversation. Applies to prices, farms, crafting plans, arbitrage,
 what to post or vendor, and every buy button. A wrong number here costs the
@@ -84,20 +85,18 @@ end
 
 A farm is worth what its goods fetch at the house; `tools/farm.py` reads both ends (its
 docstring says what it reads). `farm.py sources [item]` starts from the market: what gold
-left the Horde house in its last days of scans, most first, and every way the Classic
+left the house played in its last days of scans, most first, and every way the Classic
 database and the game's recipes know each item comes (creatures, skins, nodes and chests,
 fishing, containers, vendors, crafts). `farm.py [level]` starts from killing: it ranks
 open-world creatures near the level, each with its type, by gold an
 hour: the player's own record where a creature has 20+ corpses, else the Classic
 database corrected by how the player's kills compared with it, kind by kind
-(`farm.py calibrate`: on Forever coin came out at 2.2x Classic's and recipes at half,
-2026-11-29). Its header says how far a corrected estimate has landed from what was got
-on the creatures already killed (median 1.13x, 2026-11-29): quote that with any database
-figure. `farm.py mob <name>` sets one creature's record beside the database.
+(`farm.py calibrate`). Its header says how far a corrected estimate has landed from what
+was got on the creatures already killed: quote that with any database figure.
+`farm.py mob <name>` sets one creature's record beside the database.
 
 - Pace is the player's own (their runs of kills); a creature that hits back or stands
-  apart is slower (the turtles' thorns: 50 an hour against 92 on kodos). Say which
-  pace a figure used.
+  apart is slower. Say which pace a figure used.
 - A creature in no database (Forever's own: Mount Hyjal, Riverglades) has no figure.
   The way to know it is 20 kills there, then ask again: say so, and offer the top
   database pick beside it.
@@ -111,31 +110,13 @@ Say what was wrong and what it would have cost, in the first line. Before issuin
 a correction, verify it as hard as the original: a rushed correction is a second
 error delivered with more confidence.
 
-## What this came from
-
-- **2026-11-23, leatherworking.** Told them to press again after a server error
-  (double-buy risk). Then "corrected" 184 Heavy Leather from 4g 97s to 18g 38s by
-  treating listing totals as unit prices. The first figure was right. I also built
-  an explanation of their buy failure on the false price ladder.
-- **2026-11-22, arbitrage.** Advised buying Lesser Nether Essence and others against
-  a one-scan Horde spike; 33-35s was the real price, so all three lost money.
-- **2026-11-21, posting.** Treated deposits as always lost, an unknown deposit as
-  free, used 5% at a 15% house, and assumed auction lengths.
-- **2026-11-20, farm.** Predicted about 15 g/h; the recording showed about 5.5.
-- **2026-11-19, market.** Declared one shared auction house from one pair of scans,
-  merged the price books and threw away the neutral data needed to recheck it.
-- **2026-11-19, farm model.** Ranked farms from a drop list missing nearly all cloth.
-- **2026-11-16, crafting.** Gave a buy-now plan resting on an unconfirmed Favor rate.
-- **2026-11-15 to 19, crafting.** Plans ignored a required station, trusted a site's
-  difficulty colours, and did not separate bank materials from bag materials.
-
 ## The player's own drop rates
 
-WowCompanion_Loot (account wide, since 2026-11-19): kills, corpses opened or found
+WowCompanion_Loot (account wide): kills, corpses opened or found
 empty, coin, items with stack sizes, skinning/herb/mine per creature, nodes, fishing per
 zone. Skinning, herbs and ore are also kept per Bountiful Harvest rank (the one Legacy
-talent that changes gathering; `[Bountiful Harvest n: ...]` in the text; gathers before
-2026-11-26 have no rank): compare rates at one rank. `WowCompanion_LootText(npcID)`
+talent that changes gathering; `[Bountiful Harvest n: ...]` in the text; gathers recorded
+before the rank was kept have none): compare rates at one rank. `WowCompanion_LootText(npcID)`
 (nil: everything) is the text to read through the strip. Prefer it over any database for
 farm advice once it has kills. A container's worth opened: `WC.LootData.Opening(id)`
 (worth, basis): a sealed writ (Journeyman 262888, Expert 262889, Artisan 262890) by its

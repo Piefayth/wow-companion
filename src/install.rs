@@ -3,10 +3,9 @@
 use super::*;
 
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
-    let source = crate::home().join("addon").join(ADDON);
+    let suite = crate::home().join("addon");
     // Modules.lua is built from modules/, never edited by hand
     modules::regenerate(None)?;
-    let addon = addons.join(ADDON);
     // folders the running game cannot see until it is restarted
     let mut fresh: Vec<String> = Vec::new();
     let mut note_fresh = |dir: &Path| {
@@ -14,33 +13,18 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
             fresh.push(dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
         }
     };
-    note_fresh(&addon);
-    copy_dir(&source, &addon)?;
-    remove_stale(&source, &addon, generated(ADDON))?;
-    // the ledger the setup window's uninstall works from
-    let mut written = vec![addon.clone()];
-    // dictation only (the setup window's agent "off"): the addons that need the
-    // agent are left out, and an earlier install's taken out
+    // the ledger the setup window's uninstall works from; a folder an earlier
+    // install wrote and this one does not (the agents' addons, once they are off)
+    // is retired below
+    let mut written = Vec::new();
     let agents = wow_companion_settings::Settings::load().get("agent") != Some(wow_companion_settings::AGENT_OFF);
-    // the suite's other addons (Link, Agent, the extras), placed as they are
-    for entry in fs::read_dir(source.parent().unwrap())? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if entry.file_type()?.is_dir() && name != ADDON {
-            let installed = addons.join(&name);
-            if !agents && needs_agent(source.parent().unwrap(), &name.to_string_lossy()) {
-                if installed.exists() {
-                    fs::remove_dir_all(&installed)?;
-                    println!("removed {} (the agents are off)", name.to_string_lossy());
-                }
-                continue;
-            }
-            note_fresh(&installed);
-            copy_dir(&entry.path(), &installed)?;
-            remove_stale(&entry.path(), &installed, generated(&name.to_string_lossy()))?;
-            written.push(installed);
-            println!("installed {}", name.to_string_lossy());
-        }
+    for name in companion_addons(&suite, agents)? {
+        let (source, installed) = (suite.join(&name), addons.join(&name));
+        note_fresh(&installed);
+        copy_dir(&source, &installed)?;
+        remove_stale(&source, &installed, generated(&name))?;
+        written.push(installed);
+        println!("installed {name}");
     }
     let signals = addons.join(LINK).join("Signals");
     fs::create_dir_all(&signals)?;
@@ -93,7 +77,7 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     if let Err(err) = wow_companion_settings::changes::record_folders(&written) {
         println!("warning: could not record what was installed, for uninstall: {err}");
     }
-    println!("installed {ADDON} and {SLOTS} slots into {}", addons.display());
+    println!("installed the companion's addons and {SLOTS} slots into {}", addons.display());
     match fresh.len() {
         0 => println!("no new folders: a /reload loads the changes"),
         n => println!(
@@ -105,17 +89,60 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the addon `name` (a folder in `suite`, the repo's addon folder) is
-/// the agent's or needs it, by the `## Dependencies:` of the .toc files.
-fn needs_agent(suite: &Path, name: &str) -> bool {
+/// The addons install lays down, sorted: the companion's, the addons whose .toc says
+/// `## Group: WowCompanion`, and every addon they require (`## Dependencies`,
+/// `## RequiredDeps`), transitively; optional ones pull nothing in. With the
+/// agents off (`agents` false), the group's addons that need the agent are left
+/// out, and so is what only they required. `suite` is the repo's addon folder.
+/// The release ships the same set (packaging/addons.ps1, held to this by a test).
+pub(crate) fn companion_addons(suite: &Path, agents: bool) -> io::Result<Vec<String>> {
+    let mut wanted: Vec<String> = Vec::new();
+    for entry in fs::read_dir(suite)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        let group = toc_values(suite, &name, "Group").iter().any(|group| group == ADDON);
+        if group && (agents || !needs_agent(suite, &name)) {
+            wanted.push(name);
+        }
+    }
+    let mut at = 0;
+    while at < wanted.len() {
+        for dep in requires(suite, &wanted[at]) {
+            if !suite.join(&dep).is_dir() {
+                return Err(io::Error::other(format!("{} requires {dep}, which is not in {}", wanted[at], suite.display())));
+            }
+            if !wanted.contains(&dep) {
+                wanted.push(dep);
+            }
+        }
+        at += 1;
+    }
+    wanted.sort();
+    Ok(wanted)
+}
+
+/// The comma-separated values of a `## <field>:` line in the addon's .toc.
+fn toc_values(suite: &Path, name: &str, field: &str) -> Vec<String> {
     let toc = fs::read_to_string(suite.join(name).join(format!("{name}.toc"))).unwrap_or_default();
-    name == AGENT
-        || toc
-            .lines()
-            .filter_map(|line| line.strip_prefix("## Dependencies:"))
-            .flat_map(|deps| deps.split(','))
-            .map(str::trim)
-            .any(|dep| !dep.is_empty() && dep != name && needs_agent(suite, dep))
+    let prefix = format!("## {field}:");
+    toc.lines()
+        .filter_map(|line| line.strip_prefix(prefix.as_str()))
+        .flat_map(|values| values.split(','))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The addons `name` cannot load without.
+fn requires(suite: &Path, name: &str) -> Vec<String> {
+    let mut deps = toc_values(suite, name, "Dependencies");
+    deps.extend(toc_values(suite, name, "RequiredDeps"));
+    deps
+}
+
+/// Whether the addon `name` (a folder in `suite`) is the agent's or requires it.
+fn needs_agent(suite: &Path, name: &str) -> bool {
+    name == AGENT || requires(suite, name).iter().any(|dep| dep != name && needs_agent(suite, dep))
 }
 
 /// What the PC writes into an installed addon folder, which the repo's copy
@@ -203,16 +230,41 @@ mod tests {
     }
 
     #[test]
-    fn dictation_only_leaves_out_the_agent_and_what_needs_it() {
+    fn install_lays_down_the_companion_and_what_it_requires() {
         let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("addon");
-        let mut needing: Vec<String> = fs::read_dir(&suite)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| needs_agent(&suite, name))
-            .collect();
-        needing.sort();
-        assert_eq!(needing, ["WowCompanion_Agent", "WowCompanion_Errands"]);
+        let all = companion_addons(&suite, true).unwrap();
+        for name in ["WowCompanion", "WowCompanion_Link", "WowCompanion_Agent", "WowCompanion_Mailbox", "WowCompanion_Loot"] {
+            assert!(all.iter().any(|addon| addon == name), "{name} is the companion's");
+        }
+        // required by the group: Loot needs Harvest, Link the keyboard and wheels
+        for name in ["Harvest", "SimpleController", "SimpleController_Keyboard", "SimpleController_Wheels"] {
+            assert!(all.iter().any(|addon| addon == name), "{name} is required");
+        }
+        // standalone: nothing of the companion's requires them
+        for name in ["SimpleController_Spin", "SimpleController_Bars"] {
+            assert!(!all.iter().any(|addon| addon == name), "{name} is not the companion's");
+        }
+        let dictation = companion_addons(&suite, false).unwrap();
+        let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
+        assert_eq!(left_out, ["WowCompanion_Agent", "WowCompanion_Errands"]);
+    }
+
+    /// The release ships the addons install lays down: its copy of the rule
+    /// (packaging/addons.ps1) gives the same set.
+    #[cfg(windows)]
+    #[test]
+    fn the_release_ships_what_install_lays_down() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = format!(
+            ". '{}'; Get-CompanionAddons '{}'",
+            root.join("packaging").join("addons.ps1").display(),
+            root.join("addon").display()
+        );
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let mut shipped: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect();
+        shipped.sort();
+        assert_eq!(shipped, companion_addons(&root.join("addon"), true).unwrap());
     }
 
     /// Every file under `dir`, relative to it, sorted.

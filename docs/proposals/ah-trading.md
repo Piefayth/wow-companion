@@ -115,7 +115,7 @@ Crafting, cooldowns and the Neutral house (a level 1 has none and cannot reach
 it); resets (lost 4 to 31% in the backtest); vendor flips (about 2.6g a day for
 the whole house). The agent may still find them; nothing is built for them.
 
-## Measured, 2026-11-29 (Penny Fayth, level 1, Orgrimmar; Sunscale Feather, vendor 0)
+## Measured, 2026-11-29 (the fund's character, level 1, Orgrimmar; Sunscale Feather, vendor 0)
 
 - Deposit: 1 copper per post at every length (money 99997 to 99994 over three posts);
   `CalculateCommodityDeposit` said 1 beforehand. Per item, so asked every time.
@@ -133,7 +133,7 @@ the whole house). The agent may still find them; nothing is built for them.
 - `AUCTION_HOUSE_AUCTION_CREATED` gives the auction ID; money read in that handler has
   not yet dropped by the deposit.
 - `TakeInboxMoney(i)` from a timer (no press behind it) took a mail's money (+1 copper,
-  Pietra's mail): Collect() needs no press for money. Mail indexes shift as mails go.
+  an alt's mail): Collect() needs no press for money. Mail indexes shift as mails go.
 - Still open: the fill order (ours at 1 copper sat behind ~4,000 others): read from the
   record's first real sales, it does not hold up the build.
 

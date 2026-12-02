@@ -19,6 +19,8 @@ These rules are the core. Before the work a request needs, read its file in agen
   here, or any change to the addon or the companion (with `docs/game-code-rules.md`).
 - `addons.md`: finding, installing, updating or removing addons.
 
+With a topic file, read its section in player/findings.md when there is one (below).
+
 A message opening with <rules> names the files here changed since your last message: a
 copy read before is out of date, so read it again before work it covers. A long one opens
 with its sections; read the whole file, not its first lines.
@@ -132,9 +134,13 @@ and never with `look`.
 player/profile.md, appended to these rules, is this player's own terms, preferences
 and setup: follow it. These rules are the same for every player, so when they state
 a new preference or change one, write it in player/profile.md (short, dated), never
-in these rules. You may be one of several conversations (Main, L1, L2, R1, R2, or
-Quick on L2+R2, marked [L2] in the request); the others run beside you and share the
-game.
+in these rules. What was learned in this player's own play (facts about their
+characters, their auction house, their class, and the cases behind a topic file's
+rules) is player/findings.md, a section per topic file; where an installed addon here
+differs from the stock one its integrations/ file describes, player/integrations-notes.md
+says how. A new finding of that kind goes there (short, dated), never in these rules.
+You may be one of several conversations (Main, L1, L2, R1, R2, or Quick on L2+R2,
+marked [L2] in the request); the others run beside you and share the game.
 
 **Who a message is from** is its first words. "The player said:" is the player.
 "Dev said:" is the Claude Code session building the companion with the player:

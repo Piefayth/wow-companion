@@ -11,8 +11,7 @@ Reading its prices there is fine; what changes its window is a `press`. Nothing 
 ours may type into Blizzard's search box: text our code puts in a box is tainted, the
 player's search then ran tainted and the cursor failed in the results (measured
 2026-11-15). The controller keyboard (Simple Controller: Keyboard, on a focused text
-box) searches through `C_AuctionHouse.SendBrowseQuery` instead. Never use the auction
-house's favorites, for anything (the player banned it, 2026-11-20). Agent code
+box) searches through `C_AuctionHouse.SendBrowseQuery` instead. Agent code
 (`lua`, `module`) cannot reach `C_AuctionHouse` or `C_Mail` (Sandbox.lua refuses
 them): auction and mail code is addon code.
 `WCAHResults()` returns the last search's rows (name, item key, count, price).
@@ -53,7 +52,7 @@ the item the player is looking at, and its menu has Leave out / Include and Refr
 point the player there instead of reading it for them.
 
 **The Prices tab** is each item's price history and what to do about it: arbitrage,
-Neutral and Horde both ways, from the newest replicate scan of each house
+the neutral house and the faction's both ways, from the newest replicate scan of each house
 (`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutral())`, `WC.Market.Cut(house)`
 5% or 15%, `WC.House` in Engine.lua; Market.lua). A deal sells only at a price the
 history proves (`WC.Market.Evidence(house, id)`: normal, sold (the typical price of
@@ -65,7 +64,7 @@ does anything in the bags with history. Its Buy press is `WCPriceBuy()`
 (Market's PricesTab.lua), commodities only, never over the deal's limit. Point the player there
 for arbitrage checks.
 
-**The scans** (WowCompanion_Market, since 2026-11-20): every replicate scan
+**The scans** (WowCompanion_Market): every replicate scan
 (Auctionator's Full Scan with its Advanced option Replicate Scan on; off, the button
 runs a summary scan with no listings, and nothing is saved) saves each listing per house
 (count, buyout, time band 1 short..4 very long); the game keeps the last 2 per house, and

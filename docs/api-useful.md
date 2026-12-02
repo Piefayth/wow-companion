@@ -10,7 +10,7 @@ How the statuses were earned:
 
 - `/wc alive` called every no-argument read in the namespaces below: 129 calls, no
   crash, none refused, none erroring. 64 returned values, 46 an honest
-  false/zero, and the rest empty or nil for reasons that fit a level 21 druid (no
+  false/zero, and the rest empty or nil for reasons that fit the level 21 character (no
   equipment sets, no pet, no hero talents). `docs/` does not keep that raw list;
   rerun it if you need it.
 - `/wc place` measured `PlaceAction` with an `issecurevariable` diff over ~265,000

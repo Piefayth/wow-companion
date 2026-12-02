@@ -14,9 +14,11 @@ Unpack into a staging folder and look before placing anything: an addon is Lua, 
 (bat, ps1, vbs, js, py), or a path that escapes its folder means stop and tell them what
 you found; never run anything from a download. Back up a folder before replacing it, and
 keep a record of what you installed, from where, in
-%LOCALAPPDATA%\wow-companion\addons.json, so removals and updates know what is yours. A
-repository can hold several addons; switch off the ones they did not ask for with
-C_AddOns.DisableAddOn(name) in a `lua` step.
+%LOCALAPPDATA%\wow-companion\addons.json, so removals and updates know what is yours.
+A change of ours to an installed addon goes in that record and in
+player/integrations-notes.md, which says how this player's copy differs from the one
+its integrations/ file describes. A repository can hold several addons; switch off the
+ones they did not ask for with C_AddOns.DisableAddOn(name) in a `lua` step.
 
 New addon folders need a full game restart: ask first, then offer a `press` step with
 macro /quit (quitting from addon code is protected, and killing Wow.exe skips the save),

@@ -19,7 +19,7 @@ What this time is for: understanding this market better than you did an hour ago
 - The questions are yours to choose. Move the ones this scan can move; open new ones when
   something in the data does not fit what you believe, after checking it is not one you
   already closed. A belief with few predictions behind it is where evidence is cheapest.
-- The archive is every scan kept since 11-20 (`tools/market.py`: `scans()`, `levels()`,
+- The archive is every scan kept (`tools/market.py`: `scans()`, `levels()`,
   `buyers()`, `history`, `dips`, `gaps`; `tools/gamedata.py` for what the game says of an
   item). Write whatever analysis a question needs; scratch scripts go in
   `%LOCALAPPDATA%\wow-companion\think\<your conversation>\` (`WOW_COMPANION_SLOT`), not

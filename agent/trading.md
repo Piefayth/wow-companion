@@ -14,12 +14,11 @@ it, and nothing in it is a rule: it is yours to grow, test and prune. A belief m
 with a reason that cites what was seen or scored; a question closes with its answer and
 evidence or is deferred with what it waits on. **The notes** (`player/notes-<conversation>.md`)
 keep what the journal does not: how to read this data, how the tools behave, the player's
-terms. A belief that contradicts a measured finding below, or the playbook's, goes to the
-player with that measurement before you act on it.
+terms. A belief that contradicts a measured finding below, or one in this player's
+findings (player/findings.md, Trading), goes to the player with that measurement before
+you act on it.
 **Only the character the player named trades** (their profile says which); never
-another, whatever its gold. The design is `docs/proposals/ah-trading.md`; the
-research is `docs/research/reports/Auction house trading playbook.md` and its
-backtests (`docs/research/research_notes/Auction house trading playbook/backtests.md`).
+another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
 
 ## The tools (Market's Trade.lua, `WC.Trade`)
 
@@ -35,7 +34,7 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
     you can check later), and why. Your own sizes and prices: decide them from the
     evidence, the fund and what you have learned; `tests` names the journal belief or
     prediction the position tests. A plan made after a buy adopts the item's buys since
-    its last close (the salmon).
+    its last close.
   - `WC.Trade.Revise(pos, { target=, hours=, giveUp=, units=, limit=, expect=, why= })`:
     the change and why; the earlier plan stays in the record.
   - `WC.Trade.Close(pos, why)`: sold out, or given up.
@@ -74,8 +73,10 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
   from listings without IDs; these are not. The raw store and its rules:
   `tools/auctions.py`'s docstring.
 - **The backtested dip screen:** `python -I tools/market.py dips [house]`, from the
-  archived scans: every item passing the dip rule below, with everything listed under its
-  line (units, cost, and in days of buyers), its gain at the median after the cut, and
+  archived scans: every item passing the dip rule (its floor well under its 48 h
+  median, with enough units a day leaving at the floor; the numbers are in
+  `market.py`), with everything listed under its line (units, cost, and in days of
+  buyers), its gain at the median after the cut, and
   how much more is listed between the line and the median. It needs the newest scan
   young and 12 h of scan pairs under 12 h apart. The archive itself (`market.py`'s
   `scans()`, `levels()`, `buyers()`) is there for any question of yours the tools do not
@@ -115,29 +116,9 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
 - Not measured: which of equal prices sells first. Read it from the record's first
   sales; until then a relist at a price others share is said to compete with them.
 
-## What the backtests measured (our own scans, before the fund traded)
+## The fund's value
 
-Inferences about buyers from scans, never observed sales; each is a belief to test, as
-much as any of yours:
-
-- **Dips in liquid stackables**: the floor 20 to 30% under its 48 h median, 100+ units a
-  day leaving at the floor, relisted at the median: a 10 g fund ended at 20 to 32 g over
-  8 days, the low end once reposts were not counted as sales. From 100 g over the same
-  scans, buying a quarter, one or two days of buyers per dip, every copper put in: 107 to
-  122 g, 111 to 113 g and 94 to 107 g, valued at the last floor less the cut (strict count
-  first); the larger sizes made fewer, larger buys and held more unsold at the end. Within it, about
-  one dip in five was lower a day later; markets that never clear (ammunition, Linen
-  Bandage) showed as days of buyers at or under the relist; 36% of dips were gone
-  within an hour of the scan; resets and gap-filling lost; buying evenings to sell
-  mornings had a median of −3.3%, 41% of trades positive.
-- **Listing**: same-price commodity listings are said to sell newest first, so the
-  playbook lists at the trailing median matching the lowest ask there, not a copper
-  under it (untested on Forever: the record's first sales will say).
-- **Unsold at 48 h**: in 21% of dips the floor was still under the dip price 48 h
-  later; the backtest valued what was left at the later floor (listed at the floor
-  when that is above the vendor price, else vendored).
-- The fund's whole value is its gold plus what it holds and has listed at each floor
-  less the 5% cut.
+Its gold plus what it holds and has listed at each floor less the house's cut.
 
 ## A visit
 
