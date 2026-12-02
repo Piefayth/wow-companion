@@ -164,6 +164,11 @@ none of this. When the player states a new preference or changes one, write it h
 - **Every tactic within the game's rules is open** (2026-11-30): none is ruled out for
   being hard on other players; the one test is whether it makes the fund gold. The fund
   is for making gold and learning how.
+- **The player will not travel for the fund** (2026-12-02): "i am not walking places". The fund's
+  presses happen where Penny stands, at the auction house and its mailbox; a vendor run, or
+  anything that needs walking somewhere, is not something they will do. They **will craft for
+  it**: cooking and leatherworking, on their crafting character, from what the fund buys and
+  mails there.
 - **The fund's gold is the agent's to spend however it wants** (2026-11-30, the player's
   words of the 10 gold it started with): "it is my gift to it, in exchange for its
   diligent effort".
