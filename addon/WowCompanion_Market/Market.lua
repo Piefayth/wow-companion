@@ -289,6 +289,12 @@ f:SetScript("OnEvent", function(_, event, itemID, success)
 		if not success then unloadable[itemID] = true end
 	elseif event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
+		local map = C_Map.GetBestMapForUnit("player")
+		local pos = map and C_Map.GetPlayerMapPosition(map, "player")
+		if pos then
+			WowCompanionMarketDB.where = WowCompanionMarketDB.where or {}
+			WowCompanionMarketDB.where[house] = { map = map, x = pos.x * 100, y = pos.y * 100 }
+		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		house = nil
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
@@ -304,10 +310,11 @@ f:SetScript("OnEvent", function(_, event, itemID, success)
 	end
 end)
 
--- For readers in other addons (the Prices tab), who parse a scan's items
--- themselves: Latest(house) the newest scan of a house, by the names
+-- For readers (the Prices tab, Bags' auction plan, the scan errands), who parse a
+-- scan's items themselves: Latest(house) the newest scan of a house, by the names
 -- Home() (the player's faction's) and Neutral() (the goblins'); Open() the
--- house open now, nil when none; Cut(house) its share of a sale.
+-- house open now, nil when none; Cut(house) its share of a sale; Where(house)
+-- where the player last opened it, { map, x, y } (0-100), nil before.
 -- MIN_DAYS: the days covered before an item's prices are trusted.
 -- Evidence(house, id): what the history says of an item, nil with none:
 -- { days (covered), normal (the low it was listed at for the middle of that
@@ -325,6 +332,7 @@ WC.Market = {
 	Home = function() return UnitFactionGroup("player") end,
 	Neutral = function() return "Neutral" end,
 	Open = function() return house end,
+	Where = function(h) return WowCompanionMarketDB.where and WowCompanionMarketDB.where[h] end,
 	Cut = WC.House.Cut,
 	Latest = function(h)
 		local best

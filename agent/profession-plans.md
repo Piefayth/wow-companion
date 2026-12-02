@@ -31,8 +31,8 @@ plan that sends the player to buy for a craft they cannot make is worse than non
 - **What only the server knows (who trains, sells or drops it):** what was seen.
   `Polestar.Codex.Item(patternID).sources` (vendor, drop, world drop; recordings),
   `WowCompanionAgentDB.trainers[npcID]` (the TrainerLog module: every trainer the player
-  opened, what it listed), `WowCompanionAgentDB.vendors[npcID]` (the VendorLog module:
-  every vendor opened, each item's gold price, extended costs such as Merchant's Favor,
+  opened, what it listed), `WowCompanionErrandsDB.vendors[npcID]` (the VendorLog, Errands'
+  VendorLog.lua: every vendor opened, each item's gold price, extended costs such as Merchant's Favor,
   stock and "Requires" lines), the auction scans (a bindless pattern listed there is
   bought there), Wowhead's Forever data where it reads. `status=nosource` means only that
   nothing was recorded, **never that a trainer teaches it**. A craft no item teaches is a
@@ -76,7 +76,7 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
    winner and the runner-up said. (Pants were picked without weighing the Cloak.)
 5. **Every material is covered** by what the state holds then, or a step before.
 6. **Every currency is costed.** Favor needed = patterns x price from
-   `WowCompanionAgentDB.vendors`; the crates that earn it are steps before.
+   `WowCompanionErrandsDB.vendors`; the crates that earn it are steps before.
 7. **A purchase ticks one step.** Two plans buying the same item each need their
    own count. (A buy for the cat set ticked the bear set's step too.)
 8. **Every place is `{npc=id}` or `{nearest=kind}`**, never coordinates.

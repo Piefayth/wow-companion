@@ -10,3 +10,5 @@ Route.lua
 ErrandsTracker.lua
 ErrandsTab.lua
 MailTake.lua
+Remind.lua
+VendorLog.lua

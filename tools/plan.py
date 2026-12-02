@@ -153,7 +153,7 @@ for _, i in ipairs(items) do
 end
 local want = {}
 for _, i in ipairs(items) do want[i] = true end
-for npc, v in pairs(WowCompanionAgentDB.vendors or {}) do
+for npc, v in pairs(WowCompanionErrandsDB.vendors or {}) do
   for _, e in ipairs(v.items or {}) do
     if e.item and want[e.item] then
       local fav = 0

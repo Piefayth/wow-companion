@@ -2,6 +2,7 @@
 ## Title: WoW Companion: Agent
 ## Notes: The agents' half: the Companion window, conversations, the export, agent code and modules.
 ## Dependencies: WowCompanion_Link
+## OptionalDeps: WowCompanion_Buffs, WowCompanion_Pins
 ## SavedVariables: WowCompanionAgentDB
 ## Group: WowCompanion
 
@@ -23,9 +24,5 @@ Chords.lua
 Export.lua
 FocusLog.lua
 ItemView.lua
-AuctionSearch.lua
-Stats.lua
-PriceChart.lua
-PricesTab.lua
 LinkCatcher.lua
 Modules.lua

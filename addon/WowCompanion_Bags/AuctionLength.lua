@@ -11,11 +11,9 @@
 local E = WC.BagsEval
 local MIN_SALES, MAX_AGE, COVER = 3, 24, 2
 
-local function names() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE } end
-local function hoursOf(length) return tonumber(names()[length]:match("%d+")) end
+local function hoursOf(length) return tonumber(WC.Trade.Lengths()[length]:match("%d+")) end
 
 local function byDemand(e)
-	if not WC.Market then return nil end
 	local d = WC.Market.Demand(E.house or WC.Market.Home(), e.id, e.p)
 	if not d or d.days < WC.Market.MIN_DAYS or d.sales < MIN_SALES or d.age > MAX_AGE then return nil end
 	local wait = (d.ahead + e.q) / d.perHour
@@ -29,7 +27,6 @@ local function byDemand(e)
 end
 
 WC.AuctionLength = {
-	Names = names,
 	For = function(e, depositOf)
 		local floor = E.Rule().length
 		local length, why = floor, nil

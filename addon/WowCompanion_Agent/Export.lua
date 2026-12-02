@@ -49,6 +49,8 @@ end
 -- reads after every reload, written into SavedVariables at logout, and the form
 -- notes it rests on. It reads Chords and Companion through their named
 -- functions; Agent.lua calls WC.Export.Context() / WC.Export.NoteForms().
+-- An addon that needs the Agent adds its own section with
+-- WC.Export.Section(name, fn(line)), written after the Agent's, in the order added.
 
 local chords = WC.Chords
 local LAST_ACTION_SLOT = chords.LAST_ACTION_SLOT
@@ -62,6 +64,7 @@ local itemName = chords.itemName
 local slotHas = chords.slotHas
 local spellName = chords.spellName
 local effectiveModules = WC.Companion.modules
+local added = {} -- { name, fn } from other addons
 
 local function noteForms()
 	if InCombatLockdown() then
@@ -617,22 +620,6 @@ local function exportContext()
 		end
 	end)
 
-	section("errands", function()
-		line("-- the player's errands, newest first: WC.Errands.Add/Remove/Edit (rules)")
-		local open = WC.Errands and WC.Errands.List() or {}
-		if #open == 0 then line("none") end
-		for _, e in ipairs(open) do
-			local kinds = {}
-			for k in pairs(e.done or {}) do kinds[#kinds + 1] = k end
-			table.sort(kinds)
-			local p, at = WC.Errands.Where(e), ""
-			if e.place and e.place.nearest then at = " @nearest " .. e.place.nearest .. (e.place.line and (":" .. e.place.line) or "") end
-			if p then at = at .. (" @%d %.1f,%.1f"):format(p.map, p.x, p.y) end
-			line(("%d: %s%s  [done: %s]"):format(e.id, e.text, at, table.concat(kinds, ", ")))
-		end
-
-	end)
-
 	section("code runs", function()
 		line("-- the last runs of agent code this session and before, oldest first")
 		local runs = WowCompanionAgentDB.runs or {}
@@ -665,6 +652,8 @@ local function exportContext()
 		end
 	end)
 
+	for _, s in ipairs(added) do section(s.name, function() s.fn(line) end) end
+
 	if released and WowCompanionAgentDB.context then
 		local kept = WowCompanionAgentDB.context:gsub("^%-%- kept: [^\n]*\n", "")
 		WowCompanionAgentDB.context = ("-- kept: the export at %s found the character released (%s), "
@@ -678,7 +667,11 @@ local function exportContext()
 end
 
 
-WC.Export = { Context = exportContext, NoteForms = noteForms }
+WC.Export = {
+	Context = exportContext,
+	NoteForms = noteForms,
+	Section = function(name, fn) added[#added + 1] = { name = name, fn = fn } end,
+}
 
 -- The Lua errors the game holds now, newest last, for a strip read: the game's
 -- Logs\General.log (the export's `lua errors`) is written late, so an error the

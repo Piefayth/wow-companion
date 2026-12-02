@@ -146,12 +146,12 @@ end
 function T.Ledger(who, closed)
 	who = who or me()
 	local list = (WowCompanionMarketDB.trades or {})[who] or {}
-	local home = WC.Market and WC.Market.Home and WC.Market.Home()
-	local cut = home and WC.Market.Cut(home) or 0.05
-	local scan = home and WC.Market.Latest(home)
+	local home = WC.Market.Home()
+	local cut = WC.Market.Cut(home)
+	local scan = WC.Market.Latest(home)
 	-- gold: live when it is the one logged in, else as Alts last saw it
 	local gold = who == me() and GetMoney() or nil
-	if not gold and WC.Alts and WC.Alts.List then
+	if not gold then
 		for _, c in ipairs(WC.Alts.List()) do if c.name == who then gold = c.money end end
 	end
 	return Ledger.Text(list, { name = name, money = money, now = time(), cut = cut, closed = closed, gold = gold,
@@ -170,7 +170,6 @@ local function endBuy(ok, said)
 	buy = nil
 	if said then WC.Say(said) end
 	if b and b.onDone then b.onDone(ok) end
-	if WC.Jobs then WC.Jobs.Refresh() end
 end
 
 -- the price the house quoted for this many, while the next press would buy them
@@ -294,8 +293,6 @@ local function onBuyEvent(event, a, b)
 		else
 			buy.total = total
 			WC.Say(("%s x%d for %s. Press again to buy."):format(name(buy.id), buy.n, money(total)))
-			-- the errands' legend names the price until the quote runs out
-			if WC.Jobs then C_Timer.After(C_AuctionHouse.GetQuoteDurationRemaining() + 0.1, WC.Jobs.Refresh) end
 		end
 	elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
 		endBuy(false, ("%s: not %d listed at any price."):format(name(buy.id), buy.n))
@@ -405,8 +402,11 @@ end
 
 -- Posting ------------------------------------------------------------------
 
+-- The game's names of the three lengths, shortest first (a post's `length` is the index)
+function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE } end
+
 -- One post from a bag slot: `units` of it (a commodity may take more than the
--- stack holds), at `each` per unit, for `length` 1..3 (WC.AuctionLength.Names).
+-- stack holds), at `each` per unit, for `length` 1..3 (T.Lengths).
 -- onDone(ok) when the house answers.
 function T.Post(bag, slot, units, each, length, onDone)
 	if not house then return WC.Say("Open the auction house first.") end
@@ -449,7 +449,7 @@ local function onPostEvent(event, auctionID)
 			length = p.length, deposit = p.deposit })
 		WC.Send("AUCTION_POSTED", auctionID, p.id, p.length)
 		WC.Say(("Posted %s x%d at %s each for %s (deposit %s)."):format(p.link, p.units, money(p.each),
-			WC.AuctionLength and WC.AuctionLength.Names()[p.length] or p.length, money(p.deposit)))
+			T.Lengths()[p.length], money(p.deposit)))
 		ask()
 	else
 		WC.Say(("The auction house refused %s."):format(p.link))

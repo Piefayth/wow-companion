@@ -158,7 +158,7 @@ end
 -- the player's terms, on the settings page
 local function rule() return E.Rule() end
 local function changed() WC.Send("AUCTION_PLAN_CHANGED") end
-local lengths = WC.AuctionLength.Names
+local lengths = WC.Trade.Lengths
 WC.SettingsPage.Add({ kind = "slider", section = "Auction", order = 10, label = "Over vendor",
 	text = "How much more than a vendor pays an auction must bring, after the house's cut, if it sells.",
 	min = 100, max = 200, steps = 20,

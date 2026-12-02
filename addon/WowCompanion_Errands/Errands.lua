@@ -293,15 +293,14 @@ local function spawnsOf(kind, id, out)
 	for _, s in ipairs(rec and rec.spawns or {}) do out[#out + 1] = liveSpot(s, rec.name) end
 	return rec
 end
--- every npc that sells the item, from the Codex and the VendorLog, that the
--- player's faction may buy from
+-- every npc that sells the item, from the Codex and the vendors the player opened
+-- (VendorLog.lua), that the player's faction may buy from
 local function sellers(item)
 	local src, ids, out = WC.Use("itemSource"), {}, {}
 	for _, s in ipairs(src and src.sources and src.sources(item) or {}) do
 		if s.type == "vendor" and s.npc then ids[s.npc] = true end
 	end
-	local log = WowCompanionAgentDB and WowCompanionAgentDB.vendors or {}
-	for npc, v in pairs(log) do
+	for npc, v in pairs(E.Vendors()) do
 		for _, i in ipairs(v.items or {}) do if i.item == item then ids[npc] = true end end
 	end
 	local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
@@ -754,3 +753,19 @@ function Bought:Enable()
 		E.Show()
 	end)
 end
+
+-- the agents' view of the list, in the context export
+WC.Export.Section("errands", function(line)
+	line("-- the player's errands, newest first: WC.Errands.Add/Remove/Edit (rules)")
+	local open = E.List()
+	if #open == 0 then line("none") end
+	for _, e in ipairs(open) do
+		local kinds = {}
+		for k in pairs(e.done or {}) do kinds[#kinds + 1] = k end
+		table.sort(kinds)
+		local p, at = E.Where(e), ""
+		if e.place and e.place.nearest then at = " @nearest " .. e.place.nearest .. (e.place.line and (":" .. e.place.line) or "") end
+		if p then at = at .. (" @%d %.1f,%.1f"):format(p.map, p.x, p.y) end
+		line(("%d: %s%s  [done: %s]"):format(e.id, e.text, at, table.concat(kinds, ", ")))
+	end
+end)

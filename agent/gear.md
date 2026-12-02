@@ -26,7 +26,7 @@ For the spec Polestar scores (one Feral for a druid: cat),
 
 **Any gear advice that includes a crafted piece is a profession plan**:
 `agent/profession-plans.md` and `tools/plan.py` first, and every vendor by its name from
-the VendorLog (`WowCompanionAgentDB.vendors[id].name`, e.g. Pawani, 248201, for
+the VendorLog (`WowCompanionErrandsDB.vendors[id].name`, e.g. Pawani, 248201, for
 Merchant's Favor), never an id to the player (2026-11-29: a bear plan named "vendors
 248201/256734" and missed the Favor patterns, the alt's leather and the earlier bear
 plan).

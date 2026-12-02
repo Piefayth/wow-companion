@@ -150,7 +150,7 @@ extras a player may use, never required (the player, 2026-11-11).
     only append), `JobsModel.lua` (pure, property-tested: `python
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
     (name lookups, chord learning), `Export.lua` (the context
-    export, bag contents too), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`
+    export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`
     (recent chat and the agents' ways into the keyboard's chat links), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
@@ -241,19 +241,26 @@ extras a player may use, never required (the player, 2026-11-11).
     the bags after a container's loot). Saved: `SimpleControllerBagsDB`.
   - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Simple
     Controller: Bags and Market: `BagsEvaluate.lua` a verdict per item, given as its sections,
-    `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` what to post (posted through
+    `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
     `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
     `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
     (live interface fonts, `Fonts/`),     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Buffs` (watched buffs per character, the glow), `WowCompanion_Alts`
     (every character's bags, bank, mail and gold, `WC.Alts.Count`; item tooltips),
     `WowCompanion_Market` (needs Alts: `Market.lua` every replicate scan and the price
-    history, `Remind.lua` the scan errands, `Trade.lua` trading: the one buy, post, cancel
+    history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel
     and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md;
     `Ledger.lua` the fund's positions from that record (a plan per position, its revisions,
     what happened; the fund's buys must fit an open plan, no exit is ever refused), pure,
-    tested by `python tools/test_ledger.py`).
-    And `WowCompanion_Errands` (needs the Agent and Market: agents add errands).
+    tested by `python tools/test_ledger.py`; with the Agent loaded, the Prices tab:
+    `PricesTab.lua`, `PriceChart.lua`, `Stats.lua` its tests, `python tools/test_stats.py`;
+    `AuctionSearch.lua` the player's last search, `WCAHResults`).
+    And `WowCompanion_Errands` (needs the Agent and Market: agents add errands;
+    `Remind.lua` the scan errands, `VendorLog.lua` every vendor opened, `WowCompanionErrandsDB.vendors`).
+    The addons' dependencies point one way: an addon reads only addons its .toc names
+    (OptionalDeps when it works without), and one hears an addon that needs it only on the
+    bus (`WC.Send`/`M:On`) or through a registry it offers (`WC.Companion.AddTab`,
+    `WC.Export.Section`); left: Core's `Tap.lua` asks whether Link is loaded.
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
   - `Harvest` (a working name), a standalone addon (needs nothing of ours, no window;
     docs/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and

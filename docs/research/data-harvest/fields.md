@@ -117,7 +117,7 @@ where Classic says 25%) [M].
 | **The spawn part of a creature GUID is obfuscated**: the NPC ID (6th part) is kept, the rest is a per-session label. So no spawn time from the GUID, and no stable spawn-point ID | [C] Polestar Recorder `Recorder.lua:118-119`; RareScanner 12.1.7 says the same of retail. **Not measured here** |
 | Position: `C_Map.GetPlayerMapPosition` (the player only; nil in instances, tagged `noinstance`). Nothing gives a creature's or object's own position except a vignette (`C_VignetteInfo.GetVignettePosition`) | [D][C] |
 | `CheckInteractDistance` (the "within ~28 yd" test other collectors use) is `nocombat` | [D] |
-| Merchant: `GetMerchantNumItems`, `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID/Link`, `GetMerchantItemCostInfo/CostItem` all `read`. About 4 in 10 rows have no name at `MERCHANT_SHOW`; they arrive by `MERCHANT_UPDATE` | [D]; [Q]; [M] `modules/VendorLog.lua:49-52` |
+| Merchant: `GetMerchantNumItems`, `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID/Link`, `GetMerchantItemCostInfo/CostItem` all `read`. About 4 in 10 rows have no name at `MERCHANT_SHOW`; they arrive by `MERCHANT_UPDATE` | [D]; [Q]; [M] `addon/WowCompanion_Errands/VendorLog.lua:49-52` |
 | Trainer: `GetNumTrainerServices`, `GetTrainerServiceInfo/Cost/SkillReq/SkillLine` are `read`. Rows for services the player already knows are wrong (level 0; 23 of 47 carried another service's name) | [D]; [Q] |
 | Quest dialogs: `GetQuestID`, `GetTitleText`, `GetQuestText`, `GetObjectiveText`, `GetProgressText`, `GetRewardText`, `GetRewardXP`, `GetRewardMoney`, `GetNumQuestRewards/Choices`, `GetQuestItemInfo/Link`, `C_QuestLog.*`, `C_GossipInfo.*` are `read`. `QUEST_DETAIL` reports the starting item as 0; it comes from `C_Item.GetItemIDByGUID(UnitGUID("questnpc"))` | [D]; [Q] |
 | Chat-message events (`CHAT_MSG_COMBAT_XP_GAIN`, `..._FACTION_CHANGE`, `CHAT_MSG_LOOT`, `CHAT_MSG_SKILL`) are secret in "chat messaging lockdown" | [D] |
@@ -241,7 +241,7 @@ where Classic says 25%) [M].
 | Quests that give reputation, and how much | harvest | reputation change at turn-in |
 | Kills that give reputation | harvest | as under NPC |
 | Members | harvest, weak | as "Faction" under NPC |
-| Rewards by standing | harvest | vendor rows' "Requires" lines (`modules/VendorLog.lua:16-24`) [M] |
+| Rewards by standing | harvest | vendor rows' "Requires" lines (`addon/WowCompanion_Errands/VendorLog.lua:16-24`) [M] |
 
 ## Prices (auction house)
 

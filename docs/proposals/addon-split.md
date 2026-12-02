@@ -11,12 +11,13 @@ a 1.0 the player blesses.
 | `WowCompanion` (Core) | `Engine.lua` (modules, bus, settings, `WC.AfterCombat`, focus helpers, capabilities, `WC.Saved`/`WC.MoveSaved`, the load list), `Style.lua`, `Board.lua` (toast, board, `WC.Board.Post`), `Providers/` (price, nav positions, gear, itemSource, guide, Polestar's pins). Nothing of the PC. | none | `WowCompanionDB` (module settings, `addons`), `WowCompanionCharDB` (only until the buffs move is done) |
 | `WowCompanion_Link` | the PC bridge: `Link.lua` (slots, bells, polling, the mailbox, dispatch, the talk button, `/wc`), `Pad.lua`, `Chat.lua` (chat line, whisper lookup, `chat`/`send`), `ChatWheel.lua`, `Strip.lua`, `BridgeProbe.lua`, `Status.lua`, `Signals/` | WowCompanion | `WowCompanionLinkDB` |
 | `WowCompanion_Agent` | `Agent.lua` (conversations, board rows, offered button, the agents' kinds, `/wc` agent commands), `Sandbox`, `Tests`, `Window`, `Transcript`, `JobsModel`, `Jobs`, `Chords`, `Probes`, `Export`, `FocusLog`, `ItemView`, `LinkCatcher`, `Modules.lua` | WowCompanion_Link | `WowCompanionAgentDB` |
-| `WowCompanion_Bags` | the bag window, verdicts, `BagSwap.lua`, `MakeRoom.lua` | WowCompanion | `WowCompanionBagsDB` |
+| `WowCompanion_Bags` | verdicts as Simple Controller: Bags' sections, `BagSwap.lua`, `MakeRoom.lua`, auctioning the bags (`AuctionPost`, `AuctionLength`, the Auction tab) | WowCompanion, SimpleController_Bags, WowCompanion_Market (optional: the Agent) | `WowCompanionBagsDB` |
+| `WowCompanion_Market` | the scans, `WC.Market`; trading, `WC.Trade` and the fund's ledger; the Prices tab (`PricesTab`, `PriceChart`, `Stats`), `AuctionSearch` | WowCompanion, WowCompanion_Alts (optional: the Agent, for the tab) | `WowCompanionMarketDB` |
 | `WowCompanion_Interact` | combat loot/interact | WowCompanion | `WowCompanionInteractDB` |
 | `WowCompanion_Fonts` | fonts, `Fonts/` | WowCompanion | `WowCompanionFontsDB` |
 | `WowCompanion_Pins` | pins; the builtin `pins` and `nav` (aim, clear) | WowCompanion | `WowCompanionPinsDB` |
 | `WowCompanion_Buffs` | `BuffWatch.lua`, `BuffGlow.lua` | WowCompanion | `WowCompanionBuffsDB` (per character) |
-| `WowCompanion_Errands` | the to-do list | WowCompanion_Agent | `WowCompanionErrandsDB` |
+| `WowCompanion_Errands` | the to-do list, the scan errands (`Remind`), the vendors opened (`VendorLog`) | WowCompanion_Agent, WowCompanion_Market | `WowCompanionErrandsDB` |
 | `WowCompanion_Mailbox` | the ledger's mail (the PC writes it) | WowCompanion_Link | none |
 
 **AddOns list**: every one carries `## Group: WowCompanion`. Blizzard's list

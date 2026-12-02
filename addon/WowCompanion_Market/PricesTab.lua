@@ -1,6 +1,6 @@
--- The Prices tab in the Companion window: an item's price history and what to
--- do about it, from the replicate scans of the player's faction's house
--- ("home") and the neutral one (WC.Market, Market.lua).
+-- The Prices tab in the Companion window (with the Agent loaded): an item's price
+-- history and what to do about it, from the replicate scans of the player's
+-- faction's house ("home") and the neutral one (Market.lua).
 -- First, what is moving at home: the last DAY against the days before it,
 -- each a test (Stats.lua) on sales, where a sale is a price a scan saw units
 -- leave at (one buyer taking twenty is one sale, not twenty):
@@ -326,11 +326,6 @@ end
 local why
 local function check()
 	why = nil
-	if not WC.Market then
-		why = "Prices need WoW Companion: Market, which saves the scans."
-		draw()
-		return
-	end
 	local h, n = WC.Market.Latest(WC.Market.Home()), WC.Market.Latest(WC.Market.Neutral())
 	if not (h or n) then
 		why = "No scan saved yet. At the auction house, run Auctionator's Full Scan with Replicate Scan on."

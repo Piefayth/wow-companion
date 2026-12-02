@@ -62,7 +62,7 @@ a day of listings covered at least, so a quick rescan adds nothing); one good on
 spike is listed apart. Each shows its price chart (`WC.PriceChart`, real time, step
 line, its tools in a column; from `WC.Market.Series(house, id)` and `Times(house)`), as
 does anything in the bags with history. Its Buy press is `WCPriceBuy()`
-(PricesTab.lua), commodities only, never over the deal's limit. Point the player there
+(Market's PricesTab.lua), commodities only, never over the deal's limit. Point the player there
 for arbitrage checks.
 
 **The scans** (WowCompanion_Market, since 2026-11-20): every replicate scan
@@ -75,6 +75,6 @@ listing gone between two scans of a house before its time band could end was bou
 cancelled: an estimate of what sells, always said as one. Only listings whose time band
 outlasts the gap count: two scans of a house under 2 h apart count the long and very
 long ones (about 80% of listings), under 12 h the very long ones (about 20%), longer
-apart nothing. Remind.lua (Market) keeps one errand per house scanned (done
-`scanned={house=}`): scan by the 2 h mark, else twice under 2 h apart. Modules hear
+apart nothing. Remind.lua (Errands) keeps the scan errand, one for the account (done
+`scanned={house=}`), for the next of the day's scan slots. Modules hear
 MARKET_SCAN when one is saved.

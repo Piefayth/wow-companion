@@ -130,7 +130,7 @@ precision Wowhead publishes; nothing gives the unit's own position).
 | `container` | a bag item opened that pays with no window | slot lock, coin and bag changes | item ID, items, copper, `mixed` when several opened at once | [M] `Loot.lua:426-520` |
 | `cell` | the player enters a map cell (the grid of §6.1), once per cell per session | the player's position | uiMapID, cell, time of day on the server, phase if the API names one [I] | [M] position |
 | `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction`, `UnitHealthMax` when plain and the unit is out of a fight | npc ID, level, classification, reaction, health, P | [D]; health [I] |
-| `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `modules/VendorLog.lua`; [Q] rows arrive late |
+| `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `addon/WowCompanion_Errands/VendorLog.lua`; [Q] rows arrive late |
 | `trainer` | `TRAINER_SHOW` | `GetTrainerService*`, filter state | npc ID, P, filters, per row: spell or skill line, cost, level and skill need, state (available, unavailable, known) | [M] `modules/TrainerLog.lua`; [Q] known rows are wrong, so the pipeline ignores them |
 | `offer` / `accept` / `progress` / `complete` / `turnin` | the quest dialogs and log events | `GetQuestID`, `UnitGUID("questnpc")`, `C_QuestLog.GetInfo/GetQuestObjectives/GetQuestTagInfo/IsPushableQuest`, reward APIs, XP, coin and reputation deltas around the turn-in | quest ID, giver or ender kind and ID, P, level, objectives as type:target:count, each tick of progress with P, rewards and choices as IDs, coin, XP, reputation by faction ID | [D]; [Q] |
 | `refuse` | a quest refused by the game | `UI_ERROR_MESSAGE`'s error number | quest ID if a dialog is open, the error's number | [C] Polestar; [I] here |
@@ -449,9 +449,9 @@ acceptance test.
 `raw/`. The addon deletes acknowledged chunks.
 
 **3. Snapshots and quests.** `vendor`, `trainer`, `service`, the quest kinds, `unit`, `gain`.
-The modules `TrainerLog` and `VendorLog` are removed in the same change, their saved tables
+The module `TrainerLog` and Errands' `VendorLog.lua` are removed in the same change, their saved tables
 converted once into observations with their own dates, and their readers moved
-(`agent/profession-plans.md:32-41`, `agent/gear.md:29`, `addon/WowCompanion_Errands/Errands.lua:303`)
+(`agent/profession-plans.md:32-41`, `agent/gear.md:29`, `tools/plan.py`, Errands' `sellers`)
 to the store: agents through `tools/harvest.py`, in-game code through the generated data file.
 
 **4. The cache reader** (the player's yes, 2026-12-01): definitions per build. Items and
@@ -503,7 +503,7 @@ Unchanged. Its scans are already complete observations with times. The store's i
 prices from `tools/market.py`'s archive, keyed by realm and faction; the collector records no
 prices.
 
-### Modules `TrainerLog`, `VendorLog`
+### Module `TrainerLog`, Errands' `VendorLog.lua`
 
 Replaced at stage 3 by the collector's snapshots and removed in that change (the project's
 rule: a replacement removes what it replaces). The collector's version drops TrainerLog's

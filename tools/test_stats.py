@@ -1,4 +1,4 @@
-"""The Prices tab's tests (addon/WowCompanion_Agent/Stats.lua) against scipy-free
+"""The Prices tab's tests (addon/WowCompanion_Market/Stats.lua) against scipy-free
 reference values: python tools/test_stats.py (needs lupa)."""
 import math
 import pathlib
@@ -6,7 +6,7 @@ import lupa
 
 lua = lupa.LuaRuntime()
 lua.execute("WC = {}")
-lua.execute((pathlib.Path(__file__).parent.parent / "addon/WowCompanion_Agent/Stats.lua").read_text())
+lua.execute((pathlib.Path(__file__).parent.parent / "addon/WowCompanion_Market/Stats.lua").read_text())
 S = lua.globals().WC.Stats
 
 
