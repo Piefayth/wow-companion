@@ -8,13 +8,11 @@ called it, so treat it as a claim.
 
 How the statuses were earned:
 
-- `/wc alive` called every no-argument read in the namespaces below: 129 calls, no
+- Every no-argument read in the namespaces below was called once: 129 calls, no
   crash, none refused, none erroring. 64 returned values, 46 an honest
-  false/zero, and the rest empty or nil for reasons that fit the level 21 character (no
-  equipment sets, no pet, no hero talents). `docs/` does not keep that raw list;
-  rerun it if you need it.
-- `/wc place` measured `PlaceAction` with an `issecurevariable` diff over ~265,000
-  variables (see CLAUDE.md).
+  false/zero, and the rest empty or nil for reasons that fit the character (no
+  equipment sets, no pet, no hero talents).
+- `PlaceAction` was measured with an `issecurevariable` diff over ~265,000 variables.
 - Everything else came out of the earlier probes.
 
 Never call outside this list blind. The first survey called every read in the
@@ -23,7 +21,7 @@ catch).
 
 ## Action bars
 
-The gamepad bars are slots **181–272**, not 1–120 (CLAUDE.md, "Where we are").
+The gamepad bars are slots **181–272**, not 1–120.
 
 | Function | Status |
 |---|---|
@@ -130,7 +128,7 @@ How it draws (every 0.05 s, one frame child of `Minimap` at its level + 5):
 
 Not done yet: labels, clearing a pin automatically on arrival.
 
-## Looting in combat on the gamepad (measured 2026-11-10, Interact.lua)
+## Looting in combat on the gamepad (measured 2026-11-10)
 
 - Blizzard sets the secure CVar `SoftTargetInteract` to 0 while in combat with an
   attackable target (TargetLogic.lua). Addon code cannot change it in combat, and
@@ -143,18 +141,16 @@ Not done yet: labels, clearing a pin automatically on arrival.
   `Right.ActionButton1`) can be pressed from a macro with `/click <name> LeftButton
   true|false`. It decides on release, or at 0.5 s held, and takes a lootable soft
   interact target first.
-- So Home is one secure button. A wrap script picks the down or up macro.
-  - Down: target yourself, press Blizzard's button down.
-  - Up: release it, then `/targetlasttarget [help]` (focus is never touched;
-    the `[help]` leaves a target the auto-retarget already restored).
-  - The player measured the design working with focus holding the enemy
-    (2026-11-10); the return by last target went in on 2026-11-21.
+- So one secure button loots in a fight, a wrap script picking the down or up
+  macro. Down: target yourself, press Blizzard's button down. Up: release it, then
+  `/targetlasttarget [help]` (focus is never touched; the `[help]` leaves a target
+  the auto-retarget already restored). Measured working with focus holding the enemy.
 
 ## The right stick and the cursor, for wheels (measured 2026-11-14)
 - Secure snippets read the stick (`GetGamePadState()`) in a click or a state
   driver's `_onstate-`; with `SecureStateDriverManager`'s `updatetime` 0 and the
-  driver's state cleared after each tick, every frame (Forever Tweaks; the
-  the wheel's sampler, the player measured it working in combat 2026-11-14). The stick keys alone change only at 30
+  driver's state cleared after each tick, every frame (Forever Tweaks; a wheel's
+  sampler, measured working in combat 2026-11-14). The stick keys alone change only at 30
   and 60 degrees on the rim.
 - A pad profile (`C_GamePad.SetConfig` with right-stick `buttonThreshold`) makes
   the stick keys fire always (measured: down 1358 of 3543 frames with
@@ -168,8 +164,8 @@ Not done yet: labels, clearing a pin automatically on arrival.
   opened), so no profile can keep the left stick analog. Measured 2026-11-14.
 - A frame with `EnableGamePadStick(true)` takes **both** sticks whatever its
   handler returns (Improved Forever's note); ConsolePort takes only the camera
-  by showing a blocker between the Movement and Camera events (WC.Ring.Take,
-  Ring.lua). Measured working 2026-11-14: walking goes on, analog, in a wheel.
+  by showing a blocker between the Movement and Camera events. Measured working
+  2026-11-14: walking goes on, analog, in a wheel.
 - `C_GamePad.GetDeviceMappedState()` is not secret in a fight.
 - **Never `Menu.ModifyMenu("MORE_CONTEXT_ACTIONS", ...)`** (the tag of every
   controller triangle menu, PromptedBinding.lua): one added entry, which only

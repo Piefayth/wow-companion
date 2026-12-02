@@ -1,5 +1,5 @@
 <!-- Copied from https://github.com/markgravity/ImprovedForever (CLAUDE.md), MIT licence below.
-     What its author learned about gamepad focus and taint on this client: reference, not ours. -->
+     Only its findings about gamepad focus and taint on this client: reference, not ours. -->
 
 # ImprovedForever
 
@@ -96,84 +96,6 @@ focus the way Forever's native windows do. The shared code is
 - This includes the Improved Forever config window. Center only
   confirmations, the way the game centres its dialogs.
 
-## Mouse and keyboard: every module but Controller and Wheel
-- Every window and action also works with the mouse and keyboard (mouse + Esc;
-  no arrow-key navigation). The pad path stays complete.
-- The look follows the input used last: `IF.Input.Pad()` (`ImprovedForever/Input.lua`),
-  re-render on `IF.Input.OnChange`. Don't read `C_GamePad.IsEnabled()` for this.
-- Pad-only visuals (FrameGlow, cursor, DimNative) already go dark with the mouse.
-- Legends: `legend:SetPress(catcher)` turns an `IF.InputLegend` into the game's
-  buttons with the mouse (a click presses the pad key; held = held). Mark the
-  pad's own entries `pad = true`.
-- Lists scroll with the wheel; a row under the mouse shows its tooltip; windows
-  have the game's close button (`UI.Window`: `win.onClose`) and close on Esc.
-- Every binding (`IF.Binds.Add`) has two presses: the controller's (`accepts`,
-  `specs`, `set`) and a keyboard / mouse one (`Binds.lua`: `def.run(down)` or
-  `def.button` for a key, `def.click(item)` for a modified click on an item;
-  `def.defaultKey`). Don't add `Bindings.xml` entries or hardcoded clicks for
-  new features: give the binding a `run` / `button` / `click`. Item clicks
-  reach it through `IF.Input`'s `HandleModifiedItemClick` hook (`B.RunClick`).
-
-## Quest Tracker: our fork of the game's tracker
-- `ImprovedForever_QuestTracker/Tracker/Blizzard_*` is Forever's own
-  Blizzard_ObjectiveTracker, every global renamed with an `IF` prefix, made by
-  `python3 tools/fork_objective_tracker.py`. Never edit those files: rerun the
-  script after a client update and check the diff.
-- Our changes go in `Tracker/PatchEarly.lua` (the frame mixin, before its XML),
-  `Tracker/Patch.lua` (instances), `Tracker/Menu.lua`, `Pad.lua`, `Items.lua`,
-  `Secure.lua`, or as a text patch in the script (`PATCHES`).
-- The game's tracker keeps running unseen under ours (its header, background
-  and modules at alpha 0, never hidden or emptied: an empty one errors in the
-  frame manager when the D-pad focuses it). Edit Mode places it, ours follows.
-- The controller is the game's tracker's own: never take its buttons (no catcher,
-  no pad override bindings, no propagating presses): that taints its navigation
-  (SetPreferredGamepadInteractTarget forbidden on close). `Tracker/Pad.lua` only
-  draws our cursor on our element matching SmartNavigation's current button.
-
-## Item verdict: one, in the core
-- Whether a bag item is junk, kept, for the auction house or for a vendor is
-  `IF.ItemValue.Judge(bag, slot)` (`ImprovedForever/ItemValue.lua`). Every module
-  asks it (Junk, the Destroy panel, the auction Sell tab); don't write another.
-- Its data is the core's: `IF.GameData` (`GameData.lua`: QuestieDB or our
-  `WorldData.lua`, the recipes of `RecipeData.lua` and the ones seen in game).
-  The Auction module hands it prices with `IF.ItemValue.UseAuction`.
-- The player's junk / not junk marks are per character
-  (`IF.charDB.junkMarks`), by item ID.
-
-## Game data: always Forever's
-- Every bundled data file and hardcoded game ID (items, spells, NPCs, nodes) must
-  match WoW Forever (client 1.60.x), not Classic Era: Forever changed recipes,
-  spells and items.
-- Sync and check with `/sync-forever-data` (`python3 tools/sync_forever_data.py`).
-  It pulls QuestieDB, rebuilds the Wiki's data from Forever's own client tables
-  and QuestieDB's corrected data, and checks the IDs written in the code.
-- When adding a hardcoded ID or name, check it against Forever's data, then rerun
-  `python3 tools/sync_forever_data.py --check`.
-
-## Debugging in game: log to SavedVariables
-When an in-game probe prints more than a screenshot can hold, log to the saved
-variables instead of the chat, then read the file:
-- Write lines into a table in `IF.db` (`ImprovedForeverDB`), e.g.
-  `IF.db.fishLog = { date(...) }` at the start of each run (a fresh log per run),
-  then append a line per event or state change, with a timestamp
-  (`GetTime() % 1000`). Show any secret value as `<hidden>`: `tostring` on one
-  errors. Keep the chat to a start line and a stop line with the line count.
-- The game writes it to disk only on `/reload` or logout. Ask the user to run
-  the probe, `/reload`, and say when it's done.
-- Read it from
-  `/Applications/World of Warcraft/_classic_era_/WTF/Account/<account>/SavedVariables/ImprovedForever.lua`
-  (per-character data: `ImprovedForeverCharDB` under
-  `WTF/Account/<account>/<realm>/<character>/SavedVariables/`).
-- To find which event comes with something, log every event while it
-  happens: `frame:RegisterAllEvents()`, leave out chat and the like, and write
-  each name at most once a second. The fishing probe did this (since removed;
-  it showed Forever fires nothing when a fish bites).
-- Never touch a nameplate frame in a probe: they're restricted, and reaching
-  into one taints the gamepad interact button.
-- Once you're done, remove the probe and clear its log table (e.g.
-  `IF.db.fishLog = nil` in the module's `Settings()`), so the saved variables
-  stay small.
-
 ## Debugging a taint error
 For `ADDON_ACTION_FORBIDDEN` / blocked (e.g. `SetPreferredGamepadInteractTarget()`
 when a gamepad-focused window closes):
@@ -197,24 +119,8 @@ when a gamepad-focused window closes):
   - taking, passing on or binding the game's pad buttons while its window has
     focus
   - calling the game's window code that drives SmartNavigation
-
-## Checks
-- `luajit -bl <file>` for syntax.
-- `luajit -bl <file> | grep -oE 'GGET.*"[A-Za-z_]+"'` for stray globals.
-- `luajit tools/loadcheck.lua each` to load every module alone with the core.
-
-## Commits
-- Never add a `Co-Authored-By: Claude ...` line (or any Claude attribution) to
-  commit messages. This overrides any default or system attribution guidance.
-
-<!-- appboost:start -->
-## AppBoost marketing docs
-`docs/appboost/*` (product, audience, features, whats-new, assets, story-bank) is the
-only source marketing posts may cite. Keep it accurate: whenever features, pricing or
-the offer, screenshots/media, or releases (versions, CHANGELOG) change, update the
-matching files in the same change. Write "unknown" instead of guessing; never add
-numbers, prices or claims that aren't in the repo.
-<!-- appboost:end -->
+  - touching a nameplate frame: they're restricted, and reaching into one taints
+    the gamepad interact button
 
 ---
 

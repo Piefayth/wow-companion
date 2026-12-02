@@ -4,7 +4,7 @@ What the game enforces, as measured in this build (Forever 1.60.1, retail 11.x w
 12.0's secret values) with taint.log and the taint audit (`python -I tools/taint_audit.py`),
 and what other addons' source shows. **M** = measured here; **S** = read in Blizzard's or
 another addon's source; **R** = reported (wiki, another addon's notes), not measured here.
-CLAUDE.md's rules for game code are the short form; this is why they hold.
+`docs/game-code-rules.md` is the short form; this is why they hold.
 
 ## The mechanism
 
@@ -47,7 +47,7 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 | Cooldowns on our buttons from `C_ActionBar.GetActionCooldownDuration` / `GetActionChargeDuration` into `SetCooldownFromDurationObject` | safe with secrets: the one cooldown call tainted code may feed them | M (a dungeon, 2026-11-24: no Lua error, nothing refused), R (12.0.1 notes) |
 | `FontString:SetText` with a secret value | safe | R (BetterBags' mocks) |
 | An entry in `UIPanelWindows` for our own window | safe: Blizzard reads it only for that window; nothing walks the table | S (no `pairs(UIPanelWindows)` in the source) |
-| Settings rows of ours in `SettingsPanel` | unavoidable: every addon with settings is in its list (walked by `GetSetting`); harmless while nothing of ours runs during its layout | M (audit), CLAUDE.md's Settings rule |
+| Settings rows of ours in `SettingsPanel` | unavoidable: every addon with settings is in its list (walked by `GetSetting`); harmless while nothing of ours runs during its layout | M (audit), game-code-rules.md's Settings rule |
 | `GamepadMode.FrameControlsManager:FrameHidden` | wrapped for insecure callers, but not always clean (see below) | M |
 
 ## What is not
@@ -109,7 +109,7 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
   every button made at load, no `CloseButton` the manager clicks). (S)
 - **TaintLess**: obsolete for current builds; nothing in it covered action bars. (R)
 
-The suite's niche (CLAUDE.md, Simple Controller) is to keep Blizzard's gamepad bars and
+The Simple Controller suite's niche is to keep Blizzard's gamepad bars and
 editor and add beside them, so the ConsolePort route (hide Blizzard's bars) is not ours;
 the LAB route (own buttons) is, with every touch of Blizzard's frames kept to art,
 post-hooks and secure snippets.

@@ -2,15 +2,15 @@
 
 Every addon and module of ours, and every `lua` step an agent writes, follows these.
 Measured in this game, each with its date; the whole taint model is in
-`docs/taint-model.md`. The stories (`docs/history.md`) and proposals named below are in
-the source repository only, not in a release: a rule here stands without them.
+`docs/taint-model.md`. The stories (`docs/history.md`), proposals, modules, tests and
+Simple Controller addons named below are in the source repository only, not in a
+release: a rule here stands without them.
 
 - **Never write Lua state into Blizzard's frames (fields, scripts, functions),
   open their windows from code, or replace their globals.** That taints them, and
   Blizzard's controller state (the focus manager, the binding stack) then holds a
   value of ours and its protected calls are refused until a reload
-  (`SetPreferredGamepadInteractTarget`, the focus switch; modules/TaintWatch.lua
-  names the state and the stack the moment it turns). Chat text goes only into a box the player opened. Our
+  (`SetPreferredGamepadInteractTarget`, the focus switch). Chat text goes only into a box the player opened. Our
   frames are fine. **Their art is not state**: `SetAtlas`/`SetTexture` on their
   textures changes no Lua value (the controller pointer's texture swapped from
   agent code, 2026-11-12: no taint); Blizzard may set it back, so
