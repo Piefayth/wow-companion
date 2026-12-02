@@ -1,5 +1,6 @@
 -- Full bags while looting (WC module): names the cheapest thing to drop for the
--- best thing on the corpse, on the board. Sends BAGS_FULL(worst, top).
+-- best thing on the corpse, on the board, once while the bags stay full (again
+-- after a slot frees). Sends BAGS_FULL(worst, top) each time it names one.
 local M = WC.Module('MakeRoom')
 -- never suggested: hearthstone and profession tools (BagsEvaluate.lua's list)
 local KEEP = WC.BagsEval.KEEP
@@ -30,6 +31,7 @@ local function cheapest()
   return best
 end
 local function free() local n = 0 for b = 0, 4 do n = n + (C_Container.GetContainerNumFreeSlots(b) or 0) end return n end
+local told -- the board has named one since the bags last had a free slot
 local function check()
   if free() > 0 then return end
   local worst = cheapest()
@@ -45,11 +47,13 @@ local function check()
   end
   if top and top.v > worst.v * 1.5 and top.v > 0 then
     local text = ('Bags full: drop %s (%s) for %s (%s)'):format(worst.name, money(worst.v), top.name, money(top.v))
-    WC.Board.Post('', text)
+    if not told then WC.Board.Post('', text) end
+    told = true
     WC.Send('BAGS_FULL', worst, top)
   end
 end
 function M:Enable()
   self:Event('LOOT_OPENED', function() check() end)
   self:Event('UI_ERROR_MESSAGE', function(_, _, msg) if msg == ERR_INV_FULL then check() end end)
+  self:Event('BAG_UPDATE_DELAYED', function() if free() > 0 then told = nil end end)
 end

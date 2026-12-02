@@ -67,7 +67,7 @@ local function objectiveLine(e)
 		return ("In bags %d/%d%s"):format(n, #d.have.items, nx and (", next " .. (C_Item.GetItemNameByID(nx) or "item")) or "")
 	end
 	if d.have then
-		-- one of a thing is the title itself; "0/1 Half Pendant of..." only repeated and wrapped
+		-- one of a thing is the title itself; "0/1 <its name>" only repeated and wrapped
 		if d.have.count <= 1 then return "" end
 		local name = C_Item.GetItemNameByID(d.have.item) or "item"
 		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item) or 0, d.have.count), d.have.count, name)

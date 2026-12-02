@@ -49,13 +49,14 @@ local function listed(price)
 	return up
 end
 
--- why an item whose verdict is not auction stays
-local function whyNot(verdict, reason, p, v)
-	if reason == "your choice" then return "you marked it " .. (E.TITLE[verdict] or verdict):lower() end
-	if reason == "junk" then return "grey junk" end
-	if verdict == "equip" then return "an upgrade for you" end
-	if reason == "a tool or your hearthstone" or reason == "for a quest in your log" then return reason end
-	return ("nets %s; a vendor pays %s"):format(money(p * (1 - E.Cut())), money(v))
+-- why an item is not advised: its verdict and the verdict's reason when its price
+-- passes the rule, else the price
+local function whyNot(e, verdict, reason)
+	if e.worth and verdict ~= "auction" then
+		local title = (E.TITLE[verdict] or verdict):lower()
+		return type(reason) == "string" and (title .. ": " .. reason) or title
+	end
+	return ("nets %s; a vendor pays %s"):format(money(e.p * (1 - E.Cut())), money(e.v))
 end
 
 -- the plan: the posts first, then what stays though its price passes the
@@ -125,7 +126,7 @@ function WC.AuctionPlan()
 		if e.blocked then
 			e.why = e.blocked
 		elseif verdict ~= "auction" or not e.worth then
-			e.why = whyNot(verdict, reason, e.p, e.v)
+			e.why = whyNot(e, verdict, reason)
 		else
 			e.post = true
 		end

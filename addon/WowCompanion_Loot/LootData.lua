@@ -6,9 +6,10 @@
 -- creature gives them (another player's kill too, which has no loot result);
 -- a creature's total is its loot plus each gathering; pickpocketing, and a
 -- gathering's shares by Bountiful Harvest rank, are apart, as are quest items,
--- each over the corpses seen while a quest needed it. Prices are the Horde
--- house's after its cut, or the vendor's when that pays more; a container is
--- worth at least what opening it gives on average (D.Opening).
+-- each over the corpses seen while a quest needed it. Prices are the price
+-- provider's auction price (the player's own scans) after a faction house's cut,
+-- or the vendor's when that pays more; a container is worth at least what
+-- opening it gives on average (D.Opening).
 
 local D = {}
 WC.LootData = D
@@ -121,7 +122,7 @@ end
 
 local function model(id, m)
 	local corpses = m.n + m.e
-	local e = { id = id, m = m, name = m.name or D.NpcName(id) or ("Creature " .. id), kills = m.k, last = m.l, corpses = corpses }
+	local e = { id = id, m = m, name = D.NpcName(id) or ("Creature " .. id), kills = m.k, last = m.l, corpses = corpses }
 	local body = section("Corpses", m, corpses)
 	body.times = corpses
 	e.sections = { body }

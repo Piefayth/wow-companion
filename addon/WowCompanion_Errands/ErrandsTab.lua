@@ -198,7 +198,7 @@ local function build(p)
 	detail.emptyHint:SetWidth(300)
 	detail.emptyHint:SetPoint("CENTER", 0, -14)
 	detail.emptyHint:SetJustifyH("CENTER")
-	detail.emptyHint:SetText("Ask the companion to add one, for example: remind me to get the other half pendant.")
+	detail.emptyHint:SetText("Ask the companion to add one, for example: remind me to sell my cloth at the auction house.")
 end
 drawPage = function()
 	if not (page and page:IsVisible()) then return end

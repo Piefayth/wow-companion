@@ -170,8 +170,7 @@ local function finish()
 	end
 	for i, e in ipairs(seq) do e.step = i end
 	-- every leg the solve was given is kept with it, so an order that looks wrong
-	-- is checked against the times it came from (none were kept when the
-	-- Hinterlands route put Hexx before Torntusk's accept, 2026-11-26)
+	-- is checked against the times it came from
 	local given = {}
 	for a = 0, #j.D do
 		for k, v in pairs(j.D[a]) do
@@ -194,9 +193,9 @@ end
 -- the travel times, one a frame: several plans in one frame can come back
 -- empty (measured 2026-11-25: after about ten in a frame every leg after
 -- failed, all were found one a frame). One a frame still came back empty now
--- and then (Elder Torntusk, 2026-11-26: every leg to him answered when asked
--- again), so an empty leg goes to the back and is asked again once Polestar's
--- 5 s hold on an empty answer is over, RETRIES times before it is no way
+-- and then, answered when asked again, so an empty leg goes to the back and is
+-- asked again once Polestar's 5 s hold on an empty answer is over, RETRIES times
+-- before it is no way
 local asker = CreateFrame("Frame")
 asker:Hide()
 asker:SetScript("OnUpdate", function()

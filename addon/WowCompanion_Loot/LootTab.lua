@@ -187,7 +187,7 @@ local function itemNode(id, key)
 			end
 			local known = sourceRows(id, 12)
 			if #known > 0 then sections[#sections + 1] = { label = "Polestar's database", right = "", rows = known } end
-			return { title = itemName(id), big = D.Money(D.Price(id)), sub = "each, Horde house or vendor", sections = sections }
+			return { title = itemName(id), big = D.Money(D.Price(id)), sub = "each, auction house or vendor", sections = sections }
 		end,
 		pins = function()
 			local _, out = sourceRows(id, 12)

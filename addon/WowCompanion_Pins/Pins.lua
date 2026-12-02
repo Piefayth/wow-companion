@@ -109,10 +109,13 @@ do
 		end
 		hideFrom(shown + 1)
 	end
+	-- drawn twenty times a second while there are pins, not at all while there are none
 	local ticker
-	local function start()
+	local function follow()
+		if ticker then ticker:Cancel() ticker = nil end
+		local pins = WowCompanionPinsDB.pins
+		if not (pins and #pins > 0) then hideFrom(1) return end
 		if not makeLayer() then return end
-		if ticker then ticker:Cancel() end
 		ticker = C_Timer.NewTicker(0.05, function()
 			local ok, err = pcall(draw)
 			-- kept, not printed: twenty a second would bury the window
@@ -122,27 +125,25 @@ do
 	end
 	function WCPins.Set(list)
 		WowCompanionPinsDB.pins = list or {}
-		start()
+		follow()
 		return #WowCompanionPinsDB.pins
 	end
 	function WCPins.Add(pin)
 		WowCompanionPinsDB.pins = WowCompanionPinsDB.pins or {}
 		table.insert(WowCompanionPinsDB.pins, pin)
-		start()
+		follow()
 		return #WowCompanionPinsDB.pins
 	end
 	function WCPins.List() return WowCompanionPinsDB and WowCompanionPinsDB.pins or {} end
 	function WCPins.Clear()
 		WowCompanionPinsDB.pins = {}
-		hideFrom(1)
+		follow()
 	end
 	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
 		text = "Remove every pin on your minimap and world map.", onClick = WCPins.Clear })
 	local boot = CreateFrame("Frame")
 	boot:RegisterEvent("PLAYER_LOGIN")
-	boot:SetScript("OnEvent", function()
-		if WowCompanionPinsDB and WowCompanionPinsDB.pins and #WowCompanionPinsDB.pins > 0 then start() end
-	end)
+	boot:SetScript("OnEvent", follow)
 end
 
 -- The same pins on the world map. Not a data provider: AcquirePin and

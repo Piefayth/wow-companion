@@ -363,7 +363,7 @@ end
 -- several items: onDone(text) once, when every look has answered, one line each in
 -- the order asked (one strip for them all). One search at a time, each sent when the
 -- one before answered: searches sent in one frame lost an answer, which then waited
--- the 5 s retry (L2, 2026-12-01: three items took 5 s every round).
+-- the 5 s retry (measured 2026-12-01: three items took 5 s every round).
 function T.Looks(ids, onDone)
 	onDone = onDone or function(text) WC.Say(text) end
 	local texts = {}
@@ -758,23 +758,11 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
 	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "OWNED_AUCTIONS_UPDATED",
-	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_LOGOUT" }) do
+	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGOUT" }) do
 	f:RegisterEvent(e)
 end
 f:SetScript("OnEvent", function(_, event, a, b)
-	if event == "PLAYER_LOGIN" then
-		-- sold and cancelled rows written before 2026-11-30 hold the listing's total as
-		-- `each`: named for what it is (remove once every account has loaded it)
-		for _, list in pairs(WowCompanionMarketDB.trades or {}) do
-			for _, t in ipairs(list) do
-				if (t.ev == "sold" or t.ev == "cancelled") and t.each and not t.total then t.total, t.each = t.each, nil end
-				-- a post before 2026-11-30 has no name: the item's, once the game has loaded it
-				if t.ev == "posted" and t.id and not t.name then
-					Item:CreateFromItemID(t.id):ContinueOnItemLoad(function() t.name = C_Item.GetItemNameByID(t.id) end)
-				end
-			end
-		end
-	elseif event == "AUCTION_HOUSE_SHOW" then
+	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		C_Timer.After(0.5, ask)
 	elseif event == "AUCTION_HOUSE_CLOSED" then

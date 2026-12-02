@@ -6,14 +6,13 @@
 -- journals them. A window the game hid part of is not counted.
 --
 -- What it keeps (a tally is { n windows, c copper, i = items }):
---   mobs[npcID]  = tally of corpses opened, plus { name, k kills, e corpses
+--   mobs[npcID]  = tally of corpses opened, plus { k kills, e corpses
 --                  confirmed empty (alone only: in a group it may be another's),
 --                  t tagged by someone else,
 --                  g = { [kind] = tally }, m = { [uiMapID] = kills },
 --                  z = { [uiMapID] = { [kind] = tally } },
 --                  p = spots of its kills, l = time of the last kill }
 --                  kinds: loot, skin, herb, mine, pick
---                  name: from before 2026-12-01 only; Harvest reads no names
 --                  w = { [item name] = corpses opened or found empty while a
 --                  quest in the log still needed that item },
 --                  q = { [item name] = items + id }: a quest item while one
@@ -21,7 +20,7 @@
 --                  ordinary drop)
 --                  a skin, herb or mine tally also keeps r = { [rank] = tally },
 --                  by the Bountiful Harvest rank in effect (0 when not taken);
---                  what its n has beyond them was gathered before 2026-11-26
+--                  what its n has beyond them was gathered with the rank unread
 --   nodes[objectID] = tally + kind, p spots  herb, mine (with r), chests
 --   containers[itemID] = tally               opened from the bags: from its
 --                                            window, or for one that pays
@@ -161,7 +160,6 @@ local on = {}
 function on.session(rec)
 	local d = db()
 	if rec.start == "login" then d.session = { at = time(), k = 0, n = 0, c = 0, i = {} } end
-	d.recent, d.coin = nil, nil -- kept until 2026-12-01: Harvest remembers GUIDs now, and the coin check is its model's test
 	for k, found in pairs(d.found) do
 		if time() - found.t >= Harvest.Model.KEEP then d.found[k] = nil end
 	end
@@ -290,7 +288,7 @@ function WowCompanion_LootText(npcID)
 		local maps = {}
 		for map, k in pairs(m.m) do maps[#maps + 1] = map .. "x" .. k end
 		local line = ("npc %d %s | kills %d opened %d empty %d tagged %d copper %d | maps %s | %s"):format(
-			id, m.name or WC.LootData.NpcName(id) or "?", m.k, m.n, m.e, m.t or 0, m.c, table.concat(maps, ","), items(m.i))
+			id, WC.LootData.NpcName(id) or "?", m.k, m.n, m.e, m.t or 0, m.c, table.concat(maps, ","), items(m.i))
 		for kind, g in pairs(m.g) do line = line .. (" | %s %s"):format(kind, record(g)) end
 		for name, of in pairs(m.w or {}) do
 			local r = m.q and m.q[name]
