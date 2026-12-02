@@ -1,6 +1,7 @@
--- The board (Core): a notice, or rows of what is going on, at the top left.
+-- The board (Core): a notice, and rows of what is going on, at the top left.
 --   WC.Board.toast(text, r, g, b, hold)     a notice; nil text hides it
---   WC.Board.toastBoard(rows, hint)         rows { { label, state, detail, r, g, b } }
+--   WC.Board.toastBoard(rows, hint)         rows { { label, state, detail, r, g, b } };
+--                                           nil hides them
 --   WC.Board.Post(slot, text, opts)         a line for the player: the agents' rows
 --                                           when WowCompanion_Agent set a poster, else a notice
 
@@ -9,7 +10,10 @@
 -- the window only opens when the player asks for it (a minus tap, /wc log).
 -- It cannot take the mouse or the gamepad focus, so it never gets in the way,
 -- and it shows in combat too.
-local toastFrame, toastTimer
+-- two frames, one job each: a notice (`toast`, held a few seconds) and the agents'
+-- board (`toastBoard`, redrawn while any conversation shows a row); the notice sits
+-- under the board when both show, so a redraw never wipes a notice
+local noticeFrame, noticeTimer, boardFrame
 -- Styled like the game's own tooltips: tooltip background and border, a gold
 -- title over a thin divider, then one aligned row per conversation with the
 -- ready-check mark for its state. A plain notice is one wrapped string instead.
@@ -139,30 +143,49 @@ local function boardMode(frame, on)
 	end
 end
 
+-- the notice under the board when the board is up, else where the board would be
+local function placeNotice()
+	if boardFrame and boardFrame:IsShown() then
+		noticeFrame:ClearAllPoints()
+		noticeFrame:SetPoint("TOPLEFT", boardFrame, "BOTTOMLEFT", 0, -4)
+		noticeFrame:SetWidth(TOAST_W)
+	else
+		placeToast(noticeFrame)
+	end
+end
+
 local function toast(text, r, g, b, hold)
-	toastFrame = toastFrame or buildToast()
 	if not text then
-		toastFrame:Hide()
+		if noticeFrame then noticeFrame:Hide() end
 		return
 	end
-	placeToast(toastFrame)
-	boardMode(toastFrame, false)
-	toastFrame.text:SetText(text)
+	noticeFrame = noticeFrame or buildToast()
+	placeNotice()
+	boardMode(noticeFrame, false)
+	noticeFrame.text:SetText(text)
 	local rows = select(2, text:gsub("\n", "")) + 1
-	toastFrame:SetHeight(2 * PAD + rows * 15 + (rows - 1) * 3)
-	toastFrame.text:SetTextColor(r or 1, g or 1, b or 1)
-	toastFrame:Show()
-	if toastTimer then toastTimer:Cancel() end
-	toastTimer = nil
+	noticeFrame:SetHeight(2 * PAD + rows * 15 + (rows - 1) * 3)
+	noticeFrame.text:SetTextColor(r or 1, g or 1, b or 1)
+	noticeFrame:Show()
+	if noticeTimer then noticeTimer:Cancel() end
+	noticeTimer = nil
 	if hold then
-		toastTimer = C_Timer.NewTimer(hold, function() toastFrame:Hide() end)
+		noticeTimer = C_Timer.NewTimer(hold, function() noticeFrame:Hide() end)
 	end
 end
 
 -- The agents at work: rows = { { label, state, detail, r, g, b }, ... }
 
 local function toastBoard(rows, hint)
-	toastFrame = toastFrame or buildToast()
+	if not rows then
+		if boardFrame and boardFrame:IsShown() then
+			boardFrame:Hide()
+			if noticeFrame and noticeFrame:IsShown() then placeNotice() end
+		end
+		return
+	end
+	local toastFrame = boardFrame or buildToast()
+	boardFrame = toastFrame
 	placeToast(toastFrame)
 	boardMode(toastFrame, true)
 	toastFrame.hint:SetText(hint or "")
@@ -192,19 +215,14 @@ local function toastBoard(rows, hint)
 		if i > fit then showRow(row, false) end
 	end
 	toastFrame:SetHeight(2 * PAD + header + math.min(#rows, fit) * ROW_H)
-	if toastTimer then toastTimer:Cancel() end
-	toastTimer = nil
 	toastFrame:Show()
+	if noticeFrame and noticeFrame:IsShown() then placeNotice() end
 end
-
--- a notice still up with no timer to take it down
-local function toastIdleShown() return toastFrame and toastFrame:IsShown() and not toastTimer end
 
 
 WC.Board = WC.Board or {}
 WC.Board.toast = toast
 WC.Board.toastBoard = toastBoard
-WC.Board.toastIdleShown = toastIdleShown
 -- A notice from one of our addons, on the toast. Never print(): it writes
 -- Blizzard's chat frame (its fading-line fields) from our code, tainting it.
 function WC.Say(text) toast(text, 0.9, 0.9, 0.9, 8) end

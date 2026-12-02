@@ -42,11 +42,11 @@ end
 
 local function toast(...) return WC.Board.toast(...) end
 local toastBoard = WC.Perf.Wrap("Agent board", function(...) return WC.Board.toastBoard(...) end)
-local function toastIdleShown(...) return WC.Board.toastIdleShown(...) end
 -- a UI panel, so the window joins the controller's focus cycle (WC.ShowPanel;
 -- in a fight only minus opens it, WindowKeys.lua)
 local function reveal(frame)
 	toast(nil)
+	toastBoard(nil)
 	WC.ShowPanel(frame)
 end
 
@@ -142,13 +142,13 @@ renderPending = function()
 			local hint = not WC.PanelShown(frame)
 				and (key and ("tap %s to read"):format(WowCompanion_Glyph(key)) or "open the Companion window to read")
 			toastBoard(lines, hint or nil)
-		elseif toastIdleShown() then
-			toast(nil)
+		else
+			toastBoard(nil)
 		end
 		if not pendingTicker then pendingTicker = C_Timer.NewTicker(0.4, function() renderPending() end) end
 	else
 		if pendingTicker then pendingTicker:Cancel() pendingTicker = nil end
-		if toastIdleShown() then toast(nil) end
+		toastBoard(nil)
 	end
 end
 
