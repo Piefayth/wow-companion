@@ -344,43 +344,35 @@ tells Polestar's data something it does not know; that is a guess, and the list 
 - Already recorded and free to compare: vendor lists (a vendor selling after a quest is the
   one known case), gossip offers and option IDs, map POIs (`poi` lines, per map), vignettes.
 
-### 6.4 What would establish a phase
+### 6.4 What would establish a phase (the player's design, 2026-12-02)
 
-Computed on the PC (`harvest.py phases`). For a cell and a creature ID, the passes through the
-cell with plates fully on, each with its quest state and layer:
+The player: "given 1000s of users and all of their quest statuses, having visited a location
+at different states, which quest states if any contribute to the changes in the location".
 
-| Evidence | Strength |
-|---|---|
-| A creature ID seen in a cell only after quest Z, never in n passes before; or seen in every pass before and none after | a **suspect**, reported with n on each side and every other quest that changed between the last "before" and the first "after". One pair of passes proves nothing |
-| The same, for a creature friendly to the character (reaction 5 or more), which this side cannot kill | stronger: the killed-or-respawning explanation is mostly gone (the other side can still kill it) |
-| A different creature ID standing where one stood (same cell, same role, after Z) | strong: a swap is what a phase does and what a kill does not |
-| A vendor's list, a giver's offers or gossip options changing with Z while nothing else changed | already a measured fact of its own kind (§5.3) |
-| Two characters with different states in the same cell within the same hour seeing different sets | the strongest reachable; needs two characters or a second install |
-| A party member reading as out of phase (`UnitPhaseReason` = Phasing) | the game's own word that the area phases; party only, hidden under restriction, not recorded today |
+Computed on the PC (`harvest.py phases`), per place and per creature or object ID:
 
-What one character cannot do is go back: after Z there is no "before" walk left to take. A
-phase seen only by its "after" side is a suspect until a character without Z walks there.
-The findings say that in their evidence (`installs`, the states on each side); they do not
-round it up.
+- **The observations.** Every pass through the place, by any character of any install, that
+  would have seen it if it stood there: the path within the nameplate reach, plates on (the
+  session header), the same layer (each sighting's layer, `harvest.py`). Each observation is
+  (the character's quest state then, seen or not).
+- **The separation.** A quest Z gates the thing when Z's state separates the observations
+  exactly: every pass that saw it had Z one way, every pass that did not had Z the other way.
+  No single quest separates them: the smallest conjunction that does (Z done and Y not).
+  Exact, with no threshold: a quest separates every observation or it does not.
+- **Where it stops, said in the finding.** Quests always done together (a chain) cannot be told
+  apart: "Z or Y (always done together in every observation)". Absence has other causes
+  (a kill, a respawn, a layer), so a single pass never makes a gate: the finding carries the
+  count on each side, and one observation against an exact split ends it.
+- **What a single player has.** Their own history and alts; one character cannot go back
+  before Z. With many installs pooled (plan.md's site), most places gain both sides.
 
-### 6.5 The tasks
+### 6.5 The questions
 
-- **Information, always**: a cell's detail says in what state it was last walked: "walked 3
-  times, last on 12-01; you have completed 9 quests since". A number, no task.
-- **Re-walk, only on evidence**: when the PC has a suspect for (cell, quest Z) and this
-  character's state can add a side to it (it has Z and no pass after, or lacks Z and no pass
-  before), a task "walk this cell again: after Z, 4 passes before showed creatures A and B;
-  one pass since showed A and C". One sitting, nothing spent. It does not block: a pass can
-  confirm or weaken a suspect but an absence never settles it.
-- **Not built: re-walk the cells around every quest you hand in.** That would rest on the
-  guess that a quest phases the ground near its own giver and objectives. It is a heuristic,
-  and it could flood the list after every turn-in. If the player wants it anyway it is a
-  decision (§10, D6).
-
-Re-walk tasks come from PC comparisons, so they reach the game only through the path plan.md
-§6.1 leaves undecided ("how they reach the game is decided when there is pooled data": a
-`Tasks.lua` the reader writes). Until that exists, `harvest.py phases` is where suspects are
-read.
+The checklist lists open questions, never "complete" (the player, 2026-12-02): a place seen
+only before Z, never after (or only after), has the question "seen after Z?", a fact (no
+observation in that state exists), not a guess about phasing. A suspect separation names the
+side that would test it. Nothing blocks and nothing is finished; a question closes when an
+observation answers it either way.
 
 ## 7. Without Polestar
 
@@ -476,7 +468,23 @@ its counts), a planted kill of a hostile creature (must not be), a second pass i
 **5. Later, with pooled data.** Re-walk tasks and other-character tasks reaching the game
 (the plan's `Tasks.lua` question); the party out-of-phase read; a `refuse` record.
 
-## 10. Decisions
+## 10. Decisions (the player, 2026-12-02)
+
+- D1, D2: yes; the completed set may also be seeded by asking each known quest ID's flag, in
+  measured batches.
+- D3, D4: there is no "complete": each cell lists its open questions, anything that could be
+  filled in or disproven; a question closes when a record answers it.
+- D5: no session layer number: the layer per sighting (a creature GUID's zone field, to be
+  measured), so fast layer changes are recorded as they happen.
+- D6: phases by exact separation over observations (6.4), no guesses.
+- D7: the Codex (it has reputation), our own availability rule, the 38 disagreements findings.
+- D8: reputation is recorded and matters (a vendor's hostility); it enters a question's
+  condition when findings show how.
+- D9: recording first.
+
+The options as first written follow.
+
+### Options as first written
 
 What is true is above; these are the points where I chose and the player or the lead may
 choose otherwise. Each says what I would build.
