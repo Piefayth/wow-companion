@@ -61,11 +61,13 @@ local function state(e)
 	if C.Visited(e.map)[e.cell] then return "visited" end
 	return "unwalked"
 end
-local STATE_WORDS = { ground = "no ground", complete = "complete", visited = "visited", unwalked = "not walked" }
--- "N complete, M visited of T"
+-- the words claim only what is known: every creature seen, or the ground walked; what the
+-- things there offer (vendors' stock, trainers, quests, objects, drops) is not yet checked
+local STATE_WORDS = { ground = "no ground", complete = "creatures seen", visited = "walked", unwalked = "not walked" }
+-- "N with every creature seen, M walked of T"
 local function counts(map)
 	local full, part, total = C.Count(map)
-	return ("%d complete, %d visited of %d"):format(full, part, total)
+	return ("%d creatures seen, %d walked of %d"):format(full, part, total)
 end
 
 -- yards and the compass from the player to cell e, when they stand on its map
@@ -334,7 +336,7 @@ local function drawHeading()
 end
 
 -- each state says why it is what it is
-local COMPLETE = ("Your path passed within %.0f yd of all of it with friendly and enemy nameplates showing that far: every creature there got a plate."):format(G.RADIUS)
+local COMPLETE = ("Your path passed within %.0f yd of all of it with friendly and enemy nameplates showing that far: every creature there got a plate. What they offer (stock, training, quests) and the objects here are not checked yet."):format(G.RADIUS)
 -- a visited cell: what every visit lacked (G.Visit's missing), else that no visit had it all
 local LACKS = {
 	{ G.FRIENDLY, "friendly nameplates off: friendly NPCs here may be unrecorded" },
@@ -413,7 +415,7 @@ local function drawDetail()
 	detail:ShowHead(true)
 	local now = state(e)
 	local x, y = spot(e)
-	detail.title:SetText(({ ground = "No ground", complete = "Complete", visited = "Visited", unwalked = "Walk here" })[now])
+	detail.title:SetText(({ ground = "No ground", complete = "Every creature seen", visited = "Walked", unwalked = "Walk here" })[now])
 	detail.state:SetText(("%s   %s%.1f, %.1f%s|r"):format(away(e) or "You are not on this map.", S.GREY, x, y,
 		aimedAt(e) and ", aimed at" or ""))
 	if now == "ground" then
