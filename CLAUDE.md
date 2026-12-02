@@ -319,11 +319,15 @@ extras a player may use, never required (the player, 2026-11-11).
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
     `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`: what a merchant
-    sells, a trainer teaches, a quest's hand-in gives), `Settings.lua` (Record, on once installed; Write the combat log, off until ticked: ticked, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    sells, a trainer teaches, a quest's hand-in gives; `Vignettes`, `Questlines`, `Taxis`, `Pois`:
+    what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
+    (`Harvest.Calm`), each list once per map and session unless it changes), `Settings.lua` (Record, on once installed; Write the combat log, off until ticked: ticked, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
-    `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too); the client's
-    WDB caches (every creature, object and quest it was sent, by ID) by `python -I tools/wdb.py`;
+    `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
+    `questgivers`, `taxis`, `pois`); the client's WDB caches (every creature, object and quest it
+    was sent, by ID; a creature's title, type, family and classification decoded) by
+    `python -I tools/wdb.py`;
     the game's combat log file (`Logs\WoWCombatLog*.txt`) by `python -I tools/combatlog.py`
     (`creature`, `status`: each creature's health and the spells it casts, read on asking,
     kept compact in `%LOCALAPPDATA%\wow-companion\combatlog\`, a file the game has let go deleted once

@@ -247,10 +247,17 @@ M.FIELDS = {
 	vendor = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
 	handin = { "quest", "source", "items", "currencies" },
+	vignette = { "vignette", "source", "type", "quest", "map", "x", "y" },
+	questline = { "map", "rows" },
+	taxi = { "map", "rows" },
+	poi = { "map", "rows" },
 }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
 	trainer = { "spell", "cost", "level", "rank", "state" },
+	questline = { "quest", "line", "x", "y" },
+	taxi = { "node", "x", "y", "faction", "known" },
+	poi = { "poi", "x", "y", "texture", "faction", "link" },
 }
 local SOURCE = { npc = "n", object = "o", item = "i" }
 

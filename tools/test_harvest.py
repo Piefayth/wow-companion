@@ -366,7 +366,7 @@ def fixed():
     rows = {kind: list(names.values()) for kind, names in plain(lua.M.ROWS).items()}
     if rows != harvest.ROWS:
         p.append(f"6 Model.lua's ROWS {rows} are not harvest.py's")
-    # the lists and hand-ins read back, rows and their tables too
+    # the lists, hand-ins and vignettes read back, rows and their tables too
     for rec in (
         {"kind": "vendor", "npc": 248201, "map": 1413, "x": 516, "y": 300, "filtered": False, "hid": 2, "rows": [
             {"item": 2320, "price": 10, "stack": 1, "stock": -1, "usable": True, "items": {}, "currencies": {}},
@@ -378,6 +378,19 @@ def fixed():
             {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used"}]},
         {"kind": "handin", "quest": 91234, "src": "npc", "id": 248201, "items": {248772: 1}, "currencies": {3402: 30}},
         {"kind": "handin", "quest": 91235, "src": None, "id": None, "items": {}, "currencies": {}},
+        {"kind": "vignette", "vignette": 5812, "src": "npc", "id": 14491, "type": 0, "quest": 84210, "map": 1413, "x": 421, "y": -3},
+        {"kind": "vignette", "vignette": 6440, "src": "object", "id": 2843, "type": 3, "quest": None, "map": None, "x": None, "y": None},
+        {"kind": "vignette", "vignette": 77, "src": None, "id": None, "type": None, "quest": None, "map": 1456, "x": None, "y": None},
+        {"kind": "questline", "map": 1413, "rows": [
+            {"quest": 844, "line": 5001, "x": 516, "y": 300}, {"quest": 845, "line": None, "x": None, "y": None}]},
+        {"kind": "questline", "map": 1454, "rows": []},
+        {"kind": "taxi", "map": 1413, "rows": [
+            {"node": 25, "x": 516, "y": 303, "faction": 1, "known": True},
+            {"node": 80, "x": 1004, "y": 0, "faction": 0, "known": False},
+            {"node": 81, "x": None, "y": None, "faction": None, "known": None}]},
+        {"kind": "poi", "map": 1440, "rows": [
+            {"poi": 1171, "x": 452, "y": 551, "texture": 9, "faction": None, "link": 1450},
+            {"poi": 1172, "x": 1, "y": 2, "texture": None, "faction": 469, "link": None}]},
     ):
         given = dict(rec, rows=[{k: v for k, v in row.items() if v is not None} for row in rec["rows"]]) if "rows" in rec else rec
         line = lua.M.Line(lua.lua.table_from({k: v for k, v in given.items() if v is not None}, recursive=True), 7)

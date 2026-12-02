@@ -99,6 +99,8 @@ and windows the player opened; it clicks, sends, opens and changes nothing.
   Polestar Recorder each do some of these: `addons.md` Parts A, D; this repo measured an API
   hook breaking purchases for days, `docs/taint-model.md`). What a filter hides is recorded as
   hidden: the snapshot carries the filter's state, and a filtered list proves no absence.
+  It asks the server one thing, what Blizzard's world map asks at each change of map: the
+  map's quest lines (`C_QuestLine.RequestQuestLinesForMap`), out of a fight.
 - **Secret values**: every read goes through one boundary function (as `Loot.lua:72`); a secret
   is "unknown", never 0, and the sample that needed it is dropped. Each read site counts its
   secret results in the session header, so the store itself says how much the API hides (a
@@ -136,6 +138,10 @@ precision Wowhead publishes; nothing gives the unit's own position).
 | `refuse` | a quest refused by the game | `UI_ERROR_MESSAGE`'s error number | quest ID if a dialog is open, the error's number | [C] Polestar; [I] here |
 | `service` | a service window opens on an NPC or object | which event (`BANKFRAME_OPENED`, `MAIL_SHOW`, `TAXIMAP_OPENED` with its node, `CONFIRM_BINDER`, `PET_STABLE_SHOW`, `AUCTION_HOUSE_SHOW`...) and `UnitGUID("npc")` | kind and ID, service, P | [C] Looter, Profiler |
 | `gain` | XP or reputation changed with exactly one kill since the last reading | `UnitXP`, `GetXPExhaustion`, `C_Reputation.GetFactionDataByID` deltas | npc ID, its level, the player's level, XP, rested or not, faction ID and amount | [D]; attribution [I] |
+| `vignette` | a vignette the game lists (`VIGNETTES_UPDATED`, `VIGNETTE_MINIMAP_UPDATED`), once per vignette GUID per session, out of a fight | `C_VignetteInfo.GetVignettes`, `GetVignetteInfo`, `GetVignettePosition` on the player's map (Blizzard's `VignetteDataProvider`) | vignette ID, the creature or object ID of its GUID, type, reward quest, uiMapID and its own place (the one API giving a thing's position); one standing for a player is skipped | [D]; whether Forever lists any is m15 |
+| `questline` | a map's list of offered quests changed, out of a fight: the server asked at each change of map (`C_QuestLine.RequestQuestLinesForMap`, as Blizzard's map does), read at `QUESTLINE_UPDATE` and quest log changes | `C_QuestLine.GetAvailableQuestLines` (Blizzard's `QuestOfferDataProvider`) | uiMapID; per quest: quest ID, quest line ID, its giver's place | [D]; m16 |
+| `taxi` | a map's flight masters, at each change of map and `TAXI_NODE_STATUS_CHANGED`, when the list changed; out of a fight | `C_TaxiMap.ShouldMapShowTaxiNodes`, `GetTaxiNodesForMap` (Blizzard's `FlightPointDataProvider`) | uiMapID; per node: TaxiNodes ID, place, faction, known by this character | [D]; m17 |
+| `poi` | a map's points of interest, at each change of map and `AREA_POIS_UPDATED`, when the list changed; out of a fight | `C_AreaPoiInfo.GetAreaPOIForMap`, `GetAreaPOIInfo` (Blizzard's `AreaPOIDataProvider`) | uiMapID; per POI: AreaPOI ID, place, texture index, faction, the map it leads into | [D]; m18 |
 | `gone` / `back` | a creature of ours died; a creature of that ID is next seen alive in the same map cell, same session | the kill line and the next `unit` | npc ID, P, seconds between | bounds only, see §7 |
 
 Numbers, not strings, for everything the game localizes: XP and reputation from deltas, never
@@ -400,6 +406,7 @@ restarted except new addon folders (once, at stages 2 and 7).
 | m11 | Does `NAME_PLATE_UNIT_ADDED` give a plain GUID out of a fight, for friendly and hostile units, and how far does it reach at the player's own nameplate setting (read, never changed)? | count plain and secret GUIDs over a walk |
 | m12 | Do the cache files grow while playing or only at logout? | their sizes before and after a walk, then after a logout |
 | m13 | Which map tables hold every map's and zone's bounds, for the grid? | `tools/gamedata.py table`, and Blizzard's callers |
+| m15-m18 | Does Forever supply the map's lists beyond sight: vignettes (m15), offered quest lines (m16), flight masters (m17), area POIs (m18)? | Harvest counts each list read (`mNN.calls`) and each holding anything (`mNN.some`); `harvest.py measure` |
 
 Measured on the PC, 2026-12-01 (build 71139):
 - **m13: `UiMapAssignment` holds the bounds.** Each row: `UiMin`/`UiMax` (the part of the map
@@ -425,7 +432,9 @@ Measured on the PC, 2026-12-01 (build 71139):
   locale, a size, version: 4 creatures and objects, 12 quests), then (ID, length, payload)
   records ending in ID 0. This install's: 3,108 creatures, 176 gameobjects, 177 quests, 17
   pages. A gameobject's payload begins type, display ID, name; a creature's is bit-packed
-  and not read yet. Every creature and object the client has kept from the server is listed by
+  and decoded (2026-12-02: all 3,321 records to their exact length, 871 with a title such as
+  "General Goods" or "Wind Rider Master"; its type, family, classification, health multiplier
+  and quest items too; the layout in `tools/wdb.py`). Every creature and object the client has kept from the server is listed by
   ID, across this install's characters: ground already walked. Whether a hyperlink
   lookup adds a row needs the game (look ten IDs up, log out, read again).
 - **m9: the subzone as an ID** is `C_MapExplorationInfo.GetExploredAreaIDsAtPosition(uiMapID,

@@ -115,7 +115,7 @@ where Classic says 25%) [M].
 | Clicking an object without loot gives its **name only** (`UNIT_SPELLCAST_SENT` target) | [Q] |
 | `C_TooltipInfo.GetHyperlink("unit:Creature-0-0-0-0-<id>-0000000000")` answers name, title, creature type and Elite/Boss for an NPC never met (level `??`, no rarity); `quest:<id>:<level>` gives title, text, requirements. Each asks the server: throttle, and not on every player's client | [Q] |
 | **The spawn part of a creature GUID is obfuscated**: the NPC ID (6th part) is kept, the rest is a per-session label. So no spawn time from the GUID, and no stable spawn-point ID | [C] Polestar Recorder `Recorder.lua:118-119`; RareScanner 12.1.7 says the same of retail. **Not measured here** |
-| Position: `C_Map.GetPlayerMapPosition` (the player only; nil in instances, tagged `noinstance`). Nothing gives a creature's or object's own position except a vignette (`C_VignetteInfo.GetVignettePosition`) | [D][C] |
+| Position: `C_Map.GetPlayerMapPosition` (the player only; nil in instances, tagged `noinstance`). Nothing gives a creature's or object's own position except a vignette (`C_VignetteInfo.GetVignettePosition`), and the map's lists: an offered quest's giver (`C_QuestLine.GetAvailableQuestLines`), flight masters (`C_TaxiMap.GetTaxiNodesForMap`), area POIs (`C_AreaPoiInfo`). Harvest records each (`vignette`, `questline`, `taxi`, `poi`); whether Forever supplies them is plan m15-m18 | [D][C] |
 | `CheckInteractDistance` (the "within ~28 yd" test other collectors use) is `nocombat` | [D] |
 | Merchant: `GetMerchantNumItems`, `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID/Link`, `GetMerchantItemCostInfo/CostItem` all `read`. About 4 in 10 rows have no name at `MERCHANT_SHOW`; they arrive by `MERCHANT_UPDATE` | [D]; [Q]; [M] `addon/Harvest/Vendors.lua` |
 | Trainer: `GetNumTrainerServices`, `GetTrainerServiceInfo/Cost/SkillReq/SkillLine` are `read`. Rows for services the player already knows are wrong (level 0; 23 of 47 carried another service's name) | [D]; [Q] |
@@ -157,7 +157,7 @@ where Classic says 25%) [M].
 
 | Field / tab | Class | Source on Forever |
 |---|---|---|
-| Name, title ("Trade Goods"), type (Beast...), Elite/Boss | **lookup** | the creature hyperlink [Q]; also seen on the unit (`UnitName`, tooltip) |
+| Name, title ("Trade Goods"), type (Beast...), Elite/Boss | **lookup** | the creature hyperlink [Q]; also seen on the unit (`UnitName`, tooltip); and in the client's `creaturecache.wdb` for every creature it was sent, title, type, family and classification decoded by `tools/wdb.py` [M] |
 | Level range | **harvest** | `UnitLevel` over sightings (target, mouseover, nameplate) |
 | Classification incl. rare | **harvest** | `UnitClassification` (the lookup hides rarity [Q]) |
 | React (Alliance / Horde) | **harvest** | `UnitReaction` with the observer's faction; needs both factions' observers |
@@ -219,7 +219,7 @@ where Classic says 25%) [M].
 | Level range | derived | from the creatures and quests seen there |
 | NPCs, Objects, Quests, Quest rewards tabs | derived | from positions in the store |
 | **Fishing** (item, count, outof) | **harvest** | fishing loot per map and subzone; open water and each school apart |
-| Flight points | client | `TaxiNodes`, `TaxiPath` [M]. Who the flight master is: harvest (`TAXIMAP_OPENED` + `npc` GUID) |
+| Flight points | client | `TaxiNodes`, `TaxiPath` [M]. Who the flight master is: harvest (`TAXIMAP_OPENED` + `npc` GUID). Each map's nodes with their place and faction, as the map shows them: Harvest's `taxi` [D] |
 | Instances, factions | client + derived | |
 | Music, ambience | not needed | |
 
