@@ -362,13 +362,6 @@ local function heartbeat(fresh)
 end
 
 local pollFrame = CreateFrame("Frame")
-local polling = false
-local function setPolling(on)
-	polling = on
-	pollFrame:SetScript("OnUpdate", on and function(_, elapsed)
-		WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
-	end or nil)
-end
 
 -- /wc: subcommands registered by Link and the Agent
 local slash = {}
@@ -382,15 +375,6 @@ SlashCmdList.WOWCOMPANION = function(command)
 	table.sort(words)
 	say(table.concat(words, ", "))
 end
--- the bell poll is the only thing the bridge does continuously
-slash.quiet = function()
-	setPolling(false)
-	say("bell poll stopped; nothing from the helper will arrive until /wc listen")
-end
-slash.listen = function()
-	if not polling then setPolling(true) end
-	say("bell poll running")
-end
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -403,11 +387,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- save was lost and the addon loaded empty (read by src/backups.rs)
 		db.loads = (db.loads or 0) + 1
 		set = db.loads % 3
-	elseif event == "PLAYER_ENTERING_WORLD" and not polling then
-		-- after every addon's PLAYER_LOGIN (the Agent's window is built and
-		-- refilled by then): the inbox (the mailbox's Mail.lua, src/inbox.rs),
-		-- its lines (every one the game has not saved yet) applied as a write's;
-		-- then the bells
+	elseif event == "PLAYER_ENTERING_WORLD" then
+		-- the first only, after every addon's PLAYER_LOGIN (the Agent's window is
+		-- built and refilled by then): the inbox (the mailbox's Mail.lua,
+		-- src/inbox.rs), its lines (every one the game has not saved yet) applied
+		-- as a write's; then the bells, polled until the session ends
 		local mail = WowCompanion_Mail
 		WowCompanion_Mail = nil
 		if type(mail) == "table" then
@@ -421,7 +405,10 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			if name and name:find("^" .. SLOTS_PREFIX .. "_S%d+$") then slotCount = slotCount + 1 end
 		end
 		enteredAt = GetTime()
-		setPolling(true)
+		pollFrame:SetScript("OnUpdate", function(_, elapsed)
+			WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
+		end)
+		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	elseif event == "PLAYER_LOGOUT" then
 		WowCompanionLinkDB.channel = channel
 	end

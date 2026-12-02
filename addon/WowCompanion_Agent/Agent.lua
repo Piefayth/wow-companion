@@ -529,7 +529,7 @@ bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then pcall(WC.Jobs.Mail, jobs) 
 WC.Board.poster = function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 
--- /wc's agent commands (WowCompanion_Link owns /wc and its quiet, listen)
+-- /wc's agent commands (WowCompanion_Link owns /wc)
 local slash = WC.Link.Slash
 slash("context", function() say(("context: %d lines; /reload to write it to disk"):format(WC.Export.Context())) end)
 slash("log", function() toggleWindow() end)
