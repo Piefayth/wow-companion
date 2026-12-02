@@ -1,7 +1,7 @@
 -- The checklist's ground, with no game calls (property-tested: python -I tools/test_checklist.py).
 -- Each map is cut into square cells, counted row * cols + col from 0 at its top left. A
--- point of the player's path sees each cell lying wholly within RADIUS of it; a cell
--- nothing has seen is a Walk task (docs/research/data-harvest/plan.md 6.1).
+-- point of the player's path sees each cell lying wholly within RADIUS of it; which creatures
+-- stand in a cell nothing has seen whole is an open question (docs/research/data-harvest/plan.md 6.1).
 local G = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Grid = G
@@ -52,14 +52,11 @@ end
 
 -- What a walk recorded, by the nameplate settings it was walked with (Harvest's session
 -- header: nameplateShowFriendlyNpcs, nameplateShowEnemies, nameplateMaxDistance, the strings
--- the game gives). A cell is complete once a point saw it while friendly and enemy plates
--- both showed and reached all of it: every creature in it got a plate. Otherwise it is
--- visited, missing what those settings lacked: FRIENDLY (friendly NPCs' plates off),
--- ENEMIES (enemies' off), FAR (the plates' distance short of it); added, 0 for none. LEVELS,
--- which no walk can supply: its ground lies on levels further apart than RADIUS (a bridge
--- over a road, a town on a mesa), the path has no height (UnitPosition gives none on
--- Forever), and a plate's distance counts height (the levels set by Checklist.lua).
-G.FRIENDLY, G.ENEMIES, G.FAR, G.LEVELS = 1, 2, 4, 8
+-- the game gives). A cell is seen whole once a point saw it while friendly and enemy plates
+-- both showed and reached all of it: every creature in it got a plate. Otherwise the visit
+-- is missing what those settings lacked: FRIENDLY (friendly NPCs' plates off), ENEMIES
+-- (enemies' off), FAR (the plates' distance short of it); added, 0 for none.
+G.FRIENDLY, G.ENEMIES, G.FAR = 1, 2, 4
 function G.Plates(header)
 	header = header or {}
 	return { friendly = header.nameplateShowFriendlyNpcs == "1", enemies = header.nameplateShowEnemies == "1",
@@ -80,7 +77,7 @@ end
 -- what every one of two visits lacked: the parts of missing a and b both hold
 function G.Both(a, b)
 	local out, part = 0, 1
-	for _ = 1, 4 do
+	for _ = 1, 3 do
 		if a % (2 * part) >= part and b % (2 * part) >= part then out = out + part end
 		part = part * 2
 	end
@@ -166,13 +163,12 @@ function G.Kind(into, cell)
 	return "none"
 end
 
--- fn(first, last) for each run of cells along row of map m not in set (in it, when
--- inside), within its columns from..to, left to right: a veil over the part of the map in
--- view drawn as one piece a run
-function G.Runs(m, set, row, from, to, fn, inside)
+-- fn(first, last) for each run of cells along row of map m not in set, within its columns
+-- from..to, left to right: the fog over the part of the map in view drawn as one piece a run
+function G.Runs(m, set, row, from, to, fn)
 	local base, first = row * m.cols, nil
 	for col = from, to + 1 do
-		local open = col <= to and not set[base + col] == not inside
+		local open = col <= to and not set[base + col]
 		if open and not first then
 			first = col
 		elseif not open and first then

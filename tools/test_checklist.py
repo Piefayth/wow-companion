@@ -1,5 +1,5 @@
 """Property tests for the checklist: its ground (addon/Harvest_Checklist/Grid.lua), its reading of
-Harvest's journal (Records.lua) and its cells' tasks (TaskRules.lua).
+Harvest's journal (Records.lua) and its cells' questions (QuestionRules.lua).
 
     python -I tools/test_checklist.py [runs] [seed]      (needs `pip install lupa`)
 
@@ -14,27 +14,31 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
   4. Nearest gives the n unseen cells nearest the player, nearest first, as a search of
      every cell does
   5. Runs (the fog) covers each unseen cell of a row's columns in view once, and no seen one
-  7. Visit calls a seen cell complete exactly when friendly and enemy nameplates showed and
-     reached all of it, else names each lack; Runs gives the runs inside a set too
+  7. Visit calls a seen cell whole (missing nothing) exactly when friendly and enemy nameplates
+     showed and reached all of it, else names each lack
   6. Tiles covers every cell with the walking maps' tiles, and Ground puts a cell in ground,
      water or missed exactly when a tile cell of that value overlaps it, and in levels exactly
      when a ground or water one whose surfaces lie more than the level apart does; Kind calls
      a cell ground over water over unreachable over none
 For random records of what Harvest saw and a random database of spawns (or none):
-  8. a cell's tasks are exactly those an independent statement of the rules gives (plan.md 6.1:
-     visit vendors, trainers and quest givers, objects, sample; T4 the character's side,
-     class and unlocked vendors), each done exactly when Harvest's records say, Sample, an
-     unknown creature and a gathering node (the database's, or one Harvest saw gathered) never
-     blocking, in T.ORDER; with no database every task is of what
-     Harvest saw, and Sources.lua with no Polestar answers nothing (no ground, no reach)
+  8. a cell's questions are exactly those an independent statement of the rules gives (plan.md
+     6.1: is the database's creature here, what a vendor sells, a trainer teaches, a giver
+     offers, whether an unknown friendly creature has a window, whether an object stands or a
+     gathering node spawns here, what a creature drops; T4 the character's side, class and
+     unlocked vendors), each answered exactly when Harvest's records answer it, with what they
+     said and when, in T.Before's order (open first); a question carries no completion of any
+     kind; with no database every question is of what Harvest saw, and Sources.lua with no
+     Polestar answers nothing (no ground, no reach)
   9. T.Add says a change exactly when the facts changed, and the facts from the records as
      Harvest hands them over equal those from the same records written and read back
-  10. no file of the addon but Sources.lua names Polestar
+  10. no file of the addon but Sources.lua names Polestar, and none says a cell or a question
+     is complete, done or finished
 """
 import glob
 import math
 import os
 import random
+import re
 import sys
 
 from lupa import lua51
@@ -72,7 +76,7 @@ def main():
     M = lua.execute(open(MODEL, encoding="utf-8").read())
     G = lua.execute(open(GRID, encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
-    Rules = lua.execute(open(os.path.join(ADDON, "TaskRules.lua"), encoding="utf-8").read())
+    Rules = lua.execute(open(os.path.join(ADDON, "QuestionRules.lua"), encoding="utf-8").read())
     R, S = G.RADIUS, G.CELL
     problems = []
 
@@ -167,11 +171,7 @@ def main():
         check(covered == [col for col in range(lo, hi + 1) if row * cols + col not in seen],
               "run %d: row %d's runs in %d..%d %s" % (run, row, lo, hi, fog))
         check(all(fog[i][1] + 1 < fog[i + 1][0] for i in range(len(fog) - 1)), "run %d: runs %s touch" % (run, fog))
-        veil = []
-        G.Runs(m, lseen, row, lo, hi, lambda a, b: veil.append((int(a), int(b))), True)
-        check([col for a, b in veil for col in range(a, b + 1)] == [col for col in range(lo, hi + 1) if row * cols + col in seen],
-              "run %d: row %d's runs inside %s" % (run, row, veil))
-        # 7: a seen cell is complete (missing 0) exactly when friendly and enemy plates showed
+        # 7: a seen cell is whole (missing 0) exactly when friendly and enemy plates showed
         # and reached all of it; else missing names each lack; Both keeps what two share
         plates = lua.table_from({"friendly": rnd.random() < 0.5, "enemies": rnd.random() < 0.7,
                                  "reach": rnd.choice([0, 20, 30, 40, 45, 60])})
@@ -183,7 +183,7 @@ def main():
         for c, miss in visits.items():
             want_miss = (0 if plates.friendly else 1) + (0 if plates.enemies else 2) + (0 if c in near else 4)
             check(miss == want_miss, "run %d: cell %d missing %d, want %d (%s)" % (run, c, miss, want_miss, dict(plates)))
-        a, b = rnd.randrange(16), rnd.randrange(16)
+        a, b = rnd.randrange(8), rnd.randrange(8)
         check(G.Both(a, b) == (a & b), "run %d: Both(%d, %d)" % (run, a, b))
         # 6: the walking maps' tiles cover every cell, and a cell is in a value's set exactly when
         # a tile cell of that value overlaps it, in levels exactly when a ground or water one
@@ -231,18 +231,23 @@ def main():
     for run in range(runs):
         if len(problems) > 10:
             break
-        tasks(lua, M, G, Rec, Rules, random.Random(rnd.randrange(1 << 30)), run, check)
+        questions(lua, M, G, Rec, Rules, random.Random(rnd.randrange(1 << 30)), run, check)
     # 8: the adapter with no Polestar answers nothing
     lua.execute("issecretvalue = nil Polestar = nil Polestar_NavEngine = nil")
     S = lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
     check(S.State() == "absent" and len(S.Spawns(1, 100, 100)) == 0 and S.Npc(1) is None and S.Object(1) is None
           and not S.HasGround() and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None,
           "Sources answers without Polestar")
-    # 10: Polestar is named only by the adapter
+    # 10: Polestar is named only by the adapter, and no text of the addon calls anything
+    # complete, done or finished
     for path in glob.glob(os.path.join(ADDON, "*.lua")) + glob.glob(os.path.join(ADDON, "*.toc")):
         name = os.path.basename(path)
+        text = open(path, encoding="utf-8").read()
         if name != "Sources.lua":
-            check("Polestar" not in open(path, encoding="utf-8").read(), "%s names Polestar" % name)
+            check("Polestar" not in text, "%s names Polestar" % name)
+        words = text if name.endswith(".toc") else " ".join(literals(text))
+        for m in FINISHED.finditer(words):
+            check(False, "%s says %r" % (name, m.group(0)))
     for p in problems:
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
@@ -250,6 +255,8 @@ def main():
 
 
 WHAT = ["merchant", "gossip", "quest"]
+# the words a cell or a question must never be called
+FINISHED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 # a Lua value as text, keys sorted: equal values, equal text
 DUMP = """function(v)
 	local function dump(v)
@@ -308,8 +315,8 @@ def record(rnd, mp, npc, obj):
     return {"kind": "at", "map": mp, "x": x, "y": y}
 
 
-def tasks(lua, M, G, Rec, T, rnd, run, check):
-    """8 and 9: a cell's tasks against the rules stated again here, from random records and a
+def questions(lua, M, G, Rec, T, rnd, run, check):
+    """8 and 9: a cell's questions against the rules stated again here, from random records and a
     random database (or none)."""
     MAP = 7
     w, h = rnd.uniform(60, 400), rnd.uniform(60, 400)
@@ -340,8 +347,16 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
             r["k"] = rnd.choice(list(kills))
             r["npc"] = kills[r["k"]]["npc"]
         recs.append(r)
+    # the plates' reach of the session the records are in, and each record's time: the
+    # session's header at time 1, record i written i seconds after
+    reach = rnd.choice([0, 30, 45, 60])
+    times = [1 + i for i in range(len(recs))]
     db = rnd.random() < 0.6
     npc_info, obj_info, spawns = {}, {}, []
+
+    def spot(cell):
+        row, col = divmod(cell, cols)
+        return rnd.uniform(col * S, min((col + 1) * S, w)), rnd.uniform(row * S, min((row + 1) * S, h))
     if db:
         for n in npcs:
             if rnd.random() < 0.8:
@@ -353,27 +368,32 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
                 if i.get("vendor") and rnd.random() < 0.3:
                     i["after"] = rnd.randint(1, 4)
                 npc_info[n] = i
-                for _ in range(rnd.randint(0, 2)):
-                    spawns.append({"kind": "npc", "id": n, "cell": rnd.randrange(cells)})
+                for _ in range(rnd.randint(0, 3)):
+                    c = rnd.randrange(cells)
+                    x, y = spot(c)
+                    spawns.append({"kind": "npc", "id": n, "cell": c, "x": x, "y": y})
         for o in objs:
             if rnd.random() < 0.8:
                 obj_info[o] = {k: True for k in ("treasure", "loot", "quest", "mailbox") if rnd.random() < 0.3}
                 if rnd.random() < 0.3:
                     obj_info[o]["gather"] = rnd.choice([182, 186, 356])
                 for _ in range(rnd.randint(0, 2)):
-                    spawns.append({"kind": "object", "id": o, "cell": rnd.randrange(cells)})
-    who = {"faction": rnd.choice(["A", "H"]), "class": rnd.choice(["DRUID", "MAGE"]), "done": set(rnd.sample(range(1, 5), 2))}
+                    c = rnd.randrange(cells)
+                    x, y = spot(c)
+                    spawns.append({"kind": "object", "id": o, "cell": c, "x": x, "y": y})
+    who = {"faction": rnd.choice(["A", "H"]), "class": rnd.choice(["DRUID", "MAGE"]), "flagged": set(rnd.sample(range(1, 5), 2))}
 
     # 9: facts, live and read back; T.Add's answer against a change of them
     dump = lua.eval(DUMP)
     f = T.Facts()
-    for r in recs:
+    for r, t in zip(recs, times):
         before = dump(f)
-        said = T.Add(f, to_lua(lua, r), cell_lua)
+        said = T.Add(f, to_lua(lua, r), cell_lua, t, reach)
         check(bool(said) == (dump(f) != before), "run %d: T.Add said %s for %s" % (run, said, r))
     back = T.Facts()
-    text = "\n".join([M.Line(to_lua(lua, {"kind": "session", "time": 1, "schema": 6}), 0)] + [M.Line(to_lua(lua, r), i) for i, r in enumerate(recs)])
-    Rec.Read(text, lambda r, t: T.Add(back, r, cell_lua))
+    head = {"kind": "session", "time": 1, "schema": 6, "nameplateMaxDistance": str(reach)}
+    text = "\n".join([M.Line(to_lua(lua, head), 0)] + [M.Line(to_lua(lua, r), i) for i, r in enumerate(recs)])
+    Rec.Read(text, lambda r, t: T.Add(back, r, cell_lua, t, reach))
     check(dump(f) == dump(back), "run %d: the facts read back differ" % run)
 
     # the rules again
@@ -387,21 +407,33 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
     at = cells_of({"dialog", "vendor", "trainer", "vignette"}, npc_key)
     seen = cells_of({"unit"}, lambda r: r["npc"])
     killed = cells_of({"kill"}, lambda r: r["npc"])
-    opened_obj = cells_of({"dialog", "loot", "vignette"}, lambda r: r["id"] if r.get("src") == "object" else None)
+    opened_obj, opened, plates = {}, {}, {}
+    for r, t in zip(recs, times):
+        if r["kind"] in ("dialog", "loot", "vignette") and r.get("src") == "object" and r["map"] == MAP:
+            opened_obj.setdefault(r["id"], {}).setdefault(cell_of(r["x"], r["y"]), t)
+        if r["kind"] in ("dialog", "vendor", "trainer", "handin", "offer") and npc_key(r) is not None:
+            opened.setdefault(npc_key(r), t)
+        if r["kind"] == "unit" and r["via"] == "plate" and r["map"] == MAP and reach > 0:
+            plates.setdefault(r["npc"], {}).setdefault((r["x"], r["y"]), t)
     gathered = {}
     for r in recs:
         if r["kind"] == "loot" and r["src"] == "object" and r["window"] in ("herb", "mine"):
             gathered[r["id"]] = {"herb": 182, "mine": 186}[r["window"]]
     friendly = {r["npc"] for r in recs if r["kind"] == "unit" and r["reaction"] >= 5}
-    opened = {npc_key(r) for r in recs if r["kind"] in ("dialog", "vendor", "trainer", "handin", "offer") and npc_key(r) is not None}
-    quest_done = {r["id"] for r in recs if r["src" if "src" in r else "kind"] == "npc" and
+    quest_role = {r["id"] for r in recs if r["src" if "src" in r else "kind"] == "npc" and
                   (r["kind"] == "handin" or (r["kind"] == "dialog" and r["what"] == "quest")
                    or (r["kind"] == "offer" and r["rows"]))}
-    listed = {r["id"] for r in recs if r["kind"] == "offer" and r["src"] == "npc" and r["window"] != "detail" and r["hid"] is None}
-    vendors = {r["npc"] for r in recs if r["kind"] == "vendor"}
-    whole_v = {r["npc"] for r in recs if r["kind"] == "vendor" and r["hid"] is None}
-    trainers = {r["npc"] for r in recs if r["kind"] == "trainer"}
-    whole_t = {r["npc"] for r in recs if r["kind"] == "trainer" and r["hid"] is None and r["filtered"] is False}
+    lists = {"vendor": {}, "trainer": {}}
+    offers = {}
+    for r, t in zip(recs, times):
+        if r["kind"] in lists:
+            whole = r["hid"] is None and (r["kind"] == "vendor" or r["filtered"] is False)
+            if whole:
+                lists[r["kind"]][r["npc"]] = (len(r["rows"]), t)
+            else:
+                lists[r["kind"]].setdefault(r["npc"], None)
+        if r["kind"] == "offer" and r["src"] == "npc" and r["window"] != "detail" and r["hid"] is None:
+            offers[r["id"]] = (len(r["rows"]), t)
     result = {}
     for r in recs:
         if r["kind"] == "corpse":
@@ -410,80 +442,134 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
     for k, r in kills.items():
         if r["group"] == 0 and result.get(k) in ("lootable", "empty"):
             resolved[r["npc"]] = resolved.get(r["npc"], 0) + 1
+    slack = math.sqrt(w * w + h * h) / 2000
 
     want = {}
 
-    def add(cell, t):
-        want.setdefault(cell, set()).add(t)
+    def add(cell, key, kind, ident, answer, when, source, placed, extra=None):
+        want.setdefault(cell, set()).add((key, kind, ident, answer is None, answer, when, source, placed, extra))
 
-    def npc(cell, n, source, placed):
+    def listed(cell, key, kind, n, state, words, source, placed):
+        if state:
+            add(cell, key, kind, n, words % state[0], state[1], source, placed)
+        else:
+            add(cell, key, kind, n, None, None, source, placed)
+
+    def npc(cell, n, source, placed, points):
         info = npc_info.get(n)
+        if points is not None:
+            best = None
+            for (x, y), t in plates.get(n, {}).items():
+                px, py = x * w / 1000, y * h / 1000
+                for s in points:
+                    d = math.sqrt((px - s["x"]) ** 2 + (py - s["y"]) ** 2)
+                    if d <= reach + slack and (best is None or (d, t) < best):
+                        best = (d, t)
+            answer = best and "its nameplate showed %d yd from that place, nameplates reaching %d" % (math.floor(best[0] + 0.5), reach)
+            add(cell, "here:%d:%d" % (n, cell), "here", n, answer, best and best[1], source, placed)
         if info and info.get("faction") and who["faction"] not in info["faction"]:
             return
-        vendor = (info or {}).get("vendor") or n in vendors
-        trainer = (info or {}).get("trainer") or n in trainers
-        quest = (info or {}).get("quest") or n in quest_done
-        locked = info and info.get("after") and n not in vendors and info["after"] not in who["done"]
+        vendor = (info or {}).get("vendor") or n in lists["vendor"]
+        trainer = (info or {}).get("trainer") or n in lists["trainer"]
+        quest = (info or {}).get("quest") or n in quest_role
+        locked = info and info.get("after") and n not in lists["vendor"] and info["after"] not in who["flagged"]
         if vendor and not locked:
-            add(cell, ("visit", "vendor", n, n in whole_v, True, source, placed, None))
+            listed(cell, "sells:%d" % n, "sells", n, lists["vendor"].get(n), "sells %d items", source, placed)
         if trainer and not (info and info.get("class") and info["class"] != who["class"]):
-            add(cell, ("visit", "trainer", n, n in whole_t, True, source, placed, None))
+            listed(cell, "teaches:%d" % n, "teaches", n, lists["trainer"].get(n), "lists %d services", source, placed)
         if quest:
-            add(cell, ("visit", "quest", n, n in listed, True, source, placed, None))
-        if not (vendor or trainer or quest) and info is None and n in friendly and n not in opened:
-            add(cell, ("visit", "unknown", n, False, False, source, placed, None))
-        fights = info is not None and not (vendor or trainer or quest or info.get("service") or info.get("faction") or n in friendly)
+            listed(cell, "offers:%d" % n, "offers", n, offers.get(n), "listed %d quests", source, placed)
+        if not (vendor or trainer or quest) and info is None and n in friendly:
+            add(cell, "window:%d" % n, "window", n, "a window of it opened" if n in opened else None, opened.get(n), source, placed)
+        fights = not (vendor or trainer or quest or (info and (info.get("service") or info.get("faction"))) or n in friendly)
         if fights or cell in killed.get(n, set()):
             have = resolved.get(n, 0)
-            add(cell, ("sample", None, n, have >= 3, False, source, placed, have))
+            add(cell, "drops:%d" % n, "drops", n, "known from %d resolved corpses" % have if have >= 3 else None, None,
+                source, placed, have)
 
     placed = {}
     for s in spawns:
         if s["kind"] == "npc":
-            placed.setdefault(s["id"], set()).add(s["cell"])
+            placed.setdefault(s["id"], {}).setdefault(s["cell"], []).append(s)
     for n, cs in placed.items():
-        for c in cs:
-            npc(c, n, "database", "spawn")
+        for c, points in cs.items():
+            npc(c, n, "database", "spawn", points)
     for n in npcs:
         if n in placed or not (n in at or n in seen or n in killed):
             continue
         if n in at:
             for c in at[n]:
-                npc(c, n, "harvest", "opened")
+                npc(c, n, "harvest", "opened", None)
         else:
             for c in seen.get(n, set()) | killed.get(n, set()):
-                npc(c, n, "harvest", "seen")
+                npc(c, n, "harvest", "seen", None)
     confirmable = lambda o: any(obj_info.get(o, {}).get(k) for k in ("treasure", "loot", "quest", "gather"))
-    node = lambda o: obj_info.get(o, {}).get("gather") or gathered.get(o)
+
+    def obj(c, o, source, placed):
+        node = obj_info.get(o, {}).get("gather") or gathered.get(o)
+        kind = "node" if node else "object"
+        when = opened_obj.get(o, {}).get(c)
+        add(c, "%s:%d:%d" % (kind, o, c), kind, o, "opened from this cell" if when is not None else None, when, source, placed, node)
     here = {(s["id"], s["cell"]) for s in spawns if s["kind"] == "object"}
     for o, c in here:
         if confirmable(o):
-            add(c, ("object", None, o, c in opened_obj.get(o, set()), not node(o), "database", "spawn", node(o)))
+            obj(c, o, "database", "spawn")
     for o, cs in opened_obj.items():
         for c in cs:
             if not ((o, c) in here and confirmable(o)):
-                add(c, ("object", None, o, True, not node(o), "harvest", "opened", node(o)))
+                obj(c, o, "harvest", "opened")
 
     lua_who = lua.table_from({"faction": who["faction"], "class": who["class"],
-                              "done": lambda q: q in who["done"]})
+                              "flagged": lambda q: q in who["flagged"]})
     known = lua.table_from({"npc": lambda n: to_lua(lua, npc_info.get(n)), "object": lambda o: to_lua(lua, obj_info.get(o))}) if db else None
-    got = T.Map(f, MAP, to_lua(lua, spawns), known, lua_who)
+    got = T.Map(f, MAP, m, to_lua(lua, spawns), known, lua_who)
     have = {}
     for c, l in got.items():
-        lst = [dict(t.items()) for t in l.values()]
-        order = [(T.ORDER[t["kind"]], {"vendor": 1, "trainer": 2, "quest": 3, "unknown": 4}.get(t.get("role"), 0),
-                  t.get("npc") or t.get("object")) for t in lst]
-        check(order == sorted(order), "run %d: cell %d's tasks out of order %s" % (run, c, order))
-        have[int(c)] = {(t["kind"], t.get("role"), t.get("npc") or t.get("object"), bool(t["done"]), bool(t["blocks"]),
-                         t["source"], t["placed"], t.get("gather") if t["kind"] == "object" else t.get("have")) for t in lst}
-        for t in lst:
-            check(bool(t.get("why")) and bool(t.get("finish")), "run %d: a task says not why or what finishes it" % run)
-    check(have == want, "run %d (database %s): tasks %s, the rules say %s" % (
+        lst = [dict(q.items()) for q in l.values()]
+        order = [(not q.get("open"), T.ORDER[q["kind"]], q.get("npc") or q.get("object"), q["key"]) for q in lst]
+        check(order == sorted(order), "run %d: cell %d's questions out of order %s" % (run, c, order))
+        have[int(c)] = {(q["key"], q["kind"], q.get("npc") or q.get("object"), bool(q.get("open")), q.get("answer"), q.get("when"),
+                         q["source"], q["placed"], q.get("gather") if q["kind"] in ("object", "node") else q.get("have"))
+                        for q in lst}
+        for q in lst:
+            check(q.get("ask") and q.get("why") and (q.get("how") if q.get("open") else q.get("answer")) and
+                  not (q.get("open") and q.get("answer")),
+                  "run %d: a question says not what it asks, why, or what would answer it or what did: %s" % (run, q))
+            check(not {"done", "complete", "blocks", "finish"} & set(q), "run %d: a question carries a completion: %s" % (run, q))
+    check(have == want, "run %d (database %s): questions %s, the rules say %s" % (
         run, db, sorted((c, sorted(map(str, ts))) for c, ts in have.items() if ts != want.get(c)),
         sorted((c, sorted(map(str, ts))) for c, ts in want.items() if ts != have.get(c))))
     if not db:
-        check(all(t[5] == "harvest" for ts in have.values() for t in ts), "run %d: a task with no database is not Harvest's" % run)
+        check(all(t[6] == "harvest" for ts in have.values() for t in ts), "run %d: a question with no database is not Harvest's" % run)
 
+
+def literals(text):
+    """The string literals of Lua source text, comments passed over."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("--", i):
+            m = re.match(r"--\[(=*)\[", text[i:])
+            if m:
+                end = text.find("]" + m.group(1) + "]", i)
+                i = n if end < 0 else end + len(m.group(1)) + 2
+            else:
+                end = text.find("\n", i)
+                i = n if end < 0 else end
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif c == "[" and re.match(r"\[(=*)\[", text[i:]):
+            m = re.match(r"\[(=*)\[", text[i:])
+            end = text.find("]" + m.group(1) + "]", i)
+            out.append(text[i:end])
+            i = n if end < 0 else end + len(m.group(1)) + 2
+        else:
+            i += 1
+    return out
 
 if __name__ == "__main__":
     main()

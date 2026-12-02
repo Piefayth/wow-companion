@@ -6,7 +6,7 @@
 -- walking maps (Polestar_NavEngine.Ground and .Reach, from its fixed places:
 -- Polestar.Nav.GetTravelData).
 -- Without it every function answers nothing, and the checklist runs on Harvest's own records:
--- tasks of what Harvest saw, every cell ground (none called groundless, unreachable, water or
+-- questions of what Harvest saw, every cell ground (none called groundless, unreachable, water or
 -- of levels). Delete the Polestar parts and the same holds.
 --   S.State()        "absent" (no database), "unread", "waiting" (for a fight's end),
 --                    "reading", "ready"

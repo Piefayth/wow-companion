@@ -1,12 +1,12 @@
 ## Interface: 16001
 ## Title: Harvest: Checklist
-## Notes: The ground nobody has walked yet, on a map of its own, from Harvest's own record of where you went: walk a place and it clears. Its tab is Explore in the Companion window.
+## Notes: The ground nobody has walked yet and each place's open questions (what a record of Harvest's could still fill in), on a map of its own, from Harvest's record of where you went and what you saw. Its tab is Explore in the Companion window.
 ## Dependencies: Harvest, WowCompanion, WowCompanion_Agent
 
 Grid.lua
 Records.lua
 Sources.lua
 Checklist.lua
-TaskRules.lua
-Tasks.lua
+QuestionRules.lua
+Questions.lua
 Window.lua

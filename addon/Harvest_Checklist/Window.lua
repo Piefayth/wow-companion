@@ -3,29 +3,31 @@
 -- that drills into the checklist"). The map's art as Blizzard's map canvas tiles it
 -- (Blizzard_MapCanvasDetailLayer.lua, with the explored overlays of
 -- MapExplorationDataProvider.lua), the player's arrow on it, and over a map with a grid its
--- cells: a complete one (every task on its list that blocks done, Tasks.lua) clear, one walked
--- with tasks still open under a thin veil, the unwalked under a fog, one that is no task (no
--- ground or water, or unreachable: Checklist.lua) clear, and a small mark on each
--- cell whose creatures or objects have open tasks. It opens on where the player stands, the
+-- cells: the unwalked under a fog, the rest clear, and on each cell with open questions
+-- (Questions.lua) a bronze dot, larger the more it has (an unwalked cell's own ground questions
+-- are its fog). A cell is never finished: it has questions, open or answered, and facts
+-- (walked or not, no ground, unreachable, water). It opens on where the player stands, the
 -- cursor and the chosen cell the nearest unwalked. The map across the page's width, as large
--- as its art's shape lets it; under it a band: the chosen cell's task list at the left (a
--- line a task: what it is, done or not, what finishes it; scrolled), the map's name and
--- count, what the cursor is on and the aim's button at the right.
+-- as its art's shape lets it; under it a band: the chosen cell's questions at the left (a line
+-- each: what it is about, the question, and what would answer it or what answered it; open
+-- first; scrolled), the map's name and counts, what the cursor is on and the aim's button at
+-- the right.
 -- A zone's map zooms smoothly from whole to a cell CELL_PX of the screen's pixels wide, the
 -- view kept on the map. Controller: the d-pad moves the cursor a cell (the page's pad.move),
 -- the view following it, cross chooses the cell under it and, again, takes the cursor into
--- its task list (d-pad up out of the list's top goes back), where cross aims at a task; R3 (or
+-- its questions (d-pad up out of the list's top goes back), where cross aims at one; R3 (or
 -- the menu) is the zoom mode,
 -- the sticks panning and zooming (below); on a map with no grid (a continent) the cursor
 -- lights a zone, as the world map does, and cross opens its map. Mouse: the pointer is the
 -- cursor, a click chooses or opens, the wheel zooms about the pointer, the left button held
--- and moved pans; a task's line is hovered and clicked. Triangle (a right click) is the menu:
--- the zoom mode, the nearest unwalked, the nearest open task, out to the parent map, into a
--- child, where the player is (those centre the view). Square (the page's button) aims at the
--- chosen cell, a task's line at the task (its spawn when the database places it, else its
--- cell): the nav provider's arrow and the pins provider's map pin, WoW Companion: Pins'
--- minimap mark. No key of its own (the Companion button opens everything). The map changes
--- as soon as Harvest records what changes a task, and an aim is let go once done.
+-- and moved pans; a question's line is hovered and clicked. Triangle (a right click) is the
+-- menu: the zoom mode, the nearest unwalked, the nearest open question, out to the parent map,
+-- into a child, where the player is (those centre the view). Square (the page's button) aims
+-- at the chosen cell, a question's line at what it asks about (its spawn when the database
+-- places it, else its cell): the nav provider's arrow and the pins provider's map pin, WoW
+-- Companion: Pins' minimap mark. No key of its own (the Companion button opens everything).
+-- The map changes as soon as Harvest records an answer, and an aim is let go once its
+-- question is answered (a cell's: walked).
 local C = HarvestChecklist
 local G = C.Grid
 local S = WC.Style
@@ -33,9 +35,8 @@ local S = WC.Style
 -- the band's right column; the words' inset in it; its lines' tops; the map's margin in its well
 local RIGHT, PAD, LINE2, EDGE = 230, 8, 32, 10
 local LINE = 16 -- a small line's height in the right column
-local ROW, ROWS = 18, 5 -- a task's line's height, and how many the band shows before it scrolls
+local ROW, ROWS = 18, 5 -- a question's line's height, and how many the band shows before it scrolls
 local FOG = { 0.02, 0.03, 0.06, 0.55 } -- over unwalked ground: dimmed, its art still read through it
-local VEIL = { 0.02, 0.03, 0.06, 0.25 } -- over walked ground with tasks open: the fog thinned; complete ground clear
 local ARROW = 18
 local PIN_LAYER = "checklist"
 local CELL_PX = 80 -- a cell's side at the deepest zoom, in the screen's own pixels
@@ -44,14 +45,14 @@ local ZOOM_RATE, PAN_RATE = 2, 1 -- the sticks pushed full: doublings of the zoo
 local hidden = issecretvalue or function() return false end
 
 local band, holder, map, canvas, art, fog, marks, detail, heading, tally, under, aimSpot, hint
-local list, rows = nil, {} -- the task list's scroll frame (its content list.content), its lines
-local opens = {}           -- the map shown's cells with open tasks of their own (C.OpenCells)
+local list, rows = nil, {} -- the question list's scroll frame (its content list.content), its lines
+local opens = {}           -- the map shown's cells with open questions, how many (C.OpenCells)
 local page, legend -- the tab's page; the zoom mode's words over the map
 local view, grid, layer -- the uiMapID shown, its grid (C.Map) or false, its art layer (C_Map.GetMapArtLayers)
 local cursor            -- { x, y }, 0-1 on view; on a grid, a cell's centre
-local chosen, aimed     -- { map, cell, col, row }; an aim's task, aimed.task
+local chosen, aimed     -- { map, cell, col, row }; an aim's question, aimed.question
 local dirty             -- the fog to draw again: a cell turned seen
-local tiles, overlays, fogs, veils, dots = {}, {}, {}, {}, {}
+local tiles, overlays, fogs, dots = {}, {}, {}, {}
 local shown = { [tiles] = 0, [overlays] = 0 } -- how many of each pool the map's art uses
 local box, pick, glow, arrow
 -- The zoom: the map frame is the view, the canvas (art, fog and marks) the whole map at
@@ -83,33 +84,27 @@ local function cell(map, col, row)
 end
 local function walked(e) return C.Seen(e.map)[e.cell] end
 local function off(e) return C.Off(e.map)[e.cell] end
--- a cell's state: "none" (no ground or water), "unreachable" (only ground no walk from where
--- players are gets to), "complete" (every blocking task on its list done), "walked" (walked,
--- tasks still open: the ground's own or what stands there) or "unwalked"; for the map shown
--- (opens is its)
-local function state(e)
-	if off(e) then return off(e) end
-	if C.Complete(e.map)[e.cell] and not opens[e.cell] then return "complete" end
-	if walked(e) then return "walked" end
-	return "unwalked"
+-- what is true of a cell besides its questions: "none" (no ground or water), "unreachable"
+-- (only ground no walk from where players are gets to), "walked" or "unwalked"
+local function fact(e)
+	return off(e) or (walked(e) and "walked") or "unwalked"
 end
-local STATE_WORDS = { none = "no ground", unreachable = "unreachable", complete = "complete", walked = "walked, tasks open",
-	unwalked = "not walked" }
--- the state's words, and what the walking maps say of the cell besides: water, levels
-local function stateWords(e)
-	local w = STATE_WORDS[state(e)]
+local FACT_WORDS = { none = "no ground", unreachable = "unreachable", walked = "walked", unwalked = "not walked" }
+-- the fact's words, and what the walking maps say of the cell besides: water, stacked levels
+local function factWords(e)
+	local w = FACT_WORDS[fact(e)]
 	if C.Swim(e.map)[e.cell] then w = w .. ", water" end
-	if C.Levels(e.map)[e.cell] then w = w .. ", levels unknown" end
+	if C.Levels(e.map)[e.cell] then w = w .. ", stacked levels" end
 	return w
 end
--- "N complete of T, S of W in water, M tasks open", and whose tasks they are while no spawn
--- database is read (only what Harvest saw)
+-- "N open questions in this zone" and "(M cells walked of T)" joined by sep, and whose
+-- questions they are while no spawn database is read (only what Harvest saw)
 local SOURCES = { absent = ", seen only", unread = ", seen only", waiting = ", reading spawns", reading = ", reading spawns" }
-local function counts(map)
-	local c = C.TaskCounts(map)
+local function counts(map, sep)
+	local c = C.QuestionCounts(map)
 	if not c then return "" end
-	local water = c.water > 0 and (", %d of %d in water"):format(c.swum, c.water) or ""
-	return ("%d complete of %d%s, %d tasks open%s"):format(c.complete, c.total, water, c.open, SOURCES[c.sources] or "")
+	return ("%d open questions in this zone%s(%d cells walked of %d%s)"):format(c.open, sep, c.walked, c.total,
+		SOURCES[c.sources] or "")
 end
 
 -- yards and the compass from the player to cell e, when they stand on its map
@@ -152,7 +147,7 @@ local function letGo()
 	minimapPin(nil)
 end
 
--- aim at cell e: at x, y (0-100) when given (a task's spawn), else its centre
+-- aim at cell e: at x, y (0-100) when given (a question's spawn), else its centre
 local function aim(e, x, y, label)
 	if not x then x, y = spot(e) end
 	label = label or "Walk here (checklist)"
@@ -264,24 +259,13 @@ local function cull()
 	end
 end
 
--- the walked cells not complete: walked without every nameplate (the ground's task open), or
--- with tasks of their own open
-local function veiled()
-	local out = {}
-	for c in pairs(C.Visited(view)) do out[c] = true end
-	local full = C.Complete(view)
-	for c in pairs(opens) do
-		if full[c] then out[c] = true end
-	end
-	return out
-end
-
--- the fog over the grid's unwalked cells and the thin veil over its walked ones with tasks
--- open, one texture a run of them along a row, only over the cells in view; complete ground
--- and ground with none stay clear; a small bronze dot on each cell in view with open tasks
--- of its own. Drawn again only when what is known changed or the cells in view did.
+-- the fog over the grid's unwalked cells, one texture a run of them along a row, only over the
+-- cells in view; a bronze dot on each cell in view with open questions, a step larger for
+-- each more up to DOT_STEPS. Drawn again only when what is known changed or the cells in view
+-- did.
+local DOT_STEPS = 4
 local function drawFog()
-	local made = { [fogs] = 0, [veils] = 0, [dots] = 0 }
+	local made = { [fogs] = 0, [dots] = 0 }
 	if grid and layer then
 		local z, s = zoom(), G.CELL
 		local c0, c1 = math.floor(vx * grid.w / s), math.min(grid.cols - 1, math.floor((vx + 1 / z) * grid.w / s))
@@ -290,32 +274,30 @@ local function drawFog()
 		if span == drawn and not dirty then return end
 		drawn = span
 		local cw, ch = s / grid.w * CW, s / grid.h * CH
-		local function veil(pool, colour, set, inside)
-			for row = r0, r1 do
-				local top, foot = row * ch, math.min((row + 1) * ch, CH)
-				G.Runs(grid, set, row, c0, c1, function(a, b)
-					local n = made[pool] + 1
-					made[pool] = n
-					local t = pool[n]
-					if not t then
-						t = fog:CreateTexture(nil, "ARTWORK")
-						t:SetColorTexture(unpack(colour))
-						pool[n] = t
-					end
-					t:Show()
-					t:SetPoint("TOPLEFT", fog, "TOPLEFT", a * cw, -top)
-					t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw, CW), -foot)
-				end, inside)
-			end
+		local clear = C.Clear(view)
+		for row = r0, r1 do
+			local top, foot = row * ch, math.min((row + 1) * ch, CH)
+			G.Runs(grid, clear, row, c0, c1, function(a, b)
+				local n = made[fogs] + 1
+				made[fogs] = n
+				local t = fogs[n]
+				if not t then
+					t = fog:CreateTexture(nil, "ARTWORK")
+					t:SetColorTexture(unpack(FOG))
+					fogs[n] = t
+				end
+				t:Show()
+				t:SetPoint("TOPLEFT", fog, "TOPLEFT", a * cw, -top)
+				t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw, CW), -foot)
+			end)
 		end
-		veil(fogs, FOG, C.Closed(view))
-		veil(veils, VEIL, veiled(), true)
-		local size = math.max(3, math.min(8, math.floor(math.min(cw, ch) * 0.3)))
-		for c in pairs(opens) do
+		local least = math.max(3, math.min(8, math.floor(math.min(cw, ch) * 0.25)))
+		for c, n in pairs(opens) do
 			local col, row = c % grid.cols, math.floor(c / grid.cols)
 			if col >= c0 and col <= c1 and row >= r0 and row <= r1 then
 				made[dots] = made[dots] + 1
 				local t = texture(dots, made[dots], fog, "OVERLAY")
+				local size = math.floor(least * (1 + (math.min(n, DOT_STEPS) - 1) / DOT_STEPS) + 0.5)
 				t:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95)
 				t:SetSize(size, size)
 				t:SetPoint("CENTER", fog, "TOPLEFT", (col + 0.5) * cw, -math.min((row + 0.5) * ch, CH))
@@ -324,7 +306,6 @@ local function drawFog()
 	end
 	dirty = false
 	hideFrom(fogs, made[fogs])
-	hideFrom(veils, made[veils])
 	hideFrom(dots, made[dots])
 end
 drawFog = WC.Perf.Wrap("Explore fog", drawFog)
@@ -377,7 +358,7 @@ local function drawUnder()
 		local e = cell(view, cellAt(cursor.x, cursor.y))
 		local x, y = spot(e)
 		local where = away(e)
-		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, stateWords(e), where and ("   " .. where) or ""))
+		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, factWords(e), where and ("   " .. where) or ""))
 		return
 	end
 	local child = childAt(cursor.x, cursor.y)
@@ -416,27 +397,27 @@ local function drawHeading()
 	if not C.Ready() then
 		tally:SetText("reading the path you have walked...")
 	elseif grid then
-		tally:SetText(counts(view))
+		tally:SetText(counts(view, "\n"))
 	else
 		tally:SetText("no cells: a zone's map has them")
 	end
 end
 
 local OFF_NOTES = {
-	none = "The walking map has no ground or water here (walls, slopes too steep to climb, the sea the game tires you in): not a task, and not counted.",
-	unreachable = "No walk from where players are reaches the ground here (the walking map's ways from flight masters, inns, boats and the path you walked): not a task, and not counted.",
+	none = "The walking map has no ground or water here (walls, slopes too steep to climb, the sea the game tires you in): nothing to ask about, and not counted.",
+	unreachable = "No walk from where players are reaches the ground here (the walking map's ways from flight masters, inns, boats and the path you walked): nothing to ask about, and not counted.",
 }
 local NO_AIM = "An arrow addon or WoW Companion: Pins would point the way here."
 local RECORD_OFF = "Harvest's Record is off (Options > AddOns > Harvest): what is walked now counts until the next reload only."
 
--- The band's height, the same whatever is chosen: the title line and ROWS task lines (and
--- the Record notice when shown), or the right column's heading, tally, cursor line and the
--- button, whichever is taller
+-- The band's height, the same whatever is chosen: the title line and ROWS question lines (and
+-- the Record notice when shown), or the right column's heading, tally (two lines), cursor line
+-- and the button, whichever is taller
 local function placeBand()
 	if detail:GetWidth() < 10 then return end
 	local left = LINE2 + ROWS * ROW + PAD
 	if detail.foot:IsShown() then left = left + 6 + detail.foot:GetStringHeight() end
-	band:SetHeight(math.ceil(math.max(left, LINE2 + 2 * LINE + 30 + PAD)))
+	band:SetHeight(math.ceil(math.max(left, LINE2 + 3 * LINE + 30 + PAD)))
 	fit()
 end
 
@@ -465,31 +446,22 @@ local function objectName(id)
 	end
 	return "Object " .. id
 end
--- what a task asks of its creature or object, in a word or two
-local ROLE_WORDS = { vendor = "vendor", trainer = "trainer", quest = "quests", unknown = "friendly, window unknown" }
-local function taskWords(t)
-	local name, what
-	if t.kind == "walk" then
-		name, what = "The ground", "nameplates"
-	elseif t.object then
-		name, what = objectName(t.object), "object"
-	else
-		name = npcName(t.npc)
-		what = t.kind == "visit" and ROLE_WORDS[t.role] or t.kind == "return" and "stock, again"
-			or ("drops %d of %d"):format(t.have or 0, t.want or 0)
-	end
-	if not t.blocks then what = what .. ", optional" end
-	return name, what
+-- what a question is about: the ground, else its creature's or object's name
+local function about(q)
+	if q.npc then return npcName(q.npc) end
+	if q.object then return objectName(q.object) end
+	return "The ground"
 end
-local function sameTask(a, b)
-	return a.kind == b.kind and a.role == b.role and a.npc == b.npc and a.object == b.object
+-- an answer's words, with the day it was recorded when known
+local function answered(q)
+	return q.when and ("%s, %s"):format(q.answer, date("%m-%d", q.when)) or q.answer
 end
 
--- aim at task t of cell e: its spawn when the database places it there, else the cell
-local function aimTask(e, t)
+-- aim at question q of cell e: its spawn when the database places it there, else the cell
+local function aimQuestion(e, q)
 	local x, y
-	if t.placed == "spawn" and grid then
-		local kind, id = t.npc and "npc" or "object", t.npc or t.object
+	if q.placed == "spawn" and grid then
+		local kind, id = q.npc and "npc" or "object", q.npc or q.object
 		for _, sp in ipairs(C.Sources.Spawns(e.map, grid.w, grid.h)) do
 			if sp.kind == kind and sp.id == id and G.Cell(grid, sp.x, sp.y) == e.cell then
 				x, y = sp.x / grid.w * 100, sp.y / grid.h * 100
@@ -497,15 +469,15 @@ local function aimTask(e, t)
 			end
 		end
 	end
-	aim(e, x, y, (taskWords(t)) .. " (checklist)")
-	aimed.task = t
+	aim(e, x, y, about(q) .. " (checklist)")
+	aimed.question = q
 end
 
--- the task whose line has the cursor or the pointer: its why on the title's line
+-- the question whose line has the cursor or the pointer: why it is asked on the title's line
 local onRow
-local tasks = {} -- the chosen cell's tasks, as its lines show them
+local questions = {} -- the chosen cell's questions, as its lines show them
 
--- a line of the task list, made the first time it is wanted (WC.ChildFrame: never a frame
+-- a line of the question list, made the first time it is wanted (WC.ChildFrame: never a frame
 -- made with a parent once the window is built)
 local drawDetail
 local function rowAt(i)
@@ -522,7 +494,7 @@ local function rowAt(i)
 	S.Hover(r)
 	r:RegisterForClicks("LeftButtonUp")
 	r:SetScript("OnEnter", function(b)
-		onRow = b.task
+		onRow = b.question
 		-- the d-pad walks the lines (Blizzard's cursor) while one has it; up out of the top
 		-- goes back to the map, whose OnEnter gives the d-pad back to its cursor
 		if not WC.Mouse() then page.pad.move = nil end
@@ -533,8 +505,8 @@ local function rowAt(i)
 		drawDetail()
 	end)
 	r:SetScript("OnClick", function(b)
-		if b.task and chosen then
-			aimTask(chosen, b.task)
+		if b.question and chosen then
+			aimQuestion(chosen, b.question)
 			drawDetail()
 		end
 	end)
@@ -543,29 +515,29 @@ local function rowAt(i)
 	return r
 end
 
--- the chosen cell's task list, a line each: its name, what it asks, and done or what
--- finishes it; drawn again when the cell or what is known changes
-local function drawTasks()
+-- the chosen cell's questions, a line each, open ones first: what it is about, the question,
+-- and what would answer it, or (greyed) what answered it; drawn again when the cell or what is
+-- known changes
+local function drawQuestions()
 	local e = grid and chosen and chosen.map == view and chosen
-	tasks = e and C.CellTasks(e.map, e.cell) or {}
-	for i, t in ipairs(tasks) do
+	questions = e and C.CellQuestions(e.map, e.cell) or {}
+	for i, q in ipairs(questions) do
 		local r = rowAt(i)
-		local name, what = taskWords(t)
-		r.task = t
-		local mark = aimed and aimed.task and aimed.map == e.map and aimed.cell == e.cell and sameTask(aimed.task, t) and "  (aimed at)" or ""
-		if t.done then
-			r.text:SetText(("%s%s   %s   done%s|r"):format(S.GREY, name, what, mark))
+		r.question = q
+		local mark = aimed and aimed.question and aimed.map == e.map and aimed.cell == e.cell and aimed.question.key == q.key and "  (aimed at)" or ""
+		if q.open then
+			r.text:SetText(("%s   %s%s?|r   %s%s"):format(about(q), S.GREY, q.ask, q.how, mark))
 		else
-			r.text:SetText(("%s   %s%s|r   %s%s"):format(name, S.GREY, what, t.finish or "", mark))
+			r.text:SetText(("%s%s   %s?   %s%s|r"):format(S.GREY, about(q), q.ask, answered(q), mark))
 		end
 		r:Show()
 	end
-	for i = #tasks + 1, #rows do
+	for i = #questions + 1, #rows do
 		rows[i]:Hide()
-		rows[i].task = nil
+		rows[i].question = nil
 	end
-	list.content:SetHeight(math.max(1, #tasks * ROW))
-	list:SetVerticalScroll(math.min(list:GetVerticalScroll(), math.max(0, #tasks * ROW - list:GetHeight())))
+	list.content:SetHeight(math.max(1, #questions * ROW))
+	list:SetVerticalScroll(math.min(list:GetVerticalScroll(), math.max(0, #questions * ROW - list:GetHeight())))
 end
 
 drawDetail = function()
@@ -586,7 +558,7 @@ drawDetail = function()
 		detail:ShowHead(true)
 		detail.title:SetText(child.name)
 		local m = C.Map(child.mapID)
-		detail.state:SetText(m and counts(child.mapID) or "No cells on this map.")
+		detail.state:SetText(m and counts(child.mapID, " ") or "No cells on this map.")
 		detail.note:SetText((WC.Mouse() and "A click" or WowCompanion_Glyph("PAD1")) .. " opens its map.")
 		return fit()
 	end
@@ -597,27 +569,22 @@ drawDetail = function()
 		return
 	end
 	detail:ShowHead(true)
-	local now = state(e)
 	local x, y = spot(e)
-	detail.title:SetText(({ none = "No ground", unreachable = "Unreachable", complete = "Complete", walked = "Tasks open",
-		unwalked = "Walk here" })[now])
+	detail.title:SetText((factWords(e):gsub("^%l", string.upper)))
 	if onRow then
 		detail.state:SetText(S.GREY .. (onRow.why or "") .. "|r")
 	else
-		local done, all = 0, 0
-		for _, t in ipairs(tasks) do
-			if t.blocks then
-				all = all + 1
-				if t.done then done = done + 1 end
-			end
+		local open = 0
+		for _, q in ipairs(questions) do
+			if q.open then open = open + 1 end
 		end
 		local more = ""
-		if not WC.Mouse() and #tasks > 0 then more = ("   %s again: its tasks"):format(WowCompanion_Glyph("PAD1")) end
-		detail.state:SetText(("%s   %s%.1f, %.1f   %d of %d done%s|r%s"):format(away(e) or "You are not on this map.", S.GREY, x, y,
-			done, all, aimedAt(e) and ", aimed at" or "", more))
+		if not WC.Mouse() and #questions > 0 then more = ("   %s again: its questions"):format(WowCompanion_Glyph("PAD1")) end
+		detail.state:SetText(("%s   %s%.1f, %.1f   %d open, %d answered%s|r%s"):format(away(e) or "You are not on this map.", S.GREY, x, y,
+			open, #questions - open, aimedAt(e) and ", aimed at" or "", more))
 	end
-	if OFF_NOTES[now] and #tasks == 0 then
-		detail.note:SetText(OFF_NOTES[now])
+	if OFF_NOTES[fact(e)] then
+		detail.note:SetText(OFF_NOTES[fact(e)])
 	else
 		hint:SetShown(not aimLabel())
 	end
@@ -723,7 +690,7 @@ end
 local function choose(col, row)
 	chosen = cell(view, col, row)
 	drawMarks()
-	drawTasks()
+	drawQuestions()
 	drawDetail()
 end
 
@@ -745,14 +712,14 @@ local function nearest()
 		if not cursor then return end
 		px, py = cursor.x * grid.w, cursor.y * grid.h
 	end
-	local e = G.Nearest(grid, C.Closed(view), px, py, 1)[1]
+	local e = G.Nearest(grid, C.Clear(view), px, py, 1)[1]
 	if not e then return end
 	moveTo((e.col + 0.5) * G.CELL / grid.w, (e.row + 0.5) * G.CELL / grid.h)
 	choose(e.col, e.row)
 	centreOn(cursor.x, cursor.y)
 end
 
--- the cell with open tasks of its own nearest the player when they stand on the map shown,
+-- the cell with open questions nearest the player when they stand on the map shown,
 -- else the cursor
 local function nearestOpen()
 	if not grid then return end
@@ -789,7 +756,7 @@ local function go(mapID, x, y)
 	moveTo(x or 0.5, y or 0.5)
 	centreOn(cursor.x, cursor.y)
 	if grid and not (chosen and chosen.map == view) and pos then nearest() end
-	drawTasks()
+	drawQuestions()
 	drawDetail()
 end
 
@@ -829,7 +796,7 @@ local function menu()
 	local list = {}
 	if deepest > 1 and not zoomMode and not WC.Mouse() then list[#list + 1] = { "Zoom with the sticks", function() zoomTo(true) end } end
 	if grid then list[#list + 1] = { "Nearest unwalked", nearest } end
-	if next(opens) then list[#list + 1] = { "Nearest open task", nearestOpen } end
+	if next(opens) then list[#list + 1] = { "Nearest open question", nearestOpen } end
 	local parent = parentOf(view)
 	if parent then
 		local info = C_Map.GetMapInfo(parent)
@@ -923,19 +890,18 @@ local function zoomFrame(elapsed)
 	end
 end
 
--- a cell walked clears; an aim at it is let go
--- what is known changed (a cell walked, a task's fact recorded): the marks again; an aim let
--- go once its task is done (the ground's: walked)
+-- what is known changed (a cell walked, a question answered): the marks again; an aim let go
+-- once its question is answered (a cell's: walked)
 C.OnSeen(function()
 	if view and grid then opens = C.OpenCells(view) or {} end
 	dirty = true
 	if not aimed then return end
-	if not aimed.task then
+	if not aimed.question then
 		if walked(aimed) then letGo() end
 		return
 	end
-	for _, t in ipairs(C.CellTasks(aimed.map, aimed.cell) or {}) do
-		if sameTask(t, aimed.task) and t.done then return letGo() end
+	for _, q in ipairs(C.CellQuestions(aimed.map, aimed.cell) or {}) do
+		if q.key == aimed.question.key and not q.open then return letGo() end
 	end
 end)
 
@@ -1062,14 +1028,14 @@ local function wireMouse()
 		if u then zoomAt(zoomed * WHEEL ^ delta, u, v, fx, fy) end
 	end)
 	map:SetScript("OnLeave", function() if WC.Mouse() then box:Hide() glow:Hide() under:SetText("") end end)
-	-- the cursor back on the map (up out of the task list): the d-pad is its cursor's again
+	-- the cursor back on the map (up out of the question list): the d-pad is its cursor's again
 	map:SetScript("OnEnter", function() page.pad.move = padMove end)
 	WC.MarkFocusable(map)
 end
 
 local function buildBand()
 	-- the band's left column: the chosen cell (or the zone under the cursor), its title
-	-- and state on one line, its task list under them (or a note), the Record notice under
+	-- and state on one line, its questions under them (or a note), the Record notice under
 	-- that
 	detail = CreateFrame("Frame", nil, band)
 	detail:SetPoint("TOPLEFT")
@@ -1084,7 +1050,7 @@ local function buildBand()
 	detail.empty:ClearAllPoints()
 	detail.empty:SetPoint("LEFT", PAD, 0)
 	detail.empty:SetPoint("RIGHT", -PAD, 0)
-	-- the task list: ROWS lines in view, the rest scrolled to (the wheel; the controller's
+	-- the question list: ROWS lines in view, the rest scrolled to (the wheel; the controller's
 	-- cursor scrolls it as it walks the lines)
 	list = CreateFrame("ScrollFrame", nil, detail)
 	list:SetPoint("TOPLEFT", PAD, -LINE2)
@@ -1111,7 +1077,7 @@ local function buildBand()
 	detail.foot:SetText(RECORD_OFF)
 	detail.foot:Hide()
 	detail:SetScript("OnSizeChanged", placeBand)
-	-- the right column: the map's name and count, what the cursor is on, and the aim's
+	-- the right column: the map's name and counts, what the cursor is on, and the aim's
 	-- button (WindowKeys.lua's, centred under aimSpot) or, with nothing to aim with, why not
 	heading = S.Heading(band)
 	heading:SetPoint("TOPRIGHT", -PAD, -PAD - 2)
@@ -1120,14 +1086,14 @@ local function buildBand()
 	tally = S.Font(band, "GameFontHighlightSmall", S.DIM)
 	tally:SetPoint("TOPRIGHT", -PAD, -LINE2)
 	tally:SetJustifyH("RIGHT")
-	tally:SetWordWrap(false)
+	tally:SetMaxLines(2)
 	under = S.Font(band, "GameFontHighlightSmall", S.DIM)
-	under:SetPoint("TOPRIGHT", -PAD, -(LINE2 + LINE))
+	under:SetPoint("TOPRIGHT", -PAD, -(LINE2 + 2 * LINE))
 	under:SetJustifyH("RIGHT")
 	under:SetWordWrap(false)
 	aimSpot = CreateFrame("Frame", nil, band)
 	aimSpot:SetSize(RIGHT - PAD, 30)
-	aimSpot:SetPoint("TOPRIGHT", -PAD, -(LINE2 + 2 * LINE))
+	aimSpot:SetPoint("TOPRIGHT", -PAD, -(LINE2 + 3 * LINE))
 	hint = S.Font(band, "GameFontHighlightSmall", S.DIM)
 	hint:SetPoint("TOPLEFT", aimSpot)
 	hint:SetPoint("TOPRIGHT", aimSpot)
@@ -1160,7 +1126,7 @@ local function wirePage(p)
 			drawFog()
 			drawHeading()
 			if grid and not (chosen and chosen.map == view) then nearest() end
-			drawTasks()
+			drawQuestions()
 		end
 		drawUnder()
 		drawDetail()
