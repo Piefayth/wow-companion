@@ -11,8 +11,6 @@
     python -I tools/harvest.py vendors [id]   what each vendor opened sells (id: an npc or an item)
     python -I tools/harvest.py trainers [id]  what each trainer opened teaches (id: an npc or a spell)
     python -I tools/harvest.py handins [item] what each hand-in of one kind of item gives
-    python -I tools/harvest.py carry      once, then removed: the companion's own vendor, trainer
-                                          and Favor records of before 2026-12-01 into the journal
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there. IDs only: the journal holds no names (docs/research/data-harvest/plan.md).
@@ -525,112 +523,11 @@ def print_handins(recs, only=None):
         print("item %d x%d: %s (quest %s, seen %s)" % (item, h["n"], gives, h["quest"], when(h["at"])))
 
 
-def carry(db):
-    """Once, then this command goes (the change of 2026-12-01 that made Harvest record
-    vendors, trainers and hand-ins): what the companion recorded itself before, written into
-    the journal as records with their own dates, as chunk 0 of the PC's store (the game
-    numbers its chunks from 1), each under a session line `start=carried from=<recorder>`.
-    It reads the saves as they are and writes chunk 0 anew each time it is run.
-      VendorLog (WowCompanionAgentDB.vendors, WowCompanionErrandsDB.vendors: the newer per
-        NPC): a vendor record per NPC; extended costs from their links; filtered unknown,
-        since it read whatever the window showed
-      the TrainerLog module (WowCompanionAgentDB.trainers): a trainer record per NPC; it kept
-        names only, so a service is carried when its name is exactly one spell's among the
-        client's SkillLineAbility rows (of its profession, when it named one), else counted
-        in hid; cost and level unknown
-      the FavorLog module (WowCompanionAgentDB.favorLog): a hand-in record per Sealed crate,
-        its Favor (3402) per crate times the crates measured
-    Errands takes its index of who sells what from the old vendor tables itself, and empties
-    them all, at its first load after the change: run this before installing it."""
-    import re
-    from lupa import luajit21
-    import gamedata
-    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute("Harvest = {}")
-    M = lua.execute(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon", "Harvest",
-                                      "Model.lua"), encoding="utf-8").read())
-
-    def saved(addon, name):
-        text = market.saved(addon)
-        at = text.find(name + " = {") if text else -1
-        return market.lua_table(text, text.index("{", at)) if at >= 0 else {}
-
-    def listed(v):
-        return list(v.values()) if isinstance(v, dict) else v or []
-
-    agent, errands = saved("WowCompanion_Agent", "WowCompanionAgentDB"), saved("WowCompanion_Errands", "WowCompanionErrandsDB")
-    out = []  # (at, recorder, record)
-    old = dict(agent.get("vendors") or {})
-    for npc, v in (errands.get("vendors") or {}).items():
-        if npc not in old or old[npc]["at"] < v["at"]:
-            old[npc] = v
-    for npc, v in old.items():
-        rows, hid = [], 0
-        for e in listed(v.get("items")):
-            row = {k: e.get(k) for k in ("item", "price", "stack", "stock", "usable")}
-            row["items"], row["currencies"] = {}, {}
-            for c in listed(e.get("cost")):
-                m = re.search(r"\|H(item|currency):(\d+)", c.get("link") or "")
-                if not m or c.get("count") is None:
-                    row = None
-                    break
-                into = row["items" if m.group(1) == "item" else "currencies"]
-                into[int(m.group(2))] = into.get(int(m.group(2)), 0) + c["count"]
-            if row and None not in (row["item"], row["price"], row["stack"], row["stock"]):
-                rows.append(row)
-            else:
-                hid += 1
-        out.append((v["at"], "VendorLog", {"kind": "vendor", "npc": int(npc), "rows": rows, "hid": hid or None}))
-    if agent.get("trainers"):
-        spells = gamedata.by(gamedata.table("SkillLineAbility"), "Spell")
-        named = defaultdict(set)
-        for r in gamedata.table("SpellName"):
-            for a in spells.get(r["ID"], []):
-                named[r["Name_lang"]].add((int(r["ID"]), gamedata.SKILLS.get(a["SkillLine"])))
-        for npc, v in agent["trainers"].items():
-            rows, hid = [], 0
-            for s in listed(v.get("services")):
-                hits = {spell for spell, skill in named.get(s.get("name"), ()) if not s.get("skill") or skill == s["skill"]}
-                if len(hits) == 1:
-                    rows.append({"spell": hits.pop(), "rank": s.get("rank"), "state": s.get("kind")})
-                else:
-                    hid += 1
-            filters = v.get("filters") or {}
-            out.append((v["at"], "TrainerLog", {"kind": "trainer", "npc": int(npc), "rows": rows, "hid": hid or None,
-                                                "filtered": False in filters.values()}))
-    for sealed, r in (agent.get("favorLog") or {}).items():
-        favor = r["per"] * r["n"]
-        out.append((r["at"], "FavorLog", {"kind": "handin", "items": {int(sealed): r["n"]},
-                                          "currencies": {3402: int(favor) if favor == int(favor) else favor}}))
-    lines = []
-    for at, recorder, rec in sorted(out, key=lambda e: (e[0], e[1], e[2].get("npc") or 0)):
-        lines.append(M.Line(lua.table_from({"kind": "session", "start": "carried", "from": recorder, "time": at}), 0))
-        rec = {k: v for k, v in rec.items() if v is not None}
-        if "rows" in rec:
-            rec["rows"] = [{k: v for k, v in row.items() if v is not None} for row in rec["rows"]]
-        lines.append(M.Line(lua.table_from(rec, recursive=True), 0))
-    folder = store(db)
-    os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "0.txt")
-    open(path + ".part", "w", encoding="utf-8", newline="").write("\n".join(lines))
-    os.replace(path + ".part", path)
-    n, rows, left = Counter(), Counter(), Counter()
-    for _, _, rec in out:
-        n[rec["kind"]] += 1
-        rows[rec["kind"]] += len(rec.get("rows", ()))
-        left[rec["kind"]] += rec.get("hid") or 0
-    print("carried into %s: %d vendors (%d rows, %d left out), %d trainers (%d services, %d left out), %d hand-ins" % (
-        path, n["vendor"], rows["vendor"], left["vendor"], n["trainer"], rows["trainer"], left["trainer"], n["handin"]))
-
-
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
     db, chunks = journal()
     if db is None:
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")
-        return
-    if what == "carry":
-        carry(db)
         return
     recs = records(chunks)
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None
