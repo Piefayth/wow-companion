@@ -10,8 +10,8 @@ database; use its arrow, never build a second one:
   auction, flight, stable. `.EndTrip()` sends the arrow back to the guide.
 - Aiming the arrow anywhere: `WC.Use('nav').aim(map, x, y, label)` (x, y 0-100),
   never `Polestar.Nav.SetTarget` directly: aim makes it a trip, which ends at
-  arrival and hands the arrow back to the guide (the player, 2026-11-17: arrows
-  never cleared). `WC.Use('nav').clear()` clears it. Source: Polestar/Nav/Nav.lua.
+  arrival and hands the arrow back to the guide (a target set directly is never
+  cleared). `WC.Use('nav').clear()` clears it. Source: Polestar/Nav/Nav.lua.
   Polestar plans the whole way itself (passes, boats, zeppelins): aimed at Booty
   Bay from Kalimdor it went through Ratchet's boat unasked. `Polestar.Nav.GetRoute()`
   returns the legs (each `label`, `kind` walk/boat/..., `seconds`, `to`) and the
@@ -38,14 +38,13 @@ stepTitle) and `.upcoming(n)`; under it, `local E = Polestar.Engine`; `E.GetGuid
 active guide: `.id`, `.title`, `.steps`, each step with `.title`), `E.GetStepIndex()`,
 `E.GetStepCount()`, `E.GetTabs()`. Read them in a `lua` step through the data strip,
 not from Polestar's SavedVariables (as of the last reload). **Name a guide by its
-`.title`, never its id**: ids are file slugs and can mislead
-(`forever/horde/05-stonetalon-mountains` is titled "Ashenvale & Silverpine Forest";
-calling it Stonetalon was wrong, 2026-11-10). Source: Polestar/Core/Engine.lua.
+`.title`, never its id**: ids are file slugs and can mislead (a slug can name one
+zone while the guide's title names others). Source: Polestar/Core/Engine.lua.
 
 Gear scoring: `Polestar.Gear` (Polestar/Gear/Gear.lua). `GetSpec()` -> key, label,
 source: the spec from the talent tree with the most points ("talents"), its
 options' choice ("setting"), or the player's adjusted weights ("custom");
-Forever's own spec API says only "Druid".
+Forever's own spec API gives only the class.
 `CompareToEquipped(link)` ({score, delta, pct, slot, usable, empty, ...}),
 `IsUpgrade(link)`, `FillsEmptySlot(link)`, `WeightsFor(class, key, level)`. Our
 `gear` capability's `upgrade(link)` is it (Providers/Gear.lua); the bag window

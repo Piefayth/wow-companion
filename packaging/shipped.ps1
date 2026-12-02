@@ -22,8 +22,7 @@ $Docs = @(
     "docs/api-surface.tsv",
     "docs/api-1.60.1-signatures.txt",
     "docs/api-1.60.1.txt",
-    "docs/third-party/ImprovedForever-notes.md",
-    "docs/proposals/ah-trading.md"
+    "docs/third-party/ImprovedForever-notes.md"
 )
 
 # every tool agent/ and the companion (src/) run, what those import, and the list of
@@ -44,12 +43,10 @@ $Tools = @(
     "tools/luarules.py",
     "tools/luarules_control.lua",
     "tools/market.py",
-    "tools/paper.py",
     "tools/perf.py",
     "tools/plan.py",
     "tools/requirements.txt",
-    "tools/taint_audit.py",
-    "tools/test_plan_route.py"
+    "tools/taint_audit.py"
 )
 
 function Get-ShippedFiles([string] $Root) {

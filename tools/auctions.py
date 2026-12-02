@@ -207,7 +207,7 @@ def scans(since=0, until=None):
 
 def scan_items(rows):
     """(items, versions) of market.py's scan shape from a snapshot's rows; equal rows are
-    one tuple (four rows in five repeat another's count, price and band: Horde, 2026-12-01)."""
+    one tuple (four rows in five repeat another's count, price and band, 2026-12-01)."""
     items, versions, same = {}, {}, {}
     gear = {r[1] for r in rows if r[2]}
     for _, item, bonuses, units, each, band in rows:

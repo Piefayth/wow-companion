@@ -3,20 +3,9 @@
 Read before counting what the player has, or anything in or about the bags: selling,
 sorting, swapping a bag, locking, destroying, mailing items to an alt.
 
-**Counting: `WC.Alts.Count(itemID)`** (WowCompanion_Alts, account wide) gives the total
-and rows {name, bags, bank, mail, total, faction, me}: each character's bags (every
-change), bank (while open), inbox (while the mailbox is open; mail one sends another through Blizzard's window counts on the receiver from the send
-until their inbox shows it, once) and gold, as last seen on that character: one never
-logged in since is unknown, never empty. `WC.Alts.List()` gives each character's gold
-and when its bank and mail were seen; `WowCompanion_AltsText(itemID)` (nil: every
-character) is the text to read through the strip. Never `C_Item.GetItemCount` alone,
-which misses the mail: name what must come out of the bank, the mailbox or an alt
-(2026-11-19; mail missed, 2026-11-28). **With the game out of reach** (the strip says
-the companion or the game is not running), the same counts as of the last reload are
-`WowCompanionAltsDB` in `WowCompanion_Alts.lua` in the saved variables folder ("Where
-things are"): read them there, never answer with this character's bags alone
-(2026-11-29). Item tooltips list the holders.
-
+**Counting**: never `C_Item.GetItemCount` alone, which misses the mail: name what must
+come out of the bank, the mailbox or another character. An addon that counts every
+character's bags, bank and mail, when installed, is in `== integrations ==` with its API.
 
 **What is in the bags**: the export's `== bag contents ==` lists every item (stacks
 summed, bag:slot, flags quest, spare bag, grey, soulbound) as of the last reload. Read

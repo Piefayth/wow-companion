@@ -1,6 +1,6 @@
 """Check our Lua against the game-code rules we learned the hard way.
 
-CLAUDE.md, "Rules for game code", holds rules every agent must follow by hand;
+docs/game-code-rules.md holds rules every agent must follow by hand;
 on 2026-11-10 the Companion window broke one ("mark frames out of combat") and
 the player got "Interface action failed" for most of a day. This reads our
 files (it never runs in the game) and reports each place a rule is broken:

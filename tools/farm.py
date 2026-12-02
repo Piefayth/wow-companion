@@ -44,7 +44,7 @@ A creature's worth per kill:
 Per hour: the creature's own measured pace, else the player's usual pace (all their runs of
 kills, one kill within 2 minutes of the last), capped by what its spawns supply (spawns x
 3600 / respawn). The usual pace is an assumption the output names: a creature that hits back
-or stands far apart can halve it (the turtles: 50 an hour against 92 on kodos, 2026-11-20).
+or stands far apart can halve it.
 """
 import collections
 import gzip

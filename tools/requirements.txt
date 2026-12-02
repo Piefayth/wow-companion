@@ -1,5 +1,4 @@
 # What the shipped tools import beyond Python's standard library: the setup window
-# installs these (python -m pip install --user -r tools/requirements.txt);
-# tools/test_requirements.py checks the list against the tools.
+# installs these.
 lupa
 Pillow

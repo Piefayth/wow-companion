@@ -4,7 +4,7 @@ Read before anything at the auction house: searching, prices, buying, posting, t
 scans. Any number that spends or values gold also passes `agent/money.md`'s gate;
 trading a fund for the player is `agent/trading.md`.
 
-**Never drive it from code.** Auctionator's window is never driven from a `lua` step
+**Never drive it from code.** Auctionator's window, when installed, is never driven from a `lua` step
 (MultiSearch, CreateShoppingList, a tab `:Click()`): it left the controller cursor
 failing on every move ("Interface action failed") until a reload (2026-11-15).
 Reading its prices there is fine; what changes its window is a `press`. Nothing of
@@ -64,7 +64,7 @@ does anything in the bags with history. Its Buy press is `WCPriceBuy()`
 for arbitrage checks.
 
 **The scans** (WowCompanion_Market): every replicate scan
-(Auctionator's Full Scan with its Advanced option Replicate Scan on; off, the button
+(Auctionator's Full Scan, when Auctionator is installed, with its Advanced option Replicate Scan on; off, the button
 runs a summary scan with no listings, and nothing is saved) saves each listing per house
 (count, buyout, time band 1 short..4 very long); the game keeps the last 2 per house, and
 the companion copies each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a

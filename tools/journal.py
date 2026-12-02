@@ -4,7 +4,7 @@ scores against the scans and the trade record. The agent writes beliefs, questio
 predictions; only `resolve` writes an outcome. Every change is one entry, kept with when
 and why: the file is never rewritten whole by hand.
 
-    python -I tools/journal.py show [--of l2]                  the journal as it stands, each belief with its
+    python -I tools/journal.py show [--of <conv>]              the journal as it stands, each belief with its
                                                                newest four pieces of evidence (--of: the conversation; by
                                                                default the one the agent runs as)
     python -I tools/journal.py evidence B3                     a belief's every piece of evidence and change
@@ -257,11 +257,13 @@ def evidence(of, key):
 # Writing -----------------------------------------------------------------------
 
 def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        return print(__doc__)
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument("cmd")
     ap.add_argument("subject", nargs="?")
-    # the conversation the agent runs as (the companion sets it for every agent), else L2
-    ap.add_argument("--of", default=os.environ.get("WOW_COMPANION_SLOT") or "l2")
+    # the conversation the agent runs as (the companion sets it for every agent)
+    ap.add_argument("--of", default=os.environ.get("WOW_COMPANION_SLOT"))
     ap.add_argument("--alt", action="append", default=[])
     ap.add_argument("--evidence", action="append", default=[])
     ap.add_argument("--why")
@@ -272,6 +274,8 @@ def main(argv):
     ap.add_argument("--claim")
     ap.add_argument("--p", type=float)
     a = ap.parse_args(argv)
+    if not a.of:
+        sys.exit("whose journal? name the conversation (--of l1, main, ...), or run it in one")
     now = market.now()
     if a.cmd == "show":
         return show(a.of)

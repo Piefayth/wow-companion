@@ -1,10 +1,9 @@
-# Profession plans: what went wrong before, so it does not again
+# Profession plans
 
 Sections: recipes from the game; the tool first (plan.py); the gate; the shape; facts
-from the game; materials (where leather comes from, writs, vendors).
+from the game; materials (where leather comes from, writs, Favor).
 
-Read before any profession plan (leatherworking first, any craft). Each line is a
-mistake the player had to catch (2026-11-24/25).
+Read before any profession plan (leatherworking first, any craft).
 
 ## Recipes: from the game, never a guide
 
@@ -16,32 +15,32 @@ which no town has: only a camp). Recipe ids come from
 is right only for learned recipes (0 for every unlearned one); `maxTrivialLevel` (grey) is
 right for all. Forever moved trainer requirements, so a site's colour numbers are only
 trusted when its grey matches `maxTrivialLevel` (SeeMeta's trainer triples are
-yellow/green/grey) (2026-11-17). `IsPlayerSpell(craftSpellID)` says whether it is known,
+yellow/green/grey). `IsPlayerSpell(craftSpellID)` says whether it is known,
 with no window open, and the schematic and requirements work without the window too. A
-plan that sends the player to buy for a craft they cannot make is worse than none
-(2026-11-15). Count materials as `agent/bags.md` says.
+plan that sends the player to buy for a craft they cannot make is worse than none.
+Count materials as `agent/bags.md` says.
 
-**Where a recipe comes from is in the game, never asked of the player and never guessed**
-(2026-11-24, 2026-11-25). Two kinds of fact, two sources:
+**Where a recipe comes from is in the game, never asked of the player and never guessed.**
+Two kinds of fact, two sources:
 - **What the client holds: `python -I tools/gamedata.py`** (the game's own tables for this
   exact build, from wago.tools, cached): `recipe <spell|name>` gives the reagents, colour
   ranks, what it makes and **the item that teaches it, with its skill need and bind, or
   that no item does**; `item <id|name>` what an item teaches or casts; `table <Table>
   col=value` any table. Read it first, always: it is the truth, and it is complete.
 - **What only the server knows (who trains, sells or drops it):** what was seen.
-  `Polestar.Codex.Item(patternID).sources` (vendor, drop, world drop; recordings),
-  Harvest's journal, by npc ID (`python -I tools/harvest.py trainers [npc|spell]`: every
-  trainer the player opened, what it listed; `vendors [npc|item]`: every vendor opened, each
-  item's price, stack, stock and extended costs such as Merchant's Favor; `gamedata.py recipe`
-  and `item` show them too), the auction scans (a bindless pattern listed there is
-  bought there), Wowhead's Forever data where it reads. `status=nosource` means only that
-  nothing was recorded, **never that a trainer teaches it**. A craft no item teaches is a
-  trainer's, but which trainer is known only from the journal or a page that lists it:
-  when none has, say it is not known and how to learn it (open a trainer of the right
-  rank), never name one. `Codex.Npc(id)` gives the name, faction, title (the trainer's
-  rank) and spawn (map, x, y).
+  `Polestar.Codex.Item(patternID).sources` (vendor, drop, world drop; recordings; when
+  Polestar is installed), Harvest's journal, by npc ID (`python -I tools/harvest.py
+  trainers [npc|spell]`: every trainer the player opened, what it listed; `vendors
+  [npc|item]`: every vendor opened, each item's price, stack, stock and extended costs such
+  as Merchant's Favor; `gamedata.py recipe` and `item` show them too), the auction scans (a
+  bindless pattern listed there is bought there), Wowhead's Forever data where it reads.
+  `status=nosource` means only that nothing was recorded, **never that a trainer teaches
+  it**. A craft no item teaches is a trainer's, but which trainer is known only from the
+  journal or a page that lists it: when none has, say it is not known and how to learn it
+  (open a trainer of the right rank), never name one. `Codex.Npc(id)` gives the name,
+  faction, title (the trainer's rank) and spawn (map, x, y).
 
-## The tool first: `python -I tools/plan.py` (2026-11-26)
+## The tool first: `python -I tools/plan.py`
 
 `python -I tools/plan.py <skill line> <target> "<goal craft>" ... --plan "<name>" [--after "<plan>"]
 --errands <file>` works the whole plan from the game, live (skill, recipes known,
@@ -54,25 +53,24 @@ writes the Lua that adds it; send it with `strip --send` and read every line bac
 (a refusal is printed). Run it for any plan; when it cannot answer something,
 it says what is missing: fix the tool or the log, never hand-plan around it.
 
-## The gate: walk the plan as the player before `say` (2026-11-26)
+## The gate: walk the plan as the player before `say`
 
-The notes below did not stop the same mistakes coming back: each was a check
-nobody ran. So, with the errands added, read them back live (`WC.Errands.List()`,
-the order the player sees) and walk them step by step as the player would,
-keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
+With the errands added, read them back live (`WC.Errands.List()`, the order the player
+sees) and walk them step by step as the player would, keeping a running state: skill,
+bags + bank, Favor, gold. Every line must hold.
 
 1. **Order is the player's priority.** The plan they asked for first, or said
    comes first, lists first: a plan made later that waits on it has `after=`.
 2. **Every craft can be made when it comes.** Its recipe is known, or learned by
    an earlier step, and the skill to learn it (gamedata.py `recipe`) is reached
    by an earlier step. A goal craft above their skill means a levelling step
-   before it. (The set plan had no step from 225 to 235.)
+   before it.
 3. **Levelling is counted by chance, never one point per craft.** Chance =
    (grey - skill) / (grey - yellow) for yellow; say the typical count and the
    count that covers 9 runs in 10, and buy for the second.
 4. **The levelling recipe is chosen, not taken.** Every recipe they can make at
    that skill, by net cost per expected point (materials minus vendor sale), the
-   winner and the runner-up said. (Pants were picked without weighing the Cloak.)
+   winner and the runner-up said.
 5. **Every material is covered** by what the state holds then, or a step before.
 6. **Every currency is costed.** Favor needed = patterns x price from
    the journal (`tools/harvest.py vendors`); the crates that earn it are steps before.
@@ -85,8 +83,9 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
 
 ## The shape
 - **One route** (profile): the upgrades in skill order, each scored against what
-  they wear (`Polestar.Gear.CompareToEquipped`), the cheapest points between them,
-  from their skill to the cap. Never a list of upgrades alone.
+  they wear (`Polestar.Gear.CompareToEquipped` when Polestar is installed), the
+  cheapest points between them, from their skill to the cap. Never a list of upgrades
+  alone.
 - **Errands, one per step** (`plan=`, `step=`): every craft is a step with its count;
   every reagent of every craft is covered (bags + bank, minus earlier crafts' use,
   plus what earlier crafts make) or a buy/get step *before* the craft that needs it.
@@ -102,21 +101,23 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
   `GetRecipeInfo` gives learned=false and colour 0 for everything while the window is
   shut: colours need it open, or a grey level from Polestar's recipe data.
 - Pattern sources: `Polestar.Codex.RecipeItems(spell)` then `Codex.Item(id).sources`.
-  **Pawani (Durotar Supply and Logistics) and Daniel Stitchsong sell for Merchant's
-  Favor, not the gold cost Polestar lists**, and some need reputation. Favor comes
-  from crates (Expert 15, Fabrics 30); reputation only from writs (Expert 125).
-- **A trainer recipe: which trainer is the game's word, never a guess** (2026-11-25).
+  **Some vendors sell for Merchant's Favor, not the gold cost Polestar lists** (the
+  extended cost is in `harvest.py vendors`), and some items need reputation with the
+  vendor's faction: read that need (the merchant window, or the player at the vendor)
+  before any step buys one. Favor comes from crates; reputation only from writs.
+- **A trainer recipe: which trainer is the game's word, never a guess.**
   Polestar's `status=nosource` and "no pattern item" only say no item teaches it;
   they do not say a trainer does, or which. Harvest records every trainer the player
   opens (`tools/harvest.py trainers`: each service's spell, cost, level and skill need,
-  and whether a filter hid rows); read that, or ask them to open the trainer, before naming one.
-  Polestar's NPC titles give the rank (Journeyman, Expert, Artisan, Master), and a
-  title is not what a trainer teaches. The Nightscape Cloak was never a trainer's:
-  `tools/gamedata.py recipe 10550` shows item 8388 Pattern: Nightscape Cloak teaches
-  it (needs 205, no bind); Polestar's "nosource" had hidden that. Run the tool before
-  naming any source.
+  and whether a filter hid rows); read that, or ask them to open the trainer, before
+  naming one. NPC titles give the rank (Journeyman, Expert, Artisan, Master), and a
+  title is not what a trainer teaches. `tools/gamedata.py recipe` names the item that
+  teaches a craft where Polestar says "nosource": run it before naming any source.
+- **A trainer's number is the skill to learn a recipe, not where it stops giving
+  points.** Judge a trainer's list by each recipe's grey rank (`gamedata.py recipe`),
+  never its learn rank.
 - Find a recipe's spell by its output in Polestar's item data (`c<spell>,skill,req`),
-  never by an id remembered from earlier: 1255066 was Skycaller's, not Prowler's.
+  never by an id remembered from earlier.
 
 ## Materials
 - **Where a leather comes from is skinning first.** Polestar has no skinning tables
@@ -124,24 +125,15 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
   the beasts already skinned, at the levels the player was then: it says nothing of
   what their level now can skin. A farm for it: money.md's Farms (`tools/farm.py`
   carries the Classic skinning tables).
-
-- 2026-11-25: a plan had the player buy random Sealed Expert's Writs when the
-  revealed ones ("Craftsman's Writ: <item>", 264011-264160) are no-bind and on
-  the auction house: price the revealed writs of crafts they can make and buy
-  those. Writs are opened (Use), never handed in; only the finished crates go to
-  the trade representative. The same plan sent them for Prowler's patterns that
-  need Honored with the vendor's faction: read a vendor item's reputation need
-  (the player at the vendor, or the merchant window) before any step buys one.
-- 2026-11-26, Merchant's Favor per crate: a Waylaid Crate's bundles are its tooltip
+- **Writs**: the Sealed Expert's Writs are random; the revealed ones ("Craftsman's
+  Writ: <item>", 264011-264160) are no-bind and on the auction house: price the
+  revealed writs of crafts the player can make and buy those. Writs are opened (Use),
+  never handed in; only the finished crates go to the trade representative.
+- **Merchant's Favor per crate**: a Waylaid Crate's bundles are its tooltip
   (`C_TooltipInfo.GetItemByID`, 248682-248713; ask twice, the first is uncached).
   Waylaid crates are white (gathered) or green (crafted: Fabrics, Ingots, Parts);
   the Sealed crates come white, green and blue (248765/70/75 up). Favor per turn-in
   is in no data we can read (Codex rewards empty, Wowhead shows the currency with
   no count): fan sites from the beta say white 5/10/15, green 10/20/30
-  (Apprentice/Journeyman/Expert), Artisan unknown. Say so; measure one turn-in
-  (Harvest records each hand-in's Favor: `tools/harvest.py handins`). Measured: white
-  Expert (Textiles, 20 Heavy Leather), 15 each (2026-11-26).
-- 2026-11-26: "her list tops out at 225, so nothing helps past 225" was wrong. A trainer's
-  number is the skill to LEARN a recipe, not where it stops giving points: Nightscape
-  Pants (learn 205) is yellow 225-245, Nightscape Boots (210) orange to 230.
-  Judge a trainer's list by each recipe's grey rank (`gamedata.py recipe`), never its learn rank.
+  (Apprentice/Journeyman/Expert), Artisan unknown. Harvest records each hand-in's
+  Favor (`tools/harvest.py handins`): read it before costing Favor.

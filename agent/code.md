@@ -59,12 +59,11 @@ protected work with `WC.AfterCombat(fn)`. Call our helpers through `WC.Board.Pos
 `WC.Chat.Line`, `WC.Pins`, `WC.Strip`, `WC.Style`. Messages sent today: BAGS_FULL,
 MARKET_SCAN, AUCTION_POSTED, AH_BOUGHT (`agent/auction.md`). Reuse frames by global name
 in Enable (frames cannot be destroyed). `WC.List()` lists modules.
-**A recorder is a module, never temporary** (the player, 2026-11-26): anything that waits
+**A recorder is a module, never temporary**: anything that waits
 for something the player will do in game (a hand-in, a window opened, a price seen) is a
 `module` that saves what it sees in a saved table, kept through reloads, and is read
 whenever it is needed. Never a timer, ticker or one-off watcher in a `lua` step, and never
-a strip read left waiting for it: a reload ends them and the measurement is lost (a Favor
-ticker died at a reload, 2026-11-26). Remove a recorder (`remove: true` and its file) once
+a strip read left waiting for it: a reload ends them and the measurement is lost. Remove a recorder (`remove: true` and its file) once
 its job is over.
 
 ## Other addons

@@ -143,7 +143,7 @@ def scans(since=0):
 
 def _once(found):
     """Each scan once: the archive holds some twice under ids from two naming schemes,
-    taken seconds apart (11-20: 'CAMWOW US1 Realm 3 PvE Horde@1795212601' and '...605'),
+    taken seconds apart (such as 'Some Realm PvE Alliance@1700000001' and '...005'),
     which counted them twice in every median; a scan of the game's and a snapshot of
     Blizzard's can be as close. The later of two of a house within a minute is kept."""
     keep = {}
@@ -610,7 +610,7 @@ def visit(of=None, house=None):
     import journal
     of = of or os.environ.get("WOW_COMPANION_SLOT")
     if not of:
-        sys.exit("visit whose journal? name the conversation (visit l2), or run it in one")
+        sys.exit("visit whose journal? name the conversation (visit <conversation>), or run it in one")
     house = house or game.house()
     journal.resolve(of)
     print()

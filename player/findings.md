@@ -5,6 +5,17 @@ auction house (Horde) and their class (druid), and the cases behind the rules in
 `agent/`. A section per topic file; read it with that file. The rules there are the
 same for every player; what is only this player's goes here (short, dated).
 
+## The rules (agent/rules.md)
+
+- 2026-11-29: told the player there was no Lua error while its box was open (so: read
+  the errors live before saying there is none).
+- Killing the companion has wedged this player's Bluetooth headset.
+
+## Writing game code (agent/code.md)
+
+- 2026-11-26: a Favor ticker in a `lua` step died at a reload and the measurement was
+  lost (so: a recorder is a module).
+
 ## Money (agent/money.md)
 
 Farms:
@@ -67,6 +78,16 @@ The cases the gate came from:
   named for a buy.
 - 2026-12-01: Camp Tent, 50s at a vendor, 2s 30c to 3s 37c each on the Horde house; an
   errand sent the player to the vendor unchecked.
+- 2026-11-25: a guessed order of the writ turn-ins sent the player through Booty Bay
+  without its turn-in (so: `WC.Errands.Route`); the writ audit: writs chosen by price
+  alone, more bought than the target needed.
+- 2026-11-26: a copied 0-1 point put the Crossroads 20 minutes away (never coordinates).
+- 2026-11-26: a gear plan sent the player through Jintha'Alor's elites in a group and
+  left the area's other quests out.
+- 2026-11-27: The Ancient Egg's egg sits by the Shackle Key, behind Screecher Spirits'
+  hand-in and Zul'Farrak's tablets, and the party had it: a follow-up missed.
+- 2026-11-29: plan.py's printed list handed over as the order: crates handed in before
+  the buying was done, back to the auction house twice.
 
 ## Profession plans (agent/profession-plans.md)
 
@@ -84,7 +105,22 @@ The cases the gate came from:
   Artisan) was named from her title alone. "Her list tops out at 225" was Hahrana's
   (Nightscape Pants yellow 225-245).
 - Merchant's Favor: the player's hand-ins confirmed white Expert (Textiles, 20 Heavy
-  Leather) at 15 each (2026-11-26), before FavorLog ran.
+  Leather) at 15 each (2026-11-26), before FavorLog ran; Fabrics crates 30; writs give
+  reputation (Expert 125).
+- Pawani (Durotar Supply and Logistics, 248201) and Daniel Stitchsong sell for
+  Merchant's Favor, not the gold Polestar lists; some of their patterns need reputation.
+- 2026-11-24/25: the gate's rules were each a mistake the player had to catch.
+- 2026-11-15: a plan sent the player to buy for a craft they could not make.
+- 2026-11-17: SeeMeta's colours trusted where Forever moved trainer requirements.
+- The set plan had no levelling step from 225 to 235; Pants were picked without
+  weighing the Cloak.
+- 2026-11-25: Polestar's "nosource" hid that item 8388 Pattern: Nightscape Cloak teaches
+  recipe 10550 (needs 205, no bind); a trainer was named for it.
+- A remembered spell id was wrong: 1255066 was Skycaller's, not Prowler's.
+- 2026-11-25: a plan had the player buy random Sealed Expert's Writs instead of the
+  revealed ones on the house, and sent them for Prowler's patterns that need Honored.
+- 2026-11-26: "her list tops out at 225, so nothing helps past 225" was wrong:
+  Nightscape Pants (learn 205) is yellow 225-245, Nightscape Boots (210) orange to 230.
 
 ## Trading (agent/trading.md)
 
@@ -92,6 +128,8 @@ The research: `docs/research/reports/Auction house trading playbook.md` and its 
 (`docs/research/research_notes/Auction house trading playbook/backtests.md`), from this
 player's Horde scans. A plan made after a buy adopting the item's earlier buys was the
 salmon.
+
+- 2026-11-29: `WC.Trade.Text` without a name read a bank alt's record as the fund's.
 
 What the backtests measured (our own scans, before the fund traded). Inferences about
 buyers from scans, never observed sales; each is a belief to test, as much as any of

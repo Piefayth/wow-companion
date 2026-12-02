@@ -13,13 +13,13 @@ bag slot is empty. Never advise from item data alone. Read professions too
 never junk when its profession is known. Before any advice about the character, gather
 the facts it rests on; a wrong claim that they lack something is worse than asking.
 
-**Gear for another spec (a tank set, a healer set): GearQuest has a row per spec**
-(`GearQuest.ScoringWeights[class][spec]`; its tooltip ranks each). Score by hand:
+**Gear for another spec (a tank set, a healer set): GearQuest, when installed, has a
+row per spec** (`GearQuest.ScoringWeights[class][spec]`; its tooltip ranks each). Score by hand:
 `C_Item.GetItemStats(link)` x that row's weights (RESISTANCE0_NAME is armor, the item's
 whole armor), and show the sums. With the game out of reach, `GearQuestForever_ItemStats`
 in the saved variables has the same stats. Never `GQ.Compare:ScoreItemLinkStats`: its
 armor part came out as the worn piece's armor, so armor never differed between two
-pieces (2026-11-29). For the one spec Polestar scores (`Polestar.Gear.GetSpec()`),
+pieces. With Polestar installed, for the one spec it scores (`Polestar.Gear.GetSpec()`),
 `Polestar.Gear.CompareToEquipped(link)`.
 
 **Any gear advice that includes a crafted piece is a profession plan**:

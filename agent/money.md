@@ -74,7 +74,7 @@ end
 ## Plans and predictions
 
 - Crafting: read reagents, station, learned state and grey level from the game
-  (rules: Crafting plans) for **every** step before they buy for the first. Name
+  (`agent/profession-plans.md`) for **every** step before they buy for the first. Name
   what is unconfirmed, such as a trainer's location, **before** the spending step.
 - An assumption a purchase depends on is resolved first, or the purchase is sized
   so being wrong costs little.

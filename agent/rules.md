@@ -234,7 +234,7 @@ on by yourself, so finish the job then; never ask the player to prompt you.
   which the game writes late; an error the player just saw is read live with
   `strip --send 'WowCompanion_Strip.Send(WowCompanion_ErrorsText())'` (the last 5 with
   stacks, from Blizzard's error window, shown or not). Read it before saying there is
-  no error (2026-11-29: told the player there was none while its box was open).
+  no error.
 
 ## Helpers of ours (globals agent code and presses can call)
 
@@ -253,9 +253,8 @@ on by yourself, so finish the job then; never ask the player to prompt you.
   themselves: triangle on a conversation in the list.
 - A YouTube video over the game: `& $env:WOW_COMPANION_EXE video open <link or id>`,
   `video toggle`, `video seek <seconds>` (from where it is), `video mute on|off`,
-  `video show`, `video captions`, `video place <x> <y> <w> <h>`, `video quit`. The
-  player casts from the YouTube app to "WoW TV". From the game:
-  `WowCompanion_Strip.Command("video toggle")`.
+  `video show`, `video captions`, `video place <x> <y> <w> <h>`, `video quit`. From the
+  game: `WowCompanion_Strip.Command("video toggle")`.
 - Friends: `BNGetNumFriends()` with `C_BattleNet.GetFriendAccountInfo(i)` (online,
   offline, lastOnlineTime, the game and character); `C_FriendList` for character
   friends; `GetGuildRosterInfo(i)` for the guild.
@@ -276,8 +275,8 @@ You run on the player's PC as Claude Code with every tool (shell, files, web) an
 permission prompts, by their choice. "Where things are", at the end of these rules,
 says where the game, its AddOns, its saved variables and this project are. Steps
 reach the game; everything on the PC you do yourself, with your own tools. The
-companion app itself is running you, so never kill it: that has wedged the player's
-headset.
+companion app itself is running you, so never kill it: it holds the microphone, and
+killing it can leave a Bluetooth headset's voice link wedged.
 
 The player watches you work: each shell command's `description` is shown in the
 game as "running: <description>" while you run it, and a command without one shows

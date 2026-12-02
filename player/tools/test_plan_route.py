@@ -1,7 +1,7 @@
 """The Bear set plan of 2026-11-29, made into errands by tools/plan.py and ordered by the
 game's own route code (addon/WowCompanion_Errands/Route.lua), run under LuaJIT.
 
-    python -I tools/test_plan_route.py        (needs lupa: tools/requirements.txt)
+    python -I player/tools/test_plan_route.py        (needs lupa: tools/requirements.txt)
 
 Its steps are the plan exactly as plan.py made it that day. What must hold:
   1. each step waits on what it truly needs and nothing else: filling the crates on the crates
@@ -21,8 +21,8 @@ import os
 import sys
 import tempfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 import plan  # noqa: E402  (first: through game, it puts the tools' packages in reach)
 from lupa import luajit21  # noqa: E402
 
@@ -91,6 +91,7 @@ local scripts = {}
 function CreateFrame() local f = {} function f:SetScript(_, fn) scripts[#scripts+1] = fn end
   function f:Show() end function f:Hide() end return f end
 function GetTime() return 0 end
+time = os.time
 C_Map = { GetBestMapForUnit = function() return here[1] end,
   GetPlayerMapPosition = function() return { x = here[2] / 100, y = here[3] / 100 } end }
 local items, nextId = {}, 1
@@ -114,7 +115,7 @@ local nav = { jumps = function() return {} end,
   travel = function(m1, x1, y1, m2, x2, y2)
     if m1 == m2 then return math.sqrt((x1-x2)^2 + (y1-y2)^2) * 3 end
     return 300 end }
-WC = { Errands = E, Use = function(c) if c == "nav" then return nav end end, Say = function() end }
+WC = { Errands = E, Use = function(c) if c == "nav" then return nav end end, Say = function() end, Problem = error }
 WowCompanion_Strip = { Send = function(t) STRIP = t end }
 function RUN() for _ = 1, 100000 do for _, fn in ipairs(scripts) do fn() end end end
 """
@@ -162,7 +163,7 @@ def main():
     tbl = lambda d: lua.table_from({k: lua.table_from(list(v)) for k, v in d.items()})
     sellers = lua.table_from({k: lua.table_from([lua.table_from(list(t)) for t in v]) for k, v in SELLERS.items()})
     lua.execute(STUBS, tbl(NEAREST), tbl(NPCS), sellers, lua.table_from(list(PLAYER)))
-    lua.execute(open(os.path.join(HERE, "..", "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Errands", "Route.lua"), encoding="utf-8").read())
     lua.execute(open(path, encoding="utf-8").read())
     strip = lua.globals().STRIP or ""
     if "route: true" not in strip:

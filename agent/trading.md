@@ -18,7 +18,7 @@ terms. A belief that contradicts a measured finding below, or one in this player
 findings (player/findings.md, Trading), goes to the player with that measurement before
 you act on it.
 **Only the character the player named trades** (their profile says which); never
-another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
+another, whatever its gold.
 
 ## The tools (Market's Trade.lua, `WC.Trade`)
 
@@ -52,8 +52,7 @@ another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
   its each and deposit; cancelled and sold with the listing's `total`, so each is
   total / units; expired; collected), and while it is the one logged in its gold and
   listings (auction ID, units, price each, time left, sold or active). Without the
-  name it reads whoever is logged in (a bank alt's record was read as the fund's,
-  2026-11-29). The bags: `WowCompanion_BagText()`.
+  name it reads whoever is logged in, which may not be the fund. The bags: `WowCompanion_BagText()`.
 - **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
@@ -101,7 +100,7 @@ another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
   WowCompanion_Strip.Send(t, 8) end)`, one strip, a line each (the reader prints only
   a read's first strip, so never one Send per Look in one read). Look before every post and buy; it is the fresh
   price, the scans are the history. Closed house: it says so.
-- **Quick scans:** Auctionator's Full Scan without Replicate is kept too (QuickScan.lua;
+- **Quick scans:** Auctionator's Full Scan (when installed) without Replicate is kept too (QuickScan.lua;
   archived with ids ending `/quick`, under `["quick"]`): each item's floor and units
   listed, no listings, so never departures. Fine for floors between replicate scans.
   - `/run WCAHCancel(auctionID)`: says the cost; the deposit is lost; the item comes
@@ -112,7 +111,7 @@ another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
   with `press={label=, macro='/run WCAHBuy(...)'}` and `done={bought={item=,count=}}`,
   the collect and each post after it (`needs=`), routed.
 
-## Measured on Forever (2026-11-29, docs/proposals/ah-trading.md)
+## Measured on Forever (2026-11-29)
 
 - **A bought commodity comes by mail** (~13 s), never the bags: buy, mailbox, post.
 - A cancelled listing comes back by mail; its deposit is lost (cancel cost was 0).

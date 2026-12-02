@@ -9,7 +9,8 @@
 
 What it reads, every time (nothing remembered):
   - the character, live through the data strip (the running companion): skill, the recipes
-    known, bags, bank and mail of every character (WC.Alts), Merchant's Favor, gold,
+    known, bags and bank (and every character's mail and bags with an alts addon offering
+    WC.Alts, when installed), Merchant's Favor, gold,
     each recipe's station (GetRecipeRequirements), the Waylaid crates' bundles (their tooltips),
     the names of the vendors below (Polestar's Codex)
   - Harvest's journal (tools/harvest.py): every vendor opened and what it sells for gold or
@@ -143,7 +144,7 @@ for _, s in ipairs(spells) do
 end
 o[#o+1] = 'known ' .. table.concat(k, ' ')
 for _, i in ipairs(items) do
-  -- this character's bags and bank; with the player's own WowCompanion_Alts, its mail and
+  -- this character's bags and bank; with an alts addon (WC.Alts) installed, its mail and
   -- the other characters' too (to mail over)
   local b = C_Item.GetItemCount(i)
   local k, m = C_Item.GetItemCount(i, true) - b, 0
@@ -509,8 +510,7 @@ def main(argv):
         ah = book.cost(item, short_n)
         if vend is not None and (ah is None or vend * short_n <= ah):
             # which vendor is the route's to choose (WC.Errands.Route, place {sells=}): any that
-            # sells it, on the way, never the cheapest alone (Thunder Bluff for thread the
-            # vendor beside the hand-in sold, 2026-11-29)
+            # sells it, on the way, never the cheapest alone
             steps.append({"kind": "vendor", "item": item, "n": short_n, "have": have + short_n,
                           "cost": vend * short_n, "why": why})
             total += vend * short_n
