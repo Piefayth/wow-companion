@@ -7,7 +7,7 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 
 ## Addons (10)
 
-- `Harvest` (18 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach and hand-ins give, and what the map marks beyond sight (rares, treasures, quest givers, flight masters, points of interest), as IDs and numbers only. Options > AddOns > Harvest.
+- `Harvest` (19 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach and hand-ins give, the recipes each character knows and their cooldowns, and what the map marks beyond sight (rares, treasures, quest givers, flight masters, points of interest), as IDs and numbers only. Options > AddOns > Harvest.
 - `WowCompanion` (86 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
 - `WowCompanion_Agent` (72 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
 - `WowCompanion_Bags` (7 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room.
@@ -75,7 +75,7 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - tools/requirements.txt
 - tools/taint_audit.py
 
-## Source (60)
+## Source (61)
 
 - Cargo.lock
 - Cargo.toml
@@ -109,6 +109,7 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - src/backups.rs
 - src/bells.rs
 - src/channel.rs
+- src/combatlog.rs
 - src/composited.rs
 - src/context.rs
 - src/crash.rs

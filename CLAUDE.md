@@ -104,7 +104,7 @@ extras a player may use, never required (the player, 2026-11-11).
   presses, `voice::change`, never a restart), `restart.rs`, `install.rs`, `agent.rs` (the agent; its
   rules are `agent/rules.md`), `bells.rs`, `heartbeat.rs`, `doctor.rs`, `modules.rs`; its life:
   `lifecycle.rs` (one companion at a time, clean exits, pause, two clients),
-  `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon, Blizzard's auction data fetched always, `auctions.rs`),
+  `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon, Blizzard's auction data fetched always, `auctions.rs`, the combat log file read while the game runs, `combatlog.rs`),
   `crash.rs` (crash.log, a panicked request ends failed), `video.rs` (the YouTube
   overlay, its own process; the YouTube app casts to it as "WoW TV" through
   `tools/tv_trial.mjs`, started by hand), `logfile.rs` (companion.log). What the OS gives (locks, processes, autostart) is behind
@@ -333,17 +333,20 @@ extras a player may use, never required (the player, 2026-11-11).
     `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`: what a merchant
     sells, a trainer teaches, a quest's hand-in gives; `Vignettes`, `Questlines`, `Taxis`, `Pois`:
     what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
-    (`Harvest.Calm`), each list once per map and session unless it changes), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    (`Harvest.Calm`), each list once per map and session unless it changes; `Recipes`: a profession
+    window's learned recipes, rank and cooldowns, once per change, the character named by a random ID
+    of its own, `HarvestCharacterDB`), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
     `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
-    `questgivers`, `taxis`, `pois`); the client's WDB caches (every creature, object and quest it
+    `questgivers`, `taxis`, `pois`; `respawns`, each kill and the creatures of its ID first seen
+    after it, by place: a GUID names a life, never its spawn point, plan.md m3; `recipes [character]`); the client's WDB caches (every creature, object and quest it
     was sent, by ID; a creature's title, type, family and classification decoded) by
     `python -I tools/wdb.py`;
     the game's combat log file (`Logs\WoWCombatLog*.txt`) by `python -I tools/combatlog.py`
-    (`creature`, `status`: each creature's health and the spells it casts, read on asking,
-    kept compact in `%LOCALAPPDATA%\wow-companion\combatlog\`, a file the game has let go deleted once
-    read; built from retail's documented layout, unverified on Forever; `tools/test_combatlog.py`).
+    (`creature`, `status`: each creature's health and the spells it casts; `read`, which the watcher
+    runs every 5 minutes while the game runs, `src/combatlog.rs`; kept compact in
+    `%LOCALAPPDATA%\wow-companion\combatlog\`, the game's files only read; built from retail's documented layout, unverified on Forever; `tools/test_combatlog.py`).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records.
     `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
