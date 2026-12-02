@@ -1,8 +1,10 @@
 -- Harvest: a journal of what play shows about the game (kills, corpses, loot, the
 -- creatures seen, the ground walked, what vendors sell, trainers teach and quest
--- hand-ins give), as IDs and numbers only, kept in HarvestDB for
--- a reader on the PC (docs/research/data-harvest/plan.md). It reads events and windows
--- the player opened; it clicks, sends, opens and changes nothing, and shows nothing.
+-- hand-ins give, what the map marks beyond sight), as IDs and numbers only, kept in
+-- HarvestDB for a reader on the PC (docs/research/data-harvest/plan.md). It reads events,
+-- the windows the player opened and the map's lists; it asks the server only what
+-- Blizzard's own map asks (a map's quest lines); it clicks, sends, opens and changes
+-- nothing, and shows nothing.
 --
 -- No names, no text, no chat; no character, realm, account or guild. A GUID is read
 -- for its kind and ID only (H.Parse), and the journal never holds one.
@@ -51,16 +53,40 @@ function H.Parse(guid)
 	return nil
 end
 
+-- A position the game gave (anything with x and y, 0 to 1 across the map) in
+-- thousandths of the map: x, y, or nothing when it gave none or hid either.
+function H.Point(site, pos)
+	if not pos then return nil end
+	local x, y = H.Read(site .. ".x", pos.x), H.Read(site .. ".y", pos.y)
+	if not x or not y then return nil end
+	return math.floor(x * 1000 + 0.5), math.floor(y * 1000 + 0.5)
+end
+
 -- Where the player stands: uiMapID, and x and y in thousandths of the map (nil
 -- where the game gives no position: indoors of an instance).
 function H.Place()
 	local map = H.Read("place.map", C_Map.GetBestMapForUnit("player"))
 	if not map then return nil end
-	local pos = C_Map.GetPlayerMapPosition(map, "player")
-	if not pos then return map end
-	local x, y = H.Read("place.x", pos.x), H.Read("place.y", pos.y)
-	if not x or not y then return map end
-	return map, math.floor(x * 1000 + 0.5), math.floor(y * 1000 + 0.5)
+	return map, H.Point("place", C_Map.GetPlayerMapPosition(map, "player"))
+end
+
+-- fn, never in a fight: a call made in one runs once at its end. The map's lists
+-- (vignettes, quest lines, flight masters, POIs) are read only this way.
+local waiting = {}
+function H.Calm(fn)
+	return function()
+		if InCombatLockdown() then waiting[fn] = true else fn() end
+	end
+end
+
+-- A world list's lines as last written this session, by key: H.Changed says whether
+-- rec (a record of one map's list) differs from it, and keeps it when it does.
+local lists = {}
+function H.Changed(key, rec)
+	local line = H.Model.Line(rec, 0)
+	if lists[key] == line then return false end
+	lists[key] = line
+	return true
 end
 
 -- how many are in the player's group, 0 alone
@@ -111,3 +137,11 @@ function H.Events(handlers, units)
 	end)
 	return frame
 end
+
+local calm = CreateFrame("Frame")
+calm:RegisterEvent("PLAYER_REGEN_ENABLED")
+calm:SetScript("OnEvent", function()
+	local due = waiting
+	waiting = {}
+	for fn in pairs(due) do fn() end
+end)

@@ -11,6 +11,11 @@
     python -I tools/harvest.py vendors [id]   what each vendor opened sells (id: an npc or an item)
     python -I tools/harvest.py trainers [id]  what each trainer opened teaches (id: an npc or a spell)
     python -I tools/harvest.py handins [item] what each hand-in of one kind of item gives
+    python -I tools/harvest.py vignettes [id] each vignette seen and where (id: a vignette, npc or object)
+    python -I tools/harvest.py questgivers [id]  the quests each map offers, where their givers stand
+                                          (id: a map or a quest)
+    python -I tools/harvest.py taxis [id]     the flight masters on each map (id: a map or a node)
+    python -I tools/harvest.py pois [id]      the points of interest on each map (id: a map or a POI)
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there. IDs only: the journal holds no names (docs/research/data-harvest/plan.md).
@@ -53,14 +58,21 @@ FIELDS = {
     "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "handin": ["quest", "source", "items", "currencies"],
+    "vignette": ["vignette", "source", "type", "quest", "map", "x", "y"],
+    "questline": ["map", "rows"],
+    "taxi": ["map", "rows"],
+    "poi": ["map", "rows"],
 }
 # a list's row values, as Model.lua's ROWS
 ROWS = {
     "vendor": ["item", "price", "stack", "stock", "usable", "items", "currencies"],
     "trainer": ["spell", "cost", "level", "rank", "state"],
+    "questline": ["quest", "line", "x", "y"],
+    "taxi": ["node", "x", "y", "faction", "known"],
+    "poi": ["poi", "x", "y", "texture", "faction", "link"],
 }
 WORDS = {"result", "by", "window", "stage", "via", "class", "what", "as", "open", "state"}  # kept as text
-FLAGS = {"tap", "has", "may", "mixed", "filtered", "usable"}
+FLAGS = {"tap", "has", "may", "mixed", "filtered", "usable", "known"}
 TABLES = {"items", "currencies"}  # {id: n}, empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
@@ -194,6 +206,30 @@ def handins(recs):
         if rec["kind"] == "handin" and len(rec["items"]) == 1:
             (item, n), = rec["items"].items()
             out[item] = {"n": n, "currencies": rec["currencies"], "quest": rec["quest"], "at": rec["at"]}
+    return out
+
+
+def maps(recs, kind, key):
+    """A per-map list's rows ever seen: {map: {row[key]: row}}, each row as last seen, with
+    `at`. Rows only add: what a list lacks is what this character was offered then (quests
+    done, a node unknown), not what the map holds."""
+    out = defaultdict(dict)
+    for rec in recs:
+        if rec["kind"] == kind:
+            for row in rec["rows"]:
+                out[rec["map"]][row[key]] = dict(row, at=rec["at"])
+    return dict(out)
+
+
+def vignettes(recs):
+    """Each vignette ID seen: {vignette: {"src", "id", "type", "quest", "places": [(map, x, y, at)]}},
+    one place per instance the game listed in a session."""
+    out = {}
+    for rec in recs:
+        if rec["kind"] == "vignette":
+            v = out.setdefault(rec["vignette"], {"places": []})
+            v.update(src=rec["src"], id=rec["id"], type=rec["type"], quest=rec["quest"])
+            v["places"].append((rec["map"], rec["x"], rec["y"], rec["at"]))
     return out
 
 
@@ -378,8 +414,13 @@ def print_measure(recs):
     for name in ("nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs"):
         values = sorted({str(rec.get(name)) for rec in recs if rec["kind"] == "session" and rec.get("start") != "carried"})
         print("      %s: %s" % (name, ", ".join(values) or "no session yet"))
+    for m, what in ((15, "vignette lists"), (16, "available quest lines"), (17, "flight master lists"), (18, "area POI lists")):
+        print("m%d %s: %d read, %d holding any" % (m, what, total["m%d.calls" % m], total["m%d.some" % m]))
+        if m == 17:
+            print("      looks at a map said to show none: %d" % total["m17.unshown"])
+    worlds = ("m15.", "m16.", "m17.", "m18.")
     print("read sites (reads, hidden by the game):")
-    for key in sorted(k for k in total if not k.endswith("!") and not k.startswith(("m1.", "m4.", "m11."))):
+    for key in sorted(k for k in total if not k.endswith("!") and not k.startswith(("m1.", "m4.", "m11.") + worlds)):
         print("      %-18s %8d %8d" % (key, total[key], total[key + "!"]))
 
 
@@ -523,6 +564,53 @@ def print_handins(recs, only=None):
         print("item %d x%d: %s (quest %s, seen %s)" % (item, h["n"], gives, h["quest"], when(h["at"])))
 
 
+def spot(x, y):
+    return "?" if x is None else "%.1f,%.1f" % (x / 10, y / 10)
+
+
+def print_vignettes(recs, only=None):
+    shown = False
+    for vid, v in sorted(vignettes(recs).items()):
+        if only not in (None, vid, v["id"]):
+            continue
+        shown = True
+        places = sorted({(m, spot(x, y)) for m, x, y, _ in v["places"]}, key=str)
+        print("vignette %d: %s, type %s%s; seen %d times, last %s; at %s" % (
+            vid, "%s %d" % (v["src"], v["id"]) if v["src"] else "no creature or object", v["type"],
+            ", rewards quest %d" % v["quest"] if v["quest"] else "", len(v["places"]), when(v["places"][-1][3]),
+            ", ".join("map %s %s" % p for p in places)))
+    if not shown:
+        print("no vignette seen yet")
+
+
+def print_maps(recs, kind, key, only, line):
+    shown = False
+    for where, rows in sorted(maps(recs, kind, key).items()):
+        rows = rows if only in (None, where) else {k: r for k, r in rows.items() if k == only}
+        if not rows:
+            continue
+        shown = True
+        print("map %d:" % where)
+        for k, r in sorted(rows.items()):
+            print("    %s %d at %s%s (seen %s)" % (key, k, spot(r["x"], r["y"]), line(r), when(r["at"])))
+    if not shown:
+        print("no %s list holds it yet" % kind)
+
+
+def print_questgivers(recs, only=None):
+    print_maps(recs, "questline", "quest", only, lambda r: ", quest line %d" % r["line"] if r["line"] else "")
+
+
+def print_taxis(recs, only=None):
+    print_maps(recs, "taxi", "node", only, lambda r: ", faction %s, %s" % (
+        r["faction"], {True: "known", False: "unknown", None: "known?"}[r["known"]]))
+
+
+def print_pois(recs, only=None):
+    print_maps(recs, "poi", "poi", only, lambda r: "".join(
+        ", %s %s" % (name, r[name]) for name in ("texture", "faction", "link") if r[name] is not None))
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
     db, chunks = journal()
@@ -531,8 +619,10 @@ def main():
         return
     recs = records(chunks)
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None
-    if what in ("vendors", "trainers", "handins"):
-        {"vendors": print_vendors, "trainers": print_trainers, "handins": print_handins}[what](recs, only)
+    readers = {"vendors": print_vendors, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
+               "questgivers": print_questgivers, "taxis": print_taxis, "pois": print_pois}
+    if what in readers:
+        readers[what](recs, only)
         return
     sessions = [r for r in recs if r["kind"] == "session"]
     print("install %s, schema %s: %d chunks kept (%d KB), %d records, recording %s" % (
