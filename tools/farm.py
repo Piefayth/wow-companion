@@ -29,7 +29,7 @@ What it reads, every time (nothing remembered but the database download):
     is Classic's, not Forever's: Forever changed some of it (no Turtle Scale in 12 skins where
     it says 25%, 2026-11-20)
   - the game's tables (tools/gamedata.py): each item's class, quality and vendor price
-  - the scans of the house played, the last 3 days (tools/market.py): an item's auction value is
+  - the scans of the character's faction's house (ranking; else the house played), the last 3 days (tools/market.py): an item's auction value is
     the lower of its lowest price each in the newest scan and the mean price each of what
     left the house between scans (sold or cancelled), after the 5% cut. An item not both
     listed now and seen leaving is worth its vendor price only (`mob` says which each is)
@@ -407,14 +407,15 @@ def kind(info):
     return "other"
 
 
-def left_house(days):
+def left_house(days, house=None):
     """The house's scans of the last days, oldest first, and {item: [units, copper, pairs]}: what
     left between each two (sold or cancelled, market.gone) and in how many of the pairs."""
     since = time.time() - (days + 1) * 86400
-    scans = sorted((s for s in market.scans(since).values() if s["house"] == game.house() and s["taken"] >= since + 86400),
+    house = house or game.house()
+    scans = sorted((s for s in market.scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
                    key=lambda s: s["taken"])
     if not scans:
-        sys.exit("no %s auction house scan in the last %d days: scan there first" % (game.house(), days))
+        sys.exit("no %s auction house scan in the last %d days: scan there first" % (house, days))
     left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
         for item, (units, g) in market.gone(a, b).items():
@@ -434,9 +435,9 @@ def lowest(scan):
     return low
 
 
-def prices():
+def prices(house=None):
     """{item: (copper each at auction after the cut, how it is known)} and the newest scan's time."""
-    scans, left = left_house(PRICE_DAYS)
+    scans, left = left_house(PRICE_DAYS, house)
     low = lowest(scans[-1])
     # listed now and seen leaving, both: what left alone can be one joke listing gone
     # (a Moist Cornbread at 1,000,000 g, 2026-11-29), and the lowest now caps it
@@ -448,9 +449,9 @@ def prices():
 
 
 class Values:
-    def __init__(self, db):
+    def __init__(self, db, house=None):
         self.items = items(db)
-        self.auction, self.scanned = prices()
+        self.auction, self.scanned = prices(house)
 
     def each(self, item):
         """(copper, basis): the better of the house (when seen selling) and the vendor."""
@@ -677,7 +678,7 @@ def rank(args):
     level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
     db = classic_db()
-    v = Values(db)
+    v = Values(db, side)
     npcs, zones = codex_npcs(), codex_zones()
     src = Classic(db, v)
     cal = calibration(record, src)
@@ -736,7 +737,7 @@ def rank(args):
     print("Columns: gph (expected gold an hour, every drop), steady_gph (without gear and recipe drops), sd_h (one hour's")
     print("standard deviation), per_kill, kills_h, spawns. Sorted on %s (--sort: %s)." % (order, ", ".join(SORTS)))
     print("Prices: the %s house, newest scan %.0f h old; the loot record as of %s."
-          % (game.house(), age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+          % (side, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
     print("Your usual pace: %s (%d runs of kills in the last %d days)." % (
         "%.0f kills an hour" % usual if usual else "unknown", runs, PACE_DAYS))
     print("Database corrections (your kills over the Classic database, per kind): " + ", ".join(
