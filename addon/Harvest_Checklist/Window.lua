@@ -7,14 +7,15 @@
 -- cursor and the chosen cell the nearest unwalked. The map across the page's width, as large
 -- as its art's shape lets it; under it a band: the chosen cell's details at the left, the
 -- map's name and count, what the cursor is on and the aim's button at the right.
--- A zone's map zooms in steps from whole to a cell CELL_PX of the screen's pixels wide, the
+-- A zone's map zooms smoothly from whole to a cell CELL_PX of the screen's pixels wide, the
 -- view kept on the map. Controller: the d-pad moves the cursor a cell (the page's pad.move),
--- the view following it, cross chooses the cell under it; on a map with no grid (a
--- continent) the cursor lights a zone, as the world map does, and cross opens its map.
--- Mouse: the pointer is the cursor, a click chooses or opens, the wheel zooms about the
--- pointer, the left button held and moved pans. Triangle (a right click) is the menu: zoom
--- in and out about the cursor, the nearest unwalked, out to the parent map, into a child,
--- where the player is (those two centre the view). Square (the page's button) aims at the chosen
+-- the view following it, cross chooses the cell under it; R3 (or the menu) is the zoom mode,
+-- the sticks panning and zooming (below); on a map with no grid (a continent) the cursor
+-- lights a zone, as the world map does, and cross opens its map. Mouse: the pointer is the
+-- cursor, a click chooses or opens, the wheel zooms about the pointer, the left button held
+-- and moved pans. Triangle (a right click) is the menu: the zoom mode, the nearest unwalked,
+-- out to the parent map, into a child, where the player is (those two centre the view).
+-- Square (the page's button) aims at the chosen
 -- cell: Polestar's arrow and map pin when Polestar is loaded, WoW Companion: Pins' minimap
 -- mark when that is. No key of its own (the Companion button opens everything). A walked
 -- cell clears at once, and an aim at it is let go.
@@ -30,10 +31,13 @@ local FOG = { 0.02, 0.03, 0.06, 0.55 } -- over unwalked ground: dimmed, its art 
 local VEIL = { 0.02, 0.03, 0.06, 0.25 } -- over visited ground: the fog thinned; complete ground clear
 local ARROW = 18
 local PIN_LAYER = "checklist"
-local CELL_PX = 24 -- a cell's side at the deepest zoom, in the screen's own pixels
+local CELL_PX = 80 -- a cell's side at the deepest zoom, in the screen's own pixels
+local WHEEL = 2 ^ (1 / 3) -- the zoom's factor a notch of the mouse's wheel
+local ZOOM_RATE, PAN_RATE = 2, 1 -- the sticks pushed full: doublings of the zoom, and views panned, a second
 local hidden = issecretvalue or function() return false end
 
 local band, holder, map, canvas, art, fog, marks, detail, heading, tally, under, aimSpot, hint
+local page, legend -- the tab's page; the zoom mode's words over the map
 local view, grid, layer -- the uiMapID shown, its grid (C.Map) or false, its art layer (C_Map.GetMapArtLayers)
 local cursor            -- { x, y }, 0-1 on view; on a grid, a cell's centre
 local chosen, aimed     -- { map, cell, col, row }
@@ -42,14 +46,16 @@ local tiles, overlays, fogs, veils = {}, {}, {}, {}
 local shown = { [tiles] = 0, [overlays] = 0 } -- how many of each pool the map's art uses
 local box, pick, glow, arrow
 -- The zoom: the map frame is the view, the canvas (art, fog and marks) the whole map at
--- levels[level] times the frame's size, moved under it and clipped to it. levels runs from
--- the whole map (1) up to a cell CELL_PX wide, in equal steps of at most double.
-local levels, level = { 1 }, 1
+-- zoomed times the frame's size, moved under it and clipped to it; zoomed runs from the
+-- whole map (1) to deepest, a cell CELL_PX wide (1 on a map with no grid).
+local zoomed, deepest = 1, 1
 local vx, vy = 0, 0     -- the view's top left, 0-1 on view
 local MW, MH, CW, CH    -- the map frame's size and the canvas's
 local drawn             -- the fog's cells drawn: "col0 col1 row0 row1", nil to draw again
 local dragging, dragged -- the mouse's drag: { x, y, vx, vy } at its start; whether the press was one
-local function zoom() return levels[level] end
+local function zoom() return zoomed end
+local zoomTo            -- the zoom mode on or off (below)
+local zoomMode          -- the controller's zoom mode: the sticks pan and zoom the map
 
 local DIRECTIONS = { "east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east" }
 -- the compass word for a step east and south (the map's y runs south)
@@ -489,19 +495,16 @@ local function pan()
 end
 pan = WC.Perf.Wrap("Explore pan", pan)
 
--- the zoom's levels for the map shown at its size: a grid's cells up to CELL_PX of the
--- screen's pixels (the UI's 768 units are the screen's height); a map with no grid, whole
-local function levelsFor()
-	levels = { 1 }
-	if not grid then return end
+-- the deepest zoom for the map shown at its size: a grid's cells CELL_PX of the screen's
+-- pixels (the UI's 768 units are the screen's height); a map with no grid, whole
+local function deepestFor()
+	if not grid then return 1 end
 	local _, tall = GetPhysicalScreenSize()
-	local most = CELL_PX / (G.CELL / grid.w * MW * map:GetEffectiveScale() * tall / 768)
-	local n = most > 1 and math.ceil(math.log(most) / math.log(2)) or 0
-	for i = 1, n do levels[i + 1] = most ^ (i / n) end
+	return math.max(1, CELL_PX / (G.CELL / grid.w * MW * map:GetEffectiveScale() * tall / 768))
 end
 
--- everything placed again at the map's size: the art fitted into the holder (whole at the
--- first level), the zoom's level kept where the map has it
+-- everything placed again at the map's size: the art fitted into the holder (whole at a
+-- zoom of 1), the zoom kept as far as the map allows
 local function place()
 	if not (layer and holder) then return end
 	local W, H = holder:GetWidth(), holder:GetHeight()
@@ -509,19 +512,20 @@ local function place()
 	local scale = math.min(W / layer.layerWidth, H / layer.layerHeight)
 	MW, MH = layer.layerWidth * scale, layer.layerHeight * scale
 	map:SetSize(MW, MH)
-	levelsFor()
-	level = math.min(level, #levels)
+	deepest = deepestFor()
+	zoomed = math.min(zoomed, deepest)
 	layout()
 	pan()
 	drawMarks()
 	drawArrow()
 end
 
--- level `to` (clamped), the point u, v of the map (0-1) staying at fx, fy of the view
+-- the zoom `to` (kept within 1..deepest), the point u, v of the map (0-1) staying at fx, fy
+-- of the view
 local function zoomAt(to, u, v, fx, fy)
-	to = math.max(1, math.min(#levels, to))
-	if to == level or not layer then return end
-	level = to
+	to = math.max(1, math.min(deepest, to))
+	if to == zoomed or not layer then return end
+	zoomed = to
 	layout()
 	vx, vy = u - fx / zoom(), v - fy / zoom()
 	pan()
@@ -529,11 +533,11 @@ local function zoomAt(to, u, v, fx, fy)
 	drawArrow()
 end
 zoomAt = WC.Perf.Wrap("Explore zoom", zoomAt)
--- a step in or out about the cursor, where it is in the view
-local function zoomStep(dir)
+-- the zoom times by about the cursor, where it is in the view
+local function zoomBy(by)
 	if not cursor then return end
 	local z = zoom()
-	zoomAt(level + dir, cursor.x, cursor.y, math.max(0, math.min(1, (cursor.x - vx) * z)), math.max(0, math.min(1, (cursor.y - vy) * z)))
+	zoomAt(z * by, cursor.x, cursor.y, math.max(0, math.min(1, (cursor.x - vx) * z)), math.max(0, math.min(1, (cursor.y - vy) * z)))
 end
 
 local function centreOn(u, v)
@@ -592,7 +596,7 @@ local function nearest()
 end
 
 -- the map mapID shown, the cursor at x, y (0-1; else where the player stands on it, else
--- its middle) and the view centred on it at the zoom's level kept, the chosen cell the
+-- its middle) and the view centred on it at the zoom kept, the chosen cell the
 -- nearest unwalked when the player stands there
 local function go(mapID, x, y)
 	view, grid = mapID, C.Map(mapID)
@@ -636,8 +640,7 @@ end
 
 local function menu()
 	local list = {}
-	if level < #levels then list[#list + 1] = { "Zoom in", function() zoomStep(1) end } end
-	if level > 1 then list[#list + 1] = { "Zoom out", function() zoomStep(-1) end } end
+	if deepest > 1 and not zoomMode and not WC.Mouse() then list[#list + 1] = { "Zoom with the sticks", function() zoomTo(true) end } end
 	if grid then list[#list + 1] = { "Nearest unwalked", nearest } end
 	local parent = parentOf(view)
 	if parent then
@@ -674,6 +677,62 @@ local function pointer()
 	if not l or w <= 0 or h <= 0 then return end
 	local fx, fy, z = (x / s - l) / w, (t - y / s) / h, zoom()
 	return vx + fx / z, vy + fy / z, fx, fy
+end
+
+-- The zoom mode (the player asked for it, 2026-12-02: the one thing of ours that takes the
+-- sticks): entered from the map with R3 or the menu, out of a fight; while it is on the left
+-- stick pans and the right stick zooms about the cursor, read each frame from the pad's
+-- state, and circle (or R3 again) leaves. A plain frame taking stick events holds both
+-- sticks from the game while shown (Ring.lua's blocker, measured 2026-11-14), so the
+-- character neither walks nor turns; it is shown only in the mode, and hidden the moment
+-- the mode ends: left, the window losing the controller's focus or closing, a fight.
+local sticks = CreateFrame("Frame")
+sticks:SetFrameStrata("TOOLTIP")
+sticks:Hide()
+if sticks.EnableGamePadStick then
+	sticks:SetPropagateKeyboardInput(false)
+	sticks:EnableGamePadStick(true)
+	sticks:SetScript("OnGamePadStick", function() end)
+end
+-- the left (walking) stick's x, y and the right (camera) stick's, 0 when centred
+local function stickAxes()
+	local ok, state = pcall(C_GamePad.GetDeviceMappedState, C_GamePad.GetActiveDeviceID())
+	local lx, ly, rx, ry = 0, 0, 0, 0
+	if not (ok and state and state.sticks) then return lx, ly, rx, ry end
+	for i, stick in ipairs(state.sticks) do
+		local name = C_GamePad.StickIndexToConfigName(i - 1)
+		if name == "Movement" then lx, ly = stick.x, stick.y
+		elseif name == "Camera" then rx, ry = stick.x, stick.y end
+	end
+	return lx, ly, rx, ry
+end
+-- the mode on or off
+zoomTo = function(on)
+	if on and (zoomMode or deepest <= 1 or InCombatLockdown()) then return end
+	if not on and not zoomMode then return end
+	zoomMode = on
+	sticks:SetShown(on)
+	legend:SetShown(on)
+	page.pad.circle = on and function() zoomTo(false) end or nil
+end
+sticks:RegisterEvent("PLAYER_REGEN_DISABLED")
+sticks:SetScript("OnEvent", function() zoomTo(false) end)
+-- a frame of the mode: the view panned by the left stick, the cursor kept in it; zoomed
+-- by the right stick about the cursor
+local function zoomFrame(elapsed)
+	local w = WC.Companion.window()
+	if InCombatLockdown() or deepest <= 1 or not (w and WC.IsFocused(w)) then return zoomTo(false) end
+	local lx, ly, _, ry = stickAxes()
+	if ry ~= 0 then zoomBy(2 ^ (ry * ZOOM_RATE * elapsed)) end
+	if (lx ~= 0 or ly ~= 0) and cursor then
+		local z = zoom()
+		vx, vy = vx + lx * PAN_RATE * elapsed / z, vy - ly * PAN_RATE * elapsed / z
+		pan()
+		local hw, hh = 0.5 * G.CELL / grid.w, 0.5 * G.CELL / grid.h
+		local x = math.max(vx + hw, math.min(vx + 1 / z - hw, cursor.x))
+		local y = math.max(vy + hh, math.min(vy + 1 / z - hh, cursor.y))
+		if not onCursor(x, y) then moveTo(x, y) end
+	end
 end
 
 -- a cell walked clears; an aim at it is let go
@@ -758,6 +817,19 @@ local function buildMap()
 	rim:SetAllPoints(map)
 	rim:SetFrameLevel(map:GetFrameLevel() + 10)
 	S.BarkRim(rim, -3, -3, -3, -3)
+	-- the zoom mode's words, along the map's top while it is on
+	legend = CreateFrame("Frame", nil, rim)
+	legend:SetPoint("TOPLEFT", map, "TOPLEFT", 0, 0)
+	legend:SetPoint("TOPRIGHT", map, "TOPRIGHT", 0, 0)
+	legend:SetHeight(28)
+	local shade = legend:CreateTexture(nil, "BACKGROUND")
+	shade:SetAllPoints()
+	shade:SetColorTexture(0, 0, 0, 0.6)
+	local words = S.Font(legend, "GameFontHighlight")
+	words:SetPoint("CENTER")
+	words:SetText(("Zoom:  %s pans   %s zooms   %s leaves"):format(WowCompanion_Glyph("PADLSTICK"),
+		WowCompanion_Glyph("PADRSTICK"), WowCompanion_Glyph("PAD2")))
+	legend:Hide()
 end
 
 local function wireMouse()
@@ -777,7 +849,7 @@ local function wireMouse()
 	map:SetScript("OnDragStop", function() dragging = nil end)
 	map:SetScript("OnMouseWheel", function(_, delta)
 		local u, v, fx, fy = pointer()
-		if u then zoomAt(level + delta, u, v, fx, fy) end
+		if u then zoomAt(zoomed * WHEEL ^ delta, u, v, fx, fy) end
 	end)
 	map:SetScript("OnLeave", function() if WC.Mouse() then box:Hide() glow:Hide() under:SetText("") end end)
 	WC.MarkFocusable(map)
@@ -851,6 +923,7 @@ local function wirePage(p)
 	p:SetScript("OnUpdate", function(_, elapsed)
 		if not view then return end
 		drawArrow()
+		if zoomMode then zoomFrame(elapsed) end
 		if dragging then
 			local x, y = GetCursorPosition()
 			local s = map:GetEffectiveScale()
@@ -871,6 +944,7 @@ local function wirePage(p)
 		drawUnder()
 		drawDetail()
 	end)
+	p:HookScript("OnHide", function() zoomTo(false) end)
 	p:HookScript("OnShow", function()
 		C.Read()
 		chosen = nil
@@ -899,12 +973,16 @@ local function wirePage(p)
 		squareLabel = function() return grid and chosen and chosen.map == view and not groundless(chosen) and aimLabel() or nil end,
 		menu = menu,
 		first = function() return map end,
+		-- R3 enters the zoom mode and leaves it; circle leaves it too (zoomTo sets pad.circle)
+		stick = function() zoomTo(not zoomMode) end,
+		stickLabel = "Zoom",
 	}
 end
 
 -- each part on its own: one function holding them all would close over more than Lua 5.1's
 -- 60 upvalues, and the file would not load
 local function build(p)
+	page = p
 	buildWells(p)
 	buildMap()
 	wireMouse()
