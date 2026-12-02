@@ -1,11 +1,12 @@
 -- WowCompanion_Agent: the offer, what an agent left for the player to press.
 -- With the controller no button is on screen: L3 presses it while the Companion
 -- window has the controller's focus, and the legend names it. With the keyboard
--- and mouse (WC.Mouse()) it is a button in the window's foot, clicked (Jobs.lua
--- places both). The other files reach it through WC.Offer: Show() to follow the
--- conversation in view, Waiting() (its label while a press waits, else nil),
--- BUTTON (the key's target), Place(window, right) (out of combat: the button
--- shown left of `right` in the window's foot, or hidden with nil).
+-- and mouse (WC.Mouse()) it is a button hanging under the window, in its foot
+-- (Window.lua's Foot, Jobs.lua lays it out). The other files reach it through
+-- WC.Offer: Show() to follow the conversation in view, Waiting() (its label
+-- while a press waits, else nil), BUTTON (the key's target), Place(window, on)
+-- (out of combat: the button made ready for the window's foot and returned
+-- while an offer waits and on is true, else hidden).
 --
 -- Protected calls are refused from insecure code, but a key's press is trusted,
 -- so what we cannot do ourselves is a macro on a secure button the key clicks.
@@ -20,9 +21,9 @@ local offers = {} -- [slot] = { label, macro, left }; saved at login (below)
 local remember = WC.Companion.remember
 local showOffer
 
--- our button's look, hidden until the mouse needs it (a hidden button is still
--- clicked by its binding)
-local key = WC.Style.Button(UIParent, BUTTON, "SecureActionButtonTemplate")
+-- our button, hidden until the mouse needs it (a hidden button is still
+-- clicked by its binding); it takes the foot's look when first placed there
+local key = CreateFrame("Button", BUTTON, UIParent, "SecureActionButtonTemplate")
 key:Hide()
 key:SetAttribute("type", "macro")
 -- it acts as the key is let go: with useOnKeyDown off a key's macro runs on the
@@ -116,14 +117,15 @@ end)
 WC.Offer = {
 	BUTTON = BUTTON,
 	Show = showOffer,
-	Place = function(window, right)
-		local held = right and key.slot and offers[key.slot]
-		if not held then return key:Hide() end
+	Place = function(window, on)
+		local held = on and key.slot and offers[key.slot]
+		if not held then
+			key:Hide()
+			return nil
+		end
+		if not key.SetLabel then WC.Window.FootButton(key) end
 		key:SetParent(window)
-		key:SetFrameLevel(window:GetFrameLevel() + 5)
 		key:SetLabel(labelOf(held))
-		key:ClearAllPoints()
-		key:SetPoint("RIGHT", right, "LEFT", -8, 0)
 		key:Show()
 		return key
 	end,

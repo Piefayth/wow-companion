@@ -443,8 +443,8 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	if InCombatLockdown() then return end
 	local window = WC.Companion.window()
 	-- the Chat tab has the square and triangle; every tab has the window keys and
-	-- L3, the offer's press. With the keyboard and mouse they are buttons in the
-	-- window's foot instead, while it is open
+	-- L3, the offer's press. With the keyboard and mouse they are buttons hanging
+	-- under the window (its foot, WC.Window.Foot) instead, while it is open
 	local mouse = WC.Mouse()
 	local anyTab = window and (mouse and window:IsShown() or WC.IsFocused(window)) or false
 	local focused = anyTab and (window.currentTab or 1) == 1
@@ -476,27 +476,24 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		local function glyph(key) return WowCompanion_Glyph(key) end
 		local parts = {}
 		if mouse then
-			-- with the mouse, Cancel newest is a button in the foot, the offer
-			-- left of it (the menu is a right click, WC.Window.Menu)
+			-- with the mouse, Cancel newest hangs in the foot, the offer left of
+			-- it (the menu is a right click, WC.Window.Menu)
 			if not window.cancelButton then
-				local b = WC.Style.Button(window)
+				local b = WC.Window.FootButton(WC.ChildFrame("Button", window))
 				b:SetLabel("Cancel newest")
-				b:SetHeight(20)
-				b:SetFrameLevel(window:GetFrameLevel() + 5)
-				b:SetPoint("RIGHT", window, "BOTTOMRIGHT", -26, WC.Window.FOOT_MID)
 				b:SetScript("OnClick", function() cancel(newest()) end)
 				window.cancelButton = b
-				-- the offer alone: an anchor where the button would stand
-				window.cancelEdge = WC.ChildFrame("Frame", window, true)
-				window.cancelEdge:SetSize(1, 1)
-				window.cancelEdge:SetPoint("RIGHT", window, "BOTTOMRIGHT", -18, WC.Window.FOOT_MID)
 			end
 			local shown = focused and newest() ~= nil
 			window.cancelButton:SetShown(shown)
-			WC.Offer.Place(window, offered and (shown and window.cancelButton or window.cancelEdge) or nil)
+			local held = {}
+			if shown then held[#held + 1] = window.cancelButton end
+			held[#held + 1] = WC.Offer.Place(window, offered ~= nil)
+			WC.Window.Foot(window, held)
 		else
 			if window.cancelButton then window.cancelButton:Hide() end
-			WC.Offer.Place(window, nil)
+			WC.Offer.Place(window, false)
+			WC.Window.Foot(window, {})
 		end
 		if not mouse and anyTab and not menuOpen and offered then parts[#parts + 1] = glyph("PADLSTICK") .. " " .. offered end
 		if not mouse and focused and newest() then parts[#parts + 1] = glyph("PAD3") .. " Cancel newest" end
