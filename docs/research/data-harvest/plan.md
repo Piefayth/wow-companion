@@ -554,8 +554,12 @@ records, never by the database:
 - **Object**: a database object that a window of Harvest's can confirm (treasure, loot, or a
   quest's), done when one of that ID was opened from this cell (loot, gossip or quest window) or
   its vignette stood in it. Mailboxes and other objects no record of Harvest's names (no window,
-  POIs name no object) make no task. Gathering nodes need their profession, and the database
-  names none for an object: not filtered yet.
+  POIs name no object) make no task. A gathering node (herb, ore, fishing pool) is listed and
+  never blocks (the player, 2026-12-02): it needs its profession and spawns among spots. A node
+  is an object whose ID Polestar's gathering data names (`Polestar.Gather`: each kind's object
+  IDs and skill line, from the world database's spawns; the codex's object records name no
+  profession), or one Harvest saw opened by a gathering cast (a loot window `herb` or `mine`,
+  Windows.lua): both facts about the object, neither a guess from its loot.
 - No Return task (the player, 2026-12-02: "collect the data every time and figure out later"):
   Harvest records a vendor's list at every merchant window, its stock with it, and nothing
   waits on a second visit.

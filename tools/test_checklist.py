@@ -21,8 +21,9 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
 For random records of what Harvest saw and a random database of spawns (or none):
   8. a cell's tasks are exactly those an independent statement of the rules gives (plan.md 6.1:
      visit vendors, trainers and quest givers, objects, sample; T4 the character's side,
-     class and unlocked vendors), each done exactly when Harvest's records say, Sample and an
-     unknown creature never blocking, in T.ORDER; with no database every task is of what
+     class and unlocked vendors), each done exactly when Harvest's records say, Sample, an
+     unknown creature and a gathering node (the database's, or one Harvest saw gathered) never
+     blocking, in T.ORDER; with no database every task is of what
      Harvest saw, and Sources.lua with no Polestar answers nothing
   9. T.Add says a change exactly when the facts changed, and the facts from the records as
      Harvest hands them over equal those from the same records written and read back
@@ -274,7 +275,8 @@ def record(rnd, mp, npc, obj):
         return {"kind": kind, "quest": rnd.randint(1, 9), "src": src, "id": npc if src == "npc" else obj}
     if kind == "loot":
         src = rnd.choice(["npc", "object"])
-        return {"kind": kind, "window": "open" if src == "object" else "kill", "src": src, "id": npc if src == "npc" else obj,
+        return {"kind": kind, "window": rnd.choice(["open", "open", "herb", "mine"]) if src == "object" else "kill",
+                "src": src, "id": npc if src == "npc" else obj,
                 "group": 0, "map": mp, "x": x, "y": y, "copper": 3}
     if kind == "vignette":
         src = rnd.choice(["npc", "object"])
@@ -338,6 +340,8 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
         for o in objs:
             if rnd.random() < 0.8:
                 obj_info[o] = {k: True for k in ("treasure", "loot", "quest", "mailbox") if rnd.random() < 0.3}
+                if rnd.random() < 0.3:
+                    obj_info[o]["gather"] = rnd.choice([182, 186, 356])
                 for _ in range(rnd.randint(0, 2)):
                     spawns.append({"kind": "object", "id": o, "cell": rnd.randrange(cells)})
     who = {"faction": rnd.choice(["A", "H"]), "class": rnd.choice(["DRUID", "MAGE"]), "done": set(rnd.sample(range(1, 5), 2))}
@@ -366,6 +370,10 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
     seen = cells_of({"unit"}, lambda r: r["npc"])
     killed = cells_of({"kill"}, lambda r: r["npc"])
     opened_obj = cells_of({"dialog", "loot", "vignette"}, lambda r: r["id"] if r.get("src") == "object" else None)
+    gathered = {}
+    for r in recs:
+        if r["kind"] == "loot" and r["src"] == "object" and r["window"] in ("herb", "mine"):
+            gathered[r["id"]] = {"herb": 182, "mine": 186}[r["window"]]
     friendly = {r["npc"] for r in recs if r["kind"] == "unit" and r["reaction"] >= 5}
     opened = {npc_key(r) for r in recs if r["kind"] in ("dialog", "vendor", "trainer", "handin") and npc_key(r) is not None}
     quest_done = {r["id"] for r in recs if r["src" if "src" in r else "kind"] == "npc" and
@@ -425,15 +433,16 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
         else:
             for c in seen.get(n, set()) | killed.get(n, set()):
                 npc(c, n, "harvest", "seen")
-    confirmable = lambda o: any(obj_info.get(o, {}).get(k) for k in ("treasure", "loot", "quest"))
+    confirmable = lambda o: any(obj_info.get(o, {}).get(k) for k in ("treasure", "loot", "quest", "gather"))
+    node = lambda o: obj_info.get(o, {}).get("gather") or gathered.get(o)
     here = {(s["id"], s["cell"]) for s in spawns if s["kind"] == "object"}
     for o, c in here:
         if confirmable(o):
-            add(c, ("object", None, o, c in opened_obj.get(o, set()), True, "database", "spawn", None))
+            add(c, ("object", None, o, c in opened_obj.get(o, set()), not node(o), "database", "spawn", node(o)))
     for o, cs in opened_obj.items():
         for c in cs:
             if not ((o, c) in here and confirmable(o)):
-                add(c, ("object", None, o, True, True, "harvest", "opened", None))
+                add(c, ("object", None, o, True, not node(o), "harvest", "opened", node(o)))
 
     lua_who = lua.table_from({"faction": who["faction"], "class": who["class"],
                               "done": lambda q: q in who["done"]})
@@ -446,7 +455,7 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
                   t.get("npc") or t.get("object")) for t in lst]
         check(order == sorted(order), "run %d: cell %d's tasks out of order %s" % (run, c, order))
         have[int(c)] = {(t["kind"], t.get("role"), t.get("npc") or t.get("object"), bool(t["done"]), bool(t["blocks"]),
-                         t["source"], t["placed"], t.get("have")) for t in lst}
+                         t["source"], t["placed"], t.get("gather") if t["kind"] == "object" else t.get("have")) for t in lst}
         for t in lst:
             check(bool(t.get("why")) and bool(t.get("finish")), "run %d: a task says not why or what finishes it" % run)
     check(have == want, "run %d (database %s): tasks %s, the rules say %s" % (

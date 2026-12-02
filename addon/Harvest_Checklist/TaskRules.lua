@@ -4,8 +4,9 @@
 -- creatures and objects stand, their roles and quests) and from what Harvest saw; what is
 -- known comes from Harvest's records alone, folded in one at a time (T.Add). With no
 -- database the tasks are those of what Harvest saw. A task blocks the cell's completion unless
--- one sitting could not be sure to finish it (T2): a creature's drops (Sample) and a creature
--- no one knows has a window. The ground's own task, every creature's nameplate seen, is
+-- one sitting could not be sure to finish it (T2): a creature's drops (Sample), a creature no
+-- one knows has a window, and a gathering node (it needs its profession, and spawns among
+-- spots). The ground's own task, every creature's nameplate seen, is
 -- Checklist.lua's (G.Visit) and joins these in Tasks.lua.
 local T = {}
 HarvestChecklist = HarvestChecklist or {}
@@ -15,6 +16,9 @@ HarvestChecklist.TaskRules = T
 T.TRIALS = 100
 -- the reaction (UnitReaction) from which a creature is friendly to the player
 local FRIENDLY = 5
+-- Harvest's gathering windows (Windows.lua: the cast that opened it) by skill line
+local GATHER = { herb = 182, mine = 186 }
+local PROFESSION = { [182] = "Herbalism", [186] = "Mining", [356] = "Fishing" }
 
 -- What Harvest's records say, everything the rules read: places are a map's cells, by the
 -- player's own place in the record (a creature's own place only from a vignette).
@@ -24,6 +28,7 @@ function T.Facts()
 		seen = {},     -- npc -> map -> { [cell] = true }: where the player stood when sighting it
 		killed = {},   -- npc -> map -> { [cell] = true }: where the player stood at a kill of it
 		objects = {},  -- object -> map -> { [cell] = true }: opened from there (loot, gossip or quest window), or its vignette stood there
+		gathered = {}, -- object -> skill line: opened by a gathering cast (a loot window "herb" or "mine")
 		friendly = {}, -- npc -> true: sighted friendly to the player
 		opened = {},   -- npc -> true: a window of it opened (gossip, merchant, trainer, quest) or a quest handed in to it
 		quest = {},    -- npc -> true: a quest window of it opened, or a quest handed in to it
@@ -89,7 +94,10 @@ function T.Add(f, rec, cellOf)
 		local a = set(f.opened, rec.id, true)
 		return set(f.quest, rec.id, true) or a
 	elseif kind == "loot" then
-		return rec.src == "object" and mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y))
+		if rec.src ~= "object" then return false end
+		local a = mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y))
+		local line = GATHER[rec.window]
+		return line and set(f.gathered, rec.id, line) or a
 	elseif kind == "vignette" then
 		local into = rec.src == "object" and f.objects or rec.src == "npc" and f.at
 		return into and mark(into, rec.id, rec.map, cell(rec.x, rec.y)) or false
@@ -135,12 +143,14 @@ end
 --   npc(id) = { vendor, trainer, class (a class trainer's), quest (gives or takes one),
 --                service (any other role), faction (its side: "A", "H", "AH" for both; nil for neither), after (the
 --                quest after which it sells) }
---   object(id) = { treasure, loot, quest (starts, takes or is an objective of one), mailbox }
+--   object(id) = { treasure, loot, quest (starts, takes or is an objective of one), mailbox,
+--                  gather (a gathering node's skill line: 182 Herbalism, 186 Mining, 356 Fishing) }
 -- who: the character (T4): { faction = "A" | "H", class = "DRUID", done = fn(quest) }.
 -- A task: { kind, role (a visit's), npc | object, done, blocks, source ("database": it is
 -- here because the database places it; "harvest": because Harvest saw it here), placed ("spawn",
 -- "opened": a window of it opened here, "seen": sighted or killed from here), why, finish,
--- have and want (a Sample's) }.
+-- have and want (a Sample's), gather (an object's, when it is a gathering node: its skill line,
+-- from the database or a gathering window of Harvest's) }.
 function T.Map(f, map, spawns, known, who)
 	local out = {}
 	local none = function() return nil end
@@ -231,15 +241,23 @@ function T.Map(f, map, spawns, known, who)
 		end
 	end
 
-	-- objects: the database's that a window of Harvest's can confirm (treasure, loot, quest),
-	-- and every one Harvest opened here
+	-- objects: the database's that a window of Harvest's can confirm (treasure, loot, quest, a
+	-- gathering node), and every one Harvest opened here; a gathering node never blocks
+	local function confirmable(info)
+		return info and (info.treasure or info.loot or info.quest or info.gather)
+	end
+	local function node(id, info)
+		local line = (info and info.gather) or f.gathered[id]
+		return line, line and ("a gathering node (" .. (PROFESSION[line] or "skill line " .. line) .. "): it needs the profession and spawns among spots, so it never blocks; ") or ""
+	end
 	for cell, ids in pairs(objectsHere) do
 		for id in pairs(ids) do
 			local info = objectOf(id)
-			if info and (info.treasure or info.loot or info.quest) then
-				add(cell, { kind = "object", object = id, source = "database", placed = "spawn", blocks = true,
-					done = (cellsOf(f.objects, id, map) or {})[cell] == true,
-					why = "the database places it here",
+			if confirmable(info) then
+				local line, said = node(id, info)
+				add(cell, { kind = "object", object = id, source = "database", placed = "spawn", blocks = not line,
+					gather = line, done = (cellsOf(f.objects, id, map) or {})[cell] == true,
+					why = said .. "the database places it here",
 					finish = "open one from this cell (a loot, gossip or quest window), or see its vignette here" })
 			end
 		end
@@ -247,9 +265,10 @@ function T.Map(f, map, spawns, known, who)
 	for id, maps in pairs(f.objects) do
 		for cell in pairs(maps[map] or {}) do
 			local info = objectsHere[cell] and objectsHere[cell][id] and objectOf(id)
-			if not (info and (info.treasure or info.loot or info.quest)) then
-				add(cell, { kind = "object", object = id, source = "harvest", placed = "opened", blocks = true, done = true,
-					why = "opened from this cell", finish = "opened" })
+			if not confirmable(info) then
+				local line, said = node(id, objectOf(id))
+				add(cell, { kind = "object", object = id, source = "harvest", placed = "opened", blocks = not line,
+					gather = line, done = true, why = said .. "opened from this cell", finish = "opened" })
 			end
 		end
 	end

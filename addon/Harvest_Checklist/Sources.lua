@@ -1,7 +1,9 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
 -- here that names another addon. Today that is Polestar (an optional integration,
 -- integrations/Polestar.md): its database (Polestar.Codex: where creatures and objects stand,
--- their roles, the quests they give and take) and its walking maps (Polestar_NavEngine.Ground).
+-- their roles, the quests they give and take), its gathering nodes (Polestar.Gather: each herb,
+-- ore and fishing pool's object IDs and skill line, from the world database's spawns) and its
+-- walking maps (Polestar_NavEngine.Ground).
 -- Without it every function answers nothing, and the checklist runs on Harvest's own records:
 -- tasks of what Harvest saw, no cell called groundless. Delete the Polestar parts and the
 -- same holds.
@@ -15,7 +17,8 @@
 --                    takes one), service (any other role), faction ("A", "H", "AH" for both; nil for neither),
 --                    after (the quest after which it sells) }, or nil when the database lacks it
 --   S.Object(id)     { treasure, loot (it holds loot), quest (starts, takes or is an objective
---                    of one), mailbox }, or nil
+--                    of one), mailbox, gather (a gathering node's skill line: 182 Herbalism,
+--                    186 Mining, 356 Fishing) }, or nil
 --   S.Ground(inst, x, y)  the walking maps' tile holding world point x, y (x north, y west) of
 --                    instance map inst: s (C * C bytes, 1 for ground), x0, y0, cell size, C;
 --                    false for a tile with no data; nil when it cannot tell
@@ -103,11 +106,18 @@ local function pass(C)
 	end
 	C.Each("npc", creature)
 	C.Each("rare", creature)
+	local G = Polestar.Gather
+	if not (type(G) == "table" and G.KindOf and G.Kind) then G = nil end
+	local function gather(id)
+		local kind = G and G.KindOf(id)
+		kind = kind and G.Kind(kind)
+		return kind and kind.line
+	end
 	local function object(id)
 		local r = C.Object(id)
 		if r and r.spawns and #r.spawns > 0 then
 			objects[id] = { treasure = r.treasure or nil, loot = r.loot and #r.loot > 0 or nil,
-				quest = questObject[id], mailbox = r.mailbox }
+				quest = questObject[id], mailbox = r.mailbox, gather = gather(id) }
 			spawnsOf("object", id, r.spawns)
 		end
 		pace()
