@@ -174,6 +174,7 @@ fn main() {
             None => Err(io::Error::other("no controller chosen: pick it in the setup window")),
         },
         [command] if command == "reconnect" => voice::reconnect(Settings::load().get("mic")),
+        [command, mic] if command == "reconnect" => voice::reconnect(Some(mic.as_str())),
         // every link of the chain, checked: is it broken, and where
         [command, addons] if command == "doctor" => doctor::run(Path::new(addons)),
         [command] if command == "doctor" => match Settings::load().get("addons") {
