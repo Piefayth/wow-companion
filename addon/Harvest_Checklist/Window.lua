@@ -4,7 +4,8 @@
 -- (Blizzard_MapCanvasDetailLayer.lua, with the explored overlays of
 -- MapExplorationDataProvider.lua), the player's arrow on it, and over a map with a grid its
 -- cells: a complete one (every task on its list that blocks done, Tasks.lua) clear, one walked
--- with tasks still open under a thin veil, the unwalked under a fog, and a small mark on each
+-- with tasks still open under a thin veil, the unwalked under a fog, one that is no task (no
+-- ground or water, or unreachable: Checklist.lua) clear, and a small mark on each
 -- cell whose creatures or objects have open tasks. It opens on where the player stands, the
 -- cursor and the chosen cell the nearest unwalked. The map across the page's width, as large
 -- as its art's shape lets it; under it a band: the chosen cell's task list at the left (a
@@ -81,24 +82,34 @@ local function cell(map, col, row)
 	return { map = map, col = col, row = row, cell = row * C.Map(map).cols + col }
 end
 local function walked(e) return C.Seen(e.map)[e.cell] end
-local function groundless(e) return C.Off(e.map)[e.cell] end
--- a cell's state: "ground" (none), "complete" (every blocking task on its list done),
--- "walked" (walked, tasks still open: the ground's own or what stands there) or "unwalked";
--- for the map shown (opens is its)
+local function off(e) return C.Off(e.map)[e.cell] end
+-- a cell's state: "none" (no ground or water), "unreachable" (only ground no walk from where
+-- players are gets to), "complete" (every blocking task on its list done), "walked" (walked,
+-- tasks still open: the ground's own or what stands there) or "unwalked"; for the map shown
+-- (opens is its)
 local function state(e)
-	if groundless(e) then return "ground" end
+	if off(e) then return off(e) end
 	if C.Complete(e.map)[e.cell] and not opens[e.cell] then return "complete" end
 	if walked(e) then return "walked" end
 	return "unwalked"
 end
-local STATE_WORDS = { ground = "no ground", complete = "complete", walked = "walked, tasks open", unwalked = "not walked" }
--- "N complete of T, M tasks open", and whose tasks they are while no spawn database is read
--- (only what Harvest saw)
+local STATE_WORDS = { none = "no ground", unreachable = "unreachable", complete = "complete", walked = "walked, tasks open",
+	unwalked = "not walked" }
+-- the state's words, and what the walking maps say of the cell besides: water, levels
+local function stateWords(e)
+	local w = STATE_WORDS[state(e)]
+	if C.Swim(e.map)[e.cell] then w = w .. ", water" end
+	if C.Levels(e.map)[e.cell] then w = w .. ", levels unknown" end
+	return w
+end
+-- "N complete of T, S of W in water, M tasks open", and whose tasks they are while no spawn
+-- database is read (only what Harvest saw)
 local SOURCES = { absent = ", seen only", unread = ", seen only", waiting = ", reading spawns", reading = ", reading spawns" }
 local function counts(map)
 	local c = C.TaskCounts(map)
 	if not c then return "" end
-	return ("%d complete of %d, %d tasks open%s"):format(c.complete, c.total, c.open, SOURCES[c.sources] or "")
+	local water = c.water > 0 and (", %d of %d in water"):format(c.swum, c.water) or ""
+	return ("%d complete of %d%s, %d tasks open%s"):format(c.complete, c.total, water, c.open, SOURCES[c.sources] or "")
 end
 
 -- yards and the compass from the player to cell e, when they stand on its map
@@ -366,7 +377,7 @@ local function drawUnder()
 		local e = cell(view, cellAt(cursor.x, cursor.y))
 		local x, y = spot(e)
 		local where = away(e)
-		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, STATE_WORDS[state(e)], where and ("   " .. where) or ""))
+		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, stateWords(e), where and ("   " .. where) or ""))
 		return
 	end
 	local child = childAt(cursor.x, cursor.y)
@@ -411,7 +422,10 @@ local function drawHeading()
 	end
 end
 
-local NO_GROUND = "The walking map has no ground here to stand on (water, walls, slopes too steep to climb): not a task, and not counted."
+local OFF_NOTES = {
+	none = "The walking map has no ground or water here (walls, slopes too steep to climb, the sea the game tires you in): not a task, and not counted.",
+	unreachable = "No walk from where players are reaches the ground here (the walking map's ways from flight masters, inns, boats and the path you walked): not a task, and not counted.",
+}
 local NO_AIM = "An arrow addon or WoW Companion: Pins would point the way here."
 local RECORD_OFF = "Harvest's Record is off (Options > AddOns > Harvest): what is walked now counts until the next reload only."
 
@@ -585,7 +599,8 @@ drawDetail = function()
 	detail:ShowHead(true)
 	local now = state(e)
 	local x, y = spot(e)
-	detail.title:SetText(({ ground = "No ground", complete = "Complete", walked = "Tasks open", unwalked = "Walk here" })[now])
+	detail.title:SetText(({ none = "No ground", unreachable = "Unreachable", complete = "Complete", walked = "Tasks open",
+		unwalked = "Walk here" })[now])
 	if onRow then
 		detail.state:SetText(S.GREY .. (onRow.why or "") .. "|r")
 	else
@@ -601,8 +616,8 @@ drawDetail = function()
 		detail.state:SetText(("%s   %s%.1f, %.1f   %d of %d done%s|r%s"):format(away(e) or "You are not on this map.", S.GREY, x, y,
 			done, all, aimedAt(e) and ", aimed at" or "", more))
 	end
-	if now == "ground" and #tasks == 0 then
-		detail.note:SetText(NO_GROUND)
+	if OFF_NOTES[now] and #tasks == 0 then
+		detail.note:SetText(OFF_NOTES[now])
 	else
 		hint:SetShown(not aimLabel())
 	end
@@ -1167,7 +1182,7 @@ local function wirePage(p)
 		spotCentre = true,
 		move = padMove,
 		square = function() if chosen and chosen.map == view then aim(chosen) drawDetail() end end,
-		squareLabel = function() return grid and chosen and chosen.map == view and not groundless(chosen) and aimLabel() or nil end,
+		squareLabel = function() return grid and chosen and chosen.map == view and not off(chosen) and aimLabel() or nil end,
 		menu = menu,
 		first = function() return map end,
 		-- R3 enters the zoom mode and leaves it; circle leaves it too (zoomTo sets pad.circle)

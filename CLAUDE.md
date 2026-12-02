@@ -362,8 +362,11 @@ extras a player may use, never required (the player, 2026-11-11).
     and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
     and the path live through `Harvest.On`; no saved table; a seen cell complete when walked with
     friendly and enemy nameplates on and reaching it (each chunk's session header), else visited,
-    shown under a thinner veil than the unwalked fog; cells with no walkable ground are no task,
-    `C.Walk`), `Records.lua` (the journal's lines read back as the records `Harvest.On` hands over:
+    shown under a thinner veil than the unwalked fog; `C.Walk` reads Polestar's walking maps: cells with no
+    ground or water (fatigue sea included) and cells whose ground no walk from Polestar's fixed places or the
+    walked path reaches ("unreachable") are no task, water-only cells are tasks counted apart ("in water"),
+    and a cell whose levels lie more than RADIUS apart is never complete ("levels unknown": the path has no
+    height)), `Records.lua` (the journal's lines read back as the records `Harvest.On` hands over:
     one path for both, `C.OnRecord`), `TaskRules.lua` (pure: each cell's task list, plan.md 6.1:
     visit, object, sample; done only by Harvest's records; a gathering node never blocks) and `Tasks.lua`
     (`C.CellTasks(map, cell)`, `C.TaskCounts(map)`; not yet shown by the window), `Window.lua`.

@@ -55,8 +55,11 @@ end
 -- the game gives). A cell is complete once a point saw it while friendly and enemy plates
 -- both showed and reached all of it: every creature in it got a plate. Otherwise it is
 -- visited, missing what those settings lacked: FRIENDLY (friendly NPCs' plates off),
--- ENEMIES (enemies' off), FAR (the plates' distance short of it); added, 0 for none.
-G.FRIENDLY, G.ENEMIES, G.FAR = 1, 2, 4
+-- ENEMIES (enemies' off), FAR (the plates' distance short of it); added, 0 for none. LEVELS,
+-- which no walk can supply: its ground lies on levels further apart than RADIUS (a bridge
+-- over a road, a town on a mesa), the path has no height (UnitPosition gives none on
+-- Forever), and a plate's distance counts height (the levels set by Checklist.lua).
+G.FRIENDLY, G.ENEMIES, G.FAR, G.LEVELS = 1, 2, 4, 8
 function G.Plates(header)
 	header = header or {}
 	return { friendly = header.nameplateShowFriendlyNpcs == "1", enemies = header.nameplateShowEnemies == "1",
@@ -77,7 +80,7 @@ end
 -- what every one of two visits lacked: the parts of missing a and b both hold
 function G.Both(a, b)
 	local out, part = 0, 1
-	for _ = 1, 3 do
+	for _ = 1, 4 do
 		if a % (2 * part) >= part and b % (2 * part) >= part then out = out + part end
 		part = part * 2
 	end
@@ -120,29 +123,47 @@ function G.Tiles(m, top, left, fn)
 	end
 end
 
--- into[cell] = true for each cell of map m (its top left at world top, left) that ground of
--- one tile lies in: s its C * C cells of cs yards, a byte each, 1 for ground, cell i along x
--- and j along y from the tile's corner x0, y0 at byte i * C + j + 1. A cell any part of a
--- ground cell overlaps holds ground.
-function G.Ground(m, top, left, s, x0, y0, cs, C, into)
+-- What one tile of the walking maps holds in map m's cells (its top left at world top, left):
+-- s its C * C cells of cs yards, a byte each (Sources.Ground: 1 ground, 2 water swum, 3 none a
+-- walk from where players are gets to), cell i along x and j along y from the tile's corner x0,
+-- y0 at byte i * C + j + 1, and spread a byte each, the yards between its highest and lowest
+-- surface. into.ground[cell], into.water[cell], into.missed[cell] = true for each cell of m a
+-- tile cell of value 1, 2 or 3 overlaps, and into.levels[cell] = true for each one a ground or
+-- water cell whose surfaces lie more than level yards apart overlaps.
+local VALUES = "[\1\2\3]"
+function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into)
 	local rows, cols = {}, {}
 	for k = 0, C - 1 do
 		local v1, u1 = top - x0 - k * cs, left - y0 - k * cs
 		rows[2 * k + 1], rows[2 * k + 2] = span(v1 - cs, v1, m.h)
 		cols[2 * k + 1], cols[2 * k + 2] = span(u1 - cs, u1, m.w)
 	end
-	local p = s:find("\1", 1, true)
+	local p = s:find(VALUES)
 	while p do
 		local i = math.floor((p - 1) / C)
 		local j = p - 1 - i * C
 		local r0, c0 = rows[2 * i + 1], cols[2 * j + 1]
 		if r0 and c0 then
+			local v = s:byte(p)
+			local set = v == 1 and into.ground or v == 2 and into.water or into.missed
+			local high = v ~= 3 and spread:byte(p) > level
 			for row = r0, rows[2 * i + 2] do
-				for col = c0, cols[2 * j + 2] do into[row * m.cols + col] = true end
+				for col = c0, cols[2 * j + 2] do
+					set[row * m.cols + col] = true
+					if high then into.levels[row * m.cols + col] = true end
+				end
 			end
 		end
-		p = s:find("\1", p + 1, true)
+		p = s:find(VALUES, p + 1)
 	end
+end
+-- what cell is by what the tiles put in it (G.Ground's into): "ground" (any), else "water"
+-- (swum), else "unreachable" (surfaces, none a walk gets to), else "none"
+function G.Kind(into, cell)
+	if into.ground[cell] then return "ground" end
+	if into.water[cell] then return "water" end
+	if into.missed[cell] then return "unreachable" end
+	return "none"
 end
 
 -- fn(first, last) for each run of cells along row of map m not in set (in it, when
