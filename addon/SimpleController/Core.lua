@@ -205,7 +205,7 @@ events:SetScript("OnEvent", function(_, event)
 		-- once a UI session, at a login or a reload alike
 		events:UnregisterEvent("PLAYER_ENTERING_WORLD")
 		if not SC.Needed() then
-			return SC.Say("Simple Controller does nothing on its own: the suite's other addons (Bars, Wheels, Bags, Keyboard) use it.")
+			return SC.Say("Simple Controller does nothing on its own: the suite's other addons (Bars, Wheels, Bags, Keyboard, Interact) use it.")
 		end
 		-- the editor's copies made under the loading screen: made at its first opening,
 		-- they cost a frame you could feel

@@ -1,5 +1,5 @@
--- Combat interact: one press of a key
--- loots the nearest corpse, else interacts with the nearest thing, in combat too.
+-- Simple Controller: Interact. One press of a key loots the nearest corpse, else
+-- interacts with the nearest thing, in combat too.
 --
 -- Why it needs a trick: Blizzard's gamepad code turns soft interact off while
 -- the target is attackable in combat (Blizzard_GamepadTargeting/TargetLogic.lua,
@@ -20,14 +20,11 @@
 -- A secure button acts on one edge only (SecureTemplates.lua), so a wrapper
 -- picks each edge's macro, and remembers whether the down edge left the enemy.
 --
--- The key is an addon keybinding (Bindings.xml, "Combat loot"): the binding
--- clicks the secure button below. It is set on our settings page by pressing
--- (the row at the end, WC.SettingsPage.BindingRow), or in WoW's own
--- Keybindings screen.
-WC.Saved("WowCompanion_Interact", "WowCompanionInteractDB")
+-- The key is an addon keybinding (Bindings.xml, "Combat loot", in Keybindings >
+-- Simple Controller): the binding clicks the secure button below.
 do
 	local function say(text)
-		WC.Say("combat interact: " .. text)
+		SimpleController.Say(text, "Interact")
 	end
 
 	local tap = _G["WCCombatInteractTap"] or CreateFrame("Button", "WCCombatInteractTap", UIParent, "SecureActionButtonTemplate")
@@ -40,10 +37,10 @@ do
 		end)
 		return ok and name or nil
 	end
+	-- out of a fight: secure attributes cannot change in one
 	local function setup()
-		if InCombatLockdown() then return false end
 		local name = interactButtonName()
-		if not name then say("Blizzard's gamepad interact button was not found (is the gamepad UI on?)") return true end
+		if not name then return say("Blizzard's gamepad interact button was not found (is the gamepad UI on?)") end
 		local press, release = "/click " .. name .. " LeftButton true", "/click " .. name .. " LeftButton false"
 		for edge, text in pairs({
 			leave = "/target player\n" .. press,
@@ -67,19 +64,10 @@ do
 				return edge
 			]])
 		end
-		return true
 	end
 	_G["BINDING_NAME_CLICK WCCombatInteractTap:LeftButton"] = "Combat loot (loot or interact, in combat too)"
 
 	local login = CreateFrame("Frame")
 	login:RegisterEvent("PLAYER_LOGIN")
-	login:SetScript("OnEvent", function()
-		if not setup() then WC.AfterCombat(setup) end
-	end)
+	login:SetScript("OnEvent", function() SimpleController.AfterCombat(setup) end)
 end
-
--- its button, set on our settings page by pressing
-WC.SettingsPage.BindingRow({
-	action = "CLICK WCCombatInteractTap:LeftButton", section = "Combat loot", order = 60,
-	label = "Loot button", what = "Loots the nearest corpse, else interacts, in combat too.",
-})

@@ -223,6 +223,9 @@ extras a player may use, never required (the player, 2026-11-11).
     protected frame inside Blizzard's chat frame, to bind it securely, broke the chat's layout).
     `GearSets.lua`: the character sheet's gear set list anchored in its pane (Blizzard's
     controller layout pins it to `CharacterFrame.InsetRight`, which Forever lacks: 0 wide).
+  - `SimpleController_Interact`, an addon of the suite (needs the core, for its notices and
+    fight waits): one key, bound in Keybindings > Simple Controller, loots the nearest corpse
+    or interacts, in combat too.
   - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
     scored, its bests in `SimpleControllerSpinDB`.
   - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
@@ -274,7 +277,6 @@ extras a player may use, never required (the player, 2026-11-11).
     `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
     `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
     `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
-    `WowCompanion_Interact` (combat loot, an addon keybinding),
     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel
