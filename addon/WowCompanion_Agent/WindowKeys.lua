@@ -281,8 +281,7 @@ keys:SetScript("OnEvent", function(_, event)
 end)
 
 -- The page's button: square's action as a button at the bottom left of the
--- page's details (pad.spot), where the Loot tab first had its own (the player,
--- 2026-12-02: the best place for a page's buttons), clicked with the mouse and
+-- page's details (pad.spot), clicked with the mouse and
 -- wearing the square glyph with the controller, whose square presses it through
 -- its binding. Protected, so a page whose action is a protected press
 -- (pad.squareButton) has it clicked; a page's own action runs after the click.

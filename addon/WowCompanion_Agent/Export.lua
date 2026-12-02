@@ -47,16 +47,14 @@ end
 
 -- The context export: what the agent
 -- reads after every reload, written into SavedVariables at logout, and the form
--- notes it rests on. It reads Chords and Companion through their named
+-- notes it rests on (WowCompanionAgentDB.spellForms, per character by GUID). It reads Chords and Companion through their named
 -- functions; Agent.lua calls WC.Export.Context() / WC.Export.NoteForms().
 -- An addon that needs the Agent adds its own section with
 -- WC.Export.Section(name, fn(line)), written after the Agent's, in the order added.
 
 local chords = WC.Chords
 local LAST_ACTION_SLOT = chords.LAST_ACTION_SLOT
-local PAD_WORDS = chords.PAD_WORDS
 local actionFrames = chords.actionFrames
-local barLabel = chords.barLabel
 local barModifier = chords.barModifier
 local bookEntries = chords.bookEntries
 local chordFor = chords.chordFor
@@ -71,7 +69,9 @@ local function noteForms()
 		return
 	end
 	WowCompanionAgentDB.spellForms = WowCompanionAgentDB.spellForms or {}
-	local store = WowCompanionAgentDB.spellForms
+	local guid = UnitGUID("player")
+	WowCompanionAgentDB.spellForms[guid] = WowCompanionAgentDB.spellForms[guid] or {}
+	local store = WowCompanionAgentDB.spellForms[guid]
 	local form = tostring(GetShapeshiftForm and GetShapeshiftForm() or 0)
 	for _, entry in ipairs(bookEntries()) do
 		local key = tostring(entry.id)
@@ -101,7 +101,7 @@ end
 
 local function reachLines(line, frames)
 	WC.Safely("noting forms", noteForms)
-	local store = WowCompanionAgentDB.spellForms or {}
+	local store = WowCompanionAgentDB.spellForms and WowCompanionAgentDB.spellForms[UnitGUID("player")] or {}
 	local where = {}
 	local function reach(name, place)
 		if type(name) == "string" and name ~= "" then
@@ -139,15 +139,14 @@ local function reachLines(line, frames)
 				local held = spellName(id)
 				reach(held, place)
 				-- a slot holding the base spell fires its form's version too. The slot
-				-- reports whichever version the current form shows, so "Feral Charge"
-				-- (1238122) in caster is "Feral Charge (Cat)" (414924) in cat: match on
-				-- the shared base spell, or on the name with a "(Form)" suffix
+				-- reports whichever version the current form shows: match on the
+				-- shared base spell, or on the name with a "(Form)" suffix
 				local function baseOf(spell)
 					local ok, base = pcall(C_SpellBook.FindBaseSpellByID, spell)
 					return ok and base or spell
 				end
 				local heldBase = C_SpellBook and C_SpellBook.FindBaseSpellByID and baseOf(id) or id
-				-- in cat the slot reads "Feral Charge (Cat)"; its bear twin shares the stem
+				-- "Name (Form)" in one form shares its stem with the other forms' twins
 				local stem = held and held:gsub("%s*%b()$", "")
 				local prefix = stem and (stem:lower() .. " (")
 				for key, known in pairs(store) do
@@ -489,54 +488,25 @@ local function exportContext()
 			line(#open > 0 and table.concat(open, ", ") or "none")
 
 			heading("controller")
-			line("-- the chord for each bar. Buttons 1-4 are the d-pad left, up, right, down;")
-			line("-- 5-8 the face buttons square, triangle, circle, cross (from each button's")
-			line("-- icon). The modifier is learned by watching which triggers are held when a")
-			line("-- button fires; '?' means not seen yet, and is not to be guessed")
-			for _, bar in ipairs(WC.GamepadBars) do
-				local name = barLabel(bar.frame .. "ActionButton1"):gsub(" 1$", "")
-				local modifier, presses = barModifier(name)
-				line(("%s: %s"):format(name, modifier and ("%s (seen %d times)"):format(modifier, presses) or "?"))
+			line("-- the chord for each bar, fixed by the game. Buttons 1-4 are the d-pad left,")
+			line("-- up, right, down; 5-8 the face buttons square, triangle, circle, cross")
+			line("-- (X, Y, B, A on an Xbox pad)")
+			for _, bar in ipairs(chords.BARS) do
+				if bar.name ~= "StanceBar" then
+					line(("%s: %s"):format(bar.name, bar.held == "" and "no modifier" or bar.held))
+				end
 			end
-			-- Measured: the frames named StanceBar are not
-			-- a bar of their own. They are the in-form page of whichever bar the
-			-- GamepadStanceBarOverride setting names (here the R2 bar), which is why they
-			-- learn the same chord.
+			local stands, page = chords.formOf()
+			line(("StanceBar: %s (GamepadStanceBarOverride %s)"):format(stands
+				and ("the in-form page of %s%s, so %s in a form or stance"):format(stands,
+					page > 1 and (" page " .. page) or "", barModifier(stands) == "" and "no modifier" or barModifier(stands))
+				or "stands in for no bar", tostring(C_CVar.GetCVar("GamepadStanceBarOverride"))))
 			local formNames = shapeshiftForms()
-			local byModifier = {}
-			for _, bar in ipairs(WC.GamepadBars) do
-				local name = barLabel(bar.frame .. "ActionButton1"):gsub(" 1$", "")
-				local modifier = barModifier(name)
-				if modifier then
-					byModifier[modifier] = byModifier[modifier] or {}
-					table.insert(byModifier[modifier], name)
-				end
-			end
-			for modifier, names in pairs(byModifier) do
-				if #names > 1 then
-					line(("-- %s is shared by %s: StanceBar is that bar's page while in a form or stance"
-						.. "%s; out of it it is the other"):format(modifier, table.concat(names, " and "),
-						#formNames > 0 and (" (" .. table.concat(formNames, ", ") .. ")") or ""))
-				end
-			end
 			if #formNames > 0 then
 				local form = GetShapeshiftForm and GetShapeshiftForm() or 0
 				line(("forms/stances: %s; at export: %s"):format(table.concat(formNames, ", "),
 					form == 0 and "none" or (formNames[form] or tostring(form))))
-				line(("GamepadStanceBarOverride: %s (the setting that picks which bar shows form actions)")
-					:format(tostring(C_CVar.GetCVar("GamepadStanceBarOverride"))))
 				line("-- changing form or stance: where the player does it is in their profile, never assumed")
-			end
-			local stats = WowCompanionAgentDB.chordStats
-			if stats then
-				line(("-- %d d-pad/face presses watched, %d lit a bar button"):format(stats.presses, stats.lit))
-			end
-			local misses = WowCompanionAgentDB.chordMisses
-			if misses and #misses > 0 then
-				line("-- presses that lit none of these bars, newest last:")
-				for _, miss in ipairs(misses) do
-					line("--   " .. (miss:gsub("PAD%u+", function(name) return PAD_WORDS[name] or name end)))
-				end
 			end
 		else
 			line("-- HasAction/GetActionInfo unavailable")

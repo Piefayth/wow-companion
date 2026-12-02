@@ -3,7 +3,7 @@
 -- first; fn returns true when the tap was its): the Agent closes its open
 -- window (10), the Agent opens its window (30). With no answer the settings window opens or
 -- closes. The talk button's tap is this button (Link); there is no WoW binding of it
--- (the player, 2026-12-01: one in Key Bindings did nothing with the companion running).
+-- (one in Key Bindings did nothing with the companion running).
 
 WC.Tap = {}
 local answers = {}

@@ -8,28 +8,10 @@
 
 -- While the window has the controller's focus, L3 and R3 zoom the map out and
 -- in, a step at the press and on while held (its own mouse wheel, on its map's
--- one frame that both drags and wheels); Square fits the map to the window; and
--- the right stick moves the map while a shoulder is held: L1 pans, R1 turns and
--- tilts the 3D view. Unheld, the sticks walk and look as ever. The view is
--- DungeonNavView, which our copy of DungeonNav adds (player/tools/patch_dungeonnav.py).
+-- one frame that both drags and wheels).
 local ZOOM_HELD = 0.15 -- seconds between steps while held
-local PAN, TURN, TILT = 700, 1.6, 0.9 -- a full push's pixels, radians, tilt, a second
-local DEAD = 0.15
 local keys = CreateFrame("Frame")
-local bound, zooming, wait, holding
-
-local function rightStick()
-	local ok, state = pcall(C_GamePad.GetDeviceMappedState, C_GamePad.GetActiveDeviceID())
-	local stick = ok and state and state.sticks and state.sticks[2]
-	if stick and stick.x and stick.y then return stick.x, stick.y end
-	return 0, 0
-end
-
--- the camera stick is the map's while a shoulder is held (Simple Controller
--- Wheels' taking of it, which leaves the walking stick alone)
-local function takeCamera(on)
-	if SimpleControllerRing then SimpleControllerRing.Take(keys, on) end
-end
+local bound, zooming, wait
 
 local function mapOf(frame)
 	for _, child in ipairs({ frame:GetChildren() }) do
@@ -71,34 +53,14 @@ local function hook(frame)
 	end
 	zoomKey("WCDungeonNavZoomOut", -1)
 	zoomKey("WCDungeonNavZoomIn", 1)
-	local function holdKey(name, what)
-		local b = CreateFrame("Button", name, UIParent)
-		b:RegisterForClicks("AnyDown", "AnyUp")
-		b:SetScript("OnClick", function(_, _, down)
-			holding = down and what or nil
-			takeCamera(holding ~= nil)
-		end)
-	end
-	holdKey("WCDungeonNavPan", "pan")
-	holdKey("WCDungeonNavTurn", "turn")
-	local fit = CreateFrame("Button", "WCDungeonNavFit", UIParent)
-	fit:RegisterForClicks("AnyDown")
-	fit:SetScript("OnClick", function() if DungeonNavView then DungeonNavView.Fit() end end)
 
 	local function bind(want)
 		if want == bound then return end
-		bound, zooming, holding = want, nil, nil
-		takeCamera(false)
+		bound, zooming = want, nil
 		ClearOverrideBindings(keys)
 		if not want then return end
 		SetOverrideBindingClick(keys, true, "PADLSTICK", "WCDungeonNavZoomOut")
 		SetOverrideBindingClick(keys, true, "PADRSTICK", "WCDungeonNavZoomIn")
-		SetOverrideBindingClick(keys, true, "PAD3", "WCDungeonNavFit")
-		-- L1 is the game's emulated Ctrl, so its press may arrive under either name
-		SetOverrideBindingClick(keys, true, "PADLSHOULDER", "WCDungeonNavPan")
-		SetOverrideBindingClick(keys, true, "CTRL-PADLSHOULDER", "WCDungeonNavPan")
-		SetOverrideBindingClick(keys, true, "PADRSHOULDER", "WCDungeonNavTurn")
-		SetOverrideBindingClick(keys, true, "CTRL-PADRSHOULDER", "WCDungeonNavTurn")
 	end
 	keys:SetScript("OnUpdate", function(_, dt)
 		if InCombatLockdown() then return end
@@ -108,17 +70,6 @@ local function hook(frame)
 			if wait <= 0 then
 				wait = ZOOM_HELD
 				zoom(zooming)
-			end
-		end
-		if holding and DungeonNavView then
-			local x, y = rightStick()
-			if x * x + y * y > DEAD * DEAD then
-				if holding == "pan" then
-					-- the stick points where to look: the map moves the other way
-					DungeonNavView.Pan(-x * PAN * dt, y * PAN * dt)
-				else
-					DungeonNavView.Turn(x * TURN * dt, -y * TILT * dt)
-				end
 			end
 		end
 	end)

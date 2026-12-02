@@ -1,5 +1,4 @@
--- The scroll bar of our windows, the chat's and the settings page's (the
--- player's pick, 2026-11-12): a groove carved in
+-- The scroll bar of our windows, the chat's and the settings page's: a groove carved in
 -- the stone between two bark borders, the fleur-de-lis arrows in bark over its
 -- ends, a heartwood thumb riding in it, and each divider between turns joining
 -- its left border. The turns' stone runs on behind it to the well's edge.

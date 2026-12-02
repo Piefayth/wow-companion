@@ -7,7 +7,7 @@
 -- open it has the pad (WC.ConvMenu.Open()). With the keyboard and mouse it has
 -- no legend: a click picks a row, Close (the last row) or a right click closes it.
 
--- A drawer of the window (the player, 2026-11-12/13): it slides out of the
+-- A drawer of the window: it slides out of the
 -- window's right side, level with its row, and has its own rim on its three
 -- outer sides, the window rim's own profile (tools/make_frame_art.py,
 -- drawer(), Drawer-*): its top and bottom rims bend up and down into the

@@ -47,8 +47,7 @@ page:Hide()
 -- Three wells (WC.Style.Well), as the Chat tab is made of wells: the section
 -- names down the left on the dark stone, the settings on the light stone, the
 -- focused row's note under them on the dark (its name in gold), so the note
--- has a place of its own (the player's pick from the Settings looks sheet,
--- 2026-11-12). Out to the page well's floor; fixed while the rows scroll.
+-- has a place of its own. Out to the page well's floor; fixed while the rows scroll.
 local FOOT, SEAM = 58, WC.Style.SEAM
 local BX, BY = WC.Style.BLEED_X, WC.Style.BLEED_Y
 local band = CreateFrame("Frame", nil, page)
@@ -124,8 +123,7 @@ scroll:SetScript("OnMouseWheel", function(self, delta)
 	self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * ROW_H)))
 end)
 -- the section names scroll with the rows but down the whole names well, past
--- the note's seam where the rows stop (the player, 2026-11-13: cut off at the
--- footer was wrong): their own clip, following the scroll child
+-- the note's seam where the rows stop: their own clip, following the scroll child
 local namesClip = CreateFrame("Frame", nil, page)
 namesClip:SetClipsChildren(true)
 namesClip:SetPoint("TOPLEFT", -BX, 0)

@@ -10,9 +10,6 @@
 -- the chosen tab's glow (Focus-Tab): the line runs along the rim, round the
 -- chosen tab joined to it and back down as one outline. The glow lies a level
 -- under the tabs (Window.lua), so the idle plaques stand in front of it.
--- Its style is the player's pick while they choose one (make_focus_art.py's
--- STYLES): a letter in WowCompanionAgentDB.focusGlow, "" for the first,
--- switched live by WC.FocusArt.Style.
 --
 -- The pointer is SmartNavigation's one shared texture. Its art (not Lua
 -- state) is swapped while it points into our window and put back as it was
@@ -33,18 +30,10 @@ local M, OUT = MARGIN / UNIT, INSET / UNIT -- 18 and 12 units
 local TAB_W, TAB_H, TAB_LEFT, TAB_UP = 96, 48, 8, 12
 
 local tabGlow -- the chosen tab's glow, once the window is dressed
-local dressed = {} -- every glow texture, with its art's stem, for Style
-
--- a glow stem's art in the picked style
-local function styled(stem)
-	local pick = WowCompanionAgentDB and WowCompanionAgentDB.focusGlow or ""
-	return ART:format(pick ~= "" and (stem .. "-" .. pick) or stem)
-end
 
 local function texture(holder, stem)
 	local t = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
-	t:SetTexture(styled(stem))
-	dressed[#dressed + 1] = { t = t, stem = stem }
+	t:SetTexture(ART:format(stem))
 	return t
 end
 
@@ -158,9 +147,4 @@ WC.FocusArt = {
 	Dress = glow,
 	-- WindowKeys.lua, as the keys it holds change
 	Sync = function() WC.Safely("focus art", sync) end,
-	-- "A".."E" (and D's round, "D1".."D7"), or "" for the first glow; the window's glow changes at once
-	Style = function(pick)
-		WowCompanionAgentDB.focusGlow = pick or ""
-		for _, d in ipairs(dressed) do d.t:SetTexture(styled(d.stem)) end
-	end,
 }

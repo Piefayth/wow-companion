@@ -1,11 +1,8 @@
 -- WowCompanion_Link: the pad as the client maps it, and which conversation the
 -- buttons held pick (a chord's buttons may be keys and mouse buttons too).
 --   WC.Pad.State() -> modifiers (sorted names), bases ({ [PADDUP] = true, ... }) | nil
---   WC.Pad.Down()  -> every button down now, by WoW name: { PADSOCIAL = true, LSHIFT = true, ... }
 --   WC.Pad.Chord(key) -> the button names of a companion key ("talk", "l1", ...;
 --                     "" is Main's, the talk button), none until it has reported
---   WC.Pad.ChordDown(key) -> that whole chord is held
---   WC.Pad.Held()  -> the conversations whose whole chord is held: { l1 = true, ... }
 --   WowCompanion_PadSlot() -> the conversation the buttons held now pick
 --   WC.Pad.Latch() -> a pick followed through one hold: l:Update() each frame,
 --                     l.slot the conversation
@@ -112,14 +109,6 @@ local function best(set, all, button)
 	return pick
 end
 
-local function held()
-	local out, set, all = {}, down(), chords()
-	for key, chord in pairs(all) do
-		if whole(chord, set) then out[key] = true end
-	end
-	return out
-end
-
 function WowCompanion_PadSlot()
 	return best(down(), chords()) or ""
 end
@@ -139,13 +128,7 @@ end
 
 WC.Pad = {
 	State = padState,
-	Down = down,
 	Chord = chordOf,
-	ChordDown = function(key)
-		local names = chordOf(key)
-		return names[1] ~= nil and whole(names, down())
-	end,
-	Held = held,
 	Latch = function()
 		local now = down()
 		return setmetatable({ down = now, slot = best(now, chords()) or "" }, Latch)

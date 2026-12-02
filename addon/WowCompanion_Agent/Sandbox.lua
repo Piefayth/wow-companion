@@ -68,14 +68,14 @@ end
 --    player, spend gold, leave groups. Those names are refused in the environment
 --    the code runs in. This is a guard against mistakes, not an adversary: Lua has
 --    ways around an environment, and getfenv/loadstring, the obvious ones, are shut.
---  * Taint and crashes. Every run is followed by the taint scan above, so code
---    that would break A and B says so by name, and nothing runs in combat. A
---    C-level crash cannot be caught.
+--  * Taint and crashes. Nothing runs in combat, and an action Blizzard refuses is
+--    recorded with its stack (the blocked-action record above). A C-level crash
+--    cannot be caught.
 --
 -- Code arrives two ways: `lua` runs once and reports what it printed and returned;
--- `module` is also stored in SavedVariables and run again at every login, which is
--- as close to the agent writing its own addon as the client allows without a
--- restart (new addon folders are only seen at launch).
+-- `module` is also written as a file (modules/, src/modules.rs) and run again at
+-- every login, which is as close to the agent writing its own addon as the client
+-- allows without a restart (new addon folders are only seen at launch).
 
 local REFUSED = {
 	DeleteCursorItem = true, SendChatMessage = true, BNSendWhisper = true,
@@ -283,11 +283,9 @@ function handlers.module(inbox)
 	return runMeasured("module " .. name, inbox.code or "")
 end
 
--- at PLAYER_LOGIN: every stored module, in name order so the order is stable; each
--- was scanned when it was first written, so none is scanned again. Agent code
+-- at PLAYER_LOGIN: every module, in name order so the order is stable. Agent code
 -- never runs in a fight, so a login already locked runs them when it ends.
 local function loadModules()
-	WowCompanionAgentDB.modules = nil -- the old saved copies, which outlived their files
 	if InCombatLockdown() then return WC.AfterCombat(loadModules) end
 	local all = effectiveModules()
 	local names = {}

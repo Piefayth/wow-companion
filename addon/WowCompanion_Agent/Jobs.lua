@@ -69,7 +69,6 @@ WC.Jobs = WC.Jobs or {}
 local ICONS = { cancel = "common-icon-redx", now = "common-icon-forwardarrow" }
 local function icon(parent, kind, tip, onClick)
 	local b = WC.ChildFrame("Button", parent, true) -- ignored by the cursor (below)
-	b:SetSize(20, 20)
 	b:SetSize(16, 16)
 	b:SetNormalAtlas(ICONS[kind])
 	b:SetPushedAtlas(ICONS[kind])
@@ -92,8 +91,7 @@ end
 -- the command is drawn again every few seconds while the job has not ended
 -- (the strip can be missed; the PC takes repeats as one), and the job's end
 -- resolves it: cancelled, too late (answered), or failed. The message stays
--- as a tombstone
-local RETRY_EVERY, TRIES = 4, 3
+-- as a tombstone (JobsModel.lua keeps the tries)
 local GREY, GOOD, BAD = "|cff9d9d9d", "|cff7fd27f", "|cffff7777"
 local function transcriptNow()
 	local frame = WC.Companion.window()
@@ -117,7 +115,7 @@ local WORDS = {
 	["failed"] = BAD .. "failed|r", ["cancelling"] = GREY .. "cancelling...|r",
 	["not confirmed"] = BAD .. "cancel not confirmed|r", ["queued"] = GREY .. "queued|r",
 }
-local function statusOf(job, row)
+local function statusOf(job)
 	local word, grey = model:StatusOf(job)
 	return word and ("  " .. WORDS[word]) or nil, grey
 end
@@ -125,7 +123,7 @@ local function paint(job)
 	local transcript = transcriptNow()
 	local row = rowOf(job)
 	if not (transcript and row and WC.Transcript.markRow) then return end
-	local status, grey = statusOf(job, row)
+	local status, grey = statusOf(job)
 	if row.status ~= status or (grey and not row.greyed) then
 		row.greyed = row.greyed or grey
 		WC.Safely("a row's mark", WC.Transcript.markRow, transcript, row, status, grey)
@@ -512,7 +510,6 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		WC.Window.PageButton(window)
 		window.jobsLegend:SetText(table.concat(parts, "     "))
 		window.jobsLegend:SetShown(#parts > 0)
-		if window.jobsCancelPrompt then window.jobsCancelPrompt:Hide() window.jobsNowPrompt:Hide() end
 	end
 	-- what is bound follows what the legend shows; rebound only on a change
 	local want = not mouse and (menuOpen and "menu"
@@ -530,8 +527,8 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		bound = want
 	end
 end)
--- the bindings go before the lockdown takes them out of reach: L3 is the forms
--- wheel's in a fight
+-- the bindings go before the lockdown takes them out of reach: in a fight L3 is
+-- the player's own again
 keyOwner:RegisterEvent("PLAYER_REGEN_DISABLED")
 keyOwner:SetScript("OnEvent", function()
 	ClearOverrideBindings(keyOwner)

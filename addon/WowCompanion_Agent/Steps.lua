@@ -19,8 +19,7 @@ function handlers.macro(inbox)
 		return ("edited macro %s at %d"):format(inbox.name, index)
 	end
 	index = CreateMacro(inbox.name, inbox.icon or "INV_MISC_QUESTIONMARK", inbox.body, false)
-	-- deliberately not placed on a bar: PlaceAction taints the UI, so bar edits are
-	-- their own operation followed by a reload
+	-- not placed on a bar: that is a `bar` step's
 	return index and ("created macro %s at %d"):format(inbox.name, index) or "CreateMacro failed"
 end
 
