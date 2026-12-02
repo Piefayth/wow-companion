@@ -16,15 +16,17 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
   5. Runs (the fog) covers each unseen cell of a row's columns in view once, and no seen one
   7. Visit calls a seen cell complete exactly when friendly and enemy nameplates showed and
      reached all of it, else names each lack; Runs gives the runs inside a set too
-  6. Tiles covers every cell with the walking maps' tiles, and Ground calls a cell ground
-     exactly when a ground cell of a tile overlaps it
+  6. Tiles covers every cell with the walking maps' tiles, and Ground puts a cell in ground,
+     water or missed exactly when a tile cell of that value overlaps it, and in levels exactly
+     when a ground or water one whose surfaces lie more than the level apart does; Kind calls
+     a cell ground over water over unreachable over none
 For random records of what Harvest saw and a random database of spawns (or none):
   8. a cell's tasks are exactly those an independent statement of the rules gives (plan.md 6.1:
      visit vendors, trainers and quest givers, objects, sample; T4 the character's side,
      class and unlocked vendors), each done exactly when Harvest's records say, Sample, an
      unknown creature and a gathering node (the database's, or one Harvest saw gathered) never
      blocking, in T.ORDER; with no database every task is of what
-     Harvest saw, and Sources.lua with no Polestar answers nothing
+     Harvest saw, and Sources.lua with no Polestar answers nothing (no ground, no reach)
   9. T.Add says a change exactly when the facts changed, and the facts from the records as
      Harvest hands them over equal those from the same records written and read back
   10. no file of the addon but Sources.lua names Polestar
@@ -181,10 +183,11 @@ def main():
         for c, miss in visits.items():
             want_miss = (0 if plates.friendly else 1) + (0 if plates.enemies else 2) + (0 if c in near else 4)
             check(miss == want_miss, "run %d: cell %d missing %d, want %d (%s)" % (run, c, miss, want_miss, dict(plates)))
-        a, b = rnd.randrange(8), rnd.randrange(8)
+        a, b = rnd.randrange(16), rnd.randrange(16)
         check(G.Both(a, b) == (a & b), "run %d: Both(%d, %d)" % (run, a, b))
-        # 6: the walking maps' tiles cover every cell, and a cell holds ground exactly when a
-        # ground cell of a tile overlaps it (by a search of every ground cell)
+        # 6: the walking maps' tiles cover every cell, and a cell is in a value's set exactly when
+        # a tile cell of that value overlaps it, in levels exactly when a ground or water one
+        # spread more than the level does (by a search of every tile cell)
         T = G.TILE
         top, left = rnd.uniform(-9000, 9000), rnd.uniform(-9000, 9000)
         covered = set()
@@ -195,15 +198,18 @@ def main():
         cs = T / C
         tx, ty = rnd.choice(tiles)
         x0, y0 = tx - T / 2, ty - T / 2
-        cells_on = [rnd.random() < 0.3 for _ in range(C * C)]
-        s = "".join("\1" if on else "\0" for on in cells_on)
-        into = lua.table()
-        G.Ground(m, top, left, s, x0, y0, cs, C, into)
-        got_ground = {int(k) for k in into.keys()}
-        want_ground = set()
+        values = [rnd.choice([0, 0, 0, 1, 2, 3]) for _ in range(C * C)]
+        spreads = [rnd.choice([0, 10, 44, 45, 46, 120, 255]) for _ in range(C * C)]
+        level = 45
+        sets = ("ground", "water", "missed", "levels")
+        into = lua.table_from({k: lua.table() for k in sets})
+        G.Ground(m, top, left, bytes(values), x0, y0, cs, C, bytes(spreads), level, into)
+        got = {k: {int(c) for c in into[k].keys()} for k in sets}
+        want = {k: set() for k in sets}
         for i in range(C):
             for j in range(C):
-                if not cells_on[i * C + j]:
+                v = values[i * C + j]
+                if not v:
                     continue
                 v0, v1 = top - x0 - (i + 1) * cs, top - x0 - i * cs
                 u0, u1 = left - y0 - (j + 1) * cs, left - y0 - j * cs
@@ -212,8 +218,16 @@ def main():
                     for col in range(max(0, int(u0 // S) - 1), min(cols, int(u1 // S) + 2)):
                         bx0, by0, bx1, by1 = box(row * cols + col)
                         if bx0 < u1 and u0 < bx1 and by0 < v1 and v0 < by1:
-                            want_ground.add(row * cols + col)
-        check(got_ground == want_ground, "run %d: ground in %s, overlapped %s" % (run, sorted(got_ground - want_ground)[:5], sorted(want_ground - got_ground)[:5]))
+                            want[sets[v - 1]].add(row * cols + col)
+                            if v != 3 and spreads[i * C + j] > level:
+                                want["levels"].add(row * cols + col)
+        for k in sets:
+            check(got[k] == want[k], "run %d: %s in %s, overlapped %s" % (run, k, sorted(got[k] - want[k])[:5], sorted(want[k] - got[k])[:5]))
+        for c in range(cols * rows):
+            kind = G.Kind(into, c)
+            want_kind = ("ground" if c in want["ground"] else "water" if c in want["water"]
+                         else "unreachable" if c in want["missed"] else "none")
+            check(kind == want_kind, "run %d: cell %d is %s, want %s" % (run, c, kind, want_kind))
     for run in range(runs):
         if len(problems) > 10:
             break
@@ -222,7 +236,8 @@ def main():
     lua.execute("issecretvalue = nil Polestar = nil Polestar_NavEngine = nil")
     S = lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
     check(S.State() == "absent" and len(S.Spawns(1, 100, 100)) == 0 and S.Npc(1) is None and S.Object(1) is None
-          and not S.HasGround() and S.Ground(1, 0, 0) is None, "Sources answers without Polestar")
+          and not S.HasGround() and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None,
+          "Sources answers without Polestar")
     # 10: Polestar is named only by the adapter
     for path in glob.glob(os.path.join(ADDON, "*.lua")) + glob.glob(os.path.join(ADDON, "*.toc")):
         name = os.path.basename(path)

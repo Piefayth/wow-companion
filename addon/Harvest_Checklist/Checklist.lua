@@ -1,9 +1,10 @@
 -- The checklist's ground, all of it computed here: each map's grid from the game's own size
 -- of it, the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks: the
 -- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
--- complete or only visited by the nameplate settings of its session's header, and the
--- cells with no walkable ground from the walking maps Sources.lua gives, when it has any. Every
--- record, read back or live, goes on to C.OnRecord's takers (Tasks.lua). The checklist
+-- complete or only visited by the nameplate settings of its session's header, and what the
+-- walking maps Sources.lua gives (when it has any) say of each cell: ground, water swum, none,
+-- none a walk from where players are reaches, levels too far apart for a path with no height.
+-- Every record, read back or live, goes on to C.OnRecord's takers (Tasks.lua). The checklist
 -- keeps no table of its own.
 local C = HarvestChecklist
 local G = C.Grid
@@ -11,8 +12,11 @@ local G = C.Grid
 local seen = {}     -- uiMapID -> { [cell] = true }
 local complete = {} -- uiMapID -> { [cell] = true }: seen with every creature's plate showing (G.Visit)
 local visited = {}  -- uiMapID -> { [cell] = missing }: seen, not complete, with ground
-local off = {}      -- uiMapID -> { [cell] = true }: no walkable ground in it (C.Walk)
-local closed = {}   -- uiMapID -> the cells that are no task: seen, or with no ground
+local off = {}      -- uiMapID -> { [cell] = "none" | "unreachable" }: no task (C.Walk)
+local swim = {}     -- uiMapID -> { [cell] = true }: water swum and no ground (C.Walk)
+local levels = {}   -- uiMapID -> { [cell] = true }: levels further apart than RADIUS (C.Walk)
+local closed = {}   -- uiMapID -> the cells that are no task: seen, or off
+local points = {}   -- uiMapID -> { [cell] = { x, y } }: the first walked point in each cell (a reach's seeds)
 local listeners = {}
 
 -- fn() runs whenever a cell turns seen or a cell's tasks may have changed (C.Changed), and
@@ -60,11 +64,15 @@ local function see(map, x, y, plates)
 	if not m then return false end
 	seen[map], closed[map] = seen[map] or {}, closed[map] or {}
 	complete[map], visited[map] = complete[map] or {}, visited[map] or {}
-	local set, shut, full, part, groundless = seen[map], closed[map], complete[map], visited[map], off[map] or {}
+	local set, shut, full, part, none, high = seen[map], closed[map], complete[map], visited[map], off[map] or {}, levels[map] or {}
+	points[map] = points[map] or {}
+	local here = G.Cell(m, x * m.w / 1000, y * m.h / 1000)
+	if here and not points[map][here] then points[map][here] = { x = x, y = y } end
 	local changed = false
 	G.Visit(m, x, y, plates, function(cell, missing)
 		if not set[cell] then set[cell], shut[cell], changed = true, true, true end
-		if full[cell] or groundless[cell] then return end
+		if full[cell] or none[cell] then return end
+		if high[cell] and missing < G.LEVELS then missing = missing + G.LEVELS end
 		if missing == 0 then
 			full[cell], part[cell], changed = true, nil, true
 		else
@@ -138,40 +146,90 @@ function C.Read()
 end
 function C.Ready() return ready end
 
--- Walkable ground (Sources.Ground, walking maps: terrain, water, buildings, slopes too steep
--- to climb): map's cells with none read once a session, when first asked, tile by tile (a
--- decompress and a pass over a tile's 16,384 cells; a zone has 15 to 280 tiles), out of a
--- fight. A cell is called groundless only when every tile it lies in was read and none has
--- ground in it: where the walking maps cannot tell (not in memory, or not reaching
--- instances and other maps), cells stay tasks, and the map is read again when next asked.
--- Without walking maps, nothing is read and no cell is groundless.
-local reads = {}  -- uiMapID -> "reading", "done", or "partial" (some tiles unread)
-local jobs = {}   -- { map, m, inst, top, left, tiles, found, unknown, partial }, oldest first
+-- The walking maps (Sources.Ground: terrain, water, buildings, slopes too steep to climb, the
+-- sea the game tires you in left out), each map read once a session when first asked, after
+-- the journal (its walked points seed the reach), tile by tile in slices, out of a fight. First,
+-- once a session for each instance map, where walks from where players are get to
+-- (Sources.Reach: the database's fixed places and every cell's first walked point). A cell is
+-- then ground, water (swum: its walk task counted apart), "none" (no ground or water: no task)
+-- or "unreachable" (only what no walk gets to: no task); and a cell of ground or water whose
+-- levels lie further apart than RADIUS is never complete (G.LEVELS). Where the walking maps
+-- cannot tell (not in memory, instances, other maps), cells stay as they are and the map is
+-- read again when next asked. Without walking maps, nothing is read and every cell is ground.
+local reads = {}   -- uiMapID -> "reading", "done", or "partial" (some tiles unread)
+local jobs = {}    -- { map, m, inst, top, left, tiles, found, unknown, partial }, oldest first
+local reaches = {} -- instance map -> { handle (Sources.Reach's), done }
 local reader
-local function finish(job)
-	local set, shut, full, part = {}, closed[job.map] or {}, complete[job.map] or {}, visited[job.map] or {}
-	for cell = 0, job.m.cols * job.m.rows - 1 do
-		if not job.found[cell] and not job.unknown[cell] then
-			set[cell], shut[cell], full[cell], part[cell] = true, true, nil, nil
+
+-- the walked points on instance map inst, in its world frame: a reach's seeds
+local function seedsOn(inst)
+	local out = {}
+	for map, cells in pairs(points) do
+		local m = C.Map(map)
+		local i, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
+		if m and i == inst and pos and not hidden(i) and not hidden(pos.x) and not hidden(pos.y) then
+			for _, p in pairs(cells) do
+				out[#out + 1] = { x = pos.x - p.y * m.h / 1000, y = pos.y - p.x * m.w / 1000 }
+			end
 		end
 	end
-	off[job.map], closed[job.map] = set, shut
+	return out
+end
+
+local function finish(job)
+	local none, wet, high = {}, {}, {}
+	local shut, full, part, f = closed[job.map] or {}, complete[job.map] or {}, visited[job.map] or {}, job.found
+	for cell = 0, job.m.cols * job.m.rows - 1 do
+		local kind = not job.unknown[cell] and G.Kind(f, cell)
+		if kind then
+			if kind == "ground" or kind == "water" then
+				wet[cell] = kind == "water" or nil
+				if f.levels[cell] then
+					high[cell] = true
+					if full[cell] then
+						full[cell], part[cell] = nil, G.LEVELS
+					elseif part[cell] and part[cell] < G.LEVELS then
+						part[cell] = part[cell] + G.LEVELS
+					end
+				end
+			else
+				none[cell] = kind
+				shut[cell], full[cell], part[cell] = true, nil, nil
+			end
+		end
+	end
+	off[job.map], swim[job.map], levels[job.map], closed[job.map] = none, wet, high, shut
 	reads[job.map] = job.partial and "partial" or "done"
 	tell()
 end
 local function readTiles(self)
-	if InCombatLockdown() then return end
+	if InCombatLockdown() or not ready then return end
 	local start = debugprofilestop()
-	while jobs[1] and debugprofilestop() - start < BUDGET do
+	local function left() return BUDGET - (debugprofilestop() - start) end
+	while jobs[1] and left() > 0 do
 		local job = jobs[1]
-		local tile = table.remove(job.tiles)
+		local r = reaches[job.inst]
+		if not r then
+			r = { handle = C.Sources.Reach(job.inst, seedsOn(job.inst)) }
+			reaches[job.inst] = r
+		end
+		if r.handle and not r.done then
+			local done = r.handle.Step(left())
+			if done == false then return end
+			-- nil: no reach now (its walking data not in memory): this read goes without, the next tries again
+			r.done = done
+			if not done then reaches[job.inst] = nil end
+		end
+		local tile = job.tiles[#job.tiles]
 		if tile then
-			local s, x0, y0, cs, cells = C.Sources.Ground(job.inst, tile.x, tile.y)
+			local s, x0, y0, cs, cells, spread = C.Sources.Ground(job.inst, tile.x, tile.y, r.done and r.handle or nil, left())
+			if s == true then return end
+			table.remove(job.tiles)
 			if s == nil then
 				job.partial = true
 				tile.cells(function(cell) job.unknown[cell] = true end)
 			elseif s then
-				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, job.found)
+				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, spread, G.RADIUS, job.found)
 			end
 		else
 			table.remove(jobs, 1)
@@ -185,7 +243,8 @@ function C.Walk(map)
 	-- the map's top left in the world (x north, y west) and the instance map it lies on
 	local inst, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
 	if not (inst and pos) or hidden(inst) or hidden(pos.x) or hidden(pos.y) then return end
-	local job = { map = map, m = C.Map(map), inst = inst, top = pos.x, left = pos.y, tiles = {}, found = {}, unknown = {} }
+	local job = { map = map, m = C.Map(map), inst = inst, top = pos.x, left = pos.y, tiles = {}, unknown = {},
+		found = { ground = {}, water = {}, missed = {}, levels = {} } }
 	G.Tiles(job.m, job.top, job.left, function(x, y, cells)
 		job.tiles[#job.tiles + 1] = { x = x, y = y, cells = cells }
 	end)
@@ -197,24 +256,19 @@ end
 
 -- map's cells seen, { [cell] = true }
 function C.Seen(map) return seen[map] or {} end
--- map's cells with no walkable ground, { [cell] = true }, as far as read
+-- map's cells that are no task, { [cell] = "none" (no ground or water) | "unreachable" (only
+-- ground no walk from where players are gets to) }, as far as read
 function C.Off(map) return off[map] or {} end
--- map's cells that are no task (seen, or with no ground), { [cell] = true }
+-- map's cells of water swum with no ground, { [cell] = true }: tasks, counted apart
+function C.Swim(map) return swim[map] or {} end
+-- map's cells whose levels lie further apart than RADIUS, { [cell] = true }: never complete
+function C.Levels(map) return levels[map] or {} end
+-- map's cells that are no task (seen, or off), { [cell] = true }
 function C.Closed(map) return closed[map] or {} end
 -- map's complete cells, { [cell] = true }, and its visited ones, { [cell] = missing } (G.Visit),
--- neither holding a cell with no ground
+-- neither holding an off cell
 function C.Complete(map) return complete[map] or {} end
 function C.Visited(map) return visited[map] or {} end
--- map's complete cells, its visited ones, and its cells with ground: n, n, total
-function C.Count(map)
-	local m = C.Map(map)
-	if not m then return 0, 0, 0 end
-	local total, full, part = m.cols * m.rows, 0, 0
-	for _ in pairs(C.Off(map)) do total = total - 1 end
-	for _ in pairs(C.Complete(map)) do full = full + 1 end
-	for _ in pairs(C.Visited(map)) do part = part + 1 end
-	return full, part, total
-end
 
 -- Where the player stands: uiMapID, and x, y in yards from the map's top left, on a
 -- gridded map; the map alone elsewhere or when the game gives no place.

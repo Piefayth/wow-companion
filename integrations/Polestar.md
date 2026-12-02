@@ -54,10 +54,16 @@ ours**: every stat weight can be changed or added there, and our upgrades follow
 (its own window); `GetWeights()` gives the weights in use.
 
 Walking ground: Polestar_Nav (load on demand; loaded once Polestar walks the arrow) sets
-`Polestar_NavEngine`, its walking router. `Polestar_NavEngine.Ground(map, x, y)` (the
+`Polestar_NavEngine`, its walking router. `Polestar_NavEngine.Ground(map, x, y, reach, ms)` (the
 player's fork, branch nav-ground, Routing/Ground.lua) gives the walking map's tile holding
 world point x, y (UnitPosition's frame, x north, y west; map the instance map ID) as a
-string of C * C bytes, 1 where a surface is walkable ground (not blocked, not water), then
-the tile's corner, cell size and C; false for a tile with no data, nil where it cannot tell
-(that continent's part not loaded, outside the maps). Harvest: Checklist reads it, and
-`Polestar.Codex`'s spawns, roles and quests, in its `Sources.lua` alone.
+string of C * C bytes (1 ground, 2 water only: swum, the sea the game tires you in is not in
+the maps; 0 neither), then the tile's corner, cell size, C and a second string, each cell's
+yards between its highest and lowest surface (floors over one another); false for a tile with
+no data, nil where it cannot tell (that continent's part not loaded, outside the maps). With
+`ms` it works in slices and answers true until done. `Polestar_NavEngine.Reach(map, seeds)`
+(same file) walks from world points as the router does (steps, links, arcs, the entrance
+graph, lifts), in slices (`.Step(ms)`); given to Ground, a cell whose surfaces it all misses
+is 3. Seeds: `Polestar.Nav.GetTravelData()` (taxi, inns, transports, portals: `c`, `wx`,
+`wy`). Harvest: Checklist reads these, and `Polestar.Codex`'s spawns, roles and quests, in its
+`Sources.lua` alone.
