@@ -48,10 +48,15 @@ the source repository only, not in a release: a rule here stands without them.
 - **A window of ours the controller can focus**: `SmartNavigation_MarkFrameFocusable`,
   an entry in `UIPanelWindows`, shown with `ShowUIPanel`, and `OnHide` calling
   `GamepadMode.FrameControlsManager:FrameHidden(self)`, or the bars stay dead after
-  it closes. **Never fire the panel manager's events or call its `FrameShown` /
-  `Focus*` yourself** (`EventRegistry:TriggerEvent("UIParentPanelManager...")`): its
-  focus code then runs tainted and `SetPreferredGamepadInteractTarget` is blocked
-  (the bag window, 2026-11-10). `ShowUIPanel` called from a secure snippet's
+  it closes. **Never fire the panel manager's events** (`EventRegistry:TriggerEvent(
+  "UIParentPanelManager...")`): its focus code then runs tainted and
+  `SetPreferredGamepadInteractTarget` is blocked (the bag window, 2026-11-10). The
+  controls manager's `FrameShown` and `HandlePopupShown` are wrapped for addons
+  (`SecureHelper:WrapFunction`, FrameControlsManager.lua): called out of a fight
+  through Engine.lua's helpers (`WC.ReturnFocus`, `WC.PopupShown`), measured clean
+  (DungeonNav's window opened, closed, then a fight: nothing refused, the pad and bars
+  fine; the audit shows only the footprint any focusable window of ours leaves,
+  2026-12-01). Its `Focus*` methods stay untried. `ShowUIPanel` called from a secure snippet's
   `CallMethod` tainted it too (the same night). Each of those was our insecure
   code calling the manager; a protected window whose secure OnShow does it keeps
   the focus, in a fight too (the Companion window and the bags, below).
