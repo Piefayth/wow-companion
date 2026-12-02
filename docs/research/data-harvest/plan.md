@@ -418,11 +418,15 @@ Measured on the PC, 2026-12-01 (build 71139):
   Darkspear Islands 2524, Riverglades 2548, Shen'dralas 2652). **No dungeon or cave has a
   UiMap**: their ground has no bounds in the tables, so the grid covers the outdoor maps and
   an instance is a task by name. `harvest.py measure` turns m10 into yards with it.
-- **m10 (one sample, not yet the radius):** npc 12740 in Moonglade, its nameplate first added
-  32 yards from where its dialog opened, 5 s before. The player's settings show no friendly
-  NPC plates (`nameplateShowFriendlyNpcs` 0) and cap plates at 45 yards, so this plate may
-  have come from the soft target, not the server's send range; a hostile creature walked
-  at from afar is the clean sample.
+- **m10 (a lower bound, 45 yards, not yet the radius):** by 2026-12-02, 40 creatures with a
+  plate and a dialog; a lone one's plate first showed 40 to 51 yards from where its dialog
+  later opened (npcs 2137, 4731, 4773, 10468, 10837, 10839, 11057, 11184, 12740, 256222,
+  276793), never further, and the player's `nameplateMaxDistance` is 45. A plate proves the
+  creature was sent and cannot show one sent from further, so the radius is at least about
+  45 and unmeasured above it. The checklist's cells use 45 (`tools/harvest.py` RADIUS): a
+  bound below the radius makes cells smaller than they need be, never one called seen that
+  was not. Measuring above it needs plates reaching further (the player's own setting) or the
+  cache files' new rows after a walk.
 - **m12: the WDB files are written when the game closes, not while it runs.** With the game
   running since 14:48 and played through 16:50, every `Cache\WDB\enUS\*.wdb` still had its
   14:48 time and size (creature 436,091 bytes, gameobject 33,344, quest 201,649, pagetext
@@ -504,6 +508,17 @@ the store pays back).
 
 **6. The checklist.** `Tasks.lua`, the window, live progress; the grid from m10 and m13, the
 Walk tasks first. From here the player's own play is steered by the store's gaps.
+First version built 2026-12-02 (`addon/Harvest_Checklist`, data in `Harvest_Tasks`, written by
+`harvest.py checklist`): Walk tasks only, this install's path only. A cell's side is RADIUS /
+sqrt(2), so a point anywhere in it is within RADIUS of all of it; a path point (on foot or a
+ghost, not a taxi) sees each cell wholly within RADIUS of it, less the half thousandth the point
+is rounded by. `Tasks.lua` holds each gridded map's size and its seen cells as runs (every
+other cell is a task) and the newest chunk it read; the addon reads the journal's later
+chunks and the live path itself. Not yet, against 6.2: the views (L1/R1), the tracked line
+under the minimap, the builds and day or night of a walk; the Record-off line says where the
+setting is rather than opening Blizzard's Settings (never opened from our code). Ground that
+cannot be walked (sea, cliffs) is listed like any other: the client's tables do not say which
+it is.
 
 **7. A second contributor.** The reader as its own program; the endpoint (Q3); C3 and C5
 start to mean something.

@@ -18,6 +18,9 @@
                                           (id: a map or a quest)
     python -I tools/harvest.py taxis [id]     the flight masters on each map (id: a map or a node)
     python -I tools/harvest.py pois [id]      the points of interest on each map (id: a map or a POI)
+    python -I tools/harvest.py checklist  the cells of each map the path has seen, written as
+                                          Harvest_Tasks\\Tasks.lua into the game's AddOns for
+                                          Harvest_Checklist (every other cell is a Walk task)
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there. IDs only: the journal holds no names (docs/research/data-harvest/plan.md).
@@ -160,13 +163,13 @@ def store(db):
 
 
 def journal():
-    """(HarvestDB as Python, its chunks in order) from the newest save: the chunks the
-    companion copied (src/harvest.rs, %LOCALAPPDATA%\\wow-companion\\harvest\\<install>),
-    and the save's own not copied yet; (None, []) without a save."""
+    """(HarvestDB as Python, {chunk number: text} in order) from the newest save: the chunks
+    the companion copied (src/harvest.rs, %LOCALAPPDATA%\\wow-companion\\harvest\\<install>),
+    and the save's own not copied yet; (None, {}) without a save."""
     text = market.saved("Harvest")
     at = text.find("HarvestDB = {") if text else -1
     if at < 0:
-        return None, []
+        return None, {}
     db = market.lua_table(text, text.index("{", at))
     chunks = db.get("chunks") or {}
     if isinstance(chunks, list):
@@ -175,12 +178,12 @@ def journal():
     for name in os.listdir(folder) if os.path.isdir(folder) else []:
         if name.endswith(".txt") and name[:-4].isdigit():
             chunks.setdefault(int(name[:-4]), open(os.path.join(folder, name), encoding="utf-8", newline="").read())
-    return db, [chunks[k] for k in sorted(chunks)]
+    return db, {k: chunks[k] for k in sorted(chunks)}
 
 
 def read():
     """Every record of the journal, in order ([] without one)."""
-    return records(journal()[1])
+    return records(journal()[1].values())
 
 
 def lists(recs, kind, key):
@@ -434,6 +437,120 @@ def map_yards():
     return out
 
 
+# The checklist's Walk tasks (plan.md 6.1): each map cut into square cells, and the cells
+# this install's path has seen. Harvest_Checklist's Grid.lua applies the same rule live
+# (tools/test_checklist.py holds the two to each other).
+#
+# RADIUS: the yards round the player in which the server sends what stands there (m10).
+# Measured only as a lower bound: 45 yd. A lone creature's nameplate first showed 40 to 51
+# yd from where its dialog later opened (npcs 2137, 4731, 4773, 10468, 10837, 10839,
+# 11057, 11184, 12740, 256222, 276793 among 40, 2026-11-30 to 12-02), never further, and
+# this player's nameplateMaxDistance is 45: a plate shows the creature was sent, and
+# cannot show one sent from further. The true radius is unmeasured above 45; a cell sized
+# from a bound below it is smaller than it need be, never called seen when it was not.
+# The player's number to set once measured (a plate distance raised by the player, or the
+# cache files' new rows after a walk, plan.md m10).
+RADIUS = 45.0
+# A cell's side, so that from anywhere in a cell the whole cell lies within RADIUS
+CELL = RADIUS / math.sqrt(2)
+# The path's points that see the ground: on foot or as a ghost. Not on a taxi: how far
+# the ground lies below a flight is unmeasured.
+WALKING = (None, "ghost")
+
+
+def grid_maps():
+    """{uiMapID: (width, height) in yards} of the maps cut into cells: every map drawn whole
+    from one region (map_yards) but the continents (UiMap Type 2), whose ground is their
+    zones'."""
+    import gamedata
+    kinds = {int(r["ID"]): int(r["Type"]) for r in gamedata.table("UiMap")}
+    return {m: size for m, size in map_yards().items() if kinds.get(m) != 2}
+
+
+def grid(w, h):
+    """A map's (columns, rows) of cells; the last of each may run past its edge."""
+    return math.ceil(w / CELL), math.ceil(h / CELL)
+
+
+def seen_from(x, y, w, h):
+    """The cells (row * columns + column) a path point at x, y (thousandths of the map) sees:
+    each lying wholly within RADIUS of it, the cell cut at the map's edge. The point is the
+    player's place rounded to a thousandth, so up to half a thousandth each way off: the
+    reach is RADIUS less that."""
+    cols, rows = grid(w, h)
+    reach = RADIUS - math.sqrt(w * w + h * h) / 2000
+    px, py = x * w / 1000, y * h / 1000
+    out = []
+    for row in range(max(0, math.floor((py - reach) / CELL)), min(rows - 1, math.floor((py + reach) / CELL)) + 1):
+        far_y = max(abs(row * CELL - py), abs(min((row + 1) * CELL, h) - py))
+        for col in range(max(0, math.floor((px - reach) / CELL)), min(cols - 1, math.floor((px + reach) / CELL)) + 1):
+            far_x = max(abs(col * CELL - px), abs(min((col + 1) * CELL, w) - px))
+            if far_x * far_x + far_y * far_y <= reach * reach:
+                out.append(row * cols + col)
+    return out
+
+
+def seen_cells(recs, maps):
+    """{uiMapID: set of cells} the path's walking points have seen, on the gridded maps."""
+    out = defaultdict(set)
+    for rec in recs:
+        if rec["kind"] == "at" and rec["as"] in WALKING and rec["x"] is not None and rec["map"] in maps:
+            w, h = maps[rec["map"]]
+            out[rec["map"]].update(seen_from(rec["x"], rec["y"], w, h))
+    return out
+
+
+def runs(cells):
+    """Sorted cells as [first, count, first, count, ...]"""
+    out = []
+    for c in sorted(cells):
+        if out and out[-2] + out[-1] == c:
+            out[-1] += 1
+        else:
+            out += [c, 1]
+    return out
+
+
+def tasks_lua(install, seq, maps, seen, now=None):
+    """Harvest_Tasks\\Tasks.lua: every gridded map's size and the cells seen, as runs; every
+    other cell is a Walk task. `seq` is the newest chunk read: the checklist reads the
+    journal's later chunks, and the session's own path, itself."""
+    out = ["-- written by tools/harvest.py checklist from Harvest's journal and the client's map tables;",
+           "-- never edited by hand. The cell's side is radius / sqrt(2); radius is harvest.py's RADIUS (m10).",
+           "HarvestTasks = { made = %d, install = \"%s\", seq = %d, radius = %r, maps = {" % (
+               int(now or time.time()), install, seq, RADIUS)]
+    for m in sorted(maps):
+        w, h = maps[m]
+        cols, rows = grid(w, h)
+        out.append("[%d] = { w = %r, h = %r, cols = %d, rows = %d, seen = { %s } }," % (
+            m, w, h, cols, rows, ", ".join(map(str, runs(seen.get(m, ()))))))
+    out.append("} }")
+    return "\n".join(out) + "\n"
+
+
+def print_checklist(db, chunks):
+    """Writes Tasks.lua into the game's Harvest_Tasks and says, per map walked, what it holds."""
+    import game
+    maps = grid_maps()
+    seen = seen_cells(records(chunks.values()), maps)
+    text = tasks_lua(db.get("install"), max(chunks, default=0), maps, seen)
+    folder = game.addons()
+    where = folder and os.path.join(folder, "Harvest_Tasks")
+    if where and os.path.isdir(where):
+        path = os.path.join(where, "Tasks.lua")
+        with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(path + ".part", path)
+        print("wrote %s (%d KB); the game reads it at the next reload" % (path, len(text) // 1024))
+    else:
+        print("Harvest_Tasks is not in the game's AddOns (%s): nothing written" % folder)
+    print("cells %.1f yd a side (RADIUS %.0f yd, a lower bound: harvest.py), on %d maps; seen of each walked:" % (
+        CELL, RADIUS, len(maps)))
+    for m, cells in sorted(seen.items(), key=lambda e: -len(e[1])):
+        cols, rows = grid(*maps[m])
+        print("  map %d: %d of %d cells (%.1f%%)" % (m, len(cells), cols * rows, 100 * len(cells) / (cols * rows)))
+
+
 def print_path(recs):
     maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "walked": 0.0, "as": Counter()})
     before = None
@@ -648,7 +765,10 @@ def main():
     if db is None:
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")
         return
-    recs = records(chunks)
+    if what == "checklist":
+        print_checklist(db, chunks)
+        return
+    recs = records(chunks.values())
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None
     readers = {"vendors": print_vendors, "stock": print_stock, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
                "questgivers": print_questgivers, "taxis": print_taxis, "pois": print_pois}
@@ -657,7 +777,7 @@ def main():
         return
     sessions = [r for r in recs if r["kind"] == "session"]
     print("install %s, schema %s: %d chunks kept (%d KB), %d records, recording %s" % (
-        db.get("install"), db.get("schema"), len(chunks), sum(len(c) for c in chunks) // 1024, len(recs),
+        db.get("install"), db.get("schema"), len(chunks), sum(len(c) for c in chunks.values()) // 1024, len(recs),
         "on" if db.get("on") else "off"))
     if sessions:
         print("builds %s; %d kills" % (", ".join(sorted({str(s.get("build")) for s in sessions if s.get("build")})), sum(r["kind"] == "kill" for r in recs)))
