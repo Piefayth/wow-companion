@@ -86,16 +86,17 @@ do
 		return ok
 	end
 
-	-- The controller or the keyboard and mouse: WoW's own switch, Options >
-	-- Controls > Enable Controller (the GamePadEnable CVar), read and never set.
-	-- Off, our windows are worked with the mouse: a button to click where the
-	-- controller has a key and its glyph. INPUT_MODE(mouse) goes out on a change.
-	function WC.Mouse() return not GetCVarBool("GamePadEnable") end
+	-- The controller or the keyboard and mouse: WoW's own interface style, the one its
+	-- bars follow (Options > Controls > Enable Controller sets it; GamePadEnable stays 1
+	-- when it is unticked, measured 2026-12-01), read and never set. Mkb, our windows are
+	-- worked with the mouse: a button to click where the controller has a key and its
+	-- glyph. INPUT_MODE(mouse) goes out on a change.
+	function WC.Mouse()
+		return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Mkb
+	end
 	local mode = CreateFrame("Frame")
-	mode:RegisterEvent("CVAR_UPDATE")
-	mode:SetScript("OnEvent", function(_, _, name)
-		if type(name) == "string" and name:lower() == "gamepadenable" then WC.Send("INPUT_MODE", WC.Mouse()) end
-	end)
+	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
+	mode:SetScript("OnEvent", function() WC.Send("INPUT_MODE", WC.Mouse()) end)
 
 	-- The controller's focus API, for the whole addon. SmartNavigation's
 	-- SecureHelper wraps these: called by addon code in a fight they do nothing

@@ -252,7 +252,7 @@ function R:Open(note, entries, four, names)
 	self.four = four
 	self.names = names
 	-- the controller's glyphs; with the keyboard and mouse the pointer aims, unprompted
-	self.prompts:SetText(GetCVarBool("GamePadEnable") and promptText(self.promptDefs) or "")
+	self.prompts:SetText(InputUtil.IsGamepadUIEnabled() and promptText(self.promptDefs) or "")
 	self.under:ClearAllPoints()
 	-- an anchor's offset is in the anchored frame's own scale, and `under` is 1 / SCALE
 	self.under:SetPoint("TOP", self.frame, "CENTER", 0, -(EDGE + UNDER_GAP) * SCALE)
@@ -403,7 +403,7 @@ end
 
 function R:Picked(entries)
 	local x, y
-	if GetCVarBool("GamePadEnable") then x, y = rightStick() else x, y = self:Pointer() end
+	if InputUtil.IsGamepadUIEnabled() then x, y = rightStick() else x, y = self:Pointer() end
 	if not x or x * x + y * y < PICK_SQ then return nil end
 	local best, bestDot
 	for index, entry in ipairs(entries) do
