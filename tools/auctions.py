@@ -272,6 +272,27 @@ def fetch():
     return 1 if failed else 0
 
 
+def bought(house, hours=24, now=None):
+    """({item: (units, median copper each)}, hours covered): the auctions of the house gone
+    early and not relisted at once over the last `hours`, and how many of those hours lie
+    in snapshot pairs whose span is known (only those can prove anything). Gear's versions
+    are one item here."""
+    now = now or time.time()
+    since = now - hours * 3600
+    rows = departures(house, since)
+    pairs = {(a, b) for a, b, span, *_ in rows if span is not None}
+    covered = sum(min(b, now) - max(a, since) for a, b in pairs) / 3600
+    prices = defaultdict(list)
+    for _, _, _, kind, relisted, r in rows:
+        if kind == "early" and not relisted:
+            prices[r[1]] += [r[4]] * r[3]
+    out = {}
+    for item, each in prices.items():
+        each.sort()
+        out[item] = (len(each), each[len(each) // 2])
+    return out, covered
+
+
 def sales_lua(cfg, now=None):
     """WowCompanion_Market\\Sales.lua in the game's AddOns: per item, per house of the
     ruleset, the units gone early and not relisted over the last day, and their median
@@ -286,16 +307,10 @@ def sales_lua(cfg, now=None):
     per = defaultdict(dict)
     covered = []
     for house, faction in houses(cfg):
-        rows = departures(house, now - 86400)
-        pairs = {(a, b) for a, b, *_ in rows}
-        covered.append(sum(min(b, now) - max(a, now - 86400) for a, b in pairs) / 3600)
-        prices = defaultdict(list)
-        for _, _, _, kind, relisted, r in rows:
-            if kind == "early" and not relisted:
-                prices[r[1]] += [r[4]] * r[3]
-        for item, each in prices.items():
-            each.sort()
-            per[item][faction] = (len(each), each[len(each) // 2])
+        got, hours = bought(house, 24, now)
+        covered.append(hours)
+        for item, cell in got.items():
+            per[item][faction] = cell
     for item in sorted(per):
         cells = ", ".join(f'{f} = "{n},{p}"' for f, (n, p) in sorted(per[item].items()))
         out.append(f"[{item}] = {{ {cells} }},")

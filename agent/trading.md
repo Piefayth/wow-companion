@@ -62,7 +62,8 @@ another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
   newest scan, one row each (a weapon or armour one row per version, its bonus IDs, once
   scans record them), to a file (it prints the path and the columns): its floor now
   and over 48 h and 7 days, units listed, buyers a day and their gold at the floor, days of
-  buyers listed, the second price level. Read it with your own code.
+  buyers listed, the second price level, and from Blizzard's data (below) the units bought
+  over the last 24 h and their median price. Read it with your own code.
 - **What was bought, hour by hour:** `python -I tools/auctions.py sold <id|name> ...
   [--house Horde|Alliance|Neutral] [--hours N]` (the house defaults to the faction played: tools/game.py), from Blizzard's own auction data, fetched
   by the companion every few minutes without the game (since 2026-12-01; Blizzard's terms

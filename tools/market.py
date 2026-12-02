@@ -297,13 +297,13 @@ def buyers(a, b, item):
 
 
 def dips(house=None):
-    house = house or game.house()
     """The dip rule of the trading research (docs/research/research_notes/Auction
     house trading playbook/backtests.md): the cheapest listing at least DIP under
     the median floor of the scans in the MED_H hours before the newest (seen in
     MIN_SEEN of them), and at least RATE units a day leaving at the floor over the
     pairs of scans in those hours under PAIR_MAX apart (12 h of them at least).
     Every unit listed under the line, its cost, and what it brings at the median."""
+    house = house or game.house()
     names = item_names()
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if len(lst) < 2:
@@ -359,11 +359,10 @@ def dips(house=None):
 
 
 BOARD = ("item", "version", "name", "stacks", "floor", "median48", "min7", "max7", "listed", "under48",
-         "buyers_day", "gold_day", "days_listed", "next_level", "scans7")
+         "buyers_day", "gold_day", "days_listed", "next_level", "scans7", "bought24", "bought24_median")
 
 
 def board(house=None):
-    house = house or game.house()
     """One row per good in the newest scan (`goods`: a weapon or armour one row per
     version, its bonuses, from the scans marked with them; before those, its versions
     are one row), tab-separated, copper each: whether it is ever listed in a stack over
@@ -372,7 +371,10 @@ def board(house=None):
     48 h median; units a day leaving at the floor (`buyers`) over the scan pairs of the
     last 48 h under PAIR_MAX apart, and that at today's floor in gold; days of those
     buyers listed now; the second price level over the floor; scans of 7 days with it
-    listed."""
+    listed; from Blizzard's auction data (tools/auctions.py `bought`), the units of the
+    item (every version) gone early and not relisted over the last 24 h, and their median
+    price, empty where there is none (the hours it covers are printed)."""
+    house = house or game.house()
     names = item_names()
     lst = sorted((s for s in scans().values() if s["house"].lower() == house.lower()), key=lambda s: s["taken"])
     if len(lst) < 2:
@@ -393,6 +395,9 @@ def board(house=None):
                 if recent:
                     floors48[item].append(lv[0][0])
     stack = {item for s in week for item, rows in goods(s).items() if any(r[0] > 1 for r in rows)}
+    import auctions
+    hid = auctions.house_of(house)
+    api, api_hours = auctions.bought(hid, 24) if hid else ({}, 0)
     path = os.path.join(os.path.dirname(MARKET), f"board-{house.lower()}-{last['taken']}.tsv")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\t".join(BOARD) + "\n")
@@ -411,20 +416,22 @@ def board(house=None):
                    "" if rate is None else f"{rate * lv[0][0] / 1e4:.2f}",
                    f"{listed / rate:.1f}" if rate else "",
                    f"{lv[1][0] / lv[0][0]:.2f}" if len(lv) > 1 else "",
-                   len(floors7[item]))
+                   len(floors7[item]),
+                   *(api.get(item[0] if isinstance(item, tuple) else item) or ("", "")))
             f.write("\t".join(str(x) for x in row) + "\n")
     print(f"{house}: newest scan {(now() - last['taken']) / 3600:.1f} h old; {len(week)} scans in 7 days, "
           f"{len(pairs)} pairs covering {hours:.1f} h of the last 48 h (the buyers come from those)")
     print(f"   {len(goods(last))} goods, one row each: {path}")
+    print(f"   bought24 from Blizzard's data: {api_hours:.1f} h of the last 24 proven")
     print("   columns: " + ", ".join(BOARD))
 
 
 def history(wanted, house=None, last=30):
-    house = house or game.house()
     """Each item's floor and units listed at the house's last `last` scans, the book
     now (copper each, units), and the buyers between scan pairs under PAIR_MAX apart;
     a weapon or armour with versions in the newest scan, every version, then each
     (`goods`)."""
+    house = house or game.house()
     import time
     names = item_names()
     by_name = {v.lower(): k for k, v in names.items()}
@@ -435,6 +442,9 @@ def history(wanted, house=None, last=30):
     now = lst[-1]
     day = lambda t: time.strftime("%d %H:%M", time.localtime(t))
     print(f"{house}: {len(lst)} scans from {day(lst[0]['taken'])}; newest {day(now['taken'])}")
+    import auctions
+    hid = auctions.house_of(house)
+    api, api_hours = auctions.bought(hid, 24) if hid else ({}, 0)
     for w in wanted:
         item = int(w) if w.isdigit() else by_name.get(w.lower())
         if item is None:
@@ -456,6 +466,11 @@ def history(wanted, house=None, last=30):
             window = lst[-last:]
             pairs = [(a, b) for a, b in zip(window, window[1:]) if 600 < b["taken"] - a["taken"] <= PAIR_MAX]
             print("   buyers per pair:", " ".join(f"{(b['taken'] - a['taken']) / 3600:.1f}h:{buyers(a, b, good)}" for a, b in pairs))
+        if hid:
+            got = api.get(item)
+            print(f"   Blizzard's data, last 24 h ({api_hours:.1f} h of it proven): " +
+                  (f"{got[0]} units bought or cancelled and not relisted, median {got[1]} each" if got else "none gone early")
+                  + f" (python -I tools/auctions.py sold {item})")
 
 
 def saved(addon):
