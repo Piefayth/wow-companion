@@ -1,0 +1,115 @@
+# Features
+
+What WoW Companion does, as a player meets it. SHIPS: in the release (docs/shipping.md).
+NOT SHIPPED: this PC only. DEV ONLY: for the developers.
+
+## Talking to it
+
+- **Push to talk** (SHIPS). Hold the talk button, speak; the words go to the agent and the answer arrives in game. Speech is recognised locally (Whisper on GPU or streaming on CPU); the text goes to Claude.
+- **Conversations** (SHIPS). Talk + L1/L2/R1/R2 each reach a separate conversation that runs in parallel; L2+R2 is Quick (Sonnet, low effort, 12 turns, `src/agent.rs`). They survive restarts and compact themselves, even while idle.
+- **Cost.** Each request is a `claude -p` run on the player's subscription: Opus at medium effort by default, up to 60 turns, auto-continued up to 3 more rounds (`CONTINUES`, `src/requests.rs`).
+- **Agent with full PC access** (SHIPS). Claude Code with shell, files, web and no permission prompts, run from the release folder, so it can edit the companion's own addons and code (`src/agent.rs` header, README "Note").
+
+## Dictation
+
+- **L1+R1 dictation** (SHIPS). What you say goes into the chat box you have open (or the next you open), no agent; works with the agent Off. The channel ring needs Simple Controller: Wheels, and the focused-text-box target needs Keyboard (both NOT SHIPPED).
+
+## The Companion window
+
+- **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings, Status, plus Auction, Prices, Errands, Loot from the extra addons.
+- **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Clear chat, Compact, Start over.
+- **Offers** (SHIPS). At most one button per answer, pressed with L3 (or clicked with the mouse).
+- **Minimap status** (SHIPS). Coloured while the companion hears you, yellow without a mic, grey/red when not running.
+
+## What agents can do in game
+
+- **Steps** (SHIPS): chat lines, macros, button presses, bar placements, reloads, Lua, modules (`agent/rules.md`). The player always presses whatever casts, targets, moves, spends or sends.
+- **Agent Lua** (SHIPS): runs out of combat in a sandbox that refuses deleting items, sending chat, trading, gold and leaving groups (`Sandbox.lua`).
+- **Modules** (SHIPS): Lua files the agent writes into the release's `modules/`, which run at every load.
+- **Wheels and bars**: the agent fills them through Simple Controller (NOT SHIPPED; installed separately).
+- **Install other addons** (SHIPS): it vets an addon and installs it after you say yes; recorded in `addons.json`.
+- **Map pins** (SHIPS, `WowCompanion_Pins`): places the agent names, on the minimap and world map.
+- **Reading the game**: the export after a reload (character, bars, bags, macros, spells, recent chat, Lua errors), and live reads through the data strip, which the companion reads off the screen's bottom-right corner (`src/strip.rs`).
+
+## Trading and the auction house
+
+- **Market scans** (SHIPS, `WowCompanion_Market`). Rides on Auctionator's Full Scan (Replicate on), which you start; every listing is saved. The companion copies each scan to `%LOCALAPPDATA%\wow-companion\market\` and keeps it forever (`src/market.rs`).
+- **Prices tab and price chart** (SHIPS). Price history and trends.
+- **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent can run a "fund" with plans and a research journal (`tools/journal.py`, `player/journal-*.json`).
+- **Auction posting from the bags** (SHIPS, `WowCompanion_Bags`). Auction tab: what is worth posting and why; posting length from sales evidence.
+- **Scan thinking time** (SHIPS, off). With `scan_watch` set in settings.toml (no setup row), every kept scan wakes that conversation for a high-effort Claude session, then a turn.
+
+## Auction data from Blizzard
+
+- **Blizzard API fetch** (SHIPS, opt-in). With your own develop.battle.net client entered in setup, the companion runs `tools/auctions.py` every 15 minutes while it runs: network to Blizzard, needs Python, data deleted after 30 days. The secret is stored in `%LOCALAPPDATA%\wow-companion\blizzard.toml`.
+- **Sales on tooltips** (SHIPS). Units bought in the last day and their median price; `auctions.py` writes `Sales.lua` into the game's AddOns folder.
+
+## Bags and items
+
+- **Item verdicts** (SHIPS). Each item gets a section (equip, quest, mats, auction, sell...); shown as sections in Simple Controller: Bags (NOT SHIPPED).
+- **Make room** (SHIPS). With full bags while looting, names the cheapest thing to drop.
+- **Bag swap** (SHIPS). Reshuffles items so a bag can be replaced (agent-invoked).
+
+## Errands
+
+- **Errand list and tracker** (SHIPS, `WowCompanion_Errands`). A to-do list the agents add to and the game ticks off, with a tracker and tab; route ordering and "take me there" use Polestar when present; take an errand's items out of mail (a press).
+- **Standing scan errand** (SHIPS, automatic). "Scan the auction house" four times a day (`Remind.lua`).
+
+## Loot and farming
+
+- **Loot tab and tooltips** (SHIPS, `WowCompanion_Loot`). What your kills, skinning, gathering and fishing gave, per creature, node and zone, beside Polestar's database.
+- **Farm ranking** (SHIPS, Python, network). `tools/farm.py` ranks farms from your kills plus the cmangos Classic database, downloaded once.
+- **Game data tables** (SHIPS, Python, network). `tools/gamedata.py` fetches the client's DB2s from wago.tools once per build.
+
+## Data collection (Harvest)
+
+- **Harvest journal** (SHIPS, records by default). Kills, loot windows, creatures seen, your path on the map (every 0.5% of the map moved), vendors, trainers, quest hand-ins, as IDs and numbers (`addon/Harvest`). On once installed (`Settings.lua`); it is installed even with the agent Off, because Loot requires it. In-game save grows without limit (a warning past 20 MB); the companion copies each chunk to `%LOCALAPPDATA%\wow-companion\harvest\` forever. Nothing is uploaded.
+- **Combat log** (SHIPS, off). An option that turns on WoW's combat log file at every login; read by `tools/combatlog.py`.
+
+## Settings and keys
+
+- **Setup window** (SHIPS, `crates/setup`). Game folder, addon install, controller, mic, speech engine (downloads a Whisper model from Hugging Face or NVIDIA's streaming model from GitHub, under NVIDIA's licence), agent model (Opus, Fable, Sonnet, Haiku, Off), Python check plus `pip install lupa Pillow`, auction data, Start / Start with Windows, doctor, uninstall.
+- **In-game settings page** (SHIPS). Set the talk and conversation keys by pressing them; feedback, speech engine, mic; changes apply live. Opened from the minimap button.
+
+## Keyboard and mouse
+
+- **Without a controller** (SHIPS). Controller "None": talk keys can be keys with modifiers or mouse buttons; the window takes the mouse, and right-clicking a tab opens its menu.
+
+## Install, update, uninstall
+
+- **Install** (SHIPS). Writes ~10 addons, 512 slot addons and bell sound files into the game's AddOns folder; a new install needs a full game restart.
+- **Update in place** (SHIPS). `wow-companion restart` moves to a new build without dropping a request.
+- **Uninstall** (SHIPS). Removes our addon folders, their saved data in WTF, `%LOCALAPPDATA%\wow-companion`, and the autostart entry; agent-installed addons only if you ask. The release folder stays (`crates/settings/src/changes.rs`).
+
+## Background behaviour
+
+- **Watcher and tray** (SHIPS). With Start with Windows (HKCU Run key) a tray process waits for Wow.exe, starts the companion hidden, stops it when the game closes, and restarts it after a crash (at most 3 times in 10 minutes).
+- **While running**: a heartbeat file swapped every 4 s, the inbox rewritten at each send, screen-corner capture plus a 2x2 always-on-top window (`src/composited.rs`), Blizzard fetches if set, idle compactions.
+- **Save backups** (SHIPS). Every save of our addons copied (last 10 per file); `restore-save` puts one back.
+- **Logs**: `companion.log` (rotated), `audit.log` (every request, words heard and message sent; 8 MB cap), `crash.log`.
+
+## Privacy
+
+- **Stays local**: audio and transcription; Harvest, loot, market archives; logs.
+- **Leaves the PC**: your words, character export, bags, recent chat lines and anything the agent reads go to Anthropic through Claude Code; the agent's web searches and fetches; Blizzard API calls (opt-in); one-time downloads (models, PyPI, cmangos, wago.tools).
+- **Agent-written files**: `player/profile.md` (your preferences), notes and journals in the release folder.
+
+## Not shipped (this PC only)
+
+Simple Controller suite (Bars, Wheels, Keyboard, Bags, Spin, Interact, QuickCast), `WowCompanion_Buffs`, `WowCompanion_Fonts`, `WowCompanion_Interact`, `WowCompanion_Alts`, the player's modules and `player/` files.
+
+## Developer-only
+
+- **Commands**: `tell`, `note`, `think`, `reflect`, `context`, `strip --send`, `transcribe*`, `pads`, `formats`, `speakers`, `voice` (`src/main.rs`).
+- **YouTube overlay** (`video`, `src/video.rs`): in the exe; no shipped addon opens it.
+- **Shipped dev tooling in game**: Perf profiler (always on, spikes saved to `WowCompanionDB`), TaintAudit, FocusLog. Shipped tools: `perf.py`, `taint_audit.py`, `audit.py`, `luacheck/luaglobals/luarules`, `paper.py`, `test_plan_route.py`. 
+
+## Worth a decision
+
+1. **Agent has unrestricted PC access** and can rewrite the companion itself (`--dangerously-skip-permissions`, cwd is the release). A friend should agree to this explicitly.
+2. **Harvest records play by default, even in dictation-only installs** (Loot requires it, `src/install.rs` `needs_agent`), including your map path; kept forever on the PC, unbounded in the game save.
+3. **Standing scan errand is this player's study**: four fixed daily slots "for the trading fund's day-night study (L2's journal)" (`Remind.lua`), on every character, with no setting to turn it off.
+4. **"Conversation tab looks" button on the settings page** is a design trial (`ConvTrial.lua`, docs/looks.md) shipping to players.
+5. **Claude usage**: Opus by default, up to 4 x 60 turns a request, and idle compactions that spend usage while nobody is talking.
+
+Also: Perf and FocusLog run for everyone; the trading rules cite `player/findings.md`, which a friend lacks; `integrations/WowCompanion_Buffs.md` and `Fonts.md` ship without their addons.
