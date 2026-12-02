@@ -1,8 +1,7 @@
--- The journal: HarvestDB = { install, schema, seq, acked, on, chunks = { [n] = text },
--- live }, account wide. A chunk is plain lines (Model.lua's Line), the first a
--- session header, the last the chunk's counts; it closes after 15 minutes or at
--- logout and is then never changed. `install` is a random ID made at first run, the
--- only identity anywhere; `acked` is the reader's (the highest chunk it has stored);
+-- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live },
+-- account wide. A chunk is plain lines (Model.lua's Line), the first a session header,
+-- the last the chunk's counts; it closes after 15 minutes or at logout and is then never
+-- changed. `install` is a random ID made at first run, the only identity anywhere;
 -- `live` is the model's memory of GUIDs across reloads, which stays on this PC.
 --
 -- H.Write(rec) is the one way in: the record's line joins the open chunk while
@@ -116,7 +115,6 @@ frame:SetScript("OnEvent", function(_, event, a)
 		d.schema = SCHEMA
 		d.install = d.install or id()
 		d.seq = d.seq or 0
-		d.acked = d.acked or 0
 		d.chunks = d.chunks or {}
 		d.live = d.live or {}
 		if d.on == nil then d.on = true end

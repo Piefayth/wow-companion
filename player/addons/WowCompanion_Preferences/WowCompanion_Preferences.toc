@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: WoW Companion: Preferences
+## Notes: This player's own changes to the interface, never released.
+## Dependencies: WowCompanion, WowCompanion_Link
+## OptionalDeps: Auctionator
+## Group: WowCompanion
+
+AuctionatorButtons.lua
+ChatDraft.lua

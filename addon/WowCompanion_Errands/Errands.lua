@@ -83,20 +83,10 @@ local function all()
 	end
 	return out
 end
--- the next id, one count for the account (from past each character's own count of
--- before 2026-11-30, so no id repeats)
+-- the next id, one count for the account
 local function nextId()
 	local db = WowCompanionErrandsDB
-	if not db.next then
-		db.next = 1
-		for _, s in pairs(db) do
-			if type(s) == "table" then
-				db.next = math.max(db.next, s.next or 1)
-				for _, e in ipairs(s.items or {}) do db.next = math.max(db.next, e.id + 1) end
-			end
-		end
-	end
-	db.next = db.next + 1
+	db.next = (db.next or 1) + 1
 	return db.next - 1
 end
 
