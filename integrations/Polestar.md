@@ -55,7 +55,7 @@ ours**: every stat weight can be changed or added there, and our upgrades follow
 
 Walking ground: Polestar_Nav (load on demand; loaded once Polestar walks the arrow) sets
 `Polestar_NavEngine`, its walking router. `Polestar_NavEngine.Ground(map, x, y)` (the
-player's fork, branch walk-ground, Routing/Ground.lua) gives the walking map's tile holding
+player's fork, branch nav-ground, Routing/Ground.lua) gives the walking map's tile holding
 world point x, y (UnitPosition's frame, x north, y west; map the instance map ID) as a
 string of C * C bytes, 1 where a surface is walkable ground (not blocked, not water), then
 the tile's corner, cell size and C; false for a tile with no data, nil where it cannot tell
