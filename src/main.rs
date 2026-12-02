@@ -67,10 +67,13 @@ const ENGINE_CHOSEN: &str = "WOW_COMPANION_ENGINE";
 
 /// Where the companion's own files are (addon/, agent/, modules/, integrations/,
 /// player/): the folder of the exe in a release, this checkout in
-/// development. `run` executes from a copy in %LOCALAPPDATA%, which names the
-/// exe it came from, so that one counts.
+/// development. `run` and the watcher execute from copies in %LOCALAPPDATA%, which
+/// name the exe they came from, so that one counts.
 fn home() -> PathBuf {
-    let exe = env::var_os(SOURCE_EXE).map(PathBuf::from).or_else(|| env::current_exe().ok());
+    let exe = env::var_os(SOURCE_EXE)
+        .or_else(|| env::var_os(watcher::WATCH_SOURCE))
+        .map(PathBuf::from)
+        .or_else(|| env::current_exe().ok());
     if let Some(dir) = exe.as_deref().and_then(Path::parent) {
         if dir.join("addon").join(ADDON).is_dir() {
             return dir.to_path_buf();
@@ -264,8 +267,6 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
     heartbeat::start(addons, || {
         voice::READY.load(Ordering::SeqCst) && !voice::SHUTDOWN.load(Ordering::SeqCst)
     });
-    // Blizzard's auction data, fetched while the companion runs (src/auctions.rs)
-    auctions::start();
     // the same conversation as before a restart: it remembers what you were doing
     let mut session = agent::Session::resumed();
     if let Some(chosen) = options.iter().find_map(|option| option.strip_prefix("agent=")) {

@@ -88,7 +88,9 @@ What it still cannot tell:
 ## Built (2026-12-01)
 
 Steps 1-3 and an item tooltip: `tools/auctions.py` (fetch, derive, `sold`, `status`,
-`tick`), run by the companion every 5 minutes (`src/auctions.rs`), each house fetched
+`tick`), run every 5 minutes (`src/auctions.rs`) by the watcher (`start`; since
+2026-12-02, game open or not: the companion, which holds the mic, lives only while the
+game does; `stop` ends the fetching with the watcher), each house fetched
 when 15 minutes old; `tools/test_auctions.py`; Market's `Tips.lua` reads the generated
 `Sales.lua` (units gone early and not relisted over a day, per house, their median
 price). Departures and fetch logs kept 30 days. Step 4 as planned (the ID-proven
