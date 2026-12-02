@@ -132,3 +132,47 @@ function WowCompanion_TaintAudit.Start()
 		until debugprofilestop() >= stop
 	end)
 end
+
+-- When Blizzard refuses an action (Sandbox.lua's hook on its "Interface action failed"
+-- message), the audit runs once the fight is over: taint lasts until a reload, so it is
+-- still there to be found, and BUDGET_MS a frame stays out of the fight. What it finds
+-- is kept as WowCompanionAgentDB.blockedAudit (in the export's blocked section) and said
+-- in the main conversation: the values each addon holds in Blizzard's state, agent code's
+-- in full (it runs as WowCompanion_Agent, as the Companion window does), and the last
+-- runs of agent code with their times. Nothing audits while nothing has failed.
+local owed
+function WowCompanion_TaintAudit.OnBlocked()
+	if owed then return end
+	owed = true
+	WC.AfterCombat(function()
+		WowCompanion_TaintAudit.Start()
+		local audit = WowCompanion_TaintAudit.result
+		local wait
+		wait = C_Timer.NewTicker(1, function()
+			if not audit.done then return end
+			wait:Cancel()
+			owed = nil
+			local by, agent = {}, {}
+			for _, h in ipairs(audit.hits) do
+				local who, path = h:match("^(.-)\t(.*)$")
+				by[who or "?"] = (by[who or "?"] or 0) + 1
+				if who == "WowCompanion_Agent" and #agent < 15 then agent[#agent + 1] = path end
+			end
+			local counts = {}
+			for who, n in pairs(by) do counts[#counts + 1] = ("%s %d"):format(who, n) end
+			table.sort(counts)
+			local runs = {}
+			local kept = WowCompanionAgentDB.runs or {}
+			for i = #kept, math.max(1, #kept - 4), -1 do
+				local r = kept[i]
+				runs[#runs + 1] = ("%s %s: %s"):format(date("%H:%M:%S", r.at or 0), tostring(r.label), tostring(r.outcome))
+			end
+			local text = ("audit after a refused action, %s: values addons hold in Blizzard's state: %s. Agent code's (WowCompanion_Agent, the Companion window's too): %s. Last runs of agent code: %s. A /reload clears all of it."):format(
+				date("%H:%M:%S"), #counts > 0 and table.concat(counts, ", ") or "none",
+				#agent > 0 and table.concat(agent, "; ") or "none",
+				#runs > 0 and table.concat(runs, "; ") or "none")
+			WowCompanionAgentDB.blockedAudit = text
+			WC.Companion.remember("probe", text, nil, "")
+		end)
+	end)
+end

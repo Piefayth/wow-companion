@@ -32,6 +32,8 @@ if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 		while #WowCompanionAgentDB.blockedNotices > 40 do table.remove(WowCompanionAgentDB.blockedNotices, 1) end
 		-- the controller cursor's state, which of it is tainted and by whom, once
 		-- a session: its Navigate fails as soon as it reads one tainted value
+		-- who holds what in Blizzard's state, audited once the fight is over (TaintAudit.lua)
+		if WowCompanion_TaintAudit then WowCompanion_TaintAudit.OnBlocked() end
 		if not blockedTaintTaken and SmartNavigation then
 			blockedTaintTaken = true
 			local found = {}

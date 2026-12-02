@@ -659,6 +659,7 @@ local function exportContext()
 		if WowCompanionAgentDB.blockedTaint then
 			line("controller cursor taint at the first failure: " .. WowCompanionAgentDB.blockedTaint)
 		end
+		if WowCompanionAgentDB.blockedAudit then line(WowCompanionAgentDB.blockedAudit) end
 	end)
 
 	for _, s in ipairs(added) do section(s.name, function() s.fn(line) end) end
