@@ -4,8 +4,8 @@
 -- window; the agent remembers them), Compact (a /compact request: the
 -- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
 -- conversation: the companion's `fresh` command, src/requests.rs). While it is
--- open it has the pad (WC.ConvMenu.Open()); the mouse picks a row with a click
--- and closes it with a right click.
+-- open it has the pad (WC.ConvMenu.Open()). With the keyboard and mouse it has
+-- no legend: a click picks a row, Close (the last row) or a right click closes it.
 
 -- A drawer of the window (the player, 2026-11-12/13): it slides out of the
 -- window's right side, level with its row, and has its own rim on its three
@@ -15,8 +15,8 @@
 -- joints' pieces reach past the drawer, hold the window's rim beside them
 -- and lie over it. Inside, the window's body slate, the options as compact
 -- rows of the list's names (no dividers; the one under the cursor on the
--- replies' slate, its name lit), and under a rule of the title rule's make,
--- a band of its own for what cross and circle do.
+-- replies' slate, its name lit), and, with the controller, under a rule of the
+-- title rule's make, a band of its own for what cross and circle do.
 local W, ROW, FOOT, PAD = 160, 24, 24, 6
 local RIM, RULE = 6, 3 -- the window's rim (Window.lua), the rule's width
 local JOIN = 18 -- a joint's reach past the window's rim, out and up: RIM + JOIN at the edges' texel density (make_frame_art.py's)
@@ -67,8 +67,6 @@ local ruleRight = piece("RightRule")
 ruleRight:SetSize(RIM, RULE)
 ruleRight:SetPoint("BOTTOMRIGHT", 0, RIM + FOOT - RULE)
 local right, rightLow = piece("RightEdge"), piece("RightEdge")
-right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT")
-right:SetPoint("BOTTOMRIGHT", ruleRight, "TOPRIGHT")
 rightLow:SetPoint("TOPLEFT", ruleRight, "BOTTOMLEFT")
 rightLow:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT")
 local rule, band = piece("Rule"), piece("Band", "BACKGROUND", 1)
@@ -78,12 +76,21 @@ band:SetPoint("TOPLEFT", rule, "BOTTOMLEFT")
 band:SetPoint("BOTTOMRIGHT", -RIM, RIM)
 local body = menu:CreateTexture(nil, "BACKGROUND")
 WC.Style.Stone(body, "you", 0.72)
-body:SetPoint("TOPLEFT", RIM, -1) -- under the top rim: the elbow's inner edge rises
-body:SetPoint("BOTTOMRIGHT", rule, "TOPRIGHT")
 local lit = menu:CreateTexture(nil, "BACKGROUND", nil, 2)
 WC.Style.Stone(lit, "claude")
 local legend = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 legend:SetPoint("RIGHT", menu, "BOTTOMRIGHT", -RIM - PAD - 2, RIM + (FOOT - RULE) / 2)
+-- the legend's band under its rule, with the controller only; its height
+local function foot(on)
+	for _, t in ipairs({ ruleRight, rightLow, rule, band, legend }) do t:SetShown(on) end
+	right:ClearAllPoints()
+	right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT")
+	right:SetPoint("BOTTOMRIGHT", on and ruleRight or br, "TOPRIGHT")
+	body:ClearAllPoints()
+	body:SetPoint("TOPLEFT", RIM, -1) -- under the top rim: the elbow's inner edge rises
+	if on then body:SetPoint("BOTTOMRIGHT", rule, "TOPRIGHT") else body:SetPoint("BOTTOMRIGHT", -RIM, RIM) end
+	return on and FOOT or 0
+end
 menu.rows = {}
 local keys = CreateFrame("Frame", "WCConvMenuKeys", UIParent)
 
@@ -144,6 +151,11 @@ end
 -- until a pick or back
 local function show(list, row)
 	if InCombatLockdown() then return end
+	local mouse = WC.Mouse()
+	if mouse then
+		list = { unpack(list) }
+		list[#list + 1] = { "Close", function() end }
+	end
 	menu.list = list
 	menu.sel = 1
 	for i = #menu.rows + 1, #menu.list do
@@ -155,16 +167,19 @@ local function show(list, row)
 		menu.rows[i] = text
 		hit(i)
 	end
-	for _, b in ipairs(menu.hits) do b:EnableMouse(WC.Mouse()) end
-	legend:SetText(WC.Mouse() and "Right-click: Back"
-		or WowCompanion_Glyph("PAD1") .. " Select    " .. WowCompanion_Glyph("PAD2") .. " Back")
+	for i, b in ipairs(menu.hits) do
+		b:SetShown(i <= #menu.list)
+		b:EnableMouse(mouse)
+	end
+	local footH = foot(not mouse)
+	legend:SetText(WowCompanion_Glyph("PAD1") .. " Select    " .. WowCompanion_Glyph("PAD2") .. " Back")
 	local window = WC.Companion.built()
-	local wide = legend:GetStringWidth() + 2 * (RIM + PAD) + 16
+	local wide = mouse and 0 or legend:GetStringWidth() + 2 * (RIM + PAD) + 16
 	for i, entry in ipairs(menu.list) do
 		menu.rows[i]:SetText(entry[1])
 		wide = math.max(wide, menu.rows[i]:GetUnboundedStringWidth() + 2 * (RIM + PAD) + 10)
 	end
-	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + FOOT + RIM)
+	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + footH + RIM)
 	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	-- over the window: its joints lie over the window's rim
 	menu:SetFrameStrata(window:GetFrameStrata())
