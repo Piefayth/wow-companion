@@ -10,7 +10,7 @@
 local H = Harvest
 local M = H.Model
 
-local SCHEMA = 2 -- Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line
+local SCHEMA = 3 -- Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line; 3 vendor's filtered
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

@@ -14,7 +14,8 @@ end
 Harvest.On(function(rec)
 	if rec.kind ~= "vendor" or not WowCompanionErrandsDB then return end
 	local all = E.Sells()
-	local items = rec.filtered == false and not rec.hid and {} or all[rec.npc] or {}
+	-- a list with nothing left out is the whole list (Harvest's Vendors.lua)
+	local items = not rec.hid and {} or all[rec.npc] or {}
 	for _, r in ipairs(rec.rows) do items[r.item] = true end
 	all[rec.npc] = items
 end)

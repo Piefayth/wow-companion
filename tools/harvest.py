@@ -50,7 +50,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 2
+SCHEMA = 3
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -60,7 +60,7 @@ FIELDS = {
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y"],
     "dialog": ["what", "source", "map", "x", "y"],
     "quest": ["open"],
-    "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
+    "vendor": ["npc", "map", "x", "y", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "handin": ["quest", "source", "items", "currencies"],
     "vignette": ["vignette", "source", "type", "quest", "map", "x", "y"],
@@ -80,7 +80,9 @@ ROWS = {
 # kept forever, and each chunk is read by the schema its session header names (none: 1). A
 # kind no longer written (schema 1's "can", the m5 measurement's) reads as its kind alone.
 BEFORE = {
-    1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"]},
+    1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
+        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"]},
+    2: {"vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"]},
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
@@ -183,14 +185,17 @@ def read():
 
 def lists(recs, kind, key):
     """Each NPC's vendor or trainer list by its records: {npc: {row[key]: row}}, each row
-    with `at`, when it was last seen. A list with nothing left out and no filter on is the
-    whole list and replaces what the NPC had; any other only adds and updates rows, since
-    what it lacks proves nothing (Errands' Sellers.lua keeps its index by the same rule)."""
+    with `at`, when it was last seen. A list with nothing left out (and, for a trainer, no
+    filter on) is the whole list and replaces what the NPC had; any other only adds and
+    updates rows, since what it lacks proves nothing (Errands' Sellers.lua keeps its index
+    by the same rule). A vendor's old `filtered` flag is ignored: Forever's merchant window
+    has none, and the API's answer marked every list (2026-12-02)."""
     out = {}
     for rec in recs:
         if rec["kind"] != kind:
             continue
-        rows = {} if rec["filtered"] is False and rec["hid"] is None else out.get(rec["npc"], {})
+        whole = rec["hid"] is None and (kind == "vendor" or rec["filtered"] is False)
+        rows = {} if whole else out.get(rec["npc"], {})
         for row in rec["rows"]:
             rows[row[key]] = dict(row, at=rec["at"])
         out[rec["npc"]] = rows
@@ -530,7 +535,7 @@ def print_vendors(recs, only=None):
 def stock_seen(recs):
     """{(npc, item): [(time, stock), ...]} for each limited row (stock not -1), one entry per
     sighting (a change of stock, or the same stock over 10 minutes later), oldest first. A list with rows left out
-    (hid) or filtered still counts for the rows it holds."""
+    (hid) still counts for the rows it holds."""
     out = collections.defaultdict(list)
     for rec in recs:
         if rec["kind"] != "vendor":
