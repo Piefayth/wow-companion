@@ -466,3 +466,44 @@ WC.Sandbox.taintScan = taintScan
 WC.Sandbox.fresh = fresh
 
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
+-- What the scan walks, from the game's own _G (agent code sees the sandbox's):
+-- how many global tables, their string fields, those in secure tables (the scan
+-- walks those), and the `top` biggest, each with its owner (secure, or the addon
+-- issecurevariable names) and whether it is a loaded addon's saved variable.
+-- One line each, for the strip: WowCompanion_Strip.Send(WC.Sandbox.ScanStats(), 8)
+function WC.Sandbox.ScanStats(top)
+	local saved = {}
+	for i = 1, C_AddOns.GetNumAddOns() do
+		if C_AddOns.IsAddOnLoaded(i) then
+			local addon = C_AddOns.GetAddOnInfo(i)
+			for _, key in ipairs({ "SavedVariables", "SavedVariablesPerCharacter" }) do
+				local ok, names = pcall(C_AddOns.GetAddOnMetadata, i, key)
+				if ok and names then
+					for n in names:gmatch("[%w_]+") do saved[n] = addon end
+				end
+			end
+		end
+	end
+	local rows, total, secureTotal = {}, 0, 0
+	for name, value in pairs(_G) do
+		if type(name) == "string" and type(value) == "table" then
+			local ok, secure, by = pcall(issecurevariable, name)
+			local n = 0
+			pcall(function()
+				for k in pairs(value) do
+					if type(k) == "string" then n = n + 1 end
+				end
+			end)
+			total = total + n
+			if ok and secure then secureTotal = secureTotal + n end
+			rows[#rows + 1] = { name, n, (ok and secure) and "secure" or ("insecure:" .. tostring(by)), saved[name] or "" }
+		end
+	end
+	table.sort(rows, function(a, b) return a[2] > b[2] end)
+	local out = { ("tables %d, string fields %d, in secure tables %d"):format(#rows, total, secureTotal) }
+	for i = 1, math.min(top or 30, #rows) do
+		local r = rows[i]
+		out[#out + 1] = ("%s %d %s%s"):format(r[1], r[2], r[3], r[4] ~= "" and (" saved:" .. r[4]) or "")
+	end
+	return table.concat(out, "\n")
+end
