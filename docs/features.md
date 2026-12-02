@@ -12,7 +12,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Dictation
 
-- **L1+R1 dictation** (SHIPS). What you say goes into the chat box you have open (or the next you open), no agent; works with the agent Off. The channel ring needs Simple Controller: Wheels, and the focused-text-box target needs Keyboard (both NOT SHIPPED).
+- **Dictation** (SHIPS, its own key: L1+R1 on a pad by default). What you say goes into the chat box you have open (or the next you open), no agent; works with the agent Off. The channel ring needs Simple Controller: Wheels, and the focused-text-box target needs Keyboard (both NOT SHIPPED).
 
 ## The Companion window
 
@@ -63,7 +63,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Data collection (Harvest)
 
 - **Harvest journal** (SHIPS, records by default). Kills, loot windows, creatures seen, your path on the map (every 0.5% of the map moved), vendors, trainers, quest hand-ins, as IDs and numbers (`addon/Harvest`). On once installed (`Settings.lua`); it is installed even with the agent Off, because Loot requires it. In-game save grows without limit (a warning past 20 MB); the companion copies each chunk to `%LOCALAPPDATA%\wow-companion\harvest\` forever. Nothing is uploaded.
-- **Combat log** (SHIPS, off). An option that turns on WoW's combat log file at every login; read by `tools/combatlog.py`.
+- **Combat log** (SHIPS, on by default). A Harvest setting that turns on WoW's combat log file at every login; read by `tools/combatlog.py`.
 
 ## Settings and keys
 

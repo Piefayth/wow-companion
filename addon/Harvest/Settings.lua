@@ -2,8 +2,8 @@
 -- Record (on once installed: installing it is the choice). Off, nothing joins the
 -- journal; what is kept stays. Past 20 MB kept the row says so (read at login): with
 -- nothing on the PC collecting the journal it only grows, and it never drops anything.
--- Write the combat log (off until the player ticks it): ticked, each login and reload
--- turns the game's combat log file on, as /combatlog does, for a reader on the PC
+-- Write the combat log (on once installed, as Record; the player, 2026-12-02): on, each
+-- login and reload turns the game's combat log file on, as /combatlog does, for a reader on the PC
 -- (tools/combatlog.py). Unticked, logging is left as it is: the player's own
 -- /combatlog is never turned off.
 local H = Harvest
@@ -23,11 +23,11 @@ H.Events({
 			"Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach and hand-ins give, as IDs and numbers. No names, no chat, nothing about your character's name, realm or guild.")
 
 		local log = Settings.RegisterAddOnSetting(category, "HARVEST_COMBAT_LOG", "combatLog", HarvestDB,
-			Settings.VarType.Boolean, "Write the combat log", Settings.Default.False)
+			Settings.VarType.Boolean, "Write the combat log", Settings.Default.True)
 		log:SetValueChangedCallback(function(_, on) if on then LoggingCombat(true) end end)
 		Settings.CreateCheckbox(category, log,
 			"Turns on the game's combat log file (the Logs folder) at every login, as /combatlog does, so the PC can read each creature's health and the spells it casts. Options > Network > Advanced Combat Logging adds each unit's health to the file. Unticked, the log is left as it is.")
-		if HarvestDB.combatLog then LoggingCombat(true) end
+		if HarvestDB.combatLog ~= false then LoggingCombat(true) end
 		Settings.RegisterAddOnCategory(category)
 	end,
 })

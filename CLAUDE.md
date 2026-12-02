@@ -324,7 +324,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`: what a merchant
     sells, a trainer teaches, a quest's hand-in gives; `Vignettes`, `Questlines`, `Taxis`, `Pois`:
     what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
-    (`Harvest.Calm`), each list once per map and session unless it changes), `Settings.lua` (Record, on once installed; Write the combat log, off until ticked: ticked, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    (`Harvest.Calm`), each list once per map and session unless it changes), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
     `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
