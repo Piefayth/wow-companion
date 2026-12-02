@@ -15,20 +15,15 @@ function C.Paint(layer, anchor, pool, pieces)
 		t:SetHorizTile(false)
 		t:SetVertTile(false)
 		t:SetVertexColor(1, 1, 1)
+		t:ClearTextureSlice()
 		if d.stone then
 			WC.Style.Stone(t, d.stone, d.shade)
-		elseif d.color then
-			t:SetColorTexture(unpack(d.color))
-		elseif d.fade then
-			t:SetColorTexture(1, 1, 1, 1)
-			local r, g, b, a = unpack(d.fade)
-			local dark, clear = CreateColor(r, g, b, a), CreateColor(r, g, b, 0)
-			-- fading to its right, or to its left
-			if d.dir == "left" then t:SetGradient("HORIZONTAL", clear, dark) else t:SetGradient("HORIZONTAL", dark, clear) end
 		else
 			t:SetTexture(d.tex, d.wrapH and "REPEAT" or "CLAMP", d.wrapV and "REPEAT" or "CLAMP")
 			if d.coord then t:SetTexCoord(unpack(d.coord)) end
-			if d.tint then t:SetVertexColor(d.tint, d.tint, d.tint) end
+			-- one texture the game slices: its corners kept, nothing drawn twice
+			if d.slice then t:SetTextureSliceMargins(unpack(d.slice)) end
+			if d.rgb then t:SetVertexColor(unpack(d.rgb)) end
 		end
 		t:SetDrawLayer(d.layer, d.sub)
 		t:SetBlendMode(d.add and "ADD" or "BLEND")
@@ -63,9 +58,8 @@ function C.ChordText(key)
 	return table.concat(glyphs, " ")
 end
 
--- frame: the window; well: the strip; lip: the chat's top shadow (Window.lua's
--- chatInsides), which starts where the look says
-function WC.Companion.ConvList(frame, well, lip)
+-- frame: the window; well: the strip
+function WC.Companion.ConvList(frame, well)
 	local layer = CreateFrame("Frame", nil, well)
 	layer:SetAllPoints()
 	layer:SetFrameLevel(well:GetFrameLevel() + C.OVER)
@@ -89,7 +83,6 @@ function WC.Companion.ConvList(frame, well, lip)
 		for key, b in pairs(buttons) do widths[key] = b.name:GetStringWidth() end
 		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, widths)
 		C.Paint(layer, well, pool, lay.pieces)
-		lip:SetPoint("TOPLEFT", well, "TOPLEFT", lay.lip[1], -lay.lip[2])
 		for i, g in ipairs(stepKeys) do
 			local c = lay.caps[i]
 			g:ClearAllPoints()

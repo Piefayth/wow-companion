@@ -150,7 +150,7 @@ local function chatInsides(chatWell, messages)
 	-- with no edge where the shadow stops.
 	local FADE = 48
 	local lip = CreateFrame("Frame", nil, chatWell)
-	lip:SetPoint("TOPLEFT", messages.scroll, "TOPLEFT")
+	lip:SetPoint("TOPLEFT", chatWell, "TOPLEFT", INSET, -INSET)
 	lip:SetPoint("TOPRIGHT", column, "TOPLEFT", -6, 0)
 	lip:SetHeight(24)
 	lip:SetFrameLevel(level + 5)
@@ -427,7 +427,7 @@ local function buildTabs(frame, messages)
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
 	-- the conversations in their well (ConvList.lua)
-	WC.Companion.ConvList(frame, well, lip)
+	WC.Companion.ConvList(frame, well)
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
 	frame.chatWell = chatWell
@@ -481,13 +481,18 @@ local function buildTabs(frame, messages)
 	-- rising round the title band (the player's pick of round 3's G6,
 	-- 2026-12-02), its name lit. Each tab is at the window's own level, so its
 	-- border (the NineSlice, a level up) covers the plaques' feet; the chosen
-	-- tab's art is on the NineSlice, over its rim. PanelTemplates_SetNumTabs
+	-- tab's art is on the NineSlice, over its rim, and every name over that. PanelTemplates_SetNumTabs
 	-- then sets the controller's focus glow a level under the first tab
 	-- (SharedUIPanelTemplates.lua), as on Blizzard's tabbed windows: the glow
 	-- runs round the rim and the chosen tab as one outline (FocusArt.lua), and
 	-- the plaques stand in front of it. It draws nothing inside that outline,
 	-- so lying under the window hides none of it.
 	local names = {}
+	-- the tabs' names, a level over the NineSlice: the chosen tab's art there
+	-- covered its name (2026-12-02)
+	local words = CreateFrame("Frame", nil, frame)
+	words:SetAllPoints()
+	words:SetFrameLevel((frame.NineSlice or frame):GetFrameLevel() + 1)
 	local function makeTab(name)
 		local i = #names + 1
 		-- protected, so secure code can bind the window's fight keys on it (WindowKeys.lua)
@@ -524,6 +529,7 @@ local function buildTabs(frame, messages)
 		names[i] = name
 		tab:SetID(i)
 		tab:SetText(name)
+		tab.Text:SetParent(words)
 		-- L1 outside the first tab, R1 outside whichever is last (SelectTab)
 		if i == 1 then WC.Window.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
 		tab.keyNext = WC.Window.KeyGlyph(tab, "PADRSHOULDER")

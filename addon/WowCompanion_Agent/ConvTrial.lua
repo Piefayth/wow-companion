@@ -1,4 +1,4 @@
--- Conversation tabs, looks round 4 (docs/looks.md): each look of ConvLooks.lua
+-- Conversation tabs, looks round 5 (docs/looks.md): each look of ConvLooks.lua
 -- as the Companion window's real top at the window's own width, drawn with the
 -- window's own parts: the main tabs as Window.lua draws them (Chat chosen),
 -- the title band, the conversations' strip (L2 open, R1 under the mouse) and
@@ -102,7 +102,7 @@ local function sample(parent, key, y, W, tabNames)
 	chat:SetPoint("TOPLEFT", strip, "BOTTOMLEFT")
 	chat:SetPoint("BOTTOMRIGHT", -(L.RIM + L.GAP), L.RIM + L.FOOT)
 	local messages = WC.Transcript.newTranscript(win)
-	local _, _, _, lip = WC.Window.ChatInsides(chat, messages)
+	WC.Window.ChatInsides(chat, messages)
 	for _, line in ipairs(CHAT) do messages:Add(line[1], line[2], false, time() - 120) end
 	local layer = CreateFrame("Frame", nil, strip)
 	layer:SetAllPoints()
@@ -122,7 +122,6 @@ local function sample(parent, key, y, W, tabNames)
 	local Ws = W - 2 * (L.RIM + L.GAP)
 	local lay = C.Lay(Ws, H, OPEN, HOVER, widths, key)
 	C.Paint(layer, strip, {}, lay.pieces)
-	lip:SetPoint("TOPLEFT", strip, "TOPLEFT", lay.lip[1], -lay.lip[2])
 	for i, c in ipairs(lay.caps) do
 		local g = WC.Window.KeyGlyph(words, i == 1 and "PADDLEFT" or "PADDRIGHT")
 		g:SetPoint("CENTER", strip, "TOPLEFT", c[1] + c[3] / 2, -(c[2] + c[4] / 2))
