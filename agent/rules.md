@@ -38,8 +38,14 @@ the docstring at the top of each tool's file gives the rest of its usage.
   listed well under their floor: `market.py dips`; the two faction houses' gaps:
   `market.py gaps`; one item's floor, book and buyers over the last 30 scans:
   `market.py history <id or name>`. Live in the game: `WC.Market.Evidence(house, id)` (`money.md`).
-- A recipe or item from the game's own tables (skill, reagents, what teaches it, bind,
-  vendor price): `gamedata.py recipe <name>`, `gamedata.py item <name>`.
+- A recipe or item from the game's own tables (skill, reagents, how many it makes, its
+  cooldown, what teaches it, bind, vendor price): `gamedata.py recipe <name>`,
+  `gamedata.py item <name>`; every craft that uses an item: `gamedata.py uses <item>`;
+  every craft that makes it: `gamedata.py makes <item>`.
+- Every craft priced at the house, one row each (output and count, cooldown, how it is
+  learned, the product's floor and its demand split by what the auction IDs prove, the
+  reagents' cost through the book, margin per craft and per day of cooldown), filtered and
+  sorted on any column: `crafts.py [--skill] [--rank] [--min-demand] [--known] [--sort]`.
 - A profession plan to a skill level (recipes, materials, cost, errands):
   `plan.py <skill line> <target>` (`profession-plans.md`).
 - How many of an item the player has: `bags.md`'s Counting. Their own drop and gathering record:
