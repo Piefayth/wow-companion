@@ -346,9 +346,9 @@ extras a player may use, never required (the player, 2026-11-11).
     read; built from retail's documented layout, unverified on Forever; `tools/test_combatlog.py`).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records.
-    `Harvest_Checklist` (needs Harvest and Core; outside the WowCompanion group, installed by hand):
-    the ground never walked (plan.md 6.1, Walk tasks only), its window opened by its key in
-    Keybindings: the current map's unseen cells nearest first, cross or a click aims Polestar's
+    `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
+    the ground never walked (plan.md 6.1, Walk tasks only), the Companion window's Explore tab, no key
+    of its own: the current map's unseen cells nearest first, cross or a click aims Polestar's
     arrow and pins. `Grid.lua` the cells (pure, held to harvest.py's by `python -I tools/test_checklist.py`),
     `Checklist.lua` what is seen (the file, the journal's later chunks, the path live through
     `Harvest.On`; no saved table), `Window.lua`. Its data is the load-on-demand `Harvest_Tasks`,

@@ -1,7 +1,7 @@
 -- The checklist's state: the Walk tasks of every gridded map and the ground seen, live.
 -- What was seen comes from three places, each a set of path points: Harvest_Tasks's
--- Tasks.lua (written on the PC up to its chunk `seq`, loaded when the window first
--- opens), the journal's chunks after it (HarvestDB, kept in the save), and this session's
+-- Tasks.lua (written on the PC up to its chunk `seq`, loaded when the Explore tab first
+-- shows), the journal's chunks after it (HarvestDB, kept in the save), and this session's
 -- path as Harvest writes it (Harvest.On). The checklist keeps no table of its own.
 local C = HarvestChecklist
 local G = C.Grid

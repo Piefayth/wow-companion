@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Harvest: Checklist
-## Notes: The ground nobody has walked yet, nearest first, from Harvest's own record of where you went: walk a place and it is seen. Open it with its key in Keybindings > WoW Companion.
-## Dependencies: Harvest, WowCompanion
+## Notes: The ground nobody has walked yet, nearest first, from Harvest's own record of where you went: walk a place and it is seen. Its tab is Explore in the Companion window.
+## Dependencies: Harvest, WowCompanion, WowCompanion_Agent
 
 Grid.lua
 Checklist.lua

@@ -1,7 +1,8 @@
--- The checklist's window (plan.md 6.2): the current map's cells nobody has walked, nearest
--- first, down the left, the chosen one's details beside them. Opened by its key in WoW's
--- Keybindings screen (Bindings.xml). The cursor on a row chooses it (with the mouse, a
--- click); cross or the click aims at it: Polestar's arrow and map pin when Polestar is
+-- The checklist's tab in the Companion window (plan.md 6.2): the current map's cells nobody
+-- has walked, nearest first, down the left, the chosen one's details beside them. No key of
+-- its own (the player's rule: as few bindings as possible, the Companion button opens
+-- everything): the window's Explore tab. The cursor on a row chooses it (with the mouse, a
+-- click); cross, the click or square (the page's button) aims at it: Polestar's arrow and map pin when Polestar is
 -- loaded, WoW Companion: Pins' minimap mark when that is. A cell walked turns seen at once
 -- and leaves the list, and an aim at it is let go.
 local C = HarvestChecklist
@@ -11,7 +12,7 @@ local S = WC.Style
 local LIST, HEAD = 250, 30
 local SHOWN = 12            -- rows listed
 local PIN_LAYER = "checklist"
-local window, page, list, content, detail, rows
+local page, list, content, detail, rows
 local entries, chosen, aimed = {}, nil, nil -- aimed: { map, cell }
 local listedAt -- { map, col, row } the list was made from
 
@@ -149,29 +150,12 @@ C.OnSeen(function()
 		local set = C.Seen(aimed.map)
 		if set[aimed.cell] then letGo() end
 	end
-	if window and WC.PanelShown(window) then relist() end
+	if page and page:IsVisible() then relist() end
 end)
 
-local function build()
-	local made, f = pcall(CreateFrame, "Frame", "HarvestChecklistWindow", UIParent, "ButtonFrameTemplate")
-	if not made or not f then f = CreateFrame("Frame", "HarvestChecklistWindow", UIParent) end
-	f:SetSize(620, 400)
-	f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
-	f:SetFrameStrata("DIALOG")
-	f:SetClampedToScreen(true)
-	f:Hide()
-	S.NoPortrait(f)
-	if f.SetTitle then f:SetTitle("Checklist") end
-	if f.CloseButton then f.CloseButton:SetScript("OnClick", function() WC.HidePanel(f) end) end
-	local inset = f.Inset or f
-	local back = inset:CreateTexture(nil, "BACKGROUND", nil, 1)
-	S.Stone(back, "claude")
-	back:SetPoint("TOPLEFT", S.FLOOR, -S.FLOOR)
-	back:SetPoint("BOTTOMRIGHT", -S.FLOOR, S.FLOOR)
-	page = CreateFrame("Frame", nil, inset)
-	page:SetPoint("TOPLEFT", S.PAGE_X, -S.PAGE_Y)
-	page:SetPoint("BOTTOMRIGHT", -S.PAGE_X, S.PAGE_Y)
-	local parts = S.ListPage(page, LIST, HEAD, function() if WC.PanelShown(f) then relist() end end)
+local function build(p)
+	page = p
+	local parts = S.ListPage(p, LIST, HEAD, function() if p:IsVisible() then relist() end end)
 	list, content, detail = parts.list, parts.content, parts.detail
 	rows = S.List(content, choose, function(e)
 		aim(e)
@@ -189,15 +173,10 @@ local function build()
 	detail.foot:SetPoint("BOTTOMLEFT", 0, 4)
 	detail.foot:SetPoint("RIGHT", -4, 0)
 	detail.foot:SetText("Harvest's Record is off (Options > AddOns > Harvest): what is walked now counts until the next reload only.")
-	WC.MarkFocusable(f)
-	if UIPanelWindows then
-		UIPanelWindows["HarvestChecklistWindow"] = { area = "left", pushable = 1, whileDead = 1, allowOtherPanels = 1 }
-	end
-	f:SetScript("OnHide", function(self) WC.FrameHidden(self) end)
-	-- while open: the distances as the player moves, the list again once they have
+	-- while shown: the distances as the player moves, the list again once they have
 	-- left the cell it was made from
 	local since = 0
-	f:SetScript("OnUpdate", function(_, elapsed)
+	p:SetScript("OnUpdate", function(_, elapsed)
 		since = since + elapsed
 		if since < 0.5 then return end
 		since = 0
@@ -218,14 +197,15 @@ local function build()
 		end
 		if chosen then drawDetail() end
 	end)
-	return f
+	p:HookScript("OnShow", relist)
+	-- the window's pad (WindowKeys.lua): the cursor on a row chooses it; square, the
+	-- page's button, aims at the chosen cell
+	p.pad = {
+		spot = detail,
+		square = function() if chosen then aim(chosen) drawDetail() end end,
+		squareLabel = function() return chosen and "Aim here" or nil end,
+		first = function() return rows.rows[1] end,
+	}
 end
 
-function C.Toggle()
-	if window and WC.PanelShown(window) then return WC.HidePanel(window) end
-	window = window or build()
-	WC.ShowPanel(window)
-	relist()
-end
-
-BINDING_NAME_HARVEST_CHECKLIST = "Open the checklist"
+WC.Companion.AddTab("Explore", build)

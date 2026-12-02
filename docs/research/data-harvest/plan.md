@@ -313,7 +313,8 @@ longer weak. There is no hand-written task, no quest-like reward, no tutorial.
 
 ### 6.2 The window, on a standard controller
 
-- Opened by one addon keybinding in WoW's Keybindings screen (the project's rule for keys).
+- A tab of the Companion window (Explore), no key of its own: the player allows no new binding
+  without agreeing first, and the Companion button opens everything.
 - One window on our own frames: a list beside the chosen task's details (what to do, how many,
   where, why it is weak: "6 corpses, one observer, last seen build 70888"). One column of
   rows, each one controller stop; up and down move, cross on a task sets it as the tracked
