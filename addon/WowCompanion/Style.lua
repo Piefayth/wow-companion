@@ -3,7 +3,8 @@
 -- StaticPopups use (DialogTemplates.xml) and the controller button prompt with
 -- the pad's real glyph (InputPrompts.xml). Each falls back to plain art if a
 -- template is missing.
-WowCompanion_Style = WowCompanion_Style or {}
+local Style = {}
+WC.Style = Style
 
 -- A controller button drawn as the game draws it for the pad in use: the
 -- textured prompt icons Blizzard's own legends use for the active controller
@@ -61,7 +62,7 @@ function WowCompanion_Glyph(key)
 	return _G["KEY_ABBR_" .. key .. (GLYPH_SUFFIX[style or ""] or "")] or _G["KEY_ABBR_" .. key] or key
 end
 
-function WowCompanion_Style.Dialog(frame)
+function Style.Dialog(frame)
 	local ok, border = pcall(CreateFrame, "Frame", nil, frame, "DialogBorderDarkTemplate")
 	if ok and border then
 		border:SetAllPoints()
@@ -76,7 +77,7 @@ function WowCompanion_Style.Dialog(frame)
 	end
 end
 -- key: "PAD1" (cross), "PAD2" (circle), "PAD3" (square), "PAD4" (triangle)...
-function WowCompanion_Style.Prompt(parent, key, text)
+function Style.Prompt(parent, key, text)
 	local ok, p = pcall(CreateFrame, "Frame", nil, parent, "InputPromptOneIconWithTextTemplate")
 	if ok and p and p.SetPromptInputIconKey then
 		local fine = pcall(function()
@@ -102,14 +103,13 @@ end
 -- FocusEffects.lua) took its shape from the portrait layout when the frame was
 -- made: a portrait's corner at the top left, set out past the frame. Its own
 -- OnLoad, run again under the portrait-less layout, fits it to the frame.
-function WowCompanion_Style.NoPortrait(frame)
+function Style.NoPortrait(frame)
 	if not (ButtonFrameTemplate_HidePortrait and frame.PortraitContainer) then return end
 	ButtonFrameTemplate_HidePortrait(frame)
 	frame.layoutType = "ButtonFrameTemplateNoPortrait"
 	if frame.FrameGlow and frame.FrameGlow.OnLoad then frame.FrameGlow:OnLoad() end
 end
 
-WC.Style = WowCompanion_Style
 
 -- Our own stone (Art/, made by tools/make_slate.py): a dark, fine-grained
 -- slate in two values, the backing of our windows' text; the lighter one under
@@ -120,7 +120,7 @@ WC.Style = WowCompanion_Style
 -- this number).
 local STONE_VERSION = 6
 local ART = [[Interface\AddOns\WowCompanion\Art\]]
-WowCompanion_Style.STONE = {
+Style.STONE = {
 	you = ART .. "Slate-" .. STONE_VERSION,
 	claude = ART .. "SlateLight-" .. STONE_VERSION,
 }
@@ -135,7 +135,7 @@ WowCompanion_Style.STONE = {
 -- the thick, scrolls beside it) and ThickTRightFromMediumPlain (no scrolls),
 -- each for a run going down and an arm leaving right.
 local VINE_VERSION = 9 -- the generator's VINE_VERSION
-function WowCompanion_Style.Vine(piece)
+function Style.Vine(piece)
 	return ART .. "Vine-" .. piece .. "-" .. VINE_VERSION
 end
 -- A piece of a line drawn in several textures (a vine's ends, its run, a
@@ -144,15 +144,15 @@ end
 -- run landed a pixel apart and every joint showed as a step (measured on the
 -- Status spine, 2026-11-12). Blizzard does the same for its nine-slices
 -- (NineSliceUtil.DisableSharpening).
-function WowCompanion_Style.Unsnapped(t)
+function Style.Unsnapped(t)
 	t:SetTexelSnappingBias(0)
 	t:SetSnapToPixelGrid(false)
 	return t
 end
 -- the same for a button's state textures (a line's arrow cap)
-function WowCompanion_Style.UnsnappedButton(b)
+function Style.UnsnappedButton(b)
 	for _, t in ipairs({ b:GetNormalTexture(), b:GetPushedTexture(), b:GetHighlightTexture(), b:GetDisabledTexture() }) do
-		WowCompanion_Style.Unsnapped(t)
+		Style.Unsnapped(t)
 	end
 	return b
 end
@@ -163,8 +163,8 @@ end
 -- was sampled finer than its ends (the long axis barely minified), and each
 -- joint showed as a step in the line's shading (the player, 2026-11-12). An
 -- empty frame on the texture follows its size.
-function WowCompanion_Style.Run(owner, path, vertical, units, layer)
-	local t = WowCompanion_Style.Unsnapped(owner:CreateTexture(nil, layer or "ARTWORK"))
+function Style.Run(owner, path, vertical, units, layer)
+	local t = Style.Unsnapped(owner:CreateTexture(nil, layer or "ARTWORK"))
 	if vertical then t:SetTexture(path, "CLAMP", "REPEAT") else t:SetTexture(path, "REPEAT", "CLAMP") end
 	local size = CreateFrame("Frame", nil, owner)
 	size:SetAllPoints(t)
@@ -177,14 +177,14 @@ end
 -- A vine run through `owner`: across its middle (vertical false, owner 16
 -- tall) or down it (owner 16 wide), with a round end at its start and end when
 -- asked (none where it runs into a junction). Returns its textures.
-function WowCompanion_Style.VineLine(owner, weight, vertical, capStart, capEnd)
+function Style.VineLine(owner, weight, vertical, capStart, capEnd)
 	weight = weight or ""
 	local made = {}
 	local function piece(name, w, h)
-		local t = WowCompanion_Style.Unsnapped(owner:CreateTexture(nil, "ARTWORK"))
+		local t = Style.Unsnapped(owner:CreateTexture(nil, "ARTWORK"))
 		-- clamped: a wrapped edge samples the far edge, and a cap's far edge is
 		-- the vine, a grey nub past its round end
-		t:SetTexture(WowCompanion_Style.Vine(weight .. name), "CLAMP", "CLAMP")
+		t:SetTexture(Style.Vine(weight .. name), "CLAMP", "CLAMP")
 		if w then t:SetWidth(w) end
 		if h then t:SetHeight(h) end
 		made[#made + 1] = t
@@ -194,7 +194,7 @@ function WowCompanion_Style.VineLine(owner, weight, vertical, capStart, capEnd)
 	if vertical then
 		first = capStart and piece("Top", 16, 32)
 		last = capEnd and piece("Bottom", 16, 32)
-		mid = WowCompanion_Style.Run(owner, WowCompanion_Style.Vine(weight .. "VMid"), true, 64)
+		mid = Style.Run(owner, Style.Vine(weight .. "VMid"), true, 64)
 		mid:SetWidth(16)
 		made[#made + 1] = mid
 		if first then first:SetPoint("TOP") end
@@ -204,7 +204,7 @@ function WowCompanion_Style.VineLine(owner, weight, vertical, capStart, capEnd)
 	else
 		first = capStart and piece("Left", 32, 16)
 		last = capEnd and piece("Right", 32, 16)
-		mid = WowCompanion_Style.Run(owner, WowCompanion_Style.Vine(weight .. "Mid"), false, 64)
+		mid = Style.Run(owner, Style.Vine(weight .. "Mid"), false, 64)
 		mid:SetHeight(16)
 		made[#made + 1] = mid
 		if first then first:SetPoint("LEFT") end
@@ -218,9 +218,9 @@ end
 -- for (the art's units), its own stretch of both vines inside it; each kind
 -- ornamental, and plain (…Plain) where there is no room for scrollwork
 local JOIN_SIZE = { TRightBig = 112, TRightBigPlain = 112, TRightFromMedium = 80, TRightFromMediumPlain = 80 }
-function WowCompanion_Style.VineJoin(owner, weight, kind, point)
-	local t = WowCompanion_Style.Unsnapped(owner:CreateTexture(nil, "OVERLAY"))
-	t:SetTexture(WowCompanion_Style.Vine(weight .. kind), "CLAMP", "CLAMP")
+function Style.VineJoin(owner, weight, kind, point)
+	local t = Style.Unsnapped(owner:CreateTexture(nil, "OVERLAY"))
+	t:SetTexture(Style.Vine(weight .. kind), "CLAMP", "CLAMP")
 	t:SetSize(JOIN_SIZE[kind], JOIN_SIZE[kind])
 	t:SetPoint("CENTER", owner, point)
 	return t
@@ -231,7 +231,7 @@ end
 -- in its name), cut to the rows the bumpers fill so it stands as tall as the
 -- other prompt icons and about as wide as the trimmed R3
 local CHORD_ROWS = { 14, 52 }
-WowCompanion_Style.CHORD = ("|T%sChord-6:%d:%d:0:0:64:64:0:64:%d:%d|t"):format(ART, GLYPH_SIZE,
+Style.CHORD = ("|T%sChord-6:%d:%d:0:0:64:64:0:64:%d:%d|t"):format(ART, GLYPH_SIZE,
 	math.floor(GLYPH_SIZE * 64 / (CHORD_ROWS[2] - CHORD_ROWS[1]) + 0.5), CHORD_ROWS[1], CHORD_ROWS[2])
 
 -- The words of our windows, in washed bronze: a name in a list of choices
@@ -239,19 +239,19 @@ WowCompanion_Style.CHORD = ("|T%sChord-6:%d:%d:0:0:64:64:0:64:%d:%d|t"):format(A
 -- a fact (LABEL), a control's value (BRONZE, BRONZE_LIT lit), what is not
 -- there yet (DIM).
 -- In text, a short word for good or bad, colour-blind safe, and grey detail.
-WowCompanion_Style.NAME = { 0.78, 0.69, 0.53 }
-WowCompanion_Style.NAME_HL = { 0.91, 0.84, 0.67 }
-WowCompanion_Style.NAME_LIT = { 0.98, 0.92, 0.78 }
-WowCompanion_Style.LABEL = { 0.86, 0.76, 0.56 }
-WowCompanion_Style.HEAD = { 0.93, 0.85, 0.68 } -- a heading: pale bronze, lighter than LABEL, short of white
-WowCompanion_Style.BRONZE = { 0.78, 0.66, 0.45 }
-WowCompanion_Style.BRONZE_LIT = { 0.95, 0.80, 0.53 } -- bronze brightened, never toward white (a button under the cursor)
-WowCompanion_Style.DIM = { 0.5, 0.5, 0.5 }
-WowCompanion_Style.WHITE, WowCompanion_Style.GREY, WowCompanion_Style.GOOD, WowCompanion_Style.BAD =
+Style.NAME = { 0.78, 0.69, 0.53 }
+Style.NAME_HL = { 0.91, 0.84, 0.67 }
+Style.NAME_LIT = { 0.98, 0.92, 0.78 }
+Style.LABEL = { 0.86, 0.76, 0.56 }
+Style.HEAD = { 0.93, 0.85, 0.68 } -- a heading: pale bronze, lighter than LABEL, short of white
+Style.BRONZE = { 0.78, 0.66, 0.45 }
+Style.BRONZE_LIT = { 0.95, 0.80, 0.53 } -- bronze brightened, never toward white (a button under the cursor)
+Style.DIM = { 0.5, 0.5, 0.5 }
+Style.WHITE, Style.GREY, Style.GOOD, Style.BAD =
 	"|cffffffff", "|cff8c8c8c", "|cff7fd07f", "|cffe0786a"
 
 -- A line of text from the top left, in a font object and an optional colour
-function WowCompanion_Style.Font(parent, object, colour)
+function Style.Font(parent, object, colour)
 	local fs = parent:CreateFontString(nil, "OVERLAY", object)
 	fs:SetJustifyH("LEFT")
 	fs:SetJustifyV("TOP")
@@ -260,8 +260,8 @@ function WowCompanion_Style.Font(parent, object, colour)
 end
 
 -- A texture tiled with one of the stones; shade darkens it
-function WowCompanion_Style.Stone(tex, which, shade)
-	tex:SetTexture(WowCompanion_Style.STONE[which], "REPEAT", "REPEAT")
+function Style.Stone(tex, which, shade)
+	tex:SetTexture(Style.STONE[which], "REPEAT", "REPEAT")
 	tex:SetHorizTile(true)
 	tex:SetVertTile(true)
 	shade = shade or 1
@@ -272,23 +272,23 @@ end
 -- PAGE_X, PAGE_Y inside its well, whose floor starts FLOOR in, under the
 -- border's inner edge, which fades out over it: a page's wells reach BLEED_X,
 -- BLEED_Y past the page, to that floor.
-WowCompanion_Style.FLOOR = 3
-WowCompanion_Style.PAGE_X, WowCompanion_Style.PAGE_Y = 12, 10
-WowCompanion_Style.BLEED_X = WowCompanion_Style.PAGE_X - WowCompanion_Style.FLOOR
-WowCompanion_Style.BLEED_Y = WowCompanion_Style.PAGE_Y - WowCompanion_Style.FLOOR
+Style.FLOOR = 3
+Style.PAGE_X, Style.PAGE_Y = 12, 10
+Style.BLEED_X = Style.PAGE_X - Style.FLOOR
+Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
 -- A page is sunk wells of stone on the window's rock, the rock showing in a
 -- SEAM between them, the thick vine down it (Spine). The darker side's stone
 -- darker still (DEEPER), as Status's names and Settings' sections are.
-WowCompanion_Style.SEAM, WowCompanion_Style.DEEPER = 3, 0.6
+Style.SEAM, Style.DEEPER = 3, 0.6
 local SHADE = 12
 -- the rock under a page's wells, out to its well's floor
-function WowCompanion_Style.PageRock(page)
+function Style.PageRock(page)
 	local rock = page:CreateTexture(nil, "BACKGROUND", nil, -2)
 	rock:SetTexture([[Interface\FrameGeneral\UI-Background-Rock]], "REPEAT", "REPEAT")
 	rock:SetHorizTile(true)
 	rock:SetVertTile(true)
-	rock:SetPoint("TOPLEFT", -WowCompanion_Style.BLEED_X, WowCompanion_Style.BLEED_Y)
-	rock:SetPoint("BOTTOMRIGHT", WowCompanion_Style.BLEED_X, -WowCompanion_Style.BLEED_Y)
+	rock:SetPoint("TOPLEFT", -Style.BLEED_X, Style.BLEED_Y)
+	rock:SetPoint("BOTTOMRIGHT", Style.BLEED_X, -Style.BLEED_Y)
 	return rock
 end
 -- A well of stone on page, sunk by a soft shadow inside its top and left
@@ -329,12 +329,12 @@ local function paintCast(c)
 	end
 end
 -- a raised well's shadow along side of the lower well's stone, drawn in over
-function WowCompanion_Style.CastOn(over, stone, side)
+function Style.CastOn(over, stone, side)
 	paintCast({ stone = stone, side = side, tex = { over:CreateTexture(nil, "BACKGROUND"), over:CreateTexture(nil, "BACKGROUND") } })
 end
-function WowCompanion_Style.Well(page, which, shade, raised, sunk)
+function Style.Well(page, which, shade, raised, sunk)
 	local t = page:CreateTexture(nil, "BACKGROUND", nil, -1)
-	WowCompanion_Style.Stone(t, which, shade)
+	Style.Stone(t, which, shade)
 	if raised then
 		t:SetVertexColor(RAISED.shade, RAISED.shade, RAISED.shade)
 		for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" } }) do
@@ -361,12 +361,12 @@ function WowCompanion_Style.Well(page, which, shade, raised, sunk)
 end
 -- The thick vine down page's whole height, centred x from its left, in a frame
 -- of owner's (which decides what it is drawn over)
-function WowCompanion_Style.Spine(owner, page, x)
+function Style.Spine(owner, page, x)
 	local spine = CreateFrame("Frame", nil, owner)
 	spine:SetWidth(16)
-	spine:SetPoint("TOP", page, "TOPLEFT", x, WowCompanion_Style.BLEED_Y)
-	spine:SetPoint("BOTTOM", page, "BOTTOMLEFT", x, -WowCompanion_Style.BLEED_Y)
-	WowCompanion_Style.VineLine(spine, "Thick", true, true, true)
+	spine:SetPoint("TOP", page, "TOPLEFT", x, Style.BLEED_Y)
+	spine:SetPoint("BOTTOM", page, "BOTTOMLEFT", x, -Style.BLEED_Y)
+	Style.VineLine(spine, "Thick", true, true, true)
 	return spine
 end
 -- A page's rules, casts, spine and covers stand over the window's top shadow
@@ -374,10 +374,10 @@ end
 -- on the stone and the rows, never across the vines: frames, lowest first,
 -- set from OVER_SHADE over the page each time it shows, as a page shown in
 -- another frame has its levels reset.
-WowCompanion_Style.OVER_SHADE = 25
-function WowCompanion_Style.OverShade(page, frames)
+Style.OVER_SHADE = 25
+function Style.OverShade(page, frames)
 	local function lift()
-		local base = page:GetFrameLevel() + WowCompanion_Style.OVER_SHADE
+		local base = page:GetFrameLevel() + Style.OVER_SHADE
 		for i, f in ipairs(frames) do f:SetFrameLevel(base + i - 1) end
 	end
 	page:HookScript("OnShow", lift)
@@ -387,12 +387,12 @@ end
 -- bottom (tools/make_cover_art.py), in a frame of owner's over the spine;
 -- returns it, for the caller to set its level. What else draws a stretch of
 -- the spine (a section's joint) stays COVER_CUT short of its ends.
-WowCompanion_Style.COVER_CUT = 17
-function WowCompanion_Style.SpineCovers(owner, spine)
+Style.COVER_CUT = 17
+function Style.SpineCovers(owner, spine)
 	local f = CreateFrame("Frame", nil, owner)
 	f:SetAllPoints(spine)
 	for _, which in ipairs({ "Top", "Bottom" }) do
-		local c = WowCompanion_Style.Unsnapped(f:CreateTexture(nil, "OVERLAY"))
+		local c = Style.Unsnapped(f:CreateTexture(nil, "OVERLAY"))
 		c:SetSize(48, 16)
 		c:SetPoint(which:upper(), f, which:upper())
 		c:SetTexture(ART .. "Vine-CornerCover" .. which, "CLAMP", "CLAMP")
@@ -402,19 +402,19 @@ end
 
 -- A heading over what follows it, as the Settings page names its sections:
 -- in HEAD on the raised dark stone
-function WowCompanion_Style.Heading(parent)
+function Style.Heading(parent)
 	local h = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightMed2")
-	h:SetTextColor(unpack(WowCompanion_Style.HEAD))
+	h:SetTextColor(unpack(Style.HEAD))
 	return h
 end
 
 -- A choice in the Loot tab's strip of views: its name in NAME on the well's
 -- stone; the chosen one a plate of the replies' slate between two of the
 -- chat's vines, its name lit. row:SetChosen(on); row.text its name.
-function WowCompanion_Style.ChoiceRow(parent)
+function Style.ChoiceRow(parent)
 	local b = CreateFrame("Button", nil, parent)
 	local plate = b:CreateTexture(nil, "BACKGROUND")
-	WowCompanion_Style.Stone(plate, "claude")
+	Style.Stone(plate, "claude")
 	plate:SetAllPoints()
 	local parts = { plate }
 	for _, edge in ipairs({ "TOP", "BOTTOM" }) do
@@ -422,7 +422,7 @@ function WowCompanion_Style.ChoiceRow(parent)
 		f:SetHeight(16)
 		f:SetPoint("LEFT", b, edge .. "LEFT")
 		f:SetPoint("RIGHT", b, edge .. "RIGHT")
-		WowCompanion_Style.VineLine(f, "", false, true, true)
+		Style.VineLine(f, "", false, true, true)
 		parts[#parts + 1] = f
 	end
 	-- the words over the vines, which reach 8 into the row
@@ -439,7 +439,7 @@ function WowCompanion_Style.ChoiceRow(parent)
 	b.text = text
 	function b:SetChosen(on)
 		for _, t in ipairs(parts) do t:SetShown(on) end
-		text:SetTextColor(unpack(on and WowCompanion_Style.NAME_LIT or WowCompanion_Style.NAME))
+		text:SetTextColor(unpack(on and Style.NAME_LIT or Style.NAME))
 		self.chosen = on
 	end
 	b:SetChosen(false)
@@ -462,7 +462,7 @@ local function listArt(piece) return ART .. "ListItem-" .. piece .. "-" .. LIST_
 local PAD, GAP, INSET = 8, 2, 14 -- the words' inset top and bottom, between the lines, from the left
 local function listStone(row, which)
 	local tex = row:CreateTexture(nil, "BACKGROUND")
-	WowCompanion_Style.Stone(tex, which)
+	Style.Stone(tex, which)
 	tex:SetAllPoints()
 	return tex
 end
@@ -485,7 +485,7 @@ local function nine(frame, piece, l, t, r, b)
 	return made
 end
 -- the bark rim round the box l, t, r, b in from frame's sides
-function WowCompanion_Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
+function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
 local function shown(parts, on) for _, p in ipairs(parts) do p:SetShown(on) end end
 local ROW_CAST = 6
 local function makeRow(row)
@@ -514,7 +514,7 @@ local function makeRow(row)
 	p.cast = { down }
 	return p
 end
-function WowCompanion_Style.List(content, onEnter, onPress)
+function Style.List(content, onEnter, onPress)
 	local list = { rows = {} }
 	function list:Row(i)
 		local row = self.rows[i]
@@ -545,7 +545,7 @@ function WowCompanion_Style.List(content, onEnter, onPress)
 		function row:SetChosen(on)
 			if self.chosen == on then return end
 			self.chosen = on
-			self.text:SetTextColor(unpack(on and WowCompanion_Style.NAME_LIT or WowCompanion_Style.NAME))
+			self.text:SetTextColor(unpack(on and Style.NAME_LIT or Style.NAME))
 			shown(self.parts.idle, not on)
 			shown(self.parts.chosen, on)
 		end
@@ -595,8 +595,8 @@ end
 -- (their heights follow their words' wrapping). Returns { list (list.header),
 -- scroll, content (the rows' parent), detail, seam (over the spine, for
 -- vines grown out of it) }.
-function WowCompanion_Style.ListPage(p, LIST, HEAD, onWidth)
-	local S = WowCompanion_Style
+function Style.ListPage(p, LIST, HEAD, onWidth)
+	local S = Style
 	local BX, BY, SEAM = S.BLEED_X, S.BLEED_Y, S.SEAM
 	-- the wells, to the page well's floor, and the thick vine down their seam:
 	-- the list's dark well raised, as Settings' is (S.Well), the details' lower,
@@ -665,15 +665,15 @@ end
 -- The details' parts. DetailTitle: the chosen thing's name across the top.
 -- DetailHead: that, a state line under it and a centred note for when nothing
 -- is chosen; detail:ShowHead(on) shows the first two or the note.
-function WowCompanion_Style.DetailTitle(detail)
-	local S = WowCompanion_Style
+function Style.DetailTitle(detail)
+	local S = Style
 	detail.title = S.Font(detail, "GameFontNormalLarge", S.NAME_LIT)
 	detail.title:SetPoint("TOPLEFT", 0, -4)
 	detail.title:SetPoint("RIGHT", -4, 0)
 	detail.title:SetMaxLines(2)
 end
-function WowCompanion_Style.DetailHead(detail)
-	local S = WowCompanion_Style
+function Style.DetailHead(detail)
+	local S = Style
 	S.DetailTitle(detail)
 	detail.state = S.Font(detail, "GameFontHighlight")
 	detail.state:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -6)
@@ -690,8 +690,8 @@ function WowCompanion_Style.DetailHead(detail)
 end
 -- n rows of a bronze name and its value; place(label, i, value) anchors each
 -- name. detail:Fact(i, name, value) fills one, detail:HideFacts() clears them.
-function WowCompanion_Style.DetailFacts(detail, n, place)
-	local S = WowCompanion_Style
+function Style.DetailFacts(detail, n, place)
+	local S = Style
 	detail.facts = {}
 	for i = 1, n do
 		local label = S.Font(detail, "GameFontNormal", S.LABEL)
@@ -719,7 +719,7 @@ end
 -- arrows, carved groove, bark borders and heartwood thumb, for the settings
 -- page's controls. Each version its own names, as the stone's.
 local CONTROL_VERSION = 2 -- make_control_art.py's VERSION
-function WowCompanion_Style.Control(piece)
+function Style.Control(piece)
 	return ART .. "Control-" .. piece .. "-" .. CONTROL_VERSION
 end
 local function controlFont(name, colour)
@@ -728,8 +728,8 @@ local function controlFont(name, colour)
 	f:SetTextColor(unpack(colour))
 	return f
 end
-local BUTTON_FONT = controlFont("WowCompanionButtonFont", WowCompanion_Style.BRONZE)
-local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", WowCompanion_Style.DIM)
+local BUTTON_FONT = controlFont("WowCompanionButtonFont", Style.BRONZE)
+local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", Style.DIM)
 -- A button of ours (tools/make_button_art.py, the player's pick, 2026-11-12):
 -- a slab of the dark stone with cut corners and a faceted bevel in a bark rim,
 -- its word in bronze, as wide as its word (button:SetLabel(text)). Under the
@@ -741,7 +741,7 @@ local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", WowCompanion_St
 -- those (S.MacroButton, the Prices tab's Buy).
 local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
 local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
-function WowCompanion_Style.Button(parent, name, template)
+function Style.Button(parent, name, template)
 	local b = CreateFrame("Button", name, parent, template)
 	b:SetSize(128, 28)
 	local parts = {}
@@ -771,7 +771,7 @@ function WowCompanion_Style.Button(parent, name, template)
 			t:SetDesaturated(not on)
 		end
 		word:SetPoint("CENTER", 0, held and 0 or 1)
-		if on then word:SetTextColor(unpack((over or lit) and WowCompanion_Style.BRONZE_LIT or WowCompanion_Style.BRONZE)) end
+		if on then word:SetTextColor(unpack((over or lit) and Style.BRONZE_LIT or Style.BRONZE)) end
 	end
 	b:HookScript("OnEnter", function() over = true paint() end)
 	b:HookScript("OnLeave", function() over, held = false, false paint() end)
@@ -792,8 +792,8 @@ function WowCompanion_Style.Button(parent, name, template)
 end
 -- A Button that runs a macro when the player presses it, cross included while
 -- the cursor is on it. Secure: make it out of combat.
-function WowCompanion_Style.MacroButton(parent, name, label, macro)
-	local b = WowCompanion_Style.Button(parent, name, "SecureActionButtonTemplate")
+function Style.MacroButton(parent, name, label, macro)
+	local b = Style.Button(parent, name, "SecureActionButtonTemplate")
 	b:SetLabel(label)
 	b:SetAttribute("type", "macro")
 	b:SetAttribute("macrotext", macro)
