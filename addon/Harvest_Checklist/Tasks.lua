@@ -4,6 +4,8 @@
 --   C.CellTasks(map, cell) -> tasks, complete: tasks as TaskRules' T.Map gives them, the
 --       ground's own first: { kind = "walk", done (every creature's nameplate seen from it),
 --       blocks, why, finish, missing (G.Visit's lacks) }; nil off a gridded map
+--   C.OpenCells(map) -> { [cell] = n }: the cells whose own tasks (not the ground's) hold n
+--       open blocking ones, for the map's marks; nil off a gridded map
 --   C.TaskCounts(map) -> { complete, total (cells with ground), open, done (blocking tasks),
 --       sources (Sources.State(): "ready" when a database's spawns are in them), journal
 --       (whether the journal is read: C.Ready()) }; nil off a gridded map
@@ -97,6 +99,19 @@ function C.CellTasks(map, cell)
 	if ground then out[1] = ground end
 	for _, t in ipairs(cells[cell] or {}) do out[#out + 1] = t end
 	return out, T.Open(out) == 0
+end
+
+-- map's cells whose own lists (the ground's task aside) hold open blocking tasks:
+-- { [cell] = how many }; nil off a gridded map
+function C.OpenCells(map)
+	local cells = lists(map)
+	if not cells then return nil end
+	local out = {}
+	for cell, l in pairs(cells) do
+		local open = T.Open(l)
+		if open > 0 then out[cell] = open end
+	end
+	return out
 end
 
 function C.TaskCounts(map)

@@ -40,8 +40,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 GRID = os.path.join(ADDON, "Grid.lua")
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
-# files that still name Polestar beside Sources.lua: the window, until its text is changed
-PENDING = {"Window.lua"}
 
 
 def plain(v):
@@ -227,7 +225,7 @@ def main():
     # 10: Polestar is named only by the adapter
     for path in glob.glob(os.path.join(ADDON, "*.lua")) + glob.glob(os.path.join(ADDON, "*.toc")):
         name = os.path.basename(path)
-        if name != "Sources.lua" and name not in PENDING:
+        if name != "Sources.lua":
             check("Polestar" not in open(path, encoding="utf-8").read(), "%s names Polestar" % name)
     for p in problems:
         print("FAIL", p)
