@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Harvest
-## Notes: Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach, quest givers offer and hand-ins give, the recipes each character knows and their cooldowns, and what the map marks beyond sight (rares, treasures, quest givers, flight masters, points of interest), as IDs and numbers only. Options > AddOns > Harvest.
+## Notes: Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach, quest givers offer and hand-ins give, the recipes each character knows and their cooldowns, each character's quests, level and standings, the layer changes, and what the map marks beyond sight (rares, treasures, quest givers, flight masters, points of interest), as IDs and numbers only. Options > AddOns > Harvest.
 ## SavedVariables: HarvestDB
 ## SavedVariablesPerCharacter: HarvestCharacterDB
 
@@ -8,6 +8,8 @@ Core.lua
 Model.lua
 Journal.lua
 Quests.lua
+Character.lua
+Layers.lua
 Kills.lua
 Windows.lua
 Containers.lua

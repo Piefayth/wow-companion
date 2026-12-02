@@ -1,5 +1,5 @@
 -- Creatures seen: one "unit" record per creature and way of seeing it (target,
--- mouse, plate, soft) in a session: its ID, level, classification, reaction to the
+-- mouse, plate, soft) in a session and quest state (Quests.lua's done line): its ID, level, classification, reaction to the
 -- player, whether it was dead, and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). A creature seen alive is on a new
 -- life (Model.lua). Other players and their pets are never read past the kind of their GUID.
@@ -18,7 +18,13 @@
 local H = Harvest
 local M = H.Model
 
-local seen = {} -- way .. GUID, this session
+local seen = {} -- way .. GUID, this session and quest state
+
+-- the character's completed quests grew: each creature is written again, so what a place
+-- shows can be told before and after (docs/proposals/checklist-quest-states.md, 6.3)
+H.On(function(rec)
+	if rec.kind == "done" and rec.add and not rec.base then seen = {} end
+end)
 
 local function closest(npc, map)
 	if InCombatLockdown() then
