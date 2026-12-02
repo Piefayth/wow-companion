@@ -48,10 +48,11 @@ local function vVine(t, x, y, h, lit)
 end
 
 -- The tabs' places: one from x0 on for each conversation, gap apart; each
--- { key, i, x, w, on, hover }, all alike across the strip, or, given each
--- name's width (widths, by key), each as wide as its name and chord need,
--- from the left, all narrowed alike when they would not fit
-local function cells(W, open, hover, gap, widths)
+-- { key, i, x, w, on, hover, down (the mouse button held on it) }, all alike
+-- across the strip, or, given each name's width (widths, by key), each as wide
+-- as its name and chord need, from the left, all narrowed alike when they
+-- would not fit
+local function cells(W, open, hover, gap, widths, down)
 	local keys = WC.Conversations.list
 	local room = W - 2 * CAP - (#keys - 1) * gap
 	local ws, total = {}, 0
@@ -62,7 +63,8 @@ local function cells(W, open, hover, gap, widths)
 	local k = math.min(1, room / total)
 	local out, x = {}, CAP
 	for i, key in ipairs(keys) do
-		out[i] = { key = key, i = i, x = x, w = ws[i] * k, on = key == open, hover = key == hover and key ~= open }
+		local over = key == hover and key ~= open
+		out[i] = { key = key, i = i, x = x, w = ws[i] * k, on = key == open, hover = over, down = over and down }
 		x = x + ws[i] * k + gap
 	end
 	return out
@@ -72,8 +74,8 @@ local function row(c, H, dy, alpha)
 	return { x = c.x, y = 0, w = c.w, h = H, name = NAME_X, chord = c.w - CHORD_RIGHT, dy = dy or 0, alpha = alpha }
 end
 
--- Each look: { height, desc, lay = (W, H, open, hover, widths) -> { pieces,
--- rows (by key) } }
+-- Each look: { height, desc, lay = (W, H, open, hover, widths, down) -> {
+-- pieces, rows (by key) } }
 local looks = {}
 
 looks.Now = { height = 28, desc = "As now: the light slate, the open cell lit, vines between.",
@@ -94,14 +96,15 @@ looks.Now = { height = 28, desc = "As now: the light slate, the open cell lit, v
 -- Light and shade: every tab the one slab, on the window's stone, its foot on
 -- the chat's border. The open one is lit (the slab added as light) and stands
 -- full height; the others are the slab as shade, set back (rest lower), their
--- words dimmed; hover lifts one by lift and lightens it. o: rest, lift, light
+-- words dimmed; hover lifts one by lift and lightens it, and held down it
+-- sinks back, lit. o: rest, lift, light
 -- (the open one's), dark (the others'), words, raised (a cast shadow under
 -- each: the open one's deeper), byName (each tab as wide as its name), gap.
 local function slabs(o)
-	return function(W, H, open, hover, widths)
+	return function(W, H, open, hover, widths, down)
 		local pieces, rows = {}, {}
-		for _, c in ipairs(cells(W, open, hover, o.gap or 4, o.byName and widths)) do
-			local top = c.on and 0 or o.rest - (c.hover and o.lift or 0)
+		for _, c in ipairs(cells(W, open, hover, o.gap or 4, o.byName and widths, down)) do
+			local top = c.on and 0 or o.rest - (c.hover and not c.down and o.lift or 0)
 			if o.raised then
 				local s = c.on and 0.7 or 0.35
 				art(pieces, "Shadow", c.x - 6, top - 3 + (c.on and 2 or 1), c.w + 12, H - top + 3, { 0, 0, 0 }, s, false, 0)
@@ -126,7 +129,8 @@ looks.J3 = { height = 28, desc = "By name: J1, each tab as wide as its name and 
 
 -- The game's own chat tabs (FloatingChatFrame.xml's ChatTabArtTemplate): its
 -- soft dark tab for every conversation, its selected glow added on the open
--- one, its highlight under the mouse. Three pieces each, as the game draws them.
+-- one, its highlight under the mouse (gone while held). Three pieces each, as
+-- the game draws them.
 local CHAT_END = 16 -- the art's side columns' width (32 texels at its size)
 local function chatTab(t, prefix, x, y, w, h, add, alpha, sub)
 	for _, p in ipairs({ { "Left", x, CHAT_END }, { "Mid", x + CHAT_END, w - 2 * CHAT_END }, { "Right", x + w - CHAT_END, CHAT_END } }) do
@@ -135,26 +139,26 @@ local function chatTab(t, prefix, x, y, w, h, add, alpha, sub)
 	end
 end
 looks.J4 = { height = 28, desc = "The game's own chat tabs: its soft dark tab for every conversation, its selected glow on the open one, its highlight under the mouse.",
-	lay = function(W, H, open, hover)
+	lay = function(W, H, open, hover, _, down)
 		local pieces, rows = {}, {}
-		for _, c in ipairs(cells(W, open, hover, 2)) do
+		for _, c in ipairs(cells(W, open, hover, 2, nil, down)) do
 			chatTab(pieces, "BG", c.x, 0, c.w, H, false, 1, 0)
 			if c.on then chatTab(pieces, "Selected", c.x, 0, c.w, H, true, 1, 1) end
-			if c.hover then chatTab(pieces, "Highlight", c.x, 0, c.w, H, true, 1, 1) end
+			if c.hover and not c.down then chatTab(pieces, "Highlight", c.x, 0, c.w, H, true, 1, 1) end
 			rows[c.key] = row(c, H, 2)
 		end
 		return { pieces = pieces, rows = rows }
 	end }
 
 -- Light only: no tab drawn; the open name lies in a soft pool of light, the
--- others dimmed; hover a fainter pool.
+-- others dimmed; hover a fainter pool, held fainter still.
 looks.J5 = { height = 28, desc = "Light only: no tab drawn; the open name in a soft pool of warm light, the others dimmed, hover a fainter pool.",
-	lay = function(W, H, open, hover)
+	lay = function(W, H, open, hover, _, down)
 		local pieces, rows = {}, {}
-		for _, c in ipairs(cells(W, open, hover, 4)) do
+		for _, c in ipairs(cells(W, open, hover, 4, nil, down)) do
 			if c.on or c.hover then
 				pieces[#pieces + 1] = { tex = ART:format("Pool"), rgb = { 1, 0.92, 0.75 }, add = true,
-					alpha = c.on and 0.45 or 0.2, x = c.x, y = 0, w = c.w, h = H, layer = "BACKGROUND", sub = 0 }
+					alpha = c.on and 0.45 or c.down and 0.1 or 0.2, x = c.x, y = 0, w = c.w, h = H, layer = "BACKGROUND", sub = 0 }
 			end
 			rows[c.key] = row(c, H, 0, not c.on and not c.hover and 0.7 or nil)
 		end
@@ -168,9 +172,10 @@ C.PAGES = { { "Now", "J1", "J2", "J3" }, { "Now", "J4", "J5" } }
 C.LOOK = "Now"
 C.HEIGHT = looks[C.LOOK].height -- the strip
 
--- widths: each name's width, by key (for a look whose tabs fit their names)
-function C.Lay(W, H, open, hover, widths, look)
-	local lay = looks[look or C.LOOK].lay(W, H, open, hover, widths)
+-- widths: each name's width, by key (for a look whose tabs fit their names);
+-- down: the hovered tab held
+function C.Lay(W, H, open, hover, widths, look, down)
+	local lay = looks[look or C.LOOK].lay(W, H, open, hover, widths, down)
 	lay.caps = { { 0, 0, CAP, H }, { W - CAP, 0, CAP, H } }
 	return lay
 end

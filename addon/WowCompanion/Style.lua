@@ -414,8 +414,11 @@ end
 -- game draws while the pointer is over the button. Shown with the keyboard and
 -- mouse only: the controller's cursor locks the highlight of the button it is on,
 -- and it has its own look there (the focus glow, a chosen row). path: the art
--- (default Blizzard's list highlight); alpha its strength.
-local hovers = {}
+-- (default Blizzard's list highlight); alpha its strength. Held down, it is
+-- pressed in: a shade over the light, the button's pushed texture, which the
+-- game shows while the mouse button is down on it.
+local PRESSED = 0.35
+local hovers, pressed = {}, {}
 function Style.Hover(button, region, path, alpha)
 	local t = button:CreateTexture(nil, "HIGHLIGHT")
 	t:SetTexture(path or [[Interface\QuestFrame\UI-QuestTitleHighlight]])
@@ -424,10 +427,19 @@ function Style.Hover(button, region, path, alpha)
 	t:SetAllPoints(region or button)
 	t:SetShown(WC.Mouse())
 	hovers[#hovers + 1] = t
+	button:SetPushedTexture([[Interface\Buttons\WHITE8X8]])
+	local p = button:GetPushedTexture()
+	p:SetVertexColor(0, 0, 0)
+	p:ClearAllPoints()
+	p:SetAllPoints(region or button)
+	-- the game shows and hides it by the button's state; the mode sets its strength
+	p:SetAlpha(WC.Mouse() and PRESSED or 0)
+	pressed[#pressed + 1] = p
 	return t
 end
 WC.Module("Style"):On("INPUT_MODE", function(mouse)
 	for _, t in ipairs(hovers) do t:SetShown(mouse) end
+	for _, p in ipairs(pressed) do p:SetAlpha(mouse and PRESSED or 0) end
 end)
 
 -- A choice in the Loot tab's strip of views: its name in NAME on the well's

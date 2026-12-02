@@ -65,7 +65,7 @@ function WC.Companion.ConvList(frame, well)
 	layer:SetFrameLevel(well:GetFrameLevel() + C.OVER)
 	local pool = {}
 	frame.convButtons = {}
-	local buttons, open, hovered = {}, nil, nil
+	local buttons, open, hovered, held = {}, nil, nil, false
 	local stepKeys = { WC.Window.KeyGlyph(layer, "PADDLEFT"), WC.Window.KeyGlyph(layer, "PADDRIGHT") }
 
 	local function paintRow(b)
@@ -81,7 +81,7 @@ function WC.Companion.ConvList(frame, well)
 		if W <= 0 or H <= 0 then return end
 		local widths = {}
 		for key, b in pairs(buttons) do widths[key] = b.name:GetStringWidth() end
-		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, widths)
+		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, widths, nil, held)
 		C.Paint(layer, well, pool, lay.pieces)
 		for i, g in ipairs(stepKeys) do
 			local c = lay.caps[i]
@@ -113,6 +113,9 @@ function WC.Companion.ConvList(frame, well)
 		end
 		b:SetScript("OnEnter", function() hover(true) end)
 		b:SetScript("OnLeave", function() hover(false) end)
+		-- held down, it is drawn pressed until let go
+		b:SetScript("OnMouseDown", function() held = true layout() end)
+		b:SetScript("OnMouseUp", function() held = false layout() end)
 		-- Agent.lua: the name, and the state ("12s", "new", the mic)
 		function b.Paint(label, word)
 			local renamed = label ~= b.name:GetText()
