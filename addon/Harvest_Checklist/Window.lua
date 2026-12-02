@@ -7,11 +7,14 @@
 -- cursor and the chosen cell the nearest unwalked. The map across the page's width, as large
 -- as its art's shape lets it; under it a band: the chosen cell's details at the left, the
 -- map's name and count, what the cursor is on and the aim's button at the right.
--- Controller: the d-pad moves the cursor a cell (the page's pad.move), cross chooses the
--- cell under it; on a map with no grid (a continent) the cursor lights a zone, as the world
--- map does, and cross opens its map. Mouse: the pointer is the cursor, a click chooses or
--- opens. Triangle (a right click) is the menu: the nearest unwalked, out to the parent map,
--- into a child, back to where the player is. Square (the page's button) aims at the chosen
+-- A zone's map zooms in steps from whole to a cell CELL_PX of the screen's pixels wide, the
+-- view kept on the map. Controller: the d-pad moves the cursor a cell (the page's pad.move),
+-- the view following it, cross chooses the cell under it; on a map with no grid (a
+-- continent) the cursor lights a zone, as the world map does, and cross opens its map.
+-- Mouse: the pointer is the cursor, a click chooses or opens, the wheel zooms about the
+-- pointer, the left button held and moved pans. Triangle (a right click) is the menu: zoom
+-- in and out about the cursor, the nearest unwalked, out to the parent map, into a child,
+-- where the player is (those two centre the view). Square (the page's button) aims at the chosen
 -- cell: Polestar's arrow and map pin when Polestar is loaded, WoW Companion: Pins' minimap
 -- mark when that is. No key of its own (the Companion button opens everything). A walked
 -- cell clears at once, and an aim at it is let go.
@@ -27,15 +30,26 @@ local FOG = { 0.02, 0.03, 0.06, 0.55 } -- over unwalked ground: dimmed, its art 
 local VEIL = { 0.02, 0.03, 0.06, 0.25 } -- over visited ground: the fog thinned; complete ground clear
 local ARROW = 18
 local PIN_LAYER = "checklist"
+local CELL_PX = 20 -- a cell's side at the deepest zoom, in the screen's own pixels
 local hidden = issecretvalue or function() return false end
 
-local band, holder, map, art, fog, marks, detail, heading, tally, under, aimSpot, hint
+local band, holder, map, canvas, art, fog, marks, detail, heading, tally, under, aimSpot, hint
 local view, grid, layer -- the uiMapID shown, its grid (C.Map) or false, its art layer (C_Map.GetMapArtLayers)
 local cursor            -- { x, y }, 0-1 on view; on a grid, a cell's centre
 local chosen, aimed     -- { map, cell, col, row }
 local dirty             -- the fog to draw again: a cell turned seen
 local tiles, overlays, fogs, veils = {}, {}, {}, {}
+local shown = { [tiles] = 0, [overlays] = 0 } -- how many of each pool the map's art uses
 local box, pick, glow, arrow
+-- The zoom: the map frame is the view, the canvas (art, fog and marks) the whole map at
+-- levels[level] times the frame's size, moved under it and clipped to it. levels runs from
+-- the whole map (1) up to a cell CELL_PX wide, in equal steps of at most double.
+local levels, level = { 1 }, 1
+local vx, vy = 0, 0     -- the view's top left, 0-1 on view
+local MW, MH, CW, CH    -- the map frame's size and the canvas's
+local drawn             -- the fog's cells drawn: "col0 col1 row0 row1", nil to draw again
+local dragging, dragged -- the mouse's drag: { x, y, vx, vy } at its start; whether the press was one
+local function zoom() return levels[level] end
 
 local DIRECTIONS = { "east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east" }
 -- the compass word for a step east and south (the map's y runs south)
@@ -204,21 +218,41 @@ local function drawArt()
 	end
 	hideFrom(tiles, n)
 	hideFrom(overlays, k)
+	shown[tiles], shown[overlays] = n, k
 end
 drawArt = WC.Perf.Wrap("Explore art", drawArt)
 
+-- the art's pieces shown where they lie in the view, hidden where they do not
+local function cull()
+	local z = zoom()
+	for _, pool in ipairs({ tiles, overlays }) do
+		for i = 1, shown[pool] do
+			local r = pool[i].rect
+			local x0, y0 = r[1] / layer.layerWidth, r[2] / layer.layerHeight
+			local x1, y1 = (r[1] + r[3]) / layer.layerWidth, (r[2] + r[4]) / layer.layerHeight
+			pool[i]:SetShown(x0 < vx + 1 / z and x1 > vx and y0 < vy + 1 / z and y1 > vy)
+		end
+	end
+end
+
 -- the fog over the grid's unwalked cells and the thin veil over its visited ones, one
--- texture a run of them along a row; complete ground and ground with none stay clear
+-- texture a run of them along a row, only over the cells in view; complete ground and
+-- ground with none stay clear. Drawn again only when a cell turned seen or the cells in
+-- view changed.
 local function drawFog()
-	dirty = false
 	local made = { [fogs] = 0, [veils] = 0 }
 	if grid and layer then
-		local W, H = map:GetWidth(), map:GetHeight()
-		local cw, ch = G.CELL / grid.w * W, G.CELL / grid.h * H
+		local z, s = zoom(), G.CELL
+		local c0, c1 = math.floor(vx * grid.w / s), math.min(grid.cols - 1, math.floor((vx + 1 / z) * grid.w / s))
+		local r0, r1 = math.floor(vy * grid.h / s), math.min(grid.rows - 1, math.floor((vy + 1 / z) * grid.h / s))
+		local span = ("%d %d %d %d"):format(c0, c1, r0, r1)
+		if span == drawn and not dirty then return end
+		drawn = span
+		local cw, ch = s / grid.w * CW, s / grid.h * CH
 		local function veil(pool, colour, set, inside)
-			for row = 0, grid.rows - 1 do
-				local top, foot = row * ch, math.min((row + 1) * ch, H)
-				G.Runs(grid, set, row, function(a, b)
+			for row = r0, r1 do
+				local top, foot = row * ch, math.min((row + 1) * ch, CH)
+				G.Runs(grid, set, row, c0, c1, function(a, b)
 					local n = made[pool] + 1
 					made[pool] = n
 					local t = pool[n]
@@ -229,23 +263,23 @@ local function drawFog()
 					end
 					t:Show()
 					t:SetPoint("TOPLEFT", fog, "TOPLEFT", a * cw, -top)
-					t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw, W), -foot)
+					t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw, CW), -foot)
 				end, inside)
 			end
 		end
 		veil(fogs, FOG, C.Closed(view))
 		veil(veils, VEIL, C.Visited(view), true)
 	end
+	dirty = false
 	hideFrom(fogs, made[fogs])
 	hideFrom(veils, made[veils])
 end
 drawFog = WC.Perf.Wrap("Explore fog", drawFog)
 
--- a cell's box in the map's pixels
+-- a cell's box in the canvas's pixels
 local function cellBox(col, row)
-	local W, H = map:GetWidth(), map:GetHeight()
-	local cw, ch = G.CELL / grid.w * W, G.CELL / grid.h * H
-	return col * cw, row * ch, math.min((col + 1) * cw, W), math.min((row + 1) * ch, H)
+	local cw, ch = G.CELL / grid.w * CW, G.CELL / grid.h * CH
+	return col * cw, row * ch, math.min((col + 1) * cw, CW), math.min((row + 1) * ch, CH)
 end
 
 -- the zone under the cursor lit with Blizzard's own highlight art for it
@@ -254,21 +288,21 @@ local function drawGlow()
 	glow:Hide()
 	if grid or not cursor then return end
 	local file, atlas, px, py, tx, ty, cx, cy = C_Map.GetMapHighlightInfoAtPosition(view, cursor.x, cursor.y)
-	local W, H = map:GetWidth(), map:GetHeight()
+	local W, H = CW, CH
 	if atlas then
 		local info = C_Texture.GetAtlasInfo(atlas)
 		if not info then return end
 		glow:SetAtlas(atlas)
 		glow:SetSize(info.width * W / layer.layerWidth, info.height * H / layer.layerHeight)
 		glow:ClearAllPoints()
-		glow:SetPoint("CENTER", map, "TOPLEFT", (cx + 0.5 * tx) * W, -(cy + 0.5 * ty) * H)
+		glow:SetPoint("CENTER", canvas, "TOPLEFT", (cx + 0.5 * tx) * W, -(cy + 0.5 * ty) * H)
 		glow:Show()
 	elseif file and file > 0 and tx > 0 and ty > 0 then
 		glow:SetTexture(file, nil, nil, "TRILINEAR")
 		glow:SetTexCoord(0, px, 0, py)
 		glow:SetSize(tx * W, ty * H)
 		glow:ClearAllPoints()
-		glow:SetPoint("TOPLEFT", map, "TOPLEFT", cx * W, -cy * H)
+		glow:SetPoint("TOPLEFT", canvas, "TOPLEFT", cx * W, -cy * H)
 		glow:Show()
 	end
 end
@@ -304,7 +338,7 @@ local function drawMarks()
 	if grid and cursor then box:Box(cellBox(cellAt(cursor.x, cursor.y))) end
 	-- on a map of zones the controller's cursor is a point (the mouse's is the pointer)
 	if not grid and cursor and not WC.Mouse() then
-		local x, y = cursor.x * map:GetWidth(), cursor.y * map:GetHeight()
+		local x, y = cursor.x * CW, cursor.y * CH
 		box:Box(x - 1, y - 1, x + 1, y + 1)
 	end
 	if grid and chosen and chosen.map == view then pick:Box(cellBox(chosen.col, chosen.row)) end
@@ -318,7 +352,7 @@ local function drawArrow()
 	local facing = GetPlayerFacing()
 	if not pos or hidden(pos.x) or hidden(pos.y) or pos.x < 0 or pos.x > 1 or pos.y < 0 or pos.y > 1 then return arrow:Hide() end
 	arrow:ClearAllPoints()
-	arrow:SetPoint("CENTER", map, "TOPLEFT", pos.x * map:GetWidth(), -pos.y * map:GetHeight())
+	arrow:SetPoint("CENTER", canvas, "TOPLEFT", pos.x * CW, -pos.y * CH)
 	arrow:SetRotation(facing and not hidden(facing) and facing or 0)
 	arrow:Show()
 end
@@ -428,25 +462,102 @@ local function drawDetail()
 	fit()
 end
 
--- everything placed again at the map's size: the art fitted into the holder, whole
+-- the canvas at the zoom: its size, the art's pieces on it
+local function layout()
+	local z = zoom()
+	CW, CH = MW * z, MH * z
+	canvas:SetSize(CW, CH)
+	local scale = CW / layer.layerWidth
+	for _, pool in ipairs({ tiles, overlays }) do
+		for i = 1, shown[pool] do
+			local t, r = pool[i], pool[i].rect
+			t:SetSize(r[3] * scale, r[4] * scale)
+			t:SetPoint("TOPLEFT", art, "TOPLEFT", r[1] * scale, -r[2] * scale)
+		end
+	end
+	drawn = nil
+end
+
+-- the view moved to vx, vy, kept on the map: the canvas under it, the art and fog in it
+local function pan()
+	if not layer then return end
+	local z = zoom()
+	vx, vy = math.max(0, math.min(1 - 1 / z, vx)), math.max(0, math.min(1 - 1 / z, vy))
+	canvas:SetPoint("TOPLEFT", map, "TOPLEFT", -vx * CW, vy * CH)
+	cull()
+	drawFog()
+end
+pan = WC.Perf.Wrap("Explore pan", pan)
+
+-- the zoom's levels for the map shown at its size: a grid's cells up to CELL_PX of the
+-- screen's pixels (the UI's 768 units are the screen's height); a map with no grid, whole
+local function levelsFor()
+	levels = { 1 }
+	if not grid then return end
+	local _, tall = GetPhysicalScreenSize()
+	local most = CELL_PX / (G.CELL / grid.w * MW * map:GetEffectiveScale() * tall / 768)
+	local n = most > 1 and math.ceil(math.log(most) / math.log(2)) or 0
+	for i = 1, n do levels[i + 1] = most ^ (i / n) end
+end
+
+-- everything placed again at the map's size: the art fitted into the holder (whole at the
+-- first level), the zoom's level kept where the map has it
 local function place()
 	if not (layer and holder) then return end
 	local W, H = holder:GetWidth(), holder:GetHeight()
 	if W < 10 or H < 10 then return end
 	local scale = math.min(W / layer.layerWidth, H / layer.layerHeight)
-	map:SetSize(layer.layerWidth * scale, layer.layerHeight * scale)
-	for _, pool in ipairs({ tiles, overlays }) do
-		for _, t in ipairs(pool) do
-			if t:IsShown() then
-				local r = t.rect
-				t:SetSize(r[3] * scale, r[4] * scale)
-				t:SetPoint("TOPLEFT", art, "TOPLEFT", r[1] * scale, -r[2] * scale)
-			end
-		end
-	end
-	drawFog()
+	MW, MH = layer.layerWidth * scale, layer.layerHeight * scale
+	map:SetSize(MW, MH)
+	levelsFor()
+	level = math.min(level, #levels)
+	layout()
+	pan()
 	drawMarks()
 	drawArrow()
+end
+
+-- level `to` (clamped), the point u, v of the map (0-1) staying at fx, fy of the view
+local function zoomAt(to, u, v, fx, fy)
+	to = math.max(1, math.min(#levels, to))
+	if to == level or not layer then return end
+	level = to
+	layout()
+	vx, vy = u - fx / zoom(), v - fy / zoom()
+	pan()
+	drawMarks()
+	drawArrow()
+end
+zoomAt = WC.Perf.Wrap("Explore zoom", zoomAt)
+-- a step in or out about the cursor, where it is in the view
+local function zoomStep(dir)
+	if not cursor then return end
+	local z = zoom()
+	zoomAt(level + dir, cursor.x, cursor.y, math.max(0, math.min(1, (cursor.x - vx) * z)), math.max(0, math.min(1, (cursor.y - vy) * z)))
+end
+
+local function centreOn(u, v)
+	local z = zoom()
+	vx, vy = u - 0.5 / z, v - 0.5 / z
+	pan()
+end
+-- the view panned as little as keeps the cursor's cell (its point, on a map with no grid) in it
+local function follow()
+	if not cursor then return end
+	local z = zoom()
+	local l, t, r, b = cursor.x, cursor.y, cursor.x, cursor.y
+	if grid then
+		local col, row = cellAt(cursor.x, cursor.y)
+		local cw, ch = G.CELL / grid.w, G.CELL / grid.h
+		l, t, r, b = col * cw, row * ch, math.min(1, (col + 1) * cw), math.min(1, (row + 1) * ch)
+	end
+	local x, y = vx, vy
+	if l < x then x = l elseif r > x + 1 / z then x = r - 1 / z end
+	if t < y then y = t elseif b > y + 1 / z then y = b - 1 / z end
+	if x ~= vx or y ~= vy then
+		vx, vy = x, y
+		pan()
+	end
 end
 
 local function choose(col, row)
@@ -477,10 +588,12 @@ local function nearest()
 	if not e then return end
 	moveTo((e.col + 0.5) * G.CELL / grid.w, (e.row + 0.5) * G.CELL / grid.h)
 	choose(e.col, e.row)
+	centreOn(cursor.x, cursor.y)
 end
 
 -- the map mapID shown, the cursor at x, y (0-1; else where the player stands on it, else
--- its middle), the chosen cell the nearest unwalked when the player stands there
+-- its middle) and the view centred on it at the zoom's level kept, the chosen cell the
+-- nearest unwalked when the player stands there
 local function go(mapID, x, y)
 	view, grid = mapID, C.Map(mapID)
 	if grid then C.Walk(view) end
@@ -490,6 +603,7 @@ local function go(mapID, x, y)
 	place()
 	drawHeading()
 	moveTo(x or 0.5, y or 0.5)
+	centreOn(cursor.x, cursor.y)
 	if grid and not (chosen and chosen.map == view) and pos then nearest() end
 	drawDetail()
 end
@@ -522,6 +636,8 @@ end
 
 local function menu()
 	local list = {}
+	if level < #levels then list[#list + 1] = { "Zoom in", function() zoomStep(1) end } end
+	if level > 1 then list[#list + 1] = { "Zoom out", function() zoomStep(-1) end } end
 	if grid then list[#list + 1] = { "Nearest unwalked", nearest } end
 	local parent = parentOf(view)
 	if parent then
@@ -536,7 +652,7 @@ local function menu()
 		end
 	end
 	local at = here()
-	if at and at ~= view then list[#list + 1] = { "Where you are", function() go(at) end } end
+	if at then list[#list + 1] = { "Where you are", function() go(at) end } end
 	return list
 end
 
@@ -549,14 +665,15 @@ local function onCursor(x, y)
 	return c0 == c1 and r0 == r1
 end
 
--- the pointer's place on the map (0-1), while it is over it
+-- the pointer's place on the map (0-1), and in the view (0-1), while it is over it
 local function pointer()
 	if not map:IsMouseOver() then return end
 	local x, y = GetCursorPosition()
 	local s = map:GetEffectiveScale()
 	local l, t, w, h = map:GetLeft(), map:GetTop(), map:GetWidth(), map:GetHeight()
 	if not l or w <= 0 or h <= 0 then return end
-	return (x / s - l) / w, (t - y / s) / h
+	local fx, fy, z = (x / s - l) / w, (t - y / s) / h, zoom()
+	return vx + fx / z, vy + fy / z, fx, fy
 end
 
 -- a cell walked clears; an aim at it is let go
@@ -594,23 +711,32 @@ local function build(p)
 	holder:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", 0, SEAM + EDGE)
 	holder:SetScript("OnSizeChanged", place)
 
-	-- the map: one stop for the controller's cursor, the art clipped to it, the fog
-	-- over the art, the marks over the fog; sunk in a bark rim, as the lists' cuts are
+	-- the map: one stop for the controller's cursor, the view; the canvas under it, clipped
+	-- to it: the art, the fog over the art, the marks over the fog; the view's top shadow
+	-- between fog and marks; sunk in a bark rim, as the lists' cuts are
 	map = CreateFrame("Button", nil, holder)
 	map:SetPoint("CENTER")
 	map:SetSize(1, 1)
 	map:SetClipsChildren(true)
 	map:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-	art = CreateFrame("Frame", nil, map)
+	map:RegisterForDrag("LeftButton")
+	map:EnableMouseWheel(true)
+	canvas = CreateFrame("Frame", nil, map)
+	canvas:SetSize(1, 1)
+	canvas:SetPoint("TOPLEFT")
+	art = CreateFrame("Frame", nil, canvas)
 	art:SetAllPoints()
-	fog = CreateFrame("Frame", nil, map)
+	fog = CreateFrame("Frame", nil, canvas)
 	fog:SetAllPoints()
 	fog:SetFrameLevel(art:GetFrameLevel() + 1)
-	marks = CreateFrame("Frame", nil, map)
+	local edge = CreateFrame("Frame", nil, map)
+	edge:SetAllPoints()
+	edge:SetFrameLevel(art:GetFrameLevel() + 2)
+	marks = CreateFrame("Frame", nil, canvas)
 	marks:SetAllPoints()
-	marks:SetFrameLevel(art:GetFrameLevel() + 2)
+	marks:SetFrameLevel(art:GetFrameLevel() + 3)
 	for _, side in ipairs({ "Top", "Left" }) do
-		local s = marks:CreateTexture(nil, "BACKGROUND")
+		local s = edge:CreateTexture(nil, "BACKGROUND")
 		s:SetTexture([[Interface\Common\ShadowOverlay-]] .. side)
 		s:SetAlpha(0.7)
 		s:SetPoint("TOPLEFT")
@@ -629,9 +755,23 @@ local function build(p)
 	rim:SetAllPoints(map)
 	rim:SetFrameLevel(map:GetFrameLevel() + 10)
 	S.BarkRim(rim, -3, -3, -3, -3)
+	-- the mouse: the wheel zooms about the pointer; the left button held and moved pans,
+	-- and that press chooses nothing
 	map:SetScript("OnClick", function(_, button)
 		if button == "RightButton" then return WC.Window.Menu() end
+		if dragged then return end
 		press()
+	end)
+	map:SetScript("OnMouseDown", function() dragged = false end)
+	map:SetScript("OnDragStart", function()
+		if zoom() == 1 then return end
+		local x, y = GetCursorPosition()
+		dragging, dragged = { x, y, vx, vy }, true
+	end)
+	map:SetScript("OnDragStop", function() dragging = nil end)
+	map:SetScript("OnMouseWheel", function(_, delta)
+		local u, v, fx, fy = pointer()
+		if u then zoomAt(level + delta, u, v, fx, fy) end
 	end)
 	map:SetScript("OnLeave", function() if WC.Mouse() then box:Hide() glow:Hide() under:SetText("") end end)
 	WC.MarkFocusable(map)
@@ -701,7 +841,12 @@ local function build(p)
 	p:SetScript("OnUpdate", function(_, elapsed)
 		if not view then return end
 		drawArrow()
-		if WC.Mouse() then
+		if dragging then
+			local x, y = GetCursorPosition()
+			local s = map:GetEffectiveScale()
+			vx, vy = dragging[3] - (x - dragging[1]) / s / CW, dragging[4] + (y - dragging[2]) / s / CH
+			pan()
+		elseif WC.Mouse() then
 			local x, y = pointer()
 			if x and not onCursor(x, y) then moveTo(x, y) end
 		end
@@ -738,6 +883,7 @@ local function build(p)
 			else
 				moveTo(cursor.x + dx / 40, cursor.y + dy / 40)
 			end
+			follow()
 		end,
 		square = function() if chosen and chosen.map == view then aim(chosen) drawDetail() end end,
 		squareLabel = function() return grid and chosen and chosen.map == view and not groundless(chosen) and aimLabel() or nil end,

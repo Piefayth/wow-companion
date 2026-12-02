@@ -11,7 +11,7 @@ Grid.lua runs under Lua 5.1 (as the game's). For random maps and path points:
      and no other line
   4. Nearest gives the n unseen cells nearest the player, nearest first, as a search of
      every cell does
-  5. Runs (the fog) covers each unseen cell of a row once, and no seen one
+  5. Runs (the fog) covers each unseen cell of a row's columns in view once, and no seen one
   7. Visit calls a seen cell complete exactly when friendly and enemy nameplates showed and
      reached all of it, else names each lack; Runs gives the runs inside a set too
   6. Tiles covers every cell with the walking maps' tiles, and Ground calls a cell ground
@@ -107,18 +107,21 @@ def main():
               "run %d: nearest %s, all searched %s" % (run, got_near, everyone[:n]))
         for d, c in got_near:
             check(abs(d - math.hypot((c % cols + 0.5) * S - qx, (c // cols + 0.5) * S - qy)) < 1e-6, "run %d: cell %d's distance" % (run, c))
-        # 5: the fog's runs along a row cover its unseen cells, each once, and no seen one
+        # 5: the fog's runs along a row, within the columns in view, cover its unseen cells
+        # there, each once, and no seen one
         row = rnd.randrange(rows)
+        lo = rnd.randrange(cols)
+        hi = rnd.randrange(lo, cols)
         lseen = lua.table_from({c: True for c in seen})
         fog = []
-        G.Runs(m, lseen, row, lambda a, b: fog.append((int(a), int(b))))
+        G.Runs(m, lseen, row, lo, hi, lambda a, b: fog.append((int(a), int(b))))
         covered = [col for a, b in fog for col in range(a, b + 1)]
-        check(covered == [col for col in range(cols) if row * cols + col not in seen],
-              "run %d: row %d's runs %s" % (run, row, fog))
+        check(covered == [col for col in range(lo, hi + 1) if row * cols + col not in seen],
+              "run %d: row %d's runs in %d..%d %s" % (run, row, lo, hi, fog))
         check(all(fog[i][1] + 1 < fog[i + 1][0] for i in range(len(fog) - 1)), "run %d: runs %s touch" % (run, fog))
         veil = []
-        G.Runs(m, lseen, row, lambda a, b: veil.append((int(a), int(b))), True)
-        check([col for a, b in veil for col in range(a, b + 1)] == [col for col in range(cols) if row * cols + col in seen],
+        G.Runs(m, lseen, row, lo, hi, lambda a, b: veil.append((int(a), int(b))), True)
+        check([col for a, b in veil for col in range(a, b + 1)] == [col for col in range(lo, hi + 1) if row * cols + col in seen],
               "run %d: row %d's runs inside %s" % (run, row, veil))
         # 7: a seen cell is complete (missing 0) exactly when friendly and enemy plates showed
         # and reached all of it; else missing names each lack; Both keeps what two share

@@ -154,11 +154,12 @@ function G.Steps(text, fn)
 end
 
 -- fn(first, last) for each run of cells along row of map m not in set (in it, when
--- inside), columns from 0, left to right: a veil over the map drawn as one piece a run
-function G.Runs(m, set, row, fn, inside)
+-- inside), within its columns from..to, left to right: a veil over the part of the map in
+-- view drawn as one piece a run
+function G.Runs(m, set, row, from, to, fn, inside)
 	local base, first = row * m.cols, nil
-	for col = 0, m.cols do
-		local open = col < m.cols and not set[base + col] == not inside
+	for col = from, to + 1 do
+		local open = col <= to and not set[base + col] == not inside
 		if open and not first then
 			first = col
 		elseif not open and first then
