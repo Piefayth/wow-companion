@@ -10,6 +10,7 @@ Grid.lua runs under Lua 5.1 (as the game's). For random maps and path points:
      and no other line
   4. Nearest gives the n unseen cells nearest the player, nearest first, as a search of
      every cell does
+  5. Runs (the fog) covers each unseen cell of a row once, and no seen one
 """
 import math
 import os
@@ -97,6 +98,15 @@ def main():
               "run %d: nearest %s, all searched %s" % (run, got_near, everyone[:n]))
         for d, c in got_near:
             check(abs(d - math.hypot((c % cols + 0.5) * S - qx, (c // cols + 0.5) * S - qy)) < 1e-6, "run %d: cell %d's distance" % (run, c))
+        # 5: the fog's runs along a row cover its unseen cells, each once, and no seen one
+        row = rnd.randrange(rows)
+        lseen = lua.table_from({c: True for c in seen})
+        fog = []
+        G.Runs(m, lseen, row, lambda a, b: fog.append((int(a), int(b))))
+        covered = [col for a, b in fog for col in range(a, b + 1)]
+        check(covered == [col for col in range(cols) if row * cols + col not in seen],
+              "run %d: row %d's runs %s" % (run, row, fog))
+        check(all(fog[i][1] + 1 < fog[i + 1][0] for i in range(len(fog) - 1)), "run %d: runs %s touch" % (run, fog))
     for p in problems:
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))

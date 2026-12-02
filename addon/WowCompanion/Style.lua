@@ -321,13 +321,14 @@ function Style.Well(page, which, shade, raised, sunk)
 	end
 	return t, shades
 end
--- The thick vine down page's whole height, centred x from its left, in a frame
--- of owner's (which decides what it is drawn over)
-function Style.Spine(owner, page, x)
+-- The thick vine down page's whole height, centred x from its left (from its
+-- right when right), in a frame of owner's (which decides what it is drawn over)
+function Style.Spine(owner, page, x, right)
+	local side = right and "RIGHT" or "LEFT"
 	local spine = CreateFrame("Frame", nil, owner)
 	spine:SetWidth(16)
-	spine:SetPoint("TOP", page, "TOPLEFT", x, Style.BLEED_Y)
-	spine:SetPoint("BOTTOM", page, "BOTTOMLEFT", x, -Style.BLEED_Y)
+	spine:SetPoint("TOP", page, "TOP" .. side, x, Style.BLEED_Y)
+	spine:SetPoint("BOTTOM", page, "BOTTOM" .. side, x, -Style.BLEED_Y)
 	Style.VineLine(spine, "Thick", true, true, true)
 	return spine
 end
