@@ -163,7 +163,7 @@ disenchanting each have their own denominator: their own windows.
 | Not recorded | Why |
 |---|---|
 | Names, titles, quest and gossip text | the cache files have them exactly; text is where privacy leaks |
-| Creature abilities, auras | the combat log is closed [D]; unit casts are secret-flagged |
+| Creature abilities, auras | the combat log is closed [D]; unit casts are secret-flagged. The log *file* has them: `tools/combatlog.py`, on the PC |
 | Anything keyed by a GUID's spawn part | obfuscated per session [C] |
 | Other players, in any form | not game data |
 | Instance content that needs unit identity | hidden [Q]; loot whose source GUID is readable is still recorded, with the instance in P |
@@ -327,7 +327,7 @@ longer weak. There is no hand-written task, no quest-like reward, no tutorial.
 
 | Thing | Verdict | Why |
 |---|---|---|
-| Creature abilities and their timers | impossible for an addon | combat log closed [D] |
+| Creature abilities and their timers | impossible for an addon | combat log closed [D]; the PC reads them from the log file (`tools/combatlog.py`) |
 | A creature's or node's own position, patrol paths, orientation | impossible | only the player's position exists; a vignette is the one exception |
 | A stable spawn-point identity, exact respawn time | impossible; bounds only | the GUID's spawn part is obfuscated [C]. `gone`/`back` gives an upper bound, and only for creatures with one spawn in a map cell; where several of an ID share a cell the bound is worthless and the pipeline discards it |
 | Anything needing unit identity inside instances | hidden | [Q]; boss loot is recorded only where the loot source GUID is readable (the Looter relies on this on retail; on Forever untested) |
@@ -357,11 +357,16 @@ longer weak. There is no hand-written task, no quest-like reward, no tutorial.
 - **Q5. The numbers in C1-C5 and T1.** Especially T1's 100 and C3's 2.
 - **Recording is on once the collector is installed** (the player, 2026-12-01): it is its own
   addon, so installing it is the choice.
-- **The combat log file is the player's setting, never turned on by us** (the player,
-  2026-12-01: some keep it off for performance). `LoggingCombat` makes the client write a text
-  log that EG Link reads for creature casts, health and creature positions (reported,
-  `addons.md` Part D), the only route to abilities and true positions. The reader reads it
-  when the player has it on; a measurement stage says what it adds.
+- **The combat log file is the player's choice, made in Harvest's settings** (the player,
+  2026-12-01: some keep it off for performance; 2026-12-02: a setting to write it). "Write the
+  combat log", off until ticked: ticked, Harvest calls `LoggingCombat(true)` at each login and
+  reload; unticked it leaves logging alone. `LoggingCombat` makes the client write a text log
+  that EG Link reads for creature casts, health and creature positions (reported, `addons.md`
+  Part D), the only route to abilities and true positions. `tools/combatlog.py` reads it on the
+  PC when asked: each creature's max health (Advanced Combat Logging's unit block, exact; else
+  summed per kill followed from full, a bound) and the spells it casts or applies, with counts.
+  Nothing of it goes back into the game. Built from retail's documented layout (versions 20-22);
+  unverified until the player's first Forever log.
 - **Later: signed data packages passed between players in game** (the player's idea,
   2026-12-01). A newer `Tasks.lua` or facts snapshot, signed by us, handed over an addon
   channel to opted-in players whose addon is older, so they stay current without updating.

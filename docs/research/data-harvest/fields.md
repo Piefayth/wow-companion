@@ -173,7 +173,7 @@ where Classic says 25%) [M].
 | **Starts / Ends** quests | **harvest** | `UnitGUID("questnpc")` at `QUEST_DETAIL` / `QUEST_COMPLETE` |
 | Services (innkeeper, banker, flight master, auctioneer, stable, mailbox, repair) | **harvest** | which window opened on `UnitGUID("npc")` |
 | Gossip text and options | harvest | `C_GossipInfo.GetText/GetOptions` |
-| Abilities (spells it casts) | **impossible in general** | was the combat log's. `UNIT_SPELLCAST_START` on a watched unit is secret-flagged; not planned |
+| Abilities (spells it casts) | **impossible for the addon**; the PC reads them | `UNIT_SPELLCAST_START` on a watched unit is secret-flagged. The combat log *file* (Harvest's "Write the combat log") has them: `tools/combatlog.py` |
 | Reputation per kill | harvest | reputation line right after a `PARTY_KILL`, with the raw amount and the player's race and buffs left to the pipeline |
 | XP per kill | harvest | XP line after the kill, with level difference, rested state and the **XP preset** |
 | Respawn time | harvest, bounded | only "died at T, next seen alive at T2" in one session and layer: an upper bound. No spawn time in the GUID [C] |

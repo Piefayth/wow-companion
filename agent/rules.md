@@ -44,6 +44,8 @@ the docstring at the top of each tool's file gives the rest of its usage.
   `plan.py <skill line> <target>` (`profession-plans.md`).
 - How many of an item the player has: `bags.md`'s Counting. Their own drop and gathering record:
   `WowCompanion_LootText(npcID)`; a container's worth opened: `WC.LootData.Opening(id)`.
+  A creature's health and the spells it casts or applies, from the game's combat log file
+  (when the player writes it): `combatlog.py creature <id or name>`.
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
   The trading fund's positions, each plan beside what happened: `WC.Trade.Ledger(name)`;
   a trading conversation's own beliefs, questions and scored predictions:
