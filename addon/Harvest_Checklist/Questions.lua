@@ -25,10 +25,11 @@ local facts = T.Facts()
 local version = 0 -- counts every change the lists depend on
 local cache = {}  -- uiMapID -> { version, cells }
 
--- Harvest's points are thousandths of the map
+-- Harvest's points are thousandths of the map (divided first: 1000 of them is then exactly the
+-- map's edge, never a rounding past it)
 local function cellOf(map, x, y)
 	local m = C.Map(map)
-	return m and G.Cell(m, x * m.w / 1000, y * m.h / 1000)
+	return m and G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
 end
 
 -- a change: the lists are made again when next asked, and the window told within half a second

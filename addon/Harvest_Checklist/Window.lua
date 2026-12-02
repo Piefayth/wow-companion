@@ -583,7 +583,7 @@ drawDetail = function()
 		detail.state:SetText(("%s   %s%.1f, %.1f   %d open, %d answered%s|r%s"):format(away(e) or "You are not on this map.", S.GREY, x, y,
 			open, #questions - open, aimedAt(e) and ", aimed at" or "", more))
 	end
-	if OFF_NOTES[fact(e)] then
+	if OFF_NOTES[fact(e)] and #questions == 0 then
 		detail.note:SetText(OFF_NOTES[fact(e)])
 	else
 		hint:SetShown(not aimLabel())

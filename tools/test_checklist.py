@@ -326,12 +326,13 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
     S = G.CELL
 
     def cell_of(x, y):
-        col = min(cols - 1, int(x * w / 1000 // S))
-        row = min(rows - 1, int(y * h / 1000 // S))
+        # as Lua's floor of the quotient: Python's // on floats can differ from it at a cell's edge
+        col = min(cols - 1, math.floor(x / 1000 * w / S))
+        row = min(rows - 1, math.floor(y / 1000 * h / S))
         return row * cols + col
 
     cell_lua = lua.eval("function(m, G) return function(map, x, y) if map ~= 7 then return nil end "
-                        "return G.Cell(m, x * m.w / 1000, y * m.h / 1000) end end")(m, G)
+                        "return G.Cell(m, x / 1000 * m.w, y / 1000 * m.h) end end")(m, G)
     T.TRIALS = 3
     npcs, objs = list(range(1, 9)), list(range(101, 105))
     recs = []

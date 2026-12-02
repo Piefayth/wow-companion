@@ -67,7 +67,7 @@ local function see(map, x, y, plates, time)
 	whole[map], visited[map] = whole[map] or {}, visited[map] or {}
 	local set, shut, full, part, none = seen[map], clear[map], whole[map], visited[map], off[map] or {}
 	points[map] = points[map] or {}
-	local here = G.Cell(m, x * m.w / 1000, y * m.h / 1000)
+	local here = G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
 	if here and not points[map][here] then points[map][here] = { x = x, y = y } end
 	local changed = false
 	G.Visit(m, x, y, plates, function(cell, missing)
