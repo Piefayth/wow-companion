@@ -352,7 +352,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
     the ground never walked (plan.md 6.1, Walk tasks only), the Companion window's Explore tab, no key
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
-    player's arrow, a zone's cells over it, walked clear and the rest under a fog; the d-pad
+    player's arrow, a zone's cells over it, walked clear and the rest under a fog, across the page with a band of details under it; the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
     opens a zone, triangle (a right click) goes out, in, home or to the nearest unwalked; square
     aims Polestar's arrow and pins. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
