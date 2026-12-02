@@ -532,6 +532,46 @@ under the minimap, the builds and day or night of a walk; the Record-off line sa
 setting is rather than opening Blizzard's Settings (never opened from our code). Ground that
 cannot be walked (sea, cliffs) is listed like any other: the client's tables do not say which
 it is.
+Each cell's task list built 2026-12-02 (`TaskRules.lua`, pure and property-tested; `Tasks.lua`:
+`C.CellTasks(map, cell)`, `C.TaskCounts(map)`; the window does not show them yet). A cell is
+complete when every task on its list that blocks is done, and done is said only by Harvest's
+records, never by the database:
+- **Walk** (the ground's own): every creature's nameplate seen from it (blocks).
+- **Visit**: a creature with a vendor, trainer or quest role (from the database of spawns, else
+  from Harvest's own windows of it), placed where the database puts it on the map, else where a
+  window of it opened, else the cells it was sighted or killed from (the player's place: the
+  creature's own is not given, m19 gave nothing in 5,005 sightings). Vendor done: a list read with
+  no row hidden. Trainer done: a list with nothing hidden and its available and unavailable
+  services shown (Harvest schema 5; the used filter's rows are wrong and it is off by default, so
+  before it every list read filtered and none of the 27 trainer records yet is whole). Quest giver
+  done: a window of it opened or a quest handed in to it; Harvest records the opening, not the
+  quests offered (a `dialog` carries no quest ID), so done claims only that. A friendly creature
+  no database knows and never opened is listed and does not block: whether it has a window is
+  unknown (its cached title, `C_TooltipInfo.GetHyperlink("unit:Creature-0-0-0-0-<id>-0")`'s second
+  line, reads "Fishing Supplier" in game: a hint the window may show, never a role). T4: the
+  other side's creatures, other classes' class trainers, and vendors selling only after a quest
+  not done are left out.
+- **Object**: a database object that a window of Harvest's can confirm (treasure, loot, or a
+  quest's), done when one of that ID was opened from this cell (loot, gossip or quest window) or
+  its vignette stood in it. Mailboxes and other objects no record of Harvest's names (no window,
+  POIs name no object) make no task. Gathering nodes need their profession, and the database
+  names none for an object: not filtered yet.
+- **Return**: a vendor that sold limited stock, done at its second merchant window; no minimum
+  gap between the two is set (the player's to set, if one).
+- **Sample**: a creature with no role or side (and not seen friendly), or one killed from the
+  cell: its solo corpses resolved against T1, shown as progress, never blocking.
+Without the database (`Sources.lua` answers nothing) the tasks are those of what Harvest saw:
+the creatures never opened are unknown, not vendors, and no object is listed until opened. On
+Mount Hyjal (2482, 8,030 cells; Polestar's 470 spawns of 174 creatures and 52 objects; this
+install's journal, 2026-12-02; a Horde druid): 312 cells with tasks, 49 with one open that
+blocks: quest givers 23 done, 27 open; vendors 2 done, 14 open; trainers 3 open; objects 62
+done, 17 open; 10 unknown creatures; 229 samples. From Harvest alone: 186 cells, none with an
+open blocking task (vendors 2 and quest givers 21 done, objects 62 done, 40 unknown, 110
+samples). Costs in plain Lua 5.1 here: the journal read into records and facts 94 ms (the
+longest chunk 4 ms, read in parts within 4 ms a frame); a map's lists 2.3 ms on The Barrens at
+Polestar's counts there (1,036 spawns), made again only when asked after a change; the database
+read once (in game: 342 ms of creatures, 42 of objects, 222 of quests), over frames, out of a
+fight.
 
 **7. A second contributor.** The reader as its own program; the endpoint (Q3); C3 and C5
 start to mean something.
