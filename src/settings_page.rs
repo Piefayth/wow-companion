@@ -5,6 +5,8 @@
 //! (requests.rs `watch_commands`), change them. A change is written to
 //! settings.toml and handed to the voice loop, which takes it between presses
 //! (`voice::change`): no restart, so a request in flight never holds one up.
+//! The conversations' names are settings too, for no voice option: written to
+//! settings.toml and shown in the next `status`.
 
 use std::{path::Path, time::Instant};
 
@@ -15,6 +17,53 @@ use crate::{pad, voice};
 
 const FEEDBACK: [&str; 3] = ["rumble", "beep", "both"];
 const SPEECH: [&str; 3] = ["whisper", "streaming", "none"];
+
+/// Each conversation's key ("" is Main), its name's key in settings.toml and
+/// `status`, and its name until the player gives it one (Conversations.lua has
+/// the same defaults, held to them by a test).
+const NAMES: [(&str, &str, &str); 6] = [
+    ("", "name_main", "Main"),
+    ("l1", "name_l1", "Two"),
+    ("l2", "name_l2", "Three"),
+    ("r1", "name_r1", "Four"),
+    ("r2", "name_r2", "Five"),
+    ("quick", "name_quick", "Quick"),
+];
+const NAME_MAX: usize = 16;
+
+/// A conversation's name: the player's (renamed from its menu in the game), else its default.
+pub(crate) fn name(slot: &str) -> String {
+    named(&Settings::load(), slot)
+}
+
+fn named(file: &Settings, slot: &str) -> String {
+    let Some((_, key, default)) = NAMES.iter().find(|(each, _, _)| *each == slot) else { return slot.to_string() };
+    file.get(key).unwrap_or(default).to_string()
+}
+
+/// A name as kept: letters, digits and a little punctuation (it goes into TOML,
+/// Lua and the game's text, where `|` is an escape), spaces collapsed, at most
+/// NAME_MAX characters.
+fn clean(raw: &str) -> String {
+    let kept: String = raw.chars().map(|c| if c.is_alphanumeric() || "-'.&!?+#".contains(c) { c } else { ' ' }).collect();
+    let name: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(NAME_MAX).collect();
+    name.trim_end().to_string()
+}
+
+/// `name_<conversation> <name>` written into `file`; empty, or the default,
+/// gives back the default. No two conversations share a name.
+fn rename(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
+    let Some((slot, _, default)) = NAMES.iter().find(|(_, each, _)| *each == key) else {
+        return Err("There is no such conversation.".to_string());
+    };
+    let name = clean(value);
+    let name = if name.is_empty() { default.to_string() } else { name };
+    if NAMES.iter().any(|(other, _, _)| other != slot && named(file, other).to_lowercase() == name.to_lowercase()) {
+        return Err(format!("Another conversation is already called {name}."));
+    }
+    file.set(key, if name == *default { "" } else { &name });
+    Ok(())
+}
 
 fn option<'a>(options: &'a [String], key: &str) -> Option<&'a str> {
     options.iter().find_map(|each| each.strip_prefix(key)?.strip_prefix('='))
@@ -57,7 +106,7 @@ fn now() -> Running {
 
 /// `{ kind = "status", mic = ..., settings = {...}, binding = "<key>" }`: false
 /// while the speech engine's mic is gone, the settings this companion runs with (each key's buttons
-/// as WoW names joined with `+`) with the mics Windows lists (`mics`), and the
+/// as WoW names joined with `+`, and the names the player gave conversations) with the mics Windows lists (`mics`), and the
 /// key being set while the page waits for its press. Sent again when the mics
 /// listed change (heartbeat.rs).
 pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
@@ -71,6 +120,12 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
         settings = settings.text("mic", mic);
     }
     settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
+    let file = Settings::load();
+    for (_, key, _) in NAMES {
+        if let Some(name) = file.get(key) {
+            settings = settings.text(key, name);
+        }
+    }
     let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);
     if let Some(binding) = voice::BINDING.lock().unwrap().as_ref() {
         msg = msg.text("binding", &binding.key);
@@ -212,13 +267,53 @@ mod tests {
         let l1 = keys(&[("l1", "vk:0xa0 LSHIFT")]);
         assert!(allowed("l2", &pad::Bound::parse("vk:0xa0 LSHIFT").unwrap(), &l1).is_err());
     }
+
+    #[test]
+    fn a_name_is_kept_clean_short_and_its_own_and_round_trips_the_file() {
+        let mut file = Settings::default();
+        assert_eq!(named(&file, ""), "Main");
+        assert_eq!(named(&file, "l2"), "Three");
+        assert_eq!(named(&file, "quick"), "Quick");
+        rename(&mut file, "name_l2", "  Trading \"| \"house\"\n").unwrap();
+        assert_eq!(named(&Settings::parse(&file.render()), "l2"), "Trading house");
+        rename(&mut file, "name_r1", "A name far too long for a tab").unwrap();
+        assert_eq!(named(&file, "r1"), "A name far too l");
+        assert!(rename(&mut file, "name_main", "trading HOUSE").is_err(), "another's name");
+        assert!(rename(&mut file, "name_l1", "Quick").is_err(), "another's default");
+        assert!(rename(&mut file, "name_say", "Chat").is_err(), "dictation is no conversation");
+        // empty, or the default, gives the default back and leaves nothing in the file
+        rename(&mut file, "name_l2", "").unwrap();
+        rename(&mut file, "name_r1", "Four").unwrap();
+        assert_eq!((file.get("name_l2"), file.get("name_r1")), (None, None));
+        assert_eq!(named(&file, "l2"), "Three");
+    }
+
+    #[test]
+    fn every_conversation_has_a_name_and_the_game_the_same_defaults() {
+        let slots: Vec<&str> = voice::Slot::CONVERSATIONS.iter().map(|slot| slot.key()).collect();
+        assert_eq!(NAMES.iter().map(|(slot, _, _)| *slot).collect::<Vec<_>>(), slots);
+        let lua = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("addon/WowCompanion_Link/Conversations.lua");
+        let lua = std::fs::read_to_string(lua).unwrap();
+        let line = lua.lines().find(|line| line.starts_with("local DEFAULTS")).expect("Conversations.lua's DEFAULTS");
+        for (slot, _, default) in NAMES {
+            let key = if slot.is_empty() { "[\"\"]".to_string() } else { slot.to_string() };
+            assert!(line.contains(&format!("{key} = \"{default}\"")), "{line} lacks {key} = {default:?}");
+        }
+    }
 }
 
-/// `set <key> <value>`: feedback, the speech engine or the mic.
+/// `set <key> <value>`: feedback, the speech engine, the mic or a conversation's name.
 pub(crate) fn set(addons: &Path, key: &str, value: &str) {
     let value = value.trim();
     let running = now();
     let result = match key {
+        key if key.starts_with("name_") => {
+            let mut file = Settings::load();
+            rename(&mut file, key, value).and_then(|()| file.save().map_err(|err| format!("The settings file could not be written: {err}"))).map(|_| {
+                println!("  settings page: {key} = {value:?}");
+                send(addons, current());
+            })
+        }
         "feedback" if FEEDBACK.contains(&value) => apply("feedback", value, Some(&running.feedback)),
         "speech" if SPEECH.contains(&value) => {
             if running.engines.iter().any(|each| each == value) {

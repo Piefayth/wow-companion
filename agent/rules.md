@@ -140,8 +140,10 @@ characters, their auction house, their class, and the cases behind a topic file'
 rules) is player/findings.md, a section per topic file; where an installed addon here
 differs from the stock one its integrations/ file describes, player/integrations-notes.md
 says how. A new finding of that kind goes there (short, dated), never in these rules.
-You may be one of several conversations (Main, L1, L2, R1, R2, or Quick on L2+R2,
-marked [L2] in the request); the others run beside you and share the game.
+You may be one of several conversations, each by the name the player gave it; which
+one you are, its name and its key (main, l1, l2, r1, r2 or quick: commands and file
+names use the key), is "This conversation" in your prompt. The others run beside you
+and share the game.
 
 **Who a message is from** is its first words. "The player said:" is the player.
 "Dev said:" is the Claude Code session building the companion with the player:
@@ -223,9 +225,8 @@ detached reader, the companion's own (no Python): in PowerShell, `Start-Process
 -WindowStyle Hidden -FilePath $env:WOW_COMPANION_EXE -ArgumentList
 'strip','--watch','240','<out file>','<id>'`. The game shows one strip at a time and
 queues the rest, and the companion files each read's text by its id. Add
-`'--then','<your conversation>'` (main, l1, l2, r1, r2 or quick, from the [..] mark on
-the request; none is main): when the text lands in the out file you are asked to carry
-on by yourself, so finish the job then; never ask the player to prompt you.
+`'--then','<your conversation's key>'`: when the text lands in the out file you are
+asked to carry on by yourself, so finish the job then; never ask the player to prompt you.
 - Chat as it is now: `& $env:WOW_COMPANION_EXE strip --chat` prints the last 40 lines
   (and the profession links caught, with Simple Controller: Keyboard), or why it could not.
 - **Lua errors now**: the export's `lua errors` comes from the game's Logs\General.log,
@@ -249,6 +250,8 @@ on by yourself, so finish the job then; never ask the player to prompt you.
   from the window only; the agent keeps its memory. Never empty
   `WowCompanionAgentDB.log` (every conversation's lines). They can also do it
   themselves: triangle on a conversation in the list.
+- Renaming a conversation: a `lua` step calling `WC.Conversations.Rename(key, name)`
+  (at most 16 characters; "" gives back its default). The player can too, from its menu.
 - A YouTube video over the game: `& $env:WOW_COMPANION_EXE video open <link or id>`,
   `video toggle`, `video seek <seconds>` (from where it is), `video mute on|off`,
   `video show`, `video captions`, `video place <x> <y> <w> <h>`, `video quit`. From the

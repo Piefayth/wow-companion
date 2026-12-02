@@ -12,7 +12,9 @@
 //! `byte:mask+vk:0x..+... NAME+...`, set on the game's settings page),
 //! `feedback`, `chat`, `mic`, `cue`, `volume`, `agent`, `speech` (`whisper`,
 //! `streaming` or `none`; unset is none: requests are typed), `model` (the
-//! Whisper model file) and `stream_model` (the streaming model's folder).
+//! Whisper model file) and `stream_model` (the streaming model's folder); and
+//! the names the player gave conversations (`name_main`, `name_l2`..., renamed
+//! in the game: the companion's settings_page.rs).
 
 pub mod blizzard;
 pub mod changes;

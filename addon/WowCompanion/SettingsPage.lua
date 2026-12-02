@@ -11,8 +11,8 @@
 -- or inside another frame (the Companion window's Settings tab).
 --
 --   WC.SettingsPage.Add(row)     row: { kind = "dropdown" | "slider" | "button" | "key",
---                                section (its name in the names well), label, text
---                                (its note, or a function giving it), order (lower
+--                                section (its name in the names well), label and text
+--                                (its note; each a string or a function giving it), order (lower
 --                                first; a section goes where its first row does),
 --                                and by kind:
 --                                options()/get()/set(name);
@@ -81,7 +81,7 @@ bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -4)
 bandText:SetPoint("BOTTOMRIGHT", -EDGE, 2)
 bandText:SetJustifyH("LEFT")
 bandText:SetJustifyV("TOP")
--- a row's note: a string, or a function for one that changes
+-- a row's label or note: a string, or a function for one that changes
 local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
@@ -91,7 +91,7 @@ local described
 local function describe(row)
 	described = row
 	if row and row.text then
-		bandName:SetText(row.label)
+		bandName:SetText(textOf(row.label))
 		bandText:SetText(textOf(row.text))
 		bandText:SetTextColor(1, 1, 1)
 	else
@@ -188,7 +188,9 @@ local function settingRow(row, step, prompt)
 	fs:SetJustifyH("LEFT")
 	fs:SetWordWrap(false)
 	fs:SetTextColor(unpack(LABEL))
-	fs:SetText(row.label)
+	local function name() fs:SetText(textOf(row.label)) end
+	name()
+	if type(row.label) == "function" then refreshers[#refreshers + 1] = name end
 	r:SetScript("OnEnter", function() describe(row) end)
 	r.OnRowFocus = function() describe(row) end
 	WC.SetCursorAnchor(r, LABEL_X - 4)

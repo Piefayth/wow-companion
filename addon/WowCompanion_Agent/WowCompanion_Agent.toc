@@ -19,6 +19,7 @@ Transcript.lua
 JobsModel.lua
 Jobs.lua
 ConvMenu.lua
+Rename.lua
 WindowKeys.lua
 Chords.lua
 Export.lua

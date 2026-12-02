@@ -149,22 +149,29 @@ local function buttonText(key)
 		return table.concat(glyphs, " + ")
 	end
 end
+-- what: a string, or a function for one that changes
 local function note(key, what)
 	return function()
+		local text = type(what) == "function" and what() or what
 		local now = settings()
 		if errors[key] then return errors[key] end
-		if not now then return what .. " The companion has not reported its settings yet." end
-		return what
+		if not now then return text .. " The companion has not reported its settings yet." end
+		return text
 	end
 end
 
+-- a conversation's row, by the name the player gave it (Conversations.lua)
+local function conversation(key, what)
+	local function name() return WC.Conversations.Label(key) end
+	return { key, function() return name() .. " conversation" end, function() return what:format(name()) end }
+end
 local BUTTON_ROWS = {
 	{ "talk", "Talk button", "Hold to talk to the conversation the buttons held pick; tap to open the Companion window. A controller button, a key (with Shift, Ctrl or Alt if you like) or a mouse button: press the row, then it." },
-	{ "l1", "L1 conversation", "Held with the talk button, talks to L1. Press the row, then hold the buttons and let go." },
-	{ "l2", "L2 conversation", "Held with the talk button, talks to L2." },
-	{ "r1", "R1 conversation", "Held with the talk button, talks to R1." },
-	{ "r2", "R2 conversation", "Held with the talk button, talks to R2." },
-	{ "quick", "Quick conversation", "Held with the talk button, asks Quick: fast, for chat, links and buttons." },
+	conversation("l1", "Held with the talk button, talks to %s. Press the row, then hold the buttons and let go."),
+	conversation("l2", "Held with the talk button, talks to %s."),
+	conversation("r1", "Held with the talk button, talks to %s."),
+	conversation("r2", "Held with the talk button, talks to %s."),
+	conversation("quick", "Held with the talk button, asks %s: fast, for chat, links and buttons."),
 	{ "say", "Dictation", "Held with the talk button, what you say goes into chat as you said it." },
 }
 for i, def in ipairs(BUTTON_ROWS) do

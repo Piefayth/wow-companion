@@ -616,11 +616,6 @@ fn request(
     courier: &Courier,
     requeued: bool,
 ) {
-    let words = text.clone();
-    // a slot's request is marked with it, in the window and for the agent
-    // ("[L2] ..."), so both can tell the conversations apart; a compaction is
-    // Claude Code's command, whole or not a command at all
-    let text = if slot.is_empty() || text == agent::COMPACT { text } else { format!("[{}] {}", slot.to_uppercase(), text) };
     // only the main conversation looks; a new request there supersedes a look
     // still waiting for its reload
     if slot.is_empty() {
@@ -637,7 +632,7 @@ fn request(
         Err(std::sync::TryLockError::Poisoned(poisoned)) => (poisoned.into_inner(), requeued),
         Err(std::sync::TryLockError::WouldBlock) => {
             if !requeued {
-                runs::queue(job, slot, from, &words);
+                runs::queue(job, slot, from, &text);
                 let line = Line::new(slot, "you", &from.shown(&text)).queued().job(job, jobs::state(job).unwrap_or(jobs::State::Queued));
                 let _ = courier.send(Out::Line(line));
             }
@@ -651,7 +646,7 @@ fn request(
         }
     };
     // a compaction runs alone, so messages Send now interrupted are answered first
-    if words == agent::COMPACT {
+    if text == agent::COMPACT {
         while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(addons, slot, first)?))) {
             answer(addons, &mut held, slot, &all.1, None, all.0);
             if leaving() {
