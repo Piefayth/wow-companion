@@ -94,7 +94,9 @@ another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
 - **One item now, no press** (while the player's character has the house open):
   `strip --send 'WC.Trade.Look(13760, function(t) WowCompanion_Strip.Send(t, 8) end)' 15`
   prints `LOOK <house> <time> <id> (<name>) ...: N listed, cheapest first: each xunits
-  (ours), ...` from one search. Look before every post and buy; it is the fresh
+  (ours), ...` from one search. Several items: `WC.Trade.Looks({13760, 13932}, function(t)
+  WowCompanion_Strip.Send(t, 8) end)`, one strip, a line each (the reader prints only
+  a read's first strip, so never one Send per Look in one read). Look before every post and buy; it is the fresh
   price, the scans are the history. Closed house: it says so.
 - **Quick scans:** Auctionator's Full Scan without Replicate is kept too (QuickScan.lua;
   archived with ids ending `/quick`, under `["quick"]`): each item's floor and units
