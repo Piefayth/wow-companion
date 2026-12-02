@@ -408,11 +408,33 @@ function Style.Heading(parent)
 	return h
 end
 
+-- The mouse's hover on a button of ours, as Blizzard's lists and tabs show it:
+-- art added over region (default the button) in the HIGHLIGHT layer, which the
+-- game draws while the pointer is over the button. Shown with the keyboard and
+-- mouse only: the controller's cursor locks the highlight of the button it is on,
+-- and it has its own look there (the focus glow, a chosen row). path: the art
+-- (default Blizzard's list highlight); alpha its strength.
+local hovers = {}
+function Style.Hover(button, region, path, alpha)
+	local t = button:CreateTexture(nil, "HIGHLIGHT")
+	t:SetTexture(path or [[Interface\QuestFrame\UI-QuestTitleHighlight]])
+	t:SetBlendMode("ADD")
+	t:SetAlpha(alpha or 0.5)
+	t:SetAllPoints(region or button)
+	t:SetShown(WC.Mouse())
+	hovers[#hovers + 1] = t
+	return t
+end
+WC.Module("Style"):On("INPUT_MODE", function(mouse)
+	for _, t in ipairs(hovers) do t:SetShown(mouse) end
+end)
+
 -- A choice in the Loot tab's strip of views: its name in NAME on the well's
 -- stone; the chosen one a plate of the replies' slate between two of the
 -- chat's vines, its name lit. row:SetChosen(on); row.text its name.
 function Style.ChoiceRow(parent)
 	local b = CreateFrame("Button", nil, parent)
+	Style.Hover(b)
 	local plate = b:CreateTexture(nil, "BACKGROUND")
 	Style.Stone(plate, "claude")
 	plate:SetAllPoints()
@@ -454,7 +476,9 @@ end
 -- WC.Style.List(content, onEnter, onPress): list:Row(i) the i-th row, made once
 -- (row:SetLines(name, detail), row:SetChosen(on), row.face for the caller's own
 -- marks, row.entry what onEnter and onPress are given, onEnter again on a press
--- without onPress); list:Lay(n, y, gap, room) stacks rows 1..n across content from
+-- without onPress). onEnter is the row being chosen: as the cursor arrives, or
+-- with the mouse at a click (its hover only lights the row).
+-- list:Lay(n, y, gap, room) stacks rows 1..n across content from
 -- y down, gap apart (room[i], when given, more above row i: a section's
 -- heading), hides the rest and returns the y under them.
 local LIST_ITEM_VERSION = 1 -- make_listitem_art.py's VERSION
@@ -550,8 +574,22 @@ function Style.List(content, onEnter, onPress)
 			shown(self.parts.chosen, on)
 		end
 		row:SetChosen(false)
-		row:SetScript("OnEnter", function(b) if b.entry then onEnter(b.entry, b) end end)
-		row:SetScript("OnClick", function(b) if b.entry then (onPress or onEnter)(b.entry, b) end end)
+		Style.Hover(row)
+		-- with the mouse, a hover lights the row (Style.Hover) and a click chooses
+		-- it; a right click chooses it and opens the page's menu, as triangle does
+		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		row:SetScript("OnEnter", function(b) if b.entry and not WC.Mouse() then onEnter(b.entry, b) end end)
+		row:SetScript("OnClick", function(b, button)
+			if not b.entry then return end
+			if button == "RightButton" then
+				onEnter(b.entry, b)
+				if WC.Window and WC.Window.Menu then WC.Window.Menu() end
+				return
+			end
+			if WC.Mouse() and onPress then onEnter(b.entry, b) end
+			local press = onPress or onEnter
+			press(b.entry, b)
+		end)
 		WC.MarkFocusable(row)
 		self.rows[i] = row
 		return row

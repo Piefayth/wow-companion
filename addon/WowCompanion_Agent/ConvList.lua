@@ -115,7 +115,12 @@ function WC.Companion.ConvList(frame, well)
 		local kept = type(WowCompanionAgentDB) == "table" and WowCompanionAgentDB.unread
 		if kept and key == "" then kept[""] = nil end
 		b.Paint(WC.Conversations.Label(key))
-		b:SetScript("OnClick", function() WowCompanion_SetConversation(key) end)
+		-- a right click opens its menu (WC.Window.Menu), as triangle does on the one in view
+		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		b:SetScript("OnClick", function(_, button)
+			WowCompanion_SetConversation(key)
+			if button == "RightButton" then WC.Window.Menu() end
+		end)
 		WC.MarkIgnored(b)
 		buttons[key] = b
 		frame.convButtons[key] = b

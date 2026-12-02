@@ -269,10 +269,15 @@ pub(crate) fn run_queued(addons: &Path, slot: &str, lead: u64) -> Option<String>
 
 /// The game's commands, read off the data strip in this process (src/strip.rs):
 /// "WCCMD <nonce> cancel|now <slot> <job>", a message's Cancel or Send now,
-/// "fresh <slot>" (the conversation menu's Start over), and the settings
-/// page's `bind` and `set` (src/settings_page.rs). `session` finds a
-/// conversation's session.
-pub(crate) fn watch_commands(addons: &Path, session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>) {
+/// "fresh <slot>" (the conversation menu's Start over), "compact <slot>",
+/// "ask <slot> <words>" (the Chat tab's request box), and the settings page's
+/// `bind` and `set` (src/settings_page.rs). `session` finds a conversation's
+/// session; `begin` starts a request in one, as a heard clip's is (main.rs).
+pub(crate) fn watch_commands(
+    addons: &Path,
+    session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>,
+    begin: impl Fn(&str, agent::Sender, String),
+) {
     // the game shows one strip at a time and draws the next once this one is
     // read (Strip.lua), so every strip is answered at once
     let ack = |key: &str| {
@@ -301,11 +306,15 @@ pub(crate) fn watch_commands(addons: &Path, session: impl Fn(&str) -> std::sync:
                 });
             }
             // a request like any other (agent::COMPACT), so it waits its turn
-            ["WCCMD", _nonce, "compact", slot] => {
-                if let Err(err) = tell(agent::Sender::Player, slot, agent::COMPACT) {
-                    eprintln!("  compact {slot}: {err}");
-                }
-            }
+            ["WCCMD", _nonce, "compact", slot] => match conversation(slot) {
+                Some(slot) => begin(slot, agent::Sender::Player, agent::COMPACT.to_string()),
+                None => eprintln!("  compact: no conversation {slot:?}"),
+            },
+            // typed in the game: the words are the rest of the line as drawn
+            ["WCCMD", _nonce, "ask", slot, _, ..] => match (conversation(slot), asked(&line)) {
+                (Some(slot), Some(words)) => begin(slot, agent::Sender::Player, words.to_string()),
+                _ => eprintln!("  ask: no conversation {slot:?}"),
+            },
             // the game's video wheel (src/video.rs); with no video open, nothing to do
             #[cfg(windows)]
             ["WCCMD", _nonce, "video", words @ ..] => {
@@ -702,16 +711,41 @@ pub(crate) fn typed_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
+/// A conversation by its name ("main" for the main one), as `voice::Slot` keys it.
+fn conversation(named: &str) -> Option<&'static str> {
+    let named = named.to_lowercase();
+    voice::Slot::CONVERSATIONS.iter().map(|slot| slot.key()).find(|key| *key == named || (key.is_empty() && named == "main"))
+}
+
+/// An `ask` command's words: the line after "WCCMD <nonce> ask <slot> ", trimmed;
+/// None when there are none.
+fn asked(line: &str) -> Option<&str> {
+    Some(line.splitn(5, ' ').nth(4)?.trim()).filter(|words| !words.is_empty())
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_ask_names_its_conversation_and_keeps_its_words_whole() {
+        assert_eq!(conversation("main"), Some(""));
+        assert_eq!(conversation("L2"), Some("l2"));
+        assert_eq!(conversation("quick"), Some("quick"));
+        assert_eq!(conversation("say"), None, "dictation is no conversation");
+        assert_eq!(asked("WCCMD 17943 ask l2 sell the ore  then mail it "), Some("sell the ore  then mail it"));
+        assert_eq!(asked("WCCMD 17943 ask main   "), None);
+        assert_eq!(asked("WCCMD 17943 ask main"), None);
+    }
+}
+
 /// `tell <conversation> <words>` (Dev's) and an agent's `strip --then` (the
-/// companion's): a typed request for the running companion. The conversation is
-/// one of `voice::Slot`'s, by its name ("main" for the main one).
+/// companion's): a typed request for the running companion, from another
+/// process. The conversation is one of `voice::Slot`'s, by its name ("main" for
+/// the main one).
 pub(crate) fn tell(from: agent::Sender, slot: &str, words: &str) -> io::Result<()> {
-    let named = slot.to_lowercase();
-    let slot = voice::Slot::CONVERSATIONS
-        .iter()
-        .map(|slot| slot.key())
-        .find(|key| *key == named || (key.is_empty() && named == "main"))
-        .ok_or_else(|| io::Error::other(format!("no conversation {named:?}: main, l1, l2, r1, r2 or quick")))?;
+    let slot = conversation(slot)
+        .ok_or_else(|| io::Error::other(format!("no conversation {:?}: main, l1, l2, r1, r2 or quick", slot.to_lowercase())))?;
     let dir = typed_dir().ok_or_else(|| io::Error::other("LOCALAPPDATA is not set"))?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_millis()).unwrap_or_default();
     // written whole under another name, then renamed: never read half-written

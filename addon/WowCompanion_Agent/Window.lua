@@ -271,8 +271,73 @@ local function buildTabs(frame, messages)
 	if not madeChat or not chatWell then chatWell = CreateFrame("Frame", nil, frame) end
 	dress(chatWell, "Inset", INSET, INSET)
 	chatWell:SetPoint("TOPLEFT", well, "BOTTOMLEFT")
-	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
 	table.insert(frame.chatParts, chatWell)
+	-- with the mouse, a right click on the chat opens its menu, as triangle does
+	-- (the window under it takes the mouse already, so this takes nothing new)
+	chatWell:EnableMouse(true)
+	chatWell:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then WC.Window.Menu() end end)
+	-- The request box, with the keyboard and mouse only, between the chat well and
+	-- the foot: a line typed there is a request to the conversation in view, Enter
+	-- sending it on the strip (`ask`, src/requests.rs), where it becomes the same
+	-- request a heard clip does. The box keeps the line until the companion has
+	-- read it; one it never reads (no companion) stays, and a toast says so.
+	local ASK_H = 28
+	local madeAsk, askWell = pcall(CreateFrame, "Frame", nil, frame, "InsetFrameTemplate")
+	if not madeAsk or not askWell then askWell = CreateFrame("Frame", nil, frame) end
+	dress(askWell, "Inset", INSET, INSET)
+	askWell:SetPoint("BOTTOMLEFT", RIM + GAP, RIM + FOOT)
+	askWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
+	askWell:SetHeight(ASK_H)
+	local askFloor = askWell:CreateTexture(nil, "BACKGROUND", nil, 1)
+	WC.Style.Stone(askFloor, "you")
+	askFloor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
+	askFloor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
+	local box = CreateFrame("EditBox", "WowCompanionAskBox", askWell)
+	box:SetPoint("TOPLEFT", INSET + 6, -INSET)
+	box:SetPoint("BOTTOMRIGHT", -(INSET + 6), INSET)
+	box:SetFontObject(ChatFontNormal)
+	box:SetAutoFocus(false)
+	box:SetHistoryLines(32)
+	local hint = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	hint:SetPoint("LEFT")
+	hint:SetPoint("RIGHT")
+	hint:SetJustifyH("LEFT")
+	hint:SetWordWrap(false)
+	hint:SetTextColor(unpack(WC.Style.DIM))
+	local function paintHint()
+		hint:SetText(("Ask %s: type, then Enter"):format(WC.Conversations.Label(WowCompanion_ViewSlot())))
+		hint:SetShown(box:GetText() == "" and not box:HasFocus())
+	end
+	box:SetScript("OnEditFocusGained", paintHint)
+	box:SetScript("OnEditFocusLost", paintHint)
+	box:SetScript("OnTextChanged", paintHint)
+	box:SetScript("OnShow", paintHint)
+	hooksecurefunc("WowCompanion_SetConversation", paintHint)
+	box:SetScript("OnEscapePressed", box.ClearFocus)
+	box:SetScript("OnEnterPressed", function(self)
+		local text = strtrim(self:GetText())
+		self:ClearFocus()
+		if text == "" then return end
+		local slot = WowCompanion_ViewSlot()
+		self:AddHistoryLine(text)
+		WowCompanion_Strip.Command(("ask %s %s"):format(WC.Conversations.Wire(slot), text), function(read)
+			if read then
+				if strtrim(self:GetText()) == text then self:SetText("") end
+				return
+			end
+			WC.Board.toast(("|cffffd100%s|r  the companion did not take it: is it running on the PC? The line is still in the box.")
+				:format(WC.Conversations.Label(slot)), 1, 0.6, 0.6, 8)
+		end)
+	end)
+	function frame.placeAsk()
+		local mouse = WC.Mouse()
+		askWell:SetShown(mouse and (frame.currentTab or 1) == 1)
+		WC.AfterCombat(function()
+			chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT + (mouse and ASK_H + GAP or 0))
+		end)
+	end
+	chatWell:SetPoint("BOTTOMRIGHT", -(RIM + GAP), RIM + FOOT)
+	WC.Module("RequestBox"):On("INPUT_MODE", frame.placeAsk)
 	-- The chat well's geometry, in one place (docs/ui-layout.md): inside the
 	-- inset's border (EDGE, its whole carved wall: the text clips there and
 	-- never scrolls across the wall) the transcript fills the well, and the
@@ -390,6 +455,9 @@ local function buildTabs(frame, messages)
 		tab.plaque = tab:CreateTexture(nil, "BACKGROUND")
 		tab.plaque:SetSize(PLAQUE_W, PLAQUE_H)
 		tab.plaque:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", -(PLAQUE_W - TAB_W) / 2, PLAQUE_UP)
+		-- under the mouse, the idle plaque added over itself, as Blizzard's tabs
+		-- light (the chosen tab is disabled, so never lit)
+		WC.Style.Hover(tab, tab.plaque, TAB_ART:format("Idle"), 0.4)
 		tab:SetNormalFontObject(TAB_FONT)
 		tab:SetHighlightFontObject(TAB_FONT_HL)
 		-- every tab is TAB_W wide: the template's resize on show and on a display
@@ -450,6 +518,7 @@ local function buildTabs(frame, messages)
 		if frame.SetTitle then frame:SetTitle(chat and "Companion" or names[id]) end
 		messages.scroll:SetShown(chat)
 		for _, part in ipairs(frame.chatParts or {}) do part:SetShown(chat) end
+		frame.placeAsk()
 		pageWell:SetShown(not chat)
 		for i, p in pairs(pages) do p:SetShown(i == id) end
 		frame.placeLip()

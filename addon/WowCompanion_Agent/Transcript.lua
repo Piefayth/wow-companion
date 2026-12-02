@@ -210,8 +210,12 @@ local function linkButton(t)
 			GameTooltip:Show()
 		end)
 		b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		b:SetScript("OnClick", function(self)
-			if self.kind == "item" and self.link then WowCompanion_ShowItem(self.link) end
+		-- a right click opens the link's own menu, as the window's menu does from its list
+		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		b:SetScript("OnClick", function(self, button)
+			if not self.link then return end
+			if button == "RightButton" then return linkMenu(self) end
+			if self.kind == "item" then WowCompanion_ShowItem(self.link) end
 		end)
 		WC.MarkIgnored(b)
 		return b
