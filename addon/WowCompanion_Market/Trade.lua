@@ -365,17 +365,20 @@ function T.Look(itemID, onDone)
 end
 
 -- several items: onDone(text) once, when every look has answered, one line each in
--- the order asked (one strip for them all)
+-- the order asked (one strip for them all). One search at a time, each sent when the
+-- one before answered: searches sent in one frame lost an answer, which then waited
+-- the 5 s retry (L2, 2026-12-01: three items took 5 s every round).
 function T.Looks(ids, onDone)
 	onDone = onDone or function(text) WC.Say(text) end
-	local texts, left = {}, #ids
-	if left == 0 then return onDone("") end
-	for i, id in ipairs(ids) do
-		T.Look(id, function(text)
-			texts[i], left = text, left - 1
-			if left == 0 then onDone(table.concat(texts, "\n")) end
+	local texts = {}
+	local function from(i)
+		if i > #ids then return onDone(table.concat(texts, "\n")) end
+		T.Look(ids[i], function(text)
+			texts[i] = text
+			from(i + 1)
 		end)
 	end
+	from(1)
 end
 
 -- the newest look at this house within `seconds` (default 180)
