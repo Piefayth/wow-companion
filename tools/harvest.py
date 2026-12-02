@@ -9,6 +9,8 @@
                                           creature rates beside Loot's tallies
                                           (what tools/farm.py reads) for the same creatures
     python -I tools/harvest.py vendors [id]   what each vendor opened sells (id: an npc or an item)
+    python -I tools/harvest.py stock [id]     each limited item's stock at every visit, and what that
+                                          bounds its restock to (id: an npc or an item)
     python -I tools/harvest.py trainers [id]  what each trainer opened teaches (id: an npc or a spell)
     python -I tools/harvest.py handins [item] what each hand-in of one kind of item gives
     python -I tools/harvest.py vignettes [id] each vignette seen and where (id: a vignette, npc or object)
@@ -35,6 +37,7 @@ Not yet told apart: a quest item drops only while its objective is open, and whi
 objective asks for is in the quest data the cache reader will bring (stage 4); until then a
 quest item's rate here is over every corpse, and reads low.
 """
+import collections
 import math
 import os
 import sys
@@ -539,6 +542,44 @@ def print_vendors(recs, only=None):
         print("no vendor list holds it yet")
 
 
+def stock_seen(recs):
+    """{(npc, item): [(time, stock), ...]} for each limited row (stock not -1), one entry per
+    sighting (a change of stock, or the same stock over 10 minutes later), oldest first. A list with rows left out
+    (hid) or filtered still counts for the rows it holds."""
+    out = collections.defaultdict(list)
+    for rec in recs:
+        if rec["kind"] != "vendor":
+            continue
+        for row in rec["rows"]:
+            if row["stock"] != -1:
+                seen = out[(rec["npc"], row["item"])]
+                # the same stock again within one stop is the same sighting
+                if not seen or seen[-1][1] != row["stock"] or rec["at"] - seen[-1][0] > 600:
+                    seen.append((rec["at"], row["stock"]))
+    return out
+
+
+def restocks(seen):
+    """What the visits bound a restock to: each rise in stock between two visits says one
+    came in that gap ((before, after) seconds); a fall is a purchase, ours or another's."""
+    return [(a[0], b[0]) for a, b in zip(seen, seen[1:]) if b[1] > a[1]]
+
+
+def print_stock(recs, only=None):
+    shown = False
+    for (npc, item), seen in sorted(stock_seen(recs).items()):
+        if only not in (None, npc, item):
+            continue
+        shown = True
+        print("npc %d item %d: %s" % (npc, item, ", ".join(
+            "%s %d" % (time.strftime("%m-%d %H:%M", time.localtime(t)), n) for t, n in seen)))
+        for a, b in restocks(seen):
+            print("    restocked between %s and %s (within %.1f h)" % (
+                time.strftime("%m-%d %H:%M", time.localtime(a)), time.strftime("%m-%d %H:%M", time.localtime(b)), (b - a) / 3600))
+    if not shown:
+        print("no limited stock seen yet" + ("" if only is None else " for %d" % only))
+
+
 def print_trainers(recs, only=None):
     shown = False
     for npc, rows in sorted(trainers(recs).items()):
@@ -619,7 +660,7 @@ def main():
         return
     recs = records(chunks)
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None
-    readers = {"vendors": print_vendors, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
+    readers = {"vendors": print_vendors, "stock": print_stock, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
                "questgivers": print_questgivers, "taxis": print_taxis, "pois": print_pois}
     if what in readers:
         readers[what](recs, only)
