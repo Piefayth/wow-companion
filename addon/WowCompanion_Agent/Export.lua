@@ -634,8 +634,8 @@ local function exportContext()
 		local runs = WowCompanionAgentDB.runs or {}
 		for at = math.max(1, #runs - 9), #runs do
 			local run = runs[at]
-			line(("%s %s: %s; taint %s"):format(date("%H:%M:%S", run.at or 0), tostring(run.label),
-				tostring(run.outcome), tostring(run.taint or "unchecked")))
+			line(("%s %s: %s"):format(date("%H:%M:%S", run.at or 0), tostring(run.label),
+				tostring(run.outcome)))
 			if run.printed and run.printed ~= "" then
 				line("    " .. (run.printed:gsub(newline, newline .. "    ")))
 			end

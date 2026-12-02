@@ -166,7 +166,7 @@ extras a player may use, never required (the player, 2026-11-11).
     no button on screen, L3 presses it while the window has focus, the legend
     names it; `WC.Offer`), `WindowKeys.lua` (the window's pad: L1/R1 tabs, a page's d-pad and square; in a fight the Chat tab's),
     `ConvMenu.lua` (triangle on the Chat tab: links in view, Clear chat, Compact,
-    Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps, the taint scan,
+    Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps,
     blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
     addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
     other addons add theirs with `WC.Companion.AddTab`), `Transcript.lua` (lines
