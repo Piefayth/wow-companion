@@ -1,8 +1,10 @@
 """The archived auction house scans, read offline (no game needed).
 
 The Market addon's scans are kept for good by the companion in
-%LOCALAPPDATA%\\wow-companion\\market\\<seconds>.lua (src/market.rs). This reads
-every scan there and compares each house's last two:
+%LOCALAPPDATA%\\wow-companion\\market\\<seconds>.lua (src/market.rs). Blizzard's hourly
+snapshots (tools/auctions.py, where its client is set) are scans here too, ids
+`api:<house>@<time>`, for the hours auctions.py keeps them (MED_H). This reads every
+scan and compares each house's last two:
 
   python -I tools/market.py sales [house] [n]   what left each house between its
                                                 last two scans, the top n by gold
@@ -108,20 +110,42 @@ def bands_of(table):
 _SCANS = {}
 
 
+class Scan(dict):
+    """A scan: house, taken and bands at once; its items and versions read the first time
+    either is asked for, so a tool pays only for the scans it reads."""
+
+    def __init__(self, read, **known):
+        super().__init__(known)
+        self.read = read
+
+    def __missing__(self, key):
+        if key not in ("items", "versions") or not self.read:
+            raise KeyError(key)
+        self["items"], self["versions"] = self.read()
+        self.read = None
+        return self[key]
+
+
 def scans(since=0):
-    """Every scan archived, once each, by id; with `since` (seconds), only from the saves
-    made after it (each is named by its time): every scan taken after it, and the ones
-    before it those saves still held. Read once a run."""
+    """Every scan, once each, by id: the game's (Market.lua's, archived), and Blizzard's
+    snapshots (tools/auctions.py, ids `api:...`) where its client is set. With `since`
+    (seconds), only the saves made after it (each is named by its time): every scan
+    taken after it, and the ones before it those saves still held; and the snapshots
+    from it on. Read once a run."""
     if since not in _SCANS:
-        _SCANS[since] = _once(_read_scans(since))
+        import auctions
+        found = _read_scans(since)
+        for sid, house, taken, bands, read in auctions.scans(since, AS_OF):
+            found[sid] = Scan(read, house=house, taken=taken, bands=bands)
+        _SCANS[since] = _once(found)
     return _SCANS[since]
 
 
 def _once(found):
     """Each scan once: the archive holds some twice under ids from two naming schemes,
     taken seconds apart (11-20: 'CAMWOW US1 Realm 3 PvE Horde@1795212601' and '...605'),
-    which counted them twice in every median. The later of two of a house within a
-    minute is kept."""
+    which counted them twice in every median; a scan of the game's and a snapshot of
+    Blizzard's can be as close. The later of two of a house within a minute is kept."""
     keep = {}
     for sid, s in sorted(found.items(), key=lambda kv: kv[1]["taken"]):
         twin = next((k for k, t in keep.items() if t["house"] == s["house"] and abs(t["taken"] - s["taken"]) <= 60), None)
@@ -140,27 +164,28 @@ def _read_scans(since):
             sid = re.search(r'\["id"\] = "([^"]+)"', table).group(1)
             if sid in found:
                 continue
-            if AS_OF and int(re.search(r'\["taken"\] = (\d+)', table).group(1)) > AS_OF:
+            taken = int(re.search(r'\["taken"\] = (\d+)', table).group(1))
+            if AS_OF and taken > AS_OF:
                 continue
-            items, versions = {}, {}
-            marked = re.search(r'\["versions"\] = 1', table)
-            body = re.search(r'\["items"\] = \{(.*)\}', table, re.S)
-            for m in re.finditer(r'\[(\d+)\] = "([^"]*)"', body.group(1) if body else ""):
-                item = int(m.group(1))
-                rows = [f for f in (r.split(",") for r in m.group(2).split(";")) if len(f) >= 3]
-                items[item] = [(int(f[0]), float(f[1]), int(f[2])) for f in rows]
-                if marked and any(len(f) > 3 for f in rows):
-                    for f in rows:
-                        versions.setdefault((item, f[3] if len(f) > 3 else ""), []).append(
-                            (int(f[0]), float(f[1]), int(f[2])))
-            found[sid] = {
-                "house": sid.split("@")[0].split(" ")[-1],
-                "taken": int(re.search(r'\["taken"\] = (\d+)', table).group(1)),
-                "bands": bands_of(table),
-                "items": items,
-                "versions": versions,
-            }
+            found[sid] = Scan(lambda table=table: _items(table), house=sid.split("@")[0].split(" ")[-1],
+                              taken=taken, bands=bands_of(table))
     return found
+
+
+def _items(table):
+    """(items, versions) of a scan's table."""
+    items, versions = {}, {}
+    marked = re.search(r'\["versions"\] = 1', table)
+    body = re.search(r'\["items"\] = \{(.*)\}', table, re.S)
+    for m in re.finditer(r'\[(\d+)\] = "([^"]*)"', body.group(1) if body else ""):
+        item = int(m.group(1))
+        rows = [f for f in (r.split(",") for r in m.group(2).split(";")) if len(f) >= 3]
+        items[item] = [(int(f[0]), float(f[1]), int(f[2])) for f in rows]
+        if marked and any(len(f) > 3 for f in rows):
+            for f in rows:
+                versions.setdefault((item, f[3] if len(f) > 3 else ""), []).append(
+                    (int(f[0]), float(f[1]), int(f[2])))
+    return items, versions
 
 
 def gone(a, b):
@@ -233,6 +258,8 @@ def gaps(n=20):
         print(f"   {names.get(item, item)}: Horde {hp:.2f} g x{hu}, Alliance {ap:.2f} g x{au} ({way})")
 
 
+# MED_H: the hours before the newest scan read scan by scan (medians, buyers), and so how
+# long auctions.py keeps Blizzard's snapshots
 DIP, RATE, MED_H, MIN_SEEN, PAIR_MAX = 0.2, 100, 48, 5, 12 * 3600
 CUT = {"Neutral": 0.15}
 

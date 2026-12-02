@@ -1,19 +1,17 @@
 //! Blizzard's auction data, fetched while the companion runs (docs/proposals/auction-api.md):
 //! every `TICK` it runs `python -I tools/auctions.py tick`, which fetches whatever is due
 //! and derives what left; the tool holds the schedule, the store and Blizzard's 30 days.
-//! Nothing runs without a client in `%LOCALAPPDATA%\wow-companion\blizzard.toml`. Each run is
-//! a hidden process below normal priority, waited for on this thread alone.
+//! Nothing runs without a whole client in `%LOCALAPPDATA%\wow-companion\blizzard.toml`
+//! (crates/settings' `blizzard`, the setup window's Auction data). Each run is a hidden
+//! process below normal priority, waited for on this thread alone.
 
-use std::{path::PathBuf, process::Command, thread, time::Duration};
+use std::{process::Command, thread, time::Duration};
 
 const TICK: Duration = Duration::from_secs(300);
 
 pub fn start() {
     thread::spawn(|| loop {
-        let client = std::env::var_os("LOCALAPPDATA")
-            .map(|base| PathBuf::from(base).join("wow-companion").join("blizzard.toml"))
-            .is_some_and(|path| path.exists());
-        if client {
+        if wow_companion_settings::blizzard::is_set() {
             let mut tick = Command::new("python");
             tick.args(["-I", "tools/auctions.py", "tick"]).current_dir(crate::home());
             #[cfg(windows)]

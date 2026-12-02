@@ -14,6 +14,7 @@
 //! `agent`, `speech` (`whisper` or `streaming`) and `stream_model` (the
 //! streaming model's folder).
 
+pub mod blizzard;
 pub mod changes;
 pub mod platform;
 pub mod stream_model;

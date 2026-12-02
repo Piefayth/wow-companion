@@ -29,7 +29,8 @@ once: after the 5% cut, with its share of the deposit back.
 Without --at an act happens now, against the newest scan (the player at the house now).
 With --at it waits for the player to be at the house: it happens at the first scan from
 --at to --until (default 2 h after), against that scan, or lapses if none was taken
-then; the ledger says which.
+then; the ledger says which. A scan is any moment the book is known (market.scans): the
+game's, and Blizzard's hourly snapshots, which do not say the player was there.
 
 What sold is read from the scans, which see departures, not buyers, so a lot's sales are
 counted two ways, each from the units that left the house between two scans in its life
@@ -192,7 +193,7 @@ class Fund:
         for act in [a for a in self.pending if a["window"] < s["taken"]]:
             self.pending.remove(act)
             self.notes.append((act["window"], f"{describe(act)}: no scan from {when(act['at'])} to "
-                                              f"{when(act['window'])}, so the player was not at the house: lapsed"))
+                                              f"{when(act['window'])}, so no book to act on: lapsed"))
         self.newest = s
 
     def finish(self, upto):

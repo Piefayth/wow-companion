@@ -6,6 +6,7 @@
 
 mod look;
 mod models;
+mod python;
 
 use std::{
     os::windows::process::CommandExt,
@@ -23,7 +24,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui::{self, RichText};
 use look::Status;
 use wow_companion_pad as pad;
-use wow_companion_settings::{AGENT_OFF, Settings, changes::Changes, platform};
+use wow_companion_settings::{AGENT_OFF, Settings, blizzard, changes::Changes, platform};
 
 /// Child processes (claude, the companion, tasklist) open no console window.
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -116,6 +117,27 @@ struct Setup {
     watcher: Option<String>,
     /// when the companion's state was last looked at
     looked: Instant,
+    /// the agents' Python and their tools' packages
+    python: Arc<Mutex<python::Python>>,
+    /// Blizzard's API client as blizzard.toml last had it, and as edited here
+    blizzard: Settings,
+    client_id: String,
+    client_secret: String,
+    region: String,
+    ruleset: String,
+    /// the region the game's Config.wtf names, and the AddOns folder it was read for
+    game_region: (String, Option<&'static str>),
+    auction_test: Arc<Mutex<AuctionTest>>,
+}
+
+/// The auction data's Test: one snapshot fetched by tools/auctions.py.
+#[derive(Clone, Default)]
+enum AuctionTest {
+    #[default]
+    Idle,
+    Running,
+    /// whether it worked, and what it said
+    Done(bool, String),
 }
 
 #[derive(Clone, Default)]
@@ -133,7 +155,16 @@ impl Setup {
     fn new() -> Self {
         let settings = Settings::load();
         let value = |key: &str| settings.get(key).unwrap_or_default().to_string();
+        let client = blizzard::load();
         let mut setup = Self {
+            client_id: client.get("client_id").unwrap_or_default().to_string(),
+            client_secret: client.get("client_secret").unwrap_or_default().to_string(),
+            region: client.get("region").unwrap_or_default().to_string(),
+            ruleset: client.get("ruleset").unwrap_or_default().to_string(),
+            blizzard: client,
+            game_region: (String::new(), None),
+            auction_test: Arc::default(),
+            python: Arc::default(),
             addons: value("addons"),
             model: value("model"),
             pad: value("pad"),
@@ -188,6 +219,7 @@ impl Setup {
         setup.meter.watch(&setup.mic);
         setup.watch_pad();
         setup.check_agents();
+        python::check(Arc::clone(&setup.python), tools());
         thread::spawn(|| VIDEO_MEMORY.get_or_init(models::video_memory));
         setup
     }
@@ -213,8 +245,10 @@ impl Setup {
         ]
     }
 
-    /// What the player changed here goes into the file as it is now.
+    /// What the player changed here goes into the file as it is now; Blizzard's client
+    /// into its own file when it changed.
     fn save(&mut self) {
+        self.save_client();
         let read = std::mem::take(&mut self.settings);
         let mut file = Settings::load();
         for (key, value) in self.fields() {
@@ -279,7 +313,7 @@ impl eframe::App for Setup {
                         |ui| {
                             ui.label(RichText::new("WoW Companion").size(26.0).strong().color(look::TEXT));
                             ui.label(
-                                RichText::new("Hold a button, speak, and it happens in game. Six things to set up.")
+                                RichText::new("Hold a button, speak, and it happens in game. Eight things to set up; the auction data is optional.")
                                     .color(look::MUTED),
                             );
                             ui.add_space(14.0);
@@ -288,6 +322,8 @@ impl eframe::App for Setup {
                             self.microphone(ui);
                             self.speech(ui);
                             self.agent(ui);
+                            self.python(ui);
+                            self.auction_data(ui);
                             self.starting(ui);
                             ui.add_space(6.0);
                             let header = egui::CollapsingHeader::new(
@@ -306,7 +342,7 @@ impl eframe::App for Setup {
     }
 }
 
-// the five cards
+// the cards
 impl Setup {
     fn game(&mut self, ui: &mut egui::Ui) {
         let exists = Path::new(&self.addons).is_dir();
@@ -697,6 +733,192 @@ impl Setup {
     }
 }
 
+// the agents' Python (python.rs) and Blizzard's auction data (tools/auctions.py)
+impl Setup {
+    fn python(&mut self, ui: &mut egui::Ui) {
+        let state = self.python.lock().unwrap().clone();
+        let status = match &state {
+            python::Python::Checking => Status::Busy("checking"),
+            python::Python::Missing(_) => Status::Problem("missing"),
+            python::Python::Found { lacking, .. } if lacking.is_empty() => Status::Ready("ready"),
+            python::Python::Found { .. } => Status::Todo("needs packages"),
+            python::Python::Installing { .. } => Status::Busy("installing"),
+            python::Python::Failed { .. } => Status::Problem("failed"),
+        };
+        look::card(ui, 6, "Python", status, |ui| {
+            ui.label(
+                RichText::new("The agents' tools (prices, auction data, plans) are Python scripts: they need Python 3.10 or newer and a few packages.")
+                    .color(look::MUTED),
+            );
+            ui.add_space(4.0);
+            match &state {
+                python::Python::Checking => {}
+                python::Python::Missing(why) => {
+                    ui.colored_label(look::BAD, why);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.hyperlink_to("Download Python", python::DOWNLOAD);
+                        ui.label(
+                            RichText::new("and tick \"Add python.exe to PATH\" while installing it. Without it the agents' tools do not run.")
+                                .small()
+                                .color(look::MUTED),
+                        );
+                    });
+                    if ui.button("Look again").clicked() {
+                        python::check(Arc::clone(&self.python), tools());
+                    }
+                }
+                python::Python::Found { version, packages, lacking } => {
+                    if lacking.is_empty() {
+                        ui.label(RichText::new(format!("Python {version}, with every package the tools use.")).color(look::GOOD));
+                    } else {
+                        ui.label(format!("Python {version}. Not installed yet: {}.", lacking.join(", ")));
+                        if ui.add(look::primary("Install them")).clicked() {
+                            python::install(Arc::clone(&self.python), tools(), packages.clone());
+                        }
+                        ui.label(RichText::new(format!("With pip, into {packages}")).small().color(look::MUTED));
+                    }
+                }
+                python::Python::Installing { log } => {
+                    ui.label(RichText::new("Installing with pip...").color(look::MUTED));
+                    let tail: Vec<&str> = log.lines().rev().take(6).collect();
+                    let tail: Vec<&str> = tail.into_iter().rev().collect();
+                    ui.label(RichText::new(tail.join("\n")).monospace().small().color(look::MUTED));
+                }
+                python::Python::Failed { log } => {
+                    ui.colored_label(look::BAD, "That did not work (the details say why).");
+                    egui::CollapsingHeader::new("Details").id_salt("python-details").show(ui, |ui| {
+                        ui.label(RichText::new(log).monospace().small());
+                    });
+                    if ui.button("Try again").clicked() {
+                        python::check(Arc::clone(&self.python), tools());
+                    }
+                }
+            }
+        });
+    }
+
+    /// The region the game connects to (its Config.wtf), read again when the AddOns
+    /// folder changes; None when it names none.
+    fn game_region(&mut self) -> Option<&'static str> {
+        if self.game_region.0 != self.addons {
+            let client = Path::new(&self.addons).parent().and_then(Path::parent);
+            self.game_region = (self.addons.clone(), client.and_then(blizzard::region_of_game));
+        }
+        self.game_region.1
+    }
+
+    /// The client as edited here, written to blizzard.toml when it differs from the file.
+    fn save_client(&mut self) {
+        let mut client = Settings::default();
+        for (key, value) in [("client_id", &self.client_id), ("client_secret", &self.client_secret), ("region", &self.region), ("ruleset", &self.ruleset)] {
+            client.set(key, value.trim());
+        }
+        // the game's region goes with a client entered here, never alone
+        if let Some(region) = self.game_region().filter(|_| client != Settings::default()) {
+            client.set("region", region);
+        }
+        if client == self.blizzard {
+            return;
+        }
+        match blizzard::save(&client) {
+            Ok(_) => self.blizzard = client,
+            Err(err) => *self.report.lock().unwrap() = format!("Could not save the auction data's client: {err}"),
+        }
+    }
+
+    fn auction_data(&mut self, ui: &mut egui::Ui) {
+        let test = self.auction_test.lock().unwrap().clone();
+        let filled = [&self.client_id, &self.client_secret, &self.ruleset].iter().all(|v| !v.trim().is_empty());
+        let status = match &test {
+            AuctionTest::Running => Status::Busy("testing"),
+            AuctionTest::Done(true, _) => Status::Ready("works"),
+            AuctionTest::Done(false, _) => Status::Problem("test failed"),
+            AuctionTest::Idle if filled => Status::Ready("set"),
+            AuctionTest::Idle => Status::Todo("optional"),
+        };
+        let game_region = self.game_region();
+        look::card(ui, 7, "Auction data", status, |ui| {
+            ui.label(
+                RichText::new("Blizzard's own auction data: every auction of your realm's three auction houses, every hour, without scanning in the game. The agents' price and market tools read it. It needs a free API client of your own: sign in at develop.battle.net, create a client (any name, no redirect URL), and paste its ID and secret here. They stay on this PC.")
+                    .color(look::MUTED),
+            );
+            ui.hyperlink_to("Create a client at develop.battle.net", "https://develop.battle.net/access/clients");
+            ui.add_space(4.0);
+            ui.label(RichText::new("Client ID").color(look::MUTED));
+            ui.add(egui::TextEdit::singleline(&mut self.client_id).desired_width(f32::INFINITY));
+            ui.label(RichText::new("Client secret").color(look::MUTED));
+            ui.add(egui::TextEdit::singleline(&mut self.client_secret).password(true).desired_width(f32::INFINITY));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Region").color(look::MUTED));
+                match game_region {
+                    Some(region) => {
+                        ui.label(RichText::new(region.to_uppercase()).strong());
+                        ui.label(RichText::new("(the game's, from its Config.wtf)").small().color(look::MUTED));
+                    }
+                    None => {
+                        egui::ComboBox::from_id_salt("region")
+                            .selected_text(if self.region.is_empty() { "Choose".to_string() } else { self.region.to_uppercase() })
+                            .show_ui(ui, |ui| {
+                                for region in blizzard::REGIONS {
+                                    ui.selectable_value(&mut self.region, region.to_string(), region.to_uppercase());
+                                }
+                            });
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Realm type").color(look::MUTED));
+                let chosen = blizzard::RULESETS.iter().find(|(id, _)| *id == self.ruleset).map(|(_, name)| *name).unwrap_or("Choose");
+                egui::ComboBox::from_id_salt("ruleset").selected_text(chosen).show_ui(ui, |ui| {
+                    for (id, name) in blizzard::RULESETS {
+                        ui.selectable_value(&mut self.ruleset, id.to_string(), name);
+                    }
+                });
+            });
+            ui.label(
+                RichText::new("Your realm's type as the game's realm list shows it (the game keeps no record of it on disk).")
+                    .small()
+                    .color(look::MUTED),
+            );
+            ui.add_space(4.0);
+            let ready = filled && (game_region.is_some() || !self.region.is_empty());
+            if ui.add_enabled(ready && !matches!(test, AuctionTest::Running), egui::Button::new("Test")).clicked() {
+                self.save_client();
+                let result = Arc::clone(&self.auction_test);
+                *result.lock().unwrap() = AuctionTest::Running;
+                thread::spawn(move || {
+                    let out = Command::new("python")
+                        .args(["-I", "tools/auctions.py", "test"])
+                        .current_dir(home())
+                        .creation_flags(NO_WINDOW)
+                        .output();
+                    *result.lock().unwrap() = match out {
+                        Ok(out) => AuctionTest::Done(
+                            out.status.success(),
+                            format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string(),
+                        ),
+                        Err(_) => AuctionTest::Done(false, "Python was not found: the Python card above.".into()),
+                    };
+                });
+            }
+            match &test {
+                AuctionTest::Running => {
+                    ui.label(RichText::new("Fetching one snapshot of your house from Blizzard...").color(look::MUTED));
+                }
+                AuctionTest::Done(ok, said) => {
+                    ui.colored_label(if *ok { look::GOOD } else { look::BAD }, said);
+                }
+                AuctionTest::Idle => {}
+            }
+            ui.label(
+                RichText::new("While the companion runs it fetches the houses every 15 minutes and keeps nothing past Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate on) is optional and adds the moments you are at the house.")
+                    .small()
+                    .color(look::MUTED),
+            );
+        });
+    }
+}
+
 // starting the companion: it wakes with WoW (wow-companion start, the watcher)
 impl Setup {
     fn starting(&mut self, ui: &mut egui::Ui) {
@@ -714,7 +936,7 @@ impl Setup {
             None if self.companion_running => Status::Ready("running"),
             None => Status::Todo("not started"),
         };
-        look::card(ui, 6, "Start", status, |ui| {
+        look::card(ui, 8, "Start", status, |ui| {
             ui.label(
                 RichText::new("The companion wakes when you start WoW and sleeps when you close it. Its icon in the notification area shows its state; right-click it to pause or quit.")
                     .color(look::MUTED),
@@ -814,7 +1036,7 @@ impl Setup {
             ui.checkbox(&mut self.remove_agent_addons, "Remove these too");
         }
         if let Some(data) = &changes.data {
-            ui.label("Settings, conversations, logs and backups");
+            ui.label("Settings, conversations, logs, backups, the auction data and the tools' Python packages");
             muted(ui, data.display().to_string());
         }
         ui.label("This program's folder (and a speech model downloaded into it)");
@@ -1371,6 +1593,20 @@ fn start_watcher() {
     if let Some(exe) = companion() {
         let _ = Command::new(exe).arg("start").creation_flags(NO_WINDOW).spawn();
     }
+}
+
+/// The companion's folder, which holds its tools: the unzipped release this window
+/// runs from, or in development the checkout.
+fn home() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .filter(|dir| dir.join("tools").join("game.py").is_file())
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+}
+
+fn tools() -> PathBuf {
+    home().join("tools")
 }
 
 /// wow-companion.exe, beside this window's exe.

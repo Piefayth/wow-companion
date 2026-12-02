@@ -91,16 +91,53 @@ Steps 1-3 and an item tooltip: `tools/auctions.py` (fetch, derive, `sold`, `stat
 `tick`), run by the companion every 5 minutes (`src/auctions.rs`), each house fetched
 when 15 minutes old; `tools/test_auctions.py`; Market's `Tips.lua` reads the generated
 `Sales.lua` (units gone early and not relisted over a day, per house, their median
-price). Snapshots kept 48 h, departures and fetch logs 30 days. Step 4 (market.py's
-buyers and the paper fund reading these) is not built.
+price). Departures and fetch logs kept 30 days. Step 4 as planned (the ID-proven
+departures in place of the band rule) is not built; built instead (2026-12-02), for a
+player who never scans in the game:
+
+**The snapshots are scans** (`auctions.scans`, read by `market.scans` beside the game's):
+id `api:<house>@<first fetch>`, taken that fetch, rows `count,buyout,band` (buyout the
+units times `unit_price`, or the item's buyout), gear one entry per version (its
+`bonus_lists` joined by ":"). Blizzard's bands are the game's: SHORT, MEDIUM, LONG and
+VERY_LONG are a scan's bands 1-4, whose least times left the game gives as 0, 1800, 7200
+and 43200 s, the same as Blizzard's. A snapshot is the house at some moment after the
+fetch before it, so its bands table holds each least time less that lag (all 0 for a
+house's first snapshot): market.py's rule, gone while `bands[band - 1]` outlasted the
+gap, is then exactly `derive`'s (the band outlasts the most the pair can span;
+`tools/test_scans.py` checks the two agree). A scan and a snapshot within a minute count
+once (`_once`, the later kept). board, dips, history, sales, visit and the paper fund
+read them as any scan; in the paper fund a snapshot is a moment the book is known, not a
+visit.
+
+**Kept `market.MED_H` (48 h) before each house's newest snapshot**, never past 30 days:
+the window the tools read scan by scan (the 48 h medians and buyers, dips; history's last
+30 scans fit in it). Board's 7-day floor columns read what the scans give there. Cost,
+measured 2026-12-01: 5.8 MB of snapshots an hour for the three Normal houses (Horde 2.8,
+Alliance 2.5, Neutral 0.45), so 280 MB for 48 h; 7 days would be 970 MB, 30 days 4.1 GB.
+Reading one Horde snapshot as a scan takes 0.43 s, so 48 of them 21 s; a scan's items are
+read only when a tool asks for them (`market.Scan`), so `visit` and `history` pay only for
+the scans they read (the whole archive's metadata: 1.7 s, was 17.5 s for everything).
+
+**The setup window** writes `blizzard.toml` (its Auction data card: the client's ID and
+secret, the region from the game's `WTF\Config.wtf` `portal`, the realm type chosen;
+Test runs `auctions.py test`, one snapshot counted, nothing kept). The realm type is
+chosen because nothing on disk records it: the WTF folder names the realm by number
+(`91`), the logs only its address (`91-1-3`), and the API's realm endpoints answer 404 in
+the Forever namespace (2026-12-01); the ruleset index lists only ids and names.
 
 **Cadence, first measure:** Horde fetched every 5 minutes from 18:28: its content
-changed once, between 19:04 and 19:09 (the next change expected an hour on). A snapshot
-compressed is about 1.5 MB.
+changed once, between 19:04 and 19:09 (the next change expected an hour on); over the
+evening, new content every 60-64 minutes. A snapshot compressed is about 2.8 MB (Horde).
+
+**Measured the same as our scans (Horde, the 23:16 snapshot and the 23:21 scan,
+2026-12-01):** `bonus_lists` is the bonus IDs our scans read from links (1,596 gear items
+in both, 25,644 of 26,284 versions in both, the rest five minutes of listings); 336,336
+of the scan's 357,266 rows have a snapshot row of the same count and buyout, so the
+commodities' `unit_price` is the price our scans' buyouts show.
 
 ## Open
 
-- Whether Blizzard refreshes each house hourly, and at what minute: one change seen so
-  far (above); `auctions.py status` lists the minutes between new content as they come.
-- Whether `bonus_lists` matches the bonus IDs our scans read from links, item for item.
-- Whether the commodity endpoint's `unit_price` is the same price our scans' buyouts show.
+- Whether Blizzard refreshes each house hourly, and at what minute; `auctions.py status`
+  lists the minutes between new content as they come.
+- The trading conversation wakes on the game's scans only (`scan_watch`): a player who
+  never scans gets no wakes from the snapshots.

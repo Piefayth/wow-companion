@@ -81,6 +81,10 @@ another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
   young and 12 h of scan pairs under 12 h apart. The archive itself (`market.py`'s
   `scans()`, `levels()`, `buyers()`) is there for any question of yours the tools do not
   ask.
+- **The scans include Blizzard's snapshots** (ids `api:<house>@<time>`), about hourly,
+  for the 48 h before each house's newest: every tool above reads them beside the game's
+  scans. Each is the house at some moment between the fetch before it and its own
+  (`taken`); its bands table holds each band's least time left less that lag.
 - **The presses** (the player's; `send` nothing for them):
   - `/run WCAHBuy(itemID, units, limit)`, `limit` copper each: one press, bought only
     while the house's price is within it, else nothing and the notice says why.
