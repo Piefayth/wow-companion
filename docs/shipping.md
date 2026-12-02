@@ -137,8 +137,9 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - src/video.rs
 - src/watcher.rs
 
-## Other (3)
+## Other (4)
 
+- CONTRIBUTING.md
 - README.md
 - assets/sample.wav
 - player/profile.template.md
