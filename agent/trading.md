@@ -53,8 +53,7 @@ another, whatever its gold. The design is `docs/proposals/ah-trading.md`.
   total / units; expired; collected), and while it is the one logged in its gold and
   listings (auction ID, units, price each, time left, sold or active). Without the
   name it reads whoever is logged in (a bank alt's record was read as the fund's,
-  2026-11-29). The bags and mail: `WowCompanion_BagText()`,
-  `WowCompanion_AltsText(id)`.
+  2026-11-29). The bags: `WowCompanion_BagText()`.
 - **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.

@@ -150,11 +150,9 @@ function T.Ledger(who, closed)
 	local home = WC.Market.Home()
 	local cut = WC.Market.Cut(home)
 	local scan = WC.Market.Latest(home)
-	-- gold: live when it is the one logged in, else as Alts last saw it
-	local gold = who == me() and GetMoney() or nil
-	if not gold then
-		for _, c in ipairs(WC.Alts.List()) do if c.name == who then gold = c.money end end
-	end
+	-- gold: live when it is the one logged in, else as it was when that character last
+	-- logged out or reloaded (WowCompanionMarketDB.gold, kept below)
+	local gold = who == me() and GetMoney() or (WowCompanionMarketDB.gold or {})[who]
 	return Ledger.Text(list, { name = name, money = money, now = time(), cut = cut, closed = closed, gold = gold,
 		scanAt = scan and scan.taken })
 end
@@ -224,15 +222,13 @@ end
 
 -- One of each not owned, a press at a time: a press prices the next missing one,
 -- the next buys it; one not listed, or failed, is passed over until the house closes.
+-- Owned: in this character's bags or bank, or bought since its mailbox was last open
+-- (a purchase waits in the mail).
 local function owns(id)
-	local total, rows = WC.Alts.Count(id)
-	if total > 0 then
-		for _, r in ipairs(rows) do if r.me and r.total > 0 then return true end end
-	end
-	local mailAt
-	for _, c in ipairs(WC.Alts.List()) do if c.me then mailAt = c.mailAt end end
+	if C_Item.GetItemCount(id, true) > 0 then return true end
+	local mailAt = (WowCompanionMarketDB.mailAt or {})[me()] or 0
 	for _, t in ipairs(trades()) do
-		if t.ev == "bought" and t.id == id and t.at >= (mailAt or 0) then return true end
+		if t.ev == "bought" and t.id == id and t.at >= mailAt then return true end
 	end
 	return false
 end
@@ -762,7 +758,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
 	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "OWNED_AUCTIONS_UPDATED",
-	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN" }) do
+	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_LOGOUT" }) do
 	f:RegisterEvent(e)
 end
 f:SetScript("OnEvent", function(_, event, a, b)
@@ -787,8 +783,17 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		house, post, cancel = nil, nil, nil
 		wipe(skipped)
 		wipe(listed)
+	elseif event == "PLAYER_LOGOUT" then
+		-- each character's gold as it leaves (a reload too), for the fund's ledger read
+		-- from another character and on the PC (tools/market.py visit)
+		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
+		WowCompanionMarketDB.gold[me()] = GetMoney()
 	elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
 		mailOpen = event == "MAIL_SHOW"
+		if mailOpen then
+			WowCompanionMarketDB.mailAt = WowCompanionMarketDB.mailAt or {}
+			WowCompanionMarketDB.mailAt[me()] = time()
+		end
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- the house's refusal answers whichever press is waiting
 		if post then onPostEvent(event)

@@ -192,6 +192,10 @@ extras a player may use, never required (the player, 2026-11-11).
     `SimpleController`. Its public API (`API.lua`, `SimpleControllerBars`): `SetPresses(owner, {[slot] =
     {down, tap, hold, time}})` gives a chord-bar slot a press line and a tap or hold release line
     (macro text, or `true` for the slot's own cast), applied out of a fight; `Slots()`.
+  - `player/addons/WowCompanion_Alts`, this player's own, installed by hand, never released:
+    every character's bags, bank, mail and gold (`WC.Alts.Count`, item tooltips); the agents'
+    note on it is integrations/WowCompanion_Alts.md (given only while it is installed). Market
+    keeps each character's gold and mailbox time itself, so nothing shipped needs it.
   - `player/addons/SimpleController_QuickCast`, this player's own, installed by hand, never released:
     ground spells and items on the chord bars (`GroundSpells.lua`, from `tools/ground_spells.py`)
     tap to cast at the aim point, hold for Blizzard's circle, through that API.
@@ -268,9 +272,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
     `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
     (live interface fonts, `Fonts/`),     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
-    `WowCompanion_Buffs` (watched buffs per character, the glow), `WowCompanion_Alts`
-    (every character's bags, bank, mail and gold, `WC.Alts.Count`; item tooltips),
-    `WowCompanion_Market` (needs Alts: `Market.lua` every replicate scan and the price
+    `WowCompanion_Buffs` (watched buffs per character, the glow),
+    `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel
     and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md;
     `Ledger.lua` the fund's positions from that record (a plan per position, its revisions,

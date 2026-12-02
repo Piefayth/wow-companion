@@ -143,13 +143,17 @@ for _, s in ipairs(spells) do
 end
 o[#o+1] = 'known ' .. table.concat(k, ' ')
 for _, i in ipairs(items) do
-  -- bags, bank and mail of every character (WC.Alts): this one's each, the others' to mail over
-  local b, k, m = C_Item.GetItemCount(i), 0, 0
-  local _, rows = WC.Alts.Count(i)
-  for _, r in ipairs(rows or {}) do
-    if r.me then k, m = r.bank, r.mail
-    elseif r.total > 0 and r.faction == UnitFactionGroup('player') then
-      o[#o+1] = 'alt ' .. i .. ' ' .. r.total .. ' ' .. r.name
+  -- this character's bags and bank; with the player's own WowCompanion_Alts, its mail and
+  -- the other characters' too (to mail over)
+  local b = C_Item.GetItemCount(i)
+  local k, m = C_Item.GetItemCount(i, true) - b, 0
+  if WC.Alts then
+    local _, rows = WC.Alts.Count(i)
+    for _, r in ipairs(rows or {}) do
+      if r.me then m = r.mail
+      elseif r.total > 0 and r.faction == UnitFactionGroup('player') then
+        o[#o+1] = 'alt ' .. i .. ' ' .. r.total .. ' ' .. r.name
+      end
     end
   end
   if C_Item.IsEquippedItem(i) then b = b + 1 end

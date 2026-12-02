@@ -42,8 +42,7 @@ the docstring at the top of each tool's file gives the rest of its usage.
   vendor price): `gamedata.py recipe <name>`, `gamedata.py item <name>`.
 - A profession plan to a skill level (recipes, materials, cost, errands):
   `plan.py <skill line> <target>` (`profession-plans.md`).
-- How many of an item the player has, every character, bank and mail:
-  `WC.Alts.Count(itemID)` (`bags.md`). Their own drop and gathering record:
+- How many of an item the player has: `bags.md`'s Counting. Their own drop and gathering record:
   `WowCompanion_LootText(npcID)`; a container's worth opened: `WC.LootData.Opening(id)`.
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
   The trading fund's positions, each plan beside what happened: `WC.Trade.Ledger(name)`;

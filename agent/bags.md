@@ -17,13 +17,6 @@ the companion or the game is not running), the same counts as of the last reload
 things are"): read them there, never answer with this character's bags alone
 (2026-11-29). Item tooltips list the holders.
 
-**Mailing items to an alt**: a press, `/run WCMailSend("First Last", {[itemID]=keep, ...})`
-(MailSend.lua, at an open mailbox; the full name, Forever refuses a first name): each
-press sends one mail of up to 12 whole stacks of those items, leaving at least `keep` of
-each in the bags, counted on its way; `times` the mails it takes (stacks / 12, rounded
-up). tools/plan.py counts across characters and makes each move a step: this
-character's bags, then a step taking from its bank and its mailbox, then a mail step per
-same-faction alt, then buys (2026-11-29).
 
 **What is in the bags**: the export's `== bag contents ==` lists every item (stacks
 summed, bag:slot, flags quest, spare bag, grey, soulbound) as of the last reload. Read

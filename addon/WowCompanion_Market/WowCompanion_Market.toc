@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: WoW Companion: Market
 ## Notes: Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale; and the Prices tab.
-## Dependencies: WowCompanion, WowCompanion_Alts
+## Dependencies: WowCompanion
 ## OptionalDeps: SimpleController_Keyboard, WowCompanion_Agent
 ## SavedVariables: WowCompanionMarketDB
 ## Group: WowCompanion

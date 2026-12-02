@@ -578,7 +578,7 @@ def ledger_text(record, gold, scan_at, cut=0.05):
 def visit(of=None, house=None):
     """What a visit opens from, for the trading conversation's wake: its predictions now
     due scored against the scans (tools/journal.py), the fund's ledger (the Market save's
-    `fund`, its gold as Alts last saw it), and the conversation's own journal. Nothing
+    `fund`, its gold as Market kept it at its last logout or reload), and the conversation's own journal. Nothing
     here picks what to look at next: the tools are there to run."""
     import journal
     of = of or os.environ.get("WOW_COMPANION_SLOT")
@@ -599,9 +599,8 @@ def visit(of=None, house=None):
         print('No fund named yet: WC.Trade.Fund("First Last") in a lua step names it.')
     else:
         who = m.group(1)
-        alts = saved("WowCompanion_Alts") or ""
-        at = alts.find('["%s"] = {' % who)
-        gold = re.search(r'\["money"\] = (\d+)', alts[at:]) if at >= 0 else None
+        # the fund's gold as it was at its last logout or reload (Trade.lua)
+        gold = re.search(r'\["gold"\] = \{[^}]*?\["%s"\] = (\d+)' % re.escape(who), market, re.S)
         newest = max((s["taken"] for s in scans().values() if s["house"] == house), default=None)
         print(f"{who}'s ledger, as of the last reload:")
         print(ledger_text(fund_record(market, who), int(gold.group(1)) if gold else None, newest, CUT.get(house, 0.05)))

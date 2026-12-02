@@ -19,7 +19,7 @@ trusted when its grey matches `maxTrivialLevel` (SeeMeta's trainer triples are
 yellow/green/grey) (2026-11-17). `IsPlayerSpell(craftSpellID)` says whether it is known,
 with no window open, and the schematic and requirements work without the window too. A
 plan that sends the player to buy for a craft they cannot make is worse than none
-(2026-11-15). Count materials with `WC.Alts.Count(id)` (`agent/bags.md`).
+(2026-11-15). Count materials as `agent/bags.md` says.
 
 **Where a recipe comes from is in the game, never asked of the player and never guessed**
 (2026-11-24, 2026-11-25). Two kinds of fact, two sources:
