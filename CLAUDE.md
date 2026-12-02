@@ -266,8 +266,9 @@ extras a player may use, never required (the player, 2026-11-11).
     tested by `python tools/test_ledger.py`; with the Agent loaded, the Prices tab:
     `PricesTab.lua`, `PriceChart.lua`, `Stats.lua` its tests, `python tools/test_stats.py`;
     `AuctionSearch.lua` the player's last search, `WCAHResults`).
-    And `WowCompanion_Errands` (needs the Agent and Market: agents add errands;
-    `Remind.lua` the scan errands, `VendorLog.lua` every vendor opened, `WowCompanionErrandsDB.vendors`).
+    And `WowCompanion_Errands` (needs the Agent, Market and Harvest: agents add errands;
+    `Remind.lua` the scan errands, `Sellers.lua` which vendors sell what, from Harvest's vendor
+    records, `WowCompanionErrandsDB.sells`).
     The addons' dependencies point one way: an addon reads only addons its .toc names
     (OptionalDeps when it works without), and one hears an addon that needs it only on the
     bus (`WC.Send`/`M:On`) or through a registry it offers (`WC.Companion.AddTab`,
@@ -280,9 +281,11 @@ extras a player may use, never required (the player, 2026-11-11).
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
-    `Containers`, `Units`, `Quests`, `Path`), `Settings.lua` (Record, on once installed). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`: what a merchant
+    sells, a trainer teaches, a quest's hand-in gives), `Settings.lua` (Record, on once installed). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
-    the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path); the client's
+    the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
+    `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too); the client's
     WDB caches (every creature, object and quest it was sent, by ID) by `python -I tools/wdb.py`.
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records.

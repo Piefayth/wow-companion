@@ -16,7 +16,7 @@ H.Events({
 			Settings.VarType.Boolean, name, Settings.Default.True)
 		setting:SetValueChangedCallback(H.Switched)
 		Settings.CreateCheckbox(category, setting,
-			"Keeps a journal of what your play shows about the game: kills, loot, the creatures you see and the ground you walk, as IDs and numbers. No names, no chat, nothing about your character's name, realm or guild.")
+			"Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk, what vendors sell, trainers teach and hand-ins give, as IDs and numbers. No names, no chat, nothing about your character's name, realm or guild.")
 		Settings.RegisterAddOnCategory(category)
 	end,
 })

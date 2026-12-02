@@ -363,6 +363,28 @@ def fixed():
     fields = {kind: list(names.values()) for kind, names in plain(lua.M.FIELDS).items()}
     if fields != harvest.FIELDS:
         p.append(f"6 Model.lua's FIELDS {fields} are not harvest.py's")
+    rows = {kind: list(names.values()) for kind, names in plain(lua.M.ROWS).items()}
+    if rows != harvest.ROWS:
+        p.append(f"6 Model.lua's ROWS {rows} are not harvest.py's")
+    # the lists and hand-ins read back, rows and their tables too
+    for rec in (
+        {"kind": "vendor", "npc": 248201, "map": 1413, "x": 516, "y": 300, "filtered": False, "hid": 2, "rows": [
+            {"item": 2320, "price": 10, "stack": 1, "stock": -1, "usable": True, "items": {}, "currencies": {}},
+            {"item": 252850, "price": 0, "stack": 1, "stock": 3, "usable": False, "items": {248772: 2, 2321: 1},
+             "currencies": {3402: 150}}]},
+        {"kind": "vendor", "npc": 3500, "map": None, "x": None, "y": None, "filtered": None, "hid": None, "rows": []},
+        {"kind": "trainer", "npc": 3007, "map": 1456, "x": 410, "y": 422, "filtered": True, "hid": None, "rows": [
+            {"spell": 2152, "cost": 50, "level": 5, "rank": 1, "state": "available"},
+            {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used"}]},
+        {"kind": "handin", "quest": 91234, "src": "npc", "id": 248201, "items": {248772: 1}, "currencies": {3402: 30}},
+        {"kind": "handin", "quest": 91235, "src": None, "id": None, "items": {}, "currencies": {}},
+    ):
+        given = dict(rec, rows=[{k: v for k, v in row.items() if v is not None} for row in rec["rows"]]) if "rows" in rec else rec
+        line = lua.M.Line(lua.lua.table_from({k: v for k, v in given.items() if v is not None}, recursive=True), 7)
+        back = harvest.parse_line(line)
+        back.pop("dt")
+        if back != rec:
+            p.append(f"6 {line!r} reads back {back}, was {rec}")
     lo, hi = harvest.wilson(5, 10)
     if harvest.wilson(0, 0) is not None or abs(lo - 0.2366) > 1e-3 or abs(hi - 0.7634) > 1e-3:
         p.append("the Wilson interval of 5 in 10 is not 23.7-76.3%")

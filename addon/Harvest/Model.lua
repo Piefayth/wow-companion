@@ -231,8 +231,9 @@ function M.Bags(m, slot, counts)
 end
 
 -- A record's journal line: "<seconds since the chunk began> <kind> <fields>", the
--- fields in this order, "-" for one not known. tools/harvest.py reads them back by
--- the same table (FIELDS there).
+-- fields in this order, "-" for one not known. A list (`rows`) is one row after another
+-- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
+-- joined by "+". tools/harvest.py reads them back by the same tables (FIELDS, ROWS there).
 M.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y" },
 	corpse = { "k", "npc", "result", "by", "tap" },
@@ -243,6 +244,13 @@ M.FIELDS = {
 	unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" },
 	dialog = { "what", "source", "map", "x", "y" },
 	quest = { "open" },
+	vendor = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
+	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
+	handin = { "quest", "source", "items", "currencies" },
+}
+M.ROWS = {
+	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
+	trainer = { "spell", "cost", "level", "rank", "state" },
 }
 local SOURCE = { npc = "n", object = "o", item = "i" }
 
@@ -257,6 +265,24 @@ local function word(v)
 	return #out > 0 and table.concat(out, ",") or "-"
 end
 
+local function cell(v)
+	if type(v) ~= "table" then return word(v) end
+	local out = {}
+	for id, n in pairs(v) do out[#out + 1] = id .. "*" .. n end
+	table.sort(out)
+	return #out > 0 and table.concat(out, "+") or "-"
+end
+
+local function rows(kind, list)
+	local out = {}
+	for i, row in ipairs(list or {}) do
+		local cells = {}
+		for j, name in ipairs(M.ROWS[kind]) do cells[j] = cell(row[name]) end
+		out[i] = table.concat(cells, "/")
+	end
+	return #out > 0 and table.concat(out, ",") or "-"
+end
+
 function M.Line(rec, dt)
 	local out = { dt, rec.kind }
 	local fields = M.FIELDS[rec.kind]
@@ -264,6 +290,8 @@ function M.Line(rec, dt)
 		for _, name in ipairs(fields) do
 			if name == "source" then
 				out[#out + 1] = rec.src and SOURCE[rec.src] .. rec.id or "-"
+			elseif name == "rows" then
+				out[#out + 1] = rows(rec.kind, rec.rows)
 			else
 				out[#out + 1] = word(rec[name])
 			end

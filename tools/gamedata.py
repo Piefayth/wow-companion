@@ -3,10 +3,11 @@
     python -I tools/gamedata.py recipe <spell id | name>    a craft: skill line, colour ranks,
                                                             reagents, what it makes, the item that
                                                             teaches it (its skill need, bind, price)
-                                                            or that none does (a trainer's; which
-                                                            trainer is server data: see below)
-    python -I tools/gamedata.py item <item id | name>       an item's skill need, bind, prices, and
-                                                            the spells it casts or teaches
+                                                            or that none does, and the trainers
+                                                            seen teaching it (see below)
+    python -I tools/gamedata.py item <item id | name>       an item's skill need, bind, prices, the
+                                                            spells it casts or teaches, and the
+                                                            vendors seen selling it
     python -I tools/gamedata.py table <Table> [col=value]   any table's rows, filtered
     python -I tools/gamedata.py build                       the build in use and where it is cached
 
@@ -16,8 +17,8 @@ build into %LOCALAPPDATA%\\wow-companion\\gamedata\\<build>\\ and read from ther
 The build is the game's own, from its last export, else wago's newest for wowf.
 
 What the client does not hold is the server's: which NPC trains, sells or drops a thing.
-Those come from what was seen: the TrainerLog module (WowCompanionAgentDB.trainers, every
-trainer the player opened), Polestar.Codex (recordings), Wowhead's Forever data
+Those come from what was seen: Harvest's journal (tools/harvest.py: every trainer and vendor
+the player opened, by npc ID), Polestar.Codex (recordings), Wowhead's Forever data
 (https://nether.wowhead.com/forever/tooltip/<kind>/<id>). This tool says so rather than guess.
 """
 import csv
@@ -26,6 +27,9 @@ import os
 import re
 import sys
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harvest  # noqa: E402
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", "."), "wow-companion")
 UA = {"User-Agent": "wow-companion gamedata"}
@@ -119,6 +123,7 @@ def item_line(item):
 
 def recipe(what):
     spells = names("spell")
+    trainers = harvest.trainers(harvest.read())
     sla = by(table("SkillLineAbility"), "Spell")
     for spell in resolve("spell", what):
         print("== %s %s" % (spell, spells.get(spell, "?")))
@@ -135,12 +140,17 @@ def recipe(what):
             if r["SpellID"] == spell and r["Effect"] == "24" and r["EffectItemType"] != "0":
                 print("makes: " + item_line(r["EffectItemType"]))
         taught = teachers(spell)
-        if taught:
-            for item in taught:
-                print("taught by item: " + item_line(item))
-        else:
-            print("taught by no item: a trainer teaches it, or nothing does. Which trainer is server data:"
-                  " WowCompanionAgentDB.trainers (TrainerLog), Polestar.Codex, or Wowhead's Forever data.")
+        for item in taught:
+            print("taught by item: " + item_line(item))
+        seen = [(npc, rows[int(spell)]) for npc, rows in sorted(trainers.items())
+                if int(spell) in rows]
+        for npc, r in seen:
+            print("taught by trainer npc %d: %s, needs skill %s (seen %s)"
+                  % (npc, "cost ?" if r["cost"] is None else money(r["cost"]), r["rank"], harvest.when(r["at"])))
+        if not taught and not seen:
+            print("taught by no item and by no trainer the journal has seen open: a trainer not opened yet"
+                  " teaches it, or nothing does. Which trainer is server data: Polestar.Codex, or Wowhead's"
+                  " Forever data.")
 
 
 ITEM_NAMES = None
@@ -154,6 +164,7 @@ def item_name(item):
 
 def item(what):
     spells = names("spell")
+    vendors = harvest.vendors(harvest.read())
     for i in resolve("item", what):
         print("== " + item_line(i))
         effects = {r["ItemEffectID"] for r in table("ItemXItemEffect") if r["ItemID"] == i}
@@ -161,6 +172,11 @@ def item(what):
             if r["ID"] in effects:
                 verb = "teaches" if r["TriggerType"] == "6" else "casts (trigger %s)" % r["TriggerType"]
                 print("%s spell %s %s" % (verb, r["SpellID"], spells.get(r["SpellID"], "?")))
+        for npc, rows in sorted(vendors.items()):
+            r = rows.get(int(i))
+            if r:
+                print("sold by vendor npc %d: %s for %d%s (seen %s)"
+                      % (npc, money(r["price"]), r["stack"], harvest.costs(r), harvest.when(r["at"])))
 
 
 def rows(name, filters):

@@ -130,8 +130,8 @@ precision Wowhead publishes; nothing gives the unit's own position).
 | `container` | a bag item opened that pays with no window | slot lock, coin and bag changes | item ID, items, copper, `mixed` when several opened at once | [M] `Loot.lua:426-520` |
 | `cell` | the player enters a map cell (the grid of §6.1), once per cell per session | the player's position | uiMapID, cell, time of day on the server, phase if the API names one [I] | [M] position |
 | `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction`, `UnitHealthMax` when plain and the unit is out of a fight | npc ID, level, classification, reaction, health, P | [D]; health [I] |
-| `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `addon/WowCompanion_Errands/VendorLog.lua`; [Q] rows arrive late |
-| `trainer` | `TRAINER_SHOW` | `GetTrainerService*`, filter state | npc ID, P, filters, per row: spell or skill line, cost, level and skill need, state (available, unavailable, known) | [M] `modules/TrainerLog.lua`; [Q] known rows are wrong, so the pipeline ignores them |
+| `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `addon/Harvest/Vendors.lua`; [Q] rows arrive late |
+| `trainer` | `TRAINER_SHOW` | `GetTrainerService*`, filter state | npc ID, P, filters, per row: spell or skill line, cost, level and skill need, state (available, unavailable, known) | [M] `addon/Harvest/Trainers.lua`; [Q] known rows are wrong, so the pipeline ignores them |
 | `offer` / `accept` / `progress` / `complete` / `turnin` | the quest dialogs and log events | `GetQuestID`, `UnitGUID("questnpc")`, `C_QuestLog.GetInfo/GetQuestObjectives/GetQuestTagInfo/IsPushableQuest`, reward APIs, XP, coin and reputation deltas around the turn-in | quest ID, giver or ender kind and ID, P, level, objectives as type:target:count, each tick of progress with P, rewards and choices as IDs, coin, XP, reputation by faction ID | [D]; [Q] |
 | `refuse` | a quest refused by the game | `UI_ERROR_MESSAGE`'s error number | quest ID if a dialog is open, the error's number | [C] Polestar; [I] here |
 | `service` | a service window opens on an NPC or object | which event (`BANKFRAME_OPENED`, `MAIL_SHOW`, `TAXIMAP_OPENED` with its node, `CONFIRM_BINDER`, `PET_STABLE_SHOW`, `AUCTION_HOUSE_SHOW`...) and `UnitGUID("npc")` | kind and ID, service, P | [C] Looter, Profiler |
@@ -449,10 +449,12 @@ acceptance test.
 `raw/`. The addon deletes acknowledged chunks.
 
 **3. Snapshots and quests.** `vendor`, `trainer`, `service`, the quest kinds, `unit`, `gain`.
-The module `TrainerLog` and Errands' `VendorLog.lua` are removed in the same change, their saved tables
-converted once into observations with their own dates, and their readers moved
-(`agent/profession-plans.md:32-41`, `agent/gear.md:29`, `tools/plan.py`, Errands' `sellers`)
-to the store: agents through `tools/harvest.py`, in-game code through the generated data file.
+Done for `vendor` and `trainer`, with a `handin` record (a quest's items asked and currencies
+given), on 2026-12-01: the module `TrainerLog`, the module `FavorLog` and Errands' `VendorLog.lua`
+removed, their saved tables converted once into records with their own dates (`tools/harvest.py
+carry`, chunk 0 of the PC's store), their readers moved to the journal: agents and `tools/plan.py`,
+`gamedata.py` through `tools/harvest.py`, Errands through `Harvest.On` (`Sellers.lua`). VendorLog's
+"Requires" lines (tooltip text) are not carried: the journal holds no text.
 
 **4. The cache reader** (the player's yes, 2026-12-01): definitions per build. Items and
 quests can be asked for by ID, so a throttled sweep on this one machine may fill them whether
@@ -505,9 +507,10 @@ prices.
 
 ### Module `TrainerLog`, Errands' `VendorLog.lua`
 
-Replaced at stage 3 by the collector's snapshots and removed in that change (the project's
-rule: a replacement removes what it replaces). The collector's version drops TrainerLog's
-hard-coded recipe watch and its chat line.
+Replaced by the collector's `vendor` and `trainer` records and removed in that change,
+2026-12-01, with the `FavorLog` module (the `handin` record). TrainerLog's hard-coded recipe
+watch and its chat line, and FavorLog's matching of a crate leaving the bags with Favor arriving
+within 5 seconds, went with them: the hand-in is read from the quest windows alone.
 
 ### Polestar
 

@@ -35,7 +35,7 @@ Alchemy, 333 Enchanting, 182 Herbalism, 186 Mining, 393 Skinning, 185
 Cooking, 129 First Aid, 356 Fishing) (the player, 2026-11-25). Learning a
 profession not known yet places itself so. **An item bought from a vendor is
 `place={sells=itemID}`**: every seller of the player's faction or neutral (the
-Codex and the VendorLog), and the route buys it at the one on the way, beside a
+Codex and every vendor the player opened, from Harvest's records), and the route buys it at the one on the way, beside a
 stop it already makes (2026-11-29: Thunder Bluff for thread the basket beside
 Pawani sold; never name one vendor for a buy). A vendor's price is often far over the
 auction house's for the same item (Camp Tent: 50s at a vendor, 2s 30c to 3s 37c each on
