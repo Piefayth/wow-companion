@@ -5,7 +5,7 @@ in toward its top, its top corners hard, given its form by the frame's light alo
 light: lit where it faces it, dark where it turns away), never a rim, a trim or
 another material.
 
-    python tools/make_convtab_art.py   writes addon/WowCompanion_Agent/Art/ConvTab-Taper-<piece>-<v>.tga
+    python tools/make_convtab_art.py   writes addon/WowCompanion_Agent/Art/ConvTab-<Taper|TaperOpen>-<piece>-<v>.tga
                                        and target/convtabs/M2.png (the window's real top at 4K,
                                        2.7 px a unit; a 3x zoom of its joins), G6.png (the
                                        trial below, drawn here only) and M2-G6.png
@@ -37,7 +37,7 @@ import artout
 from make_frame_art import fit
 from make_scrollbar_art import HALF, LIGHT, write_tga
 
-VERSION = 6
+VERSION = 7
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 16  # samples a unit drawn
@@ -166,7 +166,21 @@ def taper():
     return t, col, cover(sd), np.clip(cast(t, cover(sd), 1.8, 0.8, 1.4) * 1.4, 0, 1)
 
 
-MATERIALS = [taper]
+OPEN_BLUE = 2.1  # the open tab's slate, its chroma raised: half v5's 3.2 (the player, 2026-12-02)
+
+
+def taper_open():
+    """The open tab: the taper, its slate's blue raised OPEN_BLUE times (its
+    hue kept, only its distance from grey grown): at the slate's own, the open
+    one was "quite desaturated" (the player, 2026-12-02); the resting tabs keep
+    the slate's own. Its shadow is the taper's."""
+    t, col, a, _ = taper()
+    t.name = "TaperOpen"
+    grey = col.mean(-1, keepdims=True)
+    return t, grey + (col - grey) * OPEN_BLUE, a, None
+
+
+MATERIALS = [taper, taper_open]
 
 
 def pieces(t, rgb, a, sh):

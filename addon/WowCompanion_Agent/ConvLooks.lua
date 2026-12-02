@@ -25,7 +25,7 @@ local CAP = 28 -- the d-pad glyph's room at each end
 local NAME_X, CHORD_RIGHT = 10, 24 -- a name's left, a chord's centre from the right
 local OVERLAP = 10 -- each tab over the next
 
--- tools/make_convtab_art.py's tab, drawn in three textures, ConvTab-Taper-
+-- tools/make_convtab_art.py's tab, drawn in three textures, ConvTab-<Taper|TaperOpen>-
 -- <Left|Run|Right>-<v> (and Shade<...> for the shadow it casts): a tab's body
 -- (x, y, w, h) is its slab of slate, without the shadow it casts. Left reaches
 -- OUT outside the body's left side and IN inside it, Right the same at the
@@ -34,11 +34,12 @@ local OVERLAP = 10 -- each tab over the next
 -- is tiled a whole number of times across the middle (stretched a little to
 -- fit): every piece meets the next where the slate is the same, so no join
 -- shows. All in units.
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\ConvTab-Taper-%s-6]]
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\ConvTab-%s-%s-7]]
 local OUT, IN, UP, ART_H, P = 8, 16, 2, 36, 96
 
 -- One tab at its body (x, y, w): o.shade (its cast shadow's alpha, under it),
--- o.rgb, o.sub; o.glow (its art added over it at that alpha, as light); its
+-- o.rgb, o.sub; o.open (the open tab's art, its slate bluer: TaperOpen); o.glow
+-- (its art added over it at that alpha, as light); its
 -- foot at foot (from the strip's top), the art's bottom below it hidden, as
 -- if behind the border it stands in. Each piece of a three is anchored to
 -- the one before it (ConvList.lua: placed apart, a pixel column fell between).
@@ -49,20 +50,21 @@ local function tab(t, x, y, w, foot, o)
 	local mid = w - 2 * IN
 	-- a whole number of periods across the middle
 	local n = math.max(1, math.floor(mid / P + 0.5))
-	local function three(prefix, rgb, alpha, sub, add)
+	local function three(set, prefix, rgb, alpha, sub, add)
 		local p = {
 			{ prefix .. "Left", x - OUT, OUT + IN, { 0, 0, 0, v, 1, 0, 1, v } },
 			{ prefix .. "Run", x + IN, mid, { 0, 0, 0, v, n, 0, n, v }, true },
 			{ prefix .. "Right", x + w - IN, IN + OUT, { 0, 0, 0, v, 1, 0, 1, v } },
 		}
 		for i, q in ipairs(p) do
-			t[#t + 1] = { tex = ART:format(q[1]), coord = q[4], wrapH = q[5], rgb = rgb, alpha = alpha, add = add,
+			t[#t + 1] = { tex = ART:format(set, q[1]), coord = q[4], wrapH = q[5], rgb = rgb, alpha = alpha, add = add,
 				x = q[2], y = top, w = q[3], h = tall, layer = "BACKGROUND", sub = sub, after = i > 1 }
 		end
 	end
-	three("Shade", nil, o.shade, o.sub - 1)
-	three("", o.rgb, nil, o.sub)
-	if o.glow then three("", nil, o.glow, o.sub + 1, true) end
+	local set = o.open and "TaperOpen" or "Taper"
+	three("Taper", "Shade", nil, o.shade, o.sub - 1)
+	three(set, "", o.rgb, nil, o.sub)
+	if o.glow then three(set, "", nil, o.glow, o.sub + 1, true) end
 end
 
 -- the tabs' places: one for each conversation, each overlapping the next;
@@ -96,7 +98,7 @@ function C.Lay(W, H, open, hover, down)
 		-- one lit most, under the mouse between it and the rest, held darker and sunk
 		local k = c.on and 1 or c.hover and 0.9 or c.down and 0.55 or 0.76
 		-- nearer, higher in the draw order (sublevels -6 to 7: shadow, tab, light)
-		tab(pieces, c.x, y, c.w, H, { rgb = { k, k, k }, shade = 1, sub = 5 - 2 * away,
+		tab(pieces, c.x, y, c.w, H, { rgb = { k, k, k }, shade = 1, sub = 5 - 2 * away, open = c.on,
 			glow = c.on and 0.6 or c.hover and not c.down and 0.2 or nil })
 		-- each tab's words on its uncovered part
 		local r = { x = c.x, y = 0, w = c.w, h = H, name = NAME_X, chord = c.w - CHORD_RIGHT, dy = (y + 1) / 2 }
