@@ -409,18 +409,20 @@ Tests: `cargo test --workspace`.
 - `wow-companion doctor <AddOns>` checks the whole chain in seconds: game,
   companion, watcher, auction data, restart, agent, slots, bells, heartbeat, mic. Run it first when
   something seems broken.
-- Also: `install <AddOns>`, `tell <conversation> <text>` (a request from Dev, the developers' session; `note`, the same from the companion's own tools), `think <AddOns> <text> [keep]` (the agent's
+- Also: `install <AddOns>`, `tell <conversation> <text>` (a request from Dev, the developers' session; `note`, the same from the companion's own tools; `ponder`, a note whose run begins with the conversation's thinking time, which an agent runs on a question a turn cannot hold), `think <AddOns> <text> [keep]` (the agent's
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
   Each scan kept is new data for the conversation named by `scan_watch` in
-  settings.toml (`market::tell_watcher`): a request in that conversation like any other
-  (its line, progress, cancel; a takeover follows it), whose run begins with its thinking
+  settings.toml (`market::tell_watcher`): a `Sender::Think` note in that conversation, a
+  request like any other (its line, progress, cancel; a takeover follows it), whose run begins with its thinking
   time (`Session::start_thinking`, `agent/think.md`: a fresh high-effort session on the
   model `think` names in settings.toml (else the conversation's), below normal priority, that works on its own questions and leaves its journal and a brief),
   then its own turn. Both start from `market.py visit` (its predictions due, scored; the
   fund's ledger; its journal). The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
-  beliefs as explanations with probabilities, questions, predictions only the tool scores.
+  beliefs as explanations with probabilities, questions, predictions only the tool scores;
+  `--of money` is the one every conversation shares, on making gold, and any journal is
+  readable by every conversation.
   Every tool finds the game's folder and the house it reads by default through
   `tools/game.py` (settings.toml's `addons`; the faction of the character the export
   last saw), never a path or a faction written into it. Importing game also puts the

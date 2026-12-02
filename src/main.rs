@@ -125,9 +125,11 @@ fn main() {
         // a request typed into a conversation (main, l1, l2, r1, r2, quick), for
         // the running companion to ask that conversation's agent: `tell` is Dev's
         // (the developers' session), `note` the companion's own (its tools, such
-        // as the news digest)
+        // as the news digest), `ponder` a note whose run begins with the conversation's
+        // thinking time (agent/think.md): an agent's broad question, answered later
         [command, slot, words @ ..] if command == "tell" && !words.is_empty() => tell(agent::Sender::Dev, slot, &words.join(" ")),
         [command, slot, words @ ..] if command == "note" && !words.is_empty() => tell(agent::Sender::Companion, slot, &words.join(" ")),
+        [command, slot, words @ ..] if command == "ponder" && !words.is_empty() => tell(agent::Sender::Think, slot, &words.join(" ")),
         // the agent's answer, printed and never delivered: for trying the agent
         // without a game to send into
         [command, addons, spoken] if command == "think" => think(Path::new(addons), spoken, None),
@@ -209,6 +211,7 @@ fn main() {
             eprintln!("  install <AddOns>                 lay down the addon and its slots");
             eprintln!("  tell <conversation> <text>       a typed request to the running companion, from Dev");
             eprintln!("  note <conversation> <text>       the same, from the companion's own tools");
+            eprintln!("  ponder <conversation> <text>     the same, its run beginning with the conversation's thinking time");
             eprintln!("  pads                            list HID devices");
             eprintln!("  pads <vid:pid>                   one pad's buttons going down and up");
             eprintln!("  mics                             list input devices");

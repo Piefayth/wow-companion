@@ -49,9 +49,10 @@ pub enum Sender {
     Dev,
     /// The companion's own note: a strip arrived, the step limit, a look's reload.
     Companion,
-    /// An auction house scan kept, for the conversation `scan_watch` names
-    /// (market::tell_watcher): its run begins with the conversation's thinking time.
-    Scan,
+    /// The companion's note whose run begins with the conversation's thinking time
+    /// (`start_thinking`): a scan kept, for the conversation `scan_watch` names
+    /// (market::tell_watcher), or a question an agent asked to think on (`ponder`).
+    Think,
 }
 
 impl Sender {
@@ -60,12 +61,12 @@ impl Sender {
             Sender::Player => "player",
             Sender::Dev => "dev",
             Sender::Companion => "companion",
-            Sender::Scan => "scan",
+            Sender::Think => "think",
         }
     }
 
     pub fn named(name: &str) -> Option<Sender> {
-        [Sender::Player, Sender::Dev, Sender::Companion, Sender::Scan].into_iter().find(|sender| sender.name() == name)
+        [Sender::Player, Sender::Dev, Sender::Companion, Sender::Think].into_iter().find(|sender| sender.name() == name)
     }
 
     /// The words as the agent is given them; a compaction is the command alone.
@@ -76,7 +77,7 @@ impl Sender {
         match self {
             Sender::Player => format!("The player said: {words}"),
             Sender::Dev => format!("Dev said: {words}"),
-            Sender::Companion | Sender::Scan => format!("The companion (automatic; not the player): {words}"),
+            Sender::Companion | Sender::Think => format!("The companion (automatic; not the player): {words}"),
         }
     }
 
@@ -85,7 +86,7 @@ impl Sender {
         match self {
             Sender::Player => words.to_string(),
             Sender::Dev => format!("Dev: {words}"),
-            Sender::Companion | Sender::Scan => format!("Companion: {words}"),
+            Sender::Companion | Sender::Think => format!("Companion: {words}"),
         }
     }
 }

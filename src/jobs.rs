@@ -94,8 +94,8 @@ pub(crate) struct Job {
     /// Its run was interrupted by Send now: still running, it joins the next run
     /// with the queued messages (take_queued), never cancelled.
     pub(crate) interrupted: bool,
-    /// A scan's: the run that takes it begins with the conversation's thinking
-    /// time, once (take_thinking).
+    /// A `Sender::Think` note's: the run that takes it begins with the
+    /// conversation's thinking time, once (take_thinking).
     think: bool,
     /// When words last arrived (gathering waits for a quiet moment).
     last_words: Instant,
@@ -168,7 +168,7 @@ fn put(jobs: &mut BTreeMap<u64, Job>, id: u64, slot: &str, state: State, from: S
             last_release: now,
             withdraw: false,
             interrupted: false,
-            think: from == Sender::Scan,
+            think: from == Sender::Think,
             last_words: now,
             pid: None,
         },
@@ -193,7 +193,7 @@ pub(crate) fn requeue(id: u64, from: Sender, text: &str) {
         if let Some(job) = jobs.get_mut(&id) {
             job.text = text.to_string();
             job.from = from;
-            job.think = from == Sender::Scan;
+            job.think = from == Sender::Think;
         }
     })
 }
@@ -489,11 +489,11 @@ mod tests {
 
     // the ledger is one static table, so each test uses its own conversation
 
-    /// A scan's thinking time runs once, when a run takes it: not while it waits, and
+    /// A thinking time runs once, when a run takes it: not while it waits, and
     /// never again for the run Send now starts after interrupting it.
     #[test]
-    fn a_scan_thinks_once_when_its_run_starts() {
-        let scan = create("t-think", Sender::Scan, "a scan was kept", State::Queued);
+    fn a_thinking_time_runs_once_when_its_run_starts() {
+        let scan = create("t-think", Sender::Think, "a scan was kept", State::Queued);
         create("t-think", Sender::Player, "hello", State::Running);
         assert_eq!(take_thinking("t-think"), None, "queued: no run has it yet");
         advance(scan, State::Running).unwrap();
@@ -501,7 +501,7 @@ mod tests {
         interrupt("t-think");
         assert_eq!(take_thinking("t-think"), None);
         let restored = create("t-think-requeued", Sender::Player, "", State::Running);
-        requeue(restored, Sender::Scan, "kept before a restart");
+        requeue(restored, Sender::Think, "kept before a restart");
         assert_eq!(take_thinking("t-think-requeued"), Some("kept before a restart".to_string()));
     }
     /// A message cancelled while the agent had it is told to the agent once;

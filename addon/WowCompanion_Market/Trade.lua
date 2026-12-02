@@ -150,8 +150,8 @@ function T.Ledger(who, closed)
 	local home = WC.Market.Home()
 	local cut = WC.Market.Cut(home)
 	local scan = WC.Market.Latest(home)
-	-- gold: live when it is the one logged in, else as it was when that character last
-	-- logged out or reloaded (WowCompanionMarketDB.gold, kept below)
+	-- gold: live when it is the one logged in, else as that character last had it
+	-- (WowCompanionMarketDB.gold, kept below)
 	local gold = who == me() and GetMoney() or (WowCompanionMarketDB.gold or {})[who]
 	return Ledger.Text(list, { name = name, money = money, now = time(), cut = cut, closed = closed, gold = gold,
 		scanAt = scan and scan.taken })

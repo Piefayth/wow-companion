@@ -51,31 +51,18 @@ pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
 }
 
 /// A conversation woken by every scan kept (`scan_watch` in settings.toml, a
-/// conversation's name): a request from `Sender::Scan`, so its run begins with the
+/// conversation's name): a note from `Sender::Think`, so its run begins with the
 /// conversation's thinking time on the new data, then its own turn (requests.rs `ask`).
 /// Both start from `python tools/market.py visit`: what came due, scored, the ledger and
-/// the journal; the turn is also handed the brief its thinking left (`with_brief`).
+/// the journal; the turn is also handed the brief its thinking left (requests.rs `with_brief`).
 pub(crate) fn tell_watcher(ids: &[String]) {
     let Some(slot) = wow_companion_settings::Settings::load().get("scan_watch").map(str::to_string) else { return };
     let words = format!(
         "A new auction house scan was kept: {}. `python tools/market.py visit` has your predictions due, scored, the fund's ledger and your journal with your thinking time's brief.",
         ids.join(", ")
     );
-    if let Err(err) = crate::requests::tell(crate::agent::Sender::Scan, &slot, &words) {
+    if let Err(err) = crate::requests::tell(crate::agent::Sender::Think, &slot, &words) {
         eprintln!("market: scan_watch {slot}: {err}");
-    }
-}
-
-/// The turn after a thinking time: its request with the brief the thinking left in
-/// the conversation's journal (tools/journal.py's `brief`), so the turn starts from it.
-/// Found only at the end of `visit`'s long output, it was cut off: a turn that read
-/// only the head of `visit` answered against its own brief.
-pub(crate) fn with_brief(slot: &str, said: String) -> String {
-    let path = crate::home().join("player").join(format!("journal-{slot}.json"));
-    let brief = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-    match brief.as_ref().and_then(|j| j.get("brief")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
-        Some(text) => format!("{said}\n\nThe brief your thinking time left:\n{text}"),
-        None => said,
     }
 }
 

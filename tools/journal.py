@@ -1,12 +1,15 @@
-"""A trading conversation's research journal (player/journal-<conversation>.json): its beliefs
-about the market, the questions it is working on, and its predictions, which this tool
-scores against the scans and the trade record. The agent writes beliefs, questions and
-predictions; only `resolve` writes an outcome. Every change is one entry, kept with when
-and why: the file is never rewritten whole by hand.
+"""A research journal (player/journal-<of>.json): a conversation's own (its key: l2, main...), or
+one every conversation shares (`--of money`: what has been learned about making gold). Its
+beliefs, each as rival explanations with their probabilities and the evidence for them; the
+questions being worked on; and predictions, which this tool scores against the scans and the
+trade record. Agents write beliefs, questions and predictions; only `resolve` writes an
+outcome. Every change is one entry, kept with when and why: the file is never rewritten whole
+by hand.
 
-    python -I tools/journal.py show [--of <conv>]              the journal as it stands, each belief with its
-                                                               newest four pieces of evidence (--of: the conversation; by
-                                                               default the one the agent runs as)
+    python -I tools/journal.py show [--of <journal>]           the journal as it stands, its due predictions
+                                                               scored first, each belief with its newest four
+                                                               pieces of evidence (--of: by default the
+                                                               conversation the agent runs as)
     python -I tools/journal.py evidence B3                     a belief's every piece of evidence and change
     python -I tools/journal.py belief "<about>" --alt "<explanation>=0.6" --alt "...=0.4"
                                       [--evidence "<where it shows>"] [--why "..."]
@@ -193,6 +196,7 @@ def calibration(j):
 
 
 def show(of):
+    resolve(of)
     j = load(of)
     when = lambda t: time.strftime("%m-%d %H:%M", time.localtime(t))
     out = [f"Journal ({path(of)})"]
