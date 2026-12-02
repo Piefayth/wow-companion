@@ -350,7 +350,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records.
     `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
-    the ground never walked (plan.md 6.1, Walk tasks only), the Companion window's Explore tab, no key
+    the ground never walked and each cell's tasks (plan.md 6.1), the Companion window's Explore tab, no key
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
     player's arrow, a zone's cells over it, walked clear and the rest under a fog, across the page with a band of details under it; the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
@@ -362,8 +362,14 @@ extras a player may use, never required (the player, 2026-11-11).
     and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
     and the path live through `Harvest.On`; no saved table; a seen cell complete when walked with
     friendly and enemy nameplates on and reaching it (each chunk's session header), else visited,
-    shown under a thinner veil than the unwalked fog; cells with no walkable ground, from
-    Polestar_Nav's `Path.Ground` when loaded, are no task, `C.Walk`), `Window.lua`.
+    shown under a thinner veil than the unwalked fog; cells with no walkable ground are no task,
+    `C.Walk`), `Records.lua` (the journal's lines read back as the records `Harvest.On` hands over:
+    one path for both, `C.OnRecord`), `TaskRules.lua` (pure: each cell's task list, plan.md 6.1:
+    visit, object, return, sample; done only by Harvest's records) and `Tasks.lua`
+    (`C.CellTasks(map, cell)`, `C.TaskCounts(map)`; not yet shown by the window), `Window.lua`.
+    **Every read of another addon is `Sources.lua`'s** (Polestar's database and walking maps
+    behind an interface of ours; without it, tasks of what Harvest saw and no cell groundless;
+    the test holds every other file to it).
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
   (gitignored, reread at every /reload) and also runs it at once. The file is the only copy: deleting it removes the

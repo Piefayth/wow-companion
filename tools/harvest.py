@@ -56,7 +56,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 4
+SCHEMA = 5
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -85,9 +85,11 @@ ROWS = {
     "poi": ["poi", "x", "y", "texture", "faction", "link"],
     "recipes": ["spell", "ready"],
 }
-# An older schema's fields where they differ from FIELDS: the chunks copied off the save are
-# kept forever, and each chunk is read by the schema its session header names (none: 1). A
-# kind no longer written (schema 1's "can", the m5 measurement's) reads as its kind alone.
+# An older schema's fields where they differ from FIELDS, as Model.lua's BEFORE (the test
+# compares them): the chunks copied off the save are kept forever, and each chunk is read by
+# the schema its session header names (none: 1). A kind no longer written (schema 1's "can",
+# the m5 measurement's) reads as its kind alone. Schema 5 changed a meaning, not a field: a
+# trainer's `filtered` no longer counts the used filter, so before it every list read filtered.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 BEFORE = {
     1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
@@ -196,8 +198,8 @@ def read():
 
 def lists(recs, kind, key):
     """Each NPC's vendor or trainer list by its records: {npc: {row[key]: row}}, each row
-    with `at`, when it was last seen. A list with nothing left out (and, for a trainer, no
-    filter on) is the whole list and replaces what the NPC had; any other only adds and
+    with `at`, when it was last seen. A list with nothing left out (and, for a trainer, its
+    available and unavailable services both shown) is the whole list and replaces what the NPC had; any other only adds and
     updates rows, since what it lacks proves nothing (Errands' Sellers.lua keeps its index
     by the same rule). A vendor's old `filtered` flag is ignored: Forever's merchant window
     has none, and the API's answer marked every list (2026-12-02)."""

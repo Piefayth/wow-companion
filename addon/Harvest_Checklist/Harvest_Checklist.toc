@@ -4,5 +4,9 @@
 ## Dependencies: Harvest, WowCompanion, WowCompanion_Agent
 
 Grid.lua
+Records.lua
+Sources.lua
 Checklist.lua
+TaskRules.lua
+Tasks.lua
 Window.lua

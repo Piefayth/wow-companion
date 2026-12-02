@@ -59,4 +59,5 @@ player's fork, branch nav-ground, Routing/Ground.lua) gives the walking map's ti
 world point x, y (UnitPosition's frame, x north, y west; map the instance map ID) as a
 string of C * C bytes, 1 where a surface is walkable ground (not blocked, not water), then
 the tile's corner, cell size and C; false for a tile with no data, nil where it cannot tell
-(that continent's part not loaded, outside the maps). Harvest: Checklist reads it.
+(that continent's part not loaded, outside the maps). Harvest: Checklist reads it, and
+`Polestar.Codex`'s spawns, roles and quests, in its `Sources.lua` alone.

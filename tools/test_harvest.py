@@ -370,6 +370,10 @@ def fixed():
     fields = {kind: list(names.values()) for kind, names in plain(lua.M.FIELDS).items()}
     if fields != harvest.FIELDS:
         p.append(f"6 Model.lua's FIELDS {fields} are not harvest.py's")
+    before = {int(n): {kind: list(names.values()) for kind, names in plain(kinds).items()}
+              for n, kinds in plain(lua.M.BEFORE).items()}
+    if before != harvest.BEFORE:
+        p.append(f"6 Model.lua's BEFORE {before} is not harvest.py's")
     rows = {kind: list(names.values()) for kind, names in plain(lua.M.ROWS).items()}
     if rows != harvest.ROWS:
         p.append(f"6 Model.lua's ROWS {rows} are not harvest.py's")
