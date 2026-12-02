@@ -1,25 +1,28 @@
-"""The conversation tabs (docs/looks.md, conversation tabs round 6): each tab a
-thing of its own material, painted here as a height field lit from the top left
-as the window's frame is (make_frame_art.py's shade()), never Blizzard's art:
+"""The conversation tabs (docs/looks.md, conversation tabs round 6): every
+tab the window's own blue, its lighter slate (Style.lua's "claude" stone, at
+the game's grain), shaped as the main tabs' plaques are and given its form by
+the frame's light alone (make_frame_art.py's light: lit where it faces it,
+dark where it turns away), never a rim, a trim or another material:
 
-- Banner: dyed cloth on a turned iron pole, folds of unequal depth, a hem.
-- Sign: a weathered board on iron straps hung by forged chains, chamfered.
-- Leather: a file's index tab, tapered, its top curled over, one row of stitches.
-- Note: a parchment notice tacked to the panel, ragged, aged at its edges.
+- Hang: that plaque turned to hang, its top running up behind the title rule.
+- Plaque: the main tabs' idle plaque without its trim, its edge worn round.
+- Tile: a slab with its corners cut at 45 degrees, as the window's rim's are.
+- Taper: a tab whose sides lean in toward its top.
 
     python tools/make_convtab_art.py   writes addon/WowCompanion_Agent/Art/ConvTab-<set>-<piece>-<v>.tga
                                        and target/convtabs/<look>.png (each look as the window's
-                                       real top at 4K, 2.7 px a unit; a 3x zoom of its joins)
+                                       real top at 4K, 2.7 px a unit; a 2x zoom of its joins)
 
 A tab is any width, so each is drawn once, IN + NP periods + IN wide, and cut
 in three (ConvLooks.lua's tab()): Left (OUT outside the body's left side, IN
-inside it), Run (one period P of the middle) and Right. The material repeats
-every P along the tab (its noise drawn on a ring of P units), and the ends are
-cut where it starts a period, so Run tiled a whole number of times between them
-meets each end on the same texels: no join can show. Shade<piece> is the
-shadow a tab casts, cut the same way. The game draws a slice margin a texel a
-unit (measured 2026-12-02), too coarse at 2.7 px a unit, so the ends are
-textures of their own at DENSITY texels a unit.
+inside it), Run (one period P of the middle) and Right. The slate repeats
+every P along the tab (its own tile is one period), and the ends are cut where
+a period starts, so Run tiled a whole number of times between them meets each
+end on the same texels: no join can show; P is longer than a tab's middle at
+the medium size, so no tab shows the slate twice. Shade<piece> is the shadow
+a tab casts, cut the same way. The game draws a slice margin a texel a unit
+(measured 2026-12-02), too coarse at 2.7 px a unit, so the ends are textures
+of their own at DENSITY texels a unit.
 
 The check runs ConvLooks.lua itself (lupa) and draws what it lays out over the
 window's top (the frame's, the main tabs' and the wells' own textures) with the
@@ -34,24 +37,22 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
 import artout
-from make_frame_art import fit, shade
-from make_scrollbar_art import write_tga
+from make_frame_art import fit
+from make_scrollbar_art import HALF, LIGHT, write_tga
 
-VERSION = 3
+VERSION = 4
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 16  # samples a unit drawn
-DENSITY = 8  # texels a unit written
+DENSITY = 16 / 3  # texels a unit written: an end (24 units) 128, a period (96) 512
 NP = 2  # periods drawn between the ends
-# Every period is longer than a tab's middle at the medium size, so no tab
-# shows its material twice (16 units showed as a pattern restarting)
 # ConvLooks.lua's SETS: units outside and inside each end, over the body and
 # under it, the body's height, the period
 SETS = {
-    "Banner": dict(OUT=16, IN=16, UP=2, DOWN=6, BH=30, P=64),
-    "Sign": dict(OUT=6, IN=10, UP=9, DOWN=5, BH=20, P=64),
-    "Leather": dict(OUT=6, IN=10, UP=2, DOWN=0, BH=30, P=64),
-    "Note": dict(OUT=6, IN=10, UP=2, DOWN=5, BH=20, P=64),
+    "Hang": dict(OUT=8, IN=16, UP=0, DOWN=6, BH=44, P=96),
+    "Plaque": dict(OUT=8, IN=16, UP=2, DOWN=0, BH=30, P=96),
+    "Tile": dict(OUT=8, IN=16, UP=2, DOWN=6, BH=20, P=96),
+    "Taper": dict(OUT=8, IN=16, UP=2, DOWN=0, BH=30, P=96),
 }
 
 
@@ -88,16 +89,6 @@ class Tab:
         n = n[:, self.col[0]]
         return n / max(n.std(), 1e-9)
 
-    def ends(self, reach=3):
-        """1 at the ends, 0 from `reach` units before each end's inner edge
-        on: what only an end has (a knot, a staple) must be gone where the
-        run begins, or the run would meet it on different texels."""
-        return 1 - sstep(self.IN - reach, self.IN, np.minimum(self.x, self.TW - self.x))
-
-
-def sstep(e0, e1, v):
-    t = np.clip((v - e0) / (e1 - e0), 0, 1)
-    return t * t * (3 - 2 * t)
 
 
 def rbox(x, y, x0, y0, x1, y1, r):
@@ -112,10 +103,6 @@ def cover(sd):
     return np.clip(sd * K + 0.5, 0, 1)
 
 
-def pal(*cols):
-    return tuple(np.array(c, float) for c in cols)
-
-
 def cast(t, a, dx, dy, blur):
     """The shadow alpha a shape casts: shifted down and right, softened (round
     the period when t, a tab, is given)."""
@@ -123,176 +110,104 @@ def cast(t, a, dx, dy, blur):
     return np.clip(ndimage.gaussian_filter(s, blur * K, mode=("nearest", "wrap") if t else "constant"), 0, 1)
 
 
-# --- the materials -------------------------------------------------------------
+# --- the stone -----------------------------------------------------------------
 
-# blackened forged iron, cool, its lights catching
-IRON = pal((12, 12, 13), (50, 50, 54), (168, 166, 162))
+SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "SlateLight-6.tga")  # Style.lua's "claude" stone
+_slate = []
 
 
-def banner():
-    """Dyed cloth hung on a turned iron pole: its top wrapped round the pole
-    (a sleeve), gathered folds of unequal depth deepening down it (each fold's
-    underside in shadow), a weighted hem turned up along a dagged edge, the
-    pole's ends with collars and turned finials out past it."""
-    t = Tab("Banner")
+def slate(t):
+    """The window's lighter slate where each sample is, at the game's own
+    grain (a texel a 4K pixel, 2.7 a unit; here 6 samples a texel, so its
+    256 texels are a period, 96 units: 1% coarser than the game's), tiled
+    with the period along the tab."""
+    if not _slate:
+        src = Image.open(SLATE).convert("RGB")
+        n = src.width * 6
+        _slate.append(np.asarray(src.resize((n, n), Image.BICUBIC), float))
+    s = _slate[0]
+    rows = ((np.arange(t.x.shape[0]) + 7 * K) % s.shape[0])
+    return s[rows][:, t.col[0] % s.shape[1]]
+
+
+def stone(t, sd, hgt, k=1.0):
+    """The slate where sd > 0, given form by hgt (units) lit as the frame is
+    lit: its own colour, lighter where it faces the light, darker where it
+    turns away, a dark line where its edge meets what is under it. Its blue
+    is the slate's own: the light only scales it."""
+    hgt = ndimage.gaussian_filter(hgt, K * 0.08, mode=("nearest", "wrap"))
+    gy, gx = np.gradient(hgt, 1 / K)
+    n = np.stack([-gx, -gy, np.ones_like(gx)], -1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    diff = np.clip(n @ LIGHT, 0, 1)
+    flat = LIGHT[2]
+    f = np.where(diff < flat, 0.3 + 0.7 * diff / flat, 1 + 2.0 * (diff - flat) / (1 - flat))
+    spec = np.clip(n @ HALF, 0, 1) ** 24 * 0.08
+    col = slate(t) * k * f[..., None] + spec[..., None] * np.array((130, 145, 175.0))
+    # the slate's own blue, its chroma raised so it reads at a glance (its hue
+    # kept: only its distance from grey grows)
+    grey = col.mean(-1, keepdims=True)
+    col = grey + (col - grey) * BLUE
+    return col * (1 - 0.6 * np.exp(-np.maximum(sd, 0) / 0.3))[..., None]
+
+
+BLUE = 3.2  # how far the slate's chroma is raised
+
+
+def bevel(sd, w, rise=1.6):
+    """A stone edge worn round: the height rising over w units in from the edge."""
+    return rise * (1 - (1 - np.clip(sd / w, 0, 1)) ** 2)
+
+
+def hang():
+    """The plaque turned to hang: its bottom corners round, its top running on
+    up out of the art (ConvLooks.lua hangs it from behind the title rule)."""
+    t = Tab("Hang")
+    sd = rbox(t.x, t.y, 0, -12, t.TW, t.BH, 4.5)
+    hgt = bevel(sd, 1.8) + 0.04 * t.noise(1.5, 1.5)
+    return t, stone(t, sd, hgt), cover(sd), cast(t, cover(sd), 1.4, 2.0, 1.5)
+
+
+def plaque():
+    """The main tabs' idle plaque without its trim: a slab of the slate, its
+    top corners round, its edge worn round; its foot runs on down out of the
+    art (ConvLooks.lua stands it behind the chat's edge)."""
+    t = Tab("Plaque")
+    sd = rbox(t.x, t.y, 0, 0, t.TW, t.BH + 12, 4.5)
+    hgt = bevel(sd, 1.8) + 0.04 * t.noise(1.5, 1.5)
+    # its shadow firm: the folders' nearer plaque casts it on the one behind
+    return t, stone(t, sd, hgt), cover(sd), np.clip(cast(t, cover(sd), 1.8, 0.8, 1.4) * 1.4, 0, 1)
+
+
+def tile():
+    """A tile of the slate with its corners cut at 45 degrees, as the window's
+    rim's are; a wide chamfer round its face, a facet sloping to the edge."""
+    t = Tab("Tile")
     x, y, TW, BH = t.x, t.y, t.TW, t.BH
-    RY, RR, REACH = 1.7, 1.7, 4.2  # the pole's centre and radius, its finials' reach past the cloth
-    SLEEVE = 4.6
-    D = 3.2  # the hem's notches, up from the tongues' tips
-    p = t.phase
-    foot = BH - D * np.abs(2 * ((2 * p) % 1) - 1) ** 1.6  # two tongues a period
-    sd = np.minimum.reduce([x, TW - x, y, (foot - y) * 0.7])
-    a_cloth = cover(sd)
-    # the pole: a rod, a collar and a turned finial (a ball on a neck) each end
-    along = (x > -REACH + 1) & (x < TW + REACH - 1)
-    rod_r = np.where(along, RR - np.abs(y - RY), -1)
-    ex = np.maximum(-x, x - TW)  # out past the cloth's sides
-    collar = np.where(np.abs(ex - 1.2) < 0.75, RR + 0.5 - np.abs(y - RY), -1)
-    ball = 2.3 - np.hypot(ex - REACH, y - RY)
-    neck = np.where(np.abs(ex - 2.3) < 0.6, RR - 0.3 - np.abs(y - RY), -1)
-    rsd = np.maximum.reduce([rod_r, collar, ball, neck])
-    a_rod = cover(rsd)
-    rod_h = np.maximum.reduce([np.sqrt(np.clip(1 - ((y - RY) / RR) ** 2, 0, 1)) * along,
-                               np.sqrt(np.clip(1 - ((y - RY) / (RR + 0.5)) ** 2, 0, 1)) * 1.25 * (collar > -0.4),
-                               np.sqrt(np.clip(1 - (np.hypot(ex - REACH, y - RY) / 2.3) ** 2, 0, 1)) * 2.0])
-    rod = shade(ndimage.gaussian_filter(rod_h, K * 0.07), IRON, K, gloss=0.4, power=18)
-    rod = rod * (1 - 0.55 * np.exp(-np.maximum(rsd, 0) / 0.25))[..., None]
-    pole_shade = np.exp(-np.maximum(y - RY - RR, 0) / 1.4) * (y > RY)  # the pole's shadow on the cloth
-    # the folds: two to a period, one deep, one shallow, each a soft round
-    # crest with a sharper valley, deepening down the cloth
-    u = np.clip((y - SLEEVE) / (BH - SLEEVE), 0, 1)
-    amp = 0.4 + 2.8 * u ** 0.7
-    # folds of unequal width and depth: harmonics of the period, each crest
-    # softened, each valley sharp
-    rng = np.random.default_rng(11)
-    wave = sum(rng.uniform(0.3, 1.0) / k ** 0.6 * np.sin(2 * np.pi * k * p + rng.uniform(0, 6.3)) for k in range(2, 6))
-    fold = amp * 0.9 * (np.abs(wave) ** 0.7)
-    sleeve = np.sqrt(np.clip(1 - ((y - SLEEVE / 2) / (SLEEVE / 2)) ** 2, 0, 1)) * 1.5
-    crease = 0.6 * np.exp(-((y - SLEEVE) / 0.5) ** 2)
-    hem = 0.5 * (1 - sstep(0.9, 1.7, foot - y))  # the turned-up hem, a step proud of the cloth above it
-    hgt = np.where(y < SLEEVE, sleeve, fold + hem) - crease
-    hgt = hgt + 0.012 * t.noise(0.1, 0.1) + 0.04 * t.noise(0.6, 4) + 0.45 * sstep(0, 1.2, sd)
-    dye = pal((14, 8, 8), (54, 30, 28), (132, 88, 74))  # an old guild banner's wine gone brown
-    col = shade(ndimage.gaussian_filter(hgt, K * 0.1, mode=("nearest", "wrap")), dye, K, gloss=0.05, power=8)
-    col = col * (1 + 0.04 * t.noise(6, 8))[..., None]
-    col = col * (0.72 + 0.28 * sstep(0, 7, y))[..., None] * (1 - 0.35 * pole_shade)[..., None]
-    col = col * (1 - 0.3 * np.exp(-((foot - y - 1.7) / 0.3) ** 2) - 0.4 * np.exp(-np.maximum(sd, 0) / 0.45)
-                 * (y > SLEEVE))[..., None]  # the hem's seam, the cut edge
-    a = a_cloth + a_rod * (1 - a_cloth)
-    rgb = (col * a_cloth[..., None] + rod * (a_rod * (1 - a_cloth))[..., None]) / np.maximum(a, 1e-6)[..., None]
-    return t, rgb, a, cast(t, a, 1.0, 2.2, 1.4)
+    c = 3.5
+    r2 = np.sqrt(2)
+    sd = np.minimum.reduce([x, TW - x, y, BH - y, (x + y - c) / r2, (TW - x + y - c) / r2,
+                            (x + BH - y - c) / r2, (TW - x + BH - y - c) / r2])
+    hgt = 1.8 * np.clip(sd / 2.2, 0, 1) + 0.04 * t.noise(1.5, 1.5)
+    return t, stone(t, sd, hgt), cover(sd), cast(t, cover(sd), 1.4, 2.0, 1.5)
 
 
-def sign():
-    """A signboard hung on two chains: a weathered board, its face chamfered
-    round (a lit bevel on top, a dark one under), chipped at the edges, grain
-    along it; an iron strap round the board under each chain, riveted, its
-    ring taking the chain; the chains, forged links, run up to the art's top
-    (the rule)."""
-    t = Tab("Sign")
-    x, y, TW, BH, UP = t.x, t.y, t.TW, t.BH, t.UP
-    box = rbox(x, y, 0, 0, TW, BH, 1.4)
-    sd = box - 0.4 * np.maximum(t.noise(1.0, 0.5), 0) * (box < 1.2)  # bites out of its edges
-    a_board = cover(sd)
-    hgt = 1.6 * np.clip(sd / 2.0, 0, 1) ** 0.8
-    ring = y * 0.6 + 1.5 * t.noise(9, 2.4) + 0.2 * t.noise(2, 0.5)
-    lines = (0.5 + 0.5 * np.sin(2 * np.pi * ring)) ** 6
-    hgt = hgt - 0.06 * lines + 0.02 * t.noise(5, 0.08)
-    wood = pal((14, 11, 8), (48, 40, 32), (150, 134, 112))  # weathered, gone grey, its lit edges pale
-    col = shade(ndimage.gaussian_filter(hgt, K * 0.06, mode=("nearest", "wrap")), wood, K, gloss=0.05, power=10)
-    col = col * (1 - 0.3 * lines)[..., None] * (1 + 0.08 * t.noise(12, 4))[..., None]
-    col = col * (1 - 0.6 * np.exp(-np.maximum(sd, 0) / 0.3))[..., None]
-    # the straps: a band round the board under each chain, two rivets, a ring
-    metal = np.zeros_like(x)
-    mh = np.zeros_like(x)
-    v = y + UP  # down from the rule
-    hang = (v >= 0) & (y < -1.2)
-    link = v % 2.6
-    face = (np.floor(v / 2.6) % 2) == 0
-    for cx in (5.5, TW - 5.5):
-        strap = (np.abs(x - cx) < 1.6) & (box > -0.3)
-        sh = np.clip(np.minimum(1.6 - np.abs(x - cx), box + 0.3) / 0.5, 0, 1) * 0.9
-        rivets = np.maximum(np.sqrt(np.clip(1 - (np.hypot(x - cx, y - 4.5) / 0.65) ** 2, 0, 1)),
-                            np.sqrt(np.clip(1 - (np.hypot(x - cx, y - BH + 4.5) / 0.65) ** 2, 0, 1)))
-        eye = np.clip(1 - np.abs(np.hypot((x - cx) / 1.0, y + 0.6) - 1.05) / 0.38, 0, 1) * (y < 0.2)
-        ring_d = np.abs(np.hypot((x - cx) / 1.2, (link - 1.3) / 1.45) - 1)
-        side = np.clip(1 - np.abs(x - cx) / 0.75, 0, 1) * np.clip(1 - np.abs(link - 1.3) / 1.7, 0, 1)
-        chain = np.where(face, np.clip(1 - ring_d / 0.5, 0, 1), side) * hang
-        metal = np.maximum.reduce([metal, strap * 1.0, chain, eye])
-        mh = np.maximum.reduce([mh, np.where(strap, sh + 0.6 * rivets, 0), chain, eye])
-    a_metal = np.clip(metal * 3, 0, 1)
-    iron = shade(ndimage.gaussian_filter(mh, K * 0.05), IRON, K, gloss=0.35, power=16)
-    a = a_board + a_metal * (1 - a_board)
-    rgb = (col * (a_board * (1 - a_metal))[..., None] + iron * a_metal[..., None]) / np.maximum(
-        a_board * (1 - a_metal) + a_metal, 1e-6)[..., None]
-    return t, rgb, a, cast(t, np.maximum(a_board, a_metal * 0.6), 1.3, 2.0, 1.4)
+def taper():
+    """A tab of the slate whose sides lean in toward its top, its shoulders
+    round, its edge worn round; its foot runs on down out of the art."""
+    t = Tab("Taper")
+    R, SLANT = 3.5, 4.5
+    inset = SLANT * np.clip(1 - t.y / 16, 0, 1)
+    u = (np.minimum(t.x, t.TW - t.x) - inset) * np.cos(np.arctan(SLANT / 16))
+    qx, qy = np.maximum(R - u, 0), np.maximum(R - t.y, 0)
+    sd = np.where((qx > 0) & (qy > 0), R - np.hypot(qx, qy), np.minimum(u, t.y))
+    hgt = bevel(sd, 1.8) + 0.04 * t.noise(1.5, 1.5)
+    # its leaning sides in shade, so each tab stands apart from the panel
+    col = stone(t, sd, hgt) * (1 - 0.4 * np.exp(-np.maximum(sd, 0) / 1.4) * (t.y > 1.5))[..., None]
+    return t, col, cover(sd), None
 
 
-def leather():
-    """A file's index tab of oiled leather: its sides tapered in toward the
-    top, round shoulders, its top edge curled over (a lit roll, its underside
-    dark), one row of stitches under the curl, a shade off the leather, fine
-    grain; its foot runs on down out of the art (ConvLooks.lua stands it
-    behind the chat's edge)."""
-    t = Tab("Leather")
-    x, y, TW, BH = t.x, t.y, t.TW, t.BH
-    R, SLANT = 3.5, 4.5  # the shoulders' radius; how far each side leans in over the tab's height
-    inset = SLANT * np.clip(1 - y / 16, 0, 1)  # the sides lean in toward the top, straight below
-    u = (np.minimum(x, TW - x) - inset) * np.cos(np.arctan(SLANT / 16))  # in from the nearer side
-    qx, qy = np.maximum(R - u, 0), np.maximum(R - y, 0)
-    sd = np.where((qx > 0) & (qy > 0), R - np.hypot(qx, qy), np.minimum(u, y))
-    a = cover(sd)
-    top = y  # down from the top edge
-    curl = np.sqrt(np.clip(1 - ((top - 1.4) / 1.4) ** 2, 0, 1)) * 1.5 * (top < 2.8)
-    under = np.exp(-((top - 3.0) / 0.45) ** 2)  # the curl's shadow on the face
-    side = 0.9 * sstep(0, 1.6, sd)  # the edge's thickness rounding down
-    ST, STEP = 4.6, 2.0  # the stitches, along under the curl only
-    run = (x - t.IN) % STEP
-    on = (np.abs(y - ST) < 0.3) & (sd > 2.4)
-    dash = on & (run / STEP < 0.6)
-    thread = ndimage.gaussian_filter(dash.astype(float), K * 0.07)
-    holes = ndimage.gaussian_filter((on & ~dash).astype(float), K * 0.08) * on
-    grain = t.noise(0.14, 0.14)
-    hgt = np.maximum(curl, side * 0.9 + 0.35 * sstep(3, 8, sd)) + 0.018 * grain + 0.2 * thread
-    hide = pal((15, 10, 7), (56, 38, 27), (140, 108, 82))  # umber
-    col = shade(ndimage.gaussian_filter(hgt, K * 0.07, mode=("nearest", "wrap")), hide, K, gloss=0.22, power=12)
-    col = col * (1 + 0.07 * t.noise(5, 3) + 0.025 * grain)[..., None]
-    col = col * (1 - 0.55 * np.exp(-np.maximum(sd, 0) / 0.35) - 0.4 * under * (sd > 1))[..., None]
-    linen = shade(ndimage.gaussian_filter(thread * 0.5, K * 0.06), pal((30, 20, 13), (76, 54, 36), (116, 88, 62)),
-                  K, gloss=0.05, power=8)
-    col = col + (linen - col) * np.clip(thread * 1.3, 0, 1)[..., None]
-    col = col * (1 - 0.4 * holes)[..., None]
-    return t, col, a, None
-
-
-def note():
-    """A parchment notice tacked to the panel, as on a town's notice board:
-    aged paper, its edges ragged and darkened, cockled a little, mottled,
-    an iron tack through each top corner."""
-    t = Tab("Note")
-    x, y, TW, BH = t.x, t.y, t.TW, t.BH
-    box = rbox(x, y, 0, 0, TW, BH, 0.8)
-    sd = box - 0.45 * np.abs(t.noise(0.5, 0.5)) * (box < 1.5)  # a ragged edge
-    a = cover(sd)
-    hgt = 0.5 * sstep(0, 2.5, sd) + 0.08 * t.noise(3.5, 2.5) + 0.004 * t.noise(0.15, 0.15)
-    paper = pal((62, 48, 30), (146, 122, 86), (208, 188, 148))
-    col = shade(ndimage.gaussian_filter(hgt, K * 0.08, mode=("nearest", "wrap")), paper, K, gloss=0.02, power=6)
-    col = col * (1 - 0.05 * np.abs(t.noise(7, 4)) - 0.04 * np.maximum(t.noise(3, 2), 0) ** 1.5
-                 - 0.06 * sstep(4, BH, y))[..., None]
-    col = col * (1 - 0.6 * np.exp(-np.maximum(sd, 0) / 1.6) - 0.35 * np.exp(-np.maximum(sd, 0) / 0.3))[..., None]
-    tacks = np.zeros_like(x)
-    ring = np.zeros_like(x)
-    for cx in (3.4, TW - 3.4):
-        r = np.hypot(x - cx, y - 3.2)
-        tacks = np.maximum(tacks, np.sqrt(np.clip(1 - (r / 1.1) ** 2, 0, 1)))
-        ring = np.maximum(ring, np.exp(-((r - 1.2) / 0.35) ** 2) + 0.5 * np.exp(-(np.hypot(x - cx - 0.7, y - 4.1) / 1.0) ** 2))
-    col = col * (1 - 0.45 * ring)[..., None]
-    iron = shade(ndimage.gaussian_filter(tacks, K * 0.06), IRON, K, gloss=0.4, power=18)
-    col = col + (iron - col) * np.clip(tacks * 5, 0, 1)[..., None]
-    return t, col, a, cast(t, a, 1.1, 1.6, 1.2)
-
-
-MATERIALS = [banner, sign, leather, note]
+MATERIALS = [hang, plaque, tile, taper]
 
 
 def pieces(t, rgb, a, sh):
@@ -304,7 +219,7 @@ def pieces(t, rgb, a, sh):
     right = (t.OUT + t.IN + NP * t.P) * K
 
     def cut(p, a0, a1):
-        return fit(p[:, a0:a1], ((a1 - a0) * DENSITY // K, rows))
+        return fit(p[:, a0:a1], (int(round((a1 - a0) * DENSITY / K)), rows))
     out = {"Left": cut(pre, 0, end), "Run": cut(pre, end, run), "Right": cut(pre, right, pre.shape[1])}
     if sh is not None:
         spre = np.concatenate([np.zeros(sh.shape + (3,)), sh[..., None]], -1)
@@ -355,6 +270,10 @@ def texture(path, art):
         name = path.split("\\")[-1]
         if name.startswith("ConvTab-"):
             _files[path] = art[name[len("ConvTab-"):name.rindex("-")]]
+        elif path.endswith("ShadowOverlay-Top"):
+            img = np.zeros((64, 4, 4))
+            img[..., 3] = np.interp((np.arange(64) + 0.5) / 64 * 16.3, *LIP)[:, None] * 255
+            _files[path] = img
         elif path.endswith("ShadowOverlay-Bottom"):
             v = np.interp(16.3 - (np.arange(64) + 0.5) / 64 * 16.3, *LIP)
             img = np.zeros((64, 4, 4))
@@ -425,15 +344,14 @@ class Shot:
         self.draw(p("LeftEdge"), x0, y0 + top, x0 + rim, y1)
         self.draw(p("RightEdge"), x1 - rim, y0 + top, x1, y1)
 
-    def text(self, x, y, s, col, size=12, anchor="lm", alpha=1.0, shadow=True):
+    def text(self, x, y, s, col, size=12, anchor="lm", alpha=1.0):
         im = Image.fromarray(np.clip(self.img, 0, 255).astype(np.uint8))
         layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
         dr = ImageDraw.Draw(layer)
         font = ImageFont.truetype("arial.ttf", int(round(size * PX)))
         sx, sy = self.px(x, y)
         a = int(255 * alpha)
-        if shadow:
-            dr.text((sx + PX, sy + PX), s, font=font, fill=(0, 0, 0, a), anchor=anchor)
+        dr.text((sx + PX, sy + PX), s, font=font, fill=(0, 0, 0, a), anchor=anchor)
         dr.text((sx, sy), s, font=font, fill=tuple(col) + (a,), anchor=anchor)
         self.img = np.asarray(Image.alpha_composite(im.convert("RGBA"), layer).convert("RGB"), float)
 
@@ -525,9 +443,7 @@ def window_top(lua, look, open_="l2", hover="r1", down=False):
         y = WELL_TOP + r.h / 2 + r.dy
         on, hov = key == open_, key == hover
         a = r.alpha or 1
-        ink = tuple(int(v * 255) for v in r.ink.values()) if r.ink else None
-        sh.text(x0 + r.x + r.name, y, label, ink or (NAME_LIT if on else NAME_HL if hov else NAME), alpha=a,
-                shadow=not ink)
+        sh.text(x0 + r.x + r.name, y, label, NAME_LIT if on else NAME_HL if hov else NAME, alpha=a)
         for j, g in enumerate(chord.split()):
             n = len(chord.split())
             sh.glyph(x0 + r.x + r.chord + (j - (n - 1) / 2) * 16, y, g, (1 if on else 0.6) * a)

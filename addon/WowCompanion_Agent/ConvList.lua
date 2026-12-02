@@ -50,11 +50,7 @@ function C.Words(name, chord, state, r, open, hover)
 	chord:SetPoint("CENTER", r.anchor, "TOPLEFT", r.x + r.chord, -(r.h / 2 + r.dy))
 	state:ClearAllPoints()
 	state:SetPoint("CENTER", chord)
-	-- a look may write in its own ink (on paper), without the font's shadow
-	name:SetTextColor(unpack(r.ink or open and WC.Style.NAME_LIT or hover and WC.Style.NAME_HL or WC.Style.NAME))
-	name:SetShadowColor(0, 0, 0, r.ink and 0 or 1)
-	state:SetShadowColor(0, 0, 0, r.ink and 0 or 1)
-	if r.ink then state:SetTextColor(unpack(r.ink)) end
+	name:SetTextColor(unpack(open and WC.Style.NAME_LIT or hover and WC.Style.NAME_HL or WC.Style.NAME))
 	-- a look may dim a resting tab's words
 	local alpha = r.alpha or 1
 	name:SetAlpha(alpha)
