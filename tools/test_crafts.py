@@ -82,29 +82,11 @@ def check_gamedata():
     assert gd.hours(255600000) == "71 h" and gd.hours(500) == "0.5 s" and gd.hours(600000) == "10 min"
 
 
-def check_demand():
-    def r(i, item, units, each, band):
-        return (i, item, "", units, each, band)
-    a = {1: r(1, 5, 10, 100, "LONG"), 2: r(2, 5, 3, 90, "VERY_LONG"), 3: r(3, 5, 2, 150, "LONG"),
-         4: r(4, 6, 1, 50, "LONG"), 5: r(5, 5, 1, 80, "SHORT")}
-    b = {1: r(1, 5, 7, 100, "LONG")}
-    out = crafts.defaultdict(lambda: [0, 0, 0, 0, 0])
-    crafts.pair_demand(a, b, 3600, out)
-    # 3 bought out of auction 1; auction 2 gone under the cheapest that stayed; 3 above it;
-    # item 6 gone with nothing staying; the short auction proves nothing
-    assert out[5] == [3, 3, 2, 0, 3 * 100 + 3 * 90], out[5]
-    assert out[6] == [0, 0, 0, 1, 0], out[6]
-    # a span the long band does not outlast proves only the very long
-    out = crafts.defaultdict(lambda: [0, 0, 0, 0, 0])
-    crafts.pair_demand(a, b, 7200, out)
-    assert out[5] == [3, 3, 0, 0, 570] and 6 not in out, dict(out)
-
-
 def check_margin():
     names = {}
     book = {8171: [(500, 10)], 15409: [(399900, 1), (400000, 5)], 15407: [(213500, 117)],
             14256: [(8000, 1), (9000, 5)], 14342: [(630000, 80)]}
-    dem = {15407: [10, 20, 5, 1, 10 * 210000 + 20 * 212000]}
+    dem = {15407: {"filled": 10, "cheap": 20, "dear": 5, "alone": 1, "bc_mean": 211333, "bc_median": 212000}}
     c = gd.crafts()
     row = crafts.row_of(c["19047"], book, dem, 24, {}, names, {}, 0.05)
     # two hides at the floor after the cut, less a hide and a salt
@@ -124,6 +106,5 @@ def check_margin():
 
 if __name__ == "__main__":
     check_gamedata()
-    check_demand()
     check_margin()
     print("crafts: all checks pass")

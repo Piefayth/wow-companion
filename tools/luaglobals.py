@@ -41,7 +41,7 @@ ChatFrame1EditBox""".split())  # the last from a template ($parentEditBox)
 # ours, but written by the companion (src/modules.rs) into the gitignored Modules.lua
 CLIENT.add("WowCompanion_DiskModules")
 # written by tools/auctions.py into the gitignored WowCompanion_Market/Sales.lua
-CLIENT.add("WowCompanionMarketSales")
+CLIENT.add("WowCompanionMarketDemand")
 # ALL_CAPS names are the client's GlobalStrings (YES, ERR_INV_FULL...): not in
 # the source, so accepted by shape
 GLOBAL_STRING = re.compile(r"^[A-Z][A-Z0-9_]*$")

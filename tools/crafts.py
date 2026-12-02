@@ -31,25 +31,18 @@ margin = qty x out_floor x (1 - the house's cut) - cost, before the deposit; mar
 at bc_mean; margin_day = margin x 24 / cooldown_h, the most the cooldown lets one character make
 a day, for a cooldown longer than the global cooldown (1.5 s, which every cast waits anyway).
 
-The product's demand, units per 24 h of Blizzard's snapshot pairs (tools/auctions.py, which
-gives each auction its ID):
-  filled_day  bought out of auctions that stayed (a staying auction's quantity falls only by a
-              purchase)
-  cheap_day   auctions gone early at or under the cheapest auction of the item that stayed
-              through the pair: buy-consistent (the house fills the cheapest first), though a
-              cancel at the floor counts too
-  dear_day    gone early above a cheaper one that stayed: cancelled, never bought
-  alone_day   gone early with nothing of the item staying to compare: bought or cancelled
-  bc_mean     the mean copper each of filled and cheap
-A pair counts when it spans under LONG's least time left (2 h), so a long auction gone early is
-proven gone early; a short or medium auction never is, so the counts leave out what sold from
-those. The hours covered are printed.
+The product's demand over the last HOURS, units a day by side, from Blizzard's snapshot pairs
+(tools/auctions.py `demand`, the one count of it, whose `side` says what each proves):
+filled_day, cheap_day (buy-consistent), dear_day (a commodity's cancelled), alone_day, and
+bc_mean, bc_median, the copper each of filled and cheap. A pair counts when it spans under
+LONG's least time left (2 h), so a long auction gone early is proven gone early; a short or
+medium auction never is, so the counts leave out what sold from those. The hours covered
+are printed.
 """
 import os
 import subprocess
 import sys
 import time
-from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auctions  # noqa: E402
@@ -61,61 +54,10 @@ import market  # noqa: E402
 
 COLUMNS = ("spell", "name", "skill", "learn", "yellow", "grey", "how", "cooldown_h", "shared", "makes",
            "makes_name", "qty", "out_floor", "out_listed", "filled_day", "cheap_day", "dear_day", "alone_day",
-           "bc_mean", "cost", "margin", "margin_bc", "margin_day", "known", "inputs")
+           "bc_mean", "bc_median", "cost", "margin", "margin_bc", "margin_day", "known", "inputs")
 HOURS = 48
 GCD = 1500
 
-
-# --- demand -----------------------------------------------------------------------------------------
-
-def pair_demand(a, b, span, out):
-    """Add one snapshot pair's departures to out {item: [filled, cheap, dear, alone, copper]}:
-    a and b are {auction id: (id, item, bonuses, units, each, band)}, span the most the pair
-    can cover (seconds)."""
-    stayed = {}
-    for i, r in a.items():
-        if i in b:
-            stayed[r[1]] = min(stayed.get(r[1], r[4]), r[4])
-            fell = r[3] - b[i][3]
-            if fell > 0:
-                o = out[r[1]]
-                o[0] += fell
-                o[4] += fell * r[4]
-    for i, r in a.items():
-        if i in b or auctions.LEAST.get(r[5], 0) <= span:
-            continue
-        o = out[r[1]]
-        floor = stayed.get(r[1])
-        if floor is None:
-            o[3] += r[3]
-        elif r[4] <= floor:
-            o[1] += r[3]
-            o[4] += r[3] * r[4]
-        else:
-            o[2] += r[3]
-
-
-def demand(house_id, hours=HOURS):
-    """({item: [filled, cheap, dear, alone, copper]}, hours covered) over the house's snapshot
-    pairs of the last `hours` that span under LONG's least time left."""
-    snaps = auctions.snaps(house_id)
-    if not snaps:
-        return {}, 0.0
-    since = snaps[-1][0] - hours * 3600
-    out, covered, prev = defaultdict(lambda: [0, 0, 0, 0, 0]), 0.0, None
-    for first, path in snaps:
-        if first < since:
-            continue
-        before, rows = auctions.load(path)
-        cur = {r[0]: r for r in rows}
-        if prev and prev[1] and first - prev[1] < auctions.LEAST["LONG"]:
-            pair_demand(prev[2], cur, first - prev[1], out)
-            covered += (first - prev[0]) / 3600
-        prev = (first, before, cur)
-    return out, covered
-
-
-# --- prices -----------------------------------------------------------------------------------------
 
 def walk(levels, n):
     """Copper for n off a book [(each, units)] cheapest first; None when it holds fewer."""
@@ -223,7 +165,7 @@ def rows(house):
     newest = lst[-1]
     book = {item: market.levels(r) for item, r in newest["items"].items()}
     hid = auctions.house_of(house)
-    dem, covered = demand(hid) if hid else ({}, 0.0)
+    dem, covered = auctions.demand(hid, HOURS) if hid else ({}, 0.0)
     shops = vendors()
     cut = market.CUT.get(house, 0.05)
     return [row_of(c, book, dem, covered, shops, names, trainers, cut) for c in gd.crafts().values()], newest, covered
@@ -248,12 +190,9 @@ def row_of(c, book, dem, covered, shops, names, trainers, cut):
     if c["makes"]:
         (item, qty), = c["makes"]
         lv = book.get(int(item), [])
-        filled, cheap, dear, alone, copper = dem.get(int(item), (0, 0, 0, 0, 0))
-        per = (lambda n: round(n * 24 / covered, 1)) if covered else (lambda n: None)
         row.update(makes=item, makes_name=names.get(item, "?"), qty=qty,
                    out_floor=lv[0][0] if lv else None, out_listed=sum(n for _, n in lv),
-                   filled_day=per(filled), cheap_day=per(cheap), dear_day=per(dear), alone_day=per(alone),
-                   bc_mean=round(copper / (filled + cheap)) if filled + cheap else None)
+                   **auctions.demand_row(dem.get(int(item)), covered))
         if cost is not None and lv:
             row["margin"] = round(qty * lv[0][0] * (1 - cut) - cost)
             if c["cooldown"] > GCD:

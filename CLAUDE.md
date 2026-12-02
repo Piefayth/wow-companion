@@ -444,15 +444,22 @@ Tests: `cargo test --workspace`.
   (`src/auctions.rs`, hidden, below normal priority), game open or not, until `stop` or its
   Quit ends it; a failed tick goes to crash.log, and doctor says how long since each house
   was fetched (`auctions.py last`); the tool fetches what is due, keeps new content, derives
-  each auction gone `early` (its band outlasted the pair: bought or cancelled) and writes
+  each auction gone `early` (its band outlasted the pair: bought or cancelled) and each
+  `filled` (units bought out of one that stayed), split by `auctions.side` into filled, cheap
+  (at or under the cheapest of its item that stayed: buy-consistent), dear (above it: a
+  commodity's cancelled, the house filling cheapest first) and alone; `auctions.demand` is
+  the one count of them (the board, `crafts.py`, the tooltip), and writes
   `WowCompanion_Market\Sales.lua` into the game's AddOns (gitignored) for Market's item
-  tooltip (`Tips.lua`). Nothing past 30 days (Blizzard's terms). `auctions.py sold <item>`
+  tooltip (`Tips.lua`, filled and cheap). Nothing past 30 days (Blizzard's terms). `auctions.py gone <item>`
   reads it; `tools/test_auctions.py` tests the rule. The snapshots are scans to
   `market.py` too (`auctions.scans`, ids `api:<house>@<time>`, kept `market.MED_H` before
   each house's newest; their bands narrowed by how late each was fetched), beside the
   game's, a scan and a snapshot within a minute counted once; a scan's items are read
   when a tool first asks for them; `tools/test_scans.py`.
-  Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
+  Farms for a level are listed by `python -I tools/farm.py` (`calibrate`, `mob`; the
+  character named with `--character`, its export's Skinning; each farm's expected gold an
+  hour with and without gear and recipe drops, an hour's standard deviation and kills per
+  rare drop, sorted on any column with `--sort`): the
   loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
   fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;
   `farm.py sources` goes from the market back: what gold left the house and every way

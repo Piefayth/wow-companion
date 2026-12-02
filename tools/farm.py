@@ -1,8 +1,10 @@
-"""Farms for a level, ranked from the player's own kills first and the Classic database second.
+"""Farms for a level: what killing each creature is worth, from the player's own kills first
+and the Classic database second.
 
-    python -I tools/farm.py [level] [--band N] [--top N] [--zone TEXT]
+    python -I tools/farm.py [level] [--character NAME] [--band N] [--top N] [--zone TEXT] [--sort COLUMN]
                                          creatures within N levels (default 3) of the level
-                                         (default the character's), best gold an hour first
+                                         (default the character's), sorted on a column (SORTS,
+                                         default gph), most first
     python -I tools/farm.py calibrate    how the player's kills compare with the database, by
                                          kind of drop: the corrections the ranking applies
     python -I tools/farm.py mob <npc id | name>
@@ -27,11 +29,14 @@ What it reads, every time (nothing remembered but the database download):
     is Classic's, not Forever's: Forever changed some of it (no Turtle Scale in 12 skins where
     it says 25%, 2026-11-20)
   - the game's tables (tools/gamedata.py): each item's class, quality and vendor price
-  - the scans of the house played, the last 3 days (tools/market.py): an item's auction value is
+  - the scans of the character's faction's house (ranking; else the house played), the last 3 days (tools/market.py): an item's auction value is
     the lower of its lowest price each in the newest scan and the mean price each of what
     left the house between scans (sold or cancelled), after the 5% cut. An item not both
     listed now and seen leaving is worth its vendor price only (`mob` says which each is)
-  - the character (character.txt, the last export): level, side, Skinning
+  - the character: the newest export of the one named (--character, its first name), else the
+    newest export of any; the companion keeps an export per conversation (character.txt,
+    character-<slot>.txt), so a character played earlier may be there. Its level, side and
+    Skinning, the export's time, and the other characters found are printed
 
 A creature's worth per kill:
   - measured: 20 or more corpses with a known result recorded. What its corpses gave, per
@@ -41,12 +46,18 @@ A creature's worth per kill:
     kills of every recorded creature compared with the database for that kind (calibrate)
   - unknown: in neither (Forever's own creatures): listed apart, with their spawns, as the
     ones worth 20 kills to measure
+Each farm's columns: gph, the expected gold an hour of every drop; steady_gph, the same
+without gear and recipe drops; sd_h, the standard deviation of one hour's gold (each item's
+drops taken as independent counts whose variance is their mean, Poisson: an hour's variance
+is kills x the sum of each item's expected count a kill x its value squared); per_kill;
+kills_h; spawns; and its gear and recipe drops, each with kills per drop and its value.
 Per hour: the creature's own measured pace, else the player's usual pace (all their runs of
 kills, one kill within 2 minutes of the last), capped by what its spawns supply (spawns x
 3600 / respawn). The usual pace is an assumption the output names: a creature that hits back
 or stands far apart can halve it.
 """
 import collections
+import glob
 import gzip
 import os
 import pickle
@@ -77,8 +88,9 @@ TYPES = {1: "beast", 2: "dragonkin", 3: "demon", 4: "elemental", 5: "giant", 6: 
          8: "critter", 9: "mechanical", 11: "totem"}  # cmangos CreatureType
 CRITTER = 8
 KINDS = ("coin", "grey", "cloth", "trade goods", "gear", "recipe", "other", "skin")
-LUCK = ("gear", "recipe")
-TELLS = 5  # items a kind must be expected over the recorded kills before its ratio is used  # rare by nature: shown on top of the steady worth, never ranked on
+GEAR_RECIPE = ("gear", "recipe")  # left out of steady_gph, and of the backtest (too few over 20 corpses)
+TELLS = 5  # items a kind must be expected over the recorded kills before its ratio is used
+SORTS = ("gph", "steady_gph", "sd_h", "per_kill", "kills_h", "spawns")
 
 
 def gold(c):
@@ -395,14 +407,15 @@ def kind(info):
     return "other"
 
 
-def left_house(days):
+def left_house(days, house=None):
     """The house's scans of the last days, oldest first, and {item: [units, copper, pairs]}: what
     left between each two (sold or cancelled, market.gone) and in how many of the pairs."""
     since = time.time() - (days + 1) * 86400
-    scans = sorted((s for s in market.scans(since).values() if s["house"] == game.house() and s["taken"] >= since + 86400),
+    house = house or game.house()
+    scans = sorted((s for s in market.scans(since).values() if s["house"] == house and s["taken"] >= since + 86400),
                    key=lambda s: s["taken"])
     if not scans:
-        sys.exit("no %s auction house scan in the last %d days: scan there first" % (game.house(), days))
+        sys.exit("no %s auction house scan in the last %d days: scan there first" % (house, days))
     left = collections.defaultdict(lambda: [0, 0.0, 0])
     for a, b in zip(scans, scans[1:]):
         for item, (units, g) in market.gone(a, b).items():
@@ -422,9 +435,9 @@ def lowest(scan):
     return low
 
 
-def prices():
+def prices(house=None):
     """{item: (copper each at auction after the cut, how it is known)} and the newest scan's time."""
-    scans, left = left_house(PRICE_DAYS)
+    scans, left = left_house(PRICE_DAYS, house)
     low = lowest(scans[-1])
     # listed now and seen leaving, both: what left alone can be one joke listing gone
     # (a Moist Cornbread at 1,000,000 g, 2026-11-29), and the lowest now caps it
@@ -436,9 +449,9 @@ def prices():
 
 
 class Values:
-    def __init__(self, db):
+    def __init__(self, db, house=None):
         self.items = items(db)
-        self.auction, self.scanned = prices()
+        self.auction, self.scanned = prices(house)
 
     def each(self, item):
         """(copper, basis): the better of the house (when seen selling) and the vendor."""
@@ -454,12 +467,42 @@ class Values:
 
 # --- the player ---------------------------------------------------------------------------------
 
-def character():
-    text = open(os.path.join(gd.HOME, "character.txt"), encoding="utf-8").read(200000)
-    level = int(re.search(r"^level: (\d+)", text, re.M).group(1))
-    side = re.search(r"^faction: (\w+)", text, re.M).group(1)
-    skin = re.search(r"^Skinning (\d+)/", text, re.M)
-    return level, side, int(skin.group(1)) if skin else 0
+def exports():
+    """{first name: (export time, name, level, class, side, Skinning, file)}: the newest export
+    of each character in the companion's character files (character.txt, the last export, and
+    each conversation's copy, character-<slot>.txt). An export's time is its header's, else the
+    file's."""
+    out = {}
+    for path in glob.glob(os.path.join(gd.HOME, "character*.txt")):
+        text = open(path, encoding="utf-8").read(200000)
+        name = re.search(r"^name: (.+)$", text, re.M)
+        level = re.search(r"^level: (\d+)", text, re.M)
+        if not (name and level):
+            continue
+        at = re.search(r"WowCompanion context, (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", text)
+        at = time.mktime(time.strptime(at.group(1), "%Y-%m-%d %H:%M:%S")) if at else os.path.getmtime(path)
+        side = re.search(r"^faction: (\w+)", text, re.M)
+        cls = re.search(r"^class: (.+)$", text, re.M)
+        skin = re.search(r"^Skinning (\d+)/", text, re.M)
+        got = (at, name.group(1).strip(), int(level.group(1)), cls.group(1).strip() if cls else "?",
+               side.group(1) if side else "?", int(skin.group(1)) if skin else 0, os.path.basename(path))
+        key = got[1].split()[0].lower()
+        if key not in out or at > out[key][0]:
+            out[key] = got
+    return out
+
+
+def character(name=None):
+    """The newest export of the character named (a first name, or first and last), else of any."""
+    found = exports()
+    if not found:
+        sys.exit("no character exported yet: a reload in the game writes one")
+    if name is None:
+        return max(found.values()), found
+    got = found.get(name.split()[0].lower())
+    if not got:
+        sys.exit("no export of %s; exported: %s" % (name, ", ".join(sorted(v[1] for v in found.values()))))
+    return got, found
 
 
 def skin_needed(level):
@@ -502,7 +545,8 @@ def paces(log):
 # --- worth --------------------------------------------------------------------------------------
 
 def measured(m, v):
-    """(copper a kill, {kind: copper}, top drops [(copper a kill, item, rate)]) from a creature's record."""
+    """(copper a kill, {kind: copper}, drops [(copper a kill, item, count a kill, kind)]) from a
+    creature's record (skins, herbs and ore per gathering, every kill gathered)."""
     corpses = m.get("n", 0) + m.get("e", 0)
     by, top = collections.defaultdict(float), []
     by["coin"] = m.get("c", 0) / corpses
@@ -511,14 +555,15 @@ def measured(m, v):
         if k:
             each = r["q"] * v.each(item)[0] / corpses
             by[k] += each
-            top.append((each, item, r["n"] / corpses))
+            top.append((each, item, r["q"] / corpses, k))
     for g in ("skin", "herb", "mine"):
         t = (m.get("g") or {}).get(g)
         if t and t.get("n"):
             for item, r in (t.get("i") or {}).items():
+                k = "skin" if g == "skin" else "other"
                 each = r["q"] * v.each(item)[0] / t["n"]
-                by["skin" if g == "skin" else "other"] += each
-                top.append((each, item, r["n"] / t["n"]))
+                by[k] += each
+                top.append((each, item, r["q"] / t["n"], k))
     return sum(by.values()), dict(by), sorted(top, reverse=True)
 
 
@@ -611,8 +656,7 @@ def candidates(level, band, zone_text, npcs, zones):
 
 
 def rank(args):
-    level, side, skinning = character()
-    band, top, zone_text = 3, 25, None
+    band, top, zone_text, who, order = 3, 25, None, None, "gph"
     rest = []
     it = iter(args)
     for a in it:
@@ -622,13 +666,19 @@ def rank(args):
             top = int(next(it))
         elif a == "--zone":
             zone_text = next(it)
+        elif a == "--character":
+            who = next(it)
+        elif a == "--sort":
+            order = next(it)
+            if order not in SORTS:
+                sys.exit("--sort takes one of: " + ", ".join(SORTS))
         else:
             rest.append(a)
-    if rest:
-        level = int(rest[0])
+    (at, name, own_level, cls, side, skinning, file), found = character(who)
+    level = int(rest[0]) if rest else own_level
     record, saved = loot_record()
     db = classic_db()
-    v = Values(db)
+    v = Values(db, side)
     npcs, zones = codex_npcs(), codex_zones()
     src = Classic(db, v)
     cal = calibration(record, src)
@@ -648,7 +698,6 @@ def rank(args):
         if corpses >= MEASURED:
             worth, by, drops = measured(m, v)
             basis = "measured, %d corpses" % corpses
-            drops = [(c, i, "%.0f%%" % (r * 100)) for c, i, r in drops]
         else:
             e = src.kill(nid, skins)
             if not e:
@@ -657,7 +706,7 @@ def rank(args):
             by = {k: c * cal.get(k, (1.0,))[0] for k, c in e[0].items()}
             worth = sum(by.values())
             basis = "database, corrected" + (" (%d corpses of yours so far)" % corpses if corpses else "")
-            drops = sorted(((c * cal.get(k, (1.0,))[0], i, "%.2f a kill" % q) for c, i, q, k in e[2]), reverse=True)
+            drops = sorted(((c * cal.get(k, (1.0,))[0], i, q * cal.get(k, (1.0,))[0], k) for c, i, q, k in e[2]), reverse=True)
         own = pace.get(nid)
         if own and own[0] >= RUN_KILLS:
             per_hour, pace_basis = own[0] / own[1], "your pace here"
@@ -667,33 +716,50 @@ def rank(args):
         supply = count * 3600 / max(respawn, 60)
         if per_hour > supply:
             per_hour, pace_basis = supply, "capped by %d spawns at %.0f min" % (count, respawn / 60)
-        steady = worth - sum(by.get(k, 0) for k in LUCK)
-        kind_of = TYPES.get(t["type"], "no type") if t else "type unknown"
-        rows.append((steady * per_hour, worth * per_hour, steady, per_hour, pace_basis, basis, n, zone, count, centre, drops,
-                     kind_of))
-    rows.sort(key=lambda r: -r[0])
+        steady = worth - sum(by.get(k, 0) for k in GEAR_RECIPE)
+        # each drop's value squared times its expected count: an hour's variance (Poisson), over the kills
+        spread = sum(c * c / q for c, _, q, _ in drops if q > 0)
+        rows.append({"gph": worth * per_hour, "steady_gph": steady * per_hour, "sd_h": (spread * per_hour) ** 0.5,
+                     "per_kill": worth, "kills_h": per_hour, "spawns": count, "pace": pace_basis, "basis": basis,
+                     "n": n, "zone": zone, "centre": centre, "drops": drops,
+                     "rare": [d for d in drops if d[3] in GEAR_RECIPE and d[2] > 0],
+                     "type": TYPES.get(t["type"], "no type") if t else "type unknown"})
+    rows.sort(key=lambda r: -r[order])
     age = (time.time() - v.scanned) / 3600
-    print("Farms for level %d (creatures %d-%d), %s, Skinning %d. Gold an hour = worth a kill x kills an hour,"
-          % (level, level - band, level + band, side, skinning))
-    print("ranked by the steady part; gear and recipe drops (luck) are added after it.")
+    print("Farms for level %d (creatures %d-%d), %s. The character: %s (level %d %s, %s, Skinning %d), its export of %s"
+          % (level, level - band, level + band, side, name, own_level, cls, file, skinning,
+             time.strftime("%Y-%m-%d %H:%M", time.localtime(at))))
+    others = [f for k, f in sorted(found.items()) if f[1] != name]
+    if others:
+        print("Other characters exported: " + "; ".join("%s (level %d %s, Skinning %d, %s)" % (
+            f[1], f[2], f[3], f[5], time.strftime("%Y-%m-%d %H:%M", time.localtime(f[0]))) for f in others)
+              + ". --character NAME takes one.")
+    print("Columns: gph (expected gold an hour, every drop), steady_gph (without gear and recipe drops), sd_h (one hour's")
+    print("standard deviation), per_kill, kills_h, spawns. Sorted on %s (--sort: %s)." % (order, ", ".join(SORTS)))
     print("Prices: the %s house, newest scan %.0f h old; the loot record as of %s."
-          % (game.house(), age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
+          % (side, age, time.strftime("%Y-%m-%d %H:%M", time.localtime(saved))))
     print("Your usual pace: %s (%d runs of kills in the last %d days)." % (
         "%.0f kills an hour" % usual if usual else "unknown", runs, PACE_DAYS))
     print("Database corrections (your kills over the Classic database, per kind): " + ", ".join(
         "%s x%.2f" % (k, r) for k, (r, c, _) in cal.items()))
     if test:
-        print("Checked on %d creatures you have killed, a corrected estimate came out at a median x%.2f of what you"
+        print("Checked on %d creatures you have killed, a corrected estimate of the steady part came out at a median x%.2f"
               % (len(test), statistics.median(test)))
-        print("got (middle half x%.2f to x%.2f): read every database figure below as about that much high."
+        print("of what you got (middle half x%.2f to x%.2f): read every database figure below as about that much high."
               % (test[len(test) // 4], test[(3 * len(test)) // 4]))
     print()
-    for per, lucky, steady, kills, pace_basis, basis, n, zone, count, centre, drops, kind_of in rows[:top]:
-        lv = "%d-%d" % (n["level"], n["levelMax"] or n["level"])
-        print("%7s/h  (%s with luck)  %s (%s %s), %s around %.0f,%.0f: %s spawns" % (
-            gold(per), gold(lucky), n["name"], lv, kind_of, zone, centre[0], centre[1], count or "no count of"))
-        print("           %s a kill steady (%s) x %.0f an hour (%s)" % (gold(steady), basis, kills, pace_basis))
-        print("           " + "; ".join("%s %s %s" % (v.name(i), rate, gold(c)) for c, i, rate in drops[:4]))
+    for r in rows[:top]:
+        n, centre = r["n"], r["centre"]
+        print("%s (%d-%d %s), %s around %.0f,%.0f: %s spawns" % (
+            n["name"], n["level"], n["levelMax"] or n["level"], r["type"], r["zone"], centre[0], centre[1],
+            r["spawns"] or "no count of"))
+        print("   gph %s, steady_gph %s, sd_h %s, per_kill %s, kills_h %.0f (%s; %s)" % (
+            gold(r["gph"]), gold(r["steady_gph"]), gold(r["sd_h"]), gold(r["per_kill"]), r["kills_h"], r["basis"], r["pace"]))
+        if r["rare"]:
+            print("   gear and recipes: " + "; ".join("%s 1 in %.0f kills (%.1f h) at %s" % (
+                v.name(i), 1 / q, 1 / q / r["kills_h"] if r["kills_h"] else float("inf"), gold(c / q))
+                for c, i, q, _ in r["rare"][:3]))
+        print("   top drops: " + "; ".join("%s %.2g a kill %s" % (v.name(i), q, gold(c)) for c, i, q, _ in r["drops"][:4]))
     if unknown:
         droppers = codex_droppers()
         named, others = {}, set()
@@ -721,8 +787,8 @@ def backtest(record, src, cal):
         if not e:
             continue
         got = measured(m, src.v)[1]
-        steady = sum(c for k, c in got.items() if k not in LUCK)
-        guess = sum(c * cal.get(k, (1.0,))[0] for k, c in e[0].items() if k not in LUCK)
+        steady = sum(c for k, c in got.items() if k not in GEAR_RECIPE)
+        guess = sum(c * cal.get(k, (1.0,))[0] for k, c in e[0].items() if k not in GEAR_RECIPE)
         if steady > 0:
             out.append((guess / steady, m.get("name") or str(nid)))
     return sorted(out)
@@ -768,15 +834,15 @@ def one(what):
         worth, by, drops = measured(m, v)
         corpses = m.get("n", 0) + m.get("e", 0)
         print("measured: %d kills, %d corpses (%d empty): %s a kill" % (m.get("k", 0), corpses, m.get("e", 0), gold(worth)))
-        for c, i, r in drops[:10]:
-            print("  %s %.0f%% %s (%s)" % (v.name(i), r * 100, gold(c), v.each(i)[1]))
+        for c, i, q, _ in drops[:10]:
+            print("  %s %.2g a kill %s (%s)" % (v.name(i), q, gold(c), v.each(i)[1]))
     e = Classic(db, v).kill(nid, skins=True)
     if not e:
         print("the Classic database: not in it")
         return
     print("the Classic database: %s a kill, uncorrected" % gold(sum(e[0].values())))
     for c, i, q, _ in e[2][:10]:
-        print("  %s %.2f a kill %s (%s)" % (v.name(i), q, gold(c), v.each(i)[1]))
+        print("  %s %.2g a kill %s (%s)" % (v.name(i), q, gold(c), v.each(i)[1]))
 
 
 HOW = (("drop", "dropped by", "a kill"), ("skin", "skinned from", "a skin"), ("node", "gathered from", "an opening"),
