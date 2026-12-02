@@ -17,8 +17,7 @@
 --   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default)
 --   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
---   WC.SetVerticalNav(b, up, down), WC.CrossPress(b), WC.ShowPanel(f),
---   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
+--   WC.CrossPress(b), WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
 -- Re-registering a name (a module step replacing its code) disables the old
@@ -212,17 +211,6 @@ do
 		button:HookScript("OnHide", unbind)
 		cross:RegisterEvent("PLAYER_REGEN_DISABLED")
 		cross:SetScript("OnEvent", unbind)
-	end
-	-- up and down from button go to these (nil: the cursor chooses)
-	function WC.SetVerticalNav(button, up, down)
-		if not (button and SmartNavigation_AddJumpNavigationOverride) then return end
-		later(key("nav", button), function()
-			local D = SMART_NAV_INPUT_DIRECTION
-			SmartNavigation_ClearJumpNavigationOverridesInDirection(button, D.UP)
-			SmartNavigation_ClearJumpNavigationOverridesInDirection(button, D.DOWN)
-			if up then SmartNavigation_AddJumpNavigationOverride(button, D.UP, up) end
-			if down then SmartNavigation_AddJumpNavigationOverride(button, D.DOWN, down) end
-		end)
 	end
 	-- Our windows in a fight. SmartNavigation hooks the hide of every window it
 	-- has focused, and that hook is one of the wrapped calls: a window of ours
@@ -459,8 +447,6 @@ do
 	end
 
 	function WC.Get(name) return mods[name] end
-	function WC.Disable(name) local m = mods[name] if m then disable(m) end end
-	function WC.Enable(name) local m = mods[name] if m then enable(m) end end
 	-- name, enabled, for /wc and the agents
 	function WC.List()
 		local out = {}

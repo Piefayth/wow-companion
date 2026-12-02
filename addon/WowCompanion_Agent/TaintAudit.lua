@@ -136,8 +136,7 @@ end
 -- When Blizzard refuses an action (Sandbox.lua's hook on its "Interface action failed"
 -- message), the audit runs once the fight is over: taint lasts until a reload, so it is
 -- still there to be found, and BUDGET_MS a frame stays out of the fight. What it finds
--- is kept as WowCompanionAgentDB.blockedAudit (in the export's blocked section) and said
--- in the main conversation: the values each addon holds in Blizzard's state, agent code's
+-- is kept as WowCompanionAgentDB.blockedAudit (in the export's blocked section): the values each addon holds in Blizzard's state, agent code's
 -- in full (it runs as WowCompanion_Agent, as the Companion window does), and the last
 -- runs of agent code with their times. Nothing audits while nothing has failed.
 local owed

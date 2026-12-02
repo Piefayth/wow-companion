@@ -1,8 +1,6 @@
 -- Blizzard's own look for our windows (WC.Style), and every page's parts. Only
 -- virtual templates are inherited, into frames of ours: the dark dialog border
--- StaticPopups use (DialogTemplates.xml) and the controller button prompt with
--- the pad's real glyph (InputPrompts.xml). Each falls back to plain art if a
--- template is missing.
+-- StaticPopups use (DialogTemplates.xml), with plain art if it is missing.
 local Style = {}
 WC.Style = Style
 
@@ -76,28 +74,6 @@ function Style.Dialog(frame)
 		})
 	end
 end
--- key: "PAD1" (cross), "PAD2" (circle), "PAD3" (square), "PAD4" (triangle)...
-function Style.Prompt(parent, key, text)
-	local ok, p = pcall(CreateFrame, "Frame", nil, parent, "InputPromptOneIconWithTextTemplate")
-	if ok and p and p.SetPromptInputIconKey then
-		local fine = pcall(function()
-			p:SetPromptInputIconKey(1, key)
-			p:SetPromptText(text)
-			if p.RefreshInputPromptSize then p:RefreshInputPromptSize() end
-		end)
-		if fine then return p end
-		p:Hide()
-	end
-	local f = CreateFrame("Frame", nil, parent)
-	f:SetSize(120, 24)
-	local fs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	fs:SetPoint("LEFT")
-	fs:SetText(("%s %s"):format(WowCompanion_Glyph(key), text))
-	f:SetWidth(fs:GetStringWidth() + 4)
-	f.SetPromptText = function(_, t) fs:SetText(("%s %s"):format(WowCompanion_Glyph(key), t)) end
-	return f
-end
-
 -- A ButtonFrameTemplate window of ours without its portrait. Blizzard's
 -- HidePortrait swaps the border, but the controller's focus glow (FrameGlow,
 -- FocusEffects.lua) took its shape from the portrait layout when the frame was
@@ -113,7 +89,7 @@ end
 
 -- Our own stone (Art/, made by tools/make_slate.py): a dark, fine-grained
 -- slate in two values, the backing of our windows' text; the lighter one under
--- what is read, the darker under what the player does (his turns, the scroll
+-- what is read, the darker under what the player does (their turns, the scroll
 -- gutter). The game keeps a texture it has loaded for
 -- the session under its path, so a changed file needs a new name to show
 -- without a restart: each version gets its own names (make_slate.py reads
@@ -161,7 +137,7 @@ end
 -- along its length at the ends' own density (`units`, the art's length in UI
 -- units), so the game samples every piece of a line alike. A stretched middle
 -- was sampled finer than its ends (the long axis barely minified), and each
--- joint showed as a step in the line's shading (the player, 2026-11-12). An
+-- joint showed as a step in the line's shading. An
 -- empty frame on the texture follows its size (WC.ChildFrame: a vine is drawn
 -- with the Companion window's lines, in fights too).
 function Style.Run(owner, path, vertical, units, layer)
@@ -304,8 +280,7 @@ end
 -- there (WC.Style.CastOn, drawn in a frame of the caller's over the lower
 -- well's contents and under the vines); the window's top shadow is cut over
 -- it (Window.lua, page.raised); its own stone lighter, nearer
--- the light, a faint lit line along its top and left edges. The look is the
--- player's pick of the trial (2026-11-13, "All fade, wide"): the stone's shade;
+-- the light, a faint lit line along its top and left edges. RAISED: the stone's shade;
 -- the shadow a 1-wide solid line fading over 12 at half dark.
 local RAISED = { shade = 0.8, cast = 1, soft = 12, alpha = 0.5, rim = 0.08 }
 -- the shadow along side of stone ("LEFT" or "TOP"): a solid band, then its edge fading
@@ -442,7 +417,7 @@ WC.Module("Style"):On("INPUT_MODE", function(mouse)
 	for _, p in ipairs(pressed) do p:SetAlpha(mouse and PRESSED or 0) end
 end)
 
--- A choice in the Loot tab's strip of views: its name in NAME on the well's
+-- A choice in a page's strip of views (WC.Window.Views): its name in NAME on the well's
 -- stone; the chosen one a plate of the replies' slate between two of the
 -- chat's vines, its name lit. row:SetChosen(on); row.text its name.
 function Style.ChoiceRow(parent)
@@ -484,7 +459,7 @@ end
 -- A scrolling list's items, each its name (row.text, up to two lines) over a
 -- line of detail (row.detail), each the dark stone raised as a raised well is
 -- (RAISED): a faint lit line along its top and left, a dark one along its
--- right and bottom closing it there (the player's pick, 2026-11-13), and a
+-- right and bottom closing it there, and a
 -- shadow cast down onto what it lies on; chosen, the light stone, the same.
 -- WC.Style.List(content, onEnter, onPress): list:Row(i) the i-th row, made once
 -- (row:SetLines(name, detail), row:SetChosen(on), row.face for the caller's own
@@ -781,7 +756,7 @@ local function controlFont(name, colour)
 end
 local BUTTON_FONT = controlFont("WowCompanionButtonFont", Style.BRONZE)
 local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", Style.DIM)
--- A button of ours (tools/make_button_art.py, the player's pick, 2026-11-12):
+-- A button of ours (tools/make_button_art.py):
 -- a slab of the dark stone with cut corners and a faceted bevel in a bark rim,
 -- its word in bronze, as wide as its word (button:SetLabel(text)). Under the
 -- cursor it stays dark and lights round it: the focus glow outside, the rim

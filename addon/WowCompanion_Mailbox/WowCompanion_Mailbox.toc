@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: WoW Companion: Mailbox
-## Notes: Conversation lines the game has not saved yet, written by the companion (src/ledger.rs). Read at every load.
+## Notes: Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
 ## Dependencies: WowCompanion_Link
 ## Group: WowCompanion
 

@@ -129,9 +129,13 @@ local function waiting()
 	return WowCompanionLinkDB.chatWaiting
 end
 
-local function openBox()
+local function activeEditBox()
 	local get = ChatEdit_GetActiveWindow or (ChatFrameUtil and ChatFrameUtil.GetActiveWindow)
-	local box = get and get()
+	return get and get()
+end
+
+local function openBox()
+	local box = activeEditBox()
 	if box and box.HasFocus and box:HasFocus() and box:IsVisible() then return box end
 end
 
@@ -241,11 +245,6 @@ do
 	end)
 end
 
-local function activeEditBox()
-	local get = ChatEdit_GetActiveWindow or (ChatFrameUtil and ChatFrameUtil.GetActiveWindow)
-	return get and get()
-end
-
 -- the agent's `send` step: a chat line for the player to send from the chat box.
 -- Not agent code, so it goes in a fight, where a lua step waits for its end.
 WC.Link.Handle("send", function(inbox) return chatLine(inbox.text or "") end)
@@ -288,28 +287,6 @@ WC.Link.Handle("chat", function(inbox)
 	return chatLine(WC.ChatChannel.Line(text), text)
 end)
 
--- The controller's cancel takes the box's focus away, and Blizzard closes it then
--- only if it is empty (ShouldDeactivateChatOnEditFocusLost: GetText() == ""), so a
--- draft lingered and came back glued to the next line. EventRegistry tells addons
--- the moment focus goes, before that check, so emptying the box there lets
--- Blizzard's own code close it. Not while the gamepad chat menu is open: that
--- takes focus too, and means to come back.
-if EventRegistry and EventRegistry.RegisterCallback then
-	EventRegistry:RegisterCallback("ChatFrame.OnEditBoxFocusLost", function(_, box)
-		if WowCompanionLinkDB and WowCompanionLinkDB.keepChatDraft then return end
-		if not (box and box.GetText and box.SetText) or (box:GetText() or "") == "" then return end
-		local chat = box.chatFrame
-		if chat and chat.IsGamepadMenuOpen and chat:IsGamepadMenuOpen() then return end
-		box:SetText("")
-	end, activeEditBox)
-end
-
 -- for agent code: a slash line into the chat box, or waiting for it
 WowCompanion_ChatLine = function(line) return chatLine(line) end
-WC.Chat = {
-	chatLine = chatLine,
-	Line = chatLine,
-	ResolveWhisper = function(...) return WowCompanion_ResolveWhisper(...) end,
-	ActiveBox = activeEditBox,
-	Parse = parsed,
-}
+WC.Chat = { Line = chatLine }

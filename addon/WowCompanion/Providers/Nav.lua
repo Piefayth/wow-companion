@@ -102,8 +102,8 @@ WC.Provide("nav", "Polestar", {
 	-- Hearthstone included), or nil, "busy" (Polestar's planning budget for this frame is spent: ask
 	-- next frame) | "unreachable" (the planner found no way) | "unknown". Never its public
 	-- Nav.API.Estimate: when the planner finds no way, that returns the straight line at running speed
-	-- as if it were a time (Journey.Estimate), and a route ordered on it sent the player up Jintha'Alor
-	-- twice (2026-11-26). Nav.EstimateTravel is the planner itself, nil when there is no way.
+	-- as if it were a time (Journey.Estimate), so a route ordered on it can cross what has no way.
+	-- Nav.EstimateTravel is the planner itself, nil when there is no way.
 	travel = function(fromMap, fromX, fromY, toMap, toX, toY)
 		local N = nav()
 		if not (N and N.EstimateTravel) then return nil, "unknown" end

@@ -372,10 +372,7 @@ end
 local function heartbeat(fresh)
 	local was = every
 	every = fresh and EVERY or SLOW
-	if not fresh and was ~= SLOW then
-		channel.slowed = channel.slowed + 1
-		WC.Problem("the heartbeat went stale, so the game may be holding sound files: checking for messages every 0.5 s until it is back")
-	end
+	if not fresh and was ~= SLOW then channel.slowed = channel.slowed + 1 end
 end
 
 local pollFrame = CreateFrame("Frame")

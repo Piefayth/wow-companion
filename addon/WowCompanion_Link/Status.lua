@@ -103,7 +103,7 @@ badge:Hide()
 
 
 local function place()
-	-- bottom-right by default: 200 degrees sat exactly under GearQuest's button
+	-- bottom-right by default
 	local angle = math.rad((WowCompanionLinkDB and WowCompanionLinkDB.minimapAngle) or -45)
 	local radius = (Minimap:GetWidth() / 2) + 5
 	button:ClearAllPoints()

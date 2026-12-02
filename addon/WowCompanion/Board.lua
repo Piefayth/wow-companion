@@ -9,7 +9,7 @@
 
 
 -- A one-line notice at the top of the screen, instead of opening the window:
--- the window only opens when the player asks for it (a minus tap, /wc log).
+-- the window only opens when the player asks for it.
 -- It cannot take the mouse or the gamepad focus, so it never gets in the way,
 -- and it shows in combat too.
 -- two frames, one job each: a notice (`toast`, held a few seconds) and the agents'

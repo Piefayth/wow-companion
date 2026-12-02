@@ -449,8 +449,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			renderPending()
 		end)
 		loadModules()
-		-- read-only: polls the pad and the buttons' pushed state, hooks nothing
-		WC.Safely("learning chords", WC.Chords.learnChords)
 	elseif event == "PLAYER_LOGOUT" then
 		WC.Export.Context()
 		-- the board lives in memory only; keep it for the next session to show

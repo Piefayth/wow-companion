@@ -441,8 +441,7 @@ local function buildTabs(frame, messages)
 	for _, p in pairs(pages) do place(p) end
 	-- One stone over the whole page well, edge to edge inside its border, for
 	-- every tab but Chat: one texture, divided by the pages' dividers (the
-	-- well's own backing peeked out around a smaller card, the player,
-	-- 2026-11-11; Settings looked bare beside Status without it).
+	-- well's own backing peeked out around a smaller card).
 	local stone = pageWell:CreateTexture(nil, "BACKGROUND", nil, 1)
 	WC.Style.Stone(stone, "claude")
 	stone:SetPoint("TOPLEFT", FLOOR, -FLOOR)
@@ -473,9 +472,8 @@ local function buildTabs(frame, messages)
 
 	-- The tabs: the idle ones slate plaques behind the window's top rim, apart
 	-- from the chat (its stone is shaded to sit back and scrolls, so no tab
-	-- can join it, the player, 2026-11-12); the chosen one the rim itself
-	-- rising round the title band (the player's pick of round 3's G6,
-	-- 2026-12-02), its name lit. Each tab is at the window's own level, so its
+	-- can join it); the chosen one the rim itself
+	-- rising round the title band, its name lit. Each tab is at the window's own level, so its
 	-- border (the NineSlice, a level up) covers the plaques' feet; the chosen
 	-- tab's art is on the NineSlice, over its rim, and every name over that. PanelTemplates_SetNumTabs
 	-- then sets the controller's focus glow a level under the first tab
