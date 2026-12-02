@@ -13,7 +13,8 @@
 -- their release, and only when no other button (minus too) was down in the hold.
 -- With the keyboard and mouse (WC.Mouse()) none of this is drawn: the tabs, the
 -- views and the rows are clicked, the chat scrolled with the wheel, the menu
--- opened with a right click (WC.Window.Menu).
+-- opened with a right click (WC.Window.Menu), and Tab (Shift+Tab back) is the
+-- d-pad's left and right while the pointer is over the window (below).
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local keys = CreateFrame("Frame")
@@ -275,6 +276,35 @@ keys:SetScript("OnEvent", function(_, event)
 	if not WC.IsFocused(w) then return end
 	for _, k in ipairs(FIGHT_KEYS) do SetOverrideBindingClick(w, true, k[1], k[2]) end
 	aim(w)
+end)
+
+-- Tab over the window, with the keyboard and mouse: the page's next view (the
+-- Chat tab's next conversation), Shift+Tab the one before, bound while the
+-- pointer is over the window and out of a fight. Anywhere else, and in a fight,
+-- Tab is the game's own (targeting). The request box takes Tab itself while it
+-- has the keyboard (Window.lua).
+local tabKeys = CreateFrame("Frame")
+local tabBound, sinceCheck = false, 0
+local function bindTab(on)
+	if on == tabBound or InCombatLockdown() then return end
+	tabBound = on
+	ClearOverrideBindings(tabKeys)
+	if on then
+		SetOverrideBindingClick(tabKeys, true, "TAB", "WCWindowViewNext")
+		SetOverrideBindingClick(tabKeys, true, "SHIFT-TAB", "WCWindowViewPrev")
+	end
+end
+tabKeys:SetScript("OnUpdate", function(_, elapsed)
+	sinceCheck = sinceCheck + elapsed
+	if sinceCheck < 0.1 then return end
+	sinceCheck = 0
+	local w = window()
+	bindTab(WC.Mouse() and w and w:IsShown() and w:IsMouseOver() and true or false)
+end)
+tabKeys:RegisterEvent("PLAYER_REGEN_DISABLED")
+tabKeys:SetScript("OnEvent", function()
+	ClearOverrideBindings(tabKeys)
+	tabBound = false
 end)
 
 WC.Module("WindowKeys"):On("INPUT_MODE", function()
