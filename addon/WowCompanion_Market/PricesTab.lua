@@ -648,9 +648,20 @@ end
 WC.Companion.AddTab("Prices", function(p)
 	page = p
 	build(p) -- while hidden, where making frames costs the cursor nothing
+	-- Square buys the chosen deal's next tier, as Square posts on the Auction tab: the Buy
+	-- button in the details is the mouse's, out of the controller cursor's reach
+	local function buyable()
+		local e = chosen and byKey[chosen]
+		return e and e.tiers and e.tiers[e.tier] and e
+	end
 	p.pad = {
 		step = function(dir) setView(view + dir) end,
 		first = function() return chosenRow end,
+		squareButton = function() return buyable() and "WCPriceBuyButton" or nil end,
+		squareLabel = function()
+			local e = buyable()
+			return e and ("Buy %d"):format(e.tiers[e.tier].n) or nil
+		end,
 	}
 	p:HookScript("OnShow", function() check() end)
 end)

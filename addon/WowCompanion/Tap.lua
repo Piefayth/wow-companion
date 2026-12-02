@@ -2,8 +2,8 @@
 -- one binding. A tap asks each answer in order (WC.Tap.Answer(order, fn), lower
 -- first; fn returns true when the tap was its): the Agent closes its open
 -- window (10), the Agent opens its window (30). With no answer the settings window opens or
--- closes. With the companion (Link) the talk button's tap is this button;
--- without it, a WoW binding (Bindings.xml) set on the settings page.
+-- closes. The talk button's tap is this button (Link); there is no WoW binding of it
+-- (the player, 2026-12-01: one in Key Bindings did nothing with the companion running).
 
 WC.Tap = {}
 local answers = {}
@@ -22,16 +22,4 @@ function WC.Tap.Fire()
 	WC.SettingsPage.Toggle()
 end
 
-BINDING_NAME_WCCOMPANION_TAP = "Companion button"
 
--- its row, only without the companion: with it, the talk button is this button
--- (its own row, Link's)
-local login = CreateFrame("Frame")
-login:RegisterEvent("PLAYER_LOGIN")
-login:SetScript("OnEvent", function()
-	if WC.Link then return end
-	WC.SettingsPage.BindingRow({
-		action = "WCCOMPANION_TAP", section = "Companion button", order = 5, label = "Companion button",
-		what = "Opens these settings.",
-	})
-end)

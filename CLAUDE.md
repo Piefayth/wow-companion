@@ -132,8 +132,8 @@ extras a player may use, never required (the player, 2026-11-11).
     its own window, the minimap mark and Blizzard's AddOns settings open it),
     `Tap.lua` (the Companion button, one binding for everything of ours:
     `WC.Tap.Answer(order, fn)` in order, the Agent's window, the Wheel's placing,
-    else the settings window; the talk button's tap with the companion, else a
-    WoW binding), `Board.lua` (the toast
+    else the settings window; the talk button's tap is it, no WoW binding of its own),
+    `Board.lua` (the toast
     and board; `WC.Board.Post`; `WC.Say`, our addons' notices, since `print` writes
     Blizzard's chat frame from our code and taints it), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
