@@ -408,8 +408,8 @@ records, with nothing special-cased.
 | In game, a quest's conditions | read when a map's lists are made, for that map's givers only: about 36 µs a quest by the same measurement, so some hundreds of quests cost under 10 ms, inside the list building that takes 2.3 ms on The Barrens today | [I] from [M] parts |
 | In game, the journal fold | the fold that exists (94 ms for the whole journal, in parts [M]) gains three small tables: quest to time done, the log, per giver the quests seen with their shown states and the time of its last whole list | |
 
-**In game** (pure, in `TaskRules.lua`, tested from Python as now): the present-state tasks of
-§5.1. They need only the present state, the positive observations, and one time per quest.
+**In game** (pure, in `QuestionRules.lua`, tested from Python as now): the present-state questions of
+§5.1 (asked as questions, §10: nothing blocks). They need only the present state, the positive observations, and one time per quest.
 No history is replayed in game.
 
 **On the PC** (`tools/harvest.py`): everything that needs the state *at a past time*: every
@@ -450,8 +450,8 @@ state (which must land in "unknown" and count against nothing).
 
 **3. The quest-state tasks in game.** `Sources.lua` gains the quest facts behind its own
 interface (per creature and object: the quests it starts and ends; per quest: its conditions
-as plain fields); `TaskRules.lua` gains the rule of §5.1 **in place of** today's single quest
-rule and its `f.offers` flag; the open-directly window finishes a one-quest giver. Tests
+as plain fields); `QuestionRules.lua` gains the questions of §5.1 and §6.5 **in place of** today's
+single giver question ("which quests it offers") and its `f.offers`; the open-directly window finishes a one-quest giver. Tests
 (`tools/test_checklist.py`, properties):
 - one whole-list record of X at the present time closes every blocking quest task of X, for
   any journal and database;
