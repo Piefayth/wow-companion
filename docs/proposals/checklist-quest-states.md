@@ -450,6 +450,15 @@ character with no quest done: it shows whether each call works, not its cost at 
   recorded by time instead: a `layer` line at each `SHARD_TRANSFER`, every sighting between
   two of them on one layer. What a login lands on is unknown; whether every move fires the
   event is unmeasured.
+- When the completed set is loaded at login: no documented event says so (every event of the
+  build's documentation read). Blizzard reads completion only after PLAYER_ENTERING_WORLD (the
+  new-player tutorial starts at SETTINGS_LOADED, "emitted only after VARIABLES_LOADED and
+  PLAYER_ENTERING_WORLD", Blizzard_Game/Mainline/EventRouting.lua; Forever's own [Game] code reads
+  none at login) and inside QUEST_LOG_UPDATE (its tutorials' quest manager). So the log and the set
+  are read from the first QUEST_LOG_UPDATE after PLAYER_ENTERING_WORLD of each UI session.
+  Measured by Harvest at each login (m25): whether the set grew between those two moments. A
+  drop of a quest Polestar's Codex does not mark repeatable can only be a read made too early;
+  `harvest.py measure` lists any.
 - m24: the log was empty; the reputation list held 5 factions under one expanded header, read
   in 0.27 ms. Whether a collapsed header hides its rows is unmeasured (counted:
   `rep.collapsed`); Harvest reads each faction it held before by its ID as well.

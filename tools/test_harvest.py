@@ -527,6 +527,9 @@ def fixed():
     got = harvest.quests(harvest.records(chunks))
     if got["c1"]["done"] != {40: 3002, 41: 3003} or got["c1"]["log"] != {} or got["c2"]["done"] != {5: 2001} or got["c2"]["base"] is not None:
         p.append(f"quests after a second base read {got}")
+    # a drop of a quest never offered again is a bad read; a repeatable's is not
+    if harvest.bad_drops(harvest.records(chunks), {31}) != [] or harvest.bad_drops(harvest.records(chunks), set()) != [31]:
+        p.append("bad drops: quest 31 dropped is bad unless repeatable")
     # standings: per faction each line naming it
     chunks = ["0 session schema=7 time=1000 character=c1\n1 rep 1 76/5/3100,530/4/-\n4 rep 0 76/6/9000"]
     got = harvest.standings(harvest.records(chunks))

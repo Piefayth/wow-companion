@@ -464,9 +464,17 @@ def print_measure(recs):
           " (%d hidden), %d placed on the map" % (total["m19.calls"], total["m19.fight"], total["m19.some"],
                                                   total["m19.x!"], total["m19.placed"]))
     print("m20 GetAllCompletedQuestIDs: of %d quests turned in, %d in the set at the next read, %d flagged by"
-          " IsQuestFlaggedCompleted then; reads that answered nothing: %d; quests that left a set: %d" % (
-              total["m20.turnin"], total["m20.set"], total["m20.flag"], total["done.none"],
-              sum(len(r["drop"]) for r in recs if r["kind"] == "done")))
+          " IsQuestFlaggedCompleted then; reads that answered nothing: %d" % (
+              total["m20.turnin"], total["m20.set"], total["m20.flag"], total["done.none"]))
+    dropped = [q for r in recs if r["kind"] == "done" for q in r["drop"]]
+    again = repeatable()
+    bad = bad_drops(recs, again or set())
+    print("    quests that left a completed set: %d; %s" % (len(dropped), (
+        "none of them" if not bad else "%d of them never offered again by Polestar's Codex, each a set read before the"
+        " game had loaded it: %s" % (len(bad), " ".join(map(str, bad)))) if again is not None else
+        "which were repeatable is unknown (no Polestar_Codex installed)"))
+    print("m25 logins whose set grew from PLAYER_ENTERING_WORLD to the first QUEST_LOG_UPDATE after it: %d of %d" % (
+        total["m25.grew"], total["m25.logins"]))
     print("m24 reputation list: collapsed headers met (one a header a read): %d; reads with no faction (not loaded): %d" % (
         total["rep.collapsed"], total["rep.none"]))
     print("layer moves (SHARD_TRANSFER): %d, in %d layer stretches" % (
@@ -475,6 +483,21 @@ def print_measure(recs):
     # a measurement's counts are "mNN.<...>", answered ones' too in older chunks
     for key in sorted(k for k in total if not k.endswith("!") and not re.match(r"m\d+\.", k)):
         print("      %-18s %8d %8d" % (key, total[key], total[key + "!"]))
+
+
+def repeatable():
+    """The quests the game offers again once handed in (their completed flag can be taken off),
+    by Polestar's Codex (a record's field "y"); None without the Codex installed."""
+    import farm
+    if not os.path.isdir(farm.CODEX):
+        return None
+    return {q for q, (_, rec) in farm.codex_group("Quests", "quest").items() if "y" in rec.split(";")[15:]}
+
+
+def bad_drops(recs, again):
+    """The quests a done line dropped that are not in `again` (repeatable): a completed flag is
+    taken off only to offer a quest again, so each is a set read before the game loaded it."""
+    return sorted(q for r in recs if r["kind"] == "done" for q in r["drop"] if q not in again)
 
 
 def map_yards():
