@@ -1,4 +1,4 @@
--- Conversation tabs, looks round 2 (docs/looks.md): each look of ConvLooks.lua
+-- Conversation tabs, looks round 3 (docs/looks.md): each look of ConvLooks.lua
 -- as the Companion window's real top at the window's own width, drawn with the
 -- window's own parts: the main tabs (Chat chosen; restyled where the look
 -- restyles them), the title band, the conversations' strip (L2 open, R1 under
@@ -55,8 +55,13 @@ local function sample(parent, key, y, W, tabNames)
 	close:SetPoint("TOPRIGHT", -(L.RIM + L.CLOSE_PAD), -(L.RIM + L.BAND - L.CLOSE) / 2)
 	local t = (look.tabs or C.PlaqueTabs)(#tabNames, 1, L)
 	C.Paint(tabs, win, {}, t.pieces)
+	-- what of the tabs stands over the window's rim (a joined tab), and the names
+	local front = CreateFrame("Frame", nil, s)
+	front:SetAllPoints()
+	front:SetFrameLevel(win:GetFrameLevel() + 1)
+	if t.over then C.Paint(front, win, {}, t.over) end
 	for i, name in ipairs(tabNames) do
-		local fs = tabs:CreateFontString(nil, "OVERLAY", i == 1 and "WowCompanionTabFontChosen" or "WowCompanionTabFont")
+		local fs = front:CreateFontString(nil, "OVERLAY", i == 1 and "WowCompanionTabFontChosen" or "WowCompanionTabFont")
 		fs:SetText(name)
 		fs:SetPoint("CENTER", win, "TOPLEFT", t.names[i][1], -t.names[i][2])
 	end
@@ -72,7 +77,7 @@ local function sample(parent, key, y, W, tabNames)
 	chat:SetPoint("TOPLEFT", strip, "BOTTOMLEFT")
 	chat:SetPoint("BOTTOMRIGHT", -(L.RIM + L.GAP), L.RIM + L.FOOT)
 	local messages = WC.Transcript.newTranscript(win)
-	WC.Window.ChatInsides(chat, messages)
+	local _, _, _, lip = WC.Window.ChatInsides(chat, messages)
 	for _, line in ipairs(CHAT) do messages:Add(line[1], line[2], false, time() - 120) end
 	local layer = CreateFrame("Frame", nil, strip)
 	layer:SetAllPoints()
@@ -80,6 +85,9 @@ local function sample(parent, key, y, W, tabNames)
 	local Ws = W - 2 * (L.RIM + L.GAP)
 	local lay = C.Lay(Ws, H, OPEN, HOVER, key)
 	C.Paint(layer, strip, {}, lay.pieces)
+	-- a joined look draws the chat's top shadow up to its open tab's far join:
+	-- the window's starts there
+	if lay.lip then lip:SetPoint("TOPLEFT", strip, "TOPLEFT", lay.lip, -(H + L.INSET)) end
 	local words = CreateFrame("Frame", nil, layer)
 	words:SetAllPoints()
 	words:SetFrameLevel(layer:GetFrameLevel() + 2)
@@ -128,7 +136,7 @@ local function build(W, window)
 		page:SetAllPoints()
 		local title = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		title:SetPoint("TOPLEFT", EDGE, -EDGE)
-		title:SetText(("Conversation tabs, round 2, page %d of %d: L2 open, R1 under the mouse"):format(n, #C.PAGES))
+		title:SetText(("Conversation tabs, round 3, page %d of %d: L2 open, R1 under the mouse"):format(n, #C.PAGES))
 		-- the main tabs stand PLAQUE_UP over each look's window
 		local y = EDGE + 24
 		for _, key in ipairs(keys) do y = y + sample(page, key, y, W, tabNames) + GAP end
