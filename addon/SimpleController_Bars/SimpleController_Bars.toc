@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Simple Controller: Bars
+## Notes: More controller bars on Blizzard's own: a shoulder with L2, R2 or both gives eight more buttons each, and extra buttons bind to any key. Options > AddOns > Simple Controller: Bars.
+## SavedVariablesPerCharacter: SimpleControllerBarsDB
+## IconTexture: Interface\Icons\INV_Gizmo_02
+## Category: Simple Controller
+## Dependencies: SimpleController
+
+Model.lua
+Shared.lua
+API.lua
+Settings.lua
+Bars.lua
+Extras.lua

@@ -1,0 +1,139 @@
+-- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live },
+-- account wide. A chunk is plain lines (Model.lua's Line), the first a session header,
+-- the last the chunk's counts; it closes after 15 minutes or at logout and is then never
+-- changed. `install` is a random ID made at first run, the only identity anywhere;
+-- `live` is the model's memory of GUIDs across reloads, which stays on this PC.
+--
+-- H.Write(rec) is the one way in: the record's line joins the open chunk while
+-- recording is on, and every subscriber (H.On) is handed the record either way,
+-- since what they keep is the player's own.
+local H = Harvest
+local M = H.Model
+
+local SCHEMA = 2 -- Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line
+local CHUNK = 900 -- seconds a chunk stays open
+
+local subscribers = {}
+function H.On(fn) subscribers[#subscribers + 1] = fn end
+
+local function tell(rec)
+	for _, fn in ipairs(subscribers) do
+		local ok, err = pcall(fn, rec)
+		if not ok then geterrorhandler()(err) end
+	end
+end
+
+local lines, start -- the open chunk, and the server's time at its first line
+local why          -- what begins the next chunk: login, reload, on, chunk
+local early = {}   -- records made before the session began
+
+-- The player's nameplate settings, read and never changed: how far a nameplate
+-- reaches says what a "plate" sighting's distance means.
+local CVARS = { "nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs" }
+
+local function session()
+	local version, build = GetBuildInfo()
+	local _, _, race = UnitRace("player")
+	local _, _, class = UnitClass("player")
+	local inside, instance = IsInInstance()
+	local prof = {}
+	H.Professions(function(line, rank) prof[line] = rank end)
+	local rec = {
+		kind = "session", start = why, schema = SCHEMA, addon = H.VERSION, install = HarvestDB.install,
+		time = GetServerTime(), build = version .. "." .. build, locale = GetLocale(),
+		faction = UnitFactionGroup("player"), race = H.Read("session.race", race), class = H.Read("session.class", class),
+		level = UnitLevel("player"), prof = prof, harvest = H.HarvestRank(),
+		xp = C_GameRules.GetForeverExperiencePreset(), mode = C_GameRules.GetCurrentGameModeRecordID(),
+		group = H.Group(), instance = inside and instance or nil, quest = H.OpenObjectives(),
+	}
+	for _, name in ipairs(CVARS) do rec[name] = C_CVar.GetCVar(name) end
+	why = "chunk"
+	return rec
+end
+
+local function close()
+	if not lines then return end
+	local rec = H.counts
+	H.counts = {}
+	rec.kind = "count"
+	lines[#lines + 1] = M.Line(rec, GetServerTime() - start)
+	local d = HarvestDB
+	d.seq = d.seq + 1
+	d.chunks[d.seq] = table.concat(lines, "\n")
+	lines = nil
+end
+
+local function open(now)
+	start, lines = now, {}
+	local rec = session()
+	lines[1] = M.Line(rec, 0)
+	tell(rec)
+	M.Expire(H.model, now)
+end
+
+function H.Write(rec)
+	if not why then
+		early[#early + 1] = rec
+		return
+	end
+	if HarvestDB.on then
+		local now = GetServerTime()
+		if lines and now - start >= CHUNK then close() end
+		if not lines then open(now) end
+		lines[#lines + 1] = M.Line(rec, now - start)
+	end
+	tell(rec)
+end
+
+-- the Record setting changed
+function H.Switched()
+	if HarvestDB.on then why = "on" else close() end
+end
+
+-- how many bytes of journal are kept
+function H.Kept()
+	local bytes = 0
+	for _, text in pairs(HarvestDB.chunks) do bytes = bytes + #text end
+	return bytes
+end
+
+local function id()
+	local out = {}
+	for i = 1, 8 do out[i] = ("%04x"):format(math.random(0, 65535)) end
+	return table.concat(out)
+end
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("PLAYER_LOGOUT")
+frame:SetScript("OnEvent", function(_, event, a)
+	if event == "ADDON_LOADED" then
+		if a ~= "Harvest" then return end
+		HarvestDB = HarvestDB or {}
+		local d = HarvestDB
+		d.schema = SCHEMA
+		d.install = d.install or id()
+		d.seq = d.seq or 0
+		d.chunks = d.chunks or {}
+		d.live = d.live or {}
+		if d.on == nil then d.on = true end
+		H.model = M.new(d.live, H.Write)
+	elseif event == "PLAYER_ENTERING_WORLD" then
+		if why then return end
+		-- the session begins: its header first, then what was seen before it
+		why = a and "login" or "reload"
+		local now = GetServerTime()
+		if HarvestDB.on then
+			open(now)
+		else
+			tell(session())
+			M.Expire(H.model, now)
+		end
+		for _, rec in ipairs(early) do H.Write(rec) end
+		early = nil
+	else
+		M.Expire(H.model, GetServerTime())
+		close()
+	end
+end)

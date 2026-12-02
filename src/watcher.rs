@@ -10,6 +10,10 @@
 //! and says so in crash.log and on its icon. A restart's hand-over is not a
 //! stop (the next copy holds the lock throughout), and neither is a clean exit.
 //!
+//! It also fetches Blizzard's auction data (src/auctions.rs) for as long as it runs,
+//! game open or not: the companion holds the mic, so it lives only while the game
+//! does. `stop` and the icon's Quit end the watcher, and the fetching with it.
+//!
 //! The watcher owns the tray icon (src/tray.rs) and writes what it is doing to
 //! `status.txt` for the setup window. It runs from a copy in the companion's
 //! bin folder, as `run` does, so the build stays free to rebuild.
@@ -21,8 +25,8 @@ use wow_companion_settings::platform;
 
 /// Set on the watcher process (the copy `start` launches).
 const WATCHER: &str = "WOW_COMPANION_WATCHER";
-/// The exe the watcher came from, which it starts `run` with.
-const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
+/// The exe the watcher came from, which it starts `run` with (and `home` reads).
+pub(crate) const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
 
 fn file(name: &str) -> io::Result<PathBuf> {
     Ok(companion_dir()?.join(name))
@@ -48,6 +52,7 @@ pub(crate) fn start() -> io::Result<()> {
     };
     std::mem::forget(lock);
     let _ = fs::remove_file(file("quit.request")?);
+    crate::auctions::start();
     let (choose, choices) = mpsc::channel();
     let worker = thread::spawn(move || watch(choices));
     match tray::run(choose) {

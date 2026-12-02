@@ -8,17 +8,28 @@ database; use its arrow, never build a second one:
   and prints it; `.Find(kind)` returns place, seconds without aiming. Kinds: innkeeper,
   repair, vendor, food, reagents, trainer (+ profession), class, weapon, bank, mailbox,
   auction, flight, stable. `.EndTrip()` sends the arrow back to the guide.
-- `Polestar.Nav.SetTarget(map, x, y, label)`: aims the arrow anywhere;
-  `Polestar.Nav.ClearTarget()`. Source: AddOns/Polestar/Nav/Nearby.lua, Nav.lua.
+- Aiming the arrow anywhere: `WC.Use('nav').aim(map, x, y, label)` (x, y 0-100),
+  never `Polestar.Nav.SetTarget` directly: aim makes it a trip, which ends at
+  arrival and hands the arrow back to the guide (a target set directly is never
+  cleared). `WC.Use('nav').clear()` clears it. Source: Polestar/Nav/Nav.lua.
+  Polestar plans the whole way itself (passes, boats, zeppelins): aimed at Booty
+  Bay from Kalimdor it went through Ratchet's boat unasked. `Polestar.Nav.GetRoute()`
+  returns the legs (each `label`, `kind` walk/boat/..., `seconds`, `to`) and the
+  current one, to read the route back. Source: Polestar/Nav/Travel.lua.
+- Its install window, `PolestarWelcome`, opens on each new character: "the
+  Polestar pop-up". `PolestarWelcome.Close:Click()` closes it as Skip install
+  does (settings unchanged; it does not come back on that character).
 - `Polestar.Codex` is a full Forever database: `.Item(id)` gives sources (vendor
   with cost, drop with npc and chance, quest, craft, rep standing), `.Npc(id)`,
   `.Quest(id)`, `.Loot(kind, id)`, `.Each(kind, fn)`; call `.Load()` first. Use it
   for where an item comes from, what it costs, drop odds. Source: Polestar/Lookup/Codex.lua.
-- Polestar already does talents, trainer reminders, XP pace, vendoring greys and
-  flight help (Polestar/QoL, Polestar/Talents): use it, never rebuild those.
+- Polestar already does talents, trainer reminders, XP pace, vendoring greys,
+  flight help, a bag button that deletes the cheapest junk when the bags run low
+  (QoL/Space.lua) and an offer to wear better gear from loot or a merchant
+  (QoL/Wear.lua) (Polestar/QoL, Polestar/Talents): use it, never rebuild those.
 
 Guidance for a quest Polestar has no guide for: aim its arrow
-  (`Polestar.Nav.SetTarget`) and pin the spots (`WCPins`), with places from
+  (`WC.Use('nav').aim`) and pin the spots (`WCPins`), with places from
   `Polestar.Codex` (`.Quest(id)`, `.Npc(id)`). Polestar also takes guides as data
   (`Polestar.Import`, its import strings), a route not built yet.
 
@@ -27,14 +38,17 @@ stepTitle) and `.upcoming(n)`; under it, `local E = Polestar.Engine`; `E.GetGuid
 active guide: `.id`, `.title`, `.steps`, each step with `.title`), `E.GetStepIndex()`,
 `E.GetStepCount()`, `E.GetTabs()`. Read them in a `lua` step through the data strip,
 not from Polestar's SavedVariables (as of the last reload). **Name a guide by its
-`.title`, never its id**: ids are file slugs and can mislead
-(`forever/horde/05-stonetalon-mountains` is titled "Ashenvale & Silverpine Forest";
-calling it Stonetalon was wrong, 2026-11-10). Source: Polestar/Core/Engine.lua.
+`.title`, never its id**: ids are file slugs and can mislead (a slug can name one
+zone while the guide's title names others). Source: Polestar/Core/Engine.lua.
 
 Gear scoring: `Polestar.Gear` (Polestar/Gear/Gear.lua). `GetSpec()` -> key, label,
-source: the spec from the talent tree with the most points ("talents"), or its
-options' choice ("setting"); Forever's own spec API says only "Druid".
+source: the spec from the talent tree with the most points ("talents"), its
+options' choice ("setting"), or the player's adjusted weights ("custom");
+Forever's own spec API gives only the class.
 `CompareToEquipped(link)` ({score, delta, pct, slot, usable, empty, ...}),
 `IsUpgrade(link)`, `FillsEmptySlot(link)`, `WeightsFor(class, key, level)`. Our
 `gear` capability's `upgrade(link)` is it (Providers/Gear.lua); the bag window
-judges upgrades with it.
+judges upgrades with it. **The player tunes the weights in Polestar, never in
+ours**: every stat weight can be changed or added there, and our upgrades follow.
+`Polestar.Gear.ShowWeightsSetting()` opens Polestar's settings at those weights
+(its own window); `GetWeights()` gives the weights in use.

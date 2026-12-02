@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: Simple Controller
+## Notes: The core of Simple Controller's bar addons: Blizzard's bind screen and Edit Action Bars, extended to theirs (bare Square on Blizzard's).
+## IconTexture: Interface\Icons\INV_Gizmo_02
+## Category: Simple Controller
+
+Keys.lua
+Core.lua
+Buttons.lua
+Editor.lua
+GearSets.lua
+GearSetForm.lua

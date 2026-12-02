@@ -21,11 +21,20 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     let companion = crate::lifecycle::running();
     line(companion, "companion", if companion { "running" } else { "not running: start it with `start` (or `run`)" });
     let watcher = wow_companion_settings::platform::watcher_status();
-    line(true, "watcher", &match watcher {
+    line(true, "watcher", &match &watcher {
         Some(status) if !status.is_empty() => format!("running ({status})"),
         Some(_) => "running".into(),
         None => "not running (`start`, or the setup window's Start with Windows)".into(),
     });
+    // Blizzard's auction data: the watcher fetches it (src/auctions.rs), its failures
+    // go to crash.log, the line below
+    if wow_companion_settings::blizzard::is_set() {
+        let fetcher = watcher.is_some();
+        line(fetcher, "auction data", &format!("last fetched: {}{}", crate::auctions::last(),
+            if fetcher { "" } else { "; nothing fetches without the watcher (`start`)" }));
+    } else {
+        line(true, "auction data", "no client set (the setup window's Auction data)");
+    }
     if let Some(crashes) = crate::crash::log_path().filter(|path| path.exists()) {
         let last = fs::read_to_string(&crashes)
             .unwrap_or_default()
@@ -177,6 +186,26 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
             if neither > 0 { format!(" ({neither} of 18 samples caught both quiet mid-swap)") } else { String::new() })
     });
 
+    // speech off opens no mic: requests are typed
+    let speech = crate::voice::speech_of(&settings.options()).to_string();
+    // the engine's model, where the setup window put it
+    let (key, found): (&str, fn(&Path) -> bool) = match speech.as_str() {
+        "whisper" => ("model", Path::is_file),
+        "streaming" => ("stream_model", Path::is_dir),
+        "none" => {
+            line(true, "speech", "off: requests are typed in the game, and no mic is used");
+            return Ok(());
+        }
+        other => {
+            line(false, "speech", &format!("speech = {other:?}: it is whisper, streaming or none"));
+            return Ok(());
+        }
+    };
+    match settings.get(key) {
+        Some(at) if found(Path::new(at)) => line(true, "speech", &format!("{speech}, on {at}")),
+        Some(at) => line(false, "speech", &format!("{speech}: its model is missing ({at}); download it in the setup window")),
+        None => line(false, "speech", &format!("{speech}: no {key} set; download it in the setup window")),
+    }
     // the mic: is audio actually arriving?
     println!("checking the mic for 2 s (say nothing, or anything)...");
     // the mic the setup window chose (settings.toml), else the default input

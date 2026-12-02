@@ -2,9 +2,11 @@
 -- Hold minus with L1 and R1 together and speak: the PC sends the words straight
 -- here (no agent) and they go into the chat box (Chat.lua's chat line): the one
 -- the player has open, or the next one they open. Cross sends.
--- The channel is picked on the same hold: while the chord is held the ring
--- (Core's Ring.lua) shows the channels, and the right stick points at one. Let go: that channel is
--- kept for next time; leave the stick alone and the last one stays.
+-- With Simple Controller: Wheels loaded, the channel is picked on the same hold:
+-- while the chord is held its ring (SimpleControllerRing) shows the channels, and
+-- the right stick points at one (the mouse's pointer, with WoW's controller
+-- support off). Let go: that channel is kept for next time; leave the stick alone
+-- and the last one stays. Without it, WCChatChannel picks one.
 -- Nothing goes on the action bars.
 --
 --   WCChatChannel("/p")         pick a channel
@@ -51,18 +53,7 @@ do
 		WC.Say("Chat: speaking to " .. NAMES[slash])
 	end
 
-	-- the ring's order, for turning the channel a step at a time
-	local ORDER = {}
-	for i, s in ipairs(SLOTS) do ORDER[i] = s[1] end
 	WC.ChatChannel = {
-		Cycle = function(step)
-			local at = 1
-			for i, slash in ipairs(ORDER) do if slash == current() then at = i end end
-			local slash = ORDER[(at - 1 + step) % #ORDER + 1]
-			WowCompanionLinkDB.chatChannel = slash
-			showTag()
-			return slash
-		end,
 		Current = current,
 		Name = function() return NAMES[current()] end,
 		Line = function(text)
@@ -70,50 +61,52 @@ do
 		end,
 	}
 
-	-- The ring: Core's (Ring.lua), shown only while the chord is held; it takes
-	-- the sticks then, so the camera stays put, and holds them a moment after.
-	-- The last direction pushed is kept, so a flick and let go picks it.
-	local ring = _G["WCChatRing"] or CreateFrame("Frame", "WCChatRing", UIParent)
-	ring:Hide()
-	local look = WC.Ring.Build(ring, { prompt = "Let go to keep it" })
-	local entries = {}
-	for i, s in ipairs(SLOTS) do
-		entries[i] = { slash = s[1], label = NAMES[s[1]], icon = "Interface\\Icons\\" .. s[2] }
-	end
-	local function indexOf(slash)
-		for i, e in ipairs(entries) do if e.slash == slash then return i end end
-	end
-	ring:SetScript("OnUpdate", function(self)
-		local aimed = look:Picked(entries)
-		if aimed then self.pick = entries[aimed].slash end
-		look:Aim(entries, indexOf(self.pick))
-	end)
+	-- The ring: Simple Controller: Wheels' (Ring.lua), shown only while the chord is
+	-- held; it takes the sticks then, so the camera stays put, and holds them a moment
+	-- after. The last direction pushed is kept, so a flick and let go picks it.
+	if SimpleControllerRing then
+		local ring = _G["WCChatRing"] or CreateFrame("Frame", "WCChatRing", UIParent)
+		ring:Hide()
+		local look = SimpleControllerRing.Build(ring, { prompts = { { "PADRSTICKAXIS", "Aim, let go to keep it" } } })
+		local entries = {}
+		for i, s in ipairs(SLOTS) do
+			entries[i] = { slash = s[1], label = NAMES[s[1]], icon = "Interface\\Icons\\" .. s[2] }
+		end
+		local function indexOf(slash)
+			for i, e in ipairs(entries) do if e.slash == slash then return i end end
+		end
+		ring:SetScript("OnUpdate", function(self)
+			local aimed = look:Picked(entries)
+			if aimed then self.pick = entries[aimed].slash end
+			look:Aim(entries, indexOf(self.pick))
+		end)
 
-	-- the Companion key down and up (TALK_DOWN, TALK_UP; Link.lua): the ring
-	-- shows once L1 and R1 are both held with it, a moment late is fine
-	local watch = _G["WCChatRingWatch"] or CreateFrame("Frame", "WCChatRingWatch")
-	watch:Hide()
-	watch:SetScript("OnUpdate", function(self, elapsed)
-		self.t = (self.t or 0) + elapsed
-		if not ring:IsShown() and WowCompanion_PadSlot and WowCompanion_PadSlot() == WC.Conversations.DICTATION then
-			ring.pick = current()
-			look:Open("Chat channel", entries)
-			ring:Show()
-		end
-		if self.t > 0.6 and not ring:IsShown() then self:Hide() end
-	end)
-	local talk = WC.Module("ChatRing")
-	talk:On("TALK_DOWN", function()
-		watch.t = 0
-		watch:Show()
-	end)
-	talk:On("TALK_UP", function()
+		-- the Companion key down and up (TALK_DOWN, TALK_UP; Link.lua): the ring
+		-- shows once L1 and R1 are both held with it, a moment late is fine
+		local watch = _G["WCChatRingWatch"] or CreateFrame("Frame", "WCChatRingWatch")
 		watch:Hide()
-		if ring:IsShown() then
-			ring:Hide()
-			if ring.pick and ring.pick ~= current() then WCChatChannel(ring.pick) end
-		end
-	end)
+		watch:SetScript("OnUpdate", function(self, elapsed)
+			self.t = (self.t or 0) + elapsed
+			if not ring:IsShown() and WowCompanion_PadSlot and WowCompanion_PadSlot() == WC.Conversations.DICTATION then
+				ring.pick = current()
+				look:Open(nil, entries, nil, true)
+				ring:Show()
+			end
+			if self.t > 0.6 and not ring:IsShown() then self:Hide() end
+		end)
+		local talk = WC.Module("ChatRing")
+		talk:On("TALK_DOWN", function()
+			watch.t = 0
+			watch:Show()
+		end)
+		talk:On("TALK_UP", function()
+			watch:Hide()
+			if ring:IsShown() then
+				ring:Hide()
+				if ring.pick and ring.pick ~= current() then WCChatChannel(ring.pick) end
+			end
+		end)
+	end
 
 	-- While a dictation clip's job is out (named by the PC's `heard`, ended
 	-- by the chat line that carries its words or the notice that says why

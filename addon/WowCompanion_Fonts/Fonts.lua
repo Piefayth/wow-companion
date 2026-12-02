@@ -133,7 +133,7 @@ set = function(name)
 		if still == 0 then
 			WC.Send("FONT_CHANGED")
 		elseif GetTime() - started > LOADING_LIMIT then
-			WC.Say(refuse(entry))
+			WC.Problem(refuse(entry))
 		else
 			C_Timer.After(0.25, retry)
 		end
@@ -168,7 +168,7 @@ WC.SettingsPage.Add({ kind = "dropdown", section = "Interface text", order = 20,
 	get = Fonts.Current,
 	set = function(name)
 		local said = Fonts.Set(name)
-		if said:find("refused") or said:find("failed") then WC.Say(said) end
+		if said:find("refused") or said:find("failed") then WC.Problem(said) end
 	end })
 WC.SettingsPage.Add({ kind = "slider", section = "Interface text", order = 30, label = "Text size",
 	text = "All interface text, with any font.",
@@ -185,5 +185,5 @@ login:RegisterEvent("PLAYER_LOGIN")
 login:SetScript("OnEvent", function()
 	-- note every original first, even when the choice is Default
 	eachTextFont(function() end)
-	if Fonts.Current() ~= "Default" or scale() ~= 1 then pcall(Fonts.Set, Fonts.Current()) end
+	if Fonts.Current() ~= "Default" or scale() ~= 1 then WC.Safely("fonts", Fonts.Set, Fonts.Current()) end
 end)

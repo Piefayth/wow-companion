@@ -5,34 +5,73 @@
 //! (requests.rs `watch_commands`), change them. A change is written to
 //! settings.toml and handed to the voice loop, which takes it between presses
 //! (`voice::change`): no restart, so a request in flight never holds one up.
+//! The conversations' names are settings too, for no voice option: written to
+//! settings.toml and shown in the next `status`.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-    time::Instant,
-};
+use std::{path::Path, time::Instant};
 
 use wow_companion_settings::Settings;
 
 use crate::message::Msg;
 use crate::{pad, voice};
 
-/// The Whisper model file `run` was given: Whisper is there to pick when it is.
-static MODEL: OnceLock<PathBuf> = OnceLock::new();
-
 const FEEDBACK: [&str; 3] = ["rumble", "beep", "both"];
-const SPEECH: [&str; 2] = ["whisper", "streaming"];
+const SPEECH: [&str; 3] = ["whisper", "streaming", "none"];
+
+/// Each conversation's key ("" is Main), its name's key in settings.toml and
+/// `status`, and its name until the player gives it one (Conversations.lua has
+/// the same defaults, held to them by a test).
+const NAMES: [(&str, &str, &str); 6] = [
+    ("", "name_main", "Main"),
+    ("l1", "name_l1", "Two"),
+    ("l2", "name_l2", "Three"),
+    ("r1", "name_r1", "Four"),
+    ("r2", "name_r2", "Five"),
+    ("quick", "name_quick", "Quick"),
+];
+const NAME_MAX: usize = 16;
+
+/// A conversation's name: the player's (renamed from its menu in the game), else its default.
+pub(crate) fn name(slot: &str) -> String {
+    named(&Settings::load(), slot)
+}
+
+fn named(file: &Settings, slot: &str) -> String {
+    let Some((_, key, default)) = NAMES.iter().find(|(each, _, _)| *each == slot) else { return slot.to_string() };
+    file.get(key).unwrap_or(default).to_string()
+}
+
+/// A name as kept: letters, digits and a little punctuation (it goes into TOML,
+/// Lua and the game's text, where `|` is an escape), spaces collapsed, at most
+/// NAME_MAX characters.
+fn clean(raw: &str) -> String {
+    let kept: String = raw.chars().map(|c| if c.is_alphanumeric() || "-'.&!?+#".contains(c) { c } else { ' ' }).collect();
+    let name: String = kept.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(NAME_MAX).collect();
+    name.trim_end().to_string()
+}
+
+/// `name_<conversation> <name>` written into `file`; empty, or the default,
+/// gives back the default. No two conversations share a name.
+fn rename(file: &mut Settings, key: &str, value: &str) -> Result<(), String> {
+    let Some((slot, _, default)) = NAMES.iter().find(|(_, each, _)| *each == key) else {
+        return Err("There is no such conversation.".to_string());
+    };
+    let name = clean(value);
+    let name = if name.is_empty() { default.to_string() } else { name };
+    if NAMES.iter().any(|(other, _, _)| other != slot && named(file, other).to_lowercase() == name.to_lowercase()) {
+        return Err(format!("Another conversation is already called {name}."));
+    }
+    file.set(key, if name == *default { "" } else { &name });
+    Ok(())
+}
 
 fn option<'a>(options: &'a [String], key: &str) -> Option<&'a str> {
     options.iter().find_map(|each| each.strip_prefix(key)?.strip_prefix('='))
 }
 
-pub(crate) fn running(model: &Path) {
-    let _ = MODEL.set(model.to_path_buf());
-}
-
 /// What the voice loop runs with now: the keys, feedback, the engine and the
-/// mic, and the engines there are to pick.
+/// mic, and the engines there are to pick: each whose model is on this PC, and
+/// none, which needs nothing.
 struct Running {
     keys: Vec<(&'static str, pad::Bound)>,
     feedback: String,
@@ -49,41 +88,45 @@ fn now() -> Running {
         .filter_map(|key| pad::bound(key, option(&options, key), vid, pid).ok().flatten().map(|bound| (*key, bound)))
         .collect();
     let mut engines = Vec::new();
-    if MODEL.get().is_some_and(|model| model.is_file()) {
+    if option(&options, "model").is_some_and(|model| Path::new(model).is_file()) {
         engines.push("whisper".to_string());
     }
     if option(&options, "stream_model").is_some_and(|folder| Path::new(folder).is_dir()) {
         engines.push("streaming".to_string());
     }
+    engines.push("none".to_string());
     Running {
         keys,
-        feedback: option(&options, "feedback").unwrap_or("rumble").to_string(),
-        speech: option(&options, "speech").unwrap_or("whisper").to_string(),
+        feedback: voice::feedback_of(&options).to_string(),
+        speech: voice::speech_of(&options).to_string(),
         mic: option(&options, "mic").map(str::to_string),
         engines,
     }
 }
 
-/// `{ kind = "status", mic = ..., settings = {...}, binding = "<key>" }`: whether
-/// the mic is open, the settings this companion runs with (each key's buttons
-/// as WoW names joined with `+`) with the mics Windows lists (`mics`), and the
+/// `{ kind = "status", mic = ..., settings = {...}, binding = "<key>" }`: false
+/// while the speech engine's mic is gone, the settings this companion runs with (each key's buttons
+/// as WoW names joined with `+`, and the names the player gave conversations) with the mics Windows lists (`mics`), and the
 /// key being set while the page waits for its press. Sent again when the mics
 /// listed change (heartbeat.rs).
 pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
-    let mut msg = Msg::new("status").flag("mic", mic);
     let running = now();
-    if !running.keys.is_empty() || !running.engines.is_empty() {
-        let mut settings = Msg::table();
-        for (key, bound) in &running.keys {
-            settings = settings.text(key, &bound.name());
-        }
-        settings = settings.text("feedback", &running.feedback).text("speech", &running.speech);
-        if let Some(mic) = &running.mic {
-            settings = settings.text("mic", mic);
-        }
-        settings = settings.texts("engines", running.engines.clone()).texts("mics", mics.to_vec());
-        msg = msg.msg("settings", settings);
+    let mut settings = Msg::table();
+    for (key, bound) in &running.keys {
+        settings = settings.text(key, &bound.name());
     }
+    settings = settings.text("feedback", &running.feedback).text("speech", &running.speech);
+    if let Some(mic) = &running.mic {
+        settings = settings.text("mic", mic);
+    }
+    settings = settings.texts("engines", running.engines).texts("mics", mics.to_vec());
+    let file = Settings::load();
+    for (_, key, _) in NAMES {
+        if let Some(name) = file.get(key) {
+            settings = settings.text(key, name);
+        }
+    }
+    let mut msg = Msg::new("status").flag("mic", mic).msg("settings", settings);
     if let Some(binding) = voice::BINDING.lock().unwrap().as_ref() {
         msg = msg.text("binding", &binding.key);
     }
@@ -98,7 +141,7 @@ fn send(addons: &Path, msg: Msg) {
 
 /// `status` as it stands now.
 fn current() -> Msg {
-    status(voice::MIC.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
+    status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
 }
 
 /// `status` with what went wrong in the row of `key`: `bind` or `set`.
@@ -107,8 +150,9 @@ fn refuse(addons: &Path, field: &'static str, key: &str, why: &str) {
     send(addons, current().msg(field, Msg::table().text("key", key).text("error", why)));
 }
 
-/// `bind <key> start|cancel|<PADNAME>+...`: a key set by pressing its buttons
-/// on the page, every button that went down named.
+/// `bind <key> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
+/// pad's, the keyboard's or the mouse's) on the page, every button that went
+/// down named as WoW names it.
 pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
     let Some(key) = pad::KEYS.iter().find(|each| **each == key).copied() else {
         return refuse(addons, "bind", key, "The companion has no such button.");
@@ -136,7 +180,7 @@ pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
                     }
                 }
             };
-            let mut presses: Vec<pad::Press> = Vec::new();
+            let mut presses: Vec<pad::Button> = Vec::new();
             for press in pressed {
                 if !presses.contains(&press) {
                     presses.push(press);
@@ -158,37 +202,118 @@ pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
     }
 }
 
-/// The talk button is one button, in no chord; a chord is no other key's.
-fn bound(key: &'static str, bound: pad::Bound) -> Result<(), String> {
-    if let Some(name) = bound.names.iter().find(|name| !name.starts_with("PAD") || !name.chars().all(|c| c.is_ascii_alphanumeric())) {
+/// The talk button and the keys running now: `key` may hold `bound`, or why not.
+/// The talk button is one button, or one key held with Shift, Ctrl or Alt
+/// (Ctrl+P); no chord holds any of its buttons, a modifier of it too, since
+/// holding the talk button would then always pick that conversation; a chord is
+/// no other key's.
+fn allowed(key: &str, bound: &pad::Bound, keys: &[(&'static str, pad::Bound)]) -> Result<(), String> {
+    // names go between `+` and after one space (`Bound::spec`)
+    if let Some(name) = bound.names.iter().find(|name| name.is_empty() || name.contains('+') || name.contains(char::is_whitespace)) {
         return Err(format!("{name:?} is not a WoW button name."));
     }
-    let running = now();
-    let talk = running.keys.iter().find(|(each, _)| *each == "talk").map(|(_, talk)| talk);
+    let shared = |a: &pad::Bound, b: &pad::Bound| a.presses.iter().any(|press| b.presses.contains(press));
     if key == "talk" {
-        if bound.presses.len() > 1 {
-            return Err("The talk button is one button. Press only the one you want.".to_string());
+        let modifier = |press: &pad::Button| matches!(press, pad::Button::Key(vk) if pad::keyboard::modifier(*vk));
+        if bound.presses.iter().filter(|press| !modifier(press)).count() > 1 {
+            return Err("The talk button is one button, or one key with Shift, Ctrl or Alt. Press only those.".to_string());
         }
-        if let Some((other, _)) = running.keys.iter().find(|(each, chord)| *each != "talk" && chord.presses.contains(&bound.presses[0])) {
-            return Err(format!("That button is in the {other} chord."));
+        if let Some((other, _)) = keys.iter().find(|(each, chord)| *each != "talk" && shared(chord, bound)) {
+            return Err(format!("That holds a button of the {other} chord: talking would always pick {other}. Change that chord first."));
         }
     } else {
-        if talk.is_some_and(|talk| bound.presses.contains(&talk.presses[0])) {
-            return Err("That holds the talk button.".to_string());
+        if keys.iter().any(|(each, talk)| *each == "talk" && shared(talk, bound)) {
+            return Err("That holds a button of the talk button: talking would always pick it.".to_string());
         }
-        if let Some((other, _)) = running.keys.iter().find(|(each, chord)| *each != key && chord.same_buttons(&bound)) {
+        if let Some((other, _)) = keys.iter().find(|(each, chord)| *each != key && chord.same_buttons(bound)) {
             return Err(format!("That is already the {other} chord."));
         }
     }
+    Ok(())
+}
+
+fn bound(key: &'static str, bound: pad::Bound) -> Result<(), String> {
+    let running = now();
+    allowed(key, &bound, &running.keys)?;
     let now = running.keys.iter().find(|(each, _)| *each == key).map(|(_, held)| held.spec());
     apply(key, &bound.spec(), now.as_deref())
 }
 
-/// `set <key> <value>`: feedback, the speech engine or the mic.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(specs: &[(&'static str, &str)]) -> Vec<(&'static str, pad::Bound)> {
+        specs.iter().map(|(key, spec)| (*key, pad::Bound::parse(spec).unwrap())).collect()
+    }
+
+    #[test]
+    fn the_talk_button_may_be_a_key_with_its_modifiers_and_no_chord_holds_them() {
+        let ctrl_p = pad::Bound::parse("vk:0xa2+vk:0x50 LCTRL+P").unwrap();
+        let none = keys(&[]);
+        assert_eq!(allowed("talk", &ctrl_p, &none), Ok(()));
+        assert_eq!(allowed("talk", &pad::Bound::parse("vk:0xa2+vk:0xa0 LCTRL+LSHIFT").unwrap(), &none), Ok(()));
+        assert!(allowed("talk", &pad::Bound::parse("vk:0x4f+vk:0x50 O+P").unwrap(), &none).is_err(), "two keys");
+        assert!(allowed("talk", &pad::Bound::parse("9:0x10+9:0x01 PADSOCIAL+PADLSHOULDER").unwrap(), &none).is_err(), "two pad buttons");
+        assert_eq!(allowed("talk", &pad::Bound::parse("9:0x10 PADSOCIAL").unwrap(), &none), Ok(()));
+        // a chord holding its modifier: either way round, refused
+        let with_ctrl = keys(&[("l1", "vk:0xa2 LCTRL")]);
+        assert!(allowed("talk", &ctrl_p, &with_ctrl).is_err());
+        let talking = keys(&[("talk", "vk:0xa2+vk:0x50 LCTRL+P")]);
+        assert!(allowed("l1", &pad::Bound::parse("vk:0xa2 LCTRL").unwrap(), &talking).is_err());
+        assert!(allowed("l1", &pad::Bound::parse("vk:0xa2+vk:0xa0 LCTRL+LSHIFT").unwrap(), &talking).is_err());
+        assert_eq!(allowed("l1", &pad::Bound::parse("vk:0xa0 LSHIFT").unwrap(), &talking), Ok(()));
+        // a chord is no other key's
+        let l1 = keys(&[("l1", "vk:0xa0 LSHIFT")]);
+        assert!(allowed("l2", &pad::Bound::parse("vk:0xa0 LSHIFT").unwrap(), &l1).is_err());
+    }
+
+    #[test]
+    fn a_name_is_kept_clean_short_and_its_own_and_round_trips_the_file() {
+        let mut file = Settings::default();
+        assert_eq!(named(&file, ""), "Main");
+        assert_eq!(named(&file, "l2"), "Three");
+        assert_eq!(named(&file, "quick"), "Quick");
+        rename(&mut file, "name_l2", "  Trading \"| \"house\"\n").unwrap();
+        assert_eq!(named(&Settings::parse(&file.render()), "l2"), "Trading house");
+        rename(&mut file, "name_r1", "A name far too long for a tab").unwrap();
+        assert_eq!(named(&file, "r1"), "A name far too l");
+        assert!(rename(&mut file, "name_main", "trading HOUSE").is_err(), "another's name");
+        assert!(rename(&mut file, "name_l1", "Quick").is_err(), "another's default");
+        assert!(rename(&mut file, "name_say", "Chat").is_err(), "dictation is no conversation");
+        // empty, or the default, gives the default back and leaves nothing in the file
+        rename(&mut file, "name_l2", "").unwrap();
+        rename(&mut file, "name_r1", "Four").unwrap();
+        assert_eq!((file.get("name_l2"), file.get("name_r1")), (None, None));
+        assert_eq!(named(&file, "l2"), "Three");
+    }
+
+    #[test]
+    fn every_conversation_has_a_name_and_the_game_the_same_defaults() {
+        let slots: Vec<&str> = voice::Slot::CONVERSATIONS.iter().map(|slot| slot.key()).collect();
+        assert_eq!(NAMES.iter().map(|(slot, _, _)| *slot).collect::<Vec<_>>(), slots);
+        let lua = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("addon/WowCompanion_Link/Conversations.lua");
+        let lua = std::fs::read_to_string(lua).unwrap();
+        let line = lua.lines().find(|line| line.starts_with("local DEFAULTS")).expect("Conversations.lua's DEFAULTS");
+        for (slot, _, default) in NAMES {
+            let key = if slot.is_empty() { "[\"\"]".to_string() } else { slot.to_string() };
+            assert!(line.contains(&format!("{key} = \"{default}\"")), "{line} lacks {key} = {default:?}");
+        }
+    }
+}
+
+/// `set <key> <value>`: feedback, the speech engine, the mic or a conversation's name.
 pub(crate) fn set(addons: &Path, key: &str, value: &str) {
     let value = value.trim();
     let running = now();
     let result = match key {
+        key if key.starts_with("name_") => {
+            let mut file = Settings::load();
+            rename(&mut file, key, value).and_then(|()| file.save().map_err(|err| format!("The settings file could not be written: {err}"))).map(|_| {
+                println!("  settings page: {key} = {value:?}");
+                send(addons, current());
+            })
+        }
         "feedback" if FEEDBACK.contains(&value) => apply("feedback", value, Some(&running.feedback)),
         "speech" if SPEECH.contains(&value) => {
             if running.engines.iter().any(|each| each == value) {

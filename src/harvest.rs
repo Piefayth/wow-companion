@@ -1,0 +1,90 @@
+//! Harvest's journal (addon/Harvest), copied off the game's save for good. A chunk
+//! in `HarvestDB.chunks` is closed and never changed, so each one not copied yet is
+//! written to `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt` (beside, then
+//! renamed over, and read back to check), its text exactly as the save holds it. The
+//! save is never edited; deleting what is copied (plan.md stage 2) is not built.
+
+use crate::savedvars::Lua;
+use std::{fs, path::Path};
+
+/// Copy the save's chunks not copied yet; gives how many it copied. Cheap otherwise:
+/// called when a save lands.
+pub(crate) fn keep(addons: &Path) -> Result<usize, String> {
+    let Some(save) = crate::context::saved_variables(addons, "Harvest") else { return Ok(0) };
+    let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
+    copy(&save, &Path::new(&base).join("wow-companion").join("harvest"))
+}
+
+/// The chunks of the save at `save` not in `store\<install>` yet, copied there.
+fn copy(save: &Path, store: &Path) -> Result<usize, String> {
+    let text = crate::savedvars::read(save).map_err(|e| e.to_string())?;
+    let Some(db) = crate::savedvars::global(&text, "HarvestDB") else { return Ok(0) };
+    let install = db.text_of("install");
+    if install.is_empty() || !install.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(format!("no install id to file the chunks under ({install})"));
+    }
+    let dir = store.join(&install);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut copied = 0;
+    for (n, chunk) in numbered(db.get("chunks")) {
+        let Lua::Text(chunk) = chunk else { continue };
+        let path = dir.join(format!("{}.txt", n as u64));
+        if path.exists() {
+            continue;
+        }
+        let part = path.with_extension("part");
+        fs::write(&part, chunk).map_err(|e| format!("{}: {e}", part.display()))?;
+        if fs::read_to_string(&part).map_err(|e| e.to_string())? != *chunk {
+            return Err(format!("{}: read back differs", part.display()));
+        }
+        fs::rename(&part, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+/// A table's entries by number: `[n] = value`, and a bare entry (the game writes a
+/// table numbered 1, 2, 3... as a list) by its place among the bare ones.
+fn numbered(table: Option<&Lua>) -> Vec<(f64, &Lua)> {
+    let mut bare = 0.0;
+    let mut out = Vec::new();
+    for (key, value) in table.map(Lua::entries).unwrap_or(&[]) {
+        match key {
+            None => {
+                bare += 1.0;
+                out.push((bare, value));
+            }
+            Some(key) => {
+                if let Some(n) = key.number() {
+                    out.push((n, value));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    /// The real save, when this PC has one: every chunk copied once, byte for byte as
+    /// the save's decoded text, and a second run copies nothing.
+    #[test]
+    fn copies_the_real_save_once() {
+        let Some(addons) = wow_companion_settings::Settings::load().get("addons").map(std::path::PathBuf::from) else { return };
+        let Some(save) = crate::context::saved_variables(&addons, "Harvest") else { return };
+        let tmp = std::env::temp_dir().join(format!("harvest-keep-{}", std::process::id()));
+        let first = super::copy(&save, &tmp);
+        let second = super::copy(&save, &tmp);
+        let db = crate::savedvars::global(&crate::savedvars::read(&save).unwrap(), "HarvestDB").unwrap();
+        let chunks = super::numbered(db.get("chunks"));
+        assert!(!chunks.is_empty());
+        assert_eq!(first, Ok(chunks.len()));
+        assert_eq!(second, Ok(0));
+        let dir = tmp.join(db.text_of("install"));
+        for (n, chunk) in chunks {
+            let n = n as u64;
+            assert_eq!(std::fs::read_to_string(dir.join(format!("{n}.txt"))).unwrap(), chunk.text());
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

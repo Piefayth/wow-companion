@@ -40,6 +40,24 @@ pub(crate) struct Microphone {
     pub(crate) dead: Arc<AtomicBool>,
     /// the device's name, as Windows lists it
     pub(crate) name: String,
+    /// its Windows endpoint ID, which the Bluetooth reconnect names
+    pub(crate) endpoint: Option<String>,
+}
+
+/// The input `wanted` names (a fragment of its name: full device names are long
+/// and awkward to type), else Windows' default input.
+pub(crate) fn find_input(wanted: Option<&str>) -> io::Result<cpal::Device> {
+    let host = cpal::default_host();
+    match wanted {
+        Some(fragment) => {
+            let lowered = fragment.to_ascii_lowercase();
+            host.input_devices()
+                .map_err(|err| io::Error::other(err.to_string()))?
+                .find(|device| device.description().is_ok_and(|described| described.name().to_ascii_lowercase().contains(&lowered)))
+                .ok_or_else(|| io::Error::other(format!("no input device matching {fragment:?}")))
+        }
+        None => host.default_input_device().ok_or_else(|| io::Error::other("no input device")),
+    }
 }
 
 impl Microphone {
@@ -50,26 +68,7 @@ impl Microphone {
     }
 
     pub(crate) fn open_quietly(wanted: Option<&str>, quiet: bool) -> io::Result<Self> {
-        let host = cpal::default_host();
-        let device = match wanted {
-            // match on a fragment: full device names are long and awkward to type
-            Some(fragment) => {
-                let lowered = fragment.to_ascii_lowercase();
-                host.input_devices()
-                    .map_err(|err| io::Error::other(err.to_string()))?
-                    .find(|device| {
-                        device.description().is_ok_and(|described| {
-                            described.name().to_ascii_lowercase().contains(&lowered)
-                        })
-                    })
-                    .ok_or_else(|| {
-                        io::Error::other(format!("no input device matching {fragment:?}"))
-                    })?
-            }
-            None => host
-                .default_input_device()
-                .ok_or_else(|| io::Error::other("no input device"))?,
-        };
+        let device = find_input(wanted)?;
         let config = device
             .default_input_config()
             .map_err(|err| io::Error::other(err.to_string()))?;
@@ -129,7 +128,8 @@ impl Microphone {
         .map_err(|err| io::Error::other(err.to_string()))?;
         stream.play().map_err(|err| io::Error::other(err.to_string()))?;
 
-        Ok(Self { _stream: stream, capture, rate, channels, dead, name })
+        let endpoint = device.id().map(|id| id.id().to_string()).ok();
+        Ok(Self { _stream: stream, capture, rate, channels, dead, name, endpoint })
     }
 
     pub(crate) fn broken(&self) -> bool {

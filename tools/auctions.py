@@ -1,0 +1,556 @@
+"""Blizzard's auction data for the player's Forever houses (docs/proposals/auction-api.md):
+each auction with its own ID and time-left band, fetched outside the game, so an auction
+gone between two snapshots while its band says it still had time left was bought or
+cancelled, never expired.
+
+    python -I tools/auctions.py fetch            each house of the ruleset: a snapshot kept
+                                                 when its content is new, its departures
+                                                 since the one before derived
+    python -I tools/auctions.py tick             the watcher's (src/auctions.rs), every
+                                                 few minutes, game open or not: `fetch` for
+                                                 the houses not fetched for FETCH_EVERY,
+                                                 then the item tooltip's Sales.lua in the
+                                                 game's AddOns
+    python -I tools/auctions.py sold <id|name> ... [--house H] [--hours N]
+                                                 what left early, by price, over the last N
+                                                 hours (default 24)
+    python -I tools/auctions.py status           what is kept, and when each house changed
+    python -I tools/auctions.py last             one line: how long since each house was
+                                                 fetched (doctor's)
+    python -I tools/auctions.py test             one snapshot of the player's house fetched
+                                                 and counted, nothing kept (the setup
+                                                 window's Test)
+
+Settings, in %LOCALAPPDATA%\\wow-companion\\blizzard.toml (this PC only, never the repo;
+the setup window writes it): client_id, client_secret (a client of develop.battle.net),
+region ("us", "eu", "kr" or "tw": the game's Config.wtf `portal`) and ruleset (2 Normal,
+1 PvP, 3 Roleplay, 15 Roleplay PvP: the player's realm's).
+
+market.py reads the kept snapshots as scans (`scans` below), beside the game's own.
+
+Kept under %LOCALAPPDATA%\\wow-companion\\api\\, nothing past 30 days (Blizzard's terms,
+§2.18: "retain data pulled from Blizzard Developer APIs for no longer than 30 days"):
+  fetches-<house>.log     every fetch: the time asked, the content's hash, auctions
+  snap\\<house>\\<t>.tsv.gz   a snapshot (t: the first fetch that returned it), the fetch
+                          before it on its first line; kept while within market.py's
+                          MED_H of the house's newest, the window its tools read scan by
+                          scan (the three Normal houses: about 5.8 MB an hour, 280 MB)
+  left\\<house>\\<day>.tsv   per pair of snapshots, each auction that left: `early` when its
+                          band at the first outlasts the most the pair can span (bought or
+                          cancelled), `late` when it may have run out; `relisted` when a
+                          new auction of the same item, version, size and price appeared
+                          in the same pair (a cancel and repost, or another seller's twin)
+
+How long a pair spans is not given (the API sends no time with a snapshot): a snapshot is
+taken as the house at some moment after the last fetch that returned an older one and at
+or before the first fetch that returned it, so the most a pair spans is from the first's
+previous fetch to the second's first fetch. A fetch more often narrows it.
+"""
+import base64
+import gzip
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+import market  # noqa: E402
+
+BASE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
+DIR = os.path.join(BASE, "api")
+KEEP_DAYS = 30
+FETCH_EVERY = 900
+# each band's least time left, seconds (Blizzard's SHORT < 30 min, MEDIUM 30 min-2 h,
+# LONG 2-12 h, VERY_LONG 12-48 h)
+LEAST = {"SHORT": 0, "MEDIUM": 1800, "LONG": 7200, "VERY_LONG": 43200}
+# each band's number in a scan (Market.lua: 1 short .. 4 very long, one above its key in
+# the scan's bands table, whose least times the game gives as these same four)
+BAND = {"SHORT": 1, "MEDIUM": 2, "LONG": 3, "VERY_LONG": 4}
+FACTIONS = ("Alliance", "Horde", "Neutral")
+# the houses of each ruleset, in FACTIONS' order (the same ids in every region)
+HOUSES = {1: (110, 113, 116), 2: (111, 114, 117), 3: (119, 120, 121), 15: (123, 124, 125)}
+
+
+def settings():
+    """blizzard.toml's four settings, or None until all are set."""
+    path = os.path.join(BASE, "blizzard.toml")
+    try:
+        text = open(path, encoding="utf-8").read()
+    except FileNotFoundError:
+        return None
+    got = dict(re.findall(r'^\s*(\w+)\s*=\s*"?([^"\n]*)"?\s*$', text, re.M))
+    if not all(got.get(key) for key in ("client_id", "client_secret", "region", "ruleset")):
+        return None
+    got["ruleset"] = int(got["ruleset"])
+    return got
+
+
+def houses(cfg):
+    """[(house id, faction)] of the ruleset."""
+    return list(zip(HOUSES[cfg["ruleset"]], FACTIONS))
+
+
+def token(cfg):
+    """A token of this client: one kept for another (the setup window changed it) is not."""
+    path = os.path.join(DIR, "token.json")
+    client = hashlib.sha256(f"{cfg['client_id']}:{cfg['client_secret']}".encode()).hexdigest()
+    try:
+        t = json.load(open(path, encoding="utf-8"))
+        if t["client"] == client and t["expires"] > time.time() + 300:
+            return t["token"]
+    except (OSError, ValueError, KeyError):
+        pass
+    basic = base64.b64encode(f"{cfg['client_id']}:{cfg['client_secret']}".encode()).decode()
+    req = urllib.request.Request("https://oauth.battle.net/token", data=b"grant_type=client_credentials",
+                                 headers={"Authorization": "Basic " + basic,
+                                          "Content-Type": "application/x-www-form-urlencoded"})
+    got = json.load(urllib.request.urlopen(req, timeout=30))
+    os.makedirs(DIR, exist_ok=True)
+    write(path, json.dumps({"client": client, "token": got["access_token"], "expires": time.time() + got.get("expires_in", 3600)}))
+    return got["access_token"]
+
+
+def write(path, text):
+    """Written beside, then renamed over: a reader never sees half."""
+    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(path + ".part", path)
+
+
+def get(cfg, path):
+    q = urllib.parse.urlencode({"namespace": f"dynamic-forever-{cfg['region']}", "locale": "en_US"})
+    req = urllib.request.Request(f"https://{cfg['region']}.api.blizzard.com{path}?{q}",
+                                 headers={"Authorization": "Bearer " + token(cfg), "Accept-Encoding": "gzip"})
+    raw = urllib.request.urlopen(req, timeout=180).read()
+    return json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+
+
+def rows_of(data):
+    """[(id, item, bonuses, units, copper each, band)] from one answer's auctions."""
+    out = []
+    for a in data.get("auctions") or []:
+        item = a.get("item") or {}
+        units = a.get("quantity") or 1
+        each = a.get("unit_price") or round((a.get("buyout") or 0) / units)
+        bonuses = ":".join(str(b) for b in item.get("bonus_lists") or [])
+        out.append((a["id"], item.get("id"), bonuses, units, each, a.get("time_left", "")))
+    return out
+
+
+def snapshot(cfg, house):
+    """Every auction of the house now: its items and its commodities."""
+    path = f"/data/wow/ruleset/{cfg['ruleset']}/auctions/{house}"
+    data = get(cfg, path)
+    rows = rows_of(data)
+    commodities = data.get("commodities")
+    if not isinstance(commodities, list):
+        rows += rows_of(get(cfg, path + "/commodities"))
+    return rows
+
+
+def digest(rows):
+    return hashlib.sha1(",".join(str(r[0]) for r in sorted(rows)).encode()).hexdigest()[:16]
+
+
+def snaps(house):
+    """[(first seen, path)] of the house's kept snapshots, oldest first."""
+    d = os.path.join(DIR, "snap", str(house))
+    if not os.path.isdir(d):
+        return []
+    return sorted((int(n[:-7]), os.path.join(d, n)) for n in os.listdir(d) if n.endswith(".tsv.gz") and n[:-7].isdigit())
+
+
+def load(path):
+    """(the fetch before it, [rows])."""
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        before = int(f.readline().split("\t")[1])
+        rows = []
+        for line in f:
+            i, item, bonuses, units, each, band = line.rstrip("\n").split("\t")
+            rows.append((int(i), int(item), bonuses, int(units), int(each), band))
+    return before, rows
+
+
+def scans(since=0, until=None):
+    """The kept snapshots of the ruleset's houses as market.py's archived scans:
+    [(id, faction, taken, bands, read)], `read()` giving the scan's (items, versions)
+    from the snapshot's file. Id `api:<house>@<first fetch>`, taken that fetch.
+
+    A snapshot is the house at some moment after the fetch before it, so at `taken` each
+    auction has up to that lag less time left than its band says: the bands table holds
+    each band's least time left less the lag (none known for a house's first snapshot,
+    which then proves nothing as the first of a pair). With that, market.py's rule (gone
+    while its band outlasted the gap) is auctions.py's own (`derive`: the band outlasts
+    the most the pair can span). Rows are `count,buyout,band`, buyout the units times
+    their price each; a weapon or armour (an item with bonus lists in it) is also one
+    entry per version, its bonus IDs joined by ":" as the scans' links give them
+    (measured the same, 2026-12-01: 1,596 gear items, the same in both)."""
+    cfg = settings()
+    out = []
+    for house, faction in houses(cfg) if cfg else []:
+        for first, path in snaps(house):
+            if first < since or (until is not None and first > until):
+                continue
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                before = int(f.readline().split("\t")[1])
+            lag = first - before if before else None
+            bands = {BAND[b] - 1: max(0, least - lag) if lag is not None else 0 for b, least in LEAST.items()}
+            out.append((f"api:{house}@{first}", faction, first, bands, lambda path=path: scan_items(load(path)[1])))
+    return out
+
+
+def scan_items(rows):
+    """(items, versions) of market.py's scan shape from a snapshot's rows; equal rows are
+    one tuple (four rows in five repeat another's count, price and band, 2026-12-01)."""
+    items, versions, same = {}, {}, {}
+    gear = {r[1] for r in rows if r[2]}
+    for _, item, bonuses, units, each, band in rows:
+        row = (units, float(units * each), BAND[band])
+        row = same.setdefault(row, row)
+        items.setdefault(item, []).append(row)
+        if item in gear:
+            versions.setdefault((item, bonuses), []).append(row)
+    return items, versions
+
+
+def keep(house, first, before, rows):
+    d = os.path.join(DIR, "snap", str(house))
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, f"{first}.tsv.gz")
+    with gzip.open(path + ".part", "wt", encoding="utf-8", newline="\n") as f:
+        f.write(f"before\t{before}\n")
+        f.writelines("\t".join(str(x) for x in r) + "\n" for r in rows)
+    os.replace(path + ".part", path)
+
+
+def derive(a_rows, b_rows, span):
+    """Each auction of a not in b: (kind, relisted, row). Early when its band's least time
+    left at a outlasts `span`, the most the pair can cover."""
+    b_ids = {r[0] for r in b_rows}
+    a_ids = {r[0] for r in a_rows}
+    fresh = Counter((r[1], r[2], r[3], r[4]) for r in b_rows if r[0] not in a_ids)
+    out = []
+    for r in a_rows:
+        if r[0] in b_ids:
+            continue
+        kind = "early" if span is not None and LEAST.get(r[5], 0) > span else "late"
+        key = (r[1], r[2], r[3], r[4])
+        relisted = fresh[key] > 0
+        if relisted:
+            fresh[key] -= 1
+        out.append((kind, relisted, r))
+    return out
+
+
+def record(house, a_first, b_first, span, left):
+    day = time.strftime("%Y-%m-%d", time.localtime(b_first))
+    d = os.path.join(DIR, "left", str(house))
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, day + ".tsv"), "a", encoding="utf-8", newline="\n") as f:
+        f.writelines(f"{a_first}\t{b_first}\t{span}\t{kind}\t{int(relisted)}\t" + "\t".join(str(x) for x in r) + "\n"
+                     for kind, relisted, r in left)
+
+
+def fetched(house):
+    """[(time asked, hash, auctions)] of every fetch of the house kept."""
+    try:
+        lines = open(os.path.join(DIR, f"fetches-{house}.log"), encoding="utf-8").read().split("\n")
+    except FileNotFoundError:
+        return []
+    return [(int(t), h, int(n)) for t, h, n in (l.split("\t") for l in lines if l)]
+
+
+def fetch_house(cfg, house):
+    asked = int(time.time())
+    rows = snapshot(cfg, house)
+    h = digest(rows)
+    history = fetched(house)
+    with open(os.path.join(DIR, f"fetches-{house}.log"), "a", encoding="utf-8", newline="\n") as f:
+        f.write(f"{asked}\t{h}\t{len(rows)}\n")
+    if history and history[-1][1] == h:
+        return f"{house}: unchanged since {time.strftime('%H:%M', time.localtime(history[-1][0]))}"
+    before = history[-1][0] if history else 0
+    kept = snaps(house)
+    keep(house, asked, before, rows)
+    if not kept:
+        return f"{house}: first snapshot, {len(rows)} auctions"
+    a_first, a_path = kept[-1]
+    a_before, a_rows = load(a_path)
+    # every new content is kept, so a is the content just before this one: a's moment is
+    # after a_before and b's at or before `asked`, so the pair spans at most asked -
+    # a_before; unknown when a was the first snapshot (no fetch before it)
+    span = asked - a_before if a_before else None
+    left = derive(a_rows, rows, span)
+    record(house, a_first, asked, span, left)
+    early = sum(1 for k, _, _ in left if k == "early")
+    return (f"{house}: {len(rows)} auctions; since {time.strftime('%H:%M', time.localtime(a_first))} "
+            f"(at most {span / 3600:.1f} h): {len(left)} left, {early} early" if span else
+            f"{house}: {len(rows)} auctions; {len(left)} left since the last, the span unknown")
+
+
+def prune():
+    now = time.time()
+    for house in os.listdir(os.path.join(DIR, "snap")) if os.path.isdir(os.path.join(DIR, "snap")) else []:
+        kept = snaps(int(house))
+        for first, path in kept:
+            if kept[-1][0] - first > market.MED_H * 3600 or now - first > KEEP_DAYS * 86400:
+                os.remove(path)
+    left = os.path.join(DIR, "left")
+    for house in os.listdir(left) if os.path.isdir(left) else []:
+        for name in os.listdir(os.path.join(left, house)):
+            day = time.mktime(time.strptime(name[:10], "%Y-%m-%d"))
+            if now - day > (KEEP_DAYS - 1) * 86400:
+                os.remove(os.path.join(left, house, name))
+    for name in os.listdir(DIR):
+        if name.startswith("fetches-") and name.endswith(".log"):
+            path = os.path.join(DIR, name)
+            lines = [l for l in open(path, encoding="utf-8").read().split("\n") if l and now - int(l.split("\t")[0]) <= KEEP_DAYS * 86400]
+            write(path, "".join(l + "\n" for l in lines))
+
+
+def fetch():
+    cfg = settings()
+    if not cfg:
+        print("no client in %s: client_id and client_secret" % os.path.join(BASE, "blizzard.toml"))
+        return 1
+    os.makedirs(DIR, exist_ok=True)
+    failed = 0
+    for house, faction in houses(cfg):
+        try:
+            print(f"{faction} " + fetch_house(cfg, house))
+        except Exception as e:  # one house failing never stops the others
+            print(f"{faction} {house}: {type(e).__name__}: {e}")
+            failed += 1
+    prune()
+    return 1 if failed else 0
+
+
+def bought(house, hours=24, now=None):
+    """({item: (units, median copper each)}, hours covered): the auctions of the house gone
+    early and not relisted at once over the last `hours`, and how many of those hours lie
+    in snapshot pairs whose span is known (only those can prove anything). Gear's versions
+    are one item here."""
+    now = now or time.time()
+    since = now - hours * 3600
+    rows = departures(house, since)
+    pairs = {(a, b) for a, b, span, *_ in rows if span is not None}
+    covered = sum(min(b, now) - max(a, since) for a, b in pairs) / 3600
+    prices = defaultdict(list)
+    for _, _, _, kind, relisted, r in rows:
+        if kind == "early" and not relisted:
+            prices[r[1]] += [r[4]] * r[3]
+    out = {}
+    for item, each in prices.items():
+        each.sort()
+        out[item] = (len(each), each[len(each) // 2])
+    return out, covered
+
+
+def sales_lua(cfg, now=None):
+    """WowCompanion_Market\\Sales.lua in the game's AddOns: per item, per house of the
+    ruleset, the units gone early and not relisted over the last day, and their median
+    price, for the item tooltip (Market's Tips.lua). The game reads it at a reload."""
+    now = now or time.time()
+    folder = game.addons()
+    if not folder or not os.path.isdir(os.path.join(folder, "WowCompanion_Market")):
+        return None
+    out = ["-- written by tools/auctions.py from Blizzard's auction data; never edited by hand",
+           f"WowCompanionMarketSales = {{ at = {int(now)}, houses = {{ " +
+           ", ".join(f'"{f}"' for _, f in houses(cfg)) + " }, items = {"]
+    per = defaultdict(dict)
+    covered = []
+    for house, faction in houses(cfg):
+        got, hours = bought(house, 24, now)
+        covered.append(hours)
+        for item, cell in got.items():
+            per[item][faction] = cell
+    for item in sorted(per):
+        cells = ", ".join(f'{f} = "{n},{p}"' for f, (n, p) in sorted(per[item].items()))
+        out.append(f"[{item}] = {{ {cells} }},")
+    out.append("}, hours = { " + ", ".join(f"{h:.1f}" for h in covered) + " } }")
+    path = os.path.join(folder, "WowCompanion_Market", "Sales.lua")
+    write(path, "\n".join(out) + "\n")
+    return path, len(per)
+
+
+def tick():
+    """The watcher's call every few minutes: fetch the houses when due, then the
+    tooltip's file. One at a time (a tick outlives a watcher that quits mid-fetch)."""
+    cfg = settings()
+    if not cfg:
+        return 0
+    os.makedirs(DIR, exist_ok=True)
+    lock = os.path.join(DIR, "tick.lock")
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        if time.time() - os.path.getmtime(lock) < 1800:
+            return 0
+        os.remove(lock)
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    try:
+        os.close(fd)
+        due = [h for h, _ in houses(cfg) if not fetched(h) or time.time() - fetched(h)[-1][0] >= FETCH_EVERY - 30]
+        if not due:
+            return 0
+        failed = 0
+        for house, faction in houses(cfg):
+            if house in due:
+                try:
+                    print(f"{faction} " + fetch_house(cfg, house))
+                except Exception as e:
+                    print(f"{faction} {house}: {type(e).__name__}: {e}")
+                    failed += 1
+        prune()
+        made = sales_lua(cfg)
+        if made:
+            print(f"tooltips: {made[1]} items in {made[0]}")
+        return 1 if failed else 0
+    finally:
+        os.remove(lock)
+
+
+def departures(house, since):
+    """[(a, b, span, kind, relisted, row)] recorded for the house since `since`."""
+    d = os.path.join(DIR, "left", str(house))
+    out = []
+    for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        for line in open(os.path.join(d, name), encoding="utf-8"):
+            f = line.rstrip("\n").split("\t")
+            if int(f[1]) < since:
+                continue
+            out.append((int(f[0]), int(f[1]), None if f[2] == "None" else int(f[2]), f[3], f[4] == "1",
+                        (int(f[5]), int(f[6]), f[7], int(f[8]), int(f[9]), f[10])))
+    return out
+
+
+def house_of(name):
+    """The house id of a faction's house in the ruleset set, None with none set."""
+    cfg = settings()
+    return dict((f.lower(), h) for h, f in houses(cfg)).get(name.lower()) if cfg else None
+
+
+def sold(wanted, house=None, hours=24):
+    house = house or game.house()
+    names = market.item_names()
+    by_name = {v.lower(): k for k, v in names.items()}
+    hid = house_of(house)
+    since = time.time() - hours * 3600
+    rows = departures(hid, since)
+    pairs = sorted({(a, b, span) for a, b, span, *_ in rows})
+    covered = sum(min(b, time.time()) - max(a, since) for a, b, _ in pairs) / 3600
+    print(f"{house} ({hid}): {len(pairs)} snapshot pairs in the last {hours} h, covering {covered:.1f} h; "
+          f"early = gone while its band still had time left (bought or cancelled), late = may have run out")
+    for w in wanted:
+        item = int(w) if w.isdigit() else by_name.get(w.lower())
+        if item is None:
+            print(f"== {w}: no item by that name")
+            continue
+        mine = [x for x in rows if x[5][1] == item]
+        print(f"== {names.get(item, item)} ({item})")
+        if not mine:
+            print("   nothing left")
+            continue
+        for kind in ("early", "late"):
+            k = [x for x in mine if x[3] == kind]
+            if not k:
+                continue
+            units = sum(x[5][3] for x in k)
+            relisted = sum(x[5][3] for x in k if x[4])
+            by_price = Counter()
+            for x in k:
+                by_price[x[5][4]] += x[5][3]
+            print(f"   {kind}: {units} units in {len(k)} auctions ({relisted} of them relisted at once); "
+                  f"copper each x units: " + ", ".join(f"{p} x{n}" for p, n in sorted(by_price.items())[:12]))
+
+
+def status():
+    cfg = settings()
+    if not cfg:
+        print("client: none (the setup window's Auction data)")
+        return
+    print(f"client: set; region {cfg['region']}, ruleset {cfg['ruleset']}")
+    for house, faction in houses(cfg):
+        f = fetched(house)
+        changes = [t for (t, h, _), prev in zip(f, [None] + f[:-1]) if not prev or prev[1] != h]
+        kept = snaps(house)
+        print(f"{faction} {house}: {len(f)} fetches, {len(changes)} with new content, last "
+              f"{time.strftime('%m-%d %H:%M', time.localtime(f[-1][0])) if f else 'never'}; {len(kept)} snapshots kept")
+        if len(changes) > 1:
+            gaps = [(b - a) / 60 for a, b in zip(changes, changes[1:])]
+            print("   minutes between new content: " + " ".join(f"{g:.0f}" for g in gaps[-12:]))
+            print("   new content first seen at minute: " + " ".join(time.strftime("%M", time.localtime(t)) for t in changes[-12:]))
+
+
+def last():
+    cfg = settings()
+    if not cfg:
+        print("no client set (the setup window's Auction data)")
+        return
+    ages = []
+    for house, faction in houses(cfg):
+        f = fetched(house)
+        ages.append(f"{faction} {(time.time() - f[-1][0]) / 60:.0f} min ago" if f else f"{faction} never")
+    print(", ".join(ages))
+
+
+def test():
+    """The setup window's Test: one snapshot of the house of the faction played (the
+    neutral one before the game's first export names it), counted and not kept."""
+    import urllib.error
+    cfg = settings()
+    if not cfg:
+        print(f"Not set: {os.path.join(BASE, 'blizzard.toml')} needs the client ID and secret, the region and the ruleset.")
+        return 1
+    played = game.faction()
+    house, faction = next((h, f) for h, f in houses(cfg) if f == (played or "Neutral"))
+    try:
+        rows = snapshot(cfg, house)
+    except urllib.error.HTTPError as e:
+        if e.url.startswith("https://oauth."):
+            print(f"Blizzard refused the client ID and secret ({e.code}): check them at develop.battle.net.")
+        elif e.code == 404:
+            print(f"Blizzard has no house {house} for region {cfg['region']} and ruleset {cfg['ruleset']} (404).")
+        else:
+            print(f"Blizzard answered {e.code} {e.reason}.")
+        return 1
+    except (urllib.error.URLError, OSError) as e:
+        print(f"Could not reach Blizzard: {getattr(e, 'reason', e)}.")
+        return 1
+    print(f"Works: the {faction} house ({house}) of ruleset {cfg['ruleset']} in {cfg['region'].upper()} has "
+          f"{len(rows):,} auctions of {len({r[1] for r in rows}):,} items, {sum(r[3] for r in rows):,} units."
+          + ("" if played else " (The game has not said your faction yet, so this was the neutral house.)"))
+    return 0
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args[:1] == ["fetch"]:
+        sys.exit(fetch())
+    elif args[:1] == ["test"]:
+        sys.exit(test())
+    elif args[:1] == ["tick"]:
+        sys.exit(tick())
+    elif args[:1] == ["status"]:
+        status()
+    elif args[:1] == ["last"]:
+        last()
+    elif args[:1] == ["sold"] and len(args) > 1:
+        rest, house, hours = args[1:], None, 24
+        if "--house" in rest:
+            i = rest.index("--house")
+            house = rest[i + 1]
+            del rest[i:i + 2]
+        if "--hours" in rest:
+            i = rest.index("--hours")
+            hours = float(rest[i + 1])
+            del rest[i:i + 2]
+        sold(rest, house, hours)
+    else:
+        print(__doc__)

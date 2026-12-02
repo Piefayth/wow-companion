@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: Simple Controller: Keyboard
+## Notes: A keyboard for the controller over any text box: bind it in Keybindings > Simple Controller, then press it with a box focused.
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+## Category: Simple Controller
+## Dependencies: SimpleController
+## SavedVariables: SimpleControllerKeyboardDB
+
+Boxes.lua
+Style.lua
+ChatLinks.lua
+People.lua
+Phrases.lua
+Words.lua
+Links.lua
+Keyboard.lua
+ChatSend.lua

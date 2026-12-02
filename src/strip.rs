@@ -8,12 +8,15 @@
 //! the bytes and the sum of the running sums (both mod 2^24); then 3 bytes a cell,
 //! zero padded. Every cell is a colour (r, g, b) read at its centre.
 //!
-//! Used for: the game's commands (`serve`: Stop, cancel, send now, drawn as
-//! "WCCMD ..." strips), asks from other processes (`serve_asks`: an agent's
-//! `strip --chat`, a developer's `strip --send <lua>`, put through this
-//! companion's channel), and the agents' detached readers (`strip --watch`).
-//! Every read names a fresh id its strip opens with (`WCREQ <id>`, a newline,
-//! then the text), and takes no other strip.
+//! The companion is the one reader (`serve`): the game shows one strip at a
+//! time and queues the rest, and each strip with a key stays until the companion
+//! answers `read` with it. Its strips: the game's commands (a cancel, a menu
+//! pick, a setting, a typed request, drawn as "WCCMD <nonce> ..."), handed on as
+//! read; and reads, each opening
+//! with a fresh id (`WCREQ <id>`, a newline, then the text), filed by that id for
+//! whoever waits on it (`watch`): an ask from another process (`serve_asks`: an
+//! agent's `strip --chat`, a developer's `strip --send <lua>`, put through this
+//! companion's channel), or an agent's detached reader (`strip --watch`).
 
 use super::*;
 
@@ -113,20 +116,54 @@ pub(crate) fn read() -> Result<Vec<u8>, String> {
     Err(why)
 }
 
-fn is_command(payload: &[u8]) -> bool {
-    payload.starts_with(b"WCCMD ")
-}
-
-/// What a read's strip opens with. Every read names a fresh id and takes only
-/// the strip that opens with it: a strip stays up for seconds, and the one an
-/// earlier read drew is otherwise taken for this one.
+/// What a read's strip opens with: `WCREQ <id>`, a newline, then its text.
 fn request_prefix(id: &str) -> String {
     format!("WCREQ {id}\n")
 }
 
-/// The read's text, if `payload` is the strip drawn for read `id`.
-fn answer_for<'a>(payload: &'a [u8], id: &str) -> Option<&'a [u8]> {
-    payload.strip_prefix(request_prefix(id).as_bytes())
+/// The id and text of a read's strip, if `payload` is one.
+fn read_in(payload: &[u8]) -> Option<(&str, &[u8])> {
+    let rest = payload.strip_prefix(b"WCREQ ")?;
+    let end = rest.iter().position(|&byte| byte == b'\n')?;
+    Some((std::str::from_utf8(&rest[..end]).ok()?, &rest[end + 1..]))
+}
+
+/// A command strip's nonce, the key it is answered `read` with.
+fn command_nonce(payload: &[u8]) -> Option<&str> {
+    std::str::from_utf8(payload.strip_prefix(b"WCCMD ")?).ok()?.split_whitespace().next()
+}
+
+/// Where the companion files each read's text as `<id>`, for whoever waits on it.
+fn reads_dir() -> io::Result<PathBuf> {
+    let dir = crate::restart::companion_dir()?.join("strip-reads");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// An id names a file: one word of letters, digits, `_`, `-` and `.`.
+fn fileable(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with('.') && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
+}
+
+/// How long a read's text waits to be taken: a detached reader is started before
+/// the answer that sends its Lua, so one never started leaves its file behind.
+const READ_KEPT: Duration = Duration::from_secs(3600);
+
+/// File read `id`'s text (written beside and renamed, so a reader never sees half
+/// of it), and drop texts nobody took within READ_KEPT.
+fn file_read(id: &str, text: &[u8]) -> io::Result<()> {
+    if !fileable(id) {
+        return Err(io::Error::other(format!("a read's id that cannot name a file: {id:?}")));
+    }
+    let dir = reads_dir()?;
+    for entry in fs::read_dir(&dir)?.flatten() {
+        if entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().unwrap_or_default() > READ_KEPT) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let part = dir.join(format!("{id}.part"));
+    fs::write(&part, text)?;
+    fs::rename(&part, dir.join(id))
 }
 
 /// `lua`, with `WowCompanion_Strip` bound to a stand-in whose Send opens every
@@ -143,45 +180,31 @@ fn tagged(lua: &str, id: &str) -> String {
     )
 }
 
-/// Why a strip on screen is not read `id`'s.
-fn not_ours(payload: &[u8]) -> &'static str {
-    if is_command(payload) {
-        "only a command strip showed"
-    } else if payload.starts_with(b"WCREQ ") {
-        "only another read's strip showed"
-    } else {
-        "only a strip without a read's id showed (the Lua must call WowCompanion_Strip.Send by that name, not through another reference to it)"
-    }
-}
-
-/// Watch the corner for up to `seconds` for read `id`'s strip, and give its text:
-/// a look at the bottom row (1024x4) each second until the magic shows, then one
-/// capture as tall as a strip can be.
+/// Wait up to `seconds` for read `id`'s text, as the running companion files it.
 pub(crate) fn watch(id: &str, seconds: f64) -> Result<Vec<u8>, String> {
+    let file = reads_dir().map_err(|err| err.to_string())?.join(id);
     let end = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
-    let mut why = String::from("nothing seen");
-    while Instant::now() < end {
-        match capture(CELL) {
-            Ok(look) if look.magic_shows() => match capture(FULL_HEIGHT).map_err(|err| err.to_string()).and_then(|shot| decode(&shot)) {
-                Ok(payload) => match answer_for(&payload, id) {
-                    Some(text) => return Ok(text.to_vec()),
-                    None => why = not_ours(&payload).into(),
-                },
-                Err(err) => why = err,
-            },
-            Ok(_) => why = "nothing seen".into(),
-            Err(err) => why = err.to_string(),
+    loop {
+        if let Ok(text) = fs::read(&file) {
+            let _ = fs::remove_file(&file);
+            return Ok(text);
         }
-        thread::sleep(Duration::from_secs(1));
+        if Instant::now() >= end {
+            return Err("nothing arrived".into());
+        }
+        thread::sleep(Duration::from_millis(100));
     }
-    Err(why)
 }
 
 /// Watch for read `id`, then write its text (or "STRIP FAILED: why") to `out`;
 /// with `then` (main, l1, l2, r1, r2, quick) that conversation is asked to carry
 /// on once the result is in: the agent reminds itself.
 pub(crate) fn watch_to_file(id: &str, seconds: f64, out: &Path, then: Option<&str>) -> io::Result<bool> {
-    let result = watch(id, seconds);
+    let result = if crate::lifecycle::running() {
+        watch(id, seconds)
+    } else {
+        Err("the companion is not running, and it is what reads the strip".into())
+    };
     match &result {
         Ok(payload) => fs::write(out, payload)?,
         Err(why) => fs::write(out, format!("STRIP FAILED: {why}"))?,
@@ -195,11 +218,11 @@ pub(crate) fn watch_to_file(id: &str, seconds: f64, out: &Path, then: Option<&st
 /// A typed request into `slot`'s conversation (`tell`).
 fn follow_up(slot: &str, out: &Path, arrived: bool) -> io::Result<()> {
     let text = format!(
-        "(automatic: the data strip you started has {}, in {}. Read it and finish what was asked; the player has not said anything new.)",
+        "the data strip you started has {}, in {}. Read it and finish what was asked.",
         if arrived { "arrived" } else { "failed" },
         out.display()
     );
-    crate::requests::tell(slot, &text)
+    crate::requests::tell(crate::agent::Sender::Companion, slot, &text)
 }
 
 /// The Lua that has the game draw its recent chat and the profession links it
@@ -225,7 +248,7 @@ fn asks_dir() -> io::Result<PathBuf> {
 /// companion gives each agent `WOW_COMPANION_SLOT`), so what the game says about
 /// the run lands in that conversation, not the one in view.
 fn ask(lua: &str, seconds: f64) -> io::Result<Vec<u8>> {
-    if !crate::lifecycle::running() {
+    if !crate::lifecycle::serves_here() {
         return Err(io::Error::other("the companion is not running: nothing can reach the game"));
     }
     let dir = asks_dir()?;
@@ -317,17 +340,19 @@ fn serve_one(addons: &Path, slot: &str, lua: &str, seconds: f64) -> Result<Vec<u
     channel::send(addons, &msg.text("code", &tagged(lua, &id)))
         .map_err(|err| format!("the Lua could not be sent: {err}"))?;
     watch(&id, seconds).map_err(|why| {
-        format!("no strip in {seconds:.0} s ({why}); the game runs Lua from the companion out of combat only, and the code must call WowCompanion_Strip.Send")
+        format!("no strip in {seconds:.0} s ({why}): the code must call WowCompanion_Strip.Send by that name (a Lua error, or a fight it waits out, is said at once)")
     })
 }
 
-/// For the running companion: watch the corner for command strips ("WCCMD ...",
-/// drawn when the player presses Stop, cancel or send now in the window) and hand
-/// each new one to `command`, newlines made spaces. Never returns. A look at the
-/// bottom row ten times a second, so a press waits about 50 ms: with the game kept
-/// composited (composited.rs) a look switches nothing and is one small copy; a
-/// full read only when that row changes.
-pub(crate) fn serve(mut command: impl FnMut(String)) -> ! {
+/// For the running companion, the one reader of the corner: each new strip with
+/// a key is answered `read` with it through `ack` (the game then draws the next),
+/// a read's text is filed by its id (`watch`), and a command strip ("WCCMD ...",
+/// drawn for a cancel, a menu pick, a setting or a typed request) goes to
+/// `command`, newlines made spaces. Never returns. A look at the bottom row ten
+/// times a second, so a strip waits about 50 ms: with the game kept composited
+/// (composited.rs) a look switches nothing and is one small copy; a full read
+/// only when that row changes.
+pub(crate) fn serve(mut ack: impl FnMut(&str), mut command: impl FnMut(String)) -> ! {
     let mut seen: Option<Vec<u8>> = None;
     let mut last_row: Option<Vec<u8>> = None;
     loop {
@@ -337,8 +362,16 @@ pub(crate) fn serve(mut command: impl FnMut(String)) -> ! {
                 if last_row.as_ref() != Some(&row) {
                     if let Ok(payload) = capture(FULL_HEIGHT).map_err(|err| err.to_string()).and_then(|shot| decode(&shot)) {
                         last_row = Some(row);
-                        if is_command(&payload) && seen.as_ref() != Some(&payload) {
-                            command(String::from_utf8_lossy(&payload).replace('\n', " "));
+                        if seen.as_ref() != Some(&payload) {
+                            if let Some((id, text)) = read_in(&payload) {
+                                if let Err(err) = file_read(id, text) {
+                                    eprintln!("  strip read {id}: {err}");
+                                }
+                                ack(id);
+                            } else if let Some(nonce) = command_nonce(&payload) {
+                                ack(nonce);
+                                command(String::from_utf8_lossy(&payload).replace('\n', " "));
+                            }
                             seen = Some(payload);
                         }
                     }
@@ -366,6 +399,10 @@ fn print(payload: &[u8]) -> io::Result<()> {
 /// the agents' detached reader (src/agent.rs, "Reading the game live"), for the
 /// strip the agent's own `lua` step draws opening with `WCREQ <id>` and a newline.
 pub(crate) fn command(args: &[String]) -> io::Result<()> {
+    // a replay (tools/replay.py) is an earlier moment: the game now is not it
+    if std::env::var_os("WC_MARKET_AS_OF").is_some() {
+        return Err(io::Error::other("strip: a replay is an earlier moment, not the game now; its fund is tools/paper.py"));
+    }
     match args {
         [] => match read() {
             Ok(payload) => print(&payload),
@@ -494,22 +531,20 @@ mod tests {
     }
 
     #[test]
-    fn a_read_takes_only_the_strip_opening_with_its_own_id() {
+    fn a_strip_names_the_read_or_command_it_answers() {
         let drawn_for = |text: &[u8]| decode(&drawn(text, FULL_HEIGHT, [0, 0, 0])).unwrap();
-        let ours = drawn_for(b"WCREQ 1794383554457\n[General] hi\n[Trade] wts");
-        assert_eq!(answer_for(&ours, "1794383554457"), Some(&b"[General] hi\n[Trade] wts"[..]));
-        // the strip an earlier read left up, and ids one is a prefix of
-        let earlier = drawn_for(b"WCREQ 1794383554456\nolder text");
-        assert_eq!(answer_for(&earlier, "1794383554457"), None);
-        assert_eq!(answer_for(&ours, "179438355445"), None);
-        assert_eq!(answer_for(&ours, "17943835544570"), None);
-        // an empty answer is still this read's
-        assert_eq!(answer_for(b"WCREQ 9\n", "9"), Some(&b""[..]));
-        assert_eq!(answer_for(b"WCREQ 9", "9"), None);
-        // what showed instead is said
-        assert_eq!(not_ours(b"WCCMD 42 stop l1"), "only a command strip showed");
-        assert_eq!(not_ours(&earlier), "only another read's strip showed");
-        assert!(not_ours(b"text drawn without an id").starts_with("only a strip without a read's id"));
+        let read = drawn_for(b"WCREQ 1794383554457\n[General] hi\n[Trade] wts");
+        assert_eq!(read_in(&read), Some(("1794383554457", &b"[General] hi\n[Trade] wts"[..])));
+        // an agent's own id, and an empty answer, are reads too
+        assert_eq!(read_in(b"WCREQ frostsabre1\n"), Some(("frostsabre1", &b""[..])));
+        assert_eq!(read_in(b"WCREQ 9"), None);
+        assert_eq!(read_in(b"[General] hi"), None);
+        assert_eq!(command_nonce(b"WCCMD 17943 stop l1"), Some("17943"));
+        assert_eq!(command_nonce(b"WCCMDX"), None);
+        assert_eq!(command_nonce(b"WCREQ 9\nx"), None);
+        // the id names its file, and only a plain word can
+        assert!(fileable("frostsabre1") && fileable("1794383554457") && fileable("buzz-spots_2.v1"));
+        assert!(!fileable("") && !fileable("..") && !fileable("a/b") && !fileable("a\\b") && !fileable("a b"));
     }
 
     #[test]
@@ -525,12 +560,5 @@ mod tests {
         assert!(before.ends_with("return (function(...)") && after == "end)()", "its results come back");
         assert!(!wrapped.contains(".Send ="), "no Send is ever replaced");
         assert!(!wrapped.contains("WCREQ 42\n"), "the newline is a Lua escape, not a line break in a string");
-    }
-
-    #[test]
-    fn commands_are_told_apart() {
-        assert!(is_command(b"WCCMD 42 hear l1 1794361011767"));
-        assert!(!is_command(b"WCCMDX"));
-        assert!(!is_command(b"[General] hi"));
     }
 }

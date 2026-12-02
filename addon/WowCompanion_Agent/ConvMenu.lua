@@ -1,14 +1,13 @@
--- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show), opened by
--- triangle: on a chat link (Transcript.lua) and on a conversation in the
--- window's list, beside that row (the player, 2026-11-12): Clear chat (its lines out of the window; the agent remembers
--- them), Compact (a /compact request in that conversation: the companion's
--- `compact` command) and Start over (the agent forgets the conversation: the
--- companion's `fresh` command, src/requests.rs). Stop has its own keys.
---
--- Jobs.lua binds triangle to WCConvMore while the cursor is on a row and
--- leaves the pad to the menu while it is open (WC.ConvMenu.Open()).
+-- WowCompanion_Agent: the window's menu (WC.ConvMenu.Show). Triangle on the Chat
+-- tab (Jobs.lua binds it) opens it for the conversation in view: Send queued
+-- now when there is one, the links in view, Clear chat (its lines out of the
+-- window; the agent remembers them), Rename (Rename.lua), Compact (a /compact request: the
+-- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
+-- conversation: the companion's `fresh` command, src/requests.rs). While it is
+-- open it has the pad (WC.ConvMenu.Open()). With the keyboard and mouse it has
+-- no legend: a click picks a row, Close (the last row) or a right click closes it.
 
--- A drawer of the window (the player, 2026-11-12/13): it slides out of the
+-- A drawer of the window: it slides out of the
 -- window's right side, level with its row, and has its own rim on its three
 -- outer sides, the window rim's own profile (tools/make_frame_art.py,
 -- drawer(), Drawer-*): its top and bottom rims bend up and down into the
@@ -16,8 +15,8 @@
 -- joints' pieces reach past the drawer, hold the window's rim beside them
 -- and lie over it. Inside, the window's body slate, the options as compact
 -- rows of the list's names (no dividers; the one under the cursor on the
--- replies' slate, its name lit), and under a rule of the title rule's make,
--- a band of its own for what cross and circle do.
+-- replies' slate, its name lit), and, with the controller, under a rule of the
+-- title rule's make, a band of its own for what cross and circle do.
 local W, ROW, FOOT, PAD = 160, 24, 24, 6
 local RIM, RULE = 6, 3 -- the window's rim (Window.lua), the rule's width
 local JOIN = 18 -- a joint's reach past the window's rim, out and up: RIM + JOIN at the edges' texel density (make_frame_art.py's)
@@ -68,8 +67,6 @@ local ruleRight = piece("RightRule")
 ruleRight:SetSize(RIM, RULE)
 ruleRight:SetPoint("BOTTOMRIGHT", 0, RIM + FOOT - RULE)
 local right, rightLow = piece("RightEdge"), piece("RightEdge")
-right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT")
-right:SetPoint("BOTTOMRIGHT", ruleRight, "TOPRIGHT")
 rightLow:SetPoint("TOPLEFT", ruleRight, "BOTTOMLEFT")
 rightLow:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT")
 local rule, band = piece("Rule"), piece("Band", "BACKGROUND", 1)
@@ -79,23 +76,23 @@ band:SetPoint("TOPLEFT", rule, "BOTTOMLEFT")
 band:SetPoint("BOTTOMRIGHT", -RIM, RIM)
 local body = menu:CreateTexture(nil, "BACKGROUND")
 WC.Style.Stone(body, "you", 0.72)
-body:SetPoint("TOPLEFT", RIM, -1) -- under the top rim: the elbow's inner edge rises
-body:SetPoint("BOTTOMRIGHT", rule, "TOPRIGHT")
 local lit = menu:CreateTexture(nil, "BACKGROUND", nil, 2)
 WC.Style.Stone(lit, "claude")
 local legend = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 legend:SetPoint("RIGHT", menu, "BOTTOMRIGHT", -RIM - PAD - 2, RIM + (FOOT - RULE) / 2)
-legend:SetText(WowCompanion_Glyph("PAD1") .. " Select    " .. WowCompanion_Glyph("PAD2") .. " Back")
+-- the legend's band under its rule, with the controller only; its height
+local function foot(on)
+	for _, t in ipairs({ ruleRight, rightLow, rule, band, legend }) do t:SetShown(on) end
+	right:ClearAllPoints()
+	right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT")
+	right:SetPoint("BOTTOMRIGHT", on and ruleRight or br, "TOPRIGHT")
+	body:ClearAllPoints()
+	body:SetPoint("TOPLEFT", RIM, -1) -- under the top rim: the elbow's inner edge rises
+	if on then body:SetPoint("BOTTOMRIGHT", rule, "TOPRIGHT") else body:SetPoint("BOTTOMRIGHT", -RIM, RIM) end
+	return on and FOOT or 0
+end
 menu.rows = {}
 local keys = CreateFrame("Frame", "WCConvMenuKeys", UIParent)
-
--- the conversation whose row has the cursor now, or nil
-local function rowUnderCursor()
-	local frame = WC.Companion.built()
-	for key, b in pairs(frame and frame.convButtons or {}) do
-		if b:IsVisible() and b:IsHighlightLocked() then return key, b end
-	end
-end
 
 local function close()
 	menu:Hide()
@@ -130,10 +127,36 @@ plainButton("WCConvMenuPick", function()
 end)
 plainButton("WCConvMenuBack", close)
 
+-- a row under the mouse is the one chosen; a click picks it, a right click
+-- closes. Taken by the mouse only with the keyboard and mouse: the pointer the
+-- controller hides would choose the row it rests on.
+menu.hits = {}
+-- made as a list first needs it, in a fight too: WC.ChildFrame
+local function hit(i)
+	local b = WC.ChildFrame("Button", menu, true)
+	menu.hits[i] = b
+	b:SetAllPoints(menu.rows[i])
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b:SetScript("OnEnter", function()
+		menu.sel = i
+		paint()
+	end)
+	b:SetScript("OnClick", function(_, button)
+		if button == "RightButton" then return close() end
+		menu.sel = i
+		_G.WCConvMenuPick:Click()
+	end)
+end
+
 -- list: { { name, fn }, ... }; the drawer level with `row`, the pad its own
 -- until a pick or back
 local function show(list, row)
 	if InCombatLockdown() then return end
+	local mouse = WC.Mouse()
+	if mouse then
+		list = { unpack(list) }
+		list[#list + 1] = { "Close", function() end }
+	end
 	menu.list = list
 	menu.sel = 1
 	for i = #menu.rows + 1, #menu.list do
@@ -143,10 +166,21 @@ local function show(list, row)
 		text:SetPoint("TOPRIGHT", -RIM - PAD, -RIM - PAD - (i - 1) * ROW)
 		text:SetJustifyH("LEFT")
 		menu.rows[i] = text
+		hit(i)
 	end
+	for i, b in ipairs(menu.hits) do
+		b:SetShown(i <= #menu.list)
+		b:EnableMouse(mouse)
+	end
+	local footH = foot(not mouse)
+	legend:SetText(WowCompanion_Glyph("PAD1") .. " Select    " .. WowCompanion_Glyph("PAD2") .. " Back")
 	local window = WC.Companion.built()
-	local wide = legend:GetStringWidth() + 2 * (RIM + PAD) + 16
-	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + FOOT + RIM)
+	local wide = mouse and 0 or legend:GetStringWidth() + 2 * (RIM + PAD) + 16
+	for i, entry in ipairs(menu.list) do
+		menu.rows[i]:SetText(entry[1])
+		wide = math.max(wide, menu.rows[i]:GetUnboundedStringWidth() + 2 * (RIM + PAD) + 10)
+	end
+	menu:SetSize(math.max(W, wide), RIM + PAD + #menu.list * ROW + PAD + footH + RIM)
 	menu:SetScale(window:GetEffectiveScale() / UIParent:GetEffectiveScale())
 	-- over the window: its joints lie over the window's rim
 	menu:SetFrameStrata(window:GetFrameStrata())
@@ -164,26 +198,6 @@ local function show(list, row)
 	end
 end
 
-plainButton("WCConvMore", function()
-	local slot, row = rowUnderCursor()
-	if not slot then return end
-	local name = WC.Conversations.Label(slot)
-	show({
-		{ "Clear chat", function()
-			WC.Companion.clear(slot)
-			WC.Board.toast(("|cffffd100%s|r  chat cleared"):format(name), 0.8, 0.8, 0.8, 5)
-		end },
-		{ "Compact", function()
-			WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
-			WC.Board.toast(("|cffffd100%s|r  compacts: its answer says the new size"):format(name), 0.8, 0.8, 0.8, 8)
-		end },
-		{ "Start over", function()
-			WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
-			WC.Board.toast(("|cffffd100%s|r  starts over: it forgets this conversation"):format(name), 0.8, 0.8, 0.8, 8)
-		end },
-	}, row)
-end)
-
 -- the window closing takes the menu with it
 local function follow()
 	local frame = WC.Companion.built()
@@ -193,9 +207,33 @@ local function follow()
 	end
 end
 
+plainButton("WCConvMore", function()
+	local frame = WC.Companion.window()
+	if not frame then return end
+	local slot = WowCompanion_ViewSlot()
+	local name = WC.Conversations.Label(slot)
+	local list = {}
+	if WC.Jobs.Sendable() then list[1] = { "Send queued now", WC.Jobs.SendNow } end
+	for _, entry in ipairs(WC.Transcript.LinksInView(frame.messages.scroll)) do list[#list + 1] = entry end
+	list[#list + 1] = { "Clear chat", function()
+		WC.Companion.clear(slot)
+		WC.Say(("%s: chat cleared"):format(name))
+	end }
+	if WC.Companion.CanRename() then list[#list + 1] = { "Rename", function() WC.Companion.Rename(slot) end } end
+	list[#list + 1] = { "Compact", function()
+		WowCompanion_Strip.Command("compact " .. WC.Conversations.Wire(slot))
+		WC.Say(("%s compacts: its answer says the new size"):format(name))
+	end }
+	list[#list + 1] = { "Start over", function()
+		WowCompanion_Strip.Command("fresh " .. WC.Conversations.Wire(slot))
+		WC.Say(("%s starts over: chat cleared, the conversation forgotten"):format(name))
+	end }
+	follow()
+	show(list, frame.chatWell)
+end)
+
 WC.ConvMenu = {
 	BUTTON = "WCConvMore",
-	Row = function() follow() return (rowUnderCursor()) end,
 	Open = function() return menu:IsShown() end,
 	Close = close,
 	Show = function(list, row) follow() show(list, row) end,

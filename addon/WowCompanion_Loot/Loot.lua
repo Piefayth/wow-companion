@@ -1,0 +1,320 @@
+-- The loot record: what kills, skinning, gathering and fishing give, from the
+-- player's own play, kept account wide in WowCompanionLootDB for the Loot tab, the
+-- tooltips and the agents (WowCompanion_LootText). It reads no event of the game:
+-- Harvest watches the game and hands each of its records here (Harvest.On), a kill,
+-- a corpse's result, a loot window's source, a container opened, at the moment it
+-- journals them. A window the game hid part of is not counted.
+--
+-- What it keeps (a tally is { n windows, c copper, i = items }):
+--   mobs[npcID]  = tally of corpses opened, plus { k kills, e corpses
+--                  confirmed empty (alone only: in a group it may be another's),
+--                  t tagged by someone else,
+--                  g = { [kind] = tally }, m = { [uiMapID] = kills },
+--                  z = { [uiMapID] = { [kind] = tally } },
+--                  p = spots of its kills, l = time of the last kill }
+--                  kinds: loot, skin, herb, mine, pick
+--                  w = { [item name] = corpses opened or found empty while a
+--                  quest in the log still needed that item },
+--                  q = { [item name] = items + id }: a quest item while one
+--                  needed it, kept out of the corpse tally (without one, an
+--                  ordinary drop)
+--                  a skin, herb or mine tally also keeps r = { [rank] = tally },
+--                  by the Bountiful Harvest rank in effect (0 when not taken);
+--                  what its n has beyond them was gathered with the rank unread
+--   nodes[objectID] = tally + kind, p spots  herb, mine (with r), chests
+--   containers[itemID] = tally               opened from the bags: from its
+--                                            window, or for one that pays
+--                                            with none (Forever's Coin Pouches)
+--                                            as Harvest tells it; mixed: openings
+--                                            whose items could not be told apart
+--   fish[uiMapID][objectID] = tally          by what was fished: the bobber
+--                                            or a school (0: neither named),
+--                                            with p spots
+--   spots: { [uiMapID] = { [x * 100 + y] = times } }, where the player stood,
+--          on a 1% grid of the map
+--   session = tally + { at start time, k kills }: since the last login, or
+--          since the Loot tab's New session
+--   items: [itemID] = { n windows it was in, q total, h = { [stack] = times } }
+--   log: every kill, "time npcID uiMapID"
+--   found: [Harvest's number of a kill] = { t, item names }: the corpses found
+--          empty and what w counted for each, for as long as Harvest may still
+--          say one was lootable after all
+
+WC.Saved("WowCompanion_Loot", "WowCompanionLootDB")
+
+local function db()
+	local d = WowCompanionLootDB
+	d.mobs = d.mobs or {}
+	d.nodes = d.nodes or {}
+	d.fish = d.fish or {}
+	d.containers = d.containers or {}
+	d.log = d.log or {}
+	d.found = d.found or {}
+	d.session = d.session or { at = time(), k = 0, n = 0, c = 0, i = {} }
+	return d
+end
+
+-- one more time at the record's spot, when the game gave a position there
+local function spot(tally, rec)
+	if not rec.map or not rec.x then return end
+	local cell = math.min(99, math.floor(rec.x / 10)) * 100 + math.min(99, math.floor(rec.y / 10))
+	tally.p = tally.p or {}
+	tally.p[rec.map] = tally.p[rec.map] or {}
+	tally.p[rec.map][cell] = (tally.p[rec.map][cell] or 0) + 1
+end
+
+local function mob(id)
+	local d = db()
+	local m = d.mobs[id]
+	if not m then
+		m = { k = 0, n = 0, e = 0, t = 0, c = 0, i = {}, g = {}, m = {}, z = {} }
+		d.mobs[id] = m
+	end
+	return m
+end
+
+local function addItems(into, items)
+	for id, q in pairs(items) do
+		local r = into[id]
+		if not r then r = { n = 0, q = 0, h = {} } into[id] = r end
+		r.n = r.n + 1
+		r.q = r.q + q
+		r.h[q] = (r.h[q] or 0) + 1
+	end
+end
+
+local function tally(rec, e)
+	rec.n = (rec.n or 0) + 1
+	rec.c = (rec.c or 0) + e.copper
+	addItems(rec.i, e.items)
+end
+
+-- items an unfinished objective of a quest in the log asks for, by name ("2/4
+-- Name" or "Name: 2/4"): the game names them only in the objective's text
+local function wanted()
+	local needed = {}
+	for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
+		local q = C_QuestLog.GetInfo(i)
+		if q and not q.isHeader and q.questID then
+			for _, o in ipairs(C_QuestLog.GetQuestObjectives(q.questID) or {}) do
+				local name = o.type == "item" and not o.finished and o.text
+					and (o.text:match("^%d+/%d+ (.+)$") or o.text:match("^(.-): %d+/%d+$"))
+				if name then needed[name] = true end
+			end
+		end
+	end
+	return needed
+end
+
+-- one more corpse of m seen while each needed item could drop; the names counted
+local function chance(m, need)
+	local names = {}
+	m.w = m.w or {}
+	for name in pairs(need) do
+		m.w[name] = (m.w[name] or 0) + 1
+		names[#names + 1] = name
+	end
+	return names
+end
+
+-- a quest item a quest needs now leaves the corpse's tally for m.q
+local function questDrops(m, e, need)
+	local rest = {}
+	for id, q in pairs(e.items) do
+		local name = C_Item.GetItemInfo(id)
+		local class = select(6, C_Item.GetItemInfoInstant(id))
+		if class == Enum.ItemClass.Questitem and name and need[name] then
+			m.q = m.q or {}
+			local r = m.q[name]
+			if not r then r = { id = id, n = 0, q = 0, h = {} } m.q[name] = r end
+			r.n, r.q = r.n + 1, r.q + q
+			r.h[q] = (r.h[q] or 0) + 1
+		else
+			rest[id] = q
+		end
+	end
+	e.items = rest
+end
+
+local function sub(parent, key)
+	local rec = parent[key]
+	if not rec then rec = { n = 0, c = 0, i = {} } parent[key] = rec end
+	return rec
+end
+
+-- a gathering's tally, and its share under the rank in effect
+local function gathered(rec, e, rank)
+	tally(rec, e)
+	if rank then
+		rec.r = rec.r or {}
+		tally(sub(rec.r, rank), e)
+	end
+end
+
+-- a creature's kinds of tally, by Harvest's kind of window
+local CORPSE = { kill = "loot", skin = "skin", herb = "herb", mine = "mine", pick = "pick" }
+
+local on = {}
+
+-- a login begins a session; the corpses Harvest can no longer speak of are let go
+function on.session(rec)
+	local d = db()
+	if rec.start == "login" then d.session = { at = time(), k = 0, n = 0, c = 0, i = {} } end
+	for k, found in pairs(d.found) do
+		if time() - found.t >= Harvest.Model.KEEP then d.found[k] = nil end
+	end
+end
+
+function on.kill(rec)
+	local d, m, map = db(), mob(rec.npc), rec.map or 0
+	m.k = m.k + 1
+	m.l = time()
+	m.m[map] = (m.m[map] or 0) + 1
+	spot(m, rec)
+	d.session.k = d.session.k + 1
+	d.log[#d.log + 1] = time() .. " " .. rec.npc .. " " .. map
+end
+
+-- a corpse of ours that gave nothing is empty or another player's; one Harvest
+-- called so and then saw opened was neither
+function on.corpse(rec)
+	local d, m = db(), mob(rec.npc)
+	if rec.was == "empty" then
+		m.e = m.e - 1
+		for _, name in ipairs(d.found[rec.k] or {}) do m.w[name] = m.w[name] - 1 end
+		d.found[rec.k] = nil
+	elseif rec.was == "tagged" then
+		m.t = (m.t or 0) - 1
+	end
+	if rec.result == "empty" then
+		m.e = m.e + 1
+		local found = chance(m, wanted())
+		found.t = time()
+		d.found[rec.k] = found
+	elseif rec.result == "tagged" then
+		m.t = (m.t or 0) + 1
+	end
+end
+
+function on.loot(rec)
+	if rec.hid then return end
+	local d, map = db(), rec.map or 0
+	local e = { items = rec.items, copper = rec.copper }
+	if rec.window == "fish" then
+		d.fish[map] = d.fish[map] or {}
+		local source = sub(d.fish[map], rec.src == "object" and rec.id or 0)
+		tally(source, e)
+		spot(source, rec)
+	elseif rec.src == "npc" then
+		local kind = CORPSE[rec.window]
+		if not kind then return end
+		local m = mob(rec.id)
+		if kind == "loot" then
+			local need = wanted()
+			questDrops(m, e, need)
+			chance(m, need)
+		end
+		m.z = m.z or {}
+		m.z[map] = m.z[map] or {}
+		gathered(sub(m.z[map], kind), e, rec.rank)
+		if kind == "loot" then tally(m, e) else gathered(sub(m.g, kind), e, rec.rank) end
+	elseif rec.src == "object" then
+		local o = d.nodes[rec.id]
+		if not o then
+			o = { n = 0, c = 0, i = {}, kind = rec.window == "open" and "object" or rec.window }
+			d.nodes[rec.id] = o
+		end
+		gathered(o, e, rec.rank)
+		spot(o, rec)
+	elseif rec.window == "item" then
+		tally(sub(d.containers, rec.id), e)
+	else
+		return
+	end
+	tally(d.session, e)
+end
+
+function on.container(rec)
+	local d = db()
+	local opened = sub(d.containers, rec.id)
+	tally(opened, rec)
+	if rec.mixed then opened.mixed = (opened.mixed or 0) + 1 end
+	tally(d.session, rec)
+end
+
+Harvest.On(function(rec)
+	local handle = on[rec.kind]
+	if not handle then return end
+	handle(rec)
+	WC.LootData.Changed()
+end)
+
+-- The record as text, under one line naming the tool that ranks farms from it (an
+-- agent reading this to rank farms is going around that tool), then one line per
+-- creature, node, container or fishing source, most kills first:
+--   npc 4397 Mudrock Spikeshell | kills 40 opened 36 empty 2 tagged 1
+--     copper 5120 | maps 1413x40 | 5503:9 q9 (1x9) ... | skin 30 copper 0: ...
+-- An item "id:n qQ (stack x times)" was in n windows, Q in all; a gathering's
+-- [Bountiful Harvest n: ...] is its share at that rank. npcID limits
+-- it to one creature and adds its record per zone.
+function WowCompanion_LootText(npcID)
+	local d = db()
+	local function items(t)
+		local out = {}
+		for id, r in pairs(t) do
+			local h = {}
+			for q, times in pairs(r.h) do h[#h + 1] = q .. "x" .. times end
+			table.sort(h)
+			out[#out + 1] = ("%d:%d q%d (%s)"):format(id, r.n, r.q, table.concat(h, ","))
+		end
+		table.sort(out)
+		return table.concat(out, " ")
+	end
+	local function record(r)
+		local text = ("%d copper %d: %s"):format(r.n, r.c or 0, items(r.i))
+		for rank, t in pairs(r.r or {}) do
+			text = text .. (" [Bountiful Harvest %d: %d copper %d: %s]"):format(rank, t.n, t.c or 0, items(t.i))
+		end
+		return text
+	end
+	local ids = {}
+	for id in pairs(d.mobs) do
+		if not npcID or id == npcID then ids[#ids + 1] = id end
+	end
+	table.sort(ids, function(x, y) return d.mobs[x].k > d.mobs[y].k end)
+	local lines = { "-- where to farm, ranked in gold an hour from this record and the Classic database: python -I tools/farm.py <level> (farm.py mob <name>: one creature)" }
+	for _, id in ipairs(ids) do
+		local m = d.mobs[id]
+		local maps = {}
+		for map, k in pairs(m.m) do maps[#maps + 1] = map .. "x" .. k end
+		local line = ("npc %d %s | kills %d opened %d empty %d tagged %d copper %d | maps %s | %s"):format(
+			id, WC.LootData.NpcName(id) or "?", m.k, m.n, m.e, m.t or 0, m.c, table.concat(maps, ","), items(m.i))
+		for kind, g in pairs(m.g) do line = line .. (" | %s %s"):format(kind, record(g)) end
+		for name, of in pairs(m.w or {}) do
+			local r = m.q and m.q[name]
+			line = line .. (" | quest %s: %d of %d needed corpses"):format(r and (r.id .. " q" .. r.q) or name, r and r.n or 0, of)
+		end
+		lines[#lines + 1] = line
+		if npcID then
+			for map, kinds in pairs(m.z or {}) do
+				for kind, r in pairs(kinds) do
+					lines[#lines + 1] = ("  map %d %s %s"):format(map, kind, record(r))
+				end
+			end
+		end
+	end
+	if not npcID then
+		for id, o in pairs(d.nodes) do
+			lines[#lines + 1] = ("object %d %s | %s"):format(id, o.kind, record(o))
+		end
+		for id, r in pairs(d.containers) do
+			lines[#lines + 1] = ("container %d | %s"):format(id, record(r))
+		end
+		for map, sources in pairs(d.fish) do
+			for id, r in pairs(sources) do
+				lines[#lines + 1] = ("fish map %d object %d | %s"):format(map, id, record(r))
+			end
+		end
+	end
+	return table.concat(lines, "\n")
+end

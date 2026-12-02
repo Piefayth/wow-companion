@@ -6,6 +6,7 @@
 
 mod look;
 mod models;
+mod python;
 
 use std::{
     os::windows::process::CommandExt,
@@ -23,7 +24,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui::{self, RichText};
 use look::Status;
 use wow_companion_pad as pad;
-use wow_companion_settings::{AGENT_OFF, Settings, changes::Changes, platform};
+use wow_companion_settings::{AGENT_OFF, Settings, blizzard, changes::Changes, platform};
 
 /// Child processes (claude, the companion, tasklist) open no console window.
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -75,7 +76,8 @@ struct Setup {
     agent: String,
     /// `cpu` when the player chose the CPU build
     engine: String,
-    /// `whisper` or `streaming`, and the streaming model's folder
+    /// `whisper`, `streaming` or `none` (unset is none: requests are typed), and
+    /// the streaming model's folder
     speech: String,
     stream_model: String,
     found_addons: Vec<String>,
@@ -116,6 +118,27 @@ struct Setup {
     watcher: Option<String>,
     /// when the companion's state was last looked at
     looked: Instant,
+    /// the agents' Python and their tools' packages
+    python: Arc<Mutex<python::Python>>,
+    /// Blizzard's API client as blizzard.toml last had it, and as edited here
+    blizzard: Settings,
+    client_id: String,
+    client_secret: String,
+    region: String,
+    ruleset: String,
+    /// the region the game's Config.wtf names, and the AddOns folder it was read for
+    game_region: (String, Option<&'static str>),
+    auction_test: Arc<Mutex<AuctionTest>>,
+}
+
+/// The auction data's Test: one snapshot fetched by tools/auctions.py.
+#[derive(Clone, Default)]
+enum AuctionTest {
+    #[default]
+    Idle,
+    Running,
+    /// whether it worked, and what it said
+    Done(bool, String),
 }
 
 #[derive(Clone, Default)]
@@ -133,7 +156,16 @@ impl Setup {
     fn new() -> Self {
         let settings = Settings::load();
         let value = |key: &str| settings.get(key).unwrap_or_default().to_string();
+        let client = blizzard::load();
         let mut setup = Self {
+            client_id: client.get("client_id").unwrap_or_default().to_string(),
+            client_secret: client.get("client_secret").unwrap_or_default().to_string(),
+            region: client.get("region").unwrap_or_default().to_string(),
+            ruleset: client.get("ruleset").unwrap_or_default().to_string(),
+            blizzard: client,
+            game_region: (String::new(), None),
+            auction_test: Arc::default(),
+            python: Arc::default(),
             addons: value("addons"),
             model: value("model"),
             pad: value("pad"),
@@ -178,14 +210,16 @@ impl Setup {
             setup.model = setup.models.first().cloned().unwrap_or_default();
         }
         setup.other_model = !setup.model.is_empty() && !setup.models.contains(&setup.model);
-        if setup.pad.is_empty() {
+        // a first run takes the controller there is; after that the file says,
+        // and no pad there is a keyboard and mouse
+        if setup.pad.is_empty() && !Settings::path().is_some_and(|path| path.exists()) {
             if let Some((vid, pid, _)) = setup.pads.first() {
                 setup.pad = format!("{vid:04x}:{pid:04x}");
             }
         }
-        setup.meter.watch(&setup.mic);
         setup.watch_pad();
         setup.check_agents();
+        python::check(Arc::clone(&setup.python), tools());
         thread::spawn(|| VIDEO_MEMORY.get_or_init(models::video_memory));
         setup
     }
@@ -211,8 +245,10 @@ impl Setup {
         ]
     }
 
-    /// What the player changed here goes into the file as it is now.
+    /// What the player changed here goes into the file as it is now; Blizzard's client
+    /// into its own file when it changed.
     fn save(&mut self) {
+        self.save_client();
         let read = std::mem::take(&mut self.settings);
         let mut file = Settings::load();
         for (key, value) in self.fields() {
@@ -250,7 +286,7 @@ impl Setup {
                 *value = file.get(key).unwrap_or_default().to_string();
             }
         }
-        if self.mic != mic {
+        if self.mic != mic && self.meter.on() {
             self.meter.watch(&self.mic);
         }
         self.other_model = !self.model.is_empty() && !self.models.contains(&self.model);
@@ -277,7 +313,7 @@ impl eframe::App for Setup {
                         |ui| {
                             ui.label(RichText::new("WoW Companion").size(26.0).strong().color(look::TEXT));
                             ui.label(
-                                RichText::new("Hold a button, speak, and it happens in game. Six things to set up.")
+                                RichText::new("Say or type what you want, and it happens in game. Eight things to set up; speech and the auction data are optional.")
                                     .color(look::MUTED),
                             );
                             ui.add_space(14.0);
@@ -286,6 +322,8 @@ impl eframe::App for Setup {
                             self.microphone(ui);
                             self.speech(ui);
                             self.agent(ui);
+                            self.python(ui);
+                            self.auction_data(ui);
                             self.starting(ui);
                             ui.add_space(6.0);
                             let header = egui::CollapsingHeader::new(
@@ -304,7 +342,7 @@ impl eframe::App for Setup {
     }
 }
 
-// the five cards
+// the cards
 impl Setup {
     fn game(&mut self, ui: &mut egui::Ui) {
         let exists = Path::new(&self.addons).is_dir();
@@ -346,10 +384,12 @@ impl Setup {
 
     fn controller(&mut self, ui: &mut egui::Ui) {
         let talk = self.talk();
-        let status = match (self.pad_connected(), &talk) {
-            (false, _) => Status::Problem("not connected"),
-            (true, None) => Status::Todo("set its talk button in the game"),
-            (true, Some(_)) => Status::Ready("ready"),
+        let status = match (self.pad.is_empty(), self.pad_connected(), &talk) {
+            (true, _, None) => Status::Todo("set the talk key in the game"),
+            (true, _, Some(_)) => Status::Ready("keyboard and mouse"),
+            (false, false, _) => Status::Problem("not connected"),
+            (false, true, None) => Status::Todo("set its talk button in the game"),
+            (false, true, Some(_)) => Status::Ready("ready"),
         };
         look::card(ui, 2, "Controller", status, |ui| {
             ui.horizontal(|ui| {
@@ -357,6 +397,7 @@ impl Setup {
                     .width((ui.available_width() - 90.0).max(200.0))
                     .selected_text(self.pad_name())
                     .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.pad, String::new(), NO_PAD);
                         for (vid, pid, name) in &self.pads {
                             let id = format!("{vid:04x}:{pid:04x}");
                             ui.selectable_value(&mut self.pad, id.clone(), format!("{}  ({id})", pad_label(*vid, name)));
@@ -378,7 +419,26 @@ impl Setup {
         });
     }
 
+    /// Whether a speech engine is chosen: without one no mic is used.
+    fn hears(&self) -> bool {
+        matches!(self.speech.as_str(), "whisper" | "streaming")
+    }
+
     fn microphone(&mut self, ui: &mut egui::Ui) {
+        // the meter listens only while speech is on
+        if self.hears() != self.meter.on() {
+            if self.hears() {
+                self.meter.watch(&self.mic);
+            } else {
+                self.meter = Meter::default();
+            }
+        }
+        if !self.hears() {
+            look::card(ui, 3, "Microphone", Status::Ready("not used"), |ui| {
+                ui.label(RichText::new("Speech is off (below), so no microphone is used.").color(look::MUTED));
+            });
+            return;
+        }
         let level = self.meter.level();
         let status = if self.meter.error().is_some() {
             Status::Problem("no signal")
@@ -417,33 +477,37 @@ impl Setup {
     fn speech(&mut self, ui: &mut egui::Ui) {
         let talk = self.talk.lock().unwrap().clone();
         let status = match &talk {
+            _ if !self.hears() => Status::Ready("off: requests are typed"),
             Talk::Heard { .. } => Status::Ready("works"),
             Talk::Failed { .. } => Status::Problem("failed"),
             Talk::Listening(_) | Talk::Transcribing => Status::Busy("testing"),
             Talk::Idle if self.speech == "streaming" && !self.streaming_ready() => Status::Todo("needs a model"),
-            Talk::Idle if self.speech != "streaming" && self.model.is_empty() => Status::Todo("needs a model"),
+            Talk::Idle if self.speech == "whisper" && self.model.is_empty() => Status::Todo("needs a model"),
             Talk::Idle => Status::Todo("untested"),
         };
         look::card(ui, 4, "Speech recognition", status, |ui| {
             ui.label(RichText::new("Engine").color(look::MUTED));
             ui.horizontal(|ui| {
-                if ui.radio(self.speech != "streaming", "Whisper (graphics card)").clicked() {
+                if ui.radio(self.speech == "whisper", "Whisper (graphics card)").clicked() {
                     self.speech = "whisper".into();
                 }
                 if ui.radio(self.speech == "streaming", "Streaming (CPU)").clicked() {
                     self.speech = "streaming".into();
                 }
+                if ui.radio(!self.hears(), "None: type instead").clicked() {
+                    self.speech = "none".into();
+                }
             });
             ui.label(
-                RichText::new("Whisper is the more accurate: it hears the whole clip when you let go, then writes it, which takes half a second or more. Streaming hears you while you talk and has the text the moment you let go, and leaves the graphics card to the game, but gets a few more words wrong.")
+                RichText::new("Whisper is the more accurate: it hears the whole clip when you let go, then writes it, which takes half a second or more. Streaming hears you while you talk and has the text the moment you let go, and leaves the graphics card to the game, but gets a few more words wrong. With none, nothing is downloaded and no microphone is used: you type your requests in the game's Companion window, and can turn speech on later here or on the game's settings page.")
                     .small()
                     .color(look::MUTED),
             );
             ui.add_space(6.0);
-            if self.speech == "streaming" {
-                self.streaming(ui);
-            } else {
-                self.whisper_model(ui);
+            match self.speech.as_str() {
+                "whisper" => self.whisper_model(ui),
+                "streaming" => self.streaming(ui),
+                _ => return,
             }
             ui.add_space(10.0);
             self.try_it(ui, &talk);
@@ -539,7 +603,7 @@ impl Setup {
         }
         let held = !busy && (mouse_held || (via_pad && self.held_on_pad.load(Ordering::Relaxed)));
         self.hold(held);
-        let whisper = self.speech != "streaming";
+        let whisper = self.speech == "whisper";
 
         match talk {
             Talk::Heard { text, timing, device } => {
@@ -692,6 +756,192 @@ impl Setup {
     }
 }
 
+// the agents' Python (python.rs) and Blizzard's auction data (tools/auctions.py)
+impl Setup {
+    fn python(&mut self, ui: &mut egui::Ui) {
+        let state = self.python.lock().unwrap().clone();
+        let status = match &state {
+            python::Python::Checking => Status::Busy("checking"),
+            python::Python::Missing(_) => Status::Problem("missing"),
+            python::Python::Found { lacking, .. } if lacking.is_empty() => Status::Ready("ready"),
+            python::Python::Found { .. } => Status::Todo("needs packages"),
+            python::Python::Installing { .. } => Status::Busy("installing"),
+            python::Python::Failed { .. } => Status::Problem("failed"),
+        };
+        look::card(ui, 6, "Python", status, |ui| {
+            ui.label(
+                RichText::new("The agents' tools (prices, auction data, plans) are Python scripts: they need Python 3.10 or newer and a few packages.")
+                    .color(look::MUTED),
+            );
+            ui.add_space(4.0);
+            match &state {
+                python::Python::Checking => {}
+                python::Python::Missing(why) => {
+                    ui.colored_label(look::BAD, why);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.hyperlink_to("Download Python", python::DOWNLOAD);
+                        ui.label(
+                            RichText::new("and tick \"Add python.exe to PATH\" while installing it. Without it the agents' tools do not run.")
+                                .small()
+                                .color(look::MUTED),
+                        );
+                    });
+                    if ui.button("Look again").clicked() {
+                        python::check(Arc::clone(&self.python), tools());
+                    }
+                }
+                python::Python::Found { version, packages, lacking } => {
+                    if lacking.is_empty() {
+                        ui.label(RichText::new(format!("Python {version}, with every package the tools use.")).color(look::GOOD));
+                    } else {
+                        ui.label(format!("Python {version}. Not installed yet: {}.", lacking.join(", ")));
+                        if ui.add(look::primary("Install them")).clicked() {
+                            python::install(Arc::clone(&self.python), tools(), packages.clone());
+                        }
+                        ui.label(RichText::new(format!("With pip, into {packages}")).small().color(look::MUTED));
+                    }
+                }
+                python::Python::Installing { log } => {
+                    ui.label(RichText::new("Installing with pip...").color(look::MUTED));
+                    let tail: Vec<&str> = log.lines().rev().take(6).collect();
+                    let tail: Vec<&str> = tail.into_iter().rev().collect();
+                    ui.label(RichText::new(tail.join("\n")).monospace().small().color(look::MUTED));
+                }
+                python::Python::Failed { log } => {
+                    ui.colored_label(look::BAD, "That did not work (the details say why).");
+                    egui::CollapsingHeader::new("Details").id_salt("python-details").show(ui, |ui| {
+                        ui.label(RichText::new(log).monospace().small());
+                    });
+                    if ui.button("Try again").clicked() {
+                        python::check(Arc::clone(&self.python), tools());
+                    }
+                }
+            }
+        });
+    }
+
+    /// The region the game connects to (its Config.wtf), read again when the AddOns
+    /// folder changes; None when it names none.
+    fn game_region(&mut self) -> Option<&'static str> {
+        if self.game_region.0 != self.addons {
+            let client = Path::new(&self.addons).parent().and_then(Path::parent);
+            self.game_region = (self.addons.clone(), client.and_then(blizzard::region_of_game));
+        }
+        self.game_region.1
+    }
+
+    /// The client as edited here, written to blizzard.toml when it differs from the file.
+    fn save_client(&mut self) {
+        let mut client = Settings::default();
+        for (key, value) in [("client_id", &self.client_id), ("client_secret", &self.client_secret), ("region", &self.region), ("ruleset", &self.ruleset)] {
+            client.set(key, value.trim());
+        }
+        // the game's region goes with a client entered here, never alone
+        if let Some(region) = self.game_region().filter(|_| client != Settings::default()) {
+            client.set("region", region);
+        }
+        if client == self.blizzard {
+            return;
+        }
+        match blizzard::save(&client) {
+            Ok(_) => self.blizzard = client,
+            Err(err) => *self.report.lock().unwrap() = format!("Could not save the auction data's client: {err}"),
+        }
+    }
+
+    fn auction_data(&mut self, ui: &mut egui::Ui) {
+        let test = self.auction_test.lock().unwrap().clone();
+        let filled = [&self.client_id, &self.client_secret, &self.ruleset].iter().all(|v| !v.trim().is_empty());
+        let status = match &test {
+            AuctionTest::Running => Status::Busy("testing"),
+            AuctionTest::Done(true, _) => Status::Ready("works"),
+            AuctionTest::Done(false, _) => Status::Problem("test failed"),
+            AuctionTest::Idle if filled => Status::Ready("set"),
+            AuctionTest::Idle => Status::Todo("optional"),
+        };
+        let game_region = self.game_region();
+        look::card(ui, 7, "Auction data", status, |ui| {
+            ui.label(
+                RichText::new("Blizzard's own auction data: every auction of your realm's three auction houses, each fetched once its last snapshot is 15 minutes old, without scanning in the game. The agents' price and market tools read it. It needs a free API client of your own: sign in at develop.battle.net, create a client (any name, no redirect URL), and paste its ID and secret here. They stay on this PC.")
+                    .color(look::MUTED),
+            );
+            ui.hyperlink_to("Create a client at develop.battle.net", "https://develop.battle.net/access/clients");
+            ui.add_space(4.0);
+            ui.label(RichText::new("Client ID").color(look::MUTED));
+            ui.add(egui::TextEdit::singleline(&mut self.client_id).desired_width(f32::INFINITY));
+            ui.label(RichText::new("Client secret").color(look::MUTED));
+            ui.add(egui::TextEdit::singleline(&mut self.client_secret).password(true).desired_width(f32::INFINITY));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Region").color(look::MUTED));
+                match game_region {
+                    Some(region) => {
+                        ui.label(RichText::new(region.to_uppercase()).strong());
+                        ui.label(RichText::new("(the game's, from its Config.wtf)").small().color(look::MUTED));
+                    }
+                    None => {
+                        egui::ComboBox::from_id_salt("region")
+                            .selected_text(if self.region.is_empty() { "Choose".to_string() } else { self.region.to_uppercase() })
+                            .show_ui(ui, |ui| {
+                                for region in blizzard::REGIONS {
+                                    ui.selectable_value(&mut self.region, region.to_string(), region.to_uppercase());
+                                }
+                            });
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Realm type").color(look::MUTED));
+                let chosen = blizzard::RULESETS.iter().find(|(id, _)| *id == self.ruleset).map(|(_, name)| *name).unwrap_or("Choose");
+                egui::ComboBox::from_id_salt("ruleset").selected_text(chosen).show_ui(ui, |ui| {
+                    for (id, name) in blizzard::RULESETS {
+                        ui.selectable_value(&mut self.ruleset, id.to_string(), name);
+                    }
+                });
+            });
+            ui.label(
+                RichText::new("Your realm's type as the game's realm list shows it (the game keeps no record of it on disk).")
+                    .small()
+                    .color(look::MUTED),
+            );
+            ui.add_space(4.0);
+            let ready = filled && (game_region.is_some() || !self.region.is_empty());
+            if ui.add_enabled(ready && !matches!(test, AuctionTest::Running), egui::Button::new("Test")).clicked() {
+                self.save_client();
+                let result = Arc::clone(&self.auction_test);
+                *result.lock().unwrap() = AuctionTest::Running;
+                thread::spawn(move || {
+                    let out = Command::new("python")
+                        .args(["-I", "tools/auctions.py", "test"])
+                        .current_dir(home())
+                        .creation_flags(NO_WINDOW)
+                        .output();
+                    *result.lock().unwrap() = match out {
+                        Ok(out) => AuctionTest::Done(
+                            out.status.success(),
+                            format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string(),
+                        ),
+                        Err(_) => AuctionTest::Done(false, "Python was not found: the Python card above.".into()),
+                    };
+                });
+            }
+            match &test {
+                AuctionTest::Running => {
+                    ui.label(RichText::new("Fetching one snapshot of your house from Blizzard...").color(look::MUTED));
+                }
+                AuctionTest::Done(ok, said) => {
+                    ui.colored_label(if *ok { look::GOOD } else { look::BAD }, said);
+                }
+                AuctionTest::Idle => {}
+            }
+            ui.label(
+                RichText::new("While the companion's watcher runs (Start, game open or not) it looks every 5 minutes, fetches each house whose snapshot is 15 minutes old, and keeps nothing past Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate on) is optional and adds the moments you are at the house.")
+                    .small()
+                    .color(look::MUTED),
+            );
+        });
+    }
+}
+
 // starting the companion: it wakes with WoW (wow-companion start, the watcher)
 impl Setup {
     fn starting(&mut self, ui: &mut egui::Ui) {
@@ -709,7 +959,7 @@ impl Setup {
             None if self.companion_running => Status::Ready("running"),
             None => Status::Todo("not started"),
         };
-        look::card(ui, 6, "Start", status, |ui| {
+        look::card(ui, 8, "Start", status, |ui| {
             ui.label(
                 RichText::new("The companion wakes when you start WoW and sleeps when you close it. Its icon in the notification area shows its state; right-click it to pause or quit.")
                     .color(look::MUTED),
@@ -809,7 +1059,7 @@ impl Setup {
             ui.checkbox(&mut self.remove_agent_addons, "Remove these too");
         }
         if let Some(data) = &changes.data {
-            ui.label("Settings, conversations, logs and backups");
+            ui.label("Settings, conversations, logs, backups, the auction data and the tools' Python packages");
             muted(ui, data.display().to_string());
         }
         ui.label("This program's folder (and a speech model downloaded into it)");
@@ -888,12 +1138,12 @@ impl Setup {
             .iter()
             .find(|(vid, pid, _)| format!("{vid:04x}:{pid:04x}") == self.pad)
             .map(|(vid, _, name)| pad_label(*vid, name))
-            .unwrap_or_else(|| if self.pad.is_empty() { "No controller found".into() } else { format!("{} (not connected)", self.pad) })
+            .unwrap_or_else(|| if self.pad.is_empty() { NO_PAD.into() } else { format!("{} (not connected)", self.pad) })
     }
 
     /// The talk button: as the game's settings page set it, else this pad's default.
     fn talk(&self) -> Option<pad::Bound> {
-        let (vid, pid) = pad::split(&self.pad).ok()?;
+        let (vid, pid) = if self.pad.is_empty() { (0, 0) } else { pad::split(&self.pad).ok()? };
         pad::bound("talk", self.settings.get("talk"), vid, pid).ok().flatten()
     }
 
@@ -910,18 +1160,18 @@ impl Setup {
                     open = pad::split(&id).ok().and_then(|(vid, pid)| pad::Pad::open(vid, pid).ok()).map(|p| (id.clone(), p));
                 }
                 let (vid, pid) = pad::split(&id).unwrap_or((0, 0));
-                let down = match (&mut open, pad::bound("talk", talk.as_deref(), vid, pid)) {
-                    (Some((_, device)), Ok(Some(talk))) => match device.refresh() {
-                        Ok(()) => device.holds(&talk),
-                        Err(_) => {
-                            open = None;
-                            false
-                        }
-                    },
-                    _ => false,
-                };
+                if let Some(Err(_)) = open.as_mut().map(|(_, device)| device.refresh()) {
+                    open = None;
+                }
+                let down = pad::bound("talk", talk.as_deref(), vid, pid).ok().flatten().is_some_and(|talk| {
+                    talk.presses.iter().all(|button| match button {
+                        pad::Button::Pad(press) => open.as_ref().is_some_and(|(_, device)| device.held(press)),
+                        pad::Button::Key(vk) => pad::keyboard::held(*vk),
+                    })
+                });
                 held.store(down, Ordering::Relaxed);
-                thread::sleep(Duration::from_millis(if open.is_some() { 10 } else { 1000 }));
+                // a pad chosen and not there is looked for once a second
+                thread::sleep(Duration::from_millis(if open.is_some() || id.is_empty() { 10 } else { 1000 }));
             }
         });
     }
@@ -957,10 +1207,12 @@ impl Setup {
                 *self.download.lock().unwrap() = models::Download::Idle;
                 if models::streaming_folder().is_some_and(|folder| folder == path) {
                     self.stream_model = path.display().to_string();
+                    self.speech = "streaming".into();
                 } else {
                     self.models = find_models();
                     self.model = path.display().to_string();
                     self.other_model = false;
+                    self.speech = "whisper".into();
                 }
                 self.save();
                 *self.report.lock().unwrap() = "Model downloaded and checked. Hold the button below and say something.".into();
@@ -1065,8 +1317,9 @@ impl Setup {
                     .arg(model)
                     .arg(&wav)
                     .creation_flags(NO_WINDOW)
-                    .output()
-                    .map_err(|e| e.to_string())?;
+                    .output();
+                let _ = std::fs::remove_file(&wav);
+                let out = out.map_err(|e| e.to_string())?;
                 Ok::<_, String>((String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
             })();
             *talk.lock().unwrap() = match result {
@@ -1246,6 +1499,11 @@ impl Meter {
         Ok(stream)
     }
 
+    /// Whether it watches a mic (open, or failed to open).
+    fn on(&self) -> bool {
+        self.stream.is_some() || self.error.is_some()
+    }
+
     fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
@@ -1287,6 +1545,9 @@ fn model_label(path: &str) -> String {
 
 /// A controller as a player knows it: by its maker, since adapters report
 /// names like "HID VHF Driver".
+/// The controller choice that is none: the talk key is a key or mouse button.
+const NO_PAD: &str = "None: keyboard and mouse";
+
 fn pad_label(vid: u16, name: &str) -> String {
     match vid {
         0x054c => "PlayStation controller (DualSense layout)".into(),
@@ -1363,6 +1624,20 @@ fn start_watcher() {
     if let Some(exe) = companion() {
         let _ = Command::new(exe).arg("start").creation_flags(NO_WINDOW).spawn();
     }
+}
+
+/// The companion's folder, which holds its tools: the unzipped release this window
+/// runs from, or in development the checkout.
+fn home() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .filter(|dir| dir.join("tools").join("game.py").is_file())
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+}
+
+fn tools() -> PathBuf {
+    home().join("tools")
 }
 
 /// wow-companion.exe, beside this window's exe.

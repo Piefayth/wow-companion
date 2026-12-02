@@ -1,8 +1,13 @@
 ## Interface: 16001
 ## Title: WoW Companion: Errands
 ## Notes: Your to-do list, added by the agents, ticked off by the game.
-## Dependencies: WowCompanion_Agent
+## Dependencies: WowCompanion_Agent, WowCompanion_Market, Harvest
 ## SavedVariables: WowCompanionErrandsDB
 ## Group: WowCompanion
 
 Errands.lua
+Route.lua
+ErrandsTracker.lua
+ErrandsTab.lua
+MailTake.lua
+Sellers.lua

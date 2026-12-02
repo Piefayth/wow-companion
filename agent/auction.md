@@ -1,0 +1,76 @@
+# The auction house
+
+Read before anything at the auction house: searching, prices, buying, posting, the
+scans. Any number that spends or values gold also passes `agent/money.md`'s gate;
+trading a fund for the player is `agent/trading.md`.
+
+**Never drive it from code.** Auctionator's window, when installed, is never driven from a `lua` step
+(MultiSearch, CreateShoppingList, a tab `:Click()`): it left the controller cursor
+failing on every move ("Interface action failed") until a reload (2026-11-15).
+Reading its prices there is fine; what changes its window is a `press`. Nothing of
+ours may type into Blizzard's search box: text our code puts in a box is tainted, the
+player's search then ran tainted and the cursor failed in the results (measured
+2026-11-15). Agent code
+(`lua`, `module`) cannot reach `C_AuctionHouse` or `C_Mail` (Sandbox.lua refuses
+them): auction and mail code is addon code.
+`WCAHResults()` returns the last search's rows (name, item key, count, price).
+
+**Trading is Market's Trade.lua (`WC.Trade`), one buy, post, cancel and mail collect,
+each recorded** (`WC.Trade.Text(n, "First Last")` through the strip: that character's record, and its gold and listings
+while it is logged in).
+Buying: a press, `/run WCAHBuy(itemID, quantity, limit)`: with `limit` (copper each) one
+press, bought only if the house's price is within it, else nothing and why; without,
+`times` 2, the first press shows the price, the second buys. A commodity (leather,
+cloth, herbs) takes any quantity; any other item (gear, revealed writs) is one listing,
+quantity 1, its cheapest buyout (refused over `limit`). One of each of several items (a
+quest's pages): a press, `times` 0, `/run WCAHBuyEach({id, ...})`: each press prices the
+next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, units,
+each, length)` (length 1..3, 2 h/8 h/24 h; its deposit is asked of the house and said:
+it differs per item; refused when anyone lists under `each`, checked by a look:
+`WC.Trade.Look(itemID, fn)` reads one item's listings now with no press, trading.md); cancelling: `/run WCAHCancel(auctionID)` (ids in the listings); at
+a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
+returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
+saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
+AUCTION_POSTED (auctionID, itemID, length).
+
+**Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Bags/AuctionPost.lua),
+one item per press at the auction house, at the price scan's price for the length set:
+exactly what the bags' verdict puts in Auction (`WC.BagsEval.Verdict(bag, slot) ==
+'auction'`: never junk, keep, an upgrade, or held for a quest in the log
+(`WC.BagsEval.ForQuest`); one copy of a piece of gear), still worth it if it sells (the
+deposit comes back then; lost on expiry or cancel): price - the open house's cut
+(`WC.BagsEval.Cut()`, 5% or 15%) >= margin x vendor and the stack gains at least `gain`
+over vendoring it (`WC.BagsEval.Worth`; a no-vendor item counts vendor 0; the player's
+terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest length
+(2 h), set on the settings page's Auction rows). Offer `/run WCAuctionPost()` as a
+`press` with `times` 0 (each press posts the plan's first advised item;
+`WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
+now: no reload. **The Companion window's Auction tab** shows the same plan live
+(`WC.AuctionPlan()`: what is worth posting, what is not and why); Square there posts
+the item the player is looking at, and its menu has Leave out / Include and Refresh:
+point the player there instead of reading it for them.
+
+**The Prices tab** is each item's price history and what to do about it: arbitrage,
+the neutral house and the faction's both ways, from the newest replicate scan of each house
+(`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutral())`, `WC.Market.Cut(house)`
+5% or 15%, `WC.House` in Engine.lua; Market.lua). A deal sells only at a price the
+history proves (`WC.Market.Evidence(house, id)`: normal, sold (the typical price of
+units proven gone, what the player's characters bought or cancelled left out), per day;
+a day of listings covered at least, so a quick rescan adds nothing); one good only at a
+spike is listed apart. Each shows its price chart (`WC.PriceChart`, real time, step
+line, its tools in a column; from `WC.Market.Series(house, id)` and `Times(house)`), as
+does anything in the bags with history. Its Buy press is `WCPriceBuy()`
+(Market's PricesTab.lua), commodities only, never over the deal's limit. Point the player there
+for arbitrage checks.
+
+**The scans** (WowCompanion_Market): every replicate scan
+(Auctionator's Full Scan, when Auctionator is installed, with its Advanced option Replicate Scan on; off, the button
+runs a summary scan with no listings, kept only as a quick scan: floors and counts, agent/trading.md) saves each listing per house
+(count, buyout, time band 1 short..4 very long); the game keeps the last 2 per house, and
+the companion copies each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a
+save, so after a reload or logout; read offline with `python -I tools/market.py`). A
+listing gone between two scans of a house before its time band could end was bought or
+cancelled: an estimate of what sells, always said as one. Only listings whose time band
+outlasts the gap count: two scans of a house under 2 h apart count the long and very
+long ones (about 80% of listings), under 12 h the very long ones (about 20%), longer
+apart nothing. Modules hear MARKET_SCAN when one is saved.

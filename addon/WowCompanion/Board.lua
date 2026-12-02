@@ -1,15 +1,16 @@
--- The board (Core): a notice, or rows of what is going on, at the top left.
---   WC.Board.toast(text, r, g, b, hold)     a notice; nil text hides it
---   WC.Board.toastBoard(rows, hint)         rows { { label, state, detail, r, g, b } }
+-- The board (Core): rows of what the agents are doing, at the top left; and
+-- every notice and problem of ours, as lines in the game's chat frame.
+--   WC.Board.toastBoard(rows, hint)         rows { { label, state, detail, r, g, b } };
+--                                           nil hides them
 --   WC.Board.Post(slot, text, opts)         a line for the player: the agents' rows
 --                                           when WowCompanion_Agent set a poster, else a notice
+--   WC.Say(text)                            a notice: a line in chat
+--   WC.Problem(text)                        a problem: a line in chat, once a session, the Problems list
 
-
--- A one-line notice at the top of the screen, instead of opening the window:
--- the window only opens when the player asks for it (a minus tap, /wc log).
--- It cannot take the mouse or the gamepad focus, so it never gets in the way,
--- and it shows in combat too.
-local toastFrame, toastTimer
+-- The agents' board at the top of the screen, instead of opening the window: the
+-- window only opens when the player asks for it. It cannot take the mouse or the
+-- gamepad focus, so it never gets in the way, and it shows in combat too.
+local boardFrame
 -- Styled like the game's own tooltips: tooltip background and border, a gold
 -- title over a thin divider, then one aligned row per conversation with the
 -- ready-check mark for its state. A plain notice is one wrapped string instead.
@@ -94,8 +95,7 @@ local MARKS = { talking = "voicechat-icon-mic", hearing = "UI-LFG-PendingMark", 
 	replied = "UI-LFG-ReadyMark", problem = "UI-LFG-DeclineMark" }
 local function setMark(tex, state, r, g, b)
 	local atlas = MARKS[state]
-	local known = atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas)
-	if known then
+	if atlas and WC.HasAtlas(atlas) then
 		tex:SetAtlas(atlas)
 		if state == "hearing" then tex:SetVertexColor(0.6, 0.85, 1) else tex:SetVertexColor(1, 1, 1) end
 	else
@@ -140,30 +140,15 @@ local function boardMode(frame, on)
 	end
 end
 
-local function toast(text, r, g, b, hold)
-	toastFrame = toastFrame or buildToast()
-	if not text then
-		toastFrame:Hide()
-		return
-	end
-	placeToast(toastFrame)
-	boardMode(toastFrame, false)
-	toastFrame.text:SetText(text)
-	local rows = select(2, text:gsub("\n", "")) + 1
-	toastFrame:SetHeight(2 * PAD + rows * 15 + (rows - 1) * 3)
-	toastFrame.text:SetTextColor(r or 1, g or 1, b or 1)
-	toastFrame:Show()
-	if toastTimer then toastTimer:Cancel() end
-	toastTimer = nil
-	if hold then
-		toastTimer = C_Timer.NewTimer(hold, function() toastFrame:Hide() end)
-	end
-end
-
 -- The agents at work: rows = { { label, state, detail, r, g, b }, ... }
 
 local function toastBoard(rows, hint)
-	toastFrame = toastFrame or buildToast()
+	if not rows then
+		if boardFrame and boardFrame:IsShown() then boardFrame:Hide() end
+		return
+	end
+	local toastFrame = boardFrame or buildToast()
+	boardFrame = toastFrame
 	placeToast(toastFrame)
 	boardMode(toastFrame, true)
 	toastFrame.hint:SetText(hint or "")
@@ -193,24 +178,44 @@ local function toastBoard(rows, hint)
 		if i > fit then showRow(row, false) end
 	end
 	toastFrame:SetHeight(2 * PAD + header + math.min(#rows, fit) * ROW_H)
-	if toastTimer then toastTimer:Cancel() end
-	toastTimer = nil
 	toastFrame:Show()
 end
 
--- a notice still up with no timer to take it down
-local function toastIdleShown() return toastFrame and toastFrame:IsShown() and not toastTimer end
-
 
 WC.Board = WC.Board or {}
-WC.Board.toast = toast
 WC.Board.toastBoard = toastBoard
-WC.Board.toastIdleShown = toastIdleShown
--- A notice from one of our addons, on the toast. Never print(): it writes
--- Blizzard's chat frame (its fading-line fields) from our code, tainting it.
-function WC.Say(text) toast(text, 0.9, 0.9, 0.9, 8) end
+-- Our lines in the game's chat frame, where players read an addon's messages
+-- (the player, 2026-12-02: no notice window of ours). The one place our code
+-- writes Blizzard's chat frame (docs/game-code-rules.md).
+local function chat(text, r, g, b)
+	DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Companion|r: " .. tostring(text), r, g, b)
+end
+-- A notice (an offer, an errand done, the answer to a press): a chat line.
+function WC.Say(text) chat(text, 0.9, 0.9, 0.9) end
+
+-- A problem the player should know of (a step that failed, a link not made):
+-- a chat line once per text a session, and kept newest first in the Problems
+-- list (WC.Problems(), the Status tab), so a line scrolled past is not lost.
+local PROBLEMS_KEPT = 30
+local told = {}
+function WC.Problem(text)
+	text = tostring(text)
+	local list = WC.Problems()
+	for i, p in ipairs(list) do
+		if p.text == text then table.remove(list, i) break end
+	end
+	table.insert(list, 1, { at = time(), text = text })
+	while #list > PROBLEMS_KEPT do table.remove(list) end
+	if told[text] then return end
+	told[text] = true
+	chat(text, 1, 0.47, 0.47)
+end
+-- { { at, text } }, newest first, kept through reloads
+function WC.Problems()
+	return WC.Settings("Problems", { list = {} }).list
+end
 -- poster(slot, text, opts): set by WowCompanion_Agent (its conversation rows)
 function WC.Board.Post(slot, text, opts)
 	if WC.Board.poster then return WC.Board.poster(slot, text, opts) end
-	if text then toast(text, 0.9, 0.9, 0.9, 10) end
+	if text then WC.Say(text) end
 end

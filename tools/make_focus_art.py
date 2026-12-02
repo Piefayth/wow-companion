@@ -19,16 +19,14 @@ GLOW_INSET texels in from the texture's edge, its corners cut by the rim's
 chamfer; nothing is drawn inside it, so it may sit over the frame or under it.
 
 The chosen tab's glow, Focus-Tab, is the same glow round the rim's top and
-the chosen plaque (make_tab_art.py) as one outline: up the plaque's side,
-over its head and back down to the rim. TAB_GLOW units, set TAB_GLOW_LEFT left
-of the plaque's piece and TAB_GLOW_UP above it, at the 9-slice's texels a
+the chosen tab joined to it (make_tab_art.py) as one outline: round the
+fillet, up the tab's side, over its top and back down. TAB_GLOW units, set
+TAB_GLOW_LEFT left of the tab's plaque piece and TAB_GLOW_UP above it, at the 9-slice's texels a
 unit; its foot is the top edge piece's, so FocusArt.lua cuts the rim's top
 edge in two either side of it and the line runs on through.
 
-STYLES are the glow's looks, the player's to pick (FocusArt.lua): each is
-drawn on a Field, the distance out from the outline and the corners its
-brackets stand off, so every style draws both pieces. "" is the first: a
-bright line hugs the outline and a warm bronze halo fades out from it.
+The glow is drawn on a Field, the distance out from the outline: a bright
+line hugs the outline and a warm bronze halo fades out from it (halo()).
 
 The pointer points right, its tip at POINTER_TIP (texels): a faceted bronze
 blade lit from the top left, a dark outline and a soft shadow so it reads on the
@@ -48,7 +46,7 @@ from make_frame_art import RIM, CHAMFER, LINE, octagon_depth
 import make_frame_art as frame_art
 import make_tab_art as tabs
 
-VERSION = 1
+VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 TMP = os.path.join(ROOT, "target", "tmp")
@@ -99,23 +97,19 @@ UNIT_TX = GLOW_MARGIN / 18  # the 9-slice's texels a unit (FocusArt.lua's M is 1
 
 
 def tab_field():
-    """Focus-Tab's: round the rim's top and the chosen plaque as one outline,
-    the plaque's two head corners bracketed."""
+    """Focus-Tab's: round the window's rim and the chosen tab joined to it as
+    one outline (make_tab_art.py's chosen_shape), the tab's two top corners
+    bracketed."""
     w, h = TAB_GLOW
     k = PX_UNIT * K  # samples a unit
     yy, xx = np.mgrid[0:round(h * k), 0:round(w * k)]
     # in the plaque piece's units
     xx, yy = (xx + 0.5) / k - TAB_GLOW_LEFT, (yy + 0.5) / k - TAB_GLOW_UP
-    m = Image.new("L", (xx.shape[1], xx.shape[0]), 0)
-    head = tabs.HEADS["Chosen"]
-    ImageDraw.Draw(m).polygon([((x + TAB_GLOW_LEFT) * k, (y + TAB_GLOW_UP) * k)
-                               for x, y in tabs.outline(head)], fill=255)
-    plaque = ndimage.distance_transform_edt(np.asarray(m) < 128) / k <= tabs.EDGE
-    inside = plaque | (yy >= tabs.PLAQUE_UP)
+    inside = tabs.chosen_shape(xx, yy, k)
     dm = (ndimage.distance_transform_edt(~inside) - ndimage.distance_transform_edt(inside)) / K
-    # the plaque's box, its outer edge EDGE out; its round corners, as a cut
-    x0, x1, y0 = tabs.X0 - tabs.EDGE, tabs.X1 + tabs.EDGE, head - tabs.EDGE
-    r = (tabs.R + tabs.EDGE) * PX_UNIT
+    # the tab's box; its round corners, as a cut
+    x0, x1, y0 = tabs.X0, tabs.X1, tabs.PLAQUE_UP - tabs.RISE
+    r = tabs.CORNER * PX_UNIT
     return Field(dm, np.minimum(xx - x0, x1 - xx) * PX_UNIT, (yy - y0) * PX_UNIT, 2 * r * (1 - 1 / np.sqrt(2)))
 
 
@@ -133,126 +127,12 @@ def halo(f):
     return rgb, np.where(f.dm <= 0, 0, a)
 
 
-GILT = (np.array((74, 54, 34.0)), np.array((156, 124, 86.0)), np.array((230, 204, 160.0)))  # washed bronze, a step above the rim's
-SLATE_NAVY = np.array((30, 36, 52.0))
-EDGE_LIGHT = np.array((246, 230, 196.0))
-COOL = np.array((150, 172, 206.0))
 
 
-def between(dm, a, b):
-    return ((dm >= a) & (dm < b)).astype(float)
-
-
-def bevel(dm, a, b, slope=1.0, cap=1.2):
-    """A raised band from a to b px out: its height, sloped at each side."""
-    return ndimage.gaussian_filter(np.clip(np.minimum(dm - a, b - dm) * slope, 0, cap), K * 0.15)
-
-
-def facing(dm):
-    """How much each point's outward side faces the light, 0 to 1."""
-    gy, gx = np.gradient(dm)
-    g = np.hypot(gx, gy) + 1e-9
-    return np.clip((gx * -LIGHT[0] + gy * -LIGHT[1]) / g / np.hypot(LIGHT[0], LIGHT[1]) * 0.5 + 0.5, 0, 1)
-
-
-def style_inlay(f):
-    """A second raised bronze band outside the outline, a dark gap between."""
-    dm = f.dm
-    rgb, a = np.zeros(dm.shape + (3,)), np.zeros(dm.shape)
-    rgb, a = over(rgb, a, LINE, between(dm, 0, 1.3) * 0.9 + between(dm, 4.8, 5.8) * 0.85)
-    rgb, a = over(rgb, a, np.zeros(3), between(dm, 5.8, 7.3) * 0.3)
-    return over(rgb, a, lit(bevel(dm, 1.3, 4.8), GILT, gloss=0.5), between(dm, 1.3, 4.8))
-
-
-def style_lit_edge(f):
-    """No halo: a crisp warm line on the outline, strongest facing the light,
-    and a faint cool bloom past it."""
-    dm = f.dm
-    rgb, a = np.zeros(dm.shape + (3,)), np.zeros(dm.shape)
-    t = np.clip((dm - 1.2) / 2.8, 0, 1)
-    rgb, a = over(rgb, a, COOL, (dm >= 1.2) * (1 - t) ** 2 * 0.6)
-    return over(rgb, a, EDGE_LIGHT, between(dm, 0, 1.2) * (0.7 + 0.3 * facing(dm)))
-
-
-BRACKET = (5.0, 4.0, 3.0)  # px: the bracket's midline out from its box, its width, its own small chamfer
-BRACKET_REACH = 7.0  # px into the box the arms end (in the 9-slice, inside the corner pieces)
-
-
-def style_brackets(f):
-    """Raised bronze L brackets standing off the corners only (the window's
-    four, the chosen plaque's two), a lozenge in the hollow between each and
-    the corner's cut; the edges clear."""
-    off, w, cut = BRACKET
-    db = np.abs(np.minimum.reduce([f.u + off, f.v + off, (f.u + f.v + 2 * off - cut) / np.sqrt(2)]))  # from its midline
-    reach = np.maximum(f.u, f.v) + db  # the arms' ends cut to a point
-    arms = (db < w / 2) * (reach < BRACKET_REACH)
-    edge = (db < w / 2 + 0.9) * (reach < BRACKET_REACH + 1.0)
-    # the lozenge: midway between the bracket's inner corner and the box's cut
-    inner = 2 * (w / 2 - off) + cut - (2 - np.sqrt(2)) * w / 2
-    mid = (inner + f.cut) / 4
-    l1 = np.abs(f.u - mid) + np.abs(f.v - mid)
-    stud, stud_edge = (l1 < 3.0).astype(float), (l1 < 4.0).astype(float)
-    rgb, a = np.zeros(f.dm.shape + (3,)), np.zeros(f.dm.shape)
-    rgb, a = over(rgb, a, LINE, np.maximum(edge, stud_edge) * 0.9)
-    hgt = np.maximum(ndimage.gaussian_filter(np.clip(w / 2 - db, 0, 1.2), K * 0.15) * arms,
-                     ndimage.gaussian_filter(np.clip(3.0 - l1, 0, 3.0) * 0.7, K * 0.15) * stud)
-    return over(rgb, a, lit(hgt, GILT, gloss=0.6), np.maximum(arms, stud))
-
-
-def tight(core_c, near, far, core_w=0.8, sigma=3.0, end=4.5, body=0.95):
-    """A short dense warm glow, a brighter core on the outline: core_c the
-    core's colour, near and far the glow's colour at the edge and where it
-    ends, core_w the core's width, sigma and end its reach in px, body the
-    glow's strength under the core."""
-    def style(f):
-        d = np.maximum(f.dm, 0)
-        core = np.exp(-(np.maximum(d - 0.6, 0) / core_w) ** 2)
-        glow = np.exp(-(d / sigma) ** 2) * (1 - smooth((d - end) / 2.0))
-        al = np.clip(core + glow * body, 0, 1)
-        n, fa = np.array(near, float), np.array(far, float)
-        warm = n + (fa - n) * np.clip(d / (end + 1.5), 0, 1)[..., None]
-        w = np.clip(core / np.maximum(al, 1e-6), 0, 1)[..., None]
-        return warm + (np.array(core_c, float) - warm) * w, al
-    return style
-
-
-# D, the player's near miss (2026-11-12: "a little too white, a little too
-# bright, already pretty subtle"), and its round of variants: each less white
-# without growing dimmer
-style_tight = tight((240, 224, 192), (206, 174, 132), (168, 136, 98))
-TIGHT_ROUND = {
-    "D1": ("D, bronze core", tight((228, 200, 152), (206, 172, 124), (168, 132, 90))),
-    "D2": ("D, amber", tight((236, 196, 128), (210, 164, 100), (166, 118, 66))),
-    "D3": ("D, no white line", tight((214, 178, 124), (210, 172, 118), (170, 130, 84), core_w=0.6, body=1.0)),
-    "D4": ("D, amber, wider", tight((236, 196, 128), (210, 164, 100), (166, 118, 66), sigma=3.6, end=5.5)),
-    "D5": ("D, deep bronze", tight((216, 172, 112), (190, 146, 92), (150, 104, 60), core_w=0.9, body=1.0)),
-    "D6": ("D3 at D4's width", tight((214, 178, 124), FOCUS_GLOW, (170, 130, 84), core_w=0.6, body=1.0, sigma=3.6, end=5.5)),
-    "D7": ("D3, wider still", tight((214, 178, 124), (210, 172, 118), (170, 130, 84), core_w=0.6, body=1.0, sigma=4.2, end=6.5)),
-}
-
-
-def style_mat(f):
-    """A navy slate mat round the outline between two fine bronze fillets, as
-    a picture is mounted."""
-    dm = f.dm
-    rgb, a = np.zeros(dm.shape + (3,)), np.zeros(dm.shape)
-    rgb, a = over(rgb, a, LINE, between(dm, 0, 7.6) * 0.95)
-    shade = (0.85 + 0.3 * facing(dm))[..., None]  # the mat sits a little low: lit on its far side
-    rgb, a = over(rgb, a, SLATE_NAVY * (2 - shade), between(dm, 2.0, 5.2))
-    fil = between(dm, 0.6, 2.0) + between(dm, 5.2, 6.8)
-    hgt = bevel(dm, 0.6, 2.0, cap=0.7) + bevel(dm, 5.2, 6.8, cap=0.8)
-    return over(rgb, a, lit(hgt, GILT, gloss=0.5), fil)
-
-
-STYLES = {"": ("first", halo), "A": ("inlay", style_inlay), "B": ("lit edge", style_lit_edge),
-          "C": ("brackets", style_brackets), "D": ("tight glow", style_tight), "E": ("navy mat", style_mat),
-          **TIGHT_ROUND}
-
-
-def draw(style, f, size, per=None):
-    """A style on a field, nothing inside the outline, down to size texels
+def draw(f, size, per=None):
+    """The halo on a field, nothing inside the outline, down to size texels
     (per samples a texel)."""
-    rgb, a = STYLES[style][1](f)
+    rgb, a = halo(f)
     return down(rgb, np.where(f.dm >= 0, a, 0), size, per)
 
 
@@ -429,38 +309,16 @@ def mocks(glow_tex, ptr_tex):
     return paths
 
 
-def styles_sheet():
-    """The window's top at 4K (make_frame_art.py's mock, Settings chosen) in
-    every style, each beside a 2x zoom of the chosen plaque."""
-    stem = lambda path: os.path.basename(path).rsplit("-", 1)[0]
-    art = {stem(p): frame_art.load(p) for pat in ("Frame-*", "Inset-*", "Close-*")
-           for p in glob.glob(os.path.join(OUT, "%s-%d.tga" % (pat, frame_art.VERSION)))}
-    back = frame_art.backdrop()
-    font = ImageFont.truetype("arial.ttf", 30)
-    x = int(frame_art.ORIGIN[0] + (frame_art.TABS_X + frame_art.STEP) * frame_art.PX)
-    rows = []
-    for key, (name, _) in STYLES.items():
-        im = frame_art.mock(art, back, chosen=1, style=key and "-" + key)
-        top = im.crop((0, 40, 1300, 400))
-        ImageDraw.Draw(top).text((12, 8), "%s: %s" % (key or '""', name), font=font, fill=(255, 255, 255))
-        zoom = im.crop((x - 60, 60, x + 280, 280))
-        rows.append([top, zoom.resize((zoom.width * 2, zoom.height * 2), Image.NEAREST)])
-    return frame_art.stack(rows, os.path.join(ROOT, "target", "glow-styles-tabs.png"))
-
-
 def main():
     nine, tab = nine_field(), tab_field()
-    art = {"Focus-Pointer": pointer()}
-    for key in STYLES:
-        name = key and "-" + key
-        art["Focus-Glow" + name] = draw(key, nine, GLOW_SIZE)
-        art["Focus-Tab" + name] = draw(key, tab, (round(TAB_GLOW[0] * UNIT_TX), round(TAB_GLOW[1] * UNIT_TX)),
-                                       round(PX_UNIT * K / UNIT_TX))
+    art = {"Focus-Pointer": pointer(), "Focus-Glow": draw(nine, GLOW_SIZE),
+           "Focus-Tab": draw(tab, (round(TAB_GLOW[0] * UNIT_TX), round(TAB_GLOW[1] * UNIT_TX)),
+                             round(PX_UNIT * K / UNIT_TX))}
     os.makedirs(OUT, exist_ok=True)
     artout.clear(OUT, "Focus-*.tga")
     for stem, img in art.items():
         write_tga(os.path.join(OUT, "%s-%d.tga" % (stem, VERSION)), img)
-    for p in mocks(art["Focus-Glow"], art["Focus-Pointer"]) + [styles_sheet()]:
+    for p in mocks(art["Focus-Glow"], art["Focus-Pointer"]):
         print(p)
 
 

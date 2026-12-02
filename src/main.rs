@@ -24,12 +24,17 @@ mod strip;
 mod duplication;
 #[cfg(windows)]
 mod composited;
+#[cfg(windows)]
+mod video;
 mod crash;
 mod lifecycle;
 mod logfile;
 mod tray;
 mod watcher;
 mod backups;
+mod market;
+mod harvest;
+mod auctions;
 mod settings_page;
 mod runs;
 mod hook;
@@ -60,12 +65,15 @@ const ADDON: &str = "WowCompanion";
 // set on a build started by another to honour `engine`, so it does not hand off again
 const ENGINE_CHOSEN: &str = "WOW_COMPANION_ENGINE";
 
-/// Where the companion's own files are (addon/, modules/, integrations/,
-/// player/, CLAUDE.md): the folder of the exe in a release, this checkout in
-/// development. `run` executes from a copy in %LOCALAPPDATA%, which names the
-/// exe it came from, so that one counts.
+/// Where the companion's own files are (addon/, agent/, modules/, integrations/,
+/// player/): the folder of the exe in a release, this checkout in
+/// development. `run` and the watcher execute from copies in %LOCALAPPDATA%, which
+/// name the exe they came from, so that one counts.
 fn home() -> PathBuf {
-    let exe = env::var_os(SOURCE_EXE).map(PathBuf::from).or_else(|| env::current_exe().ok());
+    let exe = env::var_os(SOURCE_EXE)
+        .or_else(|| env::var_os(watcher::WATCH_SOURCE))
+        .map(PathBuf::from)
+        .or_else(|| env::current_exe().ok());
     if let Some(dir) = exe.as_deref().and_then(Path::parent) {
         if dir.join("addon").join(ADDON).is_dir() {
             return dir.to_path_buf();
@@ -115,27 +123,25 @@ fn main() {
         [command] if command == "start" => watcher::start(),
         [command] if command == "stop" => lifecycle::stop(),
         // a request typed into a conversation (main, l1, l2, r1, r2, quick), for
-        // the running companion to ask that conversation's agent
-        [command, slot, words @ ..] if command == "tell" && !words.is_empty() => tell(slot, &words.join(" ")),
+        // the running companion to ask that conversation's agent: `tell` is Dev's
+        // (the developers' session), `note` the companion's own (its tools, such
+        // as the news digest)
+        [command, slot, words @ ..] if command == "tell" && !words.is_empty() => tell(agent::Sender::Dev, slot, &words.join(" ")),
+        [command, slot, words @ ..] if command == "note" && !words.is_empty() => tell(agent::Sender::Companion, slot, &words.join(" ")),
         // the agent's answer, printed and never delivered: for trying the agent
         // without a game to send into
-        [command, addons, spoken] if command == "think" => think(Path::new(addons), spoken),
+        [command, addons, spoken] if command == "think" => think(Path::new(addons), spoken, None),
+        [command, addons, spoken, keep] if command == "think" => think(Path::new(addons), spoken, Some(Path::new(keep))),
         // everything from this PC's settings file (the setup window writes it)
         [command] if command == "run" => {
             let settings = Settings::load();
-            match (settings.get("addons"), settings.get("model")) {
-                (Some(addons), Some(model)) => run(Path::new(addons), Path::new(model), &settings.options()),
-                _ => Err(io::Error::other(
-                    "no AddOns folder or Whisper model set: run wow-companion-setup, or give `run <AddOns> <model>`",
-                )),
+            match settings.get("addons") {
+                Some(addons) => run(Path::new(addons), &settings.options()),
+                None => Err(io::Error::other("no AddOns folder set: run wow-companion-setup, or give `run <AddOns>`")),
             }
         }
         // options given here win over the settings file's (the first one found counts)
-        [command, addons, model, options @ ..] if command == "run" => {
-            let mut all = options.to_vec();
-            all.extend(Settings::load().options());
-            run(Path::new(addons), Path::new(model), &all)
-        }
+        [command, addons, options @ ..] if command == "run" => run(Path::new(addons), &with_settings(options)),
         [command, addons, out] if command == "context" => {
             pull(Path::new(addons), "context", Path::new(out))
         }
@@ -150,13 +156,21 @@ fn main() {
         // the data strip: what it shows now, or `--watch <s> <file> [--then <conv>]`,
         // the agents' detached reader (src/strip.rs)
         [command, rest @ ..] if command == "strip" => strip::command(rest),
+        // the video over the game (src/video.rs)
+        #[cfg(windows)]
+        [command] if command == "video-window" => video::window(),
+        #[cfg(windows)]
+        [command, words @ ..] if command == "video" && !words.is_empty() => video::command(words),
         [command, what] if command == "hook" && what == "background" => hook::background(),
+        [command, what] if command == "hook" && what == "fetch" => hook::fetch(),
+        [command, what] if command == "hook" && what == "stop" => hook::stop(),
+        [command, what] if command == "hook" && what == "precompact" => hook::precompact(),
         [command] if command == "pads" => pad::list(),
         [command] if command == "buzz" => match Settings::load().get("pad") {
             Some(id) => pad::buzz(id),
             None => Err(io::Error::other("no controller chosen: pick it in the setup window")),
         },
-        [command] if command == "reconnect" => voice::reconnect(),
+        [command] if command == "reconnect" => voice::reconnect(Settings::load().get("mic")),
         // every link of the chain, checked: is it broken, and where
         [command, addons] if command == "doctor" => doctor::run(Path::new(addons)),
         [command] if command == "doctor" => match Settings::load().get("addons") {
@@ -178,29 +192,35 @@ fn main() {
             let vocabulary = Settings::load().get("addons").map(|addons| context::vocabulary(Path::new(addons))).unwrap_or_default();
             voice::transcribe_stream_file(Path::new(folder), Path::new(wav), &vocabulary)
         }
+        // a scan's request (the thinking time, then the turn) run by hand: tools/replay.py
+        // runs it as of earlier moments
+        [command, slot, said, models @ ..] if command == "reflect" && models.len() <= 2 => {
+            let addons = Settings::load().get("addons").map(PathBuf::from).unwrap_or_default();
+            let model = |n: usize| models.get(n).map(String::as_str).filter(|m| !m.is_empty());
+            agent::reflect(slot, &agent::setup(&addons), said, model(0), model(1))
+        }
         [command] if command == "speakers" => voice::speakers(),
         [command, fragment] if command == "formats" => voice::formats(fragment),
         [command, fragment] if command == "miccheck" => voice::miccheck(Some(fragment), None),
         [command, fragment, wake] if command == "miccheck" => voice::miccheck(Some(fragment), Some(wake)),
-        [command, model, options @ ..] if command == "voice" => {
-            voice::listen(Path::new(model), options, Vec::new, || {}, |_| Ok(()))
-        }
+        [command, options @ ..] if command == "voice" => voice::listen(&with_settings(options), Vec::new, || {}, |_| Ok(())),
         _ => {
             eprintln!("usage: wow-companion <command> [args]");
             eprintln!("  install <AddOns>                 lay down the addon and its slots");
-            eprintln!("  tell <conversation> <text>       a typed request to the running companion");
+            eprintln!("  tell <conversation> <text>       a typed request to the running companion, from Dev");
+            eprintln!("  note <conversation> <text>       the same, from the companion's own tools");
             eprintln!("  pads                            list HID devices");
             eprintln!("  pads <vid:pid>                   one pad's buttons going down and up");
             eprintln!("  mics                             list input devices");
             eprintln!("  speakers                         list output devices");
-            eprintln!("  voice <model> [options]          hold the button and speak");
-            eprintln!("  run <AddOns> <model> [options]   the whole thing");
+            eprintln!("  voice [options]                  hold the button and speak");
+            eprintln!("  run <AddOns> [options]           the whole thing");
             eprintln!("  start                            wake with WoW, hidden, with a tray icon");
             eprintln!("  stop                             end the companion (and the watcher) cleanly");
-            eprintln!("  think <AddOns> <text>            the agent's answer, sent nowhere");
+            eprintln!("  think <AddOns> <text> [keep]     the agent's answer, sent nowhere (keep: a folder for its stream and answer.json)");
             eprintln!("  context <AddOns> <out>           bars, bindings, macros, spellbook");
             eprintln!("  context <AddOns>                 what the agent and Whisper are given");
-            eprintln!("    options: talk=<byte:mask PADNAME> mic=<name> cue=<name> volume=<0..1>");
+            eprintln!("    options: speech=<whisper|streaming|none> model=<file> stream_model=<folder> talk=<byte:mask|vk:0x.. NAME> mic=<name> cue=<name> volume=<0..1>");
             std::process::exit(2);
         }
     };
@@ -210,10 +230,19 @@ fn main() {
     }
 }
 
+/// Options given on the command line, then the settings file's: the first of a
+/// key found counts.
+fn with_settings(given: &[String]) -> Vec<String> {
+    let mut all = given.to_vec();
+    all.extend(Settings::load().options());
+    all
+}
+
 /// The whole thing: controller, microphone, speech, the channel, and the
 /// conversations with the agent. One talk button: a trigger held with it picks the
-/// conversation, and L1+R1 dictates into the chat box.
-fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
+/// conversation, and L1+R1 dictates into the chat box. With speech off
+/// (`speech=none`) the same companion runs on typed requests alone.
+fn run(addons: &Path, options: &[String]) -> io::Result<()> {
     // one companion at a time (src/lifecycle.rs)
     lifecycle::refuse_second()?;
     // run from a copy, so `cargo build` can replace the real one while we run
@@ -232,10 +261,8 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
         let args: Vec<String> = env::args().skip(1).collect();
         thread::spawn(move || watch_for_restart(args));
     }
-    // what the game's settings page shows (src/settings_page.rs)
-    settings_page::running(model);
-    // the in-game "companion" mark: beats while the voice loop can hear the player,
-    // and stops when a restart hands over
+    // the in-game "companion" mark: beats while the voice loop is up, and stops
+    // when a restart hands over
     heartbeat::start(addons, || {
         voice::READY.load(Ordering::SeqCst) && !voice::SHUTDOWN.load(Ordering::SeqCst)
     });
@@ -244,19 +271,19 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
     if let Some(chosen) = options.iter().find_map(|option| option.strip_prefix("agent=")) {
         session.model = chosen.to_string();
     }
+    // the thinking time's model, `think` in settings.toml (read as `scan_watch` is)
+    if let Some(chosen) = wow_companion_settings::Settings::load().get("think") {
+        session.thinking = chosen.to_string();
+    }
     if agents {
         println!("agent: claude -p --model {}", if session.model.is_empty() { agent::DEFAULT_MODEL } else { &session.model });
+        if !session.thinking.is_empty() {
+            println!("thinking time: --model {}", session.thinking);
+        }
     } else {
         println!("agents off: dictation only, everything said goes to the chat box");
     }
-    let game = addons.parent().and_then(Path::parent).unwrap_or(addons);
-    session.setup = format!(
-        "game: {}\nAddOns: {}\nthis project: {}\nhelper: {}",
-        game.display(),
-        addons.display(),
-        home().display(),
-        env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default()
-    );
+    session.setup = agent::setup(addons);
     // one conversation, reached from the voice loop and from the reload watcher
     let session = Arc::new(Mutex::new(session));
     // The voice loop never sends anything itself. A send waits for any other send,
@@ -287,9 +314,9 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
     // Copied now, while nothing holds the main session: it is held for a whole
     // request, so locking it to make a conversation would leave the voice loop,
     // the pad and the rumble waiting until that request finishes.
-    let (base_model, base_setup) = {
+    let (base_model, base_thinking, base_setup) = {
         let main = session.lock().unwrap();
-        (main.model.clone(), main.setup.clone())
+        (main.model.clone(), main.thinking.clone(), main.setup.clone())
     };
     let slot_session = {
         let slots = Arc::clone(&slots);
@@ -300,6 +327,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
             }
             let mut fresh = agent::Session::resumed_slot(slot);
             fresh.model = base_model.clone();
+            fresh.thinking = base_thinking.clone();
             fresh.setup = base_setup.clone();
             let fresh = Arc::new(Mutex::new(fresh));
             map.insert(slot.to_string(), Arc::clone(&fresh));
@@ -338,6 +366,11 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
             let (took, taken) = std::sync::mpsc::channel::<()>();
             let mut following = 0;
             for run in left {
+                // a run with no job of the ledger is a command's (`think`, `reflect`):
+                // not ours to follow, nor to clear while it runs
+                if jobs::state(run.job).is_none() && runs::alive(&run) {
+                    continue;
+                }
                 if jobs::state(run.job) != Some(jobs::State::Running) || !jobs::set_pid(&run.slot, run.pid) {
                     runs::finished(run.job);
                     continue;
@@ -364,18 +397,18 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
             for _ in 0..following {
                 let _ = taken.recv();
             }
-            for (job, slot, text) in queued {
+            for (job, slot, from, text) in queued {
                 if jobs::state(job) != Some(jobs::State::Queued) {
                     runs::finished(job);
                     continue;
                 }
                 println!("queueing request {job} [{}] again where the last companion left it", if slot.is_empty() { "main" } else { &slot });
-                jobs::requeue(job, &text);
+                jobs::requeue(job, from, &text);
                 let (addons, session, courier) = (addons.clone(), find_session(&slot), courier.clone());
                 let in_flight = InFlight::start();
                 thread::spawn(move || {
                     let _in_flight = in_flight;
-                    request(&addons, &slot, text, job, &session, &courier, true);
+                    request(&addons, &slot, from, text, job, &session, &courier, true);
                 });
             }
             // the main conversation's look, resumed after the reload it asked for
@@ -383,24 +416,54 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                 let (addons, session) = (addons.clone(), find_session(""));
                 thread::spawn(move || watch_for_looks(&addons, &session));
             }
-            // Cancel and Send now in the window, and the settings page: the game's
-            // commands, read off the data strip
+            // A typed request (the Chat tab's box, a compaction, a `tell`): a job in
+            // its conversation, run from here as a heard clip's words are (`request`)
+            let begin = {
+                let (addons, find_session, courier) = (addons.clone(), find_session.clone(), courier.clone());
+                move |slot: &str, from: agent::Sender, text: String| {
+                    println!("typed ({}, {}): {text}", from.name(), if slot.is_empty() { "main" } else { slot });
+                    let job = jobs::create(slot, from, &text, jobs::State::Queued);
+                    let (addons, slot, session, courier) = (addons.clone(), slot.to_string(), find_session(slot), courier.clone());
+                    let in_flight = InFlight::start();
+                    thread::spawn(move || {
+                        let _in_flight = in_flight;
+                        request(&addons, &slot, from, text, job, &session, &courier, false);
+                    });
+                }
+            };
+            // Cancel and Send now in the window, the request box and the settings
+            // page: the game's commands, read off the data strip
             {
-                let (addons, find_session) = (addons.clone(), find_session.clone());
-                thread::spawn(move || watch_commands(&addons, move |slot: &str| find_session(slot)));
+                let (addons, find_session, begin) = (addons.clone(), find_session.clone(), begin.clone());
+                thread::spawn(move || watch_commands(&addons, move |slot: &str| find_session(slot), begin));
             }
             // the bells of the sets no session uses, emptied (docs/proposals/reliable-channel.md)
             {
                 let addons = addons.clone();
                 thread::spawn(move || tend_bells(&addons));
             }
+            // an idle conversation compacts now, not inside the player's next request
+            {
+                let (slots, begin) = (Arc::clone(&slots), begin.clone());
+                thread::spawn(move || loop {
+                    thread::sleep(Duration::from_secs(60));
+                    let sessions: Vec<_> = slots.lock().unwrap().iter().map(|(slot, session)| (slot.clone(), Arc::clone(session))).collect();
+                    for (slot, session) in sessions {
+                        // held: a request of its own is under way
+                        let due = session.try_lock().map(|session| session.idle_compaction_due()).unwrap_or(false);
+                        if due && !jobs::busy(&slot) {
+                            begin(&slot, agent::Sender::Companion, agent::COMPACT.to_string());
+                        }
+                    }
+                });
+            }
             // other processes' asks to read the game (an agent's `strip --chat`)
             strip::serve_asks(&addons);
-        // Typed requests (`wow-companion tell <slot> <text>`): a file per request in
-        // %LOCALAPPDATA%\wow-companion\typed: a request to that conversation's agent
-        // (the spoken shortcuts are for speech only), asked from a terminal.
+        // Typed requests from other processes (`wow-companion tell <slot> <text>`, a
+        // strip's follow-up, a scan): a file per request in
+        // %LOCALAPPDATA%\wow-companion\typed, its sender, slot and words, begun here
+        // (the spoken shortcuts are for speech only).
         {
-            let (addons, find_session, courier) = (addons.clone(), find_session.clone(), courier.clone());
             thread::spawn(move || loop {
                 thread::sleep(Duration::from_secs(2));
                 let Some(dir) = typed_dir() else { continue };
@@ -411,26 +474,15 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                     if fs::remove_file(&path).is_err() {
                         continue;
                     }
-                    let Some((slot, text)) = text.split_once('\n') else { continue };
-                    let (slot, text) = (slot.trim().to_string(), text.trim().to_string());
-                    if text.is_empty() {
-                        continue;
-                    }
-                    println!("typed ({}): {text}", if slot.is_empty() { "main" } else { &slot });
-                    let job = jobs::create(&slot, &text, jobs::State::Queued);
-                    let (addons, session, courier) = (addons.clone(), find_session(&slot), courier.clone());
-                    let in_flight = InFlight::start();
-                    thread::spawn(move || {
-                        let _in_flight = in_flight;
-                        request(&addons, &slot, text, job, &session, &courier, false);
-                    });
+                    let Some((from, slot, text)) = typed_request(&text) else { continue };
+                    begin(&slot, from, text);
                 }
             });
         }
         }
     };
     let dictation = Slot::Dictation.key();
-    voice::listen(model, options, || vocabulary(addons), take_over, |event| {
+    voice::listen(options, || vocabulary(addons), take_over, |event| {
         // dictation only: every clip is dictation's (its words to the chat box,
         // its notices as dictation's)
         let event = if agents { event } else { event.for_slot(Slot::Dictation) };
@@ -532,7 +584,7 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
                         }
                     };
                     voice::mark("gathered");
-                    request(&addons, &slot, text, job, &session, &courier, false);
+                    request(&addons, &slot, agent::Sender::Player, text, job, &session, &courier, false);
                 });
                 Ok(())
             }
@@ -550,22 +602,20 @@ fn run(addons: &Path, model: &Path, options: &[String]) -> io::Result<()> {
 
 /// A request to the agent in conversation `slot`, as its job `job`, on the
 /// request's own thread: spoken or typed, shown as waiting while one runs in
-/// the same conversation, its reply sent, a failure said. `requeued`: one a
-/// companion left waiting in a queue, already shown, put back by the one that
-/// took over.
+/// the same conversation, its reply sent, a failure said. `from`: who said it.
+/// `requeued`: one a companion left waiting in a queue, already shown, put back
+/// by the one that took over.
+#[allow(clippy::too_many_arguments)]
 fn request(
     addons: &Path,
     slot: &str,
+    from: agent::Sender,
     text: String,
     job: u64,
     session: &Mutex<agent::Session>,
     courier: &Courier,
     requeued: bool,
 ) {
-    let words = text.clone();
-    // a slot's request is marked with it, in the window and for the agent
-    // ("[L2] ..."), so both can tell the conversations apart
-    let text = if slot.is_empty() { text } else { format!("[{}] {}", slot.to_uppercase(), text) };
     // only the main conversation looks; a new request there supersedes a look
     // still waiting for its reload
     if slot.is_empty() {
@@ -582,8 +632,8 @@ fn request(
         Err(std::sync::TryLockError::Poisoned(poisoned)) => (poisoned.into_inner(), requeued),
         Err(std::sync::TryLockError::WouldBlock) => {
             if !requeued {
-                runs::queue(job, slot, &words);
-                let line = Line::new(slot, "you", &text).queued().job(job, jobs::state(job).unwrap_or(jobs::State::Queued));
+                runs::queue(job, slot, from, &text);
+                let line = Line::new(slot, "you", &from.shown(&text)).queued().job(job, jobs::state(job).unwrap_or(jobs::State::Queued));
                 let _ = courier.send(Out::Line(line));
             }
             let _waiting = Waiting::start();
@@ -595,19 +645,30 @@ fn request(
             (guard, true)
         }
     };
-    let text = if queued {
-        match run_queued(addons, slot, job) {
-            Some(all) => all,
-            // another waiting request already took this one, or it was cancelled
-            None => {
-                runs::finished(job);
+    // a compaction runs alone, so messages Send now interrupted are answered first
+    if text == agent::COMPACT {
+        while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(addons, slot, first)?))) {
+            answer(addons, &mut held, slot, &all.1, None, all.0);
+            if leaving() {
                 return;
             }
         }
+    }
+    if queued {
+        match run_queued(addons, slot, job) {
+            Some(all) => answer(addons, &mut held, slot, &all, None, job),
+            // another waiting request already took this one, or it was cancelled
+            None => runs::finished(job),
+        }
     } else {
-        text
-    };
-    match ask(addons, &mut held, &text, queued, Some(job)) {
+        answer(addons, &mut held, slot, &from.said(&text), Some(&from.shown(&text)), job);
+    }
+}
+
+/// `said`: the request as the agent is given it; `line`: its line for the
+/// window, unless a queued one already shows it.
+fn answer(addons: &Path, session: &mut agent::Session, slot: &str, said: &str, line: Option<&str>, job: u64) {
+    match ask(addons, session, said, line, job) {
         Ok(true) if slot.is_empty() => look_after_reload(addons),
         Ok(_) => {}
         Err(err) => {

@@ -7,19 +7,17 @@
 -- hide; its own texture is hidden and ours drawn in its place, so ours shows
 -- and hides with it. Nine pieces cut from one texture so the corners keep
 -- their shape at any window size, the top edge in two runs either side of
--- the chosen tab's glow (Focus-Tab): the line runs along the rim, up and
--- over the chosen plaque and back down as one outline. The glow lies a level
--- under the tabs (Window.lua), so the other plaques stand in front of it.
--- Its style is the player's pick while they choose one (make_focus_art.py's
--- STYLES): a letter in WowCompanionAgentDB.focusGlow, "" for the first,
--- switched live by WC.FocusArt.Style.
+-- the chosen tab's glow (Focus-Tab): the line runs along the rim, round the
+-- chosen tab joined to it and back down as one outline. The glow lies a level
+-- under the tabs (Window.lua), so the idle plaques stand in front of it.
 --
 -- The pointer is SmartNavigation's one shared texture. Its art (not Lua
 -- state) is swapped while it points into our window and put back as it was
 -- when it points anywhere else, from post-hooks on the calls that move or
--- repaint it, so Blizzard's callers stay secure.
+-- repaint it, so Blizzard's callers stay secure. Where the page holds the whole
+-- d-pad, ours is drawn clear.
 
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-1]]
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-2]]
 
 -- the glow texture: 128 texels, slice margins 48, the rim's outer edge 32 in
 -- from its edge; 2 texels a screen pixel at the window's 1.333 px a unit
@@ -27,27 +25,20 @@ local TEX, MARGIN, INSET = 128, 48, 32
 local UNIT = 2 * 4 / 3 -- texels a unit
 local M, OUT = MARGIN / UNIT, INSET / UNIT -- 18 and 12 units
 -- the chosen tab's glow, in units: set TAB_LEFT left of its plaque's piece
--- and TAB_UP above it; its foot is the top edge's, M - OUT under the rim
+-- (Window.lua: the tab's rect, its plaque hidden while chosen) and TAB_UP
+-- above it; its foot is the top edge's, M - OUT under the rim
 local TAB_W, TAB_H, TAB_LEFT, TAB_UP = 96, 48, 8, 12
 
 local tabGlow -- the chosen tab's glow, once the window is dressed
-local dressed = {} -- every glow texture, with its art's stem, for Style
-
--- a glow stem's art in the picked style
-local function styled(stem)
-	local pick = WowCompanionAgentDB and WowCompanionAgentDB.focusGlow or ""
-	return ART:format(pick ~= "" and (stem .. "-" .. pick) or stem)
-end
 
 local function texture(holder, stem)
 	local t = holder:CreateTexture(nil, "BACKGROUND", nil, 1)
-	t:SetTexture(styled(stem))
-	dressed[#dressed + 1] = { t = t, stem = stem }
+	t:SetTexture(ART:format(stem))
 	return t
 end
 
 -- frame: the window, its focus glow dressed once; plaque: its chosen tab's
--- plaque, which the glow follows
+-- plaque piece, which the glow follows
 local function glow(frame, plaque)
 	local holder = frame.FrameGlow
 	if not holder then return end
@@ -125,7 +116,7 @@ local function sync()
 		tex:SetTexture(POINTER)
 		tex:SetTexCoord(0, 1, 0, 1)
 		tex:SetSize(SIZE, SIZE)
-		tex:SetVertexColor(1, 1, 1, 1)
+		tex:SetVertexColor(1, 1, 1, WC.Window.PointerIdle() and 0 or 1)
 	elseif saved then
 		local s = saved
 		saved = nil
@@ -142,21 +133,18 @@ local function hook()
 	for _, name in ipairs({ "SelectButton", "ClearActiveFrames", "UpdateCursorColor",
 		"SetOverrideIconAtlas", "ClearOverrideIconAtlas" }) do
 		if type(nav[name]) == "function" then
-			hooksecurefunc(nav, name, function() pcall(sync) end)
+			hooksecurefunc(nav, name, function() WC.Safely("focus art", sync) end)
 		end
 	end
 end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
-events:SetScript("OnEvent", function() pcall(hook) end)
+events:SetScript("OnEvent", function() WC.Safely("focus art hook", hook) end)
 
 WC.FocusArt = {
 	-- Window.lua dresses the window's glow with it, and moves it with the chosen tab
 	Dress = glow,
-	-- "A".."E" (and D's round, "D1".."D7"), or "" for the first glow; the window's glow changes at once
-	Style = function(pick)
-		WowCompanionAgentDB.focusGlow = pick or ""
-		for _, d in ipairs(dressed) do d.t:SetTexture(styled(d.stem)) end
-	end,
+	-- WindowKeys.lua, as the keys it holds change
+	Sync = function() WC.Safely("focus art", sync) end,
 }

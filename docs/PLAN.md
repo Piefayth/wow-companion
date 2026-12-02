@@ -24,10 +24,30 @@ on one file is how replies got lost.
 
 ## Next, in order
 
+1. **The bags' layout, top of the player's list** (2026-11-27: "it breaks in all
+   kinds of different ways when my bags get full"). Cause, read in Bags.lua's
+   layout: Blizzard's grid wants every short row above every full one, so each
+   section's last row is filled out with empty slots; with the bags full there are
+   none, every section ends short, and the sort lifts each section's tail to the
+   top, away from its title. What the grid allows (UpdateGrid): columns by the
+   cursor anchor's X, each column's cells counted without gaps, bottoms aligned
+   (height compensation, ContainerFrame.lua), so any column with a hole above its
+   bottom misnumbers. Sections running on with one short row is banned by the
+   player, and vertical strips looked bad (profile). So the grid goes: the bags'
+   own window of ours, protected, on GamepadBaseDialogTemplate (it keeps the
+   controller in a fight, measured 2026-11-26/27), with SmartNavigation's plain
+   directional movement, which follows the cells as drawn, any layout. Measure
+   first: Blizzard's item buttons in it using items and opening their menus by the
+   cursor, in and out of a fight. Jump overrides do not help: set by our
+   code they read insecure, and SmartNavigation refuses them in a fight
+   (navOverride), besides being state on Blizzard's buttons.
+
 1. **rc2 for the friend** once the in-game UI is a little better (the player,
    2026-11-12). Built and tried since rc1: the companion's settings in game
    (docs/proposals/settings-in-game.md), hot settings, the game kept composited
    while the screen is read, requests that outlive a restart (src/runs.rs).
+
+- **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
 
 ## Later
 
@@ -36,15 +56,16 @@ on one file is how replies got lost.
   wheels.
 - **Fonts from the folder** (puntable): install generates the font list from
   `Fonts/`, as it does Modules.lua, so dropping in a .ttf is enough.
-- **Paged wheels** (the player, 2026-11-11, designed, not built): 8 slots a page,
-  any number of pages; L1/R1 flip while the wheel is open and wrap around; page
-  dots and a page name; it reopens on the last page used; positions never move
-  (muscle memory). Combat-safe: every page's secure buttons are made ahead and
-  flipping shows another set. Wheels stay the player's own: none ships.
 - **The game reaching the PC through its file opens** (the player, 2026-11-12:
   "we should test that at some point"): Windows' event tracing hears which files
   the game plays, with no screen read; could replace the command strip and some
   reloads. The test is in docs/proposals/etw-signals.md.
+- **Bars on chords the player presses** (a player's ask, 2026-11-24): a paddle or
+  stick click, alone or with shoulders and triggers, as a bar's chord, set by
+  holding it on the bar's settings row. docs/proposals/pressed-chords.md.
+- **Up-ranking in Edit Action Bars** (the player, 2026-11-24, not now): picking
+  up a spell that isn't its top rank offers an "up rank" input in the editor's
+  footer; nothing changes ranks on its own.
 - **The agent's permission level optional, and its permission requests shown
   to the player** (the player, 2026-11-11: long term, not now).
 - Reviews recur (docs/review.md); the first one's fixes are all in
@@ -52,6 +73,13 @@ on one file is how replies got lost.
 
 ## Decided
 
+- **Our niche: the most minimal, Blizzard-like controller addons** (the player,
+  2026-11-23). Each does one thing, standalone, on Blizzard's own frames and
+  templates; settings on one page in Options > AddOns, keys in Blizzard's
+  Keybindings screen, filled with Blizzard's own editors. No menus, tutorials,
+  loadouts or takeovers of what Blizzard's controller layer does (ControllerForever
+  is the opposite). Simple Controller is their name (SimpleController_Bars, _Spin, _Wheels to come); Bars is the first; the keyboard and the wheels are
+  candidates.
 - **The data strip is the live game-to-PC path** (the player, 2026-11-10;
   replaces "no live pixel channel" of 2026-11-09): colour cells our code draws,
   read by the companion. Reloads stay the path for the full export.
@@ -75,8 +103,8 @@ on one file is how replies got lost.
   anything that waits for the player belongs in the companion.
 - **Not wanted**: trimming the addon's memory.
 - **Dictation goes where the cursor is** (the player, 2026-11-11): a text box
-  other than chat with the keyboard focus (the auction house search, a mail
-  recipient) gets the words as said; otherwise the chat box on the wheel's
+  other than chat with the keyboard focus (a mail recipient) gets the words as said, the
+  auction search through the controller keyboard; otherwise the chat box on the wheel's
   channel. A chat line (dictation's, or an agent's chat step, which is chat
   only) goes into Blizzard's chat box the player opened, or waits for the next
   one they open; the send preview is gone.

@@ -1,6 +1,6 @@
 """Check our Lua against the game-code rules we learned the hard way.
 
-CLAUDE.md, "Rules for game code", holds rules every agent must follow by hand;
+docs/game-code-rules.md holds rules every agent must follow by hand;
 on 2026-11-10 the Companion window broke one ("mark frames out of combat") and
 the player got "Interface action failed" for most of a day. This reads our
 files (it never runs in the game) and reports each place a rule is broken:
@@ -17,9 +17,9 @@ files (it never runs in the game) and reports each place a rule is broken:
   error  panel-event     firing the panel manager's or bags' events ourselves
   error  click-edge      a SecureActionButtonTemplate on "AnyUp" alone: the
                          wrapper runs and the macro does not ("AnyDown")
-  error  chat-print     print() or AddMessage on Blizzard's chat frame in an
-                         addon file: its fields written from our code, tainted
-                         (WC.Say instead; modules print into the sandbox)
+  error  chat-print     print() or AddMessage on Blizzard's chat frame outside
+                         WC.Problem (Board.lua), the one writer of our lines
+                         there (modules print into the sandbox's run record)
   error  module-window  a controller-managed window in modules/ (modules run
                          force-tainted; such windows live in the addon's files)
   error  engine-only     a call Blizzard refuses to an addon in a fight, outside
@@ -28,6 +28,12 @@ files (it never runs in the game) and reports each place a rule is broken:
                          build (locked_api): SecureHelper:SetSecureValue
                          setters, SecureHelper:WrapFunction methods, and
                          CheckProtectedFunctionsAllowed functions
+  error  api-hook        hooksecurefunc on one of the game's C_ namespaces: the
+                         hooked call from an addon goes through our wrapper,
+                         and the game blocked it (StartCommoditiesPurchase) or
+                         the server refused it ("internal auction error" on
+                         ConfirmCommoditiesPurchase, 2026-11-25); read the
+                         game's events instead
 
 A line (or the line above it) holding `rules: ok <why>` in a comment is
 accepted: say why the rule does not apply there.
@@ -67,6 +73,8 @@ OPEN_BLIZZARD = ("ChatFrame_OpenChat|ChatFrameUtil%.OpenChat|ChatFrameUtil%.Acti
                  "ToggleBackpack_Combined|ToggleCharacter|ToggleSpellBook|ToggleFriendsFrame|"
                  "ToggleGameMenu|ToggleWorldMap|ToggleQuestLog|ToggleCollectionsJournal").replace("%.", r"\.")
 ENGINE = "addon/WowCompanion/Engine.lua"
+# WC.Problem's file: the one place our code writes Blizzard's chat frame
+CHAT_WRITERS = {"addon/WowCompanion/Board.lua", "addon/SimpleController/Core.lua"}
 UI_SOURCE = os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "AddOns")
 
 
@@ -169,10 +177,13 @@ def check(path, ours, locked):
         if click and click.group(1) in secure_buttons and re.search(r"RegisterForClicks\s*\(\s*[\"']AnyUp[\"']\s*\)", rawline):
             report(index, "error", "click-edge", "a secure action button on \"AnyUp\" alone: its macro never runs; register \"AnyDown\"")
         if not in_module and (re.search(r"(?<![\w.:])print\s*\(", line)
-                              or re.search(r"\b(DEFAULT_CHAT_FRAME|SELECTED_CHAT_FRAME|ChatFrame\d+)\s*:\s*AddMessage\s*\(", line)):
-            report(index, "error", "chat-print", "writes Blizzard's chat frame from our code (taints it): use WC.Say")
+                              or rel not in CHAT_WRITERS and re.search(r"\b(DEFAULT_CHAT_FRAME|SELECTED_CHAT_FRAME|ChatFrame\d+)\s*:\s*AddMessage\s*\(", line)):
+            report(index, "error", "chat-print", "writes Blizzard's chat frame outside WC.Say/WC.Problem (Board.lua) and SimpleController.Say")
         if in_module and re.search(r"\b(SmartNavigation_MarkFrameFocusable|ShowUIPanel)\s*\(|UIPanelWindows\s*\[", line):
             report(index, "error", "module-window", "a controller-managed window in a module (modules run force-tainted)")
+        m = re.search(r"\bhooksecurefunc\s*\(\s*(C_\w+)\s*,", line)
+        if m:
+            report(index, "error", "api-hook", f"hooks a function of {m.group(1)}: an addon's call then goes through our wrapper (blocked or refused); read the game's events")
         m = locked.search(line)
         if m and rel != ENGINE and "hooksecurefunc" not in line:
             report(index, "error", "engine-only", f"{m.group(1) or m.group(2)}() is refused to addons in a fight; outside Engine.lua: use its helpers")
@@ -184,7 +195,7 @@ def self_test(ours, locked):
     and nothing else."""
     control = os.path.join(ROOT, "tools", "luarules_control.lua")
     rules = {"open-blizzard", "blizzard-write", "blizzard-call", "custom-nav", "panel-event",
-             "click-edge", "chat-print", "module-window", "engine-only"}
+             "click-edge", "chat-print", "module-window", "engine-only", "api-hook"}
     want = set()
     for number, line in enumerate(open(control, encoding="utf-8").read().split("\n"), 1):
         m = re.search(r"--\s*([a-z-]+)", line)

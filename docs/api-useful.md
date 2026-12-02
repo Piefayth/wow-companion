@@ -8,13 +8,11 @@ called it, so treat it as a claim.
 
 How the statuses were earned:
 
-- `/wc alive` called every no-argument read in the namespaces below: 129 calls, no
+- Every no-argument read in the namespaces below was called once: 129 calls, no
   crash, none refused, none erroring. 64 returned values, 46 an honest
-  false/zero, and the rest empty or nil for reasons that fit a level 21 druid (no
-  equipment sets, no pet, no hero talents). `docs/` does not keep that raw list;
-  rerun it if you need it.
-- `/wc place` measured `PlaceAction` with an `issecurevariable` diff over ~265,000
-  variables (see CLAUDE.md).
+  false/zero, and the rest empty or nil for reasons that fit the character (no
+  equipment sets, no pet, no hero talents).
+- `PlaceAction` was measured with an `issecurevariable` diff over ~265,000 variables.
 - Everything else came out of the earlier probes.
 
 Never call outside this list blind. The first survey called every read in the
@@ -23,7 +21,7 @@ catch).
 
 ## Action bars
 
-The gamepad bars are slots **181–272**, not 1–120 (CLAUDE.md, "Where we are").
+The gamepad bars are slots **181–272**, not 1–120.
 
 | Function | Status |
 |---|---|
@@ -128,9 +126,9 @@ How it draws (every 0.05 s, one frame child of `Minimap` at its level + 5):
   the area: its radius is capped at `half - 2 - distance` instead. Off the map there
   is no area, only the dot clamped to the rim, pointing the way.
 
-Not done yet: world map pins, labels, clearing a pin automatically on arrival.
+Not done yet: labels, clearing a pin automatically on arrival.
 
-## Looting in combat on the gamepad (measured 2026-11-10, Interact.lua)
+## Looting in combat on the gamepad (measured 2026-11-10)
 
 - Blizzard sets the secure CVar `SoftTargetInteract` to 0 while in combat with an
   attackable target (TargetLogic.lua). Addon code cannot change it in combat, and
@@ -143,16 +141,16 @@ Not done yet: world map pins, labels, clearing a pin automatically on arrival.
   `Right.ActionButton1`) can be pressed from a macro with `/click <name> LeftButton
   true|false`. It decides on release, or at 0.5 s held, and takes a lootable soft
   interact target first.
-- So Home is one secure button. A wrap script picks the down or up macro.
-  - Down: focus the enemy, target yourself, press Blizzard's button down.
-  - Up: release it, then target the focus again.
-  - The player measured it working.
+- So one secure button loots in a fight, a wrap script picking the down or up
+  macro. Down: target yourself, press Blizzard's button down. Up: release it, then
+  `/targetlasttarget [help]` (focus is never touched; the `[help]` leaves a target
+  the auto-retarget already restored). Measured working with focus holding the enemy.
 
 ## The right stick and the cursor, for wheels (measured 2026-11-14)
 - Secure snippets read the stick (`GetGamePadState()`) in a click or a state
   driver's `_onstate-`; with `SecureStateDriverManager`'s `updatetime` 0 and the
-  driver's state cleared after each tick, every frame (Forever Tweaks; the
-  the wheel's sampler, the player measured it working in combat 2026-11-14). The stick keys alone change only at 30
+  driver's state cleared after each tick, every frame (Forever Tweaks; a wheel's
+  sampler, measured working in combat 2026-11-14). The stick keys alone change only at 30
   and 60 degrees on the rim.
 - A pad profile (`C_GamePad.SetConfig` with right-stick `buttonThreshold`) makes
   the stick keys fire always (measured: down 1358 of 3543 frames with
@@ -166,13 +164,21 @@ Not done yet: world map pins, labels, clearing a pin automatically on arrival.
   opened), so no profile can keep the left stick analog. Measured 2026-11-14.
 - A frame with `EnableGamePadStick(true)` takes **both** sticks whatever its
   handler returns (Improved Forever's note); ConsolePort takes only the camera
-  by showing a blocker between the Movement and Camera events (WC.Ring.Take,
-  Ring.lua). Measured working 2026-11-14: walking goes on, analog, in a wheel.
+  by showing a blocker between the Movement and Camera events. Measured working
+  2026-11-14: walking goes on, analog, in a wheel.
 - `C_GamePad.GetDeviceMappedState()` is not secret in a fight.
 - **Never `Menu.ModifyMenu("MORE_CONTEXT_ACTIONS", ...)`** (the tag of every
   controller triangle menu, PromptedBinding.lua): one added entry, which only
   read the owner, broke the bag menus and blamed the addon for
   `SetPreferredGamepadInteractTarget` (x14), measured 2026-11-14.
+  A bare entry that read only the slot's item ID failed as the menu opened
+  (2026-11-27, blockedStacks): our callback runs under securecallfunction, but
+  the entry it inserts is a value of ours in the menu's own element list;
+  GenerateMenuInternal reads the list outside any securecall, so its run is
+  ours by `proxy:Show()`, whose OnShow fires `MenuProxy.OnShow`, and the
+  manager's handler (FrameControlsManager.lua 248-264) calls `SuspendCursor`
+  and `FrameShown` -> `SetActiveFrame`, refused. Any entry of ours is read
+  there, so none can go in a menu the controller focuses.
 - `SetMacroSpell(index, spell)` / `SetMacroItem` set what a macro's bar button
   shows, in a fight too, for a macro opening with a bare `#showtooltip` and the
   question-mark icon (134400); `EditMacro` is out of combat only.
@@ -184,3 +190,7 @@ Not done yet: world map pins, labels, clearing a pin automatically on arrival.
   `pcall` reports it failing in a fight. `MouselookStop()` / `MouselookStart()`
   free and return the cursor, out of combat and in, without error. So a cursor
   cannot carry the stick's angle to secure code in a fight.
+
+## Targeting enemies from a button (measured 2026-11-20, build 71037)
+
+Addons cannot target nameplates. With a live attackable enemy on `nameplate1`, `UnitExists` and `UnitCanAttack` are true, but `[@nameplate1,exists]` is false and `/target nameplate1` from a press did nothing. `[@softenemy,exists]` does work. Secure snippets have no `UnitName`, `UnitGUID` or `UnitIsUnit`, so they cannot remember an enemy: one focus is all there is. Nameplates have no click of their own (hit testing is in C++).

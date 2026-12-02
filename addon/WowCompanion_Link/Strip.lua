@@ -7,8 +7,9 @@
 --   cell 3: sum of bytes, cell 4: sum of running sums (both mod 2^24)
 --   cell 5 on: the bytes, 3 per cell, zero padded
 -- Cells fill left to right along the bottom row, then rows upward.
---   WowCompanion_Strip.Send(text, seconds)   draw a payload now (a data read)
---   WowCompanion_Strip.Command(words)        a command for the companion, queued
+--   WowCompanion_Strip.Send(text, seconds)   a payload (a data read), queued
+--   WowCompanion_Strip.Command(words, done)  a command for the companion, queued;
+--                                            done(read) once it is read or gives way
 WowCompanion_Strip = WowCompanion_Strip or {}
 WC.Strip = WowCompanion_Strip
 do
@@ -44,9 +45,7 @@ do
 	local function triple(v)
 		return math.floor(v / 65536) % 256, math.floor(v / 256) % 256, v % 256
 	end
-	-- text: the payload (any bytes); seconds: how long to stay (default 3)
-	function WowCompanion_Strip.Send(text, seconds)
-		text = tostring(text or "")
+	local function draw(text)
 		if not frame then build() end
 		place()
 		local n = #text
@@ -71,43 +70,61 @@ do
 		-- unused cells of the last row stay black, which decodes as padding
 		for i = cells, rows * COLS - 1 do cell(i, 0, 0, 0) end
 		frame:Show()
-		if hideTimer then hideTimer:Cancel() end
-		hideTimer = C_Timer.NewTimer(seconds or 3, function() frame:Hide() end)
-		return n
-	end
-	function WowCompanion_Strip.Hide()
-		if frame then frame:Hide() end
 	end
 
-	-- A command for the companion: "WCCMD <nonce> <words>" (src/requests.rs reads
-	-- them from the strip it always watches). One shows at a time: a command
-	-- drawn while another is up waits its turn rather than replacing it, so a
-	-- Stop is never lost under a settings change. The companion answers each
-	-- with `read` and its nonce, and the next is drawn then; one it never
-	-- answers (no companion) gives way after COMMAND_SECONDS. A fresh nonce for
-	-- every draw gets a repeated command past the companion's same-strip dedupe.
-	local commands, showing = {}, nil -- showing: the nonce drawn now
-	local COMMAND_SECONDS = 2.5
-	local function nextCommand()
-		local words = table.remove(commands, 1)
-		if not words then
-			showing = nil
+	-- One strip shows at a time; the rest wait their turn in order, so no strip
+	-- is drawn over another (two reads queued for a fight's end each failed, the
+	-- second drawn over the first, 2026-11-22). A strip with a key (a read's
+	-- "WCREQ <id>\n", a command's nonce) is taken down when the companion answers
+	-- `read` with that key, which it does the moment it has decoded it; any strip
+	-- gives way after its seconds (no companion, or no key).
+	local queue, showing = {}, nil -- showing: the entry drawn now
+	local function nextStrip()
+		if hideTimer then hideTimer:Cancel() end
+		showing = table.remove(queue, 1)
+		if not showing then
+			if frame then frame:Hide() end
 			return
 		end
-		local nonce = ("%d%04d"):format(time(), math.random(0, 9999))
-		showing = nonce
-		WowCompanion_Strip.Send(("WCCMD %s %s"):format(nonce, words), COMMAND_SECONDS)
-		C_Timer.After(COMMAND_SECONDS, function() if showing == nonce then nextCommand() end end)
+		local shown = showing
+		local ok, err = WC.Perf.Call("Link strip draw", draw, shown.text)
+		if not ok then
+			geterrorhandler()(err)
+			return nextStrip()
+		end
+		hideTimer = C_Timer.NewTimer(shown.seconds, function()
+			if showing ~= shown then return end
+			if shown.done then shown.done(false) end
+			nextStrip()
+		end)
 	end
-	function WowCompanion_Strip.Command(words)
-		commands[#commands + 1] = words
-		if not showing then nextCommand() end
+	local function enqueue(text, key, seconds, done)
+		queue[#queue + 1] = { text = text, key = key, seconds = seconds, done = done }
+		if not showing then nextStrip() end
+	end
+	-- text: the payload (any bytes); seconds: how long it may wait to be read once
+	-- drawn (default 3)
+	function WowCompanion_Strip.Send(text, seconds)
+		text = tostring(text or "")
+		enqueue(text, text:match("^WCREQ ([^\n]+)\n"), seconds or 3)
+		return #text
+	end
+
+	-- A command for the companion: "WCCMD <nonce> <words>" (src/requests.rs). A
+	-- fresh nonce for every draw gets a repeated command past the companion's
+	-- same-strip dedupe; one it never reads (no companion) gives way after
+	-- COMMAND_SECONDS. done(read), when given, is told which.
+	local COMMAND_SECONDS = 2.5
+	function WowCompanion_Strip.Command(words, done)
+		local nonce = ("%d%04d"):format(time(), math.random(0, 9999))
+		enqueue(("WCCMD %s %s"):format(nonce, words), nonce, COMMAND_SECONDS, done)
 	end
 	WC.Link.Handle("read", function(inbox)
-		if showing and tostring(inbox.nonce) == showing then
-			WowCompanion_Strip.Hide()
-			nextCommand()
+		local key = tostring(inbox.key)
+		if showing and showing.key == key then
+			if showing.done then showing.done(true) end
+			nextStrip()
 		end
-		return "read: " .. tostring(inbox.nonce)
+		return "read: " .. key
 	end)
 end

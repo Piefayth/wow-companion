@@ -26,6 +26,12 @@ or a name-to-bit database; truth in the companion needs neither.
 
 ## Buttons: set by pressing, stored as both names
 
+(2026-12-01: a button is a pad's, a key or a mouse button. The companion reads
+keys and mouse buttons with `GetAsyncKeyState` and stores them by virtual-key
+code, `talk = "vk:0x05 BUTTON4"`; the page catches them with the pad's press,
+the whole screen taking it while the row waits, Escape or a left or right click
+letting it go. A talk button WoW binds to something else is refused there.)
+
 A button is set in its row on our page by pressing it, as in any game's key
 settings. One press gives both halves: the game sees WoW's name (`PADSOCIAL`),
 the companion sees the bit. The companion stores them together:
@@ -113,7 +119,7 @@ cancel are drawn; a new nonce for every draw).
 | `bind <key> start` | the row is waiting for a press; `key` is `talk`, `l1`, `l2`, `r1`, `r2`, `quick` or `say` (dictation) | collects every button that goes down from now, ignores the talk button meanwhile, and sends `status` with `binding = "<key>"`; only then does the row say "press a button". Ends by itself after 30 s. |
 | `bind <key> <NAMES>` | the press the row caught, by WoW's names joined with `+`: for `talk` the first button pressed; for a conversation every button that went down from the first press until all were let go (a chord) | as many buttons went down since `start` as there are names: writes `<key> = "<byte>:<mask>+... <PADNAME>+..."` and the voice loop takes it; `status` carries it. Refused, with `status` carrying `bind = { key = "<key>", error = "<why>" }`: a count that differs, several buttons for `talk`, the talk button in a chord, a chord another key already has. |
 | `bind <key> cancel` | the row left without a press | stops collecting |
-| `set <key> <value>` | `feedback` (`rumble`, `beep`, `both`), `speech` (`whisper`, `streaming`), `mic` (a device name, the rest of the line) | writes it if it differs and the voice loop takes it; a value it refuses gets `status` with `set = { key = "<key>", error = "<why>" }` |
+| `set <key> <value>` | `feedback` (`rumble`, `beep`, `both`), `speech` (`whisper`, `streaming`), `mic` (a device name, the rest of the line), `name_<conversation>` (`name_main`, `name_l2`...: the name the player gives it, cleaned, at most 16 characters; empty is the default; no voice option, so `status` is sent at once) | writes it if it differs and the voice loop takes it; a value it refuses gets `status` with `set = { key = "<key>", error = "<why>" }` |
 
 The companion to the game: `status`, sent when the companion starts, at every
 new session (a reload), when the mic comes or goes, and with the answers above:

@@ -313,16 +313,12 @@ fn publish(addons: &Path) -> Vec<String> {
                     range.1 = range.1.max(line.n);
                 }
             }
-            let named: Vec<String> = held.iter().map(|(slot, (a, b))| format!("{} {a}-{b}", conversation(slot))).collect();
+            let named: Vec<String> = held.iter().map(|(slot, (a, b))| format!("{} {a}-{b}", crate::settings_page::name(slot))).collect();
             format!("the mailbox could not be written: {err}. It should hold lines {}.", if named.is_empty() { "(none yet)".into() } else { named.join(", ") })
         }),
     )
     .into_iter()
     .collect()
-}
-
-fn conversation(slot: &str) -> String {
-    if slot.is_empty() { "main".into() } else { slot.to_uppercase() }
 }
 
 /// Say new problems in the window, as lines of the main conversation (a

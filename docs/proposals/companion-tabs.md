@@ -149,6 +149,22 @@ drawn as both pieces, the 9-slice and `Focus-Tab`, so every style wraps the
 chosen plaque. `WC.FocusArt.Style("C")` switches it live and keeps it in
 `WowCompanionAgentDB.focusGlow`; `target/glow-styles-tabs.png` shows them all.
 
+## Built: the chosen tab joined to the rim (2026-12-02)
+
+The player's pick of conversation tabs round 3's G6, for its main tabs ("awesome,
+keep that"; docs/looks.md). The chosen tab is no longer a plaque: it is the
+window's rim rising 26 over the window's top round the title band, its feet bent
+into the rim by a fillet, one outline with no edge between the tab and the band
+(`Art/Tab-Chosen-<Left|Run|Right>-4.tga`, `make_tab_art.py`'s `chosen()`, cut at
+the title rule's foot into its two joins and a middle the game stretches). Each
+tab's three textures are on the window's NineSlice (over the rim), placed once
+from its plaque piece and shown while it is chosen, so choosing moves nothing
+(SelectTab runs as a fight begins). The idle tabs are the plaques above
+(`Tab-Idle-4`), behind the rim. The chosen name is centred in the tab's face
+inside its rim; the clamp keeps the 26 on screen. The focus glow's `Focus-Tab`
+is drawn round the window and the joined tab as one outline
+(`make_tab_art.py`'s `chosen_shape()`), in every style.
+
 ## The focus glow (2026-11-12)
 
 The player picked **D6** (D3's warm colour with no white line, at D4's width) "for now", after: the first glow (disliked), B (too subtle, too white), C (ornaments, not a highlight), D (close: a little too white and bright), D2 and D4 (too golden), D5 (no). The styles stay, so the work can continue.

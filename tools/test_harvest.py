@@ -1,0 +1,458 @@
+"""Property tests for Harvest's model (addon/Harvest/Model.lua) and its reader (tools/harvest.py).
+
+    python -I tools/test_harvest.py [runs] [seed]      (needs `pip install lupa`)
+
+The model runs under Lua 5.1 (LuaJIT, as the game's). A simulated world plays what the
+game files hand it: creatures with a truth of their own (loot for us or none, another
+player's tag or not), killed alone or in a group, asked about at a fight's end (the game
+sometimes giving no answer), opened, opened again, area-looted, skinned, pickpocketed,
+seen alive again under the same GUID, with reloads (a new model on the saved store, after
+which the game answers "no loot" for every corpse it has forgotten) and long waits.
+
+After each random schedule, these must hold:
+  1. every kill taken has its own k, one more than the last; a GUID killed twice in one
+     life is taken once
+  2. every kill gets a corpse line, and none after "unknown" or "lootable"; a line's `was`
+     is the result before it
+  3. a result is never wrong: lootable only for a corpse that held loot for us, tagged only
+     for another player's, empty only for one that held nothing, was nobody else's, and
+     was killed and read alone
+  4. a window's source is recorded once per life and kind (also across a reload), a
+     container's once per opening; a fishing window always
+  5. a kill's own window carries its k and leaves it lootable; a record never carries a GUID
+  6. every record's line reads back as the record (tools/harvest.py's parse_line), and the
+     reader's counts are the journal's
+And for containers that pay with no window: one record per opening, its coin its own; its
+items its own when it settled alone, none and `mixed` when several settled at once; a use
+refused, or a container that showed its loot, makes none.
+"""
+import os
+import random
+import sys
+
+from lupa import luajit21
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import harvest  # noqa: E402
+
+MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
+KEEP = 1800
+
+
+def plain(value):
+    """A Lua value as Python: tables as dicts."""
+    if hasattr(value, "items") and not isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    return value
+
+
+class Lua:
+    def __init__(self):
+        self.lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+        self.lua.execute("Harvest = {}")
+        self.M = self.lua.execute(open(MODEL, encoding="utf-8").read())
+        self.out = []      # every record, as Python
+        self.problems = []
+        self.store = self.lua.table()
+        self.dt = 0
+        self.model()
+
+    def model(self):
+        self.m = self.M.new(self.store, self.emit)
+
+    def emit(self, rec):
+        line = self.M.Line(rec, self.dt)
+        rec = plain(rec)
+        back = harvest.parse_line(line)
+        for key in ("guid", "left"):
+            if key in rec:
+                self.problems.append(f"5 a record carries {key}: {rec}")
+        fields = [f for f in harvest.FIELDS[rec["kind"]] if f != "source"] + (["src", "id"] if "source" in harvest.FIELDS[rec["kind"]] else [])
+        for f in fields:
+            want = rec.get(f)
+            if f == "items":
+                want = want or {}
+            if back.get(f) != want:
+                self.problems.append(f"6 {line!r}: {f} reads back {back.get(f)!r}, was {want!r}")
+        rec["line"] = line
+        self.note(rec)
+        self.out.append(rec)
+
+    def note(self, rec):
+        pass
+
+    def table(self, **fields):
+        return self.lua.table_from({k: (self.lua.table_from(v) if isinstance(v, dict) else v) for k, v in fields.items() if v is not None})
+
+
+class World(Lua):
+    def __init__(self, rng):
+        self.rng = rng
+        self.now = 1_800_000_000
+        self.group = 0
+        self.next = 0
+        self.creatures = {}  # guid -> the life it is on
+        self.kills = {}      # k -> life
+        self.sent = set()    # (life number or GUID, key) of windows that must be recorded once
+        self.first = {}      # GUID of a node or container -> when the model first heard of it
+        self.expect = []     # loot records owed, as (life number or None, window, source id)
+        self.lives = 0
+        super().__init__()
+
+    def note(self, rec):
+        rec["group_now"] = self.group
+
+    def spawn(self):
+        self.next += 1
+        guid = f"Creature-0-1-2-3-{self.rng.choice([3242, 3243, 3244])}-{self.next:06X}"
+        self.creatures[guid] = None
+        return guid
+
+    def life(self, guid):
+        self.lives += 1
+        return {"n": self.lives, "guid": guid, "npc": int(guid.split("-")[5]), "born": self.now}
+
+    def kill(self):
+        living = [g for g, life in self.creatures.items() if life is None or not life.get("dead")]
+        guid = self.rng.choice(living) if living and self.rng.random() < 0.6 else self.spawn()
+        life = self.creatures[guid] or self.life(guid)
+        tagged = self.rng.random() < 0.12
+        life.update(dead=True, at=self.now, group=self.group, tagged=tagged,
+                    loot=not tagged and self.rng.random() < 0.7, opened=False)
+        self.creatures[guid] = life
+        k = self.m and self.M.Kill(self.m, guid, self.now, self.table(npc=life["npc"], group=self.group, map=1413, x=500, y=500))
+        if k is None:
+            self.problems.append(f"1 a kill of {guid} was not taken")
+            return
+        life["k"] = k
+        self.kills[k] = life
+        if self.rng.random() < 0.7:
+            self.M.Tap(self.m, guid, tagged)
+        if self.rng.random() < 0.2 and self.M.Kill(self.m, guid, self.now, self.table(npc=life["npc"], group=self.group)) is not None:
+            self.problems.append(f"1 {guid} killed twice in one life was taken twice")
+
+    def gone(self, life):
+        return self.now - life["at"] >= 300
+
+    def fight_end(self):
+        # in k order: Lua's own order of a table's keys differs from run to run
+        for kill in sorted(self.M.Unasked(self.m).values(), key=lambda kill: kill.k):
+            life = self.kills.get(kill.k)
+            if not life or life["guid"] != kill.guid:
+                self.problems.append(f"2 asked about {kill.guid} as kill {kill.k}, which it is not")
+                continue
+            if self.rng.random() < 0.5:
+                self.M.Tap(self.m, kill.guid, life["tagged"])
+            # the game gives no answer at times, and none for a corpse that has gone
+            answer = None if self.gone(life) or self.rng.random() < 0.15 else life["loot"] and not life["opened"]
+            self.M.Verdict(self.m, kill.guid, answer, self.group)
+
+    def dead(self, ours=None):
+        return [life for life in self.creatures.values()
+                if life and life.get("dead") and not self.gone(life) and (ours is None or ("k" in life) == ours)]
+
+    def window(self, sources):
+        """sources: (life or None, guid, src, id, window, key, left)"""
+        recs = []
+        for life, guid, src, ident, window, key, left in sources:
+            once = (life["n"] if life else guid, key)
+            if not life and window != "fish":
+                # a GUID is remembered KEEP seconds from its first record, then it is a new one
+                if self.now - self.first.setdefault(guid, self.now) >= KEEP:
+                    self.first[guid] = self.now
+                    self.sent = {e for e in self.sent if e[0] != guid}
+            if window == "fish" or once not in self.sent:
+                self.expect.append((life and life.get("k"), window, ident))
+            self.sent.add(once)
+            recs.append(self.table(guid=guid, src=src, id=ident, left=left, window=window, group=self.group, map=1413, x=501, y=499,
+                                   copper=self.rng.randrange(50), items={2589: self.rng.randint(1, 3)} if self.rng.random() < 0.6 else {}))
+        self.M.Window(self.m, self.now, self.group, self.lua.table_from(recs))
+
+    def open(self):
+        with_loot = [life for life in self.dead() if (life["loot"] or "k" not in life)]
+        if not with_loot:
+            return
+        some = self.rng.sample(with_loot, min(len(with_loot), self.rng.choice([1, 1, 1, 3])))
+        for life in some:
+            life["opened"] = True
+        self.window([(life, life["guid"], "npc", life["npc"], "kill", "kill", None) for life in some])
+
+    def skin(self):
+        bare = [life for life in self.dead() if life["opened"] or not life["loot"]]
+        if not bare:
+            return
+        life = self.rng.choice(bare)
+        if self.rng.random() < 0.5 and "k" in life:
+            self.M.Tap(self.m, life["guid"], life["tagged"])
+        self.window([(life, life["guid"], "npc", life["npc"], "skin", "skin", None)])
+
+    def others_kill(self):
+        """Another player's kill, which we may open in a group or skin: no kill of ours."""
+        guid = self.spawn()
+        life = self.life(guid)
+        life.update(dead=True, at=self.now, group=self.group, tagged=False, loot=True, opened=False)
+        self.creatures[guid] = life
+
+    def pick(self):
+        living = [g for g, life in self.creatures.items() if life is None or not life.get("dead")]
+        if not living:
+            return
+        guid = self.rng.choice(living)
+        life = self.creatures[guid] or self.life(guid)
+        self.creatures[guid] = life
+        self.window([(life, guid, "npc", life["npc"], "pick", "pick", None)])
+
+    def alive(self):
+        if not self.creatures:
+            return
+        guid = self.rng.choice(list(self.creatures))
+        life = self.creatures[guid]
+        if life and life.get("dead"):
+            # it is back under its old GUID: a new life, its pickpocket mark not carried over a kill
+            self.creatures[guid] = None
+        self.M.Alive(self.m, guid)
+
+    def node(self):
+        guid = f"GameObject-0-1-2-3-1731-{self.rng.randrange(4):06X}"
+        self.window([(None, guid, "object", 1731, "mine", "mine", None)])
+
+    def container(self):
+        self.stack = getattr(self, "stack", 40) - 1
+        self.window([(None, "Item-1-0-ABCDEF", "item", 5523, "item", f"open{self.stack}", self.stack)])
+
+    def fish(self):
+        self.window([(None, "GameObject-0-1-2-3-35591-000001", "object", 35591, "fish", "fish", None)])
+
+    def reload(self):
+        self.model()
+        # the game has forgotten some corpses: it says they hold nothing
+        for life in self.creatures.values():
+            if life and life.get("dead"):
+                self.M.Verdict(self.m, life["guid"], False, self.group)
+
+    def run(self):
+        steps = [self.kill] * 6 + [self.fight_end] * 5 + [self.open] * 5 + [self.skin] * 2 + [self.others_kill, self.pick, self.alive,
+                 self.alive, self.node, self.container, self.fish, self.reload]
+        for _ in range(self.rng.randint(20, 120)):
+            self.now += self.rng.choice([1, 3, 10, 40])
+            self.dt += 1
+            if self.rng.random() < 0.08:
+                self.group = 0 if self.group else 4
+            # a GUID is remembered KEEP seconds from its first record: the world moves on before that
+            for guid, life in list(self.creatures.items()):
+                if life and self.now - life["born"] > KEEP - 400:
+                    del self.creatures[guid]
+            self.rng.choice(steps)()
+        self.now += KEEP + 1
+        self.M.Expire(self.m, self.now)
+        return self.check()
+
+    def check(self):
+        p = self.problems
+        ks = [r["k"] for r in self.out if r["kind"] == "kill"]
+        if ks != list(range(1, len(ks) + 1)) or len(ks) != len(self.kills):
+            p.append(f"1 kills numbered {ks} for {len(self.kills)} kills")
+        said = {}
+        for r in self.out:
+            if r["kind"] != "corpse":
+                continue
+            life, before = self.kills[r["k"]], said.get(r["k"])
+            if before in ("unknown", "lootable"):
+                p.append(f"2 kill {r['k']} said {r['result']} after {before}")
+            if r.get("was") != before:
+                p.append(f"2 kill {r['k']}: was {r.get('was')}, the line before said {before}")
+            said[r["k"]] = r["result"]
+            wrong = {"lootable": not life["loot"], "tagged": not life["tagged"],
+                     "empty": life["loot"] or life["tagged"] or life["group"] != 0 or r["group_now"] != 0, "unknown": False}
+            if wrong[r["result"]]:
+                p.append(f"3 kill {r['k']} said {r['result']} by {r['by']}: {life}")
+        for k in self.kills:
+            if k not in said:
+                p.append(f"2 kill {k} never got a corpse line")
+        got = [(r.get("k"), r["window"], r.get("id")) for r in self.out if r["kind"] == "loot"]
+        if sorted(got, key=str) != sorted(self.expect, key=str):
+            p.append(f"4 windows recorded {sorted(got, key=str)}, owed {sorted(self.expect, key=str)}")
+        for r in self.out:
+            if r["kind"] == "loot" and r["window"] == "kill" and r.get("k") and said.get(r["k"]) != "lootable":
+                p.append(f"5 kill {r['k']} was opened and ended {said.get(r['k'])}")
+        recs = [harvest.parse_line(r["line"]) for r in self.out]
+        creatures, _, _ = harvest.facts(recs)
+        kills = sum(c.kills for b in creatures.values() for c in b.values())
+        opened = sum(c.opened.n for b in creatures.values() for c in b.values())
+        if kills != len(ks) or opened != sum(1 for _, window, _ in got if window == "kill"):
+            p.append(f"6 the reader counts {kills} kills and {opened} corpses opened")
+        return p
+
+
+class Pouches(Lua):
+    """Containers that pay with no window, several in flight."""
+
+    POUCH = 5523
+
+    def run(self, rng):
+        slots = {(0, i): [self.POUCH, rng.randint(1, 3)] for i in range(1, 6)}
+        bags = {}   # other items' counts
+        purse = 1000
+        self.M.Money(self.m, purse)
+        flight, owed = [], []
+
+        def counts():
+            t = dict(bags)
+            for ident, stack in slots.values():
+                t[ident] = t.get(ident, 0) + stack
+            return self.lua.table_from(t)
+
+        def slot(bag, index):
+            return tuple(slots[(bag, index)]) if (bag, index) in slots else None
+
+        def lock(key, locked=True):
+            info = slots.get(key)
+            self.M.Lock(self.m, key[0], key[1], info and self.table(id=info[0], locked=locked, loot=True, stack=info[1]), False, counts)
+
+        for _ in range(rng.randint(5, 40)):
+            step = rng.random()
+            free = [key for key in slots if all(o["key"] != key for o in flight)]
+            waiting = [o for o in flight if not o["closed"]]
+            closed = [o for o in flight if o["closed"]]
+            if step < 0.35 and free and len(flight) < 3:
+                key = rng.choice(free)
+                lock(key)
+                if rng.random() < 0.15:
+                    lock(key, locked=False)  # the use was refused
+                elif rng.random() < 0.15 and not waiting:  # windows close in the order their slots locked
+                    self.M.Window(self.m, 0, 0, self.lua.table_from([]))  # it showed its loot: Windows.lua's to record
+                    self.M.Closed(self.m, True)
+                else:
+                    flight.append({"key": key, "closed": False, "coin": rng.randrange(1, 500), "items": {4306: rng.randint(1, 2)} if rng.random() < 0.5 else {}})
+            elif step < 0.7 and waiting:
+                o = waiting[0]
+                self.M.Closed(self.m, False)
+                o["closed"] = True
+                for part in (o["coin"] // 2, o["coin"] - o["coin"] // 2):  # the coin lands at once, sometimes in parts
+                    purse += part
+                    self.M.Money(self.m, purse)
+            elif closed:
+                # a pouch leaves its slot at the first bag change after its window closed, or the one after
+                leaving = [o for o in closed if o.get("stayed") or rng.random() < 0.7]
+                for o in closed:
+                    o["stayed"] = True
+                for o in leaving:
+                    flight.remove(o)
+                    slots[o["key"]][1] -= 1
+                    if slots[o["key"]][1] == 0:
+                        del slots[o["key"]]
+                    for item, n in o["items"].items():
+                        bags[item] = bags.get(item, 0) + n
+                mixed = len(leaving) > 1 and any(o["items"] for o in leaving)
+                for o in leaving:
+                    owed.append({"id": self.POUCH, "copper": o["coin"], "items": {} if mixed else o["items"], "mixed": mixed})
+                self.M.Bags(self.m, slot, counts)
+            elif not flight:
+                self.M.Bags(self.m, slot, counts)  # a bag change of something else
+        got = [{k: r.get(k) or ({} if k == "items" else r.get(k)) for k in ("id", "copper", "items", "mixed")} for r in self.out]
+        if got != owed:
+            self.problems.append(f"containers recorded {got}, owed {owed}")
+        return self.problems
+
+
+def fixed():
+    """What does not need a schedule."""
+    p = []
+    lua = Lua()
+    fields = {kind: list(names.values()) for kind, names in plain(lua.M.FIELDS).items()}
+    if fields != harvest.FIELDS:
+        p.append(f"6 Model.lua's FIELDS {fields} are not harvest.py's")
+    rows = {kind: list(names.values()) for kind, names in plain(lua.M.ROWS).items()}
+    if rows != harvest.ROWS:
+        p.append(f"6 Model.lua's ROWS {rows} are not harvest.py's")
+    # the lists, hand-ins and vignettes read back, rows and their tables too
+    for rec in (
+        {"kind": "vendor", "npc": 248201, "map": 1413, "x": 516, "y": 300, "filtered": False, "hid": 2, "rows": [
+            {"item": 2320, "price": 10, "stack": 1, "stock": -1, "usable": True, "items": {}, "currencies": {}},
+            {"item": 252850, "price": 0, "stack": 1, "stock": 3, "usable": False, "items": {248772: 2, 2321: 1},
+             "currencies": {3402: 150}}]},
+        {"kind": "vendor", "npc": 3500, "map": None, "x": None, "y": None, "filtered": None, "hid": None, "rows": []},
+        {"kind": "trainer", "npc": 3007, "map": 1456, "x": 410, "y": 422, "filtered": True, "hid": None, "rows": [
+            {"spell": 2152, "cost": 50, "level": 5, "rank": 1, "state": "available"},
+            {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used"}]},
+        {"kind": "handin", "quest": 91234, "src": "npc", "id": 248201, "items": {248772: 1}, "currencies": {3402: 30}},
+        {"kind": "handin", "quest": 91235, "src": None, "id": None, "items": {}, "currencies": {}},
+        {"kind": "vignette", "vignette": 5812, "src": "npc", "id": 14491, "type": 0, "quest": 84210, "map": 1413, "x": 421, "y": -3},
+        {"kind": "vignette", "vignette": 6440, "src": "object", "id": 2843, "type": 3, "quest": None, "map": None, "x": None, "y": None},
+        {"kind": "vignette", "vignette": 77, "src": None, "id": None, "type": None, "quest": None, "map": 1456, "x": None, "y": None},
+        {"kind": "questline", "map": 1413, "rows": [
+            {"quest": 844, "line": 5001, "x": 516, "y": 300}, {"quest": 845, "line": None, "x": None, "y": None}]},
+        {"kind": "questline", "map": 1454, "rows": []},
+        {"kind": "taxi", "map": 1413, "rows": [
+            {"node": 25, "x": 516, "y": 303, "faction": 1, "known": True},
+            {"node": 80, "x": 1004, "y": 0, "faction": 0, "known": False},
+            {"node": 81, "x": None, "y": None, "faction": None, "known": None}]},
+        {"kind": "poi", "map": 1440, "rows": [
+            {"poi": 1171, "x": 452, "y": 551, "texture": 9, "faction": None, "link": 1450},
+            {"poi": 1172, "x": 1, "y": 2, "texture": None, "faction": 469, "link": None}]},
+    ):
+        given = dict(rec, rows=[{k: v for k, v in row.items() if v is not None} for row in rec["rows"]]) if "rows" in rec else rec
+        line = lua.M.Line(lua.lua.table_from({k: v for k, v in given.items() if v is not None}, recursive=True), 7)
+        back = harvest.parse_line(line)
+        back.pop("dt")
+        if back != rec:
+            p.append(f"6 {line!r} reads back {back}, was {rec}")
+    # each chunk is read by its header's schema: a unit line of schema 1 held health, and a
+    # can line (a kind no longer written) reads as its kind alone
+    unit = {"via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499}
+    now = lua.M.Line(lua.table(kind="unit", **unit), 3)
+    old = "0 session schema=1 time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1"
+    carried = "0 session start=carried time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499"
+    for chunks, want in ((["0 session schema=2 time=100\n" + now], unit), ([old], dict(unit, health=None)), ([carried], dict(unit, health=None))):
+        recs = harvest.records(chunks)
+        back = {k: v for k, v in recs[1].items() if k not in ("dt", "kind", "at")}
+        if back != want or recs[1]["at"] != 103 or recs[2:] not in ([], [{"dt": 4, "kind": "can", "at": 104}]):
+            p.append(f"6 {chunks} read back as {recs}")
+    lo, hi = harvest.wilson(5, 10)
+    if harvest.wilson(0, 0) is not None or abs(lo - 0.2366) > 1e-3 or abs(hi - 0.7634) > 1e-3:
+        p.append("the Wilson interval of 5 in 10 is not 23.7-76.3%")
+    # a GUID kept past KEEP is a new one: its kill is taken again, the old corpse unknown
+    guid = "Creature-0-1-2-3-9-000001"
+    first = lua.M.Kill(lua.m, guid, 0, lua.table(npc=9, group=0))
+    again = lua.M.Kill(lua.m, guid, KEEP, lua.table(npc=9, group=0))
+    results = [(r["k"], r["result"], r["by"]) for r in lua.out if r["kind"] == "corpse"]
+    if (first, again, results) != (1, 2, [(1, "unknown", "expire")]):
+        p.append(f"2 a GUID killed again after KEEP: kills {first}, {again}, corpses {results}")
+    # a corpse called empty, then opened, is lootable after all
+    lua.M.Tap(lua.m, guid, False)
+    lua.M.Verdict(lua.m, guid, False, 0)
+    lua.M.Window(lua.m, KEEP + 5, 0, lua.lua.table_from([lua.table(guid=guid, src="npc", id=9, window="kill", copper=0, items={})]))
+    results = [(r["result"], r.get("was"), r["by"]) for r in lua.out if r["kind"] == "corpse" and r["k"] == 2]
+    if results != [("empty", None, "read"), ("lootable", "empty", "open")]:
+        p.append(f"2 a corpse called empty and then opened said {results}")
+    # a session header and a chunk's counts read back
+    line = lua.M.Line(lua.table(kind="session", install="00ab", schema=1, build="1.60.1.71139", prof={393: 150, 182: 75}), 0)
+    back = harvest.parse_line(line)
+    if (back["install"], back["schema"], back["build"], back["prof"]) != ("00ab", 1, "1.60.1.71139", "182:75,393:150"):
+        p.append(f"6 a session header reads back {back}")
+    return p + lua.problems
+
+
+def main():
+    runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+    base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    failed = 0
+    for line in fixed():
+        failed += 1
+        print("fixed:", line)
+    print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")
+    for seed in range(base, base + runs):
+        problems = World(random.Random(seed)).run() + Pouches().run(random.Random(seed))
+        if problems:
+            failed += 1
+            if failed <= 8:
+                print(f"seed {seed}:")
+                for line in problems[:6]:
+                    print("   ", line)
+    print(f"{runs - min(failed, runs)}/{runs} schedules held every invariant")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -3,15 +3,15 @@
 -- a lua step; they live in WowCompanionPinsDB.pins, so they survive a reload.
 --   WCPins.Set({ { map = 1440, x = 72.5, y = 69.5, r = 40, label = "Outrunners" }, ... })
 --   WCPins.Add({ ... })    WCPins.Clear()
--- map is a uiMapID, x and y are the 0-100 map coordinates players quote, r is a
--- radius in yards (0 or nil for a dot alone), color an optional { r, g, b }.
--- Drawn only while the player stands on the pin's map, in the open world.
+-- map is a uiMapID, x and y are the 0-100 map coordinates players quote, f = "e"
+-- for a point from Polestar's data (its Era frame), r is a radius in yards (0 or
+-- nil for a dot alone), color an optional { r, g, b }. On the minimap, drawn only
+-- while the player is on the pin's continent.
 WCPins = WCPins or {}
 WC.Pins = WCPins
 WC.Saved("WowCompanion_Pins", "WowCompanionPinsDB")
 do
-	-- Agent pins: dots and areas on the minimap at coordinates from the
-	-- conversation. How it works and what went wrong: docs/api-useful.md, "Minimap pins".
+	-- How it works and what went wrong: docs/api-useful.md, "Minimap pins".
 	local layer, pool = nil, {}
 	local function makeLayer()
 		if layer or not Minimap then return layer end
@@ -69,28 +69,21 @@ do
 		local facing = rotate and GetPlayerFacing and GetPlayerFacing() or 0
 		local sin, cos = math.sin(facing), math.cos(facing)
 		local shown = 0
-		-- World yards, not map positions: GetPlayerMapPosition errors on this
-		-- client. UnitPosition and GetWorldPosFromMapPos both give (north, west),
-		-- the order HereBeDragons relies on, so the difference is the offset.
-		local pn, pw = UnitPosition("player")
+		-- world yards (north, west) from the nav capability, so the difference is
+		-- the offset
+		local nav = WC.Use("nav")
+		local hc, pn, pw = nav.here()
 		for _, pin in ipairs(pins) do
-			local okPin, cont, world
-			if pn and pin.map then
-				okPin, cont, world = pcall(C_Map.GetWorldPosFromMapPos, pin.map,
-					CreateVector2D((pin.x or 0) / 100, (pin.y or 0) / 100))
-			end
-			WCPins.probe = { ok = okPin, cont = cont, world = type(world), pn = pn, pw = pw }
-			if okPin and world then
-				local n, wv = world:GetXY()
-				WCPins.probe.n, WCPins.probe.w = n, wv
+			local c, n, wv
+			if hc and pin.map then c, n, wv = nav.world(pin.map, pin.x or 0, pin.y or 0, pin.f) end
+			if c and c == hc then
 				local east, north = -(wv - pw), n - pn
 				local ox, oy = east * scale, north * scale
 				if rotate then ox, oy = ox * cos - oy * sin, ox * sin + oy * cos end
 				shown = shown + 1
 				local p = piece(shown)
-				local c = pin.color or { 1, 0.82, 0 }
+				local col = pin.color or { 1, 0.82, 0 }
 				local dist = math.sqrt(ox * ox + oy * oy)
-				WCPins.probe.ox, WCPins.probe.oy, WCPins.probe.half = ox, oy, half
 				-- a texture keeps only one working mask here, so the minimap's
 				-- round edge never clipped the area: keep it inside by size
 				-- instead. Off the map there is no area, only the rim dot.
@@ -99,7 +92,7 @@ do
 					p.area:ClearAllPoints()
 					p.area:SetPoint("CENTER", layer, "CENTER", ox, oy)
 					p.area:SetSize(r * 2, r * 2)
-					p.area:SetVertexColor(c[1], c[2], c[3], 0.28)
+					p.area:SetVertexColor(col[1], col[2], col[3], 0.28)
 					p.area:Show()
 				else
 					p.area:Hide()
@@ -109,17 +102,20 @@ do
 				local dx, dy = ox, oy
 				if dist > limit then dx, dy = ox / dist * limit, oy / dist * limit end
 				p.dot:ClearAllPoints(); p.dot:SetPoint("CENTER", layer, "CENTER", dx, dy)
-				p.dot:SetVertexColor(c[1], c[2], c[3], 1)
+				p.dot:SetVertexColor(col[1], col[2], col[3], 1)
 				p.edge:ClearAllPoints(); p.edge:SetPoint("CENTER", p.dot, "CENTER")
 				p.dot:Show(); p.edge:Show()
 			end
 		end
 		hideFrom(shown + 1)
 	end
+	-- drawn twenty times a second while there are pins, not at all while there are none
 	local ticker
-	local function start()
+	local function follow()
+		if ticker then ticker:Cancel() ticker = nil end
+		local pins = WowCompanionPinsDB.pins
+		if not (pins and #pins > 0) then hideFrom(1) return end
 		if not makeLayer() then return end
-		if ticker then ticker:Cancel() end
 		ticker = C_Timer.NewTicker(0.05, function()
 			local ok, err = pcall(draw)
 			-- kept, not printed: twenty a second would bury the window
@@ -129,27 +125,25 @@ do
 	end
 	function WCPins.Set(list)
 		WowCompanionPinsDB.pins = list or {}
-		start()
+		follow()
 		return #WowCompanionPinsDB.pins
 	end
 	function WCPins.Add(pin)
 		WowCompanionPinsDB.pins = WowCompanionPinsDB.pins or {}
 		table.insert(WowCompanionPinsDB.pins, pin)
-		start()
+		follow()
 		return #WowCompanionPinsDB.pins
 	end
 	function WCPins.List() return WowCompanionPinsDB and WowCompanionPinsDB.pins or {} end
 	function WCPins.Clear()
 		WowCompanionPinsDB.pins = {}
-		hideFrom(1)
+		follow()
 	end
 	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 80, label = "Clear map pins", button = "Clear",
 		text = "Remove every pin on your minimap and world map.", onClick = WCPins.Clear })
 	local boot = CreateFrame("Frame")
 	boot:RegisterEvent("PLAYER_LOGIN")
-	boot:SetScript("OnEvent", function()
-		if WowCompanionPinsDB and WowCompanionPinsDB.pins and #WowCompanionPinsDB.pins > 0 then start() end
-	end)
+	boot:SetScript("OnEvent", follow)
 end
 
 -- The same pins on the world map. Not a data provider: AcquirePin and
@@ -158,7 +152,7 @@ end
 -- on the map's canvas (WorldMapFrame:GetCanvas(), the ScrollContainer child that
 -- pans and zooms), and each pin is placed by its position on whatever map is shown.
 -- A pin given on a zone map is carried to the shown map through world yards:
--- GetWorldPosFromMapPos, then GetMapPosFromWorldPos(continent, pos, shownMap).
+-- the nav capability's world, then GetMapPosFromWorldPos(continent, pos, shownMap).
 do
 	local layer, pool, lastKey = nil, {}, nil
 	local function piece(i)
@@ -184,16 +178,14 @@ do
 		end
 	end
 	local function onMap(pin, shown)
-		local ok, cont, world = pcall(C_Map.GetWorldPosFromMapPos, pin.map,
-			CreateVector2D((pin.x or 0) / 100, (pin.y or 0) / 100))
-		if not (ok and cont and world) then return end
-		local okPos, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, world, shown)
+		local cont, n, w = WC.Use("nav").world(pin.map, pin.x or 0, pin.y or 0, pin.f)
+		if not cont then return end
+		local okPos, mapID, pos = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(n, w), shown)
 		if not (okPos and pos and mapID == shown) then return end
 		local x, y = pos:GetXY()
 		local rx
 		if (pin.r or 0) > 0 then
 			-- the radius in map units: a point r yards north, measured on this map
-			local n, w = world:GetXY()
 			local okR, _, edge = pcall(C_Map.GetMapPosFromWorldPos, cont, CreateVector2D(n + pin.r, w), shown)
 			if okR and edge then
 				local ex, ey = edge:GetXY()
@@ -244,13 +236,18 @@ do
 		local canvas = WorldMapFrame:GetCanvas()
 		layer = CreateFrame("Frame", nil, canvas)
 		layer:SetAllPoints(canvas)
-		-- above the map's art, below Blizzard's own pins' tooltips
-		layer:SetFrameLevel(canvas:GetFrameLevel() + 20)
 		local elapsed = 0
 		layer:SetScript("OnUpdate", function(_, dt)
 			elapsed = elapsed + dt
 			if elapsed < 0.1 then return end
 			elapsed = 0
+			-- the map's art and fog are pins of Blizzard's at levels in the
+			-- thousands (a fixed canvas + 20 drew every dot under them, measured
+			-- 2026-11-28): sit where its points of interest start, above the art
+			-- and below the quest pins
+			local levels = WorldMapFrame.GetPinFrameLevelsManager and WorldMapFrame:GetPinFrameLevelsManager()
+			local start = levels and levels:GetFrameLevelStart("PIN_FRAME_LEVEL_AREA_POI")
+			if start and layer:GetFrameLevel() ~= start then layer:SetFrameLevel(start) end
 			local ok, err = pcall(draw)
 			WCPins.mapError = not ok and tostring(err) or nil
 		end)

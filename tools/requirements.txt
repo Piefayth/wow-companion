@@ -1,0 +1,4 @@
+# What the shipped tools import beyond Python's standard library: the setup window
+# installs these.
+lupa
+Pillow

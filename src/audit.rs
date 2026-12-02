@@ -4,7 +4,7 @@
 //! every clip's words, every message sent to the game and every command the
 //! game drew are written to
 //! `%LOCALAPPDATA%\wow-companion\audit.log`. `tools/audit.py` prints it merged
-//! with the game's own record (WowCompanionAgentDB.audit, after a reload).
+//! with the game's own record (WowCompanionLinkDB.audit, after a reload).
 
 use std::fs::OpenOptions;
 use std::io::Write;

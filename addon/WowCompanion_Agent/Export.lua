@@ -3,7 +3,7 @@
 function WowCompanion_BagLines()
 	local out, seen, order = {}, {}, {}
 	out[1] = "-- item (id) xcount @bag:slot..., flags: quest, spare bag, grey (junk), soulbound"
-	for bag = 0, 4 do
+	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
 			if info and info.itemID then
@@ -47,14 +47,14 @@ end
 
 -- The context export: what the agent
 -- reads after every reload, written into SavedVariables at logout, and the form
--- notes it rests on. It reads Chords and Companion through their named
+-- notes it rests on (WowCompanionAgentDB.spellForms, per character by GUID). It reads Chords and Companion through their named
 -- functions; Agent.lua calls WC.Export.Context() / WC.Export.NoteForms().
+-- An addon that needs the Agent adds its own section with
+-- WC.Export.Section(name, fn(line)), written after the Agent's, in the order added.
 
 local chords = WC.Chords
 local LAST_ACTION_SLOT = chords.LAST_ACTION_SLOT
-local PAD_WORDS = chords.PAD_WORDS
 local actionFrames = chords.actionFrames
-local barLabel = chords.barLabel
 local barModifier = chords.barModifier
 local bookEntries = chords.bookEntries
 local chordFor = chords.chordFor
@@ -62,13 +62,16 @@ local itemName = chords.itemName
 local slotHas = chords.slotHas
 local spellName = chords.spellName
 local effectiveModules = WC.Companion.modules
+local added = {} -- { name, fn } from other addons
 
 local function noteForms()
 	if InCombatLockdown() then
 		return
 	end
 	WowCompanionAgentDB.spellForms = WowCompanionAgentDB.spellForms or {}
-	local store = WowCompanionAgentDB.spellForms
+	local guid = UnitGUID("player")
+	WowCompanionAgentDB.spellForms[guid] = WowCompanionAgentDB.spellForms[guid] or {}
+	local store = WowCompanionAgentDB.spellForms[guid]
 	local form = tostring(GetShapeshiftForm and GetShapeshiftForm() or 0)
 	for _, entry in ipairs(bookEntries()) do
 		local key = tostring(entry.id)
@@ -97,8 +100,8 @@ local function trim(text)
 end
 
 local function reachLines(line, frames)
-	pcall(noteForms)
-	local store = WowCompanionAgentDB.spellForms or {}
+	WC.Safely("noting forms", noteForms)
+	local store = WowCompanionAgentDB.spellForms and WowCompanionAgentDB.spellForms[UnitGUID("player")] or {}
 	local where = {}
 	local function reach(name, place)
 		if type(name) == "string" and name ~= "" then
@@ -136,15 +139,14 @@ local function reachLines(line, frames)
 				local held = spellName(id)
 				reach(held, place)
 				-- a slot holding the base spell fires its form's version too. The slot
-				-- reports whichever version the current form shows, so "Feral Charge"
-				-- (1238122) in caster is "Feral Charge (Cat)" (414924) in cat: match on
-				-- the shared base spell, or on the name with a "(Form)" suffix
+				-- reports whichever version the current form shows: match on the
+				-- shared base spell, or on the name with a "(Form)" suffix
 				local function baseOf(spell)
 					local ok, base = pcall(C_SpellBook.FindBaseSpellByID, spell)
 					return ok and base or spell
 				end
 				local heldBase = C_SpellBook and C_SpellBook.FindBaseSpellByID and baseOf(id) or id
-				-- in cat the slot reads "Feral Charge (Cat)"; its bear twin shares the stem
+				-- "Name (Form)" in one form shares its stem with the other forms' twins
 				local stem = held and held:gsub("%s*%b()$", "")
 				local prefix = stem and (stem:lower() .. " (")
 				for key, known in pairs(store) do
@@ -249,6 +251,15 @@ local function reachLines(line, frames)
 		#missing > 0 and (": " .. table.concat(missing, ", ")) or ""))
 end
 
+-- The last export kept, marked with why (the character released, or the export
+-- itself failed): never a blank one, never an old one passing as current.
+local function keepLast(why)
+	local kept = (WowCompanionAgentDB.context or ""):gsub("^%-%- kept: [^\n]*\n", "")
+	WowCompanionAgentDB.context = ("-- kept: the export at %s %s, so this is the one before it\n")
+		:format(date("%Y-%m-%d %H:%M:%S"), why) .. kept
+	WowCompanionAgentDB.exportFailures = { "kept the last export: " .. why }
+end
+
 local function exportContext()
 	local newline = string.char(10)
 	local out = {}
@@ -310,13 +321,12 @@ local function exportContext()
 			line(("xp: %s / %s%s"):format(tostring(xp), tostring(xpMax), rested and (", rested " .. rested) or ""))
 			local zone, sub = GetRealZoneText and GetRealZoneText(), GetSubZoneText and GetSubZoneText()
 			line(("zone: %s%s"):format(tostring(zone), (sub and sub ~= "" and sub ~= zone) and (" / " .. sub) or ""))
+			line(("hearthstone: %s"):format(tostring(GetBindLocation())))
 		end)
 		part(function()
-			-- the character's own watch list (WowCompanion_Buffs), empty until asked for
-			if not WC.BuffWatch then
-				line("buffs watched: the WowCompanion_Buffs addon is not loaded")
-				return
-			end
+			-- the character's own watch list (WowCompanion_Buffs, when installed), empty
+			-- until asked for
+			if not WC.BuffWatch then return end
 			local watched = WC.BuffWatch.List()
 			if #watched == 0 then
 				line("buffs watched: none (set with WowCompanion_WatchBuffs when the player asks)")
@@ -356,7 +366,7 @@ local function exportContext()
 	section("bags", function()
 		line("-- bag: name, slots, free. Bag 0 is the backpack; a bag item inside a bag is a spare")
 		part(function()
-			for bag = 0, 4 do
+			for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 				local slots = C_Container.GetContainerNumSlots(bag) or 0
 			if bag == 0 and slots == 0 then
 				error({ released = "the backpack reports no slots" })
@@ -478,54 +488,25 @@ local function exportContext()
 			line(#open > 0 and table.concat(open, ", ") or "none")
 
 			heading("controller")
-			line("-- the chord for each bar. Buttons 1-4 are the d-pad left, up, right, down;")
-			line("-- 5-8 the face buttons square, triangle, circle, cross (from each button's")
-			line("-- icon). The modifier is learned by watching which triggers are held when a")
-			line("-- button fires; '?' means not seen yet, and is not to be guessed")
-			for _, bar in ipairs(WC.GamepadBars) do
-				local name = barLabel(bar.frame .. "ActionButton1"):gsub(" 1$", "")
-				local modifier, presses = barModifier(name)
-				line(("%s: %s"):format(name, modifier and ("%s (seen %d times)"):format(modifier, presses) or "?"))
+			line("-- the chord for each bar, fixed by the game. Buttons 1-4 are the d-pad left,")
+			line("-- up, right, down; 5-8 the face buttons square, triangle, circle, cross")
+			line("-- (X, Y, B, A on an Xbox pad)")
+			for _, bar in ipairs(chords.BARS) do
+				if bar.name ~= "StanceBar" then
+					line(("%s: %s"):format(bar.name, bar.held == "" and "no modifier" or bar.held))
+				end
 			end
-			-- Measured: the frames named StanceBar are not
-			-- a bar of their own. They are the in-form page of whichever bar the
-			-- GamepadStanceBarOverride setting names (here the R2 bar), which is why they
-			-- learn the same chord.
+			local stands, page = chords.formOf()
+			line(("StanceBar: %s (GamepadStanceBarOverride %s)"):format(stands
+				and ("the in-form page of %s%s, so %s in a form or stance"):format(stands,
+					page > 1 and (" page " .. page) or "", barModifier(stands) == "" and "no modifier" or barModifier(stands))
+				or "stands in for no bar", tostring(C_CVar.GetCVar("GamepadStanceBarOverride"))))
 			local formNames = shapeshiftForms()
-			local byModifier = {}
-			for _, bar in ipairs(WC.GamepadBars) do
-				local name = barLabel(bar.frame .. "ActionButton1"):gsub(" 1$", "")
-				local modifier = barModifier(name)
-				if modifier then
-					byModifier[modifier] = byModifier[modifier] or {}
-					table.insert(byModifier[modifier], name)
-				end
-			end
-			for modifier, names in pairs(byModifier) do
-				if #names > 1 then
-					line(("-- %s is shared by %s: StanceBar is that bar's page while in a form or stance"
-						.. "%s; out of it it is the other"):format(modifier, table.concat(names, " and "),
-						#formNames > 0 and (" (" .. table.concat(formNames, ", ") .. ")") or ""))
-				end
-			end
 			if #formNames > 0 then
 				local form = GetShapeshiftForm and GetShapeshiftForm() or 0
 				line(("forms/stances: %s; at export: %s"):format(table.concat(formNames, ", "),
 					form == 0 and "none" or (formNames[form] or tostring(form))))
-				line(("GamepadStanceBarOverride: %s (the setting that picks which bar shows form actions)")
-					:format(tostring(C_CVar.GetCVar("GamepadStanceBarOverride"))))
 				line("-- changing form or stance: where the player does it is in their profile, never assumed")
-			end
-			local stats = WowCompanionAgentDB.chordStats
-			if stats then
-				line(("-- %d d-pad/face presses watched, %d lit a bar button"):format(stats.presses, stats.lit))
-			end
-			local misses = WowCompanionAgentDB.chordMisses
-			if misses and #misses > 0 then
-				line("-- presses that lit none of these bars, newest last:")
-				for _, miss in ipairs(misses) do
-					line("--   " .. (miss:gsub("PAD%u+", function(name) return PAD_WORDS[name] or name end)))
-				end
 			end
 		else
 			line("-- HasAction/GetActionInfo unavailable")
@@ -580,8 +561,7 @@ local function exportContext()
 	end)
 
 	section("modules", function()
-		line("-- Lua the agent stored; each runs at every login. A module from a file is")
-		line("-- modules/<Name>.lua in the repo: read it there, it is the current code")
+		line("-- Lua the agent stored; each runs at every login: modules/<Name>.lua in the repo")
 		local all = effectiveModules()
 		local stored = {}
 		for name in pairs(all) do
@@ -589,15 +569,10 @@ local function exportContext()
 		end
 		table.sort(stored)
 		for _, name in ipairs(stored) do
-			if all[name].disk then
-				local _, lines = tostring(all[name].code):gsub(newline, "")
-				local m = WC.Get and WC.Get(name)
-				local needs = m and m.missing and (", needs " .. table.concat(m.missing, ", ")) or ""
-				line(("%s: modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
-			else
-				line(name .. ": (only in the save file, not in modules/ yet)")
-				line("    " .. (tostring(all[name].code):gsub(newline, newline .. "    ")))
-			end
+			local _, lines = tostring(all[name].code):gsub(newline, "")
+			local m = WC.Get and WC.Get(name)
+			local needs = m and m.missing and (", needs " .. table.concat(m.missing, ", ")) or ""
+			line(("%s: modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
 		end
 		if #stored == 0 then
 			line("none")
@@ -622,27 +597,13 @@ local function exportContext()
 		end
 	end)
 
-	section("errands", function()
-		line("-- the player's errands, newest first: WC.Errands.Add/Remove/Edit (rules)")
-		local open = WC.Errands and WC.Errands.List() or {}
-		if #open == 0 then line("none") end
-		for _, e in ipairs(open) do
-			local kinds = {}
-			for k in pairs(e.done or {}) do kinds[#kinds + 1] = k end
-			table.sort(kinds)
-			line(("%d: %s%s  [done: %s]"):format(e.id, e.text, e.place and (" @%d %.1f,%.1f"):format(e.place.map, e.place.x, e.place.y) or "",
-				table.concat(kinds, ", ")))
-		end
-
-	end)
-
 	section("code runs", function()
 		line("-- the last runs of agent code this session and before, oldest first")
 		local runs = WowCompanionAgentDB.runs or {}
 		for at = math.max(1, #runs - 9), #runs do
 			local run = runs[at]
-			line(("%s %s: %s; taint %s"):format(date("%H:%M:%S", run.at or 0), tostring(run.label),
-				tostring(run.outcome), tostring(run.taint or "unchecked")))
+			line(("%s %s: %s"):format(date("%H:%M:%S", run.at or 0), tostring(run.label),
+				tostring(run.outcome)))
 			if run.printed and run.printed ~= "" then
 				line("    " .. (run.printed:gsub(newline, newline .. "    ")))
 			end
@@ -663,13 +624,22 @@ local function exportContext()
 			line(("%s x%d: %s %s%s"):format(date("%m-%d %H:%M:%S", b.at or 0), b.count or 1, tostring(b.event), tostring(b.what), b.combat and " (in combat)" or ""))
 		end
 		if #blocked == 0 then line("none") end
+		-- the notices with no ADDON_ACTION_BLOCKED (SmartNavigation's wrapped calls),
+		-- each with our calling line (Sandbox.lua's hook)
+		local notices = WowCompanionAgentDB.blockedNotices or {}
+		for at = #notices, math.max(1, #notices - 9), -1 do
+			line("notice " .. tostring(notices[at]))
+		end
+		if WowCompanionAgentDB.blockedTaint then
+			line("controller cursor taint at the first failure: " .. WowCompanionAgentDB.blockedTaint)
+		end
+		if WowCompanionAgentDB.blockedAudit then line(WowCompanionAgentDB.blockedAudit) end
 	end)
 
+	for _, s in ipairs(added) do section(s.name, function() s.fn(line) end) end
+
 	if released and WowCompanionAgentDB.context then
-		local kept = WowCompanionAgentDB.context:gsub("^%-%- kept: [^\n]*\n", "")
-		WowCompanionAgentDB.context = ("-- kept: the export at %s found the character released (%s), "
-			.. "so this is the one before it\n"):format(date("%Y-%m-%d %H:%M:%S"), released) .. kept
-		WowCompanionAgentDB.exportFailures = { "kept the last export: " .. released }
+		keepLast("found the character released (" .. released .. ")")
 		return #out
 	end
 	WowCompanionAgentDB.exportFailures = #failures > 0 and failures or nil
@@ -678,4 +648,30 @@ local function exportContext()
 end
 
 
-WC.Export = { Context = exportContext, NoteForms = noteForms }
+WC.Export = {
+	-- the export written to the save; one that fails keeps the last, marked, and
+	-- goes to the game's error handler
+	Context = function()
+		local ok, lines = pcall(exportContext)
+		if ok then return lines end
+		keepLast("failed (" .. tostring(lines) .. ")")
+		geterrorhandler()("the export: " .. tostring(lines))
+		return 0
+	end,
+	NoteForms = noteForms,
+	Section = function(name, fn) added[#added + 1] = { name = name, fn = fn } end,
+}
+
+-- The Lua errors the game holds now, newest last, for a strip read: the game's
+-- Logs\General.log (the export's `lua errors`) is written late, so an error the
+-- player sees may not be there yet. Blizzard's error window keeps every one
+-- (ScriptErrorsFrame.errorData, read only), shown or not.
+function WowCompanion_ErrorsText(n)
+	local data = ScriptErrorsFrame and ScriptErrorsFrame.errorData or {}
+	local out = { ("%d errors this session"):format(#data) }
+	for i = math.max(1, #data - (n or 5) + 1), #data do
+		local e = data[i]
+		out[#out + 1] = ("-- %d x%s: %s\n%s"):format(i, tostring(e.count), tostring(e.message), tostring(e.stack or ""):sub(1, 900))
+	end
+	return table.concat(out, "\n")
+end

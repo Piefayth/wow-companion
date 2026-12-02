@@ -1,7 +1,7 @@
 -- Is the companion on the PC up? Shown the way addons show themselves: a button
 -- on the minimap's rim, and an entry in the minimap's addon drawer (the one a
 -- controller can reach). Either opens the settings page (Core's SettingsPage.lua). The button is in
--- full colour while the companion can hear the player, yellow while it runs
+-- full colour while the companion is up, yellow while it runs
 -- without a microphone (gone: unplugged, or the headset taken by a phone), and
 -- greyed with a red edge when it is not running, so nobody talks into a
 -- companion that cannot hear them.
@@ -40,6 +40,8 @@ local function describe(tooltip)
 	tooltip:AddLine("WoW Companion")
 	if up and not WC.Link.Mic() then
 		tooltip:AddLine("Companion running, no microphone: connect it and it is picked up.", 1, 0.82, 0)
+	elseif up and (WC.Link.Settings() or {}).speech == "none" then
+		tooltip:AddLine("Companion running, speech off: type your requests in the Companion window.", 0.4, 0.9, 0.4)
 	elseif up then
 		local key = WC.Link.TalkKey()
 		local talk = key and WowCompanion_Glyph(key) or "the talk button"
@@ -103,7 +105,7 @@ badge:Hide()
 
 
 local function place()
-	-- bottom-right by default: 200 degrees sat exactly under GearQuest's button
+	-- bottom-right by default
 	local angle = math.rad((WowCompanionLinkDB and WowCompanionLinkDB.minimapAngle) or -45)
 	local radius = (Minimap:GetWidth() / 2) + 5
 	button:ClearAllPoints()
@@ -196,16 +198,16 @@ watcher:SetScript("OnUpdate", function(_, elapsed)
 		return
 	end
 	since = 0
-	pcall(check, 1)
-	pcall(check, 2)
-	pcall(decide)
+	WC.Safely("heartbeat", check, 1)
+	WC.Safely("heartbeat", check, 2)
+	WC.Safely("heartbeat", decide)
 	badge:SetShown(#unreadNames() > 0)
 end)
 
 -- the saved angle is only known once SavedVariables load
 watcher:RegisterEvent("PLAYER_LOGIN")
 watcher:SetScript("OnEvent", function()
-	pcall(place)
+	WC.Safely("minimap place", place)
 end)
 
 place()

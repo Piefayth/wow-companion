@@ -37,17 +37,82 @@ pub const QUICK_SLOT: &str = crate::voice::Slot::Quick.key();
 /// waits its turn behind the conversation's others and outlives a restart; its
 /// answer is the compaction.
 pub const COMPACT: &str = "/compact";
+
+/// Who a request's words are from, carried with them from where they enter (the
+/// voice loop, a typed file) to the agent: the one place they are framed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sender {
+    /// Spoken by the player.
+    Player,
+    /// `wow-companion tell`: the Claude Code session building the companion
+    /// with the player (agent/rules.md says how to take it).
+    Dev,
+    /// The companion's own note: a strip arrived, the step limit, a look's reload.
+    Companion,
+    /// An auction house scan kept, for the conversation `scan_watch` names
+    /// (market::tell_watcher): its run begins with the conversation's thinking time.
+    Scan,
+}
+
+impl Sender {
+    pub fn name(self) -> &'static str {
+        match self {
+            Sender::Player => "player",
+            Sender::Dev => "dev",
+            Sender::Companion => "companion",
+            Sender::Scan => "scan",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Sender> {
+        [Sender::Player, Sender::Dev, Sender::Companion, Sender::Scan].into_iter().find(|sender| sender.name() == name)
+    }
+
+    /// The words as the agent is given them; a compaction is the command alone.
+    pub fn said(self, words: &str) -> String {
+        if words == COMPACT {
+            return COMPACT.to_string();
+        }
+        match self {
+            Sender::Player => format!("The player said: {words}"),
+            Sender::Dev => format!("Dev said: {words}"),
+            Sender::Companion | Sender::Scan => format!("The companion (automatic; not the player): {words}"),
+        }
+    }
+
+    /// The words as the game's window shows them, on the request's line.
+    pub fn shown(self, words: &str) -> String {
+        match self {
+            Sender::Player => words.to_string(),
+            Sender::Dev => format!("Dev: {words}"),
+            Sender::Companion | Sender::Scan => format!("Companion: {words}"),
+        }
+    }
+}
+
+/// Where a conversation compacts by itself inside a request: this percent of the
+/// model's window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).
+const AUTOCOMPACT_PCT: u64 = 20;
+/// An idle conversation past half that point compacts in the background after
+/// this long without an answer (main.rs), so the player never waits for it
+/// inside a request: 70 compactions of about 50 s each did (2026-11-22).
+pub const IDLE_COMPACT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// `think`'s conversation: no conversation the player talks to.
 const SCRATCH_SLOT: &str = "think";
+/// Which round of a request a run is and its model ("thinking <model>", "turn <model>"):
+/// tools/journal.py records it with each prediction, so each is scored by who made it.
+const ROUND_ENV: &str = "WOW_COMPANION_ROUND";
 /// Every tool that works in a turn that ends with its answer. Left out, each
 /// definition costing every call: what waits or schedules past the turn
 /// (Monitor, ScheduleWakeup, the Cron tools, RemoteTrigger, PushNotification;
 /// background work is refused anyway, hook.rs, so TaskStop), worktrees,
 /// notebooks, the review reporter, design sync, Workflow, Skill (the skills are
 /// office documents, browsers and the like), LSP. Measured: 48.7k tokens before
-/// the first word with all 29, 37.9k with these (2026-11-13).
-const TOOLS: [&str; 13] =
-    ["Task", "Bash", "PowerShell", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "SendMessage", "ListAgents", "ToolSearch"];
+/// the first word with all 29, 37.9k with these (2026-11-13). All of them are
+/// loaded from the start (ENABLE_TOOL_SEARCH=false, below), so no ToolSearch: a
+/// deferred WebSearch or WebFetch cost a round trip to load, 17 times.
+const TOOLS: [&str; 12] =
+    ["Task", "Bash", "PowerShell", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "WebSearch", "SendMessage", "ListAgents"];
 const QUICK_MODEL: &str = "sonnet";
 const QUICK_TURNS: &str = "12";
 
@@ -115,8 +180,8 @@ pub struct Spoken {
 /// `--resume` keeps the thread, and the rules are sent afresh with every request.
 ///
 /// The character's state is a file the agent reads (`character_file`), never the
-/// message: a copy in every request after a reload filled the conversations
-/// (2026-11-12: 940k tokens in L1, most of it old exports). A message says only
+/// message: a copy in every request after a reload filled a conversation to
+/// 940k tokens, most of it old exports. A message says only
 /// that it changed and where each section is, when it differs from what this
 /// thread last saw.
 ///
@@ -126,6 +191,8 @@ pub struct Spoken {
 pub struct Session {
     /// the `--model` to ask for; empty means DEFAULT_MODEL
     pub model: String,
+    /// the thinking time's `--model` (`think` in settings.toml); empty means `model`
+    pub thinking: String,
     thread: Option<String>,
     /// the context this thread has already been told of
     seen: Option<String>,
@@ -134,7 +201,9 @@ pub struct Session {
     /// how full the conversation is after its last answer: tokens, of the
     /// model's window
     pub context: Option<(u64, u64)>,
-    /// told once, at the start of the thread: where the game and this project are
+    /// when its last answer came
+    answered: Option<std::time::Instant>,
+    /// where the game, its saved variables and this project are (setup), in every request's prompt
     pub setup: String,
     /// which conversation this is: "" for the main one, else the trigger held
     /// with the talk button ("l1", "l2", "r1", "r2"), each kept in its own file
@@ -185,20 +254,114 @@ fn character_note(context: &str) -> String {
     )
 }
 
+/// The topic files in agent/ (all but the core, which the system prompt rereads at every
+/// request) changed since this conversation's last request, as a line for its message;
+/// the time of this request is kept in `rules-seen-<slot>.txt`. None on a conversation's
+/// first request (nothing read yet) or when none changed. A file read earlier stays in the
+/// conversation as it was then, so an agent works from the old text until told it changed.
+fn rules_note(slot: &str, resumed: bool) -> Option<String> {
+    let seen = slot_file(slot, "rules-seen", "txt")?;
+    let now = std::time::SystemTime::now();
+    let last = std::fs::read_to_string(&seen).ok().and_then(|text| text.trim().parse::<u64>().ok());
+    let _ = std::fs::write(&seen, now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs().to_string());
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(last.filter(|_| resumed)?);
+    let mut changed: Vec<String> = std::fs::read_dir(crate::home().join("agent"))
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name() != "rules.md" && entry.path().extension().is_some_and(|ext| ext == "md"))
+        .filter(|entry| entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at > since))
+        .map(|entry| format!("agent/{}", entry.file_name().to_string_lossy()))
+        .collect();
+    changed.sort();
+    (!changed.is_empty()).then(|| {
+        format!(
+            "<rules>\nChanged since your last message: {}. A copy read earlier in this conversation is out of date: read it again before work it covers.\n</rules>",
+            changed.join(", ")
+        )
+    })
+}
+
+/// Where things are, for the agent: the game, its AddOns, the saved variables
+/// (each addon's data as of the last reload, readable with the game closed), this
+/// project and the helper.
+pub(crate) fn setup(addons: &std::path::Path) -> String {
+    let game = addons.parent().and_then(std::path::Path::parent).unwrap_or(addons);
+    let saved = crate::context::saved_variables(addons, "WowCompanion")
+        .and_then(|file| file.parent().map(|dir| dir.display().to_string()))
+        .unwrap_or_else(|| "(none yet)".to_string());
+    format!(
+        "game: {}\nAddOns: {}\nsaved variables: {saved}\nthis project: {}\nhelper: {}",
+        game.display(),
+        addons.display(),
+        crate::home().display(),
+        std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default()
+    )
+}
+
+/// The most a conversation's notes may hold (about a page): an answer is held
+/// until they are rewritten under it (hook.rs `stop`).
+pub(crate) const NOTES_CAP: u64 = 4096;
+
+/// How the notes header dates them: when the file was last written and how many of
+/// the conversation's requests have run since (this one counted), kept in
+/// `notes-seen-<slot>.txt` as "<written ms> <requests>". Facts, for the agent to
+/// judge what is stale.
+fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
+    let written = std::fs::metadata(notes).ok()?.modified().ok()?;
+    let written_ms = written.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+    let seen = slot_file(slot, "notes-seen", "txt")?;
+    let before = std::fs::read_to_string(&seen).unwrap_or_default();
+    let mut parts = before.split_whitespace();
+    let requests = match (parts.next().and_then(|t| t.parse::<u128>().ok()), parts.next().and_then(|t| t.parse::<u64>().ok())) {
+        (Some(at), Some(count)) if at == written_ms => count + 1,
+        _ => 1,
+    };
+    let _ = std::fs::write(&seen, format!("{written_ms} {requests}"));
+    let minutes = written.elapsed().map(|age| age.as_secs() / 60).unwrap_or(0);
+    let age = match minutes {
+        0..=59 => format!("{minutes} min"),
+        60..=2879 => format!("{} h", minutes / 60),
+        _ => format!("{} days", minutes / 1440),
+    };
+    Some(format!("last rewritten {age} ago; this is request {requests} of this conversation since"))
+}
+
+/// A conversation's own notes, `player/notes-<conversation>.md` ("main" for Main):
+/// its standing work and plan, kept by the agent, sent with each of its requests so
+/// neither a compaction nor starting over loses them. In player/, so a release never
+/// ships them.
+pub(crate) fn notes_file(slot: &str) -> std::path::PathBuf {
+    crate::home().join("player").join(format!("notes-{}.md", if slot.is_empty() { "main" } else { slot }))
+}
+
 /// The system prompt's second half, written for each run: Quick's own rules,
-/// the player's profile, and where their character is. The CLI takes one file
-/// to append.
-fn appended_prompt(slot: &str, quick: Option<&std::path::Path>) -> io::Result<std::path::PathBuf> {
+/// which conversation this is (its name as the player gave it, and its key),
+/// the player's profile, the conversation's notes, and where their character is.
+/// The CLI takes one file to append.
+fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> io::Result<std::path::PathBuf> {
     let mut text = String::new();
     if let Some(quick) = quick {
         text.push_str(&std::fs::read_to_string(quick)?);
         text.push_str("\n\n");
     }
+    text.push_str(&format!(
+        "# This conversation\n\n{} (key `{}`)\n\n",
+        crate::settings_page::name(slot),
+        if slot.is_empty() { "main" } else { slot }
+    ));
     text.push_str("# The player's profile (player/profile.md)\n\n");
     text.push_str(
         &std::fs::read_to_string(crate::context::profile())
             .unwrap_or_else(|_| "(none yet: player/profile.md does not exist)".to_string()),
     );
+    let notes = notes_file(slot);
+    text.push_str(&format!(
+        "\n\n# Your notes ({}; {}; cap {} KB)\n\n",
+        notes.display(),
+        notes_age(slot, &notes).unwrap_or_else(|| "never written".to_string()),
+        NOTES_CAP / 1024
+    ));
+    text.push_str(&std::fs::read_to_string(&notes).unwrap_or_else(|_| "(none yet: the file does not exist)".to_string()));
     text.push_str(&format!(
         "\n\n# Their character\n\nThe game's export as of the player's last UI reload, with the Lua errors \
          since the game launched and the integrations installed, is in {}. A message that opens with \
@@ -206,6 +369,7 @@ fn appended_prompt(slot: &str, quick: Option<&std::path::Path>) -> io::Result<st
          sections the request needs.\n",
         character_file(slot)?.display()
     ));
+    text.push_str(&format!("\n# Where things are\n\n{setup}\n"));
     let file = slot_file(slot, "agent-prompt", "md").ok_or_else(|| io::Error::other("no LOCALAPPDATA for the agent's prompt"))?;
     std::fs::write(&file, text)?;
     Ok(file)
@@ -215,6 +379,69 @@ fn save_thread(slot: &str, thread: &str) {
     if let Some(file) = thread_file(slot) {
         let _ = std::fs::write(file, thread);
     }
+}
+
+/// The CLI as every agent of ours runs it, a request or a thinking session: the hooks,
+/// the companion's exe, the conversation, no CLAUDE.md, every tool up front, no MCP, no
+/// prompts, the repo as its folder, the message on stdin.
+fn command(slot: &str) -> Command {
+    let mut claude = Command::new("claude");
+    // the companion's own exe, for the strip reader the rules have the agent
+    // start: this running copy, so a reader never locks the build itself
+    if let Ok(exe) = std::env::current_exe() {
+        // hook.rs: nothing started in the background, no fetch of a silent site
+        claude.arg("--settings").arg(crate::hook::settings(&exe));
+        claude.env("WOW_COMPANION_EXE", exe);
+    }
+    // its conversation, for the strip asks it makes (src/strip.rs ask)
+    claude.env(crate::strip::SLOT_ENV, slot);
+    // a conversation compacts at a fifth of the window (about 200k tokens of
+    // 1M) rather than near its end, where an agent works worse and every step
+    // rereads it all (measured: honoured by --print on a resumed session)
+    claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", AUTOCOMPACT_PCT.to_string());
+    // every tool's definition up front: a dozen tools need no deferring
+    claude.env("ENABLE_TOOL_SEARCH", "false");
+    // no CLAUDE.md, the repo's or the user's: they are the developers', and the
+    // agent's rules are its system prompt (game code: docs/game-code-rules.md)
+    claude.env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
+    // the message goes on stdin (a file, src/runs.rs)
+    claude.arg("--print");
+    // the repository root: docs, this code, the addon
+    claude.current_dir(crate::home());
+    claude
+        // no prompts: nothing should ever block on a prompt nobody is at the
+        // keyboard to answer
+        .arg("--dangerously-skip-permissions")
+        .args(["--tools", &TOOLS.join(",")])
+        // no MCP servers, the claude.ai connectors (Drive, Gmail, Docs) above all:
+        // they connected into agents' later turns as tools (an eval, 2026-11-29)
+        .arg("--strict-mcp-config");
+    claude
+}
+
+/// `reflect <slot> <said> [thinking model] [turn model]`: a scan's request run by hand
+/// (tools/replay.py), with no job in the game: the conversation's thinking time, then its
+/// own turn, each on its model if given. What each does is printed and nothing is sent;
+/// the thinking's stream is kept in `think-<slot>.log`, the turn goes on the slot's thread.
+pub(crate) fn reflect(slot: &str, setup: &str, said: &str, thinking: Option<&str>, turn: Option<&str>) -> io::Result<()> {
+    let mut session = Session::resumed_slot(slot);
+    session.setup = setup.to_string();
+    let said = Sender::Companion.said(said);
+    let shown = |event: Progress| if let Progress::Doing(doing) = event { println!("  ... {doing}") };
+    session.thinking = thinking.unwrap_or_default().to_string();
+    session.model = turn.unwrap_or_default().to_string();
+    for round in 0..2 {
+        let id = crate::jobs::now_ms() as u64;
+        let run = if round == 0 { session.start_thinking(id, &said)? } else { session.start(id, 1, &said, None)? };
+        let answer = session.finish(&run, shown, || false);
+        crate::runs::finished(id);
+        let answer = answer?.ok_or_else(|| io::Error::other("the run was left"))?;
+        println!("{}: {}", if round == 0 { "thought" } else { "said" }, answer.say);
+        if let Some(inbox) = &answer.inbox {
+            println!("would send: {}", inbox.lua());
+        }
+    }
+    Ok(())
 }
 
 impl Session {
@@ -230,7 +457,14 @@ impl Session {
             .and_then(|file| std::fs::read_to_string(file).ok())
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty());
-        Session { model: String::new(), thread, seen: None, offered: None, context: None, setup: String::new(), slot: slot.to_string() }
+        Session { model: String::new(), thinking: String::new(), thread, seen: None, offered: None, context: None, answered: None, setup: String::new(), slot: slot.to_string() }
+    }
+
+    /// Whether to compact it now, in the background: idle IDLE_COMPACT since its
+    /// last answer and past half the point where it would compact in a request.
+    pub fn idle_compaction_due(&self) -> bool {
+        let (Some((tokens, window)), Some(answered)) = (self.context, self.answered) else { return false };
+        answered.elapsed() >= IDLE_COMPACT && tokens * 100 * 2 >= window * AUTOCOMPACT_PCT
     }
 
     /// A conversation of its own for `think`, begun afresh; `forget` it when done.
@@ -255,40 +489,25 @@ impl Session {
     /// follow). A request takes seconds, and the caller has its own seconds of
     /// work to do (announcing itself in game), so the two should overlap rather
     /// than queue.
-    pub fn start(&mut self, job: u64, round: u32, transcript: &str, context: Option<String>) -> io::Result<crate::runs::Run> {
+    /// `said`: the request as the agent is given it, each part framed by its
+    /// `Sender` (or COMPACT alone).
+    pub fn start(&mut self, job: u64, round: u32, said: &str, context: Option<String>) -> io::Result<crate::runs::Run> {
         // a compaction is the command alone: a changed character waits for the
         // next request
-        let fresh = context.filter(|context| self.seen.as_ref() != Some(context) && transcript != COMPACT);
+        let fresh = context.filter(|context| self.seen.as_ref() != Some(context) && said != COMPACT);
         let message = match &fresh {
             Some(context) => {
                 std::fs::write(character_file(&self.slot)?, context)?;
-                format!("<character>\n{}\n</character>\n\nThe player said: {transcript}", character_note(context))
+                format!("<character>\n{}\n</character>\n\n{said}", character_note(context))
             }
-            None if transcript == COMPACT => COMPACT.to_string(),
-            None => format!("The player said: {transcript}"),
+            None => said.to_string(),
         };
-        let message = if self.thread.is_none() && !self.setup.is_empty() && transcript != COMPACT {
-            format!("<setup>\n{}\n</setup>\n\n{message}", self.setup)
-        } else {
-            message
+        let message = match (said != COMPACT).then(|| rules_note(&self.slot, self.thread.is_some())).flatten() {
+            Some(rules) => format!("{rules}\n\n{message}"),
+            None => message,
         };
         self.offered = fresh;
-        let mut claude = Command::new("claude");
-        // the companion's own exe, for the strip reader the rules have the agent
-        // start: this running copy, so a reader never locks the build itself
-        if let Ok(exe) = std::env::current_exe() {
-            // nothing started in the background: it would die with the turn (hook.rs)
-            claude.arg("--settings").arg(crate::hook::settings(&exe));
-            claude.env("WOW_COMPANION_EXE", exe);
-        }
-        // its conversation, for the strip asks it makes (src/strip.rs ask)
-        claude.env(crate::strip::SLOT_ENV, &self.slot);
-        // a conversation compacts at a fifth of the window (about 200k tokens of
-        // 1M) rather than near its end, where an agent works worse and every step
-        // rereads it all (measured: honoured by --print on a resumed session)
-        claude.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "20");
-        // the message goes on stdin (a file, src/runs.rs)
-        claude.arg("--print");
+        let mut claude = command(&self.slot);
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
         }
@@ -301,32 +520,62 @@ impl Session {
         claude.arg("--system-prompt-file").arg(rules.join("rules.md")).args(["--system-prompt-snapshot", "off"]);
         let quick = self.slot == QUICK_SLOT;
         let quick_rules = rules.join("quick.md");
-        claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, quick.then_some(quick_rules.as_path()))?);
-        if quick {
-            claude.args(["--effort", "low"]);
-        }
-        // the repository root: docs, this code, the addon, and its CLAUDE.md
-        claude.current_dir(crate::home());
+        claude.arg("--append-system-prompt-file").arg(appended_prompt(&self.slot, quick.then_some(quick_rules.as_path()), &self.setup)?);
+        // measured on 22 past requests replayed at each (2026-11-22): high answered
+        // no better than medium and took 86 s to its 48 (median); low was no faster
+        // and answered worse. Named, not left to the CLI's default.
+        claude.args(["--effort", if quick { "low" } else { "medium" }]);
+        let model = if quick { QUICK_MODEL } else if self.model.is_empty() { DEFAULT_MODEL } else { &self.model };
         claude
-            // no prompts: nothing should ever block on a prompt nobody is at the
-            // keyboard to answer
-            .arg("--dangerously-skip-permissions")
-            .args(["--tools", &TOOLS.join(",")])
             // streamed, so the player sees what it is doing; the last event is
             // the same result the plain json format would have printed
             .args(["--output-format", "stream-json", "--verbose"])
             .args(["--json-schema", SCHEMA])
-            .args(["--model", if quick { QUICK_MODEL } else if self.model.is_empty() { DEFAULT_MODEL } else { &self.model }])
-            .args(["--max-turns", if quick { QUICK_TURNS } else { TURNS }]);
-        crate::runs::start(job, &self.slot, round, claude, &message)
+            .args(["--model", model])
+            .args(["--max-turns", if quick { QUICK_TURNS } else { TURNS }])
+            // who writes a journal entry (tools/journal.py)
+            .env(ROUND_ENV, format!("turn {model}"));
+        crate::runs::start(job, &self.slot, round, false, claude, &message)
+    }
+
+    /// The conversation's thinking time (agent/think.md) as round 0 of job `job`, before
+    /// its own turn: at high effort, works on the conversation's questions with the
+    /// archive and leaves its journal and a brief. A fresh session every time, never this
+    /// conversation's thread: its state is the journal (docs/research/reports/Agent
+    /// curiosity and strategic depth.md).
+    pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<crate::runs::Run> {
+        let rules = crate::home().join("agent");
+        let model = [&self.thinking, &self.model].into_iter().find(|m| !m.is_empty()).map_or(DEFAULT_MODEL, |m| m.as_str());
+        let mut claude = command(&self.slot);
+        claude
+            .arg("--system-prompt-file")
+            .arg(rules.join("think.md"))
+            .args(["--system-prompt-snapshot", "off"])
+            .arg("--append-system-prompt-file")
+            .arg(appended_prompt(&self.slot, None, &self.setup)?)
+            .args(["--effort", "high", "--model", model, "--max-turns", TURNS])
+            .args(["--output-format", "stream-json", "--verbose"])
+            .args(["--json-schema", SCHEMA])
+            .env(ROUND_ENV, format!("thinking {model}"));
+        crate::runs::start(job, &self.slot, 0, true, claude, said)
     }
 
     /// Follow the run to its answer, handing each thing the agent does to
     /// `progress` as it happens ("reading StanceBar.lua"), so a minute of work is
     /// not a minute of silence. None when `leave()` says this copy is handing
-    /// over: the run goes on, and the next copy follows it.
+    /// over: the run goes on, and the next copy follows it. A thinking round leaves
+    /// the conversation as it was; its stream is appended to `think-<slot>.log`.
     pub fn finish(&mut self, run: &crate::runs::Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Spoken>> {
         let Some(answer) = read(run, progress, leave)? else { return Ok(None) };
+        if run.thinking {
+            if let (Some(log), Ok(stream)) = (slot_file(&self.slot, "think", "log"), crate::runs::transcript(run)) {
+                use std::io::Write as _;
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+                    let _ = file.write_all(format!("\n=== thinking time, job {} ===\n{stream}", run.job).as_bytes());
+                }
+            }
+            return Ok(Some(answer.spoken));
+        }
         // remember the thread even on the first reply, so the next utterance resumes
         if let Some(thread) = answer.thread {
             save_thread(&self.slot, &thread);
@@ -338,6 +587,7 @@ impl Session {
         if answer.context.is_some() {
             self.context = answer.context;
         }
+        self.answered = Some(std::time::Instant::now());
         Ok(Some(answer.spoken))
     }
 }
@@ -515,10 +765,11 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
         .collect();
     let look = command.get("look").and_then(Value::as_bool) == Some(true);
     let fresh = command.get("fresh").and_then(Value::as_bool) == Some(true);
-    // looking needs a reload, and a reload needs the player's press: offer it,
-    // unless the answer already offers its own button
-    if look && buttons == 0 {
-        built.push(Msg::new("reload"));
+    // an answer's button replaces its conversation's last; one without a button takes
+    // the last away (a Reload left standing was pressed after the answer asked for no
+    // reload, 2026-11-28). Looking needs a reload, and a reload needs the player's press.
+    if buttons == 0 {
+        built.push(Msg::new(if look { "reload" } else { "unoffer" }));
     }
     // several steps still ride in one message: one bell, applied in order
     let inbox = match built.len() {
@@ -543,7 +794,7 @@ fn step_inbox(command: &Value) -> io::Result<Msg> {
         "macro" => Msg::new("macro").text("name", field(command, "name")?).text("body", field(command, "body")?),
         "press" => {
             let press = Msg::new("press").text("label", field(command, "label")?).text("macro", field(command, "macro")?);
-            // how many presses the button lasts; 0 keeps it until the next offer
+            // how many presses the button lasts; 0 keeps it until the next answer
             match command.get("times").and_then(Value::as_i64) {
                 Some(times) => press.int("times", times.max(0)),
                 None => press,
@@ -583,6 +834,21 @@ fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::character_note;
+    use super::{Session, IDLE_COMPACT};
+
+    #[test]
+    fn an_idle_conversation_past_half_its_compaction_point_is_due() {
+        let mut session = Session::resumed_slot("t-idle");
+        session.context = Some((120_000, 1_000_000));
+        assert!(!session.idle_compaction_due(), "no answer heard this run");
+        session.answered = Some(std::time::Instant::now() - IDLE_COMPACT);
+        assert!(session.idle_compaction_due());
+        session.context = Some((90_000, 1_000_000));
+        assert!(!session.idle_compaction_due(), "under half of the 200k where it compacts by itself");
+        session.context = Some((120_000, 1_000_000));
+        session.answered = Some(std::time::Instant::now());
+        assert!(!session.idle_compaction_due(), "answered just now");
+    }
 
     #[test]
     fn a_changed_character_is_named_by_its_stamp_and_where_each_section_is() {

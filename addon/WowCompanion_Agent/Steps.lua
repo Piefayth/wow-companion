@@ -19,21 +19,25 @@ function handlers.macro(inbox)
 		return ("edited macro %s at %d"):format(inbox.name, index)
 	end
 	index = CreateMacro(inbox.name, inbox.icon or "INV_MISC_QUESTIONMARK", inbox.body, false)
-	-- deliberately not placed on a bar: PlaceAction taints the UI, so bar edits are
-	-- their own operation followed by a reload
+	-- not placed on a bar: that is a `bar` step's
 	return index and ("created macro %s at %d"):format(inbox.name, index) or "CreateMacro failed"
 end
 
--- What a step did, in the window, so a refusal ("in combat", "no macro named")
--- is seen rather than silently dropped. Only kinds whose result is news: chat,
--- lua and press already show themselves.
--- a lua or module step reports itself when it has run (Sandbox.lua)
+-- What a step did: a failure or a refusal ("in combat", "no macro named") is
+-- a problem (WC.Problem: chat and the Status tab's list), seen rather than
+-- silently dropped; what a macro or bar step did is a note in its conversation.
+-- Chat, lua and press show themselves; a lua or module step's outcome goes to
+-- the run record the agent reads (Sandbox.lua).
 local REPORTED = { bar = true, macro = true }
 local function report(step, ok, outcome)
 	if not ok then
-		remember("error", ("%s failed: %s"):format(tostring(step.kind), tostring(outcome)))
+		WC.Problem(("%s step failed: %s"):format(tostring(step.kind), tostring(outcome)))
 	elseif REPORTED[step.kind] and type(outcome) == "string" then
-		remember(outcome:find("^refused") and "error" or "game", outcome)
+		if outcome:find("^refused") then
+			WC.Problem(("%s step %s"):format(step.kind, outcome))
+		else
+			remember("game", outcome)
+		end
 	end
 end
 

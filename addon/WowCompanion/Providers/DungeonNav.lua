@@ -1,0 +1,107 @@
+-- Dungeon Maps Navigation (DungeonNav) on the controller: its window joins the
+-- game's own focus cycle, so the cursor walks its buttons (levels, the dungeon
+-- picker and its list, bosses, loot) and cross presses them; circle backs out:
+-- the dungeon list, then the window. Nothing of the addon is replaced.
+--
+-- Its window is made at its first opening, by code we cannot hook, so it is
+-- looked for each frame until it exists, and then never again.
+
+-- While the window has the controller's focus, L3 and R3 zoom the map out and
+-- in, a step at the press and on while held (its own mouse wheel, on its map's
+-- one frame that both drags and wheels).
+local ZOOM_HELD = 0.15 -- seconds between steps while held
+local keys = CreateFrame("Frame")
+local bound, zooming, wait
+
+local function mapOf(frame)
+	for _, child in ipairs({ frame:GetChildren() }) do
+		if child:GetScript("OnMouseWheel") and child:GetScript("OnMouseDown") then return child end
+	end
+end
+
+-- its dungeon list: the one other child that wheels (it scrolls) and does not drag
+local function listOf(frame, map)
+	for _, child in ipairs({ frame:GetChildren() }) do
+		if child ~= map and child:GetScript("OnMouseWheel") then return child end
+	end
+end
+
+local function hook(frame)
+	local map = mapOf(frame)
+	local list = listOf(frame, map)
+	WC.MarkFocusable(frame)
+	-- Circle backs out: the dungeon list if it is open, else the window. Its close
+	-- button is not frame.CloseButton, which Circle would otherwise press; the
+	-- handler SmartNavigation asks first, through a secure call.
+	frame.SmartNavigationCloseHandler = function(self)
+		if list and list:IsShown() then list:Hide() else self:Hide() end
+		return true
+	end
+	frame:HookScript("OnHide", function(self) WC.FrameHidden(self) end)
+	frame:HookScript("OnShow", function(self) WC.ReturnFocus(self) end)
+	WC.ReturnFocus(frame)
+
+	local function zoom(dir) map:GetScript("OnMouseWheel")(map, dir) end
+	local function zoomKey(name, dir)
+		local b = CreateFrame("Button", name, UIParent)
+		b:RegisterForClicks("AnyDown", "AnyUp")
+		b:SetScript("OnClick", function(_, _, down)
+			zooming = down and dir or nil
+			wait = ZOOM_HELD * 2
+			if down then zoom(dir) end
+		end)
+	end
+	zoomKey("WCDungeonNavZoomOut", -1)
+	zoomKey("WCDungeonNavZoomIn", 1)
+
+	local function bind(want)
+		if want == bound then return end
+		bound, zooming = want, nil
+		ClearOverrideBindings(keys)
+		if not want then return end
+		SetOverrideBindingClick(keys, true, "PADLSTICK", "WCDungeonNavZoomOut")
+		SetOverrideBindingClick(keys, true, "PADRSTICK", "WCDungeonNavZoomIn")
+	end
+	keys:SetScript("OnUpdate", function(_, dt)
+		if InCombatLockdown() then return end
+		bind(WC.IsFocused(frame))
+		if zooming then
+			wait = wait - dt
+			if wait <= 0 then
+				wait = ZOOM_HELD
+				zoom(zooming)
+			end
+		end
+	end)
+	-- the bindings go before the lockdown takes them out of reach
+	keys:RegisterEvent("PLAYER_REGEN_DISABLED")
+	keys:SetScript("OnEvent", function() bind(false) end)
+end
+
+-- its link box (a Wowhead address to copy) is a popup: the cursor goes to it
+local function hookUrlBox(box)
+	WC.MarkFocusable(box)
+	box.SmartNavigationCloseHandler = function(self)
+		self:Hide()
+		return true
+	end
+	box:HookScript("OnHide", function(self) WC.FrameHidden(self) end)
+	box:HookScript("OnShow", function(self) WC.PopupShown(self) end)
+	WC.PopupShown(box)
+end
+
+local look = CreateFrame("Frame")
+look:Hide()
+look:RegisterEvent("PLAYER_LOGIN")
+look:SetScript("OnEvent", function(self) self:SetShown(C_AddOns.IsAddOnLoaded("DungeonNav")) end)
+look:SetScript("OnUpdate", function(self)
+	if not self.frame and DungeonNavFrame then
+		self.frame = DungeonNavFrame
+		hook(DungeonNavFrame)
+	end
+	if not self.box and DungeonNavUrlBox then
+		self.box = DungeonNavUrlBox
+		hookUrlBox(DungeonNavUrlBox)
+	end
+	if self.frame and self.box then self:Hide() end
+end)

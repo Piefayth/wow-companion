@@ -1,0 +1,70 @@
+# What a release ships from the repository: the one rule package.ps1 copies by and
+# index.ps1 lists (docs/shipping.md). Each item: From (a tracked path) and To (its
+# path in the release). Beside these the release holds the build's exes and DLLs and
+# the empty folders player/, modules/ and models/ (package.ps1).
+#
+# What the companion and its agents read beside the exe (home() in src/main.rs), and
+# the source. Of addon/, only what install lays down (addons.ps1); of docs/ and tools/,
+# only what the agents read or run ($Docs, $Tools). Never what is generated
+# (untracked), this repo's own player's (player/: their profile, layout, own addons,
+# integration notes and tools), their modules (another player's agent makes its own),
+# the developers' agent evals (evals/, run on this PC), CLAUDE.md (the developers'), nor
+# the repo's own machinery.
+. (Join-Path $PSScriptRoot "addons.ps1")
+
+# every doc agent/, the system prompt (src/agent.rs, src/context.rs) and these docs
+# point the agents at; docs/wow-ui-source is fetched, never tracked
+$Docs = @(
+    "docs/game-code-rules.md",
+    "docs/taint-model.md",
+    "docs/api-useful.md",
+    "docs/api-surface.md",
+    "docs/api-surface.tsv",
+    "docs/api-1.60.1-signatures.txt",
+    "docs/api-1.60.1.txt",
+    "docs/third-party/ImprovedForever-notes.md"
+)
+
+# every tool agent/ and the companion (src/) run, what those import, and the list of
+# packages the setup window installs for them (tools/requirements.txt); the art
+# makers, the tests, the replays and evals, and the trials are the developers'
+$Tools = @(
+    "tools/auctions.py",
+    "tools/audit.py",
+    "tools/chatshot.py",
+    "tools/combatlog.py",
+    "tools/farm.py",
+    "tools/game.py",
+    "tools/gamedata.py",
+    "tools/harvest.py",
+    "tools/journal.py",
+    "tools/luacheck.py",
+    "tools/luaglobals.py",
+    "tools/luarules.py",
+    "tools/luarules_control.lua",
+    "tools/market.py",
+    "tools/paper.py",
+    "tools/perf.py",
+    "tools/plan.py",
+    "tools/requirements.txt",
+    "tools/taint_audit.py"
+)
+
+function Get-ShippedFiles([string] $Root) {
+    $addons = @(Get-CompanionAddons (Join-Path $Root "addon"))
+    $tracked = @(git -C $Root ls-files)
+    if ($LASTEXITCODE -ne 0) { throw "git ls-files failed: run this in a checkout of the repo" }
+    foreach ($listed in $Docs + $Tools) {
+        if ($listed -notin $tracked) { throw "$listed is listed to ship but git does not track it" }
+    }
+    foreach ($file in $tracked) {
+        if ($file -match '^(player|modules|packaging|evals|\.github)/' -or $file -in ".gitignore", "CLAUDE.md") { continue }
+        if ($file -match '^addon/([^/]+)/' -and $Matches[1] -notin $addons) { continue }
+        if ($file -match '^docs/' -and $file -notin $Docs) { continue }
+        if ($file -match '^tools/' -and $file -notin $Tools) { continue }
+        [pscustomobject]@{ From = $file; To = $file }
+    }
+    # only the template: unzipping an update over an install must not overwrite the
+    # profile the agent keeps (the companion makes profile.md from it when missing)
+    [pscustomobject]@{ From = "packaging/profile.template.md"; To = "player/profile.template.md" }
+}

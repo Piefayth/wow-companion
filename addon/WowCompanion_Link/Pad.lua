@@ -1,7 +1,8 @@
 -- WowCompanion_Link: the pad as the client maps it, and which conversation the
--- buttons held pick.
+-- buttons held pick (a chord's buttons may be keys and mouse buttons too).
 --   WC.Pad.State() -> modifiers (sorted names), bases ({ [PADDUP] = true, ... }) | nil
---   WC.Pad.Held()  -> the conversations whose whole chord is held: { l1 = true, ... }
+--   WC.Pad.Chord(key) -> the button names of a companion key ("talk", "l1", ...;
+--                     "" is Main's, the talk button), none until it has reported
 --   WowCompanion_PadSlot() -> the conversation the buttons held now pick
 --   WC.Pad.Latch() -> a pick followed through one hold: l:Update() each frame,
 --                     l.slot the conversation
@@ -47,28 +48,37 @@ end
 -- ("say" is WC.Conversations.DICTATION)
 local KEYS = { "l1", "l2", "r1", "r2", "quick", "say" }
 
--- every button down now, by WoW name
+local function chordOf(key)
+	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
+	local value = settings and settings[key == "" and "talk" or key]
+	local names = {}
+	if type(value) == "string" then
+		for name in value:gmatch("[^+]+") do names[#names + 1] = name end
+	end
+	return names
+end
+
+-- every pad button down now, and every key or mouse button of the companion's
+-- chords that is down (`LSHIFT`, `BUTTON4`), by WoW name
 local function down()
 	local set = {}
 	local modifiers, bases = padState()
-	if not modifiers then return set end
-	for _, name in ipairs(modifiers) do set[name] = true end
-	for name in pairs(bases) do set[name] = true end
+	for _, name in ipairs(modifiers or {}) do set[name] = true end
+	for name in pairs(bases or {}) do set[name] = true end
+	for _, key in ipairs(KEYS) do
+		for _, name in ipairs(chordOf(key)) do
+			if not name:find("^PAD") and IsKeyDown(name) then set[name] = true end
+		end
+	end
 	return set
 end
 
--- each key's chord from the companion's status: { key = { names... } }
+-- the conversations' chords: { key = { names... } }, the unset left out
 local function chords()
 	local out = {}
-	local settings = WC.Link and WC.Link.Settings and WC.Link.Settings()
-	if not settings then return out end
 	for _, key in ipairs(KEYS) do
-		local value = settings[key]
-		if type(value) == "string" and value ~= "" then
-			local names = {}
-			for name in value:gmatch("[^+]+") do names[#names + 1] = name end
-			out[key] = names
-		end
+		local names = chordOf(key)
+		if names[1] then out[key] = names end
 	end
 	return out
 end
@@ -99,14 +109,6 @@ local function best(set, all, button)
 	return pick
 end
 
-local function held()
-	local out, set, all = {}, down(), chords()
-	for key, chord in pairs(all) do
-		if whole(chord, set) then out[key] = true end
-	end
-	return out
-end
-
 function WowCompanion_PadSlot()
 	return best(down(), chords()) or ""
 end
@@ -126,7 +128,7 @@ end
 
 WC.Pad = {
 	State = padState,
-	Held = held,
+	Chord = chordOf,
 	Latch = function()
 		local now = down()
 		return setmetatable({ down = now, slot = best(now, chords()) or "" }, Latch)

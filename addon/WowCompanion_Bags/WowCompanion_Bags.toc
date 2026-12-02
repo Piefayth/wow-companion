@@ -1,12 +1,14 @@
 ## Interface: 16001
 ## Title: WoW Companion: Bags
-## Notes: Blizzard's controller bags, worn in sections with verdicts; bag swap and making room.
-## Dependencies: WowCompanion
+## Notes: A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room.
+## Dependencies: WowCompanion, WowCompanion_Market
+## OptionalDeps: WowCompanion_Agent, SimpleController_Bags
 ## SavedVariables: WowCompanionBagsDB
 ## Group: WowCompanion
 
 BagsEvaluate.lua
-BagsSkin.lua
-Bags.lua
 BagSwap.lua
 MakeRoom.lua
+AuctionLength.lua
+AuctionPost.lua
+AuctionTab.lua

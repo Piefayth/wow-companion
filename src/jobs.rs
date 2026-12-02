@@ -27,6 +27,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::agent::Sender;
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -79,6 +81,8 @@ pub(crate) struct Job {
     pub(crate) state: State,
     /// Words heard so far (while hearing), then the request's text.
     pub(crate) text: String,
+    /// Who the words are from.
+    pub(crate) from: Sender,
     /// Clips released into it whose words have not come back yet.
     clips: u32,
     /// When its newest clip was let go: only a clip let go soon after joins.
@@ -89,7 +93,10 @@ pub(crate) struct Job {
     withdraw: bool,
     /// Its run was interrupted by Send now: still running, it joins the next run
     /// with the queued messages (take_queued), never cancelled.
-    interrupted: bool,
+    pub(crate) interrupted: bool,
+    /// A scan's: the run that takes it begins with the conversation's thinking
+    /// time, once (take_thinking).
+    think: bool,
     /// When words last arrived (gathering waits for a quiet moment).
     last_words: Instant,
     pid: Option<u32>,
@@ -141,13 +148,13 @@ fn next_id() -> u64 {
     }
 }
 
-fn insert(jobs: &mut BTreeMap<u64, Job>, slot: &str, state: State, text: &str) -> u64 {
+fn insert(jobs: &mut BTreeMap<u64, Job>, slot: &str, state: State, from: Sender, text: &str) -> u64 {
     let id = next_id();
-    put(jobs, id, slot, state, text);
+    put(jobs, id, slot, state, from, text);
     id
 }
 
-fn put(jobs: &mut BTreeMap<u64, Job>, id: u64, slot: &str, state: State, text: &str) {
+fn put(jobs: &mut BTreeMap<u64, Job>, id: u64, slot: &str, state: State, from: Sender, text: &str) {
     let now = Instant::now();
     jobs.insert(
         id,
@@ -156,10 +163,12 @@ fn put(jobs: &mut BTreeMap<u64, Job>, id: u64, slot: &str, state: State, text: &
             slot: slot.to_string(),
             state,
             text: text.to_string(),
+            from,
             clips: 0,
             last_release: now,
             withdraw: false,
             interrupted: false,
+            think: from == Sender::Scan,
             last_words: now,
             pid: None,
         },
@@ -171,7 +180,7 @@ fn put(jobs: &mut BTreeMap<u64, Job>, id: u64, slot: &str, state: State, text: &
 pub(crate) fn restore(kept: &[(u64, String, State)]) {
     with(|jobs| {
         for (id, slot, state) in kept {
-            put(jobs, *id, slot, *state, "");
+            put(jobs, *id, slot, *state, Sender::Player, "");
             LAST_ID.fetch_max(*id, Ordering::SeqCst);
         }
     })
@@ -179,10 +188,12 @@ pub(crate) fn restore(kept: &[(u64, String, State)]) {
 
 /// A restored job waiting in a queue gets its words back (src/runs.rs kept
 /// them), for the run that takes it.
-pub(crate) fn requeue(id: u64, text: &str) {
+pub(crate) fn requeue(id: u64, from: Sender, text: &str) {
     with(|jobs| {
         if let Some(job) = jobs.get_mut(&id) {
             job.text = text.to_string();
+            job.from = from;
+            job.think = from == Sender::Scan;
         }
     })
 }
@@ -202,8 +213,8 @@ pub(crate) fn forget(ids: &[u64]) {
 }
 
 /// A new request that skipped hearing (typed, or a resumed look).
-pub(crate) fn create(slot: &str, text: &str, state: State) -> u64 {
-    with(|jobs| insert(jobs, slot, state, text))
+pub(crate) fn create(slot: &str, from: Sender, text: &str, state: State) -> u64 {
+    with(|jobs| insert(jobs, slot, state, from, text))
 }
 
 /// A clip was let go in this conversation. With `join`, a clip let go within
@@ -223,7 +234,7 @@ pub(crate) fn hear(slot: &str, join: bool) -> (u64, bool) {
             .map(|job| job.id);
         let (id, new) = match joinable {
             Some(id) => (id, false),
-            None => (insert(jobs, slot, State::Hearing, ""), true),
+            None => (insert(jobs, slot, State::Hearing, Sender::Player, ""), true),
         };
         let job = jobs.get_mut(&id).unwrap();
         job.clips += 1;
@@ -319,31 +330,50 @@ pub(crate) fn finish(slot: &str, to: State) -> Vec<(u64, String, State)> {
     })
 }
 
+/// Whether a conversation has a job not yet ended (heard, queued or running).
+pub(crate) fn busy(slot: &str) -> bool {
+    with(|jobs| jobs.values().any(|job| job.slot == slot && !job.state.ended()))
+}
+
 pub(crate) fn state(id: u64) -> Option<State> {
     with(|jobs| jobs.get(&id).map(|job| job.state))
 }
 
 /// Take every queued job of this conversation as one run, in order, led by
 /// `lead` (whose thread got the conversation), and with it any interrupted by
-/// Send now (marked true), which come first. They become running together.
-/// None when `lead` is no longer queued (another thread took it, or it was
-/// cancelled) or nothing queued is left.
-pub(crate) fn take_queued(slot: &str, lead: u64) -> Option<Vec<(u64, String, bool)>> {
+/// Send now (marked true), which come first. They become running together. A
+/// compaction is a run of its own: the command is the whole message. None when
+/// `lead` is neither queued nor interrupted (another thread took it, or it was
+/// cancelled).
+pub(crate) fn take_queued(slot: &str, lead: u64) -> Option<Vec<Job>> {
     with(|jobs| {
-        if jobs.get(&lead).map(|job| job.state) != Some(State::Queued) {
+        let leader = jobs.get(&lead)?;
+        if !(leader.state == State::Queued || (leader.state == State::Running && leader.interrupted)) {
             return None;
         }
-        let taken: Vec<(u64, String, bool)> = jobs
+        let compaction = leader.text == crate::agent::COMPACT;
+        let taken: Vec<Job> = jobs
             .values()
             .filter(|job| job.slot == slot && (job.state == State::Queued || (job.state == State::Running && job.interrupted)))
-            .map(|job| (job.id, job.text.clone(), job.interrupted))
+            .filter(|job| if compaction { job.id == lead } else { job.text != crate::agent::COMPACT })
+            .cloned()
             .collect();
-        for (id, _, _) in &taken {
-            let job = jobs.get_mut(id).unwrap();
+        for taken in &taken {
+            let job = jobs.get_mut(&taken.id).unwrap();
             job.state = State::Running;
             job.interrupted = false;
         }
         Some(taken).filter(|taken| !taken.is_empty())
+    })
+}
+
+/// The words of a scan the conversation's run now answers whose thinking time has not
+/// run, marked as run: a run Send now interrupted, or one after a cancel, never thinks twice.
+pub(crate) fn take_thinking(slot: &str) -> Option<String> {
+    with(|jobs| {
+        let job = jobs.values_mut().find(|job| job.slot == slot && job.state == State::Running && job.think)?;
+        job.think = false;
+        Some(job.text.clone())
     })
 }
 
@@ -353,7 +383,8 @@ pub(crate) fn take_queued(slot: &str, lead: u64) -> Option<Vec<(u64, String, boo
 pub(crate) fn interrupt(slot: &str) -> Vec<u32> {
     with(|jobs| {
         let mut pids = Vec::new();
-        for job in jobs.values_mut().filter(|job| job.slot == slot && job.state == State::Running) {
+        // a compaction under way finishes: it holds no message to carry over
+        for job in jobs.values_mut().filter(|job| job.slot == slot && job.state == State::Running && job.text != crate::agent::COMPACT) {
             job.interrupted = true;
             if let Some(pid) = job.pid.take() {
                 if !pids.contains(&pid) {
@@ -369,6 +400,11 @@ pub(crate) fn interrupt(slot: &str) -> Vec<u32> {
 /// run): its thread ends without an answer or a failure.
 pub(crate) fn interrupted(slot: &str) -> bool {
     with(|jobs| jobs.values().any(|job| job.slot == slot && job.state == State::Running && job.interrupted))
+}
+
+/// The oldest job Send now interrupted, to lead the run that takes them.
+pub(crate) fn first_interrupted(slot: &str) -> Option<u64> {
+    with(|jobs| jobs.values().find(|job| job.slot == slot && job.state == State::Running && job.interrupted).map(|job| job.id))
 }
 
 /// The agent process now running the conversation. Returns false when its jobs
@@ -452,12 +488,28 @@ mod tests {
     use super::*;
 
     // the ledger is one static table, so each test uses its own conversation
+
+    /// A scan's thinking time runs once, when a run takes it: not while it waits, and
+    /// never again for the run Send now starts after interrupting it.
+    #[test]
+    fn a_scan_thinks_once_when_its_run_starts() {
+        let scan = create("t-think", Sender::Scan, "a scan was kept", State::Queued);
+        create("t-think", Sender::Player, "hello", State::Running);
+        assert_eq!(take_thinking("t-think"), None, "queued: no run has it yet");
+        advance(scan, State::Running).unwrap();
+        assert_eq!(take_thinking("t-think"), Some("a scan was kept".to_string()));
+        interrupt("t-think");
+        assert_eq!(take_thinking("t-think"), None);
+        let restored = create("t-think-requeued", Sender::Player, "", State::Running);
+        requeue(restored, Sender::Scan, "kept before a restart");
+        assert_eq!(take_thinking("t-think-requeued"), Some("kept before a restart".to_string()));
+    }
     /// A message cancelled while the agent had it is told to the agent once;
     /// one cancelled while still queued never reached it and is not.
     #[test]
     fn a_cancelled_message_the_agent_saw_is_withdrawn_once() {
-        let seen = create("t-withdraw", "do the thing", State::Running);
-        let unseen = create("t-withdraw", "and this", State::Queued);
+        let seen = create("t-withdraw", Sender::Player, "do the thing", State::Running);
+        let unseen = create("t-withdraw", Sender::Player, "and this", State::Queued);
         cancel(&[seen, unseen]);
         assert_eq!(take_withdrawn("t-withdraw"), vec!["do the thing".to_string()]);
         assert!(take_withdrawn("t-withdraw").is_empty());
@@ -486,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_cancel_and_a_reply_racing_resolve_to_one() {
-        let id = create("t-race", "hello", State::Running);
+        let id = create("t-race", Sender::Player, "hello", State::Running);
         assert!(set_pid("t-race", 4242));
         let cancelled = cancel(&[id]);
         assert_eq!(cancelled.pids, vec![4242]);
@@ -499,7 +551,7 @@ mod tests {
 
     #[test]
     fn too_late_is_a_job_that_already_ended() {
-        let id = create("t-late", "hello", State::Running);
+        let id = create("t-late", Sender::Player, "hello", State::Running);
         assert_eq!(finish("t-late", State::Answered), vec![(id, "t-late".to_string(), State::Answered)]);
         assert!(cancel(&[id]).ended.is_empty());
         assert_eq!(state(id), Some(State::Answered));
@@ -508,7 +560,7 @@ mod tests {
 
     #[test]
     fn a_cancel_before_the_agent_started_ends_it_when_it_does() {
-        let id = create("t-early", "hello", State::Running);
+        let id = create("t-early", Sender::Player, "hello", State::Running);
         assert!(cancel(&[id]).pids.is_empty());
         assert!(!set_pid("t-early", 7));
     }
@@ -544,12 +596,12 @@ mod tests {
 
     #[test]
     fn queued_jobs_run_together_and_a_cancel_of_one_ends_the_run() {
-        let a = create("t-queue", "a", State::Queued);
-        let b = create("t-queue", "b", State::Queued);
-        let gone = create("t-queue", "c", State::Queued);
+        let a = create("t-queue", Sender::Player, "a", State::Queued);
+        let b = create("t-queue", Sender::Player, "b", State::Queued);
+        let gone = create("t-queue", Sender::Player, "c", State::Queued);
         cancel(&[gone]);
         let taken = take_queued("t-queue", b).unwrap();
-        assert_eq!(taken.iter().map(|(id, _, _)| *id).collect::<Vec<_>>(), vec![a, b]);
+        assert_eq!(taken.iter().map(|job| job.id).collect::<Vec<_>>(), vec![a, b]);
         assert!(take_queued("t-queue", a).is_none(), "already taken");
         set_pid("t-queue", 9);
         let cancelled = cancel(&[a]);
@@ -562,8 +614,8 @@ mod tests {
     /// the run's own list was lost in a hand-over, 2026-11-13).
     #[test]
     fn a_run_restored_from_the_states_alone_ends_every_job_it_took() {
-        let a = create("t-handover", "a", State::Queued);
-        let b = create("t-handover", "b", State::Queued);
+        let a = create("t-handover", Sender::Player, "a", State::Queued);
+        let b = create("t-handover", Sender::Player, "b", State::Queued);
         take_queued("t-handover", a).unwrap();
         let mirrored = |id| (id, "t-handover".to_string(), state(id).unwrap());
         restore(&[mirrored(a), mirrored(b)]);
@@ -586,7 +638,7 @@ mod tests {
 
     #[test]
     fn a_job_still_running_is_not_forgotten() {
-        let id = create("t-forget", "x", State::Running);
+        let id = create("t-forget", Sender::Player, "x", State::Running);
         forget(&[id]);
         assert_eq!(state(id), Some(State::Running));
     }
@@ -599,14 +651,33 @@ mod tests {
     }
 
     #[test]
+    fn a_compaction_runs_alone_after_the_interrupted_messages() {
+        let slot = "t-compact";
+        let running = create(slot, Sender::Player, "first", State::Running);
+        set_pid(slot, 7);
+        let compact = create(slot, Sender::Player, crate::agent::COMPACT, State::Queued);
+        let waiting = create(slot, Sender::Player, "second", State::Queued);
+        interrupt(slot);
+        let lead = first_interrupted(slot).unwrap();
+        assert_eq!(lead, running);
+        let taken: Vec<u64> = take_queued(slot, lead).unwrap().iter().map(|job| job.id).collect();
+        assert_eq!(taken, vec![running, waiting], "the command is never joined");
+        assert_eq!(state(compact), Some(State::Queued));
+        finish(slot, State::Answered);
+        let alone: Vec<(u64, String, bool)> = take_queued(slot, compact).unwrap().into_iter().map(|job| (job.id, job.text, job.interrupted)).collect();
+        assert_eq!(alone, vec![(compact, crate::agent::COMPACT.to_string(), false)]);
+        assert!(interrupt(slot).is_empty(), "Send now leaves a compaction running");
+    }
+
+    #[test]
     fn send_now_joins_the_interrupted_message_to_the_queued_ones() {
-        let running = create("t-now", "first", State::Running);
+        let running = create("t-now", Sender::Player, "first", State::Running);
         set_pid("t-now", 7);
-        let waiting = create("t-now", "second", State::Queued);
+        let waiting = create("t-now", Sender::Player, "second", State::Queued);
         assert_eq!(interrupt("t-now"), vec![7]);
         assert!(interrupted("t-now"), "the run's thread ends quietly");
         assert_eq!(state(running), Some(State::Running), "never cancelled");
-        let taken = take_queued("t-now", waiting).unwrap();
+        let taken: Vec<(u64, String, bool)> = take_queued("t-now", waiting).unwrap().into_iter().map(|job| (job.id, job.text, job.interrupted)).collect();
         assert_eq!(taken, vec![(running, "first".to_string(), true), (waiting, "second".to_string(), false)]);
         assert!(!interrupted("t-now"), "the new run, which has them both, goes on");
         assert!(take_withdrawn("t-now").is_empty(), "nothing is withdrawn");

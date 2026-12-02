@@ -11,8 +11,8 @@
 -- or inside another frame (the Companion window's Settings tab).
 --
 --   WC.SettingsPage.Add(row)     row: { kind = "dropdown" | "slider" | "button" | "key",
---                                section (its name in the names well), label, text
---                                (its note, or a function giving it), order (lower
+--                                section (its name in the names well), label and text
+--                                (its note; each a string or a function giving it), order (lower
 --                                first; a section goes where its first row does),
 --                                and by kind:
 --                                options()/get()/set(name);
@@ -47,8 +47,7 @@ page:Hide()
 -- Three wells (WC.Style.Well), as the Chat tab is made of wells: the section
 -- names down the left on the dark stone, the settings on the light stone, the
 -- focused row's note under them on the dark (its name in gold), so the note
--- has a place of its own (the player's pick from the Settings looks sheet,
--- 2026-11-12). Out to the page well's floor; fixed while the rows scroll.
+-- has a place of its own. Out to the page well's floor; fixed while the rows scroll.
 local FOOT, SEAM = 58, WC.Style.SEAM
 local BX, BY = WC.Style.BLEED_X, WC.Style.BLEED_Y
 local band = CreateFrame("Frame", nil, page)
@@ -82,7 +81,7 @@ bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -4)
 bandText:SetPoint("BOTTOMRIGHT", -EDGE, 2)
 bandText:SetJustifyH("LEFT")
 bandText:SetJustifyV("TOP")
--- a row's note: a string, or a function for one that changes
+-- a row's label or note: a string, or a function for one that changes
 local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
@@ -92,7 +91,7 @@ local described
 local function describe(row)
 	described = row
 	if row and row.text then
-		bandName:SetText(row.label)
+		bandName:SetText(textOf(row.label))
 		bandText:SetText(textOf(row.text))
 		bandText:SetTextColor(1, 1, 1)
 	else
@@ -124,8 +123,7 @@ scroll:SetScript("OnMouseWheel", function(self, delta)
 	self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * ROW_H)))
 end)
 -- the section names scroll with the rows but down the whole names well, past
--- the note's seam where the rows stop (the player, 2026-11-13: cut off at the
--- footer was wrong): their own clip, following the scroll child
+-- the note's seam where the rows stop: their own clip, following the scroll child
 local namesClip = CreateFrame("Frame", nil, page)
 namesClip:SetClipsChildren(true)
 namesClip:SetPoint("TOPLEFT", -BX, 0)
@@ -190,7 +188,9 @@ local function settingRow(row, step, prompt)
 	fs:SetJustifyH("LEFT")
 	fs:SetWordWrap(false)
 	fs:SetTextColor(unpack(LABEL))
-	fs:SetText(row.label)
+	local function name() fs:SetText(textOf(row.label)) end
+	name()
+	if type(row.label) == "function" then refreshers[#refreshers + 1] = name end
 	r:SetScript("OnEnter", function() describe(row) end)
 	r.OnRowFocus = function() describe(row) end
 	WC.SetCursorAnchor(r, LABEL_X - 4)
@@ -486,7 +486,7 @@ local function joints()
 	end
 end
 scroll:HookScript("OnVerticalScroll", joints)
-local function layout()
+local function makeRows()
 	for _, e in ipairs(rows) do
 		if not e.frame then
 			local ok, made = pcall(KINDS[e.row.kind] or button, e.row)
@@ -494,6 +494,9 @@ local function layout()
 			else geterrorhandler()(("settings row %s: %s"):format(tostring(e.row.label), tostring(made))) end
 		end
 	end
+end
+local function layout()
+	makeRows()
 	local first = {}
 	for _, e in ipairs(rows) do
 		local s = sectionOf(e)
@@ -554,7 +557,7 @@ function Page.Add(row)
 end
 
 function Page.Refresh()
-	for _, refresh in ipairs(refreshers) do pcall(refresh) end
+	for _, refresh in ipairs(refreshers) do WC.Safely("a settings row's refresh", refresh) end
 	if described then describe(described) end
 end
 
@@ -565,6 +568,7 @@ function Page.ShowIn(frame)
 	page:SetParent(frame)
 	page:ClearAllPoints()
 	page:SetAllPoints()
+	if not page:IsShown() then makeRows() end -- while hidden, where making frames costs the cursor nothing
 	page:Show()
 end
 
@@ -698,7 +702,7 @@ login:SetScript("OnEvent", function()
 	open:SetText("Open WoW Companion settings")
 	open:SetScript("OnClick", Page.Open)
 	WC.MarkFocusable(open)
-	pcall(function()
+	WC.Safely("the AddOns settings entry", function()
 		Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(canvas, "WoW Companion"))
 	end)
 end)

@@ -1,0 +1,16 @@
+## Interface: 16001
+## Title: Simple Controller: Bags
+## Notes: Controller bags in sections, opened by Blizzard's own bag button, in a fight too: square uses, cross moves, triangle opens the item's menu (lock against selling, split, destroy), and the focus button goes to gameplay and back.
+## Dependencies: SimpleController
+## SavedVariables: SimpleControllerBagsDB
+## IconTexture: Interface\Icons\INV_Misc_Bag_08
+## Category: Simple Controller
+
+Sections.lua
+Lock.lua
+Destroy.lua
+Menu.lua
+Open.lua
+Search.lua
+Look.lua
+LootReturn.lua

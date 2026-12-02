@@ -1,11 +1,11 @@
 # WoW Companion
 
 Voice and agent control for World of Warcraft: Forever, played on a controller.
-Hold a button, speak, and the PC side turns it into something done in game: chat
+Hold a button and speak, or type, and the PC side turns it into something done in game: chat
 in the box, macros, bars, wheels, addon code, addons installed.
 
-This file is what is true now, kept short because the in-game agent reads it on
-every request. **How each thing was learned is in `docs/history.md`**; when a rule
+This file is what is true now, for the developers; the in-game agents never load it
+(they read `docs/game-code-rules.md` when writing game code). **How each thing was learned is in `docs/history.md`**; when a rule
 here looks odd, its story is there. **Get information from the API first** (the player's standing rule, 2026-11-10):
 Lua in a `lua` step, and the export after a reload. **Screenshots are allowed to
 read what our own code or an addon puts on screen**, to skip a reload: draw the
@@ -22,13 +22,23 @@ and kept minus-to-send beside it; the player found it.)
 **What we do next is `docs/PLAN.md`**, with the
 player's standing terms. Read it before starting anything sizeable. It is the
 developers' plan and lives in the source repository only: a release ships
-without it, and an agent without it works from the player's requests.
+without it, and an agent without it works from the player's requests. **What a
+release ships is one rule, `packaging/shipped.ps1`** (package.ps1 copies by it); its
+list is `docs/shipping.md`, written by `packaging/index.ps1` and never by hand (a test
+fails while it is stale). Of `docs/` and `tools/` only what the agents are pointed at
+or run (`$Docs`, `$Tools` there; a tool the agents' rules name, or one it imports, that
+is missing fails a test); never this file, `player/` (this player's own addons,
+integration notes and tools) or the Simple Controller suite.
 
 ## The player
 
 **`player/profile.md` is this player's terms, preferences and setup**, sent with
 every agent request. This file and the agent's rules are the same for every
-player: a new preference goes in the profile, never here. Product rules that hold
+player: a new preference goes in the profile, never here; what their own play
+taught (their characters, house, class, the cases behind a rule) goes in
+`player/findings.md`, a section per `agent/` topic file, and how their copies of
+other addons differ from stock in `player/integrations-notes.md`. Their own addons
+are in `player/addons/`, installed by hand. `player/` never ships. Product rules that hold
 for everyone: never play for them (casting, targeting, moving, and the step that
 spends or sends are their press); addons are vetted and installed only after a
 yes; don't reinvent what Claude Code has. Everything works with a standard
@@ -39,25 +49,36 @@ extras a player may use, never required (the player, 2026-11-11).
 ## Shape
 
 - `crates/pad`: the controller over raw HID (DualSense and other HID pads;
-  rumble is DualSense output report 0x02). Which pad this player has is in their
-  profile. Which bits are buttons comes from the pad, never a guess: Sony's
+  rumble is DualSense output report 0x02), and the keyboard and mouse buttons
+  (`keyboard.rs`, `GetAsyncKeyState`, read whatever has the focus). Which pad
+  this player has is in their profile; no pad (`pad=` unset, the setup window's
+  "None: keyboard and mouse") is a keyboard-and-mouse player, whose feedback
+  defaults to beeps. Which bits are buttons comes from the pad, never a guess: Sony's
   fixed layout (the Edge's Fn and back buttons too; Bluetooth's report 0x31 turned
   into it), the XInput word, else the pad's HID report descriptor
   (`descriptor.rs`). Buttons have no names on the PC: the companion's keys (`talk`,
   and each conversation's chord `l1` `l2` `r1` `r2` `quick` `say`) are set by
-  pressing them on our settings page in the game and stored as the bits plus
-  WoW's names (`talk = "9:0x10 PADSOCIAL"`, `quick = "9:0x04+9:0x08
-  PADLTRIGGER+PADRTRIGGER"`); the two layouts we know default to minus (Guide on
-  Xbox), the shoulders, L2+R2 Quick and L1+R1 dictation. The held chord with the
+  pressing them on our settings page in the game (a pad button, a key or a mouse
+  button, mixed in a chord as the player likes) and stored as what was read plus
+  WoW's names (`talk = "9:0x10 PADSOCIAL"`, `talk = "vk:0x05 BUTTON4"`, `quick =
+  "9:0x04+9:0x08 PADLTRIGGER+PADRTRIGGER"`); talk is one button, or one key held
+  with Shift, Ctrl or Alt (`talk = "vk:0xa2+vk:0x50 LCTRL+P"`, bound in WoW as
+  `CTRL-P`), and no chord holds any of its buttons (`settings_page::allowed`: talking
+  would always pick it); the two pad layouts we know default
+  to minus (Guide on Xbox), the shoulders, L2+R2 Quick and L1+R1 dictation; with no
+  pad nothing is set until pressed. The held chord with the
   most buttons picks the conversation (`Keys::pick`, and Pad.lua in game).
   **Xbox pads go through XInput** (`pad=xinput`, `crates/pad/src/xinput.rs`): their
   state becomes a 4-byte report; Guide via `XInputGetStateEx`; rumble works.
 - `crates/voice`: mic (`cpal`) and speech, its own crate
   so the CUDA build is not invalidated by edits elsewhere. **Two engines, both
-  kept** (the player, 2026-11-11: Whisper is more accurate, streaming much faster;
-  `speech=whisper|streaming`, chosen in the setup window): Whisper (the model and
-  GPU backend the setup window chose) and the streaming engine (NVIDIA Nemotron via
-  sherpa-onnx on the CPU, fed while the button is held; `stream_model=` its folder).
+  kept, or none** (the player, 2026-11-11: Whisper is more accurate, streaming much faster;
+  `speech=whisper|streaming|none`, chosen in the setup window or on the game's settings
+  page; unset is none): Whisper (`model=`, the model file, and the GPU backend the setup
+  window chose) and the streaming engine (NVIDIA Nemotron via sherpa-onnx on the CPU, fed
+  while the button is held; `stream_model=` its folder). With none no engine loads and no
+  mic opens: requests are typed, the voice loop still reads the keys, and the talk
+  button's hold does nothing.
   sherpa-onnx is linked as DLLs (its static build's C runtime clashes with
   Whisper's), so they sit beside every exe: the bin copy and the release copy them.
   Files: `lib.rs` (the push-to-talk loop), `mic.rs`, `transcribe.rs`, `stream.rs`,
@@ -83,23 +104,37 @@ extras a player may use, never required (the player, 2026-11-11).
   presses, `voice::change`, never a restart), `restart.rs`, `install.rs`, `agent.rs` (the agent; its
   rules are `agent/rules.md`), `bells.rs`, `heartbeat.rs`, `doctor.rs`, `modules.rs`; its life:
   `lifecycle.rs` (one companion at a time, clean exits, pause, two clients),
-  `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon),
-  `crash.rs` (crash.log, a panicked request ends failed), `logfile.rs`
-  (companion.log). What the OS gives (locks, processes, autostart) is behind
+  `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon, Blizzard's auction data fetched always, `auctions.rs`),
+  `crash.rs` (crash.log, a panicked request ends failed), `video.rs` (the YouTube
+  overlay, its own process; the YouTube app casts to it as "WoW TV" through
+  `tools/tv_trial.mjs`, started by hand), `logfile.rs` (companion.log). What the OS gives (locks, processes, autostart) is behind
   `crates/settings/src/platform.rs`, Windows only for now.
 - `addon/`: the in-game half, **one addon per job** (docs/proposals/addon-split.md),
   all under one collapsible entry in the AddOns list (`## Group: WowCompanion`;
   the 512 slots fold under a category of their own). One file per job inside each; files share nothing local
   and talk through globals (`WC`, `WowCompanion_*`) and the bus (`WC.Send`, `M:On`).
-  Each addon owns its saved table, made by `WC.Saved` at its load. **Nothing class- or player-specific ships** (no default
+  Each addon owns its saved table, made by `WC.Saved` at its load. **Install and the release lay down the
+  companion's addons, the `## Group: WowCompanion` ones, and what they require** (`## Dependencies`,
+  `## RequiredDeps`, transitively; `install::companion_addons`, mirrored by `packaging/addons.ps1`
+  and held to it by a test): today that brings in Harvest (Loot's). The Simple Controller suite,
+  Buffs and Fonts are installed by hand; nothing of the companion's requires them. What install wrote is its ledger, which is what uninstall removes, saved data by
+  those folders' names. **Nothing class- or player-specific ships** (no default
   wheels, buffs or layouts): it is made per character on request or read from
   the game.
   - `WowCompanion` (Core, needs nothing of the PC): `Engine.lua` (`WC`: modules,
-    bus, settings, `WC.AfterCombat`, the focus helpers, capabilities, `WC.Saved`),
-    `Conversations.lua` (the conversations as the PC names them, their labels;
-    `WC.Conversations`), `Bars.lua` (the gamepad action bars: frames, slots,
-    triggers, `WC.GamepadBars`), `Ring.lua` (the one radial ring: look, layout, stick
-    aim, the stick capture and camera hold; `WC.Ring`), `Style.lua` (Blizzard look, glyphs, destroy dialog, the vine dividers `WC.Style.Vine`/`VineLine`; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
+    bus, settings, `WC.AfterCombat` (the one queue a fight holds back), `WC.Safely` (a caught call, its failure reported), the focus helpers, capabilities, `WC.Saved`;
+    `WC.Mouse()`, the one input-mode truth: WoW's own interface style
+    (`C_InputInterfaceStyle`, which Enable Controller sets and Blizzard's bars follow;
+    `GamePadEnable` stays 1), read and never set, `INPUT_MODE` on a change. Off, our
+    windows are clicked: no pad glyphs or legends, the window's Menu, Cancel newest
+    and offer are buttons in its foot, a row or tab under the pointer lights
+    (`WC.Style.Hover`), a right click opens the menu of what it is on (`WC.Window.Menu`),
+    the Chat tab has a request box, the chat wheel aims at the pointer; the talk
+    and chord buttons work in either mode),
+    `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
+    what of ours ran in them, timed spans; every module event and message is one;
+    read live with `python -I tools/perf.py`),
+    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
     `ScrollBar.lua` (our windows' scroll bar and the chat's dividers, `WC.ScrollBar`),
     `Rows.lua` (settings rows as controller stops, `WC.RowStop`, `WC.SliderStop`),
     `SettingsPage.lua` (the one settings page, `WC.SettingsPage.Add` for each
@@ -107,58 +142,214 @@ extras a player may use, never required (the player, 2026-11-11).
     its own window, the minimap mark and Blizzard's AddOns settings open it),
     `Tap.lua` (the Companion button, one binding for everything of ours:
     `WC.Tap.Answer(order, fn)` in order, the Agent's window, the Wheel's placing,
-    else the settings window; the talk button's tap with the companion, else a
-    WoW binding), `Board.lua` (the toast
-    and board; `WC.Board.Post`; `WC.Say`, our addons' notices, since `print` writes
-    Blizzard's chat frame from our code and taints it), `Providers/` (price, nav, gear, itemSource,
+    else the settings window; the talk button's tap is it, no WoW binding of its own),
+    `Board.lua` (the agents'
+    board; `WC.Board.Post`; `WC.Say`, our addons' notices, each a chat line, never a notice window;
+    `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
+    and the Status tab's Problems list), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
-  - `WowCompanion_Link` (needs Core): the PC bridge. `Link.lua` the channel
+  - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC keys them,
+    and their names: the player's, kept in the companion's settings as `name_<key>` and
+    read from its status, else Main, Two, Three, Four, Five, Quick; `WC.Conversations`, `.Rename`). `Link.lua` the channel
     (slots, bells, polling, the mailbox, dispatch to handlers registered with
     `WC.Link.Handle`), the companion's `status` (`WC.Link.Settings()`), the talk
     button (WoW's binding of it written from the companion's `settings.talk`, never
     in the Keybindings screen: a tap is the Companion button's, a hold the PC's
-    push-to-talk, named by its `heard`), `/wc` (`WC.Link.Slash`). `Pad.lua` the pad's
+    push-to-talk, named by its `heard`; a talk button WoW binds to something else
+    is refused on the page and never taken), `/wc` (`WC.Link.Slash`). `Pad.lua` the pad's
     state and the one conversation-pick rule (`WowCompanion_PadSlot`, `WC.Pad.Latch`,
     on the chord names from `status`). `CompanionSettings.lua` the companion's
     settings rows (docs/proposals/settings-in-game.md: the companion holds them, the
     rows edit them with strip commands, `WowCompanion_Strip.Command`, one at a time).
-    `Chat.lua` whisper lookup and the chat line (a line goes into the chat box the
-    player opened, or waits for the next one; nothing opens it; dictation goes
-    into another focused text box, the auction search, when there is one), the
-    `chat` and `send` kinds. `ChatWheel.lua` dictation without the agent (L1+R1).
+    `Chat.lua` the chat line (a line goes into the chat box the player opened, or
+    waits for the next one; nothing opens it), the `chat` and `send` kinds; with
+    `SimpleController_Keyboard` loaded, whisper lookup and dictation into another
+    focused text box (for the auction search, onto the keyboard). `ChatWheel.lua`
+    dictation without the agent (L1+R1; its channel ring with `SimpleController_Wheels`).
+    The Simple Controller suite never ships with the companion: what of ours uses it
+    takes it as an optional integration (OptionalDeps), present only when it is loaded.
     `Strip.lua`, `Status.lua` (minimap status). `Signals/`
     the bells. Saved: `WowCompanionLinkDB`. Core and Link with the agents off is
     the dictation product: the setup window's agent "Off" (`agent = "off"`), where
-    install leaves out every addon that needs the Agent (by the .tocs) and the
+    install leaves out every addon that requires the Agent (by the .tocs) and the
     companion sends everything said to the chat box, with no conversation and no
     ledger: what would be a line is a `notice` message, which Link shows.
   - `WowCompanion_Agent` (needs Link): `Agent.lua` the Companion window's
-    conversations, the waiting lines and board rows, the offered button, the
+    conversations, the waiting lines and board rows, the
     agents' kinds, `/wc`'s agent commands (`WC.Companion` for the files beside
-    it). `Stow.lua` (the window in a fight), `Offer.lua` (the offered button,
-    `WC.Offer`), `ConvMenu.lua` (triangle on a conversation row: Clear chat,
-    Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps, the taint scan,
-    blocked-action notices). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
-    other addons add theirs with `WC.Companion.AddTab`), `Transcript.lua` (lines
-    only append), `JobsModel.lua` (pure, property-tested: `python
+    it). `Offer.lua` (what an agent offers:
+    no button on screen, L3 presses it while the window has focus, the legend
+    names it; `WC.Offer`), `WindowKeys.lua` (the window's pad: L1/R1 tabs, a page's d-pad and square; in a fight the Chat tab's),
+    `ConvMenu.lua` (triangle on the Chat tab: links in view, Clear chat, Rename
+    (`Rename.lua`: a box of ours; with the controller, on Simple Controller: Keyboard's
+    `Edit`), Compact, Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps,
+    blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
+    addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
+    other addons add theirs with `WC.Companion.AddTab`; with the keyboard and mouse, the
+    request box under the chat: Enter draws `ask <conversation> <words>` on the strip,
+    which the companion begins as it does a heard clip's words, `begin` in main.rs), `Transcript.lua` (lines
+    only append; the player's conversation: agent code's output goes to the run record;
+    its frames, made in fights too, are `WC.ChildFrame`'s: `python -I tools/test_window_frames.py`), `JobsModel.lua` (pure, property-tested: `python
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
-    (name lookups, chord learning), `Export.lua` (the context
-    export, bag contents too), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`
-    (links caught for the agents), `Modules.lua` (generated). Saved:
+    (name lookups; each gamepad bar's chord, fixed by the game, the in-form page's from
+    `GamepadStanceBarOverride`), `Export.lua` (the context
+    export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `ItemView.lua`, `LinkCatcher.lua`
+    (recent chat; with the keyboard, the agents' ways into its chat links), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
-  - Extras, standalone (need Core only): `WowCompanion_Bags` (the bags:
-    `BagsSkin.lua` Blizzard's frame wearing ours, `Bags.lua` what it looks like,
-    `BagsEvaluate.lua`, `BagSwap.lua`, `MakeRoom.lua`),
-    `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
-    (live interface fonts, `Fonts/`), `WowCompanion_Wheel` (the wheels: the secure buttons on Core's ring; `Tap.lua` placing the thing under the cursor),
+  - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
+    group; settings on its own page in Options > AddOns): up to six chord bars (the core's own
+    buttons in Blizzard's look), a shoulder with L2, R2 or both; four of the player's own
+    chords (a paddle or stick click, with any shoulders and triggers), set by holding
+    them on the settings page, their starter bound from the chord, no Keybindings entry
+    (docs/proposals/pressed-chords.md); and eight extra buttons,
+    each keeping its spells on slots chosen for it once and kept, per character: an
+    empty keyboard action bar (2-8) first, controller pages last; its rules are `Model.lua`, tested by
+    `python tools/test_simplecontroller.py` (every chord, hold and slot choice). In game,
+    `python -I tools/sc_bars_test.py install` adds a guided test run (a panel says what to
+    press, each step checks the real slots; started and read through the strip). The extra buttons are bound
+    in Blizzard's Keybindings screen, mirrored as non-priority overrides so L3 works
+    (docs/proposals/native-chords.md). Its bars are edited in the core's editor; it requires
+    `SimpleController`. Its public API (`API.lua`, `SimpleControllerBars`): `SetPresses(owner, {[slot] =
+    {down, tap, hold, time}})` gives a chord-bar slot a press line and a tap or hold release line
+    (macro text, or `true` for the slot's own cast), applied out of a fight; `Slots()`.
+  - `player/addons/WowCompanion_Alts`, this player's own, installed by hand, never released:
+    every character's bags, bank, mail and gold (`WC.Alts.Count`, item tooltips); the agents'
+    note on it is its own `Agents.md` (given only while it is installed). Market
+    keeps each character's gold and mailbox time itself, so nothing shipped needs it.
+  - `player/addons/SimpleController_QuickCast`, this player's own, installed by hand, never released:
+    ground spells and items on the chord bars (`GroundSpells.lua`, from `player/tools/ground_spells.py`)
+    tap to cast at the aim point, hold for Blizzard's circle, through that API.
+  - `player/addons/WowCompanion_Preferences`, this player's own, installed by hand, never released: their
+    changes to other addons' interfaces and the game's (`AuctionatorButtons.lua`: Replicate Scan and Quick
+    Scan buttons on Auctionator's tab in place of its Full Scan; `ChatDraft.lua`: a chat draft emptied when
+    the chat box loses focus).
+  - `player/addons/WowCompanion_FocusLog`, the developers', installed by hand, never released: every
+    step of the controller's window focus (post-hooks on the controls manager), its impossible states
+    marked `!!`, in `WowCompanionFocusLogDB.lines`.
+  - `SimpleController`, the suite's core (Bars and Wheels require it): `Editor.lua`,
+    Blizzard's bind screen and Edit Action Bars remade on frames of ours over the bars
+    of play. Blizzard's editor edits only its own slots, so ours show greyed there and
+    bare Square hands over, through the Blizzard button behind its Back prompt (a real
+    press, so it closes itself untainted; measured: a frame of ours taking the pad's
+    buttons gets them before Blizzard's editor, which then never sees them, 2026-11-24;
+    the hand-over press stays, the player's choice; out of a fight only: Blizzard's
+    binding stack sets its keys again at every change, so ours is set again whenever
+    it is not ours, which a fight forbids; the editor itself is out of a fight only: a
+    fight refuses an addon's `PickupAction`). Addons extend it through `SimpleController`
+    (`Core.lua`: AddBar, AddExtras, OnEditor, AddTargetAction; `Say`, the suite's notices as
+    chat lines); `Keys.lua` the pure bar-picking rule,
+    tested with the Bars model; `Buttons.lua` the suite's action buttons and bars
+    (`ActionButton`, `ActionBar`): shown, pressing nothing, on the base `ActionButtonTemplate`
+    with Blizzard's gamepad art and our own updates (docs/proposals/own-bar-buttons.md).
+    `GearSets.lua`: the character sheet's gear set list anchored in its pane (Blizzard's
+    controller layout pins it to `CharacterFrame.InsetRight`, which Forever lacks: 0 wide).
+  - `SimpleController_Interact`, an addon of the suite (needs the core, for its notices and
+    fight waits): one key, bound in Keybindings > Simple Controller, loots the nearest corpse
+    or interacts, in combat too.
+  - `SimpleController_Spin`, a standalone addon of the suite (was an agent module): turning in the air
+    scored, its bests in `SimpleControllerSpinDB`.
+  - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
+    from a bar slot (`/click WCWheel_<key> Macro`), secure, in fights too.
+    `Ring.lua` the one radial ring (look, layout, stick aim, the stick capture and
+    camera hold; `SimpleControllerRing`, which Link's chat wheel builds on when it is
+    loaded), `Wheel.lua` the secure wheels and `WCWheel` (agents fill wheels
+    through it), `Place.lua` its part of the core's editor (needs `SimpleController`):
+    bare Cross on Blizzard's bind screen ("Place on wheel") or Edit Action Bars ("Add Wheel") and,
+    holding something in ours, "Place on wheel": a wheel on the bars, or any other slot
+    for a new wheel (over what was there), opens to flick where it goes; editing, Add Wheel holds a new wheel to
+    put down (thrown away, macro too, if never put down); placing there in Edit Action
+    Bars swaps, what was there held; Triangle in ours ("Open wheel") picks a wheel and the
+    slot flicked comes off it, held. `Icons.lua`: a wheel's bar slots show what a tap
+    uses now (its last, else its default), set on each button's icon texture and count and
+    kept by post-hooks; the macro (`/click` only) is never edited for it. Saved:
+    `SimpleControllerWheelsDB`, per character.
+  - `SimpleController_Keyboard`, an addon of the suite (needs the core, for its notices). Its
+    `ChatSend.lua`: a send closes the chat box (IM style keeps it open with a controller;
+    Classic hides the box from the cursor): while the box has focus, confirm is bound to a
+    secure macro clicking Blizzard's own Send then Back buttons, out of a fight only (a
+    protected frame inside Blizzard's chat frame, to bind it securely, broke the chat's layout).
+    The controller
+    keyboard over any focused text box, chat and fights included, opened by its key
+    in Keybindings (read from the pad's state: a focused box swallows the binding; with the controller's cursor on a box, the key focuses it; with no box focused and the cursor out of every menu, the key is Blizzard's Open Chat, a non-priority override following the cursor out of a fight, and the chat box then opens the keyboard).
+    The box keeps its focus; a plain catcher frame takes the pad's buttons while it
+    is open, by the box (under it, or over where there is no room). Never writes into
+    a box Blizzard forbids or locks against addon text; two auction boxes it does the
+    job of, the words on a strip of its own: the search (straight to
+    `C_AuctionHouse.SendBrowseQuery`) and a commodity's buy quantity (Done prices that
+    many, Done again buys). Each trigger held shows its shortcuts as the pad's two diamonds
+    (a panel under the keys says so; L3 is Shift, R3 Symbols), each a flyout (`Links.lua`; the word being written narrows it, the most
+    picked first, `SimpleControllerKeyboardDB.picks`): links seen in chat (`ChatLinks.lua`,
+    kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read
+    when it is loaded),
+    what is worn and carried, quests, professions, who is online (`People.lua`,
+    `SimpleControllerKeyboard.People()`, which Link's whispers read), the player's
+    phrases and recent lines (`Phrases.lua`; a pick of one, or of an emote, closes the keyboard so cross sends it), and for chat its channels, commands and emotes (L2: channels, emotes, recent; a pick goes
+    at the line's start, which the box takes as its channel); over the keys, two
+    suggestions for the word being written, on L1 and R1 (`Words.lua`: names online, then
+    words counted from chat, the player's own weighed more). `SimpleControllerKeyboard.Toggle`
+    / `.Search` / `.Edit` (a box of theirs, told when the keyboard closes) for other addons.
+  - `SimpleController_Bags`, an addon of the suite (needs the core, for its notices
+    and fight waits): the controller bags. `Look.lua` the window, `Open.lua` how
+    Blizzard's bag path opens it, `Sections.lua` (what section an item shows in:
+    Items alone, or another addon's, `SimpleControllerBags.Sections{order, title,
+    of, coin}`; the fight-deferred cursor calls), `Lock.lua` (items locked
+    against selling, `SimpleControllerBags.Lock`), `Menu.lua` (triangle on an item, in
+    a fight too: our menu, docs/proposals/bag-menu.md;
+    `SimpleControllerBags.MenuEntry` for other addons), `Search.lua` (Search in that menu: a box of ours, the controller keyboard, `C_Container.SetItemSearch`), `Destroy.lua`
+    (`SimpleControllerBags.ConfirmDestroy`, Destroy the player's press), `LootReturn.lua` (focus back to
+    the bags after a container's loot). Saved: `SimpleControllerBagsDB`.
+  - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
+    `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
+    `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
+    `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
-    `WowCompanion_Buffs` (watched buffs per character, the glow). And
-    `WowCompanion_Errands` (needs the Agent: agents add errands).
+    `WowCompanion_Market` (`Market.lua` every replicate scan and the price
+    history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel
+    and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md;
+    `Ledger.lua` the fund's positions from that record (a plan per position, its revisions,
+    what happened; the fund's buys must fit an open plan, no exit is ever refused), pure,
+    tested by `python tools/test_ledger.py`; with the Agent loaded, the Prices tab:
+    `PricesTab.lua`, `PriceChart.lua`, `Stats.lua` its tests, `python tools/test_stats.py`;
+    `AuctionSearch.lua` the player's last search, `WCAHResults`).
+    And `WowCompanion_Errands` (needs the Agent, Market and Harvest: agents add errands;
+    `Sellers.lua` which vendors sell what, from Harvest's vendor
+    records, `WowCompanionErrandsDB.sells`).
+    The addons' dependencies point one way: an addon reads only addons its .toc names
+    (OptionalDeps when it works without), and one hears an addon that needs it only on the
+    bus (`WC.Send`/`M:On`) or through a registry it offers (`WC.Companion.AddTab`,
+    `WC.Export.Section`); left: Core's `Tap.lua` asks whether Link is loaded.
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
+  - Outside the WowCompanion group, never installed by the companion (need Core only;
+    their rows on our settings page and their integration notes appear only when
+    installed): `WowCompanion_Fonts` (live interface fonts, `Fonts/`),
+    `WowCompanion_Buffs` (watched buffs per character, the glow).
+  - `Harvest` (a working name), a standalone addon (needs nothing of ours, no window;
+    docs/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
+    numbers only, in `HarvestDB` (chunks of plain lines). `Core.lua` (`Harvest`: `Read`, the one
+    boundary where a hidden value is unknown and counted; `Parse`, a GUID's kind and ID),
+    `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
+    a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
+    chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
+    `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`: what a merchant
+    sells, a trainer teaches, a quest's hand-in gives; `Vignettes`, `Questlines`, `Taxis`, `Pois`:
+    what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
+    (`Harvest.Calm`), each list once per map and session unless it changes), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
+    the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
+    `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
+    `questgivers`, `taxis`, `pois`); the client's WDB caches (every creature, object and quest it
+    was sent, by ID; a creature's title, type, family and classification decoded) by
+    `python -I tools/wdb.py`;
+    the game's combat log file (`Logs\WoWCombatLog*.txt`) by `python -I tools/combatlog.py`
+    (`creature`, `status`: each creature's health and the spells it casts, read on asking,
+    kept compact in `%LOCALAPPDATA%\wow-companion\combatlog\`, a file the game has let go deleted once
+    read; built from retail's documented layout, unverified on Forever; `tools/test_combatlog.py`).
+    `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
+    and `WowCompanion_LootText` are written from Harvest's records.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
-  (gitignored, reread at every /reload) and also runs it at once. The save file's
-  copy is only a fallback; the file wins.
+  (gitignored, reread at every /reload) and also runs it at once. The file is the only copy: deleting it removes the
+  module at the next /reload (saved copies outlived their files, 2026-11-28).
 
 **Art is drawn by tools (`tools/make_*.py`), and every round shown to the player
 is committed before the next is drawn**: a tool clears its old textures only
@@ -182,19 +373,21 @@ Tests: `cargo test --workspace`.
 ## Running it
 
 - `wow-companion run` (options from `settings.toml`, written by the setup window;
-  `run <AddOns> <model> mic=<name>` overrides them)
+  `run <AddOns> mic=<name> …` overrides them)
   (one talk button, everything said to the agent; L1+R1 by default is dictation
   into chat)
   **Conversation slots**: a chord (L1, L2, R1, R2 by default) held with the talk
-  button sends the request to that slot's own conversation (`thread-l2.txt`…),
-  shown as "[L2] …"; slots run side by side. **L2+R2 by default is Quick** (`agent::QUICK_SLOT`): Sonnet at low effort (Haiku was too weak, the player, 2026-11-10), 12 turns, a trimmed export, for chat, links and buttons. Asked to start over, the agent sets `fresh` and the
+  button sends the request to that slot's own conversation (`thread-l2.txt`…; files
+  and commands use the key, the player sees the name they gave it, and the agent's
+  prompt names both); slots run side by side. **L2+R2 by default is Quick** (`agent::QUICK_SLOT`): Sonnet at low effort (Haiku was too weak, the player, 2026-11-10), 12 turns, a trimmed export, for chat, links and buttons. Asked to start over, the agent sets `fresh` and the
   conversation begins anew after its answer. Home is free. Only the main conversation can `look`.
   starts the companion. It runs from a copy (with its DLLs) in its own folder under
   `%LOCALAPPDATA%\wow-companion\bin`, so `cargo build` works while it runs.
 - **For players: `wow-companion start`** (the setup window's Start with Windows):
   a watcher with a tray icon starts `run` hidden when Wow.exe appears; the
   companion exits cleanly when the game closes (only when the watcher started
-  it), and a crash is restarted at most 3 times in 10 minutes. `stop` ends
+  it: it holds the mic, which keeps a Bluetooth headset on its 8 kHz hands-free
+  link), and a crash is restarted at most 3 times in 10 minutes. `stop` ends
   companion and watcher cleanly. A second `run` refuses (a lock). Logs:
   `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log`.
 - **Never kill it.** `wow-companion restart` asks it to move onto the newest build:
@@ -207,22 +400,74 @@ Tests: `cargo test --workspace`.
   the copy that takes over, or the next start after a crash, follows it to its
   answer. Killing it still has wedged a Bluetooth headset's voice link.
 - `wow-companion doctor <AddOns>` checks the whole chain in seconds: game,
-  companion, restart, agent, slots, bells, heartbeat, mic. Run it first when
+  companion, watcher, auction data, restart, agent, slots, bells, heartbeat, mic. Run it first when
   something seems broken.
-- Also: `install <AddOns>`, `tell <conversation> <text>`, `think <AddOns> <text>` (the agent's
+- Also: `install <AddOns>`, `tell <conversation> <text>` (a request from Dev, the developers' session; `note`, the same from the companion's own tools), `think <AddOns> <text> [keep]` (the agent's
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
+  Each scan kept is new data for the conversation named by `scan_watch` in
+  settings.toml (`market::tell_watcher`): a request in that conversation like any other
+  (its line, progress, cancel; a takeover follows it), whose run begins with its thinking
+  time (`Session::start_thinking`, `agent/think.md`: a fresh high-effort session on the
+  model `think` names in settings.toml (else the conversation's), below normal priority, that works on its own questions and leaves its journal and a brief),
+  then its own turn. Both start from `market.py visit` (its predictions due, scored; the
+  fund's ledger; its journal). The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
+  beliefs as explanations with probabilities, questions, predictions only the tool scores.
+  Every tool finds the game's folder and the house it reads by default through
+  `tools/game.py` (settings.toml's `addons`; the faction of the character the export
+  last saw), never a path or a faction written into it. Importing game also puts the
+  tools' packages (`tools/requirements.txt`, checked by `python tools/test_requirements.py`)
+  in reach: the setup window's Python card installs them with pip into
+  `%LOCALAPPDATA%\wow-companion\python\<version>` (`game.PACKAGES`), since `python -I`
+  never reads the user's site-packages.
+  The archived auction house scans are read offline by `python -I tools/market.py`
+  (`sales`, `gaps`, `dips`, `history`, `visit`): what left each house between its last two
+  scans, stackable goods selling at different prices on the two faction houses, the dips
+  to buy, one item's floors and buyers. `python -I tools/backtest.py RULE.py` (the developers'; the
+  agents are never pointed at it) runs trading code scan by scan on `paper.py`'s Fund (`step`), so a backtest settles as a
+  replay's paper fund does.
+  **Blizzard's auction data** (docs/proposals/auction-api.md): every auction of the three
+  houses of the player's ruleset with its own ID and time-left band, from Blizzard's API
+  with the player's client (`%LOCALAPPDATA%\wow-companion\blizzard.toml`, never the repo;
+  written by the setup window's Auction data card, `crates/settings/src/blizzard.rs`: the
+  region from the game's Config.wtf `portal`, the realm type chosen; its Test is
+  `auctions.py test`).
+  The watcher (`start`, not `run`) runs `python -I tools/auctions.py tick` every 5 minutes
+  (`src/auctions.rs`, hidden, below normal priority), game open or not, until `stop` or its
+  Quit ends it; a failed tick goes to crash.log, and doctor says how long since each house
+  was fetched (`auctions.py last`); the tool fetches what is due, keeps new content, derives
+  each auction gone `early` (its band outlasted the pair: bought or cancelled) and writes
+  `WowCompanion_Market\Sales.lua` into the game's AddOns (gitignored) for Market's item
+  tooltip (`Tips.lua`). Nothing past 30 days (Blizzard's terms). `auctions.py sold <item>`
+  reads it; `tools/test_auctions.py` tests the rule. The snapshots are scans to
+  `market.py` too (`auctions.scans`, ids `api:<house>@<time>`, kept `market.MED_H` before
+  each house's newest; their bands narrowed by how late each was fetched), beside the
+  game's, a scan and a snapshot within a minute counted once; a scan's items are read
+  when a tool first asks for them; `tools/test_scans.py`.
+  Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
+  loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
+  fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;
+  `farm.py sources` goes from the market back: what gold left the house and every way
+  each item comes (drops, skins, nodes, fishing, containers, vendors, recipes).
+  The client's own data tables (DB2s) for the running build are read offline by
+  `python -I tools/gamedata.py` (`recipe`, `item`, `table`): fetched from
+  wago.tools once per build into `%LOCALAPPDATA%\wow-companion\gamedata\`. What
+  only the server knows (who trains, sells, drops) is never in them.
 - The conversation survives restarts (`%LOCALAPPDATA%\wow-companion\thread.txt`;
   delete it to start fresh). The agent's rules are `agent/rules.md` (and
-  `agent/quick.md` for Quick), read by the CLI at every request
+  `agent/quick.md` for Quick; the core, whose first section names the topic files in
+  `agent/` an agent reads before that work: money, auction, bags, gear, errands, code...), read by the CLI at every request
   (`--system-prompt-file`, `--system-prompt-snapshot off`): an edit applies at the
   next request, with no build.
 
 ## The channel
 
-There is no way for the game to send the PC anything while it runs; the PC
-reaches the game with two tricks, and the game reaches the PC only at a reload.
+The PC reaches the game with two tricks, and the game reaches the PC only at a
+reload (and through the data strip, below). **A live two-way path exists and is
+measured, unused** (2026-11-22, docs/history.md): addon enable states in the
+character's `AddOns.txt`, written by `C_AddOns.SaveAddOns()` and reread by
+`C_AddOns.ResetAddOns()`, a 16 ms round trip.
 
 - **One inbox** (docs/proposals/reliable-channel.md, `src/inbox.rs`): the
   mailbox's `Mail.lua`, which the game reads at every load. It holds every batch
@@ -259,7 +504,7 @@ reaches the game with two tricks, and the game reaches the PC only at a reload.
   nothing else reaches disk while playing). The export carries character, bars,
   chords, macros, spellbook, reach, code runs, Lua errors from non-Blizzard addons,
   and the channel's counts. The agent's `look` offers a Reload and resumes after
-  it. Data our code draws on screen may be read by screenshot to skip a reload (the player's rule, 2026-11-10). **The data strip** does it for kilobytes: `WowCompanion_Strip.Send(text)` draws colour cells in the bottom-right corner, and the companion itself decodes them (`src/strip.rs`; captured by `src/duplication.rs` through DXGI Desktop Duplication in the desktop's own format, SDR or HDR undone back to the bytes drawn; GDI made the game stutter, the legacy duplication returned HDR-raised colours; an agent's detached reader is `wow-companion strip --watch <s> <file>`, and within a turn `strip --chat` and `strip --send <lua>` ask the running companion to put the Lua through its channel and read the strip). Measured 7.8 KB in one shot. **A process that reads the screen keeps the game composited** (`src/composited.rs`: a 2x2, nearly transparent, click-through, never-focused, always-on-top window of ours at the top-left, made with the capture session): each capture otherwise switched WoW off independent flip and back, and the switches cost frames (120 fps to 116 at any graphics setting; 120 with the window, 2026-11-12).
+  it. Data our code draws on screen may be read by screenshot to skip a reload (the player's rule, 2026-11-10). **The data strip** does it for kilobytes: `WowCompanion_Strip.Send(text)` draws colour cells in the bottom-right corner, and the companion itself decodes them (`src/strip.rs`; captured by `src/duplication.rs` through DXGI Desktop Duplication in the desktop's own format, SDR or HDR undone back to the bytes drawn; GDI made the game stutter, the legacy duplication returned HDR-raised colours; the companion is the one reader: the game shows one strip at a time and queues the rest, each until the companion answers `read` with its key, and a read's text is filed by its id for its waiter (an agent's detached `wow-companion strip --watch <s> <file> <id>`); within a turn `strip --chat` and `strip --send <lua>` ask the running companion to put the Lua through its channel and read the strip). Measured 7.8 KB in one shot. **A process that reads the screen keeps the game composited** (`src/composited.rs`: a 2x2, nearly transparent, click-through, never-focused, always-on-top window of ours at the top-left, made with the capture session): each capture otherwise switched WoW off independent flip and back, and the switches cost frames (120 fps to 116 at any graphics setting; 120 with the window, 2026-11-12).
 - **The heartbeat**: while the companion runs, one of two `pulse` bells exists
   and swaps every 4 s; `Status.lua` shows the minimap button in colour on a swap
   seen recently, grey with a red edge otherwise, and yellow while the companion
@@ -290,14 +535,17 @@ is a sign the change should not have shipped, not a fix.
 `claude -p`, Claude Code at full strength (`--dangerously-skip-permissions`, every
 tool that works in a turn: agent.rs `TOOLS`, the rest cost tokens and could not
 run; no auto-memory, which is the developers'; repo root as working directory),
-**Opus**, by the player's choice. The prompt
+**Opus**, by the player's choice, at medium effort (measured against low and
+high, 2026-11-22, docs/history.md). The prompt
 goes on stdin. **The character is a file the agent reads, never the prompt**
 (`character.txt`, `character-<slot>.txt` in the companion's folder): a request
 after a reload says only that it changed and where each section is; a copy in
 every such request filled the conversations to 940k tokens (2026-11-12). The
 profile and that file's path are appended to the system prompt
 (`agent-prompt*.md`, written each run). A conversation compacts at 20% of its
-window (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), and its size after each answer goes to
+window (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`), or earlier while idle: 10 minutes
+without an answer and past half that point, it compacts in the background
+(`Session::idle_compaction_due`), never inside the player's next request. Its size after each answer goes to
 the game (`context`, tokens of the window); a compaction is told the moment it starts
 (`context` with `compacting`) and ends (the new size). Its answer is `say`
 plus `steps`, the shapes the addon dispatches (chat, macro, press, reload, bar,
@@ -310,113 +558,35 @@ as the request runs. Locks, sends and lookups go on the request's own thread. Th
 wait for the player inside a turn (its answer is invisible until done): waiting
 goes to a detached process.
 
+## Designing for the agents (the player's terms, 2026-11-30)
+
+The in-game agents are meant to think, not to follow a script; every change to their
+rules, tools or wakes is judged by whether it widens or narrows what they consider.
+- **Tools, information and permission, never strategies.** No lists of strategies,
+  options or tactics in their rules or wakes: a list becomes the edge of their search
+  ("a more featureful box"; L2 stopped at the dip list it was handed, 2026-11-30). A
+  permission is written generally, in the profile, never by naming tactics.
+- **Facts, not verdicts.** Numbers they reason with (idle gold, gold efficiency, stale
+  stock, scores of their own predictions) are shown as information; no black-box score,
+  cap or threshold decides for them, and no limit the player sets on their choices.
+- **Findings, not "never".** A measurement goes in as a finding with its evidence, a
+  belief to test; piled-up cautionary rules are a measured cause of agents stopping.
+- **Fix the setup, never the decision.** A Dev message never tells an agent what to do
+  in its own domain (make a position, buy, look somewhere); when an agent misses, find
+  what in its rules, tools or wakes made the miss natural. "Don't tip it off" means no
+  message at all.
+- **Judged by evidence, not one answer**: evals, the replay (`tools/replay.py`: a scan's request as live, thinking time then turn, on any models, with a paper fund, `tools/paper.py`, settled by the later scans), the
+  ledger and journal over weeks.
+
 ## Rules for game code
 
-- **Never write Lua state into Blizzard's frames (fields, scripts, functions),
-  open their windows from code, or replace their globals.** That taints them, and
-  the gamepad UI's `SetPreferredGamepadInteractTarget` then fails: the A and B
-  buttons stop working. Chat text goes only into a box the player opened. Our
-  frames are fine. **Their art is not state**: `SetAtlas`/`SetTexture` on their
-  textures changes no Lua value (the controller pointer's texture swapped from
-  agent code, 2026-11-12: no taint, A and B fine); Blizzard may set it back, so
-  re-apply from a `hooksecurefunc` post-hook.
-- **Our keys are addon keybindings in WoW's own Keybindings screen** (a
-  Bindings.xml per owning addon, category "WoW Companion"), never slash commands
-  or override bindings that take a key. The companion's own buttons (talk, the
-  conversation chords) are the exception: the companion holds them, set on our
-  settings page by pressing, and WoW's binding of the talk button is a copy our
-  code writes (docs/proposals/settings-in-game.md).
-- **Settings in our windows are one column of rows, as Blizzard's Settings
-  are**: each row one controller stop (`WC.RowStop`, Rows.lua); left/right
-  change its value (a slider steps, a dropdown cycles its choices), confirm
-  opens a dropdown's list, up/down move between rows, a long page scrolls
-  vertically; the window's legend shows the left/right prompt. Done with our
-  own override bindings while the row has the cursor, never by hooking
-  SmartNavigation or its prompted binding footer.
-- **Protected things are a button the player presses**: a `SecureActionButtonTemplate`
-  with `macrotext`, registered for `"AnyDown"` (other edges misfire, unless
-  `useOnKeyDown` is false: then a key's macro runs on the up edge, which the
-  offered button uses to act on release and look pressed while held). The
-  cursor's cross presses from Lua, which runs PostClick but never the macro
-  (measured 2026-11-14); a key bound to the button runs it, so cross is bound
-  to the button while the cursor is on it (Offer.lua). `ReloadUI()`
-  is protected.
-- **A window of ours the controller can focus**: `SmartNavigation_MarkFrameFocusable`,
-  an entry in `UIPanelWindows`, shown with `ShowUIPanel`, and `OnHide` calling
-  `GamepadMode.FrameControlsManager:FrameHidden(self)`, or the bars stay dead after
-  it closes. **Never fire the panel manager's events or call its `FrameShown` /
-  `Focus*` yourself** (`EventRegistry:TriggerEvent("UIParentPanelManager...")`): its
-  focus code then runs tainted and `SetPreferredGamepadInteractTarget` is blocked
-  (the bag window, 2026-11-10). `ShowUIPanel` called from a secure snippet's
-  `CallMethod` tainted it too (the same night): for a window opened by a secure
-  button, take the pad with our own bindings, as ImprovedForever does.
-  **Never set `useCustomNavigation` or define `FocusGamepad`/`UnfocusGamepad` on
-  our frames**: the manager reads them while switching focus, so the switch runs
-  tainted. And a window the controller manages must live in the addon's own files,
-  never in a module (modules run ForceTaint_Strong). Both measured on the bag
-  window, 2026-11-10; it now cycles focus cleanly.
-  **Our windows open and close with `WC.ShowPanel` / `WC.HidePanel` and are
-  asked open with `WC.PanelShown`, never a Hide of ours in a fight**:
-  SmartNavigation hooks the hide of every window it has focused, and that hook
-  is a wrapped call, refused in a fight (the window closed, "Interface action
-  failed", and the pad stayed on it until the fight ended, 2026-11-14). As a
-  fight begins (`ADDON_RESTRICTION_STATE_CHANGED`, Combat, Activating: during its
-  dispatch the manager still takes our calls) each open window leaves the
-  controller's focus and stays to be read; one closed in a fight is stowed off
-  screen and hidden when the fight ends.
-  **Standing in for a Blizzard window works** out of combat (the bags,
-  below): never close or set
-  anything of theirs. React with
-  `EventRegistry:RegisterCallback` (dispatched through secureexecuterange) and
-  `hooksecurefunc` post-hooks (the caller stays secure); hide theirs with an alpha
-  animation of ours aimed at their frame (`anim:SetTarget`, `SetToFinalAlpha`);
-  drop it from the focus cycle with `GamepadMode.FrameControlsManager:FrameHidden`,
-  the one manager call Blizzard wraps for insecure callers. Calling their
-  `CloseAllBags` from our code, by contrast, tainted the next focus switch.
-- **The bags are Blizzard's frame wearing ours** (`BagsSkin.lua`, 2026-11-14;
-  the player: better than ours ever worked). `ContainerFrameCombinedBags` stays
-  the window, focused, walked and pressed natively, in a fight too; it is kept
-  at alpha 0 by an animation of ours, and each of its stops (item buttons, the
-  `GamepadBagBar` bag icons, the add-slots button) gets Blizzard's own
-  `SmartNavigation_SetCustomCursorAnchorPointForFrame` onto a proxy of ours laid
-  on our cell, so the pointer and the d-pad follow our layout. Blizzard's grid
-  (`GetButtonInDirectionGrid`) counts a cell's height from the bottom, so short
-  rows go above full ones. The cursor lands on the backpack icon as the bags
-  open, before any open callback: the icons are anchored at login. Menus opened
-  from their stops are held beside our cell (`MenuProxy.OnShow`, by
-  `OpenContextMenu`'s quadrant rule, from an OnUpdate so nothing flickers).
-  Our window is display only, unprotected, shown with theirs. Its slots are
-  Blizzard's `ContainerFrameItemButtonTemplate` (bag from the parent's `GetID`,
-  slot from the button's), the Bagnon way: never write Lua fields on those
-  buttons; keep our data in a side table. (Replaced our own secure pad,
-  triangle menu and stand-in, `WCBagsPad`, 2026-11-14.)
-  **SmartNavigation's `SecureHelper` wraps `FrameHidden` and `MarkFrame*`**: an
-  addon calling one in a fight gets "Interface action failed" with no
-  `ADDON_ACTION_BLOCKED`. Use `WC.FrameHidden(frame)`, which waits for the fight's
-  end, and mark frames out of combat. `WowCompanionAgentDB.blockedNotices` records
-  every such notice with our calling line.
-- **Look before calling.** `docs/api-surface.md` and `.tsv` give every one of the
-  10,957 names a tier and its terms (protected, press only, out of combat, secret
-  results in combat, read, change, dormant, Blizzard's own Lua). `docs/wow-ui-source`
-  is Blizzard's UI for this exact build (gitignored; `git clone --depth 1 -b forever
-  https://github.com/Gethe/wow-ui-source docs/wow-ui-source`): read how Blizzard
-  calls a thing. Never call the API blind or in bulk: one blind read crashed the
-  client in C, which `pcall` cannot catch.
-- The API is **retail 11.x behind a 1.60.1 version string**, with 12.0's secret
-  values: `C_Spell`, `C_SpellBook`, `C_ClassTalents`; no `GetSpellInfo`. Forever's
-  game type in Blizzard's manifests is `camelot`.
-- New addon *folders* need a full game restart, not a reload. A new file added to
-  an existing addon's .toc was picked up by a plain /reload (`Modules.lua`, measured
-  2026-11-10: the game had run since 01:20, the file was added at 03:10).
-- Agent Lua runs out of combat in a sandbox that refuses a short list by name
-  (deleting items, sending chat, trading, gold, leaving groups) and is followed by
-  an `issecurevariable` taint diff. `PlaceAction` was measured clean.
+@docs/game-code-rules.md
 
 ## Facts about the game and this kind of setup
 
 - **Gamepad bars are slots 181–272**: top 181–184 (d-pad alone), left 185–192 (L2),
-  right 193–200 (R2), bottom 201–208 (L2+R2), the in-form page 265–272 on R2
-  (`GamepadStanceBarOverride` = 3), extra action 397. On every bar, buttons 1–4 are
+  right 193–200 (R2), bottom 201–208 (L2+R2), the in-form page 265–272 stands in for the bar
+  `GamepadStanceBarOverride` names (3: R2), extra action 397. On every bar, buttons 1–4 are
   d-pad left/up/right/down and 5–8 the face buttons (square/triangle/circle/cross;
   X/Y/B/A on an Xbox pad).
 - **The headset is in the profile.** A Bluetooth headset's hands-free link can be
@@ -424,7 +594,7 @@ goes to a detached process.
   pulse on press, one soft on release), with beeps off (`cue=hands-free`), and the
   mic stays open since switching to hands-free outlasts a press. A mic Windows
   still lists that delivers nothing for 1.5 s is reconnected in place
-  (`KSPROPERTY_ONESHOT_RECONNECT`, as Sound settings' Connect does) and the window
+  (`KSPROPERTY_ONESHOT_RECONNECT` on that mic's own endpoint only, as Sound settings' Connect does) and the window
   says so; a mic that is gone (unplugged, or the headset taken by a phone) is
   waited for quietly and picked up when it is back.
 - **Every dropped clip says why in the window**: too little audio, nothing heard,
@@ -432,7 +602,9 @@ goes to a detached process.
 - **Names are first and last** ("First Last"; `UnitName` gives only "First"). The
   addon resolves a spoken name for whispers.
 - **Other addons are integrations, optional**: `integrations/<AddOn folder>.md`
-  holds what we know of each (API, terms); the agent is given only those whose
-  folder is installed (`integrations` in context.rs). Our code guards every call
+  holds what we know of another author's addon (API, terms) as the stock addon is; an
+  addon of ours (the Simple Controller suite, Buffs, Fonts, the player's own) carries its
+  note in its own folder, `Agents.md`, so the note goes wherever the addon goes; the
+  agent is given only those whose folder is installed (`integrations` in context.rs). Our code guards every call
   (`if Polestar then`, pcall) and works without them. Another player has others.
 - One client per install: two running at once both consume slots and bells.

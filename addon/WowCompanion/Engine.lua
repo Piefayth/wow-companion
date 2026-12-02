@@ -14,10 +14,10 @@
 --   M:Event("BAG_UPDATE_DELAYED", fn)-- game event via one shared frame; dropped on Disable
 --   M.db = WC.Settings("Name", { defaults })   -- WowCompanionDB.mods.Name, defaults filled
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
---   WC.AfterCombat(fn)               -- now, or when the fight ends
+--   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default)
+--   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
---   WC.SetFocusButton(f, b), WC.SetVerticalNav(b, up, down), WC.ShowPanel(f),
---   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.IsFocused(f): the
+--   WC.CrossPress(b), WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
 -- Re-registering a name (a module step replacing its code) disables the old
@@ -29,56 +29,105 @@ do
 	local mods, order = {}, {}
 	local listeners = {}            -- message -> { [owner] = fn }
 	local events = {}               -- event -> { [owner] = fn }
-	local afterCombat = {}
-	local bus = CreateFrame("Frame")
-	bus:RegisterEvent("PLAYER_REGEN_ENABLED")
-	bus:SetScript("OnEvent", function(_, event, ...)
-		if event == "PLAYER_REGEN_ENABLED" and #afterCombat > 0 then
-			local queued = afterCombat
-			afterCombat = {}
-			for _, fn in ipairs(queued) do
-				local ok, err = pcall(fn)
+	local labels = {}               -- event or message -> { [owner] = "Module EVENT" }, for WC.Perf
+	local atLogin = {}
+	-- The one queue of calls a fight holds back, in the order queued, each with
+	-- what holds it (held() true: wait). Asked again as the fight ends and a
+	-- frame after any restriction of the game's changes (one reads as off during
+	-- its own event's dispatch).
+	local waiting = {} -- { fn, held }
+	local function wake()
+		local queued = waiting
+		waiting = {}
+		for _, w in ipairs(queued) do
+			if w.held() then
+				waiting[#waiting + 1] = w
+			else
+				local ok, err = pcall(w.fn)
 				if not ok then geterrorhandler()(err) end
 			end
 		end
+	end
+	local bus = CreateFrame("Frame")
+	bus:RegisterEvent("PLAYER_LOGIN")
+	bus:RegisterEvent("PLAYER_REGEN_ENABLED")
+	pcall(bus.RegisterEvent, bus, "ADDON_RESTRICTION_STATE_CHANGED")
+	bus:SetScript("OnEvent", function(_, event, ...)
+		if event == "PLAYER_LOGIN" then WC.StartSecureModules() end
+		if event == "PLAYER_REGEN_ENABLED" then wake() end
+		if event == "ADDON_RESTRICTION_STATE_CHANGED" then C_Timer.After(0, wake) end
 		for owner, fn in pairs(events[event] or {}) do
-			local ok, err = pcall(fn, event, ...)
+			local ok, err = WC.Perf.Call(labels[event][owner], fn, event, ...)
 			if not ok then geterrorhandler()(("%s %s: %s"):format(tostring(owner.name or owner), event, tostring(err))) end
 		end
 	end)
 
-	function WC.AfterCombat(fn)
-		if InCombatLockdown() then afterCombat[#afterCombat + 1] = fn else fn() end
+	-- fn now, or once held() is false: InCombatLockdown, what refuses protected
+	-- calls, unless another rule is given (agent code's, Sandbox.lua)
+	function WC.AfterCombat(fn, held)
+		held = held or InCombatLockdown
+		if held() then waiting[#waiting + 1] = { fn = fn, held = held } else fn() end
 	end
+
+	-- fn(...) caught, so the caller goes on; a failure goes to the game's error
+	-- handler (Logs\General.log, which the PC reads for the agents), once per
+	-- label and error, so a per-frame caller does not flood it. Whether it ran.
+	local reported = {}
+	function WC.Safely(label, fn, ...)
+		local ok, err = pcall(fn, ...)
+		if not ok then
+			local text = ("%s: %s"):format(label, tostring(err))
+			if not reported[text] then
+				reported[text] = true
+				geterrorhandler()(text)
+			end
+		end
+		return ok
+	end
+
+	-- The controller or the keyboard and mouse: WoW's own interface style, the one its
+	-- bars follow (Options > Controls > Enable Controller sets it; GamePadEnable stays 1
+	-- when it is unticked, measured 2026-12-01), read and never set. Mkb, our windows are
+	-- worked with the mouse: a button to click where the controller has a key and its
+	-- glyph. INPUT_MODE(mouse) goes out on a change.
+	function WC.Mouse()
+		return C_InputInterfaceStyle.GetCurrentStyle() == Enum.InputDeviceInterfaceType.Mkb
+	end
+	local mode = CreateFrame("Frame")
+	mode:RegisterEvent("INPUT_DEVICE_INTERFACE_TRANSITION")
+	mode:SetScript("OnEvent", function() WC.Send("INPUT_MODE", WC.Mouse()) end)
 
 	-- The controller's focus API, for the whole addon. SmartNavigation's
 	-- SecureHelper wraps these: called by addon code in a fight they do nothing
 	-- and show "Interface action failed", which pcall does not stop.
 	-- So nothing outside this block calls them: each helper runs
 	-- its call now out of combat, and in a fight keeps the latest call per frame
-	-- and makes it when the fight ends. tools/luarules.py holds the rest of the
-	-- addon to that.
+	-- and makes it when the fight ends (WC.AfterCombat's queue). tools/luarules.py
+	-- holds the rest of the addon to that.
 	local owed = {} -- key -> fn, the latest deferred call for that frame and kind
-	local owedOrder = {}
-	local function later(key, fn)
-		if not InCombatLockdown() then
-			owed[key] = nil
-			return pcall(fn)
-		end
-		if not owed[key] then owedOrder[#owedOrder + 1] = key end
-		owed[key] = fn
+	-- An owed call waits out the lockdown and the game's Combat restriction,
+	-- which is what SecureHelper refuses it on. It is owed whatever the moment
+	-- reads: as a fight begins, neither reads as on yet.
+	local combat = Enum.AddOnRestrictionType and Enum.AddOnRestrictionType.Combat
+	local function fight()
+		return InCombatLockdown() or combat and C_RestrictedActions.IsAddOnRestrictionActive(combat)
 	end
-	local regen = CreateFrame("Frame")
-	regen:RegisterEvent("PLAYER_REGEN_ENABLED")
-	regen:SetScript("OnEvent", function()
-		local keys = owedOrder
-		owedOrder = {}
-		for _, key in ipairs(keys) do
-			local fn = owed[key]
-			owed[key] = nil
-			if fn then pcall(fn) end
+	local function owe(k, fn)
+		if not owed[k] then
+			waiting[#waiting + 1] = { held = fight, fn = function()
+				local f = owed[k]
+				owed[k] = nil
+				if f then f() end
+			end }
 		end
-	end)
+		owed[k] = fn
+	end
+	local function later(k, fn)
+		if fight() then return owe(k, fn) end
+		owed[k] = nil
+		local ok, err = pcall(fn)
+		if not ok then geterrorhandler()(err) end
+	end
 	local function key(kind, frame) return kind .. tostring(frame) end
 	local function manager()
 		local m = GamepadMode and GamepadMode.FrameControlsManager
@@ -93,10 +142,33 @@ do
 			SmartNavigation_SetCustomCursorAnchorPointForFrame(frame, CreateAnchor("RIGHT", frame, "LEFT", x))
 		end)
 	end
+	-- an atlas's info, nil when this build lacks it
+	function WC.HasAtlas(name) return C_Texture.GetAtlasInfo(name) end
 	-- the controller's cursor may land on frame
 	function WC.MarkFocusable(frame)
 		if not (frame and SmartNavigation_MarkFrameFocusable) then return end
 		later(key("focusable", frame), function() SmartNavigation_MarkFrameFocusable(frame) end)
+	end
+	-- The cursor re-reads the window holding parent; refused in a fight, so it
+	-- then waits for the fight's end.
+	function WC.RereadCursor(parent)
+		later(key("reread", parent), function() SmartNavigation:UpdateParent(parent) end)
+	end
+	-- Every frame made after its window was built. CreateFrame given a parent
+	-- runs SmartNavigation's hook on it, which re-reads the window holding that
+	-- parent (7 ms a row, measured 2026-11-23); in a fight that re-read is
+	-- refused, "Interface action failed" for each frame (a reply drawn in the
+	-- Companion window mid-fight, nine at a time, 2026-12-01). So the frame is
+	-- made with no parent, which runs nothing of Blizzard's, and parented after;
+	-- the re-read is WC.RereadCursor's, which waits out a fight. quiet: no
+	-- re-read (nothing in it for the cursor, or its maker re-reads once for a
+	-- batch). name and template as CreateFrame's.
+	function WC.ChildFrame(kind, parent, quiet, name, template)
+		local frame = CreateFrame(kind, name, nil, template)
+		frame:SetParent(parent)
+		frame:SetFrameLevel(parent:GetFrameLevel() + 1)
+		if not quiet then WC.RereadCursor(parent) end
+		return frame
 	end
 	-- the controller's cursor skips frame (and its children)
 	function WC.MarkIgnored(frame)
@@ -109,22 +181,36 @@ do
 		if not (scroll and SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll) then return end
 		later(key("text", scroll), function() SmartNavigation_MarkScrollFrameMaintainPreviousButtonOnScroll(scroll) end)
 	end
-	-- button is the one the cursor goes to when frame takes the focus
-	function WC.SetFocusButton(frame, button)
-		later(key("button", frame), function()
-			if SmartNavigation_SetButtonFrame then SmartNavigation_SetButtonFrame(button) end
+	-- the cursor moves to button in frame, now focused (Blizzard's wrapped calls);
+	-- the target is cleared so a later focus returns to where the cursor last was
+	function WC.AimCursor(frame, button)
+		later(key("aim", frame), function()
+			SmartNavigation:UpdateParent(frame)
+			SmartNavigation:SetTargetButtonForFrame(frame, button)
+			SmartNavigation:SetTargetButtonForFrame(frame, nil)
 		end)
 	end
-	-- up and down from button go to these (nil: the cursor chooses)
-	function WC.SetVerticalNav(button, up, down)
-		if not (button and SmartNavigation_AddJumpNavigationOverride) then return end
-		later(key("nav", button), function()
-			local D = SMART_NAV_INPUT_DIRECTION
-			SmartNavigation_ClearJumpNavigationOverridesInDirection(button, D.UP)
-			SmartNavigation_ClearJumpNavigationOverridesInDirection(button, D.DOWN)
-			if up then SmartNavigation_AddJumpNavigationOverride(button, D.UP, up) end
-			if down then SmartNavigation_AddJumpNavigationOverride(button, D.DOWN, down) end
+	-- a named secure button the cursor's cross presses. The cross presses a
+	-- button from Lua (MouseDown, MouseUp), and a secure macro does not run from
+	-- that (measured 2026-11-14: PostClick fired, no macro); a key bound to the
+	-- button does. So while the cursor is on it, cross is bound to it, the way
+	-- Blizzard's InputButtonBinding binds a key to a button. Bindings change out
+	-- of combat only; windows opened by WC.ShowPanel leave the controller's focus
+	-- in a fight.
+	function WC.CrossPress(button)
+		local cross = CreateFrame("Frame")
+		local function unbind()
+			if not InCombatLockdown() then ClearOverrideBindings(cross) end
+		end
+		button:HookScript("OnEnter", function(self)
+			if not InCombatLockdown() then
+				SetOverrideBindingClick(cross, true, "PAD1", self:GetName(), "LeftButton")
+			end
 		end)
+		button:HookScript("OnLeave", unbind)
+		button:HookScript("OnHide", unbind)
+		cross:RegisterEvent("PLAYER_REGEN_DISABLED")
+		cross:SetScript("OnEvent", unbind)
 	end
 	-- Our windows in a fight. SmartNavigation hooks the hide of every window it
 	-- has focused, and that hook is one of the wrapped calls: a window of ours
@@ -137,15 +223,13 @@ do
 	-- the restriction is not yet enforced, so the manager still takes the call.
 	-- A window that had the controller then gets it back when the fight ends; one
 	-- only open stays out of the cycle until it is opened again, since rejoining
-	-- takes the controller (FrameShown) and only Blizzard may give it back. A
-	-- window that takes the pad in a fight by its own secure means (the bags)
-	-- says instead whether it holds it as the fight ends.
+	-- takes the controller (FrameShown) and only Blizzard's code may call that in
+	-- a fight. A window that takes the pad in a fight by its own secure means (the
+	-- bags) says instead whether it holds it as the fight ends. A protected window
+	-- (the Companion window) keeps the controller in a fight: shown and hidden then
+	-- by secure code of its own, so these leave it alone.
 	local panels = {} -- every window WC.ShowPanel opened -> true, or its holds()
 	local stowed = {} -- frame -> its points and clamping, while stowed
-	local function owe(k, fn)
-		if not owed[k] then owedOrder[#owedOrder + 1] = k end
-		owed[k] = fn
-	end
 	local function unstow(frame)
 		local was = stowed[frame]
 		if not was then return end
@@ -173,7 +257,7 @@ do
 			local m = manager()
 			if not m then return end
 			for frame in pairs(panels) do
-				if frame:IsShown() and not stowed[frame] then
+				if frame:IsShown() and not stowed[frame] and not frame:IsProtected() then
 					local held = m.isUIFocused and m.focusedFrame == frame
 					pcall(m.FrameHidden, m, frame)
 					if held or panels[frame] ~= true then owe(key("panel", frame), rejoin(frame)) end
@@ -184,9 +268,11 @@ do
 	-- Show a window of ours as a UI panel, so the controller's focus cycle
 	-- reaches it. In a fight it is shown plainly (or brought back, if it was
 	-- closed in this fight) and joins the cycle when the fight ends; with
-	-- holds, only if holds() then.
+	-- holds, only if holds() then. A protected window is left to its own
+	-- secure code in a fight.
 	function WC.ShowPanel(frame, holds)
 		panels[frame] = holds or true
+		if InCombatLockdown() and frame:IsProtected() then return end
 		if stowed[frame] then return unstow(frame) end
 		local name = frame:GetName()
 		local panel = name and UIPanelWindows and UIPanelWindows[name]
@@ -201,7 +287,7 @@ do
 	-- screen and hidden when the fight ends.
 	function WC.HidePanel(frame)
 		if not InCombatLockdown() then return frame:Hide() end
-		if not frame:IsShown() or stowed[frame] then return end
+		if not frame:IsShown() or stowed[frame] or frame:IsProtected() then return end
 		local points = {}
 		for i = 1, frame:GetNumPoints() do points[i] = { frame:GetPoint(i) } end
 		stowed[frame] = { points = points, clamped = frame:IsClampedToScreen() }
@@ -226,17 +312,17 @@ do
 			if not frame:IsShown() then m:FrameHidden(frame) end
 		end)
 	end
-	-- The controller's focus leaves the game window it is on, which stays open
-	-- and out of the focus cycle, so the bars work; WC.ReturnFocus(frame) puts
-	-- it back and focuses it. FrameHidden and FrameShown, the manager calls
-	-- Blizzard wraps for insecure callers. Out of combat only, where they are
-	-- refused. Returns the window left, or nil.
-	function WC.LeaveFocus()
+	-- Give a shown popup the controller's focus, as Blizzard's role poll does;
+	-- in a fight, when the fight ends, if it is still shown.
+	function WC.PopupShown(frame)
 		local m = manager()
-		local frame = m and m.isUIFocused and m.focusedFrame
-		if not frame or InCombatLockdown() then return end
-		if pcall(m.FrameHidden, m, frame) then return frame end
+		if not m then return end
+		later(key("popup", frame), function()
+			if frame:IsShown() then m:HandlePopupShown(frame) end
+		end)
 	end
+	-- The controller's focus onto a shown window: FrameShown, a manager call
+	-- Blizzard wraps for insecure callers. Out of combat only, where it is refused.
 	function WC.ReturnFocus(frame)
 		local m = manager()
 		if not (m and frame and frame:IsShown()) or InCombatLockdown() then return end
@@ -250,7 +336,7 @@ do
 
 	function WC.Send(msg, ...)
 		for owner, fn in pairs(listeners[msg] or {}) do
-			local ok, err = pcall(fn, ...)
+			local ok, err = WC.Perf.Call(labels[msg][owner], fn, ...)
 			if not ok then geterrorhandler()(("%s on %s: %s"):format(tostring(owner.name or owner), msg, tostring(err))) end
 		end
 	end
@@ -272,6 +358,8 @@ do
 	function proto:On(msg, fn)
 		listeners[msg] = listeners[msg] or {}
 		listeners[msg][self] = fn
+		labels[msg] = labels[msg] or {}
+		labels[msg][self] = tostring(self.name) .. " " .. msg
 	end
 	function proto:Event(event, fn)
 		if not events[event] then
@@ -279,6 +367,8 @@ do
 			if event ~= "PLAYER_REGEN_ENABLED" then pcall(bus.RegisterEvent, bus, event) end
 		end
 		events[event][self] = fn
+		labels[event] = labels[event] or {}
+		labels[event][self] = tostring(self.name) .. " " .. event
 	end
 	function proto:Drop()
 		for _, t in pairs(listeners) do t[self] = nil end
@@ -305,7 +395,7 @@ do
 			if m.missing then
 				local needs = {}
 				for _, cap in ipairs(m.missing) do needs[#needs + 1] = WC.CapabilityNeeds[cap] or ("a provider of " .. cap) end
-				pcall(WC.Board.Post, "", ("%s needs %s"):format(m.name, table.concat(needs, " and ")))
+				WC.Safely("a module's needs", WC.Board.Post, "", ("%s needs %s"):format(m.name, table.concat(needs, " and ")))
 			end
 			m.enabled = true
 			if m.Enable then
@@ -324,8 +414,17 @@ do
 	local function disable(m)
 		if not m.enabled then return end
 		m.enabled = false
-		if m.Disable then pcall(m.Disable, m) end
+		if m.Disable then WC.Safely("module " .. m.name .. " Disable", m.Disable, m) end
 		m:Drop()
+	end
+
+	-- Start the combat = "wait" modules registered so far. Called at PLAYER_LOGIN,
+	-- and by whoever loads modules during it: after a /reload in a fight, that
+	-- event is the last moment before the lockdown.
+	function WC.StartSecureModules()
+		local starts = atLogin
+		atLogin = {}
+		for _, start in ipairs(starts) do start() end
 	end
 
 	-- Register (or replace) a module. Enable runs on the next frame, so the rest
@@ -341,13 +440,13 @@ do
 		local m = setmetatable({ name = name }, proto)
 		for k, v in pairs(opts or {}) do m[k] = v end
 		mods[name] = m
-		C_Timer.After(0, function() if mods[name] == m then enable(m) end end)
+		local function start() if mods[name] == m then enable(m) end end
+		if m.combat == "wait" then atLogin[#atLogin + 1] = start end
+		C_Timer.After(0, start)
 		return m
 	end
 
 	function WC.Get(name) return mods[name] end
-	function WC.Disable(name) local m = mods[name] if m then disable(m) end end
-	function WC.Enable(name) local m = mods[name] if m then enable(m) end end
 	-- name, enabled, for /wc and the agents
 	function WC.List()
 		local out = {}
@@ -360,14 +459,14 @@ do
 	-- Capabilities: other addons are factored into what
 	-- they do, so a feature works with whatever is installed. A capability is a
 	-- small fixed interface named by its job:
-	--   price: auction(itemID) -> copper per item | nil, vendor(itemID) -> copper | nil
+	--   price: auction(itemID) -> copper per item | nil, vendor(itemID) -> copper | nil (what a vendor pays), merchant(itemID) -> copper | nil (what one charges)
 	--   nav:   aim(map, x, y, label) -> true | nil (x, y the 0-100 coordinates
 	--          players quote), nearest(kind, line) -> place { name, npc, map, x, y }, seconds | nil,
 	--          clear()
 	--   gear:  slots(), upgrades(slotName, n)          (Providers/Gear.lua)
-	--   itemSource: sources(itemID), npcName(id), questName(id) (Providers/ItemSource.lua)
+	--   itemSource: sources(itemID), npcName(id), npc(id), questName(id) (Providers/ItemSource.lua)
 	--   guide: current() -> { title, step, steps, stepTitle }, upcoming(n), places(n) (Providers/Guide.lua)
-	--   nav also: eta(map, x, y) seconds, world(map, x, y, f) / here() -> continent, a, b yards
+	--   nav also: travel(fromMap, fromX, fromY, toMap, toX, toY) seconds, world(map, x, y, f) / here() -> continent, a, b yards
 	--   pins:  set(layer, points), clear(layer); point { map, x, y, f, label } (Providers/Pins.lua)
 	-- A module may declare WC.Module("Name", { wants = { "nav" } }): when nothing
 	-- provides one, the board says what it needs, and WC.List() shows it.
@@ -377,7 +476,7 @@ do
 	-- happens inside its provider, under pcall.
 	--
 	--   local price = WC.Use("price")    -- nil when nothing provides it
-	--   price.auction(id)                -- the first provider with an answer, best first
+	--   price.auction(link)              -- the first provider with an answer, best first
 	--   WC.Has("price", "auction")       -- does any loaded provider do this one?
 	--   WC.Capabilities()                -- { { name, using = { provider names, best first } } }
 	-- Best first: WC.Settings("Capabilities")[cap] when it names a loaded
@@ -515,3 +614,15 @@ do
 		saved[addon] = global
 	end
 end
+
+-- Which auction house the NPC being talked to runs (the player's faction's, or
+-- "Neutral"), and its share of a sale: 5% at a faction's, 15% at a neutral one
+-- (ConquestCapped's guide, read off the Forever client, 2026-11-13).
+WC.House = {
+	Here = function()
+		local mine = UnitFactionGroup("player")
+		local theirs = UnitExists("npc") and UnitFactionGroup("npc")
+		return theirs == mine and mine or "Neutral"
+	end,
+	Cut = function(house) return house == "Neutral" and 0.15 or 0.05 end,
+}

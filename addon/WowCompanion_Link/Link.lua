@@ -19,7 +19,7 @@
 -- Bus messages sent: TALK_DOWN and TALK_UP (the talk button's press and release), TALK_HOLD (the press outlasted a tap),
 -- JOB_MESSAGE(inbox) (a handled message that names a job or lists jobs: their
 -- states for whoever keeps them), LINK_STEP(step, ok, outcome) (a follow-up step
--- ran), LINK_FAILED(text), MAILBOX_JOBS(jobs), COMPANION_STATUS(inbox).
+-- ran), MAILBOX_JOBS(jobs), COMPANION_STATUS(inbox).
 
 local SLOTS_PREFIX = "WowCompanion"
 local SIGNALS = "Interface\\AddOns\\WowCompanion_Link\\Signals\\"
@@ -83,6 +83,7 @@ local current
 -- outlasted a tap (the PC's own line, crates/voice TAP: it is talking now).
 local TAP_MAX = 0.35
 local downAt
+local fightTap
 local function talkEdge(keystate)
 	if keystate == "down" then
 		local at = GetTime()
@@ -96,11 +97,48 @@ local function talkEdge(keystate)
 	local held = downAt and GetTime() - downAt
 	downAt = nil
 	WC.Send("TALK_UP")
-	if held and held <= TAP_MAX then WC.Tap.Fire() end
+	if held and held <= TAP_MAX and not fightTap() then WC.Tap.Fire() end
 end
-local talkButton = _G["WCTalkKey"] or CreateFrame("Button", "WCTalkKey", UIParent)
+-- In a fight a tap shows or hides the window given as the button's frame ref
+-- "fightTap" (the Companion window, WindowKeys.lua), from secure code: our
+-- code may not show a protected window then. Secure code has no clock, but the
+-- state driver is one: every 0.2 s it sets "state-tick" back to its value when
+-- anything changed it (SecureStateDriver.lua's resolveDriver), and each set-back
+-- counts a step while the button is held; let go before the second step is a
+-- tap (taps of 91 to 150 ms counted 0 or 1, a 2 s talk 10; docs/history.md,
+-- 2026-11-26).
+local talkButton = CreateFrame("Button", "WCTalkKey", UIParent, "SecureHandlerClickTemplate")
 talkButton:RegisterForClicks("AnyDown", "AnyUp")
-talkButton:SetScript("OnClick", function(_, _, down) talkEdge(down and "down" or "up") end)
+talkButton:SetAttribute("ticks", 0)
+fightTap = function()
+	return InCombatLockdown() and talkButton:GetAttribute("frameref-fightTap") ~= nil
+end
+local clock = CreateFrame("Frame", "WCTalkClock", UIParent, "SecureHandlerAttributeTemplate")
+SecureHandlerSetFrameRef(talkButton, "clock", clock)
+SecureHandlerSetFrameRef(clock, "key", talkButton)
+clock:SetAttribute("_onattributechanged", [[
+	if name ~= "state-tick" or value ~= 0 then return end
+	local key = self:GetFrameRef("key")
+	if not key:GetAttribute("held") then return end
+	key:SetAttribute("ticks", key:GetAttribute("ticks") + 1)
+	self:SetAttribute("state-tick", 1)
+]])
+talkButton:SetAttribute("_onclick", [[
+	local window = self:GetFrameRef("fightTap")
+	if not (window and PlayerInCombat()) then return end
+	if down then
+		self:SetAttribute("ticks", 0)
+		self:SetAttribute("held", true)
+		self:GetFrameRef("clock"):SetAttribute("state-tick", 1)
+		return
+	end
+	if not self:GetAttribute("held") then return end
+	self:SetAttribute("held", false)
+	if self:GetAttribute("ticks") >= 2 then return end
+	if window:IsShown() then window:Hide() else window:Show() end
+]])
+RegisterStateDriver(clock, "tick", "0")
+talkButton:HookScript("OnClick", function(_, _, down) talkEdge(down and "down" or "up") end)
 local TALK_ACTION = "CLICK WCTalkKey:LeftButton"
 
 -- A clip let go, named by the job the PC made for it: its state goes out as
@@ -109,10 +147,31 @@ function handlers.heard()
 	return "heard"
 end
 
+-- The talk button's names as WoW binds a key: a key held with modifiers
+-- ("LCTRL+P") is "CTRL-P", its modifiers in WoW's order (either side's Ctrl
+-- presses it, as in Key Bindings); one button is its own name.
+local MODIFIER = { LALT = "ALT", RALT = "ALT", LCTRL = "CTRL", RCTRL = "CTRL", LSHIFT = "SHIFT", RSHIFT = "SHIFT" }
+local function binding(names)
+	local held, key = {}, nil
+	for name in tostring(names):gmatch("[^+]+") do
+		if MODIFIER[name] then held[MODIFIER[name]] = true else key = name end
+	end
+	-- modifiers alone: the last of them is the key
+	if not key then return (tostring(names):match("([^+]+)$")) end
+	local out = {}
+	for _, m in ipairs({ "ALT", "CTRL", "SHIFT" }) do
+		if held[m] then out[#out + 1] = m end
+	end
+	out[#out + 1] = key
+	return table.concat(out, "-")
+end
+
 -- WoW's binding of the talk button, written from the companion's settings.talk
 -- (out of combat): the button the companion reports, and no other, clicks ours.
--- A key that holds ours and is no longer the talk button is cleared; a key
--- holding something else is overwritten only when it is the talk button.
+-- A key that holds ours and is no longer the talk button is cleared. A talk
+-- button WoW binds to something else keeps it (our settings row refuses such a
+-- button; this is one bound since): its tap then opens nothing, and we say so.
+local told
 local function writeTalkBinding(talk)
 	local changed = false
 	for _, key in ipairs({ GetBindingKey(TALK_ACTION) }) do
@@ -121,9 +180,14 @@ local function writeTalkBinding(talk)
 			changed = true
 		end
 	end
-	if talk and GetBindingAction(talk) ~= TALK_ACTION then
+	local action = talk and GetBindingAction(talk) or ""
+	if talk and action == "" then
 		SetBindingClick(talk, "WCTalkKey")
 		changed = true
+	elseif talk and action ~= TALK_ACTION and told ~= talk then
+		told = talk
+		say(("the talk button (%s) is %s in Key Bindings, so its tap opens nothing; unbind it there or set another talk button.")
+			:format(WowCompanion_Glyph(talk), GetBindingName(action) or action))
 	end
 	if changed then SaveBindings(GetCurrentBindingSet()) end
 end
@@ -140,17 +204,17 @@ function handlers.status(inbox)
 	if inbox.mic ~= nil then mic = inbox.mic and true or false end
 	lastStatus = inbox
 	local talk = type(inbox.settings) == "table" and inbox.settings.talk
-	if talk then WC.AfterCombat(function() writeTalkBinding(talk) end) end
+	if talk then WC.AfterCombat(function() writeTalkBinding(binding(talk)) end) end
 	WC.Send("COMPANION_STATUS", inbox)
 	return "status: mic " .. tostring(mic)
 end
 
 -- With the agents off (dictation only), what would be a conversation line (a
--- clip that sent nothing, a reconnected headset, a crash) comes as a notice,
--- shown as Link shows its own problems. With the agents on it is never sent.
+-- clip that sent nothing, a reconnected headset, a crash) comes as a notice, a
+-- chat line, as an answer to the press. With the agents on it is never sent.
 function handlers.notice(inbox)
 	local text = tostring(inbox.text or "")
-	WC.Board.toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10)
+	WC.Say("|cffff7777" .. text .. "|r")
 	return "notice shown"
 end
 
@@ -175,7 +239,7 @@ local function dispatch(inbox, label)
 			inbox.who and (" who=" .. inbox.who) or "", #list > 0 and (" list{" .. table.concat(list, ",") .. "}") or "",
 			inbox.text and (" " .. tostring(inbox.text):sub(1, 60)) or ""))
 	end
-	local ok, result = pcall(handler, inbox)
+	local ok, result = WC.Perf.Call("Link handle " .. tostring(inbox.kind), handler, inbox)
 	if not ok then report(label, "error: " .. tostring(result)) end
 	if result == HELD then
 		current = nil
@@ -219,7 +283,7 @@ local function receive(bell)
 	local slot = nextSlot
 	nextSlot = nextSlot + 1
 	WowCompanion_Mail = nil
-	local loaded, reason = C_AddOns.LoadAddOn(slotName(slot))
+	local _, loaded, reason = WC.Perf.Call("Link slot load", C_AddOns.LoadAddOn, slotName(slot))
 	local inbox = WowCompanion_Mail
 	WowCompanion_Mail = nil
 	if not loaded or type(inbox) ~= "table" then
@@ -255,9 +319,7 @@ local function safely(label, fn, ...)
 		local key = label .. tostring(err)
 		if not reportedFailures[key] then
 			reportedFailures[key] = true
-			local text = ("%s failed: %s"):format(label, tostring(err))
-			WC.Board.toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10)
-			WC.Send("LINK_FAILED", text)
+			WC.Problem(("%s failed: %s"):format(label, tostring(err)))
 		end
 	end
 end
@@ -310,20 +372,10 @@ end
 local function heartbeat(fresh)
 	local was = every
 	every = fresh and EVERY or SLOW
-	if not fresh and was ~= SLOW then
-		channel.slowed = channel.slowed + 1
-		WC.Send("LINK_FAILED", "the heartbeat went stale, so the game may be holding sound files: checking for messages every 0.5 s until it is back")
-	end
+	if not fresh and was ~= SLOW then channel.slowed = channel.slowed + 1 end
 end
 
 local pollFrame = CreateFrame("Frame")
-local polling = false
-local function setPolling(on)
-	polling = on
-	pollFrame:SetScript("OnUpdate", on and function(_, elapsed)
-		safely("slot bells", check, elapsed)
-	end or nil)
-end
 
 -- /wc: subcommands registered by Link and the Agent
 local slash = {}
@@ -337,15 +389,6 @@ SlashCmdList.WOWCOMPANION = function(command)
 	table.sort(words)
 	say(table.concat(words, ", "))
 end
--- the bell poll is the only thing the bridge does continuously
-slash.quiet = function()
-	setPolling(false)
-	say("bell poll stopped; nothing from the helper will arrive until /wc listen")
-end
-slash.listen = function()
-	if not polling then setPolling(true) end
-	say("bell poll running")
-end
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -358,12 +401,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		-- save was lost and the addon loaded empty (read by src/backups.rs)
 		db.loads = (db.loads or 0) + 1
 		set = db.loads % 3
-		db.previous, db.probe, db.slotCount, db.trial = nil, nil, nil, nil
-	elseif event == "PLAYER_ENTERING_WORLD" and not polling then
-		-- after every addon's PLAYER_LOGIN (the Agent's window is built and
-		-- refilled by then): the inbox (the mailbox's Mail.lua, src/inbox.rs),
-		-- its lines (every one the game has not saved yet) applied as a write's;
-		-- then the bells
+	elseif event == "PLAYER_ENTERING_WORLD" then
+		-- the first only, after every addon's PLAYER_LOGIN (the Agent's window is
+		-- built and refilled by then): the inbox (the mailbox's Mail.lua,
+		-- src/inbox.rs), its lines (every one the game has not saved yet) applied
+		-- as a write's; then the bells, polled until the session ends
 		local mail = WowCompanion_Mail
 		WowCompanion_Mail = nil
 		if type(mail) == "table" then
@@ -377,13 +419,17 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			if name and name:find("^" .. SLOTS_PREFIX .. "_S%d+$") then slotCount = slotCount + 1 end
 		end
 		enteredAt = GetTime()
-		setPolling(true)
+		pollFrame:SetScript("OnUpdate", function(_, elapsed)
+			WC.Perf.Call("Link bells", safely, "slot bells", check, elapsed)
+		end)
+		frame:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	elseif event == "PLAYER_LOGOUT" then
 		WowCompanionLinkDB.channel = channel
 	end
 end)
 
 WC.Link = {
+	TAP_MAX = TAP_MAX,
 	-- Status.lua: the heartbeat went stale (false) or fresh again (true)
 	Heartbeat = heartbeat,
 	HELD = HELD,
@@ -406,9 +452,13 @@ WC.Link = {
 	say = say,
 	Slots = function() return nextSlot - 1, slotCount end,
 	Audit = audit,
-	-- the talk button by WoW's name, for prompts that name it, or nil while the
-	-- companion has reported none
-	TalkKey = function() return type(lastStatus.settings) == "table" and lastStatus.settings.talk or nil end,
+	-- the talk button as WoW binds it ("PADSOCIAL", "CTRL-P"), for prompts that
+	-- name it, or nil while the companion has reported none
+	TalkKey = function()
+		local talk = type(lastStatus.settings) == "table" and lastStatus.settings.talk
+		return talk and binding(talk) or nil
+	end,
+	Binding = binding,
 	Settings = function() return type(lastStatus.settings) == "table" and lastStatus.settings or nil end,
 	Status = function() return lastStatus end,
 	-- false while the companion has no microphone (handlers.status)

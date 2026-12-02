@@ -3,122 +3,55 @@
 
 local effectiveModules = WC.Companion.modules
 local remember = WC.Companion.remember
-local replySlot_now = WC.Companion.replySlot
 local handlers = {}
-
--- The taint scan. issecurevariable asks of every global, and every
--- string-keyed field of every global table, who last wrote it; a name that
--- turns insecure between a scan before agent code and one after, and is not
--- ours, is taint that code caused, named by variable.
-local function ours(name)
-	name = tostring(name)
-	return name:find("WowCompanion", 1, true) or name:find("WOWCOMPANION", 1, true)
-end
-
--- The scan asks about some 265,000 variables, about 300 ms in one go: a frame the
--- player sees freeze. So it is spread over frames, at most BUDGET_MS of each, and
--- done(tainted, checked) is called when it has asked about every one. The names
--- are taken first (one bare pass over _G, and over a table's fields when it is
--- reached; the filtering is in the budgeted steps), since a table must not be
--- walked across frames while others add to it.
-local BUDGET_MS = 2
-local scanner = CreateFrame("Frame")
-local scans = {}
-local function startScan(scan)
-	local names = {}
-	for name, value in pairs(_G) do
-		if type(name) == "string" then names[#names + 1] = name end
-	end
-	scan.names, scan.at, scan.fields, scan.f = names, 0, nil, 0
-end
--- one variable asked about; false when the scan is through
-local function step(scan)
-	local fields = scan.fields
-	if fields and scan.f < #fields then
-		scan.f = scan.f + 1
-		local field = fields[scan.f]
-		if ours(field) then return true end
-		local ok, secure, by = pcall(issecurevariable, scan.table, field)
-		scan.checked = scan.checked + 1
-		if ok and not secure then scan.tainted[scan.name .. "." .. field] = tostring(by) end
-		return true
-	end
-	scan.at = scan.at + 1
-	local name = scan.names[scan.at]
-	if not name then return false end
-	scan.fields = nil
-	if ours(name) then return true end
-	local ok, secure, by = pcall(issecurevariable, name)
-	scan.checked = scan.checked + 1
-	if ok and not secure then scan.tainted[name] = tostring(by) end
-	local value = rawget(_G, name)
-	scan.fields, scan.f, scan.name, scan.table = nil, 0, name, nil
-	if type(value) == "table" then
-		-- forbidden frames refuse to be walked; pcall keeps one from ending the scan
-		local list = {}
-		if pcall(function()
-			for field in pairs(value) do
-				if type(field) == "string" then list[#list + 1] = field end
-			end
-		end) then
-			scan.fields, scan.table = list, value
-		end
-	end
-	return true
-end
-scanner:Hide()
-scanner:SetScript("OnUpdate", function(self)
-	local scan = scans[1]
-	if not scan then return self:Hide() end
-	if not scan.names then
-		startScan(scan)
-		return
-	end
-	local stop = debugprofilestop() + BUDGET_MS
-	repeat
-		if not step(scan) then
-			table.remove(scans, 1)
-			pcall(scan.done, scan.tainted, scan.checked)
-			return
-		end
-	until debugprofilestop() >= stop
-end)
-local function taintScan(done)
-	scans[#scans + 1] = { done = done, tainted = {}, checked = 0 }
-	scanner:Show()
-end
-
--- the variables newly tainted between two scans, each with who tainted it
-local function fresh(before, after, skip)
-	local list = {}
-	for label, by in pairs(after) do
-		if before[label] == nil and not (skip and skip(label)) then
-			list[#list + 1] = ("%s (by %s)"):format(label, by)
-		end
-	end
-	table.sort(list)
-	return list
-end
 
 -- "Interface action failed because of an AddOn" is shown by this function, and it
 -- fires even when ADDON_ACTION_BLOCKED does not reach us. hooksecurefunc runs after
 -- the original without tainting it. Every hit is kept with its time.
+local blockedTaintTaken
 if hooksecurefunc and DisplayInterfaceActionBlockedMessage then
 	hooksecurefunc("DisplayInterfaceActionBlockedMessage", function()
 		WowCompanionAgentDB.blockedNotices = WowCompanionAgentDB.blockedNotices or {}
 		local stamp = date("%H:%M:%S")
 		-- who asked: SecureHelper's wrapped calls (FrameHidden, MarkFrame*) fail
 		-- here without ADDON_ACTION_BLOCKED, so the stack is the only name for it
-		local stack = debugstack and debugstack(2, 8, 0) or ""
+		local stack = debugstack and debugstack(2, 40, 0) or ""
 		local ours = stack:match("(WowCompanion[%w_]*[/%.%w_]*:%d+)")
-		table.insert(WowCompanionAgentDB.blockedNotices, stamp .. (ours and (" " .. ours) or ""))
+		-- where the controller's cursor was: its window and the button it moved from
+		local sn = SmartNavigation
+		local at = ""
+		pcall(function()
+			local f, b = sn.activeInfo and sn.activeInfo.frame, sn.currentButton
+			at = (" in %s from %s"):format(f and f:GetDebugName() or "?", b and b:GetDebugName() or "?")
+		end)
+		table.insert(WowCompanionAgentDB.blockedNotices, stamp .. (ours and (" " .. ours) or "") .. at)
 		-- the whole stack, kept apart: the caller is often Blizzard code run for us
 		WowCompanionAgentDB.blockedStacks = WowCompanionAgentDB.blockedStacks or {}
-		table.insert(WowCompanionAgentDB.blockedStacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 2000))
+		table.insert(WowCompanionAgentDB.blockedStacks, stamp .. " " .. (stack:gsub("\n", " | ")):sub(1, 6000))
 		while #WowCompanionAgentDB.blockedStacks > 10 do table.remove(WowCompanionAgentDB.blockedStacks, 1) end
 		while #WowCompanionAgentDB.blockedNotices > 40 do table.remove(WowCompanionAgentDB.blockedNotices, 1) end
-		-- the window's log must never break this hook
-		pcall(remember, "probe", "interface action failed notice at " .. stamp)
+		-- the controller cursor's state, which of it is tainted and by whom, once
+		-- a session: its Navigate fails as soon as it reads one tainted value
+		-- who holds what in Blizzard's state, audited once the fight is over (TaintAudit.lua)
+		if WowCompanion_TaintAudit then WowCompanion_TaintAudit.OnBlocked() end
+		if not blockedTaintTaken and SmartNavigation then
+			blockedTaintTaken = true
+			local found = {}
+			local function scan(t, path, depth)
+				for k, v in pairs(t) do
+					if type(k) == "string" or type(k) == "number" then
+						local ok, by = issecurevariable(t, k)
+						if not ok then found[#found + 1] = ("%s.%s (by %s)"):format(path, tostring(k), tostring(by)) end
+						if depth > 0 and type(v) == "table" and not (type(v[0]) == "userdata") then
+							scan(v, path .. "." .. tostring(k), depth - 1)
+						end
+					end
+					if #found >= 40 then return end
+				end
+			end
+			pcall(scan, SmartNavigation, "SmartNavigation", 2)
+			WowCompanionAgentDB.blockedTaint = stamp .. " " .. (#found > 0 and table.concat(found, "; ") or "nothing tainted")
+		end
 	end)
 end
 
@@ -135,14 +68,14 @@ end
 --    player, spend gold, leave groups. Those names are refused in the environment
 --    the code runs in. This is a guard against mistakes, not an adversary: Lua has
 --    ways around an environment, and getfenv/loadstring, the obvious ones, are shut.
---  * Taint and crashes. Every run is followed by the taint scan above, so code
---    that would break A and B says so by name, and nothing runs in combat. A
---    C-level crash cannot be caught.
+--  * Taint and crashes. Nothing runs in combat, and an action Blizzard refuses is
+--    recorded with its stack (the blocked-action record above). A C-level crash
+--    cannot be caught.
 --
 -- Code arrives two ways: `lua` runs once and reports what it printed and returned;
--- `module` is also stored in SavedVariables and run again at every login, which is
--- as close to the agent writing its own addon as the client allows without a
--- restart (new addon folders are only seen at launch).
+-- `module` is also written as a file (modules/, src/modules.rs) and run again at
+-- every login, which is as close to the agent writing its own addon as the client
+-- allows without a restart (new addon folders are only seen at launch).
 
 local REFUSED = {
 	DeleteCursorItem = true, SendChatMessage = true, BNSendWhisper = true,
@@ -172,10 +105,10 @@ local function refuse(name)
 	end
 end
 
-local function sandbox(output)
+-- run: its record (runCode), whose printed lines a print adds to, during the
+-- run and after it (from a slash command or an event the code set up)
+local function sandbox(run)
 	local env = {}
-	-- the conversation the code came from: a print after the run lands there
-	local whose = WC.Link.Current()
 	-- C functions that take or return a vector or a color look its mixin up in
 	-- the calling code's environment directly, so the proxy below is not
 	-- enough: "unable to find mixin or metatable (Vector2DMixin)". Put the
@@ -196,13 +129,7 @@ local function sandbox(output)
 						parts[#parts + 1] = tostring((select(i, ...)))
 					end
 					local text = table.concat(parts, " ")
-					-- after the run, from a slash command or an event the code set up:
-					-- nobody is collecting any more, so straight to its conversation
-					if output.done then
-						remember("probe", text, nil, whose)
-					else
-						output[#output + 1] = text
-					end
+					run.printed = run.printed == "" and text or run.printed .. "\n" .. text
 				end
 			end
 			if REFUSED[key] then
@@ -242,59 +169,50 @@ local function results(...)
 	return table.concat(parts, ", ")
 end
 
--- Run one chunk. Returns the outcome line. With `before` (a taint scan taken
--- just now), a moment later it scans again and reports any taint the chunk
--- caused. Everything lands in the window and in WowCompanionAgentDB.runs, which
--- reaches disk at the next reload -- the agent's way of seeing what happened.
-local function runCode(label, code, before)
-	if InCombatLockdown() then
-		remember("probe", label .. " refused: in combat")
-		return "refused: in combat"
-	end
-	local chunk, syntax = loadstring(code, "=" .. label)
-	if not chunk then
-		remember("probe", ("%s did not compile: %s"):format(label, tostring(syntax)))
-		return "syntax error: " .. tostring(syntax)
-	end
-	local output = {}
-	setfenv(chunk, sandbox(output))
-	local ok, outcome = (function(okay, ...)
-		return okay, okay and results(...) or tostring((...))
-	end)(pcall(chunk))
-	output.done = true
-	local line = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
-		or ("failed: " .. outcome)
-	for _, printed in ipairs(output) do
-		remember("probe", label .. ": " .. printed)
-	end
-	-- the window hears of a run only when it says something: a failure or a value
-	-- (prints are posted above, a taint below); the run record keeps every run
-	if not ok or outcome ~= "" then
-		remember("probe", ("%s %s"):format(label, line))
-	end
+-- A live read (its code opens its strip with "WCREQ <id>\n": src/strip.rs
+-- `tagged`, or an agent's own tag for a detached `strip --watch`): what keeps it
+-- from answering goes back on that strip at once, so the PC is not left to wait
+-- out its whole timeout on "nothing seen" (49 of 572 reads, 2026-11-22).
+local function tellRead(code, text)
+	local id = code:match("WCREQ ([%w_%-%.]+)\\n")
+	local strip = WowCompanion_Strip
+	if id and strip and strip.Send then strip.Send("WCREQ " .. id .. "\n" .. text) end
+end
+
+-- Run one chunk. Returns the outcome line. What it printed and how it ended go to
+-- WowCompanionAgentDB.runs (the export's "code runs"), which reaches disk at the
+-- next reload -- the agent's way of seeing what happened; never the conversation,
+-- which is the player's. A live read hears its errors on its strip (tellRead).
+-- No taint scan around it: one walked every global before
+-- and after each run (~10 s at 0.5 ms a frame), runs waited on it, and in 20 kept
+-- results it flagged 3, all false (addons' own globals and slash commands); what
+-- shows real harm is the blocked-action record above, and tools/taint_audit.py on
+-- demand (2026-12-01).
+local function runCode(label, code)
+	local run = { at = time(), label = label, printed = "" }
 	WowCompanionAgentDB.runs = WowCompanionAgentDB.runs or {}
-	local run = { at = time(), label = label, outcome = line, printed = table.concat(output, "\n") }
 	table.insert(WowCompanionAgentDB.runs, run)
 	while #WowCompanionAgentDB.runs > 50 do
 		table.remove(WowCompanionAgentDB.runs, 1)
 	end
-	if not before then
-		return line
+	local chunk, syntax = loadstring(code, "=" .. label)
+	if not chunk then
+		run.outcome = "did not compile: " .. tostring(syntax)
+		tellRead(code, "LUA SYNTAX ERROR: " .. tostring(syntax))
+		return "syntax error: " .. tostring(syntax)
 	end
-	local whose = replySlot_now()
-	C_Timer.After(1.5, function() taintScan(function(after)
-		local fresh = fresh(before, after, function(name) return moduleGlobals[name] end)
-		run.taint = #fresh == 0 and "none" or table.concat(fresh, "; ")
-		if #fresh > 0 then
-			remember("probe", ("%s tainted %d variable(s): %s -- /reload clears it"):format(
-				label, #fresh, table.concat(fresh, "; ", 1, math.min(#fresh, 4))), nil, whose)
-		end
-	end) end)
-	return line
+	setfenv(chunk, sandbox(run))
+	local ok, outcome = (function(okay, ...)
+		return okay, okay and results(...) or tostring((...))
+	end)(pcall(chunk))
+	if not ok then tellRead(code, "LUA ERROR: " .. outcome) end
+	run.outcome = ok and ("ran" .. (outcome ~= "" and (", returned " .. outcome) or ""))
+		or ("failed: " .. outcome)
+	return run.outcome
 end
 
--- Agent code waits for a taint scan, spread over frames (Tests.lua), so no frame
--- freezes; whatever must follow it (the rest of its batch) waits in this queue.
+-- Agent code runs one chunk at a time; whatever must follow one (the rest of its
+-- batch) waits in this queue.
 -- One job at a time; a job calls done() when it has finished.
 local queue, busy = {}, false
 local function pump()
@@ -312,16 +230,41 @@ local function enqueue(job)
 	pump()
 end
 
--- a chunk from an agent: scanned before, run in its conversation, scanned after
+-- What keeps agent code from running now: a fight (it was refused, and a module
+-- stayed old until a reload, 2026-11-18), or a restriction of the game's, which
+-- outlasts the fight: values come back secret (five reads failed so out of combat
+-- lockdown, 2026-11-22). Chat's restricts only addon messages.
+local function held()
+	if InCombatLockdown() then return "the player is in a fight" end
+	local active, types = C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive, Enum.AddOnRestrictionType
+	if active and types then
+		for name, value in pairs(types) do
+			if name ~= "Chat" and active(value) then return "the game's " .. name .. " restriction is on" end
+		end
+	end
+end
+local function whenFree(fn)
+	WC.AfterCombat(fn, held)
+end
+
+-- a chunk from an agent: run in its conversation, never while held (one sent then
+-- waits)
 local function runMeasured(label, code)
 	local slot = WC.Link.Current()
 	enqueue(function(done)
-		taintScan(function(before)
-			WC.Link.As(slot, runCode, label, code, before)
+		local function go()
+			if held() then return whenFree(go) end
+			WC.Link.As(slot, runCode, label, code)
 			done()
-		end)
+		end
+		go()
 	end)
-	return "runs after a taint scan of a second or two"
+	local why = held()
+	if why then
+		tellRead(code, "WAITING: " .. why .. "; this runs when it ends (read again then)")
+		return "waits, " .. why
+	end
+	return "runs now"
 end
 
 function handlers.lua(inbox)
@@ -333,19 +276,17 @@ function handlers.module(inbox)
 	if not name:match("^[%w_]+$") then
 		return "refused: a module name is letters, digits and underscores"
 	end
-	WowCompanionAgentDB.modules = WowCompanionAgentDB.modules or {}
 	if inbox.remove then
-		WowCompanionAgentDB.modules[name] = nil
 		remember("claude", ("module %s removed; what it already did stays until /reload"):format(name))
 		return "removed " .. name
 	end
-	WowCompanionAgentDB.modules[name] = { code = inbox.code or "", at = time() }
 	return runMeasured("module " .. name, inbox.code or "")
 end
 
--- at login: every stored module, in name order so the order is stable; each was
--- scanned when it was first written, so none is scanned again
+-- at PLAYER_LOGIN: every module, in name order so the order is stable. Agent code
+-- never runs in a fight, so a login already locked runs them when it ends.
 local function loadModules()
+	if InCombatLockdown() then return WC.AfterCombat(loadModules) end
 	local all = effectiveModules()
 	local names = {}
 	for name in pairs(all) do
@@ -355,6 +296,7 @@ local function loadModules()
 	for _, name in ipairs(names) do
 		runCode("module " .. name, all[name].code)
 	end
+	WC.StartSecureModules()
 end
 
 WC.Sandbox = WC.Sandbox or {}
@@ -362,7 +304,5 @@ WC.Sandbox.loadModules = loadModules
 WC.Sandbox.results = results
 WC.Sandbox.Busy = function() return busy or #queue > 0 end
 WC.Sandbox.Queue = enqueue
-WC.Sandbox.taintScan = taintScan
-WC.Sandbox.fresh = fresh
 
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end

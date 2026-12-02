@@ -2,14 +2,15 @@
 ## Title: WoW Companion: Agent
 ## Notes: The agents' half: the Companion window, conversations, the export, agent code and modules.
 ## Dependencies: WowCompanion_Link
+## OptionalDeps: WowCompanion_Buffs, WowCompanion_Pins, SimpleController_Keyboard
 ## SavedVariables: WowCompanionAgentDB
 ## Group: WowCompanion
 
 Agent.lua
-Stow.lua
 Offer.lua
 Steps.lua
 Sandbox.lua
+TaintAudit.lua
 ConvLooks.lua
 ConvList.lua
 Window.lua
@@ -18,9 +19,10 @@ Transcript.lua
 JobsModel.lua
 Jobs.lua
 ConvMenu.lua
+Rename.lua
+WindowKeys.lua
 Chords.lua
 Export.lua
-FocusLog.lua
 ItemView.lua
 LinkCatcher.lua
 Modules.lua

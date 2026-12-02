@@ -7,7 +7,7 @@ local function builtinSet(layer, points)
 		if p.layer ~= layer then keep[#keep + 1] = p end
 	end
 	for _, pt in ipairs(points or {}) do
-		keep[#keep + 1] = { map = pt.map, x = pt.x, y = pt.y, r = pt.r or 25, label = pt.label,
+		keep[#keep + 1] = { map = pt.map, x = pt.x, y = pt.y, f = pt.f, r = pt.r or 25, label = pt.label,
 			color = pt.color or GOLD, layer = layer }
 	end
 	WCPins.Set(keep)

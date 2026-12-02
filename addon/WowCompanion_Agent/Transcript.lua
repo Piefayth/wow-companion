@@ -163,15 +163,9 @@ local function openColour(open, word)
 	end
 	return open
 end
--- the link the controller's cursor is on, and its menu (triangle, bound by
--- Jobs.lua like the conversation rows'): the window's own menu (ConvMenu.lua;
--- Blizzard's, opened from our code, never took the pad's cursor)
+-- the links in view, for the window's menu (ConvMenu.lua): the d-pad scrolls
+-- the chat, so the cursor never stops on them
 local linkButtons = {}
-local function linkUnderCursor()
-	for _, b in ipairs(linkButtons) do
-		if b.link and b:IsVisible() and b:IsHighlightLocked() then return b end
-	end
-end
 local function chatLink(b)
 	local kind, id = b.link:match("^(%a+):(%d+)$")
 	id = tonumber(id)
@@ -179,24 +173,35 @@ local function chatLink(b)
 	if kind == "item" then return select(2, C_Item.GetItemInfo(id)) end
 	if kind == "quest" and GetQuestLink then return GetQuestLink(id) end
 end
-local more = CreateFrame("Button", "WCLinkMore", UIParent)
-more:RegisterForClicks("AnyDown")
-more:SetScript("OnClick", function()
-	local b = linkUnderCursor()
-	if not b then return end
+local function linkMenu(b)
 	local list = { { "Link in chat", function()
 		local link = chatLink(b)
 		if link then WC.Chat.Line(link)
-		else WC.Companion.remember("error", "The game has no link for that yet; try again in a moment.") end
+		else WC.Problem("The game has no link for that yet; try again in a moment.") end
 	end } }
 	if b.kind == "item" then
 		list[2] = { "Open in the item viewer", function() WowCompanion_ShowItem(b.link) end }
 	end
-	WC.ConvMenu.Show(list, b)
-end)
+	WC.ConvMenu.Show(list, WC.Companion.window().chatWell)
+end
+local function linksInView(scroll)
+	local top, bottom = scroll:GetTop(), scroll:GetBottom()
+	local shown, seen, out = {}, {}, {}
+	for _, b in ipairs(linkButtons) do
+		if b.link and b:IsVisible() and b:GetTop() <= top and b:GetBottom() >= bottom then shown[#shown + 1] = b end
+	end
+	table.sort(shown, function(a, b) return a:GetTop() > b:GetTop() end)
+	for _, b in ipairs(shown) do
+		if not seen[b.link] then
+			seen[b.link] = true
+			out[#out + 1] = { b.label, function() linkMenu(b) end }
+		end
+	end
+	return out
+end
 local function linkButton(t)
 	return take(t.pool.link, function()
-		local b = CreateFrame("Button", nil, t.content)
+		local b = WC.ChildFrame("Button", t.content, true) -- ignored by the cursor (below)
 		linkButtons[#linkButtons + 1] = b
 		b:SetScript("OnEnter", function(self)
 			if not self.link then return end
@@ -205,10 +210,14 @@ local function linkButton(t)
 			GameTooltip:Show()
 		end)
 		b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		b:SetScript("OnClick", function(self)
-			if self.kind == "item" and self.link then WowCompanion_ShowItem(self.link) end
+		-- a right click opens the link's own menu, as the window's menu does from its list
+		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		b:SetScript("OnClick", function(self, button)
+			if not self.link then return end
+			if button == "RightButton" then return linkMenu(self) end
+			if self.kind == "item" then WowCompanion_ShowItem(self.link) end
 		end)
-		WC.MarkFocusable(b)
+		WC.MarkIgnored(b)
 		return b
 	end)
 end
@@ -371,7 +380,7 @@ function Transcript:Flow(row, y, width)
 		end
 		for _, l in ipairs(line.links) do
 			local b = linkButton(self)
-			b.link, b.kind = l.word.link, l.word.kind
+			b.link, b.kind, b.label = l.word.link, l.word.kind, l.word.text
 			b:SetSize(math.max(l.w, 8), lineHeight + 2)
 			b:SetPoint("TOPLEFT", self.content, "TOPLEFT", x0 + l.x, -top + 1)
 			row.links[#row.links + 1] = b
@@ -487,7 +496,7 @@ function Transcript:Markdown(line, r, g, b)
 	if line:match("^%s*%-%-%-+%s*$") or line:match("^%s*%*%*%*+%s*$") or line:match("^%s*___+%s*$") then
 		local row = self:Row(BODY_FONT, "", 0, PARA_GAP)
 		row.rule = take(self.pool.rule, function()
-			local f = CreateFrame("Frame", nil, self.content)
+			local f = WC.ChildFrame("Frame", self.content, true)
 			f:SetHeight(16)
 			WC.Style.VineLine(f, "", false, true, true)
 			return f
@@ -523,7 +532,7 @@ function Transcript:Markdown(line, r, g, b)
 		row.quote = true
 		if not self.quoting then
 			row.quoteBar = take(self.pool.quote, function()
-				local f = CreateFrame("Frame", nil, self.content)
+				local f = WC.ChildFrame("Frame", self.content, true)
 				f:SetWidth(16)
 				WC.Style.VineLine(f, "Thin", true)
 				return f
@@ -578,7 +587,7 @@ function Transcript:Add(who, text, continued, at, job)
 	if voice then
 		self:Markdown(text, voice[3], voice[4], voice[5])
 	else
-		-- what a step did, a probe found, or an error: small notes under the reply
+		-- what a step did ("game") or a PC error about the request ("error"): small notes under the reply
 		local row = self:Row(NOTE_FONT, inline(text), 14, continued and 1 or 5,
 			who == "error" and 1 or 0.72, who == "error" and 0.47 or 0.74, who == "error" and 0.47 or 0.78)
 		row.marker = fontString(self, NOTE_FONT)
@@ -647,4 +656,4 @@ WC.Transcript.turnBand = turnBand
 WC.Transcript.ownBand = ownBand
 WC.Transcript.TURN_GAP = TURN_GAP
 WC.Transcript.markRow = markRow
-WC.Transcript.LinkUnderCursor = linkUnderCursor
+WC.Transcript.LinksInView = linksInView

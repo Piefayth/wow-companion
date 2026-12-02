@@ -1,25 +1,60 @@
--- Errands (design:
--- docs/proposals/capabilities-errands.md): a to-do list the player and every
--- conversation share, per character, in WowCompanionErrandsDB. Our own feature;
--- around it, it uses capabilities, each optional: pins (where), nav (take me
--- there), itemSource (where to get it), price (what it is worth).
+-- Errands (design: docs/proposals/capabilities-errands.md): a to-do list the
+-- player and every conversation share, per character, in WowCompanionErrandsDB; an
+-- errand added with `everyone = true` is the account's, on every character's list
+-- (its `done` is checked on whichever character is playing). Ids are account wide.
+-- It uses capabilities, each optional: pins (where), nav (take me there),
+-- itemSource (where to get it), price (what it is worth).
 --
 -- Every errand completes itself: Add refuses one without a `done` condition from
 -- the kinds below, each checked here, and refuses one already true. Adding,
 -- removing and editing happen only when the player asks, through agent code.
---   WC.Errands.Add{ text=, note=, place={ map, x, y, f }, item=, done={...} } -> id | nil, why
+--   WC.Errands.Add{ text=, note=, place=, item=, done={...},
+--                   press={ label, macro }, plan=, step=, after=, needs=, due=, everyone= } -> id | nil, why
+--     due: { from = time(), to = time() }, a deadline: the tracker draws the
+--     time left as a draining bar (not minutes, which read as travel time).
+--     place: { npc = id }, that NPC (any of its spawns, from itemSource.npc), or
+--     { object = id }, that object (a wanted poster; itemSource.object); { sells =
+--     itemID }, any vendor of the player's faction or neutral that sells it (the
+--     route picks the one on the way, Route.lua); a kind
+--     of service, the nearest one from wherever the player is: { nearest = "auction" }
+--     (nav.nearest's kinds; line = a trainer's skill line); or, from our own code
+--     only, a point { map, x, y, f } (0-100).
+--     press: the step's button, Square in the Errands tab while it is chosen
+--     (ErrandsTab.lua); it stays until the errand completes. plan and step: a
+--     plan's errands show in step order, before the rest, as one plan.
+--     after: the plan this one waits on (any of its steps may say so); plans show
+--     in that order, each after the plans it waits on, else in the order made.
+--     needs: an errand id, or a list of them, that must be done before this one
+--     (a quest accepted before it is completed): Route keeps each step after them.
+--   WC.Errands.Get(id) -> the errand with that id, done or not | nil
+--   WC.Errands.Plan(name) -> all its errands, done ones too, in step order
+--   WC.Errands.Where(errand) -> { map, x, y, f, name } | nil: the spot the route picked
+--     (`e.at`), else the nearest of its spots (nil: none found yet)
+--   WC.Errands.Spots(errand) -> every spot it can be done at
+--   WC.Errands.Aim(errand) -> true | nil: the arrow on it; a plan's step makes the
+--     arrow follow the plan, on to its next open step as each one completes
+--   WC.Errands.Route(plan) -> true | nil, why: a plan's stops ordered fastest by
+--     Polestar's travel times, each after what it needs, again after each step (Route.lua)
 --   WC.Errands.Remove(idOrText) -> true | nil, why
---   WC.Errands.Edit(idOrText, { text=, note=, place= }) -> true | nil, why  (done stays)
+--   WC.Errands.Edit(idOrText, { text=, note=, place=, due= }) -> true | nil, why  (done stays)
 --   WC.Errands.List() -> open errands, newest first
 -- done kinds (all given must hold; momentary ones count once seen):
 --   have  = { item = id, count = n }          that many in the bags
+--   have  = { items = { id, ... } }           one of each in the bags (not the bank: carried)
+--   bought = { item = id, count = n }         that many bought at the auction house since it was added
+--                                             (our AH_BOUGHT: done before the mail comes)
+--   bought = { items = { id, ... } }          one of each bought since it was added, or held (WCAHBuyEach's list)
 --   visit = { npc = id, kind = "merchant"|"trainer"|"gossip"|"bank"|"any" }  window opened with that NPC
---   reach = { zone = "name" } | { map, x, y, r = yards }  zone, subzone, or within r of a point
+--   reach = { zone = uiMapID } | { map, x, y, r = yards }  on that map or one inside it, or within r of a point
 --   quest = { id = n, state = "accepted"|"complete"|"turnedin" }
 --   level = n                                  character level reached
 --   skill = { name = "Skinning", rank = n }    profession or secondary skill rank reached (1: learned)
--- Display only, nothing secure, nothing pressed: a tracker in a fixed place
--- under the board, and the Errands tab in the Companion window.
+--   known = { spell = id }                    that spell or recipe known (a pattern learned: the item is gone)
+--   scanned = { house = "Horde"|"Alliance"|"Neutral", after = time() }  a replicate scan of that house
+--                                             saved after that time, by any character (WowCompanion_Market's scans)
+--   currency = { id = currencyID, count = n }  that much held (Merchant's Favor, 3402, after a hand-in)
+-- This file is the list and its conditions. What shows it: ErrandsTracker.lua
+-- (under the board), ErrandsTab.lua (the tab, and the press).
 WC.Errands = WC.Errands or {}
 local E = WC.Errands
 local GOLD = { 1, 0.82, 0 }
@@ -31,8 +66,28 @@ local function charKey()
 end
 local function store()
 	local k = charKey()
-	WowCompanionErrandsDB[k] = WowCompanionErrandsDB[k] or { items = {}, next = 1 }
+	WowCompanionErrandsDB[k] = WowCompanionErrandsDB[k] or { items = {} }
 	return WowCompanionErrandsDB[k]
+end
+E.Store = store
+-- the account's errands, on every character
+local function account()
+	WowCompanionErrandsDB.account = WowCompanionErrandsDB.account or { items = {} }
+	return WowCompanionErrandsDB.account
+end
+-- this character's errands and the account's, as one list
+local function all()
+	local out = {}
+	for _, list in ipairs({ store().items, account().items }) do
+		for _, e in ipairs(list) do out[#out + 1] = e end
+	end
+	return out
+end
+-- the next id, one count for the account
+local function nextId()
+	local db = WowCompanionErrandsDB
+	db.next = (db.next or 1) + 1
+	return db.next - 1
 end
 
 -- the game's answers ---------------------------------------------------------
@@ -69,31 +124,46 @@ local function questState(id)
 	end
 end
 local ORDER = { accepted = 1, complete = 2, turnedin = 3 }
--- yards from the player to a map point, or nil off its continent
-local function yardsTo(map, x, y)
-	local pn, pw, _, inst = UnitPosition("player")
-	if not pn then return nil end
-	local ok, cont, world = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(x / 100, y / 100))
-	if not (ok and world) or (cont and inst and cont ~= inst) then return nil end
-	local n, w = world:GetXY()
-	local dn, dw = n - pn, w - pw
-	return math.sqrt(dn * dn + dw * dw)
+local function yardsBetween(c1, a1, b1, c2, a2, b2)
+	if not (c1 and c2 and c1 == c2) then return nil end
+	local da, db = a1 - a2, b1 - b2
+	return math.sqrt(da * da + db * db)
 end
+-- yards from the player to a map point { map, x, y, f }, or nil off its continent
+local function yardsTo(p)
+	local nav = WC.Use("nav")
+	local hc, ha, hb = nav.here()
+	local c, a, b = nav.world(p.map, p.x, p.y, p.f)
+	return yardsBetween(hc, ha, hb, c, a, b)
+end
+-- the player is on that map, or on one inside it
 local function inZone(zone)
-	zone = zone:lower()
-	for _, z in ipairs({ GetRealZoneText(), GetZoneText(), GetSubZoneText(), GetMinimapZoneText() }) do
-		if z and z:lower() == zone then return true end
+	local map = C_Map.GetBestMapForUnit("player")
+	while map and map ~= 0 do
+		if map == zone then return true end
+		local info = C_Map.GetMapInfo(map)
+		map = info and info.parentMapID
 	end
+	return false
+end
+local function zoneName(zone)
+	local info = C_Map.GetMapInfo(zone)
+	return info and info.name or ("map " .. zone)
 end
 
 -- whether one condition holds now (momentary ones remember being seen)
 local function holds(kind, c)
-	if kind == "have" then return (C_Item.GetItemCount(c.item, true) or 0) >= (c.count or 1) end
+	if kind == "have" and c.items then return E.HaveOf(c) == #c.items end
+	if kind == "have" then return (C_Item.GetItemCount(c.item) or 0) >= (c.count or 1) end
+	if kind == "bought" then
+		if c.items then return E.BoughtOf(c) == #c.items end
+		return (c.got or 0) >= c.count
+	end
 	if kind == "visit" then return c.seen == true end
 	if kind == "reach" then
 		if c.seen then return true end
 		if c.zone then return inZone(c.zone) end
-		local d = yardsTo(c.map, c.x, c.y)
+		local d = yardsTo(c)
 		return d ~= nil and d <= (c.r or 30)
 	end
 	if kind == "quest" then
@@ -102,6 +172,15 @@ local function holds(kind, c)
 	end
 	if kind == "level" then return UnitLevel("player") >= c end
 	if kind == "skill" then return (skillRank(c.name) or 0) >= c.rank end
+	if kind == "known" then return C_SpellBook.IsSpellKnown(c.spell, Enum.SpellBookSpellBank.Player) end
+	if kind == "currency" then
+		local ci = C_CurrencyInfo.GetCurrencyInfo(c.id)
+		return ci ~= nil and (ci.quantity or 0) >= c.count
+	end
+	if kind == "scanned" then
+		local s = WC.Market and WC.Market.Latest(c.house)
+		return s ~= nil and s.taken > (c.after or 0)
+	end
 	return false
 end
 local function allHold(done)
@@ -112,29 +191,44 @@ local function allHold(done)
 end
 
 -- validating a `done` -----------------------------------------------------------
-local KINDS = { have = true, visit = true, reach = true, quest = true, level = true, skill = true }
+local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true, known = true, scanned = true, currency = true }
 local VISITS = { merchant = true, trainer = true, gossip = true, bank = true, any = true }
 local function num(v) return type(v) == "number" and v == v end
 local function checkDone(done)
 	if type(done) ~= "table" or next(done) == nil then
-		return "no done condition: say what the game will report when it is finished (have, visit, reach, quest, level, skill)"
+		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill, known, scanned, currency)"
 	end
 	for kind, c in pairs(done) do
 		if not KINDS[kind] then return "unknown done kind " .. tostring(kind) end
-		if kind == "have" then
-			if type(c) ~= "table" or not num(c.item) then return "have needs { item = id, count = n }" end
+		if kind == "have" and type(c) == "table" and c.items then
+			if type(c.items) ~= "table" or #c.items == 0 then return "have needs { items = { id, ... } }" end
+			for _, id in ipairs(c.items) do
+				if not (num(id) and C_Item.GetItemInfoInstant(id)) then return "have: no item " .. tostring(id) end
+			end
+		elseif kind == "have" then
+			if type(c) ~= "table" or not num(c.item) then return "have needs { item = id, count = n } or { items = { id, ... } }" end
 			c.count = c.count or 1
 			if not (num(c.count) and c.count >= 1) then return "have: count must be 1 or more" end
 			if not C_Item.GetItemInfoInstant(c.item) then return "have: no item " .. c.item end
+		elseif kind == "bought" and type(c) == "table" and c.items then
+			if type(c.items) ~= "table" or #c.items == 0 then return "bought needs { items = { id, ... } }" end
+			for _, id in ipairs(c.items) do
+				if not (num(id) and C_Item.GetItemInfoInstant(id)) then return "bought: no item " .. tostring(id) end
+			end
+			c.got = {}
+		elseif kind == "bought" then
+			if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return "bought needs { item = id, count = n } or { items = { id, ... } }" end
+			if not C_Item.GetItemInfoInstant(c.item) then return "bought: no item " .. c.item end
+			c.got = 0
 		elseif kind == "visit" then
 			if type(c) ~= "table" or not num(c.npc) then return "visit needs { npc = id, kind = ... }" end
 			c.kind = c.kind or "any"
 			if not VISITS[c.kind] then return "visit: kind is merchant, trainer, gossip, bank or any" end
 			c.seen = nil
 		elseif kind == "reach" then
-			if type(c) ~= "table" then return "reach needs { zone = name } or { map, x, y, r }" end
+			if type(c) ~= "table" then return "reach needs { zone = uiMapID } or { map, x, y, r }" end
 			if c.zone then
-				if type(c.zone) ~= "string" or c.zone == "" then return "reach: zone must be a name" end
+				if not (num(c.zone) and C_Map.GetMapInfo(c.zone)) then return "reach: zone must be a uiMapID" end
 			else
 				if not (num(c.map) and num(c.x) and num(c.y) and c.x >= 0 and c.x <= 100 and c.y >= 0 and c.y <= 100) then
 					return "reach: map, x and y (0-100) needed"
@@ -152,21 +246,99 @@ local function checkDone(done)
 		elseif kind == "skill" then
 			if type(c) ~= "table" or type(c.name) ~= "string" or not num(c.rank) then return "skill needs { name, rank }" end
 			if not isProfession(c.name) then return "skill: " .. c.name .. " is not a profession" end
+		elseif kind == "known" then
+			if type(c) ~= "table" or not num(c.spell) or not C_Spell.GetSpellInfo(c.spell) then return "known needs { spell = id }" end
+		elseif kind == "currency" then
+			if type(c) ~= "table" or not num(c.id) or not num(c.count) or not C_CurrencyInfo.GetCurrencyInfo(c.id) then
+				return "currency needs { id = currencyID, count = n }"
+			end
+		elseif kind == "scanned" then
+			if type(c) ~= "table" or type(c.house) ~= "string" then return "scanned needs { house = \"Horde\"|\"Alliance\"|\"Neutral\", after = time() }" end
+			c.after = c.after or time()
 		end
 	end
 	if allHold(done) then return "already done now: it would vanish at once" end
 end
 
--- distance, travel time and "on your route": decoration
--- to decide by. Straight-line yards always (nav.world/here, our own fallback);
--- travel time from Polestar's public estimate; the route flag from the guide's next
+-- where each errand can be done: a point is itself; an NPC or object at any of
+-- its spawns; an item sold (`sells`) at any spawn of any seller of the player's
+-- faction or neutral (Polestar's Codex and every vendor the player opened); a
+-- nearest service the nearest one. The route picks among them (`e.at`, Route.lua);
+-- until it has, an errand is at the nearest, looked up as the player moves (at
+-- login, on entering a zone, while not found yet)
+local found = {} -- errand id -> the nearest of its spots now
+local function liveSpot(s, name)
+	local p = { map = s.map, x = s.x, y = s.y, f = s.f, name = name }
+	-- in the live map's frame where it can be, which the travel times take
+	local nav = p.f and WC.Use("nav")
+	if nav and nav.live then
+		local x, y = nav.live(p.map, p.x, p.y, p.f)
+		if x and y then p.x, p.y, p.f = x, y, nil end
+	end
+	return p
+end
+local function spawnsOf(kind, id, out)
+	local src = WC.Use("itemSource")
+	local rec = src and src[kind] and src[kind](id)
+	for _, s in ipairs(rec and rec.spawns or {}) do out[#out + 1] = liveSpot(s, rec.name) end
+	return rec
+end
+-- every npc that sells the item, from the Codex and the vendors the player opened
+-- (Sellers.lua), that the player's faction may buy from
+local function sellers(item)
+	local src, ids, out = WC.Use("itemSource"), {}, {}
+	for _, s in ipairs(src and src.sources and src.sources(item) or {}) do
+		if s.type == "vendor" and s.npc then ids[s.npc] = true end
+	end
+	for npc, items in pairs(E.Sells()) do
+		if items[item] then ids[npc] = true end
+	end
+	local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
+	for npc in pairs(ids) do
+		local rec = src and src.npc and src.npc(npc)
+		if rec and (rec.faction == nil or rec.faction:find(mine)) then out[#out + 1] = npc end
+	end
+	table.sort(out)
+	return out
+end
+-- -> every spot the errand can be done at: { { map, x, y, f, name }, ... }
+function E.Spots(e)
+	local p, out = e.place, {}
+	if not p then return out end
+	if p.npc or p.object then
+		spawnsOf(p.npc and "npc" or "object", p.npc or p.object, out)
+	elseif p.sells then
+		for _, npc in ipairs(sellers(p.sells)) do spawnsOf("npc", npc, out) end
+	elseif p.nearest then
+		local nav = WC.Use("nav")
+		local n = nav and nav.nearest and nav.nearest(p.nearest, p.line)
+		if n then out[1] = n end
+	else
+		out[1] = p
+	end
+	return out
+end
+local function nearestOf(list)
+	local best, bestYards
+	for _, s in ipairs(list) do
+		local y = yardsTo(s)
+		if not best or (y and (not bestYards or y < bestYards)) then best, bestYards = s, y end
+	end
+	return best
+end
+local function resolve(e) found[e.id] = nearestOf(E.Spots(e)) or found[e.id] end
+function E.Where(e)
+	local p = e.place
+	if not p then return nil end
+	if e.at then return e.at end
+	if p.nearest or p.npc or p.object or p.sells then return found[e.id] end
+	return p
+end
+
+-- distance, travel time and "on your route", to decide by: straight-line yards
+-- (nav.world/here), travel time from nav.travel, the route flag from the guide's next
 -- steps' places. Measured every few seconds; never part of the route itself.
 local NEAR_ROUTE = 300 -- yards between an errand and a coming step's goal
-local function yardsBetween(c1, a1, b1, c2, a2, b2)
-	if not (c1 and c2 and c1 == c2) then return nil end
-	local da, db = a1 - a2, b1 - b2
-	return math.sqrt(da * da + db * db)
-end
 local measured = {} -- errand id -> { yards, eta, etaAt, step, stepTitle }
 local function measure(full)
 	local nav = WC.Use("nav")
@@ -182,17 +354,20 @@ local function measure(full)
 		end
 	end
 	for _, e in ipairs(E.List()) do
-		if e.place then
+		if full and e.place and not e.at and not found[e.id] then resolve(e) end
+		local p = E.Where(e)
+		if p then
 			local m = measured[e.id] or {}
+			if m.p ~= p then m = { p = p } end -- another place: its time is asked anew
 			measured[e.id] = m
-			local c, a, b = nav.world(e.place.map, e.place.x, e.place.y, e.place.f)
+			local c, a, b = nav.world(p.map, p.x, p.y, p.f)
 			m.yards = c and yardsBetween(hc, ha, hb, c, a, b) or nil
 			if full then
 				-- Polestar plans the trip in the background and answers "busy" until
 				-- it has: ask again in 3 s while there is no answer, every 20 s after
 				local wait = m.eta and 20 or 3
 				if not InCombatLockdown() and (not m.etaAt or GetTime() - m.etaAt > wait) then
-					m.eta, m.etaAt = nav.eta(e.place.map, e.place.x, e.place.y) or m.eta, GetTime()
+					m.eta, m.etaAt = nav.travel(nil, nil, nil, p.map, p.x, p.y) or m.eta, GetTime()
 				end
 				m.step, m.stepTitle = nil, nil
 				for _, p in ipairs(routePts or {}) do
@@ -205,752 +380,244 @@ local function measure(full)
 		end
 	end
 end
--- colours for the detail line, so it does not read as one grey blob: place soft blue, distance light grey, time soft gold, count white
-local C_PLACE, C_DIST, C_TIME, C_COUNT = "|cff8fc8ff", "|cffd8d8d8", "|cffffd27a", "|cffffffff"
-local function decoration(e)
-	local m = measured[e.id]
-	if not m then return "" end
-	local parts = {}
-	if m.yards then
-		parts[#parts + 1] = C_DIST .. (m.yards >= 1000 and ("%.1f km"):format(m.yards / 1000) or ("%d yd"):format(m.yards)) .. "|r"
-	end
-	if m.eta then parts[#parts + 1] = C_TIME .. ("%d min away"):format(math.max(1, math.floor(m.eta / 60 + 0.5))) .. "|r" end
-	return table.concat(parts, "   ")
-end
 function E.Measured(id) return measured[id] end
+-- the views' words for a place and a time, each its own colour
+E.C_PLACE, E.C_TIME = "|cff8fc8ff", "|cffffd27a"
+function E.YardsText(yards)
+	return yards >= 1000 and ("%.1f km"):format(yards / 1000) or ("%d yd"):format(yards)
+end
+function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(seconds / 60 + 0.5))) end
+E.SkillRank, E.ZoneName = skillRank, zoneName
 
--- display -------------------------------------------------------------------------
-local tracker
-local function trackerFonts()
-	return _G.ObjectiveTrackerHeaderFont and "ObjectiveTrackerHeaderFont" or "GameFontNormal",
-		_G.ObjectiveTrackerLineFont and "ObjectiveTrackerLineFont" or "GameFontHighlightSmall"
-end
--- the board's tallest (Board.lua: 2*10 pad + 20 header + 6 rows * 16) and a gap
-local TRACKER_TOP = -(4 + 136 + 10)
-local function buildTracker()
-	local head, line = trackerFonts()
-	local f = CreateFrame("Frame", "WowCompanionErrands", UIParent)
-	f:SetSize(266, 30)
-	f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, TRACKER_TOP)
-	f:SetFrameStrata("LOW")
-	-- the header as Blizzard's module header is built (Blizzard_ObjectiveTrackerModule.xml):
-	-- a 260x26 strip, the art centred on it, the text 7 in from the left
-	f.headerFrame = CreateFrame("Frame", nil, f)
-	f.headerFrame:SetSize(260, 26)
-	f.headerFrame:SetPoint("TOPLEFT", 6, 0)
-	f.header = f.headerFrame:CreateTexture(nil, "BACKGROUND")
-	f.header:SetAtlas("UI-QuestTracker-Secondary-Objective-Header", true)
-	f.header:SetPoint("CENTER")
-	f.title = f.headerFrame:CreateFontString(nil, "ARTWORK", head)
-	f.title:SetPoint("LEFT", 7, 0)
-	f.title:SetText("Errands")
-	f.lineFont = line
-	-- a soft dark backing that fades out to the right, so the lines read on
-	-- bright ground (grey on sand is unreadable)
-	f.back = f:CreateTexture(nil, "BACKGROUND", nil, -1)
-	f.back:SetTexture("Interface/Tooltips/UI-Tooltip-Background")
-	f.back:SetPoint("TOP", 0, -22)
-	f.back:SetPoint("LEFT", UIParent, "LEFT", 0, 0)
-	f.back:SetPoint("BOTTOMRIGHT", 20, -2)
-	if f.back.SetGradient and CreateColor then
-		f.back:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, 0.6), CreateColor(0, 0, 0, 0))
-	else
-		f.back:SetVertexColor(0, 0, 0, 0.45)
-	end
-	f.lines = {}
-	f:Hide()
-	return f
-end
--- what is left, for a line: "3/20" for an item count, else the place
-local function progress(e)
-	local out = {}
-	local h = e.done.have
-	if h and h.count > 1 then
-		out[#out + 1] = C_COUNT .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r"
-	end
-	if e.place then
-		local info = C_Map.GetMapInfo(e.place.map)
-		out[#out + 1] = C_PLACE .. ("%s%d, %d"):format(info and (info.name .. " ") or "", math.floor(e.place.x + 0.5), math.floor(e.place.y + 0.5)) .. "|r"
-	end
-	return table.concat(out, "   ")
-end
-local function here(e)
-	if not e.place then return false end
-	local info = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-	return info == e.place.map
-end
+-- a plan's errands first, in step order; plans each after the plans they wait on
+-- (`after`), else in the order their first errand was made (ids, since plans added
+-- in one second tie on time); then the rest newest first
 function E.List()
-	local out = {}
-	for _, e in ipairs(store().items) do
-		if not e.doneAt then out[#out + 1] = e end
-	end
-	table.sort(out, function(a, b) return a.added > b.added end)
-	return out
-end
--- The tracker as Blizzard's objective tracker lays out a quest: an icon, the title in the tracker's
--- title colour, then short indented "- " lines in its objective grey, one fact
--- each and never wrapped: what is left, where and how far, the route flag.
-local T_TITLE, T_OBJ = { 1, 0.82, 0 }, { 0.8, 0.8, 0.8 }
--- what is left, without repeating the title: "Skinning 125" shows "- 99/125",
--- not "- Skinning 99/125"; a single item named in the title shows nothing
--- what is left, always saying of what ("3/20 Wrathtail Head"), as a quest does
-local function objectiveLine(e)
-	local d = e.done
-	if d.have then
-		-- one of a thing is the title itself; "0/1 Half Pendant of..." only repeated and wrapped
-		if d.have.count <= 1 then return "" end
-		local name = C_Item.GetItemNameByID(d.have.item) or "item"
-		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item, true) or 0, d.have.count), d.have.count, name)
-	end
-	if d.level then return ("Level %d/%d"):format(UnitLevel("player"), d.level) end
-	if d.skill then return ("%s %d/%d"):format(d.skill.name, skillRank(d.skill.name) or 0, d.skill.rank) end
-	if d.quest then return ("Quest %d: %s"):format(d.quest.id, d.quest.state) end
-	if d.reach then return d.reach.zone and ("Reach " .. d.reach.zone) or "Reach the spot" end
-	if d.visit then return "Talk to them" end
-	return ""
-end
--- the facts about getting there, as categories (not a list item, no commas):
--- one row of fixed columns under the objective, each a small flat glyph of Blizzard's own and its value in its colour, so the same
--- fact sits in the same place in every errand. Glyphs are separate textures
--- centred on the text, not inline markup (which sat off the baseline).
-local FACT_GLYPHS = {
-	where = "Waypoint-MapPin-Untracked", -- the title pin's quiet twin: same family, full size (the minimap one drew half as big as the clock)
-	time = "auctionhouse-icon-clock",
-	route = "QuestNormal",
-}
-local FACT_KEYS = { "where", "time", "route" }
--- the arrow: the minimap's own player arrow (Interface/Minimap/MinimapArrow)
-local ARROW, ARROW_SIZE, ARROW_TURN = "Interface/Minimap/MinimapArrow", 20, 0
--- the tracker's measures, Blizzard's own (Blizzard_ObjectiveTracker: module header
--- 26 tall, text at 7; blocks at x=20 from the module, 10 below the header; lines 4
--- apart, blocks 10 after; the POI hangs left of the title)
-local MX = 6                          -- module origin; room for the hanging icon
-local T, RIGHT = MX + 20, MX + 260    -- title edge; module width
-local LINE_SPACING, BLOCK_SPACING, FIRST_BLOCK = 4, 10, 26 + 10
-local GLYPH, GLYPH_GAP, FACT_GAP = 14, 3, 12
-local FACT_COL = { time = 52, route = 120 } -- glyph lefts, from the value column
-local function facts(e)
-	if not e.place then return nil end
-	local m = measured[e.id]
-	local out = {}
-	if m and m.yards then
-		out.where = C_PLACE .. (m.yards >= 1000 and ("%.1f km"):format(m.yards / 1000) or ("%d yd"):format(m.yards)) .. "|r"
-	else
-		local info = C_Map.GetMapInfo(e.place.map)
-		out.where = C_PLACE .. (info and info.name or "") .. "|r"
-	end
-	if m and m.eta then out.time = C_TIME .. ("%d min"):format(math.max(1, math.floor(m.eta / 60 + 0.5))) .. "|r" end
-	if m and m.step then out.route = ("|cff6ee06eStep %d|r"):format(m.step) end
-	return out
-end
-local glyphOk = {}
-local function hasAtlas(name)
-	if glyphOk[name] == nil then
-		glyphOk[name] = (C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name)) and true or false
-	end
-	return glyphOk[name]
-end
-local ICON
-local function trackerIcon()
-	if ICON == nil then
-		ICON = false
-		for _, name in ipairs({ "Waypoint-MapPin-Tracked", "QuestNormal" }) do
-			if C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) then ICON = name break end
+	local out, planAt, waits = {}, {}, {}
+	for _, e in ipairs(all()) do
+		if e.plan and e.after then waits[e.plan] = e.after end
+		if not e.doneAt then
+			out[#out + 1] = e
+			if e.plan then planAt[e.plan] = math.min(planAt[e.plan] or e.id, e.id) end
 		end
 	end
-	return ICON
-end
-local function drawTracker()
-	tracker = tracker or buildTracker()
-	local list = E.List()
-	-- this zone's first, then newest
-	table.sort(list, function(a, b)
-		local ha, hb = here(a), here(b)
-		if ha ~= hb then return ha end
+	-- a plan's place: after everything it waits on that is still open
+	local rank = {}
+	local function placeOf(plan, seen)
+		if rank[plan] then return rank[plan] end
+		local r, before = planAt[plan] or 0, waits[plan]
+		if before and planAt[before] and not seen[before] then
+			seen[before] = true
+			r = math.max(r, placeOf(before, seen) + 0.5)
+		end
+		rank[plan] = r
+		return r
+	end
+	for plan in pairs(planAt) do placeOf(plan, { [plan] = true }) end
+	for plan, r in pairs(rank) do planAt[plan] = r end
+	table.sort(out, function(a, b)
+		if (a.plan ~= nil) ~= (b.plan ~= nil) then return a.plan ~= nil end
+		if a.plan and b.plan then
+			if a.plan ~= b.plan then return planAt[a.plan] < planAt[b.plan] end
+			return (a.step or 0) < (b.step or 0)
+		end
 		return a.added > b.added
 	end)
-	tracker.blocks = tracker.blocks or {}
-	for _, l in ipairs(tracker.lines) do l:Hide() end
-	for _, bk in ipairs(tracker.blocks) do bk.icon:Hide() bk.title:Hide() bk.dash:Hide() for _, o in ipairs(bk.objs) do o:Hide() end for _, c in pairs(bk.cells) do c.glyph:Hide() c.text:Hide() end end
-	if #list == 0 then tracker:Hide() return end
-	local function fs(color)
-		local f = tracker:CreateFontString(nil, "OVERLAY", tracker.lineFont)
-		f:SetJustifyH("LEFT")
-		f:SetWordWrap(false)
-		f:SetWidth(232)
-		f:SetShadowColor(0, 0, 0, 1)
-		f:SetShadowOffset(1, -1)
-		f:SetTextColor(color[1], color[2], color[3])
-		return f
+	return out
+end
+function E.Plan(name)
+	local steps = {}
+	for _, e in ipairs(all()) do
+		if e.plan == name then steps[#steps + 1] = e end
 	end
-	local y = -FIRST_BLOCK
-	for i, e in ipairs(list) do
-		if i > 6 then break end
-		local bk = tracker.blocks[i]
-		if not bk then
-			bk = { icon = tracker:CreateTexture(nil, "ARTWORK"), title = fs(T_TITLE), dash = fs(T_OBJ), objs = {}, cells = {} }
-			bk.icon:SetSize(18, 18)
-			bk.dash:SetWidth(0)
-			bk.dash:SetText(QUEST_DASH or "- ")
-			tracker.blocks[i] = bk
-		end
-		bk.eid = e.id
-		local title = bk.title
-		title:SetWidth(RIGHT - T) title:SetWordWrap(true) title:SetMaxLines(2)
-		title:SetText(e.text)
-		title:ClearAllPoints()
-		title:SetPoint("TOPLEFT", tracker, "TOPLEFT", T, y)
-		title:Show()
-		local icon = trackerIcon()
-		if icon then
-			bk.icon:SetAtlas(icon)
-			bk.icon:ClearAllPoints()
-			-- Blizzard's POI: a 20x20 TOPRIGHT at (-7,+5) of the title = centre (-17,-5)
-			bk.icon:SetPoint("CENTER", title, "TOPLEFT", -17, -5)
-			bk.icon:Show()
-		end
-		y = y - title:GetStringHeight()
-		local V = T + bk.dash:GetStringWidth() -- every value's left edge
-		local lines = false
-		-- the objective: the dash its own string at the title's edge, as Blizzard's
-		-- line template has it, so a wrapped objective hangs under its text
-		local text = objectiveLine(e)
-		if text ~= "" then
-			local o = bk.objs[1]
-			if not o then o = fs(T_OBJ) bk.objs[1] = o end
-			y = y - LINE_SPACING
-			o:SetWidth(RIGHT - V) o:SetWordWrap(true) o:SetMaxLines(2)
-			o:SetText(text)
-			o:ClearAllPoints()
-			o:SetPoint("TOPLEFT", tracker, "TOPLEFT", V, y)
-			o:Show()
-			bk.dash:ClearAllPoints()
-			bk.dash:SetPoint("TOPLEFT", tracker, "TOPLEFT", T, y + 1)
-			bk.dash:Show()
-			y = y - o:GetStringHeight()
-			lines = true
-		end
-		-- the travel facts: the first glyph takes the dash's place, as Blizzard's
-		-- check does; the rest keep their columns unless a long value pushes them on
-		local fx = facts(e)
-		if fx then
-			y = y - LINE_SPACING
-			local rowH, cursor = 0, 0
-			for _, key in ipairs(FACT_KEYS) do
-				if fx[key] then
-					local c = bk.cells[key]
-					if not c then
-						c = { glyph = tracker:CreateTexture(nil, "ARTWORK"), text = fs(T_OBJ) }
-						c.glyph:SetSize(GLYPH, GLYPH)
-						c.glyph:SetAlpha(0.9)
-						c.text:SetWidth(0)
-						bk.cells[key] = c
-					end
-					local tx = key == "where" and V
-						or math.max(V + FACT_COL[key], cursor + FACT_GAP) + GLYPH + GLYPH_GAP
-					c.text:SetText(fx[key])
-					c.yd = nil
-					c.text:ClearAllPoints()
-					c.text:SetPoint("TOPLEFT", tracker, "TOPLEFT", tx, y)
-					c.text:Show()
-					local live = key == "where" and measured[e.id] and measured[e.id].yards
-					c.live = live
-					if live then
-						-- the live arrow takes the pin's place (sized to the atlas's shape)
-						c.glyph:SetTexture(ARROW)
-						c.glyph:SetTexCoord(0, 1, 0, 1)
-						c.glyph:SetSize(ARROW_SIZE, ARROW_SIZE)
-						-- the distance's blue, so arrow and yards read as one fact
-						c.glyph:SetDesaturated(true)
-						c.glyph:SetVertexColor(0.56, 0.78, 1)
-						c.glyph:ClearAllPoints()
-						c.glyph:SetPoint("CENTER", c.text, "LEFT", -GLYPH_GAP - GLYPH / 2, 0)
-						c.glyph:Show()
-					elseif hasAtlas(FACT_GLYPHS[key]) then
-						c.glyph:SetSize(GLYPH, GLYPH)
-						c.glyph:SetRotation(0)
-						c.glyph:SetDesaturated(false)
-						c.glyph:SetVertexColor(1, 1, 1)
-						c.glyph:SetAtlas(FACT_GLYPHS[key])
-						c.glyph:ClearAllPoints()
-						c.glyph:SetPoint("RIGHT", c.text, "LEFT", -GLYPH_GAP, 0)
-						c.glyph:Show()
-					end
-					rowH = math.max(rowH, c.text:GetStringHeight())
-					cursor = tx + c.text:GetStringWidth()
-				end
-			end
-			y = y - rowH
-			lines = true
-		end
-		y = y - (lines and LINE_SPACING or 0) - BLOCK_SPACING
+	table.sort(steps, function(a, b) return (a.step or 0) < (b.step or 0) end)
+	return steps
+end
+-- "Step 3 of 11": where an errand stands in its plan
+function E.StepText(e)
+	local all = E.Plan(e.plan)
+	for i, x in ipairs(all) do
+		if x == e then return ("Step %d of %d"):format(i, #all) end
 	end
-	tracker:SetHeight(-y)
-	tracker:Show()
 end
 local function drawPins()
 	local pins = WC.Use("pins")
 	if not pins then return end
 	local points = {}
 	for _, e in ipairs(E.List()) do
-		if e.place and e.pinned ~= false then
-			points[#points + 1] = { map = e.place.map, x = e.place.x, y = e.place.y, f = e.place.f, label = e.text, color = GOLD }
+		local p = E.Where(e)
+		if p and e.pinned ~= false then
+			points[#points + 1] = { map = p.map, x = p.x, y = p.y, f = p.f, label = e.text, color = GOLD }
 		end
 	end
 	pins.set("errands", points)
 end
 
--- the Errands tab (Window.lua makes the page and calls this)
-local page
--- where the item comes from, in words, not "object 100%; object 100%"
-local SOURCE_WORDS = { vendor = "Sold by", drop = "Drops from", object = "Found in a container",
-	quest = "Quest reward", gift = "Given by", craft = "Crafted", rep = "Reputation vendor",
-	pvp = "PvP vendor", container = "Inside another item", world = "World drop" }
-local function sourcesOf(e)
-	if not e.item then return nil end
-	local src = WC.Use("itemSource")
-	local ok, list = pcall(function() return src and src.sources(e.item) end)
-	if not (ok and type(list) == "table" and #list > 0) then return nil end
-	local parts, seen = {}, {}
-	for _, s in ipairs(list) do
-		if #parts >= 2 then break end
-		if type(s) == "table" then
-			local who = s.npc and src.npcName and src.npcName(s.npc)
-			local what = SOURCE_WORDS[s.type] or tostring(s.type or "?")
-			if who then what = what .. " " .. who end
-			if s.chance and s.chance < 100 then what = ("%s (%.0f%%)"):format(what, s.chance) end
-			if not seen[what] then seen[what] = true parts[#parts + 1] = what end
-		end
-	end
-	return table.concat(parts, "; ")
+-- what shows the list adds its draw here
+E.Views = {}
+function E.Redraw()
+	for _, view in ipairs(E.Views) do WC.Safely("an errands view", view) end
 end
-local function valueOf(e)
-	if not e.item then return nil end
-	local price = WC.Use("price")
-	local ok, v = pcall(function() return price and price.auction(e.item) end)
-	if ok and type(v) == "number" and v > 0 then return GetMoneyString(v) end
+-- the tracker hidden or shown again, per character, through reloads
+function E.SetTracker(shown)
+	store().trackerHidden = not shown or nil
+	E.Redraw()
 end
-local function describeDone(done)
-	local parts = {}
-	if done.have then parts[#parts + 1] = ("%d x %s in your bags"):format(done.have.count,
-		C_Item.GetItemNameByID(done.have.item) or ("item " .. done.have.item)) end
-	if done.visit then parts[#parts + 1] = ("open %s with NPC %d"):format(done.visit.kind == "any" and "any window" or done.visit.kind, done.visit.npc) end
-	if done.reach then parts[#parts + 1] = done.reach.zone and ("reach " .. done.reach.zone)
-		or ("reach %.0f, %.0f"):format(done.reach.x, done.reach.y) end
-	if done.quest then parts[#parts + 1] = ("quest %d %s"):format(done.quest.id, done.quest.state) end
-	if done.level then parts[#parts + 1] = "level " .. done.level end
-	if done.skill then parts[#parts + 1] = ("%s %d"):format(done.skill.name, done.skill.rank) end
-	return table.concat(parts, ", ")
-end
--- The Errands tab, made of our other pages' parts (WC.Style), so it changes
--- with them: the list in a well of dark stone down the left, as Settings' and
--- Status's names are, its rows a list's items (WC.Style.List: the name over
--- its distance) under a heading, scrolled with the chat's bar (WC.ScrollBar);
--- the chosen errand's details on the light stone beside it, the thick vine
--- down the seam, headings as Settings' sections, the facts on the dark stone
--- as Status's rows, between two of the chat's vines grown out of the spine
--- (plain joints: the scroll bar stands close on the spine's other side), and
--- our buttons (WC.Style.Button) along its foot. The details follow the
--- cursor; every colour names a kind of fact. Nothing secure: works in combat.
-local S = WC.Style
-local C_WHITE, C_GREY, C_GREEN = "|cffffffff", S.GREY, S.GOOD
--- the list well's right edge from the page's left; its heading's band
-local LIST, HEAD = 214, 30
--- the details' left edge from the spine's middle
-local INDENT = 12 + S.SEAM / 2
-local list, content, detail, items, selectedId = nil, nil, nil, nil, nil
-local function atlasOK(name) return C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(name) ~= nil end
-local function font(parent, object, colour)
-	local fs = parent:CreateFontString(nil, "OVERLAY", object)
-	fs:SetJustifyH("LEFT")
-	fs:SetJustifyV("TOP")
-	if colour then fs:SetTextColor(unpack(colour)) end
-	return fs
-end
--- a section's vine across the details, grown out of the spine through a plain
--- joint; in the seam's frame, over the spine, so the joint lies on it
-local function joinedDivider(seam)
-	local f = CreateFrame("Frame", nil, seam)
-	f:SetHeight(16)
-	f:SetFrameLevel(seam:GetFrameLevel() + 1)
-	S.VineLine(f, "", false, false, true)
-	S.VineJoin(f, "Thick", "TRightFromMediumPlain", "LEFT")
-	return f
-end
-local function distText(m)
-	local parts = {}
-	if m and m.yards then parts[#parts + 1] = m.yards >= 1000 and ("%.1f km"):format(m.yards / 1000) or ("%d yd"):format(m.yards) end
-	if m and m.eta then parts[#parts + 1] = ("%d min away"):format(math.max(1, math.floor(m.eta / 60 + 0.5))) end
-	return table.concat(parts, ", ")
-end
-local function rowLine2(e)
-	local m = measured[e.id]
-	if m and m.step then return C_GREEN .. ("On route, step %d"):format(m.step) .. "|r" end
-	local d = distText(m)
-	if d ~= "" then return C_PLACE .. d .. "|r" end
-	local h = e.done.have
-	if h and h.count > 1 then return C_WHITE .. ("%d/%d"):format(math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count) .. "|r" end
-	if e.place then
-		local info = C_Map.GetMapInfo(e.place.map)
-		return C_GREY .. (info and info.name or "") .. "|r"
-	end
-	return ""
-end
-local drawPage
-local function choose(id) if selectedId ~= id then selectedId = id drawPage() end end
--- one row per errand: its name, whole, over its detail ("19 min away"),
--- the pin at the detail's end
-local function rowFor(i)
-	local b = items:Row(i)
-	if b.wired then return b end
-	b.wired = true
-	if atlasOK("Waypoint-MapPin-Tracked") then
-		b.pinMark = b.face:CreateTexture(nil, "OVERLAY")
-		b.pinMark:SetAtlas("Waypoint-MapPin-Tracked")
-		b.pinMark:SetSize(14, 14)
-		b.pinMark:SetPoint("TOPRIGHT", b.detail, "TOPRIGHT", 0, 1)
-	end
-	-- the details follow the cursor; A goes on to the first button
-	b:SetScript("OnEnter", function(self) if self.errand then choose(self.errand.id) end end)
-	b:SetScript("OnClick", function(self) if self.errand then choose(self.errand.id) end end)
-	WC.MarkFocusable(b)
-	return b
-end
-local function build(p)
-	local BX, BY, SEAM = S.BLEED_X, S.BLEED_Y, S.SEAM
-	-- the wells, to the page well's floor, and the thick vine down their seam:
-	-- the list's dark well raised, as Settings' is (S.Well), the details' lower,
-	-- taking its shadow down their left edge, under the spine
-	S.PageRock(p)
-	local dark = S.Well(p, "you", S.DEEPER, true)
-	dark:SetPoint("TOPLEFT", -BX, BY)
-	dark:SetPoint("BOTTOMRIGHT", p, "BOTTOMLEFT", LIST, -BY)
-	local light = S.Well(p, "claude", nil, false, { "Top" })
-	light:SetPoint("TOPLEFT", LIST + SEAM, BY)
-	light:SetPoint("BOTTOMRIGHT", BX, -BY)
-	p.raised = dark
-	local cast = CreateFrame("Frame", nil, p)
-	cast:SetAllPoints()
-	S.CastOn(cast, light, "LEFT")
-	local seam = CreateFrame("Frame", nil, p)
-	seam:SetAllPoints()
-	S.OverShade(p, { cast, seam, S.SpineCovers(seam, S.Spine(seam, p, LIST + SEAM / 2)) })
-
-	-- the list: its heading, then the rows and what is done, scrolling under it
-	list = CreateFrame("Frame", nil, p)
-	list:SetPoint("TOPLEFT", -BX, 0)
-	list:SetPoint("BOTTOMRIGHT", p, "BOTTOMLEFT", LIST, -BY)
-	list.header = S.Heading(list)
-	list.header:SetPoint("TOP", list, "TOP", 0, -4)
-	-- the rows in a cut in the raised panel: a sunk well of the dark stone in
-	-- the bark rim, the scroll inside it and the bar beside it on the panel
-	local BAR = 6 + WC.ScrollBar.ROOM
-	local L, TOP, R, B = 10, -HEAD + 2, BAR - 2, 10 -- the cut's sides in from the list's
-	local stone = S.Well(list, "you", 0.45, false)
-	stone:SetPoint("TOPLEFT", list, "TOPLEFT", L, TOP)
-	stone:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -R, B)
-	local rim = CreateFrame("Frame", nil, list)
-	rim:SetAllPoints()
-	rim:SetFrameLevel(list:GetFrameLevel() + 6)
-	-- the ring lies from 4 in the nine-slice's box: set out round the cut
-	S.BarkRim(rim, L - 3, -TOP - 3, R - 3, B - 3)
-	local scroll = CreateFrame("ScrollFrame", nil, list)
-	scroll:SetPoint("TOPLEFT", L, TOP)
-	scroll:SetPoint("BOTTOMRIGHT", -R, B)
-	content = CreateFrame("Frame", nil, scroll)
-	content:SetSize(1, 1)
-	scroll:SetScrollChild(content)
-	-- the rows' heights follow their words' wrapping, so the width first
-	scroll:SetScript("OnSizeChanged", function(_, w) content:SetWidth(w) drawPage() end)
-	items = S.List(content)
-	scroll:EnableMouseWheel(true)
-	scroll:SetScript("OnMouseWheel", function(self, delta)
-		local most = math.max(0, content:GetHeight() - self:GetHeight())
-		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
-	end)
-	-- the bar beside the cut, clear of the spine's bark; its column runs 9
-	-- under its frame's top and 12 over its foot
-	local barWell = CreateFrame("Frame", nil, list)
-	barWell:SetPoint("TOPRIGHT", -6, TOP + 7)
-	barWell:SetPoint("BOTTOMRIGHT", -6, B - 10)
-	barWell:SetWidth(40)
-	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, list:GetFrameLevel())))
-
-	-- the chosen errand, on the light stone
-	detail = CreateFrame("Frame", nil, p)
-	detail:SetPoint("TOPLEFT", LIST + SEAM + 12, 0)
-	detail:SetPoint("BOTTOMRIGHT")
-	detail.added = font(detail, "GameFontHighlightSmall", S.DIM)
-	detail.added:SetPoint("TOPRIGHT", 0, -7)
-	detail.added:SetJustifyH("RIGHT")
-	detail.title = font(detail, "GameFontNormalLarge", S.NAME_LIT)
-	detail.title:SetPoint("TOPLEFT", 0, -4)
-	detail.title:SetPoint("RIGHT", detail.added, "LEFT", -8, 0)
-	detail.title:SetMaxLines(2)
-	-- sections the way the quest log has them: a heading, then its text
-	detail.whenLabel = S.Heading(detail)
-	detail.whenLabel:SetText("Objective")
-	detail.when = font(detail, "GameFontHighlight")
-	detail.noteLabel = S.Heading(detail)
-	detail.noteLabel:SetText("Notes")
-	detail.note = font(detail, "GameFontHighlight")
-	detail.note:SetMaxLines(4)
-	detail.note:SetSpacing(2)
-	detail.note:SetTextColor(0.8, 0.8, 0.8)
-	detail.rule = joinedDivider(seam)
-	detail.rule2 = joinedDivider(seam)
-	-- the facts' band, on the dark stone as Status's rows, from vine to vine:
-	-- its edges under their middles, so the vines hide where the stone changes
-	detail.band = p:CreateTexture(nil, "BACKGROUND", nil, 0)
-	S.Stone(detail.band, "you")
-	detail.band:SetPoint("TOPLEFT", detail.rule, "LEFT", S.SEAM / 2, 0)
-	detail.band:SetPoint("BOTTOMRIGHT", detail.rule2, "RIGHT")
-	-- facts: their names right-aligned in one column, in bronze, values in the next
-	detail.facts = {}
-	for i = 1, 6 do
-		local label = font(detail, "GameFontNormal", S.LABEL)
-		label:SetWidth(72)
-		label:SetJustifyH("RIGHT")
-		detail.facts[i] = { label = label, value = font(detail, "GameFontHighlight") }
-	end
-	local last
-	local function button(label, onClick)
-		local b = S.Button(detail)
-		b:SetLabel(label)
-		if last then b:SetPoint("LEFT", last, "RIGHT", 8, 0) else b:SetPoint("BOTTOMLEFT", -2, 0) end
-		last = b
-		b:SetScript("OnClick", function(self) pcall(onClick, self) end)
-		WC.MarkFocusable(b)
-		return b
-	end
-	local function current()
-		for _, e in ipairs(E.List()) do if e.id == selectedId then return e end end
-	end
-	detail.arrow = button("Point arrow", function()
-		local e = current()
-		local nav = e and e.place and WC.Use("nav")
-		if nav and nav.aim(e.place.map, e.place.x, e.place.y, e.text) then
-			WC.Board.toast("|cffffd100Arrow|r  " .. e.text, 0.9, 0.9, 0.9, 4)
-		end
-	end)
-	detail.pin = button("Pin: On", function()
-		local e = current()
-		if not e then return end
-		e.pinned = e.pinned == false and true or false
-		E.Show()
-	end)
-	detail.remove = button("Remove", function(self)
-		local e = current()
-		if not e then return end
-		if detail.confirm == e.id and GetTime() - (detail.confirmAt or 0) < 4 then
-			detail.confirm = nil
-			E.Remove(e.id)
-		else
-			detail.confirm, detail.confirmAt = e.id, GetTime()
-			self:SetLabel(S.BAD .. "Press again|r")
-			C_Timer.After(4, function()
-				if detail.confirm == e.id then detail.confirm = nil self:SetLabel("Remove") end
-			end)
-		end
-	end)
-	detail.empty = font(detail, "GameFontNormalLarge", S.NAME_LIT)
-	detail.empty:SetPoint("CENTER", 0, 20)
-	detail.empty:SetText("No errands")
-	detail.emptyHint = font(detail, "GameFontHighlight", S.DIM)
-	detail.emptyHint:SetWidth(300)
-	detail.emptyHint:SetPoint("CENTER", 0, -14)
-	detail.emptyHint:SetJustifyH("CENTER")
-	detail.emptyHint:SetText("Ask the companion to add one, for example: remind me to get the other half pendant.")
-end
-drawPage = function()
-	if not (page and page:IsVisible()) then return end
-	if not list then build(page) end
-	local open = E.List()
-	list.header:SetText(("Errands  %s%d|r"):format(S.GREY, #open))
-	local found = false
-	for _, e in ipairs(open) do if e.id == selectedId then found = true end end
-	if not found then selectedId = open[1] and open[1].id or nil end
-	-- the rows across the cut, flush with its sides, 2 apart
-	for i, e in ipairs(open) do
-		local b = rowFor(i)
-		b.errand = e
-		b:SetLines(e.text, rowLine2(e))
-		b:SetChosen(e.id == selectedId)
-		if b.pinMark then b.pinMark:SetShown(e.place ~= nil and e.pinned ~= false) end
-	end
-	local y = items:Lay(#open, 0, 2)
-	content:SetHeight(math.max(1, -y))
-	-- the chosen errand
-	local e
-	for _, x in ipairs(open) do if x.id == selectedId then e = x end end
-	local showing = e ~= nil
-	for _, r in ipairs({ detail.title, detail.added, detail.whenLabel, detail.when, detail.note, detail.noteLabel, detail.rule, detail.rule2, detail.band }) do r:SetShown(showing) end
-	for _, f in ipairs(detail.facts) do f.label:Hide() f.value:Hide() end
-	for _, b in ipairs({ detail.arrow, detail.pin, detail.remove }) do b:SetShown(showing) end
-	detail.empty:SetShown(not showing)
-	detail.emptyHint:SetShown(not showing)
-	if not showing then return end
-	detail.title:SetText(e.text)
-	detail.added:SetText("Added " .. date("%b %d", e.added))
-	-- Objective
-	detail.whenLabel:ClearAllPoints()
-	detail.whenLabel:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -12)
-	detail.when:ClearAllPoints()
-	detail.when:SetPoint("TOPLEFT", detail.whenLabel, "BOTTOMLEFT", 10, -5)
-	detail.when:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
-	local h = e.done.have
-	local when = describeDone(e.done)
-	if h then
-		local name = C_Item.GetItemNameByID(h.item) or "the item"
-		when = h.count > 1 and ("Collect %s: %d/%d"):format(name, math.min(C_Item.GetItemCount(h.item, true) or 0, h.count), h.count)
-			or ("Get %s into your bags"):format(name)
-	end
-	detail.when:SetText("- " .. C_WHITE .. when .. "|r")
-	-- a section's vine from the spine's middle to the well's floor
-	local function ruleUnder(r, anchor)
-		r:ClearAllPoints()
-		r:SetPoint("TOP", anchor, "BOTTOM", 0, -4)
-		r:SetPoint("LEFT", detail, "LEFT", -INDENT, 0)
-		r:SetPoint("RIGHT", detail, "RIGHT", S.BLEED_X, 0)
-	end
-	ruleUnder(detail.rule, detail.when)
-	-- facts: one fact per row, the same spacing throughout
-	local facts = {}
-	local m = measured[e.id]
-	if e.place then
-		local info = C_Map.GetMapInfo(e.place.map)
-		facts[#facts + 1] = { "Location", C_WHITE .. (info and info.name or "?") .. "|r  " .. C_GREY .. ("%.1f, %.1f"):format(e.place.x, e.place.y) .. "|r" }
-		local d = distText(m)
-		if d ~= "" then facts[#facts + 1] = { "Travel", C_PLACE .. d .. "|r" } end
-		if m and m.step then
-			facts[#facts + 1] = { "Route", C_GREEN .. ("Near step %d%s"):format(m.step, m.stepTitle and (", " .. m.stepTitle) or "") .. "|r" }
-		end
-	end
-	local src = sourcesOf(e)
-	if src then facts[#facts + 1] = { "Source", C_WHITE .. src .. "|r" } end
-	local worth = valueOf(e)
-	if worth then facts[#facts + 1] = { "Value", worth } end
-	local y2 = -4
-	local last = detail.rule
-	for i, f in ipairs(facts) do
-		local slot = detail.facts[i]
-		if not slot then break end
-		slot.label:SetText(f[1])
-		slot.value:SetText(f[2])
-		slot.label:ClearAllPoints()
-		slot.value:ClearAllPoints()
-		slot.label:SetPoint("TOPLEFT", detail.rule, "BOTTOMLEFT", INDENT, y2 - 1)
-		slot.value:SetPoint("TOPLEFT", detail.rule, "BOTTOMLEFT", INDENT + 84, y2)
-		slot.value:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
-		slot.label:Show()
-		slot.value:Show()
-		y2 = y2 - math.max(slot.value:GetStringHeight(), 14) - 7
-		last = slot.value
-	end
-	-- the facts on their band between two vines; Notes last, under the
-	-- second, or under the first when there are no facts
-	local hasFacts = #facts > 0
-	detail.rule2:SetShown(hasFacts)
-	detail.band:SetShown(hasFacts)
-	detail.rule:SetShown(hasFacts or e.note ~= nil)
-	if hasFacts then ruleUnder(detail.rule2, last) end
-	if e.note then
-		local over = hasFacts and detail.rule2 or detail.rule
-		detail.noteLabel:ClearAllPoints()
-		detail.noteLabel:SetPoint("TOPLEFT", over, "BOTTOMLEFT", INDENT, -4)
-		detail.note:ClearAllPoints()
-		detail.note:SetPoint("TOPLEFT", detail.noteLabel, "BOTTOMLEFT", 10, -5)
-		detail.note:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
-		detail.note:SetText(e.note)
-	else
-		detail.noteLabel:Hide() detail.note:Hide()
-	end
-	local has = e.place ~= nil
-	detail.arrow:SetEnabled(has and WC.Has("nav", "aim") ~= nil)
-	detail.pin:SetEnabled(has)
-	detail.pin:SetLabel(e.pinned == false and "Pin: Off" or "Pin: On")
-	if detail.confirm ~= e.id then detail.remove:SetLabel("Remove") end
-end
--- its tab in the Companion window, added at load: no Errands, no tab
-WC.Companion.AddTab("Errands", function(p)
-	page = p
-	p:HookScript("OnShow", drawPage)
-end)
-
 function E.Show()
-	pcall(drawTracker)
-	pcall(drawPins)
-	pcall(drawPage)
+	WC.Safely("errand pins", drawPins)
+	E.Redraw()
 end
 
 -- the agent's calls ------------------------------------------------------------------
+function E.Get(id)
+	for _, e in ipairs(all()) do if e.id == id then return e end end
+end
+-- the list holding it, its index there, the errand
 local function find(what)
-	for i, e in ipairs(store().items) do
-		if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return i, e end
+	for _, list in ipairs({ store().items, account().items }) do
+		for i, e in ipairs(list) do
+			if e.id == what or (type(what) == "string" and e.text:lower():find(what:lower(), 1, true)) then return list, i, e end
+		end
 	end
+end
+local function checkPress(e)
+	local p = e.press
+	if p ~= nil and (type(p) ~= "table" or type(p.label) ~= "string" or type(p.macro) ~= "string" or p.macro == "") then
+		return "press needs { label = text, macro = macro text }"
+	end
+	if e.plan ~= nil and type(e.plan) ~= "string" then return "plan is its name" end
+	if e.step ~= nil and not num(e.step) then return "step is a number" end
+	if num(e.needs) then e.needs = { e.needs } end
+	for _, id in ipairs(type(e.needs) == "table" and e.needs or {}) do
+		if not E.Get(id) then return "needs: no errand " .. tostring(id) end
+	end
+	if e.needs ~= nil and (type(e.needs) ~= "table" or #e.needs == 0) then return "needs is an errand id or a list of them" end
 end
 local function checkPlace(place)
 	if place == nil then return nil end
+	if type(place) == "table" and place.nearest ~= nil then
+		if type(place.nearest) ~= "string" or (place.line ~= nil and not num(place.line)) then
+			return "place: nearest is a kind (auction, trainer...), line a skill line"
+		end
+		return nil
+	end
+	if type(place) == "table" and place.sells ~= nil then
+		if not num(place.sells) then return "place: sells is an item id" end
+		if #E.Spots({ place = place }) == 0 then return ("place: no seller of item %d known to your faction"):format(place.sells) end
+		return nil
+	end
+	for _, kind in ipairs({ "npc", "object" }) do
+		if type(place) == "table" and place[kind] ~= nil then
+			if not num(place[kind]) then return ("place: %s is its id"):format(kind) end
+			if #E.Spots({ place = place }) == 0 then return ("place: no spawn known for %s %d"):format(kind, place[kind]) end
+			return nil
+		end
+	end
 	if type(place) ~= "table" or not (num(place.map) and num(place.x) and num(place.y)) then
-		return "place needs { map, x, y }"
+		return "place needs { npc = id }, { object = id }, { sells = itemID } or { nearest = kind }"
 	end
 	if not C_Map.GetMapInfo(place.map) then return "place: no map " .. place.map end
 end
+local function checkDue(due)
+	if not due then return nil end -- false clears it (Edit)
+	if type(due) ~= "table" or not (num(due.from) and num(due.to) and due.to > due.from) then
+		return "due needs { from = time(), to = a later time() }"
+	end
+end
 function E.Add(e)
 	if type(e) ~= "table" or type(e.text) ~= "string" or e.text == "" then return nil, "an errand needs text" end
-	local why = checkPlace(e.place) or checkDone(e.done)
+	local why = checkPlace(e.place) or checkPress(e) or checkDue(e.due) or checkDone(e.done)
 	if why then return nil, why end
-	-- a profession not learned yet is learned at its trainer: the nearest one
-	-- is the errand's place unless it was given one
+	-- a profession not learned yet is learned at its trainer, the nearest one,
+	-- unless it was given a place
 	local skill = e.done.skill
-	if not e.place and skill and not skillRank(skill.name) then
-		local nav, line = WC.Use("nav"), professionLine(skill.name)
-		local trainer = nav and nav.nearest and line and nav.nearest("trainer", line)
-		if trainer then
-			e.place = { map = trainer.map, x = trainer.x, y = trainer.y }
-			e.note = e.note or (trainer.name and (trainer.name .. " teaches it."))
-		end
-	end
-	local s = store()
-	local item = { id = s.next, added = time(), text = e.text, note = e.note, place = e.place,
-		item = e.item or (e.done.have and e.done.have.item), done = e.done }
-	s.next = s.next + 1
-	s.items[#s.items + 1] = item
+	local line = skill and not e.place and not skillRank(skill.name) and professionLine(skill.name)
+	if line then e.place = { nearest = "trainer", line = line } end
+	local list = e.everyone and account().items or store().items
+	local item = { id = nextId(), added = time(), text = e.text, note = e.note, place = e.place,
+		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item), done = e.done,
+		press = e.press, plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due,
+		everyone = e.everyone and true or nil }
+	list[#list + 1] = item
+	resolve(item)
 	E.Show()
 	return item.id
 end
 function E.Remove(what)
-	local i = find(what)
-	if not i then return nil, "no errand like " .. tostring(what) end
-	table.remove(store().items, i)
+	local list, i = find(what)
+	if not list then return nil, "no errand like " .. tostring(what) end
+	table.remove(list, i)
 	E.Show()
 	return true
 end
 function E.Edit(what, fields)
-	local _, e = find(what)
+	local _, _, e = find(what)
 	if not e then return nil, "no errand like " .. tostring(what) end
 	if type(fields) ~= "table" then return nil, "nothing to change" end
-	local why = checkPlace(fields.place)
+	local why = checkPlace(fields.place) or checkDue(fields.due)
 	if why then return nil, why end
 	if fields.text then e.text = fields.text end
+	if fields.due ~= nil then e.due = fields.due or nil end
 	if fields.note then e.note = fields.note end
-	if fields.place then e.place = fields.place end
+	if fields.place then
+		e.place, e.at, found[e.id] = fields.place, nil, nil
+		resolve(e)
+	end
 	E.Show()
 	return true
 end
 
+-- the arrow ------------------------------------------------------------------------------
+function E.Aim(e)
+	local nav, p = WC.Use("nav"), E.Where(e)
+	if not (nav and nav.aim and p and nav.aim(p.map, p.x, p.y, e.text)) then return end
+	store().following, store().aimed = e.plan, e.id
+	WC.Say("Arrow: " .. e.text)
+	return true
+end
+-- the followed plan's next open step after the one just done, else its first open one
+local function followOn(after)
+	local first, next
+	for _, e in ipairs(E.Plan(store().following)) do
+		if not e.doneAt and E.Where(e) then
+			first = first or e
+			if not next and (e.step or 0) > after then next = e end
+		end
+	end
+	local e = next or first
+	if e then E.Aim(e) else store().following = nil end
+end
+
 -- completing ---------------------------------------------------------------------------
+local function openStep(plan)
+	for _, e in ipairs(plan and E.Plan(plan) or {}) do
+		if not e.doneAt and E.Where(e) then return true end
+	end
+end
 local function finish(e)
 	e.doneAt = time()
-	WC.Board.toast("|cffffd100Errand done|r  " .. e.text, 0.9, 0.9, 0.9, 6)
+	WC.Say("Errand done: " .. e.text)
 end
 local function sweep()
-	local changed = false
-	for _, e in ipairs(store().items) do
+	local changed, followed, aimedDone = false, nil, false
+	for _, e in ipairs(all()) do
 		if not e.doneAt and allHold(e.done) then
 			finish(e)
 			changed = true
+			aimedDone = aimedDone or e.id == store().aimed
+			if e.plan and e.plan == store().following then followed = math.max(followed or 0, e.step or 0) end
 		end
+	end
+	-- a routed plan is ordered again from here (Route.lua), which aims its first stop
+	if followed then
+		if E.Routed(store().following) then E.Route(store().following, true) else followOn(followed) end
+	end
+	-- the aim outlives arriving (the nav provider), so a done errand with nothing
+	-- after it lets the arrow go back to the guide
+	if aimedDone and not openStep(store().following) then
+		store().aimed = nil
+		local nav = WC.Use("nav")
+		if nav and nav.release then nav.release() end
 	end
 	return changed
 end
@@ -978,6 +645,9 @@ watch:SetScript("OnEvent", function(_, event)
 				if v and id == v.npc and (v.kind == "any" or v.kind == window) then v.seen = true end
 			end
 		end
+		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
+			for _, e in ipairs(E.List()) do resolve(e) end
+		end
 		if event:find("^ZONE_CHANGED") then
 			for _, e in ipairs(E.List()) do
 				local r = e.done.reach
@@ -991,87 +661,101 @@ watch:SetScript("OnEvent", function(_, event)
 	end)
 	if not ok then WC.Errands.lastError = event end
 end)
--- a place to reach: looked at every two seconds, only while one is open
--- the first full measure soon after login, then every 10 s (3 s while a time is owed)
--- the live arrow and yards ("live GPS" beside each distance):
--- 20 times a second while the tracker shows, a few multiplications per errand.
--- UnitPosition and GetWorldPosFromMapPos both give (north, west) yards; facing is
--- 0 at north and grows counter-clockwise, as SetRotation does.
--- Positions come from the nav capability (Polestar's own frames when it is loaded,
--- the same ones its working arrow uses; they honour a place's frame f, which the
--- raw map API ignores, so an arrow from it points wrong).
-local targets = {} -- errand id -> { c, n, w, map, x, y, f }
-local function targetOf(e, nav)
-	local p, t = e.place, targets[e.id]
-	if t and t.map == p.map and t.x == p.x and t.y == p.y and t.f == p.f then return t end
-	t = { map = p.map, x = p.x, y = p.y, f = p.f }
-	local ok, c, n, w = pcall(nav.world, p.map, p.x, p.y, p.f)
-	if ok and c then t.c, t.n, t.w = c, n, w end
-	targets[e.id] = t
-	return t
-end
-local byId = {}
-local function liveTick()
-	if not (tracker and tracker:IsShown() and tracker.blocks) then return end
-	local nav = WC.Use("nav")
-	if not (nav and nav.here and nav.world) then return end
-	local ok, inst, pn, pw = pcall(nav.here)
-	local facing = GetPlayerFacing and GetPlayerFacing()
-	if not (ok and pn) then return end
-	wipe(byId)
-	for _, e in ipairs(E.List()) do byId[e.id] = e end
-	for _, bk in ipairs(tracker.blocks) do
-		local c = bk.cells and bk.cells.where
-		local e = bk.eid and byId[bk.eid]
-		if c and c.live and c.text:IsShown() and e and e.place then
-			local t = targetOf(e, nav)
-			if t.n and t.c == inst then
-				local dn, dw = t.n - pn, t.w - pw
-				if facing then
-					c.rot = math.atan2(dw, dn) - facing
-					c.glyph:SetRotation(c.rot + ARROW_TURN)
-					c.glyph:SetAlpha(0.9)
-				else
-					c.glyph:SetAlpha(0) -- no facing (an instance): no direction to give
-				end
-				local yd = math.floor(math.sqrt(dn * dn + dw * dw) + 0.5)
-				if yd ~= c.yd then
-					c.yd = yd
-					c.text:SetText(C_PLACE .. (yd >= 1000 and ("%.1f km"):format(yd / 1000) or ("%d yd"):format(yd)) .. "|r")
-				end
-			else
-				c.glyph:SetAlpha(0) -- this map has no world position here: no false direction
-			end
-		end
-	end
-end
-local liveAt = 0
-function E.LiveAngle(i) local bk = tracker and tracker.blocks and tracker.blocks[i] local c = bk and bk.cells and bk.cells.where return c and c.rot, bk and bk.eid end
+-- the first full measure soon after login, then every 10 s (3 s while a time is
+-- owed); a place to reach is looked at every two seconds, only while one is open
 local since, measureAt, fullAt = 0, 2, 9
 watch:SetScript("OnUpdate", function(_, dt)
 	measureAt, fullAt = measureAt + dt, fullAt + dt
-	liveAt = liveAt + dt
-	if liveAt >= 0.05 then liveAt = 0 pcall(liveTick) end
 	if measureAt >= 3 and WowCompanionErrandsDB then
 		local owed = false
 		for _, m in pairs(measured) do if m.yards and not m.eta then owed = true end end
 		local full = fullAt >= (owed and 3 or 10)
 		measureAt = 0
 		if full then fullAt = 0 end
-		if pcall(measure, full) then pcall(drawTracker) pcall(drawPage) end
+		if pcall(measure, full) then E.Redraw() end
 	end
 	since = since + dt
 	if since < 2 then return end
 	since = 0
 	if not (WowCompanionErrandsDB and anyPositional()) then return end
-	pcall(function()
+	WC.Safely("errands reach", function()
 		for _, e in ipairs(E.List()) do
 			local r = e.done.reach
 			if r and not r.zone then
-				local d = yardsTo(r.map, r.x, r.y)
+				local d = yardsTo(r)
 				if d and d <= r.r then r.seen = true end
 			end
 		end
 		if sweep() then E.Show() end
 	end)
+end)
+
+-- a list carried: how many of its items are in the bags, and the first not
+function E.HaveOf(c)
+	local n, next = 0, nil
+	for _, id in ipairs(c.items) do
+		if (C_Item.GetItemCount(id) or 0) > 0 then n = n + 1 elseif not next then next = id end
+	end
+	return n, next
+end
+
+-- a list buy's progress: how many of its items are bought or held, and the
+-- first still missing
+function E.BoughtOf(c)
+	local n, next = 0, nil
+	for _, id in ipairs(c.items) do
+		if c.got[id] or (C_Item.GetItemCount(id, true) or 0) > 0 then n = n + 1 elseif not next then next = id end
+	end
+	return n, next
+end
+
+-- an item bought by any of our buy presses, counted once: toward the errand whose
+-- press bought it, the rest toward the others wanting it in list order (two plans'
+-- steps for one item were both ticked by one purchase, 2026-11-26)
+local Bought = WC.Module("ErrandsBought")
+function Bought:Enable()
+	self:On("AH_BOUGHT", function(id, n)
+		if not WowCompanionErrandsDB then return end
+		local list, first = {}, nil
+		for _, e in ipairs(E.List()) do
+			local b = e.done.bought
+			if b and (b.item == id or (b.items and tContains(b.items, id))) then
+				if e.id == E.pressing then first = e else list[#list + 1] = e end
+			end
+		end
+		if first then table.insert(list, 1, first) end
+		for _, e in ipairs(list) do
+			if n <= 0 then break end
+			local b = e.done.bought
+			if b.items then
+				if not b.got[id] then b.got[id] = true; n = n - 1 end
+			else
+				local take = math.min(n, b.count - (b.got or 0))
+				if take > 0 then b.got = (b.got or 0) + take; n = n - take end
+			end
+		end
+		sweep()
+		E.Show()
+	end)
+	self:On("MARKET_SCAN", function()
+		if not WowCompanionErrandsDB then return end
+		sweep()
+		E.Show()
+	end)
+end
+
+-- the agents' view of the list, in the context export
+WC.Export.Section("errands", function(line)
+	line("-- the player's errands, newest first: WC.Errands.Add/Remove/Edit (rules)")
+	local open = E.List()
+	if #open == 0 then line("none") end
+	for _, e in ipairs(open) do
+		local kinds = {}
+		for k in pairs(e.done or {}) do kinds[#kinds + 1] = k end
+		table.sort(kinds)
+		local p, at = E.Where(e), ""
+		if e.place and e.place.nearest then at = " @nearest " .. e.place.nearest .. (e.place.line and (":" .. e.place.line) or "") end
+		if p then at = at .. (" @%d %.1f,%.1f"):format(p.map, p.x, p.y) end
+		line(("%d: %s%s  [done: %s]"):format(e.id, e.text, at, table.concat(kinds, ", ")))
+	end
 end)

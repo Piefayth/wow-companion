@@ -1,8 +1,8 @@
 -- WowCompanion_Agent: the agents' half. This file: the Companion window and
 -- its conversations, the log, the board's rows, the conversation message kinds,
 -- /wc's agent commands, and what the other files of this addon ask of it
--- (WC.Companion). Beside it: Stow.lua (the window in a fight), Offer.lua (the
--- offered button), Steps.lua (an answer's steps). The channel is Link's.
+-- (WC.Companion). Beside it: Offer.lua (the
+-- offer, L3's press), Steps.lua (an answer's steps). The channel is Link's.
 
 WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB")
 
@@ -17,17 +17,13 @@ local say = WC.Link.say
 local function replySlot() return WC.Link.Current() end
 
 
--- Every module to run, name -> { code, disk }. modules/<Name>.lua in the repo is
--- the source of truth, reaching the game as Modules.lua (WowCompanion_DiskModules,
--- reread at every /reload); WowCompanionAgentDB.modules keeps a module sent
--- before its file landed. The file wins.
+-- Every module to run, name -> { code }: modules/<Name>.lua in the repo, the one
+-- copy, reaching the game as Modules.lua (WowCompanion_DiskModules, reread at every
+-- /reload). A module sent this session already ran; a removed one's file is gone.
 local function effectiveModules()
 	local all = {}
-	for name, entry in pairs(WowCompanionAgentDB and WowCompanionAgentDB.modules or {}) do
-		if type(entry) == "table" and entry.code then all[name] = { code = entry.code } end
-	end
 	for name, code in pairs(type(WowCompanion_DiskModules) == "table" and WowCompanion_DiskModules or {}) do
-		if type(code) == "string" then all[name] = { code = code, disk = true } end
+		if type(code) == "string" then all[name] = { code = code } end
 	end
 	return all
 end
@@ -44,23 +40,12 @@ local function logFrame()
 	return logWindow
 end
 
-local function toast(...) return WC.Board.toast(...) end
-local function toastBoard(...) return WC.Board.toastBoard(...) end
-local function toastIdleShown(...) return WC.Board.toastIdleShown(...) end
--- a UI panel, so the window joins the controller's focus cycle (WC.ShowPanel:
--- in a fight a plain Show, joining the cycle when it ends)
+local toastBoard = WC.Perf.Wrap("Agent board", function(...) return WC.Board.toastBoard(...) end)
+-- a UI panel, so the window joins the controller's focus cycle (WC.ShowPanel;
+-- in a fight only minus opens it, WindowKeys.lua)
 local function reveal(frame)
-	toast(nil)
+	toastBoard(nil)
 	WC.ShowPanel(frame)
-end
-
-local function colouredFor(who)
-	if who == "you" then
-		return "|cff9ad5ff"
-	elseif who == "error" then
-		return "|cffff7777"
-	end
-	return "|cffffe08a"
 end
 
 local function showLine(who, text, continued, at, job)
@@ -91,7 +76,7 @@ function WowCompanion_Recent(slot, text, opts)
 	recent[slot or ""] = text and { text = text, at = GetTime(), state = opts.state, keep = opts.keep } or nil
 	if renderPending then renderPending() end
 end
-local paintHook -- the conversation list's painter, set once it exists
+local paintHook -- the conversation tabs' painter, set once they exist
 local function work(slot)
 	if WC.Jobs and WC.Jobs.Work then return WC.Jobs.Work(slot) end
 end
@@ -155,13 +140,13 @@ renderPending = function()
 			local hint = not WC.PanelShown(frame)
 				and (key and ("tap %s to read"):format(WowCompanion_Glyph(key)) or "open the Companion window to read")
 			toastBoard(lines, hint or nil)
-		elseif toastIdleShown() then
-			toast(nil)
+		else
+			toastBoard(nil)
 		end
 		if not pendingTicker then pendingTicker = C_Timer.NewTicker(0.4, function() renderPending() end) end
 	else
 		if pendingTicker then pendingTicker:Cancel() pendingTicker = nil end
-		if toastIdleShown() then toast(nil) end
+		toastBoard(nil)
 	end
 end
 
@@ -232,7 +217,7 @@ local function paintConversations()
 	if WC.Jobs then WC.Jobs.Refresh() end
 end
 
-paintHook = paintConversations
+paintHook = WC.Perf.Wrap("Agent paint tabs", paintConversations)
 
 -- `quiet`: not news (a notice about the player's own clip), so it lights nothing
 local function remember(who, text, continued, slot, job, quiet)
@@ -350,7 +335,7 @@ function handlers.log(inbox)
 	-- window opened by a plain Show never becomes a panel and the controller's
 	-- window toggle cannot reach it until it is closed and opened again
 	-- never opens the window: a reply's first line shows as a toast, errors in
-	-- red, and step results and code output only go in the log
+	-- red, and step results only go in the log
 	if not (logWindow and WC.PanelShown(logWindow)) then
 		local first = text:match("^%s*([^\n]+)") or ""
 		first = first:gsub("%*%*", ""):gsub("`", "")
@@ -366,8 +351,8 @@ function handlers.log(inbox)
 	return ("logged %d line(s)"):format(lines)
 end
 
--- Closed as every window of ours is (WC.HidePanel: in a fight it is stowed
--- until the fight ends), never by HideUIPanel from our code (docs/history.md)
+-- Closed as every window of ours is (WC.HidePanel: in a fight only minus and
+-- circle close it, WindowKeys.lua), never by HideUIPanel from our code (docs/history.md)
 function WowCompanion_HideWindow()
 	if logWindow then WC.HidePanel(logWindow) end
 end
@@ -389,13 +374,17 @@ function handlers.progress()
 	return "progress"
 end
 
--- A conversation's context: a compaction starting (compacting, no size), or
--- its size after an answer or a compaction (tokens of window; a missing
--- window keeps the last one known)
+-- A conversation's context: started over (fresh: its chat emptied, its size
+-- none), a compaction starting (compacting, no size), or its size after an
+-- answer or a compaction (tokens of window; a missing window keeps the last
+-- one known)
 function handlers.context(inbox)
 	local slot = inbox.slot or ""
 	local was = contextSet()[slot] or {}
-	if inbox.compacting then
+	if inbox.fresh then
+		WC.Companion.clear(slot)
+		contextSet()[slot] = was.window and { tokens = 0, window = was.window } or nil
+	elseif inbox.compacting then
 		contextSet()[slot] = { tokens = was.tokens, window = was.window, compacting = true }
 	else
 		local tokens, window = tonumber(inbox.tokens), tonumber(inbox.window) or was.window
@@ -431,7 +420,7 @@ frame:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 frame:SetScript("OnEvent", function(_, event, ...)
 	if event == "UPDATE_SHAPESHIFT_FORM" then
 		-- a moment later, once the book has swapped its entries
-		C_Timer.After(0.2, function() pcall(WC.Export.NoteForms) end)
+		C_Timer.After(0.2, function() WC.Safely("noting forms", WC.Export.NoteForms) end)
 		return
 	end
 	if event == "PLAYER_LOGIN" then
@@ -443,7 +432,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		paintConversations()
 		WC.Send("UNREAD", unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
-		pcall(function()
+		WC.Safely("the board's restore", function()
 			local board = WowCompanionAgentDB.board
 			WowCompanionAgentDB.board = nil
 			if type(board) ~= "table" then return end
@@ -457,15 +446,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
 			end
 			renderPending()
 		end)
-		-- after login settles: modules may build frames on top of Blizzard's
-		C_Timer.After(2, loadModules)
-		-- read-only: polls the pad and the buttons' pushed state, hooks nothing
-		pcall(WC.Chords.learnChords)
+		loadModules()
 	elseif event == "PLAYER_LOGOUT" then
-		-- a failed export must not cost the rest of the save
-		pcall(WC.Export.Context)
+		WC.Export.Context()
 		-- the board lives in memory only; keep it for the next session to show
-		pcall(function()
+		WC.Safely("the board's save", function()
 			local clock = GetTime()
 			local board = { at = time(), recent = {} }
 			for slot, done in pairs(recent) do
@@ -495,7 +480,7 @@ end)
 -- what WowCompanion_Link and the other addons say on the bus
 local bus = WC.Module("Agent")
 -- the Companion button (Core's Tap.lua): a tap closes the open window first;
--- after the Wheel's turn (the thing under the cursor), it opens the window
+-- else it opens the window
 WC.Tap.Answer(10, function()
 	if windowOpen() then toggleWindow() return true end
 end)
@@ -528,18 +513,19 @@ bus:On("TALK_UP", function()
 	talking.slot, talking.on = nil, nil
 	renderPending()
 end)
-bus:On("LINK_FAILED", function(text) remember("error", text) end)
 -- every job's state, as each message that names one is handled, and the
 -- mailbox's at load: the model is the window's one truth of what runs
-bus:On("JOB_MESSAGE", function(inbox) if WC.Jobs then pcall(WC.Jobs.Apply, inbox) end end)
+bus:On("JOB_MESSAGE", function(inbox) if WC.Jobs then WC.Safely("jobs Apply", WC.Jobs.Apply, inbox) end end)
 -- the model changed: the board, the list and the working line follow at once
 -- (a message on the bus: Jobs.lua loads after this file)
 bus:On("JOBS_CHANGED", function() renderPending() end)
-bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then pcall(WC.Jobs.Mail, jobs) end end)
+bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then WC.Safely("jobs Mail", WC.Jobs.Mail, jobs) end end)
+-- the conversations' names come in the companion's status (Conversations.lua)
+bus:On("COMPANION_STATUS", function() renderPending() end)
 WC.Board.poster = function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 
--- /wc's agent commands (WowCompanion_Link owns /wc and its quiet, listen)
+-- /wc's agent commands (WowCompanion_Link owns /wc)
 local slash = WC.Link.Slash
 slash("context", function() say(("context: %d lines; /reload to write it to disk"):format(WC.Export.Context())) end)
 slash("log", function() toggleWindow() end)
@@ -565,7 +551,7 @@ end)
 -- locals: a file that needs something here calls one of these.
 WC.Companion = {
 	LOG_KEEP = LOG_KEEP,
-	remember = remember,            -- a line in the conversation window
+	remember = remember,            -- a line in the conversation window (a problem is WC.Problem's)
 	window = logFrame,              -- the Companion window, built on first use
 	modules = effectiveModules,     -- every agent module, name -> code
 	-- the window if it has been built, else nil (never builds it)

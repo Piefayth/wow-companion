@@ -16,10 +16,12 @@ local function onShow()
 end
 local function fine()
 	WC.Say("hello")                                      -- our toast: not reported
+	WC.Problem("hello")                                  -- our one chat writer: not reported
 	WC.MarkFocusable(f)                                 -- Engine's helper: not reported
 	WCControl:SetPoint("CENTER")                         -- our own frame: not reported
 	WowCompanionDB.control = true                        -- our saved table: not reported
 	GameTooltip:Show()                                   -- shared tooltip: not reported
 	SlashCmdList.WCCONTROL = function() end              -- sanctioned: not reported
 end
+hooksecurefunc(C_AuctionHouse, "ConfirmCommoditiesPurchase", function() end) -- api-hook
 CloseAllBags() -- rules: ok (the control's accepted line: not reported)

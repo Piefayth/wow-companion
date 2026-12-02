@@ -1,0 +1,151 @@
+"""combatlog.py on made-up lines in retail's documented layout (version 22), plain and
+advanced:
+    python -I tools/test_combatlog.py"""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import combatlog  # noqa: E402
+
+TS = "12/2/2026 20:31:03.123-5  "
+ME = ["Player-1-0A1B2C3D", "Me-Realm", "0x511", "0x0"]
+OTHER = ["Player-1-0A1B2C3E", "Someone-Realm", "0x548", "0x0"]
+NOBODY = ["0000000000000000", "nil", "0x80000000", "0x80000000"]
+HEADER = TS + "COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,11.2.0,PROJECT_ID,1\n"
+ADVANCED = HEADER.replace("ADVANCED_LOG_ENABLED,0", "ADVANCED_LOG_ENABLED,1")
+
+
+def mob(npc, spawn, name="Kobold Vermin"):
+    return [f"Creature-0-4372-0-17-{npc}-{spawn:010X}", name, "0xa48", "0x0"]
+
+
+def text(fields):
+    return TS + ",".join(f'"{f}"' if "," in f or " " in f else f for f in fields) + "\n"
+
+
+def block(unit, cur, most):
+    return [unit[0], "0000000000000000", str(cur), str(most), "0", "0", "0", "0", "1", "0", "0", "0",
+            "-8829.37", "621.26", "84", "3.8930", "10"]
+
+
+def hit(src, dst, amount, overkill=-1, adv=None, swing=False):
+    prefix = [] if swing else ["1464", "Arcane Shot", "0x40"]
+    event = "SWING_DAMAGE" if swing else "SPELL_DAMAGE"
+    suffix = [str(amount), str(amount), str(overkill), "1", "0", "0", "0", "nil", "nil", "nil", "ST"]
+    return text([event] + src + dst + prefix + (adv or []) + suffix)
+
+
+def heal(src, dst, amount, over=0, adv=None):
+    return text(["SPELL_HEAL"] + src + dst + ["2061", "Flash Heal", "0x2"] + (adv or [])
+                + [str(amount), str(amount), str(over), "0", "nil"])
+
+
+def died(dst):
+    return text(["UNIT_DIED"] + NOBODY + dst + ["0", "0"])
+
+
+def spell(event, src, dst, sid, name, adv=None):
+    extra = ["DEBUFF"] if event == "SPELL_AURA_APPLIED" else []
+    return text([event] + src + dst + [sid, name, "0x1"] + (adv or []) + extra)
+
+
+def run(lines, header=HEADER):
+    state = {"files": {"f": {"offset": 0, "version": None, "advanced": False, "units": {}}}, "creatures": {}}
+    r = combatlog.Reader(state, "f")
+    for line in [header] + lines:
+        assert r.line(line), line
+    assert state["files"]["f"]["advanced"] == (header == ADVANCED)
+    run.units = state["files"]["f"]["units"]
+    return state["creatures"]
+
+
+def check():
+    # plain: damage less overkill, less healing; others' damage counts the same
+    a = mob(100, 1, "Kobold, the Vermin")
+    c = run([
+        spell("SPELL_AURA_APPLIED", ME, a, "1130", "Hunter's Mark"),  # no change of health
+        hit(ME, a, 300), hit(OTHER, a, 300, swing=True),
+        heal(mob(101, 9), a, 250, over=50),
+        hit(ME, a, 500, overkill=100), died(a),
+    ])["100"]
+    assert c["name"] == "Kobold, the Vermin" and c["kills"] == 1, c
+    assert c["sums"] == [800], c  # 300 + 300 + 400 taken, 200 healed
+    assert run.units == {}, "a dead unit is forgotten"
+
+    # healed before any damage: it was hurt before; the kill counts, its sum does not
+    b = mob(100, 2)
+    c = run([heal(mob(101, 9), b, 100), hit(ME, b, 900, overkill=0), died(b)])["100"]
+    assert c["kills"] == 1 and c["sums"] == [], c
+    # a heal that changed nothing (all overhealing) leaves it followed from full
+    c = run([heal(mob(101, 9), b, 100, over=100), hit(ME, b, 900, overkill=50), died(b)])["100"]
+    assert c["sums"] == [850], c
+
+    # killed outright: no sum
+    c = run([hit(ME, b, 100), text(["SPELL_INSTAKILL"] + ME + b + ["5", "Death Touch", "0x1"]), died(b)])["100"]
+    assert c["kills"] == 1 and c["sums"] == [], c
+
+    # advanced: max health read once per unit, even hurt when first met; the suffix past it;
+    # a block about a player, or about no unit (all zeros), adds nothing
+    one, two = mob(200, 1, "Defias Thug"), mob(200, 2, "Defias Thug")
+    c = run([
+        hit(ME, one, 300, adv=block(one, 400, 1000)),  # already hurt: 600 gone before the log
+        hit(ME, one, 500, overkill=100, adv=block(one, 0, 1000)), died(one),
+        hit(two, ME, 50, adv=block(two, 1000, 1000), swing=True),  # a swing's block: the attacker
+        hit(ME, two, 700, adv=block(two, 300, 1000)),
+        heal(two, two, 200, adv=block(NOBODY, 0, 0)),
+        hit(ME, two, 600, overkill=100, adv=block(ME, 5000, 5000)), died(two),
+    ], ADVANCED)["200"]
+    assert c["health"] == {"1000": 2}, c
+    assert c["kills"] == 2 and c["sums"] == [700, 1000], c  # the first was hurt before: low
+
+    # a creature's spells, as source only
+    t = mob(300, 1, "Murloc Tidehunter")
+    c = run([
+        spell("SPELL_CAST_START", t, NOBODY, "9672", "Frostbolt"),
+        spell("SPELL_CAST_SUCCESS", t, ME, "9672", "Frostbolt", adv=block(t, 500, 500)),
+        spell("SPELL_CAST_START", t, NOBODY, "9672", "Frostbolt"),
+        spell("SPELL_AURA_APPLIED", t, t, "6268", "Rushing Charge"),
+        spell("SPELL_AURA_APPLIED", ME, t, "1130", "Hunter's Mark"),
+    ], ADVANCED)["300"]
+    assert c["spells"] == {"9672": ["Frostbolt", 2, 1, 0], "6268": ["Rushing Charge", 0, 0, 1]}, c
+    assert c["health"] == {"500": 1}, c
+
+    # an unknown layout: read no further
+    state = {"files": {"f": {"offset": 0, "version": None, "advanced": False, "units": {}}}, "creatures": {}}
+    r = combatlog.Reader(state, "f")
+    assert not r.line(TS + "COMBAT_LOG_VERSION,9,ADVANCED_LOG_ENABLED,0,BUILD_VERSION,1.15.0,PROJECT_ID,2\n")
+    assert not r.line(hit(ME, a, 1))  # no version read yet
+
+
+def check_files():
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "WoWCombatLog-120226_203103.txt")
+        k = mob(100, 7)
+        whole = HEADER + hit(ME, k, 400) + hit(ME, k, 700, overkill=100)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(whole + died(k)[:-12])  # the game is mid-line
+        held = open(path, "rb")  # the game holds it open
+        state = {"files": {}, "creatures": {}}
+        assert combatlog.read_file(state, path) == "read"
+        assert state["files"][os.path.basename(path)]["offset"] == len(whole.encode())
+        assert state["creatures"] == {}
+        with open(path, "a", encoding="utf-8", newline="") as f:
+            f.write(died(k)[-12:])
+        assert combatlog.read_file(state, path) == "read", "held open: kept"
+        assert state["creatures"]["100"]["sums"] == [1000]
+        held.close()
+        # the player's file: read, never deleted, even once closed and fully read
+        assert combatlog.read_file(state, path) == "read"
+        assert os.path.exists(path)
+        # a file stopped at an unknown layout is kept, and read again once known
+        path = os.path.join(d, "WoWCombatLog-old.txt")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(TS + "COMBAT_LOG_VERSION,9,ADVANCED_LOG_ENABLED,0\n")
+        assert combatlog.read_file(state, path).startswith("stopped")
+        assert os.path.exists(path)
+
+
+check()
+check_files()
+print("combatlog: ok")

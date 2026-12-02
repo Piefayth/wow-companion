@@ -7,17 +7,31 @@
 --
 -- Buttons are set by pressing, as in any game's key settings: confirming a row
 -- draws `bind <key> start`; once the companion's status says it is collecting
--- (`binding`), the row says so and takes the press. The talk button is one
--- button; a conversation's is a chord, every button that goes down from the first
--- press until all are let go. The row draws `bind <key> <NAMES>` (WoW names
--- joined with +); the companion takes the buttons that went down between the
--- two, so both sides learn it from the same press, and refuses a chord another
--- key has or one holding the talk button.
+-- (`binding`), the row says so and takes the press: a pad's button, a key or a
+-- mouse button (the companion reads all three). The talk button is one button,
+-- or one key held with Shift, Ctrl or Alt (Ctrl+P: the modifiers down first, the
+-- key's press ends it; a modifier let go alone is the button itself); a
+-- conversation's is a chord, every button that goes down from the first press
+-- until all are let go. The row draws `bind <key> <NAMES>` (WoW names joined
+-- with +); the companion takes the buttons that went down between the two, so
+-- both sides learn it from the same press, and refuses a chord another key has
+-- or one holding any of the talk button's buttons (its modifier too: talking
+-- would always pick that conversation), saying so in the row's note. While the
+-- row waits, the whole screen takes the press: Escape or a left or right click
+-- lets it go. The talk button's tap is a WoW binding we write (Link.lua), so a
+-- talk button WoW already binds to something else is refused here, never taken
+-- from it.
 
 local SECTION = "Companion"
 local BIND_SECONDS = 30
 -- the game keeps these to itself: Focus UI and the game menu
 local REFUSED = { PADBACK = true, PADFORWARD = true }
+-- the mouse's buttons by WoW's names; left and right are the pointer's, and
+-- cancel the press, as Escape does
+local MOUSE = { MiddleButton = "BUTTON3", Button4 = "BUTTON4", Button5 = "BUTTON5" }
+local LET_GO = { LeftButton = true, RightButton = true, ESCAPE = true }
+-- the keys a talk key may be held with
+local MODIFIER = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true }
 
 local function command(words)
 	if WowCompanion_Strip and WowCompanion_Strip.Command then WowCompanion_Strip.Command(words) end
@@ -32,14 +46,18 @@ local pending, errors = {}, {}
 local bindKey, waiting -- the row binding now; true once the companion collects
 -- the chord being pressed: every button down since the first, in order, and how
 -- many are still held
-local pressed, holding = {}, 0
+local pressed, holding, isDown = {}, 0, {}
 local capture = _G["WCBindCapture"] or CreateFrame("Frame", "WCBindCapture", UIParent)
+capture:SetAllPoints(UIParent)
+capture:SetFrameStrata("FULLSCREEN_DIALOG")
 capture:Hide()
 local function stopCapture()
 	capture:Hide()
 	capture:EnableGamePadButton(false)
+	capture:EnableKeyboard(false)
+	capture:EnableMouse(false)
 	capture:SetScript("OnUpdate", nil)
-	pressed, holding = {}, 0
+	pressed, holding, isDown = {}, 0, {}
 end
 local function cancelBind()
 	if not bindKey then return end
@@ -48,33 +66,12 @@ local function cancelBind()
 	stopCapture()
 	refresh()
 end
-local function finish()
-	local key, names = bindKey, table.concat(pressed, "+")
-	command(("bind %s %s"):format(key, names))
-	pending[key], errors[key] = names, nil
-	bindKey, waiting = nil, nil
-	stopCapture()
-	refresh()
+-- what WoW binds the button to, by Key Bindings' name, when that is not our talk tap
+local function takenBy(name)
+	local action = GetBindingAction(name)
+	if action == "" or action:find("^CLICK WCTalkKey:") then return nil end
+	return GetBindingName(action) or action
 end
-capture:SetScript("OnGamePadButtonDown", function(_, name)
-	if not (bindKey and waiting) then return end
-	if REFUSED[name] then
-		errors[bindKey] = ("%s is the game's own; press another."):format(name)
-		pressed, holding = {}, 0
-		refresh()
-		return
-	end
-	pressed[#pressed + 1] = name
-	holding = holding + 1
-	-- the talk button is one button: the first press is it
-	if bindKey == "talk" then finish() end
-end)
-capture:SetScript("OnGamePadButtonUp", function()
-	if not (bindKey and waiting) or holding == 0 then return end
-	holding = holding - 1
-	if holding == 0 then finish() end
-end)
-
 local function startBind(key)
 	if InCombatLockdown() then
 		errors[key] = "Set buttons out of combat."
@@ -92,12 +89,55 @@ local function startBind(key)
 	capture:Show()
 	refresh()
 end
+-- a press refused here: the row says why and waits for another, the companion
+-- collecting afresh too, so both sides see the same next press
+local function retry(why)
+	local key = bindKey
+	startBind(key)
+	errors[key] = why
+	refresh()
+end
+local function finish()
+	local key, names = bindKey, table.concat(pressed, "+")
+	local binding = key == "talk" and WC.Link.Binding(names)
+	local taken = binding and takenBy(binding)
+	if taken then
+		return retry(("%s is %s in Key Bindings. Unbind it there, or press another."):format(WowCompanion_Glyph(binding), taken))
+	end
+	command(("bind %s %s"):format(key, names))
+	pending[key], errors[key] = names, nil
+	bindKey, waiting = nil, nil
+	stopCapture()
+	refresh()
+end
+local function down(name)
+	if not (bindKey and waiting) or isDown[name] then return end
+	if LET_GO[name] then return cancelBind() end
+	if REFUSED[name] then return retry(("%s is the game's own; press another."):format(name)) end
+	isDown[name] = true
+	pressed[#pressed + 1] = name
+	holding = holding + 1
+	-- the talk button is one button, after any modifiers held for it
+	if bindKey == "talk" and not MODIFIER[name] then finish() end
+end
+local function up(name)
+	if not (bindKey and waiting) or not isDown[name] then return end
+	isDown[name] = nil
+	holding = holding - 1
+	if holding == 0 then finish() end
+end
+capture:SetScript("OnGamePadButtonDown", function(_, name) down(name) end)
+capture:SetScript("OnGamePadButtonUp", function(_, name) up(name) end)
+capture:SetScript("OnKeyDown", function(_, name) down(name) end)
+capture:SetScript("OnKeyUp", function(_, name) up(name) end)
+capture:SetScript("OnMouseDown", function(_, button) down(MOUSE[button] or button) end)
+capture:SetScript("OnMouseUp", function(_, button) up(MOUSE[button] or button) end)
 
 local function buttonText(key)
 	return function()
 		if bindKey == key then
 			if not waiting then return "Waiting..." end
-			return key == "talk" and "Press a button" or "Hold the buttons, then let go"
+			return key == "talk" and "Press a button, or a key and its modifiers" or "Hold the buttons, then let go"
 		end
 		local now = settings()
 		if not now then return "Not reported" end
@@ -105,26 +145,33 @@ local function buttonText(key)
 		if not now[key] then return "Not set" end
 		-- a chord: each button's glyph, joined
 		local glyphs = {}
-		for name in now[key]:gmatch("[^+]+") do glyphs[#glyphs + 1] = WowCompanion_Glyph(name) end
+		for i, name in ipairs(WC.Pad.Chord(key)) do glyphs[i] = WowCompanion_Glyph(name) end
 		return table.concat(glyphs, " + ")
 	end
 end
+-- what: a string, or a function for one that changes
 local function note(key, what)
 	return function()
+		local text = type(what) == "function" and what() or what
 		local now = settings()
 		if errors[key] then return errors[key] end
-		if not now then return what .. " The companion has not reported its settings yet." end
-		return what
+		if not now then return text .. " The companion has not reported its settings yet." end
+		return text
 	end
 end
 
+-- a conversation's row, by the name the player gave it (Conversations.lua)
+local function conversation(key, what)
+	local function name() return WC.Conversations.Label(key) end
+	return { key, function() return name() .. " conversation" end, function() return what:format(name()) end }
+end
 local BUTTON_ROWS = {
-	{ "talk", "Talk button", "Hold to talk to the conversation the buttons held pick; tap to open the Companion window. Press the row, then the button." },
-	{ "l1", "L1 conversation", "Held with the talk button, talks to L1. Press the row, then hold the buttons and let go." },
-	{ "l2", "L2 conversation", "Held with the talk button, talks to L2." },
-	{ "r1", "R1 conversation", "Held with the talk button, talks to R1." },
-	{ "r2", "R2 conversation", "Held with the talk button, talks to R2." },
-	{ "quick", "Quick conversation", "Held with the talk button, asks Quick: fast, for chat, links and buttons." },
+	{ "talk", "Talk button", "Hold to talk to the conversation the buttons held pick; tap to open the Companion window. A controller button, a key (with Shift, Ctrl or Alt if you like) or a mouse button: press the row, then it." },
+	conversation("l1", "Held with the talk button, talks to %s. Press the row, then hold the buttons and let go."),
+	conversation("l2", "Held with the talk button, talks to %s."),
+	conversation("r1", "Held with the talk button, talks to %s."),
+	conversation("r2", "Held with the talk button, talks to %s."),
+	conversation("quick", "Held with the talk button, asks %s: fast, for chat, links and buttons."),
 	{ "say", "Dictation", "Held with the talk button, what you say goes into chat as you said it." },
 }
 for i, def in ipairs(BUTTON_ROWS) do
@@ -168,7 +215,7 @@ local function valueRow(key, order, label, what, options)
 end
 valueRow("feedback", 110, "Talk feedback", "What you feel or hear when the companion starts and stops listening.",
 	function() return { "rumble", "beep", "both" } end)
-valueRow("speech", 111, "Speech engine", "Whisper is more accurate; streaming is much faster.",
+valueRow("speech", 111, "Speech engine", "Whisper is more accurate; streaming is much faster; none: no speech, requests are typed.",
 	function()
 		local now = settings()
 		return now and type(now.engines) == "table" and now.engines or {}
@@ -195,6 +242,9 @@ bus:On("COMPANION_STATUS", function(inbox)
 	if bindKey and inbox.binding == bindKey then
 		waiting = true
 		capture:EnableGamePadButton(true)
+		capture:EnableKeyboard(true)
+		capture:SetPropagateKeyboardInput(false)
+		capture:EnableMouse(true)
 	end
 	for _, field in ipairs({ "bind", "set" }) do
 		local answer = inbox[field]

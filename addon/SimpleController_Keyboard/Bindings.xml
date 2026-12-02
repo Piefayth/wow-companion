@@ -1,0 +1,4 @@
+<Bindings>
+	<!-- read from the pad's state (Keyboard.lua): a focused text box may swallow the binding -->
+	<Binding name="SIMPLECONTROLLER_KEYBOARD" category="Simple Controller"/>
+</Bindings>

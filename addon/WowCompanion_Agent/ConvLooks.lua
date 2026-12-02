@@ -1,175 +1,112 @@
--- The conversation list's layout (the player's pick, 2026-11-13; its rounds
--- in docs/looks.md): Main, L1, L2, R1, R2, Quick at the well's top, the
--- offered button's cell under them; a row's name in the normal font, its
--- chord's glyphs or its state ("12s", "new", the mic while it is talked to)
--- beside it. Pure: C.Lay(H, offered, open) says where every texture goes in a
--- well H units tall and where each row and its words sit; ConvList.lua draws it.
+-- The conversations' tabs across the top of the Chat page (the player,
+-- 2026-11-23): one tab each, a name in the normal font, its chord's glyphs or
+-- its state ("12s", "new", the mic) beside it, the open one standing forward;
+-- they stand behind the chat's border, with room outside each end for the
+-- d-pad's glyph. Pure: C.Lay says where every texture and tab goes in a strip
+-- W by H with one tab open and one under the mouse; ConvList.lua draws it.
+--
+-- The look (the player's pick of round 7's M2, 2026-12-02; docs/looks.md):
+-- tapered tabs of the window's own blue slate (tools/make_convtab_art.py),
+-- overlapping as a file's dividers, each in front of the one to its right, so
+-- nothing but the open tab changes as the open one moves (the player,
+-- 2026-12-02: a wrap from one end to the other moved every tab), every resting
+-- tab alike (the player, 2026-12-02: tabs changing size with
+-- distance were hideous); the open one in front, tall and lit. Their
+-- feet stand behind the chat well's border, as the main tabs' stand behind the
+-- window's rim: the border passes in front, its top edge unbroken, and the
+-- slot behind it is in shadow.
 local C = {}
 WC.ConvLooks = C
 
--- units, from the well's top left
-local W = 130 -- the well (Window.lua's WELL); its walls cover INSET each side
-local INSET = 4
-local OFFER = 36 -- the offered button's cell
-local CREST_H, CREST_RULE = 28, 4 -- the crest: its rule 4 into its art, its ornament the rest
-local ORNAMENT = CREST_H - CREST_RULE -- a crest's ornament past its rule
-local CAP = 6 -- a crest's room when the well is too short for crests (a thick vine instead)
-local CHORD_RIGHT, NAME_RIGHT = 98, 14 -- a chord's centre, a name's left
-local LIT = 0.75 -- a part with no lit art: itself added over itself at this alpha
-local DEEP = 0.55 -- the well where it is sunk
-local RUN = 64 -- a vine run's art, its length in units
-local ROW = 24 -- a row's height
-local SHADE_AT_REST = 0.8 -- a resting cell's light stone
-C.IDLE_GLYPH = 0.6 -- a resting row's chord, sunk
+C.IDLE_GLYPH = 0.6 -- a resting tab's chord, sunk
+-- the strip's art over the chat well's top
+C.OVER = 6
+C.HEIGHT = 30 -- the strip
 
-local AGENT = [[Interface\AddOns\WowCompanion_Agent\Art\]]
-local LIT_RUN = { [""] = AGENT .. "ConvVine-Rule-Lit", Thick = AGENT .. "ConvVine-RuleThick-Lit" }
+local CAP = 28 -- the d-pad glyph's room at each end
+local NAME_X, CHORD_RIGHT = 10, 24 -- a name's left, a chord's centre from the right
+local OVERLAP = 10 -- each tab over the next
 
--- A texture: tex its path, stone = "you"/"claude" (tiled, shade), or grad, a
--- colour ramp ("VERTICAL": from at the bottom, to at the top; "HORIZONTAL":
--- from at the left), black or, light, white added; x, y, w, h the whole art's
--- place in units; layer and sub its draw layer; rot (quarter turns
--- anticlockwise), flip and vflip (mirrored left to right, top to bottom) turn
--- the art; tileS, tileT: the art repeats that many times across, down; add:
--- blended additively at alpha; clip: { x0, x1, y0, y1 }, the part of it drawn.
--- Every texture is cut to the well's sides too (texcoords), so no art reaches
--- past its walls.
-local function put(t, d)
-	local c = d.clip or {}
-	local x0, x1 = math.max(d.x, c[1] or 0, 0), math.min(d.x + d.w, c[2] or W, W)
-	local y0, y1 = math.max(d.y, c[3] or d.y), math.min(d.y + d.h, c[4] or d.y + d.h)
-	if x1 <= x0 or y1 <= y0 then return end
-	d.cut = { (x0 - d.x) / d.w, (x1 - d.x) / d.w, (y0 - d.y) / d.h, (y1 - d.y) / d.h }
-	d.x, d.y, d.w, d.h, d.clip = x0, y0, x1 - x0, y1 - y0, nil
-	t[#t + 1] = d
-end
+-- tools/make_convtab_art.py's tab, drawn in three textures, ConvTab-<Taper|TaperOpen>-
+-- <Left|Run|Right>-<v> (and Shade<...> for the shadow it casts): a tab's body
+-- (x, y, w, h) is its slab of slate, without the shadow it casts. Left reaches
+-- OUT outside the body's left side and IN inside it, Right the same at the
+-- right, Run fills between; each piece runs from UP over the body's top to its
+-- foot, ART_H down. Run is P units of the slate, which repeats every P, so it
+-- is tiled a whole number of times across the middle (stretched a little to
+-- fit): every piece meets the next where the slate is the same, so no join
+-- shows. All in units.
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\ConvTab-%s-%s-7]]
+local OUT, IN, UP, ART_H, P = 8, 16, 2, 36, 96
 
--- texcoords for SetTexCoord's eight numbers: what of the art shows at each
--- corner of the drawn rectangle once turned, mirrored, cut and repeated
-function C.Coords(d)
-	local s0, s1, t0, t1 = unpack(d.cut)
-	local function tex(s, t)
-		if d.flip then s = 1 - s end
-		if d.vflip then t = 1 - t end
-		for _ = 1, (d.rot or 0) % 4 do s, t = 1 - t, s end
-		return s * (d.tileS or 1), t * (d.tileT or 1)
+-- One tab at its body (x, y, w): o.shade (its cast shadow's alpha, under it),
+-- o.rgb, o.sub; o.open (the open tab's art, its slate bluer: TaperOpen); o.glow
+-- (its art added over it at that alpha, as light); its
+-- foot at foot (from the strip's top), the art's bottom below it hidden, as
+-- if behind the border it stands in. Each piece of a three is anchored to
+-- the one before it (ConvList.lua: placed apart, a pixel column fell between).
+local function tab(t, x, y, w, foot, o)
+	local top, full = y - UP, UP + ART_H
+	local tall = foot - top
+	local v = tall / full
+	local mid = w - 2 * IN
+	-- a whole number of periods across the middle
+	local n = math.max(1, math.floor(mid / P + 0.5))
+	local function three(set, prefix, rgb, alpha, sub, add)
+		local p = {
+			{ prefix .. "Left", x - OUT, OUT + IN, { 0, 0, 0, v, 1, 0, 1, v } },
+			{ prefix .. "Run", x + IN, mid, { 0, 0, 0, v, n, 0, n, v }, true },
+			{ prefix .. "Right", x + w - IN, IN + OUT, { 0, 0, 0, v, 1, 0, 1, v } },
+		}
+		for i, q in ipairs(p) do
+			t[#t + 1] = { tex = ART:format(set, q[1]), coord = q[4], wrapH = q[5], rgb = rgb, alpha = alpha, add = add,
+				x = q[2], y = top, w = q[3], h = tall, layer = "BACKGROUND", sub = sub, after = i > 1 }
+		end
 	end
-	local ulx, uly = tex(s0, t0)
-	local llx, lly = tex(s0, t1)
-	local urx, ury = tex(s1, t0)
-	local lrx, lry = tex(s1, t1)
-	return ulx, uly, llx, lly, urx, ury, lrx, lry
+	local set = o.open and "TaperOpen" or "Taper"
+	three("Taper", "Shade", nil, o.shade, o.sub - 1)
+	three(set, "", o.rgb, nil, o.sub)
+	if o.glow then three(set, "", nil, o.glow, o.sub + 1, true) end
 end
 
--- lit: added over itself
-local function stone(t, which, shade, x, y, w, h, lit, sub)
-	put(t, { stone = which, shade = shade, x = x, y = y, w = w, h = h, layer = "BACKGROUND", sub = sub or 0 })
-	if lit then
-		put(t, { stone = which, shade = shade, x = x, y = y, w = w, h = h, add = true, alpha = LIT,
-			layer = "BACKGROUND", sub = (sub or 0) + 1 })
+-- the tabs' places: one for each conversation, each overlapping the next;
+-- each { key, x, w, on, hover, down (the mouse button held on it) }
+local function cells(W, open, hover, down)
+	local keys = WC.Conversations.list
+	local w = (W - 2 * CAP + (#keys - 1) * OVERLAP) / #keys
+	local out = {}
+	for i, key in ipairs(keys) do
+		local over = key == hover and key ~= open
+		out[i] = { key = key, x = CAP + (i - 1) * (w - OVERLAP), w = w, on = key == open, hover = over,
+			down = over and down }
 	end
-end
--- Blizzard's soft shadow (ShadowOverlay) falling from the top edge of the box
--- x, y, w, h into it
-local SHADE = 12 -- Style.lua's
-local function shadow(t, x, y, w, h, alpha)
-	put(t, { tex = [[Interface\Common\ShadowOverlay-Top]], x = x, y = y, w = w, h = math.min(SHADE, h),
-		alpha = alpha or 0.7, layer = "BACKGROUND", sub = 2, shadow = "Top" })
-end
--- the well's own inset wall (Window.lua's dress: Inset, INSET deep) along
--- the box x, y, w, h's top (edge "Top") or foot ("Bottom")
-local function wall(t, edge, x, y, w, h)
-	put(t, { tex = AGENT .. "Inset-" .. edge .. "Edge-22", x = x, y = edge == "Top" and y or y + h - INSET, w = w,
-		h = INSET, layer = "BACKGROUND", sub = 2 })
-end
--- A vine run across at y from x0 to x1 (weight "Thin", "" or "Thick"), its
--- ends bare (under the walls); lit: its lit art, or itself added
--- over itself
-local function hvine(t, y, x0, x1, weight, lit)
-	weight = weight or "Thick"
-	local art = lit and LIT_RUN[weight] or WC.Style.Vine(weight .. "Mid")
-	put(t, { tex = art, x = x0, y = y - 8, w = x1 - x0, h = 16, tileS = (x1 - x0) / RUN, layer = "BORDER", sub = 1 })
-	if lit and not LIT_RUN[weight] then
-		put(t, { tex = art, x = x0, y = y - 8, w = x1 - x0, h = 16, tileS = (x1 - x0) / RUN, add = true, alpha = LIT,
-			layer = "BORDER", sub = 2 })
-	end
-end
--- the crest, the same at both ends (tools/make_crest_art.py): standing on
--- the head's rule, hung under the foot's; never lit: the open row lights only
--- its own parts (the player, 2026-11-12)
-local function crest(t, rule, head)
-	put(t, { tex = AGENT .. (head and "Crest-Head-3" or "Crest-Foot-3"), x = 0, w = W, h = CREST_H,
-		y = head and rule - CREST_H + CREST_RULE or rule - CREST_RULE, layer = "ARTWORK", sub = 0 })
+	return out
 end
 
-
--- The places: the head crest's rule (top), each row, the offered button's
--- cell, the foot crest's rule (foot). Too short for the crests, thick vines
--- stand in for them; shorter still, the rows shrink.
-local KEYS = { "", "l1", "l2", "r1", "r2", "quick" }
-local function stack(H, offered)
-	local row, extra = ROW, offered and OFFER or 0
-	local ornate = ORNAMENT + #KEYS * row + extra + ORNAMENT <= H
-	local top, drop = ORNAMENT, ORNAMENT
-	if not ornate then
-		top, drop = CAP, CAP
-		row = math.max(12, math.min(row, (H - top - drop - extra) / #KEYS))
+-- A piece: { tex, coord, wrapH, rgb } at x, y (units down from the strip's
+-- top) w by h, in layer/sub; add, alpha; after: it starts where the piece
+-- before it ends (ConvList.lua anchors it there). A row: a tab's words, its
+-- name and chord in its cell centred at h / 2 + dy. Returns { pieces, rows (by
+-- key), caps (the d-pad glyphs' rects) }; down: the hovered tab held.
+function C.Lay(W, H, open, hover, down)
+	local pieces, rows = {}, {}
+	local cs = cells(W, open, hover, down)
+	for i, c in ipairs(cs) do
+		local y = c.on and 0 or 5 + (c.down and 2.5 or 0)
+		-- at the slate's own saturation, light alone tells the states apart: the open
+		-- one lit most, under the mouse between it and the rest, held darker and sunk
+		local k = c.on and 1 or c.hover and 0.9 or c.down and 0.55 or 0.76
+		-- the open one in front, then left over right (sublevels -8 to 6: shadow, tab, light)
+		tab(pieces, c.x, y, c.w, H, { rgb = { k, k, k }, shade = 1, sub = c.on and 5 or 3 - 2 * (i - 1), open = c.on,
+			glow = c.on and 0.6 or c.hover and not c.down and 0.2 or nil })
+		-- each tab's words clear of both overlaps, wherever the open one is
+		local r = { x = c.x, y = 0, w = c.w, h = H, dy = (y + 1) / 2,
+			name = NAME_X + (i > 1 and OVERLAP or 0), chord = c.w - CHORD_RIGHT - (i < #cs and OVERLAP or 0) }
+		rows[c.key] = r
 	end
-	local rows, y = {}, top
-	for i, key in ipairs(KEYS) do
-		rows[i] = { key = key, y = y, h = row }
-		y = y + row
-	end
-	return { ornate = ornate, top = top, rows = rows, offer = offered and { y = y, h = OFFER } or nil, foot = y + extra }
-end
--- the crests (or the thick vines in their place)
-local function ends(t, L)
-	if L.ornate then
-		crest(t, L.top, true)
-		crest(t, L.foot, false)
-	else
-		hvine(t, L.top, 0, W)
-		hvine(t, L.foot, 0, W)
-	end
-end
-
--- The list sunk between the crests' rules, the well's walls under the
--- head rule and over the foot's, the head's shadow falling in; every cell the
--- light stone at rest, a medium rule between rows; the open cell the light
--- stone at full, lit, its two rules lit (over the crests' rules at the ends)
-local function floor(t, L, open)
-	stone(t, "you", DEEP, 0, L.top, W, L.foot - L.top)
-	wall(t, "Top", 0, L.top, W, L.foot - L.top)
-	wall(t, "Bottom", 0, L.top, W, L.foot - L.top)
-	shadow(t, 0, L.top, W, L.foot - L.top, 0.9)
-	ends(t, L)
-	local rows, n = L.rows, #L.rows
-	local function openAt(i) return rows[i] and rows[i].key == open end
-	for i, r in ipairs(rows) do
-		local on = openAt(i)
-		stone(t, "claude", on and 1 or SHADE_AT_REST, 0, r.y, W, r.h, on, 1)
-		if i > 1 then hvine(t, r.y, 0, W, "", on or openAt(i - 1)) end
-	end
-	local last = rows[n].y + rows[n].h
-	if L.offer then hvine(t, last, 0, W, "", openAt(n)) end
-	if openAt(1) then hvine(t, L.top, 0, W, "Thick", true) end
-	if openAt(n) and not L.offer then hvine(t, L.foot, 0, W, "Thick", true) end
-end
-
--- The list laid out in a well H units tall: pieces, every texture; rows,
--- each row's place and its words' (name: its left, chord: the centre of its
--- glyphs, and of its state, which takes the chord's place while there is one;
--- units in from the row's left); offer, the offered button's cell { x, y, w, h }
-function C.Lay(H, offered, open)
-	local L = stack(H, offered)
-	local t, rows = {}, {}
-	floor(t, L, open)
-	for _, r in ipairs(L.rows) do
-		rows[r.key] = { x = INSET, y = r.y, w = W - 2 * INSET, h = r.h,
-			name = NAME_RIGHT - INSET, chord = CHORD_RIGHT - INSET }
-	end
-	local o = L.offer
-	return { pieces = t, rows = rows, offer = o and { INSET, o.y + 4, W - 2 * INSET, o.h - 8 } }
-	-- the button's rim, as far in from the sides as from the rules above and below
-	-- (measured on screen: the rim sits inside the button's edge)
+	-- the slot behind the border, in shadow (Blizzard's own shadow overlay),
+	-- one across them all (one each drew a notch at each overlap)
+	pieces[#pieces + 1] = { tex = [[Interface\Common\ShadowOverlay-Bottom]], x = cs[1].x, y = H - 8,
+		w = cs[#cs].x + cs[#cs].w - cs[1].x, h = 8, layer = "BACKGROUND", sub = 7 }
+	return { pieces = pieces, rows = rows, caps = { { 0, 0, CAP, H }, { W - CAP, 0, CAP, H } } }
 end

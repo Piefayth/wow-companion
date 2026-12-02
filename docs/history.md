@@ -251,9 +251,9 @@ Three things the real client taught us that a Mac couldn't:
   and the agent says which page it picked and why. The export's
   "controller" section shows what is learned and how many presses lit a button,
   and the agent is told never to guess a `?`.
-- **Names are first and last.** The character is "Pietra Fayth", and
-  `UnitName("player")` returns only "Pietra": a whisper addressed by it came back
-  "No player named Pietra is currently playing". The API knows surnames
+- **Names are first and last.** The character is "First Last", and
+  `UnitName("player")` returns only "First": a whisper addressed by it came back
+  "No player named First is currently playing". The API knows surnames
   (`C_PlayerInfo.ShouldDisplaySurname`, `C_NameUtil.ReplaceSurnameSeparatorWithLinkSeparator`,
   so the full name carries its own separator). Which form a whisper accepts is not
   yet measured; until it is, nothing addresses a player by name.
@@ -756,3 +756,196 @@ the first open (at login); menus open beside their unseen buttons and are held
 beside ours from an OnUpdate (a timer showed a one-frame flicker). The player
 found it better than our bags had ever worked, and it became the only path:
 BagsInput.lua, BagsMenu.lua, BagsStandIn.lua and the `Bags` macro went.
+
+## Raid-targeting wheels: the two pieces measured (2026-11-15)
+
+Out of combat and solo, a `SecureGroupHeaderTemplate` header made its member
+button with `unit=player`, and a snippet run with `SecureHandlerExecute` read
+that unit and set another button to `type=target` with it. Inside the
+restricted environment the header's `child1` attribute reads nil;
+`GetChildren()` gives the members. A wheel slot whose macrotext is another
+wheel's `/click WCWheel_<name> Macro` opened that wheel on release, and its
+slots worked (the player's press). Not yet measured: the header's members
+following the roster in a group, and either piece in a fight.
+
+## A live two-way path through addon enable states, measured (2026-11-22)
+
+Wisp (github.com/fedeya/wisp-ai, another Forever companion) carries messages both
+ways through the character's `WTF/Account/<acc>/<realm id>/<char>/AddOns.txt`:
+the game sets helper addons on or off and calls `C_AddOns.SaveAddOns()`, which
+writes the file at once; the PC writes it (beside, renamed over) and the game
+rereads it with `C_AddOns.ResetAddOns()` and `GetAddOnEnableState`. A trial
+(commits 215ebf3, b7739c1, removed after) carried a 16-bit value on 32 bit addons of its
+own and echoed it from the PC, one value in flight at a time, beside the channel.
+
+- **The character is `UnitGUID("player")`.** A name ("First", all Forever
+  gives) matched no character and nothing was written.
+- **What the file holds changes**: before the trial it listed four addons; a
+  write after a /reload listed every installed addon, and dropped two Blizzard
+  addons' lines (put back by hand). Absent reads as the default (on, for these
+  addons).
+- **Burst, idle, 60 s:** 2,352 round trips, no losses; round trip 16.4 ms median,
+  35 ms worst (two frames at 120 fps). `SaveAddOns` 0.26 ms, `ResetAddOns`
+  0.12 ms median but 4.3 ms at the 95th percentile.
+- **One a second for 30 min of play, 366 trips in fights:** in a fight
+  `ResetAddOns` costs 4.6 ms median (0.2 calm) and `SaveAddOns` 1.6 ms (0.3), so a
+  reread every frame, as Wisp polls, would cost half of a 120 fps frame. FPS
+  held 119–120 median in fights and out; the frame after a write 8 ms median.
+- 54 of ~1,500 slow-run values timed out: each time the PC read the file with
+  none of the trial's lines in it (a read while the game was writing it) and,
+  keying on the file's time and size, did not read it again. The PC side must
+  key on content, as Wisp retries from a fresh read.
+
+Not adopted: the player was unsure of the benefits. What it would give: the
+agent reading the game within a turn without the strip, the PC knowing a text
+box has focus (typing into the Group Finder box Blizzard locks against addons),
+deliveries acknowledged as they land.
+
+## Where a request's time goes, and effort measured (2026-11-22)
+
+567 past requests (the transcripts): a median of 44 s, nearly all of it the
+model's own turns (1 round trip 6 s, 2 17 s, 3 31 s; about 80 tokens a second,
+mostly thinking). Every agent ran at medium effort though the CLI's settings
+said high. What cost round trips that need not: compaction inside a request (70
+times, about 50 s each; now done while idle), place lookups relearning Polestar's
+database (now `nav.find`), live reads whose Lua failed and waited out the strip's
+timeout (49; the game now says why at once), and loading WebSearch and WebFetch
+as deferred tools first (17; now loaded from the start). Rereading other addons'
+and Blizzard's files was spread thin, no file in more than 9 requests.
+
+Effort: 22 read-only past requests replayed at low, medium and high (`think`,
+the game reading only), answers judged blind against the original and the
+player's next message. Scores of 66: low 50, medium 56, high 56. Median time: low
+46 s, medium 48 s, high 86 s. Main runs at medium, named on the command line.
+The longest replays waited on web pages: a hung site took the full 60 s WebFetch
+timeout, twice, 120 s of a 208 s answer. WebFetch has no setting for it, so a
+hook (`hook fetch`, src/hook.rs) asks the site for a first byte first and refuses
+the fetch when none comes in 10 s.
+
+## HDR video (2026-11-18, 2026-11-23)
+
+Recording the desktop with HDR on never came out right. ddagrab's 8-bit output is
+blown out (whites about 3x). Its 16-bit output is correct, but ffmpeg (7 and 9.0)
+clips it at 1.0 before it can be scaled down, so the picture is flat and grey; the
+10-bit path was already clipped too. CPU correction also ran at only 17 fps in 4K.
+What works: Windows HDR off while recording (`DisplayConfigSetDeviceInfo`, advanced
+colour state), plain ddagrab, HDR back on after. `tools/record.ps1` does this, and
+a hidden copy of it restores HDR when ffmpeg ends, however it ends.
+
+## Addon lines in chat break opening chat in a fight (2026-11-24)
+
+"Interface action failed" in bursts of forty: the controller's focus switch, its
+binding footer (`SetOverrideBinding*`) and its bar highlights (`SetFrameLevel`,
+`SetShown`) all refused, blamed on SimpleController_Bars. The saved stack began at
+`OPENCHATSLASH`: the player opened chat in a fight, `ChatFrame1` took the gamepad
+focus, and the manager ran tainted. The taint was the chat frame's own state:
+`issecurevariable` found `ChatFrame1.visibleLines[n].messageInfo` and its scroll
+bar's fields written by whichever addon last added a line (Bars' login notice
+then, GearQuest's later). So no addon of ours writes Blizzard's chat frame: the
+Simple Controller suite's notices went to a message frame of its own
+(`SimpleController.Say`), and the luarules `chat-print` exceptions went with them.
+
+Read again on 2026-12-02: the failure needs the controller UI, chat opened in a
+fight, and an addon's line among the visible lines, and any addon's does it;
+Polestar and GearQuest print there anyway. Errors shown on our toast were missed,
+and probes (agent code's output) crowded the conversation. So problems became one
+line each in the chat frame, through `WC.Problem` alone (once per text a session,
+kept in the Status tab's Problems list), and probes went only to the run record.
+
+## A window of ours takes the controller in a fight (2026-11-26)
+
+For twelve days the docs and comments said our windows could not hold the
+controller's focus in a fight. That was never measured: what was measured
+(2026-11-14) is that addon code calling the manager in a fight is refused. The
+claim had grown from that into "impossible", and the player asked for proof.
+The trial (FocusTrial.lua, removed after): a protected frame inheriting
+Blizzard's `GamepadBaseDialogTemplate` and `SecureHandlerStateTemplate`, marked
+focusable out of combat, shown by the state driver `[combat] show; hide`. Its
+show is secure, so the template's OnShow called the manager's `FrameShown` as
+Blizzard's own code. Mid-fight it was in the manager's shown frames and focused,
+the player moved focus to and from it with the focus button, the cursor walked
+onto its button, and cross ran the button's OnClick ten times in a second.
+Nothing was refused and no blocked notice came. The driver's first show came
+about a second after `PLAYER_REGEN_DISABLED`, not at once.
+
+The same evening, **a tap told from a hold by secure code** (TapTrial). I had
+said secure code has no clock; Blizzard's state driver is one: every 0.2 s it
+sets a watched attribute back to its conditional's value when anything changed
+it (`resolveDriver` in SecureStateDriver.lua), and that runs our
+`_onattributechanged`. A secure button on the talk key (an override binding
+over it) set the attribute on press; each set-back counted a step and set it
+again while held; let go before the second step was a tap. In fights: taps of
+91 to 150 ms counted 0 or 1 steps and showed or hid a protected window on
+`GamepadBaseDialogTemplate`; a 2 s talk counted 10 and changed nothing. The
+window's `SetBindingClick` from a secure OnShow wrap bound L1 and R1 in the
+fight (8 and 10 presses), `ClearBindings` in the OnHide wrap gave them back,
+and cross on its button ran 12 times. Then **the keys followed the cursor**: each
+button's OnEnter and OnLeave wrapped by secure code (`SecureHandlerWrapScript`,
+the window as header) bound L1, R1, cross and circle on the window with
+`control:SetBindingClick` and freed them with `control:ClearBindings`. The first
+try bound on the buttons themselves, unprotected, and in a fight the restricted
+handle to an unprotected frame is refused, silently (0 of 24 entries bound);
+with the buttons on `SecureFrameTemplate` and the window owning the bindings,
+every entry ran the wrap and cross (a secure action button's macrotext), L1 and
+R1 all arrived mid-fight (7, 11, 13 presses), and the character's L1 chords cast
+with focus back on it. The controller's own circle failed: SmartNavigation's
+`AttemptClose` clicks `activeFrame.CloseButton`, our Lua field, so the click ran
+as ours and the secure hide was refused ("Interface action failed"); circle
+bound by the wrap to the close button closed it cleanly.
+
+**A protected bag window in a fight** (2026-11-27, a trial since removed). Blizzard's
+combined bags bind the face and menu buttons again on every cursor move (their
+footer), so triangle could never be only ours there, and the focus button in
+them enters the hidden search box (bags <-> search, never gameplay; their
+spellbook, talents and professions do the same), which also left L1/R1 targeting
+refused (`IsOnlyCoreBindingSetActive`). A window of ours on
+`GamepadBaseDialogTemplate, SecureHandlerStateTemplate`, shown by a `[combat]`
+state driver while the bags were open, with one `SecureActionButtonTemplate`
+cell per bag slot (`type=item`, `item="bag slot"`) whose wrapped OnEnter bound
+cross to the cell, triangle to an insecure menu button and circle to a secure
+close: in a fight the focus button went to gameplay and back, triangle opened
+only our menu, cross used the item. From insecure code in a fight, picking an
+item up worked but putting it down (a move, a split) was blocked, and
+`UseContainerItem` was blocked. The player wants use on square, as Blizzard's bags.
+Trial 2 (the same night): the slots were Blizzard's `ContainerFrameItemButtonTemplate`
+made protected (`, SecureFrameTemplate`), each under a protected frame per bag whose
+`SetID` is the bag (never the `bagid` attribute: its handler stores the value from
+our call), keys bound by the wrapped OnEnter with `control:SetBindingClick(true, key,
+name, "LeftButton"/"RightButton")`. In a fight square used, cross picked up, put down
+and swapped, a split from our menu (`C_Container.SplitContainerItem`) landed by
+cross, and the focus button went to gameplay and back (the player: "that all works").
+
+Trial 3 (2026-11-28, removed): the window made a child of `ContainerFrameCombinedBags`
+(ignoring its alpha) showed and hid with theirs, in a fight too, and their frame became
+protected. But the focus went to ours and, 0.3 s later, to theirs, every time, in and out
+of a fight: their footer then held the focus button (bags and search, never gameplay) and
+the controller never reached our window. Riding on their frame brings their focus with it;
+the window has to open on its own.
+
+Trial 4 (2026-11-28, the same night): Blizzard's own bag path opening our window. A
+protected child of `ContainerFrameCombinedBags` (SecureHandlerShowHideTemplate) arms a
+secure clock in its `_onshow` (a state driver's 0.2 s set-back, as the talk button's);
+the set-back shows our protected window after the manager has focused theirs
+(`ContainerFrame.OpenBag` → `FrameShown`), so ours, shown last, keeps the focus, in and
+out of a fight (log: focus ours at 0 and 0.3 s). Use, pick up, put down, split from
+our menu and the focus button to gameplay all worked in a fight ("All that seems to
+work"). One gap: circle closed only ours, leaving theirs open and focused (invisible).
+
+The real window (2026-11-28): trial 4's opening became Simple Controller: Bags' own
+(`Open.lua`), its window `Look.lua`'s, made protected; Skin.lua (Blizzard's frame wearing
+ours), the bag icons row, the add-slots cell and the grid switch went with it. The clock
+now also hides theirs as ours shows, closing the gap circle left.
+
+## The Companion window drew frames mid-fight (2026-12-01)
+
+`blockedStacks` at 11:09 and 15:14: a line arriving while the player fought with the
+Companion window shown, "Interface action failed" nine at a time. The stack ran from
+the transcript's turn divider (`ScrollBar.Divider`) to `Style.Run`, whose size-follower
+frame was `CreateFrame("Frame", nil, owner)`; SmartNavigation hooks `CreateFrame` and,
+given a parent, re-reads that window (`UpdateParent` -> `RefreshButtonGroups` ->
+`SecureHelper` `SetAttribute`), refused under the Combat restriction. `WC.ChildFrame`
+already made frames with no parent for this reason; `Style.Run`, `Style.Button` and the
+lazily made rows (the Status tab's, the Loot tab's icons and vines) did not. They do
+now, and `tools/test_window_frames.py` fails on any parented frame while drawing. A
+pool of spares made out of a fight, with drawing waiting when none was left, was the
+first design; a parentless frame runs none of Blizzard's code, so nothing has to wait.
