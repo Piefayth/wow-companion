@@ -354,7 +354,9 @@ extras a player may use, never required (the player, 2026-11-11).
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
     player's arrow, a zone's cells over it, walked clear and the rest under a fog, across the page with a band of details under it; the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
-    opens a zone, triangle (a right click) goes out, in, home or to the nearest unwalked; square
+    opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked;
+    a zone's map zooms from whole to a cell `CELL_PX` screen pixels wide (the mouse's wheel, its left
+    button dragged pans; the view follows the d-pad's cursor), drawing only what is in view; square
     aims Polestar's arrow and pins. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
     `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
     and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,

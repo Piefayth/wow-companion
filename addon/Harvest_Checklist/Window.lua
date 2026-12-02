@@ -30,7 +30,7 @@ local FOG = { 0.02, 0.03, 0.06, 0.55 } -- over unwalked ground: dimmed, its art 
 local VEIL = { 0.02, 0.03, 0.06, 0.25 } -- over visited ground: the fog thinned; complete ground clear
 local ARROW = 18
 local PIN_LAYER = "checklist"
-local CELL_PX = 20 -- a cell's side at the deepest zoom, in the screen's own pixels
+local CELL_PX = 24 -- a cell's side at the deepest zoom, in the screen's own pixels
 local hidden = issecretvalue or function() return false end
 
 local band, holder, map, canvas, art, fog, marks, detail, heading, tally, under, aimSpot, hint
