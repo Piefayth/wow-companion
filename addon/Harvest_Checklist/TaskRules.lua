@@ -29,8 +29,6 @@ function T.Facts()
 		quest = {},    -- npc -> true: a quest window of it opened, or a quest handed in to it
 		vendor = {},   -- npc -> "whole" (a list read with nothing left out) or "part"
 		trainer = {},  -- npc -> "whole" (nothing left out, available and unavailable shown) or "part"
-		limited = {},  -- npc -> true: it sold a row in limited stock
-		openings = {}, -- npc -> merchant windows of it opened
 		kills = {},    -- k -> { npc, solo }
 		result = {},   -- k -> its corpse's result, the last said
 	}
@@ -75,21 +73,17 @@ function T.Add(f, rec, cellOf)
 		local a = mark(f.at, rec.id, rec.map, cell(rec.x, rec.y))
 		local b = set(f.opened, rec.id, true)
 		local c = rec.what == "quest" and set(f.quest, rec.id, true)
-		if rec.what == "merchant" then f.openings[rec.id] = (f.openings[rec.id] or 0) + 1 end
-		return a or b or c or rec.what == "merchant"
+		return a or b or c or false
 	elseif kind == "vendor" or kind == "trainer" then
 		local a = mark(f.at, rec.npc, rec.map, cell(rec.x, rec.y))
 		local b = set(f.opened, rec.npc, true)
-		local c, d
+		local c
 		if kind == "vendor" then
 			c = list(f, "vendor", rec, rec.hid == nil)
-			for _, row in ipairs(rec.rows or {}) do
-				if row.stock and row.stock >= 0 then d = set(f.limited, rec.npc, true) or d end
-			end
 		else
 			c = list(f, "trainer", rec, rec.hid == nil and rec.filtered == false)
 		end
-		return a or b or c or d or false
+		return a or b or c
 	elseif kind == "handin" then
 		if rec.src ~= "npc" then return false end
 		local a = set(f.opened, rec.id, true)
@@ -121,7 +115,7 @@ function T.Resolved(f)
 end
 
 -- the order a cell's tasks are listed in: by kind, then by ID
-T.ORDER = { walk = 1, visit = 2, object = 3, ["return"] = 4, sample = 5 }
+T.ORDER = { walk = 1, visit = 2, object = 3, sample = 4 }
 local ROLE = { vendor = 1, trainer = 2, quest = 3, unknown = 4 }
 local function before(a, b)
 	if a.kind ~= b.kind then return T.ORDER[a.kind] < T.ORDER[b.kind] end
@@ -177,12 +171,6 @@ function T.Map(f, map, spawns, known, who)
 				why = state == "part" and "what it sells was read only with rows the game hid"
 					or (f.vendor[id] and "a vendor" or "listed as a vendor") .. "; what it sells is not recorded",
 				finish = "open its merchant window with every row read" })
-			if f.limited[id] then
-				local n = f.openings[id] or 0
-				task({ kind = "return", done = n >= 2, blocks = true,
-					why = "it sells in limited stock; its merchant window opened " .. n .. (n == 1 and " time" or " times"),
-					finish = "open its merchant window a second time: the stock at another time" })
-			end
 		end
 		if trainer and not (info and info.class and info.class ~= who.class) then
 			local state = f.trainer[id]

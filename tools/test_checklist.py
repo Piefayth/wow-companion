@@ -20,7 +20,7 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
      exactly when a ground cell of a tile overlaps it
 For random records of what Harvest saw and a random database of spawns (or none):
   8. a cell's tasks are exactly those an independent statement of the rules gives (plan.md 6.1:
-     visit vendors, trainers and quest givers, objects, return, sample; T4 the character's side,
+     visit vendors, trainers and quest givers, objects, sample; T4 the character's side,
      class and unlocked vendors), each done exactly when Harvest's records say, Sample and an
      unknown creature never blocking, in T.ORDER; with no database every task is of what
      Harvest saw, and Sources.lua with no Polestar answers nothing
@@ -374,11 +374,6 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
     whole_v = {r["npc"] for r in recs if r["kind"] == "vendor" and r["hid"] is None}
     trainers = {r["npc"] for r in recs if r["kind"] == "trainer"}
     whole_t = {r["npc"] for r in recs if r["kind"] == "trainer" and r["hid"] is None and r["filtered"] is False}
-    limited = {r["npc"] for r in recs if r["kind"] == "vendor" and any(row["stock"] >= 0 for row in r["rows"])}
-    openings = {}
-    for r in recs:
-        if r["kind"] == "dialog" and r["src"] == "npc" and r["what"] == "merchant":
-            openings[r["id"]] = openings.get(r["id"], 0) + 1
     result = {}
     for r in recs:
         if r["kind"] == "corpse":
@@ -403,8 +398,6 @@ def tasks(lua, M, G, Rec, T, rnd, run, check):
         locked = info and info.get("after") and n not in vendors and info["after"] not in who["done"]
         if vendor and not locked:
             add(cell, ("visit", "vendor", n, n in whole_v, True, source, placed, None))
-            if n in limited:
-                add(cell, ("return", None, n, openings.get(n, 0) >= 2, True, source, placed, None))
         if trainer and not (info and info.get("class") and info["class"] != who["class"]):
             add(cell, ("visit", "trainer", n, n in whole_t, True, source, placed, None))
         if quest:

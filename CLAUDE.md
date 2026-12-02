@@ -365,7 +365,7 @@ extras a player may use, never required (the player, 2026-11-11).
     shown under a thinner veil than the unwalked fog; cells with no walkable ground are no task,
     `C.Walk`), `Records.lua` (the journal's lines read back as the records `Harvest.On` hands over:
     one path for both, `C.OnRecord`), `TaskRules.lua` (pure: each cell's task list, plan.md 6.1:
-    visit, object, return, sample; done only by Harvest's records) and `Tasks.lua`
+    visit, object, sample; done only by Harvest's records) and `Tasks.lua`
     (`C.CellTasks(map, cell)`, `C.TaskCounts(map)`; not yet shown by the window), `Window.lua`.
     **Every read of another addon is `Sources.lua`'s** (Polestar's database and walking maps
     behind an interface of ours; without it, tasks of what Harvest saw and no cell groundless;

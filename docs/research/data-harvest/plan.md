@@ -556,8 +556,9 @@ records, never by the database:
   its vignette stood in it. Mailboxes and other objects no record of Harvest's names (no window,
   POIs name no object) make no task. Gathering nodes need their profession, and the database
   names none for an object: not filtered yet.
-- **Return**: a vendor that sold limited stock, done at its second merchant window; no minimum
-  gap between the two is set (the player's to set, if one).
+- No Return task (the player, 2026-12-02: "collect the data every time and figure out later"):
+  Harvest records a vendor's list at every merchant window, its stock with it, and nothing
+  waits on a second visit.
 - **Sample**: a creature with no role or side (and not seen friendly), or one killed from the
   cell: its solo corpses resolved against T1, shown as progress, never blocking.
 Without the database (`Sources.lua` answers nothing) the tasks are those of what Harvest saw:
