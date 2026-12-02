@@ -8,7 +8,8 @@
 -- The look (the player's pick of round 7's M2, 2026-12-02; docs/looks.md):
 -- tapered tabs of the window's own blue slate (tools/make_convtab_art.py),
 -- overlapping as a file's dividers, each behind the one nearer the open tab,
--- the further the lower and darker; the open one in front, tall and lit. Their
+-- every resting tab alike (the player, 2026-12-02: tabs changing size with
+-- distance were hideous); the open one in front, tall and lit. Their
 -- feet stand behind the chat well's border, as the main tabs' stand behind the
 -- window's rim: the border passes in front, its top edge unbroken, and the
 -- slot behind it is in shadow.
@@ -90,8 +91,8 @@ function C.Lay(W, H, open, hover, down)
 	for i, c in ipairs(cs) do if c.on then at = i end end
 	for i, c in ipairs(cs) do
 		local away = math.abs(i - at)
-		local y = c.on and 0 or math.min(5 + 1.5 * away, 11) + (c.down and 1.5 or 0)
-		local k = c.on and 1 or c.hover and 0.95 or c.down and 0.5 or math.max(0.76 - 0.09 * away, 0.4)
+		local y = c.on and 0 or 5 + (c.down and 1.5 or 0)
+		local k = c.on and 1 or c.hover and 0.95 or c.down and 0.5 or 0.76
 		-- nearer, higher in the draw order (sublevels -6 to 7: shadow, tab, light)
 		tab(pieces, c.x, y, c.w, H, { rgb = { k, k, k }, shade = 1, sub = 5 - 2 * away,
 			glow = c.on and 0.35 or c.hover and not c.down and 0.4 or nil })
