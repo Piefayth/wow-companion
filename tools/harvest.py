@@ -16,6 +16,8 @@
     python -I tools/harvest.py vignettes [id] each vignette seen and where (id: a vignette, npc or object)
     python -I tools/harvest.py questgivers [id]  the quests each map offers, where their givers stand
                                           (id: a map or a quest)
+    python -I tools/harvest.py offers [id]    the quests each giver's windows showed, offered or the
+                                          player's (id: an npc, object or quest)
     python -I tools/harvest.py taxis [id]     the flight masters on each map (id: a map or a node)
     python -I tools/harvest.py pois [id]      the points of interest on each map (id: a map or a POI)
     python -I tools/harvest.py respawns [npc] each kill and the creatures of its ID first seen after
@@ -56,7 +58,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 5
+SCHEMA = 6
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -70,6 +72,7 @@ FIELDS = {
     "vendor": ["npc", "map", "x", "y", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "handin": ["quest", "source", "items", "currencies"],
+    "offer": ["source", "window", "hid", "rows"],
     "vignette": ["vignette", "source", "type", "quest", "map", "x", "y"],
     "questline": ["map", "rows"],
     "taxi": ["map", "rows"],
@@ -81,6 +84,7 @@ ROWS = {
     "vendor": ["item", "price", "stack", "stock", "usable", "items", "currencies"],
     "trainer": ["spell", "cost", "level", "rank", "state"],
     "questline": ["quest", "line", "x", "y"],
+    "offer": ["quest", "state"],
     "taxi": ["node", "x", "y", "faction", "known"],
     "poi": ["poi", "x", "y", "texture", "faction", "link"],
     "recipes": ["spell", "ready"],
@@ -90,6 +94,7 @@ ROWS = {
 # the schema its session header names (none: 1). A kind no longer written (schema 1's "can",
 # the m5 measurement's) reads as its kind alone. Schema 5 changed a meaning, not a field: a
 # trainer's `filtered` no longer counts the used filter, so before it every list read filtered.
+# Schema 6 added a kind (offer) and changed no older line.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 BEFORE = {
     1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
@@ -238,6 +243,18 @@ def handins(recs):
             (item, n), = rec["items"].items()
             out[item] = {"n": n, "currencies": rec["currencies"], "quest": rec["quest"], "at": rec["at"]}
     return out
+
+
+def offers(recs):
+    """The quests each giver's windows showed: {(src, id): {quest: {"state", "window", "at"}}},
+    each quest as last seen. Rows only add: a list is what this character was offered then
+    (quests done or out of reach are not in it), not all the giver has."""
+    out = defaultdict(dict)
+    for rec in recs:
+        if rec["kind"] == "offer" and rec["src"]:
+            for row in rec["rows"]:
+                out[(rec["src"], rec["id"])][row["quest"]] = {"state": row["state"], "window": rec["window"], "at": rec["at"]}
+    return dict(out)
 
 
 def maps(recs, kind, key):
@@ -648,6 +665,20 @@ def print_questgivers(recs, only=None):
     print_maps(recs, "questline", "quest", only, lambda r: ", quest line %d" % r["line"] if r["line"] else "")
 
 
+def print_offers(recs, only=None):
+    shown = False
+    for (src, gid), quests in sorted(offers(recs).items()):
+        quests = quests if only in (None, gid) else {q: r for q, r in quests.items() if q == only}
+        if not quests:
+            continue
+        shown = True
+        print("%s %d:" % (src, gid))
+        for quest, r in sorted(quests.items()):
+            print("    quest %d: %s, in its %s window (seen %s)" % (quest, r["state"], r["window"], when(r["at"])))
+    if not shown:
+        print("no giver's window has shown it yet")
+
+
 def print_taxis(recs, only=None):
     print_maps(recs, "taxi", "node", only, lambda r: ", faction %s, %s" % (
         r["faction"], {True: "known", False: "unknown", None: "known?"}[r["known"]]))
@@ -805,7 +836,7 @@ def main():
         return
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None
     readers = {"vendors": print_vendors, "stock": print_stock, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
-               "questgivers": print_questgivers, "taxis": print_taxis, "pois": print_pois, "respawns": print_respawns}
+               "questgivers": print_questgivers, "offers": print_offers, "taxis": print_taxis, "pois": print_pois, "respawns": print_respawns}
     if what in readers:
         readers[what](recs, only)
         return
