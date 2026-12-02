@@ -1,6 +1,7 @@
--- Lines on tooltips: a creature's kills and worth and an item's best source,
--- from the player's own record; a container's worth opened against its worth
--- sold unopened (D.Opening). Nothing when there is no record, or while the game
+-- Lines on tooltips: a creature's kills and worth from the player's own record; a
+-- container's worth opened against its worth sold unopened (D.Opening). An item's
+-- sources are not on its tooltip (the player, 2026-12-01: too many lines); they will be
+-- in the compendium, from the triangle menu. Nothing when there is no record, or while the game
 -- keeps the unit secret.
 local D = WC.LootData
 local secret = issecretvalue or function() return false end
@@ -31,13 +32,8 @@ local function item(tooltip, data)
 			tooltip:AddLine(("%s: %s sold unopened"):format(open and "Open it" or "Sell it unopened", D.Money(sealed)),
 				open and 0.3 or 1, open and 1 or 0.6, open and 0.3 or 0.2)
 		end
+		tooltip:Show()
 	end
-	local list = D.Sources()[id]
-	local best = list and list[1]
-	if best then
-		tooltip:AddLine(("Looted: %s, %d of %d"):format(best.mob.name, best.n, best.of), 0.75, 0.68, 0.5)
-	end
-	if worth or best then tooltip:Show() end
 end
 
 TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tooltip, data)
