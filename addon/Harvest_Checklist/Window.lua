@@ -4,7 +4,9 @@
 -- (Blizzard_MapCanvasDetailLayer.lua, with the explored overlays of
 -- MapExplorationDataProvider.lua), the player's arrow on it, and over a map with a grid its
 -- cells: walked ones clear, the rest under a fog. It opens on where the player stands, the
--- cursor and the chosen cell the nearest unwalked; the chosen cell's details beside it.
+-- cursor and the chosen cell the nearest unwalked. The map across the page's width, as large
+-- as its art's shape lets it; under it a band: the chosen cell's details at the left, the
+-- map's name and count, what the cursor is on and the aim's button at the right.
 -- Controller: the d-pad moves the cursor a cell (the page's pad.move), cross chooses the
 -- cell under it; on a map with no grid (a continent) the cursor lights a zone, as the world
 -- map does, and cross opens its map. Mouse: the pointer is the cursor, a click chooses or
@@ -17,18 +19,22 @@ local C = HarvestChecklist
 local G = C.Grid
 local S = WC.Style
 
-local DETAIL, HEAD, FOOT, EDGE = 250, 30, 22, 12 -- the details' width; the map well's heading band, cursor line, sides
+-- the band's right column; the words' inset in it; its lines' tops; the map's margin in its well
+local RIGHT, PAD, LINE2, EDGE = 230, 8, 32, 10
+local FACT_LABEL = 36 -- the fact's name's width
+local LINE = 16 -- a small line's height in the right column
 local FOG = { 0.02, 0.03, 0.06, 0.55 } -- over unwalked ground: dimmed, its art still read through it
+local VEIL = { 0.02, 0.03, 0.06, 0.25 } -- over visited ground: the fog thinned; complete ground clear
 local ARROW = 18
 local PIN_LAYER = "checklist"
 local hidden = issecretvalue or function() return false end
 
-local holder, map, art, fog, marks, detail, heading, under
+local band, holder, map, art, fog, marks, detail, heading, tally, under, aimSpot, hint
 local view, grid, layer -- the uiMapID shown, its grid (C.Map) or false, its art layer (C_Map.GetMapArtLayers)
 local cursor            -- { x, y }, 0-1 on view; on a grid, a cell's centre
 local chosen, aimed     -- { map, cell, col, row }
 local dirty             -- the fog to draw again: a cell turned seen
-local tiles, overlays, fogs = {}, {}, {}
+local tiles, overlays, fogs, veils = {}, {}, {}, {}
 local box, pick, glow, arrow
 
 local DIRECTIONS = { "east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east" }
@@ -47,6 +53,20 @@ local function cell(map, col, row)
 	return { map = map, col = col, row = row, cell = row * C.Map(map).cols + col }
 end
 local function walked(e) return C.Seen(e.map)[e.cell] end
+local function groundless(e) return C.Off(e.map)[e.cell] end
+-- a cell's state: "ground" (none), "complete", "visited" or "unwalked"
+local function state(e)
+	if groundless(e) then return "ground" end
+	if C.Complete(e.map)[e.cell] then return "complete" end
+	if C.Visited(e.map)[e.cell] then return "visited" end
+	return "unwalked"
+end
+local STATE_WORDS = { ground = "no ground", complete = "complete", visited = "visited", unwalked = "not walked" }
+-- "N complete, M visited of T"
+local function counts(map)
+	local full, part, total = C.Count(map)
+	return ("%d complete, %d visited of %d"):format(full, part, total)
+end
 
 -- yards and the compass from the player to cell e, when they stand on its map
 local function away(e)
@@ -97,12 +117,12 @@ local function aim(e)
 	minimapPin({ map = e.map, x = x, y = y, r = G.CELL / 2, label = label, checklist = true })
 end
 
-local function aimWords()
-	local how = WC.Mouse() and "The button below" or WowCompanion_Glyph("PAD3")
-	if WC.Has("nav", "aim") then return how .. " aims Polestar's arrow here." end
-	if WC.Has("pins", "set") or WCPins then return how .. " pins it on the map." end
-	return "Polestar's arrow or WoW Companion: Pins would point the way here."
+-- the aim's button's words, by what aims (Polestar's arrow, else a pin); nil with neither
+local function aimLabel()
+	if WC.Has("nav", "aim") then return "Aim the arrow here" end
+	if WC.Has("pins", "set") or WCPins then return "Pin it on the map" end
 end
+local function aimedAt(e) return aimed and aimed.cell == e.cell and aimed.map == e.map end
 
 -- a ring in parent, width wide, gap outside l, t, r, b (pixels from its top left), edged
 -- dark a pixel each side so it reads on walked and unwalked ground alike: a cell is a few
@@ -185,31 +205,37 @@ local function drawArt()
 end
 drawArt = WC.Perf.Wrap("Explore art", drawArt)
 
--- the fog over the grid's unseen cells, one texture a run of them along a row
+-- the fog over the grid's unwalked cells and the thin veil over its visited ones, one
+-- texture a run of them along a row; complete ground and ground with none stay clear
 local function drawFog()
 	dirty = false
-	local n = 0
+	local made = { [fogs] = 0, [veils] = 0 }
 	if grid and layer then
-		local set = C.Seen(view)
 		local W, H = map:GetWidth(), map:GetHeight()
 		local cw, ch = G.CELL / grid.w * W, G.CELL / grid.h * H
-		for row = 0, grid.rows - 1 do
-			local top, foot = row * ch, math.min((row + 1) * ch, H)
-			G.Runs(grid, set, row, function(a, b)
-				n = n + 1
-				local t = fogs[n]
-				if not t then
-					t = fog:CreateTexture(nil, "ARTWORK")
-					t:SetColorTexture(unpack(FOG))
-					fogs[n] = t
-				end
-				t:Show()
-				t:SetPoint("TOPLEFT", fog, "TOPLEFT", a * cw, -top)
-				t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw, W), -foot)
-			end)
+		local function veil(pool, colour, set, inside)
+			for row = 0, grid.rows - 1 do
+				local top, foot = row * ch, math.min((row + 1) * ch, H)
+				G.Runs(grid, set, row, function(a, b)
+					local n = made[pool] + 1
+					made[pool] = n
+					local t = pool[n]
+					if not t then
+						t = fog:CreateTexture(nil, "ARTWORK")
+						t:SetColorTexture(unpack(colour))
+						pool[n] = t
+					end
+					t:Show()
+					t:SetPoint("TOPLEFT", fog, "TOPLEFT", a * cw, -top)
+					t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw, W), -foot)
+				end, inside)
+			end
 		end
+		veil(fogs, FOG, C.Closed(view))
+		veil(veils, VEIL, C.Visited(view), true)
 	end
-	hideFrom(fogs, n)
+	hideFrom(fogs, made[fogs])
+	hideFrom(veils, made[veils])
 end
 drawFog = WC.Perf.Wrap("Explore fog", drawFog)
 
@@ -245,14 +271,24 @@ local function drawGlow()
 	end
 end
 
--- the line under the map: what the cursor is on
+-- the band's one-line words cut to the room they have: the state after the title, the
+-- heading in the right column
+local function fit()
+	local room = detail:GetWidth() - 2 * PAD
+	detail.state:SetWidth(math.max(1, room - detail.title:GetStringWidth() - 10))
+	heading:SetWidth(RIGHT - PAD)
+	tally:SetWidth(RIGHT - PAD)
+	under:SetWidth(RIGHT - PAD)
+end
+
+-- what the cursor is on, in the band's right column
 local function drawUnder()
 	if not cursor then return under:SetText("") end
 	if grid then
 		local e = cell(view, cellAt(cursor.x, cursor.y))
 		local x, y = spot(e)
 		local where = away(e)
-		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, walked(e) and "walked" or "not walked", where and ("   " .. where) or ""))
+		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, STATE_WORDS[state(e)], where and ("   " .. where) or ""))
 		return
 	end
 	local child = childAt(cursor.x, cursor.y)
@@ -287,20 +323,73 @@ end
 
 local function drawHeading()
 	local info = C_Map.GetMapInfo(view)
-	local name = info and info.name or ""
+	heading:SetText(info and info.name or "")
 	if not C.Ready() then
-		heading:SetText(("%s  %sreading the path you have walked...|r"):format(name, S.GREY))
+		tally:SetText("reading the path you have walked...")
 	elseif grid then
-		local _, n = C.Seen(view)
-		heading:SetText(("%s  %s%d of %d seen|r"):format(name, S.GREY, n, grid.cols * grid.rows))
+		tally:SetText(counts(view))
 	else
-		heading:SetText(("%s  %sno cells: a zone's map has them|r"):format(name, S.GREY))
+		tally:SetText("no cells: a zone's map has them")
 	end
+end
+
+-- each state says why it is what it is
+local COMPLETE = ("Your path passed within %.0f yd of all of it with friendly and enemy nameplates showing that far: every creature there got a plate."):format(G.RADIUS)
+-- a visited cell: what every visit lacked (G.Visit's missing), else that no visit had it all
+local LACKS = {
+	{ G.FRIENDLY, "friendly nameplates off: friendly NPCs here may be unrecorded" },
+	{ G.ENEMIES, "enemy nameplates off: enemies here may be unrecorded" },
+	{ G.FAR, ("nameplates reaching less than %.0f yd: creatures at its far side may be unrecorded"):format(G.RADIUS) },
+}
+local function visitedWhy(missing)
+	local said = {}
+	for _, lack in ipairs(LACKS) do
+		if G.Both(missing, lack[1]) ~= 0 then said[#said + 1] = lack[2] end
+	end
+	if #said == 0 then
+		return "Walked, but never with friendly and enemy nameplates on and reaching all of it at once: some creatures here may be unrecorded."
+	end
+	return "Walked with " .. table.concat(said, "; ") .. "."
+end
+local WHY = ("No path of yours has passed within %.0f yd of all of it, the reach in which the server sends what stands there (measured by nameplates)."):format(G.RADIUS)
+local NO_GROUND = "Polestar's walking map has no ground here to stand on (water, walls, slopes too steep to climb): not a task, and not counted."
+local NO_AIM ="Polestar's arrow or WoW Companion: Pins would point the way here."
+local RECORD_OFF = "Harvest's Record is off (Options > AddOns > Harvest): what is walked now counts until the next reload only."
+
+-- The band's height for its width: the longest of what its lines can hold, so it never
+-- changes as the cursor moves: the left column's title, then its fact as many lines as
+-- the longest takes (and the Record notice when shown), or the right column's heading,
+-- cursor line and the button, whichever is taller
+local function bandHeight()
+	local measure = detail.measure
+	-- the fact's words' width: the column less its insets and the label (DetailFacts: 10 after it)
+	measure:SetWidth(math.max(1, detail:GetWidth() - 2 * PAD - FACT_LABEL - 10))
+	local tallest = 0
+	for _, text in ipairs({ COMPLETE, WHY, NO_GROUND, visitedWhy(G.FRIENDLY + G.ENEMIES + G.FAR), visitedWhy(0) }) do
+		measure:SetText(text)
+		tallest = math.max(tallest, measure:GetStringHeight())
+	end
+	local left = LINE2 + tallest + PAD
+	if detail.foot:IsShown() then
+		measure:SetText(RECORD_OFF)
+		left = left + 6 + measure:GetStringHeight()
+	end
+	return math.ceil(math.max(left, LINE2 + 2 * LINE + 30 + PAD))
+end
+local function placeBand()
+	if detail:GetWidth() < 10 then return end
+	band:SetHeight(bandHeight())
+	fit()
 end
 
 local function drawDetail()
 	detail:HideFacts()
-	detail.foot:SetShown(HarvestDB and HarvestDB.on == false)
+	hint:Hide()
+	local record = HarvestDB and HarvestDB.on == false
+	if detail.foot:IsShown() ~= record then
+		detail.foot:SetShown(record)
+		placeBand()
+	end
 	if not grid then
 		local child = cursor and childAt(cursor.x, cursor.y)
 		if not child then
@@ -311,10 +400,9 @@ local function drawDetail()
 		detail:ShowHead(true)
 		detail.title:SetText(child.name)
 		local m = C.Map(child.mapID)
-		local _, n = C.Seen(child.mapID)
-		detail.state:SetText(m and ("%d of %d cells seen"):format(n, m.cols * m.rows) or "No cells on this map.")
+		detail.state:SetText(m and counts(child.mapID) or "No cells on this map.")
 		detail:Fact(1, "Open", (WC.Mouse() and "A click" or WowCompanion_Glyph("PAD1")) .. " opens its map.")
-		return
+		return fit()
 	end
 	local e = chosen and chosen.map == view and chosen
 	if not e then
@@ -323,16 +411,19 @@ local function drawDetail()
 		return
 	end
 	detail:ShowHead(true)
-	local seen = walked(e)
+	local now = state(e)
 	local x, y = spot(e)
-	detail.title:SetText(seen and "Walked" or "Walk here")
-	detail.state:SetText(seen and "You have been within reach of all of it." or away(e) or "You are not on this map.")
-	detail:Fact(1, "Where", ("%.1f, %.1f"):format(x, y))
-	-- a walked cell needs no reason; an unwalked one says why it is listed
-	detail:Fact(2, seen and "Seen" or "Why", seen
-		and ("Your path passed within %.0f yd of all of it: whatever stands there was sent to you."):format(G.RADIUS)
-		or ("No path of yours has passed within %.0f yd of all of it, the reach in which the server sends what stands there (measured by nameplates)."):format(G.RADIUS))
-	detail:Fact(3, "Aim", aimed and aimed.cell == e.cell and aimed.map == e.map and "Aimed at." or aimWords())
+	detail.title:SetText(({ ground = "No ground", complete = "Complete", visited = "Visited", unwalked = "Walk here" })[now])
+	detail.state:SetText(("%s   %s%.1f, %.1f%s|r"):format(away(e) or "You are not on this map.", S.GREY, x, y,
+		aimedAt(e) and ", aimed at" or ""))
+	if now == "ground" then
+		detail:Fact(1, "Why", NO_GROUND)
+	else
+		detail:Fact(1, now == "unwalked" and "Why" or "Seen", now == "complete" and COMPLETE
+			or now == "visited" and visitedWhy(C.Visited(e.map)[e.cell]) or WHY)
+		hint:SetShown(not aimLabel())
+	end
+	fit()
 end
 
 -- everything placed again at the map's size: the art fitted into the holder, whole
@@ -380,7 +471,7 @@ local function nearest()
 		if not cursor then return end
 		px, py = cursor.x * grid.w, cursor.y * grid.h
 	end
-	local e = G.Nearest(grid, C.Seen(view), px, py, 1)[1]
+	local e = G.Nearest(grid, C.Closed(view), px, py, 1)[1]
 	if not e then return end
 	moveTo((e.col + 0.5) * G.CELL / grid.w, (e.row + 0.5) * G.CELL / grid.h)
 	choose(e.col, e.row)
@@ -390,6 +481,7 @@ end
 -- its middle), the chosen cell the nearest unwalked when the player stands there
 local function go(mapID, x, y)
 	view, grid = mapID, C.Map(mapID)
+	if grid then C.Walk(view) end
 	drawArt()
 	local pos = C_Map.GetPlayerMapPosition(view, "player")
 	if not x and pos and not hidden(pos.x) and not hidden(pos.y) then x, y = pos.x, pos.y end
@@ -473,34 +565,31 @@ end)
 
 local function build(p)
 	local BX, BY, SEAM = S.BLEED_X, S.BLEED_Y, S.SEAM
-	-- the wells, to the page well's floor, as a list page's (WC.Style.ListPage) with the
-	-- sides changed: the map in the raised dark well, the details on the light stone at
-	-- the right, taking its shadow down their left edge, the thick vine down the seam
+	-- the wells, to the page well's floor, as the Settings page's rows over its note: the
+	-- map on the light stone, sunk under the window's top shadow; under it the band on
+	-- the raised dark stone, the thick vine across the seam
 	S.PageRock(p)
-	local dark = S.Well(p, "you", S.DEEPER, true)
-	dark:SetPoint("TOPLEFT", -BX, BY)
-	dark:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -DETAIL, -BY)
+	band = CreateFrame("Frame", nil, p)
+	band:SetPoint("BOTTOMLEFT")
+	band:SetPoint("BOTTOMRIGHT")
+	band:SetHeight(100)
 	local light = S.Well(p, "claude", nil, false, { "Top" })
-	light:SetPoint("TOPLEFT", p, "TOPRIGHT", -DETAIL + SEAM, BY)
-	light:SetPoint("BOTTOMRIGHT", BX, -BY)
-	p.raised = dark
-	local cast = CreateFrame("Frame", nil, p)
-	cast:SetAllPoints()
-	S.CastOn(cast, light, "LEFT")
-	local seam = CreateFrame("Frame", nil, p)
-	seam:SetAllPoints()
-	S.OverShade(p, { cast, seam, S.SpineCovers(seam, S.Spine(seam, p, -DETAIL + SEAM / 2, true)) })
+	light:SetPoint("TOPLEFT", -BX, BY)
+	light:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, SEAM)
+	local dark = S.Well(p, "you", S.DEEPER, true)
+	dark:SetPoint("TOPLEFT", band, "TOPLEFT", -BX, 0)
+	dark:SetPoint("BOTTOMRIGHT", band, "BOTTOMRIGHT", BX, -BY)
+	local across = CreateFrame("Frame", nil, p)
+	across:SetHeight(16)
+	across:SetPoint("LEFT", band, "TOPLEFT", -BX, SEAM / 2)
+	across:SetPoint("RIGHT", band, "TOPRIGHT", BX, SEAM / 2)
+	S.VineLine(across, "Thick", false, true, true)
+	S.OverShade(p, { across })
 
-	-- the map well: its name and count over the map, what the cursor is on under it
-	local left = CreateFrame("Frame", nil, p)
-	left:SetPoint("TOPLEFT", -BX, 0)
-	left:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -DETAIL, -BY)
-	heading = S.Heading(left)
-	under = S.Font(left, "GameFontHighlightSmall", S.DIM)
-	under:SetJustifyH("CENTER")
-	holder = CreateFrame("Frame", nil, left)
-	holder:SetPoint("TOPLEFT", EDGE, -HEAD)
-	holder:SetPoint("BOTTOMRIGHT", -EDGE, FOOT)
+	-- the map in the well over the band, clear of the vine
+	holder = CreateFrame("Frame", nil, p)
+	holder:SetPoint("TOPLEFT", 0, -2)
+	holder:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", 0, SEAM + EDGE)
 	holder:SetScript("OnSizeChanged", place)
 
 	-- the map: one stop for the controller's cursor, the art clipped to it, the fog
@@ -509,9 +598,6 @@ local function build(p)
 	map:SetPoint("CENTER")
 	map:SetSize(1, 1)
 	map:SetClipsChildren(true)
-	-- the words hug the map, whatever room is left round it
-	heading:SetPoint("BOTTOM", map, "TOP", 0, 10)
-	under:SetPoint("TOP", map, "BOTTOM", 0, -8)
 	map:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	art = CreateFrame("Frame", nil, map)
 	art:SetAllPoints()
@@ -548,23 +634,64 @@ local function build(p)
 	map:SetScript("OnLeave", function() if WC.Mouse() then box:Hide() glow:Hide() under:SetText("") end end)
 	WC.MarkFocusable(map)
 
-	detail = CreateFrame("Frame", nil, p)
-	detail:SetPoint("TOPLEFT", p, "TOPRIGHT", -DETAIL + SEAM + 12, 0)
-	detail:SetPoint("BOTTOMRIGHT")
+	-- the band's left column: the chosen cell (or the zone under the cursor), its title
+	-- and state on one line, its one fact under them as many lines as its words take,
+	-- the Record notice under that
+	detail = CreateFrame("Frame", nil, band)
+	detail:SetPoint("TOPLEFT")
+	detail:SetPoint("BOTTOMRIGHT", -RIGHT, 0)
 	S.DetailHead(detail)
-	detail.empty:SetWidth(DETAIL - 40)
-	-- each fact under the one before, as many lines as its words take
-	local above
-	S.DetailFacts(detail, 3, function(label, _, value)
-		label:SetWidth(56)
-		label:SetPoint("LEFT", detail, "LEFT")
-		if above then label:SetPoint("TOP", above, "BOTTOM", 0, -8) else label:SetPoint("TOP", detail.state, "BOTTOM", 0, -14) end
-		above = value
+	detail.title:ClearAllPoints()
+	detail.title:SetPoint("TOPLEFT", PAD, -PAD)
+	detail.title:SetMaxLines(1)
+	detail.state:ClearAllPoints()
+	detail.state:SetPoint("BOTTOMLEFT", detail.title, "BOTTOMRIGHT", 10, 1)
+	detail.state:SetWordWrap(false)
+	detail.empty:ClearAllPoints()
+	detail.empty:SetPoint("LEFT", PAD, 0)
+	detail.empty:SetPoint("RIGHT", -PAD, 0)
+	-- the fact in the small font, so the longest wraps to few lines in the Small window
+	S.DetailFacts(detail, 1, function(label, _, value)
+		label:SetFontObject(GameFontNormalSmall)
+		label:SetTextColor(unpack(S.LABEL))
+		label:SetWidth(FACT_LABEL)
+		label:SetPoint("TOPLEFT", PAD, -LINE2)
+		value:SetFontObject(GameFontHighlightSmall)
+		value:SetPoint("RIGHT", detail, "RIGHT", -PAD, 0)
 	end)
+	-- a twin of the fact's words, unseen, to measure how tall the longest wraps
+	detail.measure = S.Font(detail, "GameFontHighlightSmall")
+	detail.measure:SetAlpha(0)
+	detail.measure:SetPoint("TOPLEFT")
 	detail.foot = S.Font(detail, "GameFontHighlightSmall", S.DIM)
-	detail.foot:SetPoint("BOTTOMLEFT", 0, 40)
-	detail.foot:SetPoint("RIGHT", -4, 0)
-	detail.foot:SetText("Harvest's Record is off (Options > AddOns > Harvest): what is walked now counts until the next reload only.")
+	detail.foot:SetPoint("TOPLEFT", detail.facts[1].value, "BOTTOMLEFT", -(FACT_LABEL + 10), -6)
+	detail.foot:SetPoint("RIGHT", -PAD, 0)
+	detail.foot:SetText(RECORD_OFF)
+	detail.foot:Hide()
+	detail:SetScript("OnSizeChanged", placeBand)
+	-- the right column: the map's name and count, what the cursor is on, and the aim's
+	-- button (WindowKeys.lua's, centred under aimSpot) or, with nothing to aim with, why not
+	heading = S.Heading(band)
+	heading:SetPoint("TOPRIGHT", -PAD, -PAD - 2)
+	heading:SetJustifyH("RIGHT")
+	heading:SetWordWrap(false)
+	tally = S.Font(band, "GameFontHighlightSmall", S.DIM)
+	tally:SetPoint("TOPRIGHT", -PAD, -LINE2)
+	tally:SetJustifyH("RIGHT")
+	tally:SetWordWrap(false)
+	under = S.Font(band, "GameFontHighlightSmall", S.DIM)
+	under:SetPoint("TOPRIGHT", -PAD, -(LINE2 + LINE))
+	under:SetJustifyH("RIGHT")
+	under:SetWordWrap(false)
+	aimSpot = CreateFrame("Frame", nil, band)
+	aimSpot:SetSize(RIGHT - PAD, 30)
+	aimSpot:SetPoint("TOPRIGHT", -PAD, -(LINE2 + 2 * LINE))
+	hint = S.Font(band, "GameFontHighlightSmall", S.DIM)
+	hint:SetPoint("TOPLEFT", aimSpot)
+	hint:SetPoint("TOPRIGHT", aimSpot)
+	hint:SetJustifyH("RIGHT")
+	hint:SetText(NO_AIM)
+	hint:Hide()
 
 	-- while shown: the arrow as the player moves and turns, the pointer as the cursor with
 	-- the mouse, and twice a second the fog (when a cell turned seen) and the distances
@@ -599,7 +726,8 @@ local function build(p)
 	-- the window's pad (WindowKeys.lua): the d-pad moves the map's cursor, cross presses
 	-- the map, square (the page's button) aims at the chosen cell, triangle the menu
 	p.pad = {
-		spot = detail,
+		spot = aimSpot,
+		spotCentre = true,
 		move = function(dx, dy)
 			if not cursor then return end
 			if grid then
@@ -610,7 +738,7 @@ local function build(p)
 			end
 		end,
 		square = function() if chosen and chosen.map == view then aim(chosen) drawDetail() end end,
-		squareLabel = function() return grid and chosen and chosen.map == view and "Aim here" or nil end,
+		squareLabel = function() return grid and chosen and chosen.map == view and not groundless(chosen) and aimLabel() or nil end,
 		menu = menu,
 		first = function() return map end,
 	}

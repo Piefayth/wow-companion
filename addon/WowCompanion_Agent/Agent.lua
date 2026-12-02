@@ -461,7 +461,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 	elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
 		-- taint cascades, and the first block names the real culprit, so number them
 		-- rather than letting each one overwrite the last
-		-- kept for the agents (the export) and the Status tab, not said in the
+		-- kept for the agents (the export) and Settings' Status, not said in the
 		-- conversation: it is a diagnosis, not news for the player
 		local addon, func = ...
 		local list = WowCompanionAgentDB.blocked or {}

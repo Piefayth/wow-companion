@@ -24,7 +24,7 @@ function handlers.macro(inbox)
 end
 
 -- What a step did: a failure or a refusal ("in combat", "no macro named") is
--- a problem (WC.Problem: chat and the Status tab's list), seen rather than
+-- a problem (WC.Problem: chat and Settings' Status), seen rather than
 -- silently dropped; what a macro or bar step did is a note in its conversation.
 -- Chat, lua and press show themselves; a lua or module step's outcome goes to
 -- the run record the agent reads (Sandbox.lua).

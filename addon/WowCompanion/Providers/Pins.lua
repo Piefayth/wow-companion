@@ -8,7 +8,7 @@
 -- Polestar: its pin layers, world map and minimap (Polestar/Nav/Pins.lua,
 -- Pins.SetLayer/ClearLayer; GPL, called, never copied). Internal, with no public
 -- promise, so the check below takes this provider out of use the moment the
--- functions are gone, and says so (Status tab, export).
+-- functions are gone, and says so (Settings' Status, the export).
 local function P() return Polestar and Polestar.Pins end
 local GOLD = { 1, 0.82, 0 }
 WC.Provide("pins", "Polestar", {

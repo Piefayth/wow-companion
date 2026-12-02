@@ -268,7 +268,7 @@ local function exportContext()
 	end
 	-- Every section, and every part of one, runs through part(): a failure is
 	-- written where the data would have been and kept in exportFailures (the
-	-- Status tab shows them), never swallowed. A reader that gets nothing where
+	-- Settings' Status shows them), never swallowed. A reader that gets nothing where
 	-- the game must answer raises, rather than writing that nothing as data.
 	-- A reader that proves the game has let go of the character (at a quit the
 	-- export runs after it has: equipped, money and bars all read empty) raises

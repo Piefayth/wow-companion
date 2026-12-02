@@ -24,12 +24,14 @@ function G.Map(w, h)
 end
 
 -- fn(cell) for each cell of map m the point x, y (thousandths of the map, as Harvest's
--- "at" records) sees. The point is the player's place rounded to a thousandth, so up to
--- half a thousandth each way off: the reach is RADIUS less that.
-function G.Seen(m, x, y, fn)
+-- "at" records) sees: lying wholly within radius (default RADIUS). The point is the
+-- player's place rounded to a thousandth, so up to half a thousandth each way off: the
+-- reach is the radius less that.
+function G.Seen(m, x, y, fn, radius)
 	local s = G.CELL
 	local w, h = m.w, m.h
-	local reach = G.RADIUS - math.sqrt(w * w + h * h) / 2000
+	local reach = (radius or G.RADIUS) - math.sqrt(w * w + h * h) / 2000
+	if reach <= 0 then return end
 	local px, py = x * w / 1000, y * h / 1000
 	for row = math.max(0, math.floor((py - reach) / s)), math.min(m.rows - 1, math.floor((py + reach) / s)) do
 		local farY = math.max(math.abs(row * s - py), math.abs(math.min((row + 1) * s, h) - py))
@@ -40,21 +42,123 @@ function G.Seen(m, x, y, fn)
 	end
 end
 
--- fn(map, x, y, as) for each "at" line of a journal chunk (Harvest's Model.lua: FIELDS.at
--- is map, x, y, as; "-" for none)
-function G.Steps(text, fn)
-	for line in text:gmatch("[^\n]+") do
-		local map, x, y, as = line:match("^%d+ at (%S+) (%S+) (%S+) (%S+)")
-		if map then fn(tonumber(map), tonumber(x), tonumber(y), as ~= "-" and as or nil) end
+-- What a walk recorded, by the nameplate settings it was walked with (Harvest's session
+-- header: nameplateShowFriendlyNpcs, nameplateShowEnemies, nameplateMaxDistance, the strings
+-- the game gives). A cell is complete once a point saw it while friendly and enemy plates
+-- both showed and reached all of it: every creature in it got a plate. Otherwise it is
+-- visited, missing what those settings lacked: FRIENDLY (friendly NPCs' plates off),
+-- ENEMIES (enemies' off), FAR (the plates' distance short of it); added, 0 for none.
+G.FRIENDLY, G.ENEMIES, G.FAR = 1, 2, 4
+function G.Plates(header)
+	header = header or {}
+	return { friendly = header.nameplateShowFriendlyNpcs == "1", enemies = header.nameplateShowEnemies == "1",
+		reach = tonumber(header.nameplateMaxDistance) or 0 }
+end
+-- fn(cell, missing) for each cell of map m the point x, y sees (G.Seen) under plates
+function G.Visit(m, x, y, plates, fn)
+	local flags = (plates.friendly and 0 or G.FRIENDLY) + (plates.enemies and 0 or G.ENEMIES)
+	local near
+	if plates.reach < G.RADIUS then
+		near = {}
+		G.Seen(m, x, y, function(cell) near[cell] = true end, plates.reach)
+	end
+	G.Seen(m, x, y, function(cell)
+		fn(cell, flags + ((not near or near[cell]) and 0 or G.FAR))
+	end)
+end
+-- what every one of two visits lacked: the parts of missing a and b both hold
+function G.Both(a, b)
+	local out, part = 0, 1
+	for _ = 1, 3 do
+		if a % (2 * part) >= part and b % (2 * part) >= part then out = out + part end
+		part = part * 2
+	end
+	return out
+end
+
+-- Walkable ground, from Polestar's walking maps (Polestar_Nav's Path.Ground), in the world's
+-- frame: x north, y west. A map's top left lies at world x top, y left, and its yards run
+-- east as y falls and south as x falls. The walking maps' tiles are the world's ADT tiles,
+-- TILE yards a side from the world's origin.
+G.TILE = 1600 / 3
+
+-- [rows' first, last] or [columns' first, last] that the run lo..hi of a map's yards
+-- (south from its top, or east from its left; size of them in all) overlaps, nil when none
+local function span(lo, hi, size)
+	local s = G.CELL
+	lo, hi = math.max(0, lo), math.min(size, hi)
+	if lo < hi then return math.floor(lo / s), math.ceil(hi / s) - 1 end
+end
+-- fn(cell) for each cell of map m overlapping the yards east u0..u1 and south v0..v1
+local function cellsIn(m, u0, u1, v0, v1, fn)
+	local r0, r1 = span(v0, v1, m.h)
+	local c0, c1 = span(u0, u1, m.w)
+	if not (r0 and c0) then return end
+	for row = r0, r1 do
+		for col = c0, c1 do fn(row * m.cols + col) end
 	end
 end
 
--- fn(first, last) for each run of unseen cells along row of map m, columns from 0, left
--- to right: the map's fog drawn as one piece a run
-function G.Runs(m, seen, row, fn)
+-- fn(x, y, cells) for each tile map m overlaps, its top left at world top, left: x, y the
+-- tile's middle, cells(each) calling each(cell) for every cell of m it overlaps
+function G.Tiles(m, top, left, fn)
+	local T = G.TILE
+	for i = math.floor((top - m.h) / T), math.ceil(top / T) - 1 do
+		for j = math.floor((left - m.w) / T), math.ceil(left / T) - 1 do
+			fn((i + 0.5) * T, (j + 0.5) * T, function(each)
+				cellsIn(m, left - (j + 1) * T, left - j * T, top - (i + 1) * T, top - i * T, each)
+			end)
+		end
+	end
+end
+
+-- into[cell] = true for each cell of map m (its top left at world top, left) that ground of
+-- one tile lies in: s its C * C cells of cs yards, a byte each, 1 for ground, cell i along x
+-- and j along y from the tile's corner x0, y0 at byte i * C + j + 1. A cell any part of a
+-- ground cell overlaps holds ground.
+function G.Ground(m, top, left, s, x0, y0, cs, C, into)
+	local rows, cols = {}, {}
+	for k = 0, C - 1 do
+		local v1, u1 = top - x0 - k * cs, left - y0 - k * cs
+		rows[2 * k + 1], rows[2 * k + 2] = span(v1 - cs, v1, m.h)
+		cols[2 * k + 1], cols[2 * k + 2] = span(u1 - cs, u1, m.w)
+	end
+	local p = s:find("\1", 1, true)
+	while p do
+		local i = math.floor((p - 1) / C)
+		local j = p - 1 - i * C
+		local r0, c0 = rows[2 * i + 1], cols[2 * j + 1]
+		if r0 and c0 then
+			for row = r0, rows[2 * i + 2] do
+				for col = c0, cols[2 * j + 2] do into[row * m.cols + col] = true end
+			end
+		end
+		p = s:find("\1", p + 1, true)
+	end
+end
+
+-- fn(map, x, y, as, header) for each "at" line of a journal chunk (Harvest's Model.lua:
+-- FIELDS.at is map, x, y, as; "-" for none), header the chunk's session header as
+-- { key = value } (its first line, key=value words), nil before one
+function G.Steps(text, fn)
+	local header
+	for line in text:gmatch("[^\n]+") do
+		local map, x, y, as = line:match("^%d+ at (%S+) (%S+) (%S+) (%S+)")
+		if map then
+			fn(tonumber(map), tonumber(x), tonumber(y), as ~= "-" and as or nil, header)
+		elseif line:match("^%d+ session ") then
+			header = {}
+			for key, value in line:gmatch("(%w+)=(%S*)") do header[key] = value end
+		end
+	end
+end
+
+-- fn(first, last) for each run of cells along row of map m not in set (in it, when
+-- inside), columns from 0, left to right: a veil over the map drawn as one piece a run
+function G.Runs(m, set, row, fn, inside)
 	local base, first = row * m.cols, nil
 	for col = 0, m.cols do
-		local open = col < m.cols and not seen[base + col]
+		local open = col < m.cols and not set[base + col] == not inside
 		if open and not first then
 			first = col
 		elseif not open and first then

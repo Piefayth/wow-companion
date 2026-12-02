@@ -137,7 +137,7 @@ button:SetScript("OnLeave", function()
 	GameTooltip:Hide()
 end)
 
--- for the Companion window's Status tab
+-- for Settings' Status (WowCompanion_Agent's Window.lua)
 function WowCompanion_IsUp() return up end
 
 local function show(isUp)

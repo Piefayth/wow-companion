@@ -6,9 +6,9 @@ local function newTranscript(...) return WC.Transcript.newTranscript(...) end
 
 -- Tabs on the top edge, slate plaques rising from under the window's top rim
 -- (PanelTopTabButtonTemplate, PanelTemplates_SetTab, as the macro frame's).
--- L1 and R1 change them (WindowKeys.lua). The tabs: the Agent's own three, then one per loaded addon that adds its
+-- L1 and R1 change them (WindowKeys.lua). The tabs: the Agent's own two, then one per loaded addon that adds its
 -- page (WC.Companion.AddTab), so a disabled addon has no tab.
-local TAB_NAMES = { "Chat", "Settings", "Status" }
+local TAB_NAMES = { "Chat", "Settings" }
 local added = {} -- { name, fill } from other addons, in the order they came
 local addTab -- set once the window is built
 -- name: the tab's label; fill(page): called once with the page's frame
@@ -16,6 +16,91 @@ function WC.Companion.AddTab(name, fill)
 	if addTab then return addTab(name, fill) end
 	added[#added + 1] = { name = name, fill = fill }
 end
+-- Status, the settings page's last section: what is running and the problems, as facts
+-- read fresh while the page is shown (SettingsPage.lua), a short colour-blind-safe word
+-- for good or bad and grey detail (WC.Style.GOOD...)
+do
+	local S = WC.Style
+	local order = 1000
+	local function fact(label, text, value)
+		order = order + 1
+		WC.SettingsPage.Add({ kind = "fact", section = "Status", order = order, label = label, text = text, value = value })
+	end
+	fact("Companion app", "Whether the companion on the PC is heard from: its heartbeat, the minimap button in colour.", function()
+		if WowCompanion_IsUp and WowCompanion_IsUp() then return S.GOOD .. "connected|r" end
+		return S.BAD .. "not heard from|r " .. S.GREY .. "(is it running on the PC?)|r"
+	end)
+	fact("Messages", "The companion's messages this session, of the slots the game gives them; a reload resets it.", function()
+		local taken, slots = 0, 0
+		if WC.Link and WC.Link.Slots then taken, slots = WC.Link.Slots() end
+		return ("%d of %d"):format(taken, slots)
+	end)
+	fact("Map pins", "The pins on the map and minimap (WoW Companion: Pins).", function()
+		local pins = WCPins and #WCPins.List() or 0
+		return pins == 0 and S.GREY .. "none|r" or tostring(pins)
+	end)
+	local function wheels()
+		local list = {}
+		if WCWheel then
+			WCWheel.Each(function(key, wheel)
+				list[#list + 1] = (wheel.label or key) .. " " .. S.GREY .. "(" .. #(wheel.slots or {}) .. ")|r"
+			end)
+		end
+		table.sort(list)
+		return #list > 0 and table.concat(list, ", ") or S.GREY .. "none|r"
+	end
+	fact("Wheels", function() return "The wheels (Simple Controller: Wheels), each with its slices: " .. wheels() end, wheels)
+	local function modules()
+		local list = {}
+		for name in pairs(effectiveModules()) do list[#list + 1] = name end
+		table.sort(list)
+		return #list > 0 and table.concat(list, ", ") or S.GREY .. "none|r"
+	end
+	fact("My modules", function() return "The agents' modules running in game: " .. modules() end, modules)
+	local function blocked()
+		local list = WowCompanionAgentDB.blocked or {}
+		local b = list[#list]
+		return b and S.BAD .. ("%d kinds|r %slast %s: %s x%d|r"):format(#list, S.GREY,
+			date("%H:%M", b.at or 0), b.what, b.count or 1) or S.GOOD .. "none|r"
+	end
+	fact("Blocked actions", function() return "Actions the game refused to our code, with the last: " .. blocked() end, blocked)
+	local function links()
+		local list = {}
+		for _, p in ipairs(WC.ProviderProblems and WC.ProviderProblems() or {}) do
+			list[#list + 1] = ("%s/%s: %s"):format(p.cap, p.provider, p.why)
+		end
+		return #list == 0 and S.GOOD .. "all working|r" or S.BAD .. table.concat(list, "; ") .. "|r"
+	end
+	fact("Addon links", function() return "Other addons ours read (prices, the arrow, pins): " .. links() end, links)
+	-- the export's sections that failed when it was last written (Export.lua)
+	local function export()
+		local failed = WowCompanionAgentDB.exportFailures
+		return failed and S.BAD .. ("%d part%s failed|r %s%s|r"):format(#failed,
+			#failed == 1 and "" or "s", S.GREY, failed[1]) or S.GOOD .. "whole|r"
+	end
+	fact("Export", function() return "What the agents read of the game, as last written at a reload: " .. export() end, export)
+	fact("Combat", "In a fight, changes wait until it ends.", function()
+		return InCombatLockdown() and S.BAD .. "yes|r " .. S.GREY .. "(changes wait until it ends)|r" or "no"
+	end)
+	-- under it a row a problem, newest first, each made as the list grows (it never
+	-- shrinks: WC.Problem keeps the newest 30), out of a fight: a row is made with a parent
+	local made = 0
+	local function problemRows()
+		while made < #WC.Problems() and not InCombatLockdown() do
+			made = made + 1
+			local i = made
+			local function at() local p = WC.Problems()[i] return p and date("%H:%M", p.at) or "" end
+			local function said() local p = WC.Problems()[i] return p and S.BAD .. p.text .. "|r" or "" end
+			fact(at, said, said)
+		end
+	end
+	fact("Problems", "The problems said in chat (each once), newest first, kept through reloads; each is a row below.", function()
+		problemRows()
+		local n = #WC.Problems()
+		return n == 0 and S.GOOD .. "none|r" or tostring(n)
+	end)
+end
+
 -- The window's layout, every margin decided here (the art carries none):
 -- the rim stands on the frame's own bounds; every well is GAP inside the
 -- rim's inner edge, GAP below the title rule's foot (three sides alike), and GAP
@@ -194,7 +279,7 @@ local function buildTabs(frame, messages)
 		p:Hide()
 		return p
 	end
-	pages[2], pages[3] = page(), page()
+	pages[2] = page()
 
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
 	-- window's own rows are added here
@@ -217,141 +302,6 @@ local function buildTabs(frame, messages)
 	WC.SettingsPage.Add({ kind = "button", section = "Clean up", order = 90, label = "Clear chat", button = "Clear",
 		text = "Empty the chat of the conversation in view. The agent remembers it all, and the other conversations' chats stay.",
 		onClick = function() WC.Companion.clear() end })
-
-	-- Status: what is running, and the problems, read fresh while the tab is looked at. Laid out
-	-- as the Settings page is (WC.Style's wells): the facts' names right-aligned
-	-- in a well of dark stone down the left, their values on the light stone
-	-- beside it, the thick vine down the seam and the chat's vine between rows,
-	-- each grown out of the spine through a joint of the vine's own. A short,
-	-- colour-blind-safe word for good or bad and grey detail (WC.Style.GOOD...).
-	local SPINE, SEAM, NAME_W = 170, WC.Style.SEAM, 150
-	local BX, BY = WC.Style.BLEED_X, WC.Style.BLEED_Y
-	local status = pages[3]
-	WC.Style.PageRock(status)
-	-- the names' dark well raised, as Settings' is (WC.Style.Well): the values'
-	-- well lies lower and takes its shadow down its left edge, over the rows'
-	-- dividers and joints, under the spine
-	local names = WC.Style.Well(status, "you", WC.Style.DEEPER, true)
-	names:SetPoint("TOPLEFT", status, "TOPLEFT", -BX, BY)
-	names:SetPoint("BOTTOMRIGHT", status, "BOTTOMLEFT", SPINE - 2 - SEAM, -BY)
-	local values = WC.Style.Well(status, "claude", nil, false, { "Top" })
-	values:SetPoint("TOPLEFT", status, "TOPLEFT", SPINE - 2, BY)
-	values:SetPoint("BOTTOMRIGHT", status, "BOTTOMRIGHT", BX, -BY)
-	status.raised = names
-	local rules = CreateFrame("Frame", nil, status)
-	rules:SetAllPoints()
-	local cast = CreateFrame("Frame", nil, status)
-	cast:SetAllPoints()
-	WC.Style.CastOn(cast, values, "LEFT")
-	local vines = CreateFrame("Frame", nil, status)
-	vines:SetAllPoints()
-	local spine = WC.Style.Spine(vines, status, SPINE - 2 - SEAM / 2)
-	local covers = WC.Style.SpineCovers(vines, spine)
-	local ROW = 30
-	local rows = {}
-	-- made as the facts and problems need them, in a fight too: WC.ChildFrame
-	local function row(i)
-		local r = rows[i]
-		if r then return r end
-		r = WC.ChildFrame("Frame", status, true)
-		r:SetHeight(ROW)
-		-- the row's band on the values' side, dark on every other row as the
-		-- chat's replies alternate; under the well's shading
-		r.band = status:CreateTexture(nil, "BACKGROUND", nil, 0)
-		WC.Style.Stone(r.band, i % 2 == 0 and "you" or "claude")
-		r.band:SetPoint("TOPLEFT", r, "TOPLEFT", SPINE - 2, 0)
-		r.band:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", BX, 0)
-		if i > 1 then
-			r.divider = WC.ChildFrame("Frame", rules, true)
-			r.divider:SetHeight(16)
-			r.divider:SetPoint("LEFT", r, "TOPLEFT", SPINE - 2 - SEAM / 2, 0)
-			r.divider:SetPoint("RIGHT", r, "TOPRIGHT", BX, 0)
-			WC.Style.VineLine(r.divider, "", false, false, true)
-			WC.Style.VineJoin(r.divider, "Thick", "TRightFromMediumPlain", "LEFT")
-		end
-		r.label = WC.Style.Heading(r)
-		r.label:SetPoint("RIGHT", r, "LEFT", SPINE - 18, 0)
-		r.label:SetWidth(NAME_W)
-		r.label:SetJustifyH("RIGHT")
-		r.value = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		r.value:SetPoint("LEFT", SPINE + 10, 0)
-		r.value:SetPoint("RIGHT", -8, 0)
-		r.value:SetJustifyH("LEFT")
-		r.value:SetWordWrap(false)
-		rows[i] = r
-		return r
-	end
-	local function refreshStatus()
-		local grey, good, bad = WC.Style.GREY, WC.Style.GOOD, WC.Style.BAD
-		local n = 0
-		local function add(label, value)
-			n = n + 1
-			local r = row(n)
-			r.label:SetText(label)
-			r.value:SetText(value)
-			r:Show()
-		end
-		local up = WowCompanion_IsUp and WowCompanion_IsUp()
-		add("Companion app", up and good .. "connected|r"
-			or bad .. "not heard from|r " .. grey .. "(is it running on the PC?)|r")
-		local taken, slots = 0, 0
-		if WC.Link and WC.Link.Slots then taken, slots = WC.Link.Slots() end
-		add("Messages", ("%d of %d %s(a reload resets it)|r"):format(taken, slots, grey))
-		local pins = WCPins and #WCPins.List() or 0
-		add("Map pins", pins == 0 and grey .. "none|r" or tostring(pins))
-		if WCWheel then
-			local wheels = {}
-			WCWheel.Each(function(key, wheel)
-				wheels[#wheels + 1] = (wheel.label or key) .. " " .. grey .. "(" .. #(wheel.slots or {}) .. ")|r"
-			end)
-			table.sort(wheels)
-			add("Wheels", #wheels > 0 and table.concat(wheels, ", ") or grey .. "none|r")
-		end
-		local modules = {}
-		for name in pairs(effectiveModules()) do modules[#modules + 1] = name end
-		table.sort(modules)
-		add("My modules", #modules > 0 and table.concat(modules, ", ") or grey .. "none|r")
-		local blocked = WowCompanionAgentDB.blocked or {}
-		local b = blocked[#blocked]
-		add("Blocked actions", b and bad .. ("%d kinds|r %slast %s: %s x%d|r"):format(#blocked, grey,
-			date("%H:%M", b.at or 0), b.what, b.count or 1) or good .. "none|r")
-		local plist = {}
-		for _, p in ipairs(WC.ProviderProblems and WC.ProviderProblems() or {}) do
-			plist[#plist + 1] = ("%s/%s: %s"):format(p.cap, p.provider, p.why)
-		end
-		add("Addon links", #plist == 0 and good .. "all working|r" or bad .. table.concat(plist, "; ") .. "|r")
-		-- the export's sections that failed when it was last written (Export.lua)
-		local failed = WowCompanionAgentDB.exportFailures
-		add("Export", failed and bad .. ("%d part%s failed|r %s%s|r"):format(#failed,
-			#failed == 1 and "" or "s", grey, failed[1]) or good .. "whole|r")
-		add("Combat", InCombatLockdown() and bad .. "yes|r " .. grey .. "(changes wait until it ends)|r" or "no")
-		-- the problems said in chat (WC.Problem), newest first, as many as fit
-		-- the page a row each
-		local problems = WC.Problems()
-		add("Problems", #problems == 0 and good .. "none|r" or ("%d %s(newest first; each said once in chat)|r"):format(#problems, grey))
-		local room = math.floor((pages[3]:GetHeight() or 0) / ROW) - n
-		for i = 1, math.min(#problems, room) do
-			add(date("%H:%M", problems[i].at), bad .. problems[i].text .. "|r")
-		end
-		for i = n + 1, #rows do rows[i]:Hide() rows[i].band:Hide() if rows[i].divider then rows[i].divider:Hide() end end
-		for i = 1, n do rows[i].band:Show() end
-		for i = 2, n do rows[i].divider:Show() end
-		-- the rows share the page's height, so the card is filled to its foot
-		local h = math.max(ROW, math.floor((pages[3]:GetHeight() or 0) / n))
-		for i = 1, n do
-			rows[i]:ClearAllPoints()
-			rows[i]:SetPoint("TOPLEFT", 0, -(i - 1) * h)
-			rows[i]:SetPoint("TOPRIGHT", 0, -(i - 1) * h)
-			rows[i]:SetHeight(h)
-		end
-	end
-	local since = 0
-	pages[3]:SetScript("OnShow", function() since = 0 refreshStatus() end)
-	WC.Style.OverShade(pages[3], { rules, cast, vines, covers })
-	pages[3]:SetScript("OnUpdate", function(_, dt)
-		since = since + dt
-		if since > 1 then since = 0 refreshStatus() end
-	end)
 
 	-- The conversations' tabs, a strip standing on the chat's border, no well
 	-- of its own. Chat tab only.
