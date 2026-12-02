@@ -328,7 +328,10 @@ local function drawDetail()
 	detail.title:SetText(seen and "Walked" or "Walk here")
 	detail.state:SetText(seen and "You have been within reach of all of it." or away(e) or "You are not on this map.")
 	detail:Fact(1, "Where", ("%.1f, %.1f"):format(x, y))
-	detail:Fact(2, "Why", ("No path of yours has passed within %.0f yd of all of it, the reach in which the server sends what stands there (measured by nameplates)."):format(G.RADIUS))
+	-- a walked cell needs no reason; an unwalked one says why it is listed
+	detail:Fact(2, seen and "Seen" or "Why", seen
+		and ("Your path passed within %.0f yd of all of it: whatever stands there was sent to you."):format(G.RADIUS)
+		or ("No path of yours has passed within %.0f yd of all of it, the reach in which the server sends what stands there (measured by nameplates)."):format(G.RADIUS))
 	detail:Fact(3, "Aim", aimed and aimed.cell == e.cell and aimed.map == e.map and "Aimed at." or aimWords())
 end
 
