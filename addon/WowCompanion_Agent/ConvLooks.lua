@@ -7,8 +7,10 @@
 --
 -- The look (the player's pick of round 7's M2, 2026-12-02; docs/looks.md):
 -- tapered tabs of the window's own blue slate (tools/make_convtab_art.py),
--- overlapping as a file's dividers, each behind the one nearer the open tab,
--- every resting tab alike (the player, 2026-12-02: tabs changing size with
+-- overlapping as a file's dividers, each in front of the one to its right, so
+-- nothing but the open tab changes as the open one moves (the player,
+-- 2026-12-02: a wrap from one end to the other moved every tab), every resting
+-- tab alike (the player, 2026-12-02: tabs changing size with
 -- distance were hideous); the open one in front, tall and lit. Their
 -- feet stand behind the chat well's border, as the main tabs' stand behind the
 -- window's rim: the border passes in front, its top edge unbroken, and the
@@ -89,21 +91,17 @@ end
 function C.Lay(W, H, open, hover, down)
 	local pieces, rows = {}, {}
 	local cs = cells(W, open, hover, down)
-	local at = 1
-	for i, c in ipairs(cs) do if c.on then at = i end end
 	for i, c in ipairs(cs) do
-		local away = math.abs(i - at)
 		local y = c.on and 0 or 5 + (c.down and 2.5 or 0)
 		-- at the slate's own saturation, light alone tells the states apart: the open
 		-- one lit most, under the mouse between it and the rest, held darker and sunk
 		local k = c.on and 1 or c.hover and 0.9 or c.down and 0.55 or 0.76
-		-- nearer, higher in the draw order (sublevels -6 to 7: shadow, tab, light)
-		tab(pieces, c.x, y, c.w, H, { rgb = { k, k, k }, shade = 1, sub = 5 - 2 * away, open = c.on,
+		-- the open one in front, then left over right (sublevels -8 to 6: shadow, tab, light)
+		tab(pieces, c.x, y, c.w, H, { rgb = { k, k, k }, shade = 1, sub = c.on and 5 or 3 - 2 * (i - 1), open = c.on,
 			glow = c.on and 0.6 or c.hover and not c.down and 0.2 or nil })
-		-- each tab's words on its uncovered part
-		local r = { x = c.x, y = 0, w = c.w, h = H, name = NAME_X, chord = c.w - CHORD_RIGHT, dy = (y + 1) / 2 }
-		if i > at then r.name = r.name + OVERLAP end
-		if i < at then r.chord = r.chord - OVERLAP end
+		-- each tab's words clear of both overlaps, wherever the open one is
+		local r = { x = c.x, y = 0, w = c.w, h = H, dy = (y + 1) / 2,
+			name = NAME_X + (i > 1 and OVERLAP or 0), chord = c.w - CHORD_RIGHT - (i < #cs and OVERLAP or 0) }
 		rows[c.key] = r
 	end
 	-- the slot behind the border, in shadow (Blizzard's own shadow overlay),
