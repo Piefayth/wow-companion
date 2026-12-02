@@ -911,7 +911,7 @@ impl Setup {
                 AuctionTest::Idle => {}
             }
             ui.label(
-                RichText::new("While the companion runs it fetches the houses every 15 minutes and keeps nothing past Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate on) is optional and adds the moments you are at the house.")
+                RichText::new("While the companion's watcher runs (Start, game open or not) it fetches the houses every 15 minutes and keeps nothing past Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate on) is optional and adds the moments you are at the house.")
                     .small()
                     .color(look::MUTED),
             );

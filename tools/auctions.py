@@ -6,14 +6,17 @@ cancelled, never expired.
     python -I tools/auctions.py fetch            each house of the ruleset: a snapshot kept
                                                  when its content is new, its departures
                                                  since the one before derived
-    python -I tools/auctions.py tick             the companion's (src/auctions.rs), every
-                                                 few minutes: `fetch` for the houses not
-                                                 fetched for FETCH_EVERY, then the item
-                                                 tooltip's Sales.lua in the game's AddOns
+    python -I tools/auctions.py tick             the watcher's (src/auctions.rs), every
+                                                 few minutes, game open or not: `fetch` for
+                                                 the houses not fetched for FETCH_EVERY,
+                                                 then the item tooltip's Sales.lua in the
+                                                 game's AddOns
     python -I tools/auctions.py sold <id|name> ... [--house H] [--hours N]
                                                  what left early, by price, over the last N
                                                  hours (default 24)
     python -I tools/auctions.py status           what is kept, and when each house changed
+    python -I tools/auctions.py last             one line: how long since each house was
+                                                 fetched (doctor's)
     python -I tools/auctions.py test             one snapshot of the player's house fetched
                                                  and counted, nothing kept (the setup
                                                  window's Test)
@@ -377,8 +380,8 @@ def sales_lua(cfg, now=None):
 
 
 def tick():
-    """The companion's call every few minutes: fetch the houses when due, then the
-    tooltip's file. One at a time (a companion handing over runs one too)."""
+    """The watcher's call every few minutes: fetch the houses when due, then the
+    tooltip's file. One at a time (a tick outlives a watcher that quits mid-fetch)."""
     cfg = settings()
     if not cfg:
         return 0
@@ -485,6 +488,18 @@ def status():
             print("   new content first seen at minute: " + " ".join(time.strftime("%M", time.localtime(t)) for t in changes[-12:]))
 
 
+def last():
+    cfg = settings()
+    if not cfg:
+        print("no client set (the setup window's Auction data)")
+        return
+    ages = []
+    for house, faction in houses(cfg):
+        f = fetched(house)
+        ages.append(f"{faction} {(time.time() - f[-1][0]) / 60:.0f} min ago" if f else f"{faction} never")
+    print(", ".join(ages))
+
+
 def test():
     """The setup window's Test: one snapshot of the house of the faction played (the
     neutral one before the game's first export names it), counted and not kept."""
@@ -524,6 +539,8 @@ if __name__ == "__main__":
         sys.exit(tick())
     elif args[:1] == ["status"]:
         status()
+    elif args[:1] == ["last"]:
+        last()
     elif args[:1] == ["sold"] and len(args) > 1:
         rest, house, hours = args[1:], None, 24
         if "--house" in rest:

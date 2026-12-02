@@ -1,7 +1,7 @@
 //! Blizzard's API client for the auction data (docs/proposals/auction-api.md):
 //! `%LOCALAPPDATA%\wow-companion\blizzard.toml`, written by the setup window and read by
-//! `tools/auctions.py` (its `settings`), which the companion runs while the file exists
-//! (src/auctions.rs). This PC only: the secret is never logged or shown.
+//! `tools/auctions.py` (its `settings`), which the watcher (`start`) runs while the file
+//! exists (src/auctions.rs). This PC only: the secret is never logged or shown.
 
 use std::{fs, io, path::PathBuf};
 

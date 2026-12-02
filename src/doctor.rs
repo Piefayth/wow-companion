@@ -21,11 +21,20 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     let companion = crate::lifecycle::running();
     line(companion, "companion", if companion { "running" } else { "not running: start it with `start` (or `run`)" });
     let watcher = wow_companion_settings::platform::watcher_status();
-    line(true, "watcher", &match watcher {
+    line(true, "watcher", &match &watcher {
         Some(status) if !status.is_empty() => format!("running ({status})"),
         Some(_) => "running".into(),
         None => "not running (`start`, or the setup window's Start with Windows)".into(),
     });
+    // Blizzard's auction data: the watcher fetches it (src/auctions.rs), its failures
+    // go to crash.log, the line below
+    if wow_companion_settings::blizzard::is_set() {
+        let fetcher = watcher.is_some();
+        line(fetcher, "auction data", &format!("last fetched: {}{}", crate::auctions::last(),
+            if fetcher { "" } else { "; nothing fetches without the watcher (`start`)" }));
+    } else {
+        line(true, "auction data", "no client set (the setup window's Auction data)");
+    }
     if let Some(crashes) = crate::crash::log_path().filter(|path| path.exists()) {
         let last = fs::read_to_string(&crashes)
             .unwrap_or_default()

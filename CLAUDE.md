@@ -101,7 +101,7 @@ extras a player may use, never required (the player, 2026-11-11).
   presses, `voice::change`, never a restart), `restart.rs`, `install.rs`, `agent.rs` (the agent; its
   rules are `agent/rules.md`), `bells.rs`, `heartbeat.rs`, `doctor.rs`, `modules.rs`; its life:
   `lifecycle.rs` (one companion at a time, clean exits, pause, two clients),
-  `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon),
+  `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon, Blizzard's auction data fetched always, `auctions.rs`),
   `crash.rs` (crash.log, a panicked request ends failed), `video.rs` (the YouTube
   overlay, its own process; the YouTube app casts to it as "WoW TV" through
   `tools/tv_trial.mjs`, started by hand), `logfile.rs` (companion.log). What the OS gives (locks, processes, autostart) is behind
@@ -369,7 +369,8 @@ Tests: `cargo test --workspace`.
 - **For players: `wow-companion start`** (the setup window's Start with Windows):
   a watcher with a tray icon starts `run` hidden when Wow.exe appears; the
   companion exits cleanly when the game closes (only when the watcher started
-  it), and a crash is restarted at most 3 times in 10 minutes. `stop` ends
+  it: it holds the mic, which keeps a Bluetooth headset on its 8 kHz hands-free
+  link), and a crash is restarted at most 3 times in 10 minutes. `stop` ends
   companion and watcher cleanly. A second `run` refuses (a lock). Logs:
   `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log`.
 - **Never kill it.** `wow-companion restart` asks it to move onto the newest build:
@@ -382,7 +383,7 @@ Tests: `cargo test --workspace`.
   the copy that takes over, or the next start after a crash, follows it to its
   answer. Killing it still has wedged a Bluetooth headset's voice link.
 - `wow-companion doctor <AddOns>` checks the whole chain in seconds: game,
-  companion, restart, agent, slots, bells, heartbeat, mic. Run it first when
+  companion, watcher, auction data, restart, agent, slots, bells, heartbeat, mic. Run it first when
   something seems broken.
 - Also: `install <AddOns>`, `tell <conversation> <text>` (a request from Dev, the developers' session; `note`, the same from the companion's own tools), `think <AddOns> <text> [keep]` (the agent's
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),
@@ -415,8 +416,10 @@ Tests: `cargo test --workspace`.
   written by the setup window's Auction data card, `crates/settings/src/blizzard.rs`: the
   region from the game's Config.wtf `portal`, the realm type chosen; its Test is
   `auctions.py test`).
-  The companion runs `python -I tools/auctions.py tick` every 5 minutes (`src/auctions.rs`,
-  hidden, below normal priority); the tool fetches what is due, keeps new content, derives
+  The watcher (`start`, not `run`) runs `python -I tools/auctions.py tick` every 5 minutes
+  (`src/auctions.rs`, hidden, below normal priority), game open or not, until `stop` or its
+  Quit ends it; a failed tick goes to crash.log, and doctor says how long since each house
+  was fetched (`auctions.py last`); the tool fetches what is due, keeps new content, derives
   each auction gone `early` (its band outlasted the pair: bought or cancelled) and writes
   `WowCompanion_Market\Sales.lua` into the game's AddOns (gitignored) for Market's item
   tooltip (`Tips.lua`). Nothing past 30 days (Blizzard's terms). `auctions.py sold <item>`
