@@ -85,9 +85,22 @@ What it still cannot tell:
 5. **Never past 30 days, never shared** until the player decides otherwise: a site or
    other players reaching this data is distribution under the terms above.
 
+## Built (2026-12-01)
+
+Steps 1-3 and an item tooltip: `tools/auctions.py` (fetch, derive, `sold`, `status`,
+`tick`), run by the companion every 5 minutes (`src/auctions.rs`), each house fetched
+when 15 minutes old; `tools/test_auctions.py`; Market's `Tips.lua` reads the generated
+`Sales.lua` (units gone early and not relisted over a day, per house, their median
+price). Snapshots kept 48 h, departures and fetch logs 30 days. Step 4 (market.py's
+buyers and the paper fund reading these) is not built.
+
+**Cadence, first measure:** Horde fetched every 5 minutes from 18:28: its content
+changed once, between 19:04 and 19:09 (the next change expected an hour on). A snapshot
+compressed is about 1.5 MB.
+
 ## Open
 
-- Whether Blizzard refreshes each house hourly, and at what minute (no `Last-Modified`
-  came back): measured by asking for it every few minutes for a day.
+- Whether Blizzard refreshes each house hourly, and at what minute: one change seen so
+  far (above); `auctions.py status` lists the minutes between new content as they come.
 - Whether `bonus_lists` matches the bonus IDs our scans read from links, item for item.
 - Whether the commodity endpoint's `unit_price` is the same price our scans' buyouts show.
