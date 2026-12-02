@@ -110,9 +110,8 @@ extras a player may use, never required (the player, 2026-11-11).
   Each addon owns its saved table, made by `WC.Saved` at its load. **Install and the release lay down the
   companion's addons, the `## Group: WowCompanion` ones, and what they require** (`## Dependencies`,
   `## RequiredDeps`, transitively; `install::companion_addons`, mirrored by `packaging/addons.ps1`
-  and held to it by a test): today that brings in `SimpleController`, its Keyboard and Wheels (Link's)
-  and Bags (WowCompanion_Bags'), and Harvest (Loot's); the suite's standalone addons (Bars, Spin) are
-  installed by hand. What install wrote is its ledger, which is what uninstall removes, saved data by
+  and held to it by a test): today that brings in Harvest (Loot's). The Simple Controller suite,
+  Buffs and Fonts are installed by hand; nothing of the companion's requires them. What install wrote is its ledger, which is what uninstall removes, saved data by
   those folders' names. **Nothing class- or player-specific ships** (no default
   wheels, buffs or layouts): it is made per character on request or read from
   the game.
