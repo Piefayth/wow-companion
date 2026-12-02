@@ -294,14 +294,14 @@ local function spawnsOf(kind, id, out)
 	return rec
 end
 -- every npc that sells the item, from the Codex and the vendors the player opened
--- (VendorLog.lua), that the player's faction may buy from
+-- (Sellers.lua), that the player's faction may buy from
 local function sellers(item)
 	local src, ids, out = WC.Use("itemSource"), {}, {}
 	for _, s in ipairs(src and src.sources and src.sources(item) or {}) do
 		if s.type == "vendor" and s.npc then ids[s.npc] = true end
 	end
-	for npc, v in pairs(E.Vendors()) do
-		for _, i in ipairs(v.items or {}) do if i.item == item then ids[npc] = true end end
+	for npc, items in pairs(E.Sells()) do
+		if items[item] then ids[npc] = true end
 	end
 	local mine = UnitFactionGroup("player") == "Horde" and "H" or "A"
 	for npc in pairs(ids) do

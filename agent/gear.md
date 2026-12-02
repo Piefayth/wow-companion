@@ -23,8 +23,9 @@ pieces (2026-11-29). For the one spec Polestar scores (`Polestar.Gear.GetSpec()`
 `Polestar.Gear.CompareToEquipped(link)`.
 
 **Any gear advice that includes a crafted piece is a profession plan**:
-`agent/profession-plans.md` and `tools/plan.py` first, and every vendor by its name from
-the VendorLog (`WowCompanionErrandsDB.vendors[id].name`), never an id to the player.
+`agent/profession-plans.md` and `tools/plan.py` first, and every vendor by its name
+(`Codex.Npc(id)`: the journal, `tools/harvest.py vendors`, holds IDs only), never an id
+to the player.
 
 Forever has no 2H tanking enchant (no Stamina, Defense or armor ones; the game's own
 SpellItemEnchantment data).

@@ -17,7 +17,7 @@ a 1.0 the player blesses.
 | `WowCompanion_Fonts` | fonts, `Fonts/` | WowCompanion | `WowCompanionFontsDB` |
 | `WowCompanion_Pins` | pins; the builtin `pins` and `nav` (aim, clear) | WowCompanion | `WowCompanionPinsDB` |
 | `WowCompanion_Buffs` | `BuffWatch.lua`, `BuffGlow.lua` | WowCompanion | `WowCompanionBuffsDB` (per character) |
-| `WowCompanion_Errands` | the to-do list, the scan errands (`Remind`), the vendors opened (`VendorLog`) | WowCompanion_Agent, WowCompanion_Market | `WowCompanionErrandsDB` |
+| `WowCompanion_Errands` | the to-do list, the scan errands (`Remind`), which vendors sell what (`Sellers`, from Harvest) | WowCompanion_Agent, WowCompanion_Market, Harvest | `WowCompanionErrandsDB` |
 | `WowCompanion_Mailbox` | the ledger's mail (the PC writes it) | WowCompanion_Link | none |
 
 **AddOns list**: every one carries `## Group: WowCompanion`. Blizzard's list

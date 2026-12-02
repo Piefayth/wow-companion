@@ -9,8 +9,11 @@
 
 What it reads, every time (nothing remembered):
   - the character, live through the data strip (the running companion): skill, the recipes
-    known, bags, bank and mail of every character (WC.Alts), Merchant's Favor, gold, every logged vendor's offers (VendorLog),
-    each recipe's station (GetRecipeRequirements), the Waylaid crates' bundles (their tooltips)
+    known, bags, bank and mail of every character (WC.Alts), Merchant's Favor, gold,
+    each recipe's station (GetRecipeRequirements), the Waylaid crates' bundles (their tooltips),
+    the names of the vendors below (Polestar's Codex)
+  - Harvest's journal (tools/harvest.py): every vendor opened and what it sells for gold or
+    Merchant's Favor, and the Favor each Sealed crate's hand-in gives
   - the game's tables (tools/gamedata.py): colour ranks, reagents, products, the patterns
     that teach a craft and the skill they need, vendor sell prices
   - the newest scan of the house played (tools/market.py): every buy is the order book walked for its count
@@ -40,13 +43,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamedata as gd  # noqa: E402
 import game  # noqa: E402
+import harvest  # noqa: E402
 import market  # noqa: E402
 
 FAVOR = 3402
 WAYLAID = range(248682, 248714)
 SEALED = range(248765, 248780)  # a Waylaid crate filled
-# Favor a turn-in gives: measured by the FavorLog module per Sealed crate (248765 + 5 x
-# (colour - 1) + tier); until one is measured, the beta fan sites' numbers, said as such.
+# Favor a turn-in gives: Harvest's hand-in records per Sealed crate (248765 + 5 x
+# (colour - 1) + tier); until one is recorded, the beta fan sites' numbers, said as such.
 TIERS = ("Apprentice", "Journeyman", "Expert", "Artisan", "Elite")
 FAVOR_PER_CRATE = {("Apprentice", 1): 5, ("Journeyman", 1): 10, ("Expert", 1): 15,
                    ("Apprentice", 2): 10, ("Journeyman", 2): 20, ("Expert", 2): 30}
@@ -123,7 +127,7 @@ def companion():
 
 
 STATE_LUA = r"""
-local L, spells, items, crates = %s, {%s}, {%s}, {%s}
+local L, spells, items, crates, npcs = %s, {%s}, {%s}, {%s}, {%s}
 local o = {}
 for _, i in pairs({GetProfessions()}) do
   local _, _, rank, _, _, _, line = GetProfessionInfo(i)
@@ -151,16 +155,10 @@ for _, i in ipairs(items) do
   if C_Item.IsEquippedItem(i) then b = b + 1 end
   if b + k + m > 0 then o[#o+1] = 'have ' .. i .. ' ' .. b .. ' ' .. k .. ' ' .. m end
 end
-local want = {}
-for _, i in ipairs(items) do want[i] = true end
-for npc, v in pairs(WowCompanionErrandsDB.vendors or {}) do
-  for _, e in ipairs(v.items or {}) do
-    if e.item and want[e.item] then
-      local fav = 0
-      for _, c in ipairs(e.cost or {}) do if c.currency then fav = fav + c.count end end
-      o[#o+1] = 'vendor ' .. npc .. ' ' .. e.item .. ' ' .. (e.price or 0) .. ' ' .. (e.stack or 1) .. ' ' .. fav .. ' ' .. (v.name or npc)
-    end
-  end
+local src = WC.Use('itemSource')
+for _, id in ipairs(npcs) do
+  local name = src and src.npcName and src.npcName(id)
+  if name then o[#o+1] = 'npcname ' .. id .. ' ' .. name end
 end
 for _, c in ipairs(crates) do
   local d = C_TooltipInfo.GetItemByID(c)
@@ -168,7 +166,6 @@ for _, c in ipairs(crates) do
     for n, what in tostring(l.leftText):gmatch('%%- (%%d+) ([^\n|]+)') do o[#o+1] = 'bundle ' .. c .. ' ' .. n .. ' ' .. what end
   end
 end
-for id, r in pairs(WowCompanionAgentDB.favorLog or {}) do o[#o+1] = 'favorlog ' .. id .. ' ' .. r.per end
 local ci = C_CurrencyInfo.GetCurrencyInfo(3402)
 o[#o+1] = 'favor ' .. (ci and ci.quantity or 0)
 o[#o+1] = 'gold ' .. GetMoney()
@@ -177,13 +174,27 @@ WowCompanion_Strip.Send(table.concat(o, '\n'))
 
 
 def read_state(data, spells, items, crates):
-    lua = STATE_LUA % (data.line, ",".join(spells), ",".join(items), ",".join(str(c) for c in crates))
+    st = {"skill": None, "known": set(), "have": {}, "held": {}, "bank": {}, "mail": {}, "alts": {}, "vendor": {}, "bundles": {}, "station": {},
+          "favor": 0, "gold": 0, "favorlog": {}, "npcname": {}}
+    # the journal: each vendor's offers of these items for gold or Favor alone (one asking any
+    # other item or currency cannot be priced here), and the Favor per Sealed crate handed in
+    recs = harvest.read()
+    want = set(items)
+    for npc, rows in harvest.vendors(recs).items():
+        for item, r in rows.items():
+            others = r["items"] or set(r["currencies"]) - {FAVOR}
+            if str(item) in want and not others:
+                st["vendor"].setdefault(str(item), []).append({"npc": str(npc), "each": r["price"] / max(1, r["stack"]),
+                                                               "favor": r["currencies"].get(FAVOR, 0)})
+    for item, h in harvest.handins(recs).items():
+        if item in SEALED and FAVOR in h["currencies"]:
+            st["favorlog"][item] = h["currencies"][FAVOR] / h["n"]
+    npcs = sorted({v["npc"] for offers in st["vendor"].values() for v in offers}, key=int)
+    lua = STATE_LUA % (data.line, ",".join(spells), ",".join(items), ",".join(str(c) for c in crates), ",".join(npcs))
     out = None
     for _ in range(2):  # tooltips come back empty the first time they are asked
         out = subprocess.run([companion(), "strip", "--send", lua, "30"], capture_output=True, text=True,
                              encoding="utf-8", timeout=60).stdout
-    st = {"skill": None, "known": set(), "have": {}, "held": {}, "bank": {}, "mail": {}, "alts": {}, "vendor": {}, "bundles": {}, "station": {},
-          "favor": 0, "gold": 0, "favorlog": {}, "npcname": {}}
     for line in out.splitlines():
         f = line.split(" ")
         if f[0] == "skill":
@@ -195,17 +206,12 @@ def read_state(data, spells, items, crates):
             st["held"][f[1]] = int(f[2]) + int(f[3]) + int(f[4])
         elif f[0] == "alt":
             st["alts"].setdefault(f[1], []).append([" ".join(f[3:]), int(f[2])])
-        elif f[0] == "vendor":
-            npc, item, price, stack, fav = f[1:6]
-            st["npcname"][npc] = " ".join(f[6:]) or npc
-            st["vendor"].setdefault(item, []).append({"npc": npc, "each": int(price) / max(1, int(stack)),
-                                                      "favor": int(fav)})
+        elif f[0] == "npcname":
+            st["npcname"][f[1]] = " ".join(f[2:])
         elif f[0] == "bundle":
             st["bundles"].setdefault(int(f[1]), []).append((int(f[2]), " ".join(f[3:]).strip()))
         elif f[0] == "station":
             st["station"].setdefault(f[1], []).append(" ".join(f[2:]))
-        elif f[0] == "favorlog":
-            st["favorlog"][int(f[1])] = float(f[2])
         elif f[0] in ("favor", "gold"):
             st[f[0]] = int(f[1])
     if st["skill"] is None:
@@ -294,8 +300,8 @@ def main(argv):
         if g not in st["known"]:
             pats = data.patterns.get(g, [])
             if not pats:
-                sys.exit("%s: no item teaches it and it is not known: a trainer's, which only the TrainerLog"
-                         " can name" % rec["name"])
+                sys.exit("%s: no item teaches it and it is not known: a trainer's: python -I tools/harvest.py trainers"
+                         " %s names those opened" % (rec["name"], g))
             best = None
             for p in pats:
                 for v in st["vendor"].get(p, []):
@@ -305,7 +311,7 @@ def main(argv):
                     cand = (book.cost(p, 1), p, {"npc": None, "each": book.cost(p, 1), "favor": 0})
                     best = min(best, cand) if best else cand
             if not best:
-                sys.exit("%s: its pattern (%s) is in no logged vendor's list and not on the %s house: open the"
+                sys.exit("%s: its pattern (%s) is in no vendor list the journal holds and not on the %s house: open the"
                          " vendor that sells it once" % (rec["name"], ", ".join(pats), game.house()))
             _, p, v = best
             entry.update(pattern=p, src=v, need=max(rec["learn"], data.need(p)))
@@ -371,7 +377,7 @@ def main(argv):
         crates = {"crate": str(c), "bundle": item, "per": n, "count": count, "favor": per, "sealed": sealed,
                   "filled": filled, "held": st["have"].get(str(c), 0), "need": favor_need}
         if not measured:
-            notes.append("Favor per crate (%d) is the beta fan sites' number: the FavorLog measures it at the"
+            notes.append("Favor per crate (%d) is the beta fan sites' number: Harvest records it at the"
                          " first hand-in" % per)
 
     # levelling: the recipes known, chosen per point at the plan's own prices
@@ -441,7 +447,7 @@ def main(argv):
             crafts, goals_at = simulate(rng)
             if crafts is None:
                 sys.exit("no known recipe gives a point at %d with every material priced: learn one at a trainer"
-                         " (the TrainerLog lists what each offers)" % goals_at)
+                         " (python -I tools/harvest.py trainers lists what each opened offers)" % goals_at)
             runs.append(crafts)
         need, at = {}, {}
         for r in runs:
@@ -609,7 +615,7 @@ def main(argv):
             out.append("%d. mail %d %s from %s (on that character), then take them from the mailbox"
                        % (i, s["n"], data.name(s["item"]), s["from"]))
         elif k == "missing":
-            out.append("%d. %d %s: not on the house and no logged vendor sells it" % (i, s["n"], data.name(s["item"])))
+            out.append("%d. %d %s: not on the house and no vendor list the journal holds sells it" % (i, s["n"], data.name(s["item"])))
         elif k == "level":
             out.append("%d. %s" % (i, level_text(s, data)))
         elif k == "learn":

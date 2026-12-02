@@ -30,13 +30,13 @@ plan that sends the player to buy for a craft they cannot make is worse than non
   col=value` any table. Read it first, always: it is the truth, and it is complete.
 - **What only the server knows (who trains, sells or drops it):** what was seen.
   `Polestar.Codex.Item(patternID).sources` (vendor, drop, world drop; recordings),
-  `WowCompanionAgentDB.trainers[npcID]` (the TrainerLog module: every trainer the player
-  opened, what it listed), `WowCompanionErrandsDB.vendors[npcID]` (the VendorLog, Errands'
-  VendorLog.lua: every vendor opened, each item's gold price, extended costs such as Merchant's Favor,
-  stock and "Requires" lines), the auction scans (a bindless pattern listed there is
+  Harvest's journal, by npc ID (`python -I tools/harvest.py trainers [npc|spell]`: every
+  trainer the player opened, what it listed; `vendors [npc|item]`: every vendor opened, each
+  item's price, stack, stock and extended costs such as Merchant's Favor; `gamedata.py recipe`
+  and `item` show them too), the auction scans (a bindless pattern listed there is
   bought there), Wowhead's Forever data where it reads. `status=nosource` means only that
   nothing was recorded, **never that a trainer teaches it**. A craft no item teaches is a
-  trainer's, but which trainer is known only from the TrainerLog or a page that lists it:
+  trainer's, but which trainer is known only from the journal or a page that lists it:
   when none has, say it is not known and how to learn it (open a trainer of the right
   rank), never name one. `Codex.Npc(id)` gives the name, faction, title (the trainer's
   rank) and spawn (map, x, y).
@@ -45,8 +45,8 @@ plan that sends the player to buy for a craft they cannot make is worse than non
 
 `python -I tools/plan.py <skill line> <target> "<goal craft>" ... --plan "<name>" [--after "<plan>"]
 --errands <file>` works the whole plan from the game, live (skill, recipes known,
-bags + bank + worn, Favor, gold, the VendorLog's prices, stations, the crates'
-bundles, the FavorLog's measured Favor per hand-in), the game's tables and the
+bags + bank + worn, Favor, gold, the journal's vendor prices and Favor per hand-in,
+stations, the crates' bundles), the game's tables and the
 newest scan of the house played: the levelling recipe by expected net cost per point with its
 runners-up, crafts by chance (bought for 9 runs in 10), patterns and their Favor,
 the cheapest crate per Favor, every buy less what is held, in order. `--errands`
@@ -75,13 +75,13 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
    winner and the runner-up said. (Pants were picked without weighing the Cloak.)
 5. **Every material is covered** by what the state holds then, or a step before.
 6. **Every currency is costed.** Favor needed = patterns x price from
-   `WowCompanionErrandsDB.vendors`; the crates that earn it are steps before.
+   the journal (`tools/harvest.py vendors`); the crates that earn it are steps before.
 7. **A purchase ticks one step.** Two plans buying the same item each need their
    own count.
 8. **Every place is `{npc=id}` or `{nearest=kind}`**, never coordinates.
 9. **A fact a window showed them is ours to have.** A vendor's price or a
-   trainer's list they opened is in the VendorLog or TrainerLog; when it is not
-   there, the log is broken: fix it, never ask them.
+   trainer's list they opened is in Harvest's journal; when it is not
+   there, the recorder is broken: fix it, never ask them.
 
 ## The shape
 - **One route** (profile): the upgrades in skill order, each scored against what
@@ -107,9 +107,9 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
   from crates (Expert 15, Fabrics 30); reputation only from writs (Expert 125).
 - **A trainer recipe: which trainer is the game's word, never a guess** (2026-11-25).
   Polestar's `status=nosource` and "no pattern item" only say no item teaches it;
-  they do not say a trainer does, or which. The TrainerLog module records every
-  trainer the player opens (`WowCompanionAgentDB.trainers[npcID]`: name, kind,
-  skill need, and its filters); read that, or ask them to open the trainer, before naming one.
+  they do not say a trainer does, or which. Harvest records every trainer the player
+  opens (`tools/harvest.py trainers`: each service's spell, cost, level and skill need,
+  and whether a filter hid rows); read that, or ask them to open the trainer, before naming one.
   Polestar's NPC titles give the rank (Journeyman, Expert, Artisan, Master), and a
   title is not what a trainer teaches. The Nightscape Cloak was never a trainer's:
   `tools/gamedata.py recipe 10550` shows item 8388 Pattern: Nightscape Cloak teaches
@@ -139,8 +139,8 @@ keeping a running state: skill, bags + bank, Favor, gold. Every line must hold.
   is in no data we can read (Codex rewards empty, Wowhead shows the currency with
   no count): fan sites from the beta say white 5/10/15, green 10/20/30
   (Apprentice/Journeyman/Expert), Artisan unknown. Say so; measure one turn-in
-  (FavorLog records each). Measured: white Expert (Textiles, 20 Heavy Leather), 15
-  each (2026-11-26).
+  (Harvest records each hand-in's Favor: `tools/harvest.py handins`). Measured: white
+  Expert (Textiles, 20 Heavy Leather), 15 each (2026-11-26).
 - 2026-11-26: "her list tops out at 225, so nothing helps past 225" was wrong. A trainer's
   number is the skill to LEARN a recipe, not where it stops giving points: Nightscape
   Pants (learn 205) is yellow 225-245, Nightscape Boots (210) orange to 230.
