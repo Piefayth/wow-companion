@@ -124,6 +124,8 @@ fn generated(addon: &str) -> &'static [&'static str] {
     match addon {
         LINK => &["Signals"],
         crate::inbox::MAILBOX => &["Mail.lua"],
+        // Blizzard's sales for the item tooltip, written by tools/auctions.py
+        "WowCompanion_Market" => &["Sales.lua"],
         _ => &[],
     }
 }
