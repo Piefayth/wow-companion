@@ -26,6 +26,12 @@ or a name-to-bit database; truth in the companion needs neither.
 
 ## Buttons: set by pressing, stored as both names
 
+(2026-12-01: a button is a pad's, a key or a mouse button. The companion reads
+keys and mouse buttons with `GetAsyncKeyState` and stores them by virtual-key
+code, `talk = "vk:0x05 BUTTON4"`; the page catches them with the pad's press,
+the whole screen taking it while the row waits, Escape or a left or right click
+letting it go. A talk button WoW binds to something else is refused there.)
+
 A button is set in its row on our page by pressing it, as in any game's key
 settings. One press gives both halves: the game sees WoW's name (`PADSOCIAL`),
 the companion sees the bit. The companion stores them together:

@@ -30,11 +30,13 @@ $dlls | Copy-Item -Destination $stage
 # in src/main.rs), and everything CLAUDE.md points at, the source included. Never
 # what is generated (untracked) or this repo's own player's: their profile and
 # layout (player/), their plan (docs/PLAN.md, the developers' to-do), their
-# modules (another player's agent makes its own); nor the repo's own machinery.
+# modules (another player's agent makes its own), their own addon
+# (SimpleController_QuickCast, never released), the developers' agent evals
+# (evals/, runs on this PC); nor the repo's own machinery.
 $tracked = @(git -C $root ls-files)
 if ($LASTEXITCODE -ne 0) { throw "git ls-files failed: run this in a checkout of the repo" }
 foreach ($file in $tracked) {
-    if ($file -match '^(player|modules|packaging|\.github)/' -or $file -in "docs/PLAN.md", ".gitignore") { continue }
+    if ($file -match '^(player|modules|packaging|evals|\.github|addon/SimpleController_QuickCast)/' -or $file -in "docs/PLAN.md", ".gitignore") { continue }
     $to = Join-Path $stage $file
     New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
     Copy-Item (Join-Path $root $file) $to

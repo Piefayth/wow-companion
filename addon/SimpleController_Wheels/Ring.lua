@@ -22,7 +22,8 @@
 --                             (the global one too) sweeps it while the ring is up
 --   r:Aim(entries, sticky)    in the owner's OnUpdate: lights what the right
 --                             stick points at, else `sticky`; returns it
---   r:Picked(entries)         the slot the right stick points at, or nil
+--   r:Picked(entries)         the slot the right stick points at (the mouse's
+--                             pointer, with the controller off), or nil
 --   r:Pages(page, pages)      under the prompts, which page is open and the shoulders
 --                             that flip it (nothing for a single page); an owner that
 --                             pages opens the ring again with each page's entries
@@ -250,7 +251,8 @@ function R:Open(note, entries, four, names)
 	self.note = note
 	self.four = four
 	self.names = names
-	self.prompts:SetText(promptText(self.promptDefs))
+	-- the controller's glyphs; with the keyboard and mouse the pointer aims, unprompted
+	self.prompts:SetText(GetCVarBool("GamePadEnable") and promptText(self.promptDefs) or "")
 	self.under:ClearAllPoints()
 	-- an anchor's offset is in the anchored frame's own scale, and `under` is 1 / SCALE
 	self.under:SetPoint("TOP", self.frame, "CENTER", 0, -(EDGE + UNDER_GAP) * SCALE)
@@ -389,8 +391,19 @@ function R:Light(pick, entries)
 	end
 end
 
+-- With the keyboard and mouse (WoW's Enable Controller off) the pointer aims: its
+-- place from the wheel's centre, a slot's reach out being the stick pushed full
+function R:Pointer()
+	local cx, cy = self.frame:GetCenter()
+	if not cx then return nil end
+	local x, y = GetCursorPosition()
+	local scale = self.frame:GetEffectiveScale()
+	return (x / scale - cx) / REACH, (y / scale - cy) / REACH
+end
+
 function R:Picked(entries)
-	local x, y = rightStick()
+	local x, y
+	if GetCVarBool("GamePadEnable") then x, y = rightStick() else x, y = self:Pointer() end
 	if not x or x * x + y * y < PICK_SQ then return nil end
 	local best, bestDot
 	for index, entry in ipairs(entries) do

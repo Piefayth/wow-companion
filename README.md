@@ -1,14 +1,15 @@
 # WoW Companion
 
-Makes World of Warcraft: Forever playable with a controller, through a
+Makes World of Warcraft: Forever playable with a controller (or keyboard and mouse), through a
 collection of small addons, including agentic integrations (only Claude today)
 and streaming dictation.
 
 ## You need
 
 * Windows (other platforms WIP)
-* WoW: Forever, controller, microphone
-* (For agentic features) [Claude Code](https://claude.com/claude-code)
+* WoW: Forever, a microphone, and a controller or a keyboard and mouse
+* (For agentic features) [Claude Code](https://claude.com/claude-code), and
+  [Python 3](https://www.python.org/downloads/) for the agents' tools
 
 ## Install
 
@@ -18,7 +19,7 @@ Download the [latest release](https://github.com/Piefayth/wow-companion/releases
 
 * Game: Automatically detects your WoW folder, may need to correct manually.
   Once detected, can install the addons through here
-* Controller: Your controller selection and push to talk binding
+* Controller: your controller, or None: keyboard and mouse
 * Microphone: Input audio device selection. (Note: Some device + OS + Bluetooth
   card combinations may not support bidirectional audio / will require
   separate input and output devices)
@@ -29,6 +30,12 @@ Download the [latest release](https://github.com/Piefayth/wow-companion/releases
 * Start: Start now, or Start with Windows
 
 ## Controls
+
+Push to talk and each conversation's buttons are set on the Settings tab of
+the Companion window (the minimap button opens it) by pressing them: a
+controller button, a key or a mouse button. A controller's defaults are below.
+With WoW's Enable Controller off (Options > Controls), the windows are used
+with the mouse.
 
 * Push to talk: the agent
 * Tap push to talk: on a spell, item or macro, puts it on a wheel; anywhere

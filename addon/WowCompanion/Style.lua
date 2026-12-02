@@ -36,6 +36,8 @@ end
 -- colours, which the textured set draws in bronze
 local FLAT = { PAD1 = true, PAD2 = true, PAD3 = true, PAD4 = true }
 function WowCompanion_Glyph(key)
+	-- a key or mouse button: its name as Key Bindings shows it ("Mouse Button 4")
+	if not key:find("^PAD") then return GetBindingText(key) end
 	local icons = not FLAT[key] and InputIconTextureSetUtility or nil
 	local ok, atlas = icons ~= nil, nil
 	if ok then ok, atlas = pcall(icons.GetNormalActiveInputIconButtonTexture, key) end

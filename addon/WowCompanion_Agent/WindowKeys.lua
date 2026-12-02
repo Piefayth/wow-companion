@@ -11,12 +11,15 @@
 --                                  drawer (ConvMenu.lua), level with the page's top
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
 -- their release, and only when no other button (minus too) was down in the hold.
+-- With the keyboard and mouse (WC.Mouse()) none of this is drawn: the tabs, the
+-- views and the rows are clicked, the chat scrolled with the wheel.
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
 local keys = CreateFrame("Frame")
 local held, spoiled, bound, scrolling
 local DIM = 0.35 -- a key's glyph while the window does not have the pad
 local glyphs = {}
+local function glyphAlpha() return WC.Mouse() and 0 or bound and 1 or DIM end
 
 local function window() return WC.Companion.window() end
 
@@ -118,7 +121,7 @@ scrollKey("WCWindowScrollDown", 1)
 function WC.Window.KeyGlyph(parent, key)
 	local g = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	g:SetText(WowCompanion_Glyph(key))
-	g:SetAlpha(bound and 1 or DIM)
+	g:SetAlpha(glyphAlpha())
 	glyphs[#glyphs + 1] = g
 	return g
 end
@@ -175,7 +178,7 @@ local function bind(want)
 	if want == bound then return end
 	bound = want
 	held, scrolling = nil, nil
-	for _, g in ipairs(glyphs) do g:SetAlpha(want and 1 or DIM) end
+	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
 	ClearOverrideBindings(keys)
 	WC.FocusArt.Sync()
 	if not want then return end
@@ -258,6 +261,10 @@ keys:SetScript("OnEvent", function(_, event)
 	if not WC.IsFocused(w) then return end
 	for _, k in ipairs(FIGHT_KEYS) do SetOverrideBindingClick(w, true, k[1], k[2]) end
 	aim(w)
+end)
+
+WC.Module("WindowKeys"):On("INPUT_MODE", function()
+	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
 end)
 
 -- the legend's words for what these keys do on the page in view

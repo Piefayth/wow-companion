@@ -3,7 +3,8 @@
 -- here (no agent) and they go into the chat box (Chat.lua's chat line): the one
 -- the player has open, or the next one they open. Cross sends.
 -- The channel is picked on the same hold: while the chord is held the ring
--- (Core's Ring.lua) shows the channels, and the right stick points at one. Let go: that channel is
+-- (Core's Ring.lua) shows the channels, and the right stick points at one (the
+-- mouse's pointer, with WoW's controller support off). Let go: that channel is
 -- kept for next time; leave the stick alone and the last one stays.
 -- Nothing goes on the action bars.
 --

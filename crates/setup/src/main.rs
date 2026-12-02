@@ -178,7 +178,9 @@ impl Setup {
             setup.model = setup.models.first().cloned().unwrap_or_default();
         }
         setup.other_model = !setup.model.is_empty() && !setup.models.contains(&setup.model);
-        if setup.pad.is_empty() {
+        // a first run takes the controller there is; after that the file says,
+        // and no pad there is a keyboard and mouse
+        if setup.pad.is_empty() && !Settings::path().is_some_and(|path| path.exists()) {
             if let Some((vid, pid, _)) = setup.pads.first() {
                 setup.pad = format!("{vid:04x}:{pid:04x}");
             }
@@ -346,10 +348,12 @@ impl Setup {
 
     fn controller(&mut self, ui: &mut egui::Ui) {
         let talk = self.talk();
-        let status = match (self.pad_connected(), &talk) {
-            (false, _) => Status::Problem("not connected"),
-            (true, None) => Status::Todo("set its talk button in the game"),
-            (true, Some(_)) => Status::Ready("ready"),
+        let status = match (self.pad.is_empty(), self.pad_connected(), &talk) {
+            (true, _, None) => Status::Todo("set the talk key in the game"),
+            (true, _, Some(_)) => Status::Ready("keyboard and mouse"),
+            (false, false, _) => Status::Problem("not connected"),
+            (false, true, None) => Status::Todo("set its talk button in the game"),
+            (false, true, Some(_)) => Status::Ready("ready"),
         };
         look::card(ui, 2, "Controller", status, |ui| {
             ui.horizontal(|ui| {
@@ -357,6 +361,7 @@ impl Setup {
                     .width((ui.available_width() - 90.0).max(200.0))
                     .selected_text(self.pad_name())
                     .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.pad, String::new(), NO_PAD);
                         for (vid, pid, name) in &self.pads {
                             let id = format!("{vid:04x}:{pid:04x}");
                             ui.selectable_value(&mut self.pad, id.clone(), format!("{}  ({id})", pad_label(*vid, name)));
@@ -888,12 +893,12 @@ impl Setup {
             .iter()
             .find(|(vid, pid, _)| format!("{vid:04x}:{pid:04x}") == self.pad)
             .map(|(vid, _, name)| pad_label(*vid, name))
-            .unwrap_or_else(|| if self.pad.is_empty() { "No controller found".into() } else { format!("{} (not connected)", self.pad) })
+            .unwrap_or_else(|| if self.pad.is_empty() { NO_PAD.into() } else { format!("{} (not connected)", self.pad) })
     }
 
     /// The talk button: as the game's settings page set it, else this pad's default.
     fn talk(&self) -> Option<pad::Bound> {
-        let (vid, pid) = pad::split(&self.pad).ok()?;
+        let (vid, pid) = if self.pad.is_empty() { (0, 0) } else { pad::split(&self.pad).ok()? };
         pad::bound("talk", self.settings.get("talk"), vid, pid).ok().flatten()
     }
 
@@ -910,18 +915,18 @@ impl Setup {
                     open = pad::split(&id).ok().and_then(|(vid, pid)| pad::Pad::open(vid, pid).ok()).map(|p| (id.clone(), p));
                 }
                 let (vid, pid) = pad::split(&id).unwrap_or((0, 0));
-                let down = match (&mut open, pad::bound("talk", talk.as_deref(), vid, pid)) {
-                    (Some((_, device)), Ok(Some(talk))) => match device.refresh() {
-                        Ok(()) => device.holds(&talk),
-                        Err(_) => {
-                            open = None;
-                            false
-                        }
-                    },
-                    _ => false,
-                };
+                if let Some(Err(_)) = open.as_mut().map(|(_, device)| device.refresh()) {
+                    open = None;
+                }
+                let down = pad::bound("talk", talk.as_deref(), vid, pid).ok().flatten().is_some_and(|talk| {
+                    talk.presses.iter().all(|button| match button {
+                        pad::Button::Pad(press) => open.as_ref().is_some_and(|(_, device)| device.held(press)),
+                        pad::Button::Key(vk) => pad::keyboard::held(*vk),
+                    })
+                });
                 held.store(down, Ordering::Relaxed);
-                thread::sleep(Duration::from_millis(if open.is_some() { 10 } else { 1000 }));
+                // a pad chosen and not there is looked for once a second
+                thread::sleep(Duration::from_millis(if open.is_some() || id.is_empty() { 10 } else { 1000 }));
             }
         });
     }
@@ -1287,6 +1292,9 @@ fn model_label(path: &str) -> String {
 
 /// A controller as a player knows it: by its maker, since adapters report
 /// names like "HID VHF Driver".
+/// The controller choice that is none: the talk key is a key or mouse button.
+const NO_PAD: &str = "None: keyboard and mouse";
+
 fn pad_label(vid: u16, name: &str) -> String {
     match vid {
         0x054c => "PlayStation controller (DualSense layout)".into(),

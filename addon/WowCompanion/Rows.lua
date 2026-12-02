@@ -18,7 +18,8 @@
 --                                     button.OnRowLit(on), when set, as the
 --                                     cursor or the mouse comes and goes
 --   WC.RowPrompt(window)              the legend's words while a row in window
---                                     has the cursor, else nil
+--                                     has the cursor, else nil (the mouse
+--                                     clicks the row's own control)
 
 local rows = {}
 local current -- the row the left and right keys change now, or nil
@@ -85,7 +86,7 @@ end
 
 function WC.RowPrompt(window)
 	local row = current
-	if not (row and row.rowStep and window) then return end
+	if not (row and row.rowStep and window) or WC.Mouse() then return end
 	local parent = row:GetParent()
 	while parent and parent ~= window do parent = parent:GetParent() end
 	if parent then

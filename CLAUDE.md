@@ -39,16 +39,21 @@ extras a player may use, never required (the player, 2026-11-11).
 ## Shape
 
 - `crates/pad`: the controller over raw HID (DualSense and other HID pads;
-  rumble is DualSense output report 0x02). Which pad this player has is in their
-  profile. Which bits are buttons comes from the pad, never a guess: Sony's
+  rumble is DualSense output report 0x02), and the keyboard and mouse buttons
+  (`keyboard.rs`, `GetAsyncKeyState`, read whatever has the focus). Which pad
+  this player has is in their profile; no pad (`pad=` unset, the setup window's
+  "None: keyboard and mouse") is a keyboard-and-mouse player, whose feedback
+  defaults to beeps. Which bits are buttons comes from the pad, never a guess: Sony's
   fixed layout (the Edge's Fn and back buttons too; Bluetooth's report 0x31 turned
   into it), the XInput word, else the pad's HID report descriptor
   (`descriptor.rs`). Buttons have no names on the PC: the companion's keys (`talk`,
   and each conversation's chord `l1` `l2` `r1` `r2` `quick` `say`) are set by
-  pressing them on our settings page in the game and stored as the bits plus
-  WoW's names (`talk = "9:0x10 PADSOCIAL"`, `quick = "9:0x04+9:0x08
-  PADLTRIGGER+PADRTRIGGER"`); the two layouts we know default to minus (Guide on
-  Xbox), the shoulders, L2+R2 Quick and L1+R1 dictation. The held chord with the
+  pressing them on our settings page in the game (a pad button, a key or a mouse
+  button, mixed in a chord as the player likes) and stored as what was read plus
+  WoW's names (`talk = "9:0x10 PADSOCIAL"`, `talk = "vk:0x05 BUTTON4"`, `quick =
+  "9:0x04+9:0x08 PADLTRIGGER+PADRTRIGGER"`); the two pad layouts we know default
+  to minus (Guide on Xbox), the shoulders, L2+R2 Quick and L1+R1 dictation; with no
+  pad nothing is set until pressed. The held chord with the
   most buttons picks the conversation (`Keys::pick`, and Pad.lua in game).
   **Xbox pads go through XInput** (`pad=xinput`, `crates/pad/src/xinput.rs`): their
   state becomes a 4-byte report; Guide via `XInputGetStateEx`; rumble works.
@@ -96,7 +101,12 @@ extras a player may use, never required (the player, 2026-11-11).
   wheels, buffs or layouts): it is made per character on request or read from
   the game.
   - `WowCompanion` (Core, needs nothing of the PC): `Engine.lua` (`WC`: modules,
-    bus, settings, `WC.AfterCombat`, the focus helpers, capabilities, `WC.Saved`),
+    bus, settings, `WC.AfterCombat`, the focus helpers, capabilities, `WC.Saved`;
+    `WC.Mouse()`, the one input-mode truth: WoW's own Enable Controller, the
+    `GamePadEnable` CVar, read and never set, `INPUT_MODE` on a change. Off, our
+    windows are clicked: no pad glyphs or legends, the window's Menu, Cancel newest
+    and offer are buttons in its foot, the chat wheel aims at the pointer; the talk
+    and chord buttons work in either mode),
     `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
     what of ours ran in them, timed spans; every module event and message is one;
     read live with `python -I tools/perf.py`),
@@ -120,7 +130,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `WC.Link.Handle`), the companion's `status` (`WC.Link.Settings()`), the talk
     button (WoW's binding of it written from the companion's `settings.talk`, never
     in the Keybindings screen: a tap is the Companion button's, a hold the PC's
-    push-to-talk, named by its `heard`), `/wc` (`WC.Link.Slash`). `Pad.lua` the pad's
+    push-to-talk, named by its `heard`; a talk button WoW binds to something else
+    is refused on the page and never taken), `/wc` (`WC.Link.Slash`). `Pad.lua` the pad's
     state and the one conversation-pick rule (`WowCompanion_PadSlot`, `WC.Pad.Latch`,
     on the chord names from `status`). `CompanionSettings.lua` the companion's
     settings rows (docs/proposals/settings-in-game.md: the companion holds them, the
@@ -341,6 +352,9 @@ Tests: `cargo test --workspace`.
   then its own turn. Both start from `market.py visit` (its predictions due, scored; the
   fund's ledger; its journal). The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
   beliefs as explanations with probabilities, questions, predictions only the tool scores.
+  Every tool finds the game's folder and the house it reads by default through
+  `tools/game.py` (settings.toml's `addons`; the faction of the character the export
+  last saw), never a path or a faction written into it.
   The archived auction house scans are read offline by `python -I tools/market.py`
   (`sales`, `gaps`, `dips`, `history`, `visit`): what left each house between its last two
   scans, stackable goods selling at different prices on the two faction houses, the dips

@@ -4,7 +4,8 @@
 -- window; the agent remembers them), Compact (a /compact request: the
 -- companion's `compact` command) and Start over (its chat emptied and the agent forgets the
 -- conversation: the companion's `fresh` command, src/requests.rs). While it is
--- open it has the pad (WC.ConvMenu.Open()).
+-- open it has the pad (WC.ConvMenu.Open()); the mouse picks a row with a click
+-- and closes it with a right click.
 
 -- A drawer of the window (the player, 2026-11-12/13): it slides out of the
 -- window's right side, level with its row, and has its own rim on its three
@@ -83,7 +84,6 @@ local lit = menu:CreateTexture(nil, "BACKGROUND", nil, 2)
 WC.Style.Stone(lit, "claude")
 local legend = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 legend:SetPoint("RIGHT", menu, "BOTTOMRIGHT", -RIM - PAD - 2, RIM + (FOOT - RULE) / 2)
-legend:SetText(WowCompanion_Glyph("PAD1") .. " Select    " .. WowCompanion_Glyph("PAD2") .. " Back")
 menu.rows = {}
 local keys = CreateFrame("Frame", "WCConvMenuKeys", UIParent)
 
@@ -120,6 +120,26 @@ plainButton("WCConvMenuPick", function()
 end)
 plainButton("WCConvMenuBack", close)
 
+-- a row under the mouse is the one chosen; a click picks it, a right click
+-- closes. Taken by the mouse only with the keyboard and mouse: the pointer the
+-- controller hides would choose the row it rests on.
+menu.hits = {}
+local function hit(i)
+	local b = CreateFrame("Button", nil, menu)
+	menu.hits[i] = b
+	b:SetAllPoints(menu.rows[i])
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b:SetScript("OnEnter", function()
+		menu.sel = i
+		paint()
+	end)
+	b:SetScript("OnClick", function(_, button)
+		if button == "RightButton" then return close() end
+		menu.sel = i
+		_G.WCConvMenuPick:Click()
+	end)
+end
+
 -- list: { { name, fn }, ... }; the drawer level with `row`, the pad its own
 -- until a pick or back
 local function show(list, row)
@@ -133,7 +153,11 @@ local function show(list, row)
 		text:SetPoint("TOPRIGHT", -RIM - PAD, -RIM - PAD - (i - 1) * ROW)
 		text:SetJustifyH("LEFT")
 		menu.rows[i] = text
+		hit(i)
 	end
+	for _, b in ipairs(menu.hits) do b:EnableMouse(WC.Mouse()) end
+	legend:SetText(WC.Mouse() and "Right-click: Back"
+		or WowCompanion_Glyph("PAD1") .. " Select    " .. WowCompanion_Glyph("PAD2") .. " Back")
 	local window = WC.Companion.built()
 	local wide = legend:GetStringWidth() + 2 * (RIM + PAD) + 16
 	for i, entry in ipairs(menu.list) do

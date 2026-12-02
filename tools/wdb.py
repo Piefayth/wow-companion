@@ -19,7 +19,13 @@ import os
 import struct
 import sys
 
-WDB = r"S:\World of Warcraft\_forever_\Cache\WDB\enUS"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+
+# the client's own locale folder (one per language installed; the newest written)
+_wdb = os.path.join(game.need(), "Cache", "WDB")
+_locales = [os.path.join(_wdb, name) for name in os.listdir(_wdb)] if os.path.isdir(_wdb) else []
+WDB = max(_locales, key=os.path.getmtime) if _locales else os.path.join(_wdb, "enUS")
 KINDS = {"BOMW": "creature", "BOGW": "gameobject", "TSQW": "quest", "CPNW": "npc text", "XTPW": "page text", "NTPW": "petition"}
 
 

@@ -20,7 +20,10 @@ from PIL import Image
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SHOTS = os.path.join("WowCompanion_Agent", "Shots")
-ADDONS = r"S:\World of Warcraft\_forever_\Interface\AddOns"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+
+ADDONS = game.addons() or ""
 
 
 def pow2(n):

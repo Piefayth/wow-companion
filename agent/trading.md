@@ -24,7 +24,7 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
 ## The tools (Market's Trade.lua, `WC.Trade`)
 
 - **The fund's positions** (Ledger.lua), each a `lua` step reading back through the strip
-  (`WowCompanion_Strip.Send(WC.Trade.Plan{...})`), Penny logged in:
+  (`WowCompanion_Strip.Send(WC.Trade.Plan{...})`), the fund's character logged in:
   - `WC.Trade.Fund("First Last")` once: the character the player trades with. From then
     on its buys must fit an open plan (units and limit within it); nothing else is held
     to a plan, and no post, cancel or vendor is ever refused for one.
@@ -59,13 +59,13 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
 - **One item's history:** `python -I tools/market.py history <id> ...`: its floor and
   units listed at each of the last 30 scans, the book now, and the buyers between
   close scan pairs. Read it before calling a price high, low or a pattern.
-- **The whole house:** `python -I tools/market.py board Horde` writes every item in the
+- **The whole house:** `python -I tools/market.py board [house]` writes every item in the
   newest scan, one row each (a weapon or armour one row per version, its bonus IDs, once
   scans record them), to a file (it prints the path and the columns): its floor now
   and over 48 h and 7 days, units listed, buyers a day and their gold at the floor, days of
   buyers listed, the second price level. Read it with your own code.
 - **What was bought, hour by hour:** `python -I tools/auctions.py sold <id|name> ...
-  [--house Horde|Alliance|Neutral] [--hours N]`, from Blizzard's own auction data, fetched
+  [--house Horde|Alliance|Neutral] [--hours N]` (the house defaults to the faction played: tools/game.py), from Blizzard's own auction data, fetched
   by the companion every few minutes without the game (since 2026-12-01; Blizzard's terms
   keep it 30 days). Each auction has its own ID there: one gone while its time-left band
   still had time is `early` (bought, or cancelled), with how many were relisted at once
@@ -73,7 +73,7 @@ backtests (`docs/research/research_notes/Auction house trading playbook/backtest
   price, units and auctions, on all three houses. The scans' buyers above are guessed
   from listings without IDs; these are not. The raw store and its rules:
   `tools/auctions.py`'s docstring.
-- **The backtested dip screen:** `python -I tools/market.py dips Horde`, from the
+- **The backtested dip screen:** `python -I tools/market.py dips [house]`, from the
   archived scans: every item passing the dip rule below, with everything listed under its
   line (units, cost, and in days of buyers), its gain at the median after the cut, and
   how much more is listed between the line and the median. It needs the newest scan
@@ -141,7 +141,7 @@ much as any of yours:
 
 ## A visit
 
-Every Horde scan kept (from any character) wakes the conversation `scan_watch` names
+Every scan kept (from any character) wakes the conversation `scan_watch` names
 (settings.toml), after its thinking time on the scan, with a companion note; `python -I
 tools/market.py visit` gives your predictions now due, scored; the fund's ledger as of
 the reload; your journal with the brief the thinking left. Scans
@@ -163,6 +163,6 @@ price. To have the player at the house when you judge the time right, an errand 
    predictions the next scans settle. A visit that buys nothing makes a claim about the
    market too, and it is scored like any other.
 4. The mailbox: `WCMailCollect()`, then the posts (the record says which lengths sell).
-5. Tell the player only what needs them now ("log on Penny": why, and what to press),
+5. Tell the player only what needs them now ("log on <the fund's character>": why, and what to press),
    and the fund: gold, plus what is held and listed at the floor less the cut, against
    its start.

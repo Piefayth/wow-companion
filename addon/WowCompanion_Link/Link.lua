@@ -149,8 +149,10 @@ end
 
 -- WoW's binding of the talk button, written from the companion's settings.talk
 -- (out of combat): the button the companion reports, and no other, clicks ours.
--- A key that holds ours and is no longer the talk button is cleared; a key
--- holding something else is overwritten only when it is the talk button.
+-- A key that holds ours and is no longer the talk button is cleared. A talk
+-- button WoW binds to something else keeps it (our settings row refuses such a
+-- button; this is one bound since): its tap then opens nothing, and we say so.
+local told
 local function writeTalkBinding(talk)
 	local changed = false
 	for _, key in ipairs({ GetBindingKey(TALK_ACTION) }) do
@@ -159,9 +161,14 @@ local function writeTalkBinding(talk)
 			changed = true
 		end
 	end
-	if talk and GetBindingAction(talk) ~= TALK_ACTION then
+	local action = talk and GetBindingAction(talk) or ""
+	if talk and action == "" then
 		SetBindingClick(talk, "WCTalkKey")
 		changed = true
+	elseif talk and action ~= TALK_ACTION and told ~= talk then
+		told = talk
+		say(("the talk button (%s) is %s in Key Bindings, so its tap opens nothing; unbind it there or set another talk button.")
+			:format(WowCompanion_Glyph(talk), GetBindingName(action) or action))
 	end
 	if changed then SaveBindings(GetCurrentBindingSet()) end
 end

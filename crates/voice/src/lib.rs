@@ -82,11 +82,11 @@ pub static STOPPED: AtomicBool = AtomicBool::new(false);
 /// Set by the companion when something could not reach the game (every slot
 /// spent): the voice loop answers with three quick pulses, which need no slot.
 pub static ALERT: AtomicBool = AtomicBool::new(false);
-/// True once the loop is reading the pad with a model loaded: the companion can
+/// True once the loop is reading the keys with a model loaded: the companion can
 /// hear the player. The in-game "companion" mark beats only while this holds.
 pub static READY: AtomicBool = AtomicBool::new(false);
 /// Set by a companion handing over to a newer copy once that copy is listening:
-/// this one stops reading the pad, so a press is never handled twice, while its
+/// this one stops reading the keys, so a press is never handled twice, while its
 /// requests in flight finish.
 pub static DEAF: AtomicBool = AtomicBool::new(false);
 /// Paused by the player (the tray's "Pause listening"): the talk button does
@@ -95,13 +95,13 @@ pub static DEAF: AtomicBool = AtomicBool::new(false);
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// A key being set on the game's settings page (`bind <key> start`,
-/// src/requests.rs): every button that goes down meanwhile is collected, and
+/// src/requests.rs): every button or key that goes down meanwhile is collected, and
 /// the talk button does not talk. It ends with the game's press, a cancel, or
 /// after `BIND_WAIT`.
 pub struct Binding {
     pub key: String,
     pub since: Instant,
-    pub pressed: Vec<pad::Press>,
+    pub pressed: Vec<pad::Button>,
 }
 pub static BINDING: Mutex<Option<Binding>> = Mutex::new(None);
 pub const BIND_WAIT: Duration = Duration::from_secs(30);
@@ -140,7 +140,9 @@ struct Keys {
 }
 
 impl Keys {
-    fn read(options: &[String], vid: u16, pid: u16) -> io::Result<Keys> {
+    /// `pad` is the controller's `vid:pid`, None without one.
+    fn read(options: &[String], pad: Option<(u16, u16)>) -> io::Result<Keys> {
+        let (vid, pid) = pad.unwrap_or((0, 0));
         let bound = |key: &str| pad::bound(key, option(options, key), vid, pid);
         let mut chords = Vec::new();
         for slot in Slot::CHORDS {
@@ -154,7 +156,7 @@ impl Keys {
     /// The conversation the buttons held pick (the game's Pad.lua holds the same
     /// rule): of the chords fully held, and holding `pressed` when a button was
     /// just pressed, the one with the most buttons; a tie goes to the first.
-    fn pick(&self, held: impl Fn(&pad::Press) -> bool, pressed: Option<&pad::Press>) -> Option<Slot> {
+    fn pick(&self, held: impl Fn(&pad::Button) -> bool, pressed: Option<&pad::Button>) -> Option<Slot> {
         let mut best: Option<&(Slot, pad::Bound)> = None;
         for each in &self.chords {
             let (_, chord) = each;
@@ -167,14 +169,35 @@ impl Keys {
         }
         best.map(|(slot, _)| *slot)
     }
+
+    /// The keyboard keys and mouse buttons the keys hold: the ones read at every
+    /// poll (all of them only while a key is being set).
+    fn keyboard(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        for bound in self.talk.iter().chain(self.chords.iter().map(|(_, chord)| chord)) {
+            for button in &bound.presses {
+                if let pad::Button::Key(vk) = button {
+                    if !out.contains(vk) {
+                        out.push(*vk);
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
-/// Feedback is rumble by default. Cues in a Bluetooth headset play over its
-/// hands-free link (8 kHz, the only one this PC negotiates with AirPods Max),
-/// which hisses whenever anything plays; the pad's rumble is instant, silent and
-/// in the player's hands. `feedback=beep` or `both`. (rumbles, beeps)
+/// The feedback the options ask for: `rumble`, `beep` or `both`; unset, rumble
+/// with a controller and beeps without one. Cues in a Bluetooth headset play over
+/// its hands-free link (8 kHz), which hisses whenever anything plays; the pad's
+/// rumble is instant, silent and in the player's hands.
+pub fn feedback_of(options: &[String]) -> &str {
+    option(options, "feedback").unwrap_or(if option(options, "pad").is_some() { "rumble" } else { "beep" })
+}
+
+/// (rumbles, beeps)
 fn feedback(options: &[String]) -> (bool, bool) {
-    let feedback = option(options, "feedback").unwrap_or("rumble");
+    let feedback = feedback_of(options);
     (feedback == "rumble" || feedback == "both", feedback == "beep" || feedback == "both")
 }
 
@@ -325,10 +348,12 @@ impl Event<'_> {
 /// Hold the talk button, speak, release; `heard` is told each clip's events.
 ///
 /// The talk button and the conversations' chords are the options `pad::KEYS`
-/// names, set by pressing them on the game's settings page (`BINDING`); on the
-/// two layouts we know they default to minus (Guide on an Xbox pad), which WoW
-/// ignores, the shoulders, L2+R2 Quick and L1+R1 dictation. We cannot consume
-/// the input, so anything the game binds on the talk button fires too.
+/// names, set by pressing them on the game's settings page (`BINDING`): pad
+/// buttons, keys or mouse buttons. On the two pad layouts we know they default
+/// to minus (Guide on an Xbox pad), which WoW ignores, the shoulders, L2+R2
+/// Quick and L1+R1 dictation; with no controller (`pad=` unset) they wait to be
+/// pressed there. We cannot consume the input, so anything the game binds on
+/// those buttons fires too.
 ///
 /// `vocabulary` is asked afresh for every clip, so names learned at the last reload
 /// are in the prompt without restarting.
@@ -340,20 +365,22 @@ pub fn listen(
     mut heard: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut options = options.to_vec();
-    // the pad: `pad=vid:pid` or `pad=xinput`, picked in the setup window
-    let (vid, pid) = pad::split(option(&options, "pad").ok_or_else(|| io::Error::other("no controller chosen (`pad=`): pick it in the setup window"))?)?;
-    let mut keys = Keys::read(&options, vid, pid)?;
+    // the pad: `pad=vid:pid` or `pad=xinput`, picked in the setup window; none
+    // for a keyboard and mouse
+    let chosen = option(&options, "pad").map(pad::split).transpose()?;
+    let mut keys = Keys::read(&options, chosen)?;
     let mut wanted_mic = option(&options, "mic").map(str::to_string);
     // Neither has to be there at startup: the model loads either way, and each device
     // is picked up when it appears. A mistyped `mic=` looks exactly like an unplugged
     // headset from here, so the wait names the inputs it can see; a typo shows up
     // as a name missing from that list.
-    let mut controller = match Pad::open(vid, pid) {
-        Ok(opened) => Some(opened),
-        Err(err) => {
+    let mut controller = match chosen.map(|(vid, pid)| Pad::open(vid, pid)) {
+        Some(Ok(opened)) => Some(opened),
+        Some(Err(err)) => {
             println!("controller not found ({err}); will pick it up when it connects");
             None
         }
+        None => None,
     };
     let mut microphone = match Microphone::open(wanted_mic.as_deref()) {
         Ok(opened) => Some(opened),
@@ -387,7 +414,7 @@ pub fn listen(
     // Started by a restart: the mic is already open (above), so the headset's
     // hands-free link never dropped between copies. Say so, then wait for the old
     // copy to close its mic and step away (it deletes the flag) before reading the
-    // pad, so a press is never handled twice.
+    // keys, so a press is never handled twice.
     if let Some(flag) = std::env::var_os("WOW_COMPANION_READY_FILE") {
         let flag = std::path::PathBuf::from(flag);
         let _ = std::fs::write(&flag, "");
@@ -396,17 +423,22 @@ pub fn listen(
             thread::sleep(Duration::from_millis(20));
         }
     }
-    // the companion's own start, now that it may read the pad (the ledger, the
+    // the companion's own start, now that it may read the keys (the ledger, the
     // runs left going, the game's commands)
     take_over();
     publish(&options);
     READY.store(true, Ordering::SeqCst);
     let (mut rumbles, mut beeps) = feedback(&options);
     // its own handle and thread, so a pulse keeps time while this loop transcribes
-    let rumbler = pad::Rumbler::new(vid, pid);
+    let rumbler = chosen.map(|(vid, pid)| pad::Rumbler::new(vid, pid));
+    let rumble = |steps: &[(u64, u8, u8)]| {
+        if let Some(rumbler) = &rumbler {
+            rumbler.play(steps);
+        }
+    };
     let mut holding = false;
     // the buttons held at the last read, to see one going down
-    let mut was_down: Vec<pad::Press> = Vec::new();
+    let mut was_down: Vec<pad::Button> = Vec::new();
     // the conversation the press is for (`Keys::pick`); None is the main one
     let mut slot: Option<Slot> = None;
     let mut pressed_at = Instant::now();
@@ -491,7 +523,7 @@ pub fn listen(
                 next.push(format!("{key}={value}"));
                 println!("setting {key} = {value}");
                 match key.as_str() {
-                    key if pad::KEYS.contains(&key) => match Keys::read(&next, vid, pid) {
+                    key if pad::KEYS.contains(&key) => match Keys::read(&next, chosen) {
                         Ok(read) => keys = read,
                         Err(err) => {
                             eprintln!("  not taken: {err}");
@@ -576,18 +608,14 @@ pub fn listen(
             }
         }
         MIC.store(microphone.is_some(), Ordering::Relaxed);
-        let Some(pad) = controller.as_mut() else {
-            if Instant::now() >= retry_pad {
-                retry_pad = Instant::now() + RETRY;
-                if let Ok(opened) = Pad::open(vid, pid) {
-                    println!("controller back");
-                    controller = Some(opened);
-                }
+        if let Some((vid, pid)) = chosen.filter(|_| controller.is_none() && Instant::now() >= retry_pad) {
+            retry_pad = Instant::now() + RETRY;
+            if let Ok(opened) = Pad::open(vid, pid) {
+                println!("controller back");
+                controller = Some(opened);
             }
-            thread::sleep(POLL);
-            continue;
-        };
-        if let Err(err) = pad.refresh() {
+        }
+        if let Some(Err(err)) = controller.as_mut().map(Pad::refresh) {
             eprintln!("controller lost ({err}); waiting for it to come back");
             controller = None;
             retry_pad = Instant::now() + RETRY;
@@ -601,19 +629,29 @@ pub fn listen(
             }
             continue;
         }
-        let down = pad.down();
-        let pressed: Vec<pad::Press> = down.iter().filter(|press| !was_down.contains(press)).copied().collect();
-        was_down = down;
         let binding = {
             let mut setting = BINDING.lock().unwrap();
             if setting.as_ref().is_some_and(|each| each.since.elapsed() > BIND_WAIT) {
                 *setting = None;
             }
-            if let Some(each) = setting.as_mut() {
-                each.pressed.extend(&pressed);
-            }
             setting.is_some()
         };
+        // what is down: the pad's buttons, and the keys the companion's keys
+        // hold, or every key while one is being set
+        let mut down: Vec<pad::Button> = controller.iter().flat_map(Pad::down).map(pad::Button::Pad).collect();
+        if binding {
+            down.extend(pad::keyboard::down().into_iter().map(pad::Button::Key));
+        } else {
+            down.extend(keys.keyboard().into_iter().filter(|vk| pad::keyboard::held(*vk)).map(pad::Button::Key));
+        }
+        let pressed: Vec<pad::Button> = down.iter().filter(|button| !was_down.contains(button)).copied().collect();
+        was_down.clone_from(&down);
+        if binding {
+            if let Some(each) = BINDING.lock().unwrap().as_mut() {
+                each.pressed.extend(&pressed);
+            }
+        }
+        let held = |button: &pad::Button| down.contains(button);
         if DEAF.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst) {
             if std::mem::take(&mut holding) {
                 if let Some(mic) = &microphone {
@@ -626,13 +664,14 @@ pub fn listen(
             continue;
         }
         if ALERT.swap(false, Ordering::SeqCst) && rumbles {
-            rumbler.play(&[(0, PULSE, PULSE), (60, 0, 0), (120, PULSE, PULSE), (180, 0, 0), (240, PULSE, PULSE), (300, 0, 0)]);
+            rumble(&[(0, PULSE, PULSE), (60, 0, 0), (120, PULSE, PULSE), (180, 0, 0), (240, PULSE, PULSE), (300, 0, 0)]);
         }
-        let held = keys.talk.as_ref().is_some_and(|talk| pad.holds(talk)) && !binding;
+        let talking = keys.talk.as_ref().is_some_and(|talk| talk.presses.iter().all(held)) && !binding;
         // the pick at the press, and the one a button pressed since the last
         // read makes during the hold
-        let picked = keys.pick(|press| pad.held(press), None);
-        let pulled = pressed.iter().filter_map(|press| keys.pick(|each| pad.held(each), Some(press))).last();
+        let picked = keys.pick(held, None);
+        let pulled = pressed.iter().filter_map(|button| keys.pick(held, Some(button))).last();
+        let held = talking;
         let Some(mic) = &microphone else {
             if held && !holding {
                 println!("no microphone yet; still waiting for it");
@@ -672,7 +711,7 @@ pub fn listen(
                 if rumbles && pulsed {
                     // one softer, shorter pulse, not two: got it;
                     // none after a tap, which never got the opening pulse either
-                    rumbler.play(&[(0, PULSE_SOFT, PULSE_SOFT), (80, 0, 0)]);
+                    rumble(&[(0, PULSE_SOFT, PULSE_SOFT), (80, 0, 0)]);
                 }
                 let seconds = clip.len() as f32 / WHISPER_RATE as f32;
                 if pressed_at.elapsed() < TAP {
@@ -724,7 +763,7 @@ pub fn listen(
                 if rumbles && !pulsed && pressed_at.elapsed() >= TAP {
                     // one firm pulse: past a tap, so listening
                     pulsed = true;
-                    rumbler.play(&[(0, PULSE, PULSE), (120, 0, 0)]);
+                    rumble(&[(0, PULSE, PULSE), (120, 0, 0)]);
                 }
             }
             _ => {}
@@ -764,10 +803,10 @@ mod slot_tests {
     #[test]
     fn the_biggest_chord_held_picks_and_a_tie_goes_to_the_first() {
         // a DualSense's defaults: the shoulders, L2+R2 Quick, L1+R1 dictation
-        let keys = Keys::read(&[], 0x054c, 0x0ce6).unwrap();
+        let keys = Keys::read(&[], Some((0x054c, 0x0ce6))).unwrap();
         let button = |name: &str| keys.chords.iter().find(|(slot, _)| slot.key() == name).unwrap().1.presses[0];
         let (l1, l2, r1, r2) = (button("l1"), button("l2"), button("r1"), button("r2"));
-        let pick = |held: &[pad::Press], pressed: Option<pad::Press>| keys.pick(|press| held.contains(press), pressed.as_ref());
+        let pick = |held: &[pad::Button], pressed: Option<pad::Button>| keys.pick(|press| held.contains(press), pressed.as_ref());
         assert_eq!(pick(&[], None), None);
         assert_eq!(pick(&[r1], None), Some(Slot::R1));
         assert_eq!(pick(&[l2, r2], None), Some(Slot::Quick));
@@ -779,9 +818,16 @@ mod slot_tests {
         assert_eq!(pick(&[l2, r2, l1], Some(l1)), Some(Slot::L1));
         // a chord set on the page is read the same way
         let options = ["say=10:0x20 PADPADDLE2".to_string()];
-        let keys = Keys::read(&options, 0x054c, 0x0df2).unwrap();
-        let paddle = pad::Press { byte: 10, mask: 0x20 };
-        assert_eq!(keys.pick(|press| *press == paddle, None), Some(Slot::Dictation));
+        let keys = Keys::read(&options, Some((0x054c, 0x0df2))).unwrap();
+        let paddle = pad::Button::Pad(pad::Press { byte: 10, mask: 0x20 });
+        assert_eq!(keys.pick(|button| *button == paddle, None), Some(Slot::Dictation));
+        // with no controller: keys and mouse buttons, read only where set
+        let options = ["talk=vk:0x05 BUTTON4".to_string(), "l1=vk:0xa0 LSHIFT".to_string()];
+        let keys = Keys::read(&options, None).unwrap();
+        let shift = pad::Button::Key(0xa0);
+        assert_eq!(keys.pick(|button| *button == shift, None), Some(Slot::L1));
+        assert_eq!(keys.keyboard(), [0x05, 0xa0]);
+        assert_eq!(keys.chords.len(), 1);
     }
 }
 

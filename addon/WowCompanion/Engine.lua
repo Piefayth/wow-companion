@@ -55,6 +55,17 @@ do
 		if InCombatLockdown() then afterCombat[#afterCombat + 1] = fn else fn() end
 	end
 
+	-- The controller or the keyboard and mouse: WoW's own switch, Options >
+	-- Controls > Enable Controller (the GamePadEnable CVar), read and never set.
+	-- Off, our windows are worked with the mouse: a button to click where the
+	-- controller has a key and its glyph. INPUT_MODE(mouse) goes out on a change.
+	function WC.Mouse() return not GetCVarBool("GamePadEnable") end
+	local mode = CreateFrame("Frame")
+	mode:RegisterEvent("CVAR_UPDATE")
+	mode:SetScript("OnEvent", function(_, _, name)
+		if type(name) == "string" and name:lower() == "gamepadenable" then WC.Send("INPUT_MODE", WC.Mouse()) end
+	end)
+
 	-- The controller's focus API, for the whole addon. SmartNavigation's
 	-- SecureHelper wraps these: called by addon code in a fight they do nothing
 	-- and show "Interface action failed", which pcall does not stop.

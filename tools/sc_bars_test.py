@@ -10,7 +10,10 @@ import os
 import shutil
 import sys
 
-ADDON = r"S:\World of Warcraft\_forever_\Interface\AddOns\SimpleController_Bars"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+
+ADDON = os.path.join(game.need(), "Interface", "AddOns", "SimpleController_Bars")
 HERE = os.path.dirname(os.path.abspath(__file__))
 toc = os.path.join(ADDON, "SimpleController_Bars.toc")
 lines = open(toc, encoding="utf-8").read().splitlines()
