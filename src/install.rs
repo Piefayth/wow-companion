@@ -236,14 +236,12 @@ mod tests {
         for name in ["WowCompanion", "WowCompanion_Link", "WowCompanion_Agent", "WowCompanion_Mailbox", "WowCompanion_Loot"] {
             assert!(all.iter().any(|addon| addon == name), "{name} is the companion's");
         }
-        // required by the group: Loot needs Harvest, Link the keyboard and wheels
-        for name in ["Harvest", "SimpleController", "SimpleController_Keyboard", "SimpleController_Wheels"] {
-            assert!(all.iter().any(|addon| addon == name), "{name} is required");
-        }
-        // standalone: nothing of the companion's requires them
-        for name in ["SimpleController_Spin", "SimpleController_Bars"] {
-            assert!(!all.iter().any(|addon| addon == name), "{name} is not the companion's");
-        }
+        // required by the group: Loot needs Harvest
+        assert!(all.iter().any(|addon| addon == "Harvest"), "Harvest is required");
+        // the Simple Controller suite never ships with the companion: what of ours
+        // uses it takes it as an optional integration
+        let suite_addons: Vec<&String> = all.iter().filter(|addon| addon.starts_with("SimpleController")).collect();
+        assert!(suite_addons.is_empty(), "the companion requires {suite_addons:?}");
         let dictation = companion_addons(&suite, false).unwrap();
         let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
         assert_eq!(left_out, ["WowCompanion_Agent", "WowCompanion_Errands"]);

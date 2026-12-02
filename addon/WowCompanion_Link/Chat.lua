@@ -4,114 +4,117 @@
 
 local function toast(...) return WC.Board.toast(...) end
 local function problem(text) toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10) end
--- Whispers by the name the player knows someone by. "whisper Mira, on my way"
--- arrives as "/w Mira, on my way"; this finds who Mira is among the people the
--- game can see (SimpleControllerKeyboard.People: the group, whisper partners,
--- Battle.net friends by BattleTag or the character they are on, character friends,
--- the guild) and writes the name /w takes, first and last.
-local function plain(text)
-	return (text or ""):lower():gsub("[^%w]", "")
-end
+if SimpleControllerKeyboard then
+	-- Whispers by the name the player knows someone by, with Simple Controller:
+	-- Keyboard loaded. "whisper Mira, on my way" arrives as "/w Mira, on my way"; this
+	-- finds who Mira is among the people the game can see (SimpleControllerKeyboard.People:
+	-- the group, whisper partners, Battle.net friends by BattleTag or the character they
+	-- are on, character friends, the guild) and writes the name /w takes, first and last.
+	-- Without the keyboard a whisper goes as said.
+	local function plain(text)
+		return (text or ""):lower():gsub("[^%w]", "")
+	end
 
--- Speech-to-text gets invented names a letter or two wrong ("Mirra" for
--- Mira), and the game is the only side that knows
--- the real spelling. Edit distance on the plain forms; close enough is about
--- one slip per three letters, and the best must be the only one that close.
-local function distance(a, b)
-	local prev, cur = {}, {}
-	for j = 0, #b do prev[j] = j end
-	for i = 1, #a do
-		cur[0] = i
-		local ca = a:byte(i)
-		for j = 1, #b do
-			local cost = (ca == b:byte(j)) and 0 or 1
-			cur[j] = math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+	-- Speech-to-text gets invented names a letter or two wrong ("Mirra" for
+	-- Mira), and the game is the only side that knows
+	-- the real spelling. Edit distance on the plain forms; close enough is about
+	-- one slip per three letters, and the best must be the only one that close.
+	local function distance(a, b)
+		local prev, cur = {}, {}
+		for j = 0, #b do prev[j] = j end
+		for i = 1, #a do
+			cur[0] = i
+			local ca = a:byte(i)
+			for j = 1, #b do
+				local cost = (ca == b:byte(j)) and 0 or 1
+				cur[j] = math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+			end
+			prev, cur = cur, prev
 		end
-		prev, cur = cur, prev
+		return prev[#b]
 	end
-	return prev[#b]
-end
 
--- spoken: what was heard; names: a list of strings; owners (optional): who each
--- name belongs to, so two names of one person never count as a tie. Returns the
--- index of the one name it most likely meant, or nil. A spoken first name matches the start
--- of a longer one ("Aren" in "Aren Valecrest").
-function WowCompanion_Closest(spokenText, names, owners)
-	local want = plain(spokenText)
-	if want == "" then return nil end
-	local best, bestD, tie = nil, math.huge, false
-	for i, name in ipairs(names) do
-		local have = plain(name)
-		local d = distance(want, have)
-		if #have > #want then d = math.min(d, distance(want, have:sub(1, #want))) end
-		if d < bestD then best, bestD, tie = i, d, false
-		elseif d == bestD and not (owners and owners[i] == owners[best]) then tie = true end
-	end
-	if best and not tie and bestD <= math.max(1, math.floor(#want / 3)) then return best end
-	return nil
-end
-
--- every person we could mean: { keys = {...}, target = what goes after /w, label }
-local function people()
-	local list = {}
-	for _, p in ipairs(SimpleControllerKeyboard.People()) do
-		local keys = {}
-		for _, key in ipairs({ p.name, unpack(p.also) }) do
-			key = plain(key)
-			if key ~= "" then keys[#keys + 1] = key end
+	-- spoken: what was heard; names: a list of strings; owners (optional): who each
+	-- name belongs to, so two names of one person never count as a tie. Returns the
+	-- index of the one name it most likely meant, or nil. A spoken first name matches the start
+	-- of a longer one ("Aren" in "Aren Valecrest").
+	function WowCompanion_Closest(spokenText, names, owners)
+		local want = plain(spokenText)
+		if want == "" then return nil end
+		local best, bestD, tie = nil, math.huge, false
+		for i, name in ipairs(names) do
+			local have = plain(name)
+			local d = distance(want, have)
+			if #have > #want then d = math.min(d, distance(want, have:sub(1, #want))) end
+			if d < bestD then best, bestD, tie = i, d, false
+			elseif d == bestD and not (owners and owners[i] == owners[best]) then tie = true end
 		end
-		list[#list + 1] = { target = p.name, label = p.name .. " (" .. p.from .. ")", keys = keys }
+		if best and not tie and bestD <= math.max(1, math.floor(#want / 3)) then return best end
+		return nil
 	end
-	return list
-end
 
--- "/w sage on my way" -> target, message; or nil and why. Tries the first one to
--- three words as the name, longest first, so a two-word name wins over its
--- first word.
-function WowCompanion_ResolveWhisper(rest)
-	local words = {}
-	for word in rest:gmatch("%S+") do words[#words + 1] = word end
-	local everyone = people()
-	for take = math.min(3, #words), 1, -1 do
-		local spoken = plain(table.concat(words, " ", 1, take))
-		local hits, seen = {}, {}
-		for _, person in ipairs(everyone) do
-			for _, key in ipairs(person.keys) do
-				if key == spoken and not seen[person.target] then
-					seen[person.target] = true
-					hits[#hits + 1] = person
-					break
+	-- every person we could mean: { keys = {...}, target = what goes after /w, label }
+	local function people()
+		local list = {}
+		for _, p in ipairs(SimpleControllerKeyboard.People()) do
+			local keys = {}
+			for _, key in ipairs({ p.name, unpack(p.also) }) do
+				key = plain(key)
+				if key ~= "" then keys[#keys + 1] = key end
+			end
+			list[#list + 1] = { target = p.name, label = p.name .. " (" .. p.from .. ")", keys = keys }
+		end
+		return list
+	end
+
+	-- "/w sage on my way" -> target, message; or nil and why. Tries the first one to
+	-- three words as the name, longest first, so a two-word name wins over its
+	-- first word.
+	function WowCompanion_ResolveWhisper(rest)
+		local words = {}
+		for word in rest:gmatch("%S+") do words[#words + 1] = word end
+		local everyone = people()
+		for take = math.min(3, #words), 1, -1 do
+			local spoken = plain(table.concat(words, " ", 1, take))
+			local hits, seen = {}, {}
+			for _, person in ipairs(everyone) do
+				for _, key in ipairs(person.keys) do
+					if key == spoken and not seen[person.target] then
+						seen[person.target] = true
+						hits[#hits + 1] = person
+						break
+					end
 				end
 			end
+			if #hits == 1 then
+				local message = table.concat(words, " ", take + 1):gsub("^[,:%.%-%s]+", "")
+				return hits[1].target, message, hits[1].label
+			elseif #hits > 1 then
+				local labels = {}
+				for _, hit in ipairs(hits) do labels[#labels + 1] = hit.label end
+				return nil, "more than one person is called that: " .. table.concat(labels, ", ")
+			end
 		end
-		if #hits == 1 then
-			local message = table.concat(words, " ", take + 1):gsub("^[,:%.%-%s]+", "")
-			return hits[1].target, message, hits[1].label
-		elseif #hits > 1 then
-			local labels = {}
-			for _, hit in ipairs(hits) do labels[#labels + 1] = hit.label end
-			return nil, "more than one person is called that: " .. table.concat(labels, ", ")
+		-- nobody by that exact name: the closest one, a mis-heard letter or two away
+		for take = math.min(3, #words), 1, -1 do
+			local keys, owner = {}, {}
+			for _, person in ipairs(everyone) do
+				for _, key in ipairs(person.keys) do keys[#keys + 1] = key owner[#keys] = person end
+			end
+			local i = WowCompanion_Closest(table.concat(words, " ", 1, take), keys, owner)
+			if i then
+				local message = table.concat(words, " ", take + 1):gsub("^[,:%.%-%s]+", "")
+				return owner[i].target, message, owner[i].label .. " (closest to what I heard)"
+			end
 		end
+		local names = {}
+		for i, person in ipairs(everyone) do
+			if i > 12 then break end
+			names[#names + 1] = person.label
+		end
+		return nil, "I don't see anyone called " .. (words[1] or "that") .. " online. "
+			.. (#names > 0 and ("I can see: " .. table.concat(names, ", ")) or "Nobody on your friends list, guild or group is online.")
 	end
-	-- nobody by that exact name: the closest one, a mis-heard letter or two away
-	for take = math.min(3, #words), 1, -1 do
-		local keys, owner = {}, {}
-		for _, person in ipairs(everyone) do
-			for _, key in ipairs(person.keys) do keys[#keys + 1] = key owner[#keys] = person end
-		end
-		local i = WowCompanion_Closest(table.concat(words, " ", 1, take), keys, owner)
-		if i then
-			local message = table.concat(words, " ", take + 1):gsub("^[,:%.%-%s]+", "")
-			return owner[i].target, message, owner[i].label .. " (closest to what I heard)"
-		end
-	end
-	local names = {}
-	for i, person in ipairs(everyone) do
-		if i > 12 then break end
-		names[#names + 1] = person.label
-	end
-	return nil, "I don't see anyone called " .. (words[1] or "that") .. " online. "
-		.. (#names > 0 and ("I can see: " .. table.concat(names, ", ")) or "Nobody on your friends list, guild or group is online.")
 end
 
 -- Lines for other players go into Blizzard's chat box, and only there. A line
@@ -163,7 +166,7 @@ local function chatLine(line, words)
 	line = tostring(line or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if line == "" then return "refused: an empty line" end
 	local rest = line:match("^/w%s+(.+)") or line:match("^/whisper%s+(.+)")
-	if rest then
+	if rest and WowCompanion_ResolveWhisper then
 		local target, message = WowCompanion_ResolveWhisper(rest)
 		if not target then
 			problem("Whisper not written: " .. message .. ".")
@@ -249,11 +252,12 @@ end
 -- Not agent code, so it goes in a fight, where a lua step waits for its end.
 WC.Link.Handle("send", function(inbox) return chatLine(inbox.text or "") end)
 
--- Dictation (L1+R1, `wheel`) goes where the cursor is: a text box other than chat with the keyboard focus (a mail
--- recipient, any search field) gets the words as said, appended, no channel;
--- otherwise the chat box on the wheel's channel. The auction search is never
--- written to (Simple Controller: Keyboard says why): the words go onto the keyboard, one press
--- from Search. An agent's chat step (a whole line) goes only to the chat box. A chat line goes
+-- Dictation (L1+R1, `wheel`) goes where the cursor is: with Simple Controller: Keyboard
+-- loaded, a text box other than chat with the keyboard focus (a mail recipient, any
+-- search field) gets the words as said, appended, no channel, when the keyboard's rule
+-- says addon text may go there; otherwise the chat box on the chosen channel. The
+-- auction search is never written to (the keyboard says why): the words go onto the
+-- keyboard, one press from Search. An agent's chat step (a whole line) goes only to the chat box. A chat line goes
 -- into the chat box the player opened, or waits for the next one (chatLine).
 -- Never opens one itself: when we called ChatFrame_OpenChat, the gamepad focus
 -- restore on close came back blocked and the A and B buttons died.
@@ -261,7 +265,7 @@ WC.Link.Handle("chat", function(inbox)
 	local text = (inbox.text or ""):gsub("^%s+", "")
 	if not inbox.wheel then return chatLine(text) end
 	local focused = GetCurrentKeyBoardFocus()
-	if focused and focused ~= activeEditBox() and focused.IsObjectType and focused:IsObjectType("EditBox")
+	if SimpleControllerKeyboard and focused and focused ~= activeEditBox() and focused.IsObjectType and focused:IsObjectType("EditBox")
 		and focused:IsVisible() then
 		if SimpleControllerKeyboard.IsAuctionBox(focused) then
 			SimpleControllerKeyboard.Search(text)

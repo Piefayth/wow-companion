@@ -1,7 +1,8 @@
 ## Interface: 16001
 ## Title: WoW Companion: Link
 ## Notes: The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
-## Dependencies: WowCompanion, SimpleController_Keyboard, SimpleController_Wheels
+## Dependencies: WowCompanion
+## OptionalDeps: SimpleController_Keyboard, SimpleController_Wheels
 ## SavedVariables: WowCompanionLinkDB
 ## Group: WowCompanion
 ## AddonCompartmentFunc: WowCompanion_OnCompartmentClick

@@ -10,8 +10,7 @@ failing on every move ("Interface action failed") until a reload (2026-11-15).
 Reading its prices there is fine; what changes its window is a `press`. Nothing of
 ours may type into Blizzard's search box: text our code puts in a box is tainted, the
 player's search then ran tainted and the cursor failed in the results (measured
-2026-11-15). The controller keyboard (Simple Controller: Keyboard, on a focused text
-box) searches through `C_AuctionHouse.SendBrowseQuery` instead. Agent code
+2026-11-15). Agent code
 (`lua`, `module`) cannot reach `C_AuctionHouse` or `C_Mail` (Sandbox.lua refuses
 them): auction and mail code is addon code.
 `WCAHResults()` returns the last search's rows (name, item key, count, price).

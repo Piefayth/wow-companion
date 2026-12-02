@@ -25,12 +25,8 @@ turn, or the detached reader with `WowCompanion_BagText()` as its text
 (`WowCompanion_BagLines()` gives the lines as a table). Never say you cannot see the
 bags.
 
-**The window** is ours (Simple Controller: Bags, addon/SimpleController_Bags/, its frame
-`SimpleControllerBags.frame`; its sections are our verdicts,
-addon/WowCompanion_Bags/BagsEvaluate.lua), opened Blizzard's usual ways (the pad's bag
-button, the bag keys, a vendor), in a fight too. Square uses (sells at a vendor), cross
-picks up and puts down, triangle opens our item menu (bar, split, destroy, lock), circle
-closes, the focus button goes to gameplay and back.
+**Our verdicts** (addon/WowCompanion_Bags/BagsEvaluate.lua) say what each item is for;
+the bag window showing them as sections is an integration.
 
 - Linking an item: `C_Container.GetContainerItemLink(bag, slot)` (find it by name in
   the bags), then a `send` step with the slash line; for a whisper resolve the name
@@ -42,11 +38,7 @@ closes, the focus button goes to gameplay and back.
   was; it says when there is not room. `what` a name or item ID (nil: the biggest
   spare), `into` bag slot 1-4 (nil: an empty slot, else the smallest), `dry` true only
   says what it would do. Offer it as a `press` (`/run WCSwapBag('Name')`); out of combat.
-- Locking an item against sale on their word:
-  `SimpleControllerBags.Lock.Toggle(bag, slot)` (Lock.lua: that one item, by its GUID;
-  `.At(bag, slot)`; the player's own way is Lock in the item's triangle menu).
 - Putting an item in a section on their word: `WC.BagsEval.Mark(itemID, 'sell')` (any
   section key; nil clears), kept in WowCompanionBagsDB.marks across reloads.
-- Destroying: never from your code (refused). `SimpleControllerBags.ConfirmDestroy(bag,
-  slot)` opens a confirmation whose Destroy button is the player's press.
+- Destroying: never from your code (refused).
 - Modules hear BAGS_FULL.

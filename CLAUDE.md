@@ -149,11 +149,13 @@ extras a player may use, never required (the player, 2026-11-11).
     on the chord names from `status`). `CompanionSettings.lua` the companion's
     settings rows (docs/proposals/settings-in-game.md: the companion holds them, the
     rows edit them with strip commands, `WowCompanion_Strip.Command`, one at a time).
-    `Chat.lua` whisper lookup and the chat line (a line goes into the chat box the
-    player opened, or waits for the next one; nothing opens it; dictation goes
-    into another focused text box; for the auction search, onto the keyboard), the
-    `chat` and `send` kinds (dictation into the auction search needs
-    `SimpleController_Keyboard`). `ChatWheel.lua` dictation without the agent (L1+R1).
+    `Chat.lua` the chat line (a line goes into the chat box the player opened, or
+    waits for the next one; nothing opens it), the `chat` and `send` kinds; with
+    `SimpleController_Keyboard` loaded, whisper lookup and dictation into another
+    focused text box (for the auction search, onto the keyboard). `ChatWheel.lua`
+    dictation without the agent (L1+R1; its channel ring with `SimpleController_Wheels`).
+    The Simple Controller suite never ships with the companion: what of ours uses it
+    takes it as an optional integration (OptionalDeps), present only when it is loaded.
     `Strip.lua`, `Status.lua` (minimap status). `Signals/`
     the bells. Saved: `WowCompanionLinkDB`. Core and Link with the agents off is
     the dictation product: the setup window's agent "Off" (`agent = "off"`), where
@@ -175,7 +177,7 @@ extras a player may use, never required (the player, 2026-11-11).
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
     (name lookups, chord learning), `Export.lua` (the context
     export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`
-    (recent chat and the agents' ways into the keyboard's chat links), `Modules.lua` (generated). Saved:
+    (recent chat; with the keyboard, the agents' ways into its chat links), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
     group; settings on its own page in Options > AddOns): up to six chord bars (the core's own
@@ -226,8 +228,8 @@ extras a player may use, never required (the player, 2026-11-11).
   - `SimpleController_Wheels`, a standalone addon of the suite: radial wheels opened
     from a bar slot (`/click WCWheel_<key> Macro`), secure, in fights too.
     `Ring.lua` the one radial ring (look, layout, stick aim, the stick capture and
-    camera hold; `SimpleControllerRing`, which Link's chat wheel builds on, so Link
-    needs it), `Wheel.lua` the secure wheels and `WCWheel` (agents fill wheels
+    camera hold; `SimpleControllerRing`, which Link's chat wheel builds on when it is
+    loaded), `Wheel.lua` the secure wheels and `WCWheel` (agents fill wheels
     through it), `Place.lua` its part of the core's editor (needs `SimpleController`):
     bare Cross on Blizzard's bind screen ("Place on wheel") or Edit Action Bars ("Add Wheel") and,
     holding something in ours, "Place on wheel": a wheel on the bars, or any other slot
@@ -249,7 +251,8 @@ extras a player may use, never required (the player, 2026-11-11).
     many, Done again buys). Each trigger held shows its shortcuts as the pad's two diamonds
     (a panel under the keys says so; L3 is Shift, R3 Symbols), each a flyout (`Links.lua`; the word being written narrows it, the most
     picked first, `SimpleControllerKeyboardDB.picks`): links seen in chat (`ChatLinks.lua`,
-    kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read),
+    kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read
+    when it is loaded),
     what is worn and carried, quests, professions, who is online (`People.lua`,
     `SimpleControllerKeyboard.People()`, which Link's whispers read), the player's
     phrases and recent lines (`Phrases.lua`; a pick of one, or of an emote, closes the keyboard so cross sends it), and for chat its channels, commands and emotes (L2: channels, emotes, recent; a pick goes
@@ -267,8 +270,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `SimpleControllerBags.MenuEntry` for other addons), `Search.lua` (Search in that menu: a box of ours, the controller keyboard, `C_Container.SetItemSearch`), `Destroy.lua`
     (`SimpleControllerBags.ConfirmDestroy`, Destroy the player's press), `LootReturn.lua` (focus back to
     the bags after a container's loot). Saved: `SimpleControllerBagsDB`.
-  - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Simple
-    Controller: Bags and Market: `BagsEvaluate.lua` a verdict per item, given as its sections,
+  - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
+    `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
     `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
     `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
     `WowCompanion_Interact` (combat loot, an addon keybinding), `WowCompanion_Fonts`
