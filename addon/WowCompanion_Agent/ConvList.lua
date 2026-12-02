@@ -23,11 +23,12 @@ function C.Paint(layer, anchor, pool, pieces)
 			t:SetColorTexture(1, 1, 1, 1)
 			local r, g, b, a = unpack(d.fade)
 			local dark, clear = CreateColor(r, g, b, a), CreateColor(r, g, b, 0)
-			-- dark at its left, or at its top (a vertical gradient runs from the foot)
-			if d.vertical then t:SetGradient("VERTICAL", clear, dark) else t:SetGradient("HORIZONTAL", dark, clear) end
+			-- fading to its right, or to its left
+			if d.dir == "left" then t:SetGradient("HORIZONTAL", clear, dark) else t:SetGradient("HORIZONTAL", dark, clear) end
 		else
 			t:SetTexture(d.tex, d.wrapH and "REPEAT" or "CLAMP", d.wrapV and "REPEAT" or "CLAMP")
 			if d.coord then t:SetTexCoord(unpack(d.coord)) end
+			if d.tint then t:SetVertexColor(d.tint, d.tint, d.tint) end
 		end
 		t:SetDrawLayer(d.layer, d.sub)
 		t:SetBlendMode(d.add and "ADD" or "BLEND")
@@ -49,7 +50,11 @@ function C.Words(name, chord, state, r, open, hover)
 	state:ClearAllPoints()
 	state:SetPoint("CENTER", chord)
 	name:SetTextColor(unpack(open and WC.Style.NAME_LIT or hover and WC.Style.NAME_HL or WC.Style.NAME))
-	chord:SetAlpha(open and 1 or C.IDLE_GLYPH)
+	-- a look may dim a resting tab's words
+	local alpha = r.alpha or 1
+	name:SetAlpha(alpha)
+	state:SetAlpha(alpha)
+	chord:SetAlpha((open and 1 or C.IDLE_GLYPH) * alpha)
 end
 
 function C.ChordText(key)
@@ -58,7 +63,9 @@ function C.ChordText(key)
 	return table.concat(glyphs, " ")
 end
 
-function WC.Companion.ConvList(frame, well)
+-- frame: the window; well: the strip; lip: the chat's top shadow (Window.lua's
+-- chatInsides), which starts where the look says
+function WC.Companion.ConvList(frame, well, lip)
 	local layer = CreateFrame("Frame", nil, well)
 	layer:SetAllPoints()
 	layer:SetFrameLevel(well:GetFrameLevel() + C.OVER)
@@ -78,8 +85,11 @@ function WC.Companion.ConvList(frame, well)
 	local function layout()
 		local W, H = well:GetWidth() or 0, well:GetHeight() or 0
 		if W <= 0 or H <= 0 then return end
-		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil)
+		local widths = {}
+		for key, b in pairs(buttons) do widths[key] = b.name:GetStringWidth() end
+		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, widths)
 		C.Paint(layer, well, pool, lay.pieces)
+		lip:SetPoint("TOPLEFT", well, "TOPLEFT", lay.lip[1], -lay.lip[2])
 		for i, g in ipairs(stepKeys) do
 			local c = lay.caps[i]
 			g:ClearAllPoints()
@@ -112,9 +122,11 @@ function WC.Companion.ConvList(frame, well)
 		b:SetScript("OnLeave", function() hover(false) end)
 		-- Agent.lua: the name, and the state ("12s", "new", the mic)
 		function b.Paint(label, word)
+			local renamed = label ~= b.name:GetText()
 			b.name:SetText(label)
 			b.word = word or ""
-			if b.cell then paintRow(b) end
+			-- a new name may change the tabs' widths
+			if renamed and b.cell then layout() elseif b.cell then paintRow(b) end
 		end
 		-- the one in view is the open row (Agent.lua shows it with SetShown)
 		local selected = {}

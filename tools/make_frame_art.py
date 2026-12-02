@@ -457,22 +457,26 @@ def render():
 # with the controller's focus glow on. Every edge is rounded to a whole pixel,
 # as the game snaps a texture. Drawn in the game's order: the glow (a level
 # under the tabs, its top edge cut either side of the chosen tab's glow), the
-# panel and the tabs, then the rim over the tabs' feet and the wells.
+# panel and the idle tabs, the rim over their feet, the chosen tab over the rim,
+# and the wells.
 
 PX = 2.7
 ORIGIN = (28.8, 208.8)
 SIZE = (760.0, 520.0)
 SHOT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "shots", "full4.png")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
-GLOW_ART = os.path.join(OUT, "Focus-%s-1.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
-TAB_ART = os.path.join(OUT, "Tab-%s-3.tga")  # make_tab_art.py's
+GLOW_ART = os.path.join(OUT, "Focus-%s-2.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
+TAB_ART = os.path.join(OUT, "Tab-%s-4.tga")  # make_tab_art.py's
 
 # Window.lua's layout, in units
 RIM, GAP, FOOT, WELL = 6.0, 7.0, 20.0, 130.0
 WELL_TOP = 25.6 + GAP  # the rule's foot, then GAP, as at the sides
 CLOSE_PAD = 3.0  # the close button's gap from the rim
 PLAQUE_W, PLAQUE_H, PLAQUE_UP, TABS_X, STEP = 80.0, 34.0, 30.0, 32.0, 80.0
-IDLE_HEAD, CHOSEN_HEAD = 7.0, 2.0
+IDLE_HEAD = 7.0
+# the chosen tab joined to the rim: its rise, its joins' reach outside its
+# sides and their width inside them (Window.lua's RISE, JOIN_SIDE, JOIN_INNER)
+RISE, JOIN_SIDE, JOIN_INNER = 26.0, 8.0, 12.5
 NAME, NAME_LIT = (199, 176, 135), (250, 235, 199)
 # FocusArt.lua: the glow's 9-slice, its margins M units, set out OUT past the frame;
 # the chosen tab's glow, TAB_GLOW units, set out from its plaque's piece
@@ -534,7 +538,7 @@ class Mock:
         """FocusArt.lua's glow in a style ("" or "-A".."-E"): Focus-Glow cut
         in nine, round the frame's bounds set out by GLOW_OUT, its corners
         GLOW_M square; its top edge in two runs either side of Focus-Tab on
-        the chosen plaque's piece, at tab_x."""
+        the chosen tab's plaque piece, at tab_x."""
         tex = load(GLOW_ART % ("Glow" + style))
         t = (0, GLOW_MARGIN, GLOW_TEX - GLOW_MARGIN, GLOW_TEX)
         o, m = GLOW_OUT, GLOW_M
@@ -558,14 +562,21 @@ def mock(art, backdrop, chosen=0, style=""):
     m = Mock(backdrop)
     m.glow(w, h, TABS_X + chosen * STEP, style)
     m.tile("Slate", RIM, RIM, w - RIM, h - RIM, 0.72)  # the panel's body (frame.Bg)
-    piece = {k: load(TAB_ART % k) for k in ("Idle", "Chosen")}
+    piece = {k: load(TAB_ART % k) for k in ("Idle", "Chosen-Left", "Chosen-Run", "Chosen-Right")}
     labels = []
     for i, text in enumerate(LABELS):
         x, act = TABS_X + i * STEP, i == chosen
-        m.put(piece["Chosen" if act else "Idle"], x, -PLAQUE_UP, x + PLAQUE_W, PLAQUE_H - PLAQUE_UP)
-        head = CHOSEN_HEAD if act else IDLE_HEAD
-        labels.append((x + PLAQUE_W / 2, -(PLAQUE_UP - head) / 2, text, NAME_LIT if act else NAME))
+        if not act:
+            m.put(piece["Idle"], x, -PLAQUE_UP, x + PLAQUE_W, PLAQUE_H - PLAQUE_UP)
+        up = (RISE - RIM) / 2 if act else (PLAQUE_UP - IDLE_HEAD) / 2
+        labels.append((x + PLAQUE_W / 2, -up, text, NAME_LIT if act else NAME))
     m.nine(art, "Frame-", 0, 0, w, h, RIM, TOP_H)
+    # the chosen tab over the rim: its joins and its middle, cut at the rule's foot
+    xa = TABS_X + chosen * STEP + 3
+    xb = xa + PLAQUE_W - 6
+    for name, a, b in (("Left", xa - JOIN_SIDE, xa + JOIN_INNER), ("Run", xa + JOIN_INNER, xb - JOIN_INNER),
+                       ("Right", xb - JOIN_INNER, xb + JOIN_SIDE)):
+        m.put(piece["Chosen-" + name], a, -RISE - 1, b, RULE[1])
     wells = (RIM + GAP, w - (RIM + GAP + WELL + GAP), w - (RIM + GAP + WELL), w - (RIM + GAP))
     top, foot = WELL_TOP, h - (RIM + FOOT)
     m.tile("SlateLight", wells[0] + EDGE, top + EDGE, wells[1] - EDGE, foot - EDGE)
@@ -611,7 +622,7 @@ def sheet(art):
     full = mock(art, back)
     full.save(os.path.join(ROOT, "target", "window-4k.png"))
     # the window's top at 4K's own pixels, Chat and then Settings chosen; then
-    # 3x: the chosen plaque and its glow, and the joins of the plaques to the rim
+    # 3x: the chosen tab and its glow, and the idle plaques' tucks under the rim
     box = (0, 70, 1300, 400)
     up = lambda im: im.resize((im.width * 3, im.height * 3), Image.NEAREST)
     second = mock(art, back, chosen=1)

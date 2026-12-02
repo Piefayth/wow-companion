@@ -19,9 +19,9 @@ GLOW_INSET texels in from the texture's edge, its corners cut by the rim's
 chamfer; nothing is drawn inside it, so it may sit over the frame or under it.
 
 The chosen tab's glow, Focus-Tab, is the same glow round the rim's top and
-the chosen plaque (make_tab_art.py) as one outline: up the plaque's side,
-over its head and back down to the rim. TAB_GLOW units, set TAB_GLOW_LEFT left
-of the plaque's piece and TAB_GLOW_UP above it, at the 9-slice's texels a
+the chosen tab joined to it (make_tab_art.py) as one outline: round the
+fillet, up the tab's side, over its top and back down. TAB_GLOW units, set
+TAB_GLOW_LEFT left of the tab's plaque piece and TAB_GLOW_UP above it, at the 9-slice's texels a
 unit; its foot is the top edge piece's, so FocusArt.lua cuts the rim's top
 edge in two either side of it and the line runs on through.
 
@@ -48,7 +48,7 @@ from make_frame_art import RIM, CHAMFER, LINE, octagon_depth
 import make_frame_art as frame_art
 import make_tab_art as tabs
 
-VERSION = 1
+VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 TMP = os.path.join(ROOT, "target", "tmp")
@@ -99,23 +99,19 @@ UNIT_TX = GLOW_MARGIN / 18  # the 9-slice's texels a unit (FocusArt.lua's M is 1
 
 
 def tab_field():
-    """Focus-Tab's: round the rim's top and the chosen plaque as one outline,
-    the plaque's two head corners bracketed."""
+    """Focus-Tab's: round the window's rim and the chosen tab joined to it as
+    one outline (make_tab_art.py's chosen_shape), the tab's two top corners
+    bracketed."""
     w, h = TAB_GLOW
     k = PX_UNIT * K  # samples a unit
     yy, xx = np.mgrid[0:round(h * k), 0:round(w * k)]
     # in the plaque piece's units
     xx, yy = (xx + 0.5) / k - TAB_GLOW_LEFT, (yy + 0.5) / k - TAB_GLOW_UP
-    m = Image.new("L", (xx.shape[1], xx.shape[0]), 0)
-    head = tabs.HEADS["Chosen"]
-    ImageDraw.Draw(m).polygon([((x + TAB_GLOW_LEFT) * k, (y + TAB_GLOW_UP) * k)
-                               for x, y in tabs.outline(head)], fill=255)
-    plaque = ndimage.distance_transform_edt(np.asarray(m) < 128) / k <= tabs.EDGE
-    inside = plaque | (yy >= tabs.PLAQUE_UP)
+    inside = tabs.chosen_shape(xx, yy, k)
     dm = (ndimage.distance_transform_edt(~inside) - ndimage.distance_transform_edt(inside)) / K
-    # the plaque's box, its outer edge EDGE out; its round corners, as a cut
-    x0, x1, y0 = tabs.X0 - tabs.EDGE, tabs.X1 + tabs.EDGE, head - tabs.EDGE
-    r = (tabs.R + tabs.EDGE) * PX_UNIT
+    # the tab's box; its round corners, as a cut
+    x0, x1, y0 = tabs.X0, tabs.X1, tabs.PLAQUE_UP - tabs.RISE
+    r = tabs.CORNER * PX_UNIT
     return Field(dm, np.minimum(xx - x0, x1 - xx) * PX_UNIT, (yy - y0) * PX_UNIT, 2 * r * (1 - 1 / np.sqrt(2)))
 
 
@@ -180,7 +176,7 @@ BRACKET_REACH = 7.0  # px into the box the arms end (in the 9-slice, inside the 
 
 def style_brackets(f):
     """Raised bronze L brackets standing off the corners only (the window's
-    four, the chosen plaque's two), a lozenge in the hollow between each and
+    four, the chosen tab's two), a lozenge in the hollow between each and
     the corner's cut; the edges clear."""
     off, w, cut = BRACKET
     db = np.abs(np.minimum.reduce([f.u + off, f.v + off, (f.u + f.v + 2 * off - cut) / np.sqrt(2)]))  # from its midline
@@ -431,7 +427,7 @@ def mocks(glow_tex, ptr_tex):
 
 def styles_sheet():
     """The window's top at 4K (make_frame_art.py's mock, Settings chosen) in
-    every style, each beside a 2x zoom of the chosen plaque."""
+    every style, each beside a 2x zoom of the chosen tab."""
     stem = lambda path: os.path.basename(path).rsplit("-", 1)[0]
     art = {stem(p): frame_art.load(p) for pat in ("Frame-*", "Inset-*", "Close-*")
            for p in glob.glob(os.path.join(OUT, "%s-%d.tga" % (pat, frame_art.VERSION)))}

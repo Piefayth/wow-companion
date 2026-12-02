@@ -26,14 +26,31 @@ local BAND = 22.6 -- the title band's foot, where the art's rule begins
 local GAP = 7
 local RULE_FOOT, FOOT = 25.6, 20 -- RULE_FOOT: the title rule's foot
 local WELL_TOP = RULE_FOOT + GAP
--- The tabs' plaques (tools/make_tab_art.py), one PLAQUE-sized piece a tab, its
--- top PLAQUE_UP above the window's top, so its foot runs under the rim; the
--- plaque itself spans the piece from x 3 to 77, its head IDLE_HEAD or
--- CHOSEN_HEAD down. The first piece is TABS_X in; each next STEP on. The
--- chosen tab's focus glow (FocusArt.lua) is drawn for these numbers.
-local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-3]]
+-- The tabs (tools/make_tab_art.py), each on one PLAQUE-sized piece, its top
+-- PLAQUE_UP above the window's top; the tab itself spans the piece from x 3 to
+-- 77. An idle tab is a plaque behind the rim, its head IDLE_HEAD down the
+-- piece, its foot under the rim. The chosen tab is the rim itself rising RISE
+-- over the window's top round the title band (Tab-Chosen-*: its joins reach
+-- JOIN_SIDE outside its sides and JOIN_INNER inside them, its middle
+-- stretched; JOIN_H tall, down to the title rule's foot). The first piece is
+-- TABS_X in; each next STEP on. The focus glow (FocusArt.lua) is drawn for
+-- these numbers.
+local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-4]]
 local PLAQUE_W, PLAQUE_H, PLAQUE_UP = 80, 34, 30
-local IDLE_HEAD, CHOSEN_HEAD = 7, 2
+local IDLE_HEAD = 7
+local RISE, JOIN_SIDE, JOIN_INNER = 26, 8, 12.5
+local JOIN_H = RISE + 1 + RULE_FOOT
+-- the chosen tab's three columns: { art, x from its plaque piece's left, width },
+-- each from RISE + 1 over the window's top, JOIN_H tall
+local CHOSEN = {}
+do
+	local x = 3 - JOIN_SIDE
+	for _, p in ipairs({ { "Left", JOIN_SIDE + JOIN_INNER }, { "Run", PLAQUE_W - 6 - 2 * JOIN_INNER },
+		{ "Right", JOIN_INNER + JOIN_SIDE } }) do
+		CHOSEN[#CHOSEN + 1] = { TAB_ART:format("Chosen-" .. p[1]), x, p[2] }
+		x = x + p[2]
+	end
+end
 local TABS_X, STEP = 32, 80
 -- a tab button: the plaque's idle height over the rim, centred on it, as wide
 -- as leaves PanelTemplates_AnchorTabs' 3 between two a STEP apart
@@ -410,7 +427,7 @@ local function buildTabs(frame, messages)
 	WC.MarkIgnored(up)
 	WC.MarkIgnored(down)
 	-- the conversations in their well (ConvList.lua)
-	WC.Companion.ConvList(frame, well)
+	WC.Companion.ConvList(frame, well, lip)
 
 	-- each message's own panel (Jobs.lua) docks at the bottom of the chat well
 	frame.chatWell = chatWell
@@ -458,27 +475,40 @@ local function buildTabs(frame, messages)
 	pageShade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
 	pageShade:SetAllPoints()
 
-	-- The tabs: slate plaques rising from under the window's top rim, apart
+	-- The tabs: the idle ones slate plaques behind the window's top rim, apart
 	-- from the chat (its stone is shaded to sit back and scrolls, so no tab
-	-- can join it, the player, 2026-11-12); the chosen one stands tallest, on
-	-- the lighter slate, its name lit. Each tab is at the window's own level,
-	-- so its border (the NineSlice, a level up) covers the plaques' feet.
-	-- PanelTemplates_SetNumTabs then sets the controller's focus glow a level
-	-- under the first tab (SharedUIPanelTemplates.lua), as on Blizzard's tabbed
-	-- windows: the glow runs round the rim and the chosen plaque (FocusArt.lua),
-	-- and the other plaques stand in front of it. It draws nothing inside that
-	-- outline, so lying under the window and the chosen plaque hides none of it.
+	-- can join it, the player, 2026-11-12); the chosen one the rim itself
+	-- rising round the title band (the player's pick of round 3's G6,
+	-- 2026-12-02), its name lit. Each tab is at the window's own level, so its
+	-- border (the NineSlice, a level up) covers the plaques' feet; the chosen
+	-- tab's art is on the NineSlice, over its rim. PanelTemplates_SetNumTabs
+	-- then sets the controller's focus glow a level under the first tab
+	-- (SharedUIPanelTemplates.lua), as on Blizzard's tabbed windows: the glow
+	-- runs round the rim and the chosen tab as one outline (FocusArt.lua), and
+	-- the plaques stand in front of it. It draws nothing inside that outline,
+	-- so lying under the window hides none of it.
 	local names = {}
 	local function makeTab(name)
 		local i = #names + 1
 		-- protected, so secure code can bind the window's fight keys on it (WindowKeys.lua)
 		local made, tab = pcall(CreateFrame, "Button", nil, frame, "PanelTopTabButtonTemplate, SecureFrameTemplate")
 		if not made or not tab then return end
-		-- the template's art goes; ours is the plaque (its piece set on choosing)
+		-- the template's art goes; ours is the plaque
 		for _, t in ipairs(tab.TabTextures or {}) do t:SetTexture(nil) end
 		tab.plaque = tab:CreateTexture(nil, "BACKGROUND")
+		tab.plaque:SetTexture(TAB_ART:format("Idle"))
 		tab.plaque:SetSize(PLAQUE_W, PLAQUE_H)
 		tab.plaque:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", -(PLAQUE_W - TAB_W) / 2, PLAQUE_UP)
+		-- and its chosen art, placed once and shown when chosen (no anchor
+		-- changes then: SelectTab runs as a fight begins)
+		tab.joined = {}
+		for _, c in ipairs(CHOSEN) do
+			local t = (frame.NineSlice or frame):CreateTexture(nil, "OVERLAY")
+			t:SetTexture(c[1])
+			t:SetSize(c[3], JOIN_H)
+			t:SetPoint("TOPLEFT", tab.plaque, "TOPLEFT", c[2], -(PLAQUE_UP - RISE - 1))
+			tab.joined[#tab.joined + 1] = t
+		end
 		-- under the mouse, the idle plaque added over itself, as Blizzard's tabs
 		-- light (the chosen tab is disabled, so never lit)
 		WC.Style.Hover(tab, tab.plaque, TAB_ART:format("Idle"), 0.4)
@@ -529,11 +559,12 @@ local function buildTabs(frame, messages)
 		PanelTemplates_SetTab(frame, id)
 		for i, tab in ipairs(frame.Tabs) do
 			local chosen = i == id
-			tab.plaque:SetTexture(TAB_ART:format(chosen and "Chosen" or "Idle"))
+			tab.plaque:SetShown(not chosen)
+			for _, t in ipairs(tab.joined) do t:SetShown(chosen) end
 			-- after PanelTemplates_SelectTab's own font and place: the name
-			-- centred in the plaque's face over the rim
+			-- centred in the face over the rim (the chosen tab's inside its rim)
 			tab:SetDisabledFontObject(TAB_FONT_LIT)
-			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, chosen and (IDLE_HEAD - CHOSEN_HEAD) / 2 or 0)
+			tab.Text:SetPoint("CENTER", tab, "CENTER", 0, chosen and (RISE - RIM - TAB_H) / 2 or 0)
 			tab.keyNext:SetShown(i == #frame.Tabs)
 		end
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
@@ -575,9 +606,9 @@ local function buildLog()
 	-- the spellbook); the panel manager places it there on every open
 	frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
 	frame:SetFrameStrata("DIALOG")
-	-- on screen with its tabs: the chosen plaque stands this far over the top
+	-- on screen with its tabs: the chosen one stands this far over the top
 	frame:SetClampedToScreen(true)
-	frame:SetClampRectInsets(0, 0, PLAQUE_UP - CHOSEN_HEAD, 0)
+	frame:SetClampRectInsets(0, 0, RISE, 0)
 	frame:Hide()
 	WC.Style.NoPortrait(frame)
 	-- our wells take the template's inset's place
@@ -764,9 +795,9 @@ WC.Window.Dress, WC.Window.Inset, WC.Window.ChatInsides = dress, inset, chatInsi
 WC.Window.LAYOUT = {
 	RIM = RIM, TOP = TOP, BAND = BAND, RULE_FOOT = RULE_FOOT, GAP = GAP, WELL_TOP = WELL_TOP, FOOT = FOOT, INSET = INSET,
 	CLOSE = CLOSE, CLOSE_PAD = CLOSE_PAD, CLOSE_ART = ART:format("Close", "Normal"), TITLE = TITLE,
-	TAB_ART = TAB_ART, PLAQUE_W = PLAQUE_W, PLAQUE_H = PLAQUE_H, PLAQUE_UP = PLAQUE_UP,
-	IDLE_HEAD = IDLE_HEAD, CHOSEN_HEAD = CHOSEN_HEAD, TABS_X = TABS_X, STEP = STEP, TAB_W = TAB_W, TAB_H = TAB_H,
-	KEY_GAP = KEY_GAP,
+	TAB_ART = TAB_ART, PLAQUE_W = PLAQUE_W, PLAQUE_H = PLAQUE_H, PLAQUE_UP = PLAQUE_UP, IDLE_HEAD = IDLE_HEAD,
+	RISE = RISE, CHOSEN = CHOSEN, JOIN_H = JOIN_H,
+	TABS_X = TABS_X, STEP = STEP, TAB_W = TAB_W, TAB_H = TAB_H, KEY_GAP = KEY_GAP,
 }
 -- the middle of the strip under the wells, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2

@@ -7,9 +7,9 @@
 -- hide; its own texture is hidden and ours drawn in its place, so ours shows
 -- and hides with it. Nine pieces cut from one texture so the corners keep
 -- their shape at any window size, the top edge in two runs either side of
--- the chosen tab's glow (Focus-Tab): the line runs along the rim, up and
--- over the chosen plaque and back down as one outline. The glow lies a level
--- under the tabs (Window.lua), so the other plaques stand in front of it.
+-- the chosen tab's glow (Focus-Tab): the line runs along the rim, round the
+-- chosen tab joined to it and back down as one outline. The glow lies a level
+-- under the tabs (Window.lua), so the idle plaques stand in front of it.
 -- Its style is the player's pick while they choose one (make_focus_art.py's
 -- STYLES): a letter in WowCompanionAgentDB.focusGlow, "" for the first,
 -- switched live by WC.FocusArt.Style.
@@ -20,7 +20,7 @@
 -- repaint it, so Blizzard's callers stay secure. Where the page holds the whole
 -- d-pad, ours is drawn clear.
 
-local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-1]]
+local ART = [[Interface\AddOns\WowCompanion_Agent\Art\%s-2]]
 
 -- the glow texture: 128 texels, slice margins 48, the rim's outer edge 32 in
 -- from its edge; 2 texels a screen pixel at the window's 1.333 px a unit
@@ -28,7 +28,8 @@ local TEX, MARGIN, INSET = 128, 48, 32
 local UNIT = 2 * 4 / 3 -- texels a unit
 local M, OUT = MARGIN / UNIT, INSET / UNIT -- 18 and 12 units
 -- the chosen tab's glow, in units: set TAB_LEFT left of its plaque's piece
--- and TAB_UP above it; its foot is the top edge's, M - OUT under the rim
+-- (Window.lua: the tab's rect, its plaque hidden while chosen) and TAB_UP
+-- above it; its foot is the top edge's, M - OUT under the rim
 local TAB_W, TAB_H, TAB_LEFT, TAB_UP = 96, 48, 8, 12
 
 local tabGlow -- the chosen tab's glow, once the window is dressed
@@ -48,7 +49,7 @@ local function texture(holder, stem)
 end
 
 -- frame: the window, its focus glow dressed once; plaque: its chosen tab's
--- plaque, which the glow follows
+-- plaque piece, which the glow follows
 local function glow(frame, plaque)
 	local holder = frame.FrameGlow
 	if not holder then return end

@@ -1,9 +1,9 @@
--- Conversation tabs, looks round 3 (docs/looks.md): each look of ConvLooks.lua
+-- Conversation tabs, looks round 4 (docs/looks.md): each look of ConvLooks.lua
 -- as the Companion window's real top at the window's own width, drawn with the
--- window's own parts: the main tabs (Chat chosen; restyled where the look
--- restyles them), the title band, the conversations' strip (L2 open, R1 under
--- the mouse) and the first lines of the chat well, cut off below; its letter
--- and a line under each. Two pages (ConvLooks' PAGES), beside the window on the
+-- window's own parts: the main tabs as Window.lua draws them (Chat chosen),
+-- the title band, the conversations' strip (L2 open, R1 under the mouse) and
+-- the first lines of the chat well, cut off below; its letter and a line
+-- under each. Two pages (ConvLooks' PAGES), beside the window on the
 -- side with room, scaled to fit, never over it. The Settings page's
 -- "Conversation tab looks" row shows page 1, then page 2, then hides it, out
 -- of a fight. Removed with its row once the player picks.
@@ -19,6 +19,31 @@ local CHAT = {
 }
 local previews = {} -- by the window's width: { frame, pages }
 local shown -- the page in view
+
+-- The window's own tabs as Window.lua draws them, in the window's units from
+-- its top left: the idle plaques (under the window), the chosen tab's art
+-- (over its rim), each name's centre, and the shoulder glyphs' anchors (L1's
+-- right end, R1's left end)
+local function mainTabs(n, chosen, L)
+	local under, over, names = {}, {}, {}
+	for i = 1, n do
+		local x = L.TABS_X + (i - 1) * L.STEP
+		if i == chosen then
+			for _, c in ipairs(L.CHOSEN) do
+				over[#over + 1] = { tex = c[1], x = x + c[2], y = -(L.RISE + 1), w = c[3], h = L.JOIN_H, layer = "BORDER", sub = 1 }
+			end
+			names[i] = { x + L.PLAQUE_W / 2, -(L.RISE - L.RIM) / 2 }
+		else
+			under[#under + 1] = { tex = L.TAB_ART:format("Idle"), x = x, y = -L.PLAQUE_UP, w = L.PLAQUE_W, h = L.PLAQUE_H,
+				layer = "BACKGROUND", sub = 0 }
+			names[i] = { x + L.PLAQUE_W / 2, -L.TAB_H / 2 }
+		end
+	end
+	local inset = (L.PLAQUE_W - L.TAB_W) / 2
+	return { under = under, over = over, names = names, keys = {
+		{ L.TABS_X + inset - L.KEY_GAP, -L.TAB_H / 2 },
+		{ L.TABS_X + (n - 1) * L.STEP + inset + L.TAB_W + L.KEY_GAP, -L.TAB_H / 2 } } }
+end
 
 -- one look as the window's top, its top y down parent's; returns its height
 local function sample(parent, key, y, W, tabNames)
@@ -53,13 +78,13 @@ local function sample(parent, key, y, W, tabNames)
 	close:SetTexture(L.CLOSE_ART)
 	close:SetSize(L.CLOSE, L.CLOSE)
 	close:SetPoint("TOPRIGHT", -(L.RIM + L.CLOSE_PAD), -(L.RIM + L.BAND - L.CLOSE) / 2)
-	local t = (look.tabs or C.PlaqueTabs)(#tabNames, 1, L)
-	C.Paint(tabs, win, {}, t.pieces)
-	-- what of the tabs stands over the window's rim (a joined tab), and the names
+	local t = mainTabs(#tabNames, 1, L)
+	C.Paint(tabs, win, {}, t.under)
+	-- the chosen tab over the window's rim, and the names
 	local front = CreateFrame("Frame", nil, s)
 	front:SetAllPoints()
 	front:SetFrameLevel(win:GetFrameLevel() + 1)
-	if t.over then C.Paint(front, win, {}, t.over) end
+	C.Paint(front, win, {}, t.over)
 	for i, name in ipairs(tabNames) do
 		local fs = front:CreateFontString(nil, "OVERLAY", i == 1 and "WowCompanionTabFontChosen" or "WowCompanionTabFont")
 		fs:SetText(name)
@@ -82,28 +107,30 @@ local function sample(parent, key, y, W, tabNames)
 	local layer = CreateFrame("Frame", nil, strip)
 	layer:SetAllPoints()
 	layer:SetFrameLevel(strip:GetFrameLevel() + C.OVER)
-	local Ws = W - 2 * (L.RIM + L.GAP)
-	local lay = C.Lay(Ws, H, OPEN, HOVER, key)
-	C.Paint(layer, strip, {}, lay.pieces)
-	-- a joined look draws the chat's top shadow up to its open tab's far join:
-	-- the window's starts there
-	if lay.lip then lip:SetPoint("TOPLEFT", strip, "TOPLEFT", lay.lip, -(H + L.INSET)) end
 	local words = CreateFrame("Frame", nil, layer)
 	words:SetAllPoints()
 	words:SetFrameLevel(layer:GetFrameLevel() + 2)
-	for i, c in ipairs(lay.caps) do
-		local g = WC.Window.KeyGlyph(words, i == 1 and "PADDLEFT" or "PADDRIGHT")
-		g:SetPoint("CENTER", strip, "TOPLEFT", c[1] + c[3] / 2, -(c[2] + c[4] / 2))
-	end
+	local texts, widths = {}, {}
 	for _, k in ipairs(WC.Conversations.list) do
-		local r = lay.rows[k]
-		r.anchor = strip
 		local name = words:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		name:SetText(WC.Conversations.Label(k))
 		local chord = words:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		chord:SetText(C.ChordText(k))
-		local state = words:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		C.Words(name, chord, state, r, k == OPEN, k == HOVER)
+		texts[k] = { name, chord, words:CreateFontString(nil, "OVERLAY", "GameFontNormal") }
+		widths[k] = name:GetStringWidth()
+	end
+	local Ws = W - 2 * (L.RIM + L.GAP)
+	local lay = C.Lay(Ws, H, OPEN, HOVER, widths, key)
+	C.Paint(layer, strip, {}, lay.pieces)
+	lip:SetPoint("TOPLEFT", strip, "TOPLEFT", lay.lip[1], -lay.lip[2])
+	for i, c in ipairs(lay.caps) do
+		local g = WC.Window.KeyGlyph(words, i == 1 and "PADDLEFT" or "PADDRIGHT")
+		g:SetPoint("CENTER", strip, "TOPLEFT", c[1] + c[3] / 2, -(c[2] + c[4] / 2))
+	end
+	for k, f in pairs(texts) do
+		local r = lay.rows[k]
+		r.anchor = strip
+		C.Words(f[1], f[2], f[3], r, k == OPEN, k == HOVER)
 	end
 
 	-- its letter and line under it
@@ -136,7 +163,7 @@ local function build(W, window)
 		page:SetAllPoints()
 		local title = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		title:SetPoint("TOPLEFT", EDGE, -EDGE)
-		title:SetText(("Conversation tabs, round 3, page %d of %d: L2 open, R1 under the mouse"):format(n, #C.PAGES))
+		title:SetText(("Conversation tabs, round 4, page %d of %d: L2 open, R1 under the mouse"):format(n, #C.PAGES))
 		-- the main tabs stand PLAQUE_UP over each look's window
 		local y = EDGE + 24
 		for _, key in ipairs(keys) do y = y + sample(page, key, y, W, tabNames) + GAP end
