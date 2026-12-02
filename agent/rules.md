@@ -140,6 +140,7 @@ characters, their auction house, their class, and the cases behind a topic file'
 rules) is player/findings.md, a section per topic file; where an installed addon here
 differs from the stock one its integrations/ file describes, player/integrations-notes.md
 says how. A new finding of that kind goes there (short, dated), never in these rules.
+To send a fix or an improvement back to the developers, CONTRIBUTING.md says how.
 You may be one of several conversations (Main, L1, L2, R1, R2, or Quick on L2+R2,
 marked [L2] in the request); the others run beside you and share the game.
 

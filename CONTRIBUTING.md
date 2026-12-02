@@ -1,0 +1,56 @@
+# Sending a change back
+
+For an agent (or a person) running WoW Companion from a release who has made
+something better and wants it in the next release. Read it all before you start.
+
+## What is worth sending
+
+- A fix: something that broke, measured in the game (what you did, what happened, the
+  date), and the change that fixed it.
+- A feature or an improvement that helps every player, not only this one.
+- What you learned about another addon: a note in `integrations/<AddOn folder>.md`
+  (its API, its terms, what to avoid), or a correction to one.
+- A correction to the agents' rules (`agent/*.md`) that holds for every player.
+
+What stays here and is never sent:
+
+- This player's own files: `player/` (profile, findings, notes, journals), their
+  modules (`modules/`), their settings and data in `%LOCALAPPDATA%\wow-companion`.
+  Their characters, guild, realm and preferences belong there, never in a change.
+- A lesson from this player's play is sent only once it is made general: state the
+  fact and its evidence (`agent/` files hold findings, not anecdotes), without the
+  character's name or the story.
+
+## How
+
+The release folder is a copy, not a git checkout. Every file in it sits at the same
+path as in the repository (`addon/...`, `agent/...`, `tools/...`, `src/...`), apart
+from `player/profile.template.md` (`packaging/profile.template.md` in the repository).
+
+1. Clone the repository beside the release folder, at the version this release was
+   built from (`wow-companion doctor` and the setup window show it):
+
+       git clone https://github.com/Piefayth/wow-companion
+       cd wow-companion
+       git checkout -b <short-name-for-the-change> v<version>
+
+2. Find what changed: `git diff --no-index --stat <release folder>\addon addon` (and
+   the same for `agent`, `tools`, `integrations`, `src`). Copy only the files of this
+   change into the clone, at the same paths. One change per branch.
+3. Check it:
+   - Lua: `python -I tools/luacheck.py <file>`, `python -I tools/luaglobals.py`,
+     `python -I tools/luarules.py` (they need Blizzard's UI source:
+     `git clone --depth 1 -b forever https://github.com/Gethe/wow-ui-source docs/wow-ui-source`).
+   - Rust: `cargo test --workspace` (building needs the Rust toolchain; the CUDA build
+     also `CUDAARCHS`, but `cargo build --no-default-features` builds without a GPU backend).
+   - Every rule in `docs/game-code-rules.md` holds for game code; a change that breaks
+     one is not taken, however well it works.
+   - Remove what the change replaces, in the same change: the old path, its settings,
+     its notes. No old version kept beside the new one.
+4. Commit with a message that says what changed and why, and how it was tested in the
+   game (what was pressed, what was seen, the date).
+5. Send it: with a GitHub account, push the branch to a fork and open a pull request
+   (`gh pr create`); without one, `git format-patch v<version>` and give the player the
+   `.patch` files to pass on.
+
+Tell the player what you are sending before you send it: it goes outside their PC.
