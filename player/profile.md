@@ -111,6 +111,9 @@ none of this. When the player states a new preference or changes one, write it h
   the player's, whatever of ours is open or focused. A window that takes the
   pad takes what Blizzard's focused windows take (d-pad, face buttons), no more,
   and only while it has focus; a window that is only open takes nothing.
+  **One exception, asked for by the player (2026-12-02):** the Explore map's zoom mode, entered
+  on purpose from the map: while in it the left stick pans and the right stick zooms; leaving
+  the mode, the window or a fight starting gives the sticks back at once. Nothing else takes them.
 - **Blizzard's focus cycle is sacred** (2026-11-14): the focus button switches
   between the character and the menus, the shoulders (triggers) between menus,
   the same everywhere, all the time. Nothing of ours replaces or imitates it to
