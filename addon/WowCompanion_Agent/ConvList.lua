@@ -29,7 +29,13 @@ function C.Paint(layer, anchor, pool, pieces)
 		t:SetBlendMode(d.add and "ADD" or "BLEND")
 		t:SetAlpha(d.alpha or 1)
 		t:ClearAllPoints()
-		t:SetPoint("TOPLEFT", anchor, "TOPLEFT", d.x, -d.y)
+		-- a piece after another starts where that one ends, the engine's own
+		-- edge: placed by sums of their own, a column of pixels fell between
+		if d.after then
+			t:SetPoint("TOPLEFT", pool[i - 1], "TOPRIGHT")
+		else
+			t:SetPoint("TOPLEFT", anchor, "TOPLEFT", d.x, -d.y)
+		end
 		t:SetSize(d.w, d.h)
 		t:Show()
 	end
@@ -79,9 +85,7 @@ function WC.Companion.ConvList(frame, well)
 	local function layout()
 		local W, H = well:GetWidth() or 0, well:GetHeight() or 0
 		if W <= 0 or H <= 0 then return end
-		local widths = {}
-		for key, b in pairs(buttons) do widths[key] = b.name:GetStringWidth() end
-		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, widths, nil, held)
+		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, nil, held)
 		C.Paint(layer, well, pool, lay.pieces)
 		for i, g in ipairs(stepKeys) do
 			local c = lay.caps[i]
@@ -118,11 +122,9 @@ function WC.Companion.ConvList(frame, well)
 		b:SetScript("OnMouseUp", function() held = false layout() end)
 		-- Agent.lua: the name, and the state ("12s", "new", the mic)
 		function b.Paint(label, word)
-			local renamed = label ~= b.name:GetText()
 			b.name:SetText(label)
 			b.word = word or ""
-			-- a new name may change the tabs' widths
-			if renamed and b.cell then layout() elseif b.cell then paintRow(b) end
+			if b.cell then paintRow(b) end
 		end
 		-- the one in view is the open row (Agent.lua shows it with SetShown)
 		local selected = {}
