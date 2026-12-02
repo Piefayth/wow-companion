@@ -13,7 +13,6 @@ Sandbox.lua
 TaintAudit.lua
 ConvLooks.lua
 ConvList.lua
-ConvTrial.lua
 Window.lua
 FocusArt.lua
 Transcript.lua

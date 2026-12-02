@@ -789,16 +789,6 @@ end
 
 WC.Window = WC.Window or {}
 WC.Window.buildLog = buildLog
--- The window's own parts and numbers, for the conversation tabs' looks preview
--- (ConvTrial.lua) to draw the window's top as it is; they go with it
-WC.Window.Dress, WC.Window.Inset, WC.Window.ChatInsides = dress, inset, chatInsides
-WC.Window.LAYOUT = {
-	RIM = RIM, TOP = TOP, BAND = BAND, RULE_FOOT = RULE_FOOT, GAP = GAP, WELL_TOP = WELL_TOP, FOOT = FOOT, INSET = INSET,
-	CLOSE = CLOSE, CLOSE_PAD = CLOSE_PAD, CLOSE_ART = ART:format("Close", "Normal"), TITLE = TITLE,
-	TAB_ART = TAB_ART, PLAQUE_W = PLAQUE_W, PLAQUE_H = PLAQUE_H, PLAQUE_UP = PLAQUE_UP, IDLE_HEAD = IDLE_HEAD,
-	RISE = RISE, CHOSEN = CHOSEN, JOIN_H = JOIN_H,
-	TABS_X = TABS_X, STEP = STEP, TAB_W = TAB_W, TAB_H = TAB_H, KEY_GAP = KEY_GAP,
-}
 -- the middle of the strip under the wells, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2
 -- the chat well's left edge, the outside of its border

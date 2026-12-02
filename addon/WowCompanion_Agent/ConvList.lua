@@ -5,26 +5,15 @@
 -- tab under the mouse is drawn hovered, and a right click opens its menu.
 local C = WC.ConvLooks
 
--- A look's pieces drawn on layer's textures (pool, reused), placed from
+-- ConvLooks.lua's pieces drawn on layer's textures (pool, reused), placed from
 -- anchor's top left
 function C.Paint(layer, anchor, pool, pieces)
 	for i, d in ipairs(pieces) do
 		local t = pool[i] or WC.Style.Unsnapped(layer:CreateTexture())
 		pool[i] = t
-		t:SetTexCoord(0, 1, 0, 1)
-		t:SetHorizTile(false)
-		t:SetVertTile(false)
-		t:SetVertexColor(1, 1, 1)
-		t:ClearTextureSlice()
-		if d.stone then
-			WC.Style.Stone(t, d.stone, d.shade)
-		else
-			t:SetTexture(d.tex, d.wrapH and "REPEAT" or "CLAMP", d.wrapV and "REPEAT" or "CLAMP")
-			if d.coord then t:SetTexCoord(unpack(d.coord)) end
-			-- one texture the game slices: its corners kept, nothing drawn twice
-			if d.slice then t:SetTextureSliceMargins(unpack(d.slice)) end
-			if d.rgb then t:SetVertexColor(unpack(d.rgb)) end
-		end
+		t:SetTexture(d.tex, d.wrapH and "REPEAT" or "CLAMP", "CLAMP")
+		t:SetTexCoord(unpack(d.coord or { 0, 0, 0, 1, 1, 0, 1, 1 }))
+		t:SetVertexColor(unpack(d.rgb or { 1, 1, 1 }))
 		t:SetDrawLayer(d.layer, d.sub)
 		t:SetBlendMode(d.add and "ADD" or "BLEND")
 		t:SetAlpha(d.alpha or 1)
@@ -85,7 +74,7 @@ function WC.Companion.ConvList(frame, well)
 	local function layout()
 		local W, H = well:GetWidth() or 0, well:GetHeight() or 0
 		if W <= 0 or H <= 0 then return end
-		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, nil, held)
+		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, held)
 		C.Paint(layer, well, pool, lay.pieces)
 		for i, g in ipairs(stepKeys) do
 			local c = lay.caps[i]

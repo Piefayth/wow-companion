@@ -60,20 +60,6 @@ function WowCompanion_Glyph(key)
 	return _G["KEY_ABBR_" .. key .. (GLYPH_SUFFIX[style or ""] or "")] or _G["KEY_ABBR_" .. key] or key
 end
 
-function Style.Dialog(frame)
-	local ok, border = pcall(CreateFrame, "Frame", nil, frame, "DialogBorderDarkTemplate")
-	if ok and border then
-		border:SetAllPoints()
-		return border
-	end
-	if frame.SetBackdrop then
-		frame:SetBackdrop({
-			bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
-			edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-			edgeSize = 32, insets = { left = 11, right = 12, top = 12, bottom = 11 },
-		})
-	end
-end
 -- A ButtonFrameTemplate window of ours without its portrait. Blizzard's
 -- HidePortrait swaps the border, but the controller's focus glow (FrameGlow,
 -- FocusEffects.lua) took its shape from the portrait layout when the frame was

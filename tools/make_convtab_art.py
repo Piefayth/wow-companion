@@ -1,21 +1,15 @@
-"""The conversation tabs (docs/looks.md, conversation tabs round 6): every
-tab the window's own blue, its lighter slate (Style.lua's "claude" stone, at
-the game's grain), shaped as the main tabs' plaques are and given its form by
-the frame's light alone (make_frame_art.py's light: lit where it faces it,
-dark where it turns away), never a rim, a trim or another material:
+"""The conversation tabs (ConvLooks.lua; the player's pick of round 7's M2,
+docs/looks.md): a tab of the window's own blue, its lighter slate (Style.lua's
+"claude" stone, at the game's grain), its sides leaning in toward its top, its
+shoulders round, given its form by the frame's light alone (make_frame_art.py's
+light: lit where it faces it, dark where it turns away), never a rim, a trim or
+another material.
 
-- Plaque: the main tabs' idle plaque without its trim, its edge worn round.
-- Taper: a tab whose sides lean in toward its top.
-- PlaqueJoin, TaperJoin: the open one joined to the chat below it: its foot
-  down over the chat's border, which bends up into its sides by a fillet as
-  the window's rim does into the chosen main tab; its face fading at its foot
-  into the chat floor's own tone, lit in the art.
+    python tools/make_convtab_art.py   writes addon/WowCompanion_Agent/Art/ConvTab-Taper-<piece>-<v>.tga
+                                       and target/convtabs/M2.png (the window's real top at 4K,
+                                       2.7 px a unit; a 3x zoom of its joins)
 
-    python tools/make_convtab_art.py   writes addon/WowCompanion_Agent/Art/ConvTab-<set>-<piece>-<v>.tga
-                                       and target/convtabs/<look>.png (each look as the window's
-                                       real top at 4K, 2.7 px a unit; a 3x zoom of its joins)
-
-A tab is any width, so each is drawn once, IN + NP periods + IN wide, and cut
+A tab is any width, so it is drawn once, IN + NP periods + IN wide, and cut
 in three (ConvLooks.lua's tab()): Left (OUT outside the body's left side, IN
 inside it), Run (one period P of the middle) and Right. The slate repeats
 every P along the tab (its own tile is one period), and the ends are cut where
@@ -29,7 +23,7 @@ of their own at DENSITY texels a unit.
 The check runs ConvLooks.lua itself (lupa) and draws what it lays out over the
 window's top (the frame's, the main tabs' and the wells' own textures) with the
 game's bilinear sampling. The game keeps a texture for the session under its
-path, so a change bumps VERSION (and ConvLooks.lua's V).
+path, so a change bumps VERSION (and ConvLooks.lua's ART).
 """
 import glob
 import os
@@ -48,13 +42,10 @@ OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 16  # samples a unit drawn
 DENSITY = 16 / 3  # texels a unit written: an end (24 units) 128, a period (96) 512
 NP = 2  # periods drawn between the ends
-# ConvLooks.lua's SETS: units outside and inside each end, over the body and
-# under it, the body's height, the period
+# ConvLooks.lua's OUT, IN, UP, ART_H (BH here), P: units outside and inside each
+# end, over the body, to its foot, the period
 SETS = {
-    "Plaque": dict(OUT=8, IN=16, UP=2, DOWN=0, BH=36, P=96),
     "Taper": dict(OUT=8, IN=16, UP=2, DOWN=0, BH=36, P=96),
-    "PlaqueJoin": dict(OUT=8, IN=16, UP=2, DOWN=0, BH=34, P=96),
-    "TaperJoin": dict(OUT=8, IN=16, UP=2, DOWN=0, BH=34, P=96),
 }
 
 
@@ -114,21 +105,20 @@ def cast(t, a, dx, dy, blur):
 
 # --- the stone -----------------------------------------------------------------
 
-STONE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")
-SLATE, FLOOR_SLATE = "SlateLight", "Slate"  # Style.lua's "claude" stone, and "you", the chat's floor
-_slate = {}
+SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "SlateLight-6.tga")  # Style.lua's "claude" stone
+_slate = []
 
 
-def slate(t, stem=SLATE):
-    """A slate of the window's where each sample is, at the game's own grain
-    (a texel a 4K pixel, 2.7 a unit; here 6 samples a texel, so its 256
-    texels are a period, 96 units: 1% coarser than the game's), tiled with
-    the period along the tab."""
-    if stem not in _slate:
-        src = Image.open(STONE % stem).convert("RGB")
+def slate(t):
+    """The window's lighter slate where each sample is, at the game's own
+    grain (a texel a 4K pixel, 2.7 a unit; here 6 samples a texel, so its
+    256 texels are a period, 96 units: 1% coarser than the game's), tiled
+    with the period along the tab."""
+    if not _slate:
+        src = Image.open(SLATE).convert("RGB")
         n = src.width * 6
-        _slate[stem] = np.asarray(src.resize((n, n), Image.BICUBIC), float)
-    s = _slate[stem]
+        _slate.append(np.asarray(src.resize((n, n), Image.BICUBIC), float))
+    s = _slate[0]
     rows = ((np.arange(t.x.shape[0]) + 7 * K) % s.shape[0])
     return s[rows][:, t.col[0] % s.shape[1]]
 
@@ -155,7 +145,6 @@ def stone(t, sd, hgt, k=1.0):
 
 
 BLUE = 3.2  # how far the slate's chroma is raised
-LIT = 1.35  # a joined tab's light, baked in: the open one's (its tint and its glow, ConvLooks.lua)
 
 
 def bevel(sd, w, rise=1.6):
@@ -163,90 +152,23 @@ def bevel(sd, w, rise=1.6):
     return rise * (1 - (1 - np.clip(sd / w, 0, 1)) ** 2)
 
 
-def plaque():
-    """The main tabs' idle plaque without its trim: a slab of the slate, its
-    top corners round, its edge worn round; its foot runs on down out of the
-    art (ConvLooks.lua stands it behind the chat's edge)."""
-    t = Tab("Plaque")
-    sd = rbox(t.x, t.y, 0, 0, t.TW, t.BH + 12, 4.5)
-    hgt = bevel(sd, 1.8) + 0.04 * t.noise(1.5, 1.5)
-    # its shadow firm: the folders' nearer plaque casts it on the one behind
-    return t, stone(t, sd, hgt), cover(sd), np.clip(cast(t, cover(sd), 1.8, 0.8, 1.4) * 1.4, 0, 1)
-
-
-def taper_sd(t):
-    """Units inside the tapered tab: its sides leaning in over its top 16
-    units, its shoulders round."""
+def taper():
+    """A tab of the slate whose sides lean in toward its top over its top 16
+    units, its shoulders round, its edge worn round; its foot runs on down out
+    of the art (ConvLooks.lua stands it behind the chat's border)."""
+    t = Tab("Taper")
     R, SLANT = 3.5, 4.5
     inset = SLANT * np.clip(1 - t.y / 16, 0, 1)
     u = (np.minimum(t.x, t.TW - t.x) - inset) * np.cos(np.arctan(SLANT / 16))
     qx, qy = np.maximum(R - u, 0), np.maximum(R - t.y, 0)
-    return np.where((qx > 0) & (qy > 0), R - np.hypot(qx, qy), np.minimum(u, t.y))
-
-
-def taper():
-    """A tab of the slate whose sides lean in toward its top, its shoulders
-    round, its edge worn round; its foot runs on down out of the art."""
-    t = Tab("Taper")
-    sd = taper_sd(t)
+    sd = np.where((qx > 0) & (qy > 0), R - np.hypot(qx, qy), np.minimum(u, t.y))
     hgt = bevel(sd, 1.8) + 0.04 * t.noise(1.5, 1.5)
     # its leaning sides in shade, so each tab stands apart from the panel
     col = stone(t, sd, hgt) * (1 - 0.4 * np.exp(-np.maximum(sd, 0) / 1.4) * (t.y > 1.5))[..., None]
     return t, col, cover(sd), np.clip(cast(t, cover(sd), 1.8, 0.8, 1.4) * 1.4, 0, 1)
 
 
-BORDER = 30  # the chat's border's top in a joined tab's art (ConvLooks.lua's strip: 30 tall)
-INSET = 4  # the border's depth: the chat's floor, and its top shadow, start under it
-FILLET = 4.0  # the radius the border's top edge bends up into a joined tab's sides by
-FLOOR_SHADE = 0.67  # the floor's top shadow where it starts (the chat's ShadowOverlay-Top)
-
-
-def joined(t, body):
-    """A joined tab's outline: its body (a mask) and, where its sides meet
-    the border's top edge, a concave fillet bending that edge up into them,
-    as the window's rim bends up into the chosen main tab; its foot (from the
-    border down) as wide as its body. Returns the signed distance to it."""
-    band = (t.y >= BORDER) & (t.x > -FILLET - 2) & (t.x < t.TW + FILLET + 2)
-    shape = body | band
-    grown = ndimage.distance_transform_edt(~shape) / K <= FILLET
-    filled = ndimage.distance_transform_edt(grown) / K > FILLET
-    # only by the border: the canvas's own edge, taken as solid, filled its top corners too
-    m = body | (filled & ~shape & (t.y < BORDER) & (t.y > BORDER - FILLET - 1))
-    return (ndimage.distance_transform_edt(m) - ndimage.distance_transform_edt(~m)) / K
-
-
-def join(t, sd, col, a):
-    """A joined tab's finish: lit as the open one is, its face fading over
-    its last units into the chat floor's own tone under its top shadow, so it
-    runs on into the chat with no line; its shadow cast only above the
-    border (below it the tab is the chat's floor)."""
-    floor = slate(t, FLOOR_SLATE) * (1 - FLOOR_SHADE)
-    f = np.clip((t.y - (BORDER - 1)) / (INSET + 1), 0, 1)[..., None] ** 1.4
-    col = col * (1 - f) + floor * f
-    sh = cast(t, a, 1.8, 0.8, 1.4) * np.clip((BORDER - 0.5 - t.y) / 1.5, 0, 1)
-    return col, np.clip(sh * 1.4, 0, 1)
-
-
-def plaque_join():
-    """The plaque, joined (join())."""
-    t = Tab("PlaqueJoin")
-    sd = joined(t, rbox(t.x, t.y, 0, 0, t.TW, t.BH + 12, 4.5) > 0)
-    col, sh = join(t, sd, stone(t, sd, bevel(sd, 1.8) + 0.04 * t.noise(1.5, 1.5), LIT), cover(sd))
-    return t, col, cover(sd), sh
-
-
-def taper_join():
-    """The tapered tab, joined (join())."""
-    t = Tab("TaperJoin")
-    body = taper_sd(t) > 0
-    sd = joined(t, body)
-    col = stone(t, sd, bevel(sd, 1.8) + 0.04 * t.noise(1.5, 1.5), LIT)
-    col = col * (1 - 0.4 * np.exp(-np.maximum(sd, 0) / 1.4) * (t.y > 1.5) * (t.y < BORDER - FILLET))[..., None]
-    col, sh = join(t, sd, col, cover(sd))
-    return t, col, cover(sd), sh
-
-
-MATERIALS = [plaque, taper, plaque_join, taper_join]
+MATERIALS = [taper]
 
 
 def pieces(t, rgb, a, sh):
@@ -413,18 +335,17 @@ def lua_looks():
     """ConvLooks.lua run as the game runs it, with the little of WC it reads."""
     import lupa
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute("""WC = { Conversations = { list = { "", "l1", "l2", "r1", "r2", "quick" } },
-        Style = { Vine = function(p) return [[Interface\\AddOns\\WowCompanion\\Art\\Vine-]] .. p .. "-9" end } }""")
+    lua.execute("""WC = { Conversations = { list = { "", "l1", "l2", "r1", "r2", "quick" } } }""")
     with open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "ConvLooks.lua"), encoding="utf-8") as f:
         lua.execute(f.read())
     return lua
 
 
-def window_top(lua, look, open_="l2", hover="r1", down=False):
-    """The window's top with `look`'s strip: Chat chosen, the conversation
-    `open_` open, `hover` under the mouse (held when `down`)."""
+def window_top(lua, open_="l2", hover="r1", down=False):
+    """The window's top with the strip: Chat chosen, the conversation `open_`
+    open, `hover` under the mouse (held when `down`)."""
     C = lua.globals().WC.ConvLooks
-    H = float(C.LOOKS[look].height)
+    H = float(C.HEIGHT)
     sh = Shot(WELL_TOP + H + BELOW)
     W = WINDOW
     # the panel, the idle tabs under the rim, the rim, the chosen tab over it
@@ -458,18 +379,13 @@ def window_top(lua, look, open_="l2", hover="r1", down=False):
     sh.nine("Inset", x0, top, x1, top + 200, INSET, INSET)
     # the strip, as ConvList.lua paints it
     Ws = W - 2 * (RIM + GAP)
-    lay = C.Lay(Ws, H, open_, hover, look, down)
+    lay = C.Lay(Ws, H, open_, hover, down)
     art = ART
     for d in sorted(list(lay.pieces.values()), key=lambda d: (LAYERS.index(d.layer), d.sub or 0)):
         x, y = x0 + d.x, WELL_TOP + d.y
         if d.after:
             x = prev  # anchored to the piece before it, as ConvList.lua does
         prev = x + d.w
-        if d.stone:
-            sh.draw(tga(os.path.join(ROOT, "addon", "WowCompanion", "Art",
-                                     "SlateLight-6.tga" if d.stone == "claude" else "Slate-6.tga")),
-                    x, y, x + d.w, y + d.h, tile=True, rgb=(d.shade or 1,) * 3, alpha=d.alpha or 1, add=bool(d.add))
-            continue
         coord = tuple(d.coord.values()) if d.coord else (0, 0, 0, 1, 1, 0, 1, 1)
         rgb = tuple(d.rgb.values()) if d.rgb else (1, 1, 1)
         sh.draw(texture(d.tex, art), x, y, x + d.w, y + d.h, coord=coord, wrap=bool(d.wrapH), rgb=rgb,
@@ -499,28 +415,22 @@ def check(art):
     C = lua.globals().WC.ConvLooks
     folder = os.path.join(ROOT, "target", "convtabs")
     os.makedirs(folder, exist_ok=True)
-    out = []
-    for page in C.PAGES.values():
-        for look in page.values():
-            path = os.path.join(folder, "%s.png" % look)
-            if path in out:
-                continue
-            img = window_top(lua, look)
-            held = window_top(lua, look, down=True)
-            # the strip at 3x round the open tab and its joins; at 2x the hovered one, held
-            s0, s1 = int((ABOVE + WELL_TOP - 10) * PX), int((ABOVE + WELL_TOP + C.LOOKS[look].height + 14) * PX)
-            zoom = Image.fromarray(img[s0:s1, int(190 * PX):int(420 * PX)])
-            zoom = zoom.resize((zoom.width * 3, zoom.height * 3), Image.NEAREST)
-            heldz = Image.fromarray(held[s0:s1, int(300 * PX):int(560 * PX)])
-            heldz = heldz.resize((heldz.width * 2, heldz.height * 2), Image.NEAREST)
-            sheet = Image.new("RGB", (max(img.shape[1], zoom.width + heldz.width + 12), img.shape[0] + zoom.height + 12),
-                              (52, 50, 46))
-            sheet.paste(Image.fromarray(img), (0, 0))
-            sheet.paste(zoom, (0, img.shape[0] + 12))
-            sheet.paste(heldz, (zoom.width + 12, img.shape[0] + 12))
-            sheet.save(path)
-            out.append(path)
-    return out
+    img = window_top(lua)
+    held = window_top(lua, down=True)
+    # the strip at 3x round the open tab and its joins; at 2x the hovered one, held
+    s0, s1 = int((ABOVE + WELL_TOP - 10) * PX), int((ABOVE + WELL_TOP + C.HEIGHT + 14) * PX)
+    zoom = Image.fromarray(img[s0:s1, int(190 * PX):int(420 * PX)])
+    zoom = zoom.resize((zoom.width * 3, zoom.height * 3), Image.NEAREST)
+    heldz = Image.fromarray(held[s0:s1, int(300 * PX):int(560 * PX)])
+    heldz = heldz.resize((heldz.width * 2, heldz.height * 2), Image.NEAREST)
+    sheet = Image.new("RGB", (max(img.shape[1], zoom.width + heldz.width + 12), img.shape[0] + zoom.height + 12),
+                      (52, 50, 46))
+    sheet.paste(Image.fromarray(img), (0, 0))
+    sheet.paste(zoom, (0, img.shape[0] + 12))
+    sheet.paste(heldz, (zoom.width + 12, img.shape[0] + 12))
+    path = os.path.join(folder, "M2.png")
+    sheet.save(path)
+    return path
 
 
 def main():
@@ -532,7 +442,7 @@ def main():
                         if os.path.basename(p) not in keep])
     for stem, img in art.items():
         write_tga(os.path.join(OUT, "ConvTab-%s-%d.tga" % (stem, VERSION)), np.clip(img, 0, 255))
-    print(len(art), "textures;", ", ".join(check(art)))
+    print(len(art), "textures;", check(art))
 
 
 if __name__ == "__main__":
