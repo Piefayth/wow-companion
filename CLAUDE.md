@@ -379,7 +379,7 @@ wanted. A tool used only for a trial is committed with it and removed after.
 Build with `CUDAARCHS` set to the GPU's generation (the profile says which; one
 generation skips most of ggml's CUDA build);
 libclang is in `C:\Program Files\LLVM`. No Lua here: check addon files with
-`python -I tools/luacheck.py <file>` (syntax) and `python -I tools/luaglobals.py`
+`python -I tools/luacheck.py [file]` (compiled with Lua 5.1, the game's: syntax and the compiler's limits, 60 upvalues a function; no file: every addon, player addon and module file) and `python -I tools/luaglobals.py`
 (globals nothing defines: a local used above its line, a misspelt API name), and
 `python -I tools/luarules.py` (the game-code rules below, checked in our code:
 opening or changing Blizzard's frames, any call Blizzard refuses to an addon in
