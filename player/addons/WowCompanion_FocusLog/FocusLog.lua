@@ -1,16 +1,15 @@
--- The focus log: every step of the controller's
--- window focus, recorded the moment it happens, so a focus bug (the invisible
--- focus, bars left blocked, a window that cannot be reached) is in the export
--- instead of described afterwards.
+-- The focus log, the developers' (installed by hand, never released): every step
+-- of the controller's window focus, recorded the moment it happens, so a focus bug
+-- (the invisible focus, bars left blocked, a window that cannot be reached) is in
+-- the save instead of described afterwards.
 --
 -- Driven by events only, nothing runs every frame: post-hooks on
 -- GamepadMode.FrameControlsManager's public methods (hooksecurefunc keeps Blizzard's caller secure) and the fight's start
 -- and end. Nothing of the manager's is set or called; its fields are only read.
 -- Nothing is recorded while the gamepad UI is off.
 --
--- WowCompanionAgentDB.focusLog: the last 60 lines, oldest first. A line marked "!!"
+-- WowCompanionFocusLogDB.lines: the last 60 lines, oldest first. A line marked "!!"
 -- caught an impossible state; WC.FocusLog.Problems() counts them this session.
--- Shown as one Status tab line and the export's "focus log" section, nowhere else.
 
 local RING = 60
 local problems, lastProblem = 0, nil
@@ -36,7 +35,7 @@ end
 local function record(method, frame, flag)
 	if not (InputUtil and InputUtil.IsGamepadUIEnabled and InputUtil.IsGamepadUIEnabled()) then return end
 	local m = GamepadMode and GamepadMode.FrameControlsManager
-	if not m or not WowCompanionAgentDB then return end
+	if not m or not WowCompanionFocusLogDB then return end
 	local combat = InCombatLockdown()
 	local focused, uiFocused = m.focusedFrame, m.isUIFocused
 	local list, focusedShownOnList = {}, false
@@ -59,8 +58,8 @@ local function record(method, frame, flag)
 	end
 	wasFocused = uiFocused
 
-	local log = WowCompanionAgentDB.focusLog or {}
-	WowCompanionAgentDB.focusLog = log
+	local log = WowCompanionFocusLogDB.lines or {}
+	WowCompanionFocusLogDB.lines = log
 	log[#log + 1] = ("%s%s %s %s %s | focus %s%s ui=%s catcher=%s | %s"):format(
 		why and "!! " or "", date("%H:%M:%S"), combat and "C" or "-", method, nameOf(frame),
 		nameOf(focused), shown(focused) and "" or "(hidden)", tostring(uiFocused and true or false),
@@ -95,6 +94,8 @@ local function hookAll()
 		end
 	end
 end
+
+WC.Saved("WowCompanion_FocusLog", "WowCompanionFocusLogDB")
 
 local events = CreateFrame("Frame")
 WC.Safely("focus log hook", hookAll) -- the manager is Blizzard's and loads before us; login retries if not

@@ -188,7 +188,7 @@ extras a player may use, never required (the player, 2026-11-11).
     its frames, made in fights too, are `WC.ChildFrame`'s: `python -I tools/test_window_frames.py`), `JobsModel.lua` (pure, property-tested: `python
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
     (name lookups, chord learning), `Export.lua` (the context
-    export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`
+    export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `ItemView.lua`, `LinkCatcher.lua`
     (recent chat; with the keyboard, the agents' ways into its chat links), `Modules.lua` (generated). Saved:
     `WowCompanionAgentDB`.
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
@@ -214,6 +214,9 @@ extras a player may use, never required (the player, 2026-11-11).
   - `player/addons/SimpleController_QuickCast`, this player's own, installed by hand, never released:
     ground spells and items on the chord bars (`GroundSpells.lua`, from `player/tools/ground_spells.py`)
     tap to cast at the aim point, hold for Blizzard's circle, through that API.
+  - `player/addons/WowCompanion_FocusLog`, the developers', installed by hand, never released: every
+    step of the controller's window focus (post-hooks on the controls manager), its impossible states
+    marked `!!`, in `WowCompanionFocusLogDB.lines`.
   - `SimpleController`, the suite's core (Bars and Wheels require it): `Editor.lua`,
     Blizzard's bind screen and Edit Action Bars remade on frames of ours over the bars
     of play. Blizzard's editor edits only its own slots, so ours show greyed there and

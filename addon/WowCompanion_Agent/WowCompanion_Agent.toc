@@ -23,7 +23,6 @@ ConvMenu.lua
 WindowKeys.lua
 Chords.lua
 Export.lua
-FocusLog.lua
 ItemView.lua
 LinkCatcher.lua
 Modules.lua

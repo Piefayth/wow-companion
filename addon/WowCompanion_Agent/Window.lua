@@ -301,10 +301,6 @@ local function buildTabs(frame, messages)
 			plist[#plist + 1] = ("%s/%s: %s"):format(p.cap, p.provider, p.why)
 		end
 		add("Addon links", #plist == 0 and good .. "all working|r" or bad .. table.concat(plist, "; ") .. "|r")
-		local fp, flast = 0, nil
-		if WC.FocusLog then fp, flast = WC.FocusLog.Problems() end
-		add("Focus", fp == 0 and good .. "ok|r" or bad .. ("%d problem%s|r %slast %s|r"):format(fp,
-			fp == 1 and "" or "s", grey, tostring(flast)))
 		-- the export's sections that failed when it was last written (Export.lua)
 		local failed = WowCompanionAgentDB.exportFailures
 		add("Export", failed and bad .. ("%d part%s failed|r %s%s|r"):format(#failed,
