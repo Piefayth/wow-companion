@@ -252,6 +252,7 @@ M.FIELDS = {
 	vendor = { "npc", "map", "x", "y", "hid", "rows" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
 	handin = { "quest", "source", "items", "currencies" },
+	offer = { "source", "window", "hid", "rows" },
 	vignette = { "vignette", "source", "type", "quest", "map", "x", "y" },
 	questline = { "map", "rows" },
 	taxi = { "map", "rows" },
@@ -260,7 +261,8 @@ M.FIELDS = {
 }
 -- An older schema's fields where they differ from FIELDS (Journal.lua's SCHEMA says what
 -- each changed): the save keeps every chunk, and a reader takes each by its header's schema
--- (none: 1). tools/harvest.py's BEFORE is the same table.
+-- (none: 1). tools/harvest.py's BEFORE is the same table. A kind added (schema 6's offer)
+-- changes no older line, so it is no entry here.
 local UNIT3 = { "via", "npc", "level", "class", "reaction", "map", "x", "y" }
 local VENDOR2 = { "npc", "map", "x", "y", "filtered", "hid", "rows" }
 M.BEFORE = {
@@ -272,6 +274,7 @@ M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
 	trainer = { "spell", "cost", "level", "rank", "state" },
 	questline = { "quest", "line", "x", "y" },
+	offer = { "quest", "state" },
 	taxi = { "node", "x", "y", "faction", "known" },
 	poi = { "poi", "x", "y", "texture", "faction", "link" },
 	recipes = { "spell", "ready" },

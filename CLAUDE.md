@@ -330,8 +330,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
-    `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`: what a merchant
-    sells, a trainer teaches, a quest's hand-in gives; `Vignettes`, `Questlines`, `Taxis`, `Pois`:
+    `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
+    sells, a trainer teaches, a quest's hand-in gives, the quest IDs a giver's gossip, greeting or detail window shows (once per change); `Vignettes`, `Questlines`, `Taxis`, `Pois`:
     what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
     (`Harvest.Calm`), each list once per map and session unless it changes; `Recipes`: a profession
     window's learned recipes, rank and cooldowns, once per change, the character named by a random ID
@@ -339,7 +339,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
     `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
-    `questgivers`, `taxis`, `pois`; `respawns`, each kill and the creatures of its ID first seen
+    `questgivers`, `offers`, `taxis`, `pois`; `respawns`, each kill and the creatures of its ID first seen
     after it, by place: a GUID names a life, never its spawn point, plan.md m3; `recipes [character]`); the client's WDB caches (every creature, object and quest it
     was sent, by ID; a creature's title, type, family and classification decoded) by
     `python -I tools/wdb.py`;

@@ -395,6 +395,9 @@ def fixed():
         {"kind": "questline", "map": 1413, "rows": [
             {"quest": 844, "line": 5001, "x": 516, "y": 300}, {"quest": 845, "line": None, "x": None, "y": None}]},
         {"kind": "questline", "map": 1454, "rows": []},
+        {"kind": "offer", "src": "npc", "id": 3429, "window": "gossip", "hid": None, "rows": [
+            {"quest": 844, "state": "active"}, {"quest": 845, "state": "offer"}]},
+        {"kind": "offer", "src": "object", "id": 2843, "window": "greeting", "hid": 1, "rows": []},
         {"kind": "taxi", "map": 1413, "rows": [
             {"node": 25, "x": 516, "y": 303, "faction": 1, "known": True},
             {"node": 80, "x": 1004, "y": 0, "faction": 0, "known": False},

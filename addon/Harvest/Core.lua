@@ -1,6 +1,6 @@
 -- Harvest: a journal of what play shows about the game (kills, corpses, loot, the
--- creatures seen, the ground walked, what vendors sell, trainers teach and quest
--- hand-ins give, the recipes each character knows, what the map marks beyond sight), as
+-- creatures seen, the ground walked, what vendors sell, trainers teach, quest givers
+-- offer and quest hand-ins give, the recipes each character knows, what the map marks beyond sight), as
 -- IDs and numbers only, kept in
 -- HarvestDB for a reader on the PC (docs/research/data-harvest/plan.md). It reads events,
 -- the windows the player opened and the map's lists; it asks the server only what

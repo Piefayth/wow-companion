@@ -134,7 +134,8 @@ precision Wowhead publishes; nothing gives the unit's own position).
 | `unit` | a creature seen (target, mouseover, nameplate, soft target), once per npc ID, level and map cell per session | `UnitGUID`, `UnitLevel`, `UnitClassification`, `UnitReaction` | npc ID, level, classification, reaction, P, dead or not; out of a fight, the nearest creature of that ID's own place and yards off (`ClosestUnitPosition`, m19) (no health: hidden even out of a fight, m6; the combat log file has it) | [D]; [M] m6, m11 |
 | `vendor` | `MERCHANT_SHOW`, completed by `MERCHANT_UPDATE` | `C_MerchantFrame.GetItemInfo`, `GetMerchantItemID`, `GetMerchantItemCostInfo/CostItem`, `GetMerchantFilter` | npc ID, P, filter state, complete or not, per row: item ID, raw price, stack, `numAvailable`, extended cost (item or currency IDs and counts), usable | [M] `addon/Harvest/Vendors.lua`; [Q] rows arrive late |
 | `trainer` | `TRAINER_SHOW` | `GetTrainerService*`, filter state | npc ID, P, filters, per row: spell or skill line, cost, level and skill need, state (available, unavailable, known) | [M] `addon/Harvest/Trainers.lua`; [Q] known rows are wrong, so the pipeline ignores them |
-| `offer` / `accept` / `progress` / `complete` / `turnin` | the quest dialogs and log events | `GetQuestID`, `UnitGUID("questnpc")`, `C_QuestLog.GetInfo/GetQuestObjectives/GetQuestTagInfo/IsPushableQuest`, reward APIs, XP, coin and reputation deltas around the turn-in | quest ID, giver or ender kind and ID, P, level, objectives as type:target:count, each tick of progress with P, rewards and choices as IDs, coin, XP, reputation by faction ID | [D]; [Q] |
+| `offer` | a giver's quest window shows its quests (`GOSSIP_SHOW`, and `QUEST_LOG_UPDATE` while it is open; `QUEST_GREETING`; `QUEST_DETAIL`), once per change per giver and window in a session | `C_GossipInfo.GetAvailableQuests/GetActiveQuests`, `GetAvailableQuestInfo`, `GetActiveQuestID`, `GetQuestID`, `UnitGUID("npc"/"questnpc")` | giver kind and ID, window (`gossip`, `greeting`, `detail`), per quest: quest ID, `offer` or `active`; hidden IDs counted | [M] `addon/Harvest/Offers.lua` (schema 6) |
+| `accept` / `progress` / `complete` / `turnin` | the quest dialogs and log events | `GetQuestID`, `UnitGUID("questnpc")`, `C_QuestLog.GetInfo/GetQuestObjectives/GetQuestTagInfo/IsPushableQuest`, reward APIs, XP, coin and reputation deltas around the turn-in | quest ID, giver or ender kind and ID, P, level, objectives as type:target:count, each tick of progress with P, rewards and choices as IDs, coin, XP, reputation by faction ID | [D]; [Q] |
 | `refuse` | a quest refused by the game | `UI_ERROR_MESSAGE`'s error number | quest ID if a dialog is open, the error's number | [C] Polestar; [I] here |
 | `service` | a service window opens on an NPC or object | which event (`BANKFRAME_OPENED`, `MAIL_SHOW`, `TAXIMAP_OPENED` with its node, `CONFIRM_BINDER`, `PET_STABLE_SHOW`, `AUCTION_HOUSE_SHOW`...) and `UnitGUID("npc")` | kind and ID, service, P | [C] Looter, Profiler |
 | `gain` | XP or reputation changed with exactly one kill since the last reading | `UnitXP`, `GetXPExhaustion`, `C_Reputation.GetFactionDataByID` deltas | npc ID, its level, the player's level, XP, rested or not, faction ID and amount | [D]; attribution [I] |
@@ -544,8 +545,11 @@ records, never by the database:
   no row hidden. Trainer done: a list with nothing hidden and its available and unavailable
   services shown (Harvest schema 5; the used filter's rows are wrong and it is off by default, so
   before it every list read filtered and none of the 27 trainer records yet is whole). Quest giver
-  done: a window of it opened or a quest handed in to it; Harvest records the opening, not the
-  quests offered (a `dialog` carries no quest ID), so done claims only that. A friendly creature
+  done: a window listing its quests recorded with no quest ID hidden (Harvest schema 6's `offer`
+  line, `Offers.lua`: the gossip window's available and active quests, the quest greeting's, as
+  Blizzard's windows read them; a detail window's one quest is recorded too but is not the list,
+  so it does not finish the task; `harvest.py offers`). An empty list counts: it is what this
+  character was offered then. A friendly creature
   no database knows and never opened is listed and does not block: whether it has a window is
   unknown (its cached title, `C_TooltipInfo.GetHyperlink("unit:Creature-0-0-0-0-<id>-0")`'s second
   line, reads "Fishing Supplier" in game: a hint the window may show, never a role). T4: the

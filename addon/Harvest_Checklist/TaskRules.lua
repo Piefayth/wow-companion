@@ -31,7 +31,8 @@ function T.Facts()
 		gathered = {}, -- object -> skill line: opened by a gathering cast (a loot window "herb" or "mine")
 		friendly = {}, -- npc -> true: sighted friendly to the player
 		opened = {},   -- npc -> true: a window of it opened (gossip, merchant, trainer, quest) or a quest handed in to it
-		quest = {},    -- npc -> true: a quest window of it opened, or a quest handed in to it
+		quest = {},    -- npc -> true: a quest window of it opened, a quest handed in to it, or a window of it listed quests
+		offers = {},   -- npc -> true: a window listing its quests (gossip or greeting) was recorded with none hidden
 		vendor = {},   -- npc -> "whole" (a list read with nothing left out) or "part"
 		trainer = {},  -- npc -> "whole" (nothing left out, available and unavailable shown) or "part"
 		kills = {},    -- k -> { npc, solo }
@@ -89,6 +90,12 @@ function T.Add(f, rec, cellOf)
 			c = list(f, "trainer", rec, rec.hid == nil and rec.filtered == false)
 		end
 		return a or b or c
+	elseif kind == "offer" then
+		if rec.src ~= "npc" then return false end
+		local a = set(f.opened, rec.id, true)
+		local b = #(rec.rows or {}) > 0 and set(f.quest, rec.id, true)
+		local c = rec.window ~= "detail" and rec.hid == nil and set(f.offers, rec.id, true)
+		return a or b or c or false
 	elseif kind == "handin" then
 		if rec.src ~= "npc" then return false end
 		local a = set(f.opened, rec.id, true)
@@ -190,9 +197,10 @@ function T.Map(f, map, spawns, known, who)
 				finish = "open its trainer window with the available and unavailable services shown" })
 		end
 		if quest then
-			task({ kind = "visit", role = "quest", done = f.opened[id] == true, blocks = true,
-				why = "listed as giving or taking quests",
-				finish = "open its window (Harvest records the opening, not the quests it offers)" })
+			task({ kind = "visit", role = "quest", done = f.offers[id] == true, blocks = true,
+				why = f.offers[id] and "the quests it offers are recorded"
+					or "listed as giving or taking quests; the quests it offers are not recorded",
+				finish = "open its window showing its list of quests (gossip or greeting), every quest's ID read" })
 		end
 		if not (vendor or trainer or quest) and not info and f.friendly[id] and not f.opened[id] then
 			task({ kind = "visit", role = "unknown", done = false, blocks = false,
