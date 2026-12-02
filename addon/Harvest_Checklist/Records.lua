@@ -1,0 +1,91 @@
+-- Harvest's journal read back into records (no game calls; property-tested: python -I
+-- tools/test_checklist.py): each line of a chunk as the record Harvest wrote it, in the shape
+-- Harvest.On hands a live one over, so the checklist takes both the same way. A line is
+-- "<dt> <kind> <fields>" by Harvest's Model.lua (FIELDS, ROWS; an older schema's by BEFORE).
+local R = {}
+HarvestChecklist = HarvestChecklist or {}
+HarvestChecklist.Records = R
+
+local M = Harvest.Model
+local SOURCE = { n = "npc", o = "object", i = "item" }
+-- written as "1" and "0" (Model.lua's word of true and false)
+local FLAGS = { tap = true, mixed = true, filtered = true, usable = true, known = true, dead = true }
+
+local function value(name, word)
+	if word == "-" then return nil end
+	if FLAGS[name] then return word == "1" end
+	return tonumber(word) or word
+end
+
+-- a list's rows: { [name] = value } each, a table among them left as its text
+local function rows(kind, word)
+	local out, names = {}, M.ROWS[kind]
+	if word == "-" then return out end
+	for text in word:gmatch("[^,]+") do
+		local row, i = {}, 0
+		for cell in (text .. "/"):gmatch("([^/]*)/") do
+			i = i + 1
+			if names[i] then row[names[i]] = value(names[i], cell) end
+		end
+		out[#out + 1] = row
+	end
+	return out
+end
+
+-- one line of a chunk: fn(rec, time) when it is a record; the session header it is under is
+-- head = { start (its time), schema }, which a header line sets
+local function line(text, head, fn)
+	local dt, kind, rest = text:match("^(%d+) (%a+) ?(.*)$")
+	if kind == "session" then
+		local rec = { kind = "session" }
+		for key, word in rest:gmatch("(%w+)=(%S*)") do rec[key] = word ~= "-" and word or nil end
+		rec.time, rec.schema = tonumber(rec.time), tonumber(rec.schema)
+		head.start, head.schema = rec.time, rec.schema or 1
+		fn(rec, head.start)
+	elseif kind then
+		local older = M.BEFORE[head.schema or 1]
+		local fields = older and older[kind] or M.FIELDS[kind]
+		if not fields then return end
+		local rec, i = { kind = kind }, 0
+		for word in rest:gmatch("%S+") do
+			i = i + 1
+			local name = fields[i]
+			if name == "source" then
+				if word ~= "-" then rec.src, rec.id = SOURCE[word:sub(1, 1)], tonumber(word:sub(2)) end
+			elseif name == "rows" then
+				rec.rows = rows(kind, word)
+			elseif name then
+				rec[name] = value(name, word)
+			end
+		end
+		fn(rec, head.start and head.start + tonumber(dt))
+	end
+end
+
+-- A chunk read a part at a time: R.Reader(text) gives read(fn, stop), which calls fn(rec, time)
+-- for each line from where it last stopped, in order, until stop() (asked every few lines)
+-- says to stop; true once every line is read. rec is the record as Harvest made it (a source
+-- as src and id; "-" as nil), time the server's when the line was written (its session
+-- header's time and the line's offset; nil before a header). A session header is a record
+-- too (kind "session", its key=value words as the text the game gave, as a live one's, time
+-- and schema as numbers). Kinds this schema does not know are passed over.
+local EVERY = 16 -- lines between asks of stop()
+function R.Reader(text)
+	local at, head = 1, {}
+	return function(fn, stop)
+		local n = 0
+		while at <= #text do
+			n = n + 1
+			if stop and n % EVERY == 0 and stop() then return false end
+			local e = text:find("\n", at, true) or #text + 1
+			if e > at then line(text:sub(at, e - 1), head, fn) end
+			at = e + 1
+		end
+		return true
+	end
+end
+
+-- every line of a chunk at once
+function R.Read(text, fn) R.Reader(text)(fn) end
+
+return R

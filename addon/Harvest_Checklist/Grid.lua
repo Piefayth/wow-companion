@@ -23,6 +23,14 @@ function G.Map(w, h)
 	return { w = w, h = h, cols = math.ceil(w / G.CELL), rows = math.ceil(h / G.CELL) }
 end
 
+-- the cell of map m holding the point east, south yards from its top left, nil off the map
+function G.Cell(m, east, south)
+	if not (east and south) or east < 0 or south < 0 or east > m.w or south > m.h then return nil end
+	local col = math.min(m.cols - 1, math.floor(east / G.CELL))
+	local row = math.min(m.rows - 1, math.floor(south / G.CELL))
+	return row * m.cols + col
+end
+
 -- fn(cell) for each cell of map m the point x, y (thousandths of the map, as Harvest's
 -- "at" records) sees: lying wholly within radius (default RADIUS). The point is the
 -- player's place rounded to a thousandth, so up to half a thousandth each way off: the
@@ -76,7 +84,7 @@ function G.Both(a, b)
 	return out
 end
 
--- Walkable ground, from Polestar's walking maps (Polestar_Nav's Path.Ground), in the world's
+-- Walkable ground, from the walking maps Sources.lua gives (Sources.Ground), in the world's
 -- frame: x north, y west. A map's top left lies at world x top, y left, and its yards run
 -- east as y falls and south as x falls. The walking maps' tiles are the world's ADT tiles,
 -- TILE yards a side from the world's origin.
@@ -134,22 +142,6 @@ function G.Ground(m, top, left, s, x0, y0, cs, C, into)
 			end
 		end
 		p = s:find("\1", p + 1, true)
-	end
-end
-
--- fn(map, x, y, as, header) for each "at" line of a journal chunk (Harvest's Model.lua:
--- FIELDS.at is map, x, y, as; "-" for none), header the chunk's session header as
--- { key = value } (its first line, key=value words), nil before one
-function G.Steps(text, fn)
-	local header
-	for line in text:gmatch("[^\n]+") do
-		local map, x, y, as = line:match("^%d+ at (%S+) (%S+) (%S+) (%S+)")
-		if map then
-			fn(tonumber(map), tonumber(x), tonumber(y), as ~= "-" and as or nil, header)
-		elseif line:match("^%d+ session ") then
-			header = {}
-			for key, value in line:gmatch("(%w+)=(%S*)") do header[key] = value end
-		end
 	end
 end
 

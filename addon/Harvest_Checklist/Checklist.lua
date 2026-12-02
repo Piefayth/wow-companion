@@ -1,9 +1,10 @@
--- The checklist's state, all of it computed here: each map's grid from the game's own size
+-- The checklist's ground, all of it computed here: each map's grid from the game's own size
 -- of it, the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks: the
 -- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
 -- complete or only visited by the nameplate settings of its session's header, and the
--- cells with no walkable ground from Polestar's walking maps, when they are in memory. The
--- checklist keeps no table of its own.
+-- cells with no walkable ground from the walking maps Sources.lua gives, when it has any. Every
+-- record, read back or live, goes on to C.OnRecord's takers (Tasks.lua). The checklist
+-- keeps no table of its own.
 local C = HarvestChecklist
 local G = C.Grid
 
@@ -14,13 +15,23 @@ local off = {}      -- uiMapID -> { [cell] = true }: no walkable ground in it (C
 local closed = {}   -- uiMapID -> the cells that are no task: seen, or with no ground
 local listeners = {}
 
--- fn() runs whenever a cell turns seen, and once the journal is read
+-- fn() runs whenever a cell turns seen or a cell's tasks may have changed (C.Changed), and
+-- once the journal is read
 function C.OnSeen(fn) listeners[#listeners + 1] = fn end
 local function tell()
 	for _, fn in ipairs(listeners) do
 		local ok, err = pcall(fn)
 		if not ok then geterrorhandler()(err) end
 	end
+end
+C.Changed = tell
+
+-- fn(rec, time) for every record of Harvest's: the journal's as it is read, then each live one
+-- as Harvest writes it (time the server's then); a record reaches each taker once
+local takers = {}
+function C.OnRecord(fn) takers[#takers + 1] = fn end
+local function take(rec, time)
+	for _, fn in ipairs(takers) do fn(rec, time) end
 end
 
 -- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
@@ -84,26 +95,42 @@ Harvest.On(function(rec)
 	elseif rec.kind == "at" and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates) then
 		tell()
 	end
+	take(rec, GetServerTime())
 end)
 
--- The journal read once, when first asked (the Explore tab's first show), a few chunks a
--- frame: the whole save (76 chunks, 431 KB, 2026-12-02) took 28 ms in plain Lua 5.1 on
--- this PC, at most 2 ms a chunk. C.Ready() says whether it is done.
+-- The journal read once, when first asked (the Explore tab's first show), 4 ms a frame,
+-- oldest first: the chunks closed before this session (those closed since came live). The
+-- whole save (91 chunks, 593 KB, 15,996 records, 2026-12-02) took 94 ms in plain Lua 5.1 on
+-- this PC, read into records and their facts (Tasks.lua), the longest chunk 4 ms, so a chunk
+-- is read in parts. C.Ready() says whether it is done.
 local BUDGET = 4 -- milliseconds a frame
+local before = HarvestDB and HarvestDB.seq or 0 -- the last chunk closed before this session
 local reading, ready
 function C.Read()
 	if reading then return end
 	local queue = {}
-	for _, text in pairs(HarvestDB and HarvestDB.chunks or {}) do queue[#queue + 1] = text end
+	for n in pairs(HarvestDB and HarvestDB.chunks or {}) do
+		if n <= before then queue[#queue + 1] = n end
+	end
+	table.sort(queue, function(a, b) return a > b end)
 	reading = CreateFrame("Frame")
+	local read, chunk -- the chunk being read, and its session's nameplate settings
+	local function each(rec, time)
+		if rec.kind == "session" then
+			chunk = G.Plates(rec)
+		elseif rec.kind == "at" and rec.x and walking(rec.as) then
+			see(rec.map, rec.x, rec.y, chunk or G.Plates())
+		end
+		take(rec, time)
+	end
 	reading:SetScript("OnUpdate", function(self)
 		local start = debugprofilestop()
-		while #queue > 0 and debugprofilestop() - start < BUDGET do
-			G.Steps(table.remove(queue), function(map, x, y, as, header)
-				if x and walking(as) then see(map, x, y, G.Plates(header)) end
-			end)
+		local function spent() return debugprofilestop() - start >= BUDGET end
+		while (read or #queue > 0) and not spent() do
+			if not read then read, chunk = C.Records.Reader(HarvestDB.chunks[table.remove(queue)]), nil end
+			if read(each, spent) then read = nil end
 		end
-		if #queue > 0 then return end
+		if read or #queue > 0 then return end
 		self:SetScript("OnUpdate", nil)
 		ready = true
 		tell()
@@ -111,13 +138,13 @@ function C.Read()
 end
 function C.Ready() return ready end
 
--- Walkable ground (Polestar_Nav's Path.Ground, its walking maps: terrain, water, buildings,
--- slopes too steep to climb): map's cells with none read once a session, when first asked,
--- tile by tile (a decompress and a pass over a tile's 16,384 cells; a zone has 15 to 280
--- tiles), out of a fight. A cell is called groundless only when every tile it lies in was
--- read and none has ground in it: where the walking maps are not in memory (Polestar loads a
--- continent's when it first walks there) or do not reach (instances, other maps), cells stay
--- tasks, and the map is read again when next asked. Without Polestar, nothing is read.
+-- Walkable ground (Sources.Ground, walking maps: terrain, water, buildings, slopes too steep
+-- to climb): map's cells with none read once a session, when first asked, tile by tile (a
+-- decompress and a pass over a tile's 16,384 cells; a zone has 15 to 280 tiles), out of a
+-- fight. A cell is called groundless only when every tile it lies in was read and none has
+-- ground in it: where the walking maps cannot tell (not in memory, or not reaching
+-- instances and other maps), cells stay tasks, and the map is read again when next asked.
+-- Without walking maps, nothing is read and no cell is groundless.
 local reads = {}  -- uiMapID -> "reading", "done", or "partial" (some tiles unread)
 local jobs = {}   -- { map, m, inst, top, left, tiles, found, unknown, partial }, oldest first
 local reader
@@ -134,13 +161,13 @@ local function finish(job)
 end
 local function readTiles(self)
 	if InCombatLockdown() then return end
-	local engine, start = Polestar_NavEngine, debugprofilestop()
+	local start = debugprofilestop()
 	while jobs[1] and debugprofilestop() - start < BUDGET do
 		local job = jobs[1]
 		local tile = table.remove(job.tiles)
 		if tile then
-			local ok, s, x0, y0, cs, cells = pcall(engine.Ground, job.inst, tile.x, tile.y)
-			if not ok or s == nil then
+			local s, x0, y0, cs, cells = C.Sources.Ground(job.inst, tile.x, tile.y)
+			if s == nil then
 				job.partial = true
 				tile.cells(function(cell) job.unknown[cell] = true end)
 			elseif s then
@@ -154,9 +181,7 @@ local function readTiles(self)
 	if not jobs[1] then self:SetScript("OnUpdate", nil) end
 end
 function C.Walk(map)
-	local engine = Polestar_NavEngine
-	if reads[map] == "reading" or reads[map] == "done" or not C.Map(map)
-		or not (type(engine) == "table" and type(engine.Ground) == "function") then return end
+	if reads[map] == "reading" or reads[map] == "done" or not C.Map(map) or not C.Sources.HasGround() then return end
 	-- the map's top left in the world (x north, y west) and the instance map it lies on
 	local inst, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
 	if not (inst and pos) or hidden(inst) or hidden(pos.x) or hidden(pos.y) then return end
