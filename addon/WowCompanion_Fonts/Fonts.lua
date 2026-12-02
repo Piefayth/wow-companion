@@ -185,5 +185,5 @@ login:RegisterEvent("PLAYER_LOGIN")
 login:SetScript("OnEvent", function()
 	-- note every original first, even when the choice is Default
 	eachTextFont(function() end)
-	if Fonts.Current() ~= "Default" or scale() ~= 1 then pcall(Fonts.Set, Fonts.Current()) end
+	if Fonts.Current() ~= "Default" or scale() ~= 1 then WC.Safely("fonts", Fonts.Set, Fonts.Current()) end
 end)

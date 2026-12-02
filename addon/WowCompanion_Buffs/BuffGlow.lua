@@ -35,9 +35,9 @@ function M:Enable()
     glow:RegisterEvent(e)
   end
   glow:RegisterUnitEvent('UNIT_AURA', 'player')
-  glow:SetScript('OnEvent', function() pcall(update) end)
-  self:On('BUFF_WATCH_CHANGED', function() pcall(update) end)
-  pcall(update)
+  glow:SetScript('OnEvent', function() WC.Safely('buff glow', update) end)
+  self:On('BUFF_WATCH_CHANGED', function() WC.Safely('buff glow', update) end)
+  WC.Safely('buff glow', update)
 end
 function M:Disable()
   glow:UnregisterAllEvents()

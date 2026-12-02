@@ -47,7 +47,7 @@ local function keep()
 	local step = guideStep()
 	if step ~= held.step and not (N.IsOverride and N.IsOverride()) then
 		local h = held
-		pcall(N.API.Navigate, OWNER, h.map, h.x / 100, h.y / 100, h.label)
+		WC.Safely("nav Navigate", N.API.Navigate, OWNER, h.map, h.x / 100, h.y / 100, h.label)
 		h.step = step
 	else
 		held = nil
@@ -74,7 +74,7 @@ WC.Provide("nav", "Polestar", {
 	release = function()
 		held = nil
 		local N = nav()
-		if N and N.API and N.API.Cancel then pcall(N.API.Cancel, OWNER) end
+		if N and N.API and N.API.Cancel then WC.Safely("nav Cancel", N.API.Cancel, OWNER) end
 		return true
 	end,
 	-- kinds: innkeeper, repair, vendor, food, reagents, trainer, class, weapon,

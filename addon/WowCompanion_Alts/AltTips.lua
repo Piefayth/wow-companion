@@ -16,5 +16,5 @@ local function item(tooltip, data)
 end
 
 TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
-	if tooltip == GameTooltip then pcall(item, tooltip, data) end
+	if tooltip == GameTooltip then WC.Safely("alts tooltip", item, tooltip, data) end
 end)

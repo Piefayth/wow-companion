@@ -113,7 +113,7 @@ extras a player may use, never required (the player, 2026-11-11).
   wheels, buffs or layouts): it is made per character on request or read from
   the game.
   - `WowCompanion` (Core, needs nothing of the PC): `Engine.lua` (`WC`: modules,
-    bus, settings, `WC.AfterCombat`, the focus helpers, capabilities, `WC.Saved`;
+    bus, settings, `WC.AfterCombat` (the one queue a fight holds back), `WC.Safely` (a caught call, its failure reported), the focus helpers, capabilities, `WC.Saved`;
     `WC.Mouse()`, the one input-mode truth: WoW's own Enable Controller, the
     `GamePadEnable` CVar, read and never set, `INPUT_MODE` on a change. Off, our
     windows are clicked: no pad glyphs or legends, the window's Menu, Cancel newest

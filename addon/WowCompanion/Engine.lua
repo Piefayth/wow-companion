@@ -15,6 +15,7 @@
 --   M.db = WC.Settings("Name", { defaults })   -- WowCompanionDB.mods.Name, defaults filled
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
 --   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default)
+--   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
 --   WC.SetVerticalNav(b, up, down), WC.CrossPress(b), WC.ShowPanel(f),
 --   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
@@ -67,6 +68,22 @@ do
 	function WC.AfterCombat(fn, held)
 		held = held or InCombatLockdown
 		if held() then waiting[#waiting + 1] = { fn = fn, held = held } else fn() end
+	end
+
+	-- fn(...) caught, so the caller goes on; a failure goes to the game's error
+	-- handler (Logs\General.log, which the PC reads for the agents), once per
+	-- label and error, so a per-frame caller does not flood it. Whether it ran.
+	local reported = {}
+	function WC.Safely(label, fn, ...)
+		local ok, err = pcall(fn, ...)
+		if not ok then
+			local text = ("%s: %s"):format(label, tostring(err))
+			if not reported[text] then
+				reported[text] = true
+				geterrorhandler()(text)
+			end
+		end
+		return ok
 	end
 
 	-- The controller or the keyboard and mouse: WoW's own switch, Options >
@@ -384,7 +401,7 @@ do
 			if m.missing then
 				local needs = {}
 				for _, cap in ipairs(m.missing) do needs[#needs + 1] = WC.CapabilityNeeds[cap] or ("a provider of " .. cap) end
-				pcall(WC.Board.Post, "", ("%s needs %s"):format(m.name, table.concat(needs, " and ")))
+				WC.Safely("a module's needs", WC.Board.Post, "", ("%s needs %s"):format(m.name, table.concat(needs, " and ")))
 			end
 			m.enabled = true
 			if m.Enable then
@@ -403,7 +420,7 @@ do
 	local function disable(m)
 		if not m.enabled then return end
 		m.enabled = false
-		if m.Disable then pcall(m.Disable, m) end
+		if m.Disable then WC.Safely("module " .. m.name .. " Disable", m.Disable, m) end
 		m:Drop()
 	end
 

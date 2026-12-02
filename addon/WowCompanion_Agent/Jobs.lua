@@ -22,7 +22,7 @@ local jobs = {} -- the model's jobs (JobsModel.lua), once it is made
 
 -- what the window drew and predicted, in the channel's audit trail (Link.lua)
 local function wallMs() return time() * 1000 end
-local function audit(what, slot, detail) pcall(WC.Link.Audit, what, slot, detail) end
+local function audit(what, slot, detail) WC.Safely("jobs audit", WC.Link.Audit, what, slot, detail) end
 
 local function command(verb, slot, id)
 	audit("draw", slot, ("%s%s"):format(verb, id and (" %.0f"):format(id) or ""))
@@ -128,7 +128,7 @@ local function paint(job)
 	local status, grey = statusOf(job, row)
 	if row.status ~= status or (grey and not row.greyed) then
 		row.greyed = row.greyed or grey
-		pcall(WC.Transcript.markRow, transcript, row, status, grey)
+		WC.Safely("a row's mark", WC.Transcript.markRow, transcript, row, status, grey)
 	end
 end
 
@@ -158,7 +158,7 @@ ticker:SetScript("OnUpdate", function(_, dt)
 	tickAt = tickAt + dt
 	if tickAt < 0.2 then return end
 	tickAt = 0
-	if getModel() then pcall(model.Tick, model) end
+	if getModel() then WC.Safely("jobs Tick", model.Tick, model) end
 end)
 
 -- the waiting line (hearing you / working) gets an X at its end; each queued

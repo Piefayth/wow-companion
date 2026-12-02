@@ -557,7 +557,7 @@ function Page.Add(row)
 end
 
 function Page.Refresh()
-	for _, refresh in ipairs(refreshers) do pcall(refresh) end
+	for _, refresh in ipairs(refreshers) do WC.Safely("a settings row's refresh", refresh) end
 	if described then describe(described) end
 end
 
@@ -702,7 +702,7 @@ login:SetScript("OnEvent", function()
 	open:SetText("Open WoW Companion settings")
 	open:SetScript("OnClick", Page.Open)
 	WC.MarkFocusable(open)
-	pcall(function()
+	WC.Safely("the AddOns settings entry", function()
 		Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(canvas, "WoW Companion"))
 	end)
 end)

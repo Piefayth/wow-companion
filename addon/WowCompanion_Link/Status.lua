@@ -196,16 +196,16 @@ watcher:SetScript("OnUpdate", function(_, elapsed)
 		return
 	end
 	since = 0
-	pcall(check, 1)
-	pcall(check, 2)
-	pcall(decide)
+	WC.Safely("heartbeat", check, 1)
+	WC.Safely("heartbeat", check, 2)
+	WC.Safely("heartbeat", decide)
 	badge:SetShown(#unreadNames() > 0)
 end)
 
 -- the saved angle is only known once SavedVariables load
 watcher:RegisterEvent("PLAYER_LOGIN")
 watcher:SetScript("OnEvent", function()
-	pcall(place)
+	WC.Safely("minimap place", place)
 end)
 
 place()

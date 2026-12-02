@@ -422,7 +422,7 @@ frame:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 frame:SetScript("OnEvent", function(_, event, ...)
 	if event == "UPDATE_SHAPESHIFT_FORM" then
 		-- a moment later, once the book has swapped its entries
-		C_Timer.After(0.2, function() pcall(WC.Export.NoteForms) end)
+		C_Timer.After(0.2, function() WC.Safely("noting forms", WC.Export.NoteForms) end)
 		return
 	end
 	if event == "PLAYER_LOGIN" then
@@ -434,7 +434,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		paintConversations()
 		WC.Send("UNREAD", unreadSet())
 		-- the last reply per conversation, as it stood when the reload saved
-		pcall(function()
+		WC.Safely("the board's restore", function()
 			local board = WowCompanionAgentDB.board
 			WowCompanionAgentDB.board = nil
 			if type(board) ~= "table" then return end
@@ -450,12 +450,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end)
 		loadModules()
 		-- read-only: polls the pad and the buttons' pushed state, hooks nothing
-		pcall(WC.Chords.learnChords)
+		WC.Safely("learning chords", WC.Chords.learnChords)
 	elseif event == "PLAYER_LOGOUT" then
-		-- a failed export must not cost the rest of the save
-		pcall(WC.Export.Context)
+		WC.Export.Context()
 		-- the board lives in memory only; keep it for the next session to show
-		pcall(function()
+		WC.Safely("the board's save", function()
 			local clock = GetTime()
 			local board = { at = time(), recent = {} }
 			for slot, done in pairs(recent) do
@@ -521,11 +520,11 @@ end)
 bus:On("LINK_FAILED", function(text) remember("error", text) end)
 -- every job's state, as each message that names one is handled, and the
 -- mailbox's at load: the model is the window's one truth of what runs
-bus:On("JOB_MESSAGE", function(inbox) if WC.Jobs then pcall(WC.Jobs.Apply, inbox) end end)
+bus:On("JOB_MESSAGE", function(inbox) if WC.Jobs then WC.Safely("jobs Apply", WC.Jobs.Apply, inbox) end end)
 -- the model changed: the board, the list and the working line follow at once
 -- (a message on the bus: Jobs.lua loads after this file)
 bus:On("JOBS_CHANGED", function() renderPending() end)
-bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then pcall(WC.Jobs.Mail, jobs) end end)
+bus:On("MAILBOX_JOBS", function(jobs) if WC.Jobs then WC.Safely("jobs Mail", WC.Jobs.Mail, jobs) end end)
 WC.Board.poster = function(slot, text, opts) return WowCompanion_Recent(slot, text, opts) end
 for kind, fn in pairs(handlers) do WC.Link.Handle(kind, fn) end
 
