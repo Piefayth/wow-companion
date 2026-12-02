@@ -22,17 +22,19 @@ local S = WC.Style
 -- the band's right column; the words' inset in it; its lines' tops; the map's margin in its well
 local RIGHT, PAD, LINE2, EDGE = 230, 8, 32, 10
 local FACT_LABEL = 36 -- the fact's name's width
+local LINE = 16 -- a small line's height in the right column
 local FOG = { 0.02, 0.03, 0.06, 0.55 } -- over unwalked ground: dimmed, its art still read through it
+local VEIL = { 0.02, 0.03, 0.06, 0.25 } -- over visited ground: the fog thinned; complete ground clear
 local ARROW = 18
 local PIN_LAYER = "checklist"
 local hidden = issecretvalue or function() return false end
 
-local band, holder, map, art, fog, marks, detail, heading, under, aimSpot, hint
+local band, holder, map, art, fog, marks, detail, heading, tally, under, aimSpot, hint
 local view, grid, layer -- the uiMapID shown, its grid (C.Map) or false, its art layer (C_Map.GetMapArtLayers)
 local cursor            -- { x, y }, 0-1 on view; on a grid, a cell's centre
 local chosen, aimed     -- { map, cell, col, row }
 local dirty             -- the fog to draw again: a cell turned seen
-local tiles, overlays, fogs = {}, {}, {}
+local tiles, overlays, fogs, veils = {}, {}, {}, {}
 local box, pick, glow, arrow
 
 local DIRECTIONS = { "east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east" }
@@ -52,6 +54,19 @@ local function cell(map, col, row)
 end
 local function walked(e) return C.Seen(e.map)[e.cell] end
 local function groundless(e) return C.Off(e.map)[e.cell] end
+-- a cell's state: "ground" (none), "complete", "visited" or "unwalked"
+local function state(e)
+	if groundless(e) then return "ground" end
+	if C.Complete(e.map)[e.cell] then return "complete" end
+	if C.Visited(e.map)[e.cell] then return "visited" end
+	return "unwalked"
+end
+local STATE_WORDS = { ground = "no ground", complete = "complete", visited = "visited", unwalked = "not walked" }
+-- "N complete, M visited of T"
+local function counts(map)
+	local full, part, total = C.Count(map)
+	return ("%d complete, %d visited of %d"):format(full, part, total)
+end
 
 -- yards and the compass from the player to cell e, when they stand on its map
 local function away(e)
@@ -190,31 +205,37 @@ local function drawArt()
 end
 drawArt = WC.Perf.Wrap("Explore art", drawArt)
 
--- the fog over the grid's unseen cells, one texture a run of them along a row
+-- the fog over the grid's unwalked cells and the thin veil over its visited ones, one
+-- texture a run of them along a row; complete ground and ground with none stay clear
 local function drawFog()
 	dirty = false
-	local n = 0
+	local made = { [fogs] = 0, [veils] = 0 }
 	if grid and layer then
-		local set = C.Closed(view)
 		local W, H = map:GetWidth(), map:GetHeight()
 		local cw, ch = G.CELL / grid.w * W, G.CELL / grid.h * H
-		for row = 0, grid.rows - 1 do
-			local top, foot = row * ch, math.min((row + 1) * ch, H)
-			G.Runs(grid, set, row, function(a, b)
-				n = n + 1
-				local t = fogs[n]
-				if not t then
-					t = fog:CreateTexture(nil, "ARTWORK")
-					t:SetColorTexture(unpack(FOG))
-					fogs[n] = t
-				end
-				t:Show()
-				t:SetPoint("TOPLEFT", fog, "TOPLEFT", a * cw, -top)
-				t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw, W), -foot)
-			end)
+		local function veil(pool, colour, set, inside)
+			for row = 0, grid.rows - 1 do
+				local top, foot = row * ch, math.min((row + 1) * ch, H)
+				G.Runs(grid, set, row, function(a, b)
+					local n = made[pool] + 1
+					made[pool] = n
+					local t = pool[n]
+					if not t then
+						t = fog:CreateTexture(nil, "ARTWORK")
+						t:SetColorTexture(unpack(colour))
+						pool[n] = t
+					end
+					t:Show()
+					t:SetPoint("TOPLEFT", fog, "TOPLEFT", a * cw, -top)
+					t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw, W), -foot)
+				end, inside)
+			end
 		end
+		veil(fogs, FOG, C.Closed(view))
+		veil(veils, VEIL, C.Visited(view), true)
 	end
-	hideFrom(fogs, n)
+	hideFrom(fogs, made[fogs])
+	hideFrom(veils, made[veils])
 end
 drawFog = WC.Perf.Wrap("Explore fog", drawFog)
 
@@ -256,6 +277,7 @@ local function fit()
 	local room = detail:GetWidth() - 2 * PAD
 	detail.state:SetWidth(math.max(1, room - detail.title:GetStringWidth() - 10))
 	heading:SetWidth(RIGHT - PAD)
+	tally:SetWidth(RIGHT - PAD)
 	under:SetWidth(RIGHT - PAD)
 end
 
@@ -266,7 +288,7 @@ local function drawUnder()
 		local e = cell(view, cellAt(cursor.x, cursor.y))
 		local x, y = spot(e)
 		local where = away(e)
-		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, groundless(e) and "no ground" or walked(e) and "walked" or "not walked", where and ("   " .. where) or ""))
+		under:SetText(("%.1f, %.1f   %s%s"):format(x, y, STATE_WORDS[state(e)], where and ("   " .. where) or ""))
 		return
 	end
 	local child = childAt(cursor.x, cursor.y)
@@ -301,19 +323,34 @@ end
 
 local function drawHeading()
 	local info = C_Map.GetMapInfo(view)
-	local name = info and info.name or ""
+	heading:SetText(info and info.name or "")
 	if not C.Ready() then
-		heading:SetText(("%s  %sreading the path you have walked...|r"):format(name, S.GREY))
+		tally:SetText("reading the path you have walked...")
 	elseif grid then
-		local n, total = C.Count(view)
-		heading:SetText(("%s  %s%d of %d seen|r"):format(name, S.GREY, n, total))
+		tally:SetText(counts(view))
 	else
-		heading:SetText(("%s  %sno cells: a zone's map has them|r"):format(name, S.GREY))
+		tally:SetText("no cells: a zone's map has them")
 	end
 end
 
--- a walked cell needs no reason; an unwalked one says why it is listed
-local SEEN = ("Your path passed within %.0f yd of all of it: whatever stands there was sent to you."):format(G.RADIUS)
+-- each state says why it is what it is
+local COMPLETE = ("Your path passed within %.0f yd of all of it with friendly and enemy nameplates showing that far: every creature there got a plate."):format(G.RADIUS)
+-- a visited cell: what every visit lacked (G.Visit's missing), else that no visit had it all
+local LACKS = {
+	{ G.FRIENDLY, "friendly nameplates off: friendly NPCs here may be unrecorded" },
+	{ G.ENEMIES, "enemy nameplates off: enemies here may be unrecorded" },
+	{ G.FAR, ("nameplates reaching less than %.0f yd: creatures at its far side may be unrecorded"):format(G.RADIUS) },
+}
+local function visitedWhy(missing)
+	local said = {}
+	for _, lack in ipairs(LACKS) do
+		if G.Both(missing, lack[1]) ~= 0 then said[#said + 1] = lack[2] end
+	end
+	if #said == 0 then
+		return "Walked, but never with friendly and enemy nameplates on and reaching all of it at once: some creatures here may be unrecorded."
+	end
+	return "Walked with " .. table.concat(said, "; ") .. "."
+end
 local WHY = ("No path of yours has passed within %.0f yd of all of it, the reach in which the server sends what stands there (measured by nameplates)."):format(G.RADIUS)
 local NO_GROUND = "Polestar's walking map has no ground here to stand on (water, walls, slopes too steep to climb): not a task, and not counted."
 local NO_AIM ="Polestar's arrow or WoW Companion: Pins would point the way here."
@@ -328,7 +365,7 @@ local function bandHeight()
 	-- the fact's words' width: the column less its insets and the label (DetailFacts: 10 after it)
 	measure:SetWidth(math.max(1, detail:GetWidth() - 2 * PAD - FACT_LABEL - 10))
 	local tallest = 0
-	for _, text in ipairs({ SEEN, WHY, NO_GROUND }) do
+	for _, text in ipairs({ COMPLETE, WHY, NO_GROUND, visitedWhy(G.FRIENDLY + G.ENEMIES + G.FAR), visitedWhy(0) }) do
 		measure:SetText(text)
 		tallest = math.max(tallest, measure:GetStringHeight())
 	end
@@ -337,7 +374,7 @@ local function bandHeight()
 		measure:SetText(RECORD_OFF)
 		left = left + 6 + measure:GetStringHeight()
 	end
-	return math.ceil(math.max(left, LINE2 + 18 + 30 + PAD))
+	return math.ceil(math.max(left, LINE2 + 2 * LINE + 30 + PAD))
 end
 local function placeBand()
 	if detail:GetWidth() < 10 then return end
@@ -363,8 +400,7 @@ local function drawDetail()
 		detail:ShowHead(true)
 		detail.title:SetText(child.name)
 		local m = C.Map(child.mapID)
-		local n, total = C.Count(child.mapID)
-		detail.state:SetText(m and ("%d of %d cells seen"):format(n, total) or "No cells on this map.")
+		detail.state:SetText(m and counts(child.mapID) or "No cells on this map.")
 		detail:Fact(1, "Open", (WC.Mouse() and "A click" or WowCompanion_Glyph("PAD1")) .. " opens its map.")
 		return fit()
 	end
@@ -375,15 +411,16 @@ local function drawDetail()
 		return
 	end
 	detail:ShowHead(true)
-	local seen = walked(e)
+	local now = state(e)
 	local x, y = spot(e)
-	detail.title:SetText(groundless(e) and "No ground" or seen and "Walked" or "Walk here")
+	detail.title:SetText(({ ground = "No ground", complete = "Complete", visited = "Visited", unwalked = "Walk here" })[now])
 	detail.state:SetText(("%s   %s%.1f, %.1f%s|r"):format(away(e) or "You are not on this map.", S.GREY, x, y,
 		aimedAt(e) and ", aimed at" or ""))
-	if groundless(e) then
+	if now == "ground" then
 		detail:Fact(1, "Why", NO_GROUND)
 	else
-		detail:Fact(1, seen and "Seen" or "Why", seen and SEEN or WHY)
+		detail:Fact(1, now == "unwalked" and "Why" or "Seen", now == "complete" and COMPLETE
+			or now == "visited" and visitedWhy(C.Visited(e.map)[e.cell]) or WHY)
 		hint:SetShown(not aimLabel())
 	end
 	fit()
@@ -638,13 +675,17 @@ local function build(p)
 	heading:SetPoint("TOPRIGHT", -PAD, -PAD - 2)
 	heading:SetJustifyH("RIGHT")
 	heading:SetWordWrap(false)
+	tally = S.Font(band, "GameFontHighlightSmall", S.DIM)
+	tally:SetPoint("TOPRIGHT", -PAD, -LINE2)
+	tally:SetJustifyH("RIGHT")
+	tally:SetWordWrap(false)
 	under = S.Font(band, "GameFontHighlightSmall", S.DIM)
-	under:SetPoint("TOPRIGHT", -PAD, -LINE2)
+	under:SetPoint("TOPRIGHT", -PAD, -(LINE2 + LINE))
 	under:SetJustifyH("RIGHT")
 	under:SetWordWrap(false)
 	aimSpot = CreateFrame("Frame", nil, band)
 	aimSpot:SetSize(RIGHT - PAD, 30)
-	aimSpot:SetPoint("TOPRIGHT", -PAD, -(LINE2 + 18))
+	aimSpot:SetPoint("TOPRIGHT", -PAD, -(LINE2 + 2 * LINE))
 	hint = S.Font(band, "GameFontHighlightSmall", S.DIM)
 	hint:SetPoint("TOPLEFT", aimSpot)
 	hint:SetPoint("TOPRIGHT", aimSpot)

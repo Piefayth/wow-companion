@@ -358,7 +358,9 @@ extras a player may use, never required (the player, 2026-11-11).
     aims Polestar's arrow and pins. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
     `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
     and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
-    and the path live through `Harvest.On`; no saved table; cells with no walkable ground, from
+    and the path live through `Harvest.On`; no saved table; a seen cell complete when walked with
+    friendly and enemy nameplates on and reaching it (each chunk's session header), else visited,
+    shown under a thinner veil than the unwalked fog; cells with no walkable ground, from
     Polestar_Nav's `Path.Ground` when loaded, are no task, `C.Walk`), `Window.lua`.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`

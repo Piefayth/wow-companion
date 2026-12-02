@@ -1,14 +1,17 @@
 -- The checklist's state, all of it computed here: each map's grid from the game's own size
 -- of it, the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks: the
--- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), and the
+-- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
+-- complete or only visited by the nameplate settings of its session's header, and the
 -- cells with no walkable ground from Polestar's walking maps, when they are in memory. The
 -- checklist keeps no table of its own.
 local C = HarvestChecklist
 local G = C.Grid
 
-local seen = {}   -- uiMapID -> { [cell] = true }
-local off = {}    -- uiMapID -> { [cell] = true }: no walkable ground in it (C.Walk)
-local closed = {} -- uiMapID -> the cells that are no task: seen, or with no ground
+local seen = {}     -- uiMapID -> { [cell] = true }
+local complete = {} -- uiMapID -> { [cell] = true }: seen with every creature's plate showing (G.Visit)
+local visited = {}  -- uiMapID -> { [cell] = missing }: seen, not complete, with ground
+local off = {}      -- uiMapID -> { [cell] = true }: no walkable ground in it (C.Walk)
+local closed = {}   -- uiMapID -> the cells that are no task: seen, or with no ground
 local listeners = {}
 
 -- fn() runs whenever a cell turns seen, and once the journal is read
@@ -38,27 +41,49 @@ function C.Map(map)
 	return m
 end
 
--- the point x, y of map sees its cells; true when one of them was not seen before
-local function see(map, x, y)
+-- the point x, y of map sees its cells under plates (G.Plates): each turns seen, and
+-- complete or visited (G.Visit; a visited cell keeps what every visit lacked, G.Both);
+-- true when any cell changed
+local function see(map, x, y, plates)
 	local m = C.Map(map)
 	if not m then return false end
-	seen[map] = seen[map] or {}
-	closed[map] = closed[map] or {}
-	local set, shut, new = seen[map], closed[map], false
-	G.Seen(m, x, y, function(cell)
-		if not set[cell] then
-			set[cell], shut[cell], new = true, true, true
+	seen[map], closed[map] = seen[map] or {}, closed[map] or {}
+	complete[map], visited[map] = complete[map] or {}, visited[map] or {}
+	local set, shut, full, part, groundless = seen[map], closed[map], complete[map], visited[map], off[map] or {}
+	local changed = false
+	G.Visit(m, x, y, plates, function(cell, missing)
+		if not set[cell] then set[cell], shut[cell], changed = true, true, true end
+		if full[cell] or groundless[cell] then return end
+		if missing == 0 then
+			full[cell], part[cell], changed = true, nil, true
+		else
+			local was = part[cell]
+			part[cell] = was and G.Both(was, missing) or missing
+			changed = changed or part[cell] ~= was
 		end
 	end)
-	return new
+	return changed
 end
 
 -- the path points that see the ground: on foot or as a ghost, not on a taxi (how far
 -- below a flight the ground lies is unmeasured)
 local function walking(as) return as == nil or as == "ghost" end
 
+-- The nameplate settings of this session, from its header as Harvest tells it (at login,
+-- a reload, Record turned on, each new chunk): Harvest reads them only then, so a change
+-- in between counts from the next header, as the journal's chunks have it.
+local plates = G.Plates({
+	nameplateShowFriendlyNpcs = C_CVar.GetCVar("nameplateShowFriendlyNpcs"),
+	nameplateShowEnemies = C_CVar.GetCVar("nameplateShowEnemies"),
+	nameplateMaxDistance = C_CVar.GetCVar("nameplateMaxDistance"),
+})
 Harvest.On(function(rec)
-	if rec.kind == "at" and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y) then tell() end
+	if rec.kind == "session" then
+		plates = G.Plates({ nameplateShowFriendlyNpcs = rec.nameplateShowFriendlyNpcs,
+			nameplateShowEnemies = rec.nameplateShowEnemies, nameplateMaxDistance = rec.nameplateMaxDistance })
+	elseif rec.kind == "at" and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates) then
+		tell()
+	end
 end)
 
 -- The journal read once, when first asked (the Explore tab's first show), a few chunks a
@@ -74,8 +99,8 @@ function C.Read()
 	reading:SetScript("OnUpdate", function(self)
 		local start = debugprofilestop()
 		while #queue > 0 and debugprofilestop() - start < BUDGET do
-			G.Steps(table.remove(queue), function(map, x, y, as)
-				if x and walking(as) then see(map, x, y) end
+			G.Steps(table.remove(queue), function(map, x, y, as, header)
+				if x and walking(as) then see(map, x, y, G.Plates(header)) end
 			end)
 		end
 		if #queue > 0 then return end
@@ -97,9 +122,11 @@ local reads = {}  -- uiMapID -> "reading", "done", or "partial" (some tiles unre
 local jobs = {}   -- { map, m, inst, top, left, tiles, found, unknown, partial }, oldest first
 local reader
 local function finish(job)
-	local set, shut = {}, closed[job.map] or {}
+	local set, shut, full, part = {}, closed[job.map] or {}, complete[job.map] or {}, visited[job.map] or {}
 	for cell = 0, job.m.cols * job.m.rows - 1 do
-		if not job.found[cell] and not job.unknown[cell] then set[cell], shut[cell] = true, true end
+		if not job.found[cell] and not job.unknown[cell] then
+			set[cell], shut[cell], full[cell], part[cell] = true, true, nil, nil
+		end
 	end
 	off[job.map], closed[job.map] = set, shut
 	reads[job.map] = job.partial and "partial" or "done"
@@ -149,16 +176,19 @@ function C.Seen(map) return seen[map] or {} end
 function C.Off(map) return off[map] or {} end
 -- map's cells that are no task (seen, or with no ground), { [cell] = true }
 function C.Closed(map) return closed[map] or {} end
--- the walkable cells of map seen, and of all of them: n, total
+-- map's complete cells, { [cell] = true }, and its visited ones, { [cell] = missing } (G.Visit),
+-- neither holding a cell with no ground
+function C.Complete(map) return complete[map] or {} end
+function C.Visited(map) return visited[map] or {} end
+-- map's complete cells, its visited ones, and its cells with ground: n, n, total
 function C.Count(map)
-	local m, groundless, n = C.Map(map), C.Off(map), 0
-	if not m then return 0, 0 end
-	local total = m.cols * m.rows
-	for _ in pairs(groundless) do total = total - 1 end
-	for cell in pairs(C.Seen(map)) do
-		if not groundless[cell] then n = n + 1 end
-	end
-	return n, total
+	local m = C.Map(map)
+	if not m then return 0, 0, 0 end
+	local total, full, part = m.cols * m.rows, 0, 0
+	for _ in pairs(C.Off(map)) do total = total - 1 end
+	for _ in pairs(C.Complete(map)) do full = full + 1 end
+	for _ in pairs(C.Visited(map)) do part = part + 1 end
+	return full, part, total
 end
 
 -- Where the player stands: uiMapID, and x, y in yards from the map's top left, on a

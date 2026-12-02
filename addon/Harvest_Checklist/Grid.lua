@@ -24,12 +24,14 @@ function G.Map(w, h)
 end
 
 -- fn(cell) for each cell of map m the point x, y (thousandths of the map, as Harvest's
--- "at" records) sees. The point is the player's place rounded to a thousandth, so up to
--- half a thousandth each way off: the reach is RADIUS less that.
-function G.Seen(m, x, y, fn)
+-- "at" records) sees: lying wholly within radius (default RADIUS). The point is the
+-- player's place rounded to a thousandth, so up to half a thousandth each way off: the
+-- reach is the radius less that.
+function G.Seen(m, x, y, fn, radius)
 	local s = G.CELL
 	local w, h = m.w, m.h
-	local reach = G.RADIUS - math.sqrt(w * w + h * h) / 2000
+	local reach = (radius or G.RADIUS) - math.sqrt(w * w + h * h) / 2000
+	if reach <= 0 then return end
 	local px, py = x * w / 1000, y * h / 1000
 	for row = math.max(0, math.floor((py - reach) / s)), math.min(m.rows - 1, math.floor((py + reach) / s)) do
 		local farY = math.max(math.abs(row * s - py), math.abs(math.min((row + 1) * s, h) - py))
@@ -38,6 +40,40 @@ function G.Seen(m, x, y, fn)
 			if farX * farX + farY * farY <= reach * reach then fn(row * m.cols + col) end
 		end
 	end
+end
+
+-- What a walk recorded, by the nameplate settings it was walked with (Harvest's session
+-- header: nameplateShowFriendlyNpcs, nameplateShowEnemies, nameplateMaxDistance, the strings
+-- the game gives). A cell is complete once a point saw it while friendly and enemy plates
+-- both showed and reached all of it: every creature in it got a plate. Otherwise it is
+-- visited, missing what those settings lacked: FRIENDLY (friendly NPCs' plates off),
+-- ENEMIES (enemies' off), FAR (the plates' distance short of it); added, 0 for none.
+G.FRIENDLY, G.ENEMIES, G.FAR = 1, 2, 4
+function G.Plates(header)
+	header = header or {}
+	return { friendly = header.nameplateShowFriendlyNpcs == "1", enemies = header.nameplateShowEnemies == "1",
+		reach = tonumber(header.nameplateMaxDistance) or 0 }
+end
+-- fn(cell, missing) for each cell of map m the point x, y sees (G.Seen) under plates
+function G.Visit(m, x, y, plates, fn)
+	local flags = (plates.friendly and 0 or G.FRIENDLY) + (plates.enemies and 0 or G.ENEMIES)
+	local near
+	if plates.reach < G.RADIUS then
+		near = {}
+		G.Seen(m, x, y, function(cell) near[cell] = true end, plates.reach)
+	end
+	G.Seen(m, x, y, function(cell)
+		fn(cell, flags + ((not near or near[cell]) and 0 or G.FAR))
+	end)
+end
+-- what every one of two visits lacked: the parts of missing a and b both hold
+function G.Both(a, b)
+	local out, part = 0, 1
+	for _ = 1, 3 do
+		if a % (2 * part) >= part and b % (2 * part) >= part then out = out + part end
+		part = part * 2
+	end
+	return out
 end
 
 -- Walkable ground, from Polestar's walking maps (Polestar_Nav's Path.Ground), in the world's
@@ -101,21 +137,28 @@ function G.Ground(m, top, left, s, x0, y0, cs, C, into)
 	end
 end
 
--- fn(map, x, y, as) for each "at" line of a journal chunk (Harvest's Model.lua: FIELDS.at
--- is map, x, y, as; "-" for none)
+-- fn(map, x, y, as, header) for each "at" line of a journal chunk (Harvest's Model.lua:
+-- FIELDS.at is map, x, y, as; "-" for none), header the chunk's session header as
+-- { key = value } (its first line, key=value words), nil before one
 function G.Steps(text, fn)
+	local header
 	for line in text:gmatch("[^\n]+") do
 		local map, x, y, as = line:match("^%d+ at (%S+) (%S+) (%S+) (%S+)")
-		if map then fn(tonumber(map), tonumber(x), tonumber(y), as ~= "-" and as or nil) end
+		if map then
+			fn(tonumber(map), tonumber(x), tonumber(y), as ~= "-" and as or nil, header)
+		elseif line:match("^%d+ session ") then
+			header = {}
+			for key, value in line:gmatch("(%w+)=(%S*)") do header[key] = value end
+		end
 	end
 end
 
--- fn(first, last) for each run of unseen cells along row of map m, columns from 0, left
--- to right: the map's fog drawn as one piece a run
-function G.Runs(m, seen, row, fn)
+-- fn(first, last) for each run of cells along row of map m not in set (in it, when
+-- inside), columns from 0, left to right: a veil over the map drawn as one piece a run
+function G.Runs(m, set, row, fn, inside)
 	local base, first = row * m.cols, nil
 	for col = 0, m.cols do
-		local open = col < m.cols and not seen[base + col]
+		local open = col < m.cols and not set[base + col] == not inside
 		if open and not first then
 			first = col
 		elseif not open and first then
