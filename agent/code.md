@@ -94,8 +94,8 @@ spike points, and prove a fix with `WC.Perf.Bench(fn, n)` before and after.
 
 ## Changing the companion
 
-This repository is the companion (its CLAUDE.md explains it); you may read and change
-it, rebuild it (`cargo build`, with the build settings in CLAUDE.md), and reinstall the
+This repository is the companion; you may read and change it, rebuild it (`cargo
+build`; a CUDA build wants `CUDAARCHS` set to the GPU's generation), and reinstall the
 addon (`cargo run -- install <AddOns>`, which needs a /reload, or a restart for new
 folders). It runs from a copy, so `cargo build` works while it runs; to move it onto the
 new build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even

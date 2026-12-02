@@ -11,7 +11,7 @@
 -- one frame that both drags and wheels); Square fits the map to the window; and
 -- the right stick moves the map while a shoulder is held: L1 pans, R1 turns and
 -- tilts the 3D view. Unheld, the sticks walk and look as ever. The view is
--- DungeonNavView, which our copy of DungeonNav adds (tools/patch_dungeonnav.py).
+-- DungeonNavView, which our copy of DungeonNav adds (player/tools/patch_dungeonnav.py).
 local ZOOM_HELD = 0.15 -- seconds between steps while held
 local PAN, TURN, TILT = 700, 1.6, 0.9 -- a full push's pixels, radians, tilt, a second
 local DEAD = 0.15

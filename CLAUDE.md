@@ -22,9 +22,13 @@ and kept minus-to-send beside it; the player found it.)
 **What we do next is `docs/PLAN.md`**, with the
 player's standing terms. Read it before starting anything sizeable. It is the
 developers' plan and lives in the source repository only: a release ships
-without it, and an agent without it works from the player's requests. Of `docs/`,
-a release ships only what the agents are pointed at (`$docs` in
-`packaging/package.ps1`); a doc newly named in `agent/` joins that list.
+without it, and an agent without it works from the player's requests. **What a
+release ships is one rule, `packaging/shipped.ps1`** (package.ps1 copies by it); its
+list is `docs/shipping.md`, written by `packaging/index.ps1` and never by hand (a test
+fails while it is stale). Of `docs/` and `tools/` only what the agents are pointed at
+or run (`$Docs`, `$Tools` there; a tool the agents' rules name, or one it imports, that
+is missing fails a test); never this file, `player/` (this player's own addons,
+integration notes and tools) or the Simple Controller suite.
 
 ## The player
 
@@ -200,7 +204,7 @@ extras a player may use, never required (the player, 2026-11-11).
     note on it is player/integrations/WowCompanion_Alts.md (given only while it is installed). Market
     keeps each character's gold and mailbox time itself, so nothing shipped needs it.
   - `player/addons/SimpleController_QuickCast`, this player's own, installed by hand, never released:
-    ground spells and items on the chord bars (`GroundSpells.lua`, from `tools/ground_spells.py`)
+    ground spells and items on the chord bars (`GroundSpells.lua`, from `player/tools/ground_spells.py`)
     tap to cast at the aim point, hold for Blizzard's circle, through that API.
   - `SimpleController`, the suite's core (Bars and Wheels require it): `Editor.lua`,
     Blizzard's bind screen and Edit Action Bars remade on frames of ours over the bars

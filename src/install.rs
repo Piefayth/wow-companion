@@ -269,6 +269,81 @@ mod tests {
         assert_eq!(shipped, companion_addons(&root.join("addon"), true).unwrap());
     }
 
+    /// docs/shipping.md is what packaging/index.ps1 writes from the shipping rule now.
+    #[cfg(windows)]
+    #[test]
+    fn the_shipping_index_is_current() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let fresh = std::env::temp_dir().join(format!("wc-shipping-{}.md", std::process::id()));
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-File"])
+            .arg(root.join("packaging").join("index.ps1"))
+            .arg("-Out")
+            .arg(&fresh)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let read = |path: &Path| fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+        let (want, have) = (read(&fresh), read(&root.join("docs").join("shipping.md")));
+        fs::remove_file(&fresh).unwrap();
+        assert!(
+            want == have,
+            "docs/shipping.md is out of date: run powershell -NoProfile -File packaging/index.ps1"
+        );
+    }
+
+    /// Every tool the agents' rules name (`<name>.py` in agent/ and integrations/), and
+    /// every tool one of those imports, ships.
+    #[cfg(windows)]
+    #[test]
+    fn the_release_ships_every_tool_the_agents_run() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = format!(
+            ". '{}'; Get-ShippedFiles '{}' | ForEach-Object {{ $_.To }}",
+            root.join("packaging").join("shipped.ps1").display(),
+            root.display()
+        );
+        let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let shipped: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(|line| line.trim().to_string()).collect();
+        let tools = root.join("tools");
+        let is_tool = |name: &str| !name.is_empty() && tools.join(format!("{name}.py")).is_file();
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let mut wanted: Vec<String> = Vec::new();
+        for dir in ["agent", "integrations"] {
+            for entry in fs::read_dir(root.join(dir)).unwrap().flatten() {
+                let text = fs::read_to_string(entry.path()).unwrap();
+                for (at, _) in text.match_indices(".py") {
+                    if text[at + 3..].starts_with(word) {
+                        continue;
+                    }
+                    let start = text[..at].rfind(|c: char| !word(c)).map_or(0, |i| i + 1);
+                    let name = &text[start..at];
+                    if is_tool(name) && !wanted.iter().any(|seen| seen == name) {
+                        wanted.push(name.to_string());
+                    }
+                }
+            }
+        }
+        let mut at = 0;
+        while at < wanted.len() {
+            let source = fs::read_to_string(tools.join(format!("{}.py", wanted[at]))).unwrap();
+            for line in source.lines().map(str::trim_start) {
+                let module = line
+                    .strip_prefix("import ")
+                    .or_else(|| line.strip_prefix("from ").filter(|rest| rest.contains(" import ")))
+                    .and_then(|rest| rest.split(|c: char| !word(c)).next())
+                    .unwrap_or_default();
+                if is_tool(module) && !wanted.iter().any(|seen| seen == module) {
+                    wanted.push(module.to_string());
+                }
+            }
+            at += 1;
+        }
+        let missing: Vec<&String> = wanted.iter().filter(|name| !shipped.contains(&format!("tools/{name}.py"))).collect();
+        assert!(missing.is_empty(), "the agents run these tools, which do not ship: {missing:?}");
+    }
+
     /// Every file under `dir`, relative to it, sorted.
     fn files(dir: &Path) -> Vec<String> {
         let mut found = Vec::new();
