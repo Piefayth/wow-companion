@@ -122,8 +122,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
     what of ours ran in them, timed spans; every module event and message is one;
     read live with `python -I tools/perf.py`),
-    `Conversations.lua` (the conversations as the PC names them, their labels;
-    `WC.Conversations`), `Bars.lua` (the gamepad action bars: frames, slots,
+    `Bars.lua` (the gamepad action bars: frames, slots,
     triggers, `WC.GamepadBars`), `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
     `ScrollBar.lua` (our windows' scroll bar and the chat's dividers, `WC.ScrollBar`),
     `Rows.lua` (settings rows as controller stops, `WC.RowStop`, `WC.SliderStop`),
@@ -137,7 +136,8 @@ extras a player may use, never required (the player, 2026-11-11).
     and board; `WC.Board.Post`; `WC.Say`, our addons' notices, since `print` writes
     Blizzard's chat frame from our code and taints it), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
-  - `WowCompanion_Link` (needs Core): the PC bridge. `Link.lua` the channel
+  - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC names them,
+    their labels; `WC.Conversations`). `Link.lua` the channel
     (slots, bells, polling, the mailbox, dispatch to handlers registered with
     `WC.Link.Handle`), the companion's `status` (`WC.Link.Settings()`), the talk
     button (WoW's binding of it written from the companion's `settings.talk`, never
