@@ -682,7 +682,8 @@ C.OnSeen(function()
 	dirty = true
 end)
 
-local function build(p)
+-- the wells and the holder the map sits in
+local function buildWells(p)
 	local BX, BY, SEAM = S.BLEED_X, S.BLEED_Y, S.SEAM
 	-- the wells, to the page well's floor, as the Settings page's rows over its note: the
 	-- map on the light stone, sunk under the window's top shadow; under it the band on
@@ -710,7 +711,9 @@ local function build(p)
 	holder:SetPoint("TOPLEFT", 0, -2)
 	holder:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", 0, SEAM + EDGE)
 	holder:SetScript("OnSizeChanged", place)
+end
 
+local function buildMap()
 	-- the map: one stop for the controller's cursor, the view; the canvas under it, clipped
 	-- to it: the art, the fog over the art, the marks over the fog; the view's top shadow
 	-- between fog and marks; sunk in a bark rim, as the lists' cuts are
@@ -755,6 +758,9 @@ local function build(p)
 	rim:SetAllPoints(map)
 	rim:SetFrameLevel(map:GetFrameLevel() + 10)
 	S.BarkRim(rim, -3, -3, -3, -3)
+end
+
+local function wireMouse()
 	-- the mouse: the wheel zooms about the pointer; the left button held and moved pans,
 	-- and that press chooses nothing
 	map:SetScript("OnClick", function(_, button)
@@ -775,7 +781,9 @@ local function build(p)
 	end)
 	map:SetScript("OnLeave", function() if WC.Mouse() then box:Hide() glow:Hide() under:SetText("") end end)
 	WC.MarkFocusable(map)
+end
 
+local function buildBand()
 	-- the band's left column: the chosen cell (or the zone under the cursor), its title
 	-- and state on one line, its one fact under them as many lines as its words take,
 	-- the Record notice under that
@@ -834,7 +842,9 @@ local function build(p)
 	hint:SetJustifyH("RIGHT")
 	hint:SetText(NO_AIM)
 	hint:Hide()
+end
 
+local function wirePage(p)
 	-- while shown: the arrow as the player moves and turns, the pointer as the cursor with
 	-- the mouse, and twice a second the fog (when a cell turned seen) and the distances
 	local since = 0
@@ -890,6 +900,16 @@ local function build(p)
 		menu = menu,
 		first = function() return map end,
 	}
+end
+
+-- each part on its own: one function holding them all would close over more than Lua 5.1's
+-- 60 upvalues, and the file would not load
+local function build(p)
+	buildWells(p)
+	buildMap()
+	wireMouse()
+	buildBand()
+	wirePage(p)
 end
 
 WC.Companion.AddTab("Explore", build)
