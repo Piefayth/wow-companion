@@ -7,7 +7,8 @@ another material.
 
     python tools/make_convtab_art.py   writes addon/WowCompanion_Agent/Art/ConvTab-Taper-<piece>-<v>.tga
                                        and target/convtabs/M2.png (the window's real top at 4K,
-                                       2.7 px a unit; a 3x zoom of its joins)
+                                       2.7 px a unit; a 3x zoom of its joins), G6.png (the
+                                       trial below, drawn here only) and M2-G6.png
 
 A tab is any width, so it is drawn once, IN + NP periods + IN wide, and cut
 in three (ConvLooks.lua's tab()): Left (OUT outside the body's left side, IN
@@ -341,9 +342,10 @@ def lua_looks():
     return lua
 
 
-def window_top(lua, open_="l2", hover="r1", down=False):
+def window_top(lua, open_="l2", hover="r1", down=False, g6=False):
     """The window's top with the strip: Chat chosen, the conversation `open_`
-    open, `hover` under the mouse (held when `down`)."""
+    open, `hover` under the mouse (held when `down`); g6: the trial below
+    (g6_well), the open tab drawn by the well's border and floor."""
     C = lua.globals().WC.ConvLooks
     H = float(C.HEIGHT)
     sh = Shot(WELL_TOP + H + BELOW)
@@ -369,27 +371,36 @@ def window_top(lua, open_="l2", hover="r1", down=False):
     sh.text(W / 2, (RIM + BAND) / 2, "Companion", (230, 201, 140), anchor="mm")
     # the chat well under the strip, its floor, its top shadow, its first lines
     x0, x1, top = RIM + GAP, W - RIM - GAP, WELL_TOP + H
-    sh.draw(tga(os.path.join(ROOT, "addon", "WowCompanion", "Art", "Slate-6.tga")), x0 + FLOOR, top + FLOOR,
-            x1 - FLOOR, top + 200, tile=True)
-    for i, line in enumerate(CHAT):
-        sh.text(x0 + 14, top + 14 + i * 16, line, (220, 220, 220) if i else (200, 190, 160), size=11)
-    lip = np.zeros((64, 4, 4))
-    lip[..., 3] = np.interp((np.arange(64) + 0.5) / 64 * 24, *LIP)[:, None] * 255
-    sh.draw(lip, x0 + INSET, top + INSET, x1 - 40, top + INSET + 24)
-    sh.nine("Inset", x0, top, x1, top + 200, INSET, INSET)
+    if not g6:
+        sh.draw(tga(os.path.join(ROOT, "addon", "WowCompanion", "Art", "Slate-6.tga")), x0 + FLOOR, top + FLOOR,
+                x1 - FLOOR, top + 200, tile=True)
+        chat(sh, x0, top)
+        lip = np.zeros((64, 4, 4))
+        lip[..., 3] = np.interp((np.arange(64) + 0.5) / 64 * 24, *LIP)[:, None] * 255
+        sh.draw(lip, x0 + INSET, top + INSET, x1 - 40, top + INSET + 24)
+        sh.nine("Inset", x0, top, x1, top + 200, INSET, INSET)
     # the strip, as ConvList.lua paints it
     Ws = W - 2 * (RIM + GAP)
     lay = C.Lay(Ws, H, open_, hover, down)
     art = ART
+    opened = lay.rows[open_]
     for d in sorted(list(lay.pieces.values()), key=lambda d: (LAYERS.index(d.layer), d.sub or 0)):
         x, y = x0 + d.x, WELL_TOP + d.y
         if d.after:
             x = prev  # anchored to the piece before it, as ConvList.lua does
+        else:
+            # g6: the open tab's own pieces (each three starts OUT left of its cell) are the well's
+            skip = g6 and abs(d.x - (opened.x - SETS["Taper"]["OUT"])) < 1e-6
         prev = x + d.w
+        if skip:
+            continue
         coord = tuple(d.coord.values()) if d.coord else (0, 0, 0, 1, 1, 0, 1, 1)
         rgb = tuple(d.rgb.values()) if d.rgb else (1, 1, 1)
         sh.draw(texture(d.tex, art), x, y, x + d.w, y + d.h, coord=coord, wrap=bool(d.wrapH), rgb=rgb,
                 alpha=d.alpha if d.alpha is not None else 1, add=bool(d.add))
+    if g6:
+        g6_well(sh, x0, x1, top, x0 + opened.x, opened.w)
+        chat(sh, x0, top)
     for i, cap in enumerate(lay.caps.values()):
         c = list(cap.values())
         sh.glyph(x0 + c[0] + c[2] / 2, WELL_TOP + c[1] + c[3] / 2, "◀" if i == 0 else "▶", 1)
@@ -405,6 +416,72 @@ def window_top(lua, open_="l2", hover="r1", down=False):
     return np.clip(sh.img, 0, 255).astype(np.uint8)
 
 
+def chat(sh, x0, top):
+    """The chat's first lines."""
+    for i, line in enumerate(CHAT):
+        sh.text(x0 + 14, top + 14 + i * 16, line, (220, 220, 220) if i else (200, 190, 160), size=11)
+
+
+# --- a trial, drawn here only: the G6 treatment for the conversation tabs ----------
+#
+# The lead's idea (2026-12-02), shown to the player as composites, no art in the
+# addon: the chat well's own border runs up and round the open tab as one
+# outline, as the window's rim runs round the chosen main tab (make_tab_art.py's
+# joined()): the well and the open tab one cavity, the corners where they meet
+# filled by a fillet, its border painted by depth from that one outline with
+# the wells' own profile (make_frame_art.py's carve()), so no join can show; the
+# open tab's face the chat's floor, one tiling of its slate, its top shadow
+# following the outline's top edges; the resting tabs M2's, behind it.
+
+G6_FILLET = 5.0  # make_tab_art.py's FILLET
+G6_S = 3  # samples a 4K pixel
+
+
+def g6_well(sh, x0, x1, top, tx, tw):
+    """The chat well and the open tab (x tx to tx + tw, from the strip's top
+    down to the well's) as one cavity, painted over sh from the strip's top
+    down: its floor's slate, its top shadow, its border."""
+    from make_frame_art import carve
+    pa = int(np.floor(sh.px(x0 - 1, 0)[0]))
+    pb = int(np.ceil(sh.px(x1 + 1, 0)[0]))
+    qa = int(np.floor(sh.px(0, WELL_TOP - 2)[1]))
+    qb = sh.img.shape[0]
+    k = PX * G6_S  # samples a unit
+    jj, ii = np.meshgrid(np.arange((pb - pa) * G6_S), np.arange((qb - qa) * G6_S))
+    px, py = pa + (jj + 0.5) / G6_S, qa + (ii + 0.5) / G6_S
+    x, y = (px - sh.ox) / PX, (py - sh.oy) / PX
+    well = rbox(x, y, x0, top, x1, top + 400, 1.2) > 0  # the inset's corners (make_frame_art.py's inset())
+    # the open tab's outline: M2's tapered tab, its sides leaning in over its top 16 units
+    yt = y - WELL_TOP
+    inset = 4.5 * np.clip(1 - yt / 16, 0, 1)
+    u = (np.minimum(x - tx, tx + tw - x) - inset) * np.cos(np.arctan(4.5 / 16))
+    qx, qy = np.maximum(3.5 - u, 0), np.maximum(3.5 - yt, 0)
+    tab = np.where((qx > 0) & (qy > 0), 3.5 - np.hypot(qx, qy), np.minimum(u, yt)) > 0
+    shape = well | (tab & (y < top + 2))
+    # the corners where they meet filled by a fillet (a closing by G6_FILLET)
+    grown = ndimage.distance_transform_edt(~shape) / k <= G6_FILLET
+    shape = shape | (ndimage.distance_transform_edt(grown) / k > G6_FILLET) & (y > WELL_TOP + 2)
+    d = ndimage.distance_transform_edt(shape) / k  # units into the cavity from its outline
+    # the floor: the chat's slate, one tiling over the well and the tab, from FLOOR in
+    src = tga(os.path.join(ROOT, "addon", "WowCompanion", "Art", "Slate-6.tga"))[..., :3]
+    fx, fy = sh.px(x0 + FLOOR, top + FLOOR)
+    floor = src[np.floor(py - fy).astype(int) % src.shape[0], np.floor(px - fx).astype(int) % src.shape[1]]
+    # its top shadow: from the outline's edges that face down (the well's top,
+    # the tab's top and shoulders, the fillets), as the chat's lip falls from its top
+    edge = shape & ~np.roll(shape, 1, axis=0)
+    dt = ndimage.distance_transform_edt(~edge) / k
+    floor = floor * (1 - np.interp(dt - INSET, *LIP))[..., None]
+    a_floor = np.clip((d - FLOOR) * k + 0.5, 0, 1)
+    border = carve(np.where(shape, d, -1), k)
+    pre = np.concatenate([floor * a_floor[..., None], a_floor[..., None]], -1)
+    pre = border + pre * (1 - border[..., 3:])
+    # down to the screen's pixels, over what is there
+    h, w = qb - qa, pb - pa
+    pre = pre.reshape(h, G6_S, w, G6_S, 4).mean(axis=(1, 3))
+    dst = sh.img[qa:qb, pa:pb]
+    sh.img[qa:qb, pa:pb] = pre[..., :3] + dst * (1 - pre[..., 3:])
+
+
 LAYERS = ["BACKGROUND", "BORDER", "ARTWORK", "OVERLAY"]
 ART = {}
 
@@ -415,22 +492,31 @@ def check(art):
     C = lua.globals().WC.ConvLooks
     folder = os.path.join(ROOT, "target", "convtabs")
     os.makedirs(folder, exist_ok=True)
-    img = window_top(lua)
-    held = window_top(lua, down=True)
-    # the strip at 3x round the open tab and its joins; at 2x the hovered one, held
-    s0, s1 = int((ABOVE + WELL_TOP - 10) * PX), int((ABOVE + WELL_TOP + C.HEIGHT + 14) * PX)
-    zoom = Image.fromarray(img[s0:s1, int(190 * PX):int(420 * PX)])
-    zoom = zoom.resize((zoom.width * 3, zoom.height * 3), Image.NEAREST)
-    heldz = Image.fromarray(held[s0:s1, int(300 * PX):int(560 * PX)])
-    heldz = heldz.resize((heldz.width * 2, heldz.height * 2), Image.NEAREST)
-    sheet = Image.new("RGB", (max(img.shape[1], zoom.width + heldz.width + 12), img.shape[0] + zoom.height + 12),
-                      (52, 50, 46))
-    sheet.paste(Image.fromarray(img), (0, 0))
-    sheet.paste(zoom, (0, img.shape[0] + 12))
-    sheet.paste(heldz, (zoom.width + 12, img.shape[0] + 12))
-    path = os.path.join(folder, "M2.png")
-    sheet.save(path)
-    return path
+    out = []
+    tops = []
+    for name, g6 in (("M2", False), ("G6", True)):
+        img = window_top(lua, g6=g6)
+        held = window_top(lua, down=True, g6=g6)
+        tops.append(img)
+        # the strip at 3x round the open tab and its joins; at 2x the hovered one, held
+        s0, s1 = int((ABOVE + WELL_TOP - 10) * PX), int((ABOVE + WELL_TOP + C.HEIGHT + 14) * PX)
+        zoom = Image.fromarray(img[s0:s1, int(190 * PX):int(420 * PX)])
+        zoom = zoom.resize((zoom.width * 3, zoom.height * 3), Image.NEAREST)
+        heldz = Image.fromarray(held[s0:s1, int(300 * PX):int(560 * PX)])
+        heldz = heldz.resize((heldz.width * 2, heldz.height * 2), Image.NEAREST)
+        sheet = Image.new("RGB", (max(img.shape[1], zoom.width + heldz.width + 12), img.shape[0] + zoom.height + 12),
+                          (52, 50, 46))
+        sheet.paste(Image.fromarray(img), (0, 0))
+        sheet.paste(zoom, (0, img.shape[0] + 12))
+        sheet.paste(heldz, (zoom.width + 12, img.shape[0] + 12))
+        path = os.path.join(folder, "%s.png" % name)
+        sheet.save(path)
+        out.append(path)
+    # the two tops one over the other, at true size
+    both = np.concatenate([tops[0], np.full((12,) + tops[0].shape[1:], 52, np.uint8), tops[1]])
+    path = os.path.join(folder, "M2-G6.png")
+    Image.fromarray(both).save(path)
+    return ", ".join(out + [path])
 
 
 def main():
