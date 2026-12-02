@@ -26,6 +26,25 @@ local BAND = 22.6 -- the title band's foot, where the art's rule begins
 local GAP = 7
 local RULE_FOOT, FOOT = 25.6, 20 -- RULE_FOOT: the title rule's foot
 local WELL_TOP = RULE_FOOT + GAP
+
+-- The window's foot, with the keyboard and mouse: what the window offers to
+-- press (the agent's offer, Cancel newest; Jobs.lua) hangs below its bottom rim
+-- on a drawer of the window's own make (tools/make_foot_art.py, Foot-*): the
+-- rim runs on straight across it, the drawer's own rim bends up into it at
+-- each side, inside it the title band's dark slate. Shown only while there is
+-- something to press. Three pieces, each anchored to the next (placed apart, a
+-- pixel column fell between): the joins reach FOOT_SIDE outside the drawer's
+-- sides and FOOT_INNER inside them, and each runs from the rim's inner edge
+-- (RIM over the window's bottom) to the drawer's foot, FOOT_DEPTH under it.
+local FOOT_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Foot-%s-1]]
+local FOOT_DEPTH, FOOT_SIDE, FOOT_INNER = 24, 9, 11
+local FOOT_H = RIM + FOOT_DEPTH + 0.5 -- the art's height
+-- the drawer's right side FOOT_RIGHT in from the window's, its buttons
+-- FOOT_MARGIN in from its sides, each its words' width and FOOT_PAD each side,
+-- FOOT_GAP apart with a divider (Foot-Divider, FOOT_DIVIDER wide and long)
+-- hanging from the rim between each two
+local FOOT_RIGHT, FOOT_MARGIN, FOOT_PAD, FOOT_GAP = 30, RIM + 5, 9, 10
+local FOOT_DIVIDER = { 4, 14 }
 -- The tabs (tools/make_tab_art.py), each on one PLAQUE-sized piece, its top
 -- PLAQUE_UP above the window's top; the tab itself spans the piece from x 3 to
 -- 77. An idle tab is a plaque behind the rim, its head IDLE_HEAD down the
@@ -606,9 +625,10 @@ local function buildLog()
 	-- the spellbook); the panel manager places it there on every open
 	frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
 	frame:SetFrameStrata("DIALOG")
-	-- on screen with its tabs: the chosen one stands this far over the top
+	-- on screen with its tabs, the chosen one standing this far over the top,
+	-- and its foot, hanging this far under the bottom
 	frame:SetClampedToScreen(true)
-	frame:SetClampRectInsets(0, 0, RISE, 0)
+	frame:SetClampRectInsets(0, 0, RISE, -FOOT_DEPTH)
 	frame:Hide()
 	WC.Style.NoPortrait(frame)
 	-- our wells take the template's inset's place
@@ -788,6 +808,98 @@ end
 
 
 WC.Window = WC.Window or {}
+-- A button of the foot: its words struck into the band, as the close button's
+-- cross is (no plate of its own); under the mouse the window's focus glow
+-- behind them and the words lit; held down the band under them pressed in
+-- (Foot-Press), the words sunk and dimmed. b: any button (the offer's is a
+-- secure one, made before the window)
+function WC.Window.FootButton(b)
+	b:SetHeight(FOOT_DEPTH - RIM)
+	local glow = b:CreateTexture(nil, "BACKGROUND")
+	glow:SetTexture(FOOT_ART:format("Glow"))
+	glow:SetBlendMode("ADD")
+	glow:SetPoint("TOPLEFT", 0, -1)
+	glow:SetPoint("BOTTOMRIGHT", 0, 1)
+	local press = b:CreateTexture(nil, "BACKGROUND")
+	press:SetTexture(FOOT_ART:format("Press"))
+	press:SetAllPoints()
+	local words = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	b:SetFontString(words)
+	local over, held = false, false
+	local function paint()
+		glow:SetShown(over and not held)
+		press:SetShown(held)
+		words:SetTextColor(unpack(over and not held and NAME_LIT or NAME))
+		words:SetAlpha(held and 0.8 or 1)
+		words:ClearAllPoints()
+		words:SetPoint("CENTER", 0, held and -1 or 0)
+	end
+	b:HookScript("OnEnter", function() over = true paint() end)
+	b:HookScript("OnLeave", function() over, held = false, false paint() end)
+	b:HookScript("OnMouseDown", function() held = true paint() end)
+	b:HookScript("OnMouseUp", function() held = false paint() end)
+	function b:SetLabel(text)
+		self:SetText(text)
+		self:SetWidth(words:GetStringWidth() + 2 * FOOT_PAD)
+	end
+	paint()
+	return b
+end
+
+-- The foot under window holding buttons (FootButtons, right to left), or
+-- nothing: hidden. Out of combat only (the offer's button is secure).
+function WC.Window.Foot(window, buttons)
+	local foot = window.foot
+	if not foot then
+		local holder = window.NineSlice or window
+		foot = { pieces = {} }
+		for i, name in ipairs({ "Right", "Run", "Left" }) do
+			local t = WC.Style.Unsnapped(holder:CreateTexture(nil, "OVERLAY"))
+			t:SetTexture(FOOT_ART:format(name))
+			t:SetHeight(FOOT_H)
+			if i == 1 then
+				t:SetPoint("TOPRIGHT", window, "BOTTOMRIGHT", -FOOT_RIGHT + FOOT_SIDE, RIM)
+			else
+				t:SetPoint("TOPRIGHT", foot.pieces[i - 1], "TOPLEFT")
+			end
+			foot.pieces[i] = t
+		end
+		foot.pieces[1]:SetWidth(FOOT_INNER + FOOT_SIDE)
+		foot.pieces[3]:SetWidth(FOOT_SIDE + FOOT_INNER)
+		foot.dividers = {}
+		window.foot = foot
+	end
+	-- laid out again only when what it holds changes
+	local labels = {}
+	for i, b in ipairs(buttons) do labels[i] = b:GetText() or "" end
+	local held = table.concat(labels, "\n")
+	if held == foot.held then return end
+	foot.held = held
+	local x = FOOT_RIGHT + FOOT_MARGIN
+	for i, b in ipairs(buttons) do
+		b:SetFrameLevel((window.NineSlice or window):GetFrameLevel() + 2)
+		b:ClearAllPoints()
+		b:SetPoint("RIGHT", window, "BOTTOMRIGHT", -x, -(FOOT_DEPTH - RIM) / 2)
+		x = x + b:GetWidth()
+		if i < #buttons then
+			local d = foot.dividers[i]
+			if not d then
+				d = WC.Style.Unsnapped((window.NineSlice or window):CreateTexture(nil, "OVERLAY", nil, 1))
+				d:SetTexture(FOOT_ART:format("Divider"))
+				d:SetSize(FOOT_DIVIDER[1], FOOT_DIVIDER[2])
+				foot.dividers[i] = d
+			end
+			d:ClearAllPoints()
+			d:SetPoint("TOP", window, "BOTTOMRIGHT", -(x + FOOT_GAP / 2), 0.5)
+			x = x + FOOT_GAP
+		end
+	end
+	for i, d in ipairs(foot.dividers) do d:SetShown(i < #buttons) end
+	local inner = x - FOOT_RIGHT + FOOT_MARGIN
+	foot.pieces[2]:SetWidth(math.max(1, inner - 2 * FOOT_INNER))
+	for _, t in ipairs(foot.pieces) do t:SetShown(#buttons > 0) end
+end
+
 WC.Window.buildLog = buildLog
 -- the middle of the strip under the wells, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2
