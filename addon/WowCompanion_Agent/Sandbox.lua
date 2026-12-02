@@ -56,7 +56,9 @@ local function step(scan)
 	if ok and not secure then scan.tainted[name] = tostring(by) end
 	local value = rawget(_G, name)
 	scan.fields, scan.f, scan.name, scan.table = nil, 0, name, nil
-	if type(value) == "table" and ok and secure then
+	-- not _G's own entry: its fields are every global, already asked above (49,786
+	-- of 232,769, WC.Sandbox.ScanStats, 2026-12-01)
+	if type(value) == "table" and ok and secure and value ~= _G then
 		-- forbidden frames refuse to be walked; pcall keeps one from ending the scan
 		local list = {}
 		if pcall(function()
