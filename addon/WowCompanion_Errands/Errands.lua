@@ -178,7 +178,7 @@ local function holds(kind, c)
 		return ci ~= nil and (ci.quantity or 0) >= c.count
 	end
 	if kind == "scanned" then
-		local s = WC.Market and WC.Market.Latest(c.house)
+		local s = WC.Market and WC.Market.Latest(c.house, true)
 		return s ~= nil and s.taken > (c.after or 0)
 	end
 	return false

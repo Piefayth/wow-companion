@@ -309,7 +309,16 @@ function WC.Window.PageButton(w)
 	if pageButton:GetParent() ~= p then
 		pageButton:SetParent(p)
 		pageButton:ClearAllPoints()
-		pageButton:SetPoint("BOTTOMLEFT", pad.spot, "BOTTOMLEFT", -2, 0)
+	end
+	-- a page may centre it on its foot (the Loot tab's, on its foot plate)
+	if pageButton.centre ~= (pad.spotCentre or false) or pageButton:GetNumPoints() == 0 then
+		pageButton.centre = pad.spotCentre or false
+		pageButton:ClearAllPoints()
+		if pageButton.centre then
+			pageButton:SetPoint("BOTTOM", pad.spot, "BOTTOM", 0, 0)
+		else
+			pageButton:SetPoint("BOTTOMLEFT", pad.spot, "BOTTOMLEFT", -2, 0)
+		end
 	end
 	pageButton:SetFrameLevel(pad.spot:GetFrameLevel() + 5)
 	pageButton:SetLabel(WC.Mouse() and label or WowCompanion_Glyph("PAD3") .. " " .. label)

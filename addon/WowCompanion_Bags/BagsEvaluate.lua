@@ -2,18 +2,18 @@
 -- Controller: Bags as its sections when it is loaded (the junk coin recoloured by
 -- verdict).
 --
--- WC.BagsEval.Of(bag, slot) -> section key, reason (E.Verdict the same, never
--- "new"; "empty" for an empty slot). Keys, in display order:
---   new, equip, quest, use, mats, keep, auction, sell
+-- WC.BagsEval.Of(bag, slot) -> section key, reason ("empty" for an empty slot).
+-- Keys, in display order: equip, sets, quest, use, mats, keep, other, auction, sell.
+-- New things are not a section: the bags glow them for one opening.
 
 WC.Saved("WowCompanion_Bags", "WowCompanionBagsDB")
 
 WC.BagsEval = WC.BagsEval or {}
 local E = WC.BagsEval
 
-E.ORDER = { "new", "equip", "quest", "use", "mats", "keep", "auction", "sell" }
-E.TITLE = { new = "New", equip = "Upgrades", quest = "Quest", use = "Consumables",
-	mats = "Profession goods", keep = "Keep", auction = "Auction", sell = "Sell" }
+E.ORDER = { "equip", "sets", "quest", "use", "mats", "keep", "other", "auction", "sell" }
+E.TITLE = { equip = "Upgrades", sets = "Gear sets", quest = "Quest", use = "Consumables",
+	mats = "Profession goods", keep = "Keep", other = "Uncategorized", auction = "Auction", sell = "Sell" }
 -- the junk coin's colour per verdict (only these three show it)
 E.COIN = { sell = { 1, 0.82, 0 }, auction = { 0.35, 0.65, 1 }, equip = { 0.2, 1, 0.2 } }
 
@@ -172,7 +172,10 @@ function verdict(bag, slot)
 	local id = info.itemID
 	if E.KEEP[id] then return "keep", "a tool or your hearthstone" end
 	local mark = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[id]
-	if mark then return mark, "your choice" end
+	if mark then return mark, "marked by you" end
+	-- in a set of Blizzard's Equipment Manager (the character sheet's tab)
+	local inSet, sets = C_Container.GetContainerItemEquipmentSetInfo(bag, slot)
+	if inSet then return "sets", sets end
 	if E.ForQuest(bag, slot, info) then return "quest", "for a quest in your log" end
 	if info.quality == 0 then return "sell", "junk" end
 	local _, _, _, loc, _, class = C_Item.GetItemInfoInstant(id)
@@ -182,6 +185,10 @@ function verdict(bag, slot)
 		if n and n <= smallestBag() then return "sell", "no bigger than the bags you wear" end
 		return "keep", "a spare bag"
 	end
+	-- a quest item that is also gear (the Torch of Retribution, a two-hander) is
+	-- the quest's, like the game's Quest type below: never weighed as gear or sold
+	local q = C_Container.GetContainerItemQuestInfo(bag, slot)
+	if q and q.isQuestItem then return "quest", "a quest item" end
 	if class == 2 or class == 4 then
 		local v, why = gearVerdict(bag, slot, info, loc)
 		if v == "equip" then return v, why end
@@ -191,17 +198,13 @@ function verdict(bag, slot)
 	end
 	if worthAuction(info) then return "auction", "sells better at auction" end
 	-- the game's own Quest type: kept for a quest not in the log yet (the Lost Pages)
-	if class == 12 then return "quest" end
-	if class == 0 then return "use" end
-	if class == 7 or class == 9 then return "mats" end
-	return "keep"
+	if class == 12 then return "quest", "a quest item" end
+	if class == 0 then return "use", "usable" end
+	if class == 7 or class == 9 then return "mats", "a profession good" end
+	return "other", "nothing sorts it"
 end
 
--- the section it shows in: new things first, until seen
-function E.Of(bag, slot)
-	if C_NewItems and C_NewItems.IsNewItem and C_NewItems.IsNewItem(bag, slot) then return "new" end
-	return E.Verdict(bag, slot)
-end
+E.Of = E.Verdict
 
 -- a bag item's slot count, from its tooltip ("10 Slot Bag")
 function E.SlotsOf(bag, slot)
@@ -217,7 +220,49 @@ function E.SlotsOf(bag, slot)
 	return n
 end
 
+-- in Simple Controller: Bags' window, when it is loaded: our verdicts as its sections,
+-- and the reason on an item's tooltip there
 if SimpleControllerBags then
+	-- the reason on the item's tooltip in our bags: which section, and why (2026-11-30: the
+	-- player could not tell why items were in Keep)
+	TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)
+		if tooltip ~= GameTooltip then return end
+		local owner = tooltip:GetOwner()
+		local bagsFrame = SimpleControllerBags.frame
+		if not (owner and bagsFrame and owner.GetBagID and owner:GetParent() and owner:IsVisible()) then return end
+		local ok, bag, slot = pcall(function() return owner:GetBagID(), owner:GetID() end)
+		if not ok or not bag or not slot then return end
+		local v, why = E.Verdict(bag, slot)
+		if not v or v == "empty" then return end
+		local title = E.TITLE[v] or v
+		if type(why) ~= "string" then why = nil end
+		tooltip:AddLine(why and (title .. ": " .. why) or title, 0.75, 0.68, 0.5, true)
+		tooltip:Show()
+	end)
+
+	-- Keep / Unmark Keep in the item menu (the player, 2026-12-02): their mark by item ID,
+	-- every stack of it. Open, the bags keep each item in its cell (the cursor is on it,
+	-- Look.lua), so it moves to Keep at the next opening; the coin and tooltip change now
+	if SimpleControllerBags.MenuEntry then
+		local function mark(bag, slot)
+			local id = C_Container.GetContainerItemID(bag, slot)
+			return id, id and WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[id]
+		end
+		SimpleControllerBags.MenuEntry{
+			label = function(bag, slot) return select(2, mark(bag, slot)) == "keep" and "Unmark Keep" or "Keep" end,
+			when = function(bag, slot)
+				local id = mark(bag, slot)
+				return id and not E.KEEP[id]
+			end,
+			run = function(bag, slot)
+				local id, was = mark(bag, slot)
+				if not id then return end
+				E.Mark(id, was ~= "keep" and "keep" or nil)
+				local f = SimpleControllerBags.frame
+				if f and f.ready and f:IsShown() then f:Paint() end
+			end }
+	end
+
 	SimpleControllerBags.Sections{
 		order = E.ORDER,
 		title = E.TITLE,

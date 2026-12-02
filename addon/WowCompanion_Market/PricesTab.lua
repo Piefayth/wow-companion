@@ -1,6 +1,7 @@
 -- The Prices tab in the Companion window (with the Agent loaded): an item's price
 -- history and what to do about it, from the replicate scans of the player's
--- faction's house ("home") and the neutral one (Market.lua).
+-- faction's house ("home") and the neutral one (Market.lua), and Blizzard's
+-- hourly snapshots of both, newer than any scan unless one was just taken.
 -- First, what is moving at home: the last DAY against the days before it,
 -- each a test (Stats.lua) on sales, where a sale is a price a scan saw units
 -- leave at (one buyer taking twenty is one sale, not twenty):
@@ -350,7 +351,7 @@ local function check()
 				prev = #scans > 1 and scans[#scans - 1] or nil }
 		end
 		local seen = {}
-		local hist = WowCompanionMarketDB.history and WowCompanionMarketDB.history[h.house]
+		local hist = WC.Market.History(h.house)
 		for _, from in ipairs({ h.items, span and hist and hist.items or {} }) do
 			for id in pairs(from) do
 				if not seen[id] then seen[id] = true todo[#todo + 1] = id end

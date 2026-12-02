@@ -10,8 +10,10 @@ local D = WC.LootData
 local M = WC.Module("LootTab")
 local LIST, HEAD = 250, 30
 local COIN_ICON, NO_ICON = 133784, 134400
-local TOP_ROOM, SECTION_ROOM, FOOT, MAX_ROW, MIN_ROW = 66, 30, 34, 24, 16
-local COUNT_W, WORTH_W = 66, 96
+local FOOT, ROW_H = 34, 26 -- every row the same height on every page; what does not fit is "and N more"
+-- (the player, 2026-12-02: rows squeezed to fit a long page read cramped beside a short one's)
+local SECTION_GAP = 14 -- every section plate after the first stands this much taller
+local COUNT_W, WORTH_W = 136, 96 -- the count holds "100%  (12 of 471)" (2026-12-02)
 local PIN_LAYER = "loot"
 local OWN, DATABASE = { 1, 0.82, 0 }, { 0.45, 0.7, 1 }
 local page, list, content, detail, rows
@@ -36,10 +38,27 @@ local function itemRow(id, count, worth)
 		name = itemName(id), count = count, worth = worth }
 end
 
+-- each drop's chance on the corpses seen (the player, 2026-12-02), most likely first
+local function pct(x)
+	if x >= 0.1 then return ("%.0f%%"):format(100 * x) end
+	return ("%.1f%%"):format(100 * x)
+end
 local function dropRows(drops, of)
+	local sorted = {}
+	for i, d in ipairs(drops) do sorted[i] = d end
+	local function chance(d) return d.n / math.max(1, d.of or of) end
+	table.sort(sorted, function(a, b)
+		local ca, cb = chance(a), chance(b)
+		if ca ~= cb then return ca > cb end
+		if a.worth ~= b.worth then return a.worth > b.worth end
+		return a.id < b.id
+	end)
 	local out = {}
-	for _, d in ipairs(drops) do
-		out[#out + 1] = itemRow(d.id, ("%d of %d"):format(d.n, d.of or of), D.Money(d.worth))
+	for _, d in ipairs(sorted) do
+		-- worth: what one drop is worth (its average stack), not its share of a kill
+		-- (the player, 2026-12-02: the share read as the item's price)
+		local each = d.n > 0 and d.worth * (d.of or of) / d.n or 0
+		out[#out + 1] = itemRow(d.id, ("%s  (%d of %d)"):format(pct(chance(d)), d.n, d.of or of), D.Money(each))
 	end
 	return out
 end
@@ -84,15 +103,17 @@ local function mobNode(e, key)
 					out[1] = { texture = COIN_ICON, name = "Coin", count = "", worth = D.Money(s.coin) }
 				end
 				for _, r in ipairs(dropRows(s.drops, s.times)) do out[#out + 1] = r end
-				sections[#sections + 1] = { label = s.apart and (s.label .. S.GREY .. "  not in the total|r") or s.label,
-					right = D.Money(s.worth), rows = out }
+				-- the corpses alone are the whole total: no heading repeating it (the player, 2026-12-02)
+				local alone = #e.sections == 1
+				sections[#sections + 1] = { label = not alone and (s.apart and "For quests" or s.label) or nil,
+					right = not alone and (s.apart and S.GREY .. D.Money(s.worth) .. "|r" or D.Money(s.worth)) or nil, rows = out }
 			end
 			local where = {}
 			for map, kills in pairs(e.m.m or {}) do
 				where[#where + 1] = { name = D.ZoneName(map), count = kills .. " kills", worth = "", sort = kills }
 			end
 			table.sort(where, function(a, b) return a.sort > b.sort end)
-			if #where > 0 then sections[#sections + 1] = { label = "Where you killed them", right = "", rows = where } end
+			if #where > 0 then sections[#sections + 1] = { label = "Killed in", right = "", rows = where } end
 			local sub = ("a kill, %d corpses"):format(e.corpses)
 			if e.last then sub = sub .. ", last killed " .. D.Day(e.last) end
 			return { title = e.name, big = D.Money(e.worth), sub = sub, sections = sections }
@@ -332,18 +353,32 @@ local function flatten(nodes, depth, out)
 	return out
 end
 
+-- The details: Bands and plates (the player's pick, 2026-12-02, docs/looks.md).
+-- The head on a plate of the dark stone, the name over the grey line at the
+-- left and the total at the right; each section's name on a narrow plate; the
+-- rows between, the dark stone every other row (light under a plate), carried
+-- on, empty, to the foot plate with the page's button centred on it; a medium
+-- vine along every plate's edge. The stone bleeds to the well: from the seam
+-- (x -12) to its floor (x w + 9), y 7 to -(h + 7).
+-- Between sections the heading plate stands taller above its label, so a gap
+-- is the plate's own stone (the window's grey rock there read as empty space,
+-- the player, 2026-12-02) and never a taller row; the dark bands are lighter
+-- than the plates ("a coherent background").
+local HEAD_H, PLATE_H, PLATE_SHADE, BAND_SHADE = 56, 24, 0.62, 0.8
+
 -- the ledger's parts, reused at each draw
-local texts, icons, vines = {}, {}, {}
-local nText, nIcon, nVine = 0, 0, 0
+local texts, icons, vines, stones = {}, {}, {}, {}
+local nText, nIcon, nVine, nStone = 0, 0, 0, 0
 
 local function begin()
-	nText, nIcon, nVine = 0, 0, 0
+	nText, nIcon, nVine, nStone = 0, 0, 0, 0
 	for _, t in ipairs(texts) do t:Hide() end
 	for _, i in ipairs(icons) do i:Hide() end
 	for _, v in ipairs(vines) do v:Hide() end
+	for _, t in ipairs(stones) do t:Hide() end
 end
 
-local function text(x, y, value, object, width, justify)
+local function text(x, y, value, object, width, justify, colour)
 	nText = nText + 1
 	local t = texts[nText]
 	if not t then
@@ -352,7 +387,7 @@ local function text(x, y, value, object, width, justify)
 		texts[nText] = t
 	end
 	t:SetFontObject(object)
-	t:SetTextColor(1, 1, 1)
+	t:SetTextColor(unpack(colour or { 1, 1, 1 }))
 	t:SetJustifyH(justify or "LEFT")
 	t:ClearAllPoints()
 	t:SetPoint("TOPLEFT", x, y)
@@ -362,7 +397,7 @@ local function text(x, y, value, object, width, justify)
 	return t
 end
 
-local function icon(y, size, texture, quality)
+local function icon(x, y, size, texture, quality)
 	nIcon = nIcon + 1
 	local i = icons[nIcon]
 	if not i then
@@ -376,7 +411,7 @@ local function icon(y, size, texture, quality)
 		icons[nIcon] = i
 	end
 	i:ClearAllPoints()
-	i:SetPoint("TOPLEFT", 0, y)
+	i:SetPoint("TOPLEFT", x, y)
 	i:SetSize(size, size)
 	i.tex:SetTexture(texture)
 	local colour = quality and ITEM_QUALITY_COLORS[quality]
@@ -385,62 +420,112 @@ local function icon(y, size, texture, quality)
 	i:Show()
 end
 
-local function vine(y)
+-- a medium vine across the details along y (its line's centre), capped at the right
+local function vine(y, w)
 	nVine = nVine + 1
 	local v = vines[nVine]
 	if not v then
 		v = WC.ChildFrame("Frame", detail, true)
 		v:SetHeight(16)
-		S.VineLine(v, "", false, true, true)
+		S.VineLine(v, "", false, false, true)
 		vines[nVine] = v
 	end
 	v:ClearAllPoints()
-	v:SetPoint("TOPLEFT", 0, y)
-	v:SetPoint("TOPRIGHT", 0, y)
+	v:SetPoint("TOPLEFT", -10, y + 8)
+	v:SetWidth(w + 17)
 	v:Show()
 end
 
-local function ledgerRow(y, w, h, r)
-	local size = math.max(12, h - 2)
-	local mid = y - math.floor((h - 12) / 2)
-	local x = 0
-	if r.texture then
-		icon(y - 1, size, r.texture, r.quality)
-		x = size + 6
+-- the dark stone from y1 down to y2, the details' full bleed across
+local function stone(y1, y2, w, shade)
+	nStone = nStone + 1
+	local t = stones[nStone]
+	if not t then
+		t = detail:CreateTexture(nil, "BACKGROUND")
+		stones[nStone] = t
 	end
-	text(x, mid, r.name, "GameFontHighlightSmall", w - x - COUNT_W - WORTH_W)
-	text(w - COUNT_W - WORTH_W, mid, S.GREY .. (r.count or "") .. "|r", "GameFontHighlightSmall", COUNT_W, "RIGHT")
-	text(w - WORTH_W, mid, r.worth or "", "GameFontHighlightSmall", WORTH_W, "RIGHT")
+	S.Stone(t, "you", shade or PLATE_SHADE)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", -14, y1)
+	t:SetPoint("BOTTOMRIGHT", detail, "TOPLEFT", w + 9, y2)
+	t:Show()
+end
+
+-- a plate: the dark stone with a vine on each edge inside the details
+local function plate(y1, y2, w, bottom)
+	stone(y1, y2, w)
+	if y1 < 0 then vine(y1, w) end
+	if y2 > bottom then vine(y2, w) end
+end
+
+local function ledgerRow(y, w, h, r)
+	local x0, x1 = 2, w - 2
+	local mid = y - math.floor((h - 12) / 2)
+	local x = x0
+	if r.texture then
+		local size = math.max(12, h - 4)
+		icon(x0, y - math.floor((h - size) / 2), size, r.texture, r.quality)
+		x = x0 + size + 6
+	end
+	text(x, mid, r.name, "GameFontHighlightSmall", x1 - x - COUNT_W - WORTH_W)
+	text(x1 - COUNT_W - WORTH_W, mid, S.GREY .. (r.count or "") .. "|r", "GameFontHighlightSmall", COUNT_W, "RIGHT")
+	text(x1 - WORTH_W, mid, r.worth or "", "GameFontHighlightSmall", WORTH_W, "RIGHT")
 end
 
 local function drawDoc(doc)
-	local w, h = detail:GetWidth(), detail:GetHeight() - FOOT
-	text(0, -2, doc.title, "GameFontNormalLarge", w):SetTextColor(unpack(S.NAME_LIT))
-	if doc.big then text(0, -26, doc.big, "GameFontNormalHuge", w * 0.5) end
-	text(doc.big and w * 0.5 or 0, -34, S.GREY .. (doc.sub or "") .. "|r", "GameFontHighlightSmall",
-		doc.big and w * 0.5 or w, doc.big and "RIGHT" or "LEFT")
+	local w, h = detail:GetWidth(), detail:GetHeight()
+	local top, bottom = 7, -(h + 7)
+	-- the head: the name over the grey line as one block centred on the plate,
+	-- the total centred on the block
+	plate(top, -HEAD_H, w, bottom)
+	local cy = math.floor((top - HEAD_H) / 2)
+	text(2, cy + 16, doc.title, "GameFontNormalLarge", w * 0.62, "LEFT", S.NAME_LIT)
+	if doc.sub then text(2, cy - 6, S.GREY .. doc.sub .. "|r", "GameFontHighlightSmall", w * 0.62) end
+	if doc.big then text(w * 0.4, cy + 10, doc.big, "GameFontNormalHuge", w * 0.6 - 2, "RIGHT") end
+	local footTop = -(h - FOOT - 10)
 	local sections = doc.sections or {}
 	local lines = 0
-	for _, s in ipairs(sections) do lines = lines + #s.rows end
-	local room = h - TOP_ROOM - #sections * SECTION_ROOM
-	local rowH = math.max(MIN_ROW, math.min(MAX_ROW, math.floor(room / math.max(1, lines))))
-	local y, drawn = -TOP_ROOM, 0
 	for _, s in ipairs(sections) do
-		if y - SECTION_ROOM < -h then break end
-		text(0, y, s.label, "GameFontNormal", w - WORTH_W)
-		text(w - WORTH_W, y, s.right or "", "GameFontNormal", WORTH_W, "RIGHT")
-		vine(y - 12)
-		y = y - SECTION_ROOM
+		lines = lines + #s.rows
+	end
+	local rowH = ROW_H
+	local y, drawn, n = -HEAD_H, 0, 0
+	local function band()
+		n = n + 1
+		if n % 2 == 0 then stone(y, y - rowH, w, BAND_SHADE) end
+	end
+	for i, s in ipairs(sections) do
+		if s.label then
+			-- after the first, the plate stands SECTION_GAP taller above its label
+			local gap = (i > 1 or y < -HEAD_H) and SECTION_GAP or 0
+			if y - gap - PLATE_H - rowH < footTop then break end
+			plate(y, y - gap - PLATE_H, w, bottom)
+			y = y - gap
+			text(2, y - 6, s.label, "GameFontNormal", w - WORTH_W, "LEFT", S.HEAD)
+			text(w - WORTH_W, y - 6, s.right or "", "GameFontNormal", WORTH_W - 2, "RIGHT", S.HEAD)
+			y = y - PLATE_H
+			n = 0
+		end
 		for _, r in ipairs(s.rows) do
-			if y - 2 * rowH < -h and drawn + 1 < lines then
-				text(0, y - 2, ("%sand %d more|r"):format(S.GREY, lines - drawn), "GameFontHighlightSmall", w)
-				return
+			if y - 2 * rowH < footTop and drawn + 1 < lines then
+				band()
+				text(2, y - math.floor((rowH - 12) / 2), ("%sand %d more|r"):format(S.GREY, lines - drawn), "GameFontHighlightSmall", w)
+				y = y - rowH
+				drawn = lines
+				break
 			end
+			band()
 			ledgerRow(y, w, rowH, r)
 			y = y - rowH
 			drawn = drawn + 1
 		end
+		if drawn >= lines then break end
 	end
+	while y - rowH >= footTop do
+		band()
+		y = y - rowH
+	end
+	plate(footTop, bottom, w, bottom)
 end
 
 -- on the cursor only the lit row and the ledger change
@@ -578,6 +663,7 @@ WC.Companion.AddTab("Loot", function(p)
 	p.pad = {
 		step = function(dir) setView(view + dir) end,
 		spot = detail,
+		spotCentre = true, -- the button centred on the foot plate
 		square = function() if mapWord and mapAct then mapAct() end end,
 		squareLabel = function() return mapWord end,
 		first = function() return chosenRow end,
