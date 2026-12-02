@@ -177,7 +177,7 @@ local function linkMenu(b)
 	local list = { { "Link in chat", function()
 		local link = chatLink(b)
 		if link then WC.Chat.Line(link)
-		else WC.Companion.remember("error", "The game has no link for that yet; try again in a moment.") end
+		else WC.Problem("The game has no link for that yet; try again in a moment.") end
 	end } }
 	if b.kind == "item" then
 		list[2] = { "Open in the item viewer", function() WowCompanion_ShowItem(b.link) end }
@@ -201,7 +201,7 @@ local function linksInView(scroll)
 end
 local function linkButton(t)
 	return take(t.pool.link, function()
-		local b = WC.ChildFrame("Button", t.content)
+		local b = WC.ChildFrame("Button", t.content, true) -- ignored by the cursor (below)
 		linkButtons[#linkButtons + 1] = b
 		b:SetScript("OnEnter", function(self)
 			if not self.link then return end
@@ -496,7 +496,7 @@ function Transcript:Markdown(line, r, g, b)
 	if line:match("^%s*%-%-%-+%s*$") or line:match("^%s*%*%*%*+%s*$") or line:match("^%s*___+%s*$") then
 		local row = self:Row(BODY_FONT, "", 0, PARA_GAP)
 		row.rule = take(self.pool.rule, function()
-			local f = WC.ChildFrame("Frame", self.content)
+			local f = WC.ChildFrame("Frame", self.content, true)
 			f:SetHeight(16)
 			WC.Style.VineLine(f, "", false, true, true)
 			return f
@@ -532,7 +532,7 @@ function Transcript:Markdown(line, r, g, b)
 		row.quote = true
 		if not self.quoting then
 			row.quoteBar = take(self.pool.quote, function()
-				local f = WC.ChildFrame("Frame", self.content)
+				local f = WC.ChildFrame("Frame", self.content, true)
 				f:SetWidth(16)
 				WC.Style.VineLine(f, "Thin", true)
 				return f
@@ -587,7 +587,7 @@ function Transcript:Add(who, text, continued, at, job)
 	if voice then
 		self:Markdown(text, voice[3], voice[4], voice[5])
 	else
-		-- what a step did, a probe found, or an error: small notes under the reply
+		-- what a step did ("game") or a PC error about the request ("error"): small notes under the reply
 		local row = self:Row(NOTE_FONT, inline(text), 14, continued and 1 or 5,
 			who == "error" and 1 or 0.72, who == "error" and 0.47 or 0.74, who == "error" and 0.47 or 0.78)
 		row.marker = fontString(self, NOTE_FONT)

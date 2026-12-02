@@ -2,8 +2,6 @@
 -- steps go into Blizzard's chat box, and only there (WC.Chat; the messages
 -- `chat` and `send`). Whispers are addressed by the name the player knows.
 
-local function toast(...) return WC.Board.toast(...) end
-local function problem(text) toast("|cffff7777" .. text .. "|r", 1, 0.6, 0.6, 10) end
 if SimpleControllerKeyboard then
 	-- Whispers by the name the player knows someone by, with Simple Controller:
 	-- Keyboard loaded. "whisper Mira, on my way" arrives as "/w Mira, on my way"; this
@@ -169,7 +167,7 @@ local function chatLine(line, words)
 	if rest and WowCompanion_ResolveWhisper then
 		local target, message = WowCompanion_ResolveWhisper(rest)
 		if not target then
-			problem("Whisper not written: " .. message .. ".")
+			WC.Problem("Whisper not written: " .. message .. ".")
 			return "refused: " .. message
 		end
 		line = "/w " .. target .. " " .. message
@@ -239,7 +237,7 @@ do
 	local undeliverable = CreateFrame("Frame")
 	undeliverable:RegisterEvent("BN_CHAT_WHISPER_UNDELIVERABLE")
 	undeliverable:SetScript("OnEvent", function()
-		toast("|cffff7777Battle.net could not deliver that whisper|r: they are offline, or appearing offline", 1, 0.6, 0.6, 10)
+		WC.Problem("Battle.net could not deliver that whisper: they are offline, or appearing offline")
 	end)
 end
 

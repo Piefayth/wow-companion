@@ -162,11 +162,12 @@ end
 -- units), so the game samples every piece of a line alike. A stretched middle
 -- was sampled finer than its ends (the long axis barely minified), and each
 -- joint showed as a step in the line's shading (the player, 2026-11-12). An
--- empty frame on the texture follows its size.
+-- empty frame on the texture follows its size (WC.ChildFrame: a vine is drawn
+-- with the Companion window's lines, in fights too).
 function Style.Run(owner, path, vertical, units, layer)
 	local t = Style.Unsnapped(owner:CreateTexture(nil, layer or "ARTWORK"))
 	if vertical then t:SetTexture(path, "CLAMP", "REPEAT") else t:SetTexture(path, "REPEAT", "CLAMP") end
-	local size = CreateFrame("Frame", nil, owner)
+	local size = WC.ChildFrame("Frame", owner, true)
 	size:SetAllPoints(t)
 	size:SetScript("OnSizeChanged", function(_, w, h)
 		local n = (vertical and h or w) / units
@@ -780,7 +781,7 @@ local BUTTON_FONT_OFF = controlFont("WowCompanionButtonFontOff", Style.DIM)
 local BUTTON_VERSION = 1 -- make_button_art.py's VERSION
 local BUTTON_SLICES = { { 0, 28 }, { 28, 132 }, { 132, 160 } }
 function Style.Button(parent, name, template)
-	local b = CreateFrame("Button", name, parent, template)
+	local b = WC.ChildFrame("Button", parent, false, name, template)
 	b:SetSize(128, 28)
 	local parts = {}
 	for i, cut in ipairs(BUTTON_SLICES) do

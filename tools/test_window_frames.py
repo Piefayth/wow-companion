@@ -1,0 +1,143 @@
+"""No frame of the Companion window's content is made with a parent once the
+window is built (python -I tools/test_window_frames.py; needs `pip install lupa`).
+
+CreateFrame given a parent runs SmartNavigation's hook (SmartNavigation.lua,
+SetupFrameHooks), which re-reads the window holding the parent; in a fight
+that re-read is refused, "Interface action failed" for each frame. A reply
+drawn in the Companion window mid-fight did it nine at a time (2026-12-01,
+Style.Run's frame under a turn's divider). So every frame made while drawing
+goes through WC.ChildFrame (Engine.lua), which makes it with no parent.
+
+This loads the real Style.lua, ScrollBar.lua and Transcript.lua (and
+WC.ChildFrame cut from Engine.lua) under LuaJIT, on a stand-in of the game's
+frames whose CreateFrame fails when given a parent while drawing; builds the
+transcript, then draws every kind of line the transcript knows (headings,
+bullets, links, quotes, dividers, code, pictures, notes, the work entry), a
+clear and a replay, the pending lines' turn backing, a list's rows, a vine
+and a button. A positive control first proves the stand-in does fail.
+"""
+import os
+import re
+import sys
+
+from lupa import luajit21
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+CORE = os.path.join(ROOT, "addon", "WowCompanion")
+AGENT = os.path.join(ROOT, "addon", "WowCompanion_Agent")
+
+GAME = r"""
+DRAWING, MADE = false, 0
+local Region = {}
+local function region(parent)
+	return setmetatable({ parent = parent, w = 400, h = 300, text = "" }, Region)
+end
+local methods = {
+	GetWidth = function(s) return s.w end, GetHeight = function(s) return s.h end,
+	SetWidth = function(s, w) s.w = w end, SetHeight = function(s, h) s.h = h end,
+	SetSize = function(s, w, h) s.w, s.h = w, h end,
+	GetFrameLevel = function() return 1 end, GetEffectiveScale = function() return 1 end,
+	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
+	GetStringHeight = function() return 12 end, GetStringWidth = function() return 50 end,
+	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
+	GetText = function(s) return s.text end, SetText = function(s, t) s.text = t end,
+	GetTextColor = function() return 1, 1, 1 end,
+	GetTop = function() return 100 end, GetBottom = function() return 0 end,
+	IsVisible = function() return true end, IsShown = function() return true end,
+	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
+	CreateTexture = function(s) return region(s) end, CreateFontString = function(s) return region(s) end,
+	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
+	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
+	IsEnabled = function() return true end,
+}
+Region.__index = function(_, k) return methods[k] or function() end end
+function CreateFrame(kind, name, parent, template)
+	if parent ~= nil and DRAWING then
+		error("a " .. kind .. " made with a parent while drawing:\n" .. debug.traceback(), 2)
+	end
+	if DRAWING then MADE = MADE + 1 end
+	local f = region(parent)
+	if name then _G[name] = f end
+	return f
+end
+function CreateFont(name) local f = region() _G[name] = f return f end
+for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormal", "GameFontNormalSmall",
+	"GameFontNormalLarge", "ChatFontNormal", "GameFontDisableSmall", "GameFontHighlightMed2" }) do
+	_G[font] = region()
+end
+GameTooltip = region()
+C_Spell = { GetSpellTexture = function() return 136096 end }
+C_Item = { GetItemIconByID = function() return 135349 end, GetItemQualityByID = function() return 4 end,
+	GetItemQualityColor = function() return 0.64, 0.21, 0.93 end }
+C_Timer = { After = function() end }
+date, time = os.date, os.time
+GetPhysicalScreenSize = function() return 3840, 2160 end
+IsShiftKeyDown = function() return false end
+CreateColor = function() return {} end
+hooksecurefunc = function() end
+WC = {
+	Module = function() return { On = function() end } end,
+	HasAtlas = function() end, Mouse = function() return false end,
+	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
+	Companion = { LOG_KEEP = 300 },
+}
+"""
+
+DRAW = r"""
+local window = CreateFrame("Frame", "WowCompanionLog")
+local t = WC.Transcript.newTranscript(window)
+local list = WC.Style.List(t.content, function() end)
+DRAWING = true
+
+-- the control: the stand-in refuses a parented frame while drawing
+assert(not pcall(CreateFrame, "Frame", nil, window), "the stand-in let a parented frame through")
+
+local reply = {
+	"# A heading", "## A smaller one", "Some **bold**, `code` and ![x](icon:spell:8921) inline.",
+	"", "- a bullet with [Moonfire](spell:8921) and [Thunderfury](item:19019)",
+	"  - nested, [a quest](quest:123)", "1. numbered", "> a quote", "> with [Moonfire](spell:8921)",
+	">", "---", "```", "code | line", "```", "![shot](shot:name:200x100)", "plain words",
+}
+local function conversation()
+	t:Add("you", "show me [Moonfire](spell:8921)", false, nil, 7)
+	local live = t:AddLive("Claude", "reading")
+	t:EndLive(live, "done", true)
+	for i, line in ipairs(reply) do t:Add("claude", line, i > 1) end
+	t:Add("game", "slot 5 now spell Moonfire (was nothing)")
+	t:Add("error", "nothing heard")
+	t:EndLive(t:AddLive("Claude", "working"), "cancelled", false)
+end
+conversation()
+t:Clear()
+t:Hold(true)
+conversation()
+conversation()
+t:Hold(false)
+t:Layout()
+WC.Transcript.turnBand(t.content, "you")
+for i = 1, 3 do list:Row(i):SetLines("name " .. i, "detail") end
+list:Lay(3, 0, 2)
+WC.Style.VineLine(WC.ChildFrame("Frame", t.content, true), "Thick", true, true, true)
+WC.Style.Button(t.content):SetLabel("Cancel newest")
+return MADE
+"""
+
+
+def main():
+    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(GAME)
+    engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
+    child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
+    if not child:
+        sys.exit("WC.ChildFrame not found in Engine.lua")
+    lua.execute(child.group(0))
+    for path in (os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"),
+                 os.path.join(AGENT, "Transcript.lua")):
+        lua.execute(open(path, encoding="utf-8").read())
+    made = lua.execute(DRAW)
+    print(f"window frames: {made} made while drawing, none with a parent")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

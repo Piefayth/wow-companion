@@ -87,5 +87,5 @@ function WCOpenTradeLink(n)
   if not t then return WC.Say('no profession link caught yet: ask them to link it again') end
   WC.Say(('opening %s from %s (%s)'):format(t.label, t.from, t.where))
   local ok, err = pcall(SetItemRef, t.data, t.link, 'LeftButton', ChatFrame1)
-  if not ok then WC.Say('could not open it: ' .. tostring(err)) end
+  if not ok then WC.Problem('could not open that link: ' .. tostring(err)) end
 end

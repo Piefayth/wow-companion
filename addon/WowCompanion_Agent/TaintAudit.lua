@@ -172,7 +172,6 @@ function WowCompanion_TaintAudit.OnBlocked()
 				#agent > 0 and table.concat(agent, "; ") or "none",
 				#runs > 0 and table.concat(runs, "; ") or "none")
 			WowCompanionAgentDB.blockedAudit = text
-			WC.Companion.remember("probe", text, nil, "")
 		end)
 	end)
 end

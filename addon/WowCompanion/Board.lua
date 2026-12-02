@@ -1,9 +1,11 @@
--- The board (Core): a notice, and rows of what is going on, at the top left.
+-- The board (Core): a notice, and rows of what is going on, at the top left;
+-- and the problems, in chat.
 --   WC.Board.toast(text, r, g, b, hold)     a notice; nil text hides it
 --   WC.Board.toastBoard(rows, hint)         rows { { label, state, detail, r, g, b } };
 --                                           nil hides them
 --   WC.Board.Post(slot, text, opts)         a line for the player: the agents' rows
 --                                           when WowCompanion_Agent set a poster, else a notice
+--   WC.Problem(text)                        a problem: a line in chat, the Problems list
 
 
 -- A one-line notice at the top of the screen, instead of opening the window:
@@ -223,9 +225,34 @@ end
 WC.Board = WC.Board or {}
 WC.Board.toast = toast
 WC.Board.toastBoard = toastBoard
--- A notice from one of our addons, on the toast. Never print(): it writes
--- Blizzard's chat frame (its fading-line fields) from our code, tainting it.
+-- A notice that must be on screen (an offer, an errand done, the answer to a
+-- press), on the toast. A problem is WC.Problem's.
 function WC.Say(text) toast(text, 0.9, 0.9, 0.9, 8) end
+
+-- A problem the player should know of (a step that failed, a link not made):
+-- one line in the game's chat frame, where players look for an addon's
+-- errors, once per text a session, and kept newest first in the Problems list
+-- (WC.Problems(), the Status tab), so a line scrolled past is not lost. The
+-- one place our code writes Blizzard's chat frame (docs/game-code-rules.md:
+-- an addon's line there is what opening chat in a fight then runs as).
+local PROBLEMS_KEPT = 30
+local told = {}
+function WC.Problem(text)
+	text = tostring(text)
+	local list = WC.Problems()
+	for i, p in ipairs(list) do
+		if p.text == text then table.remove(list, i) break end
+	end
+	table.insert(list, 1, { at = time(), text = text })
+	while #list > PROBLEMS_KEPT do table.remove(list) end
+	if told[text] then return end
+	told[text] = true
+	DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Companion|r: " .. text, 1, 0.47, 0.47)
+end
+-- { { at, text } }, newest first, kept through reloads
+function WC.Problems()
+	return WC.Settings("Problems", { list = {} }).list
+end
 -- poster(slot, text, opts): set by WowCompanion_Agent (its conversation rows)
 function WC.Board.Post(slot, text, opts)
 	if WC.Board.poster then return WC.Board.poster(slot, text, opts) end

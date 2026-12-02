@@ -28,7 +28,7 @@ WC.ScrollBar.ROOM = WIDTH + 6
 -- Joint lies over the border; it scrolls with the turns, so dividers meet the
 -- border at every scroll position.
 function WC.ScrollBar.Divider(content)
-	local rule = WC.ChildFrame("Frame", content)
+	local rule = WC.ChildFrame("Frame", content, true)
 	rule:SetHeight(16)
 	rule:SetFrameLevel(content:GetFrameLevel() + 2)
 	local left = WC.Style.Unsnapped(rule:CreateTexture(nil, "ARTWORK"))

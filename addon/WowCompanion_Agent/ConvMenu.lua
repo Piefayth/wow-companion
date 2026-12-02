@@ -131,8 +131,9 @@ plainButton("WCConvMenuBack", close)
 -- closes. Taken by the mouse only with the keyboard and mouse: the pointer the
 -- controller hides would choose the row it rests on.
 menu.hits = {}
+-- made as a list first needs it, in a fight too: WC.ChildFrame
 local function hit(i)
-	local b = CreateFrame("Button", nil, menu)
+	local b = WC.ChildFrame("Button", menu, true)
 	menu.hits[i] = b
 	b:SetAllPoints(menu.rows[i])
 	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")

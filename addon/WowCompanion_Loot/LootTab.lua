@@ -366,7 +366,7 @@ local function icon(y, size, texture, quality)
 	nIcon = nIcon + 1
 	local i = icons[nIcon]
 	if not i then
-		i = CreateFrame("Frame", nil, detail)
+		i = WC.ChildFrame("Frame", detail, true)
 		i.tex = i:CreateTexture(nil, "ARTWORK")
 		i.tex:SetAllPoints()
 		i.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
@@ -389,7 +389,7 @@ local function vine(y)
 	nVine = nVine + 1
 	local v = vines[nVine]
 	if not v then
-		v = CreateFrame("Frame", nil, detail)
+		v = WC.ChildFrame("Frame", detail, true)
 		v:SetHeight(16)
 		S.VineLine(v, "", false, true, true)
 		vines[nVine] = v

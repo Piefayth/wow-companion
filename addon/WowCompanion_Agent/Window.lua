@@ -127,7 +127,7 @@ local function buildTabs(frame, messages)
 		text = "Empty the chat of the conversation in view. The agent remembers it all, and the other conversations' chats stay.",
 		onClick = function() WC.Companion.clear() end })
 
-	-- Status: what is running, read fresh while the tab is looked at. Laid out
+	-- Status: what is running, and the problems, read fresh while the tab is looked at. Laid out
 	-- as the Settings page is (WC.Style's wells): the facts' names right-aligned
 	-- in a well of dark stone down the left, their values on the light stone
 	-- beside it, the thick vine down the seam and the chat's vine between rows,
@@ -158,10 +158,11 @@ local function buildTabs(frame, messages)
 	local covers = WC.Style.SpineCovers(vines, spine)
 	local ROW = 30
 	local rows = {}
+	-- made as the facts and problems need them, in a fight too: WC.ChildFrame
 	local function row(i)
 		local r = rows[i]
 		if r then return r end
-		r = CreateFrame("Frame", nil, status)
+		r = WC.ChildFrame("Frame", status, true)
 		r:SetHeight(ROW)
 		-- the row's band on the values' side, dark on every other row as the
 		-- chat's replies alternate; under the well's shading
@@ -170,7 +171,7 @@ local function buildTabs(frame, messages)
 		r.band:SetPoint("TOPLEFT", r, "TOPLEFT", SPINE - 2, 0)
 		r.band:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", BX, 0)
 		if i > 1 then
-			r.divider = CreateFrame("Frame", nil, rules)
+			r.divider = WC.ChildFrame("Frame", rules, true)
 			r.divider:SetHeight(16)
 			r.divider:SetPoint("LEFT", r, "TOPLEFT", SPINE - 2 - SEAM / 2, 0)
 			r.divider:SetPoint("RIGHT", r, "TOPRIGHT", BX, 0)
@@ -237,6 +238,14 @@ local function buildTabs(frame, messages)
 		add("Export", failed and bad .. ("%d part%s failed|r %s%s|r"):format(#failed,
 			#failed == 1 and "" or "s", grey, failed[1]) or good .. "whole|r")
 		add("Combat", InCombatLockdown() and bad .. "yes|r " .. grey .. "(changes wait until it ends)|r" or "no")
+		-- the problems said in chat (WC.Problem), newest first, as many as fit
+		-- the page a row each
+		local problems = WC.Problems()
+		add("Problems", #problems == 0 and good .. "none|r" or ("%d %s(newest first; each said once in chat)|r"):format(#problems, grey))
+		local room = math.floor((pages[3]:GetHeight() or 0) / ROW) - n
+		for i = 1, math.min(#problems, room) do
+			add(date("%H:%M", problems[i].at), bad .. problems[i].text .. "|r")
+		end
 		for i = n + 1, #rows do rows[i]:Hide() rows[i].band:Hide() if rows[i].divider then rows[i].divider:Hide() end end
 		for i = 1, n do rows[i].band:Show() end
 		for i = 2, n do rows[i].divider:Show() end
@@ -280,7 +289,7 @@ local function buildTabs(frame, messages)
 	-- the foot: a line typed there is a request to the conversation in view, Enter
 	-- sending it on the strip (`ask`, src/requests.rs), where it becomes the same
 	-- request a heard clip does. The box keeps the line until the companion has
-	-- read it; one it never reads (no companion) stays, and a toast says so.
+	-- read it; one it never reads (no companion) stays, and a problem says so.
 	local ASK_H = 28
 	local madeAsk, askWell = pcall(CreateFrame, "Frame", nil, frame, "InsetFrameTemplate")
 	if not madeAsk or not askWell then askWell = CreateFrame("Frame", nil, frame) end
@@ -331,8 +340,8 @@ local function buildTabs(frame, messages)
 				if strtrim(self:GetText()) == text then self:SetText("") end
 				return
 			end
-			WC.Board.toast(("|cffffd100%s|r  the companion did not take it: is it running on the PC? The line is still in the box.")
-				:format(WC.Conversations.Label(slot)), 1, 0.6, 0.6, 8)
+			WC.Problem(("%s: the companion did not take your line: is it running on the PC? The line is still in the box.")
+				:format(WC.Conversations.Label(slot)))
 		end)
 	end)
 	function frame.placeAsk()

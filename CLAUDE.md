@@ -142,8 +142,9 @@ extras a player may use, never required (the player, 2026-11-11).
     `WC.Tap.Answer(order, fn)` in order, the Agent's window, the Wheel's placing,
     else the settings window; the talk button's tap is it, no WoW binding of its own),
     `Board.lua` (the toast
-    and board; `WC.Board.Post`; `WC.Say`, our addons' notices, since `print` writes
-    Blizzard's chat frame from our code and taints it), `Providers/` (price, nav, gear, itemSource,
+    and board; `WC.Board.Post`; `WC.Say`, our addons' notices that must be on screen;
+    `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
+    and the Status tab's Problems list, our one writer of that frame), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
   - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC names them,
     their labels; `WC.Conversations`). `Link.lua` the channel
@@ -183,7 +184,8 @@ extras a player may use, never required (the player, 2026-11-11).
     other addons add theirs with `WC.Companion.AddTab`; with the keyboard and mouse, the
     request box under the chat: Enter draws `ask <conversation> <words>` on the strip,
     which the companion begins as it does a heard clip's words, `begin` in main.rs), `Transcript.lua` (lines
-    only append), `JobsModel.lua` (pure, property-tested: `python
+    only append; the player's conversation: agent code's output goes to the run record;
+    its frames, made in fights too, are `WC.ChildFrame`'s: `python -I tools/test_window_frames.py`), `JobsModel.lua` (pure, property-tested: `python
     tools/test_jobs.py`, needs `lupa`) and `Jobs.lua` (draws it), `Chords.lua`
     (name lookups, chord learning), `Export.lua` (the context
     export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `FocusLog.lua`, `ItemView.lua`, `LinkCatcher.lua`

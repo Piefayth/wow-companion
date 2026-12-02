@@ -105,8 +105,8 @@ can be offered, and put it last. Each step has a `kind`:
   before it, so an answer that asks them not to reload yet offers none.
 - `bar`: put something on an action bar slot, or empty one (below).
 - `lua`: run Lua once in their client. `code` is the chunk. What it prints and
-  returns shows in their window, and is in the character file under 'code runs'
-  after their next reload. Use it to answer questions from live game state or to
+  returns is in the character file under 'code runs' after their next reload
+  (their window shows none of it). Use it to answer questions from live game state or to
   make a one-off change.
 - `module`: Lua that stays. `name` is letters, digits and underscores; `code` runs
   now and again at every login: a frame, a slash command, an event handler. Same

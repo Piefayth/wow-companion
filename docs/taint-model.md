@@ -58,7 +58,7 @@ CLAUDE.md's rules for game code are the short form; this is why they hold.
 | Removing our entries from those lists | an insecure write itself; only ConsolePort's rehash trick (`CPAPI.Purge`) gets a table's keys secure again | M, S |
 | Any Lua field, script or function written on a Blizzard frame | the next Blizzard code to read it runs as ours | M (A and B dead, 2026-11-10) |
 | `EditMacro` / `SetMacroSpell` at runtime | Blizzard's bars update inside the call, so they run as ours | M (wheel macros, 2026-11-24) |
-| A line in Blizzard's chat frame (`print`, `AddMessage`) | the line belongs to the addon; the focus switch on opening chat in a fight then runs tainted | M |
+| A line in Blizzard's chat frame (`print`, `AddMessage`) | the line belongs to the addon; while it is among the visible lines, the focus switch on opening chat in a fight with the controller UI runs tainted. Any addon's line, whenever written; the player's other addons print there too, so ours are allowed, through `WC.Problem` alone | M (2026-11-24) |
 | Opening Blizzard's windows from our code, firing the panel manager's events, `ShowUIPanel` from a secure snippet's `CallMethod` | the panel manager's focus code runs as ours | M (the bags, 2026-11-10) |
 | `useCustomNavigation` / `FocusGamepad` on our frames, a `CloseButton` field the manager clicks | the manager reads them while switching focus | M; S (BetterBags) |
 | A shown predicate on a row of Blizzard's Settings list (even of Blizzard's functions) | its rows for the controller are marked tainted | M (2026-11-24); a dropdown's options function measured clean (2026-11-26) |

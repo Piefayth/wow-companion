@@ -845,6 +845,13 @@ then, GearQuest's later). So no addon of ours writes Blizzard's chat frame: the
 Simple Controller suite's notices went to a message frame of its own
 (`SimpleController.Say`), and the luarules `chat-print` exceptions went with them.
 
+Read again on 2026-12-02: the failure needs the controller UI, chat opened in a
+fight, and an addon's line among the visible lines, and any addon's does it;
+Polestar and GearQuest print there anyway. Errors shown on our toast were missed,
+and probes (agent code's output) crowded the conversation. So problems became one
+line each in the chat frame, through `WC.Problem` alone (once per text a session,
+kept in the Status tab's Problems list), and probes went only to the run record.
+
 ## A window of ours takes the controller in a fight (2026-11-26)
 
 For twelve days the docs and comments said our windows could not hold the
@@ -928,3 +935,17 @@ The real window (2026-11-28): trial 4's opening became Simple Controller: Bags' 
 (`Open.lua`), its window `Look.lua`'s, made protected; Skin.lua (Blizzard's frame wearing
 ours), the bag icons row, the add-slots cell and the grid switch went with it. The clock
 now also hides theirs as ours shows, closing the gap circle left.
+
+## The Companion window drew frames mid-fight (2026-12-01)
+
+`blockedStacks` at 11:09 and 15:14: a line arriving while the player fought with the
+Companion window shown, "Interface action failed" nine at a time. The stack ran from
+the transcript's turn divider (`ScrollBar.Divider`) to `Style.Run`, whose size-follower
+frame was `CreateFrame("Frame", nil, owner)`; SmartNavigation hooks `CreateFrame` and,
+given a parent, re-reads that window (`UpdateParent` -> `RefreshButtonGroups` ->
+`SecureHelper` `SetAttribute`), refused under the Combat restriction. `WC.ChildFrame`
+already made frames with no parent for this reason; `Style.Run`, `Style.Button` and the
+lazily made rows (the Status tab's, the Loot tab's icons and vines) did not. They do
+now, and `tools/test_window_frames.py` fails on any parented frame while drawing. A
+pool of spares made out of a fight, with drawing waiting when none was left, was the
+first design; a parentless frame runs none of Blizzard's code, so nothing has to wait.
