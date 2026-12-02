@@ -335,12 +335,16 @@ extras a player may use, never required (the player, 2026-11-11).
     what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
     (`Harvest.Calm`), each list once per map and session unless it changes; `Recipes`: a profession
     window's learned recipes, rank and cooldowns, once per change, the character named by a random ID
-    of its own, `HarvestCharacterDB`), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    of its own, `HarvestCharacterDB`; under the same ID the character's state, schema 7:
+    `Quests` the quest log and the completed quests (`GetAllCompletedQuestIDs`), `Character` its
+    level-ups and reputation standings, the set and the standings written as changes against what
+    the journal last held, `HarvestCharacterDB.held`; `Layers` each layer move, `SHARD_TRANSFER`: a
+    GUID's parts name no layer since build 71037), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
     `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
     `questgivers`, `offers`, `taxis`, `pois`; `respawns`, each kill and the creatures of its ID first seen
-    after it, by place: a GUID names a life, never its spawn point, plan.md m3; `recipes [character]`); the client's WDB caches (every creature, object and quest it
+    after it, by place: a GUID names a life, never its spawn point, plan.md m3; `recipes [character]`, `quests [character]`, `reps [character]`); the client's WDB caches (every creature, object and quest it
     was sent, by ID; a creature's title, type, family and classification decoded) by
     `python -I tools/wdb.py`;
     the game's combat log file (`Logs\WoWCombatLog*.txt`) by `python -I tools/combatlog.py`

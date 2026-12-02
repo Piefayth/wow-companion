@@ -3,7 +3,7 @@
 -- the last the chunk's counts; it closes after 15 minutes or at logout and is then never
 -- changed. `install` is a random ID made at first run, and HarvestCharacterDB.id one
 -- made at a character's first login (per character), named in every session header as
--- `character`: the only identities anywhere; the PC finds a character's by the folder
+-- `character`: the only identities anywhere (HarvestCharacterDB.held is H.Held's); the PC finds a character's by the folder
 -- its save is in. `live` is the model's memory of GUIDs across reloads, which stays on
 -- this PC.
 --
@@ -15,8 +15,9 @@ local M = H.Model
 
 -- The journal's schema, by what changed in Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line; 3 vendor's
 -- filtered; 4 unit's dead, cx, cy, cd, and the back and recipes lines; 5 trainer's filtered
--- leaves out the used filter (Trainers.lua); 6 the offer line (Offers.lua)
-local SCHEMA = 6
+-- leaves out the used filter (Trainers.lua); 6 the offer line (Offers.lua); 7 the log line
+-- in place of quest, the done, level, rep and layer lines, no quest in the header
+local SCHEMA = 7
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}
@@ -50,7 +51,7 @@ local function session()
 		faction = UnitFactionGroup("player"), race = H.Read("session.race", race), class = H.Read("session.class", class),
 		level = UnitLevel("player"), prof = prof, harvest = H.HarvestRank(),
 		xp = C_GameRules.GetForeverExperiencePreset(), mode = C_GameRules.GetCurrentGameModeRecordID(),
-		group = H.Group(), instance = inside and instance or nil, quest = H.OpenObjectives(),
+		group = H.Group(), instance = inside and instance or nil,
 	}
 	for _, name in ipairs(CVARS) do rec[name] = C_CVar.GetCVar(name) end
 	why = "chunk"
@@ -77,10 +78,11 @@ local function open(now)
 	M.Expire(H.model, now)
 end
 
+-- true when the record joins the journal (recording on)
 function H.Write(rec)
 	if not why then
 		early[#early + 1] = rec
-		return
+		return HarvestDB.on
 	end
 	if HarvestDB.on then
 		local now = GetServerTime()
@@ -89,6 +91,16 @@ function H.Write(rec)
 		lines[#lines + 1] = M.Line(rec, now - start)
 	end
 	tell(rec)
+	return HarvestDB.on
+end
+
+-- What the journal last held of this character's state (its completed quests, its
+-- standings: Quests.lua, Character.lua), in this install's journal; a journal begun anew
+-- holds none of it.
+function H.Held()
+	local c = HarvestCharacterDB
+	if not c.held or c.held.install ~= HarvestDB.install then c.held = { install = HarvestDB.install } end
+	return c.held
 end
 
 -- the Record setting changed
