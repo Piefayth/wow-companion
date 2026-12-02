@@ -8,8 +8,9 @@ pub(crate) const MINIMUM_CLIP: Duration = Duration::from_millis(250);
 // Whisper has never heard of Hearthstone or Shadowstep and will cheerfully write
 // "fire ball". Seeding the decoder with the vocabulary fixes most of it.
 pub(crate) const COMMANDS: &str = "Commands: macro, action bar, slot, bind, chat, whisper, party, raid, guild.";
-// used until the game has exported a spellbook to take names from
-pub(crate) const FALLBACK_SPELLS: &[&str] = &["Hearthstone", "Rejuvenation", "Moonfire", "Bear Form"];
+// used until the game has exported a spellbook to take names from: what every
+// character carries, whatever its class
+pub(crate) const FALLBACK_SPELLS: &[&str] = &["Hearthstone"];
 // Whisper keeps only the last ~224 tokens of a prompt; stay well inside that, or
 // the cut falls on the spell names, which are the point
 pub(crate) const PROMPT_CHARS: usize = 700;
@@ -40,6 +41,11 @@ pub(crate) fn prompt(spells: &[String]) -> String {
     prompt
 }
 
+/// The transcript with any echo of Whisper's own prompt taken off the front.
+/// Given silence it writes the prompt out ("Commands: the first one."), and given
+/// speech it sometimes starts with it ("Commands: and, uh, ..."): dropping every
+/// clip that began that way threw away real speech at normal volume. So the echo
+/// is cut and what is left is the clip; empty means there was nothing else.
 pub(crate) fn without_echo(text: &str) -> String {
     let mut rest = text.trim();
     loop {

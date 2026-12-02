@@ -180,8 +180,8 @@ pub struct Spoken {
 /// `--resume` keeps the thread, and the rules are sent afresh with every request.
 ///
 /// The character's state is a file the agent reads (`character_file`), never the
-/// message: a copy in every request after a reload filled the conversations
-/// (2026-11-12: 940k tokens in L1, most of it old exports). A message says only
+/// message: a copy in every request after a reload filled a conversation to
+/// 940k tokens, most of it old exports. A message says only
 /// that it changed and where each section is, when it differs from what this
 /// thread last saw.
 ///
@@ -258,8 +258,7 @@ fn character_note(context: &str) -> String {
 /// request) changed since this conversation's last request, as a line for its message;
 /// the time of this request is kept in `rules-seen-<slot>.txt`. None on a conversation's
 /// first request (nothing read yet) or when none changed. A file read earlier stays in the
-/// conversation as it was then (R2 ranked farms from a money.md read before farm.py was
-/// added to it, 2026-11-30).
+/// conversation as it was then, so an agent works from the old text until told it changed.
 fn rules_note(slot: &str, resumed: bool) -> Option<String> {
     let seen = slot_file(slot, "rules-seen", "txt")?;
     let now = std::time::SystemTime::now();

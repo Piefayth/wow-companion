@@ -5,14 +5,14 @@
 //! Flat `key = "value"` lines, so it is plain to read and edit by hand; command-line
 //! options still win over it.
 //!
-//! Keys: `addons` (the game's Interface\AddOns folder), `model` (the Whisper
-//! model file), `engine` (`cpu` to use the CPU build a release ships beside the
-//! GPU one), and the run options: `pad` (vid:pid; unset with no controller),
-//! `talk`, `l1`, `l2`, `r1`, `r2`, `quick`, `say` (the talk button and the
-//! conversations' chords, `byte:mask+vk:0x..+... NAME+...`, set on the game's
-//! settings page), `feedback`, `chat`, `mic`, `cue`, `volume`,
-//! `agent`, `speech` (`whisper` or `streaming`) and `stream_model` (the
-//! streaming model's folder).
+//! Keys: `addons` (the game's Interface\AddOns folder), `engine` (`cpu` to use
+//! the CPU build a release ships beside the GPU one), and the run options: `pad`
+//! (vid:pid; unset with no controller), `talk`, `l1`, `l2`, `r1`, `r2`, `quick`,
+//! `say` (the talk button and the conversations' chords,
+//! `byte:mask+vk:0x..+... NAME+...`, set on the game's settings page),
+//! `feedback`, `chat`, `mic`, `cue`, `volume`, `agent`, `speech` (`whisper`,
+//! `streaming` or `none`; unset is none: requests are typed), `model` (the
+//! Whisper model file) and `stream_model` (the streaming model's folder).
 
 pub mod blizzard;
 pub mod changes;
@@ -34,7 +34,7 @@ pub const VERSION: &str = match option_env!("WOW_COMPANION_VERSION") {
 
 /// The run options a settings file may carry, in the order they are written.
 pub const OPTIONS: &[&str] =
-    &["pad", "talk", "l1", "l2", "r1", "r2", "quick", "say", "feedback", "chat", "mic", "cue", "volume", "agent", "speech", "stream_model"];
+    &["pad", "talk", "l1", "l2", "r1", "r2", "quick", "say", "feedback", "chat", "mic", "cue", "volume", "agent", "speech", "model", "stream_model"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -87,7 +87,7 @@ impl Settings {
 
     pub fn render(&self) -> String {
         let mut out = String::from("# WoW Companion settings for this PC (the setup window writes this)\n");
-        let mut keys: Vec<&str> = vec!["addons", "model", "engine"];
+        let mut keys: Vec<&str> = vec!["addons", "engine"];
         keys.extend(OPTIONS);
         let extra: Vec<&str> =
             self.entries.iter().map(|(k, _)| k.as_str()).filter(|k| !keys.contains(k)).collect();

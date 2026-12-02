@@ -1,7 +1,8 @@
-//! Modules live in git.
+//! Modules live as files.
 //!
 //! A module is Lua the agent wants run at every login. Each one is
-//! `modules/<Name>.lua` in this repository, the source of truth: the addon's
+//! `modules/<Name>.lua` in the companion's folder (`home`: this checkout, or a
+//! release's folder), the source of truth: the addon's
 //! SavedVariables, written only at a reload or logout, keep no history, are lost
 //! in a crash, and reach the agents only at the next export.
 //! Every change regenerates `addon/WowCompanion_Agent/Modules.lua` (listed in the .toc,
@@ -13,12 +14,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// `modules/` in this repository.
+/// `modules/` in the companion's folder.
 pub fn dir() -> PathBuf {
     crate::home().join("modules")
 }
 
-/// The generated file in the repository's copy of the addon.
+/// The generated file in the companion's folder's copy of the addon.
 fn generated_in_repo() -> PathBuf {
     crate::home().join("addon").join(crate::AGENT).join("Modules.lua")
 }
@@ -46,7 +47,7 @@ pub fn save(addons: &Path, name: &str, code: Option<&str>) -> io::Result<()> {
     regenerate(Some(addons))
 }
 
-/// Rebuild Modules.lua from `modules/`, in the repository and, given the AddOns
+/// Rebuild Modules.lua from `modules/`, in the companion's folder and, given the AddOns
 /// folder, in the installed addon.
 pub fn regenerate(addons: Option<&Path>) -> io::Result<()> {
     let lua = render(&read_all(&dir())?);

@@ -68,8 +68,8 @@ pub(crate) fn tell_watcher(ids: &[String]) {
 
 /// The turn after a thinking time: its request with the brief the thinking left in
 /// the conversation's journal (tools/journal.py's `brief`), so the turn starts from it.
-/// Found only at the end of `visit`'s long output, it was cut off: L2's turn of
-/// 2026-12-02 read `visit | head -12` and told the player the opposite of its brief.
+/// Found only at the end of `visit`'s long output, it was cut off: a turn that read
+/// only the head of `visit` answered against its own brief.
 pub(crate) fn with_brief(slot: &str, said: String) -> String {
     let path = crate::home().join("player").join(format!("journal-{slot}.json"));
     let brief = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());

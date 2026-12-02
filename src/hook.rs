@@ -3,7 +3,7 @@
 //! passes untouched.
 //! - `background`: nothing is started in the background. An agent's turn is one
 //!   process that ends with its answer, so a background helper or command dies
-//!   with it and its work is lost (R1's art helper, 2026-11-12).
+//!   with it and its work is lost.
 //! - `stop`: an answer is held while the conversation's notes are over
 //!   `agent::NOTES_CAP`, and the agent told to rewrite them shorter first (once per
 //!   answer: a second stop goes through, and the next answer is held again).
