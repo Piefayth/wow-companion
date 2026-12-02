@@ -34,6 +34,7 @@
 --     anyone lists under `each` (checked by a look: with none fresh, the first press
 --     looks and the second posts)
 --   WC.Trade.Look(itemID, fn)      the house's listings of one item now (no press)
+--   WC.Trade.Looks({ids}, fn)      several, one text when all have answered
 --   WCAHCancel(auctionID)          one of the player's listings
 --   WCMailCollect()                at a mailbox: every auction invoice's money and
 --     items, and the items of this character's cancelled or expired posts
@@ -350,11 +351,31 @@ function T.Look(itemID, onDone)
 	if looking[itemID] then return table.insert(looking[itemID].onDone, onDone) end
 	local w = { onDone = { onDone }, at = GetTime() }
 	looking[itemID] = w
-	C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(itemID),
-		{ { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, true)
-	C_Timer.After(5, function()
-		if looking[itemID] == w then endLook(itemID, ("LOOK %d: the house did not answer in 5 s (throttled?); ask again."):format(itemID)) end
-	end)
+	-- unanswered in 5 s, it asks once more before saying so
+	local function ask(try)
+		C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(itemID),
+			{ { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, true)
+		C_Timer.After(5, function()
+			if looking[itemID] ~= w or not house then return end
+			if try < 2 then return ask(try + 1) end
+			endLook(itemID, ("LOOK %d: the house did not answer twice in 5 s (throttled?); ask again."):format(itemID))
+		end)
+	end
+	ask(1)
+end
+
+-- several items: onDone(text) once, when every look has answered, one line each in
+-- the order asked (one strip for them all)
+function T.Looks(ids, onDone)
+	onDone = onDone or function(text) WC.Say(text) end
+	local texts, left = {}, #ids
+	if left == 0 then return onDone("") end
+	for i, id in ipairs(ids) do
+		T.Look(id, function(text)
+			texts[i], left = text, left - 1
+			if left == 0 then onDone(table.concat(texts, "\n")) end
+		end)
+	end
 end
 
 -- the newest look at this house within `seconds` (default 180)

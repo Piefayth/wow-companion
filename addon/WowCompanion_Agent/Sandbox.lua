@@ -88,6 +88,24 @@ local function taintScan(done)
 	scanner:Show()
 end
 
+-- A whole scan walks ~279,000 entries at BUDGET_MS a frame: ~10 s (measured
+-- 2026-12-01). Each run waiting for its own scan first, behind the last run's
+-- scan after, kept back-to-back reads waiting ~25 s, so live auction house reads
+-- timed out (L2, 2026-12-01). So a run starts at once from the newest scan
+-- that finished within BASE_SECONDS, and its scan after is compared with the newest
+-- one finished before it (scans run one at a time), so a taint is said once, by the
+-- first scan that sees it. Runs within one scan's span may share the blame.
+local BASE_SECONDS = 120
+local lastScan, lastScanAt -- the newest finished scan, and when it finished
+local afterScans = 0 -- runs whose scan after has not finished: a scan before
+-- taken meanwhile must not become the base, or their taint would never be said
+local function noteScan(result)
+	lastScan, lastScanAt = result, GetTime()
+end
+local function freshBase()
+	if lastScan and GetTime() - lastScanAt <= BASE_SECONDS then return lastScan end
+end
+
 -- the variables newly tainted between two scans, each with who tainted it
 local function fresh(before, after, skip)
 	local list = {}
@@ -318,8 +336,12 @@ local function runCode(label, code, before)
 		return line
 	end
 	local whose = replySlot_now()
+	afterScans = afterScans + 1
 	C_Timer.After(1.5, function() taintScan(function(after)
-		local fresh = fresh(before, after, function(name) return moduleGlobals[name] end)
+		afterScans = afterScans - 1
+		local base = lastScan or before
+		noteScan(after)
+		local fresh = fresh(base, after, function(name) return moduleGlobals[name] end)
 		run.taint = #fresh == 0 and "none" or table.concat(fresh, "; ")
 		if #fresh > 0 then
 			remember("probe", ("%s tainted %d variable(s): %s -- /reload clears it"):format(
@@ -372,7 +394,13 @@ local function runMeasured(label, code)
 	enqueue(function(done)
 		local function go()
 			if held() then return whenFree(go) end
+			local base = freshBase()
+			if base then
+				WC.Link.As(slot, runCode, label, code, base)
+				return done()
+			end
 			taintScan(function(before)
+				if afterScans == 0 then noteScan(before) end
 				if held() then return whenFree(go) end
 				WC.Link.As(slot, runCode, label, code, before)
 				done()
@@ -385,7 +413,7 @@ local function runMeasured(label, code)
 		tellRead(code, "WAITING: " .. why .. "; this runs when it ends (read again then)")
 		return "waits, " .. why
 	end
-	return "runs after a taint scan of a second or two"
+	return freshBase() and "runs now" or "runs after a taint scan (~10 s)"
 end
 
 function handlers.lua(inbox)
