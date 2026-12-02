@@ -349,10 +349,10 @@ extras a player may use, never required (the player, 2026-11-11).
     `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
     the ground never walked (plan.md 6.1, Walk tasks only), the Companion window's Explore tab, no key
     of its own: the current map's unseen cells nearest first, cross or a click aims Polestar's
-    arrow and pins. `Grid.lua` the cells (pure, held to harvest.py's by `python -I tools/test_checklist.py`),
-    `Checklist.lua` what is seen (the file, the journal's later chunks, the path live through
-    `Harvest.On`; no saved table), `Window.lua`. Its data is the load-on-demand `Harvest_Tasks`,
-    whose `Tasks.lua` (gitignored) `python -I tools/harvest.py checklist` writes into the game's AddOns.
+    arrow and pins. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
+    `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
+    and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
+    and the path live through `Harvest.On`; no saved table), `Window.lua`.
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
   (gitignored, reread at every /reload) and also runs it at once. The file is the only copy: deleting it removes the

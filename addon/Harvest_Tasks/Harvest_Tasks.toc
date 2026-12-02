@@ -1,7 +1,0 @@
-## Interface: 16001
-## Title: Harvest: Checklist data
-## Notes: The checklist's tasks, written on the PC (python -I tools/harvest.py checklist); loaded when the checklist opens.
-## LoadOnDemand: 1
-## Dependencies: Harvest_Checklist
-
-Tasks.lua

@@ -270,15 +270,16 @@ Polestar stays an integration that is called, never copied, in the addons.
 
 ### 6.1 Generated, not written
 
-`Tasks.lua` is printed by the pipeline from the facts and delivered by the reader into a
-load-on-demand data addon (loaded when the checklist opens; Polestar's Codex pattern). It ships
-a snapshot with each release for players without the reader. A task is one weak fact turned
-around.
+A task is one weak fact turned around. The Walk tasks need no pooled facts: the first
+version computes them in game, from the map sizes the game gives and the journal's own path
+(stage 6 below). The tasks from pooled facts (Sample, Visit, Other side, Return) need the store,
+and how they reach the game is decided when there is pooled data.
 
 **The ground comes first.** Creatures and objects are not in the client's tables, so no list
 can name what is still unseen; the map tables do name every piece of ground. Each map is cut
 into square cells whose side is the radius in which the server sends a client what stands
-there (m10: measured, not chosen), so walking through a cell sees all of it. A cell nobody has
+there (m10: measured, not chosen), over the square root of two, so standing anywhere in a cell
+is within that radius of all of it. A cell nobody has
 walked is the checklist's first kind of task; walking it puts whatever stands there into the
 cache and the journal, and that thing's own weak facts become the next tasks. The ground is
 finite: this part of the list can be finished.
@@ -307,9 +308,7 @@ Rules (for approval, as §5.2):
 | T4 | A task is shown only to a character who can do it: faction, level against the creature's, class (a trainer's own class; Pick Pocket), profession and rank (from the node's or corpse's known need) | nothing class- or player-specific ships; the filter runs on the character, from data in the file |
 | T5 | A task never asks for anything the game makes a player's own choice in a way that costs them: no "disenchant your gear", no "buy from this vendor". Disenchant and container tasks are counted when the player does them anyway | the checklist observes; it spends nothing |
 
-Progress is live (the collector's counters), survives reloads in the checklist's own saved
-table, and a finished task disappears for good at the next `Tasks.lua` because the fact is no
-longer weak. There is no hand-written task, no quest-like reward, no tutorial.
+Progress is live (the collector's records) and survives reloads because the journal does. There is no hand-written task, no quest-like reward, no tutorial.
 
 ### 6.2 The window, on a standard controller
 
@@ -424,7 +423,7 @@ Measured on the PC, 2026-12-01 (build 71139):
   later opened (npcs 2137, 4731, 4773, 10468, 10837, 10839, 11057, 11184, 12740, 256222,
   276793), never further, and the player's `nameplateMaxDistance` is 45. A plate proves the
   creature was sent and cannot show one sent from further, so the radius is at least about
-  45 and unmeasured above it. The checklist's cells use 45 (`tools/harvest.py` RADIUS): a
+  45 and unmeasured above it. The checklist's cells use 45 (`Grid.lua`'s RADIUS): a
   bound below the radius makes cells smaller than they need be, never one called seen that
   was not. Measuring above it needs plates reaching further (the player's own setting) or the
   cache files' new rows after a walk.
@@ -507,15 +506,16 @@ visited or not (m7 says whether it adds rows); creatures and objects come only b
 leads; a report of where our measured rates disagree with others' figures (the first finding
 the store pays back).
 
-**6. The checklist.** `Tasks.lua`, the window, live progress; the grid from m10 and m13, the
+**6. The checklist.** The window, live progress; the grid from m10 and the map's size, the
 Walk tasks first. From here the player's own play is steered by the store's gaps.
-First version built 2026-12-02 (`addon/Harvest_Checklist`, data in `Harvest_Tasks`, written by
-`harvest.py checklist`): Walk tasks only, this install's path only. A cell's side is RADIUS /
-sqrt(2), so a point anywhere in it is within RADIUS of all of it; a path point (on foot or a
-ghost, not a taxi) sees each cell wholly within RADIUS of it, less the half thousandth the point
-is rounded by. `Tasks.lua` holds each gridded map's size and its seen cells as runs (every
-other cell is a task) and the newest chunk it read; the addon reads the journal's later
-chunks and the live path itself. Not yet, against 6.2: the views (L1/R1), the tracked line
+First version built 2026-12-02 (`addon/Harvest_Checklist`, the Companion window's Explore tab):
+Walk tasks only, this install's path only, all computed in game. A map's grid is from its size
+as the game gives it (`C_Map.GetMapWorldSize`; none for a map with no size or a continent). A
+cell's side is RADIUS / sqrt(2), so a point anywhere in it is within RADIUS of all of it; a path
+point (on foot or a ghost, not a taxi) sees each cell wholly within RADIUS of it, less the half
+thousandth the point is rounded by. The seen cells come from every chunk the save keeps (76
+chunks, 431 KB on 2026-12-02: 28 ms in plain Lua 5.1 here, at most 2 ms a chunk, so read 4 ms a
+frame when the tab first shows) and the live path. Not yet, against 6.2: the views (L1/R1), the tracked line
 under the minimap, the builds and day or night of a walk; the Record-off line says where the
 setting is rather than opening Blizzard's Settings (never opened from our code). Ground that
 cannot be walked (sea, cliffs) is listed like any other: the client's tables do not say which

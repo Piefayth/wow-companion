@@ -11,4 +11,3 @@ dist/
 
 addon/WowCompanion_Agent/Shots/
 addon/WowCompanion_Market/Sales.lua
-addon/Harvest_Tasks/Tasks.lua

@@ -26,8 +26,7 @@ local function away(e) return ("%d yd %s"):format(math.floor(e.d + 0.5), directi
 
 -- a cell's centre in the 0-100 map coordinates players quote
 local function spot(map, e)
-	local tasks, s = C.Tasks(), G.Cell(C.Tasks())
-	local m = tasks.maps[map]
+	local s, m = G.CELL, C.Map(map)
 	return (e.col + 0.5) * s / m.w * 100, (e.row + 0.5) * s / m.h * 100
 end
 
@@ -57,7 +56,7 @@ local function aim(e)
 	aimed = { map = map, cell = e.cell }
 	if WC.Has("nav", "aim") then WC.Use("nav").aim(map, x, y, label) end
 	if WC.Has("pins", "set") then WC.Use("pins").set(PIN_LAYER, { { map = map, x = x, y = y, label = label } }) end
-	minimapPin({ map = map, x = x, y = y, r = G.Cell(C.Tasks()) / 2, label = label, checklist = true })
+	minimapPin({ map = map, x = x, y = y, r = G.CELL / 2, label = label, checklist = true })
 end
 
 local function aimWords()
@@ -75,17 +74,16 @@ local function drawDetail()
 		return
 	end
 	detail:ShowHead(true)
-	local tasks = C.Tasks()
 	local set, n = C.Seen(e.map)
-	local m = tasks.maps[e.map]
+	local m = C.Map(e.map)
 	local x, y = spot(e.map, e)
 	local walked = set[e.cell]
 	detail.title:SetText(walked and "Walked" or "Walk here")
 	detail.state:SetText(walked and "Seen: you have been within reach of all of it." or away(e))
 	detail:Fact(1, "Where", ("%.1f, %.1f"):format(x, y))
-	detail:Fact(2, "Why", ("No path of yours has passed within %.0f yd of all of it."):format(tasks.radius))
+	detail:Fact(2, "Why", ("No path of yours has passed within %.0f yd of all of it."):format(G.RADIUS))
 	detail:Fact(3, "This map", ("%d of %d cells seen"):format(n, m.cols * m.rows))
-	detail:Fact(4, "Cells", ("%.0f yd a side, so all of one is within %.0f yd of anywhere in it: the server sends what stands that near at least (measured by nameplates)."):format(G.Cell(tasks), tasks.radius))
+	detail:Fact(4, "Cells", ("%.0f yd a side, so all of one is within %.0f yd of anywhere in it: the server sends what stands that near at least (measured by nameplates)."):format(G.CELL, G.RADIUS))
 	detail:Fact(5, "Aim", aimed and aimed.cell == e.cell and aimed.map == e.map and "Aimed at." or aimWords())
 end
 
@@ -100,24 +98,24 @@ end
 -- the list made again from where the player stands
 local function relist()
 	if not page then return end
-	local tasks = C.Tasks()
 	entries, listedAt = {}, nil
 	local note
 	local map, px, py = C.Here()
-	if not tasks then
-		note = "No checklist yet. On the PC: python -I tools/harvest.py checklist, then /reload."
-	elseif not (map and tasks.maps[map]) then
+	C.Read()
+	if not C.Ready() then
+		note = "Reading the path you have walked..."
+	elseif not (map and C.Map(map)) then
 		note = "No ground to walk on this map: instances and continents have no grid."
 	elseif not px then
 		note = "The game gives no place here."
 	else
 		local set, n = C.Seen(map)
-		local m = tasks.maps[map]
-		for _, e in ipairs(G.Nearest(tasks, m, set, px, py, SHOWN)) do
+		local m = C.Map(map)
+		for _, e in ipairs(G.Nearest(m, set, px, py, SHOWN)) do
 			e.map = map
 			entries[#entries + 1] = e
 		end
-		local s = G.Cell(tasks)
+		local s = G.CELL
 		listedAt = { map = map, col = math.floor(px / s), row = math.floor(py / s) }
 		local info = C_Map.GetMapInfo(map)
 		list.header:SetText(("%s  %s%d of %d seen|r"):format(info and info.name or "", S.GREY, n, m.cols * m.rows))
@@ -181,7 +179,7 @@ local function build(p)
 		if since < 0.5 then return end
 		since = 0
 		local map, px, py = C.Here()
-		local s = C.Tasks() and G.Cell(C.Tasks())
+		local s = G.CELL
 		if not listedAt or not px or map ~= listedAt.map
 			or math.floor(px / s) ~= listedAt.col or math.floor(py / s) ~= listedAt.row then
 			if listedAt or px then relist() end
