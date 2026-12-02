@@ -73,6 +73,4 @@ listing gone between two scans of a house before its time band could end was bou
 cancelled: an estimate of what sells, always said as one. Only listings whose time band
 outlasts the gap count: two scans of a house under 2 h apart count the long and very
 long ones (about 80% of listings), under 12 h the very long ones (about 20%), longer
-apart nothing. Remind.lua (Errands) keeps the scan errand, one for the account (done
-`scanned={house=}`), for the next of the day's scan slots. Modules hear
-MARKET_SCAN when one is saved.
+apart nothing. Modules hear MARKET_SCAN when one is saved.

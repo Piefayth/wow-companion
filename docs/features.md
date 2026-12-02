@@ -53,7 +53,6 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Errands
 
 - **Errand list and tracker** (SHIPS, `WowCompanion_Errands`). A to-do list the agents add to and the game ticks off, with a tracker and tab; route ordering and "take me there" use Polestar when present; take an errand's items out of mail (a press).
-- **Standing scan errand** (SHIPS, automatic). "Scan the auction house" four times a day (`Remind.lua`).
 
 ## Loot and farming
 

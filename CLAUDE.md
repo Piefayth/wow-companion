@@ -300,7 +300,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `PricesTab.lua`, `PriceChart.lua`, `Stats.lua` its tests, `python tools/test_stats.py`;
     `AuctionSearch.lua` the player's last search, `WCAHResults`).
     And `WowCompanion_Errands` (needs the Agent, Market and Harvest: agents add errands;
-    `Remind.lua` the scan errands, `Sellers.lua` which vendors sell what, from Harvest's vendor
+    `Sellers.lua` which vendors sell what, from Harvest's vendor
     records, `WowCompanionErrandsDB.sells`).
     The addons' dependencies point one way: an addon reads only addons its .toc names
     (OptionalDeps when it works without), and one hears an addon that needs it only on the
