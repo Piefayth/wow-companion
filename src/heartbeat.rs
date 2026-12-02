@@ -88,6 +88,11 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
                         let _ = crate::post(&addons, crate::message::Line::new("", "error", &note));
                     }
                 }
+                match crate::harvest::keep(&addons) {
+                    Ok(0) => {}
+                    Ok(n) => println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }),
+                    Err(err) => eprintln!("  harvest: {err}"),
+                }
                 if let Some(ids) = crate::market::keep(&addons) {
                     println!("  market: kept {}", ids.join(", "));
                     crate::market::tell_watcher(&ids);

@@ -262,7 +262,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
-    `Containers`, `Units`, `Quests`, `Path`), `Settings.lua` (Record, on once installed). Read on
+    `Containers`, `Units`, `Quests`, `Path`), `Settings.lua` (Record, on once installed). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path); the client's
     WDB caches (every creature, object and quest it was sent, by ID) by `python -I tools/wdb.py`.
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips

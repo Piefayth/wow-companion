@@ -107,16 +107,22 @@ def records(chunks):
 
 
 def journal():
-    """(HarvestDB as Python, its chunks in order) from the newest save; (None, []) without one."""
+    """(HarvestDB as Python, its chunks in order) from the newest save: the chunks the
+    companion copied (src/harvest.rs, %LOCALAPPDATA%\\wow-companion\\harvest\\<install>),
+    and the save's own not copied yet; (None, []) without a save."""
     text = market.saved("Harvest")
     at = text.find("HarvestDB = {") if text else -1
     if at < 0:
         return None, []
     db = market.lua_table(text, text.index("{", at))
-    chunks = db.get("chunks") or []
-    if isinstance(chunks, dict):
-        chunks = [chunks[k] for k in sorted(chunks)]
-    return db, chunks
+    chunks = db.get("chunks") or {}
+    if isinstance(chunks, list):
+        chunks = dict(enumerate(chunks, 1))
+    store = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "harvest", str(db.get("install")))
+    for name in os.listdir(store) if os.path.isdir(store) else []:
+        if name.endswith(".txt") and name[:-4].isdigit():
+            chunks.setdefault(int(name[:-4]), open(os.path.join(store, name), encoding="utf-8", newline="").read())
+    return db, [chunks[k] for k in sorted(chunks)]
 
 
 def wilson(k, n, z=Z95):

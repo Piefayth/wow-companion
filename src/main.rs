@@ -33,6 +33,7 @@ mod tray;
 mod watcher;
 mod backups;
 mod market;
+mod harvest;
 mod settings_page;
 mod runs;
 mod hook;
