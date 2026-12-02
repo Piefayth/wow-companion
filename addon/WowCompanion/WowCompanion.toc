@@ -8,7 +8,6 @@
 
 Engine.lua
 Perf.lua
-Conversations.lua
 Bars.lua
 Style.lua
 ScrollBar.lua

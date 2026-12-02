@@ -90,23 +90,23 @@ local function hookAll()
 				local frame, flag = a, nil
 				if method == "FrameShown" then flag = c end
 				if method == "SetUIFocusState" then frame, flag = nil, a end
-				pcall(record, method, frame, flag)
+				WC.Safely("focus log", record, method, frame, flag)
 			end)
 		end
 	end
 end
 
 local events = CreateFrame("Frame")
-pcall(hookAll) -- the manager is Blizzard's and loads before us; login retries if not
+WC.Safely("focus log hook", hookAll) -- the manager is Blizzard's and loads before us; login retries if not
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
-		pcall(hookAll)
+		WC.Safely("focus log hook", hookAll)
 		return
 	end
-	pcall(record, event == "PLAYER_REGEN_DISABLED" and "fight starts" or "fight ends")
+	WC.Safely("focus log", record, event == "PLAYER_REGEN_DISABLED" and "fight starts" or "fight ends")
 end)
 
 WC.FocusLog = {

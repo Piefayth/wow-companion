@@ -41,8 +41,8 @@ local function item(tooltip, data)
 end
 
 TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tooltip, data)
-	if tooltip == GameTooltip then pcall(creature, tooltip, data) end
+	if tooltip == GameTooltip then WC.Safely("loot tooltip", creature, tooltip, data) end
 end)
 TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
-	if tooltip == GameTooltip then pcall(item, tooltip, data) end
+	if tooltip == GameTooltip then WC.Safely("loot tooltip", item, tooltip, data) end
 end)

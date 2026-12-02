@@ -1,7 +1,7 @@
 -- The conversations, as the PC names them (src: voice::Slot): "" is Main, a
 -- trigger held with the talk button its own (l1, l2, r1, r2), L2+R2 Quick.
--- Dictation (L1+R1) is "say", no conversation. The one list in game; every
--- addon reads it from here.
+-- Dictation (L1+R1) is "say", no conversation. The one list in game, in Link:
+-- the Agent and Link read it from here.
 local LABELS = { [""] = "Main", l1 = "L1", l2 = "L2", r1 = "R1", r2 = "R2", quick = "Quick" }
 
 WC.Conversations = {

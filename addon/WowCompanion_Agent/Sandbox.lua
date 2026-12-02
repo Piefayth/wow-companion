@@ -361,24 +361,8 @@ local function held()
 		end
 	end
 end
-local waiting = {}
-local waker = CreateFrame("Frame")
-waker:RegisterEvent("PLAYER_REGEN_ENABLED")
-pcall(waker.RegisterEvent, waker, "ADDON_RESTRICTION_STATE_CHANGED")
-waker:SetScript("OnEvent", function()
-	-- a restriction reads as off during its event's dispatch: asked after it
-	C_Timer.After(0, function()
-		if #waiting == 0 or held() then return end
-		local ready = waiting
-		waiting = {}
-		for _, fn in ipairs(ready) do
-			local ok, err = pcall(fn)
-			if not ok then geterrorhandler()(err) end
-		end
-	end)
-end)
 local function whenFree(fn)
-	if held() then waiting[#waiting + 1] = fn else fn() end
+	WC.AfterCombat(fn, held)
 end
 
 -- a chunk from an agent: scanned before, run in its conversation, scanned after;

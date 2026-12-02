@@ -100,7 +100,7 @@ local function trim(text)
 end
 
 local function reachLines(line, frames)
-	pcall(noteForms)
+	WC.Safely("noting forms", noteForms)
 	local store = WowCompanionAgentDB.spellForms or {}
 	local where = {}
 	local function reach(name, place)
@@ -250,6 +250,15 @@ local function reachLines(line, frames)
 	end
 	line(("-- %d not reachable%s"):format(#missing,
 		#missing > 0 and (": " .. table.concat(missing, ", ")) or ""))
+end
+
+-- The last export kept, marked with why (the character released, or the export
+-- itself failed): never a blank one, never an old one passing as current.
+local function keepLast(why)
+	local kept = (WowCompanionAgentDB.context or ""):gsub("^%-%- kept: [^\n]*\n", "")
+	WowCompanionAgentDB.context = ("-- kept: the export at %s %s, so this is the one before it\n")
+		:format(date("%Y-%m-%d %H:%M:%S"), why) .. kept
+	WowCompanionAgentDB.exportFailures = { "kept the last export: " .. why }
 end
 
 local function exportContext()
@@ -655,10 +664,7 @@ local function exportContext()
 	for _, s in ipairs(added) do section(s.name, function() s.fn(line) end) end
 
 	if released and WowCompanionAgentDB.context then
-		local kept = WowCompanionAgentDB.context:gsub("^%-%- kept: [^\n]*\n", "")
-		WowCompanionAgentDB.context = ("-- kept: the export at %s found the character released (%s), "
-			.. "so this is the one before it\n"):format(date("%Y-%m-%d %H:%M:%S"), released) .. kept
-		WowCompanionAgentDB.exportFailures = { "kept the last export: " .. released }
+		keepLast("found the character released (" .. released .. ")")
 		return #out
 	end
 	WowCompanionAgentDB.exportFailures = #failures > 0 and failures or nil
@@ -668,7 +674,15 @@ end
 
 
 WC.Export = {
-	Context = exportContext,
+	-- the export written to the save; one that fails keeps the last, marked, and
+	-- goes to the game's error handler
+	Context = function()
+		local ok, lines = pcall(exportContext)
+		if ok then return lines end
+		keepLast("failed (" .. tostring(lines) .. ")")
+		geterrorhandler()("the export: " .. tostring(lines))
+		return 0
+	end,
 	NoteForms = noteForms,
 	Section = function(name, fn) added[#added + 1] = { name = name, fn = fn } end,
 }

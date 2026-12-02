@@ -466,7 +466,7 @@ end
 -- what shows the list adds its draw here
 E.Views = {}
 function E.Redraw()
-	for _, view in ipairs(E.Views) do pcall(view) end
+	for _, view in ipairs(E.Views) do WC.Safely("an errands view", view) end
 end
 -- the tracker hidden or shown again, per character, through reloads
 function E.SetTracker(shown)
@@ -474,7 +474,7 @@ function E.SetTracker(shown)
 	E.Redraw()
 end
 function E.Show()
-	pcall(drawPins)
+	WC.Safely("errand pins", drawPins)
 	E.Redraw()
 end
 
@@ -688,7 +688,7 @@ watch:SetScript("OnUpdate", function(_, dt)
 	if since < 2 then return end
 	since = 0
 	if not (WowCompanionErrandsDB and anyPositional()) then return end
-	pcall(function()
+	WC.Safely("errands reach", function()
 		for _, e in ipairs(E.List()) do
 			local r = e.done.reach
 			if r and not r.zone then

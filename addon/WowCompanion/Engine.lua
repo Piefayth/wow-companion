@@ -14,7 +14,8 @@
 --   M:Event("BAG_UPDATE_DELAYED", fn)-- game event via one shared frame; dropped on Disable
 --   M.db = WC.Settings("Name", { defaults })   -- WowCompanionDB.mods.Name, defaults filled
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
---   WC.AfterCombat(fn)               -- now, or when the fight ends
+--   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default)
+--   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
 --   WC.SetVerticalNav(b, up, down), WC.CrossPress(b), WC.ShowPanel(f),
 --   WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
@@ -30,29 +31,59 @@ do
 	local listeners = {}            -- message -> { [owner] = fn }
 	local events = {}               -- event -> { [owner] = fn }
 	local labels = {}               -- event or message -> { [owner] = "Module EVENT" }, for WC.Perf
-	local afterCombat = {}
 	local atLogin = {}
-	local bus = CreateFrame("Frame")
-	bus:RegisterEvent("PLAYER_LOGIN")
-	bus:RegisterEvent("PLAYER_REGEN_ENABLED")
-	bus:SetScript("OnEvent", function(_, event, ...)
-		if event == "PLAYER_LOGIN" then WC.StartSecureModules() end
-		if event == "PLAYER_REGEN_ENABLED" and #afterCombat > 0 then
-			local queued = afterCombat
-			afterCombat = {}
-			for _, fn in ipairs(queued) do
-				local ok, err = pcall(fn)
+	-- The one queue of calls a fight holds back, in the order queued, each with
+	-- what holds it (held() true: wait). Asked again as the fight ends and a
+	-- frame after any restriction of the game's changes (one reads as off during
+	-- its own event's dispatch).
+	local waiting = {} -- { fn, held }
+	local function wake()
+		local queued = waiting
+		waiting = {}
+		for _, w in ipairs(queued) do
+			if w.held() then
+				waiting[#waiting + 1] = w
+			else
+				local ok, err = pcall(w.fn)
 				if not ok then geterrorhandler()(err) end
 			end
 		end
+	end
+	local bus = CreateFrame("Frame")
+	bus:RegisterEvent("PLAYER_LOGIN")
+	bus:RegisterEvent("PLAYER_REGEN_ENABLED")
+	pcall(bus.RegisterEvent, bus, "ADDON_RESTRICTION_STATE_CHANGED")
+	bus:SetScript("OnEvent", function(_, event, ...)
+		if event == "PLAYER_LOGIN" then WC.StartSecureModules() end
+		if event == "PLAYER_REGEN_ENABLED" then wake() end
+		if event == "ADDON_RESTRICTION_STATE_CHANGED" then C_Timer.After(0, wake) end
 		for owner, fn in pairs(events[event] or {}) do
 			local ok, err = WC.Perf.Call(labels[event][owner], fn, event, ...)
 			if not ok then geterrorhandler()(("%s %s: %s"):format(tostring(owner.name or owner), event, tostring(err))) end
 		end
 	end)
 
-	function WC.AfterCombat(fn)
-		if InCombatLockdown() then afterCombat[#afterCombat + 1] = fn else fn() end
+	-- fn now, or once held() is false: InCombatLockdown, what refuses protected
+	-- calls, unless another rule is given (agent code's, Sandbox.lua)
+	function WC.AfterCombat(fn, held)
+		held = held or InCombatLockdown
+		if held() then waiting[#waiting + 1] = { fn = fn, held = held } else fn() end
+	end
+
+	-- fn(...) caught, so the caller goes on; a failure goes to the game's error
+	-- handler (Logs\General.log, which the PC reads for the agents), once per
+	-- label and error, so a per-frame caller does not flood it. Whether it ran.
+	local reported = {}
+	function WC.Safely(label, fn, ...)
+		local ok, err = pcall(fn, ...)
+		if not ok then
+			local text = ("%s: %s"):format(label, tostring(err))
+			if not reported[text] then
+				reported[text] = true
+				geterrorhandler()(text)
+			end
+		end
+		return ok
 	end
 
 	-- The controller or the keyboard and mouse: WoW's own switch, Options >
@@ -71,29 +102,32 @@ do
 	-- and show "Interface action failed", which pcall does not stop.
 	-- So nothing outside this block calls them: each helper runs
 	-- its call now out of combat, and in a fight keeps the latest call per frame
-	-- and makes it when the fight ends. tools/luarules.py holds the rest of the
-	-- addon to that.
+	-- and makes it when the fight ends (WC.AfterCombat's queue). tools/luarules.py
+	-- holds the rest of the addon to that.
 	local owed = {} -- key -> fn, the latest deferred call for that frame and kind
-	local owedOrder = {}
-	local function later(key, fn)
-		if not InCombatLockdown() then
-			owed[key] = nil
-			return pcall(fn)
-		end
-		if not owed[key] then owedOrder[#owedOrder + 1] = key end
-		owed[key] = fn
+	-- An owed call waits out the lockdown and the game's Combat restriction,
+	-- which is what SecureHelper refuses it on. It is owed whatever the moment
+	-- reads: as a fight begins, neither reads as on yet.
+	local combat = Enum.AddOnRestrictionType and Enum.AddOnRestrictionType.Combat
+	local function fight()
+		return InCombatLockdown() or combat and C_RestrictedActions.IsAddOnRestrictionActive(combat)
 	end
-	local regen = CreateFrame("Frame")
-	regen:RegisterEvent("PLAYER_REGEN_ENABLED")
-	regen:SetScript("OnEvent", function()
-		local keys = owedOrder
-		owedOrder = {}
-		for _, key in ipairs(keys) do
-			local fn = owed[key]
-			owed[key] = nil
-			if fn then pcall(fn) end
+	local function owe(k, fn)
+		if not owed[k] then
+			waiting[#waiting + 1] = { held = fight, fn = function()
+				local f = owed[k]
+				owed[k] = nil
+				if f then f() end
+			end }
 		end
-	end)
+		owed[k] = fn
+	end
+	local function later(k, fn)
+		if InCombatLockdown() then return owe(k, fn) end
+		owed[k] = nil
+		local ok, err = pcall(fn)
+		if not ok then geterrorhandler()(err) end
+	end
 	local function key(kind, frame) return kind .. tostring(frame) end
 	local function manager()
 		local m = GamepadMode and GamepadMode.FrameControlsManager
@@ -202,10 +236,6 @@ do
 	-- by secure code of its own, so these leave it alone.
 	local panels = {} -- every window WC.ShowPanel opened -> true, or its holds()
 	local stowed = {} -- frame -> its points and clamping, while stowed
-	local function owe(k, fn)
-		if not owed[k] then owedOrder[#owedOrder + 1] = k end
-		owed[k] = fn
-	end
 	local function unstow(frame)
 		local was = stowed[frame]
 		if not was then return end
@@ -371,7 +401,7 @@ do
 			if m.missing then
 				local needs = {}
 				for _, cap in ipairs(m.missing) do needs[#needs + 1] = WC.CapabilityNeeds[cap] or ("a provider of " .. cap) end
-				pcall(WC.Board.Post, "", ("%s needs %s"):format(m.name, table.concat(needs, " and ")))
+				WC.Safely("a module's needs", WC.Board.Post, "", ("%s needs %s"):format(m.name, table.concat(needs, " and ")))
 			end
 			m.enabled = true
 			if m.Enable then
@@ -390,7 +420,7 @@ do
 	local function disable(m)
 		if not m.enabled then return end
 		m.enabled = false
-		if m.Disable then pcall(m.Disable, m) end
+		if m.Disable then WC.Safely("module " .. m.name .. " Disable", m.Disable, m) end
 		m:Drop()
 	end
 

@@ -45,7 +45,7 @@ local function buildTracker()
 	local at = 0
 	f:SetScript("OnUpdate", function(_, dt)
 		at = at + dt
-		if at >= 0.05 then at = 0 pcall(liveTick) end
+		if at >= 0.05 then at = 0 WC.Safely("errands tracker", liveTick) end
 	end)
 	return f
 end

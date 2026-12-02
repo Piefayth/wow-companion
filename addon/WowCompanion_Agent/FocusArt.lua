@@ -143,20 +143,20 @@ local function hook()
 	for _, name in ipairs({ "SelectButton", "ClearActiveFrames", "UpdateCursorColor",
 		"SetOverrideIconAtlas", "ClearOverrideIconAtlas" }) do
 		if type(nav[name]) == "function" then
-			hooksecurefunc(nav, name, function() pcall(sync) end)
+			hooksecurefunc(nav, name, function() WC.Safely("focus art", sync) end)
 		end
 	end
 end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
-events:SetScript("OnEvent", function() pcall(hook) end)
+events:SetScript("OnEvent", function() WC.Safely("focus art hook", hook) end)
 
 WC.FocusArt = {
 	-- Window.lua dresses the window's glow with it, and moves it with the chosen tab
 	Dress = glow,
 	-- WindowKeys.lua, as the keys it holds change
-	Sync = function() pcall(sync) end,
+	Sync = function() WC.Safely("focus art", sync) end,
 	-- "A".."E" (and D's round, "D1".."D7"), or "" for the first glow; the window's glow changes at once
 	Style = function(pick)
 		WowCompanionAgentDB.focusGlow = pick or ""
