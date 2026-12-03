@@ -364,7 +364,7 @@ the view's rim, never cut; answered things none),
     across the page with a band of details under it (the chosen cell's place, its open questions a row each, an icon and a
     name, the answered folded into one row, the whys in tooltips; what Harvest saw first and in colour, what only the
     database expects greyed after it, pins too, a creature the database lacks marked new; cross on a cell puts the cursor
-    on its first row, the rows' own jump overrides keep it in the list (up from the top, or circle, is the map; the map's d-pad only while the cursor is on the map), the foot says what
+    on its first row: the page is one stop for Blizzard's cursor (the map; the band ignored by it) and walks its own over the map and the rows with the d-pad, cross and circle the window holds while the page has the controller, each from the page's one cursor state (re-set whenever Blizzard's binding stack takes them back); up from the top, or circle, is the map; the foot says what
     cross does there and the zoom mode's keys, `pad.prompts`); the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
     opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
