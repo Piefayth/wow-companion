@@ -34,7 +34,8 @@ For random records of what Harvest saw and a random database of roles and quests
   8. a cell's questions are exactly those an independent statement of the rules gives (plan.md
      6.1: about the things Harvest saw there, never one only the database names: what a vendor
      sells, a trainer teaches, a giver offers, whether an unknown friendly creature has a
-     window, the objects and gathering nodes opened there, what a creature drops; T4 the
+     window, the objects and gathering nodes opened there, what a creature the player could
+     attack or killed drops (never asked of one recorded neither); T4 the
      character's side, class and unlocked vendors), each answered exactly when Harvest's
      records answer it, with what they said and when, in T.Before's order (open first), a
      creature whose window opened there standing where the player first stood as it did; a
@@ -49,6 +50,7 @@ import glob
 import math
 import os
 import random
+import re
 import sys
 
 from lupa import lua51
@@ -57,6 +59,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 GRID = os.path.join(ADDON, "Grid.lua")
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
+# the schema Harvest writes now, as Journal.lua states it
+SCHEMA = int(re.search(r"local SCHEMA = (\d+)", open(os.path.join(HERE, "..", "addon", "Harvest", "Journal.lua"), encoding="utf-8").read()).group(1))
 
 
 def plain(v):
@@ -131,7 +135,7 @@ def main():
         # 3: the journal's lines read back as the records they were
         recs = [record(rnd, rnd.randint(1, 3000), rnd.randint(1, 20), rnd.randint(100, 120)) for _ in range(rnd.randint(0, 60))]
         friendly, distance = rnd.choice(["0", "1"]), rnd.choice(["45", "45.000000", "30", "60"])
-        head = {"kind": "session", "time": 5, "schema": 5, "nameplateShowFriendlyNpcs": friendly, "nameplateMaxDistance": distance}
+        head = {"kind": "session", "time": 5, "schema": SCHEMA, "nameplateShowFriendlyNpcs": friendly, "nameplateMaxDistance": distance}
         dts = sorted(rnd.randint(0, 900) for _ in recs)
         text = "\n".join([M.Line(to_lua(lua, head), 0)] + [M.Line(to_lua(lua, r), dt) for r, dt in zip(recs, dts)])
         lines = []
@@ -376,7 +380,7 @@ def stacked(rnd, run, check):
         points.append({"kind": "at", "map": 7, "x": round(e / 600 * 1000), "y": round(so / 600 * 1000),
                        "z": round(z, 1), "ze": rnd.choice([0, 0.02, 2])})
     old, live = points[:len(points) // 2], points[len(points) // 2:]
-    head = {"kind": "session", "time": 100, "schema": 8, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
+    head = {"kind": "session", "time": 100, "schema": SCHEMA, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
             "nameplateShowEnemies": "1"}
     chunk = "\n".join([M.Line(to_lua(lua, head), 0)] + [M.Line(to_lua(lua, r), i + 1) for i, r in enumerate(old)])
     g.HarvestDB = lua.table_from({"seq": 1, "chunks": lua.table_from({1: chunk})})
@@ -492,7 +496,8 @@ def record(rnd, mp, npc, obj, quests=range(1, 10)):
         return {"kind": kind, "level": rnd.randint(1, 12)}
     if kind == "unit":
         return {"kind": kind, "via": rnd.choice(["plate", "soft"]), "npc": npc, "level": 10, "class": "normal",
-                "reaction": rnd.randint(1, 8), "map": mp, "x": x, "y": y, "dead": rnd.choice([True, False])}
+                "reaction": rnd.randint(1, 8), "map": mp, "x": x, "y": y, "dead": rnd.choice([True, False]),
+                "attack": rnd.random() < 0.4}
     if kind == "dialog":
         src = rnd.choice(["npc", "npc", "object"])
         return {"kind": kind, "what": rnd.choice(WHAT), "src": src, "id": npc if src == "npc" else obj, "map": mp, "x": x, "y": y}
@@ -560,7 +565,7 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
     kills = {}
     for s in range(rnd.randint(1, 3)):
         c = rnd.choice(["c1", "c1", "c2"])
-        head = dict(chars[c], kind="session", time=100 * s + 1, schema=7, character=c, level=rnd.randint(1, 12),
+        head = dict(chars[c], kind="session", time=100 * s + 1, schema=SCHEMA, character=c, level=rnd.randint(1, 12),
                     prof={182: rnd.randint(1, 3)} if rnd.random() < 0.5 else {}, nameplateMaxDistance=None)
         recs = []
         for _ in range(rnd.randint(0, 30)):
@@ -595,7 +600,7 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                         t.setdefault(n, []).append(q)
         for n in npcs:
             if rnd.random() < 0.8:
-                i = {k: True for k in ("vendor", "trainer", "service") if rnd.random() < 0.3}
+                i = {k: True for k in ("vendor", "trainer") if rnd.random() < 0.3}
                 if n in starts or n in ends:
                     i["quest"] = True
                 if rnd.random() < 0.3:
@@ -660,6 +665,7 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         if r["kind"] == "loot" and r["src"] == "object" and r["window"] in ("herb", "mine"):
             gathered[r["id"]] = {"herb": 182, "mine": 186}[r["window"]]
     friendly = {r["npc"] for r in recs if r["kind"] == "unit" and r["reaction"] >= 5}
+    attackable = {r["npc"] for r in recs if r["kind"] == "unit" and r.get("attack")}
     quest_role = {r["id"] for r in recs if r["src" if "src" in r else "kind"] == "npc" and
                   (r["kind"] == "handin" or (r["kind"] == "dialog" and r["what"] == "quest")
                    or (r["kind"] == "offer" and r["rows"]))}
@@ -936,8 +942,7 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                 add(cell, q["key"], q["kind"], n, q.get("answer"), q.get("when"), (q["ask"], q["why"], q.get("how")))
         if not (vendor or trainer or quest) and info is None and n in friendly:
             add(cell, "window:%d" % n, "window", n, "a window of it opened" if n in opened else None, opened.get(n))
-        fights = not (vendor or trainer or quest or (info and (info.get("service") or info.get("faction"))) or n in friendly)
-        if fights or cell in killed.get(n, set()):
+        if n in attackable or n in killed:
             have = resolved.get(n, 0)
             add(cell, "drops:%d" % n, "drops", n, "known from %d resolved corpses" % have if have >= 3 else None, None, have)
 

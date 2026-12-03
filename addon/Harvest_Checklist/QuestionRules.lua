@@ -34,6 +34,7 @@ function T.Facts()
 		objects = {},  -- object -> map -> { [cell] = time }: first opened from there (loot, gossip or quest window), or its vignette stood there
 		gathered = {}, -- object -> skill line: opened by a gathering cast (a loot window "herb" or "mine")
 		friendly = {}, -- npc -> true: sighted friendly to the player
+		attackable = {}, -- npc -> true: sighted while the player could attack it (any character)
 		opened = {},   -- npc -> time: a window of it first opened (gossip, merchant, trainer, quest) or a quest handed in to it
 		quest = {},    -- npc -> true: a quest window of it opened, a quest handed in to it, or a window of it listed quests
 		lists = {},    -- npc -> { { time, character, whole, rows = { [quest] = "offer" | "active" | "ready" } }, ... }:
@@ -154,7 +155,8 @@ function T.Add(f, rec, cellOf, time, who)
 	elseif kind == "unit" then
 		local a = mark(f.seen, rec.npc, rec.map, cell(rec.x, rec.y))
 		local b = (rec.reaction or 0) >= FRIENDLY and set(f.friendly, rec.npc, true)
-		return a or b
+		local c = rec.attack and set(f.attackable, rec.npc, true)
+		return a or b or c
 	elseif kind == "dialog" then
 		if rec.src == "object" then return mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y), time) end
 		if rec.src ~= "npc" then return false end
@@ -336,7 +338,7 @@ end
 -- fn(id), starts = fn(npc), ends = fn(npc), title = fn(quest) } (Sources.lua; quest, starts and
 -- ends nil without a database), nil for an ID it lacks or without one:
 --   npc(id) = { vendor, trainer, class (a class trainer's), quest (gives or takes one),
---                service (any other role), faction (its side: "A", "H", "AH" for both; nil for neither), after (the
+--                faction (its side: "A", "H", "AH" for both; nil for neither), after (the
 --                quest after which it sells) }
 --   object(id) = { gather (a gathering node's skill line: 182 Herbalism, 186 Mining, 356 Fishing) }
 --   quest(id) = Sources.lua's S.Quest; starts(npc), ends(npc) = { quest, ... }; title(quest) = its
@@ -650,8 +652,8 @@ function T.Map(f, map, m, known, who)
 			end
 			ask(q)
 		end
-		local fights = not (vendor or trainer or quest or (info and (info.service or info.faction)) or f.friendly[id])
-		if fights or (cellsOf(f.killed, id, map) or {})[cell] then
+		-- what it drops: asked of a creature the player could attack or killed
+		if f.attackable[id] or f.killed[id] then
 			local have = resolved[id] or 0
 			local q = { kind = "drops", key = "drops:" .. id, ask = "what it drops", have = have, want = T.TRIALS,
 				why = "drops are known from resolved corpses: a kill alone and its corpse looted or found empty (T1)" }

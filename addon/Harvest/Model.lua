@@ -328,7 +328,7 @@ M.FIELDS = {
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" },
 	container = { "id", "copper", "items", "mixed" },
 	at = { "map", "x", "y", "as", "z", "ze" },
-	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd" },
+	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack" },
 	back = { "k", "npc" },
 	dialog = { "what", "source", "map", "x", "y" },
 	log = { "rows" },
@@ -355,14 +355,16 @@ local UNIT3 = { "via", "npc", "level", "class", "reaction", "map", "x", "y" }
 local VENDOR2 = { "npc", "map", "x", "y", "filtered", "hid", "rows" }
 local QUEST6 = { "open" }
 local AT7 = { "map", "x", "y", "as" }
+local UNIT8 = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd" }
 M.BEFORE = {
 	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6, at = AT7 },
 	{ unit = UNIT3, vendor = VENDOR2, quest = QUEST6, at = AT7 },
 	{ unit = UNIT3, quest = QUEST6, at = AT7 },
-	{ quest = QUEST6, at = AT7 },
-	{ quest = QUEST6, at = AT7 },
-	{ quest = QUEST6, at = AT7 },
-	{ at = AT7 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7 },
+	{ unit = UNIT8, at = AT7 },
+	{ unit = UNIT8 },
 }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },

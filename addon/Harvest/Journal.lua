@@ -17,8 +17,8 @@ local M = H.Model
 -- filtered; 4 unit's dead, cx, cy, cd, and the back and recipes lines; 5 trainer's filtered
 -- leaves out the used filter (Trainers.lua); 6 the offer line (Offers.lua); 7 the log line
 -- in place of quest, the done, level, rep and layer lines, no quest in the header; 8 the at
--- line's height (z, ze: Height.lua)
-local SCHEMA = 8
+-- line's height (z, ze: Height.lua); 9 unit's attack (whether the player could attack it)
+local SCHEMA = 9
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

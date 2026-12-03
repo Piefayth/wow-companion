@@ -13,7 +13,7 @@
 --   S.Read()         start reading the database, once, a few milliseconds a frame out of a fight
 --   S.OnReady(fn)    fn() once the database is read
 --   S.Npc(id)        { vendor, trainer, class (a class trainer's, "DRUID"), quest (gives or
---                    takes one), service (any other role), faction ("A", "H", "AH" for both; nil for neither),
+--                    takes one), faction ("A", "H", "AH" for both; nil for neither),
 --                    after (the quest after which it sells) }, or nil when the database lacks it
 --   S.Quest(id)      a quest's conditions as the database states them, or nil when it lacks the
 --                    quest: { title, level, min (the level it needs), side ("A", "H"; nil: both),
@@ -52,7 +52,7 @@ local BUDGET = 4 -- milliseconds a frame
 local state = "absent"
 local npcs, objects = {}, {}
 local ready = {}
-local MOB = {}     -- the facts of every creature with no role, side or quest
+local MOB = {}     -- the facts of every creature with no vendor, trainer, side or quest
 local quests = {}  -- quest -> S.Quest's answer
 local starts, ends = {}, {} -- npc -> { quest, ... }
 
@@ -123,8 +123,7 @@ local function pass(C)
 				local kind, what = role:match("^([^:]+):?(.*)$")
 				if kind == "vendor" then info.vendor = true
 				elseif kind == "trainer" then info.trainer = true
-				elseif kind == "class" then info.trainer, info.class = true, what
-				else info.service = true end
+				elseif kind == "class" then info.trainer, info.class = true, what end
 			end
 			info.quest = (starts[id] or ends[id]) and true or nil
 			info.faction = (r.faction == "A" or r.faction == "H" or r.faction == "AH") and r.faction or nil

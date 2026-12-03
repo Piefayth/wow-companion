@@ -1,6 +1,6 @@
 -- Creatures seen: one "unit" record per creature and way of seeing it (target,
 -- mouse, plate, soft) in a session and quest state (Quests.lua's done line): its ID, level, classification, reaction to the
--- player, whether it was dead, and where the player stood (its health is hidden out of a
+-- player, whether the player could attack it, whether it was dead, and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). A creature seen alive is on a new
 -- life (Model.lua). Other players and their pets are never read past the kind of their GUID,
 -- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
@@ -58,7 +58,8 @@ local function sighted(unit, via, guid)
 	local cx, cy, cd = closest(npc, map)
 	H.Write({ kind = "unit", via = via, npc = npc, level = H.Read("unit.level", UnitLevel(unit)),
 		class = H.Read("unit.class", UnitClassification(unit)), reaction = H.Read("unit.reaction", UnitReaction(unit, "player")),
-		map = map, x = x, y = y, dead = dead, cx = cx, cy = cy, cd = cd })
+		map = map, x = x, y = y, dead = dead, cx = cx, cy = cy, cd = cd,
+		attack = H.Read("unit.attack", UnitCanAttack("player", unit)) })
 end
 
 local function token(unit, via)

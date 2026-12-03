@@ -62,14 +62,14 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 8
+SCHEMA = 9
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
     "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"],
     "container": ["id", "copper", "items", "mixed"],
     "at": ["map", "x", "y", "as", "z", "ze"],
-    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"],
+    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack"],
     "back": ["k", "npc"],
     "dialog": ["what", "source", "map", "x", "y"],
     "log": ["rows"],
@@ -107,8 +107,10 @@ ROWS = {
 # Schema 6 added a kind (offer) and changed no older line. Schema 7 wrote the log line in place
 # of quest (the item objectives open, "quest.objective" each, kept as its text) and added done,
 # level, rep and layer. Schema 8 gave the at line the player's height (z, and its standard
-# error ze, in yards: Height.lua).
+# error ze, in yards: Height.lua). Schema 9 gave the unit line `attack`: whether the player could
+# attack it (UnitCanAttack).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
+UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
 AT7 = ["map", "x", "y", "as"]
 BEFORE = {
@@ -116,14 +118,15 @@ BEFORE = {
         "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
     2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
     3: {"unit": UNIT3, "quest": QUEST6, "at": AT7},
-    4: {"quest": QUEST6, "at": AT7},
-    5: {"quest": QUEST6, "at": AT7},
-    6: {"quest": QUEST6, "at": AT7},
-    7: {"at": AT7},
+    4: {"unit": UNIT8, "quest": QUEST6, "at": AT7},
+    5: {"unit": UNIT8, "quest": QUEST6, "at": AT7},
+    6: {"unit": UNIT8, "quest": QUEST6, "at": AT7},
+    7: {"unit": UNIT8, "at": AT7},
+    8: {"unit": UNIT8},
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base"}
+FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack"}
 TABLES = {"items", "currencies"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
