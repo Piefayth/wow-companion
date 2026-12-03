@@ -432,9 +432,8 @@ function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTIO
 -- onDone(ok) when the house answers.
 function T.Post(bag, slot, units, each, length, onDone)
 	if not house then return WC.Say("Open the auction house first.") end
-	if post and post.warned then
-		return WC.Say(("%s waits on the house's warning: WCAHConfirmPost() posts it."):format(post.link))
-	end
+	-- pressed again after the house's warning: the press confirms it
+	if post and post.warned then return T.ConfirmPost() end
 	if post and GetTime() - post.at > 5 then
 		WC.Say(("No answer for %s; check your auctions."):format(post.link))
 		post = nil
@@ -483,11 +482,12 @@ end
 local function onPostWarning()
 	if not post then return end
 	post.warned = true
-	WC.Say(("The house warns before posting %s: %s Press WCAHConfirmPost() to post it anyway."):format(
+	WC.Say(("The house warns before posting %s: %s Press again to post it anyway."):format(
 		post.link, (CONFIRM_AUCTION_POSTING_TEXT or ""):gsub("|n", " ")))
 end
 
--- confirms the post the house warned about (a press: the confirm is protected)
+-- confirms the post the house warned about (a press: the confirm is protected; the same
+-- post press again, or WCAHConfirmPost())
 function T.ConfirmPost()
 	local p = post
 	if not (p and p.warned) then return WC.Say("No post waits on a warning.") end
