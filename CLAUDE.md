@@ -348,7 +348,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
-    `Containers`, `Units`, `Quests`, `Path` (with the height: `Height.lua` super-tracks the four
+    `Containers`, `Units` (each creature seen: its level, reaction, whether the player could attack it,
+    schema 9, never one a player controls), `Quests`, `Path` (with the height: `Height.lua` super-tracks the four
     flight masters' pins nearest, one a frame, while the player tracks nothing and out of a fight, and
     solves the height from `C_Navigation.GetDistance`; `Anchors.lua` written by `tools/make_anchors.py`
     from the client's TaxiNodes), `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
@@ -380,9 +381,10 @@ extras a player may use, never required (the player, 2026-11-11).
     player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
     quarters, art by `tools/make_fog_art.py`; walked is one thing everywhere: seen whole, the cell's ground question
     answered), a pin in the map's own icons (Blizzard's atlases) where each thing Harvest saw with
-    open questions stands, exactly on its spot (where its window opened, else its cell's middle; the database never
-    puts a thing on the map: its spawns are claims about a world that changes by season, quest state and phase, the
-    player, 2026-12-03; things within a pin's width of a pin already standing join it, in
+    open questions stands, exactly on its spot (where its window opened; else, for a creature seen by its nameplate,
+    its one database spawn within the plates' reach of a point it was seen from in the cell, none or several
+    leaving the cell's middle; the database never puts an unseen thing on the map: its spawns are claims about a
+    world that changes by season, quest state and phase, the player, 2026-12-03; things within a pin's width of a pin already standing join it, in
 `C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
 the view's rim, never cut; answered things none),
     across the page with a band of details under it, always the cursor's cell, following it as it moves (its place, its open questions a row each, an icon and a
@@ -414,11 +416,12 @@ the view's rim, never cut; answered things none),
     state as Harvest recorded it, `T.State`, and our own availability rule over the database's
     conditions, `T.Possible`: what it offers now, a quest possible now that no list of it was read while
     possible; the hand-in window of a quest ready now; where the database and its lists disagree, as
-    answered facts; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
+    answered facts; what a creature drops, asked only of one recorded as the player could attack it,
+    or killed; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
     questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
     cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`), `Window.lua`.
     **Every read of another addon is `Sources.lua`'s** (Polestar's database: roles, sides and its quests'
-    conditions as plain fields, never a place; gathering nodes and walking maps behind an interface of ours;
+    conditions as plain fields, and a creature's spawn points, which only place one Harvest saw; gathering nodes and walking maps behind an interface of ours;
     without it, nothing expected of a giver, and no cell groundless;
     the test holds every other file to it).
 - `player/modules/`: the agent's modules, one `<Name>.lua` each, in the player's data. A `module` step

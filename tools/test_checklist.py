@@ -613,6 +613,21 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         for o in objs:
             if rnd.random() < 0.8:
                 obj_info[o] = {"gather": rnd.choice([182, 186, 356])} if rnd.random() < 0.3 else {}
+    # the database's spawn points of each creature on the map (yards): some by where its nameplate
+    # was seen from, within or just past the reach, some anywhere
+    spawns = {}
+    if db:
+        for n in npcs:
+            pts = [(r["x"] / 1000 * w, r["y"] / 1000 * h) for r in recs if r["kind"] == "unit" and r["npc"] == n and r["map"] == MAP]
+            for _ in range(rnd.choice([0, 1, 1, 2, 3])):
+                if pts and rnd.random() < 0.7:
+                    px, py = rnd.choice(pts)
+                    a, d = rnd.uniform(0, 2 * math.pi), rnd.uniform(0, 1.3 * max(reach, 1))
+                    x, y = min(w, max(0, px + d * math.cos(a))), min(h, max(0, py + d * math.sin(a)))
+                else:
+                    x, y = rnd.uniform(0, w), rnd.uniform(0, h)
+                spawns.setdefault(n, []).append((x, y))
+    spawns_lua = {n: lua.table_from([lua.table_from({"x": x, "y": y}) for x, y in l]) for n, l in spawns.items()}
     who = {"faction": rnd.choice(["A", "H"]), "class": rnd.choice(["DRUID", "MAGE"]), "flagged": set(rnd.sample(range(1, 5), 2))}
 
     # 9: facts, live (each session's header as Harvest.On hands it over: numbers, its
@@ -621,10 +636,10 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
     dump = lua.eval(DUMP)
     f = T.Facts()
     for head, rs in sessions:
-        T.Add(f, to_lua(lua, head), cell_lua, head["time"], head["character"])
+        T.Add(f, to_lua(lua, head), cell_lua, head["time"], head["character"], reach)
         for i, r in enumerate(rs):
             before = dump(f)
-            said = T.Add(f, to_lua(lua, r), cell_lua, head["time"] + 1 + i, head["character"])
+            said = T.Add(f, to_lua(lua, r), cell_lua, head["time"] + 1 + i, head["character"], reach)
             check(bool(said) == (dump(f) != before), "run %d: T.Add said %s for %s" % (run, said, r))
     back = T.Facts()
     for head, rs in sessions:
@@ -634,7 +649,7 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         def each(r, t, chunk=chunk):
             if r["kind"] == "session":
                 chunk["character"] = r["character"]
-            T.Add(back, r, cell_lua, t, chunk.get("character"))
+            T.Add(back, r, cell_lua, t, chunk.get("character"), reach)
         Rec.Read(text, each)
     check(dump(f) == dump(back), "run %d: the facts read back differ" % run)
 
@@ -653,6 +668,21 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         if r["kind"] in ("dialog", "vendor", "trainer", "vignette") and r.get("map") == MAP and npc_key(r) is not None:
             first_at.setdefault((npc_key(r), cell_of(r["x"], r["y"])), (r["x"] / 1000 * w, r["y"] / 1000 * h))
     seen = cells_of({"unit"}, lambda r: r["npc"])
+    # where the player stood when each creature's nameplate showed, by the cell (yards)
+    plate_pts = {}
+    for r in recs:
+        if r["kind"] == "unit" and r["map"] == MAP and r["via"] == "plate" and reach > 0:
+            plate_pts.setdefault((r["npc"], cell_of(r["x"], r["y"])), []).append((r["x"] / 1000 * w, r["y"] / 1000 * h))
+
+    def only(n, c):
+        """The index of creature n's one spawn within the reach of a nameplate of it seen from cell c."""
+        pts = plate_pts.get((n, c))
+        found = [i for i, (sx, sy) in enumerate(spawns.get(n, []))
+                 if pts and any((sx - px) * (sx - px) + (sy - py) * (sy - py) <= reach * reach for px, py in pts)]
+        return found[0] if len(found) == 1 else None
+
+    def cell_at(x, y):
+        return min(rows - 1, math.floor(y / S)) * cols + min(cols - 1, math.floor(x / S))
     killed = cells_of({"kill"}, lambda r: r["npc"])
     opened_obj, opened = {}, {}
     for r, t in zip(recs, times):
@@ -946,12 +976,22 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
             have = resolved.get(n, 0)
             add(cell, "drops:%d" % n, "drops", n, "known from %d resolved corpses" % have if have >= 3 else None, None, have)
 
+    stands_at = dict(first_at)  # (creature, cell) -> where it stands (yards)
     for n in npcs:
         if n in at:
             for c in at[n]:
                 npc(c, n)
         else:
+            spots = {}
             for c in seen.get(n, set()) | killed.get(n, set()):
+                i = only(n, c)
+                c2 = cell_at(*spawns[n][i]) if i is not None else c
+                spots.setdefault(c2, set())
+                if i is not None:
+                    spots[c2].add(i)
+            for c, found in spots.items():
+                if len(found) == 1:
+                    stands_at[(n, c)] = spawns[n][next(iter(found))]
                 npc(c, n)
     for o, cs in opened_obj.items():
         for c, when in cs.items():
@@ -965,7 +1005,8 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                                   "flagged": lambda q: q in who["flagged"], "character": "c1", "now": at})
         known = lua.table_from({"npc": lambda n: to_lua(lua, npc_info.get(n)), "object": lambda o: to_lua(lua, obj_info.get(o)),
                                 "quest": lambda q: to_lua(lua, quest_info.get(q)), "starts": lambda n: to_lua(lua, starts.get(n)),
-                                "ends": lambda n: to_lua(lua, ends.get(n))}) if db else None
+                                "ends": lambda n: to_lua(lua, ends.get(n)),
+                                "spawns": lambda n: spawns_lua.get(n)}) if db else None
         got = T.Map(facts, MAP, m, known, lua_who)
         have = {}
         for c, l in got.items():
@@ -979,12 +1020,13 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                       not (q.get("open") and q.get("answer")),
                       "run %d: a question says not what it asks, why, or what would answer it or what did: %s" % (run, q))
                 check(not {"done", "complete", "blocks", "finish"} & set(q), "run %d: a question carries a completion: %s" % (run, q))
-                # where it stands: where the player first stood as its window opened in the cell, else nowhere
-                spot = first_at.get((q.get("npc"), int(c)), (None, None)) if q.get("npc") else (None, None)
+                # where it stands: where the player first stood as its window opened in the cell, else on its
+                # one spawn the nameplates seen allow, else nowhere
+                spot = stands_at.get((q.get("npc"), int(c)), (None, None)) if q.get("npc") else (None, None)
                 got_at = (q.get("x"), q.get("y"))
                 check(got_at == spot or (None not in got_at and None not in spot and
                                          abs(got_at[0] - spot[0]) < 1e-6 and abs(got_at[1] - spot[1]) < 1e-6),
-                      "run %d: %s stands at %s, its window first opened at %s" % (run, q["key"], got_at, spot))
+                      "run %d: %s stands at %s, the rules say %s" % (run, q["key"], got_at, spot))
         return have
 
     def extra(q):

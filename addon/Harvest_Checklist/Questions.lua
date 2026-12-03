@@ -11,8 +11,8 @@
 --       gridded map.
 --   C.Things(map) -> { thing, ... }: what the map's questions are about, one a creature or
 --       object Harvest saw in a cell, for the map's pins: { key, cell, npc | object, x, y (where
---       its window first opened there, yards east and south of the map's top left; nil when only
---       sighted), questions (its, in T.Before's order), open (how many of them are) }, by key;
+--       it stands, yards east and south of the map's top left, as T.Map's questions say; nil when
+--       unknown), questions (its, in T.Before's order), open (how many of them are) }, by key;
 --       the ground's own questions are no thing's (the fog says them); nil off a gridded map
 --   C.Counts(map) -> { walked (seen whole), total (cells with ground or water), sources
 --       (Sources.State(): "ready" when the database's facts are in the questions) }; nil off a
@@ -46,8 +46,8 @@ local function changed()
 		C.Changed()
 	end)
 end
-C.OnRecord(function(rec, time, character)
-	if T.Add(facts, rec, cellOf, time, character) then changed() end
+C.OnRecord(function(rec, time, character, reach)
+	if T.Add(facts, rec, cellOf, time, character, reach) then changed() end
 end)
 S.OnReady(changed)
 -- a quest handed in may open a vendor (T4: Sources.Npc's after)
@@ -80,7 +80,9 @@ local function lists(map)
 	S.Read()
 	local c = cache[map]
 	if c and c.version == version then return c.cells end
-	local cells = T.Map(facts, map, m, known(), who())
+	local k = known()
+	k.spawns = function(id) return S.Spawns(id, map, m.w, m.h) end
+	local cells = T.Map(facts, map, m, k, who())
 	cache[map] = { version = version, cells = cells }
 	return cells
 end

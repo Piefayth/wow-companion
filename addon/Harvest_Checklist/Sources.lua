@@ -1,8 +1,8 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
 -- here that names another addon. Today that is Polestar (an optional integration,
 -- integrations/Polestar.md): its database (Polestar.Codex: creatures' roles and sides, the
--- quests they give and take and those quests' conditions; never where anything stands: the
--- checklist's things are only what Harvest saw), its gathering nodes (Polestar.Gather: each herb,
+-- quests they give and take and those quests' conditions, and a creature's spawn points, which
+-- only place a creature Harvest saw: the checklist's things are only what Harvest saw), its gathering nodes (Polestar.Gather: each herb,
 -- ore and fishing pool's object IDs and skill line) and its walking maps (Polestar_NavEngine.Ground
 -- and .Reach, from its fixed places: Polestar.Nav.GetTravelData).
 -- Without it every function answers nothing, and the checklist runs on Harvest's records alone:
@@ -12,6 +12,8 @@
 --                    "reading", "ready"
 --   S.Read()         start reading the database, once, a few milliseconds a frame out of a fight
 --   S.OnReady(fn)    fn() once the database is read
+--   S.Spawns(id, map, w, h)  creature id's spawn points on map, { { x, y }, ... } in yards east and
+--                    south of its top left (w, h its size), only those on it; empty when none
 --   S.Npc(id)        { vendor, trainer, class (a class trainer's, "DRUID"), quest (gives or
 --                    takes one), faction ("A", "H", "AH" for both; nil for neither),
 --                    after (the quest after which it sells) }, or nil when the database lacks it
@@ -48,6 +50,7 @@ HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
 
 local BUDGET = 4 -- milliseconds a frame
+local hidden = issecretvalue or function() return false end
 
 local state = "absent"
 local npcs, objects = {}, {}
@@ -55,6 +58,8 @@ local ready = {}
 local MOB = {}     -- the facts of every creature with no vendor, trainer, side or quest
 local quests = {}  -- quest -> S.Quest's answer
 local starts, ends = {}, {} -- npc -> { quest, ... }
+local spawns = {}  -- npc -> the database's spawn list as it gives it ({ map, x, y (0-100), f (its frame) }, ...)
+local placed = {}  -- npc .. ":" .. uiMapID -> S.Spawns' answer
 
 local function codex()
 	local C = Polestar and Polestar.Codex
@@ -129,6 +134,7 @@ local function pass(C)
 			info.faction = (r.faction == "A" or r.faction == "H" or r.faction == "AH") and r.faction or nil
 			info.after = r.vendorAfter
 			npcs[id] = next(info) and info or MOB
+			if r.spawns and #r.spawns > 0 then spawns[id] = r.spawns end
 		end
 		pace()
 	end
@@ -169,7 +175,7 @@ function S.Read()
 		local ok, err = coroutine.resume(job)
 		if not ok then
 			self:SetScript("OnUpdate", nil)
-			wipe(npcs) wipe(objects) wipe(quests) wipe(starts) wipe(ends)
+			wipe(npcs) wipe(objects) wipe(quests) wipe(starts) wipe(ends) wipe(spawns)
 			state = "absent"
 			geterrorhandler()(err)
 		elseif coroutine.status(job) == "dead" then
@@ -181,6 +187,36 @@ function S.Read()
 			end
 		end
 	end)
+end
+
+-- a database point of map (x, y 0-100, in its own frame f: "e" its Era map's) as yards east
+-- and south of the live map's top left (top, left in the world: x north, y west)
+local function yards(map, x, y, f, w, h, top, left)
+	if not f then return x * w / 100, y * h / 100 end
+	local P = Polestar and Polestar.Compat
+	if not (P and P.MapToWorld and top) then return nil end
+	local ok, c, wx, wy = pcall(P.MapToWorld, map, x, y, f)
+	if not (ok and c and wx and wy) then return nil end
+	return left - wy, top - wx
+end
+
+function S.Spawns(id, map, w, h)
+	if state ~= "ready" or not spawns[id] then return {} end
+	local key = id .. ":" .. map
+	if placed[key] then return placed[key] end
+	local out, top, left = {}, nil, nil
+	for _, s in ipairs(spawns[id]) do
+		if s.map == map and s.x and s.y then
+			if s.f and not top then
+				local _, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
+				if pos and not hidden(pos.x) and not hidden(pos.y) then top, left = pos.x, pos.y end
+			end
+			local ex, sy = yards(map, s.x, s.y, s.f or nil, w, h, top, left)
+			if ex and ex >= 0 and sy >= 0 and ex <= w and sy <= h then out[#out + 1] = { x = ex, y = sy } end
+		end
+	end
+	placed[key] = out
+	return out
 end
 
 function S.Npc(id) return npcs[id] end

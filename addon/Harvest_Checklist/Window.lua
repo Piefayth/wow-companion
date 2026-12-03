@@ -5,8 +5,8 @@
 -- MapExplorationDataProvider.lua), the player's arrow on it, and over a map with a grid the
 -- unwalked ground under a translucent fog that fades out over the half cell next to walked
 -- ground (G.Fog, tools/make_fog_art.py), and a pin where each thing Harvest saw with open
--- questions stands (C.Things: where its window opened, else its cell's middle; the database never
--- puts a thing on the map), in the map's own icons (PINS), those near
+-- questions stands (C.Things: where its window opened, else its one database spawn its nameplates
+-- allow, else its cell's middle; the database never puts an unseen thing on the map), in the map's own icons (PINS), those near
 -- another sharing one (PIN). Answered things
 -- get no pin: the map shows where to go, and a thing with nothing open needs no visit (the
 -- cell's list still names it). A cell is never finished: it has questions, open or answered,
@@ -146,7 +146,7 @@ local FACT_WORDS = { none = "no ground", unreachable = "unreachable" }
 local function fact(e)
 	return FACT_WORDS[off(e) or ""] or (walked(e) and "walked") or "not walked"
 end
--- where thing t stands on the map shown, 0-1: where its window opened, else its cell's middle
+-- where thing t stands on the map shown, 0-1: its place (C.Things'), else its cell's middle
 local function where(t)
 	if t.x then return t.x / grid.w, t.y / grid.h end
 	local col, row = t.cell % grid.cols, math.floor(t.cell / grid.cols)

@@ -603,16 +603,20 @@ def planted(lua, M):
     gives after it, is possible now and no list read covers it: "now"); quest 3 is ready in the
     log and creature 3 takes it ("handin"; creature 3 never read: "offers"); creature 2's list
     showed quest 5, which the database lacks ("quest"); creature 4 sells ("sells"); creature 6
-    has no role ("drops"); creature 50 was seen and is in no database (new). Each was seen on the
-    map (the database puts nothing there): 1 and 2 spoken to, the others sighted."""
-    head = {"kind": "session", "time": 1000, "schema": 7, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
+    could be attacked ("drops"; 3, friendly, could not: none of it); creature 50 was seen and is in
+    no database (new). Each was seen on the map (the database puts nothing there): 1 and 2 spoken
+    to, the others sighted. The database's spawns (0-100 of the map): 3 has one within the plates'
+    reach of where its plate showed (it stands there) and one far off; 4 has two within it (it
+    stands nowhere said)."""
+    head = {"kind": "session", "time": 1000, "schema": tc.SCHEMA, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
             "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1"}
-    def sighted(n, x, y, reaction=5):
-        return {"kind": "unit", "via": "plate", "npc": n, "level": 5, "class": "normal", "reaction": reaction, "map": MAP, "x": x, "y": y}
+    def sighted(n, x, y, reaction=5, attack=False):
+        return {"kind": "unit", "via": "plate", "npc": n, "level": 5, "class": "normal", "reaction": reaction, "map": MAP, "x": x, "y": y,
+                "attack": attack}
     recs = [
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 1, "map": MAP, "x": 300, "y": 300},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
-        sighted(3, 300, 700), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2),
+        sighted(3, 300, 700), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2, attack=True),
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},
         {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},
@@ -626,7 +630,8 @@ def planted(lua, M):
               3: {"title": "Q3", "start": {"npc": [5]}, "end": {"npc": [3]}}}
     roles = {n: [] for n in range(1, 9)}
     roles[4] = ["vendor"]
-    return ["\n".join(lines)], 1000 + len(recs) + 10, quests, roles
+    spawns = {3: [(31, 71), (80, 10)], 4: [(70, 72), (72, 70)]}
+    return ["\n".join(lines)], 1000 + len(recs) + 10, quests, roles, spawns
 
 
 def world(seed, plant=False):
@@ -642,10 +647,10 @@ def world(seed, plant=False):
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     if plant:
-        chunks, now, quests, roles = planted(lua, M)
+        chunks, now, quests, roles, spawns = planted(lua, M)
     else:
         chunks, now = journal(lua, M, rnd)
-        quests, roles = None, None
+        quests, roles, spawns = None, None, {}
         if rnd.random() < 0.7:
             quests = {q: tc.random_quest(rnd, q, list(range(1, 10))) for q in range(1, 10) if rnd.random() < 0.85}
             for q in quests:
@@ -665,7 +670,8 @@ def world(seed, plant=False):
                                    "start": c["start"], "end": c["end"]})
 
         def npc(n):
-            return tc.to_lua(lua, {"roles": roles[n] if roles else rnd.choice([[], ["vendor"], ["trainer:164"]])})
+            return tc.to_lua(lua, {"roles": roles[n] if roles else rnd.choice([[], ["vendor"], ["trainer:164"]]),
+                                   "spawns": [{"map": MAP, "x": x, "y": y} for x, y in spawns.get(n, [])]})
 
         def each(kind, fn):
             for i in (sorted(quests) if kind == "quest" else range(1, 9) if kind == "npc" else []):
@@ -679,8 +685,25 @@ def world(seed, plant=False):
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
     kinds, subs, prompts = lua.execute(DRAW)
+    problems = list(g.PINPROBLEMS.values())
+    if plant:
+        # what drops is asked of a creature the player could attack, and where a sighted one stands
+        things = {}
+        for t in lua.eval("HarvestChecklist.Things(MAP)").values():
+            things.setdefault(t.npc, []).append(t)
+        asks = lambda n: {q.kind for t in things.get(n, []) for q in t.questions.values()}
+        if "drops" not in asks(6):
+            problems.append("creature 6, which the player could attack, is not asked what it drops: %s" % sorted(asks(6)))
+        if "drops" in asks(3):
+            problems.append("creature 3, which the player could not attack, is asked what it drops")
+        at3 = [(t.x, t.y) for t in things.get(3, [])]
+        if at3 != [(0.31 * W, 0.71 * H)]:
+            problems.append("creature 3 stands at %s, not on its one spawn in the plates' reach" % at3)
+        at4 = [(t.x, t.y) for t in things.get(4, [])]
+        if at4 != [(None, None)]:
+            problems.append("creature 4, with two spawns in the plates' reach, stands at %s" % at4)
     return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
-            int(g.PINS), list(g.PINPROBLEMS.values()), bool(g.PANNED), int(g.NEWS))
+            int(g.PINS), problems, bool(g.PANNED), int(g.NEWS))
 
 
 def main():
