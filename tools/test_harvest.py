@@ -286,17 +286,24 @@ class Pouches(Lua):
         self.M.Money(self.m, purse)
         flight, owed = [], []
 
-        def counts():
+        # The bags as the model asks for them, as Lua functions over a snapshot of Lua tables:
+        # a Python callable handed to Lua again and again was at times called in place of
+        # another (lupa's wrappers of short-lived closures), so nothing Python is called from Lua.
+        reader = self.lua.eval("""function(at, all)
+            return function(bag, index) local s = at[bag .. ":" .. index] if s then return s[1], s[2] end end,
+                function() local t = {} for k, v in pairs(all) do t[k] = v end return t end
+        end""")
+
+        def bagsNow():
             t = dict(bags)
             for ident, stack in slots.values():
                 t[ident] = t.get(ident, 0) + stack
-            return self.lua.table_from(t)
-
-        def slot(bag, index):
-            return tuple(slots[(bag, index)]) if (bag, index) in slots else None
+            at = self.lua.table_from({f"{b}:{i}": self.lua.table_from([v[0], v[1]]) for (b, i), v in slots.items()})
+            return reader(at, self.lua.table_from(t))
 
         def lock(key, locked=True):
             info = slots.get(key)
+            _, counts = bagsNow()
             self.M.Lock(self.m, key[0], key[1], info and self.table(id=info[0], locked=locked, loot=True, stack=info[1]), False, counts)
 
         for _ in range(rng.randint(5, 40)):
@@ -336,9 +343,9 @@ class Pouches(Lua):
                 mixed = len(leaving) > 1 and any(o["items"] for o in leaving)
                 for o in leaving:
                     owed.append({"id": self.POUCH, "copper": o["coin"], "items": {} if mixed else o["items"], "mixed": mixed})
-                self.M.Bags(self.m, slot, counts)
+                self.M.Bags(self.m, *bagsNow())
             elif not flight:
-                self.M.Bags(self.m, slot, counts)  # a bag change of something else
+                self.M.Bags(self.m, *bagsNow())  # a bag change of something else
         got = [{k: r.get(k) or ({} if k == "items" else r.get(k)) for k in ("id", "copper", "items", "mixed")} for r in self.out]
         if got != owed:
             self.problems.append(f"containers recorded {got}, owed {owed}")
