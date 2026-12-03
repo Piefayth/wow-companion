@@ -658,7 +658,7 @@ end
 function M:Enable()
 	self:Event("ITEM_DATA_LOAD_RESULT", function(_, id) loaded(id) end)
 	self:On("MARKET_SCAN", function() check() end)
-	if IsLoggedIn() then check() else self:Event("PLAYER_LOGIN", function() check() end) end
+	self:Event("PLAYER_LOGIN", function() check() end)
 	self:Event("BAG_UPDATE_DELAYED", function()
 		if page and page:IsVisible() then
 			readBags()

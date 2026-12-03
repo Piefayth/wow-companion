@@ -361,6 +361,11 @@ do
 		labels[msg] = labels[msg] or {}
 		labels[msg][self] = tostring(self.name) .. " " .. msg
 	end
+	-- A module enables a frame after its file loads, after a login's or reload's PLAYER_LOGIN
+	-- and first PLAYER_ENTERING_WORLD have fired; a module listening for them then is told
+	-- once, on the next frame, as if it had heard them (the Prices tab waited for an event
+	-- that had passed, 2026-12-02)
+	local ARRIVED = { PLAYER_LOGIN = true, PLAYER_ENTERING_WORLD = true }
 	function proto:Event(event, fn)
 		if not events[event] then
 			events[event] = {}
@@ -369,6 +374,14 @@ do
 		events[event][self] = fn
 		labels[event] = labels[event] or {}
 		labels[event][self] = tostring(self.name) .. " " .. event
+		if ARRIVED[event] and IsLoggedIn() then
+			local owner = self
+			C_Timer.After(0, function()
+				if events[event][owner] ~= fn then return end
+				local ok, err = WC.Perf.Call(labels[event][owner], fn, event)
+				if not ok then geterrorhandler()(("%s %s: %s"):format(tostring(owner.name), event, tostring(err))) end
+			end)
+		end
 	end
 	function proto:Drop()
 		for _, t in pairs(listeners) do t[self] = nil end
