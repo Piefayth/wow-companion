@@ -31,14 +31,13 @@ For random records of what Harvest saw and a random database of spawns (or none)
      Polestar answers nothing (no ground, no reach)
   9. T.Add says a change exactly when the facts changed, and the facts from the records as
      Harvest hands them over equal those from the same records written and read back
-  10. no file of the addon but Sources.lua names Polestar, and none says a cell or a question
-     is complete, done or finished
+  10. no file of the addon but Sources.lua names Polestar (what the tab shows, never "complete",
+     is tools/test_checklist_window.py's)
 """
 import glob
 import math
 import os
 import random
-import re
 import sys
 
 from lupa import lua51
@@ -239,18 +238,11 @@ def main():
           and not S.HasGround() and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None
           and S.Quest(1) is None and S.Starts(1) is None and S.Ends(1) is None,
           "Sources answers without Polestar")
-    # 10: Polestar is named only by the adapter, and no text of the addon calls anything
-    # complete, done or finished
-    kinds = set(M.FIELDS.keys())
+    # 10: Polestar is named only by the adapter
     for path in glob.glob(os.path.join(ADDON, "*.lua")) + glob.glob(os.path.join(ADDON, "*.toc")):
         name = os.path.basename(path)
-        text = open(path, encoding="utf-8").read()
         if name != "Sources.lua":
-            check("Polestar" not in text, "%s names Polestar" % name)
-        # a literal that is exactly one of Harvest's record kinds names the record ("done"), not a state
-        words = text if name.endswith(".toc") else " ".join(w for w in literals(text) if w[1:-1] not in kinds)
-        for m in FINISHED.finditer(words):
-            check(False, "%s says %r" % (name, m.group(0)))
+            check("Polestar" not in open(path, encoding="utf-8").read(), "%s names Polestar" % name)
     for p in problems:
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
@@ -258,8 +250,6 @@ def main():
 
 
 WHAT = ["merchant", "gossip", "quest"]
-# the words a cell or a question must never be called
-FINISHED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 # a Lua value as text, keys sorted: equal values, equal text
 DUMP = """function(v)
 	local function dump(v)
@@ -877,34 +867,6 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         still = [t for ts in after.values() for t in ts if t[2] == n and t[3] and t[1] in ("offers", "now", "handin")]
         check(not still, "run %d: a list of %d read now leaves %s open" % (run, n, still))
 
-
-def literals(text):
-    """The string literals of Lua source text, comments passed over."""
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith("--", i):
-            m = re.match(r"--\[(=*)\[", text[i:])
-            if m:
-                end = text.find("]" + m.group(1) + "]", i)
-                i = n if end < 0 else end + len(m.group(1)) + 2
-            else:
-                end = text.find("\n", i)
-                i = n if end < 0 else end
-        elif c in "\"'":
-            j = i + 1
-            while j < n and text[j] != c and text[j] != "\n":
-                j += 2 if text[j] == "\\" else 1
-            out.append(text[i:j + 1])
-            i = j + 1
-        elif c == "[" and re.match(r"\[(=*)\[", text[i:]):
-            m = re.match(r"\[(=*)\[", text[i:])
-            end = text.find("]" + m.group(1) + "]", i)
-            out.append(text[i:end])
-            i = n if end < 0 else end + len(m.group(1)) + 2
-        else:
-            i += 1
-    return out
 
 if __name__ == "__main__":
     main()
