@@ -678,6 +678,13 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
     const LIVE: std::time::Duration = std::time::Duration::from_secs(10);
     let mut last_line = String::new();
     let mut live_at = std::time::Instant::now();
+    // the steps under way (tool call id, its line): several run at once (a helper's
+    // searches and pages), and one line alone hid the rest (the player, 2026-12-03)
+    let mut running: Vec<(String, String)> = Vec::new();
+    let summary = |running: &Vec<(String, String)>| -> Option<String> {
+        let (_, newest) = running.last()?;
+        Some(if running.len() == 1 { newest.clone() } else { format!("{} steps at once · newest: {newest}", running.len()) })
+    };
     let followed = crate::runs::follow(run, leave, |line| {
         let Ok(event) = serde_json::from_str::<Value>(line) else { return };
         match (event.get("type").and_then(Value::as_str), event.get("subtype").and_then(Value::as_str)) {
@@ -704,6 +711,22 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
                     progress(Progress::Doing(&shown));
                 }
             }
+            (Some("user"), _) => {
+                let content = event.pointer("/message/content").and_then(Value::as_array);
+                let before = running.len();
+                for part in content.into_iter().flatten() {
+                    if let Some(id) = part.get("tool_use_id").and_then(Value::as_str) {
+                        running.retain(|(r, _)| r != id);
+                    }
+                }
+                // a step finished while others still run: say how many are left
+                if running.len() < before && running.len() > 1 {
+                    if let Some(shown) = summary(&running) {
+                        progress(Progress::Doing(&shown));
+                        last_line = shown;
+                    }
+                }
+            }
             (Some("system"), Some("compact_boundary")) => {
                 let count = |key: &str| event.pointer(&format!("/compact_metadata/{key}")).and_then(Value::as_u64).unwrap_or(0);
                 let manual = event.pointer("/compact_metadata/trigger").and_then(Value::as_str) == Some("manual");
@@ -724,8 +747,11 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
                             // the answer itself arrives as this tool; it is not progress
                             if name != "StructuredOutput" {
                                 if let Some(line) = describe(name, part.get("input").unwrap_or(&Value::Null)) {
-                                    progress(Progress::Doing(&line));
-                                    last_line = line;
+                                    let id = part.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                                    running.push((id, line));
+                                    let shown = summary(&running).unwrap_or_default();
+                                    progress(Progress::Doing(&shown));
+                                    last_line = shown;
                                     live_at = std::time::Instant::now();
                                 }
                             }
