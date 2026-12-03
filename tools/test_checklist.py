@@ -345,7 +345,9 @@ function LIVE(rec) for _, fn in ipairs(takers) do fn(rec) end end
 
 def stacked(rnd, run, check):
     """12: a stacked area of the zone (walking cells of two levels, LOW and LOW + 100 high), walked
-    on random levels, half in the journal and half live after the walking maps are read."""
+    on random levels, half in the journal and half live after the walking maps are read. Every
+    fifth run the walking maps give no level's height (so check 12 sees "unknown" whatever the
+    seed: drawn at random, ten runs missed it about one seed in nine)."""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
     lua.execute("Harvest = {}")
@@ -353,7 +355,7 @@ def stacked(rnd, run, check):
     lua.execute(STAGE)
     T, C = 1600 / 3, 64
     cs = T / C
-    heights = rnd.random() < 0.8
+    heights = run % 5 != 0
     e0, s0, side = rnd.uniform(100, 400), rnd.uniform(100, 400), rnd.uniform(20, 120)
     low = rnd.uniform(-30, 30)
     stack = {}  # walking cell (tile i, j, byte) -> its middle in map yards
