@@ -75,7 +75,7 @@ local function listings(scan, id)
 	local raw = scan and scan.items[id]
 	if not raw then return nil end
 	local at, low, all = {}, nil, 0
-	for count, buyout in raw:gmatch("(%d+),(%d+),") do
+	for count, buyout in raw:gmatch(WC.Market.LISTING) do
 		count, buyout = tonumber(count), tonumber(buyout)
 		if count > 0 and buyout > 0 then
 			local each = math.floor(buyout / count)
@@ -138,17 +138,6 @@ local function stock(scan, id)
 	return all or 0
 end
 
--- the middle of { [price] = sales }, the lower one
-local function middle(at, n)
-	local prices, run = {}, 0
-	for each in pairs(at) do prices[#prices + 1] = each end
-	table.sort(prices)
-	for _, each in ipairs(prices) do
-		run = run + at[each]
-		if run * 2 >= n then return each end
-	end
-end
-
 -- the trends' candidates, each with its p, kept until every item is tested
 local tests, tried, settled = {}, {}, false
 local function clearTests()
@@ -177,8 +166,8 @@ local function trends(id)
 	local nowTime, beforeTime = span.newest - span.from, span.from - span.first
 	local t = { id = id, house = h, taken = home.taken, nowGone = now.units, nowSales = now.sales,
 		nowRate = now.units / nowTime * DAY, thenRate = before.units / beforeTime * DAY,
-		now = now.sales > 0 and middle(now.at, now.sales) or nil,
-		before = before.sales > 0 and middle(before.at, before.sales) or nil }
+		now = now.sales > 0 and WC.Stats.Middle(now.at, now.sales) or nil,
+		before = before.sales > 0 and WC.Stats.Middle(before.at, before.sales) or nil }
 	local function entry(kind)
 		local e = {}
 		for k, v in pairs(t) do e[k] = v end
@@ -351,9 +340,9 @@ local function check()
 				prev = #scans > 1 and scans[#scans - 1] or nil }
 		end
 		local seen = {}
-		local hist = WC.Market.History(h.house)
-		for _, from in ipairs({ h.items, span and hist and hist.items or {} }) do
-			for id in pairs(from) do
+		for id in pairs(h.items) do seen[id] = true todo[#todo + 1] = id end
+		if span then
+			for _, id in ipairs(WC.Market.Items(h.house)) do
 				if not seen[id] then seen[id] = true todo[#todo + 1] = id end
 			end
 		end

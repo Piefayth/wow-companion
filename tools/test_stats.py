@@ -49,4 +49,16 @@ assert S.Shift(t({1: 1, 2: 1, 3: 1, 4: 1, 5: 1}), t({10: 1, 11: 1, 12: 1, 13: 1,
 ps = [0.001, 0.008, 0.039, 0.041, 0.042, 0.06, 0.074, 0.205, 0.212, 0.216]
 kept = S.Discoveries(lua.table_from([lua.table_from({"p": x}) for x in ps]), 10, 0.05)
 assert len(kept) == 2, len(kept)
+assert [e.p for e in kept.values()] == [0.001, 0.008]
+# entries over q are never kept, whatever their order
+shuffled = [0.9, 0.041, 0.001, 0.5, 0.008, 0.212, 0.039, 0.06, 0.205, 0.042, 0.074, 0.216]
+kept = S.Discoveries(lua.table_from([lua.table_from({"p": x}) for x in shuffled]), 12, 0.05)
+assert [e.p for e in kept.values()] == [0.001, 0.008]
+
+# the lower middle of weighted values
+assert S.Middle(t({3: 1, 1: 1, 2: 1}), 3) == 2
+assert S.Middle(t({1: 1, 2: 1}), 2) == 1
+assert S.Middle(t({5: 0, 9: 4}), 4) == 9
+assert S.Middle(t({5: 0, 9: 0}), 0) == 5
+assert S.Middle(t({}), 0) is None
 print("stats: ok")
