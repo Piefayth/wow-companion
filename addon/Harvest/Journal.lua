@@ -1,7 +1,7 @@
--- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live },
+-- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live, unsummoned },
 -- account wide. A chunk is plain lines (Model.lua's Line), the first a session header,
 -- the last the chunk's counts; it closes after 15 minutes or at logout and is then never
--- changed. `install` is a random ID made at first run, and HarvestCharacterDB.id one
+-- changed, but for Model.lua's Unsummon, once (`unsummoned`). `install` is a random ID made at first run, and HarvestCharacterDB.id one
 -- made at a character's first login (per character), named in every session header as
 -- `character`: the only identities anywhere (HarvestCharacterDB.held is H.Held's); the PC finds a character's by the folder
 -- its save is in. `live` is the model's memory of GUIDs across reloads, which stays on
@@ -136,6 +136,9 @@ frame:SetScript("OnEvent", function(_, event, a)
 		d.seq = d.seq or 0
 		d.chunks = d.chunks or {}
 		d.live = d.live or {}
+		-- once per install (2026-12-03): the friendly sightings of player summons journaled
+		-- before Units.lua skipped them; unsummoned holds what was removed, by creature
+		if not d.unsummoned then d.unsummoned = M.Unsummon(d.chunks, H.Summons) end
 		if d.on == nil then d.on = true end
 		HarvestCharacterDB = HarvestCharacterDB or {}
 		HarvestCharacterDB.id = HarvestCharacterDB.id or id()

@@ -679,11 +679,55 @@ def height(rng):
     return p
 
 
+def unsummon(rng):
+    """Model.lua's Unsummon on random chunks: exactly the friendly sightings of a listed
+    creature nobody talked to are gone, every other line kept in order byte for byte (a
+    schema 1 sighting, with its health after the reaction, too), and a second run removes
+    nothing."""
+    lua = Lua()
+    listed = {11, 12, 13}
+    p = []
+    for _ in range(200):
+        chunks, want, expect = {}, {}, {}
+        count = rng.randint(1, 4)
+        talks = rng.randrange(count + 1)  # the chunk with a dialog with 13; count: none
+        for n in range(count):
+            lines = ["0 session schema=%d time=1" % rng.choice((1, 8))]
+            kept = list(lines)
+            for i in range(rng.randint(0, 12)):
+                npc, react = rng.choice((11, 12, 13, 14)), rng.choice("2345")
+                line = rng.choice((
+                    "%d unit plate %d 55 normal %s - 1452 413 432" % (i, npc, react),
+                    "%d unit soft %d 1 normal %s 1454 10 20 0 - - -" % (i, npc, react),
+                    "%d kill 7 %d 0 1452 1 2" % (i, npc),
+                    "%d at 1452 1 2 - - -" % i))
+                lines.append(line)
+                if " unit " in line and npc in listed and not (npc == 13 and talks < count) and react == "5":
+                    expect[npc] = expect.get(npc, 0) + 1
+                else:
+                    kept.append(line)
+            if n == talks:
+                lines.append("9 dialog gossip n13 1454 1 2")
+                kept.append(lines[-1])
+            chunks[n + 1], want[n + 1] = "\n".join(lines), "\n".join(kept)
+        t = lua.lua.table_from(chunks)
+        summons = lua.lua.table_from({i: True for i in listed})
+        gone = {int(k): int(v) for k, v in lua.M.Unsummon(t, summons).items()}
+        got = {n: t[n] for n in chunks}
+        if gone != expect or got != want:
+            p.append(f"unsummon: {chunks} gave {gone} {got}, wanted {expect} {want}")
+            break
+        if dict(lua.M.Unsummon(t, summons).items()):
+            p.append(f"unsummon: a second run removed more from {got}")
+            break
+    return p
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in fixed() + height(random.Random(base)):
+    for line in fixed() + height(random.Random(base)) + unsummon(random.Random(base)):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")
