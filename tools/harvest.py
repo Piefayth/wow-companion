@@ -62,13 +62,13 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 7
+SCHEMA = 8
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
     "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"],
     "container": ["id", "copper", "items", "mixed"],
-    "at": ["map", "x", "y", "as"],
+    "at": ["map", "x", "y", "as", "z", "ze"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"],
     "back": ["k", "npc"],
     "dialog": ["what", "source", "map", "x", "y"],
@@ -106,17 +106,20 @@ ROWS = {
 # trainer's `filtered` no longer counts the used filter, so before it every list read filtered.
 # Schema 6 added a kind (offer) and changed no older line. Schema 7 wrote the log line in place
 # of quest (the item objectives open, "quest.objective" each, kept as its text) and added done,
-# level, rep and layer.
+# level, rep and layer. Schema 8 gave the at line the player's height (z, and its standard
+# error ze, in yards: Height.lua).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 QUEST6 = ["open"]
+AT7 = ["map", "x", "y", "as"]
 BEFORE = {
     1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
-        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6},
-    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6},
-    3: {"unit": UNIT3, "quest": QUEST6},
-    4: {"quest": QUEST6},
-    5: {"quest": QUEST6},
-    6: {"quest": QUEST6},
+        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
+    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
+    3: {"unit": UNIT3, "quest": QUEST6, "at": AT7},
+    4: {"quest": QUEST6, "at": AT7},
+    5: {"quest": QUEST6, "at": AT7},
+    6: {"quest": QUEST6, "at": AT7},
+    7: {"at": AT7},
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
