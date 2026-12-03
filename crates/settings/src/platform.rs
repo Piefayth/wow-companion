@@ -1,13 +1,19 @@
 //! What the companion needs from the operating system, in one place: named
 //! locks that die with their process (one companion, one watcher), counting a
 //! program's processes (is the game up, are two clients running), hiding a
-//! child's window, opening a file, and starting with the user's session.
+//! child's window, opening a file, finding a program on PATH, and starting with
+//! the user's session.
 //!
 //! Windows is implemented; anything else answers "not supported yet" (or none,
 //! for questions) rather than scattering platform checks through the callers,
 //! so a macOS version (WoW runs on both) can fill this file in.
 
-use std::{io, path::Path, process::Command};
+use std::{
+    ffi::OsStr,
+    io,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// A held lock: while this value lives, `lock_exists(name)` is true for every
 /// process. The OS releases it when the process ends, crash included.
@@ -347,6 +353,37 @@ pub fn windowed_count(image: &str) -> usize {
     imp::windowed_count(image)
 }
 
+/// Claude Code's `claude` command, the agents: a native install's claude.exe or an
+/// npm install's claude.cmd (Rust's Command finds only an .exe by a bare name).
+/// Spawning a .cmd passes every argument through intact, except that Rust refuses
+/// one holding a line break: the agents' arguments are single lines.
+pub fn claude() -> io::Result<PathBuf> {
+    find_program("claude").ok_or_else(|| {
+        io::Error::other("Claude Code's `claude` command is not on PATH: install Claude Code (claude.com/claude-code) and sign in")
+    })
+}
+
+/// A program on PATH as the shell finds it: each folder in PATH's order, and in each
+/// the name with each extension PATHEXT lists, in its order (Windows); elsewhere the
+/// bare name.
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    find_in(name, &std::env::var_os("PATH")?, std::env::var_os("PATHEXT").as_deref())
+}
+
+fn find_in(name: &str, path: &OsStr, pathext: Option<&OsStr>) -> Option<PathBuf> {
+    let extensions: Vec<String> = if cfg!(windows) {
+        // Windows' own default when PATHEXT is unset
+        let list = pathext.map_or(".COM;.EXE;.BAT;.CMD".into(), |list| list.to_string_lossy().into_owned());
+        // lower case, as installers name their files (Windows matches either)
+        list.split(';').filter(|ext| !ext.is_empty()).map(str::to_ascii_lowercase).collect()
+    } else {
+        vec![String::new()]
+    };
+    std::env::split_paths(path)
+        .flat_map(|dir| extensions.iter().map(move |ext| dir.join(format!("{name}{ext}"))))
+        .find(|candidate| candidate.is_file())
+}
+
 /// Start `command` with no window of its own.
 pub fn hide_window(command: &mut Command) -> &mut Command {
     imp::hide_window(command)
@@ -413,6 +450,25 @@ mod tests {
         assert!(process_count(&image) >= 1);
         assert_eq!(process_count("surely-not-running-12345.exe"), 0);
         assert_eq!(windowed_count(&image), 0, "a test runs with no window: running, not open");
+    }
+
+    #[test]
+    fn a_program_is_found_by_paths_order_then_pathexts() {
+        let root = std::env::temp_dir().join(format!("wc-path-{}", std::process::id()));
+        let (npm, native) = (root.join("npm"), root.join("native"));
+        std::fs::create_dir_all(&npm).unwrap();
+        std::fs::create_dir_all(&native).unwrap();
+        std::fs::write(npm.join("claude"), "").unwrap(); // npm's sh shim, not for Windows
+        std::fs::write(npm.join("claude.cmd"), "").unwrap();
+        std::fs::write(native.join("claude.exe"), "").unwrap();
+        let path = |dirs: &[&Path]| std::env::join_paths(dirs).unwrap();
+        let pathext = Some(OsStr::new(".COM;.EXE;.BAT;.CMD"));
+        assert_eq!(find_in("claude", &path(&[&npm, &native]), pathext), Some(npm.join("claude.cmd")));
+        assert_eq!(find_in("claude", &path(&[&native, &npm]), pathext), Some(native.join("claude.exe")));
+        std::fs::write(npm.join("claude.exe"), "").unwrap();
+        assert_eq!(find_in("claude", &path(&[&npm]), pathext), Some(npm.join("claude.exe")));
+        assert_eq!(find_in("nothing", &path(&[&npm, &native]), pathext), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
 

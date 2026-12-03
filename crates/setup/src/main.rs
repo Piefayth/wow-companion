@@ -92,10 +92,8 @@ struct Setup {
     pads: Vec<(u16, u16, String)>,
     mics: Vec<String>,
     meter: Meter,
-    /// Claude Code's `claude` command: its version, empty when missing, and whether
-    /// it is signed in (None when it cannot say)
-    claude: String,
-    signed_in: Option<bool>,
+    /// Claude Code's `claude` command, None when it is not on PATH
+    claude: Option<Claude>,
     /// alias -> None while checking, Some(Ok) usable, Some(Err(why)) not
     agents: Arc<Mutex<Vec<(&'static str, Option<Result<(), String>>)>>>,
     /// output of doctor or the last save
@@ -191,8 +189,7 @@ impl Setup {
             pads: Vec::new(),
             mics: Vec::new(),
             meter: Meter::default(),
-            claude: claude_version(),
-            signed_in: claude_signed_in(),
+            claude: Claude::find(),
             agents: Arc::new(Mutex::new(AGENT_MODELS.iter().map(|(alias, ..)| (*alias, None)).collect())),
             report: Arc::default(),
             talk: Arc::default(),
@@ -691,9 +688,9 @@ impl Setup {
         let chosen_state = agents.iter().find(|(alias, _)| *alias == chosen).and_then(|(_, state)| state.clone());
         let status = if off {
             Status::Ready("off: dictation only")
-        } else if self.claude.is_empty() {
+        } else if self.claude.is_none() {
             Status::Problem("Claude Code missing")
-        } else if self.signed_in == Some(false) {
+        } else if self.claude.as_ref().is_some_and(|claude| claude.signed_in == Some(false)) {
             Status::Problem("Claude Code signed out")
         } else {
             match &chosen_state {
@@ -709,18 +706,30 @@ impl Setup {
                 )
                 .color(look::MUTED),
             );
-            if self.claude.is_empty() {
-                ui.colored_label(
-                    look::BAD,
-                    "No `claude` command on this PC. Install Claude Code with its Windows installer (claude.com/claude-code;                      in PowerShell: irm https://claude.ai/install.ps1 | iex), run `claude` once in a terminal to sign in,                      then reopen this window. Or choose Off below.",
-                );
-            } else if self.signed_in == Some(false) {
-                ui.colored_label(
-                    look::BAD,
-                    format!("Claude Code {} is installed but signed out: run `claude` once in a terminal to sign in, then reopen this window.", self.claude),
-                );
-            } else {
-                ui.label(RichText::new(format!("Claude Code {} found.", self.claude)).color(look::MUTED));
+            match &self.claude {
+                None => {
+                    ui.colored_label(
+                        look::BAD,
+                        "No `claude` command on this PC. Install Claude Code with its Windows installer (claude.com/claude-code; \
+                         in PowerShell: irm https://claude.ai/install.ps1 | iex), run `claude` once in a terminal to sign in, \
+                         then reopen this window. Or choose Off below.",
+                    );
+                }
+                Some(claude) if claude.signed_in == Some(false) => {
+                    ui.colored_label(
+                        look::BAD,
+                        format!(
+                            "Claude Code {} ({}) is signed out: run `claude` once in a terminal to sign in, then reopen this window.",
+                            claude.version,
+                            claude.program.display()
+                        ),
+                    );
+                }
+                Some(claude) => {
+                    ui.label(
+                        RichText::new(format!("Claude Code {}: {}", claude.version, claude.program.display())).color(look::MUTED),
+                    );
+                }
             }
             ui.add_space(4.0);
             let selected = if off {
@@ -734,7 +743,7 @@ impl Setup {
                 .show_ui(ui, |ui| {
                     for (alias, name, about) in AGENT_MODELS {
                         let state = agents.iter().find(|(a, _)| a == alias).and_then(|(_, s)| s.clone());
-                        let ready = !self.claude.is_empty() && self.signed_in != Some(false);
+                        let ready = self.claude.as_ref().is_some_and(|claude| claude.signed_in != Some(false));
                         let suffix = match &state {
                             None if !ready => "",
                             None => "  (checking...)",
@@ -1379,13 +1388,14 @@ impl Setup {
     /// Which agent models this account may use: one tiny request each, with no
     /// tools and no project files, in parallel.
     fn check_agents(&self) {
-        if self.claude.is_empty() || self.signed_in == Some(false) {
+        let Some(claude) = self.claude.as_ref().filter(|claude| claude.signed_in != Some(false)) else {
             return;
-        }
+        };
         for (alias, ..) in AGENT_MODELS {
             let agents = Arc::clone(&self.agents);
+            let program = claude.program.clone();
             thread::spawn(move || {
-                let state = check_agent(alias);
+                let state = check_agent(&program, alias);
                 if let Some(entry) = agents.lock().unwrap().iter_mut().find(|(a, _)| a == alias) {
                     entry.1 = Some(state);
                 }
@@ -1394,9 +1404,9 @@ impl Setup {
     }
 }
 
-fn check_agent(alias: &str) -> Result<(), String> {
+fn check_agent(claude: &Path, alias: &str) -> Result<(), String> {
     use std::io::Write;
-    let mut child = Command::new("claude")
+    let mut child = Command::new(claude)
         .args(["-p", "--model", alias, "--system-prompt", "Reply with the single word ok.", "--tools", ""])
         .args(["--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands", "--output-format", "json"])
         .current_dir(std::env::temp_dir())
@@ -1632,21 +1642,28 @@ fn find_models() -> Vec<String> {
     found
 }
 
-/// Claude Code's version, or empty when it is not installed.
-fn claude_version() -> String {
-    match Command::new("claude").arg("--version").creation_flags(NO_WINDOW).output() {
-        Ok(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or_default().to_string()
-        }
-        _ => String::new(),
-    }
+/// Claude Code as found on PATH (platform::claude: claude.exe, or an npm install's
+/// claude.cmd), its version, and whether it is signed in, from `claude auth status`,
+/// which sends no request (None when it cannot say).
+struct Claude {
+    program: PathBuf,
+    version: String,
+    signed_in: Option<bool>,
 }
 
-/// Whether Claude Code is signed in, from `claude auth status`, which sends no
-/// request; None when it cannot say.
-fn claude_signed_in() -> Option<bool> {
-    let out = Command::new("claude").args(["auth", "status"]).creation_flags(NO_WINDOW).output().ok()?;
-    serde_json::from_slice::<serde_json::Value>(&out.stdout).ok()?["loggedIn"].as_bool()
+impl Claude {
+    fn find() -> Option<Claude> {
+        let program = platform::claude().ok()?;
+        let run = |args: &[&str]| Command::new(&program).args(args).creation_flags(NO_WINDOW).output().ok();
+        let version = run(&["--version"])
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or_default().to_string())
+            .unwrap_or_default();
+        let signed_in = run(&["auth", "status"])
+            .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok())
+            .and_then(|status| status["loggedIn"].as_bool());
+        Some(Claude { program, version, signed_in })
+    }
 }
 
 /// When the settings file was last modified; None while there is none.

@@ -121,37 +121,42 @@ const QUICK_TURNS: &str = "12";
 // the addon) takes many tool calls; a quick answer still takes one.
 const TURNS: &str = "60";
 
-const SCHEMA: &str = r#"{
-  "type": "object",
-  "properties": {
-    "say":   { "type": "string" },
-    "look":  { "type": "boolean" },
-    "fresh": { "type": "boolean" },
-    "steps": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "kind":  { "type": "string", "enum": ["chat", "send", "macro", "press", "reload", "bar", "lua", "module"] },
-          "text":  { "type": "string" },
-          "name":  { "type": "string" },
-          "body":  { "type": "string" },
-          "label": { "type": "string" },
-          "macro": { "type": "string" },
-          "slot":  { "type": "integer" },
-          "what":  { "type": "string", "enum": ["spell", "macro", "item", "empty"] },
-          "code":  { "type": "string" },
-          "remove": { "type": "boolean" },
-          "times": { "type": "integer" }
-        },
-        "required": ["kind"],
-        "additionalProperties": false
-      }
-    }
-  },
-  "required": ["say", "steps"],
-  "additionalProperties": false
-}"#;
+/// The answer's shape, as one line: an npm install's claude.cmd is a batch file, and
+/// Rust refuses a batch file an argument holding a line break.
+fn schema() -> String {
+    serde_json::json!({
+      "type": "object",
+      "properties": {
+        "say":   { "type": "string" },
+        "look":  { "type": "boolean" },
+        "fresh": { "type": "boolean" },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind":  { "type": "string", "enum": ["chat", "send", "macro", "press", "reload", "bar", "lua", "module"] },
+              "text":  { "type": "string" },
+              "name":  { "type": "string" },
+              "body":  { "type": "string" },
+              "label": { "type": "string" },
+              "macro": { "type": "string" },
+              "slot":  { "type": "integer" },
+              "what":  { "type": "string", "enum": ["spell", "macro", "item", "empty"] },
+              "code":  { "type": "string" },
+              "remove": { "type": "boolean" },
+              "times": { "type": "integer" }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["say", "steps"],
+      "additionalProperties": false
+    })
+    .to_string()
+}
 
 
 /// What the model decided, already checked against what the addon accepts.
@@ -385,8 +390,13 @@ fn save_thread(slot: &str, thread: &str) {
 /// The CLI as every agent of ours runs it, a request or a thinking session: the hooks,
 /// the companion's exe, the conversation, no CLAUDE.md, every tool up front, no MCP, no
 /// prompts, the repo as its folder, the message on stdin.
-fn command(slot: &str) -> Command {
-    let mut claude = Command::new("claude");
+fn command(slot: &str) -> io::Result<Command> {
+    Ok(command_of(&wow_companion_settings::platform::claude()?, slot))
+}
+
+/// `command` on the program `claude` (claude.exe, or an npm install's claude.cmd).
+fn command_of(claude: &std::path::Path, slot: &str) -> Command {
+    let mut claude = Command::new(claude);
     // the companion's own exe, for the strip reader the rules have the agent
     // start: this running copy, so a reader never locks the build itself
     if let Ok(exe) = std::env::current_exe() {
@@ -508,7 +518,7 @@ impl Session {
             None => message,
         };
         self.offered = fresh;
-        let mut claude = command(&self.slot);
+        let mut claude = command(&self.slot)?;
         if let Some(thread) = &self.thread {
             claude.args(["--resume", thread]);
         }
@@ -531,7 +541,7 @@ impl Session {
             // streamed, so the player sees what it is doing; the last event is
             // the same result the plain json format would have printed
             .args(["--output-format", "stream-json", "--verbose"])
-            .args(["--json-schema", SCHEMA])
+            .args(["--json-schema", &schema()])
             .args(["--model", model])
             .args(["--max-turns", if quick { QUICK_TURNS } else { TURNS }])
             // who writes a journal entry (tools/journal.py)
@@ -547,7 +557,7 @@ impl Session {
     pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<crate::runs::Run> {
         let rules = crate::home().join("agent");
         let model = [&self.thinking, &self.model].into_iter().find(|m| !m.is_empty()).map_or(DEFAULT_MODEL, |m| m.as_str());
-        let mut claude = command(&self.slot);
+        let mut claude = command(&self.slot)?;
         claude
             .arg("--system-prompt-file")
             .arg(rules.join("think.md"))
@@ -556,7 +566,7 @@ impl Session {
             .arg(appended_prompt(&self.slot, None, &self.setup)?)
             .args(["--effort", "high", "--model", model, "--max-turns", TURNS])
             .args(["--output-format", "stream-json", "--verbose"])
-            .args(["--json-schema", SCHEMA])
+            .args(["--json-schema", &schema()])
             .env(ROUND_ENV, format!("thinking {model}"));
         crate::runs::start(job, &self.slot, 0, true, claude, said)
     }
@@ -860,5 +870,53 @@ mod tests {
             "Changed since your last message: WowCompanion context, 2026-11-12 23:26:41\n\
              Sections by line: character 2-3, bags 4-6, lua errors 7-8"
         );
+    }
+
+    /// An npm install's claude.cmd (npm's own shim, running node) gets every argument
+    /// the agents pass and the prompt on stdin exactly. Needs node on PATH, as an npm
+    /// install does.
+    #[cfg(windows)]
+    #[test]
+    fn an_npm_installs_claude_cmd_gets_the_agents_arguments_intact() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("wc-claude-cmd-{}", std::process::id()));
+        let cli = dir.join("node_modules").join("fake");
+        std::fs::create_dir_all(&cli).unwrap();
+        std::fs::write(
+            cli.join("cli.js"),
+            "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.stringify({argv:process.argv.slice(2),stdin:s})));",
+        )
+        .unwrap();
+        // npm's cmd shim, as it writes one for a package's bin
+        let shim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\n\
+            IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n\
+            endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\fake\\cli.js\" %*\r\n";
+        let program = dir.join("claude.cmd");
+        std::fs::write(&program, shim).unwrap();
+        let mut claude = super::command_of(&program, "main");
+        // node's folder alone: cargo's test PATH outgrows the 8191 characters cmd.exe
+        // expands, and cmd then finds nothing
+        let node = wow_companion_settings::platform::find_program("node").expect("node on PATH");
+        claude.env("PATH", node.parent().unwrap());
+        claude
+            .arg("--system-prompt-file")
+            .arg(r"C:\Users\A Player\AppData\Local\wow-companion\agent-prompt 100% & ^x!.md")
+            .args(["--json-schema", &super::schema()])
+            .args(["--model", "opus", "--tools", ""]);
+        let sent: Vec<String> = claude.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        let prompt = "Put \"Moonfire\" on the right bar.\nThen 100% of it & more ^ | <done>\n";
+        let mut child = claude
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("a .cmd is spawned, its arguments escaped for it");
+        child.stdin.take().unwrap().write_all(prompt.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let got: serde_json::Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("node echoed its arguments (is node on PATH?): {}", String::from_utf8_lossy(&out.stderr)));
+        assert_eq!(got["argv"], serde_json::json!(sent));
+        assert_eq!(got["stdin"], prompt);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
