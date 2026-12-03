@@ -1,6 +1,7 @@
 -- Each cell's questions, open and answered (QuestionRules.lua has the rules), for the window to
 -- show. A cell is never finished: it has questions, and facts (walked or not, no ground,
--- unreachable, water).
+-- unreachable, water). Walked is one thing everywhere: its ground's question answered, seen whole
+-- (Checklist.lua's C.Whole).
 --   C.CellQuestions(map, cell) -> questions as QuestionRules' T.Map gives them, the ground's
 --       own among them (none on a cell that is no ground: Checklist.lua's C.Off): which
 --       creatures stand here (answered by a walk with every nameplate, G.Visit; its lacks
@@ -9,12 +10,13 @@
 --       Checklist.lua's C.Level). In T.Before's order, open first; nil off a
 --       gridded map.
 --   C.Things(map) -> { thing, ... }: what the map's questions are about, one a creature or
---       object in a cell, for the map's pins: { key, cell, npc | object, x, y (where the
---       database places it, yards east and south of the map's top left; nil when only Harvest
---       saw it), questions (its, in T.Before's order), open (how many of them are) }, by key;
+--       object Harvest saw in a cell, for the map's pins: { key, cell, npc | object, x, y (where
+--       its window first opened there, yards east and south of the map's top left; nil when only
+--       sighted), questions (its, in T.Before's order), open (how many of them are) }, by key;
 --       the ground's own questions are no thing's (the fog says them); nil off a gridded map
---   C.Counts(map) -> { walked, total (cells with ground or water), sources (Sources.State():
---       "ready" when a database's spawns are in them) }; nil off a gridded map
+--   C.Counts(map) -> { walked (seen whole), total (cells with ground or water), sources
+--       (Sources.State(): "ready" when the database's facts are in the questions) }; nil off a
+--       gridded map
 -- A map's lists are made when first asked and again after a change of what Harvest knows
 -- (any record changing a fact: T.Add) or of the database; a cell's questions and the things
 -- are read from them. The first ask starts the journal's read (C.Read) and the database's
@@ -44,8 +46,8 @@ local function changed()
 		C.Changed()
 	end)
 end
-C.OnRecord(function(rec, time, reach, character)
-	if T.Add(facts, rec, cellOf, time, reach, character) then changed() end
+C.OnRecord(function(rec, time, character)
+	if T.Add(facts, rec, cellOf, time, character) then changed() end
 end)
 S.OnReady(changed)
 -- a quest handed in may open a vendor (T4: Sources.Npc's after)
@@ -78,12 +80,7 @@ local function lists(map)
 	S.Read()
 	local c = cache[map]
 	if c and c.version == version then return c.cells end
-	local spawns = {}
-	for _, s in ipairs(S.Spawns(map, m.w, m.h)) do
-		local cell = G.Cell(m, s.x, s.y)
-		if cell then spawns[#spawns + 1] = { kind = s.kind, id = s.id, cell = cell, x = s.x, y = s.y } end
-	end
-	local cells = T.Map(facts, map, m, spawns, known(), who())
+	local cells = T.Map(facts, map, m, known(), who())
 	cache[map] = { version = version, cells = cells }
 	return cells
 end
@@ -107,7 +104,7 @@ local function ground(map, cell)
 			for _, l in ipairs(LACKS) do
 				if missing % (2 * l[1]) >= l[1] then lacks[#lacks + 1] = l[2] end
 			end
-			q.why = "walked without " .. table.concat(lacks, " or ")
+			q.why = "visited without " .. table.concat(lacks, " or ")
 		end
 	end
 	local out = { q }
@@ -163,11 +160,8 @@ end
 function C.Counts(map)
 	local m = C.Map(map)
 	if not m then return nil end
-	local off = C.Off(map)
 	local total, walked = m.cols * m.rows, 0
-	for _ in pairs(off) do total = total - 1 end
-	for cell in pairs(C.Seen(map)) do
-		if not off[cell] then walked = walked + 1 end
-	end
+	for _ in pairs(C.Off(map)) do total = total - 1 end
+	for _ in pairs(C.Whole(map)) do walked = walked + 1 end
 	return { walked = walked, total = total, sources = S.State() }
 end

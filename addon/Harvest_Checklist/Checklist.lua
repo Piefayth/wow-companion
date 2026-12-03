@@ -1,7 +1,8 @@
 -- The checklist's ground, all of it computed here: each map's grid from the game's own size
 -- of it, the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks: the
 -- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
--- seen whole or only walked by the nameplate settings of its session's header, and what the
+-- walked (seen whole: every creature's nameplate could show) or only visited (the nameplate
+-- settings of its session's header lacked something), and what the
 -- walking maps Sources.lua gives (when it has any) say of each cell: ground, water swum, none,
 -- none a walk from where players are reaches, levels further apart than a nameplate reaches
 -- (each seen once a path point with a height came within that reach of all of it, in 3D).
@@ -10,9 +11,8 @@
 local C = HarvestChecklist
 local G = C.Grid
 
-local seen = {}     -- uiMapID -> { [cell] = true }
-local whole = {}    -- uiMapID -> { [cell] = time }: first seen with every creature's plate showing (G.Visit)
-local visited = {}  -- uiMapID -> { [cell] = missing }: seen, never whole, with ground
+local whole = {}    -- uiMapID -> { [cell] = time }: walked, first seen with every creature's plate showing (G.Visit)
+local visited = {}  -- uiMapID -> { [cell] = missing }: visited and never walked, with ground
 local off = {}      -- uiMapID -> { [cell] = "none" | "unreachable" }: no ground to ask about (C.Walk)
 local swim = {}     -- uiMapID -> { [cell] = true }: water swum and no ground (C.Walk)
 local levels = {}   -- uiMapID -> { [cell] = true }: levels further apart than RADIUS (C.Walk)
@@ -21,11 +21,11 @@ local stacked = {}  -- uiMapID -> { [cell] = { total, unseen = { patch, ... }, w
                     -- the time the last was seen (G.Lifted)
 local lifted = {}   -- uiMapID -> { { x, y, z, ze, reach, time }, ... }: the path's points with a
                     -- height, walked with friendly and enemy plates on
-local clear = {}    -- uiMapID -> the cells under no fog: seen, or off
+local clear = {}    -- uiMapID -> the cells under no fog: walked, or off
 local points = {}   -- uiMapID -> { [cell] = { x, y } }: the first walked point in each cell (a reach's seeds)
 local listeners = {}
 
--- fn() runs whenever a cell turns seen or a cell's questions may have changed (C.Changed), and
+-- fn() runs whenever a cell is walked or visited or a cell's questions may have changed (C.Changed), and
 -- once the journal is read
 function C.OnSeen(fn) listeners[#listeners + 1] = fn end
 local function tell()
@@ -36,14 +36,13 @@ local function tell()
 end
 C.Changed = tell
 
--- fn(rec, time, reach, character) for every record of Harvest's: the journal's as it is read,
--- then each live one as Harvest writes it (time the server's then, reach the yards its
--- session's nameplates reached, character the ID its session header names, nil when none); a
--- record reaches each taker once
+-- fn(rec, time, character) for every record of Harvest's: the journal's as it is read, then
+-- each live one as Harvest writes it (time the server's then, character the ID its session
+-- header names, nil when none); a record reaches each taker once
 local takers = {}
 function C.OnRecord(fn) takers[#takers + 1] = fn end
-local function take(rec, time, reach, character)
-	for _, fn in ipairs(takers) do fn(rec, time, reach, character) end
+local function take(rec, time, character)
+	for _, fn in ipairs(takers) do fn(rec, time, character) end
 end
 
 -- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
@@ -90,24 +89,22 @@ local function lift(map, p)
 	return changed
 end
 
--- the point x, y of map, at time, sees its cells under plates (G.Plates): each turns seen,
--- and whole or visited (G.Visit; a visited cell keeps what every visit lacked, G.Both); with
--- its height z (ze its error), the stacked levels it reaches (lift); true when any cell changed
+-- the point x, y of map, at time, sees its cells under plates (G.Plates): each turns walked
+-- (whole) or visited (G.Visit; a visited cell keeps what every visit lacked, G.Both); with its
+-- height z (ze its error), the stacked levels it reaches (lift); true when any cell changed
 local function see(map, x, y, plates, time, z, ze)
 	local m = C.Map(map)
 	if not m then return false end
-	seen[map], clear[map] = seen[map] or {}, clear[map] or {}
-	whole[map], visited[map] = whole[map] or {}, visited[map] or {}
-	local set, shut, full, part, none = seen[map], clear[map], whole[map], visited[map], off[map] or {}
+	clear[map], whole[map], visited[map] = clear[map] or {}, whole[map] or {}, visited[map] or {}
+	local shut, full, part, none = clear[map], whole[map], visited[map], off[map] or {}
 	points[map] = points[map] or {}
 	local here = G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
 	if here and not points[map][here] then points[map][here] = { x = x, y = y } end
 	local changed = false
 	G.Visit(m, x, y, plates, function(cell, missing)
-		if not set[cell] then set[cell], shut[cell], changed = true, true, true end
 		if full[cell] or none[cell] then return end
 		if missing == 0 then
-			full[cell], part[cell], changed = time or true, nil, true
+			full[cell], shut[cell], part[cell], changed = time or true, true, nil, true
 		else
 			local was = part[cell]
 			part[cell] = was and G.Both(was, missing) or missing
@@ -142,7 +139,7 @@ Harvest.On(function(rec)
 	elseif rec.kind == "at" and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime(), rec.z, rec.ze) then
 		tell()
 	end
-	take(rec, GetServerTime(), plates.reach, HarvestCharacterDB and HarvestCharacterDB.id)
+	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id)
 end)
 
 -- The journal read once, when first asked (the Explore tab's first show), 4 ms a frame,
@@ -168,7 +165,7 @@ function C.Read()
 		elseif rec.kind == "at" and rec.x and walking(rec.as) then
 			see(rec.map, rec.x, rec.y, chunk or G.Plates(), time, rec.z, rec.ze)
 		end
-		take(rec, time, (chunk or G.Plates()).reach, whose)
+		take(rec, time, whose)
 	end
 	reading:SetScript("OnUpdate", function(self)
 		local start = debugprofilestop()
@@ -292,8 +289,6 @@ function C.Walk(map)
 	reader:SetScript("OnUpdate", readTiles)
 end
 
--- map's cells seen, { [cell] = true }
-function C.Seen(map) return seen[map] or {} end
 -- map's cells with no ground to ask about, { [cell] = "none" (no ground or water) |
 -- "unreachable" (only ground no walk from where players are gets to) }, as far as read
 function C.Off(map) return off[map] or {} end
@@ -307,10 +302,10 @@ function C.Level(map, cell)
 	local c = stacked[map] and stacked[map][cell]
 	return c and { total = c.total, left = #c.unseen, when = c.when } or {}
 end
--- map's cells under no fog (seen, or off), { [cell] = true }
+-- map's cells under no fog (walked, or off), { [cell] = true }
 function C.Clear(map) return clear[map] or {} end
--- map's cells seen whole, { [cell] = time (the server's, first) }, and its cells seen and never
--- whole, { [cell] = missing } (G.Visit), neither holding an off cell
+-- map's cells walked (seen whole), { [cell] = time (the server's, first) }, and its cells
+-- visited and never walked, { [cell] = missing } (G.Visit), neither holding an off cell
 function C.Whole(map) return whole[map] or {} end
 function C.Visited(map) return visited[map] or {} end
 

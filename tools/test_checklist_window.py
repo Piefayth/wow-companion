@@ -19,7 +19,7 @@ text shown may hold those words, and every kind of question must have been drawn
 worlds: the first world is planted (planted()) to hold each kind, a creature new to the database,
 pins and a pan, so that holds by construction for every seed; the rest are random. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
 stick and panned with the left: every pin stands exactly on the spot of a thing with open
-questions (C.Things: its spawn, else its cell's middle), its spot in the view, no frame round it
+questions (C.Things: where its window opened, else its cell's middle), its spot in the view, no frame round it
 clipping it (never cut by the view's edge); no two pins nearer than a pin's width (PIN), and
 every thing with open questions a pin's width inside the view within a pin's width of one; the
 pins over the part two views share the same in both (a pan moves none). No frame is made with a parent once the tab is
@@ -32,9 +32,8 @@ last, cross on the answered row opens them and they are reached too, cross on a 
 up from the first row stays on it; circle from the list is the map, and on the map circle is the
 window's own (closing it); the foot names what cross and circle do. A redraw with fewer rows keeps
 the lit row on one shown. Blizzard's cursor never leaves the map in all of it (it went to the
-tabs, where cross changed the tab, 2026-12-02). What only the database expects is greyed (its
-icon desaturated) and listed after what Harvest saw; a creature Harvest saw that the database
-lacks is marked new, and only it. Then 400 random presses (d-pad, cross, circle, triangle and its
+tabs, where cross changed the tab, 2026-12-02). A creature Harvest saw that the database lacks
+is marked new, and only it; square aims at a cell exactly while its ground is not walked. Then 400 random presses (d-pad, cross, circle, triangle and its
 items, R3, L1/R1 away and back), each followed by a frame: after each the page's cursor is in one
 legal state and the keys it holds and the foot's words are exactly that state's.
 
@@ -322,37 +321,12 @@ local function rowsShown()
 	table.sort(out, function(a, b) return a.top < b.top end)
 	return out
 end
--- the rule, said again: a thing is seen when a question of it is Harvest's own or answered
-local function seenThing(q, cell)
-	if not (q.npc or q.object) then return true end
-	for _, t in ipairs(C.Things(MAP)) do
-		if t.cell == cell and t.npc == q.npc and t.object == q.object then
-			for _, x in ipairs(t.questions) do
-				if x.source == "harvest" or not x.open then return true end
-			end
-		end
-	end
-	return false
-end
 NEWS = 0
 function style(f, q, cell)
-	local greyed = (q.open and not seenThing(q, cell)) and true or false
-	if (rawget(f, "expected") or false) ~= greyed or (rawget(f.icon, "desat") or false) ~= greyed then
-		problem("cell %d: %s greyed %s, its row says %s", cell, q.key, tostring(greyed), tostring(rawget(f, "expected")))
-	end
-	local isNew = q.source == "harvest" and C.Sources.State() == "ready"
+	local isNew = C.Sources.State() == "ready"
 		and (q.npc and not C.Sources.Npc(q.npc) or (not q.npc and q.object and not C.Sources.Object(q.object))) or false
 	if (f.text.text:find("new|r", 1, true) ~= nil) ~= isNew then problem("cell %d: %s new %s, its row: %s", cell, q.key, tostring(isNew), f.text.text) end
 	if isNew then NEWS = NEWS + 1 end
-end
--- the open rows: what Harvest saw before what only the database expects
-function order(cell)
-	local greyed = false
-	for _, f in ipairs(rowsShown()) do
-		local q = rawget(f, "question")
-		if not (q and q.open) then break end
-		if rawget(f, "expected") then greyed = true elseif greyed then problem("cell %d: %s listed after what is only expected", cell, q.key) end
-	end
 end
 -- the controller's walk down the rows, as Blizzard's cursor takes the rows' overrides
 local function says(key, words)
@@ -476,11 +450,17 @@ local function every()
 		else
 			walk(cell, map, visit)
 		end
-		order(cell)
 		frames(1)
 		for _, item in ipairs(page.pad.menu()) do SHOWN[#SHOWN + 1] = item[1] end
 		local label = page.pad.squareLabel()
 		if label then SHOWN[#SHOWN + 1] = label end
+		-- square aims exactly while the cell's ground is not walked (its question open)
+		local open = false
+		for _, q in ipairs(C.CellQuestions(MAP, cell) or {}) do
+			if q.kind == "ground" then open = q.open == true end
+		end
+		if (label ~= nil) ~= open then problem("cell %d: square offered %s, its ground open %s", cell, tostring(label), tostring(open)) end
+		if label then page.pad.square() end
 	end
 	-- the foot's prompts out of the zoom mode and in it (a frame then ends it: the stand-in's
 	-- window never has the controller's focus)
@@ -597,10 +577,16 @@ def planted(lua, M):
     gives after it, is possible now and no list read covers it: "now"); quest 3 is ready in the
     log and creature 3 takes it ("handin"; creature 3 never read: "offers"); creature 2's list
     showed quest 5, which the database lacks ("quest"); creature 4 sells ("sells"); creature 6
-    has no role ("drops"); creature 50 was seen and is in no database (new)."""
+    has no role ("drops"); creature 50 was seen and is in no database (new). Each was seen on the
+    map (the database puts nothing there): 1 and 2 spoken to, the others sighted."""
     head = {"kind": "session", "time": 1000, "schema": 7, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
             "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1"}
+    def sighted(n, x, y, reaction=5):
+        return {"kind": "unit", "via": "plate", "npc": n, "level": 5, "class": "normal", "reaction": reaction, "map": MAP, "x": x, "y": y}
     recs = [
+        {"kind": "dialog", "what": "gossip", "src": "npc", "id": 1, "map": MAP, "x": 300, "y": 300},
+        {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
+        sighted(3, 300, 700), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2),
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},
         {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},
@@ -642,6 +628,8 @@ def world(seed, plant=False):
     g.NOW = now
     g.HarvestDB = lua.table_from({"on": True, "seq": len(chunks), "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
+    # WoW Companion: Pins, present with nothing in it: the aim's button is offered (its words drawn)
+    g.WCPins = lua.table()
     if quests is not None:
         def to_codex(q):
             c = quests[q]
@@ -651,8 +639,7 @@ def world(seed, plant=False):
                                    "start": c["start"], "end": c["end"]})
 
         def npc(n):
-            return tc.to_lua(lua, {"roles": roles[n] if roles else rnd.choice([[], ["vendor"], ["trainer:164"]]),
-                                   "spawns": [{"map": MAP, "x": rnd.uniform(1, 99), "y": rnd.uniform(1, 99)}]})
+            return tc.to_lua(lua, {"roles": roles[n] if roles else rnd.choice([[], ["vendor"], ["trainer:164"]])})
 
         def each(kind, fn):
             for i in (sorted(quests) if kind == "quest" else range(1, 9) if kind == "npc" else []):

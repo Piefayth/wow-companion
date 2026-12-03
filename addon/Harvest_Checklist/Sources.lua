@@ -1,19 +1,17 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
 -- here that names another addon. Today that is Polestar (an optional integration,
--- integrations/Polestar.md): its database (Polestar.Codex: where creatures and objects stand,
--- their roles, the quests they give and take), its gathering nodes (Polestar.Gather: each herb,
--- ore and fishing pool's object IDs and skill line, from the world database's spawns) and its
--- walking maps (Polestar_NavEngine.Ground and .Reach, from its fixed places:
--- Polestar.Nav.GetTravelData).
--- Without it every function answers nothing, and the checklist runs on Harvest's own records:
--- questions of what Harvest saw, every cell ground (none called groundless, unreachable, water or
--- of levels). Delete the Polestar parts and the same holds.
+-- integrations/Polestar.md): its database (Polestar.Codex: creatures' roles and sides, the
+-- quests they give and take and those quests' conditions; never where anything stands: the
+-- checklist's things are only what Harvest saw), its gathering nodes (Polestar.Gather: each herb,
+-- ore and fishing pool's object IDs and skill line) and its walking maps (Polestar_NavEngine.Ground
+-- and .Reach, from its fixed places: Polestar.Nav.GetTravelData).
+-- Without it every function answers nothing, and the checklist runs on Harvest's records alone:
+-- nothing more said of what Harvest saw, every cell ground (none called groundless, unreachable,
+-- water or of levels). Delete the Polestar parts and the same holds.
 --   S.State()        "absent" (no database), "unread", "waiting" (for a fight's end),
 --                    "reading", "ready"
 --   S.Read()         start reading the database, once, a few milliseconds a frame out of a fight
 --   S.OnReady(fn)    fn() once the database is read
---   S.Spawns(map)    { { kind = "npc" | "object", id, x, y }, ... }: where each stands on map,
---                    yards east and south of its top left (w, h its size); empty until ready
 --   S.Npc(id)        { vendor, trainer, class (a class trainer's, "DRUID"), quest (gives or
 --                    takes one), service (any other role), faction ("A", "H", "AH" for both; nil for neither),
 --                    after (the quest after which it sells) }, or nil when the database lacks it
@@ -27,9 +25,8 @@
 --                    has shown it on Forever), rotation (one of a set offered one at a time: the
 --                    set's name), direct (handed in at one talk, never in the log) }
 --   S.Starts(npc), S.Ends(npc)  the quests a creature gives, takes: { quest, ... }, or nil
---   S.Object(id)     { treasure, loot (it holds loot), quest (starts, takes or is an objective
---                    of one), mailbox, gather (a gathering node's skill line: 182 Herbalism,
---                    186 Mining, 356 Fishing) }, or nil
+--   S.Object(id)     { gather (a gathering node's skill line: 182 Herbalism, 186 Mining,
+--                    356 Fishing; nil for any other object) }, or nil when the database lacks it
 --   S.Ground(inst, x, y, reach, ms)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst: s (C * C bytes: 1 ground, 2 water swum, 0 neither:
 --                    walls, the sea the game tires you in; with reach, 3 where no walk from where
@@ -51,12 +48,9 @@ HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
 
 local BUDGET = 4 -- milliseconds a frame
-local hidden = issecretvalue or function() return false end
 
 local state = "absent"
 local npcs, objects = {}, {}
-local raw = {}     -- uiMapID -> { kinds, ids, xs, ys, frames }: the database's spawns as it gives them (x, y 0-100)
-local placed = {}  -- uiMapID -> S.Spawns' answer
 local ready = {}
 local MOB = {}     -- the facts of every creature with no role, side or quest
 local quests = {}  -- quest -> S.Quest's answer
@@ -72,20 +66,6 @@ function S.State()
 	return state
 end
 function S.OnReady(fn) ready[#ready + 1] = fn end
-
-local function spawnsOf(kind, id, list)
-	for _, s in ipairs(list or {}) do
-		if s.map and s.x and s.y then
-			local r = raw[s.map]
-			if not r then
-				r = { kinds = {}, ids = {}, xs = {}, ys = {}, frames = {} }
-				raw[s.map] = r
-			end
-			local n = #r.ids + 1
-			r.kinds[n], r.ids[n], r.xs[n], r.ys[n], r.frames[n] = kind, id, s.x, s.y, s.f or false
-		end
-	end
-end
 
 -- a mask's IDs: bit k (from 0) is ID k + 1, as Blizzard's race and class masks are; the
 -- database's race masks give the two Skyborne races bits 32 (High Order, race 95) and 33
@@ -120,7 +100,6 @@ local function pass(C)
 		n = n + 1
 		if n % 25 == 0 and debugprofilestop() - started > BUDGET then coroutine.yield() end
 	end
-	local questObject = {}
 	local function index(t, npcs, id)
 		for _, npc in ipairs(npcs or {}) do
 			t[npc] = t[npc] or {}
@@ -133,17 +112,12 @@ local function pass(C)
 			quests[id] = conditions(q)
 			index(starts, q.start and q.start.npc, id)
 			index(ends, q["end"] and q["end"].npc, id)
-			for _, o in ipairs(q.start and q.start.object or {}) do questObject[o] = true end
-			for _, o in ipairs(q["end"] and q["end"].object or {}) do questObject[o] = true end
-			for _, o in ipairs(q.objectives or {}) do
-				if o.type == "object" and o.id then questObject[o.id] = true end
-			end
 		end
 		pace()
 	end)
 	local function creature(id)
 		local r = C.Npc(id)
-		if r and r.spawns and #r.spawns > 0 then
+		if r then
 			local info = {}
 			for _, role in ipairs(r.roles or {}) do
 				local kind, what = role:match("^([^:]+):?(.*)$")
@@ -156,7 +130,6 @@ local function pass(C)
 			info.faction = (r.faction == "A" or r.faction == "H" or r.faction == "AH") and r.faction or nil
 			info.after = r.vendorAfter
 			npcs[id] = next(info) and info or MOB
-			spawnsOf("npc", id, r.spawns)
 		end
 		pace()
 	end
@@ -170,12 +143,7 @@ local function pass(C)
 		return kind and kind.line
 	end
 	local function object(id)
-		local r = C.Object(id)
-		if r and r.spawns and #r.spawns > 0 then
-			objects[id] = { treasure = r.treasure or nil, loot = r.loot and #r.loot > 0 or nil,
-				quest = questObject[id], mailbox = r.mailbox, gather = gather(id) }
-			spawnsOf("object", id, r.spawns)
-		end
+		if C.Object(id) then objects[id] = { gather = gather(id) } end
 		pace()
 	end
 	C.Each("object", object)
@@ -202,7 +170,7 @@ function S.Read()
 		local ok, err = coroutine.resume(job)
 		if not ok then
 			self:SetScript("OnUpdate", nil)
-			wipe(npcs) wipe(objects) wipe(raw) wipe(quests) wipe(starts) wipe(ends)
+			wipe(npcs) wipe(objects) wipe(quests) wipe(starts) wipe(ends)
 			state = "absent"
 			geterrorhandler()(err)
 		elseif coroutine.status(job) == "dead" then
@@ -214,36 +182,6 @@ function S.Read()
 			end
 		end
 	end)
-end
-
--- a database point of map (x, y 0-100, in its own frame f: "e" its Era map's) as yards east
--- and south of the live map's top left (top, left in the world: x north, y west)
-local function yards(map, x, y, f, w, h, top, left)
-	if not f then return x * w / 100, y * h / 100 end
-	local P = Polestar and Polestar.Compat
-	if not (P and P.MapToWorld and top) then return nil end
-	local ok, c, wx, wy = pcall(P.MapToWorld, map, x, y, f)
-	if not (ok and c and wx and wy) then return nil end
-	return left - wy, top - wx
-end
-
-function S.Spawns(map, w, h)
-	if state ~= "ready" then return {} end
-	if placed[map] then return placed[map] end
-	local out, r = {}, raw[map]
-	if r then
-		local _, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
-		local top, left
-		if pos and not hidden(pos.x) and not hidden(pos.y) then top, left = pos.x, pos.y end
-		for i = 1, #r.ids do
-			local ex, sy = yards(map, r.xs[i], r.ys[i], r.frames[i] or nil, w, h, top, left)
-			if ex and ex >= 0 and sy >= 0 and ex <= w and sy <= h then
-				out[#out + 1] = { kind = r.kinds[i], id = r.ids[i], x = ex, y = sy }
-			end
-		end
-	end
-	placed[map] = out
-	return out
 end
 
 function S.Npc(id) return npcs[id] end

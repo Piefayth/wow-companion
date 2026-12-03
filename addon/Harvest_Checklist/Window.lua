@@ -4,17 +4,18 @@
 -- (Blizzard_MapCanvasDetailLayer.lua, with the explored overlays of
 -- MapExplorationDataProvider.lua), the player's arrow on it, and over a map with a grid the
 -- unwalked ground under a translucent fog that fades out over the half cell next to walked
--- ground (G.Fog, tools/make_fog_art.py), and a pin where each thing with open questions stands
--- (C.Things: its spawn, else its cell's middle), in the map's own icons (PINS), those near
+-- ground (G.Fog, tools/make_fog_art.py), and a pin where each thing Harvest saw with open
+-- questions stands (C.Things: where its window opened, else its cell's middle; the database never
+-- puts a thing on the map), in the map's own icons (PINS), those near
 -- another sharing one (PIN). Answered things
 -- get no pin: the map shows where to go, and a thing with nothing open needs no visit (the
 -- cell's list still names it). A cell is never finished: it has questions, open or answered,
--- and facts (walked or not, no ground, unreachable). It opens on where the player stands, the
+-- and facts (walked, its ground seen whole, or not; no ground; unreachable). It opens on where the player stands, the
 -- cursor and the chosen cell the nearest unwalked. The map across the page's width; under it
 -- a band: the chosen cell's place and fact, its questions (a row each, an icon and a name, the
 -- row with the cursor or the aim showing one short line under it; the answered folded into
--- one row that opens them; what Harvest saw first, what only the database expects greyed after
--- it, a thing the database lacks marked new; why each is asked in its tooltip), and at the right the map's name,
+-- one row that opens them; a thing the database lacks marked new; why each is asked in its
+-- tooltip), and at the right the map's name,
 -- how much of it is walked and the aim's button.
 -- A zone's map zooms smoothly from whole to a cell CELL_PX of the screen's pixels wide, the
 -- view kept on the map. Controller: the page is one stop for Blizzard's cursor and walks its own
@@ -28,12 +29,12 @@
 -- opens, the wheel zooms about the pointer, the left button held and moved pans; a question's
 -- row is hovered and clicked. Triangle (a right click) is the menu: the zoom mode, the nearest
 -- unwalked, the nearest open question, out to the parent map, into a child, where the player
--- is (those centre the view). Square (the page's button) aims at the chosen cell, a question's
--- row at what it asks about (where it stands): the nav provider's arrow and the pins
+-- is (those centre the view). Square (the page's button) aims at the chosen cell's ground while
+-- it is not walked, a question's row at what it asks about (where it stands): the nav provider's arrow and the pins
 -- provider's map pin, WoW Companion: Pins' minimap mark. No key of its own (the Companion
 -- button opens everything).
 -- The map changes as soon as Harvest records an answer, and an aim is let go once its
--- question is answered (a cell's: walked).
+-- question is answered (a cell's ground: walked).
 local C = HarvestChecklist
 local G = C.Grid
 local S = WC.Style
@@ -64,10 +65,9 @@ local hidden = issecretvalue or function() return false end
 
 -- The map's own icons for what a question is about (Blizzard's minimap and map objects, and the
 -- cursor the game shows over a merchant or trainer), by the question's kind; a thing's pin is
--- its first kind's in the questions' own order (QuestionRules' T.ORDER), "here" only when it
--- has no other
+-- its first kind's in the questions' own order (QuestionRules' T.ORDER)
 local PINS = {
-	ground = "xmarksthespot", levels = "xmarksthespot", here = "monsterneutral",
+	ground = "xmarksthespot", levels = "xmarksthespot",
 	sells = "crosshair_buy_32", teaches = "crosshair_trainer_32",
 	offers = "questnormal", now = "questnormal", quest = "questnormal", handin = "questturnin",
 	window = "chatballon", object = "vignetteloot", drops = "vignettekill",
@@ -77,9 +77,9 @@ local function atlasOf(q)
 	if q.kind == "node" then return NODES[q.gather] or PINS.object end
 	return PINS[q.kind]
 end
--- a thing's lead question: the one whose kind comes first, "here" last
+-- a thing's lead question: the one whose kind comes first
 local ORDER = C.QuestionRules.ORDER
-local function rank(q) return q.kind == "here" and 100 or ORDER[q.kind] end
+local function rank(q) return ORDER[q.kind] end
 local function lead(t)
 	local best
 	for _, q in ipairs(t.questions) do
@@ -87,34 +87,12 @@ local function lead(t)
 	end
 	return best
 end
--- What Harvest saw stands out; what only the database expects is greyed and listed after it. A
--- thing is seen when Harvest's records asked about it (it was sighted, killed or opened there)
--- or answered any of its questions (a nameplate by its spawn, a window, a loot); else only the
--- database expects it. A thing Harvest saw that the database lacks is new. The cell's own
--- questions (its ground, its levels) are no thing's and never greyed.
-local seenKeys = {} -- the map shown's things Harvest saw, by C.Things' key
-local function thingKey(q, cell)
-	if q.npc then return "npc:" .. q.npc .. ":" .. cell end
-	if q.object then return "object:" .. q.object .. ":" .. cell end
-end
-local function markSeen(list)
-	seenKeys = {}
-	for _, t in ipairs(list) do
-		for _, q in ipairs(t.questions) do
-			if q.source == "harvest" or not q.open then seenKeys[t.key] = true end
-		end
-	end
-end
-local function expected(q, cell)
-	local key = thingKey(q, cell)
-	return key ~= nil and not seenKeys[key]
-end
+-- a thing Harvest saw that the database (once read) lacks
 local function new(q)
-	if q.source ~= "harvest" or C.Sources.State() ~= "ready" then return false end
+	if C.Sources.State() ~= "ready" then return false end
 	if q.npc then return C.Sources.Npc(q.npc) == nil end
 	return q.object ~= nil and C.Sources.Object(q.object) == nil
 end
-local EXPECTED_ALPHA = 0.55
 -- an icon on texture t, a bronze dot where the game lacks the atlas
 local function icon(t, atlas)
 	if atlas and WC.HasAtlas(atlas) then
@@ -156,14 +134,14 @@ end
 local function cell(map, col, row)
 	return { map = map, col = col, row = row, cell = row * C.Map(map).cols + col }
 end
-local function walked(e) return C.Seen(e.map)[e.cell] end
+local function walked(e) return C.Whole(e.map)[e.cell] end
 local function off(e) return C.Off(e.map)[e.cell] end
 -- what is true of a cell besides its questions, in a word or two
 local FACT_WORDS = { none = "no ground", unreachable = "unreachable" }
 local function fact(e)
 	return FACT_WORDS[off(e) or ""] or (walked(e) and "walked") or "not walked"
 end
--- where thing t stands on the map shown, 0-1: its spawn, else its cell's middle
+-- where thing t stands on the map shown, 0-1: where its window opened, else its cell's middle
 local function where(t)
 	if t.x then return t.x / grid.w, t.y / grid.h end
 	local col, row = t.cell % grid.cols, math.floor(t.cell / grid.cols)
@@ -209,10 +187,9 @@ local function letGo()
 	minimapPin(nil)
 end
 
--- aim at cell e: at x, y (0-100) when given (where a question's thing stands), else its centre
+-- aim at cell e, label the aim's words: at x, y (0-100) when given (where a question's thing stands), else its centre
 local function aim(e, x, y, label)
 	if not x then x, y = spot(e) end
-	label = label or "Walk here (checklist)"
 	aimed = { map = e.map, cell = e.cell, col = e.col, row = e.row }
 	if WC.Has("nav", "aim") then WC.Use("nav").aim(e.map, x, y, label) end
 	if WC.Has("pins", "set") then WC.Use("pins").set(PIN_LAYER, { { map = e.map, x = x, y = y, label = label } }) end
@@ -368,42 +345,36 @@ local function drawFog()
 end
 drawFog = WC.Perf.Wrap("Explore fog", drawFog)
 
--- the pins at this zoom (above): each thing with open questions joins the first pin within a
--- pin's width, found among the pins standing in the squares of a pin's side round it; the things
--- Harvest saw first, so theirs stand where they are and the database's expected join them (a
--- pin of expected things alone is greyed)
+-- the pins at this zoom (above): each thing with open questions, in C.Things' order, joins the
+-- first pin within a pin's width, found among the pins standing in the squares of a pin's side
+-- round it
 local function stand()
 	local out, near = {}, {}
-	local order = {}
 	for _, t in ipairs(things) do
-		if t.open > 0 and seenKeys[t.key] then order[#order + 1] = t end
-	end
-	for _, t in ipairs(things) do
-		if t.open > 0 and not seenKeys[t.key] then order[#order + 1] = t end
-	end
-	for _, t in ipairs(order) do
-		local u, v = where(t)
-		local x, y = u * CW, v * CH
-		local gx, gy = math.floor(x / PIN), math.floor(y / PIN)
-		local best
-		for i = gx - 1, gx + 1 do
-			for j = gy - 1, gy + 1 do
-				for _, p in ipairs(near[i .. " " .. j] or {}) do
-					local dx, dy = p.x - x, p.y - y
-					if dx * dx + dy * dy < PIN * PIN and (not best or p.i < best.i) then best = p end
+		if t.open > 0 then
+			local u, v = where(t)
+			local x, y = u * CW, v * CH
+			local gx, gy = math.floor(x / PIN), math.floor(y / PIN)
+			local best
+			for i = gx - 1, gx + 1 do
+				for j = gy - 1, gy + 1 do
+					for _, p in ipairs(near[i .. " " .. j] or {}) do
+						local dx, dy = p.x - x, p.y - y
+						if dx * dx + dy * dy < PIN * PIN and (not best or p.i < best.i) then best = p end
+					end
 				end
 			end
-		end
-		local q = lead(t)
-		if best then
-			best.n = best.n + 1
-			if rank(q) < rank(best.q) then best.q = q end
-		else
-			local p = { i = #out + 1, x = x, y = y, n = 1, q = q, expected = not seenKeys[t.key] }
-			out[p.i] = p
-			local key = gx .. " " .. gy
-			near[key] = near[key] or {}
-			table.insert(near[key], p)
+			local q = lead(t)
+			if best then
+				best.n = best.n + 1
+				if rank(q) < rank(best.q) then best.q = q end
+			else
+				local p = { i = #out + 1, x = x, y = y, n = 1, q = q }
+				out[p.i] = p
+				local key = gx .. " " .. gy
+				near[key] = near[key] or {}
+				table.insert(near[key], p)
+			end
 		end
 	end
 	return out
@@ -422,8 +393,6 @@ local function drawPins()
 				n = n + 1
 				local t = texture(pins, n, pinned, "ARTWORK")
 				icon(t, atlasOf(p.q))
-				t:SetDesaturated(p.expected)
-				t:SetAlpha(p.expected and EXPECTED_ALPHA or 1)
 				t:SetSize(PIN, PIN)
 				t:SetPoint("CENTER", pinned, "TOPLEFT", p.x, -p.y)
 				local c = counts[n]
@@ -509,7 +478,7 @@ local function drawArrow()
 	arrow:Show()
 end
 
--- how much of map is walked, and whether the spawns are still being read
+-- how much of map is walked, and whether the database is still being read
 local READING = { waiting = true, reading = true }
 local function walkedWords(map)
 	local c = C.Counts(map)
@@ -524,7 +493,7 @@ local function drawHeading()
 		tally:SetText("reading your path")
 	elseif grid then
 		local words, reading = walkedWords(view)
-		tally:SetText(reading and words .. "\nreading spawns" or words)
+		tally:SetText(reading and words .. "\nreading the database" or words)
 	else
 		tally:SetText("")
 	end
@@ -572,14 +541,14 @@ end
 
 -- A question's one short line: what is missing while open, else what was recorded and its day
 local SHORT_OPEN = {
-	ground = function(q) return q.why == "never walked" and "not walked" or "walked without every nameplate" end,
-	levels = "other levels not recorded", here = "not seen here yet", sells = "wares not read",
+	ground = function(q) return q.why == "never walked" and "not walked" or "visited without every nameplate" end,
+	levels = "other levels not recorded", sells = "wares not read",
 	teaches = "lessons not read", offers = "quests not read", now = "may offer more now",
 	handin = "hand-in not read", window = "not spoken to", object = "not opened here",
 	node = "not gathered here", drops = function(q) return ("%d of %d corpses"):format(q.have, q.want) end,
 }
 local SHORT_ANSWERED = {
-	ground = "seen with every nameplate", here = "seen here", now = "read since", handin = "hand-in read",
+	ground = "seen with every nameplate", now = "read since", handin = "hand-in read",
 	quest = "list and database differ", window = "has a window", object = "opened here",
 	node = "gathered here", drops = "drops known",
 }
@@ -597,8 +566,7 @@ end
 local function explain(owner, q)
 	GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
 	GameTooltip:SetText(about(q))
-	if new(q) then GameTooltip:AddLine("Not in the database: seen only by you", 1, 1, 1, true)
-	elseif chosen and expected(q, chosen.cell) then GameTooltip:AddLine("Expected by the database, not seen yet", 1, 1, 1, true) end
+	if new(q) then GameTooltip:AddLine("Not in the database: seen only by you", 1, 1, 1, true) end
 	GameTooltip:AddLine((q.ask:gsub("^%l", string.upper)) .. "?", 1, 1, 1, true)
 	if q.why then GameTooltip:AddLine(q.why, S.DIM[1], S.DIM[2], S.DIM[3], true) end
 	if q.open and q.how then GameTooltip:AddLine("Answered by " .. q.how, S.DIM[1], S.DIM[2], S.DIM[3], true) end
@@ -615,12 +583,18 @@ local function explain(owner, q)
 	GameTooltip:Show()
 end
 
--- aim at question q of cell e: where its thing stands
+-- aim at question q of cell e: where its thing stands, the ground's at the cell's middle
 local function aimQuestion(e, q)
 	local x, y
 	if q.x and grid then x, y = q.x / grid.w * 100, q.y / grid.h * 100 end
-	aim(e, x, y, about(q) .. " (checklist)")
+	aim(e, x, y, q.kind == "ground" and "Walk here (checklist)" or about(q) .. " (checklist)")
 	aimed.question = q
+end
+-- cell e's ground question while it is not walked: what square aims at on the map
+local function unwalked(e)
+	for _, q in ipairs(C.CellQuestions(e.map, e.cell) or {}) do
+		if q.kind == "ground" then return q.open and q or nil end
+	end
 end
 local function aimedAt(q)
 	return aimed and aimed.question and chosen and aimed.map == chosen.map and aimed.cell == chosen.cell and aimed.question.key == q.key
@@ -725,17 +699,14 @@ drawList = function()
 		local r = rowAt(i)
 		r.entry, r.question, r.toggle = en, en.question or false, en.answered ~= nil
 		local q = en.question
-		r.expected = q and q.open and en.expected or false
 		if q then
 			icon(r.icon, atlasOf(q))
-			r.icon:SetDesaturated(r.expected)
-			r.icon:SetAlpha(not q.open and 0.45 or r.expected and EXPECTED_ALPHA or 1)
-			local colour = aimedAt(q) and S.BRONZE_LIT or (q.open and not r.expected) and S.NAME_HL or S.DIM
+			r.icon:SetAlpha(q.open and 1 or 0.45)
+			local colour = aimedAt(q) and S.BRONZE_LIT or q.open and S.NAME_HL or S.DIM
 			r.text:SetTextColor(unpack(colour))
 			r.text:SetText(new(q) and about(q) .. "  " .. S.GREY .. "new|r" or about(q))
 		else
 			icon(r.icon, opened and "QuestCollapse-Hide-Up" or "QuestCollapse-Show-Up")
-			r.icon:SetDesaturated(false)
 			r.icon:SetAlpha(1)
 			r.text:SetTextColor(unpack(S.DIM))
 			r.text:SetText(("%d answered"):format(en.answered))
@@ -774,18 +745,15 @@ toMap = function() selectRow(0) end
 -- the chosen cell's questions as entries, drawn again when the cell or what is known changes
 drawQuestions = function()
 	local e = grid and chosen and chosen.map == view and chosen
-	local done, later = {}, {}
+	local done = {}
 	entries = {}
 	for _, q in ipairs(e and C.CellQuestions(e.map, e.cell) or {}) do
 		if not q.open then
 			done[#done + 1] = q
-		elseif expected(q, e.cell) then
-			later[#later + 1] = { question = q, expected = true }
 		else
 			entries[#entries + 1] = { question = q }
 		end
 	end
-	for _, en in ipairs(later) do entries[#entries + 1] = en end
 	if #done > 0 then
 		entries[#entries + 1] = { answered = #done }
 		if opened then
@@ -1009,7 +977,6 @@ local function go(mapID, x, y)
 	view, grid = mapID, C.Map(mapID)
 	if grid then C.Walk(view) end
 	things = grid and C.Things(view) or {}
-	markSeen(things)
 	standsAt = nil
 	drawArt()
 	local pos = C_Map.GetPlayerMapPosition(view, "player")
@@ -1149,16 +1116,11 @@ local function zoomFrame(elapsed)
 end
 
 -- what is known changed (a cell walked, a question answered): the fog and pins again; an aim
--- let go once its question is answered (a cell's: walked)
+-- let go once its question is answered (a cell's ground: walked)
 C.OnSeen(function()
 	if view and grid then things = C.Things(view) or {} end
-	markSeen(things)
 	dirty, standsAt = true, nil
 	if not aimed then return end
-	if not aimed.question then
-		if walked(aimed) then letGo() end
-		return
-	end
 	for _, q in ipairs(C.CellQuestions(aimed.map, aimed.cell) or {}) do
 		if q.key == aimed.question.key and not q.open then return letGo() end
 	end
@@ -1403,14 +1365,17 @@ local function wirePage(p)
 		detail.empty:SetText("The game gives no map here")
 	end)
 	-- the window's pad (WindowKeys.lua): the d-pad and cross the page's cursor's, circle as setSel
-	-- says, square (the page's button) aims at the chosen cell, triangle the menu
+	-- says, square (the page's button) aims at the chosen cell while it is not walked, triangle the menu
 	p.pad = {
 		spot = aimSpot,
 		spotCentre = true,
 		move = padMove,
 		cross = padCross,
-		square = function() if chosen and chosen.map == view then aim(chosen) drawList() end end,
-		squareLabel = function() return grid and chosen and chosen.map == view and not off(chosen) and aimLabel() or nil end,
+		square = function()
+			local q = grid and chosen and chosen.map == view and unwalked(chosen)
+			if q then aimQuestion(chosen, q) drawList() end
+		end,
+		squareLabel = function() return grid and chosen and chosen.map == view and unwalked(chosen) and aimLabel() or nil end,
 		menu = menu,
 		first = function() return map end,
 		-- R3 enters the zoom mode and leaves it

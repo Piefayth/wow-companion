@@ -2,14 +2,14 @@
 -- -I tools/test_checklist.py; player/research/data-harvest/plan.md 6.1). A question is a thing a
 -- record of Harvest's could fill in; it stays open until one does, and once answered it stays
 -- listed as a fact. Nothing is ranked or weighed, and a cell is never finished: a cell has
--- questions, open or answered, and nothing else. What may stand there comes from a database
--- of spawns when one is installed (Sources.lua: where creatures and objects stand, their roles
--- and quests) and from what Harvest saw; the answers come from Harvest's records alone, folded
--- in one at a time (T.Add). A giver's questions follow the character's quest state as Harvest
--- recorded it (T.State, T.Possible: docs/proposals/checklist-quest-states.md 5). With no
--- database the questions are those of what Harvest saw, and nothing is expected. The
--- ground's own questions (which creatures stand here, what stands on its other levels) are
--- Questions.lua's and join these there.
+-- questions, open or answered, and nothing else. What stands there is only what Harvest saw
+-- there: a database never puts a thing in a cell (its spawns are claims about a world that
+-- changes by season, quest state and phase; the player, 2026-12-03), it only says more of a
+-- thing seen (Sources.lua: its roles, the quests it gives and takes, their conditions). The
+-- answers come from Harvest's records alone, folded in one at a time (T.Add). A giver's
+-- questions follow the character's quest state as Harvest recorded it (T.State, T.Possible:
+-- docs/proposals/checklist-quest-states.md 5). The ground's own questions (which creatures
+-- stand here, what stands on its other levels) are Questions.lua's and join these there.
 local T = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.QuestionRules = T
@@ -27,10 +27,9 @@ local PROFESSION = { [182] = "Herbalism", [186] = "Mining", [356] = "Fishing" }
 -- the server's when the record was written.
 function T.Facts()
 	return {
-		at = {},       -- npc -> map -> { [cell] = true }: where its window opened (the player beside it) or its vignette stood
+		at = {},       -- npc -> map -> { [cell] = { x, y } }: where its window first opened there (the player beside
+		               -- it) or its vignette stood, thousandths of the map
 		seen = {},     -- npc -> map -> { [cell] = true }: where the player stood when sighting it
-		plates = {},   -- npc -> map -> { ["x y reach"] = { x, y, reach, time } }: where the player stood (thousandths)
-		               -- when its nameplate showed, the plates reaching reach yards then; the first time each
 		killed = {},   -- npc -> map -> { [cell] = true }: where the player stood at a kill of it
 		objects = {},  -- object -> map -> { [cell] = time }: first opened from there (loot, gossip or quest window), or its vignette stood there
 		gathered = {}, -- object -> skill line: opened by a gathering cast (a loot window "herb" or "mine")
@@ -109,12 +108,12 @@ end
 
 -- Fold one of Harvest's records (Model.lua's shape, as Harvest.On hands it over or
 -- Records.lua reads it back) into facts f: cellOf(map, x, y) is the cell holding a point (nil
--- off a gridded map), time the server's when it was written, reach the yards the nameplates
--- reached in its session (its header's nameplateMaxDistance), who the character its session
+-- off a gridded map), time the server's when it was written, who the character its session
 -- header names. True when anything the rules read changed.
-function T.Add(f, rec, cellOf, time, reach, who)
+function T.Add(f, rec, cellOf, time, who)
 	local kind = rec.kind
 	local function cell(x, y) return rec.map and x and cellOf(rec.map, x, y) end
+	local function place() return { x = rec.x, y = rec.y } end
 	if kind == "session" then
 		local ch = character(f, rec.character or who)
 		if not (ch and time) then return false end
@@ -155,21 +154,16 @@ function T.Add(f, rec, cellOf, time, reach, who)
 	elseif kind == "unit" then
 		local a = mark(f.seen, rec.npc, rec.map, cell(rec.x, rec.y))
 		local b = (rec.reaction or 0) >= FRIENDLY and set(f.friendly, rec.npc, true)
-		local c = false
-		if rec.via == "plate" and rec.map and rec.x and rec.y and reach and reach > 0 then
-			c = mark(f.plates, rec.npc, rec.map, rec.x .. " " .. rec.y .. " " .. reach,
-				{ x = rec.x, y = rec.y, reach = reach, time = time })
-		end
-		return a or b or c
+		return a or b
 	elseif kind == "dialog" then
 		if rec.src == "object" then return mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y), time) end
 		if rec.src ~= "npc" then return false end
-		local a = mark(f.at, rec.id, rec.map, cell(rec.x, rec.y))
+		local a = mark(f.at, rec.id, rec.map, cell(rec.x, rec.y), place())
 		local b = not f.opened[rec.id] and set(f.opened, rec.id, time)
 		local c = rec.what == "quest" and set(f.quest, rec.id, true)
 		return a or b or c or false
 	elseif kind == "vendor" or kind == "trainer" then
-		local a = mark(f.at, rec.npc, rec.map, cell(rec.x, rec.y))
+		local a = mark(f.at, rec.npc, rec.map, cell(rec.x, rec.y), place())
 		local b = not f.opened[rec.npc] and set(f.opened, rec.npc, time)
 		local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
 		local c = list(f[kind], rec.npc, whole, #(rec.rows or {}), time)
@@ -205,7 +199,7 @@ function T.Add(f, rec, cellOf, time, reach, who)
 		return line and set(f.gathered, rec.id, line) or a
 	elseif kind == "vignette" then
 		if rec.src == "object" then return mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y), time) end
-		return rec.src == "npc" and mark(f.at, rec.id, rec.map, cell(rec.x, rec.y)) or false
+		return rec.src == "npc" and mark(f.at, rec.id, rec.map, cell(rec.x, rec.y), place()) or false
 	elseif kind == "kill" then
 		f.kills[rec.k] = { npc = rec.npc, solo = rec.group == 0 }
 		mark(f.killed, rec.npc, rec.map, cell(rec.x, rec.y))
@@ -316,8 +310,8 @@ function T.Possible(c, s, quest)
 end
 
 -- The order a cell's questions are listed in: open ones first, then by kind, then by ID
-T.ORDER = { ground = 1, levels = 2, here = 3, sells = 4, teaches = 5, offers = 6, now = 7, handin = 8, quest = 9,
-	window = 10, object = 11, node = 12, drops = 13 }
+T.ORDER = { ground = 1, levels = 2, sells = 3, teaches = 4, offers = 5, now = 6, handin = 7, quest = 8,
+	window = 9, object = 10, node = 11, drops = 12 }
 function T.Before(a, b)
 	if (a.open == true) ~= (b.open == true) then return a.open == true end
 	if a.kind ~= b.kind then return T.ORDER[a.kind] < T.ORDER[b.kind] end
@@ -337,68 +331,38 @@ local function cellsOf(t, id, map)
 end
 
 -- Every question of map's cells but the ground's own: { [cell] = { question, ... } }, each
--- list in T.Before's order. m: the map's size in yards, { w, h }; spawns: the database's on
--- this map, { kind = "npc" | "object", id, cell, x, y (yards east and south of its top left) }
--- each (empty without one); known: its facts by ID, { npc = fn(id), object = fn(id), quest =
+-- list in T.Before's order, about the things Harvest saw there. m: the map's size in yards,
+-- { w, h }; known: the database's facts by ID, { npc = fn(id), object = fn(id), quest =
 -- fn(id), starts = fn(npc), ends = fn(npc), title = fn(quest) } (Sources.lua; quest, starts and
 -- ends nil without a database), nil for an ID it lacks or without one:
 --   npc(id) = { vendor, trainer, class (a class trainer's), quest (gives or takes one),
 --                service (any other role), faction (its side: "A", "H", "AH" for both; nil for neither), after (the
 --                quest after which it sells) }
---   object(id) = { treasure, loot, quest (starts, takes or is an objective of one), mailbox,
---                  gather (a gathering node's skill line: 182 Herbalism, 186 Mining, 356 Fishing) }
+--   object(id) = { gather (a gathering node's skill line: 182 Herbalism, 186 Mining, 356 Fishing) }
 --   quest(id) = Sources.lua's S.Quest; starts(npc), ends(npc) = { quest, ... }; title(quest) = its
 --                title when the game has it
 -- who: the character (T4: what it cannot open is not asked of it): { faction = "A" | "H",
 -- class = "DRUID", flagged = fn(quest) (the quest completed), character (its ID, f.chars'),
 -- now (the server's time) }.
 -- A question: { kind (T.ORDER's), key (the same question in every cell it is listed in has the
--- same key), npc | object, source ("database": asked because the database places it here;
--- "harvest": because Harvest saw it here), placed ("spawn", "opened": a window of it opened
--- here, "seen": sighted or killed from here), x and y (placed "spawn": where the database
--- places it, yards east and south of the map's top left, its first spawn in the cell), ask (the
--- question, in words), why (where it comes
--- from), open (true while no record answers it), how (open: the record that would), answer
--- and when (answered: what the record said, and the server's time it was written, when known),
--- have and want (drops: resolved corpses), gather (node: its skill line), visits (offers: the
--- giver's lists read, see giver below) }.
-function T.Map(f, map, m, spawns, known, who)
+-- same key), npc | object, x and y (a creature whose window opened in the cell: where the player
+-- stood as it first did, yards east and south of the map's top left; a creature only sighted or
+-- killed from the cell has no place of its own: plan.md 7), ask (the question, in words), why
+-- (where it comes from), open (true while no record answers it), how (open: the record that
+-- would), answer and when (answered: what the record said, and the server's time it was
+-- written, when known), have and want (drops: resolved corpses), gather (node: its skill line),
+-- visits (offers: the giver's lists read, see giver below) }.
+function T.Map(f, map, m, known, who)
 	local out = {}
 	local none = function() return nil end
 	local npcOf = known and known.npc or none
 	local objectOf = known and known.object or none
 	local resolved = T.Resolved(f)
 	local giver, names
-	-- a point of Harvest's is the player's place rounded to a thousandth: up to this far off
-	local slack = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local function add(cell, q)
 		local l = out[cell] or {}
 		out[cell] = l
 		l[#l + 1] = q
-	end
-
-	-- is it here: a nameplate of it showing from within the plates' reach of where the database
-	-- places it (a creature's own place is never given: plan.md 7); the nearest such sighting
-	local function here(id, cell, points)
-		local q = { kind = "here", key = "here:" .. id .. ":" .. cell, ask = "does it stand here, as the database says",
-			why = "the database places it in this cell", open = true,
-			how = "its nameplate showing from within the nameplates' reach of where the database places it" }
-		local best
-		for _, p in pairs(cellsOf(f.plates, id, map) or {}) do
-			local px, py = p.x * m.w / 1000, p.y * m.h / 1000
-			for _, s in ipairs(points) do
-				local d = math.sqrt((px - s.x) ^ 2 + (py - s.y) ^ 2)
-				if d <= p.reach + slack and (not best or d < best.d or (d == best.d and p.time < best.time)) then
-					best = { d = d, reach = p.reach, time = p.time }
-				end
-			end
-		end
-		if best then
-			q.open, q.how = nil, nil
-			q.answer = ("its nameplate showed %d yd from that place, nameplates reaching %d"):format(math.floor(best.d + 0.5), best.reach)
-			q.when = best.time
-		end
-		return q
 	end
 
 	-- a list a window shows (vendor, trainer): open until one is read with nothing left out
@@ -635,14 +599,14 @@ function T.Map(f, map, m, spawns, known, who)
 		return g
 	end
 
-	local function npc(cell, id, source, placed, points)
+	-- creature id in cell, at: where its window first opened there (f.at's), nil when only sighted
+	local function npc(cell, id, at)
 		local info = npcOf(id)
 		local function ask(q)
-			q.npc, q.source, q.placed = id, source, placed
-			if points then q.x, q.y = points[1].x, points[1].y end
+			q.npc = id
+			if at then q.x, q.y = at.x / 1000 * m.w, at.y / 1000 * m.h end
 			add(cell, q)
 		end
-		if points then ask(here(id, cell, points)) end
 		if info and info.faction and not (who.faction and info.faction:find(who.faction, 1, true)) then return end -- not this side's (T4)
 		local vendor = (info and info.vendor) or f.vendor[id]
 		local trainer = (info and info.trainer) or f.trainer[id]
@@ -700,75 +664,39 @@ function T.Map(f, map, m, spawns, known, who)
 		end
 	end
 
-	-- creatures: where the database places them on this map, else where Harvest opened them,
-	-- else where Harvest saw or killed them from
-	local placed, objectsHere = {}, {}
-	for _, s in ipairs(spawns) do
-		if s.kind == "npc" then
-			placed[s.id] = placed[s.id] or {}
-			local points = placed[s.id][s.cell] or {}
-			placed[s.id][s.cell] = points
-			points[#points + 1] = s
-		else
-			objectsHere[s.cell] = objectsHere[s.cell] or {}
-			objectsHere[s.cell][s.id] = objectsHere[s.cell][s.id] or s
-		end
-	end
-	for id, cells in pairs(placed) do
-		for cell, points in pairs(cells) do npc(cell, id, "database", "spawn", points) end
-	end
+	-- creatures: where Harvest opened them, else where Harvest saw or killed them from
 	local harvested = {}
 	for _, t in ipairs({ f.at, f.seen, f.killed }) do
 		for id, maps in pairs(t) do
-			if maps[map] and not placed[id] then harvested[id] = true end
+			if maps[map] then harvested[id] = true end
 		end
 	end
 	for id in pairs(harvested) do
 		local at = cellsOf(f.at, id, map)
 		if at then
-			for cell in pairs(at) do npc(cell, id, "harvest", "opened") end
+			for cell, p in pairs(at) do npc(cell, id, p) end
 		else
 			local from = {}
 			for cell in pairs(cellsOf(f.seen, id, map) or {}) do from[cell] = true end
 			for cell in pairs(cellsOf(f.killed, id, map) or {}) do from[cell] = true end
-			for cell in pairs(from) do npc(cell, id, "harvest", "seen") end
+			for cell in pairs(from) do npc(cell, id) end
 		end
 	end
 
-	-- objects: the database's that a window of Harvest's can answer for (treasure, loot, quest,
-	-- a gathering node), and every one Harvest opened here
-	local function confirmable(info)
-		return info and (info.treasure or info.loot or info.quest or info.gather)
-	end
-	-- at: the database's spawn placing it here
-	local function object(cell, id, source, placed, info, at)
-		local line = (info and info.gather) or f.gathered[id]
-		local q = { object = id, source = source, placed = placed, gather = line, x = at and at.x, y = at and at.y }
-		if line then
-			q.kind, q.key = "node", "node:" .. id .. ":" .. cell
-			q.ask = ("whether it spawns here (a gathering node, %s)"):format(PROFESSION[line] or "skill line " .. line)
-		else
-			q.kind, q.key, q.ask = "object", "object:" .. id .. ":" .. cell, "whether it stands here"
-		end
-		q.why = source == "database" and "the database places it in this cell" or "opened from this cell"
-		local when = (cellsOf(f.objects, id, map) or {})[cell]
-		if when then
-			q.answer, q.when = "opened from this cell", when ~= true and when or nil
-		else
-			q.open, q.how = true, "one opened from this cell (a loot, gossip or quest window), or its vignette seen here"
-		end
-		add(cell, q)
-	end
-	for cell, ids in pairs(objectsHere) do
-		for id, at in pairs(ids) do
-			local info = objectOf(id)
-			if confirmable(info) then object(cell, id, "database", "spawn", info, at) end
-		end
-	end
+	-- objects: every one Harvest opened here, a fact of the cell (a gathering node by its kind)
 	for id, maps in pairs(f.objects) do
-		for cell in pairs(maps[map] or {}) do
-			local info = objectsHere[cell] and objectsHere[cell][id] and objectOf(id)
-			if not confirmable(info) then object(cell, id, "harvest", "opened", objectOf(id)) end
+		for cell, when in pairs(maps[map] or {}) do
+			local info = objectOf(id)
+			local line = (info and info.gather) or f.gathered[id]
+			local q = { object = id, gather = line, why = "opened from this cell", answer = "opened from this cell",
+				when = when ~= true and when or nil }
+			if line then
+				q.kind, q.key = "node", "node:" .. id .. ":" .. cell
+				q.ask = ("whether it spawns here (a gathering node, %s)"):format(PROFESSION[line] or "skill line " .. line)
+			else
+				q.kind, q.key, q.ask = "object", "object:" .. id .. ":" .. cell, "whether it stands here"
+			end
+			add(cell, q)
 		end
 	end
 
