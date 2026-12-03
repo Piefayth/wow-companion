@@ -1,7 +1,9 @@
 -- Kills by the player or the pet (PARTY_KILL), and what became of each corpse.
--- In a fight only the kill's own lines are written; the game is asked about the
--- corpses when the fight ends, or 4 s after a kill with no fight around it: at the
--- kill it never says a corpse holds loot (plan.md, m5). Model.lua has the rules. A creature a
+-- In a fight only the kill's own lines are written; at the kill the game never says a corpse
+-- holds loot (plan.md, m5). It says when it knows: UNIT_LOOT(guid, hasLoot) for that corpse, which
+-- Blizzard's own corpse watcher waits for and then asks CanLootUnit (Blizzard_TutorialWatchers;
+-- the Fable audit's 14), as this does (verdict.event). A corpse no UNIT_LOOT answered is asked
+-- when the fight ends (verdict.calm). Model.lua has the rules. A creature a
 -- player controls (a totem, a guardian) is no kill of the world's. With a unit token for it,
 -- the game says (UnitPlayerControlled): a player's is counted (kill.theirs), as is one whose
 -- answer it hid (kill.controlled!), and only its "no" writes the kill. With none (a dead
@@ -47,15 +49,18 @@ H.Events({
 		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y })
 		if not k then return H.Count("kill.again") end
 		H.Tap(target)
-		C_Timer.After(4, function()
-			if InCombatLockdown() then return end
-			H.Tap(target)
-			M.Verdict(H.model, target, has(target), H.Group())
-		end)
+	end,
+	UNIT_LOOT = function(guid)
+		guid = H.Read("verdict.guid", guid)
+		if not guid then return end
+		H.Count("verdict.event")
+		H.Tap(guid)
+		M.Verdict(H.model, guid, has(guid), H.Group())
 	end,
 	PLAYER_REGEN_ENABLED = function()
 		local group = H.Group()
 		for _, kill in ipairs(M.Unasked(H.model)) do
+			H.Count("verdict.calm")
 			H.Tap(kill.guid)
 			M.Verdict(H.model, kill.guid, has(kill.guid), group)
 		end
