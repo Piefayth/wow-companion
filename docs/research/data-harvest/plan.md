@@ -565,7 +565,8 @@ items, 12-01"). Nothing is ranked or weighed. The kinds, and what answers each:
   enemy nameplates on and reaching all of it. **What stands on its other levels**, on a cell whose
   ground lies on levels more than RADIUS apart: a walk with every nameplate whose points, with their
   height (schema 8, Height.lua), came within the nameplates' reach of each level in 3D; unknown while
-  the walking maps give no level's height (Polestar's Path.Ground gives the spread alone).
+  the walking maps give no level's height (a Polestar before our nav-ground fork's floors, 854b1b596b,
+  gives the spread alone).
 - **Does the database's creature stand here**: its nameplate showing from within the nameplates'
   reach (the session header's) of where the database places it, the nearest such sighting said in
   yards. A creature's own place is never given (§7), so this is the most a record can say.
