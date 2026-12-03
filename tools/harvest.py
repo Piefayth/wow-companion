@@ -62,7 +62,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 9
+SCHEMA = 10
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -70,7 +70,6 @@ FIELDS = {
     "container": ["id", "copper", "items", "mixed"],
     "at": ["map", "x", "y", "as", "z", "ze"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack"],
-    "back": ["k", "npc"],
     "dialog": ["what", "source", "map", "x", "y"],
     "log": ["rows"],
     "done": ["base", "add", "drop"],
@@ -108,21 +107,23 @@ ROWS = {
 # of quest (the item objectives open, "quest.objective" each, kept as its text) and added done,
 # level, rep and layer. Schema 8 gave the at line the player's height (z, and its standard
 # error ze, in yards: Height.lua). Schema 9 gave the unit line `attack`: whether the player could
-# attack it (UnitCanAttack).
+# attack it (UnitCanAttack). Schema 10 dropped the back line (a GUID never lives again: Model.lua).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
 AT7 = ["map", "x", "y", "as"]
+BACK9 = ["k", "npc"]
 BEFORE = {
     1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
         "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
     2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
     3: {"unit": UNIT3, "quest": QUEST6, "at": AT7},
-    4: {"unit": UNIT8, "quest": QUEST6, "at": AT7},
-    5: {"unit": UNIT8, "quest": QUEST6, "at": AT7},
-    6: {"unit": UNIT8, "quest": QUEST6, "at": AT7},
-    7: {"unit": UNIT8, "at": AT7},
-    8: {"unit": UNIT8},
+    4: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9},
+    5: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9},
+    6: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9},
+    7: {"unit": UNIT8, "at": AT7, "back": BACK9},
+    8: {"unit": UNIT8, "back": BACK9},
+    9: {"back": BACK9},
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
@@ -782,8 +783,7 @@ def print_pois(recs, only=None):
 
 def respawns(recs):
     """Each kill of a creature and what was seen after it: {npc: [kill]}, a kill
-    {"at", "map", "x", "y", "back", "seen"}. `back`: seconds until the killed GUID itself was
-    seen alive again (a "back" line), None if never. `seen`: the creatures of the same ID seen
+    {"at", "map", "x", "y", "seen"}. `seen`: the creatures of the same ID seen
     for the first time after the death (a first nameplate, not dead) on the same map in the
     same session, each nearer the death's spot than every one seen before it, as (seconds,
     x, y, own): own when the place is the creature's (m19's nearest of its ID) rather than the
@@ -791,7 +791,7 @@ def respawns(recs):
     plate after the death is a creature not plated before it; a session is from a login or
     reload, or Record turned on, or quests added to the completed set (each creature is plated
     again), to the next."""
-    out, kills, plates, back = defaultdict(list), [], defaultdict(list), {}
+    out, kills, plates = defaultdict(list), [], defaultdict(list)
     session = 0
     for rec in recs:
         kind = rec["kind"]
@@ -799,16 +799,13 @@ def respawns(recs):
             session += 1
         elif kind == "kill" and rec["at"] is not None:
             kills.append((session, rec))
-        elif kind == "back":
-            back.setdefault(rec["k"], rec["at"])
         elif kind == "unit" and rec["via"] == "plate" and rec.get("dead") is not True and rec["at"] is not None:
             own = rec.get("cx") is not None
             x, y = (rec["cx"], rec["cy"]) if own else (rec["x"], rec["y"])
             if x is not None:
                 plates[(session, rec["npc"], rec["map"])].append((rec["at"], x, y, own))
     for session, kill in kills:
-        k = {"at": kill["at"], "map": kill["map"], "x": kill["x"], "y": kill["y"], "seen": [],
-             "back": back[kill["k"]] - kill["at"] if kill["k"] in back else None}
+        k = {"at": kill["at"], "map": kill["map"], "x": kill["x"], "y": kill["y"], "seen": []}
         if kill["x"] is not None:
             nearest = None
             for at, x, y, own in plates[(session, kill["npc"], kill["map"])]:
@@ -840,9 +837,7 @@ def print_respawns(recs, only=None):
               " last, how long after and how far off (where the player stood when its plate showed, unless"
               " its own place, m19)")
     for npc, ks in sorted(found.items(), key=lambda e: (-len(e[1]), e[0])):
-        backs = sorted(k["back"] for k in ks if k["back"] is not None)
-        print("npc %d: %d kills, %d with a new one seen after; its own GUID alive again: %s" % (
-            npc, len(ks), sum(bool(k["seen"]) for k in ks), ", ".join(span(b) for b in backs) or "never"))
+        print("npc %d: %d kills, %d with a new one seen after" % (npc, len(ks), sum(bool(k["seen"]) for k in ks)))
         for k in ks:
             seen = "; ".join("%s later %s off%s" % (span(s), off(k, x, y), " (its own place)" if own else "")
                              for s, x, y, own in k["seen"]) or "none seen after"

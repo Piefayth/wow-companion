@@ -6,7 +6,7 @@ The model runs under Lua 5.1 (LuaJIT, as the game's). A simulated world plays wh
 game files hand it: creatures with a truth of their own (loot for us or none, another
 player's tag or not), killed alone or in a group, asked about at a fight's end (the game
 sometimes giving no answer), opened, opened again, area-looted, skinned, pickpocketed,
-seen alive again under the same GUID, with reloads (a new model on the saved store, after
+seen alive (which says nothing of a corpse: a GUID never lives again), with reloads (a new model on the saved store, after
 which the game answers "no loot" for every corpse it has forgotten) and long waits.
 
 After each random schedule, these must hold:
@@ -22,7 +22,6 @@ After each random schedule, these must hold:
   5. a kill's own window carries its k and leaves it lootable; a record never carries a GUID
   6. every record's line reads back as the record (tools/harvest.py's parse_line), and the
      reader's counts are the journal's
-  7. a GUID killed and then seen alive says "back" with that kill's k, once; no other does
 And for containers that pay with no window: one record per opening, its coin its own; its
 items its own when it settled alone, none and `mixed` when several settled at once; a use
 refused, or a container that showed its loot, makes none.
@@ -99,7 +98,6 @@ class World(Lua):
         self.first = {}      # GUID of a node or container -> when the model first heard of it
         self.expect = []     # loot records owed, as (life number or None, window, source id)
         self.lives = 0
-        self.backs = []      # the k of each kill whose GUID was seen alive again
         super().__init__()
 
     def note(self, rec):
@@ -205,18 +203,6 @@ class World(Lua):
         self.creatures[guid] = life
         self.window([(life, guid, "npc", life["npc"], "pick", "pick", None)])
 
-    def alive(self):
-        if not self.creatures:
-            return
-        guid = self.rng.choice(list(self.creatures))
-        life = self.creatures[guid]
-        if life and life.get("dead"):
-            # it is back under its old GUID: a new life, its pickpocket mark not carried over a kill
-            self.creatures[guid] = None
-            if "k" in life:
-                self.backs.append(life["k"])
-        self.M.Alive(self.m, guid)
-
     def node(self):
         guid = f"GameObject-0-1-2-3-1731-{self.rng.randrange(4):06X}"
         self.window([(None, guid, "object", 1731, "mine", "mine", None)])
@@ -236,8 +222,7 @@ class World(Lua):
                 self.M.Verdict(self.m, life["guid"], False, self.group)
 
     def run(self):
-        steps = [self.kill] * 6 + [self.fight_end] * 5 + [self.open] * 5 + [self.skin] * 2 + [self.others_kill, self.pick, self.alive,
-                 self.alive, self.node, self.container, self.fish, self.reload]
+        steps = [self.kill] * 6 + [self.fight_end] * 5 + [self.open] * 5 + [self.skin] * 2 + [self.others_kill, self.pick, self.node, self.container, self.fish, self.reload]
         for _ in range(self.rng.randint(20, 120)):
             self.now += self.rng.choice([1, 3, 10, 40])
             self.dt += 1
@@ -280,9 +265,6 @@ class World(Lua):
         for r in self.out:
             if r["kind"] == "loot" and r["window"] == "kill" and r.get("k") and said.get(r["k"]) != "lootable":
                 p.append(f"5 kill {r['k']} was opened and ended {said.get(r['k'])}")
-        backs = [r["k"] for r in self.out if r["kind"] == "back"]
-        if backs != self.backs:
-            p.append(f"7 back lines for kills {backs}, owed {self.backs}")
         recs = [harvest.parse_line(r["line"]) for r in self.out]
         creatures, _, _ = harvest.facts(recs)
         kills = sum(c.kills for b in creatures.values() for c in b.values())
@@ -473,7 +455,6 @@ def fixed():
         {"kind": "recipes", "line": 165, "rank": 230, "filtered": False, "rows": [
             {"spell": 2152, "ready": None}, {"spell": 19047, "ready": 1800086400}]},
         {"kind": "recipes", "line": 185, "rank": None, "filtered": None, "rows": []},
-        {"kind": "back", "k": 12, "npc": 3242},
         {"kind": "log", "rows": [{"quest": 27, "state": "held", "objectives": [1, 3]}, {"quest": 28, "state": "ready", "objectives": []},
                                  {"quest": 29, "state": None, "objectives": []}]},
         {"kind": "log", "rows": []},
@@ -575,7 +556,7 @@ def fixed():
               "0 session start=reload schema=4 time=1200 character=c1\n"
               "5 unit plate 3242 12 normal 2 1413 500 500 0 - - -"]
     got = harvest.respawns(harvest.records(chunks))
-    want = {3242: [{"at": 1010, "map": 1413, "x": 500, "y": 500, "back": 50,
+    want = {3242: [{"at": 1010, "map": 1413, "x": 500, "y": 500,
                     "seen": [(10, 540, 500, False), (40, 505, 500, True), (95, 502, 500, False)]}]}
     if got != want:
         p.append(f"respawns read {got}, want {want}")
@@ -700,13 +681,14 @@ def unsummon(rng):
                       "reaction": rng.randint(2, 5), "map": 1452, "x": 4, "y": 5, "dead": False}, True),
                     ({"kind": "kill", "k": k, "npc": npc, "group": 0, "map": 1452, "x": 1, "y": 2}, True),
                     ({"kind": "corpse", "k": k, "npc": npc, "result": "empty", "by": "read", "tap": False}, True),
-                    ({"kind": "back", "k": k, "npc": npc}, True),
+                    ({"kind": "back", "k": k, "npc": npc}, True),  # schemas 4 to 9 wrote it
                     ({"kind": "loot", "window": "kill", "src": "npc", "id": npc, "k": k, "group": 0, "copper": 5}, True),
                     ({"kind": "loot", "window": "fish", "src": "object", "id": npc, "copper": 5}, False),
                     ({"kind": "dialog", "what": "gossip", "src": "npc", "id": npc, "map": 1454, "x": 1, "y": 2}, False),
                     ({"kind": "at", "map": 1452, "x": 1, "y": 2}, False),
                     (None, True)))
                 line = ("%d unit plate %d 55 normal %d - 1452 413 432" % (i, npc, rng.randint(2, 5)) if rec is None
+                        else "%d back %d %d" % (i, rec["k"], npc) if rec["kind"] == "back"
                         else lua.M.Line(lua.lua.table_from(rec), i))
                 lines.append(line)
                 if ours and npc in listed:

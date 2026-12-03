@@ -10,8 +10,10 @@
 --   empty     the game said it holds none, it was not another player's, and we were
 --             alone at the kill and at the reading: in a group it may be someone else's
 --   tagged    it holds none for us and was another player's
---   unknown   the life ended first: seen alive again (by alive), or kept KEEP seconds
---             (by expire)
+--   unknown   the life ended first: kept KEEP seconds (by expire)
+-- A GUID names one life: a creature killed never lives again under it (plan.md m3; the four
+-- "back" lines schemas 4 to 9 wrote were each in its kill's own second, UnitIsDead still
+-- false as the kill arrived, so seeing one alive says nothing of its corpse).
 -- The game is asked once: the first reading it answers decides (by read), and a life
 -- kept through a reload is not asked again, since a corpse that has gone reads as
 -- holding nothing. A corpse skinned unopened held nothing for us (by skin: it is
@@ -96,19 +98,6 @@ function M.Unasked(m)
 		if l.k and not l.asked then out[#out + 1] = { guid = guid, k = l.k } end
 	end
 	return out
-end
-
--- A creature seen alive is on a new life, even under a GUID already recorded; a
--- pickpocket is taken from the living, so its mark stays until the kill. A GUID killed
--- and then seen alive says so ("back", with its kill's k): whether a creature comes back
--- under its old GUID is what that answers (plan.md, m3).
-function M.Alive(m, guid)
-	local l = m.store.lives[guid]
-	if not l then return end
-	local picked = l.w and l.w.pick
-	if l.k then m.emit({ kind = "back", k = l.k, npc = l.npc }) end
-	over(m, guid, "alive")
-	if picked then m.store.lives[guid] = { t = l.t, w = { pick = true } } end
 end
 
 function M.Expire(m, now)
@@ -329,7 +318,6 @@ M.FIELDS = {
 	container = { "id", "copper", "items", "mixed" },
 	at = { "map", "x", "y", "as", "z", "ze" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack" },
-	back = { "k", "npc" },
 	dialog = { "what", "source", "map", "x", "y" },
 	log = { "rows" },
 	done = { "base", "add", "drop" },
@@ -356,15 +344,17 @@ local VENDOR2 = { "npc", "map", "x", "y", "filtered", "hid", "rows" }
 local QUEST6 = { "open" }
 local AT7 = { "map", "x", "y", "as" }
 local UNIT8 = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd" }
+local BACK9 = { "k", "npc" }
 M.BEFORE = {
 	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6, at = AT7 },
 	{ unit = UNIT3, vendor = VENDOR2, quest = QUEST6, at = AT7 },
 	{ unit = UNIT3, quest = QUEST6, at = AT7 },
-	{ unit = UNIT8, quest = QUEST6, at = AT7 },
-	{ unit = UNIT8, quest = QUEST6, at = AT7 },
-	{ unit = UNIT8, quest = QUEST6, at = AT7 },
-	{ unit = UNIT8, at = AT7 },
-	{ unit = UNIT8 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9 },
+	{ unit = UNIT8, at = AT7, back = BACK9 },
+	{ unit = UNIT8, back = BACK9 },
+	{ back = BACK9 },
 }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },

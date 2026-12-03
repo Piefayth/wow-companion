@@ -1,8 +1,7 @@
 -- Creatures seen: one "unit" record per creature and way of seeing it (target,
 -- mouse, plate, soft) in a session and quest state (Quests.lua's done line): its ID, level, classification, reaction to the
 -- player, whether the player could attack it, whether it was dead, and where the player stood (its health is hidden out of a
--- fight too: the combat log file has it, plan.md m6). A creature seen alive is on a new
--- life (Model.lua). Other players and their pets are never read past the kind of their GUID,
+-- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
 -- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
 -- not written, only counted (unit.controlled): it is a player's, not the world's.
 -- The "plate" records after a kill of their ID are what tools/harvest.py's `respawns` lists
@@ -18,7 +17,6 @@
 -- cy) and the distance in yards (cd) of the nearest creature of that ID, which need not
 -- be the one seen.
 local H = Harvest
-local M = H.Model
 
 local seen = {} -- way .. GUID, this session and quest state
 
@@ -50,15 +48,13 @@ local function sighted(unit, via, guid)
 	local kind, npc = H.Parse(guid)
 	if kind ~= "npc" then return end
 	if H.Read("unit.controlled", UnitPlayerControlled(unit)) then return H.Count("unit.controlled") end
-	local dead = H.Read("unit.dead", UnitIsDead(unit))
-	if dead == false then M.Alive(H.model, guid) end
 	if seen[via .. guid] then return end
 	seen[via .. guid] = true
 	local map, x, y = H.Place()
 	local cx, cy, cd = closest(npc, map)
 	H.Write({ kind = "unit", via = via, npc = npc, level = H.Read("unit.level", UnitLevel(unit)),
 		class = H.Read("unit.class", UnitClassification(unit)), reaction = H.Read("unit.reaction", UnitReaction(unit, "player")),
-		map = map, x = x, y = y, dead = dead, cx = cx, cy = cy, cd = cd,
+		map = map, x = x, y = y, dead = H.Read("unit.dead", UnitIsDead(unit)), cx = cx, cy = cy, cd = cd,
 		attack = H.Read("unit.attack", UnitCanAttack("player", unit)) })
 end
 
