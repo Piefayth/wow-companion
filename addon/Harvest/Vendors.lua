@@ -1,9 +1,10 @@
 -- Merchant windows: one "vendor" record when one opens and again whenever what it lists
 -- changes while it is open (rows arrive late: about 4 in 10 have no data at
--- MERCHANT_SHOW; a purchase changes a stock). A list with rows still unread is read again
--- every READ_AGAIN seconds while the window stays open, until every row is read: the game's
--- MERCHANT_UPDATE does not follow an item's data arriving, and 15 of 73 visits never got a
--- whole list waiting for it (the audit, M26; QuestieTrace re-samples the same way). Nothing
+-- MERCHANT_SHOW; a purchase changes a stock). A list with rows still unread is read again as
+-- each item's data arrives (ITEM_DATA_LOAD_RESULT, GET_ITEM_INFO_RECEIVED: Forever answers a
+-- vendor's items with them, QuestieTrace found; heard only while the open window lacks a row),
+-- until every row is read: the game's MERCHANT_UPDATE does not follow an item's data arriving,
+-- and 15 of 73 visits never got a whole list waiting for it (the audit, M26). Nothing
 -- is asked of the server for it: the merchant window's own rows load what they show. Per row the
 -- item ID, its price in copper, stack, stock (-1: unlimited), whether the player can use
 -- it, and its extended cost as item and currency IDs with counts; and the NPC's reaction to the
@@ -17,10 +18,8 @@
 local H = Harvest
 local M = H.Model
 
-local READ_AGAIN = 0.25
 local last -- the open window's last list, as a line without its time and place
-local open -- the open window's number, nil while none is open: a read again for an earlier one stops
-local opened = 0
+local open -- a merchant window is open
 
 local function costs(i, row)
 	for c = 1, H.Read("vendor.costs", GetMerchantItemCostInfo(i)) or 0 do
@@ -45,16 +44,15 @@ local function row(i)
 	return r
 end
 
-local read
-local due -- the window a read again is waiting for, so one waits at a time
-local function again(n)
-	return function()
-		if due == n then due = nil end
-		if open == n then read() end
+-- the items' data arriving, heard while the open window lacks a row
+local arriving = CreateFrame("Frame")
+local function waiting(on)
+	for _, event in ipairs({ "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED" }) do
+		if on then arriving:RegisterEvent(event) else arriving:UnregisterEvent(event) end
 	end
 end
 
-function read()
+local function read()
 	local src, npc = H.Parse(H.Read("vendor.guid", UnitGUID("npc")))
 	if src ~= "npc" then return end
 	local rows, hid = {}, 0
@@ -62,10 +60,7 @@ function read()
 		local r = row(i)
 		if r then rows[#rows + 1] = r else hid = hid + 1 end
 	end
-	if hid > 0 and open and due ~= open then
-		due = open
-		C_Timer.After(READ_AGAIN, again(open))
-	end
+	waiting(hid > 0 and open)
 	local rec = { kind = "vendor", npc = npc, rows = rows, hid = hid > 0 and hid or nil,
 		reaction = H.Read("vendor.reaction", UnitReaction("npc", "player")) }
 	local line = M.Line(rec, 0)
@@ -77,10 +72,13 @@ end
 
 H.Events({
 	MERCHANT_SHOW = function()
-		opened = opened + 1
-		open, last = opened, nil
+		open, last = true, nil
 		read()
 	end,
 	MERCHANT_UPDATE = read,
-	MERCHANT_CLOSED = function() open, last = nil, nil end,
+	MERCHANT_CLOSED = function()
+		open, last = nil, nil
+		waiting(false)
+	end,
 })
+arriving:SetScript("OnEvent", function() if open then read() end end)
