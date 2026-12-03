@@ -2,7 +2,9 @@
 -- mouse, plate, soft) in a session and quest state (Quests.lua's done line): its ID, level, classification, reaction to the
 -- player, whether it was dead, and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). A creature seen alive is on a new
--- life (Model.lua). Other players and their pets are never read past the kind of their GUID.
+-- life (Model.lua). Other players and their pets are never read past the kind of their GUID,
+-- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
+-- not written, only counted (unit.controlled): it is a player's, not the world's.
 -- The "plate" records after a kill of their ID are what tools/harvest.py's `respawns` lists
 -- after the death, by place: the GUID names a life, never its spawn point (plan.md, m3).
 --
@@ -47,6 +49,7 @@ end
 local function sighted(unit, via, guid)
 	local kind, npc = H.Parse(guid)
 	if kind ~= "npc" then return end
+	if H.Read("unit.controlled", UnitPlayerControlled(unit)) then return H.Count("unit.controlled") end
 	local dead = H.Read("unit.dead", UnitIsDead(unit))
 	if dead == false then M.Alive(H.model, guid) end
 	if seen[via .. guid] then return end

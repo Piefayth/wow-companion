@@ -1,7 +1,8 @@
 -- Kills by the player or the pet (PARTY_KILL), and what became of each corpse.
 -- In a fight only the kill's own lines are written; the game is asked about the
 -- corpses when the fight ends, or 4 s after a kill with no fight around it: at the
--- kill it never says a corpse holds loot (plan.md, m5). Model.lua has the rules.
+-- kill it never says a corpse holds loot (plan.md, m5). Model.lua has the rules. A creature a
+-- player controls (a totem, a guardian) is no kill of the world's: counted, not written.
 local H = Harvest
 local M = H.Model
 
@@ -23,6 +24,8 @@ H.Events({
 		if attacker ~= H.Read("kill.player", UnitGUID("player")) and attacker ~= H.Read("kill.pet", UnitGUID("pet")) then return end
 		local kind, npc = H.Parse(target)
 		if kind ~= "npc" then return end
+		local unit = H.UnitOf(target)
+		if unit and H.Read("kill.controlled", UnitPlayerControlled(unit)) then return H.Count("kill.controlled") end
 		local map, x, y = H.Place()
 		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y })
 		if not k then return end
