@@ -7,6 +7,14 @@
 -- list is the window's (GetFilteredRecipeIDs, Blizzard's list): `filtered` says one of its
 -- filters was on, and such a list proves no absence. Another player's linked profession,
 -- a guild's and an NPC's crafting are not the character's and are left out.
+--
+-- Crafts (M33): a "craft" line at each successful cast of a recipe the game knows as one
+-- (C_TradeSkillUI.GetRecipeInfo): the recipe, its colour to the character then
+-- (relativeDifficulty: 0 optimal, 1 medium, 2 easy, 3 trivial) and the profession's rank
+-- before it (the rank after it is Skills.lua's skill line); and a "made" line
+-- for each item the game says a craft made (TRADE_SKILL_ITEM_CRAFTED_RESULT: the item and how
+-- many). A reader pairs each craft with the made lines and skill line after it; the odds of a
+-- skill-up by colour come from those.
 local H = Harvest
 local M = H.Model
 
@@ -75,8 +83,26 @@ local function read()
 	H.Write(rec)
 end
 
+local function crafted(_, _, spell)
+	spell = H.Read("craft.spell", spell)
+	local info = spell and C_TradeSkillUI.GetRecipeInfo(spell)
+	if not info then return end
+	local line = H.Read("craft.line", C_TradeSkillUI.GetTradeSkillLineForRecipe(spell))
+	local rank
+	if line then H.Professions(function(l, r) if l == line then rank = r end end) end
+	H.Write({ kind = "craft", spell = spell, color = H.Read("craft.color", info.relativeDifficulty), line = line, rank = rank })
+end
+
+local function made(data)
+	if not data then return end
+	local item, n = H.Read("made.item", data.itemID), H.Read("made.quantity", data.quantity)
+	if item and item ~= 0 then H.Write({ kind = "made", item = item, quantity = n }) end
+end
+
 H.Events({
+	UNIT_SPELLCAST_SUCCEEDED = crafted,
+	TRADE_SKILL_ITEM_CRAFTED_RESULT = made,
 	TRADE_SKILL_SHOW = read,
 	TRADE_SKILL_LIST_UPDATE = read,
 	TRADE_SKILL_DATA_SOURCE_CHANGED = read,
-})
+}, { UNIT_SPELLCAST_SUCCEEDED = "player" })

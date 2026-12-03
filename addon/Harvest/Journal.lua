@@ -24,7 +24,7 @@ local M = H.Model
 -- audit's missing records, 2026-12-03) unit's near, tap, them, sex, pvp and uclass (Units.lua);
 -- loot's odd, the empty and variant lines (Windows.lua); container's busy (Containers.lua);
 -- at's area and art (Path.lua); handin's rewards, choices, coin and xp (Handins.lua); the
--- gossip, object, balk, gain, progress, refuse and questmap lines; the header's region
+-- gossip, object, balk, gain, progress, refuse, questmap, craft and made lines; the header's region
 local SCHEMA = 11
 local CHUNK = 900 -- seconds a chunk stays open
 

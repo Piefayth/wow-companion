@@ -97,6 +97,8 @@ FIELDS = {
     "refuse": ["quest", "error"],
     "balk": ["source", "error", "need", "map", "x", "y"],
     "questmap": ["map", "rows"],
+    "craft": ["spell", "color", "line", "rank"],
+    "made": ["item", "quantity"],
     "offer": ["source", "window", "hid", "rows"],
     "vignette": ["vignette", "source", "type", "quest", "map", "x", "y"],
     "questline": ["map", "rows"],
@@ -136,7 +138,7 @@ ROWS = {
 # fishing catch's: the way the player faced at the cast, radians: Windows.lua). Schema 11 (the
 # audit's missing records) gave unit near, tap, them, sex, pvp and uclass; loot odd; container
 # busy; at area and art; handin rewards, choices, coin and xp; and added the empty, variant,
-# gossip, object, balk, gain, progress, refuse and questmap lines and the header's region.
+# gossip, object, balk, gain, progress, refuse, questmap, craft and made lines and the header's region.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]

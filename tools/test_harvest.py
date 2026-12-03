@@ -469,6 +469,8 @@ def fixed():
         {"kind": "refuse", "quest": 8, "error": "ERR_QUEST_FAILED_LOW_LEVEL"},
         {"kind": "questmap", "map": 1411, "rows": [{"quest": 7, "x": 501, "y": 220, "type": 0}, {"quest": 9, "x": 5, "y": 6, "type": None}]},
         {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1},
+        {"kind": "craft", "spell": 2152, "color": 1, "line": 165, "rank": 37},
+        {"kind": "made", "item": 2304, "quantity": 1},
         {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None},
         {"kind": "variant", "window": "kill", "src": "npc", "id": 3242, "item": 15210, "suffix": -19, "bonus": []},
         {"kind": "variant", "window": "open", "src": "object", "id": 2843, "item": 15211, "suffix": None, "bonus": [6654, 1691]},
