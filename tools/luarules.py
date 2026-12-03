@@ -142,7 +142,7 @@ def check(path, ours, locked):
         rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
     except ValueError:  # another drive
         rel = path.replace(os.sep, "/")
-    in_module = rel.startswith("player/modules/")
+    in_module = os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(os.path.join(game.DATA, "modules"))
     found = []
 
     def report(index, severity, rule, text):

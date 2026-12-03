@@ -1,5 +1,7 @@
 /target
 /models
+# the player's data: a git repository of its own, committed by the companion (src/data.rs)
+/player/
 
 # Blizzard UI source for this exact client, cloned for the agent to grep (not ours to commit)
 docs/wow-ui-source/

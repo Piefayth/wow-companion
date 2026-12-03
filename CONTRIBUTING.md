@@ -14,8 +14,8 @@ something better and wants it in the next release. Read it all before you start.
 
 What stays here and is never sent:
 
-- This player's own files: `player/` (profile, findings, notes, journals), their
-  modules (`modules/`), their settings and data in `%LOCALAPPDATA%\wow-companion`.
+- This player's own files: `player/` (profile, findings, notes, journals, their
+  agents' modules in `player/modules/`; a git repository of its own), their settings and data in `%LOCALAPPDATA%\wow-companion`.
   Their characters, guild, realm and preferences belong there, never in a change.
 - A lesson from this player's play is sent only once it is made general: state the
   fact and its evidence (`agent/` files hold findings, not anecdotes), without the

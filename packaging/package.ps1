@@ -33,7 +33,7 @@ foreach ($item in Get-ShippedFiles $root) {
     New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
     Copy-Item (Join-Path $root $item.From) $to
 }
-foreach ($dir in "player", "modules", "models") {
+foreach ($dir in "player", "models") {
     New-Item -ItemType Directory -Force (Join-Path $stage $dir) | Out-Null
 }
 

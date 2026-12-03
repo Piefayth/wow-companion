@@ -561,7 +561,7 @@ local function exportContext()
 	end)
 
 	section("modules", function()
-		line("-- Lua the agent stored; each runs at every login: modules/<Name>.lua in the repo")
+		line("-- Lua the agent stored; each runs at every login: player/modules/<Name>.lua")
 		local all = effectiveModules()
 		local stored = {}
 		for name in pairs(all) do
@@ -572,7 +572,7 @@ local function exportContext()
 			local _, lines = tostring(all[name].code):gsub(newline, "")
 			local m = WC.Get and WC.Get(name)
 			local needs = m and m.missing and (", needs " .. table.concat(m.missing, ", ")) or ""
-			line(("%s: modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
+			line(("%s: player/modules/%s.lua (%d lines%s)"):format(name, name, lines, needs))
 		end
 		if #stored == 0 then
 			line("none")

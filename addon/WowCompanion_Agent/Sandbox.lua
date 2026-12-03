@@ -75,7 +75,7 @@ end
 --    cannot be caught.
 --
 -- Code arrives two ways: `lua` runs once and reports what it printed and returned;
--- `module` is also written as a file (modules/, src/modules.rs) and run again at
+-- `module` is also written as a file (player/modules/, src/modules.rs) and run again at
 -- every login, which is as close to the agent writing its own addon as the client
 -- allows without a restart (new addon folders are only seen at launch).
 
