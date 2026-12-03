@@ -495,6 +495,36 @@ single giver question ("which quests it offers") and its `f.offers`; the open-di
 - a quest seen offered at X never makes a task again;
 - adding a `done` line reopens X only for quests whose conditions that line met.
 
+**Built 2026-12-02, as §10 decided** (questions, never tasks; `QuestionRules.lua`, property-tested
+against an independent statement of the rules in `tools/test_checklist.py`):
+- `Sources.lua` gives each Codex quest as plain fields (`S.Quest`: level, minimum level, side, races and
+  classes as ID sets, the two Skyborne bits as races 95 and 96 (`C_CreatureInfo.GetRaceInfo`), every-one
+  and any-one prerequisites, `closedBy`, `parent`, profession, standing, repeatable, unseen, rotation,
+  direct) and `S.Starts`/`S.Ends` per creature. Polestar's `CheckAvailable` is neither called nor copied.
+- The fold keeps each character's state as histories (the `done` base and changes, `log`, `level`, the
+  headers' level, class, race, side and professions), so the state at any time is read whatever order
+  the records arrive in (`T.State`); before a character's first `done` base its state is unknown and
+  counts for and against nothing. Each record carries its session header's character.
+- The availability rule (`T.Possible`): closed (side, race, class, a `closedBy` quest held or turned in),
+  in the log, turned in (unless repeatable), before (level, every-one, any-one, parent in the log,
+  profession rank), else open. Standing never decides (D8). It cannot know: breadcrumbs, holidays and
+  events, a rotation's quest of the day, hidden server flags, phases, account-wide completion, whether
+  grey quests are listed (m22), and anything the database has wrong; each surfaces as a fact.
+- Per giver: **"what it offers now that you have turned in Z / reached level N"**, open while some quest it
+  gives is open now, was never seen offered by it, and no whole list of it was read (by any character)
+  while that quest was open for the reader; answered by any such list, whatever it shows (an empty one
+  too). Asked once the giver has been read at all; before, its "which quests it offers" question names
+  the quests possible now. **"What its hand-in window of Z shows"**, for a quest ready in the log now at
+  the database's taker or a giver whose list showed it in the log; answered by the reward window, the
+  quest shown ready in its list, or a whole list read while it was ready. **"Whether it offers Z"**,
+  answered facts only: not in its list on n of m reads while possible by the database; offered though
+  the database does not know it, names other givers, or says a condition was unmet. Each list read
+  (the band's line): what it listed, the character's level and quests turned in then, and what the
+  database had possible then.
+- Without Polestar: only Harvest's own records; nothing is expected (no "now" and no disagreement), the
+  hand-in question only where Harvest saw the quest in the giver's list.
+- Not built: the `direct` window (the one-quest giver), objects as givers, `harvest.py givers` on the PC.
+
 **4. Phasing: record and compare.** The re-sighting rule, the layer number (if allowed),
 `harvest.py phases`. Tests: synthetic journals with a planted swap (must be a suspect, with
 its counts), a planted kill of a hostile creature (must not be), a second pass in one session
