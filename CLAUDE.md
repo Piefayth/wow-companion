@@ -362,7 +362,10 @@ extras a player may use, never required (the player, 2026-11-11).
 `C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
 the view's rim, never cut; answered things none),
     across the page with a band of details under it (the chosen cell's place, its open questions a row each, an icon and a
-    name, the answered folded into one row, the whys in tooltips; the zoom mode's keys in the window's foot); the d-pad
+    name, the answered folded into one row, the whys in tooltips; what Harvest saw first and in colour, what only the
+    database expects greyed after it, pins too, a creature the database lacks marked new; cross on a cell puts the cursor
+    on its first row, the rows' own jump overrides keep it in the list (up from the top is the map), the foot says what
+    cross does there and the zoom mode's keys, `pad.prompts`); the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
     opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
     or nearest open question;

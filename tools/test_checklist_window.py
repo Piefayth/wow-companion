@@ -20,9 +20,16 @@ worlds. The map's pins are drawn, with the whole zone in view and then zoomed in
 stick and panned with the left: every pin stands exactly on the spot of a thing with open
 questions (C.Things: its spawn, else its cell's middle), its spot in the view, no frame round it
 clipping it (never cut by the view's edge); no two pins nearer than a pin's width (PIN), and
-every thing with open questions in view within a pin's width of one; the pins over the part two
-views share the same in both (a pan moves none). No frame is made with a parent once the tab is
+every thing with open questions a pin's width inside the view within a pin's width of one; the
+pins over the part two views share the same in both (a pan moves none). No frame is made with a parent once the tab is
 built (WC.ChildFrame).
+With the controller, each cell is walked as Blizzard's cursor walks it, by the rows' own jump
+overrides: cross on the map puts the cursor on the first row; down reaches every row shown and
+stops at the last, cross on the answered row opens them and they are reached too; up from the
+first row is the map; left and right go nowhere, so no row leads the cursor out to the window's
+tabs (cross there opened the Chat tab, 2026-12-02). A redraw that hides the cursor's row puts the
+cursor on a row shown. What only the database expects is greyed (its icon desaturated) and listed
+after what Harvest saw; a creature Harvest saw that the database lacks is marked new, and only it.
 
 """
 import os
@@ -73,6 +80,7 @@ local methods = {
 	SetShown = function(s, v) s.shown = v and true or false end,
 	IsMouseOver = function() return false end,
 	SetClipsChildren = function(s, on) s.clips = on end,
+	SetDesaturated = function(s, on) s.desat = on and true or false end,
 	SetAtlas = function(s, name) s.atlas = name end,
 	SetColorTexture = function(s) s.atlas = nil end,
 	SetPoint = function(s, point, rel, _, x, y)
@@ -164,13 +172,20 @@ WC = {
 	Has = function() return false end, Use = function() return {} end,
 	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
-	AimCursor = function() end, IsFocused = function() return true end,
+	AimCursor = function(_, b) CURSOR = b end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
 	Window = { Menu = function() end },
 	Companion = { LOG_KEEP = 300, window = function() return WINDOW end,
 		AddTab = function(name, build) TAB = { name = name, build = build } end },
 }
 Harvest = { On = function(fn) HARVEST_ON = fn end }
+-- Blizzard's cursor's jump overrides, kept to walk the rows as it would
+SMART_NAV_INPUT_DIRECTION = { UP = { dirKey = "up" }, DOWN = { dirKey = "down" }, LEFT = { dirKey = "left" }, RIGHT = { dirKey = "right" } }
+OVERRIDES = {}
+function SmartNavigation_AddJumpNavigationOverride(b, dir, to)
+	OVERRIDES[b] = OVERRIDES[b] or {}
+	OVERRIDES[b][dir.dirKey] = to
+end
 """
 
 DRAW = r"""
@@ -247,7 +262,8 @@ local function pinsNow(label)
 		end
 	end
 	for _, sp in ipairs(spots) do
-		if sp[1] >= x0 and sp[1] <= x1 and sp[2] >= y0 and sp[2] <= y1 then
+		-- a pin's width inside the view: nearer its edge, the pin it joined may stand outside
+		if sp[1] >= x0 + PIN and sp[1] <= x1 - PIN and sp[2] >= y0 + PIN and sp[2] <= y1 - PIN then
 			local by = false
 			for _, p in ipairs(out) do
 				if near(sp, p, PIN) then by = true end
@@ -289,6 +305,95 @@ end
 page.pad.stick()
 STICKS, WINDOW = nil, nil
 frames(1)
+local function rowsShown()
+	local out = {}
+	for _, f in ipairs(FRAMES) do
+		if rawget(f, "entry") and f.shown then out[#out + 1] = f end
+	end
+	table.sort(out, function(a, b) return a.top < b.top end)
+	return out
+end
+-- the rule, said again: a thing is seen when a question of it is Harvest's own or answered
+local function seenThing(q, cell)
+	if not (q.npc or q.object) then return true end
+	for _, t in ipairs(C.Things(MAP)) do
+		if t.cell == cell and t.npc == q.npc and t.object == q.object then
+			for _, x in ipairs(t.questions) do
+				if x.source == "harvest" or not x.open then return true end
+			end
+		end
+	end
+	return false
+end
+NEWS = 0
+function style(f, q, cell)
+	local greyed = (q.open and not seenThing(q, cell)) and true or false
+	if (rawget(f, "expected") or false) ~= greyed or (rawget(f.icon, "desat") or false) ~= greyed then
+		problem("cell %d: %s greyed %s, its row says %s", cell, q.key, tostring(greyed), tostring(rawget(f, "expected")))
+	end
+	local isNew = q.source == "harvest" and C.Sources.State() == "ready"
+		and (q.npc and not C.Sources.Npc(q.npc) or (not q.npc and q.object and not C.Sources.Object(q.object))) or false
+	if (f.text.text:find("new|r", 1, true) ~= nil) ~= isNew then problem("cell %d: %s new %s, its row: %s", cell, q.key, tostring(isNew), f.text.text) end
+	if isNew then NEWS = NEWS + 1 end
+end
+-- the open rows: what Harvest saw before what only the database expects
+function order(cell)
+	local greyed = false
+	for _, f in ipairs(rowsShown()) do
+		local q = rawget(f, "question")
+		if not (q and q.open) then break end
+		if rawget(f, "expected") then greyed = true elseif greyed then problem("cell %d: %s listed after what is only expected", cell, q.key) end
+	end
+end
+-- the controller's walk down the rows, as Blizzard's cursor takes the rows' overrides
+function walk(cell, map, visit)
+	local shown = rowsShown()
+	if #shown == 0 then return end
+	if CURSOR ~= shown[1] then return problem("cell %d: cross on the map left the cursor off the first row", cell) end
+	local seen, f, opened, last = {}, CURSOR, false, nil
+	for _ = 1, 200 do
+		f.scripts.OnEnter(f)
+		seen[f] = true
+		visit(f)
+		local o = OVERRIDES[f] or {}
+		if o.left ~= true or o.right ~= true then problem("cell %d: left or right leaves a row", cell) end
+		if f == shown[1] and (type(o.up) ~= "function" or o.up() ~= map) then problem("cell %d: up from the first row is not the map", cell) end
+		if rawget(f, "toggle") and not opened then
+			opened = true
+			local before = #rowsShown()
+			f.scripts.OnClick(f)
+			if #rowsShown() <= before then problem("cell %d: cross on the answered row opened nothing", cell) end
+		elseif rawget(f, "question") then
+			f.scripts.OnClick(f)
+		end
+		local down = type(o.down) == "function" and o.down()
+		if down == nil or down == false then return problem("cell %d: no way down from a row", cell) end
+		if down == true then
+			f.scripts.OnLeave(f)
+			last = f
+			break
+		end
+		if not (rawget(down, "entry") and down.shown) then return problem("cell %d: down leads off the rows", cell) end
+		if down.top <= f.top then return problem("cell %d: down goes up", cell) end
+		f.scripts.OnLeave(f)
+		f = down
+	end
+	for _, r in ipairs(rowsShown()) do
+		if not seen[r] then problem("cell %d: a row the cursor never reaches", cell) end
+	end
+	-- the answered closed again with the cursor on the last row: the cursor comes onto a row shown
+	if opened and last then
+		last.scripts.OnEnter(last)
+		CURSOR = nil
+		for _, r in ipairs(rowsShown()) do
+			if rawget(r, "toggle") then r.scripts.OnClick(r) end
+		end
+		if not last.shown and not (CURSOR and rawget(CURSOR, "entry") and CURSOR.shown) then
+			problem("cell %d: the cursor's row hidden and the cursor left on it", cell)
+		end
+		last.scripts.OnLeave(last)
+	end
+end
 local function every()
 	page.scripts.OnShow(page)
 	frames(3)
@@ -302,21 +407,32 @@ local function every()
 		for _ = 1, col do page.pad.move(1, 0) end
 		for _ = 1, row do page.pad.move(0, 1) end
 		C.CellQuestions(MAP, cell)
+		CURSOR = nil
 		map.scripts.OnClick(map, "LeftButton")
-		-- the answered row opened, then every row hovered (its short line and tooltip) and clicked
-		for _, f in ipairs(FRAMES) do
-			if rawget(f, "toggle") and f.shown then f.scripts.OnClick(f) end
-		end
-		for _, f in ipairs(FRAMES) do
+		local function visit(f)
 			local q = rawget(f, "question")
-			if q and f.shown and f.scripts.OnEnter then
-				kinds[q.kind] = true
-				f.scripts.OnEnter(f)
-				subs[#subs + 1] = f.sub.text
-				f.scripts.OnClick(f)
-				f.scripts.OnLeave(f)
-			end
+			if not q then return end
+			kinds[q.kind] = true
+			subs[#subs + 1] = f.sub.text
+			style(f, q, cell)
 		end
+		if MOUSE then
+			-- the answered row opened, then every row hovered (its short line and tooltip) and clicked
+			for _, f in ipairs(FRAMES) do
+				if rawget(f, "toggle") and f.shown then f.scripts.OnClick(f) end
+			end
+			for _, f in ipairs(FRAMES) do
+				if rawget(f, "question") and f.shown and f.scripts.OnEnter then
+					f.scripts.OnEnter(f)
+					visit(f)
+					f.scripts.OnClick(f)
+					f.scripts.OnLeave(f)
+				end
+			end
+		else
+			walk(cell, map, visit)
+		end
+		order(cell)
 		frames(1)
 		for _, item in ipairs(page.pad.menu()) do SHOWN[#SHOWN + 1] = item[1] end
 		local label = page.pad.squareLabel()
@@ -325,7 +441,7 @@ local function every()
 	-- the foot's prompts out of the zoom mode and in it (a frame then ends it: the stand-in's
 	-- window never has the controller's focus)
 	for _ = 1, 2 do
-		for _, p in ipairs(page.pad.stickPrompts()) do
+		for _, p in ipairs(page.pad.prompts()) do
 			SHOWN[#SHOWN + 1] = p[2]
 			prompts[p[1]] = true
 		end
@@ -350,7 +466,7 @@ return kinds, subs, prompts
 
 def journal(lua, M, rnd):
     """A random journal (test_checklist's sessions) as HarvestDB's chunks, and the database."""
-    quests, npcs = list(range(1, 10)), list(range(1, 9))
+    quests, npcs = list(range(1, 10)), list(range(1, 9)) + [50]  # 50: in no database
     chars = {c: {"class": rnd.choice([1, 11]), "race": rnd.choice([1, 2, 95]), "faction": rnd.choice(["Alliance", "Horde"])}
              for c in ("c1", "c2")}
     chunks, t = [], 1000
@@ -415,7 +531,7 @@ def world(seed):
         lua.execute(text)
     kinds, subs, prompts = lua.execute(DRAW)
     return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
-            int(g.PINS), list(g.PINPROBLEMS.values()), bool(g.PANNED))
+            int(g.PINS), list(g.PINPROBLEMS.values()), bool(g.PANNED), int(g.NEWS))
 
 
 def main():
@@ -429,9 +545,10 @@ def main():
         m = BANNED.search(line)
         if m:
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
-    drawn, panned = 0, 0
+    drawn, panned, news = 0, 0, 0
     for i in range(worlds):
-        shown, k, subs, prompts, pins, pin_problems, moved = world(rnd.randrange(1 << 30))
+        shown, k, subs, prompts, pins, pin_problems, moved, n = world(rnd.randrange(1 << 30))
+        news += n
         kinds |= k
         texts += len(shown)
         drawn += pins
@@ -448,6 +565,8 @@ def main():
             problems.append("world %d: the zoom's keys not in the window's foot: %s" % (i, sorted(prompts)))
     if not drawn:
         problems.append("no pin was drawn in %d worlds" % worlds)
+    if not news:
+        problems.append("no creature new to the database was drawn in %d worlds" % worlds)
     if not panned:
         problems.append("the view never panned in %d worlds" % worlds)
     for want in ("offers", "now", "handin", "quest", "ground", "sells", "drops"):
