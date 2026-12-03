@@ -17,6 +17,9 @@
 --   pad.prompts()                  the legend's { { key, words }, ... } for the page's own keys
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
+--   pad.cross                      cross, while the page sets it (a page that is one stop for
+--                                  Blizzard's cursor and walks its own: the Explore map's);
+--                                  unset, cross is Blizzard's press of the button under its cursor
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
 -- their release, and only when no other button (minus too) was down in the hold.
 -- With the keyboard and mouse (WC.Mouse()) none of this is drawn: the tabs, the
@@ -117,6 +120,7 @@ pagePress("WCWindowViewNext", function(pad) if pad.step then pad.step(1) end end
 pagePress("WCWindowSquare", function(pad) if pad.square then pad.square() end end)
 pagePress("WCWindowStick", function(pad) if pad.stick then pad.stick() end end)
 pagePress("WCWindowCircle", function(pad) if pad.circle then pad.circle() end end)
+pagePress("WCWindowCross", function(pad) if pad.cross then pad.cross() end end)
 -- the drawer at the page's top, one place whatever is chosen
 pagePress("WCWindowTriangle", function(pad)
 	local list = pad.menu and pad.menu()
@@ -218,12 +222,29 @@ function WC.Window.PointerIdle()
 	return flags and (flags:find("d") or flags:find("s") and flags:find("v")) and true or false
 end
 
+-- what bind set: key -> the action GetBindingAction(key, true) gives while it is ours
+local held_keys = {}
+local function set(key, button)
+	SetOverrideBindingClick(keys, true, key, button)
+	held_keys[key] = "CLICK " .. button .. ":LeftButton"
+end
+-- Blizzard's binding stack sets its keys again at its every change (the cursor's moves, a
+-- focus), over ours: circle and cross went back to Blizzard's close and press while the page
+-- held them (2026-12-02). So the keys are set again whenever one is not ours.
+local function ours()
+	for key, action in pairs(held_keys) do
+		if GetBindingAction(key, true) ~= action then return false end
+	end
+	return true
+end
+
 -- want: nil, or which of the page's keys to hold ("s" step, "v" scroll, "d" move, "q" square, "m" menu,
--- "r" R3, "c" circle),
+-- "r" R3, "c" circle, "x" cross),
 -- then "|" and the secure button square clicks, if the page names one
 local function bind(want)
-	if want == bound then return end
+	if want == bound and (not want or ours()) then return end
 	bound = want
+	held_keys = {}
 	held, scrolling, moving = nil, nil, nil
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
 	ClearOverrideBindings(keys)
@@ -232,31 +253,32 @@ local function bind(want)
 	local flags, button = want:match("^([^|]*)|(.*)$")
 	want = flags
 	-- L1 is the game's emulated Ctrl, so its press may arrive under either name
-	SetOverrideBindingClick(keys, true, "PADLSHOULDER", "WCWindowTabPrev")
-	SetOverrideBindingClick(keys, true, "CTRL-PADLSHOULDER", "WCWindowTabPrev")
-	SetOverrideBindingClick(keys, true, "PADRSHOULDER", "WCWindowTabNext")
+	set("PADLSHOULDER", "WCWindowTabPrev")
+	set("CTRL-PADLSHOULDER", "WCWindowTabPrev")
+	set("PADRSHOULDER", "WCWindowTabNext")
 	if want:find("s") then
-		SetOverrideBindingClick(keys, true, "PADDLEFT", "WCWindowViewPrev")
-		SetOverrideBindingClick(keys, true, "PADDRIGHT", "WCWindowViewNext")
+		set("PADDLEFT", "WCWindowViewPrev")
+		set("PADDRIGHT", "WCWindowViewNext")
 	end
 	if want:find("v") then
-		SetOverrideBindingClick(keys, true, "PADDUP", "WCWindowScrollUp")
-		SetOverrideBindingClick(keys, true, "PADDDOWN", "WCWindowScrollDown")
+		set("PADDUP", "WCWindowScrollUp")
+		set("PADDDOWN", "WCWindowScrollDown")
 	end
 	if want:find("d") then
-		SetOverrideBindingClick(keys, true, "PADDLEFT", "WCWindowMoveLeft")
-		SetOverrideBindingClick(keys, true, "PADDRIGHT", "WCWindowMoveRight")
-		SetOverrideBindingClick(keys, true, "PADDUP", "WCWindowMoveUp")
-		SetOverrideBindingClick(keys, true, "PADDDOWN", "WCWindowMoveDown")
+		set("PADDLEFT", "WCWindowMoveLeft")
+		set("PADDRIGHT", "WCWindowMoveRight")
+		set("PADDUP", "WCWindowMoveUp")
+		set("PADDDOWN", "WCWindowMoveDown")
 	end
 	if button ~= "" then
-		SetOverrideBindingClick(keys, true, "PAD3", button)
+		set("PAD3", button)
 	elseif want:find("q") then
-		SetOverrideBindingClick(keys, true, "PAD3", "WCWindowSquare")
+		set("PAD3", "WCWindowSquare")
 	end
-	if want:find("m") then SetOverrideBindingClick(keys, true, "PAD4", "WCWindowTriangle") end
-	if want:find("r") then SetOverrideBindingClick(keys, true, "PADRSTICK", "WCWindowStick") end
-	if want:find("c") then SetOverrideBindingClick(keys, true, "PAD2", "WCWindowCircle") end
+	if want:find("m") then set("PAD4", "WCWindowTriangle") end
+	if want:find("r") then set("PADRSTICK", "WCWindowStick") end
+	if want:find("c") then set("PAD2", "WCWindowCircle") end
+	if want:find("x") then set("PAD1", "WCWindowCross") end
 end
 
 keys:SetScript("OnUpdate", function(_, dt)
@@ -280,7 +302,7 @@ keys:SetScript("OnUpdate", function(_, dt)
 	hadFocus = focused
 	if not focused or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
 	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.move and "d" or "") .. (pad and pad.square and "q" or "")
-		.. (pad and pad.menu and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
+		.. (pad and pad.menu and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. (pad and pad.cross and "x" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
 end)
 
 -- In a fight the window is the Chat tab alone: minus shows and hides it

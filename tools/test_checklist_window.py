@@ -23,15 +23,17 @@ clipping it (never cut by the view's edge); no two pins nearer than a pin's widt
 every thing with open questions a pin's width inside the view within a pin's width of one; the
 pins over the part two views share the same in both (a pan moves none). No frame is made with a parent once the tab is
 built (WC.ChildFrame).
-With the controller, each cell is walked as Blizzard's cursor walks it, by the rows' own jump
-overrides: cross on the map puts the cursor on the first row; down reaches every row shown and
-stops at the last, cross on the answered row opens them and they are reached too; up from the
-first row is the map; left and right go nowhere, so no row leads the cursor out to the window's
-tabs (cross there opened the Chat tab, 2026-12-02). A redraw that hides the cursor's row puts the
-cursor on a row shown. The map's keys (the d-pad, cross's Choose) answer only while Blizzard's
-cursor is on the map (they once answered with it on the Explore tab, where cross pressed the
-tab); on a row circle goes back to the map, and the foot says so. What only the database expects is greyed (its icon desaturated) and listed
-after what Harvest saw; a creature Harvest saw that the database lacks is marked new, and only it.
+With the controller the page is one stop for Blizzard's cursor (the map: no other button of the
+page is one, the band being ignored by it) and walks its own cursor, through the keys the page
+holds while Blizzard's is on the map (d-pad, cross, circle; none with it elsewhere, a tab): cross
+on a cell chooses it and lights its first row; down lights every row in turn and stops at the
+last, cross on the answered row opens them and they are reached too, cross on a question aims;
+up from the first row is the map; circle from the list is the map, and on the map circle is the
+window's own (closing it); the foot names what cross and circle do. A redraw with fewer rows keeps
+the lit row on one shown. Blizzard's cursor never leaves the map in all of it (it went to the
+tabs, where cross changed the tab, 2026-12-02). What only the database expects is greyed (its
+icon desaturated) and listed after what Harvest saw; a creature Harvest saw that the database
+lacks is marked new, and only it.
 
 """
 import os
@@ -174,7 +176,7 @@ WC = {
 	Has = function() return false end, Use = function() return {} end,
 	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
-	AimCursor = function(_, b) SELECT(b) end, IsFocused = function() return true end,
+	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
 	Window = { Menu = function() end },
 	Companion = { LOG_KEEP = 300, window = function() return WINDOW end,
@@ -189,13 +191,6 @@ function SELECT(b)
 	CURSOR = b
 	if was and was.scripts.OnLeave then was.scripts.OnLeave(was) end
 	if b and b.scripts.OnEnter then b.scripts.OnEnter(b) end
-end
--- Blizzard's cursor's jump overrides, kept to walk the rows as it would
-SMART_NAV_INPUT_DIRECTION = { UP = { dirKey = "up" }, DOWN = { dirKey = "down" }, LEFT = { dirKey = "left" }, RIGHT = { dirKey = "right" } }
-OVERRIDES = {}
-function SmartNavigation_AddJumpNavigationOverride(b, dir, to)
-	OVERRIDES[b] = OVERRIDES[b] or {}
-	OVERRIDES[b][dir.dirKey] = to
 end
 """
 
@@ -362,57 +357,88 @@ local function says(key, words)
 		if p[1] == key and p[2] == words then return true end
 	end
 end
+-- the row the page's cursor lights, and how many are lit
+local function litRow()
+	local at, n = nil, 0
+	for _, f in ipairs(rowsShown()) do
+		if f.lit.shown then at, n = f, n + 1 end
+	end
+	return at, n
+end
+local function ignored(f)
+	while f do
+		if rawget(f, "ignored") then return true end
+		f = rawget(f, "parent")
+	end
+	return false
+end
+-- Blizzard's stops on the page: its buttons not ignored
+local function stops()
+	local out = {}
+	for _, f in ipairs(FRAMES) do
+		if f.kind == "Button" and not ignored(f) then
+			local up = f
+			while up and up ~= page do up = rawget(up, "parent") end
+			if up then out[#out + 1] = f end
+		end
+	end
+	return out
+end
 function walk(cell, map, visit)
+	local function lit(want, what)
+		local f, n = litRow()
+		if n > 1 or f ~= want then problem("cell %d: %s: lit %s of %d", cell, what, tostring(f and f.top), n) end
+	end
+	if page.pad.circle or not says("PAD1", "Choose") then problem("cell %d: on the map circle is not the window's, or cross not Choose", cell) end
+	page.pad.cross()
 	local shown = rowsShown()
-	if #shown == 0 then return end
-	if CURSOR ~= shown[1] then return problem("cell %d: cross on the map left the cursor off the first row", cell) end
-	local seen, f, opened = {}, CURSOR, false
+	if #shown == 0 then return lit(nil, "no rows") end
+	lit(shown[1], "cross on the cell")
+	local seen, opened = {}, false
 	for _ = 1, 200 do
-		SELECT(f)
+		local f = litRow()
+		if not f then return problem("cell %d: no row lit in the list", cell) end
 		seen[f] = true
 		visit(f)
-		if page.pad.move then problem("cell %d: the d-pad moves the map's cursor while Blizzard's is on a row", cell) end
-		if page.pad.circle ~= nil and not says("PAD2", "Map") then problem("cell %d: circle goes to the map unsaid", cell) end
-		local o = OVERRIDES[f] or {}
-		if o.left ~= true or o.right ~= true then problem("cell %d: left or right leaves a row", cell) end
-		if f == shown[1] and (type(o.up) ~= "function" or o.up() ~= map) then problem("cell %d: up from the first row is not the map", cell) end
+		if not (page.pad.circle and says("PAD2", "Map")) then problem("cell %d: circle not back to the map, or unsaid", cell) end
 		if rawget(f, "toggle") and not opened then
 			opened = true
 			local before = #rowsShown()
-			f.scripts.OnClick(f)
+			page.pad.cross()
 			if #rowsShown() <= before then problem("cell %d: cross on the answered row opened nothing", cell) end
 		elseif rawget(f, "question") then
-			f.scripts.OnClick(f)
+			page.pad.cross()
 		end
-		local down = type(o.down) == "function" and o.down()
-		if down == nil or down == false then return problem("cell %d: no way down from a row", cell) end
-		if down == true then break end
-		if not (rawget(down, "entry") and down.shown) then return problem("cell %d: down leads off the rows", cell) end
-		if down.top <= f.top then return problem("cell %d: down goes up", cell) end
-		f = down
+		page.pad.move(0, 1)
+		if litRow() == f then break end
 	end
 	for _, r in ipairs(rowsShown()) do
-		if not seen[r] then problem("cell %d: a row the cursor never reaches", cell) end
+		if not seen[r] then problem("cell %d: a row the page's cursor never reaches", cell) end
 	end
-	-- the answered closed again with the cursor on the last row: the cursor comes onto a row shown
-	local last = CURSOR
+	-- the answered closed by the pointer with the page's cursor below them: a row shown stays lit
 	if opened then
 		for _, r in ipairs(rowsShown()) do
 			if rawget(r, "toggle") then r.scripts.OnClick(r) end
 		end
-		if not last.shown and not (CURSOR and CURSOR.shown) then
-			problem("cell %d: the cursor's row hidden and the cursor left on it", cell)
-		end
+		local f, n = litRow()
+		if n ~= 1 or not f.shown then problem("cell %d: fewer rows left %d lit", cell, n) end
 	end
-	-- circle from the list: the cursor on the map, the d-pad its cursor's again, cross choosing
-	if not page.pad.circle then return problem("cell %d: no circle back to the map from the list", cell) end
+	-- up to the top and out onto the map; cross back in; circle out
+	for _ = 1, 200 do
+		if not litRow() then break end
+		page.pad.move(0, -1)
+	end
+	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: up from the first row is not the map", cell) end
+	page.pad.cross()
+	lit(rowsShown()[1], "cross again")
 	page.pad.circle()
-	if CURSOR ~= map or not page.pad.move or page.pad.circle or not says("PAD1", "Choose") then
-		problem("cell %d: circle from the list did not put the cursor on the map with its keys", cell)
-	end
+	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: circle from the list is not the map", cell) end
+	if CURSOR ~= map then problem("cell %d: Blizzard's cursor left the map", cell) end
 end
 TABLIKE = CreateFrame("Button")
 local function every()
+	local st = stops()
+	if #st ~= 1 or st[1] ~= page.pad.first() then problem("the page's stops for Blizzard's cursor: %d, the map among them %s", #st, tostring(st[1] == page.pad.first())) end
 	page.scripts.OnShow(page)
 	frames(3)
 	local m = C.Map(MAP)
@@ -428,7 +454,7 @@ local function every()
 		for _ = 1, col do page.pad.move(1, 0) end
 		for _ = 1, row do page.pad.move(0, 1) end
 		C.CellQuestions(MAP, cell)
-		map.scripts.OnClick(map, "LeftButton")
+		if MOUSE then map.scripts.OnClick(map, "LeftButton") end
 		local function visit(f)
 			local q = rawget(f, "question")
 			if not q then return end
