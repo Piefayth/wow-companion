@@ -122,7 +122,7 @@ local function drunk(text)
 		if text:find(d.pattern) then
 			if H.drunk ~= d.state then
 				H.drunk = d.state
-				H.Write({ kind = "drunk", state = d.state })
+				H.Write({ kind = "drunk", degree = d.state })
 			end
 			return
 		end

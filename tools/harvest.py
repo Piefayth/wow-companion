@@ -94,7 +94,7 @@ FIELDS = {
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction"],
     "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
     "gain": ["xp", "rows", "pool", "rested"],
-    "drunk": ["state"],
+    "drunk": ["degree"],
     "progress": ["quest", "objective", "have", "need", "map", "x", "y"],
     "refuse": ["quest", "error"],
     "balk": ["source", "error", "need", "map", "x", "y"],
