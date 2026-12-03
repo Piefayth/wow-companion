@@ -58,7 +58,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import market  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 START = 100000  # the fund's 10 g, unless the replay gave it another (`start`)
 CUT = 0.05
 HOURS = {1: 2, 2: 8, 3: 24}
@@ -66,7 +65,7 @@ DEPOSIT = {1: 0.05, 2: 0.20, 3: 0.60}
 
 
 def path(of):
-    return os.path.join(ROOT, "player", f"paper-{of}.json")
+    return os.path.join(game.DATA, f"paper-{of}.json")
 
 
 def load(of):

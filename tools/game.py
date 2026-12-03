@@ -9,6 +9,7 @@ whose house a tool reads unless told another.
     game.need()      # the client folder, or exit saying setup has not run
     game.faction()   # "Horde", "Alliance", or None before the game's first export
     game.house()     # that faction, or exit asking for the house
+    game.DATA        # the player's data, player/: every tool's path to it starts here
 
 And this PC's Python packages for the tools (tools/requirements.txt), in PACKAGES, which
 importing game puts on the path: a tool imports game before any of them. The setup
@@ -22,6 +23,9 @@ import re
 import sys
 
 HOME = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion")
+# the player's data (src/data.rs): a git repository of its own, which the companion
+# commits after every agent run and the watcher every 5 minutes
+DATA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "player")
 SETTINGS = os.path.join(HOME, "settings.toml")
 # one folder per Python version: a package's compiled parts are built for one
 PACKAGES = os.path.join(HOME, "python", "%d.%d" % sys.version_info[:2])

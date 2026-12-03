@@ -221,7 +221,7 @@ pub(crate) fn saved_variables(addons: &Path, addon: &str) -> Option<PathBuf> {
 /// an update over an install never overwrites what the agent wrote: the profile
 /// is made from the template the first time it is wanted.
 pub(crate) fn profile() -> PathBuf {
-    let dir = crate::home().join("player");
+    let dir = crate::data::dir();
     let path = dir.join("profile.md");
     if !path.exists() {
         let _ = fs::copy(dir.join("profile.template.md"), &path);

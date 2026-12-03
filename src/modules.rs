@@ -1,8 +1,8 @@
 //! Modules live as files.
 //!
 //! A module is Lua the agent wants run at every login. Each one is
-//! `modules/<Name>.lua` in the companion's folder (`home`: this checkout, or a
-//! release's folder), the source of truth: the addon's
+//! `player/modules/<Name>.lua`, in the player's data (src/data.rs, committed after
+//! every run), the source of truth: the addon's
 //! SavedVariables, written only at a reload or logout, keep no history, are lost
 //! in a crash, and reach the agents only at the next export.
 //! Every change regenerates `addon/WowCompanion_Agent/Modules.lua` (listed in the .toc,
@@ -14,9 +14,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// `modules/` in the companion's folder.
+/// `modules/` in the player's data.
 pub fn dir() -> PathBuf {
-    crate::home().join("modules")
+    crate::data::dir().join("modules")
 }
 
 /// The generated file in the companion's folder's copy of the addon.
@@ -47,7 +47,7 @@ pub fn save(addons: &Path, name: &str, code: Option<&str>) -> io::Result<()> {
     regenerate(Some(addons))
 }
 
-/// Rebuild Modules.lua from `modules/`, in the companion's folder and, given the AddOns
+/// Rebuild Modules.lua from `player/modules/`, in the companion's folder and, given the AddOns
 /// folder, in the installed addon.
 pub fn regenerate(addons: Option<&Path>) -> io::Result<()> {
     let lua = render(&read_all(&dir())?);
@@ -86,7 +86,7 @@ fn read_all(dir: &Path) -> io::Result<Vec<(String, String)>> {
 /// level its code never closes.
 fn render(modules: &[(String, String)]) -> String {
     let mut lua = String::from(
-        "-- Generated from modules/*.lua by the companion (src/modules.rs). Edit those, not this.\n\
+        "-- Generated from player/modules/*.lua by the companion (src/modules.rs). Edit those, not this.\n\
          WowCompanion_DiskModules = {\n",
     );
     for (name, code) in modules {

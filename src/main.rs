@@ -7,6 +7,7 @@ mod bells;
 mod doctor;
 mod heartbeat;
 mod modules;
+mod data;
 mod channel;
 mod requests;
 mod context;
@@ -66,8 +67,8 @@ const ADDON: &str = "WowCompanion";
 // set on a build started by another to honour `engine`, so it does not hand off again
 const ENGINE_CHOSEN: &str = "WOW_COMPANION_ENGINE";
 
-/// Where the companion's own files are (addon/, agent/, modules/, integrations/,
-/// player/): the folder of the exe in a release, this checkout in
+/// Where the companion's own files are (addon/, agent/, integrations/, and the
+/// player's data, player/): the folder of the exe in a release, this checkout in
 /// development. `run` and the watcher execute from copies in %LOCALAPPDATA%, which
 /// name the exe they came from, so that one counts.
 fn home() -> PathBuf {

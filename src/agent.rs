@@ -329,10 +329,9 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
 
 /// A conversation's own notes, `player/notes-<conversation>.md` ("main" for Main):
 /// its standing work and plan, kept by the agent, sent with each of its requests so
-/// neither a compaction nor starting over loses them. In player/, so a release never
-/// ships them.
+/// neither a compaction nor starting over loses them. In the player's data (src/data.rs).
 pub(crate) fn notes_file(slot: &str) -> std::path::PathBuf {
-    crate::home().join("player").join(format!("notes-{}.md", if slot.is_empty() { "main" } else { slot }))
+    crate::data::dir().join(format!("notes-{}.md", if slot.is_empty() { "main" } else { slot }))
 }
 
 /// The system prompt's second half, written for each run: Quick's own rules,
