@@ -45,6 +45,7 @@ WC.Trade = T
 local house, mailOpen
 local buy      -- { id, n, limit, onDone, total, auctionID, at } while a purchase is open
 local post     -- { id, link, units, each, length, deposit, onDone, at } until the house answers
+local traceUntil = 0
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
 local commodity = {} -- itemID -> whether the house sells it by quantity
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
@@ -466,6 +467,15 @@ function T.Post(bag, slot, units, each, length, onDone)
 		-- the buyout is per unit (Blizzard's total: quantity * buyout)
 		warn = C_AuctionHouse.PostItem(loc, length, units, nil, each)
 	end
+	-- every post is traced (WC.Trade.PostTrace(), kept over a reload): what was sent and each
+	-- house event or error after it; 300 bat wings drew no answer at all (2026-12-02)
+	local tr = { at = date("%H:%M:%S"), id = info.itemID, stack = info.stackCount, units = units, each = each,
+		length = length, status = status, commodity = isCommodity, deposit = deposit, warn = warn and true or false,
+		ev = {} }
+	WowCompanionMarketDB.postTrace = tr
+	traceUntil = GetTime() + 120
+	WC.Say(("Sent %s x%d at %s (%s, deposit %s); waiting for the house."):format(info.hyperlink, units,
+		money(each), T.Lengths()[length], money(deposit)))
 	if warn then
 		WC.Say(("%s needs the game's price warning confirmed: post it by hand."):format(info.hyperlink))
 		if onDone then onDone(false) end
@@ -473,6 +483,17 @@ function T.Post(bag, slot, units, each, length, onDone)
 	end
 	post = { id = info.itemID, link = info.hyperlink, units = units, each = each, length = length,
 		deposit = deposit, onDone = onDone, at = GetTime(), commodity = isCommodity, loc = loc }
+end
+
+-- the trace of the last post: what was sent, then each event after it
+function T.PostTrace()
+	local tr = WowCompanionMarketDB.postTrace
+	if not tr then return "no post traced" end
+	local out = { ("%s id %s stack %s units %s each %s len %s status %s commodity %s deposit %s warn %s"):format(
+		tr.at, tostring(tr.id), tostring(tr.stack), tostring(tr.units), tostring(tr.each), tostring(tr.length),
+		tostring(tr.status), tostring(tr.commodity), tostring(tr.deposit), tostring(tr.warn)) }
+	for _, e in ipairs(tr.ev) do out[#out + 1] = e end
+	return table.concat(out, " ## ")
 end
 
 -- The house's warning before a post (AUCTION_HOUSE_POST_WARNING; its text,
@@ -800,7 +821,15 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY" }) do
 	f:RegisterEvent(e)
 end
+f:RegisterEvent("UI_ERROR_MESSAGE")
+f:RegisterEvent("CHAT_MSG_SYSTEM")
 f:SetScript("OnEvent", function(_, event, a, b)
+	if GetTime() < traceUntil and WowCompanionMarketDB.postTrace and (event:find("AUCTION") or event:find("COMMODITY")
+		or event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM") then
+		local ev = WowCompanionMarketDB.postTrace.ev
+		if #ev < 40 then ev[#ev + 1] = ("%s %s %s %s"):format(date("%H:%M:%S"), event, tostring(a), tostring(b)) end
+	end
+	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		C_Timer.After(0.5, ask)
