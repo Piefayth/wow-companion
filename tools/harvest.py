@@ -66,7 +66,7 @@ SCHEMA = 10
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
-    "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"],
+    "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing"],
     "container": ["id", "copper", "items", "mixed"],
     "at": ["map", "x", "y", "as", "z", "ze"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack"],
@@ -115,23 +115,25 @@ ROWS = {
 # added the instance and group lines (Company.lua: each change of instance, difficulty or group),
 # and the header's instance ("none" in the open world), iid, difficulty and raid; and the skill
 # line (Skills.lua: a profession's rank at each change); and the encounter line (Encounters.lua:
-# each boss encounter's end, won or not, and its bosses' creature IDs).
+# each boss encounter's end, won or not, and its bosses' creature IDs); and loot's facing (a
+# fishing catch's: the way the player faced at the cast, radians: Windows.lua).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
 AT7 = ["map", "x", "y", "as"]
 BACK9 = ["k", "npc"]
+LOOT9 = ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"]
 BEFORE = {
     1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
-        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
-    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
-    3: {"unit": UNIT3, "quest": QUEST6, "at": AT7},
-    4: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9},
-    5: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9},
-    6: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9},
-    7: {"unit": UNIT8, "at": AT7, "back": BACK9},
-    8: {"unit": UNIT8, "back": BACK9},
-    9: {"back": BACK9},
+        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7, "loot": LOOT9},
+    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7, "loot": LOOT9},
+    3: {"unit": UNIT3, "quest": QUEST6, "at": AT7, "loot": LOOT9},
+    4: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9, "loot": LOOT9},
+    5: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9, "loot": LOOT9},
+    6: {"unit": UNIT8, "quest": QUEST6, "at": AT7, "back": BACK9, "loot": LOOT9},
+    7: {"unit": UNIT8, "at": AT7, "back": BACK9, "loot": LOOT9},
+    8: {"unit": UNIT8, "back": BACK9, "loot": LOOT9},
+    9: {"back": BACK9, "loot": LOOT9},
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text

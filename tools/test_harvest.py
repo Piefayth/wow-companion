@@ -469,6 +469,8 @@ def fixed():
         {"kind": "group", "size": 40, "raid": True},
         {"kind": "group", "size": 0, "raid": False},
         {"kind": "skill", "line": 356, "rank": 8},
+        {"kind": "loot", "window": "fish", "src": "object", "id": 35591, "k": None, "group": 0, "map": 1454, "x": 500,
+         "y": 420, "copper": 0, "items": {6291: 1}, "rank": None, "hid": None, "facing": 4.712},
         {"kind": "encounter", "id": 1084, "difficulty": 1, "size": 5, "won": True, "creatures": [11502, 12118]},
         {"kind": "encounter", "id": 1085, "difficulty": None, "size": None, "won": False, "creatures": []},
         {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01},
@@ -509,6 +511,10 @@ def fixed():
     want = [(1000, "c1", {"free": 4, "tracked.Quest": 1, "fight": 2, "height": 3}), (4000, "c2", {"unplaced": 5})]
     if got != want:
         p.append(f"path_tracking read {got}, want {want}")
+    # schema 9's loot line had no facing
+    recs = harvest.records(["0 session schema=9 time=100\n3 loot fish o35591 - 0 1454 500 420 0 6291:1 - -"])
+    if recs[1].get("facing", "absent") != "absent" or recs[1]["items"] != {6291: 1}:
+        p.append(f"6 schema 9's loot line read back as {recs}")
     # schema 7's at line had no height
     recs = harvest.records(["0 session schema=7 time=100\n3 at 1454 500 420 -"])
     if recs[1] != {"dt": 3, "kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "at": 103}:

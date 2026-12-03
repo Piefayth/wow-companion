@@ -20,7 +20,7 @@ local M = H.Model
 -- line's height (z, ze: Height.lua); 9 unit's attack (whether the player could attack it); 10
 -- no back line (a GUID never lives again: Model.lua); the instance and group lines (Company.lua),
 -- and the header's instance (now "none" in the open world), iid, difficulty and raid; the skill
--- line (Skills.lua); the encounter line (Encounters.lua)
+-- line (Skills.lua); the encounter line (Encounters.lua); loot's facing (Windows.lua)
 local SCHEMA = 10
 local CHUNK = 900 -- seconds a chunk stays open
 

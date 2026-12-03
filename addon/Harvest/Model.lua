@@ -314,7 +314,7 @@ end
 M.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y" },
 	corpse = { "k", "npc", "result", "by", "tap" },
-	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" },
+	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing" },
 	container = { "id", "copper", "items", "mixed" },
 	at = { "map", "x", "y", "as", "z", "ze" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack" },
@@ -349,16 +349,17 @@ local QUEST6 = { "open" }
 local AT7 = { "map", "x", "y", "as" }
 local UNIT8 = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd" }
 local BACK9 = { "k", "npc" }
+local LOOT9 = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" }
 M.BEFORE = {
-	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6, at = AT7 },
-	{ unit = UNIT3, vendor = VENDOR2, quest = QUEST6, at = AT7 },
-	{ unit = UNIT3, quest = QUEST6, at = AT7 },
-	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9 },
-	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9 },
-	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9 },
-	{ unit = UNIT8, at = AT7, back = BACK9 },
-	{ unit = UNIT8, back = BACK9 },
-	{ back = BACK9 },
+	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6, at = AT7, loot = LOOT9 },
+	{ unit = UNIT3, vendor = VENDOR2, quest = QUEST6, at = AT7, loot = LOOT9 },
+	{ unit = UNIT3, quest = QUEST6, at = AT7, loot = LOOT9 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9, loot = LOOT9 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9, loot = LOOT9 },
+	{ unit = UNIT8, quest = QUEST6, at = AT7, back = BACK9, loot = LOOT9 },
+	{ unit = UNIT8, at = AT7, back = BACK9, loot = LOOT9 },
+	{ unit = UNIT8, back = BACK9, loot = LOOT9 },
+	{ back = BACK9, loot = LOOT9 },
 }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },

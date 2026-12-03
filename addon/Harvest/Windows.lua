@@ -6,23 +6,36 @@
 -- "open". Coin is told by the slot's type. A slot the game hid any part of is left
 -- out, and every record of that window says how many were (hid): what it lists is
 -- not all the window held.
+--
+-- A fishing window's source is the bobber (Fishing Bobber, object 35591, in all of them: the
+-- audit, M17), never the school, and the game gives no object's place, so where the bobber
+-- landed and whether it was a school are not readable. What is: the way the player faced as
+-- the fishing cast went out (GetPlayerFacing, radians anticlockwise from north; none in an
+-- instance), written with the catch as `facing`, so a reader can take the water's direction
+-- from where the player stood.
 local H = Harvest
 local M = H.Model
 
 -- the gathering professions' skill lines; their spells are read from the
 -- spellbook, so every rank and Forever's own ids count
 local GATHER_LINES = { [393] = "skin", [182] = "herb", [186] = "mine" }
+local FISHING_LINE = 356
+local fishSpell = {} -- spellID -> true: Fishing's casts
+local facing         -- the way the player faced at the last fishing cast
 local PICK_POCKET, DISENCHANT = 921, 13262
 local HARVESTED = { skin = true, herb = true, mine = true }
 
 local gatherSpell = {} -- spellID -> kind of window
 local function readProfessions()
 	wipe(gatherSpell)
+	wipe(fishSpell)
 	H.Professions(function(line, _, count, offset)
 		local kind = GATHER_LINES[line]
-		for j = 1, kind and count or 0 do
+		for j = 1, (kind or line == FISHING_LINE) and count or 0 do
 			local info = C_SpellBook.GetSpellBookItemInfo(offset + j, Enum.SpellBookSpellBank.Player)
-			if info and info.spellID then gatherSpell[info.spellID] = kind end
+			if info and info.spellID then
+				if kind then gatherSpell[info.spellID] = kind else fishSpell[info.spellID] = true end
+			end
 		end
 	end)
 	gatherSpell[PICK_POCKET] = "pick"
@@ -75,6 +88,7 @@ local function read()
 		rec.window = fishing and "fish" or spell or rec.src == "npc" and "kill" or rec.src == "item" and "item" or "open"
 		rec.group, rec.map, rec.x, rec.y = group, map, x, y
 		rec.rank = HARVESTED[rec.window] and H.HarvestRank() or nil
+		rec.facing = fishing and facing or nil
 		rec.hid = hid > 0 and hid or nil
 		if rec.src == "item" then
 			windowItem = true
@@ -98,6 +112,10 @@ H.Events({
 	UNIT_SPELLCAST_SUCCEEDED = function(_, _, spell)
 		spell = H.Read("cast.spell", spell)
 		cast = spell and gatherSpell[spell]
+		if spell and fishSpell[spell] then
+			local f = H.Read("fish.facing", GetPlayerFacing())
+			facing = f and math.floor(f * 1000 + 0.5) / 1000
+		end
 	end,
 	LOOT_READY = shown,
 	LOOT_OPENED = shown,
