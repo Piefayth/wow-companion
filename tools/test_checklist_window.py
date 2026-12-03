@@ -16,7 +16,8 @@ row drawn and hovered (its short line, and its tooltip: why it is asked, the lis
 menu read (out to the continent and into the child zone, each drawn), the zoom mode's prompts
 drawn, and the Record notice shown; the AddOns list's title and notes are read from the .toc. No
 text shown may hold those words, and every kind of question must have been drawn across the
-worlds. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
+worlds: the first world is planted (planted()) to hold each kind, a creature new to the database,
+pins and a pan, so that holds by construction for every seed; the rest are random. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
 stick and panned with the left: every pin stands exactly on the spot of a thing with open
 questions (C.Things: its spawn, else its cell's middle), its spot in the view, no frame round it
 clipping it (never cut by the view's edge); no two pins nearer than a pin's width (PIN), and
@@ -505,7 +506,34 @@ def journal(lua, M, rnd):
     return chunks, t
 
 
-def world(seed):
+def planted(lua, M):
+    """A journal and database built to hold every kind of question the test requires, so its
+    coverage never rests on luck: the character (c1, a level 10 orc warrior) read creature 1's
+    list before its quests were on record, then turned quest 1 in (quest 2, which creature 1
+    gives after it, is possible now and no list read covers it: "now"); quest 3 is ready in the
+    log and creature 3 takes it ("handin"; creature 3 never read: "offers"); creature 2's list
+    showed quest 5, which the database lacks ("quest"); creature 4 sells ("sells"); creature 6
+    has no role ("drops"); creature 50 was seen and is in no database (new)."""
+    head = {"kind": "session", "time": 1000, "schema": 7, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
+            "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1"}
+    recs = [
+        {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
+        {"kind": "done", "base": True, "add": "1"},
+        {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},
+        {"kind": "offer", "src": "npc", "id": 2, "window": "gossip", "rows": [{"quest": 5, "state": "offer"}]},
+        {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
+        {"kind": "at", "map": MAP, "x": 500, "y": 500},
+    ]
+    lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]
+    quests = {1: {"title": "Q1", "start": {"npc": [1]}, "end": {"npc": [1]}},
+              2: {"title": "Q2", "all": [1], "start": {"npc": [1]}, "end": {"npc": [1]}},
+              3: {"title": "Q3", "start": {"npc": [5]}, "end": {"npc": [3]}}}
+    roles = {n: [] for n in range(1, 9)}
+    roles[4] = ["vendor"]
+    return ["\n".join(lines)], 1000 + len(recs) + 10, quests, roles
+
+
+def world(seed, plant=False):
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
@@ -516,17 +544,20 @@ def world(seed):
     lua.execute(child.group(0))
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
-    chunks, now = journal(lua, M, rnd)
+    if plant:
+        chunks, now, quests, roles = planted(lua, M)
+    else:
+        chunks, now = journal(lua, M, rnd)
+        quests, roles = None, None
+        if rnd.random() < 0.7:
+            quests = {q: tc.random_quest(rnd, q, list(range(1, 10))) for q in range(1, 10) if rnd.random() < 0.85}
+            for q in quests:
+                for key in ("start", "end"):
+                    quests[q].setdefault(key, {"npc": rnd.sample(range(1, 9), rnd.choice([0, 1, 2]))})
     g.NOW = now
     g.HarvestDB = lua.table_from({"on": True, "seq": len(chunks), "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
-    db = rnd.random() < 0.7
-    if db:
-        quests = {q: tc.random_quest(rnd, q, list(range(1, 10))) for q in range(1, 10) if rnd.random() < 0.85}
-        for q in quests:
-            for key in ("start", "end"):
-                quests[q].setdefault(key, {"npc": rnd.sample(range(1, 9), rnd.choice([0, 1, 2]))})
-
+    if quests is not None:
         def to_codex(q):
             c = quests[q]
             return tc.to_lua(lua, {"title": c.get("title"), "level": c.get("level"), "minLevel": c.get("min"), "faction": c.get("side"),
@@ -535,7 +566,7 @@ def world(seed):
                                    "start": c["start"], "end": c["end"]})
 
         def npc(n):
-            return tc.to_lua(lua, {"roles": rnd.choice([[], ["vendor"], ["trainer:164"]]),
+            return tc.to_lua(lua, {"roles": roles[n] if roles else rnd.choice([[], ["vendor"], ["trainer:164"]]),
                                    "spawns": [{"map": MAP, "x": rnd.uniform(1, 99), "y": rnd.uniform(1, 99)}]})
 
         def each(kind, fn):
@@ -567,7 +598,8 @@ def main():
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
     drawn, panned, news = 0, 0, 0
     for i in range(worlds):
-        shown, k, subs, prompts, pins, pin_problems, moved, n = world(rnd.randrange(1 << 30))
+        # the first world is planted with every required kind; the rest are random
+        shown, k, subs, prompts, pins, pin_problems, moved, n = world(rnd.randrange(1 << 30), plant=i == 0)
         news += n
         kinds |= k
         texts += len(shown)
