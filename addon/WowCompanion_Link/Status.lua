@@ -54,6 +54,8 @@ local function describe(tooltip)
 		tooltip:AddLine("New replies: " .. table.concat(news, ", "), 0.25, 1, 0.25)
 	end
 	tooltip:AddLine("Click for settings.", 0.8, 0.8, 0.8)
+	-- the build this UI session loaded, as install stamped it (Build.lua)
+	if WowCompanion_Build then tooltip:AddLine("Build " .. WowCompanion_Build, 0.5, 0.5, 0.5) end
 end
 
 -- the addon drawer (## AddonCompartmentFunc in the .toc): reachable by controller

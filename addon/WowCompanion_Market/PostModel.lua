@@ -16,8 +16,9 @@
 -- no press sends it or another again. A warning (PostItem/PostCommodity answering
 -- needsConfirmation, or AUCTION_HOUSE_POST_WARNING) waits for the player: the same post
 -- pressed again confirms it, as Blizzard's popup does. Every event of the post goes into
--- the trade record (`post`, with `step`), the throttle's too while it is outstanding;
--- each auction made is a `posted` record.
+-- the trade record (`post`, with `step`), and the first 40 of anything else the game says
+-- while it is outstanding (the throttle, searches, UI errors, system lines); each auction
+-- made is a `posted` record.
 --
 -- g: ah (C_AuctionHouse), status (Enum.ItemCommodityStatus), open() (the house),
 -- find(item) -> loc, info (an itemID: the first bag slot holding it; an item link: that
@@ -163,7 +164,7 @@ function P.New(g)
 			total = not commodity and units > 1 and units or nil }
 		m.post = p
 		step(p, "sent", { name = link:match("%[(.-)%]"), units = units, each = each, length = length, deposit = deposit,
-			commodity = commodity, cheapest = cheapest and cheapest.each, cheapestUnits = cheapest and cheapest.units,
+			commodity = commodity, stack = info.stackCount, available = can, cheapest = cheapest and cheapest.each, cheapestUnits = cheapest and cheapest.units,
 			lookAt = l.at })
 		g.say(("Posting %s x%d: %s; deposit %s, %s."):format(link, units, said, g.coins(deposit), g.lengths()[length]))
 		local needs
@@ -175,7 +176,7 @@ function P.New(g)
 		end
 	end
 
-	-- every auction house event; returns true when it answered the outstanding post
+	-- every event Trade.lua hears; returns true when it answered the outstanding post
 	function m.Event(event, a, b)
 		local p = m.post
 		if event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" and m.throttled then
@@ -217,10 +218,11 @@ function P.New(g)
 		elseif event == "AUCTION_HOUSE_CLOSED" then
 			finish(p, "closed", ("The house closed before it answered the post of %s x%d: read your listings when it opens."):format(
 				p.link, p.units))
-		elseif event:match("^AUCTION_HOUSE_THROTTLED_") then
-			step(p, "event", { event = event })
-			return false
 		else
+			-- anything else the game says meanwhile (the throttle, searches, errors, system
+			-- lines), the first 40 of a post
+			p.heard = (p.heard or 0) + 1
+			if p.heard <= 40 then step(p, "event", { event = event, a = a ~= nil and tostring(a) or nil, b = b ~= nil and tostring(b) or nil }) end
 			return false
 		end
 		return true

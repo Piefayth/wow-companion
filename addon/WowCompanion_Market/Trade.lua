@@ -694,6 +694,27 @@ end
 
 function WCAHBuy(itemID, units, limit) T.Buy(itemID, units or 1, limit) end
 function WCAHBuyEach(ids) T.BuyEach(ids) end
+-- the last post's steps, one line each, from the record (`who`: nil, the character logged in)
+function T.PostTrace(who)
+	local list, n = trades(who), nil
+	for i = #list, 1, -1 do
+		if list[i].post then n = list[i].post break end
+	end
+	if not n then return "no post in the record" end
+	local out = {}
+	for _, t in ipairs(list) do
+		if t.post == n then
+			local parts = {}
+			for k, v in pairs(t) do
+				if k ~= "at" and k ~= "ev" and k ~= "post" and k ~= "house" then parts[#parts + 1] = k .. "=" .. tostring(v) end
+			end
+			table.sort(parts)
+			out[#out + 1] = ("%s %s %s"):format(date("%H:%M:%S", t.at), t.ev, table.concat(parts, " "))
+		end
+	end
+	return table.concat(out, "\n")
+end
+
 -- the one way to post: item an itemID (the first in the bags) or an item link (that
 -- item), units, each (copper a unit), length 1..3 (T.Lengths)
 function WCAHPost(item, units, each, length) posting.Press(item, units, each, length) end
@@ -715,14 +736,18 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY" }) do
 	f:RegisterEvent(e)
 end
+-- the game's other answers a post may draw, recorded while one is outstanding
+f:RegisterEvent("UI_ERROR_MESSAGE")
+f:RegisterEvent("CHAT_MSG_SYSTEM")
 f:SetScript("OnEvent", function(_, event, a, b)
+	local answered = posting.Event(event, a, b)
+	if event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then return end
 	if event == "AUCTION_HOUSE_SHOW" then
 		house = WC.House.Here()
 		C_Timer.After(0.5, ask)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		if buy then endBuy(nil) end
 		for id in pairs(looking) do endLook(id, ("LOOK %d: the auction house closed first."):format(id)) end
-		posting.Event(event)
 		house, cancel = nil, nil
 		wipe(skipped)
 		wipe(listed)
@@ -730,6 +755,7 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		-- each character's gold at every change, for the fund's ledger read from another
 		-- character and on the PC (tools/market.py visit); GetMoney() at
 		-- PLAYER_LOGOUT answered 0 for every character (2026-12-02)
+		WowCompanionMarketDB.postTrace = nil -- the one-post trace before the record held every step
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()
 	elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
@@ -740,13 +766,9 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		end
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- the house's refusal answers whichever press is waiting, an outstanding post first
-		if not posting.Event(event, a) and buy then
+		if not answered and buy then
 			endBuy(false, ("The auction house refused %s x%d (its error %s)."):format(name(buy.id), buy.n, tostring(a)))
 		end
-	elseif event:match("^AUCTION_HOUSE_THROTTLED_") or event:match("^AUCTION_MULTISELL_")
-		or event == "AUCTION_HOUSE_POST_WARNING" or event == "AUCTION_HOUSE_POST_ERROR"
-		or event == "AUCTION_HOUSE_AUCTION_CREATED" then
-		posting.Event(event, a, b)
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
 		onOwned()
 	elseif event == "AUCTION_CANCELED" then

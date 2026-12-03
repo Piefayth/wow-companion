@@ -9,6 +9,7 @@
 ## AddonCompartmentFuncOnEnter: WowCompanion_OnCompartmentEnter
 ## AddonCompartmentFuncOnLeave: WowCompanion_OnCompartmentLeave
 
+Build.lua
 Conversations.lua
 Pad.lua
 Link.lua
