@@ -35,7 +35,9 @@
 --                    walls, the sea the game tires you in; with reach, 3 where no walk from where
 --                    players are gets to any of it), x0, y0, cell size, C, spread (C * C bytes: the
 --                    yards between the cell's highest and lowest surface counted, floors over one
---                    another); false for a tile with nothing; nil when it cannot tell; true while the
+--                    another), floors ({ [byte] = { z, ... } }: the heights of a cell's surfaces
+--                    counted, for cells of more than one; nil while the walking maps give none:
+--                    Polestar's Path.Ground gives the spread alone today); false for a tile with nothing; nil when it cannot tell; true while the
 --                    read, ms milliseconds a call, is not done (ask again)
 --   S.HasGround()    whether S.Ground can answer at all
 --   S.Reach(inst, points)  where walks from where players are get to on inst, for S.Ground: the
@@ -257,9 +259,9 @@ function S.HasGround() return engine() ~= nil end
 function S.Ground(inst, x, y, reach, ms)
 	local E = engine()
 	if not E then return nil end
-	local ok, s, x0, y0, cs, cells, spread = pcall(E.Ground, inst, x, y, reach and reach.inner, ms)
+	local ok, s, x0, y0, cs, cells, spread, floors = pcall(E.Ground, inst, x, y, reach and reach.inner, ms)
 	if not ok then return nil end
-	return s, x0, y0, cs, cells, spread
+	return s, x0, y0, cs, cells, spread, type(floors) == "table" and floors or nil
 end
 
 -- the database's fixed places on inst: where players arrive (Polestar's travel data)

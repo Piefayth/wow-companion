@@ -1,19 +1,30 @@
--- The ground walked: an "at" record (uiMapID, and the place in thousandths of the
--- map) each time the player has moved more than 0.5% of the map from the last one,
--- and at every change of map; "as" says when it was on a taxi or as a ghost. What
--- a cell of the map is, the pipeline decides from the path.
+-- The ground walked: an "at" record (uiMapID, and the place in thousandths of the map) each time
+-- the player has moved more than 0.5% of the map from the last one, and at every change of map;
+-- "as" says when it was on a taxi or as a ghost; z and ze the height and its error when a fix
+-- could be taken for it (Height.lua: the record waits the fix's few frames). So a height is
+-- read only on the move, and as often as the place is: at most 0.5% of a map (about 25 yd on
+-- the largest zones) apart, under a nameplate's 45 yd reach. What a cell of the map is, the
+-- pipeline decides from the path.
 local H = Harvest
 
 local PERIOD = 0.5 -- seconds between looks
 local MOVED = 5    -- thousandths of the map
 
 local map, x, y -- the last record's
+local fixing    -- a record waits for its height
 local function look()
+	if fixing then return end
 	local m, px, py = H.Place()
 	if not m then return end
 	if m == map and (not px or (x and (px - x) ^ 2 + (py - y) ^ 2 <= MOVED ^ 2)) then return end
 	map, x, y = m, px, py
-	H.Write({ kind = "at", map = m, x = px, y = py, as = UnitOnTaxi("player") and "taxi" or UnitIsGhost("player") and "ghost" or nil })
+	local rec = { kind = "at", map = m, x = px, y = py, as = UnitOnTaxi("player") and "taxi" or UnitIsGhost("player") and "ghost" or nil }
+	fixing = H.Height(function(z, ze)
+		fixing = nil
+		rec.z, rec.ze = z and math.floor(z * 10 + 0.5) / 10, ze and math.floor(ze * 100 + 0.5) / 100
+		H.Write(rec)
+	end)
+	if not fixing then H.Write(rec) end
 end
 
 local wait = 0

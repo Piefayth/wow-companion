@@ -21,7 +21,15 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
   6. Tiles covers every cell with the walking maps' tiles, and Ground puts a cell in ground,
      water or missed exactly when a tile cell of that value overlaps it, and in levels exactly
      when a ground or water one whose surfaces lie more than the level apart does; Kind calls
-     a cell ground over water over unreachable over none
+     a cell ground over water over unreachable over none; with the levels' heights, each
+     such surface is a patch of every cell it overlaps
+  11. Lifted calls a level's patch seen from a path point only when all of the patch lies within
+     the reach, in 3D, of anywhere the player stood (the point's rounding, the height's error),
+     and does call it seen from a point standing on it; schema 8's at line reads with its height
+  12. Checklist.lua, on stand-ins of the game and of Polestar's walking maps giving the levels'
+     heights: a stacked cell's patches are each seen exactly when a path point with a height,
+     read back from the journal or live, came within reach of it (Lifted), its levels answered
+     when the last is, at that point's time; without heights in the walking maps, levels unknown
 For random records of what Harvest saw and a random database of spawns (or none):
   8. a cell's questions are exactly those an independent statement of the rules gives (plan.md
      6.1: is the database's creature here, what a vendor sells, a trainer teaches, a giver
@@ -137,6 +145,11 @@ def main():
         Rec.Read("0 session time=7\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1", lambda r, t: old.append((plain(r), t)))
         check(old == [({"kind": "session", "time": 7}, 7), ({"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal",
                "reaction": 2, "map": 1413, "x": 501, "y": 499}, 10)], "run %d: an old schema's line read as %s" % (run, old))
+        old = []
+        Rec.Read("0 session schema=8 time=7\n3 at 1454 500 420 - 17.1 0.02\n4 at 1454 500 430 - - -", lambda r, t: old.append(plain(r)))
+        Rec.Read("0 session schema=7 time=7\n3 at 1454 500 420 -", lambda r, t: old.append(plain(r)))
+        at = {"kind": "at", "map": 1454, "x": 500, "y": 420}
+        check(old[1:3] == [dict(at, z=17.1, ze=0.02), dict(at, y=430)] and old[4] == at, "run %d: at lines read as %s" % (run, old))
         ex, sy = rnd.uniform(-5, w + 5), rnd.uniform(-5, h + 5)
         c = G.Cell(m, ex, sy)
         if 0 <= ex <= w and 0 <= sy <= h:
@@ -224,7 +237,11 @@ def main():
         level = 45
         sets = ("ground", "water", "missed", "levels")
         into = lua.table_from({k: lua.table() for k in sets})
-        G.Ground(m, top, left, bytes(values), x0, y0, cs, C, bytes(spreads), level, into)
+        given = rnd.random() < 0.5
+        floors = {p: [rnd.uniform(-50, 300) for _ in range(rnd.randint(1, 3))] for p in range(1, C * C + 1) if spreads[p - 1]}
+        G.Ground(m, top, left, bytes(values), x0, y0, cs, C, bytes(spreads), level, into, to_lua(lua, floors) if given else None)
+        patches = {int(c): sorted((round(q["e"], 6), round(q["s"], 6), q["z"]) for q in plain(l)) for c, l in (into.floors or lua.table()).items()}
+        want_patches = {}
         got = {k: {int(c) for c in into[k].keys()} for k in sets}
         want = {k: set() for k in sets}
         for i in range(C):
@@ -242,8 +259,34 @@ def main():
                             want[sets[v - 1]].add(row * cols + col)
                             if v != 3 and spreads[i * C + j] > level:
                                 want["levels"].add(row * cols + col)
+                                if given:
+                                    want_patches.setdefault(row * cols + col, []).extend(
+                                        (round((u0 + u1) / 2, 6), round((v0 + v1) / 2, 6), z) for z in floors[i * C + j + 1])
         for k in sets:
             check(got[k] == want[k], "run %d: %s in %s, overlapped %s" % (run, k, sorted(got[k] - want[k])[:5], sorted(want[k] - got[k])[:5]))
+        check(patches == {c: sorted(l) for c, l in want_patches.items()},
+              "run %d: the levels' patches %s, want %s" % (run, sorted(patches)[:5], sorted(want_patches)[:5]))
+        # 11: a patch called seen lies within reach of every place the player could have stood
+        reach, side = rnd.choice([30, 45]), rnd.choice([4.17, 2, 8])
+        patch = {"e": rnd.uniform(0, w), "s": rnd.uniform(0, h), "z": rnd.uniform(-20, 80), "r": side / math.sqrt(2)}
+        px, py = rnd.randint(0, 1000), rnd.randint(0, 1000)
+        if rnd.random() < 0.7:
+            px = min(1000, max(0, round((patch["e"] + rnd.uniform(-40, 40)) / w * 1000)))
+            py = min(1000, max(0, round((patch["s"] + rnd.uniform(-40, 40)) / h * 1000)))
+        pz, ze = round(patch["z"] + rnd.uniform(-50, 50), 1), rnd.choice([None, 0, 0.02, 1.5])
+        lifted = G.Lifted(m, px, py, pz, ze, reach, to_lua(lua, patch))
+        if lifted:
+            for dx in (-0.5, 0.5):
+                for dy in (-0.5, 0.5):
+                    for dz in (-1, 1):
+                        for ce in (-side / 2, side / 2):
+                            for cn in (-side / 2, side / 2):
+                                d = math.sqrt(((px + dx) * w / 1000 - patch["e"] - ce) ** 2 + ((py + dy) * h / 1000 - patch["s"] - cn) ** 2
+                                              + (pz + dz * ((ze or 0) + 0.05) - patch["z"]) ** 2)
+                                check(d <= reach + 1e-9, "run %d: patch %s lifted from %s,%s,%s (error %s) lies %.2f yd off" % (
+                                    run, patch, px, py, pz, ze, d))
+        on = G.Lifted(m, patch["e"] / w * 1000, patch["s"] / h * 1000, patch["z"], 0.02, reach, to_lua(lua, patch))
+        check(on or math.sqrt(w * w + h * h) / 2000 + patch["r"] + 0.07 > reach, "run %d: a patch stood on is not lifted" % run)
         for c in range(cols * rows):
             kind = G.Kind(into, c)
             want_kind = ("ground" if c in want["ground"] else "water" if c in want["water"]
@@ -253,6 +296,10 @@ def main():
         if len(problems) > 10:
             break
         questions(lua, M, G, Rec, Rules, random.Random(rnd.randrange(1 << 30)), run, check)
+    states = set()
+    for run in range(max(10, runs // 10)):
+        states |= stacked(random.Random(rnd.randrange(1 << 30)), run, check)
+    check(states == {"open", "answered", "unknown"}, "12: the stacked cells drawn were only %s" % sorted(states))
     # 8: the adapter with no Polestar answers nothing
     lua.execute("issecretvalue = nil Polestar = nil Polestar_NavEngine = nil")
     S = lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
@@ -269,6 +316,116 @@ def main():
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
     sys.exit(1 if problems else 0)
+
+
+# the game as Checklist.lua reads it: one zone of 600 by 600 yd, its top left at world 5000, 5000
+STAGE = """
+local frames = {}
+function CreateFrame() local f = { scripts = {} } function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end return f end
+function RUN() for _ = 1, 10000 do local any = false for f in pairs(frames) do local fn = f.scripts.OnUpdate if fn then any = true fn(f, 0.01) end end if not any then return end end end
+debugprofilestop = function() return os.clock() * 1000 end
+InCombatLockdown = function() return false end
+GetServerTime = function() return NOW end
+geterrorhandler = function() return error end
+CreateVector2D = function(x, y) return { x = x, y = y } end
+Enum = { UIMapType = { Zone = 3 } }
+C_CVar = { GetCVar = function(k) return k == "nameplateMaxDistance" and "45" or "1" end }
+C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = function() return { mapType = 3 } end,
+	GetWorldPosFromMapPos = function() return 1, { x = 5000, y = 5000 } end }
+local takers = {}
+Harvest.On = function(fn) takers[#takers + 1] = fn end
+function LIVE(rec) for _, fn in ipairs(takers) do fn(rec) end end
+"""
+
+
+def stacked(rnd, run, check):
+    """12: a stacked area of the zone (walking cells of two levels, LOW and LOW + 100 high), walked
+    on random levels, half in the journal and half live after the walking maps are read."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    g = lua.globals()
+    lua.execute("Harvest = {}")
+    M = lua.execute(open(MODEL, encoding="utf-8").read())
+    lua.execute(STAGE)
+    T, C = 1600 / 3, 64
+    cs = T / C
+    heights = rnd.random() < 0.8
+    e0, s0, side = rnd.uniform(100, 400), rnd.uniform(100, 400), rnd.uniform(20, 120)
+    low = rnd.uniform(-30, 30)
+    stack = {}  # walking cell (tile i, j, byte) -> its middle in map yards
+
+    def ground(inst, x, y, reach=None, ms=None):
+        i, j = math.floor(x / T), math.floor(y / T)
+        x0, y0 = i * T, j * T
+        spread, floors = bytearray(C * C), {}
+        for a in range(C):
+            for b in range(C):
+                e, so = 5000 - (y0 + (b + 0.5) * cs), 5000 - (x0 + (a + 0.5) * cs)
+                if e0 <= e <= e0 + side and s0 <= so <= s0 + side:
+                    spread[a * C + b] = 100
+                    floors[a * C + b + 1] = [low, low + 100]
+                    stack[(i, j, a * C + b)] = (e, so)
+        return (bytes([1]) * (C * C), x0, y0, cs, C, bytes(spread)) + ((to_lua(lua, floors),) if heights else ())
+
+    lua.execute("""return function(ground) Polestar_NavEngine = { Ground = function(...) return ground(...) end,
+        Reach = function() return { Step = function() return true end } end } end""")(ground)
+    points = []
+    for _ in range(rnd.randint(0, 40)):
+        e, so = e0 + rnd.uniform(-30, side + 30), s0 + rnd.uniform(-30, side + 30)
+        z = rnd.choice([low, low + 100, low + 50]) + rnd.uniform(-20, 20)
+        points.append({"kind": "at", "map": 7, "x": round(e / 600 * 1000), "y": round(so / 600 * 1000),
+                       "z": round(z, 1), "ze": rnd.choice([0, 0.02, 2])})
+    old, live = points[:len(points) // 2], points[len(points) // 2:]
+    head = {"kind": "session", "time": 100, "schema": 8, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
+            "nameplateShowEnemies": "1"}
+    chunk = "\n".join([M.Line(to_lua(lua, head), 0)] + [M.Line(to_lua(lua, r), i + 1) for i, r in enumerate(old)])
+    g.HarvestDB = lua.table_from({"seq": 1, "chunks": lua.table_from({1: chunk})})
+    g.HarvestCharacterDB = lua.table_from({"id": "c1"})
+    g.NOW = 1000
+    for name in ("Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
+        lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
+    Cl = g.HarvestChecklist
+    Cl.Read()
+    g.RUN()
+    Cl.Walk(7)
+    g.RUN()
+    for i, r in enumerate(live):
+        g.NOW = 2000 + i
+        g.LIVE(to_lua(lua, r))
+    G, m = Cl.Grid, Cl.Map(7)
+    cols = int(m.cols)
+    reach = 45
+    # each stacked cell's patches, and when each was first seen (by an independent statement of
+    # Lifted: within reach of every place the point may stand for)
+    cells = {}
+    for (i, j, byte), (e, so) in stack.items():
+        for row in range(int(m.rows)):
+            for col in range(cols):
+                if (col * G.CELL < e + cs / 2 and e - cs / 2 < min((col + 1) * G.CELL, 600)
+                        and row * G.CELL < so + cs / 2 and so - cs / 2 < min((row + 1) * G.CELL, 600)):
+                    for z in (low, low + 100):
+                        seen = None
+                        for k, r in enumerate(points):
+                            d = math.sqrt((r["x"] * 0.6 - e) ** 2 + (r["y"] * 0.6 - so) ** 2 + (r["z"] - z) ** 2)
+                            if d + math.sqrt(2 * 600 ** 2) / 2000 + cs / math.sqrt(2) + r["ze"] + 0.05 <= reach:
+                                seen = 101 + k if k < len(old) else 2000 + k - len(old)
+                                break
+                        cells.setdefault(row * cols + col, []).append(seen)
+    states = set()
+    for cell in range(cols * int(m.rows)):
+        got = plain(Cl.Level(7, cell))
+        if got is not None:
+            states.add("unknown" if not got else "answered" if got.get("when") else "open")
+        want = cells.get(cell)
+        if want is None:
+            check(got is None, "run %d: cell %d not stacked has levels %s" % (run, cell, got))
+        elif not heights:
+            check(got == [] or got == {}, "run %d: cell %d with no heights given has %s" % (run, cell, got))
+        else:
+            left = sum(1 for t in want if t is None)
+            when = None if left else max(want)
+            check(got == {"total": len(want), "left": left, **({"when": when} if when else {})},
+                  "run %d: cell %d's levels %s, want %d patches, %d unseen, all by %s" % (run, cell, got, len(want), left, when))
+    return states
 
 
 WHAT = ["merchant", "gossip", "quest"]

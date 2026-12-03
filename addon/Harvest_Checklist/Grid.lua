@@ -126,9 +126,12 @@ end
 -- y0 at byte i * C + j + 1, and spread a byte each, the yards between its highest and lowest
 -- surface. into.ground[cell], into.water[cell], into.missed[cell] = true for each cell of m a
 -- tile cell of value 1, 2 or 3 overlaps, and into.levels[cell] = true for each one a ground or
--- water cell whose surfaces lie more than level yards apart overlaps.
+-- water cell whose surfaces lie more than level yards apart overlaps. With floors ({ [byte] =
+-- { z, ... } }: those surfaces' heights, when the walking maps give them), each such surface is
+-- a level's patch in into.floors[cell] for each cell it overlaps: { e, s (its middle, yards east
+-- and south of m's top left), z, r (half its diagonal) }, one table shared by those cells.
 local VALUES = "[\1\2\3]"
-function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into)
+function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into, floors)
 	local rows, cols = {}, {}
 	for k = 0, C - 1 do
 		local v1, u1 = top - x0 - k * cs, left - y0 - k * cs
@@ -144,15 +147,36 @@ function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into)
 			local v = s:byte(p)
 			local set = v == 1 and into.ground or v == 2 and into.water or into.missed
 			local high = v ~= 3 and spread:byte(p) > level
+			local patches = {}
+			if high and floors and floors[p] then
+				for _, z in ipairs(floors[p]) do
+					patches[#patches + 1] = { e = left - y0 - (j + 0.5) * cs, s = top - x0 - (i + 0.5) * cs, z = z, r = cs / math.sqrt(2) }
+				end
+			end
+			if #patches > 0 then into.floors = into.floors or {} end
 			for row = r0, rows[2 * i + 2] do
 				for col = c0, cols[2 * j + 2] do
-					set[row * m.cols + col] = true
-					if high then into.levels[row * m.cols + col] = true end
+					local cell = row * m.cols + col
+					set[cell] = true
+					if high then into.levels[cell] = true end
+					for _, patch in ipairs(patches) do
+						into.floors[cell] = into.floors[cell] or {}
+						table.insert(into.floors[cell], patch)
+					end
 				end
 			end
 		end
 		p = s:find(VALUES, p + 1)
 	end
+end
+-- Whether the path's point x, y (thousandths of map m, as Harvest's "at" records) at height z
+-- (ze its error) came within reach yards of all of a level's patch (G.Ground's floors), in 3D:
+-- the reach less the point's rounding (as G.Seen), the patch's half diagonal, the height's error
+-- and its rounding to a tenth.
+function G.Lifted(m, x, y, z, ze, reach, patch)
+	local w, h = m.w, m.h
+	local d = math.sqrt((x * w / 1000 - patch.e) ^ 2 + (y * h / 1000 - patch.s) ^ 2 + (z - patch.z) ^ 2)
+	return d + math.sqrt(w * w + h * h) / 2000 + patch.r + (ze or 0) + 0.05 <= reach
 end
 -- what cell is by what the tiles put in it (G.Ground's into): "ground" (any), else "water"
 -- (swum), else "unreachable" (surfaces, none a walk gets to), else "none"

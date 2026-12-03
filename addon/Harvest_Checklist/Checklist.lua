@@ -3,7 +3,8 @@
 -- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
 -- seen whole or only walked by the nameplate settings of its session's header, and what the
 -- walking maps Sources.lua gives (when it has any) say of each cell: ground, water swum, none,
--- none a walk from where players are reaches, levels too far apart for a path with no height.
+-- none a walk from where players are reaches, levels further apart than a nameplate reaches
+-- (each seen once a path point with a height came within that reach of all of it, in 3D).
 -- Every record, read back or live, goes on to C.OnRecord's takers (Questions.lua). The checklist
 -- keeps no table of its own.
 local C = HarvestChecklist
@@ -15,6 +16,11 @@ local visited = {}  -- uiMapID -> { [cell] = missing }: seen, never whole, with 
 local off = {}      -- uiMapID -> { [cell] = "none" | "unreachable" }: no ground to ask about (C.Walk)
 local swim = {}     -- uiMapID -> { [cell] = true }: water swum and no ground (C.Walk)
 local levels = {}   -- uiMapID -> { [cell] = true }: levels further apart than RADIUS (C.Walk)
+local stacked = {}  -- uiMapID -> { [cell] = { total, unseen = { patch, ... }, when } }: those levels'
+                    -- patches (G.Ground's floors) when the walking maps give their heights, and
+                    -- the time the last was seen (G.Lifted)
+local lifted = {}   -- uiMapID -> { { x, y, z, ze, reach, time }, ... }: the path's points with a
+                    -- height, walked with friendly and enemy plates on
 local clear = {}    -- uiMapID -> the cells under no fog: seen, or off
 local points = {}   -- uiMapID -> { [cell] = { x, y } }: the first walked point in each cell (a reach's seeds)
 local listeners = {}
@@ -58,10 +64,36 @@ function C.Map(map)
 	return m
 end
 
+-- the path's point p (lifted's) sees the stacked levels' patches it came within reach of; true
+-- when any did. Only the cells round it are asked: a patch further than reach / CELL cells away
+-- lies beyond the reach.
+local function lift(map, p)
+	local st, m = stacked[map], C.Map(map)
+	local here = st and m and G.Cell(m, p.x / 1000 * m.w, p.y / 1000 * m.h)
+	if not here then return false end
+	local k, row0, col0 = math.ceil(p.reach / G.CELL), math.floor(here / m.cols), here % m.cols
+	local changed = false
+	for row = math.max(0, row0 - k), math.min(m.rows - 1, row0 + k) do
+		for col = math.max(0, col0 - k), math.min(m.cols - 1, col0 + k) do
+			local c = st[row * m.cols + col]
+			if c and #c.unseen > 0 then
+				for i = #c.unseen, 1, -1 do
+					if G.Lifted(m, p.x, p.y, p.z, p.ze, p.reach, c.unseen[i]) then
+						table.remove(c.unseen, i)
+						changed = true
+					end
+				end
+				if #c.unseen == 0 then c.when = p.time end
+			end
+		end
+	end
+	return changed
+end
+
 -- the point x, y of map, at time, sees its cells under plates (G.Plates): each turns seen,
--- and whole or visited (G.Visit; a visited cell keeps what every visit lacked, G.Both);
--- true when any cell changed
-local function see(map, x, y, plates, time)
+-- and whole or visited (G.Visit; a visited cell keeps what every visit lacked, G.Both); with
+-- its height z (ze its error), the stacked levels it reaches (lift); true when any cell changed
+local function see(map, x, y, plates, time, z, ze)
 	local m = C.Map(map)
 	if not m then return false end
 	seen[map], clear[map] = seen[map] or {}, clear[map] or {}
@@ -82,6 +114,12 @@ local function see(map, x, y, plates, time)
 			changed = changed or part[cell] ~= was
 		end
 	end)
+	if z and plates.friendly and plates.enemies and plates.reach > 0 then
+		local p = { x = x, y = y, z = z, ze = ze, reach = math.min(plates.reach, G.RADIUS), time = time or GetServerTime() }
+		lifted[map] = lifted[map] or {}
+		lifted[map][#lifted[map] + 1] = p
+		changed = lift(map, p) or changed
+	end
 	return changed
 end
 
@@ -101,7 +139,7 @@ Harvest.On(function(rec)
 	if rec.kind == "session" then
 		plates = G.Plates({ nameplateShowFriendlyNpcs = rec.nameplateShowFriendlyNpcs,
 			nameplateShowEnemies = rec.nameplateShowEnemies, nameplateMaxDistance = rec.nameplateMaxDistance })
-	elseif rec.kind == "at" and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime()) then
+	elseif rec.kind == "at" and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime(), rec.z, rec.ze) then
 		tell()
 	end
 	take(rec, GetServerTime(), plates.reach, HarvestCharacterDB and HarvestCharacterDB.id)
@@ -128,7 +166,7 @@ function C.Read()
 		if rec.kind == "session" then
 			chunk, whose = G.Plates(rec), rec.character
 		elseif rec.kind == "at" and rec.x and walking(rec.as) then
-			see(rec.map, rec.x, rec.y, chunk or G.Plates(), time)
+			see(rec.map, rec.x, rec.y, chunk or G.Plates(), time, rec.z, rec.ze)
 		end
 		take(rec, time, (chunk or G.Plates()).reach, whose)
 	end
@@ -154,7 +192,8 @@ function C.Ready() return ready end
 -- (Sources.Reach: the database's fixed places and every cell's first walked point). A cell is
 -- then ground, water (swum), "none" (no ground or water) or "unreachable" (only what no walk
 -- gets to), neither asked about; and a cell of ground or water may have levels further apart
--- than RADIUS, which a path with no height cannot tell apart. Where the walking maps
+-- than RADIUS, each level's patches seen by the path's points with a height (lift) when the
+-- walking maps give the levels' heights. Where the walking maps
 -- cannot tell (not in memory, instances, other maps), cells stay as they are and the map is
 -- read again when next asked. Without walking maps, nothing is read and every cell is ground.
 local reads = {}   -- uiMapID -> "reading", "read", or "partial" (some tiles unread)
@@ -192,7 +231,12 @@ local function finish(job)
 			end
 		end
 	end
-	off[job.map], swim[job.map], levels[job.map], clear[job.map] = none, wet, high, shut
+	local st = {}
+	for cell, patches in pairs(f.floors or {}) do
+		if high[cell] then st[cell] = { total = #patches, unseen = { unpack(patches) } } end
+	end
+	off[job.map], swim[job.map], levels[job.map], clear[job.map], stacked[job.map] = none, wet, high, shut, st
+	for _, p in ipairs(lifted[job.map] or {}) do lift(job.map, p) end
 	reads[job.map] = job.partial and "partial" or "read"
 	tell()
 end
@@ -216,14 +260,14 @@ local function readTiles(self)
 		end
 		local tile = job.tiles[#job.tiles]
 		if tile then
-			local s, x0, y0, cs, cells, spread = C.Sources.Ground(job.inst, tile.x, tile.y, r.done and r.handle or nil, left())
+			local s, x0, y0, cs, cells, spread, floors = C.Sources.Ground(job.inst, tile.x, tile.y, r.done and r.handle or nil, left())
 			if s == true then return end
 			table.remove(job.tiles)
 			if s == nil then
 				job.partial = true
 				tile.cells(function(cell) job.unknown[cell] = true end)
 			elseif s then
-				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, spread, G.RADIUS, job.found)
+				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, spread, G.RADIUS, job.found, floors)
 			end
 		else
 			table.remove(jobs, 1)
@@ -255,8 +299,14 @@ function C.Seen(map) return seen[map] or {} end
 function C.Off(map) return off[map] or {} end
 -- map's cells of water swum with no ground, { [cell] = true }
 function C.Swim(map) return swim[map] or {} end
--- map's cells whose levels lie further apart than RADIUS, { [cell] = true }
-function C.Levels(map) return levels[map] or {} end
+-- whether map's cell has levels further apart than RADIUS: nil when not; else { total, left,
+-- when }: its levels' patches, those no point with a height has seen, and the time the last was
+-- seen; total nil when the walking maps give no heights
+function C.Level(map, cell)
+	if not (levels[map] and levels[map][cell]) then return nil end
+	local c = stacked[map] and stacked[map][cell]
+	return c and { total = c.total, left = #c.unseen, when = c.when } or {}
+end
 -- map's cells under no fog (seen, or off), { [cell] = true }
 function C.Clear(map) return clear[map] or {} end
 -- map's cells seen whole, { [cell] = time (the server's, first) }, and its cells seen and never
