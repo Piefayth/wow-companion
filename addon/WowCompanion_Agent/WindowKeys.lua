@@ -13,8 +13,8 @@
 --   pad.first()                    the button the cursor goes to as the page comes up
 --   pad.menu()                     triangle: { { name, fn }, ... } for the window's
 --                                  drawer (ConvMenu.lua), level with the page's top
---   pad.stick(), pad.stickPrompts() R3, the right stick's click (the map's zoom mode), and
---                                  the legend's { { key, words }, ... } for the sticks
+--   pad.stick()                    R3, the right stick's click (the map's zoom mode)
+--   pad.prompts()                  the legend's { { key, words }, ... } for the page's own keys
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
@@ -414,6 +414,6 @@ function WC.Window.KeyPrompts(w, glyph)
 	end
 	local menu = pad and pad.menu and pad.menu()
 	if menu and #menu > 0 then out[#out + 1] = glyph("PAD4") .. " Menu" end
-	for _, p in ipairs(pad and pad.stickPrompts and pad.stickPrompts() or {}) do out[#out + 1] = glyph(p[1]) .. " " .. p[2] end
+	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = glyph(p[1]) .. " " .. p[2] end
 	return out
 end
