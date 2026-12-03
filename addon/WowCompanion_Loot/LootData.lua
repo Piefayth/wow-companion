@@ -92,13 +92,14 @@ function D.ZoneName(map)
 	return info and info.name or "Unknown place"
 end
 
--- { id, n, worth } best first; worth is over `per`
+-- { id, n, q, worth, each } best first: worth is the drops' share over `per` (what they add to
+-- a kill), each what one drop is worth (its average stack), which is what a drop's row shows
 function D.Drops(items, per)
 	local out, total = {}, 0
 	for id, r in pairs(items or {}) do
 		local worth = r.q * D.Price(id) / per
 		total = total + worth
-		out[#out + 1] = { id = id, n = r.n, q = r.q, worth = worth }
+		out[#out + 1] = { id = id, n = r.n, q = r.q, worth = worth, each = r.n > 0 and r.q / r.n * D.Price(id) or 0 }
 	end
 	table.sort(out, function(a, b)
 		if a.worth ~= b.worth then return a.worth > b.worth end
@@ -156,7 +157,8 @@ local function model(id, m)
 		if r then
 			local worth = r.q * D.Price(r.id) / of
 			questWorth = questWorth + worth
-			quest[#quest + 1] = { id = r.id, n = r.n, q = r.q, of = of, worth = worth }
+			quest[#quest + 1] = { id = r.id, n = r.n, q = r.q, of = of, worth = worth,
+				each = r.n > 0 and r.q / r.n * D.Price(r.id) or 0 }
 		end
 	end
 	if #quest > 0 then

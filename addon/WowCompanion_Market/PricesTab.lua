@@ -57,14 +57,20 @@ clearSections()
 
 local function percent(house) return math.floor(WC.Market.Cut(house) * 100 + 0.5) end
 
--- The work, spread over frames so scans of 200,000 listings never stall the
+-- The work, spread over frames so the history of every item never stalls the
 -- game: one worker (an OnUpdate, BUDGET ms of a frame at most, resting in a
--- fight) judges each item listed at both houses once. The list is sorted and
--- drawn at most once a second, only while the tab is shown. It starts as the
--- world loads, so the deals are ready when the tab opens; scans done are kept:
--- reopening the tab on the same scans costs nothing.
+-- fight) judges what the bags hold, then each item of the newest scans once, then
+-- settles the trends, a frame each. The list is sorted and drawn at most once a
+-- second, only while the tab is shown (the bags as soon as they are judged). It
+-- starts as the world loads, so the tab opens on ready data: the player's save
+-- (7,500 items over 63 scans) is 2.3 s of work in about 1,100 frames (Lua 5.1,
+-- 2026-12-02). Scans done are kept: reopening the tab on the same scans judges
+-- only the bags again.
 local BUDGET = 2 -- ms a frame
 local todo, dirty, unsorted = {}, false, false
+-- what the bags hold, { id, count }, not yet judged, and the entries of those
+-- judged, which replace the Bags view's when the last is
+local bagsLeft, bagsNew = {}, {}
 local worker = CreateFrame("Frame")
 worker:Hide()
 
@@ -75,7 +81,7 @@ local function listings(scan, id)
 	local raw = scan and scan.items[id]
 	if not raw then return nil end
 	local at, low, all = {}, nil, 0
-	for count, buyout in raw:gmatch("(%d+),(%d+),") do
+	for count, buyout in raw:gmatch(WC.Market.LISTING) do
 		count, buyout = tonumber(count), tonumber(buyout)
 		if count > 0 and buyout > 0 then
 			local each = math.floor(buyout / count)
@@ -138,26 +144,27 @@ local function stock(scan, id)
 	return all or 0
 end
 
--- the middle of { [price] = sales }, the lower one
-local function middle(at, n)
-	local prices, run = {}, 0
-	for each in pairs(at) do prices[#prices + 1] = each end
-	table.sort(prices)
-	for _, each in ipairs(prices) do
-		run = run + at[each]
-		if run * 2 >= n then return each end
-	end
-end
-
--- the trends' candidates, each with its p, kept until every item is tested
-local tests, tried, settled = {}, {}, false
+-- the trends' candidates, { p, t (what trends found) }, kept until every item is
+-- tested; only those kept become entries. done: the trends settled.
+local TRENDS = { "selling", "rising", "falling" }
+local tests, done = {}, 0
 local function clearTests()
-	tests, tried, settled = { selling = {}, rising = {}, falling = {} }, { selling = 0, rising = 0, falling = 0 }, false
+	tests, done = { selling = {}, rising = {}, falling = {} }, 0
 end
 clearTests()
+local function settled() return done == #TRENDS end
 
--- what moved at home in the last day, against the days before
-local function trends(id)
+-- an entry of a trend from what trends found
+local function entry(kind, t)
+	local e = {}
+	for k, v in pairs(t) do e[k] = v end
+	e.kind, e.key = kind, kind .. ":" .. t.id
+	return e
+end
+
+-- what moved at home in the last day, against the days before; is: the stock
+-- listed now
+local function trends(id, is)
 	local h = home.house
 	local now = { sales = 0, units = 0, at = {} }
 	local before = { sales = 0, units = 0, at = {} }
@@ -177,19 +184,10 @@ local function trends(id)
 	local nowTime, beforeTime = span.newest - span.from, span.from - span.first
 	local t = { id = id, house = h, taken = home.taken, nowGone = now.units, nowSales = now.sales,
 		nowRate = now.units / nowTime * DAY, thenRate = before.units / beforeTime * DAY,
-		now = now.sales > 0 and middle(now.at, now.sales) or nil,
-		before = before.sales > 0 and middle(before.at, before.sales) or nil }
-	local function entry(kind)
-		local e = {}
-		for k, v in pairs(t) do e[k] = v end
-		e.kind, e.key = kind, kind .. ":" .. id
-		return e
-	end
+		now = now.sales > 0 and WC.Stats.Middle(now.at, now.sales) or nil,
+		before = before.sales > 0 and WC.Stats.Middle(before.at, before.sales) or nil }
 	local function candidate(kind, p)
-		tried[kind] = tried[kind] + 1
-		local e = entry(kind)
-		e.p = p
-		tests[kind][#tests[kind] + 1] = e
+		tests[kind][#tests[kind] + 1] = { p = p, t = t }
 	end
 	if now.sales + before.sales > 0 then
 		candidate("selling", WC.Stats.Rate(now.sales, nowTime, before.sales, beforeTime))
@@ -199,29 +197,30 @@ local function trends(id)
 		candidate("falling", WC.Stats.Shift(before.at, now.at))
 	end
 	if span.prev and now.units > 0 then
-		local was, is = stock(span.prev, id), stock(home, id)
+		local was = stock(span.prev, id)
 		if was >= FEW and is <= was * DRY then
-			local e = entry("drying")
+			local e = entry("drying", t)
 			e.was, e.is, e.gain = was, is, now.units
 			add(e)
 		end
 	end
 end
 
--- every item tested: the trends kept, most certain first
+-- every item tested: the next trend's kept, most certain first
 local function settle()
-	settled = true
-	for kind, list in pairs(tests) do
-		for _, e in ipairs(WC.Stats.Discoveries(list, math.max(1, tried[kind]), Q)) do
-			e.gain = -e.p
-			add(e)
-		end
+	done = done + 1
+	local kind = TRENDS[done]
+	for _, c in ipairs(WC.Stats.Discoveries(tests[kind], math.max(1, #tests[kind]), Q)) do
+		local e = entry(kind, c.t)
+		e.p, e.gain = c.p, -c.p
+		add(e)
 	end
+	dirty = true
 end
 
 local function judge(id)
-	if span then trends(id) end
-	local here, hereLow = listings(home, id)
+	local here, hereLow, hereAll = listings(home, id)
+	if span then trends(id, hereAll or 0) end
 	local there, thereLow = listings(neutral, id)
 	if not (here and there) then return end
 	for _, w in ipairs({ { neutral, there, home, hereLow }, { home, here, neutral, thereLow } }) do
@@ -259,17 +258,39 @@ local function named(e)
 	return e.link or e.name or ("item " .. e.id)
 end
 
+-- a held item, shown when either house has its history, worth most first
+local function judgeBag(b)
+	local ev = WC.Market.Evidence(WC.Market.Home(), b.id)
+	local other = WC.Market.Evidence(WC.Market.Neutral(), b.id)
+	if ev or other then
+		bagsNew[#bagsNew + 1] = { kind = "bags", key = "bags:" .. b.id, id = b.id, count = b.count, ev = ev,
+			other = other, gain = b.count * (ev or other).normal }
+	end
+end
+local draw
+
 local function step()
 	if InCombatLockdown() then return end
 	local stop = debugprofilestop() + BUDGET
+	-- the bags first, the fewest, drawn at once when done
+	if #bagsLeft > 0 then
+		while #bagsLeft > 0 and debugprofilestop() < stop do
+			judgeBag(table.remove(bagsLeft))
+		end
+		if #bagsLeft == 0 then
+			for _, e in ipairs(sections.bags) do byKey[e.key] = nil end
+			sections.bags = {}
+			for _, e in ipairs(bagsNew) do add(e) end
+			draw()
+		end
+		return
+	end
+	-- every item judged: the trends settled, each in a frame of its own
+	if #todo == 0 then settle() return end
 	while #todo > 0 and debugprofilestop() < stop do
 		local id = todo[#todo]
 		todo[#todo] = nil
 		judge(id)
-	end
-	if #todo == 0 then
-		if span and not settled then settle() end
-		dirty = true
 	end
 end
 
@@ -286,12 +307,11 @@ local function progress()
 	end
 end
 
-local draw, drawDetail, lastDraw = nil, nil, 0
+local drawDetail, lastDraw = nil, 0
 worker:SetScript("OnUpdate", function(self)
-	local working = #todo > 0
-	if working then step() progress() end
+	if not settled() or #bagsLeft > 0 then step() progress() end
 	if dirty and GetTime() - lastDraw >= 1 then draw() end
-	if #todo == 0 and not dirty then self:Hide() end
+	if settled() and #bagsLeft == 0 and not dirty then self:Hide() end
 end)
 
 -- a name asked for has come: the rows show it at the next draw
@@ -302,10 +322,8 @@ local function loaded(id)
 	worker:Show()
 end
 
--- what the bags hold with history, worth most first
+-- what the bags hold, judged by the worker
 local function readBags()
-	for _, e in ipairs(sections.bags) do byKey[e.key] = nil end
-	sections.bags = {}
 	local held = {}
 	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -313,14 +331,9 @@ local function readBags()
 			if info then held[info.itemID] = (held[info.itemID] or 0) + info.stackCount end
 		end
 	end
-	for id, count in pairs(held) do
-		local ev = WC.Market.Evidence(WC.Market.Home(), id)
-		local other = WC.Market.Evidence(WC.Market.Neutral(), id)
-		if ev or other then
-			add({ kind = "bags", key = "bags:" .. id, id = id, count = count, ev = ev, other = other,
-				gain = count * (ev or other).normal })
-		end
-	end
+	bagsLeft, bagsNew = {}, {}
+	for id, count in pairs(held) do bagsLeft[#bagsLeft + 1] = { id = id, count = count } end
+	worker:Show()
 end
 
 -- the newest scans, started over only when one is new
@@ -351,9 +364,9 @@ local function check()
 				prev = #scans > 1 and scans[#scans - 1] or nil }
 		end
 		local seen = {}
-		local hist = WC.Market.History(h.house)
-		for _, from in ipairs({ h.items, span and hist and hist.items or {} }) do
-			for id in pairs(from) do
+		for id in pairs(h.items) do seen[id] = true todo[#todo + 1] = id end
+		if span then
+			for _, id in ipairs(WC.Market.Items(h.house)) do
 				if not seen[id] then seen[id] = true todo[#todo + 1] = id end
 			end
 		end
@@ -502,12 +515,14 @@ local function emptyNote(kind, left)
 	if kind == "selling" or kind == "rising" or kind == "falling" or kind == "drying" then
 		if not home then return "Needs a scan of the " .. UnitFactionGroup("player") .. " house." end
 		if not span then return "Needs scans of the " .. home.house .. " house more than a day apart." end
-		if left > 0 then return "Nothing yet; still checking." end
+		if not settled() then return "Nothing yet; still checking." end
 		if kind == "drying" then return "Nothing drying up on the newest scan." end
-		return ("Nothing certain enough among %s items tested."):format(BreakUpLargeNumbers(tried[kind] or 0))
+		return ("Nothing certain enough among %s items tested."):format(BreakUpLargeNumbers(#(tests[kind] or {})))
 	end
 	if kind == "spike" then return "None on the newest scans." end
-	if kind == "bags" then return "Nothing in your bags has price history." end
+	if kind == "bags" then
+		return #bagsLeft > 0 and "Nothing yet; still checking." or "Nothing in your bags has price history."
+	end
 	if not neutral then return "Needs a replicate scan at a neutral house (Booty Bay, Gadgetzan, Everlook)." end
 	if not home then return "Needs a scan of the " .. UnitFactionGroup("player") .. " house." end
 	if left > 0 then return "Nothing yet; still checking." end
