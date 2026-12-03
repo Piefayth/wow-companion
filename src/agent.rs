@@ -642,6 +642,19 @@ fn describe(tool: &str, input: &Value) -> Option<String> {
     })
 }
 
+/// `12345` as `12,345`.
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// `939,512` as `940k`.
 fn thousands(tokens: u64) -> String {
     format!("{}k", (tokens + 500) / 1000)
@@ -658,6 +671,13 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
     let (mut size, mut model): (Option<u64>, Option<String>) = (None, None);
     // a compaction in the turn, asked for or automatic: its size before and after
     let mut compacted: Option<(u64, u64, bool)> = None;
+    // Signs of life between steps (the player, 2026-12-03: a line unchanged for 20
+    // minutes looked hung): the reasoning's size as it grows (the stream carries its
+    // token count, never its words) and a slow command's heartbeat, each on the last
+    // step's line, at most one every LIVE so the strip is not flooded.
+    const LIVE: std::time::Duration = std::time::Duration::from_secs(10);
+    let mut last_line = String::new();
+    let mut live_at = std::time::Instant::now();
     let followed = crate::runs::follow(run, leave, |line| {
         let Ok(event) = serde_json::from_str::<Value>(line) else { return };
         match (event.get("type").and_then(Value::as_str), event.get("subtype").and_then(Value::as_str)) {
@@ -666,6 +686,23 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
             }
             (Some("system"), Some("status")) if event.get("status").and_then(Value::as_str) == Some("compacting") => {
                 progress(Progress::Compacting);
+            }
+            (Some("system"), Some("thinking_tokens")) => {
+                let tokens = event.get("estimated_tokens").and_then(Value::as_u64).unwrap_or(0);
+                if live_at.elapsed() >= LIVE && tokens >= 200 {
+                    live_at = std::time::Instant::now();
+                    let words = format!("reasoning, ~{} words", grouped(tokens * 3 / 4 / 50 * 50));
+                    let shown = if last_line.is_empty() { words } else { format!("{last_line} · then {words}") };
+                    progress(Progress::Doing(&shown));
+                }
+            }
+            (Some("tool_progress"), _) => {
+                let secs = event.get("elapsed_time_seconds").and_then(Value::as_u64).unwrap_or(0);
+                if live_at.elapsed() >= LIVE && secs > 0 && !last_line.is_empty() {
+                    live_at = std::time::Instant::now();
+                    let shown = format!("{last_line} · {}", if secs < 120 { format!("{secs} s") } else { format!("{} min", secs / 60) });
+                    progress(Progress::Doing(&shown));
+                }
             }
             (Some("system"), Some("compact_boundary")) => {
                 let count = |key: &str| event.pointer(&format!("/compact_metadata/{key}")).and_then(Value::as_u64).unwrap_or(0);
@@ -688,13 +725,18 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
                             if name != "StructuredOutput" {
                                 if let Some(line) = describe(name, part.get("input").unwrap_or(&Value::Null)) {
                                     progress(Progress::Doing(&line));
+                                    last_line = line;
+                                    live_at = std::time::Instant::now();
                                 }
                             }
                         }
                         Some("text") => {
                             let text = part.get("text").and_then(Value::as_str).unwrap_or("").trim();
                             if !text.is_empty() {
-                                progress(Progress::Doing(text.lines().next().unwrap_or(text)));
+                                let first = text.lines().next().unwrap_or(text);
+                                progress(Progress::Doing(first));
+                                last_line = first.chars().take(70).collect();
+                                live_at = std::time::Instant::now();
                             }
                         }
                         _ => {}
