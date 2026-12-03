@@ -243,7 +243,8 @@ name works), add a `lua` step that calls
 detached reader, the companion's own (no Python): in PowerShell, `Start-Process
 -WindowStyle Hidden -FilePath $env:WOW_COMPANION_EXE -ArgumentList
 'strip','--watch','240','<out file>','<id>'`. The game shows one strip at a time and
-queues the rest, and the companion files each read's text by its id. Add
+queues the rest, and the companion files each read's text by its id for the reader
+already waiting on it (a read that comes before its reader is dropped). Add
 `'--then','<your conversation's key>'`: when the text lands in the out file you are
 asked to carry on by yourself, so finish the job then; never ask the player to prompt you.
 - Chat as it is now: `& $env:WOW_COMPANION_EXE strip --chat` prints the last 40 lines

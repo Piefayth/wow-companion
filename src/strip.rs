@@ -14,11 +14,13 @@
 //! pick, a setting, a typed request, drawn as "WCCMD <nonce> ..."), handed on as
 //! read; and reads, each opening
 //! with a fresh id (`WCREQ <id>`, a newline, then the text), filed by that id for
-//! whoever waits on it (`watch`): an ask from another process (`serve_asks`: an
+//! the one waiter registered for it (`Waiter`; a read nobody waits for is dropped):
+//! an ask from another process (`serve_asks`: an
 //! agent's `strip --chat`, a developer's `strip --send <lua>`, put through this
 //! companion's channel), or an agent's detached reader (`strip --watch`).
 
 use super::*;
+use wow_companion_settings::platform;
 
 pub(crate) const CELL: usize = 4;
 pub(crate) const COLS: usize = 256;
@@ -133,7 +135,8 @@ fn command_nonce(payload: &[u8]) -> Option<&str> {
     std::str::from_utf8(payload.strip_prefix(b"WCCMD ")?).ok()?.split_whitespace().next()
 }
 
-/// Where the companion files each read's text as `<id>`, for whoever waits on it.
+/// Where the companion files each read's text as `<id>`, beside its waiter's
+/// mark `<id>.wait`.
 fn reads_dir() -> io::Result<PathBuf> {
     let dir = crate::restart::companion_dir()?.join("strip-reads");
     fs::create_dir_all(&dir)?;
@@ -145,25 +148,112 @@ fn fileable(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('.') && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
 }
 
-/// How long a read's text waits to be taken: a detached reader is started before
-/// the answer that sends its Lua, so one never started leaves its file behind.
-const READ_KEPT: Duration = Duration::from_secs(3600);
+/// This process as a waiter's mark names it: its id and when it started (a later
+/// process given the same id is not it).
+fn this_process() -> String {
+    let pid = std::process::id();
+    let started = platform::Process::open(pid).map(|process| process.started()).unwrap_or_default();
+    format!("{pid} {started}")
+}
 
-/// File read `id`'s text (written beside and renamed, so a reader never sees half
-/// of it), and drop texts nobody took within READ_KEPT.
-fn file_read(id: &str, text: &[u8]) -> io::Result<()> {
+/// Whether the process a mark names still runs.
+fn alive(mark: &str) -> bool {
+    let mut words = mark.split_whitespace().map(str::parse::<u64>);
+    let (Some(Ok(pid)), Some(Ok(started))) = (words.next(), words.next()) else { return false };
+    u32::try_from(pid)
+        .ok()
+        .and_then(platform::Process::open)
+        .is_some_and(|process| process.started() == started && process.running())
+}
+
+/// The one waiter for read `id`, registered before the Lua that draws it is sent:
+/// its mark `<id>.wait` names its process, and only a read whose waiter is
+/// registered and alive is filed (`file_read`). Dropped, it takes its mark and
+/// any text with it.
+pub(crate) struct Waiter {
+    dir: PathBuf,
+    id: String,
+}
+
+impl Waiter {
+    pub(crate) fn register(dir: &Path, id: &str) -> io::Result<Waiter> {
+        if !fileable(id) {
+            return Err(io::Error::other(format!("a read's id that cannot name a file: {id:?}")));
+        }
+        let mark = dir.join(format!("{id}.wait"));
+        loop {
+            match fs::OpenOptions::new().write(true).create_new(true).open(&mark) {
+                Ok(mut file) => {
+                    use std::io::Write;
+                    file.write_all(this_process().as_bytes())?;
+                    break;
+                }
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                    let owner = fs::read_to_string(&mark).unwrap_or_default();
+                    if alive(&owner) {
+                        return Err(io::Error::other(format!(
+                            "read {id} already has a waiter (process {}): every read needs an id of its own",
+                            owner.split_whitespace().next().unwrap_or("?")
+                        )));
+                    }
+                    // a dead waiter's mark (or one still being written): one taker moves it aside
+                    let aside = dir.join(format!("{id}.wait.{}", std::process::id()));
+                    if fs::rename(&mark, &aside).is_ok() {
+                        let _ = fs::remove_file(&aside);
+                    }
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        // a text left for an earlier waiter of this id is not this one's
+        let _ = fs::remove_file(dir.join(id));
+        Ok(Waiter { dir: dir.to_path_buf(), id: id.to_string() })
+    }
+
+    /// Wait up to `seconds` for the read's text.
+    pub(crate) fn wait(&self, seconds: f64) -> Result<Vec<u8>, String> {
+        let file = self.dir.join(&self.id);
+        let end = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
+        loop {
+            if let Ok(text) = fs::read(&file) {
+                let _ = fs::remove_file(&file);
+                return Ok(text);
+            }
+            if Instant::now() >= end {
+                return Err("nothing arrived".into());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(self.dir.join(format!("{}.wait", self.id)));
+        let _ = fs::remove_file(self.dir.join(&self.id));
+    }
+}
+
+/// File read `id`'s text for its waiter (written beside and renamed, so a waiter
+/// never sees half of it): true when filed. A read nobody waits for is not filed,
+/// so a later waiter given the same id never gets it; one whose waiter left while
+/// it was written is taken back.
+fn file_read(dir: &Path, id: &str, text: &[u8]) -> io::Result<bool> {
     if !fileable(id) {
         return Err(io::Error::other(format!("a read's id that cannot name a file: {id:?}")));
     }
-    let dir = reads_dir()?;
-    for entry in fs::read_dir(&dir)?.flatten() {
-        if entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|at| at.elapsed().unwrap_or_default() > READ_KEPT) {
-            let _ = fs::remove_file(entry.path());
-        }
+    let mark = dir.join(format!("{id}.wait"));
+    if !fs::read_to_string(&mark).is_ok_and(|owner| alive(&owner)) {
+        return Ok(false);
     }
-    let part = dir.join(format!("{id}.part"));
+    let (part, file) = (dir.join(format!("{id}.part")), dir.join(id));
     fs::write(&part, text)?;
-    fs::rename(&part, dir.join(id))
+    fs::rename(&part, &file)?;
+    if !mark.exists() {
+        let _ = fs::remove_file(&file);
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// `lua`, with `WowCompanion_Strip` bound to a stand-in whose Send opens every
@@ -180,28 +270,12 @@ fn tagged(lua: &str, id: &str) -> String {
     )
 }
 
-/// Wait up to `seconds` for read `id`'s text, as the running companion files it.
-pub(crate) fn watch(id: &str, seconds: f64) -> Result<Vec<u8>, String> {
-    let file = reads_dir().map_err(|err| err.to_string())?.join(id);
-    let end = Instant::now() + Duration::from_secs_f64(seconds.max(0.0));
-    loop {
-        if let Ok(text) = fs::read(&file) {
-            let _ = fs::remove_file(&file);
-            return Ok(text);
-        }
-        if Instant::now() >= end {
-            return Err("nothing arrived".into());
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-}
-
 /// Watch for read `id`, then write its text (or "STRIP FAILED: why") to `out`;
 /// with `then` (main, l1, l2, r1, r2, quick) that conversation is asked to carry
 /// on once the result is in: the agent reminds itself.
 pub(crate) fn watch_to_file(id: &str, seconds: f64, out: &Path, then: Option<&str>) -> io::Result<bool> {
     let result = if crate::lifecycle::running() {
-        watch(id, seconds)
+        Waiter::register(&reads_dir()?, id)?.wait(seconds)
     } else {
         Err("the companion is not running, and it is what reads the strip".into())
     };
@@ -333,20 +407,21 @@ fn serve_one(addons: &Path, slot: &str, lua: &str, seconds: f64) -> Result<Vec<u
     }
     // a fresh id per read; the serving thread takes one ask at a time
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default().to_string();
+    let waiter = reads_dir().and_then(|dir| Waiter::register(&dir, &id)).map_err(|err| err.to_string())?;
     let mut msg = crate::message::Msg::new("lua");
     if !slot.is_empty() {
         msg = msg.text("slot", slot);
     }
     channel::send(addons, &msg.text("code", &tagged(lua, &id)))
         .map_err(|err| format!("the Lua could not be sent: {err}"))?;
-    watch(&id, seconds).map_err(|why| {
+    waiter.wait(seconds).map_err(|why| {
         format!("no strip in {seconds:.0} s ({why}): the code must call WowCompanion_Strip.Send by that name (a Lua error, or a fight it waits out, is said at once)")
     })
 }
 
 /// For the running companion, the one reader of the corner: each new strip with
 /// a key is answered `read` with it through `ack` (the game then draws the next),
-/// a read's text is filed by its id (`watch`), and a command strip ("WCCMD ...",
+/// a read's text is filed by its id for its waiter (`Waiter`), and a command strip ("WCCMD ...",
 /// drawn for a cancel, a menu pick, a setting or a typed request) goes to
 /// `command`, newlines made spaces. Never returns. A look at the bottom row ten
 /// times a second, so a strip waits about 50 ms: with the game kept composited
@@ -364,8 +439,10 @@ pub(crate) fn serve(mut ack: impl FnMut(&str), mut command: impl FnMut(String)) 
                         last_row = Some(row);
                         if seen.as_ref() != Some(&payload) {
                             if let Some((id, text)) = read_in(&payload) {
-                                if let Err(err) = file_read(id, text) {
-                                    eprintln!("  strip read {id}: {err}");
+                                match reads_dir().and_then(|dir| file_read(&dir, id, text)) {
+                                    Ok(true) => {}
+                                    Ok(false) => println!("  strip read {id}: nobody waits for it; dropped ({} bytes)", text.len()),
+                                    Err(err) => eprintln!("  strip read {id}: {err}"),
                                 }
                                 ack(id);
                             } else if let Some(nonce) = command_nonce(&payload) {
@@ -560,5 +637,43 @@ mod tests {
         assert!(before.ends_with("return (function(...)") && after == "end)()", "its results come back");
         assert!(!wrapped.contains(".Send ="), "no Send is ever replaced");
         assert!(!wrapped.contains("WCREQ 42\n"), "the newline is a Lua escape, not a line break in a string");
+    }
+
+    /// A read's text reaches only the waiter registered for its id: never one that
+    /// registers after it came, never a second waiter of a live one's id; a dead
+    /// waiter's id is free again.
+    #[test]
+    fn a_read_is_filed_only_for_its_registered_waiter() {
+        let dir = std::env::temp_dir().join(format!("wc-strip-reads-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // nobody waits: dropped, and a waiter registering later does not get it
+        assert!(!file_read(&dir, "a", b"early").unwrap());
+        assert!(!dir.join("a").exists());
+        {
+            let waiter = Waiter::register(&dir, "a").unwrap();
+            assert_eq!(waiter.wait(0.0), Err("nothing arrived".into()));
+            // its own read is filed and taken
+            assert!(file_read(&dir, "a", b"mine").unwrap());
+            assert_eq!(waiter.wait(1.0).unwrap(), b"mine");
+            // one waiter an id while it lives
+            assert!(Waiter::register(&dir, "a").is_err());
+            // a read for another id is not this one's
+            assert!(!file_read(&dir, "b", b"theirs").unwrap());
+            assert_eq!(waiter.wait(0.0), Err("nothing arrived".into()));
+            // filed, then the waiter gave up: its text goes with it
+            assert!(file_read(&dir, "a", b"late").unwrap());
+        }
+        assert!(!dir.join("a").exists() && !dir.join("a.wait").exists());
+        assert!(!file_read(&dir, "a", b"after").unwrap());
+        // a dead waiter's mark (and a text left for it) frees the id
+        fs::write(dir.join("c.wait"), "4294967295 1").unwrap();
+        fs::write(dir.join("c"), b"stale").unwrap();
+        assert!(!file_read(&dir, "c", b"for the dead").unwrap());
+        let waiter = Waiter::register(&dir, "c").unwrap();
+        assert_eq!(waiter.wait(0.0), Err("nothing arrived".into()), "a text left for an earlier waiter is not this one's");
+        drop(waiter);
+        assert!(Waiter::register(&dir, "../x").is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
