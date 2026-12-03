@@ -482,10 +482,38 @@ def print_measure(recs):
         total["rep.collapsed"], total["rep.none"]))
     print("layer moves (SHARD_TRANSFER): %d, in %d layer stretches" % (
         sum(r["kind"] == "layer" for r in recs), max(layered(recs), default=0)))
+    print("the path's height: each at record's fix taken (free) or why not, a session a line:")
+    sessions = path_tracking(recs)
+    for began, who, c in sessions:
+        n = sum(c.values())
+        print("      %s %s: %d records, %s; %d heights read" % (
+            time.strftime("%m-%d %H:%M", time.localtime(began)) if began else "?", who or "-", n,
+            ", ".join("%s %d (%.0f%%)" % (k, v, 100.0 * v / n) for k, v in c.most_common() if k != "height"), c["height"]))
+    if not sessions:
+        print("      no session with heights counted yet (Harvest before schema 8)")
     print("read sites (reads, hidden by the game):")
-    # a measurement's counts are "mNN.<...>", answered ones' too in older chunks
-    for key in sorted(k for k in total if not k.endswith("!") and not re.match(r"m\d+\.", k)):
+    # a measurement's counts are "mNN.<...>", answered ones' too in older chunks; the path's are above
+    for key in sorted(k for k in total if not k.endswith("!") and not re.match(r"m\d+\.|path\.", k)):
         print("      %-18s %8d %8d" % (key, total[key], total[key + "!"]))
+
+
+def path_tracking(recs):
+    """[(session's start time, character, Counter)]: per session (a login, reload or Record turned on,
+    with the chunks that continue it), its at records by what Height.lua said ("free": a fix started;
+    "fight", "tracked.Quest", "unplaced"... why none could), and "height": the fixes that gave one.
+    Sessions that counted none are left out."""
+    out, cur = [], None
+    for rec in recs:
+        if rec["kind"] == "session" and rec.get("start") != "chunk":
+            cur = (rec.get("time"), rec.get("character"), Counter())
+            out.append(cur)
+        elif rec["kind"] == "count" and cur:
+            for key, n in rec.items():
+                if isinstance(n, int) and key.startswith("path."):
+                    cur[2][key[5:]] += n
+                elif key == "height" and isinstance(n, int):
+                    cur[2]["height"] += n
+    return [s for s in out if s[2]]
 
 
 def repeatable():

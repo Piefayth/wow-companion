@@ -512,6 +512,15 @@ def fixed():
         back = {k: v for k, v in recs[1].items() if k not in ("dt", "kind", "at")}
         if back != want or recs[1]["at"] != 103 or recs[2:] not in ([], [{"dt": 4, "kind": "can", "at": 104}]):
             p.append(f"6 {chunks} read back as {recs}")
+    # the path's fixes counted per session, its later chunks with it, a session with none left out
+    chunks = ["0 session start=login schema=8 time=1000 character=c1\n900 count path.free=3 path.tracked.Quest=1 height=2 place.map=4",
+              "0 session start=chunk schema=8 time=1900 character=c1\n50 count path.fight=2 path.free=1 height=1",
+              "0 session start=reload schema=8 time=3000 character=c1\n9 count place.map=1",
+              "0 session start=login schema=8 time=4000 character=c2\n9 count path.unplaced=5"]
+    got = [(t, c, dict(n)) for t, c, n in harvest.path_tracking(harvest.records(chunks))]
+    want = [(1000, "c1", {"free": 4, "tracked.Quest": 1, "fight": 2, "height": 3}), (4000, "c2", {"unplaced": 5})]
+    if got != want:
+        p.append(f"path_tracking read {got}, want {want}")
     # schema 7's at line had no height
     recs = harvest.records(["0 session schema=7 time=100\n3 at 1454 500 420 -"])
     if recs[1] != {"dt": 3, "kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "at": 103}:

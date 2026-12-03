@@ -37,7 +37,8 @@
 --                    yards between the cell's highest and lowest surface counted, floors over one
 --                    another), floors ({ [byte] = { z, ... } }: the heights of a cell's surfaces
 --                    counted, for cells of more than one; nil while the walking maps give none:
---                    Polestar's Path.Ground gives the spread alone today); false for a tile with nothing; nil when it cannot tell; true while the
+--                    a Polestar before our nav-ground fork's floors gives the spread alone);
+--                    false for a tile with nothing; nil when it cannot tell; true while the
 --                    read, ms milliseconds a call, is not done (ask again)
 --   S.HasGround()    whether S.Ground can answer at all
 --   S.Reach(inst, points)  where walks from where players are get to on inst, for S.Ground: the

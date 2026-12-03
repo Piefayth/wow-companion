@@ -3,7 +3,9 @@
 -- "as" says when it was on a taxi or as a ghost; z and ze the height and its error when a fix
 -- could be taken for it (Height.lua: the record waits the fix's few frames). So a height is
 -- read only on the move, and as often as the place is: at most 0.5% of a map (about 25 yd on
--- the largest zones) apart, under a nameplate's 45 yd reach. What a cell of the map is, the
+-- the largest zones) apart, under a nameplate's 45 yd reach. Each record counts in the chunk's
+-- counts as "path.free" (a fix started) or "path.<why not>" (H.Height's why: "path.fight",
+-- "path.tracked.Quest"...), so the journal says how much of the path could have a height. What a cell of the map is, the
 -- pipeline decides from the path.
 local H = Harvest
 
@@ -19,11 +21,13 @@ local function look()
 	if m == map and (not px or (x and (px - x) ^ 2 + (py - y) ^ 2 <= MOVED ^ 2)) then return end
 	map, x, y = m, px, py
 	local rec = { kind = "at", map = m, x = px, y = py, as = UnitOnTaxi("player") and "taxi" or UnitIsGhost("player") and "ghost" or nil }
-	fixing = H.Height(function(z, ze)
+	local why
+	fixing, why = H.Height(function(z, ze)
 		fixing = nil
 		rec.z, rec.ze = z and math.floor(z * 10 + 0.5) / 10, ze and math.floor(ze * 100 + 0.5) / 100
 		H.Write(rec)
 	end)
+	H.Count("path." .. (fixing and "free" or why))
 	if not fixing then H.Write(rec) end
 end
 
