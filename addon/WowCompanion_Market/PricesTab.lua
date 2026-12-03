@@ -60,14 +60,14 @@ local function percent(house) return math.floor(WC.Market.Cut(house) * 100 + 0.5
 -- The work, spread over frames so the history of every item never stalls the
 -- game: one worker (an OnUpdate, BUDGET ms of a frame at most, resting in a
 -- fight) judges what the bags hold, then each item of the newest scans once, then
--- settles the trends, a frame each. The list is sorted and drawn at most once a
+-- settles the trends, a frame each. The view shown is sorted and drawn at most once a
 -- second, only while the tab is shown (the bags as soon as they are judged). It
 -- starts at login (M:Enable), so the tab opens on ready data: the player's save
 -- (7,500 items over 63 scans) is 2.3 s of work in about 1,100 frames (Lua 5.1,
 -- 2026-12-02). Scans done are kept: reopening the tab on the same scans judges
 -- only the bags again.
 local BUDGET = 2 -- ms a frame
-local todo, dirty, unsorted = {}, false, false
+local todo, dirty, unsorted = {}, false, {} -- unsorted: [kind] = true
 -- what the bags hold, { id, count }, not yet judged, and the entries of those
 -- judged, which replace the Bags view's when the last is
 local bagsLeft, bagsNew = {}, {}
@@ -111,7 +111,7 @@ local function add(e)
 	byKey[e.key] = e
 	local sec = sections[e.kind]
 	sec[#sec + 1] = e
-	dirty, unsorted = true, true
+	dirty, unsorted[e.kind] = true, true
 end
 
 -- The price an item can be counted on to sell at in a house, and its evidence.
@@ -566,17 +566,16 @@ draw = function()
 	lastDraw, dirty = GetTime(), false
 	if not (page and page:IsVisible()) then return end
 	views:Paint(view)
-	if unsorted then
-		for _, k in ipairs(KINDS) do
-			table.sort(sections[k.key], function(a, b)
-				if a.gain ~= b.gain then return a.gain > b.gain end
-				return a.key < b.key
-			end)
-		end
-		unsorted = false
-	end
 	local k, left = KINDS[view], #todo
 	local sec = sections[k.key]
+	-- only the view shown is sorted, each the first time it is drawn after a change
+	if unsorted[k.key] then
+		table.sort(sec, function(a, b)
+			if a.gain ~= b.gain then return a.gain > b.gain end
+			return a.key < b.key
+		end)
+		unsorted[k.key] = nil
+	end
 	local head = k.title .. S.GREY .. "  " .. (#sec > SHOWN
 		and ("best %d of %s"):format(SHOWN, BreakUpLargeNumbers(#sec)) or #sec) .. "|r"
 	if left > 0 then head = head .. ("  %s%d to check|r"):format(S.GREY, left) end
