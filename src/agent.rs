@@ -425,7 +425,12 @@ fn command_of(claude: &std::path::Path, slot: &str) -> Command {
         .args(["--tools", &TOOLS.join(",")])
         // no MCP servers, the claude.ai connectors (Drive, Gmail, Docs) above all:
         // they connected into agents' later turns as tools (an eval, 2026-11-29)
-        .arg("--strict-mcp-config");
+        .arg("--strict-mcp-config")
+        // the reasoning's own words as it goes, not only its size: the API's summaries
+        // of it, streamed as they are written (a think reasoned for hundreds of
+        // seconds with nothing but a count to show, the player 2026-12-03); `read`
+        // puts the latest sentence on the progress line
+        .args(["--thinking-display", "summarized", "--include-partial-messages"]);
     claude
 }
 
@@ -581,7 +586,7 @@ impl Session {
             if let (Some(log), Ok(stream)) = (slot_file(&self.slot, "think", "log"), crate::runs::transcript(run)) {
                 use std::io::Write as _;
                 if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
-                    let _ = file.write_all(format!("\n=== thinking time, job {} ===\n{stream}", run.job).as_bytes());
+                    let _ = file.write_all(format!("\n=== thinking time, job {} ===\n{}", run.job, kept(&stream)).as_bytes());
                 }
             }
             return Ok(Some(answer.spoken));
@@ -655,6 +660,32 @@ fn grouped(n: u64) -> String {
     out
 }
 
+/// A run's stream without its partial events (each token of text and reasoning as it
+/// streamed): the whole messages hold the same, and the log stays readable.
+fn kept(stream: &str) -> String {
+    stream.lines().filter(|line| !line.starts_with("{\"type\":\"stream_event\"")).map(|line| format!("{line}\n")).collect()
+}
+
+/// The last whole sentence of a reasoning summary still being written, at most
+/// about 110 characters; None before the first one ends.
+fn latest_sentence(text: &str) -> Option<String> {
+    let mut end = None;
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    for (i, &(at, c)) in chars.iter().enumerate() {
+        let next = chars.get(i + 1).map(|&(_, n)| n);
+        if (matches!(c, '.' | '?' | '!' | ':') && next.map_or(false, char::is_whitespace)) || c == '\n' {
+            end = Some(at + c.len_utf8());
+        }
+    }
+    let upto = &text[..end?];
+    let start = upto.trim_end().trim_end_matches(['.', '?', '!', ':', '\n']).rfind(['.', '?', '!', ':', '\n']).map_or(0, |at| at + 1);
+    let sentence = upto[start..].trim().trim_matches(['*', '#', '-', ' ']).trim();
+    if sentence.len() < 12 {
+        return None;
+    }
+    Some(if sentence.chars().count() > 110 { format!("{}…", sentence.chars().take(109).collect::<String>().trim_end()) } else { sentence.to_string() })
+}
+
 /// `939,512` as `940k`.
 fn thousands(tokens: u64) -> String {
     format!("{}k", (tokens + 500) / 1000)
@@ -681,6 +712,10 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
     // the steps under way (tool call id, its line): several run at once (a helper's
     // searches and pages), and one line alone hid the rest (the player, 2026-12-03)
     let mut running: Vec<(String, String)> = Vec::new();
+    // the reasoning's summary as it streams, and when it last grew: while it grows
+    // its latest sentence is the line, and the word count only stands in without it
+    let mut thought = String::new();
+    let mut thought_at: Option<std::time::Instant> = None;
     let summary = |running: &Vec<(String, String)>| -> Option<String> {
         let (_, newest) = running.last()?;
         Some(if running.len() == 1 { newest.clone() } else { format!("{} steps at once · newest: {newest}", running.len()) })
@@ -696,11 +731,28 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
             }
             (Some("system"), Some("thinking_tokens")) => {
                 let tokens = event.get("estimated_tokens").and_then(Value::as_u64).unwrap_or(0);
-                if live_at.elapsed() >= LIVE && tokens >= 200 {
+                let quiet = thought_at.map_or(true, |at| at.elapsed() >= LIVE * 3);
+                if quiet && live_at.elapsed() >= LIVE && tokens >= 200 {
                     live_at = std::time::Instant::now();
                     let words = format!("reasoning, ~{} words", grouped(tokens * 3 / 4 / 50 * 50));
                     let shown = if last_line.is_empty() { words } else { format!("{last_line} · then {words}") };
                     progress(Progress::Doing(&shown));
+                }
+            }
+            (Some("stream_event"), _) => {
+                let kind = |key: &str| event.pointer(&format!("/event/{key}/type")).and_then(Value::as_str);
+                if kind("content_block") == Some("thinking") {
+                    thought.clear();
+                }
+                if kind("delta") == Some("thinking_delta") {
+                    thought.push_str(event.pointer("/event/delta/thinking").and_then(Value::as_str).unwrap_or(""));
+                    thought_at = Some(std::time::Instant::now());
+                    if live_at.elapsed() >= LIVE {
+                        if let Some(sentence) = latest_sentence(&thought) {
+                            live_at = std::time::Instant::now();
+                            progress(Progress::Doing(&format!("thinking: {sentence}")));
+                        }
+                    }
                 }
             }
             (Some("user"), _) => {
@@ -905,6 +957,15 @@ fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
 mod tests {
     use super::character_note;
     use super::{Session, IDLE_COMPACT};
+
+    #[test]
+    fn latest_sentence_is_the_last_whole_one() {
+        use super::latest_sentence;
+        assert_eq!(latest_sentence("Checking the salmon by auction"), None);
+        let text = "Two things turned up: someone bought raw salmon overnight. I'm checking both by auction ID now. Then the Bat";
+        assert_eq!(latest_sentence(text).as_deref(), Some("I'm checking both by auction ID now."));
+        assert_eq!(latest_sentence("**Weighing the post**\n\nThe floor is 3s 85c").as_deref(), Some("Weighing the post"));
+    }
 
     #[test]
     fn an_idle_conversation_past_half_its_compaction_point_is_due() {
