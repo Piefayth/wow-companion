@@ -170,11 +170,16 @@ pub(crate) fn keep(job: u64, into: &std::path::Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The job's run is over (answered, failed or cancelled): its folder goes.
+/// The job's run is over (answered, failed or cancelled): its folder goes, and what
+/// its agent wrote in the player's data is committed (src/data.rs). A job that never
+/// started an agent (no run.json) wrote nothing.
 pub(crate) fn finished(job: u64) {
-    if let Ok(dir) = folder(job) {
-        let _ = fs::remove_dir_all(dir);
+    let Ok(dir) = folder(job) else { return };
+    if let Some(record) = fs::read_to_string(dir.join("run.json")).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+        let slot = record.get("slot").and_then(Value::as_str).unwrap_or_default();
+        crate::data::after_run(job, slot, record.get("thinking").and_then(Value::as_bool).unwrap_or_default());
     }
+    let _ = fs::remove_dir_all(dir);
 }
 
 /// What the round's process wrote to stderr.

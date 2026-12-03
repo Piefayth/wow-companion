@@ -2,7 +2,7 @@
 
 Proposed 2026-12-02. Step 1, the recording, is built (Harvest schema 7, §9: what was measured
 and how it differs from §4); the rest is a design on paper. It
-continues `docs/research/data-harvest/plan.md` (the store with confidence, the generated
+continues `player/research/data-harvest/plan.md` (the store with confidence, the generated
 checklist, rules T1 to T5) and uses its marks: **[M]** measured in this repository, **[C]** read
 in another addon's code, **[D]** read in the client's API documentation, **[I]** inferred and
 still to be measured. Every figure marked [M] without another date was measured on 2026-12-02

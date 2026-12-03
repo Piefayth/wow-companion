@@ -17,7 +17,7 @@ local say = WC.Link.say
 local function replySlot() return WC.Link.Current() end
 
 
--- Every module to run, name -> { code }: modules/<Name>.lua in the repo, the one
+-- Every module to run, name -> { code }: player/modules/<Name>.lua on the PC, the one
 -- copy, reaching the game as Modules.lua (WowCompanion_DiskModules, reread at every
 -- /reload). A module sent this session already ran; a removed one's file is gone.
 local function effectiveModules()

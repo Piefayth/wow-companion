@@ -20,7 +20,7 @@ files (it never runs in the game) and reports each place a rule is broken:
   error  chat-print     print() or AddMessage on Blizzard's chat frame outside
                          WC.Problem (Board.lua), the one writer of our lines
                          there (modules print into the sandbox's run record)
-  error  module-window  a controller-managed window in modules/ (modules run
+  error  module-window  a controller-managed window in player/modules/ (modules run
                          force-tainted; such windows live in the addon's files)
   error  engine-only     a call Blizzard refuses to an addon in a fight, outside
                          Engine.lua (whose helpers wait for the fight's end).
@@ -55,7 +55,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from luacheck import strip  # noqa: E402
+from luacheck import game, strip  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -142,7 +142,7 @@ def check(path, ours, locked):
         rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
     except ValueError:  # another drive
         rel = path.replace(os.sep, "/")
-    in_module = rel.startswith("modules/")
+    in_module = os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(os.path.join(game.DATA, "modules"))
     found = []
 
     def report(index, severity, rule, text):
@@ -212,7 +212,7 @@ def self_test(ours, locked):
 
 def main(argv):
     every = sorted(glob.glob(os.path.join(ROOT, "addon", "**", "*.lua"), recursive=True)
-                   + glob.glob(os.path.join(ROOT, "modules", "*.lua")))
+                   + glob.glob(os.path.join(game.DATA, "modules", "*.lua")))
     every = [p for p in every if not os.path.basename(p) == "Modules.lua" and "WowCompanion_S" not in p]
     ours = ours_globals(every)
     names, methods = locked_api()

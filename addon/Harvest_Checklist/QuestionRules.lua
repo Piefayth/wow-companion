@@ -1,5 +1,5 @@
 -- The open questions about what stands in a cell, with no game calls (property-tested: python
--- -I tools/test_checklist.py; docs/research/data-harvest/plan.md 6.1). A question is a thing a
+-- -I tools/test_checklist.py; player/research/data-harvest/plan.md 6.1). A question is a thing a
 -- record of Harvest's could fill in; it stays open until one does, and once answered it stays
 -- listed as a fact. Nothing is ranked or weighed, and a cell is never finished: a cell has
 -- questions, open or answered, and nothing else. What may stand there comes from a database

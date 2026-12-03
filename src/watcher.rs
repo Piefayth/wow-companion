@@ -13,6 +13,8 @@
 //! It also fetches Blizzard's auction data (src/auctions.rs) for as long as it runs,
 //! game open or not: the companion holds the mic, so it lives only while the game
 //! does. While the game runs it also reads the game's combat log file (src/combatlog.rs).
+//! It commits the player's data every 5 minutes (src/data.rs), for what tools run by hand
+//! wrote.
 //! `stop` and the icon's Quit end the watcher, and both with it.
 //!
 //! The watcher owns the tray icon (src/tray.rs) and writes what it is doing to
@@ -30,11 +32,17 @@ const WATCHER: &str = "WOW_COMPANION_WATCHER";
 pub(crate) const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
 
 /// `python -I tools/<script> <args>` from the companion's home, as the watcher runs its
-/// tools (auctions.rs, combatlog.rs): hidden, below normal priority, so the game keeps
-/// the CPU.
+/// tools (auctions.rs, combatlog.rs), in the `background`.
 pub(crate) fn tool(script: &str, args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new("python");
     command.arg("-I").arg(Path::new("tools").join(script)).args(args).current_dir(crate::home());
+    background(&mut command);
+    command
+}
+
+/// A process nobody watches (the watcher's tools, data.rs's git): hidden, below normal
+/// priority, so the game keeps the CPU.
+pub(crate) fn background(command: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -70,6 +78,7 @@ pub(crate) fn start() -> io::Result<()> {
     let _ = fs::remove_file(file("quit.request")?);
     crate::auctions::start();
     crate::combatlog::start();
+    crate::data::start();
     let (choose, choices) = mpsc::channel();
     let worker = thread::spawn(move || watch(choices));
     match tray::run(choose) {

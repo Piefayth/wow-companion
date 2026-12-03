@@ -48,14 +48,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 import market  # noqa: E402
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OPS = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b,
        ">=": lambda a, b: a >= b, "==": lambda a, b: a == b}
 CLAIM = re.compile(r'^(floor|listed|minfloor|maxfloor|buyers|sold)\s+("[^"]+"|\d+)\s*(<=|>=|==|<|>)\s*(\d+(?:\.\d+)?)$')
 
 
 def path(of):
-    return os.path.join(ROOT, "player", f"journal-{of}.json")
+    return os.path.join(game.DATA, f"journal-{of}.json")
 
 
 def load(of):

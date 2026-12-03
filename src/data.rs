@@ -1,0 +1,231 @@
+//! The player's data, `player/` in the companion's folder: their profile and findings,
+//! each conversation's notes and journal, the paper funds, the agents' modules
+//! (`player/modules/`, src/modules.rs). It is a git repository of its own, apart from
+//! the source and never shipped, so nothing an agent keeps exists only once (the
+//! journals, notes and modules were lost to one deletion, 2026-12-02).
+//!
+//! The companion commits it when an agent's run ends (`after_run`, from
+//! runs::finished: a turn, a thinking time, a ponder, a tell or a note), and the
+//! watcher every `TICK` (`start`), for what tools run by hand wrote. A commit is
+//! made only when something changed; the repository is made at the first one.
+//! Every commit runs off the caller's thread, hidden and below normal priority,
+//! one at a time across processes (a lock file in `.git`); a failure goes to
+//! crash.log once until it changes, and doctor shows the repository's state.
+
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::Mutex,
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const TICK: Duration = Duration::from_secs(300);
+
+/// `player/` in the companion's folder: every file of the player's data is under it.
+pub fn dir() -> PathBuf {
+    crate::home().join("player")
+}
+
+/// A conversation's run ended (job `job`, its key `slot`, "" for Main): commit what it
+/// wrote, on a thread of its own.
+pub(crate) fn after_run(job: u64, slot: &str, thinking: bool) {
+    let what = format!("{} request {job}{}", if slot.is_empty() { "main" } else { slot }, if thinking { " (thinking time)" } else { "" });
+    thread::spawn(move || noted(commit(&dir(), &what)));
+}
+
+/// The watcher's commits, for what tools run by hand wrote: one now, then every `TICK`.
+pub(crate) fn start() {
+    thread::spawn(|| loop {
+        noted(commit(&dir(), "watcher"));
+        thread::sleep(TICK);
+    });
+}
+
+/// A commit's failure, in crash.log once until it changes (git missing would
+/// otherwise be said at every request).
+fn noted(result: io::Result<bool>) {
+    static SAID: Mutex<String> = Mutex::new(String::new());
+    let failed = result.err().map(|err| err.to_string()).unwrap_or_default();
+    let mut said = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *said != failed {
+        if !failed.is_empty() {
+            crate::crash::note(&format!("player data not committed: {failed}"));
+        }
+        *said = failed;
+    }
+}
+
+/// Commit everything in `dir` as `what`, making the repository if it is not one yet.
+/// Whether a commit was made: none when nothing changed.
+fn commit(dir: &Path, what: &str) -> io::Result<bool> {
+    fs::create_dir_all(dir)?;
+    if !dir.join(".git").exists() {
+        git(dir, &["init", "-q"])?;
+    }
+    // released when dropped, or when the process ends
+    let lock = File::create(dir.join(".git").join("wow-companion.lock"))?;
+    lock.lock()?;
+    git(dir, &["add", "-A"])?;
+    // exit 1: something is staged
+    if git_status(dir, &["diff", "--cached", "--quiet"])?.status.success() {
+        return Ok(false);
+    }
+    git(dir, &["commit", "-q", "-m", what])?;
+    Ok(true)
+}
+
+/// The repository as doctor shows it: None when it is not made yet.
+pub(crate) struct State {
+    /// seconds since the last commit; None before the first
+    pub(crate) since: Option<u64>,
+    /// files changed since it
+    pub(crate) changed: usize,
+}
+
+pub(crate) fn state(dir: &Path) -> io::Result<Option<State>> {
+    if !dir.join(".git").exists() {
+        return Ok(None);
+    }
+    let changed = git(dir, &["status", "--porcelain"])?.lines().count();
+    let last = git_status(dir, &["log", "-1", "--format=%ct"])?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
+    let since = String::from_utf8_lossy(&last.stdout).trim().parse::<u64>().ok().map(|at| now.saturating_sub(at));
+    Ok(Some(State { since, changed }))
+}
+
+/// git in `dir`, its stdout; a failure is its stderr.
+fn git(dir: &Path, args: &[&str]) -> io::Result<String> {
+    let out = git_status(dir, args)?;
+    if !out.status.success() {
+        return Err(io::Error::other(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim())));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// git in `dir`, whatever it exits with. The files are kept byte for byte (no line
+/// ending conversion), and the commits are the companion's own.
+fn git_status(dir: &Path, args: &[&str]) -> io::Result<Output> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "core.autocrlf=false", "-c", "user.name=WoW Companion", "-c", "user.email=wow-companion@localhost"])
+        .args(args);
+    crate::watcher::background(&mut command).output().map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound => io::Error::other("git is not installed (or not on PATH)"),
+        _ => err,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_becomes_a_repository_and_commits_only_changes() {
+        let dir = std::env::temp_dir().join(format!("wc-data-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("modules")).unwrap();
+        fs::write(dir.join("journal-l2.json"), "{}\r\n").unwrap();
+        fs::write(dir.join("modules").join("A.lua"), "x").unwrap();
+        assert!(state(&dir).unwrap().is_none());
+        assert!(commit(&dir, "first").unwrap());
+        assert!(!commit(&dir, "nothing new").unwrap());
+        let now = state(&dir).unwrap().unwrap();
+        assert_eq!((now.since.is_some(), now.changed), (true, 0));
+        fs::remove_file(dir.join("modules").join("A.lua")).unwrap();
+        assert_eq!(state(&dir).unwrap().unwrap().changed, 1);
+        assert!(commit(&dir, "a module removed").unwrap());
+        assert_eq!(git(&dir, &["log", "--format=%s"]).unwrap().lines().collect::<Vec<_>>(), ["a module removed", "first"]);
+        // byte for byte: the CR stays
+        assert_eq!(git(&dir, &["show", "HEAD:journal-l2.json"]).unwrap(), "{}\r\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Every file of the player's data the companion writes is under `dir()`.
+    #[test]
+    fn the_players_data_is_under_its_repository() {
+        for path in [
+            crate::modules::dir(),
+            crate::agent::notes_file("l2"),
+            crate::agent::notes_file(""),
+            crate::requests::journal("l2"),
+        ] {
+            assert!(path.starts_with(dir()), "{} is outside {}", path.display(), dir().display());
+        }
+    }
+
+    /// Nothing but this file and tools/game.py (`DATA`) names the folder: every
+    /// path to the player's data, in the companion and the tools, goes through them.
+    #[test]
+    fn only_the_data_roots_name_the_folder() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        for (folder, ext) in [("src", "rs"), ("tools", "py")] {
+            for entry in fs::read_dir(root.join(folder)).unwrap().flatten() {
+                if entry.path().extension().is_some_and(|e| e == ext) {
+                    files.push(entry.path());
+                }
+            }
+        }
+        let named = ["join(\"player\")", "\"player\", ", "\"player/", "'player/"];
+        let mut found = Vec::new();
+        for file in files {
+            let name = file.file_name().unwrap().to_string_lossy().into_owned();
+            if name == "data.rs" || name == "game.py" {
+                continue;
+            }
+            let text = fs::read_to_string(&file).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                if named.iter().any(|named| line.contains(named)) {
+                    found.push(format!("{name}:{}: {}", n + 1, line.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "paths to player/ made outside data.rs and game.py's DATA:\n{}", found.join("\n"));
+    }
+
+    /// The source repository is public: no tracked file is under player/, and none
+    /// names an account or character of this PC's game (the WTF's folders, each
+    /// account's `<realm>/<First-Last>`; their names whole, case as written). Skipped
+    /// before the game's folder is chosen.
+    #[test]
+    fn the_source_holds_none_of_the_players_data() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let tracked = git(root, &["ls-files", "--", "player"]).unwrap();
+        assert!(tracked.is_empty(), "tracked under player/, the player's own repository:
+{tracked}");
+        let Some(addons) = wow_companion_settings::Settings::load().get("addons").map(PathBuf::from) else { return };
+        let Some(accounts) = addons.parent().and_then(Path::parent).map(|client| client.join("WTF").join("Account")) else { return };
+        let folders = |dir: &Path| -> Vec<PathBuf> {
+            let mut found: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+            found.retain(|path| path.is_dir() && !path.ends_with("SavedVariables"));
+            found
+        };
+        let mut names: Vec<String> = Vec::new();
+        for account in folders(&accounts) {
+            names.push(account.file_name().unwrap().to_string_lossy().into_owned());
+            for character in folders(&account).iter().flat_map(|realm| folders(realm)) {
+                let name = character.file_name().unwrap().to_string_lossy().into_owned();
+                names.push(name.replace('-', " "));
+                names.extend(name.split('-').map(str::to_string));
+            }
+        }
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            return;
+        }
+        let mut args = vec!["grep", "-n", "-I", "-w", "-F"];
+        for name in &names {
+            args.extend(["-e", name.as_str()]);
+        }
+        let out = git_status(root, &args).unwrap();
+        let hits = String::from_utf8_lossy(&out.stdout);
+        assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):
+{hits}");
+    }
+}

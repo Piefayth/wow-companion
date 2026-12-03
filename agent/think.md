@@ -28,7 +28,7 @@ What this time is for: understanding better than you did an hour ago.
 - The questions are yours to choose. Open new ones when something in the data does not fit
   what you believe, after checking it is not one already closed. A belief with few
   predictions behind it is where evidence is cheapest.
-- What others have written (guides, forums, the research in `docs/research/`) is a
+- What others have written (guides, forums, the player's own research in `player/research/`) is a
   hypothesis about a mechanism; Forever's own tables and houses test it.
 - The data is yours to work: the scan archive (`tools/market.py`: `scans()`, `levels()`,
   `buyers()`, `history`, `dips`, `gaps`), Blizzard's auction data (`tools/auctions.py`:

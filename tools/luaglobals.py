@@ -6,7 +6,7 @@ above its `local` line, which Lua reads as a global (Interact.lua's trace probe:
 an error on every loot). This walks each file's scopes, sees which names are
 locals where they are used, and reports every other name that is not:
 
-  - defined as a global by any of our files (addon/, modules/),
+  - defined as a global by any of our files (addon/, player/modules/),
   - in the game's API list (docs/api-1.60.1.txt, first part of a dotted name),
   - defined by Blizzard's interface code (docs/wow-ui-source, functions,
     globals, XML frame names), or
@@ -27,7 +27,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from luacheck import strip  # noqa: E402
+from luacheck import game, strip  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEYWORDS = set("""and break do else elseif end false for function goto if in local nil not
@@ -192,7 +192,7 @@ def blizzard_names():
 
 def ours():
     files = sorted(glob.glob(os.path.join(ROOT, "addon", "*", "**", "*.lua"), recursive=True))
-    files += sorted(glob.glob(os.path.join(ROOT, "modules", "*.lua")))
+    files += sorted(glob.glob(os.path.join(game.DATA, "modules", "*.lua")))
     return [f for f in files if not f.endswith(os.sep + "Modules.lua")]
 
 

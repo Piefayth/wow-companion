@@ -35,6 +35,18 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     } else {
         line(true, "auction data", "no client set (the setup window's Auction data)");
     }
+    // the player's data: committed after every agent run and by the watcher (src/data.rs)
+    let data = crate::data::dir();
+    match crate::data::state(&data) {
+        Err(err) => line(false, "player data", &err.to_string()),
+        Ok(None) => line(false, "player data", &format!("{} is not a repository yet: the first agent run or the watcher makes it", data.display())),
+        Ok(Some(state)) => line(state.since.is_some(), "player data", &format!("{}; {} file(s) changed since ({})",
+            match state.since {
+                Some(secs) => format!("last commit {} min ago", secs / 60),
+                None => "no commit yet".to_string(),
+            },
+            state.changed, data.display())),
+    }
     if let Some(crashes) = crate::crash::log_path().filter(|path| path.exists()) {
         let last = fs::read_to_string(&crashes)
             .unwrap_or_default()

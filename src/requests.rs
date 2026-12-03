@@ -576,10 +576,10 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
     let Some(_delivering) = Delivering::begin() else { return Ok(false) };
     voice::mark("agent answered");
     println!("claude: {}", answer.say);
-    // modules go into git before they go into the game (src/modules.rs)
+    // modules go into the player's data before they go into the game (src/modules.rs)
     for (name, code) in &answer.modules {
         if let Err(err) = modules::save(addons, name, code.as_deref()) {
-            eprintln!("  module {name} not saved to modules/: {err}");
+            eprintln!("  module {name} not saved to player/modules/: {err}");
         }
     }
     // the race with a cancel is decided here, once: whichever ended the jobs
@@ -681,12 +681,16 @@ pub(crate) fn tell_failure(addons: &Path, slot: &str, err: &io::Error) {
 /// (Found only at the end of `market.py visit`'s long output, it was cut off: a turn
 /// that read only the head of `visit` answered against its own brief.)
 fn with_brief(slot: &str, said: String) -> String {
-    let path = crate::home().join("player").join(format!("journal-{slot}.json"));
-    let brief = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let brief = fs::read_to_string(journal(slot)).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     match brief.as_ref().and_then(|j| j.get("brief")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
         Some(text) => format!("{said}\n\nThe brief your thinking time left:\n{text}"),
         None => said,
     }
+}
+
+/// A conversation's journal (tools/journal.py).
+pub(crate) fn journal(slot: &str) -> PathBuf {
+    crate::data::dir().join(format!("journal-{slot}.json"))
 }
 
 /// A typed request's file: its sender, its conversation, its words.

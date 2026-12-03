@@ -63,7 +63,7 @@ def main(argv):
     a = ap.parse_args(argv)
     if a.of in ("l1", "l2", "r1", "r2", "main", "quick"):
         sys.exit("a replay keeps a journal of its own: name it something other than a conversation")
-    for kept in (os.path.join(ROOT, "player", f"journal-{a.of}.json"), os.path.join(ROOT, "player", f"paper-{a.of}.json"),
+    for kept in (os.path.join(game.DATA, f"journal-{a.of}.json"), os.path.join(game.DATA, f"paper-{a.of}.json"),
                  os.path.join(HOME, f"thread-{a.of}.txt")):
         if os.path.exists(kept):
             sys.exit(f"{kept} exists: a replay starts from nothing (another --of, or delete it)")

@@ -16,7 +16,9 @@ import os
 import re
 import sys
 
-from lupa import lua51
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
+from lupa import lua51  # noqa: E402
 
 COMPILE = lua51.LuaRuntime().eval(
     "function(source, name) local _, err = loadstring(source, name) return err end")
@@ -86,8 +88,8 @@ def every():
     and the agent's modules."""
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
     found = []
-    for top in ("addon", os.path.join("player", "addons"), "modules"):
-        for folder, _, files in os.walk(os.path.join(root, top)):
+    for top in (os.path.join(root, "addon"), os.path.join(game.DATA, "addons"), os.path.join(game.DATA, "modules")):
+        for folder, _, files in os.walk(top):
             found += [os.path.relpath(os.path.join(folder, name), root) for name in files if name.endswith(".lua")]
     return sorted(found)
 

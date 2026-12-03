@@ -46,10 +46,11 @@ small and say in `say` what the code will do.
 
 ## Modules
 
-Every module is `modules/<Name>.lua` in this repository, the source of truth and in git:
-read the current code there before changing one (the character file lists only its
-name), and send the whole file as `code`. The companion writes the file before the game
-runs it; never edit modules/ by hand without also sending the step.
+Every module is `player/modules/<Name>.lua`, the source of truth, in the player's data
+(committed after every request): read the current code there before changing one (the
+character file lists only its name), and send the whole file as `code`. The companion
+writes the file before the game runs it; never edit player/modules/ by hand without also
+sending the step.
 Write every module on the engine, `WC` (addon Engine.lua): it opens with
 `local M = WC.Module('Name', { after = {'Other'}, combat = 'wait' })` and puts its work
 in `function M:Enable()` (and `M:Disable()` to undo it). Listen with

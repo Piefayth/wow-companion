@@ -1,15 +1,13 @@
 # What a release ships from the repository: the one rule package.ps1 copies by and
 # index.ps1 lists (docs/shipping.md). Each item: From (a tracked path) and To (its
 # path in the release). Beside these the release holds the build's exes and DLLs and
-# the empty folders player/, modules/ and models/ (package.ps1).
+# the empty folders player/ and models/ (package.ps1).
 #
 # What the companion and its agents read beside the exe (home() in src/main.rs), and
 # the source. Of addon/, only what install lays down (addons.ps1); of docs/ and tools/,
-# only what the agents read or run ($Docs, $Tools). Never what is generated
-# (untracked), this repo's own player's (player/: their profile, layout, own addons,
-# integration notes and tools), their modules (another player's agent makes its own),
-# the developers' agent evals (evals/, run on this PC), CLAUDE.md (the developers'), nor
-# the repo's own machinery.
+# only what the agents read or run ($Docs, $Tools). Never CLAUDE.md (the developers')
+# nor the repo's own machinery; the player's data (player/) is a repository of its own,
+# never tracked here.
 . (Join-Path $PSScriptRoot "addons.ps1")
 
 # every doc agent/, the system prompt (src/agent.rs, src/context.rs) and these docs
@@ -59,7 +57,7 @@ function Get-ShippedFiles([string] $Root) {
         if ($listed -notin $tracked) { throw "$listed is listed to ship but git does not track it" }
     }
     foreach ($file in $tracked) {
-        if ($file -match '^(player|modules|packaging|evals|\.github)/' -or $file -in ".gitignore", "CLAUDE.md") { continue }
+        if ($file -match '^(packaging|\.github)/' -or $file -in ".gitignore", "CLAUDE.md") { continue }
         if ($file -match '^addon/([^/]+)/' -and $Matches[1] -notin $addons) { continue }
         if ($file -match '^docs/' -and $file -notin $Docs) { continue }
         if ($file -match '^tools/' -and $file -notin $Tools) { continue }

@@ -5,7 +5,7 @@
 ---------------------------------------------------------------------------
 -- WC, the engine modules hang off (the shape of the
 -- big UI packs: one table, a module registry with a lifecycle, a message bus,
--- per-module settings). Agent modules in modules/*.lua register here:
+-- per-module settings). Agent modules in player/modules/*.lua register here:
 --
 --   local M = WC.Module("Name", { after = { "Other" }, combat = "wait" })
 --   function M:Enable() ... end      -- build frames, listen; runs at login and on replace

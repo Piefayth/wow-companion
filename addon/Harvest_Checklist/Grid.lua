@@ -1,7 +1,7 @@
 -- The checklist's ground, with no game calls (property-tested: python -I tools/test_checklist.py).
 -- Each map is cut into square cells, counted row * cols + col from 0 at its top left. A
 -- point of the player's path sees each cell lying wholly within RADIUS of it; which creatures
--- stand in a cell nothing has seen whole is an open question (docs/research/data-harvest/plan.md 6.1).
+-- stand in a cell nothing has seen whole is an open question (player/research/data-harvest/plan.md 6.1).
 local G = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Grid = G

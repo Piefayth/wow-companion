@@ -31,9 +31,8 @@
 -- listed; gap: the seconds since it (0 when nothing was eligible). Which bands
 -- can prove anything depends on the gap (under 2 h long and very long, about 80%
 -- of listings; under 12 h very long alone, about 20%), so a rate scales each
--- pair's proven departures by stock/eligible, over the gaps that could prove any
--- (docs/research/market/signals.md, signal 1): an estimate, assuming the
--- eligible leave as the rest do.
+-- pair's proven departures by stock/eligible, over the gaps that could prove any:
+-- an estimate, assuming the eligible leave as the rest do.
 -- Evidence and Demand read the WINDOW before the house's newest scan, measured
 -- in time: an item's days covered are the time between neighbouring scans that
 -- both found it listed, so a quick rescan adds almost none, and its normal price

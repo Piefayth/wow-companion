@@ -30,7 +30,7 @@
                                           when each reaction changed
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
-chunk kept there. IDs only: the journal holds no names (docs/research/data-harvest/plan.md).
+chunk kept there. IDs only: the journal holds no names (player/research/data-harvest/plan.md).
 
 A creature's rate per kill is two steps (plan.md, 3.2), solo kills only:
 
@@ -251,7 +251,7 @@ def vendors(recs):
 def trainers(recs):
     """What each trainer teaches: {npc: {spell: row}}, a row's cost in copper, the level and
     skill rank it needs and its state (available, unavailable). Rows of services already
-    known ("used") are wrong in this game (docs/research/data-harvest/fields.md) and left out."""
+    known ("used") are wrong in this game (player/research/data-harvest/fields.md) and left out."""
     return {npc: {s: r for s, r in rows.items() if r["state"] != "used"}
             for npc, rows in lists(recs, "trainer", "spell").items()}
 

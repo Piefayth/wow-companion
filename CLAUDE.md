@@ -27,8 +27,13 @@ release ships is one rule, `packaging/shipped.ps1`** (package.ps1 copies by it);
 list is `docs/shipping.md`, written by `packaging/index.ps1` and never by hand (a test
 fails while it is stale). Of `docs/` and `tools/` only what the agents are pointed at
 or run (`$Docs`, `$Tools` there; a tool the agents' rules name, or one it imports, that
-is missing fails a test); never this file, `player/` (this player's own addons,
-integration notes and tools) or the Simple Controller suite.
+is missing fails a test); never this file or the Simple Controller suite.
+**This repository is public**: `main` is the latest development, pushed to origin, and a
+release is a tag on it (`git tag v<version>` and `git push origin v<version>`; the
+workflow, `.github/workflows/release.yml`, builds the tag and makes the GitHub release).
+Nothing private is ever tracked: it is the player's data, `player/` (a test,
+`data::tests::the_source_holds_none_of_the_players_data`, fails on a tracked path under
+it or a tracked file naming one of this PC's game accounts or characters).
 
 ## The player
 
@@ -38,7 +43,13 @@ player: a new preference goes in the profile, never here; what their own play
 taught (their characters, house, class, the cases behind a rule) goes in
 `player/findings.md`, a section per `agent/` topic file, and how their copies of
 other addons differ from stock in `player/integrations-notes.md`. Their own addons
-are in `player/addons/`, installed by hand. `player/` never ships. Product rules that hold
+are in `player/addons/`, installed by hand. `player/` never ships, and is not in this
+repository: it is **the player's data, a git repository of its own** (`src/data.rs`:
+profile, findings, notes, journals, paper funds, the agents' modules, the agents' evals
+in `player/evals/` (`tools/eval.py`: cases from the player's real requests, and their
+results) and the developers' research in `player/research/`), which the
+companion commits when an agent's run ends and the watcher every 5 minutes (tools run by
+hand); every path to it is `data::dir()` or `game.DATA` (a test holds it). Product rules that hold
 for everyone: never play for them (casting, targeting, moving, and the step that
 spends or sends are their press); addons are vetted and installed only after a
 yes; don't reinvent what Claude Code has. Everything works with a standard
@@ -324,7 +335,7 @@ extras a player may use, never required (the player, 2026-11-11).
     installed): `WowCompanion_Fonts` (live interface fonts, `Fonts/`),
     `WowCompanion_Buffs` (watched buffs per character, the glow).
   - `Harvest` (a working name), a standalone addon (needs nothing of ours, no window;
-    docs/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
+    player/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
     numbers only, in `HarvestDB` (chunks of plain lines). `Core.lua` (`Harvest`: `Read`, the one
     boundary where a hidden value is unknown and counted; `Parse`, a GUID's kind and ID),
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
@@ -399,7 +410,7 @@ the view's rim, never cut; answered things none),
     fields, gathering nodes and walking maps behind an interface of ours; without it, questions of what
     Harvest saw, nothing expected of a giver, and no cell groundless;
     the test holds every other file to it).
-- `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
+- `player/modules/`: the agent's modules, one `<Name>.lua` each, in the player's data. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
   (gitignored, reread at every /reload) and also runs it at once. The file is the only copy: deleting it removes the
   module at the next /reload (saved copies outlived their files, 2026-11-28).
@@ -453,7 +464,7 @@ Tests: `cargo test --workspace`.
   the copy that takes over, or the next start after a crash, follows it to its
   answer. Killing it still has wedged a Bluetooth headset's voice link.
 - `wow-companion doctor <AddOns>` checks the whole chain in seconds: game,
-  companion, watcher, auction data, restart, agent, slots, bells, heartbeat, mic. Run it first when
+  companion, watcher, auction data, the player's data (its last commit, files changed since), restart, agent, slots, bells, heartbeat, mic. Run it first when
   something seems broken.
 - Also: `install <AddOns>`, `tell <conversation> <text>` (a request from Dev, the developers' session; `note`, the same from the companion's own tools; `ponder`, a note whose run begins with the conversation's thinking time, which an agent runs on a question a turn cannot hold), `think <AddOns> <text> [keep]` (the agent's
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),

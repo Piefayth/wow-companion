@@ -25,7 +25,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 - **Steps** (SHIPS): chat lines, macros, button presses, bar placements, reloads, Lua, modules (`agent/rules.md`). The player always presses whatever casts, targets, moves, spends or sends.
 - **Agent Lua** (SHIPS): runs out of combat in a sandbox that refuses deleting items, sending chat, trading, gold and leaving groups (`Sandbox.lua`).
-- **Modules** (SHIPS): Lua files the agent writes into the release's `modules/`, which run at every load.
+- **Modules** (SHIPS): Lua files the agent writes into the release's `player/modules/`, which run at every load.
 - **Wheels and bars**: the agent fills them through Simple Controller (NOT SHIPPED; installed separately).
 - **Install other addons** (SHIPS): it vets an addon and installs it after you say yes; recorded in `addons.json`.
 - **Map pins** (SHIPS, `WowCompanion_Pins`): places the agent names, on the minimap and world map.

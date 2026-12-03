@@ -251,9 +251,9 @@ Three things the real client taught us that a Mac couldn't:
   and the agent says which page it picked and why. The export's
   "controller" section shows what is learned and how many presses lit a button,
   and the agent is told never to guess a `?`.
-- **Names are first and last.** The character is "Pietra Fayth", and
-  `UnitName("player")` returns only "Pietra": a whisper addressed by it came back
-  "No player named Pietra is currently playing". The API knows surnames
+- **Names are first and last.** The character is "First Last", and
+  `UnitName("player")` returns only "First": a whisper addressed by it came back
+  "No player named First is currently playing". The API knows surnames
   (`C_PlayerInfo.ShouldDisplaySurname`, `C_NameUtil.ReplaceSurnameSeparatorWithLinkSeparator`,
   so the full name carries its own separator). Which form a whisper accepts is not
   yet measured; until it is, nothing addresses a player by name.
@@ -778,7 +778,7 @@ rereads it with `C_AddOns.ResetAddOns()` and `GetAddOnEnableState`. A trial
 (commits 215ebf3, b7739c1, removed after) carried a 16-bit value on 32 bit addons of its
 own and echoed it from the PC, one value in flight at a time, beside the channel.
 
-- **The character is `UnitGUID("player")`.** A name ("Pietra", all Forever
+- **The character is `UnitGUID("player")`.** A name ("First", all Forever
   gives) matched no character and nothing was written.
 - **What the file holds changes**: before the trial it listed four addons; a
   write after a /reload listed every installed addon, and dropped two Blizzard

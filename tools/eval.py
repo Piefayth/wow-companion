@@ -1,11 +1,12 @@
 """The agents' evals: real requests run against a frozen copy of the game's data,
-each answer checked by code (docs/research/reports/Agent harness context engineering.md).
+each answer checked by code (player/research/reports/Agent harness context engineering.md).
 
     python -I tools/eval.py capture <fixture>       freeze the game's data now as <fixture>
     python -I tools/eval.py run [case ...] [--runs N] [--jobs N] [--at REV]
                                                     run the cases (all by default), N times each
 
-A case is evals/cases/<name>.json:
+A case is player/evals/cases/<name>.json (the player's data, game.DATA: cases are their real
+requests):
     {"request": "what the player said", "fixture": "<fixture>", "why": "the failure it is from",
      "checks": [{"say_has": "regex"}, {"say_lacks": "regex"}, {"lua_has": "regex"}, {"lua_lacks": "regex"},
                 {"tool_used": "regex"}, {"tool_unused": "regex"}, {"used_before_say": "regex"}]}
@@ -14,12 +15,14 @@ A case passes a run only if every check holds, and passes only if every run pass
 an agent right three times in four is wrong in a row of three more often than not.
 
 Each run is the production agent (`wow-companion think`, the same flags as play) in a copy of
-the repo at REV (default HEAD; `git worktree`, evals/ removed so no agent reads the checks), with
+the repo at REV (default HEAD; `git worktree`) with the player's data as it is now beside it, its
+evals/ left out so no agent reads the checks, and
 LOCALAPPDATA a folder of its own: the fixture's scan archive, no companion, so nothing reaches the
 game (strip asks fail at once, src/strip.rs). Edits an agent makes land in that copy and go with it.
 A fixture lives in %LOCALAPPDATA%\\wow-companion\\evals\\fixtures\\<name>: the client's WTF and
 Logs and AddOns copied, the scans and the game-data cache hard-linked.
-Results go to evals/results/<when>-<rev>.json, committed: each later change is read against them.
+Results go to player/evals/results/<when>-<rev>.json, committed with the player's data: each later
+change is read against them.
 """
 import concurrent.futures
 import json
@@ -35,8 +38,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CASES = os.path.join(REPO, "evals", "cases")
-RESULTS = os.path.join(REPO, "evals", "results")
+CASES = os.path.join(game.DATA, "evals", "cases")
+RESULTS = os.path.join(game.DATA, "evals", "results")
 HOME = os.path.join(os.environ["LOCALAPPDATA"], "wow-companion")
 FIXTURES = os.path.join(HOME, "evals", "fixtures")
 EXE = os.path.join(REPO, "target", "debug", "wow-companion.exe")
@@ -72,7 +75,7 @@ def worktree(rev):
     root = tempfile.mkdtemp(prefix="wc-eval-")
     tree = os.path.join(root, "repo")
     subprocess.run(["git", "-C", REPO, "worktree", "add", "--detach", tree, rev], check=True, capture_output=True)
-    shutil.rmtree(os.path.join(tree, "evals"), ignore_errors=True)
+    shutil.copytree(game.DATA, os.path.join(tree, os.path.relpath(game.DATA, REPO)), ignore=shutil.ignore_patterns(".git", "evals"))
     return root, tree
 
 
