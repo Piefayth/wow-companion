@@ -5,7 +5,9 @@
 -- questions, open or answered, and nothing else. What may stand there comes from a database
 -- of spawns when one is installed (Sources.lua: where creatures and objects stand, their roles
 -- and quests) and from what Harvest saw; the answers come from Harvest's records alone, folded
--- in one at a time (T.Add). With no database the questions are those of what Harvest saw. The
+-- in one at a time (T.Add). A giver's questions follow the character's quest state as Harvest
+-- recorded it (T.State, T.Possible: docs/proposals/checklist-quest-states.md 5). With no
+-- database the questions are those of what Harvest saw, and nothing is expected. The
 -- ground's own questions (which creatures stand here, what stands on its other levels) are
 -- Questions.lua's and join these there.
 local T = {}
@@ -35,7 +37,10 @@ function T.Facts()
 		friendly = {}, -- npc -> true: sighted friendly to the player
 		opened = {},   -- npc -> time: a window of it first opened (gossip, merchant, trainer, quest) or a quest handed in to it
 		quest = {},    -- npc -> true: a quest window of it opened, a quest handed in to it, or a window of it listed quests
-		offers = {},   -- npc -> { n, time }: the last window listing its quests (gossip or greeting) with none hidden, n quests
+		lists = {},    -- npc -> { { time, character, whole, rows = { [quest] = "offer" | "active" | "ready" } }, ... }:
+		               -- every window of it showing quests, whole when a gossip or greeting list hid none
+		handins = {},  -- npc -> { [quest] = time }: its reward window of the quest first opened
+		chars = {},    -- character -> its state as recorded: see Character below
 		vendor = {},   -- npc -> { whole, n, time }: the last list read with nothing left out (n rows), else { whole = false }
 		trainer = {},  -- npc -> the same, whole when available and unavailable were shown and nothing hidden
 		kills = {},    -- k -> { npc, solo }
@@ -73,15 +78,81 @@ local function list(t, id, whole, n, time)
 	return true
 end
 
+-- A character's state as Harvest recorded it (f.chars[character]), each part a history the
+-- state at any time is read from (T.State), whatever order the records arrive in (the journal
+-- is read after the live records begin):
+--   base     the time of its first set of quests turned in (Harvest's "done" line marked
+--            base): before it, which quests it had turned in is unknown
+--   turned   quest -> { { time, in }, ... }: entering (in) and leaving its set of quests turned in
+--   levels, logs, profs   { { time, value }, ... }: its level; its quest log, { [quest] = "held" |
+--            "ready" | "failed" }; its professions, { [skill line] = rank }
+--   class, race, side     its class and race IDs and "A" or "H", from its session headers
+local function character(f, id)
+	if not id then return nil end
+	local ch = f.chars[id]
+	if not ch then
+		ch = { turned = {}, levels = {}, logs = {}, profs = {} }
+		f.chars[id] = ch
+	end
+	return ch
+end
+local SIDE = { Alliance = "A", Horde = "H" }
+-- a list of IDs as Harvest writes it, "id,id"
+local function each(v, fn)
+	for id in (v or ""):gmatch("%d+") do fn(tonumber(id)) end
+end
+local function turned(ch, quest, time, now)
+	local l = ch.turned[quest] or {}
+	ch.turned[quest] = l
+	l[#l + 1] = { time = time, ["in"] = now }
+end
+
 -- Fold one of Harvest's records (Model.lua's shape, as Harvest.On hands it over or
 -- Records.lua reads it back) into facts f: cellOf(map, x, y) is the cell holding a point (nil
 -- off a gridded map), time the server's when it was written, reach the yards the nameplates
--- reached in its session (its header's nameplateMaxDistance). True when anything the rules
--- read changed.
-function T.Add(f, rec, cellOf, time, reach)
+-- reached in its session (its header's nameplateMaxDistance), who the character its session
+-- header names. True when anything the rules read changed.
+function T.Add(f, rec, cellOf, time, reach, who)
 	local kind = rec.kind
 	local function cell(x, y) return rec.map and x and cellOf(rec.map, x, y) end
-	if kind == "unit" then
+	if kind == "session" then
+		local ch = character(f, rec.character or who)
+		if not (ch and time) then return false end
+		ch.class, ch.race, ch.side = tonumber(rec.class) or ch.class, tonumber(rec.race) or ch.race, SIDE[rec.faction] or ch.side
+		if tonumber(rec.level) then ch.levels[#ch.levels + 1] = { time = time, value = tonumber(rec.level) } end
+		local prof = {}
+		if type(rec.prof) == "table" then
+			for line, rank in pairs(rec.prof) do prof[tonumber(line)] = tonumber(rank) end
+		else
+			for line, rank in tostring(rec.prof or ""):gmatch("(%d+):(%d+)") do prof[tonumber(line)] = tonumber(rank) end
+		end
+		ch.profs[#ch.profs + 1] = { time = time, value = prof }
+		return true
+	elseif kind == "done" or kind == "level" or kind == "log" then
+		local ch = character(f, who)
+		if not (ch and time) then return false end
+		if kind == "level" then
+			if not rec.level then return false end
+			ch.levels[#ch.levels + 1] = { time = time, value = rec.level }
+		elseif kind == "log" then
+			local log = {}
+			for _, row in ipairs(rec.rows or {}) do
+				if row.quest then log[row.quest] = row.state end
+			end
+			ch.logs[#ch.logs + 1] = { time = time, value = log }
+		else
+			local changed = false
+			if rec.base and not (ch.base and ch.base <= time) then ch.base, changed = time, true end
+			local function mark(q, now)
+				turned(ch, q, time, now)
+				changed = true
+			end
+			each(rec.add, function(q) mark(q, true) end)
+			each(rec.drop, function(q) mark(q, false) end)
+			return changed
+		end
+		return true
+	elseif kind == "unit" then
 		local a = mark(f.seen, rec.npc, rec.map, cell(rec.x, rec.y))
 		local b = (rec.reaction or 0) >= FRIENDLY and set(f.friendly, rec.npc, true)
 		local c = false
@@ -105,20 +176,28 @@ function T.Add(f, rec, cellOf, time, reach)
 		return a or b or c
 	elseif kind == "offer" then
 		if rec.src ~= "npc" then return false end
-		local a = not f.opened[rec.id] and set(f.opened, rec.id, time)
-		local b = #(rec.rows or {}) > 0 and set(f.quest, rec.id, true)
-		local c = false
-		if rec.window ~= "detail" and rec.hid == nil then
-			local n, was = #(rec.rows or {}), f.offers[rec.id]
-			if not (was and was.n == n and was.time == time) then
-				f.offers[rec.id], c = { n = n, time = time }, true
+		if not f.opened[rec.id] then f.opened[rec.id] = time end
+		local rows = {}
+		for _, row in ipairs(rec.rows or {}) do
+			if row.quest then
+				rows[row.quest] = row.state
+				f.quest[rec.id] = true
 			end
 		end
-		return a or b or c
+		local l = f.lists[rec.id] or {}
+		f.lists[rec.id] = l
+		l[#l + 1] = { time = time, character = who, whole = rec.window ~= "detail" and rec.hid == nil, rows = rows }
+		return true
 	elseif kind == "handin" then
 		if rec.src ~= "npc" then return false end
 		local a = not f.opened[rec.id] and set(f.opened, rec.id, time)
-		return set(f.quest, rec.id, true) or a
+		local c = false
+		local h = f.handins[rec.id] or {}
+		if rec.quest and time and not (h[rec.quest] and h[rec.quest] <= time) then
+			f.handins[rec.id] = h
+			h[rec.quest], c = time, true
+		end
+		return set(f.quest, rec.id, true) or a or c
 	elseif kind == "loot" then
 		if rec.src ~= "object" then return false end
 		local a = mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y), time)
@@ -148,14 +227,109 @@ function T.Resolved(f)
 	return out
 end
 
+-- the value of a history ({ { time, value }, ... }) at time t: the latest at or before it, the
+-- last folded of equal times; nil when none is
+local function at(l, t)
+	local best
+	for _, e in ipairs(l) do
+		if e.time <= t and (not best or e.time >= best.time) then best = e end
+	end
+	return best and best.value, best and best.time
+end
+
+-- A character's state at time t, as Harvest recorded it: nil when it is unknown (no set of
+-- quests turned in recorded by then: T4's "unknown", which counts for and against nothing);
+-- else { past = fn(quest) (in its set of quests turned in), since = fn(quest) (the time it
+-- last entered that set), log, level, class, race, side, prof, time = t }.
+function T.State(ch, t)
+	if not (ch and ch.base and t and ch.base <= t) then return nil end
+	local level = at(ch.levels, t)
+	if not level then return nil end
+	local function last(quest)
+		local best
+		for _, e in ipairs(ch.turned[quest] or {}) do
+			if e.time <= t and (not best or e.time >= best.time) then best = e end
+		end
+		return best
+	end
+	return {
+		past = function(quest)
+			local e = last(quest)
+			return e ~= nil and e["in"]
+		end,
+		since = function(quest)
+			local e = last(quest)
+			return e and e["in"] and e.time or nil
+		end,
+		log = at(ch.logs, t) or {}, level = level, class = ch.class, race = ch.race, side = ch.side,
+		prof = at(ch.profs, t) or {}, time = t,
+	}
+end
+
+-- the time a character's level first reached n, at or before t (nil: not by then)
+local function reached(ch, n, t)
+	local first
+	for _, e in ipairs(ch.levels) do
+		if e.time <= t and e.value >= n and (not first or e.time < first) then first = e.time end
+	end
+	return first
+end
+
+-- The availability rule: what quest c (S.Quest's conditions; nil when the database lacks it:
+-- no condition known) is for a character in state s (T.State's). One of
+--   "closed"  never for this character: another side, race or class, or a quest whose taking
+--             closes it is held or turned in
+--   "held", "ready"   in its log ("failed" counts as held)
+--   "past"    turned in, and not repeatable by the database's word
+--   "before"  a condition it names is not met yet: its level, every quest of all, one of any,
+--             its parent in the log, a profession's rank
+--   "open"    none of those: possible, as far as the database's conditions go
+-- and the conditions that decided it: { { what = "side" | "race" | "class" | "closedBy" |
+-- "level" | "all" | "any" | "parent" | "skill", quest | quests | level | skill, rank }, ... }.
+-- A standing the database names is never a condition here (its rewards', by its word: D8).
+function T.Possible(c, s, quest)
+	c = c or {}
+	local why = {}
+	if c.side and s.side and c.side ~= s.side then why[#why + 1] = { what = "side" } end
+	if c.races and s.race and not c.races[s.race] then why[#why + 1] = { what = "race" } end
+	if c.classes and s.class and not c.classes[s.class] then why[#why + 1] = { what = "class" } end
+	for _, q in ipairs(c.closedBy or {}) do
+		if s.past(q) or s.log[q] then why[#why + 1] = { what = "closedBy", quest = q } end
+	end
+	if #why > 0 then return "closed", why end
+	local logged = s.log[quest]
+	if logged then return logged == "ready" and "ready" or "held", why end
+	if s.past(quest) and not c.repeatable then return "past", why end
+	if c.min and s.level < c.min then why[#why + 1] = { what = "level", level = c.min } end
+	for _, q in ipairs(c.all or {}) do
+		if not s.past(q) then why[#why + 1] = { what = "all", quest = q } end
+	end
+	if c.any then
+		local one = false
+		for _, q in ipairs(c.any) do one = one or s.past(q) end
+		if not one then why[#why + 1] = { what = "any", quests = c.any } end
+	end
+	if c.parent and not s.log[c.parent] then why[#why + 1] = { what = "parent", quest = c.parent } end
+	if c.skill and not ((s.prof[c.skill] or 0) >= (c.rank or 1)) then why[#why + 1] = { what = "skill", skill = c.skill, rank = c.rank } end
+	if #why > 0 then return "before", why end
+	return "open", why
+end
+
 -- The order a cell's questions are listed in: open ones first, then by kind, then by ID
-T.ORDER = { ground = 1, levels = 2, here = 3, sells = 4, teaches = 5, offers = 6, window = 7, object = 8, node = 9, drops = 10 }
+T.ORDER = { ground = 1, levels = 2, here = 3, sells = 4, teaches = 5, offers = 6, now = 7, handin = 8, quest = 9,
+	window = 10, object = 11, node = 12, drops = 13 }
 function T.Before(a, b)
 	if (a.open == true) ~= (b.open == true) then return a.open == true end
 	if a.kind ~= b.kind then return T.ORDER[a.kind] < T.ORDER[b.kind] end
 	local x, y = a.npc or a.object or 0, b.npc or b.object or 0
 	if x ~= y then return x < y end
 	return a.key < b.key
+end
+
+local function count(t)
+	local n = 0
+	for _ in pairs(t) do n = n + 1 end
+	return n
 end
 
 local function cellsOf(t, id, map)
@@ -165,28 +339,34 @@ end
 -- Every question of map's cells but the ground's own: { [cell] = { question, ... } }, each
 -- list in T.Before's order. m: the map's size in yards, { w, h }; spawns: the database's on
 -- this map, { kind = "npc" | "object", id, cell, x, y (yards east and south of its top left) }
--- each (empty without one); known: its facts by ID, { npc = fn(id), object = fn(id) }
--- (Sources.lua), nil for an ID it lacks or without one:
+-- each (empty without one); known: its facts by ID, { npc = fn(id), object = fn(id), quest =
+-- fn(id), starts = fn(npc), ends = fn(npc), title = fn(quest) } (Sources.lua; quest, starts and
+-- ends nil without a database), nil for an ID it lacks or without one:
 --   npc(id) = { vendor, trainer, class (a class trainer's), quest (gives or takes one),
 --                service (any other role), faction (its side: "A", "H", "AH" for both; nil for neither), after (the
 --                quest after which it sells) }
 --   object(id) = { treasure, loot, quest (starts, takes or is an objective of one), mailbox,
 --                  gather (a gathering node's skill line: 182 Herbalism, 186 Mining, 356 Fishing) }
+--   quest(id) = Sources.lua's S.Quest; starts(npc), ends(npc) = { quest, ... }; title(quest) = its
+--                title when the game has it
 -- who: the character (T4: what it cannot open is not asked of it): { faction = "A" | "H",
--- class = "DRUID", flagged = fn(quest) (the quest completed) }.
+-- class = "DRUID", flagged = fn(quest) (the quest completed), character (its ID, f.chars'),
+-- now (the server's time) }.
 -- A question: { kind (T.ORDER's), key (the same question in every cell it is listed in has the
 -- same key), npc | object, source ("database": asked because the database places it here;
 -- "harvest": because Harvest saw it here), placed ("spawn", "opened": a window of it opened
 -- here, "seen": sighted or killed from here), ask (the question, in words), why (where it comes
 -- from), open (true while no record answers it), how (open: the record that would), answer
 -- and when (answered: what the record said, and the server's time it was written, when known),
--- have and want (drops: resolved corpses), gather (node: its skill line) }.
+-- have and want (drops: resolved corpses), gather (node: its skill line), visits (offers: the
+-- giver's lists read, see giver below) }.
 function T.Map(f, map, m, spawns, known, who)
 	local out = {}
 	local none = function() return nil end
 	local npcOf = known and known.npc or none
 	local objectOf = known and known.object or none
 	local resolved = T.Resolved(f)
+	local giver, names
 	-- a point of Harvest's is the player's place rounded to a thousandth: up to this far off
 	local slack = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local function add(cell, q)
@@ -230,6 +410,229 @@ function T.Map(f, map, m, spawns, known, who)
 		return q
 	end
 
+	-- A quest giver's (and taker's) quests, by the character's state (T.State) at each list of
+	-- it read and now (docs/proposals/checklist-quest-states.md 5): what the database says it
+	-- gives and takes (known.quest, .starts, .ends; none without a database) against what its
+	-- windows showed. Its questions, the same in every cell it stands in:
+	--   now     what it offers now: some quest it gives is possible for this character now
+	--           (T.Possible's "open"), was never seen offered by it, and no list of it was read
+	--           while that quest was possible for whoever read it. Asked once it has been read at
+	--           all (before, its "offers" question asks). Answered by a list read while each was
+	--           possible, whatever it showed
+	--   handin  its reward window of a quest ready in the log now, when the database says it
+	--           takes the quest or its list showed it in the log; answered by that window
+	--           (Harvest's handin), the quest shown ready in its list, or a whole list read while
+	--           it was ready
+	--   quest   facts only: the database and its lists disagree (in a list read while possible by
+	--           the database, it was not; it was offered while the database had it otherwise, or
+	--           the database does not know it, or names other givers)
+	-- and every list read (visits: when, mine (this character's), listed, and what was possible
+	-- for the character then by the database, its level and how many quests it had turned in;
+	-- nil while its quests were not on record).
+	local questOf = known and known.quest
+	local startsOf = known and known.starts or none
+	local endsOf = known and known.ends or none
+	local titleOf = known and known.title or none
+	local now = T.State(f.chars[who.character], who.now)
+	local function name(q)
+		local c = questOf and questOf(q)
+		return (c and c.title) or titleOf(q) or ("quest " .. q)
+	end
+	names = function(list)
+		local out = {}
+		for i, q in ipairs(list) do out[i] = name(q) end
+		return table.concat(out, ", ")
+	end
+	local function words(w)
+		if w.what == "level" then return ("level %d"):format(w.level) end
+		if w.what == "all" then return "after " .. name(w.quest) end
+		if w.what == "any" then return "after one of " .. names(w.quests) end
+		if w.what == "parent" then return ("with %s in the log"):format(name(w.quest)) end
+		if w.what == "skill" then return ("skill line %d at %d"):format(w.skill, w.rank or 1) end
+		if w.what == "closedBy" then return "closed by taking " .. name(w.quest) end
+		return ("another %s's"):format(w.what)
+	end
+	local states = {}
+	local function stateOf(l)
+		if states[l] == nil then states[l] = T.State(f.chars[l.character], l.time) or false end
+		return states[l] or nil
+	end
+	local function turnedAt(l, s)
+		local n = 0
+		for q in pairs(f.chars[l.character].turned) do
+			if s.past(q) then n = n + 1 end
+		end
+		return n
+	end
+	local givers = {}
+	giver = function(id)
+		if givers[id] then return givers[id] end
+		local lists = f.lists[id] or {}
+		local whole = {}
+		for _, l in ipairs(lists) do
+			if l.whole then whole[#whole + 1] = l end
+		end
+		table.sort(whole, function(a, b) return a.time < b.time end)
+		local starts = questOf and startsOf(id) or {}
+		local gives, shown = {}, {}
+		for _, q in ipairs(starts) do gives[q] = true end
+		for _, l in ipairs(lists) do
+			for q, state in pairs(l.rows) do
+				if state == "offer" then shown[q] = true end
+			end
+		end
+		local g = { whole = whole, visits = {}, possible = {}, questions = {} }
+		-- quest -> { absent, reads, when, odd = { [words] = true } }; quest -> the latest read covering it
+		local facts, cover = {}, {}
+		local function fact(q)
+			facts[q] = facts[q] or { absent = 0, reads = 0, when = 0, odd = {} }
+			return facts[q]
+		end
+		for _, l in ipairs(whole) do
+			local s = stateOf(l)
+			local listed, possible, qs = {}, {}, {}
+			for q in pairs(l.rows) do qs[#qs + 1] = q end
+			table.sort(qs)
+			for _, q in ipairs(qs) do
+				listed[#listed + 1] = name(q) .. (l.rows[q] ~= "offer" and (" (%s)"):format(l.rows[q]) or "")
+			end
+			if s then
+				for _, q in ipairs(starts) do
+					if T.Possible(questOf(q), s, q) == "open" then
+						possible[#possible + 1] = q
+						cover[q] = l.time
+						local x = fact(q)
+						x.reads = x.reads + 1
+						if not l.rows[q] then x.absent, x.when = x.absent + 1, math.max(x.when, l.time) end
+					end
+				end
+			end
+			g.visits[#g.visits + 1] = { when = l.time, mine = l.character == who.character, listed = table.concat(listed, ", "),
+				possible = s and questOf and names(possible) or nil, level = s and s.level or nil, turned = s and turnedAt(l, s) or nil }
+		end
+		if questOf then
+			for _, l in ipairs(lists) do
+				for q, state in pairs(l.rows) do
+					local odd
+					if state == "offer" then
+						local c, s = questOf(q), stateOf(l)
+						if not c then
+							odd = "though the database does not know it"
+						elseif not gives[q] then
+							odd = "though the database names other givers"
+						elseif s then
+							local st, why = T.Possible(c, s, q)
+							if st == "past" then
+								odd = "after it was turned in, though the database does not call it repeatable"
+							elseif st == "held" or st == "ready" then
+								odd = "while it was in the log"
+							elseif st ~= "open" then
+								local w = {}
+								for i, x in ipairs(why) do w[i] = words(x) end
+								odd = "though the database says " .. table.concat(w, ", ")
+							end
+						end
+					end
+					if odd then
+						local x = fact(q)
+						x.odd[odd] = true
+						x.when = math.max(x.when, l.time)
+					end
+				end
+			end
+		end
+		for q, x in pairs(facts) do
+			local parts = {}
+			if x.absent > 0 then
+				parts[1] = ("not in its list on %d of %d reads while possible by the database"):format(x.absent, x.reads)
+			end
+			local odd = {}
+			for w in pairs(x.odd) do odd[#odd + 1] = w end
+			table.sort(odd)
+			for _, w in ipairs(odd) do parts[#parts + 1] = "offered " .. w end
+			if #parts > 0 then
+				g.questions[#g.questions + 1] = { kind = "quest", key = ("quest:%d:%d"):format(id, q), ask = "whether it offers " .. name(q),
+					why = "what the database says against what its window showed; each is kept, neither called wrong",
+					answer = table.concat(parts, "; "), when = x.when }
+			end
+		end
+		if now then
+			local uncovered, latest = {}, nil
+			for _, q in ipairs(starts) do
+				if not shown[q] and T.Possible(questOf(q), now, q) == "open" then
+					g.possible[#g.possible + 1] = q
+					if cover[q] then latest = math.max(latest or 0, cover[q]) else uncovered[#uncovered + 1] = q end
+				end
+			end
+			local last = whole[#whole]
+			if last and #g.possible > 0 then
+				local q = { kind = "now", key = "now:" .. id }
+				if #uncovered > 0 then
+					local ch, phrases, said = f.chars[who.character], {}, {}
+					local function say(p)
+						if not said[p] then said[p], phrases[#phrases + 1] = true, p end
+					end
+					for _, u in ipairs(uncovered) do
+						local c = questOf(u) or {}
+						for _, p in ipairs(c.all or {}) do
+							local t = now.since(p)
+							if t and t > last.time then say("turned in " .. name(p)) end
+						end
+						local first
+						for _, p in ipairs(c.any or {}) do
+							local t = now.since(p)
+							if t and (not first or t < first.t) then first = { t = t, q = p } end
+						end
+						if first and first.t > last.time then say("turned in " .. name(first.q)) end
+						local t = c.min and reached(ch, c.min, who.now)
+						if t and t > last.time then say(("reached level %d"):format(c.min)) end
+					end
+					q.ask = #phrases > 0 and ("what it offers now that you have %s"):format(table.concat(phrases, " and ")) or "what it offers now"
+					q.why = "possible for you now by the database, never seen in its list, and no list of it read while possible: " .. names(uncovered)
+					q.open, q.how = true, "its quest list read (gossip or greeting), every quest's ID: whatever it shows"
+				else
+					q.ask, q.why = "what it offers now", "possible for you now by the database: " .. names(g.possible)
+					q.answer, q.when = "its list read while each was possible", latest
+				end
+				g.questions[#g.questions + 1] = q
+			end
+			local takes = {}
+			for _, q in ipairs(questOf and endsOf(id) or {}) do takes[q] = "the database says it takes it" end
+			for _, l in ipairs(lists) do
+				for q, state in pairs(l.rows) do
+					if state ~= "offer" then takes[q] = takes[q] or "its list showed it in the log" end
+				end
+			end
+			for q, from in pairs(takes) do
+				if now.log[q] == "ready" then
+					local h = { kind = "handin", key = ("handin:%d:%d"):format(id, q), ask = ("what its hand-in window of %s shows"):format(name(q)),
+						why = ("%s is ready in your log; %s"):format(name(q), from) }
+					local window = f.handins[id] and f.handins[id][q]
+					local ready, read
+					for _, l in ipairs(lists) do
+						if l.rows[q] == "ready" and not (ready and ready.time >= l.time) then ready = l end
+						local s = l.whole and stateOf(l)
+						if s and s.log[q] == "ready" and not (read and read.time >= l.time) then read = l end
+					end
+					if window then
+						h.answer, h.when = "its reward window opened", window
+					elseif ready then
+						h.answer, h.when = "shown ready in its list", ready.time
+					elseif read then
+						h.answer = read.rows[q] and ("its list read while it was ready in the log showed it %s"):format(read.rows[q])
+							or "not in its list read while it was ready in the log"
+						h.when = read.time
+					else
+						h.open, h.how = true, ("speaking to it with %s ready: its reward window shows, nothing chosen"):format(name(q))
+					end
+					g.questions[#g.questions + 1] = h
+				end
+			end
+		end
+		givers[id] = g
+		return g
+	end
+
 	local function npc(cell, id, source, placed, points)
 		local info = npcOf(id)
 		local function ask(q)
@@ -253,15 +656,22 @@ function T.Map(f, map, m, spawns, known, who)
 				how = "its trainer window open with the available and unavailable services shown" }, f.trainer[id], "lists %d services"))
 		end
 		if quest then
-			local o = f.offers[id]
+			local g = giver(id)
 			local q = { kind = "offers", key = "offers:" .. id, ask = "which quests it offers",
-				why = f.quest[id] and "it gives or takes quests" or "listed as giving or taking quests" }
+				why = f.quest[id] and "it gives or takes quests" or "listed as giving or taking quests", visits = g.visits }
+			local o = g.whole[#g.whole]
 			if o then
-				q.answer, q.when = ("listed %d quests"):format(o.n), o.time
+				q.answer, q.when = ("listed %d quests"):format(count(o.rows)), o.time
 			else
 				q.open, q.how = true, "its window listing its quests (gossip or greeting), every quest's ID read"
+				if #g.possible > 0 then q.why = q.why .. "; possible for you now by the database: " .. names(g.possible) end
 			end
 			ask(q)
+			for _, x in ipairs(g.questions) do
+				local copy = {}
+				for k, v in pairs(x) do copy[k] = v end
+				ask(copy)
+			end
 		end
 		if not (vendor or trainer or quest) and not info and f.friendly[id] then
 			local q = { kind = "window", key = "window:" .. id, ask = "whether it has a window",

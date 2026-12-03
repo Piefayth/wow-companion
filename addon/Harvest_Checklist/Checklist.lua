@@ -30,13 +30,14 @@ local function tell()
 end
 C.Changed = tell
 
--- fn(rec, time, reach) for every record of Harvest's: the journal's as it is read, then each
--- live one as Harvest writes it (time the server's then, reach the yards its session's
--- nameplates reached); a record reaches each taker once
+-- fn(rec, time, reach, character) for every record of Harvest's: the journal's as it is read,
+-- then each live one as Harvest writes it (time the server's then, reach the yards its
+-- session's nameplates reached, character the ID its session header names, nil when none); a
+-- record reaches each taker once
 local takers = {}
 function C.OnRecord(fn) takers[#takers + 1] = fn end
-local function take(rec, time, reach)
-	for _, fn in ipairs(takers) do fn(rec, time, reach) end
+local function take(rec, time, reach, character)
+	for _, fn in ipairs(takers) do fn(rec, time, reach, character) end
 end
 
 -- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
@@ -103,7 +104,7 @@ Harvest.On(function(rec)
 	elseif rec.kind == "at" and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime()) then
 		tell()
 	end
-	take(rec, GetServerTime(), plates.reach)
+	take(rec, GetServerTime(), plates.reach, HarvestCharacterDB and HarvestCharacterDB.id)
 end)
 
 -- The journal read once, when first asked (the Explore tab's first show), 4 ms a frame,
@@ -122,20 +123,20 @@ function C.Read()
 	end
 	table.sort(queue, function(a, b) return a > b end)
 	reading = CreateFrame("Frame")
-	local read, chunk -- the chunk being read, and its session's nameplate settings
+	local read, chunk, whose -- the chunk being read, its session's nameplate settings and character
 	local function each(rec, time)
 		if rec.kind == "session" then
-			chunk = G.Plates(rec)
+			chunk, whose = G.Plates(rec), rec.character
 		elseif rec.kind == "at" and rec.x and walking(rec.as) then
 			see(rec.map, rec.x, rec.y, chunk or G.Plates(), time)
 		end
-		take(rec, time, (chunk or G.Plates()).reach)
+		take(rec, time, (chunk or G.Plates()).reach, whose)
 	end
 	reading:SetScript("OnUpdate", function(self)
 		local start = debugprofilestop()
 		local function spent() return debugprofilestop() - start >= BUDGET end
 		while (read or #queue > 0) and not spent() do
-			if not read then read, chunk = C.Records.Reader(HarvestDB.chunks[table.remove(queue)]), nil end
+			if not read then read, chunk, whose = C.Records.Reader(HarvestDB.chunks[table.remove(queue)]), nil, nil end
 			if read(each, spent) then read = nil end
 		end
 		if read or #queue > 0 then return end

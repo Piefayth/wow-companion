@@ -374,11 +374,16 @@ extras a player may use, never required (the player, 2026-11-11).
     lines read back as the records `Harvest.On` hands over: one path for both, `C.OnRecord`),
     `QuestionRules.lua` (pure: what a record could still fill in about what stands in a cell; a cell is never
     complete (the player, 2026-12-02): a question is open until Harvest records an answer, then kept as a
-    fact with what it said and when; nothing ranked or weighed) and `Questions.lua` (the ground's own
+    fact with what it said and when; nothing ranked or weighed; a quest giver's by the character's quest
+    state as Harvest recorded it, `T.State`, and our own availability rule over the database's
+    conditions, `T.Possible`: what it offers now, a quest possible now that no list of it was read while
+    possible; the hand-in window of a quest ready now; where the database and its lists disagree, as
+    answered facts; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
     questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
     cell)`, `C.OpenCells(map)`, `C.QuestionCounts(map)`), `Window.lua`.
-    **Every read of another addon is `Sources.lua`'s** (Polestar's database, gathering nodes and walking maps
-    behind an interface of ours; without it, questions of what Harvest saw and no cell groundless;
+    **Every read of another addon is `Sources.lua`'s** (Polestar's database, its quests' conditions as plain
+    fields, gathering nodes and walking maps behind an interface of ours; without it, questions of what
+    Harvest saw, nothing expected of a giver, and no cell groundless;
     the test holds every other file to it).
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`

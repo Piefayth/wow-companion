@@ -236,16 +236,19 @@ def main():
     lua.execute("issecretvalue = nil Polestar = nil Polestar_NavEngine = nil")
     S = lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
     check(S.State() == "absent" and len(S.Spawns(1, 100, 100)) == 0 and S.Npc(1) is None and S.Object(1) is None
-          and not S.HasGround() and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None,
+          and not S.HasGround() and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None
+          and S.Quest(1) is None and S.Starts(1) is None and S.Ends(1) is None,
           "Sources answers without Polestar")
     # 10: Polestar is named only by the adapter, and no text of the addon calls anything
     # complete, done or finished
+    kinds = set(M.FIELDS.keys())
     for path in glob.glob(os.path.join(ADDON, "*.lua")) + glob.glob(os.path.join(ADDON, "*.toc")):
         name = os.path.basename(path)
         text = open(path, encoding="utf-8").read()
         if name != "Sources.lua":
             check("Polestar" not in text, "%s names Polestar" % name)
-        words = text if name.endswith(".toc") else " ".join(literals(text))
+        # a literal that is exactly one of Harvest's record kinds names the record ("done"), not a state
+        words = text if name.endswith(".toc") else " ".join(w for w in literals(text) if w[1:-1] not in kinds)
         for m in FINISHED.finditer(words):
             check(False, "%s says %r" % (name, m.group(0)))
     for p in problems:
@@ -272,10 +275,51 @@ DUMP = """function(v)
 end"""
 
 
-def record(rnd, mp, npc, obj):
+def random_quest(rnd, q, quests):
+    """A quest's conditions as Sources.lua gives them (S.Quest), at random."""
+    others = [p for p in quests if p != q]
+    c = {"title": "Q%d" % q if rnd.random() < 0.7 else None, "level": rnd.randint(1, 12)}
+    if rnd.random() < 0.5:
+        c["min"] = rnd.randint(1, 12)
+    if rnd.random() < 0.2:
+        c["side"] = rnd.choice(["A", "H"])
+    if rnd.random() < 0.15:
+        c["races"] = {r: True for r in rnd.sample([1, 2, 95], rnd.randint(1, 2))}
+    if rnd.random() < 0.15:
+        c["classes"] = {r: True for r in rnd.sample([1, 11], 1)}
+    for key, p in (("all", 0.4), ("any", 0.2), ("closedBy", 0.15)):
+        if rnd.random() < p:
+            c[key] = rnd.sample(others, rnd.randint(1, 2))
+    if rnd.random() < 0.1:
+        c["parent"] = rnd.choice(others)
+    if rnd.random() < 0.1:
+        c["skill"], c["rank"] = 182, rnd.choice([None, 1, 2, 3])
+    if rnd.random() < 0.2:
+        c["repeatable"] = True
+    if rnd.random() < 0.1:
+        c["standing"] = {"faction": 72, "standing": 5}
+    return {k: v for k, v in c.items() if v is not None}
+
+
+def ids(rnd, quests, most):
+    """Some distinct quests, as Harvest writes a list of them ("id,id"; None for none)."""
+    pick = sorted(rnd.sample(quests, rnd.randint(0, most)))
+    return ",".join(map(str, pick)) if pick else None
+
+
+def record(rnd, mp, npc, obj, quests=range(1, 10)):
     """A random record of a kind the tasks read, as Harvest makes it (Model.lua's FIELDS)."""
+    quests = list(quests)
     x, y = rnd.randint(0, 1000), rnd.randint(0, 1000)
-    kind = rnd.choice(["unit", "unit", "dialog", "dialog", "vendor", "trainer", "handin", "offer", "loot", "vignette", "kill", "corpse", "at"])
+    kind = rnd.choice(["unit", "unit", "dialog", "dialog", "vendor", "trainer", "handin", "offer", "offer", "loot", "vignette",
+                       "kill", "corpse", "at", "done", "done", "log", "level"])
+    if kind == "done":
+        return {"kind": kind, "base": rnd.random() < 0.4, "add": ids(rnd, quests, 4), "drop": ids(rnd, quests, 1) if rnd.random() < 0.2 else None}
+    if kind == "log":
+        return {"kind": kind, "rows": [{"quest": q, "state": rnd.choice(["held", "ready", "ready", "failed"])}
+                                       for q in sorted(rnd.sample(quests, rnd.randint(0, 3)))]}
+    if kind == "level":
+        return {"kind": kind, "level": rnd.randint(1, 12)}
     if kind == "unit":
         return {"kind": kind, "via": rnd.choice(["plate", "soft"]), "npc": npc, "level": 10, "class": "normal",
                 "reaction": rnd.randint(1, 8), "map": mp, "x": x, "y": y, "dead": rnd.choice([True, False])}
@@ -292,12 +336,13 @@ def record(rnd, mp, npc, obj):
                 "rows": [{"spell": rnd.randint(1, 99), "cost": 10, "level": 5, "state": "available"}]}
     if kind == "handin":
         src = rnd.choice(["npc", "object"])
-        return {"kind": kind, "quest": rnd.randint(1, 9), "src": src, "id": npc if src == "npc" else obj}
+        return {"kind": kind, "quest": rnd.choice(quests), "src": src, "id": npc if src == "npc" else obj}
     if kind == "offer":
         src = rnd.choice(["npc", "npc", "object"])
         return {"kind": kind, "src": src, "id": npc if src == "npc" else obj, "window": rnd.choice(["gossip", "greeting", "detail"]),
                 "hid": rnd.choice([None, None, 1]),
-                "rows": [{"quest": rnd.randint(1, 9), "state": rnd.choice(["offer", "active"])} for _ in range(rnd.randint(0, 2))]}
+                "rows": [{"quest": q, "state": rnd.choice(["offer", "offer", "active", "ready"])}
+                         for q in sorted(rnd.sample(quests, rnd.randint(0, 3)))]}
     if kind == "loot":
         src = rnd.choice(["npc", "object"])
         return {"kind": kind, "window": rnd.choice(["open", "open", "herb", "mine"]) if src == "object" else "kill",
@@ -334,34 +379,59 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
     cell_lua = lua.eval("function(m, G) return function(map, x, y) if map ~= 7 then return nil end "
                         "return G.Cell(m, x / 1000 * m.w, y / 1000 * m.h) end end")(m, G)
     T.TRIALS = 3
-    npcs, objs = list(range(1, 9)), list(range(101, 105))
-    recs = []
+    npcs, objs, quests = list(range(1, 9)), list(range(101, 105)), list(range(1, 10))
+    # two characters of the install; the first is the one playing now
+    chars = {}
+    for c in ("c1", "c2"):
+        chars[c] = {"class": rnd.choice([1, 11]), "race": rnd.choice([1, 2, 95]), "faction": rnd.choice(["Alliance", "Horde"])}
+    # sessions, each its header then its records: session s's header at time 100 * s + 1,
+    # its record i written i seconds after
+    sessions = []
     kills = {}
-    for _ in range(rnd.randint(0, 40)):
-        r = record(rnd, rnd.choice([MAP, MAP, MAP, 8]), rnd.choice(npcs), rnd.choice(objs))
-        if r["kind"] == "kill":
-            r["k"] = len(kills) + 1
-            kills[r["k"]] = r
-        if r["kind"] == "corpse":
-            if not kills:
-                continue
-            r["k"] = rnd.choice(list(kills))
-            r["npc"] = kills[r["k"]]["npc"]
-        recs.append(r)
-    # the plates' reach of the session the records are in, and each record's time: the
-    # session's header at time 1, record i written i seconds after
+    for s in range(rnd.randint(1, 3)):
+        c = rnd.choice(["c1", "c1", "c2"])
+        head = dict(chars[c], kind="session", time=100 * s + 1, schema=7, character=c, level=rnd.randint(1, 12),
+                    prof={182: rnd.randint(1, 3)} if rnd.random() < 0.5 else {}, nameplateMaxDistance=None)
+        recs = []
+        for _ in range(rnd.randint(0, 30)):
+            r = record(rnd, rnd.choice([MAP, MAP, MAP, 8]), rnd.choice(npcs), rnd.choice(objs), quests)
+            if r["kind"] == "kill":
+                r["k"] = len(kills) + 1
+                kills[r["k"]] = r
+            if r["kind"] == "corpse":
+                if not kills:
+                    continue
+                r["k"] = rnd.choice(list(kills))
+                r["npc"] = kills[r["k"]]["npc"]
+            recs.append(r)
+        sessions.append((head, recs))
+    # the plates' reach of the sessions
     reach = rnd.choice([0, 30, 45, 60])
-    times = [1 + i for i in range(len(recs))]
+    for head, _ in sessions:
+        head["nameplateMaxDistance"] = str(reach)
+    recs = [r for _, rs in sessions for r in rs]
+    times = [head["time"] + 1 + i for head, rs in sessions for i in range(len(rs))]
+    whose = [head["character"] for head, rs in sessions for _ in rs]
+    now = 100 * len(sessions) + 50
     db = rnd.random() < 0.6
     npc_info, obj_info, spawns = {}, {}, []
 
     def spot(cell):
         row, col = divmod(cell, cols)
         return rnd.uniform(col * S, min((col + 1) * S, w)), rnd.uniform(row * S, min((row + 1) * S, h))
+    quest_info, starts, ends = {}, {}, {}
     if db:
+        for q in quests:
+            if rnd.random() < 0.85:
+                quest_info[q] = random_quest(rnd, q, quests)
+                for t in (starts, ends):
+                    for n in rnd.sample(npcs, rnd.choice([0, 1, 1, 2])):
+                        t.setdefault(n, []).append(q)
         for n in npcs:
             if rnd.random() < 0.8:
-                i = {k: True for k in ("vendor", "trainer", "quest", "service") if rnd.random() < 0.3}
+                i = {k: True for k in ("vendor", "trainer", "service") if rnd.random() < 0.3}
+                if n in starts or n in ends:
+                    i["quest"] = True
                 if rnd.random() < 0.3:
                     i["faction"] = rnd.choice(["A", "H", "AH"])
                 if i.get("trainer") and rnd.random() < 0.4:
@@ -384,17 +454,27 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                     spawns.append({"kind": "object", "id": o, "cell": c, "x": x, "y": y})
     who = {"faction": rnd.choice(["A", "H"]), "class": rnd.choice(["DRUID", "MAGE"]), "flagged": set(rnd.sample(range(1, 5), 2))}
 
-    # 9: facts, live and read back; T.Add's answer against a change of them
+    # 9: facts, live (each session's header as Harvest.On hands it over: numbers, its
+    # professions a table) and read back (a chunk per session); T.Add's answer against a
+    # change of them
     dump = lua.eval(DUMP)
     f = T.Facts()
-    for r, t in zip(recs, times):
-        before = dump(f)
-        said = T.Add(f, to_lua(lua, r), cell_lua, t, reach)
-        check(bool(said) == (dump(f) != before), "run %d: T.Add said %s for %s" % (run, said, r))
+    for head, rs in sessions:
+        T.Add(f, to_lua(lua, head), cell_lua, head["time"], reach, head["character"])
+        for i, r in enumerate(rs):
+            before = dump(f)
+            said = T.Add(f, to_lua(lua, r), cell_lua, head["time"] + 1 + i, reach, head["character"])
+            check(bool(said) == (dump(f) != before), "run %d: T.Add said %s for %s" % (run, said, r))
     back = T.Facts()
-    head = {"kind": "session", "time": 1, "schema": 6, "nameplateMaxDistance": str(reach)}
-    text = "\n".join([M.Line(to_lua(lua, head), 0)] + [M.Line(to_lua(lua, r), i) for i, r in enumerate(recs)])
-    Rec.Read(text, lambda r, t: T.Add(back, r, cell_lua, t, reach))
+    for head, rs in sessions:
+        text = "\n".join([M.Line(to_lua(lua, head), 0)] + [M.Line(to_lua(lua, r), 1 + i) for i, r in enumerate(rs)])
+        chunk = {}
+
+        def each(r, t, chunk=chunk):
+            if r["kind"] == "session":
+                chunk["character"] = r["character"]
+            T.Add(back, r, cell_lua, t, reach, chunk.get("character"))
+        Rec.Read(text, each)
     check(dump(f) == dump(back), "run %d: the facts read back differ" % run)
 
     # the rules again
@@ -433,8 +513,6 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                 lists[r["kind"]][r["npc"]] = (len(r["rows"]), t)
             else:
                 lists[r["kind"]].setdefault(r["npc"], None)
-        if r["kind"] == "offer" and r["src"] == "npc" and r["window"] != "detail" and r["hid"] is None:
-            offers[r["id"]] = (len(r["rows"]), t)
     result = {}
     for r in recs:
         if r["kind"] == "corpse":
@@ -444,6 +522,226 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         if r["group"] == 0 and result.get(k) in ("lootable", "empty"):
             resolved[r["npc"]] = resolved.get(r["npc"], 0) + 1
     slack = math.sqrt(w * w + h * h) / 2000
+
+    # the characters' states, from the records in time order (the rules again, independently)
+    hist = {}
+    for head, _ in sessions:
+        hist.setdefault(head["character"], {"base": None, "turned": {}, "levels": [], "logs": [], "profs": [],
+                                            "class": head["class"], "race": head["race"],
+                                            "side": {"Alliance": "A", "Horde": "H"}[head["faction"]]})
+    for head, rs in sessions:
+        ch = hist[head["character"]]
+        ch["levels"].append((head["time"], head["level"]))
+        ch["profs"].append((head["time"], dict(head["prof"])))
+        for i, r in enumerate(rs):
+            t = head["time"] + 1 + i
+            if r["kind"] == "level":
+                ch["levels"].append((t, r["level"]))
+            elif r["kind"] == "log":
+                ch["logs"].append((t, {row["quest"]: row["state"] for row in r["rows"]}))
+            elif r["kind"] == "done":
+                if r["base"]:
+                    ch["base"] = t if ch["base"] is None else min(ch["base"], t)
+                for key, into in (("add", True), ("drop", False)):
+                    for q in (r.get(key) or "").split(",") if r.get(key) else []:
+                        ch["turned"].setdefault(int(q), []).append((t, into))
+
+    def latest(entries, t):
+        best = None
+        for e in entries:
+            if e[0] <= t and (best is None or e[0] >= best[0]):
+                best = e
+        return best
+
+    def state(c, t):
+        ch = hist.get(c)
+        if not ch or ch["base"] is None or ch["base"] > t or latest(ch["levels"], t) is None:
+            return None
+        def last(q):
+            return latest(ch["turned"].get(q, []), t)
+        return {"past": lambda q: bool(last(q) and last(q)[1]), "since": lambda q: last(q)[0] if last(q) and last(q)[1] else None,
+                "log": (latest(ch["logs"], t) or (0, {}))[1], "level": latest(ch["levels"], t)[1], "class": ch["class"],
+                "race": ch["race"], "side": ch["side"], "prof": (latest(ch["profs"], t) or (0, {}))[1], "ch": ch}
+
+    def possible(c, s, q):
+        """The availability rule, stated again: (what the quest is for the character, the reasons)."""
+        c = c or {}
+        why = []
+        if c.get("side") and c["side"] != s["side"]:
+            why.append(("side",))
+        if c.get("races") and s["race"] not in c["races"]:
+            why.append(("race",))
+        if c.get("classes") and s["class"] not in c["classes"]:
+            why.append(("class",))
+        why += [("closedBy", p) for p in c.get("closedBy") or [] if s["past"](p) or p in s["log"]]
+        if why:
+            return "closed", why
+        if q in s["log"]:
+            return ("ready" if s["log"][q] == "ready" else "held"), why
+        if s["past"](q) and not c.get("repeatable"):
+            return "past", why
+        if c.get("min") and s["level"] < c["min"]:
+            why.append(("level", c["min"]))
+        why += [("all", p) for p in c.get("all") or [] if not s["past"](p)]
+        if c.get("any") and not any(s["past"](p) for p in c["any"]):
+            why.append(("any", c["any"]))
+        if c.get("parent") and c["parent"] not in s["log"]:
+            why.append(("parent", c["parent"]))
+        if c.get("skill") and not s["prof"].get(c["skill"], 0) >= (c.get("rank") or 1):
+            why.append(("skill", c["skill"], c.get("rank") or 1))
+        return ("before" if why else "open"), why
+
+    def name(q):
+        c = quest_info.get(q) if db else None
+        return (c and c.get("title")) or "quest %d" % q
+
+    def names(qs):
+        return ", ".join(name(q) for q in qs)
+
+    def words(w):
+        if w[0] == "level":
+            return "level %d" % w[1]
+        if w[0] == "all":
+            return "after " + name(w[1])
+        if w[0] == "any":
+            return "after one of " + names(w[1])
+        if w[0] == "parent":
+            return "with %s in the log" % name(w[1])
+        if w[0] == "skill":
+            return "skill line %d at %d" % (w[1], w[2])
+        if w[0] == "closedBy":
+            return "closed by taking " + name(w[1])
+        return "another %s's" % w[0]
+
+    # every window of a giver showing quests, with its time and character
+    windows = {}
+    handins = {}
+    for r, t, c in zip(recs, times, whose):
+        if r["kind"] == "offer" and r["src"] == "npc":
+            windows.setdefault(r["id"], []).append({"time": t, "character": c, "rows": {row["quest"]: row["state"] for row in r["rows"]},
+                                                    "whole": r["window"] != "detail" and r["hid"] is None})
+        if r["kind"] == "handin" and r["src"] == "npc":
+            handins.setdefault(r["id"], {}).setdefault(r["quest"], t)
+    current = state("c1", now)
+
+    def gives(n):
+        """A giver's quest questions and visits, stated again."""
+        ws = windows.get(n, [])
+        whole = [l for l in ws if l["whole"]]
+        st = starts.get(n, []) if db else []
+        shown = {q for l in ws for q, v in l["rows"].items() if v == "offer"}
+        g = {"whole": whole, "visits": [], "possible": [], "questions": []}
+        absent, reads, when, odd, cover = {}, {}, {}, {}, {}
+        for l in whole:
+            s = state(l["character"], l["time"])
+            listed = ", ".join(name(q) + ("" if l["rows"][q] == "offer" else " (%s)" % l["rows"][q]) for q in sorted(l["rows"]))
+            ok = []
+            if s:
+                for q in st:
+                    if possible(quest_info.get(q), s, q)[0] == "open":
+                        ok.append(q)
+                        cover[q] = l["time"]
+                        reads[q] = reads.get(q, 0) + 1
+                        if q not in l["rows"]:
+                            absent[q] = absent.get(q, 0) + 1
+                            when[q] = max(when.get(q, 0), l["time"])
+            visit = {"when": l["time"], "mine": l["character"] == "c1", "listed": listed}
+            if s:
+                visit.update(level=s["level"], turned=sum(1 for q in s["ch"]["turned"] if s["past"](q)))
+                if db:
+                    visit["possible"] = names(ok)
+            g["visits"].append(tuple(sorted(visit.items())))
+        g["visits"] = tuple(g["visits"])
+        if db:
+            for l in ws:
+                for q, v in l["rows"].items():
+                    if v != "offer":
+                        continue
+                    c, s, o = quest_info.get(q), state(l["character"], l["time"]), None
+                    if not c:
+                        o = "though the database does not know it"
+                    elif q not in st:
+                        o = "though the database names other givers"
+                    elif s:
+                        p, why = possible(c, s, q)
+                        if p == "past":
+                            o = "after it was turned in, though the database does not call it repeatable"
+                        elif p in ("held", "ready"):
+                            o = "while it was in the log"
+                        elif p != "open":
+                            o = "though the database says " + ", ".join(words(x) for x in why)
+                    if o:
+                        odd.setdefault(q, set()).add(o)
+                        when[q] = max(when.get(q, 0), l["time"])
+        for q in set(absent) | set(odd):
+            parts = []
+            if absent.get(q):
+                parts.append("not in its list on %d of %d reads while possible by the database" % (absent[q], reads[q]))
+            parts += ["offered " + o for o in sorted(odd.get(q, ()))]
+            g["questions"].append({"kind": "quest", "key": "quest:%d:%d" % (n, q), "ask": "whether it offers " + name(q),
+                                   "why": "what the database says against what its window showed; each is kept, neither called wrong",
+                                   "answer": "; ".join(parts), "when": when[q]})
+        if current:
+            uncovered = []
+            for q in st:
+                if q not in shown and possible(quest_info.get(q), current, q)[0] == "open":
+                    g["possible"].append(q)
+                    if q not in cover:
+                        uncovered.append(q)
+            last = whole[-1] if whole else None
+            if last and g["possible"]:
+                if uncovered:
+                    phrases = []
+                    ch = hist["c1"]
+                    for u in uncovered:
+                        c = quest_info[u]
+                        for p in c.get("all") or []:
+                            t = current["since"](p)
+                            if t and t > last["time"]:
+                                phrases.append("turned in " + name(p))
+                        since = [(current["since"](p), i, p) for i, p in enumerate(c.get("any") or []) if current["since"](p)]
+                        if since and min(since)[0] > last["time"]:
+                            phrases.append("turned in " + name(min(since)[2]))
+                        if c.get("min"):
+                            t = min((e[0] for e in ch["levels"] if e[0] <= now and e[1] >= c["min"]), default=None)
+                            if t and t > last["time"]:
+                                phrases.append("reached level %d" % c["min"])
+                    phrases = list(dict.fromkeys(phrases))
+                    g["questions"].append({"kind": "now", "key": "now:%d" % n,
+                                           "ask": "what it offers now that you have " + " and ".join(phrases) if phrases else "what it offers now",
+                                           "why": "possible for you now by the database, never seen in its list, and no list of it read while possible: "
+                                           + names(uncovered),
+                                           "how": "its quest list read (gossip or greeting), every quest's ID: whatever it shows"})
+                else:
+                    g["questions"].append({"kind": "now", "key": "now:%d" % n, "ask": "what it offers now",
+                                           "why": "possible for you now by the database: " + names(g["possible"]),
+                                           "answer": "its list read while each was possible", "when": max(cover[q] for q in g["possible"])})
+            takes = {}
+            for q in (ends.get(n, []) if db else []):
+                takes[q] = "the database says it takes it"
+            for l in ws:
+                for q, v in l["rows"].items():
+                    if v != "offer":
+                        takes.setdefault(q, "its list showed it in the log")
+            for q, frm in takes.items():
+                if current["log"].get(q) != "ready":
+                    continue
+                hq = {"kind": "handin", "key": "handin:%d:%d" % (n, q), "ask": "what its hand-in window of %s shows" % name(q),
+                      "why": "%s is ready in your log; %s" % (name(q), frm)}
+                ready = [l for l in ws if l["rows"].get(q) == "ready"]
+                read = [l for l in whole if state(l["character"], l["time"]) and state(l["character"], l["time"])["log"].get(q) == "ready"]
+                if q in handins.get(n, {}):
+                    hq.update(answer="its reward window opened", when=handins[n][q])
+                elif ready:
+                    hq.update(answer="shown ready in its list", when=ready[-1]["time"])
+                elif read:
+                    l = read[-1]
+                    hq.update(answer="its list read while it was ready in the log showed it %s" % l["rows"][q] if q in l["rows"]
+                              else "not in its list read while it was ready in the log", when=l["time"])
+                else:
+                    hq["how"] = "speaking to it with %s ready: its reward window shows, nothing chosen" % name(q)
+                g["questions"].append(hq)
+        return g
 
     want = {}
 
@@ -479,7 +777,15 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         if trainer and not (info and info.get("class") and info["class"] != who["class"]):
             listed(cell, "teaches:%d" % n, "teaches", n, lists["trainer"].get(n), "lists %d services", source, placed)
         if quest:
-            listed(cell, "offers:%d" % n, "offers", n, offers.get(n), "listed %d quests", source, placed)
+            g = gives(n)
+            last = g["whole"][-1] if g["whole"] else None
+            why = "it gives or takes quests" if n in quest_role else "listed as giving or taking quests"
+            if not last and g["possible"]:
+                why += "; possible for you now by the database: " + names(g["possible"])
+            add(cell, "offers:%d" % n, "offers", n, last and "listed %d quests" % len(last["rows"]), last and last["time"],
+                source, placed, (why, g["visits"]))
+            for q in g["questions"]:
+                add(cell, q["key"], q["kind"], n, q.get("answer"), q.get("when"), source, placed, (q["ask"], q["why"], q.get("how")))
         if not (vendor or trainer or quest) and info is None and n in friendly:
             add(cell, "window:%d" % n, "window", n, "a window of it opened" if n in opened else None, opened.get(n), source, placed)
         fights = not (vendor or trainer or quest or (info and (info.get("service") or info.get("faction"))) or n in friendly)
@@ -520,28 +826,56 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
             if not ((o, c) in here and confirmable(o)):
                 obj(c, o, "harvest", "opened")
 
-    lua_who = lua.table_from({"faction": who["faction"], "class": who["class"],
-                              "flagged": lambda q: q in who["flagged"]})
-    known = lua.table_from({"npc": lambda n: to_lua(lua, npc_info.get(n)), "object": lambda o: to_lua(lua, obj_info.get(o))}) if db else None
-    got = T.Map(f, MAP, m, to_lua(lua, spawns), known, lua_who)
-    have = {}
-    for c, l in got.items():
-        lst = [dict(q.items()) for q in l.values()]
-        order = [(not q.get("open"), T.ORDER[q["kind"]], q.get("npc") or q.get("object"), q["key"]) for q in lst]
-        check(order == sorted(order), "run %d: cell %d's questions out of order %s" % (run, c, order))
-        have[int(c)] = {(q["key"], q["kind"], q.get("npc") or q.get("object"), bool(q.get("open")), q.get("answer"), q.get("when"),
-                         q["source"], q["placed"], q.get("gather") if q["kind"] in ("object", "node") else q.get("have"))
-                        for q in lst}
-        for q in lst:
-            check(q.get("ask") and q.get("why") and (q.get("how") if q.get("open") else q.get("answer")) and
-                  not (q.get("open") and q.get("answer")),
-                  "run %d: a question says not what it asks, why, or what would answer it or what did: %s" % (run, q))
-            check(not {"done", "complete", "blocks", "finish"} & set(q), "run %d: a question carries a completion: %s" % (run, q))
+    def asked(facts, at):
+        """T.Map's questions at time at, as the tuples the rules above make, by cell."""
+        lua_who = lua.table_from({"faction": who["faction"], "class": who["class"],
+                                  "flagged": lambda q: q in who["flagged"], "character": "c1", "now": at})
+        known = lua.table_from({"npc": lambda n: to_lua(lua, npc_info.get(n)), "object": lambda o: to_lua(lua, obj_info.get(o)),
+                                "quest": lambda q: to_lua(lua, quest_info.get(q)), "starts": lambda n: to_lua(lua, starts.get(n)),
+                                "ends": lambda n: to_lua(lua, ends.get(n))}) if db else None
+        got = T.Map(facts, MAP, m, to_lua(lua, spawns), known, lua_who)
+        have = {}
+        for c, l in got.items():
+            lst = [{k: plain(v) for k, v in q.items()} for q in l.values()]
+            order = [(not q.get("open"), T.ORDER[q["kind"]], q.get("npc") or q.get("object"), q["key"]) for q in lst]
+            check(order == sorted(order), "run %d: cell %d's questions out of order %s" % (run, c, order))
+            have[int(c)] = {(q["key"], q["kind"], q.get("npc") or q.get("object"), bool(q.get("open")), q.get("answer"), q.get("when"),
+                             q["source"], q["placed"], extra(q)) for q in lst}
+            for q in lst:
+                check(q.get("ask") and q.get("why") and (q.get("how") if q.get("open") else q.get("answer")) and
+                      not (q.get("open") and q.get("answer")),
+                      "run %d: a question says not what it asks, why, or what would answer it or what did: %s" % (run, q))
+                check(not {"done", "complete", "blocks", "finish"} & set(q), "run %d: a question carries a completion: %s" % (run, q))
+        return have
+
+    def extra(q):
+        if q["kind"] in ("object", "node"):
+            return q.get("gather")
+        if q["kind"] == "offers":
+            return (q["why"], tuple(tuple(sorted(v.items())) for v in q.get("visits") or []))
+        if q["kind"] in ("now", "handin", "quest"):
+            return (q["ask"], q["why"], q.get("how"))
+        return q.get("have")
+
+    have = asked(f, now)
     check(have == want, "run %d (database %s): questions %s, the rules say %s" % (
         run, db, sorted((c, sorted(map(str, ts))) for c, ts in have.items() if ts != want.get(c)),
         sorted((c, sorted(map(str, ts))) for c, ts in want.items() if ts != have.get(c))))
     if not db:
         check(all(t[6] == "harvest" for ts in have.values() for t in ts), "run %d: a question with no database is not Harvest's" % run)
+        check(not any(t[1] in ("now", "quest") for ts in have.values() for t in ts),
+              "run %d: with no database something is expected" % run)
+    # 11: one whole list of a giver read now closes every quest question of it, whatever it
+    # shows (T2: one sitting, nothing accepted, turned in or spent)
+    givers = {t[2] for ts in have.values() for t in ts if t[1] == "offers"}
+    if givers and "c1" in hist:
+        n = rnd.choice(sorted(givers))
+        visit = {"kind": "offer", "src": "npc", "id": n, "window": rnd.choice(["gossip", "greeting"]),
+                 "rows": [{"quest": q, "state": rnd.choice(["offer", "active", "ready"])} for q in sorted(rnd.sample(quests, rnd.randint(0, 3)))]}
+        T.Add(f, to_lua(lua, visit), cell_lua, now, reach, "c1")
+        after = asked(f, now)
+        still = [t for ts in after.values() for t in ts if t[2] == n and t[3] and t[1] in ("offers", "now", "handin")]
+        check(not still, "run %d: a list of %d read now leaves %s open" % (run, n, still))
 
 
 def literals(text):
