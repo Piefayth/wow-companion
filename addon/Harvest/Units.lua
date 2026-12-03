@@ -18,7 +18,6 @@
 -- Measurement m10 (plan.md, stage 0), how far off a creature first shows: the "plate"
 -- sighting's place, against the place of a "dialog" record for the same creature (the
 -- player stands by it when its gossip, merchant or quest window opens).
---
 local H = Harvest
 
 local seen = {} -- way .. GUID, this session and quest state

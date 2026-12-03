@@ -2,8 +2,10 @@
 -- difficulty, group size, whether it was won, and the creature IDs of the bosses engaged, as
 -- the game names them (encounterUnitStatus). Where PARTY_KILL's GUIDs are hidden (instances,
 -- battlegrounds: the audit, M7, ten kills dropped in Alterac Valley), this is the one record
--- of which boss died; Kills.lua writes no kill without a GUID, and the loot that follows is
--- not tied to it here (its sources are hidden too: which corpse gave what is not told).
+-- of which boss died; Kills.lua writes no kill without a GUID. The loot that follows names its
+-- own sources (no loot source was ever hidden, 659 of 659, two raid-of-40 corpses among them: the
+-- Fable audit's 15), and a corpse looted is its own kill (Model.lua's late one), so nothing here
+-- ties loot to the encounter.
 -- ENCOUNTER_END carries everything BOSS_KILL does (a won encounter), so BOSS_KILL is not read.
 local H = Harvest
 
