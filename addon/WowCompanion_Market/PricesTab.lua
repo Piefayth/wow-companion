@@ -62,7 +62,7 @@ local function percent(house) return math.floor(WC.Market.Cut(house) * 100 + 0.5
 -- fight) judges what the bags hold, then each item of the newest scans once, then
 -- settles the trends, a frame each. The list is sorted and drawn at most once a
 -- second, only while the tab is shown (the bags as soon as they are judged). It
--- starts as the world loads, so the tab opens on ready data: the player's save
+-- starts at login (M:Enable), so the tab opens on ready data: the player's save
 -- (7,500 items over 63 scans) is 2.3 s of work in about 1,100 frames (Lua 5.1,
 -- 2026-12-02). Scans done are kept: reopening the tab on the same scans judges
 -- only the bags again.
@@ -308,9 +308,12 @@ local function progress()
 end
 
 local drawDetail, lastDraw = nil, 0
+-- each a span of WC.Perf's, so a spike says which
+local work = WC.Perf.Wrap("Prices work", function() step() progress() end)
+local redraw = WC.Perf.Wrap("Prices draw", function() draw() end)
 worker:SetScript("OnUpdate", function(self)
-	if not settled() or #bagsLeft > 0 then step() progress() end
-	if dirty and GetTime() - lastDraw >= 1 then draw() end
+	if not settled() or #bagsLeft > 0 then work() end
+	if dirty and GetTime() - lastDraw >= 1 then redraw() end
 	if settled() and #bagsLeft == 0 and not dirty then self:Hide() end
 end)
 
@@ -649,10 +652,14 @@ drawDetail = function()
 	end
 end
 
+-- The work starts once the player is logged in (the saved scans are loaded, the
+-- faction known). Enable runs a frame after this file loads, which at a login or
+-- reload is after PLAYER_ENTERING_WORLD has fired: listening for it, the work
+-- began only when the tab was first opened (2026-12-02).
 function M:Enable()
 	self:Event("ITEM_DATA_LOAD_RESULT", function(_, id) loaded(id) end)
 	self:On("MARKET_SCAN", function() check() end)
-	self:Event("PLAYER_ENTERING_WORLD", function() check() end)
+	if IsLoggedIn() then check() else self:Event("PLAYER_LOGIN", function() check() end) end
 	self:Event("BAG_UPDATE_DELAYED", function()
 		if page and page:IsVisible() then
 			readBags()
@@ -680,5 +687,5 @@ WC.Companion.AddTab("Prices", function(p)
 			return e and ("Buy %d"):format(e.tiers[e.tier].n) or nil
 		end,
 	}
-	p:HookScript("OnShow", function() check() end)
+	p:HookScript("OnShow", WC.Perf.Wrap("Prices open", function() check() end))
 end)
