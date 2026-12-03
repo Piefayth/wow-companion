@@ -5,7 +5,7 @@ differences under "As built". The case it is built for: the player gives an agen
 10 gold on a new level 1 character with no professions, and the agent picks every
 buy and sale. The research behind it (strategy, backtests on our scans, what the loop
 lacks) is in the source repository only:
-`docs/research/reports/Auction house trading playbook.md`.
+`player/research/reports/Auction house trading playbook.md`.
 
 ## What is true
 

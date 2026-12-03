@@ -187,4 +187,45 @@ mod tests {
         }
         assert!(found.is_empty(), "paths to player/ made outside data.rs and game.py's DATA:\n{}", found.join("\n"));
     }
+
+    /// The source repository is public: no tracked file is under player/, and none
+    /// names an account or character of this PC's game (the WTF's folders, each
+    /// account's `<realm>/<First-Last>`; their names whole, case as written). Skipped
+    /// before the game's folder is chosen.
+    #[test]
+    fn the_source_holds_none_of_the_players_data() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let tracked = git(root, &["ls-files", "--", "player"]).unwrap();
+        assert!(tracked.is_empty(), "tracked under player/, the player's own repository:
+{tracked}");
+        let Some(addons) = wow_companion_settings::Settings::load().get("addons").map(PathBuf::from) else { return };
+        let Some(accounts) = addons.parent().and_then(Path::parent).map(|client| client.join("WTF").join("Account")) else { return };
+        let folders = |dir: &Path| -> Vec<PathBuf> {
+            let mut found: Vec<PathBuf> = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+            found.retain(|path| path.is_dir() && !path.ends_with("SavedVariables"));
+            found
+        };
+        let mut names: Vec<String> = Vec::new();
+        for account in folders(&accounts) {
+            names.push(account.file_name().unwrap().to_string_lossy().into_owned());
+            for character in folders(&account).iter().flat_map(|realm| folders(realm)) {
+                let name = character.file_name().unwrap().to_string_lossy().into_owned();
+                names.push(name.replace('-', " "));
+                names.extend(name.split('-').map(str::to_string));
+            }
+        }
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            return;
+        }
+        let mut args = vec!["grep", "-n", "-I", "-w", "-F"];
+        for name in &names {
+            args.extend(["-e", name.as_str()]);
+        }
+        let out = git_status(root, &args).unwrap();
+        let hits = String::from_utf8_lossy(&out.stdout);
+        assert!(hits.is_empty(), "tracked files name the player's accounts or characters ({names:?}):
+{hits}");
+    }
 }

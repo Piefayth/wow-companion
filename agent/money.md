@@ -13,7 +13,7 @@ character, one profession or one tool's list as far as the profile allows. An id
 saying when it is new to them and the numbers behind it hold.
 
 - **What anyone else has written is a hypothesis about a mechanism** (a guide, a forum, a
-  remembered Classic rule, our own `docs/research/`): it says where to look; whether it
+  remembered Classic rule, the player's own research in `player/research/`): it says where to look; whether it
   holds here is for Forever's data to say. Forever changed recipes, drops, vendors and
   cooldowns; its own tables, houses and the player's records test each idea (a guide's
   "curing the salt loses gold" counted one hide where the craft makes two).

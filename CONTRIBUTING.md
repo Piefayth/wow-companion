@@ -28,7 +28,8 @@ path as in the repository (`addon/...`, `agent/...`, `tools/...`, `src/...`), ap
 from `player/profile.template.md` (`packaging/profile.template.md` in the repository).
 
 1. Clone the repository beside the release folder, at the version this release was
-   built from (`wow-companion doctor` and the setup window show it):
+   built from (`wow-companion doctor` and the setup window show it). `main` is the
+   latest development; each release is a tag on it, `v<version>`:
 
        git clone https://github.com/Piefayth/wow-companion
        cd wow-companion

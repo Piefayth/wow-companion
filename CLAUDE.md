@@ -27,8 +27,13 @@ release ships is one rule, `packaging/shipped.ps1`** (package.ps1 copies by it);
 list is `docs/shipping.md`, written by `packaging/index.ps1` and never by hand (a test
 fails while it is stale). Of `docs/` and `tools/` only what the agents are pointed at
 or run (`$Docs`, `$Tools` there; a tool the agents' rules name, or one it imports, that
-is missing fails a test); never this file, `player/` (this player's own addons,
-integration notes and tools) or the Simple Controller suite.
+is missing fails a test); never this file or the Simple Controller suite.
+**This repository is public**: `main` is the latest development, pushed to origin, and a
+release is a tag on it (`git tag v<version>` and `git push origin v<version>`; the
+workflow, `.github/workflows/release.yml`, builds the tag and makes the GitHub release).
+Nothing private is ever tracked: it is the player's data, `player/` (a test,
+`data::tests::the_source_holds_none_of_the_players_data`, fails on a tracked path under
+it or a tracked file naming one of this PC's game accounts or characters).
 
 ## The player
 
@@ -40,7 +45,9 @@ taught (their characters, house, class, the cases behind a rule) goes in
 other addons differ from stock in `player/integrations-notes.md`. Their own addons
 are in `player/addons/`, installed by hand. `player/` never ships, and is not in this
 repository: it is **the player's data, a git repository of its own** (`src/data.rs`:
-profile, findings, notes, journals, paper funds, the agents' modules), which the
+profile, findings, notes, journals, paper funds, the agents' modules, the agents' evals
+in `player/evals/` (`tools/eval.py`: cases from the player's real requests, and their
+results) and the developers' research in `player/research/`), which the
 companion commits when an agent's run ends and the watcher every 5 minutes (tools run by
 hand); every path to it is `data::dir()` or `game.DATA` (a test holds it). Product rules that hold
 for everyone: never play for them (casting, targeting, moving, and the step that
@@ -328,7 +335,7 @@ extras a player may use, never required (the player, 2026-11-11).
     installed): `WowCompanion_Fonts` (live interface fonts, `Fonts/`),
     `WowCompanion_Buffs` (watched buffs per character, the glow).
   - `Harvest` (a working name), a standalone addon (needs nothing of ours, no window;
-    docs/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
+    player/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
     numbers only, in `HarvestDB` (chunks of plain lines). `Core.lua` (`Harvest`: `Read`, the one
     boundary where a hidden value is unknown and counted; `Parse`, a GUID's kind and ID),
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,

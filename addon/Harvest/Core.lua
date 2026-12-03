@@ -3,7 +3,7 @@
 -- offer and quest hand-ins give, the recipes each character knows, each character's quests,
 -- level and standings, the layer changes, what the map marks beyond sight), as
 -- IDs and numbers only, kept in
--- HarvestDB for a reader on the PC (docs/research/data-harvest/plan.md). It reads events,
+-- HarvestDB for a reader on the PC (player/research/data-harvest/plan.md). It reads events,
 -- the windows the player opened and the map's lists; it asks the server only what
 -- Blizzard's own map asks (a map's quest lines); it clicks, sends, opens and changes
 -- nothing, and shows nothing.

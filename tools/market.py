@@ -324,7 +324,7 @@ def buyers(a, b, item):
 
 
 def dips(house=None):
-    """The dip rule of the trading research (docs/research/research_notes/Auction
+    """The dip rule of the trading research (player/research/research_notes/Auction
     house trading playbook/backtests.md): the cheapest listing at least DIP under
     the median floor of the scans in the MED_H hours before the newest (seen in
     MIN_SEEN of them), and at least RATE units a day leaving at the floor over the

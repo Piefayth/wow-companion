@@ -541,7 +541,7 @@ impl Session {
     /// The conversation's thinking time (agent/think.md) as round 0 of job `job`, before
     /// its own turn: at high effort, works on the conversation's questions with the
     /// archive and leaves its journal and a brief. A fresh session every time, never this
-    /// conversation's thread: its state is the journal (docs/research/reports/Agent
+    /// conversation's thread: its state is the journal (player/research/reports/Agent
     /// curiosity and strategic depth.md).
     pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<crate::runs::Run> {
         let rules = crate::home().join("agent");

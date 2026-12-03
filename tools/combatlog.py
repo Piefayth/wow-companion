@@ -1,6 +1,6 @@
 """The game's combat log file, read on the PC: each creature's health and the spells it
 casts, for the agents (and the compendium to come). Addons cannot read the combat log on
-Forever (docs/research/data-harvest/fields.md); the file is written while the player has
+Forever (player/research/data-harvest/fields.md); the file is written while the player has
 it on: Harvest's "Write the combat log" (Options > AddOns > Harvest) turns it on at
 every login, as /combatlog does.
 
