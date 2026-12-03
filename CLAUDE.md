@@ -386,7 +386,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Quests` the quest log and the completed quests (`GetAllCompletedQuestIDs`), `Character` its
     level-ups and reputation standings, the set and the standings written as changes against what
     the journal last held, `HarvestCharacterDB.held`; `Layers` each layer move, `SHARD_TRANSFER`: a
-    GUID's parts name no layer since build 71037), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    GUID's parts name no layer since build 71037), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off; Harvest mode and its hidden plates, off until ticked: `Mode.lua` sets every nameplate setting Explore's "seen whole" needs, and with the second the plates' four alphas at 0 (measured: plates and their events stay at alpha 0), the player's own values kept in `HarvestDB.modeKept` and put back at off and at every logout (the game's config keeps them), set again at login; one the player changes while it is on is theirs; a plate setting changed by anyone ends the journal's chunk, so the next header reads it). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
     `trainers` (each price by the NPC's reaction, the highest the least discounted, never the newest), `handins`,

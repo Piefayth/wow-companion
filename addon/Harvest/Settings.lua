@@ -1,4 +1,4 @@
--- The addon's page in Blizzard's Options > AddOns: two rows.
+-- The addon's page in Blizzard's Options > AddOns: four rows.
 -- Record (on once installed: installing it is the choice). Off, nothing joins the
 -- journal; what is kept stays. Past 20 MB kept the row says so (read at login): with
 -- nothing on the PC collecting the journal it only grows, and it never drops anything.
@@ -6,6 +6,7 @@
 -- login and reload turns the game's combat log file on, as /combatlog does, for a reader on the PC
 -- (tools/combatlog.py). Unticked, logging is left as it is: the player's own
 -- /combatlog is never turned off.
+-- Harvest mode and its hidden plates (off until the player ticks them): Mode.lua.
 local H = Harvest
 
 local LARGE = 20 * 1024 * 1024
@@ -28,6 +29,18 @@ H.Events({
 		Settings.CreateCheckbox(category, log,
 			"Turns on the game's combat log file (the Logs folder) at every login, as /combatlog does, so the PC can read each creature's health and the spells it casts. Options > Network > Advanced Combat Logging adds each unit's health to the file. Unticked, the log is left as it is.")
 		if HarvestDB.combatLog ~= false then LoggingCombat(true) end
+
+		local mode = Settings.RegisterAddOnSetting(category, "HARVEST_MODE", "mode", HarvestDB,
+			Settings.VarType.Boolean, "Harvest mode", Settings.Default.False)
+		mode:SetValueChangedCallback(H.ModeApply)
+		Settings.CreateCheckbox(category, mode,
+			"Turns on every nameplate setting a walk needs for Explore to count the ground seen whole: friendly NPCs', enemies' and minor creatures' plates, plates out of a fight, and plates reaching 45 yards. Your own settings are kept and put back when it is turned off, and at every logout (it sets them again at login). A setting you change yourself while it is on stays as you set it. In a fight the change waits for its end.")
+
+		local hidden = Settings.RegisterAddOnSetting(category, "HARVEST_MODE_HIDDEN", "modeHidden", HarvestDB,
+			Settings.VarType.Boolean, "Harvest mode: hide the plates", Settings.Default.False)
+		hidden:SetValueChangedCallback(H.ModeApply)
+		Settings.CreateCheckbox(category, hidden,
+			"While Harvest mode is on, draws every nameplate fully transparent (your target's too): they still exist, so Harvest still records each creature, but none shows. Your own transparency settings are kept and put back as above. Does nothing while Harvest mode is off.")
 		Settings.RegisterAddOnCategory(category)
 	end,
 })

@@ -797,11 +797,102 @@ def unsummon(rng):
     return p
 
 
+MODE = os.path.join(HERE, "..", "addon", "Harvest", "Mode.lua")
+MODE_ON = {"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
+           "nameplateShowAll": "1"}
+MODE_HIDDEN = {"nameplateMinAlpha": "0", "nameplateMaxAlpha": "0", "nameplateSelectedAlpha": "0",
+               "nameplateOccludedAlphaMult": "0"}
+
+
+def mode(rng):
+    """Mode.lua on a stand-in of the game's settings (C_CVar, CVAR_UPDATE fired inside the set,
+    as measured): random switchings of Harvest mode and its hidden plates, the player's own
+    changes, logouts and logins. While the mode is on, each of its settings the player has not
+    changed since holds the mode's value; once it is off, and after every logout, every setting
+    holds exactly the player's own value (their first, or the last they set themselves)."""
+    p = []
+    for _ in range(200):
+        lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+        first = {name: rng.choice(("0", "1")) for name in MODE_ON}
+        first.update({name: rng.choice(("0.6", "1", "0.4")) for name in MODE_HIDDEN})
+        first["nameplateMaxDistance"] = rng.choice(("20", "45", "60"))
+        lua.execute("""
+            Harvest = {}
+            local handlers = {}
+            function Harvest.Events(h) for k, v in pairs(h) do handlers[k] = v end end
+            function Harvest.Calm(fn) return fn end
+            Fire = function(event, ...) if handlers[event] then handlers[event](...) end end
+            CV = {}
+            C_CVar = {
+                GetCVar = function(n) return CV[n] end,
+                SetCVar = function(n, v) CV[n] = tostring(v) Fire("CVAR_UPDATE", n, tostring(v)) return true end,
+            }
+            HarvestDB = {}
+        """)
+        for name, value in first.items():
+            lua.globals().CV[name] = value
+        lua.execute(open(MODE, encoding="utf-8").read())
+        g = lua.globals()
+        g.Fire("PLAYER_LOGIN")
+        truth, touched, steps = dict(first), set(), []
+        on = hidden = False
+        for _ in range(rng.randint(1, 12)):
+            act = rng.choice(("mode", "hidden", "player", "logout"))
+            steps.append(act)
+            if act == "mode":
+                on = not on
+                if on:
+                    touched = set()
+                g.HarvestDB.mode = on
+                g.Harvest.ModeApply()
+            elif act == "hidden":
+                hidden = not hidden
+                g.HarvestDB.modeHidden = hidden
+                g.Harvest.ModeApply()
+            elif act == "player":
+                name = rng.choice(sorted(first))
+                value = rng.choice(("0", "1", "0.5", "30", "45"))
+                g.C_CVar.SetCVar(name, value)
+                truth[name] = value
+                touched.add(name)
+                steps.append(f"{name}={value}")
+            else:
+                g.Fire("PLAYER_LOGOUT")
+                now = {n: g.CV[n] for n in first}
+                if now != truth:
+                    p.append(f"mode: after logout {now}, wanted {truth} ({steps})")
+                    break
+                g.Fire("PLAYER_LOGIN")
+            now = {n: g.CV[n] for n in first}
+            if not on:
+                if now != truth:
+                    p.append(f"mode: off, settings {now}, wanted the player's {truth} ({steps})")
+                    break
+                continue
+            want = dict(MODE_ON)
+            if hidden:
+                want.update(MODE_HIDDEN)
+            for name, value in want.items():
+                if name not in touched and now[name] != value:
+                    p.append(f"mode: on, {name}={now[name]}, wanted {value} ({steps})")
+            dist = now["nameplateMaxDistance"]
+            if "nameplateMaxDistance" not in touched and float(dist) < 45:
+                p.append(f"mode: on, the plates reach {dist} ({steps})")
+            for name in set(first) - set(want) - {"nameplateMaxDistance"}:
+                if now[name] != truth[name]:
+                    p.append(f"mode: on, {name}={now[name]} changed, wanted the player's {truth[name]} ({steps})")
+            if p:
+                break
+        if p:
+            break
+    return p
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)):
+    for line in fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)) + mode(random.Random(base)):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")

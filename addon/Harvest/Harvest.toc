@@ -30,4 +30,5 @@ Vignettes.lua
 Questlines.lua
 Taxis.lua
 Pois.lua
+Mode.lua
 Settings.lua

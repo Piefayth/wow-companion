@@ -46,11 +46,15 @@ local lines, start -- the open chunk, and the server's time at its first line
 local why          -- what begins the next chunk: login, reload, on, chunk
 local early = {}   -- records made before the session began
 
--- The player's nameplate settings, read and never changed: which units get a plate (friendly
--- NPCs, enemies, the minor ones, out of a fight too, off the screen) and how far it reaches say
--- what a "plate" sighting, and a walk with none, means (Harvest_Checklist's Grid.lua).
+-- The player's nameplate settings (set by Harvest mode only while the player has it on,
+-- Mode.lua): which units get a plate (friendly NPCs, enemies, the minor ones, out of a fight too,
+-- off the screen) and how far it reaches say what a "plate" sighting, and a walk with none, means
+-- (Harvest_Checklist's Grid.lua). The header holds them, so a change of one ends the chunk: the
+-- next begins with a header that reads them again (CVAR_UPDATE, below).
 local CVARS = { "nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs",
 	"nameplateShowEnemyMinus", "nameplateShowOffscreen" }
+local PLATES = {}
+for _, name in ipairs(CVARS) do PLATES[name] = true end
 
 local function session()
 	local version, build = GetBuildInfo()
@@ -141,8 +145,11 @@ local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("PLAYER_LOGOUT")
+frame:RegisterEvent("CVAR_UPDATE")
 frame:SetScript("OnEvent", function(_, event, a)
-	if event == "ADDON_LOADED" then
+	if event == "CVAR_UPDATE" then
+		if PLATES[a] then close() end
+	elseif event == "ADDON_LOADED" then
 		if a ~= "Harvest" then return end
 		HarvestDB = HarvestDB or {}
 		local d = HarvestDB
