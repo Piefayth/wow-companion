@@ -351,7 +351,7 @@ M.FIELDS = {
 	vendor = { "npc", "map", "x", "y", "hid", "rows", "reaction" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows", "reaction" },
 	handin = { "quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp" },
-	gain = { "xp", "rows" },
+	gain = { "xp", "rows", "pool", "rested" },
 	progress = { "quest", "objective", "have", "need", "map", "x", "y" },
 	refuse = { "quest", "error" },
 	balk = { "source", "error", "need", "map", "x", "y" },
@@ -406,6 +406,7 @@ local CHANGED12 = {
 		"pvp", "uclass" },
 	vendor = { "npc", "map", "x", "y", "hid", "rows" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
+	gain = { "xp", "rows" },
 }
 for schema = 1, 11 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}

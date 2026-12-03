@@ -92,7 +92,7 @@ FIELDS = {
     "vendor": ["npc", "map", "x", "y", "hid", "rows", "reaction"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction"],
     "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
-    "gain": ["xp", "rows"],
+    "gain": ["xp", "rows", "pool", "rested"],
     "progress": ["quest", "objective", "have", "need", "map", "x", "y"],
     "refuse": ["quest", "error"],
     "balk": ["source", "error", "need", "map", "x", "y"],
@@ -141,7 +141,7 @@ ROWS = {
 # gossip, object, balk, gain, progress, refuse, questmap, craft and made lines and the header's region.
 # Schema 12 (the Fable audit) gave unit behind (a plate's unit behind the camera) and the header
 # nameplateShowEnemyMinus and nameplateShowOffscreen, and vendor and trainer reaction (the NPC's to
-# the player: what its prices are for).
+# the player: what its prices are for), and gain pool and rested (the rested pool before and after).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -174,6 +174,7 @@ CHANGED12 = {
     "unit": UNIT10 + ["near", "tap", "them", "sex", "pvp", "uclass"],
     "vendor": ["npc", "map", "x", "y", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
+    "gain": ["xp", "rows"],
 }
 for _schema in range(1, 12):
     for _kind, _fields in CHANGED12.items():

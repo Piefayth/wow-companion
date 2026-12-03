@@ -9,10 +9,15 @@
 --   and each faction held before by its ID, since a collapsed header hides its rows (counted:
 --   rep.collapsed). Nothing is expanded or changed.
 -- - "gain": experience and reputation as they come (M22): xp, the points gained at each
---   PLAYER_XP_UPDATE (across a level-up: what the old level still needed, plus the new one's);
---   rows, each faction's points changed since the last read of the standings this session
---   (read as above, so a fight holds them back to its end). A reader puts each beside the kill
---   or hand-in written just before it.
+--   PLAYER_XP_UPDATE (across a level-up: what the old level still needed, plus the new one's;
+--   experience falls only at a level-up, so a fall is one even while UnitLevel still reads the
+--   old level, which Polestar found it does at PLAYER_LEVEL_UP); pool and rested, the rested
+--   pool before and after it (GetXPExhaustion; 0: none), so a reader tells the rested bonus
+--   inside a kill's experience (the Fable audit's 3); rows, each faction's points changed since
+--   the last read of the standings this session (read as above, so a fight holds them back to
+--   its end). A gain names no kill or hand-in: the game ties none to it (the chat line that
+--   would names the creature in text, and can come before the kill's event: Polestar holds a
+--   tick 3 s for that), so it is written unpaired.
 local H = Harvest
 local M = H.Model
 
@@ -67,18 +72,32 @@ H.On(function(rec)
 	if rec.kind == "session" then calm() end
 end)
 
-local xp, xpMax, xpLevel -- at the last PLAYER_XP_UPDATE
+-- the rested pool: GetXPExhaustion gives none (nil) when there is no pool
+local function pool()
+	local rested = GetXPExhaustion()
+	if rested == nil then return 0 end
+	return H.Read("xp.rested", rested)
+end
+
+local xp, xpMax, xpLevel, xpPool -- at the last PLAYER_XP_UPDATE
 local function experience()
 	local now, max, level = H.Read("xp", UnitXP("player")), H.Read("xp.max", UnitXPMax("player")), H.Read("xp.level", UnitLevel("player"))
 	if not (now and max and level) then
 		xp = nil
 		return
 	end
+	local rested = pool()
 	local gain
-	if xp and level == xpLevel then gain = now - xp
-	elseif xp and level == xpLevel + 1 then gain = xpMax - xp + now end
-	xp, xpMax, xpLevel = now, max, level
-	if gain and gain > 0 then H.Write({ kind = "gain", xp = gain }) end
+	if xp and (now < xp or level == xpLevel + 1) then
+		-- a level-up: what the old level still needed, plus the new one's
+		gain = xpMax - xp + now
+		level = math.max(level, xpLevel + 1)
+	elseif xp and level == xpLevel then
+		gain = now - xp
+	end
+	local was = xpPool
+	xp, xpMax, xpLevel, xpPool = now, max, level, rested
+	if gain and gain > 0 then H.Write({ kind = "gain", xp = gain, pool = was, rested = rested }) end
 end
 
 H.Events({
