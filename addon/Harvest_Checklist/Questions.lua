@@ -43,8 +43,8 @@ local function changed()
 		C.Changed()
 	end)
 end
-C.OnRecord(function(rec, time, reach)
-	if T.Add(facts, rec, cellOf, time, reach) then changed() end
+C.OnRecord(function(rec, time, reach, character)
+	if T.Add(facts, rec, cellOf, time, reach, character) then changed() end
 end)
 S.OnReady(changed)
 -- a quest handed in may open a vendor (T4: Sources.Npc's after)
@@ -52,12 +52,22 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("QUEST_TURNED_IN")
 events:SetScript("OnEvent", changed)
 
--- the character, for T4
+-- the character, for T4, and its quests as Harvest recorded them (its ID, and now)
 local SIDE = { Alliance = "A", Horde = "H" }
 local function who()
 	local _, class = UnitClass("player")
 	return { faction = SIDE[UnitFactionGroup("player")], class = class,
-		flagged = function(quest) return C_QuestLog.IsQuestFlaggedCompleted(quest) end }
+		flagged = function(quest) return C_QuestLog.IsQuestFlaggedCompleted(quest) end,
+		character = HarvestCharacterDB and HarvestCharacterDB.id, now = GetServerTime() }
+end
+
+-- what the database says (Sources.lua), its quests only once they are read (without them every
+-- quest would read as one it lacks); a quest's title, else the game's when it has it
+local function title(quest) return C_QuestLog.GetTitleForQuestID(quest) end
+local function known()
+	local quests = S.State() == "ready"
+	return { npc = S.Npc, object = S.Object, title = title,
+		quest = quests and S.Quest or nil, starts = quests and S.Starts or nil, ends = quests and S.Ends or nil }
 end
 
 local function lists(map)
@@ -72,7 +82,7 @@ local function lists(map)
 		local cell = G.Cell(m, s.x, s.y)
 		if cell then spawns[#spawns + 1] = { kind = s.kind, id = s.id, cell = cell, x = s.x, y = s.y } end
 	end
-	local cells = T.Map(facts, map, m, spawns, { npc = S.Npc, object = S.Object }, who())
+	local cells = T.Map(facts, map, m, spawns, known(), who())
 	cache[map] = { version = version, cells = cells }
 	return cells
 end

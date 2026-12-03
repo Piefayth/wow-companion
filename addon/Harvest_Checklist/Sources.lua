@@ -17,6 +17,16 @@
 --   S.Npc(id)        { vendor, trainer, class (a class trainer's, "DRUID"), quest (gives or
 --                    takes one), service (any other role), faction ("A", "H", "AH" for both; nil for neither),
 --                    after (the quest after which it sells) }, or nil when the database lacks it
+--   S.Quest(id)      a quest's conditions as the database states them, or nil when it lacks the
+--                    quest: { title, level, min (the level it needs), side ("A", "H"; nil: both),
+--                    races, classes ({ [race or class ID] = true } of those it takes; nil: any),
+--                    all (quests every one of which it needs), any (one of which), closedBy (whose
+--                    taking closes it), parent (in the log while it is offered), skill, rank (a
+--                    profession's skill line and rank), standing ({ faction, standing }: the one
+--                    its rewards need, by the database's word), repeatable, unseen (no recording
+--                    has shown it on Forever), rotation (one of a set offered one at a time: the
+--                    set's name), direct (handed in at one talk, never in the log) }
+--   S.Starts(npc), S.Ends(npc)  the quests a creature gives, takes: { quest, ... }, or nil
 --   S.Object(id)     { treasure, loot (it holds loot), quest (starts, takes or is an objective
 --                    of one), mailbox, gather (a gathering node's skill line: 182 Herbalism,
 --                    186 Mining, 356 Fishing) }, or nil
@@ -46,6 +56,8 @@ local raw = {}     -- uiMapID -> { kinds, ids, xs, ys, frames }: the database's 
 local placed = {}  -- uiMapID -> S.Spawns' answer
 local ready = {}
 local MOB = {}     -- the facts of every creature with no role, side or quest
+local quests = {}  -- quest -> S.Quest's answer
+local starts, ends = {}, {} -- npc -> { quest, ... }
 
 local function codex()
 	local C = Polestar and Polestar.Codex
@@ -72,6 +84,30 @@ local function spawnsOf(kind, id, list)
 	end
 end
 
+-- a mask's IDs: bit k (from 0) is ID k + 1, as Blizzard's race and class masks are; the
+-- database's race masks give the two Skyborne races bits 32 (High Order, race 95) and 33
+-- (Windshaper, 96), past Blizzard's (C_CreatureInfo.GetRaceInfo names them, 2026-12-02)
+local BEYOND = { [32] = 95, [33] = 96 }
+local function ids(mask, beyond)
+	if not mask or mask <= 0 then return nil end
+	local out, k = {}, 0
+	while mask > 0 do
+		if mask % 2 == 1 then out[(beyond and beyond[k]) or k + 1] = true end
+		mask, k = math.floor(mask / 2), k + 1
+	end
+	return out
+end
+local SIDES = { A = "A", H = "H" }
+local function list(t) return t and #t > 0 and t or nil end
+-- a quest's record as plain conditions (S.Quest)
+local function conditions(q)
+	return { title = q.title, level = q.level, min = q.minLevel, side = SIDES[q.faction],
+		races = ids(q.races, BEYOND), classes = ids(q.classes), all = list(q.pre), any = list(q.preAny),
+		closedBy = list(q.closedBy), parent = q.parent, skill = q.skill, rank = q.skillRank,
+		standing = q.repFaction and { faction = q.repFaction, standing = q.repStanding } or nil,
+		repeatable = q.repeatable, unseen = q.unseen, rotation = q.rotation, direct = q.direct }
+end
+
 -- the whole database, a pass over each kind (measured in game 2026-12-02: its 10,692 creatures
 -- 342 ms, 1,518 objects 42 ms, 6,196 quests 222 ms), yielding when a frame's budget is spent
 local started
@@ -81,12 +117,19 @@ local function pass(C)
 		n = n + 1
 		if n % 25 == 0 and debugprofilestop() - started > BUDGET then coroutine.yield() end
 	end
-	local quest, questObject = {}, {}
+	local questObject = {}
+	local function index(t, npcs, id)
+		for _, npc in ipairs(npcs or {}) do
+			t[npc] = t[npc] or {}
+			t[npc][#t[npc] + 1] = id
+		end
+	end
 	C.Each("quest", function(id)
 		local q = C.Quest(id)
 		if q then
-			for _, npc in ipairs(q.start and q.start.npc or {}) do quest[npc] = true end
-			for _, npc in ipairs(q["end"] and q["end"].npc or {}) do quest[npc] = true end
+			quests[id] = conditions(q)
+			index(starts, q.start and q.start.npc, id)
+			index(ends, q["end"] and q["end"].npc, id)
 			for _, o in ipairs(q.start and q.start.object or {}) do questObject[o] = true end
 			for _, o in ipairs(q["end"] and q["end"].object or {}) do questObject[o] = true end
 			for _, o in ipairs(q.objectives or {}) do
@@ -106,7 +149,7 @@ local function pass(C)
 				elseif kind == "class" then info.trainer, info.class = true, what
 				else info.service = true end
 			end
-			info.quest = quest[id]
+			info.quest = (starts[id] or ends[id]) and true or nil
 			info.faction = (r.faction == "A" or r.faction == "H" or r.faction == "AH") and r.faction or nil
 			info.after = r.vendorAfter
 			npcs[id] = next(info) and info or MOB
@@ -156,7 +199,7 @@ function S.Read()
 		local ok, err = coroutine.resume(job)
 		if not ok then
 			self:SetScript("OnUpdate", nil)
-			wipe(npcs) wipe(objects) wipe(raw)
+			wipe(npcs) wipe(objects) wipe(raw) wipe(quests) wipe(starts) wipe(ends)
 			state = "absent"
 			geterrorhandler()(err)
 		elseif coroutine.status(job) == "dead" then
@@ -202,6 +245,9 @@ end
 
 function S.Npc(id) return npcs[id] end
 function S.Object(id) return objects[id] end
+function S.Quest(id) return quests[id] end
+function S.Starts(npc) return starts[npc] end
+function S.Ends(npc) return ends[npc] end
 
 local function engine()
 	local E = Polestar_NavEngine

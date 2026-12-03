@@ -9,11 +9,14 @@ HarvestChecklist.Records = R
 local M = Harvest.Model
 local SOURCE = { n = "npc", o = "object", i = "item" }
 -- written as "1" and "0" (Model.lua's word of true and false)
-local FLAGS = { tap = true, mixed = true, filtered = true, usable = true, known = true, dead = true }
+local FLAGS = { tap = true, mixed = true, filtered = true, usable = true, known = true, dead = true, base = true }
+-- lists Harvest writes as text ("id,id", "1+2"), one ID alone included
+local TEXT = { add = true, drop = true, objectives = true }
 
 local function value(name, word)
 	if word == "-" then return nil end
 	if FLAGS[name] then return word == "1" end
+	if TEXT[name] then return word end
 	return tonumber(word) or word
 end
 

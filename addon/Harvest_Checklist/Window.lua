@@ -456,6 +456,19 @@ end
 local function answered(q)
 	return q.when and ("%s, %s"):format(q.answer, date("%m-%d", q.when)) or q.answer
 end
+-- a giver's lists read (QuestionRules' visits), newest first, on the band's one line (cut where
+-- it runs out): what each listed and the character's state then
+local function visitWords(q)
+	local out, v = {}, q.visits or {}
+	for i = #v, 1, -1 do
+		local x = v[i]
+		local state = x.level and ("level %d, %d quests turned in"):format(x.level, x.turned) or "its quests not on record"
+		out[#out + 1] = ("   %s%s: listed %s; %s%s"):format(date("%m-%d", x.when), x.mine and "" or " (another character)",
+			x.listed ~= "" and x.listed or "nothing", state, x.possible and ("; possible then by the database: %s"):format(
+			x.possible ~= "" and x.possible or "none") or "")
+	end
+	return table.concat(out)
+end
 
 -- aim at question q of cell e: its spawn when the database places it there, else the cell
 local function aimQuestion(e, q)
@@ -572,7 +585,7 @@ drawDetail = function()
 	local x, y = spot(e)
 	detail.title:SetText((factWords(e):gsub("^%l", string.upper)))
 	if onRow then
-		detail.state:SetText(S.GREY .. (onRow.why or "") .. "|r")
+		detail.state:SetText(S.GREY .. (onRow.why or "") .. visitWords(onRow) .. "|r")
 	else
 		local open = 0
 		for _, q in ipairs(questions) do
