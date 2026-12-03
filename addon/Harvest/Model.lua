@@ -327,6 +327,7 @@ M.FIELDS = {
 	instance = { "type", "id", "difficulty" },
 	group = { "size", "raid" },
 	skill = { "line", "rank" },
+	encounter = { "id", "difficulty", "size", "won", "creatures" },
 	vendor ={ "npc", "map", "x", "y", "hid", "rows" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
 	handin = { "quest", "source", "items", "currencies" },

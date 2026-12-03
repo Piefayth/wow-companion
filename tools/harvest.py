@@ -79,6 +79,7 @@ FIELDS = {
     "instance": ["type", "id", "difficulty"],
     "group": ["size", "raid"],
     "skill": ["line", "rank"],
+    "encounter": ["id", "difficulty", "size", "won", "creatures"],
     "vendor": ["npc", "map", "x", "y", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "handin": ["quest", "source", "items", "currencies"],
@@ -113,7 +114,8 @@ ROWS = {
 # attack it (UnitCanAttack). Schema 10 dropped the back line (a GUID never lives again: Model.lua),
 # added the instance and group lines (Company.lua: each change of instance, difficulty or group),
 # and the header's instance ("none" in the open world), iid, difficulty and raid; and the skill
-# line (Skills.lua: a profession's rank at each change).
+# line (Skills.lua: a profession's rank at each change); and the encounter line (Encounters.lua:
+# each boss encounter's end, won or not, and its bosses' creature IDs).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -133,9 +135,9 @@ BEFORE = {
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid"}
+FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won"}
 TABLES = {"items", "currencies"}  # {id: n}, empty for "-"
-LISTS = {"add", "drop", "objectives"}  # numbers joined by "," (a row's by "+"), empty for "-"
+LISTS = {"add", "drop", "objectives", "creatures"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
 
