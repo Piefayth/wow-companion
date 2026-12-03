@@ -352,11 +352,19 @@ extras a player may use, never required (the player, 2026-11-11).
     a record's line; a GUID names one life, never lived again; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Encounters` (each boss
     encounter's end: won or not, its bosses' creature IDs, where kills' GUIDs are hidden), `Windows` (a
-    fishing catch with the way the player faced at the cast: its source is the bobber, never the school),
-    `Containers`, `Company` (each change of instance, difficulty or group as a record; the session
+    fishing catch with the way the player faced at the cast: its source is the bobber, never the school; a
+    cast's kind only when the window's sources are what it opens and it did not fail; a living creature's
+    window "living", never kill loot; empty windows; item suffix and bonus IDs; slots whose own quantity
+    differs from their sources'; errors at a world object, "balk"),
+    `Containers` (an opening while a window that moves money or items is open records neither), `Company` (each change of instance, difficulty or group as a record; the session
     header holds them at a chunk's start), `Skills` (each profession's rank as it changes),
-    `Units` (each creature seen: its level, reaction, whether the player could attack it,
-    schema 9, never one a player controls), `Quests`, `Path` (with the height: `Height.lua` super-tracks the four
+    `Units` (each creature seen: its level, reaction both ways, whether the player could attack it, tagged,
+    unit class, sex, PvP flag, which interaction distances it was within out of a fight, never one a player
+    controls; world objects at the soft-interact target; the game's other interaction windows (bank, mail,
+    flight master, innkeeper...) as dialog lines; gossip option IDs), `Quests` (also each objective's tick with
+    its place, refusals, the server's quest areas on the map), `Character` (also experience and reputation
+    gains), `Handins` (also rewards, choices, coin, experience), `Recipes` (also crafts: colour, rank, what
+    was made), `Path` (area IDs and map art too; with the height: `Height.lua` super-tracks the four
     flight masters' pins nearest, one a frame, while the player tracks nothing and out of a fight, and
     solves the height from `C_Navigation.GetDistance`; `Anchors.lua` written by `tools/make_anchors.py`
     from the client's TaxiNodes), `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
@@ -371,7 +379,8 @@ extras a player may use, never required (the player, 2026-11-11).
     GUID's parts name no layer since build 71037), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
-    `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
+    `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `check`, the lines no game could
+    write, listed, never dropped; `vignettes`,
     `questgivers`, `offers`, `taxis`, `pois`; `measure`'s layer stretches, cut at each layer move,
     instance and group change; `respawns`, each kill and the creatures of its ID first seen
     after it, by place: a GUID names a life, never its spawn point, plan.md m3; `recipes [character]`, `quests [character]`, `reps [character]`); the client's WDB caches (every creature, object and quest it
@@ -389,8 +398,9 @@ extras a player may use, never required (the player, 2026-11-11).
     player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
     quarters, art by `tools/make_fog_art.py`; walked is one thing everywhere: seen whole, the cell's ground question
     answered), a pin in the map's own icons (Blizzard's atlases) where each thing Harvest saw with
-    open questions stands, exactly on its spot (where its window opened; else, for a creature seen by its nameplate,
-    its one database spawn within the plates' reach of a point it was seen from in the cell, none or several
+    open questions stands, exactly on its spot (where its window opened; else, for a creature seen by its nameplate
+    or within an interaction distance, its one database spawn within that reach (the plates', or the interaction
+    distance's yards, the nearer) of a point it was seen from in the cell, none or several
     leaving the cell's middle; the database never puts an unseen thing on the map: its spawns are claims about a
     world that changes by season, quest state and phase, the player, 2026-12-03; things within a pin's width of a pin already standing join it, in
 `C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
@@ -409,7 +419,8 @@ the view's rim, never cut; answered things none),
     `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
     and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
     and the path live through `Harvest.On`; no saved table; a cell walked (`C.Whole`) when seen with
-    friendly and enemy nameplates on and reaching it (each chunk's session header), else only visited
+    friendly and enemy nameplates on and reaching it (each chunk's session header; nothing recorded inside an
+    instance stands on a map's cells), else only visited
     with what it lacked (`C.Visited`); `C.Walk` reads
     Polestar's walking maps: cells with no ground or water (fatigue sea included) and cells whose ground no
     walk from Polestar's fixed places or the walked path reaches ("unreachable") have nothing to ask, and
