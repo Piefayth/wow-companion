@@ -62,15 +62,20 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 10
+SCHEMA = 11
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
-    "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing"],
-    "container": ["id", "copper", "items", "mixed"],
-    "at": ["map", "x", "y", "as", "z", "ze"],
-    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack"],
+    "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd"],
+    "empty": ["window", "map", "x", "y", "rank"],
+    "variant": ["window", "source", "item", "suffix", "bonus"],
+    "container": ["id", "copper", "items", "mixed", "busy"],
+    "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
+    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
+             "pvp", "uclass"],
     "dialog": ["what", "source", "map", "x", "y"],
+    "gossip": ["source", "rows"],
+    "object": ["source", "map", "x", "y"],
     "log": ["rows"],
     "done": ["base", "add", "drop"],
     "level": ["level"],
@@ -82,7 +87,12 @@ FIELDS = {
     "encounter": ["id", "difficulty", "size", "won", "creatures"],
     "vendor": ["npc", "map", "x", "y", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
-    "handin": ["quest", "source", "items", "currencies"],
+    "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
+    "gain": ["xp", "rows"],
+    "progress": ["quest", "objective", "have", "need", "map", "x", "y"],
+    "refuse": ["quest", "error"],
+    "balk": ["source", "error", "need", "map", "x", "y"],
+    "questmap": ["map", "rows"],
     "offer": ["source", "window", "hid", "rows"],
     "vignette": ["vignette", "source", "type", "quest", "map", "x", "y"],
     "questline": ["map", "rows"],
@@ -101,6 +111,9 @@ ROWS = {
     "taxi": ["node", "x", "y", "faction", "known"],
     "poi": ["poi", "x", "y", "texture", "faction", "link"],
     "recipes": ["spell", "ready"],
+    "gossip": ["option", "icon"],
+    "gain": ["faction", "delta"],
+    "questmap": ["quest", "x", "y", "type"],
 }
 # An older schema's fields where they differ from FIELDS, as Model.lua's BEFORE (the test
 # compares them): the chunks copied off the save are kept forever, and each chunk is read by
@@ -116,13 +129,21 @@ ROWS = {
 # and the header's instance ("none" in the open world), iid, difficulty and raid; and the skill
 # line (Skills.lua: a profession's rank at each change); and the encounter line (Encounters.lua:
 # each boss encounter's end, won or not, and its bosses' creature IDs); and loot's facing (a
-# fishing catch's: the way the player faced at the cast, radians: Windows.lua).
+# fishing catch's: the way the player faced at the cast, radians: Windows.lua). Schema 11 (the
+# audit's missing records) gave unit near, tap, them, sex, pvp and uclass; loot odd; container
+# busy; at area and art; handin rewards, choices, coin and xp; and added the empty, variant,
+# gossip, object, balk, gain, progress, refuse and questmap lines and the header's region.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
 AT7 = ["map", "x", "y", "as"]
 BACK9 = ["k", "npc"]
 LOOT9 = ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"]
+UNIT10 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack"]
+HANDIN10 = ["quest", "source", "items", "currencies"]
+AT10 = ["map", "x", "y", "as", "z", "ze"]
+CONTAINER10 = ["id", "copper", "items", "mixed"]
+LOOT10 = ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing"]
 BEFORE = {
     1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
         "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7, "loot": LOOT9},
@@ -135,11 +156,15 @@ BEFORE = {
     8: {"unit": UNIT8, "back": BACK9, "loot": LOOT9},
     9: {"back": BACK9, "loot": LOOT9},
 }
+# schema 11 changed these kinds: every older schema with no entry of its own for one had schema 10's
+for _schema in range(1, 11):
+    for _kind, _fields in {"unit": UNIT10, "loot": LOOT10, "container": CONTAINER10, "at": AT10, "handin": HANDIN10}.items():
+        BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
 HEADERS = {"session", "count"}  # key=value lines
-WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won"}
-TABLES = {"items", "currencies"}  # {id: n}, empty for "-"
-LISTS = {"add", "drop", "objectives", "creatures"}  # numbers joined by "," (a row's by "+"), empty for "-"
+WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error"}  # kept as text
+FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp"}
+TABLES = {"items", "currencies", "rewards", "choices"}  # {id: n}, empty for "-"
+LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
 

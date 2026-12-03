@@ -301,6 +301,19 @@ def main():
         if len(problems) > 10:
             break
         questions(lua, M, G, Rec, Rules, random.Random(rnd.randrange(1 << 30)), run, check)
+    # 13: a sighting within an interaction distance (Harvest's unit `near` bits) stood within that
+    # many yards, any way it was seen; a nameplate's within the plates' reach, or the nearer
+    cellOf = lua.eval("function(map, x, y) return 0 end")
+    for via, near, reach, want in (("target", 4, None, 9.9), ("plate", None, 45, 45), ("plate", 8, 45, 28), ("mouse", 0, None, None),
+                                   ("plate", 1 + 2 + 4 + 8, 45, 9.9)):
+        f = Rules.Facts()
+        rec = {"kind": "unit", "via": via, "npc": 9, "map": 7, "x": 1, "y": 2}
+        if near is not None:
+            rec["near"] = near
+        Rules.Add(f, lua.table_from(rec), cellOf, 100, "c1", reach)
+        got = lua.eval("function(f) local l = f.plates[9] and f.plates[9][7] and f.plates[9][7][0] return l and l[1].reach end")(f)
+        check(got == want, "13: %s seen with near %s and plates' reach %s stood within %s, want %s" % (via, near, reach, got, want))
+    inside(check)
     states = set()
     for run in range(max(10, runs // 10)):
         states |= stacked(random.Random(rnd.randrange(1 << 30)), run, check)
@@ -341,6 +354,39 @@ local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
 function LIVE(rec) for _, fn in ipairs(takers) do fn(rec) end end
 """
+
+
+def inside(check):
+    """14: what is recorded inside an instance (the header's or an instance line's type not
+    "none") stands on no map's cells: a walk there sees nothing; one after leaving does."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    g = lua.globals()
+    lua.execute("Harvest = {}")
+    M = lua.execute(open(MODEL, encoding="utf-8").read())
+    lua.execute(STAGE)
+    g.HarvestDB = lua.table_from({"seq": 0, "chunks": lua.table()})
+    g.HarvestCharacterDB = lua.table_from({"id": "c1"})
+    g.NOW = 1000
+    for name in ("Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
+        lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
+    Cl = g.HarvestChecklist
+    Cl.Read()
+    g.RUN()
+    head = {"kind": "session", "time": 100, "schema": SCHEMA, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
+            "nameplateShowEnemies": "1", "instance": "party"}
+
+    def whole():
+        return len(plain(Cl.Whole(7)) or {})
+    g.LIVE(to_lua(lua, head))
+    g.LIVE(to_lua(lua, {"kind": "at", "map": 7, "x": 300, "y": 300}))
+    check(whole() == 0, "14: a walk inside an instance saw %d cells" % whole())
+    g.LIVE(to_lua(lua, {"kind": "instance", "type": "none", "id": 0}))
+    g.LIVE(to_lua(lua, {"kind": "at", "map": 7, "x": 300, "y": 300}))
+    check(whole() > 0, "14: a walk after leaving the instance saw nothing")
+    g.LIVE(to_lua(lua, {"kind": "instance", "type": "pvp", "id": 30}))
+    n = whole()
+    g.LIVE(to_lua(lua, {"kind": "at", "map": 7, "x": 700, "y": 700}))
+    check(whole() == n, "14: a walk in a battleground saw cells")
 
 
 def stacked(rnd, run, check):

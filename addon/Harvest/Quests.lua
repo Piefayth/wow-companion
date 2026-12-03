@@ -10,6 +10,16 @@
 --   once more after quests are added (a sighting per quest state, for phases). A quest
 --   leaving the log as it enters the set was handed in; leaving without, abandoned; one
 --   entering with no log entry and no window is a flag the server set by itself.
+-- - "progress": each tick of an objective (M19): the quest, the objective's number, how many it
+--   has and needs, and where the player stood, at each QUEST_LOG_UPDATE that finds it higher
+--   than the last read this session (the first read only notes them). The kill or loot written
+--   just before it is what a reader sets beside it; event and exploration objectives' places
+--   are where they completed.
+-- - "refuse": the game refused an accept or turn-in with a quest window open (M21): the quest
+--   and the error's name (UI_ERROR_MESSAGE's type through GetGameMessageInfo, ERR_QUEST_*).
+-- - "questmap": the quests the server marks on a map (C_QuestLog.GetQuestsOnMap: turn-ins and
+--   objectives' areas, M23), each with its place and type, once per change of a map's list in a
+--   session, read out of a fight when the player's map changes or the log does.
 -- Neither is read before the game has loaded the quests: no event says the completed set is
 -- loaded (none among the documented ones), and Blizzard reads completion only after
 -- PLAYER_ENTERING_WORLD (its new-player tutorial, at SETTINGS_LOADED) and in QUEST_LOG_UPDATE
@@ -87,6 +97,52 @@ local function done()
 end
 local calmDone = H.Calm(done)
 
+local fulfilled -- quest -> { [objective] = numFulfilled } at the last read this session
+local function ticks()
+	local first = not fulfilled
+	local now = {}
+	local map, x, y
+	for i = 1, C_QuestLog.GetNumQuestLogEntries() or 0 do
+		local q = C_QuestLog.GetInfo(i)
+		local quest = q and not q.isHeader and H.Read("progress.id", q.questID)
+		if quest then
+			now[quest] = {}
+			for index, o in ipairs(C_QuestLog.GetQuestObjectives(quest) or {}) do
+				local have, need = H.Read("progress.have", o.numFulfilled), H.Read("progress.need", o.numRequired)
+				if have then
+					now[quest][index] = have
+					local was = not first and fulfilled[quest] and fulfilled[quest][index]
+					if was and have > was then
+						if not map then map, x, y = H.Place() end
+						H.Write({ kind = "progress", quest = quest, objective = index, have = have, need = need, map = map, x = x, y = y })
+					end
+				end
+			end
+		end
+	end
+	fulfilled = now
+end
+
+-- the quests on the player's map, each change of its list
+local function questmap()
+	local map = H.Read("questmap.map", C_Map.GetBestMapForUnit("player"))
+	if not map then return end
+	local rows = {}
+	for _, q in ipairs(C_QuestLog.GetQuestsOnMap(map) or {}) do
+		local quest = H.Read("questmap.quest", q.questID)
+		local x, y = H.Point("questmap", q)
+		if quest and x then rows[#rows + 1] = { quest = quest, x = x, y = y, type = H.Read("questmap.type", q.type) } end
+	end
+	table.sort(rows, function(a, b) return a.quest < b.quest or a.quest == b.quest and (a.x < b.x or a.x == b.x and a.y < b.y) end)
+	local rec = { kind = "questmap", map = map, rows = rows }
+	if H.Changed("questmap:" .. map, rec) then H.Write(rec) end
+end
+local calmQuestmap = H.Calm(questmap)
+
+-- a quest window is open, and which quest it shows (QUEST_DETAIL, QUEST_PROGRESS, QUEST_COMPLETE)
+local window
+local function shows() window = H.Read("refuse.quest", GetQuestID()) end
+
 local last, quests -- the last log record's line, and its quests
 local function log()
 	if not loaded then return end
@@ -136,6 +192,19 @@ H.Events({
 		end
 		loaded = true
 		log()
+		ticks()
+		calmQuestmap()
+	end,
+	ZONE_CHANGED_NEW_AREA = function() if loaded then calmQuestmap() end end,
+	QUEST_DETAIL = shows,
+	QUEST_PROGRESS = shows,
+	QUEST_COMPLETE = shows,
+	QUEST_FINISHED = function() window = nil end,
+	UI_ERROR_MESSAGE = function(kind)
+		if not window then return end
+		local name = GetGameMessageInfo(H.Read("refuse.type", kind) or -1)
+		name = H.Read("refuse.name", name)
+		if name and name:find("^ERR_QUEST") then H.Write({ kind = "refuse", quest = window, error = name }) end
 	end,
 	QUEST_TURNED_IN = function(quest)
 		quest = H.Read("done.turnin", quest)

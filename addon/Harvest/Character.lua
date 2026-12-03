@@ -8,6 +8,11 @@
 --   it (C_Reputation.GetFactionDataByIndex; a header holding a standing of its own counts),
 --   and each faction held before by its ID, since a collapsed header hides its rows (counted:
 --   rep.collapsed). Nothing is expanded or changed.
+-- - "gain": experience and reputation as they come (M22): xp, the points gained at each
+--   PLAYER_XP_UPDATE (across a level-up: what the old level still needed, plus the new one's);
+--   rows, each faction's points changed since the last read of the standings this session
+--   (read as above, so a fight holds them back to its end). A reader puts each beside the kill
+--   or hand-in written just before it.
 local H = Harvest
 local M = H.Model
 
@@ -18,6 +23,8 @@ local function row(rows, seen, d)
 	local reaction = H.Read("rep.reaction", d.reaction)
 	if reaction then rows[#rows + 1] = { faction = faction, reaction = reaction, standing = H.Read("rep.standing", d.currentStanding) } end
 end
+
+local points = {} -- faction -> its points at the last read this session
 
 local function standings()
 	local held = H.Held()
@@ -36,6 +43,16 @@ local function standings()
 		H.Count("rep.none")
 		return
 	end
+	local gains = {}
+	for _, r in ipairs(rows) do
+		local was = points[r.faction]
+		if r.standing and was and r.standing ~= was then gains[#gains + 1] = { faction = r.faction, delta = r.standing - was } end
+		if r.standing then points[r.faction] = r.standing end
+	end
+	if #gains > 0 then
+		table.sort(gains, function(a, b) return a.faction < b.faction end)
+		H.Write({ kind = "gain", rows = gains })
+	end
 	local rec = M.Standings(held.rep, rows)
 	if rec and H.Write(rec) then
 		local kept = {}
@@ -50,7 +67,23 @@ H.On(function(rec)
 	if rec.kind == "session" then calm() end
 end)
 
+local xp, xpMax, xpLevel -- at the last PLAYER_XP_UPDATE
+local function experience()
+	local now, max, level = H.Read("xp", UnitXP("player")), H.Read("xp.max", UnitXPMax("player")), H.Read("xp.level", UnitLevel("player"))
+	if not (now and max and level) then
+		xp = nil
+		return
+	end
+	local gain
+	if xp and level == xpLevel then gain = now - xp
+	elseif xp and level == xpLevel + 1 then gain = xpMax - xp + now end
+	xp, xpMax, xpLevel = now, max, level
+	if gain and gain > 0 then H.Write({ kind = "gain", xp = gain }) end
+end
+
 H.Events({
+	PLAYER_LOGIN = experience,
+	PLAYER_XP_UPDATE = experience,
 	UPDATE_FACTION = calm,
 	PLAYER_LEVEL_UP = function(level)
 		H.Write({ kind = "level", level = H.Read("level", level) })

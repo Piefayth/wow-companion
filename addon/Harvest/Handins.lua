@@ -2,7 +2,8 @@
 -- (QUEST_COMPLETE): the quest, who takes it, the items its progress window asked for
 -- (QUEST_PROGRESS, just before, for the same quest) and the currencies it gives
 -- (a Merchant's Favor hand-in: the Sealed crate asked, the Favor given; no game table
--- holds either). What it offers, whether or not the player then completes it.
+-- holds either), and what the reward window offers (M20): its rewards and choices (items: n),
+-- coin (copper) and experience. What it offers, whether or not the player then completes it.
 local H = Harvest
 
 local asked -- { quest, items } from the last progress window
@@ -31,9 +32,22 @@ H.Events({
 			if not id or not n then return end
 			currencies[id] = (currencies[id] or 0) + n
 		end
+		local function offered(kind, count)
+			local out = {}
+			for i = 1, count or 0 do
+				local _, _, n, _, _, item = GetQuestItemInfo(kind, i)
+				n, item = H.Read("handin.reward.count", n), H.Read("handin.reward.item", item)
+				if not n or not item then return nil end
+				out[item] = (out[item] or 0) + n
+			end
+			return out
+		end
 		local src, id = H.Parse(H.Read("handin.guid", UnitGUID("questnpc")))
 		H.Write({ kind = "handin", quest = quest, src = src, id = id,
-			items = asked and asked.quest == quest and asked.items or nil, currencies = currencies })
+			items = asked and asked.quest == quest and asked.items or nil, currencies = currencies,
+			rewards = offered("reward", H.Read("handin.rewards", GetNumQuestRewards())),
+			choices = offered("choice", H.Read("handin.choices", GetNumQuestChoices())),
+			coin = H.Read("handin.coin", GetRewardMoney()), xp = H.Read("handin.xp", GetRewardXP()) })
 		asked = nil
 	end,
 })

@@ -20,8 +20,12 @@ local M = H.Model
 -- line's height (z, ze: Height.lua); 9 unit's attack (whether the player could attack it); 10
 -- no back line (a GUID never lives again: Model.lua); the instance and group lines (Company.lua),
 -- and the header's instance (now "none" in the open world), iid, difficulty and raid; the skill
--- line (Skills.lua); the encounter line (Encounters.lua); loot's facing (Windows.lua)
-local SCHEMA = 10
+-- line (Skills.lua); the encounter line (Encounters.lua); loot's facing (Windows.lua); 11 (the
+-- audit's missing records, 2026-12-03) unit's near, tap, them, sex, pvp and uclass (Units.lua);
+-- loot's odd, the empty and variant lines (Windows.lua); container's busy (Containers.lua);
+-- at's area and art (Path.lua); handin's rewards, choices, coin and xp (Handins.lua); the
+-- gossip, object, balk, gain, progress, refuse and questmap lines; the header's region
+local SCHEMA = 11
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}
@@ -57,6 +61,7 @@ local function session()
 		xp = C_GameRules.GetForeverExperiencePreset(), mode = C_GameRules.GetCurrentGameModeRecordID(),
 		group = company.size, raid = company.raid,
 		instance = instance.type, iid = instance.id, difficulty = instance.difficulty,
+		region = C_CVar.GetCVar("portal"),
 	}
 	for _, name in ipairs(CVARS) do rec[name] = C_CVar.GetCVar(name) end
 	why = "chunk"

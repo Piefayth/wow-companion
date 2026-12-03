@@ -1,6 +1,8 @@
 -- Containers opened from the bags that pay with no loot window (Forever's Coin
 -- Pouches): told from the slot's lock, the coin and the bags (Model.lua has the
--- rules). One that shows its loot is a loot window like any other (Windows.lua).
+-- rules). One that shows its loot is a loot window like any other (Windows.lua). The windows
+-- that move money or items (BUSY: trade, merchant, bank, mail, the auction house, the guild
+-- bank), told by the game's interaction events, hold the openings' coin and items unknown.
 local H = Harvest
 local M = H.Model
 
@@ -23,6 +25,19 @@ end
 
 local function money() M.Money(H.model, GetMoney()) end
 
+local T = Enum.PlayerInteractionType
+local BUSY = { [T.TradePartner] = true, [T.Merchant] = true, [T.Banker] = true, [T.MailInfo] = true,
+	[T.Auctioneer] = true, [T.GuildBanker] = true }
+local open = {}
+local function busy(shown)
+	return function(kind)
+		kind = H.Read("busy.type", kind)
+		if not (kind and BUSY[kind]) then return end
+		open[kind] = shown or nil
+		M.Busy(H.model, next(open) ~= nil)
+	end
+end
+
 H.Events({
 	PLAYER_LOGIN = money,
 	PLAYER_MONEY = money,
@@ -34,4 +49,6 @@ H.Events({
 			GetCursorInfo() ~= nil, counts)
 	end,
 	BAG_UPDATE_DELAYED = function() M.Bags(H.model, slotNow, counts) end,
+	PLAYER_INTERACTION_MANAGER_FRAME_SHOW = busy(true),
+	PLAYER_INTERACTION_MANAGER_FRAME_HIDE = busy(false),
 })

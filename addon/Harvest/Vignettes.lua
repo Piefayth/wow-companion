@@ -20,8 +20,17 @@ local function vignette(guid, map)
 	if object and object:match("^Player") then return true end
 	local src, id = H.Parse(object)
 	local quest = H.Read("vignette.quest", info.rewardQuestID)
+	-- on the player's map, else its parents' (SilverDragon's fallback: a vignette may be placed
+	-- only on a zone's or continent's map), the map it was placed on written with it
 	local x, y
-	if map then x, y = H.Point("vignette", C_VignetteInfo.GetVignettePosition(guid, map)) end
+	while map and not x do
+		x, y = H.Point("vignette", C_VignetteInfo.GetVignettePosition(guid, map))
+		if not x then
+			local up = C_Map.GetMapInfo(map)
+			map = up and H.Read("vignette.parent", up.parentMapID)
+			if map == 0 then map = nil end
+		end
+	end
 	H.Write({ kind = "vignette", vignette = H.Read("vignette.id", info.vignetteID), src = src, id = id,
 		type = H.Read("vignette.type", info.type), quest = quest ~= 0 and quest or nil, map = map, x = x, y = y })
 	return true

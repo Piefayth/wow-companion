@@ -134,7 +134,7 @@ function M.Window(m, now, group, recs)
 					rec.k = l.k
 					if rec.window == "kill" then
 						if l.result ~= "lootable" then settle(m, l, "lootable", "open") end
-					elseif rec.window ~= "pick" and not l.result then
+					elseif rec.window ~= "pick" and rec.window ~= "living" and not l.result then
 						nothing(m, l, group, "skin")
 					end
 				end
@@ -153,7 +153,10 @@ end
 -- that left its slot at that bag change, and when several left at the same change,
 -- which gave what cannot be told: their items are not recorded and each says so
 -- (mixed).
--- m.pend: { id, bag, slot, stack, closed, copper, seen }, in lock order
+-- While a window that moves money or items (a merchant, mail, trade, bank, the auction
+-- house) is open, what arrives may be its: an opening pending then, or made then, records
+-- neither coin nor items, and says so (busy).
+-- m.pend: { id, bag, slot, stack, closed, copper, seen, busy }, in lock order
 -- m.payee: the opening whose window closed last: the coin arriving is its
 -- m.have: every bag item's count, from before the openings settling now
 -- m.purse: the player's money as last seen
@@ -165,7 +168,7 @@ function M.Lock(m, bag, slot, info, holding, counts)
 	if info and info.locked then
 		if info.loot and not holding then
 			if #m.pend == 0 then m.have = counts() end
-			m.pend[#m.pend + 1] = { id = info.id, bag = bag, slot = slot, stack = info.stack, copper = 0 }
+			m.pend[#m.pend + 1] = { id = info.id, bag = bag, slot = slot, stack = info.stack, copper = 0, busy = m.busy }
 		end
 		return
 	end
@@ -183,6 +186,14 @@ function M.Closed(m, read)
 			if read then table.remove(m.pend, i) else o.closed, m.payee = true, o end
 			return
 		end
+	end
+end
+
+-- a window that moves money or items opened (busy) or the last one closed
+function M.Busy(m, busy)
+	m.busy = busy or nil
+	if busy then
+		for _, o in ipairs(m.pend) do o.busy = true end
 	end
 end
 
@@ -217,7 +228,11 @@ function M.Bags(m, slot, counts)
 	end
 	local mixed = #gone > 1 and next(items) ~= nil
 	for _, o in ipairs(gone) do
-		m.emit({ kind = "container", id = o.id, items = mixed and {} or items, copper = o.copper, mixed = mixed })
+		if o.busy then
+			m.emit({ kind = "container", id = o.id, busy = true })
+		else
+			m.emit({ kind = "container", id = o.id, items = mixed and {} or items, copper = o.copper, mixed = mixed })
+		end
 		if m.payee == o then m.payee = nil end
 	end
 	m.have = now
@@ -314,11 +329,16 @@ end
 M.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y" },
 	corpse = { "k", "npc", "result", "by", "tap" },
-	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing" },
-	container = { "id", "copper", "items", "mixed" },
-	at = { "map", "x", "y", "as", "z", "ze" },
-	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack" },
+	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd" },
+	empty = { "window", "map", "x", "y", "rank" },
+	variant = { "window", "source", "item", "suffix", "bonus" },
+	container = { "id", "copper", "items", "mixed", "busy" },
+	at = { "map", "x", "y", "as", "z", "ze", "area", "art" },
+	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
+		"pvp", "uclass" },
 	dialog = { "what", "source", "map", "x", "y" },
+	gossip = { "source", "rows" },
+	object = { "source", "map", "x", "y" },
 	log = { "rows" },
 	done = { "base", "add", "drop" },
 	level = { "level" },
@@ -330,7 +350,12 @@ M.FIELDS = {
 	encounter = { "id", "difficulty", "size", "won", "creatures" },
 	vendor ={ "npc", "map", "x", "y", "hid", "rows" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
-	handin = { "quest", "source", "items", "currencies" },
+	handin = { "quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp" },
+	gain = { "xp", "rows" },
+	progress = { "quest", "objective", "have", "need", "map", "x", "y" },
+	refuse = { "quest", "error" },
+	balk = { "source", "error", "need", "map", "x", "y" },
+	questmap = { "map", "rows" },
 	offer = { "source", "window", "hid", "rows" },
 	vignette = { "vignette", "source", "type", "quest", "map", "x", "y" },
 	questline = { "map", "rows" },
@@ -349,6 +374,11 @@ local QUEST6 = { "open" }
 local AT7 = { "map", "x", "y", "as" }
 local UNIT8 = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd" }
 local BACK9 = { "k", "npc" }
+local UNIT10 = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack" }
+local HANDIN10 = { "quest", "source", "items", "currencies" }
+local AT10 = { "map", "x", "y", "as", "z", "ze" }
+local CONTAINER10 = { "id", "copper", "items", "mixed" }
+local LOOT10 = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing" }
 local LOOT9 = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" }
 M.BEFORE = {
 	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6, at = AT7, loot = LOOT9 },
@@ -361,6 +391,13 @@ M.BEFORE = {
 	{ unit = UNIT8, back = BACK9, loot = LOOT9 },
 	{ back = BACK9, loot = LOOT9 },
 }
+-- schema 11 changed these kinds: every older schema that has no entry of its own for one had
+-- schema 10's
+local CHANGED11 = { unit = UNIT10, loot = LOOT10, container = CONTAINER10, at = AT10, handin = HANDIN10 }
+for schema = 1, 10 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	for kind, fields in pairs(CHANGED11) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
+end
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
 	trainer = { "spell", "cost", "level", "rank", "state" },
@@ -371,6 +408,9 @@ M.ROWS = {
 	taxi = { "node", "x", "y", "faction", "known" },
 	poi = { "poi", "x", "y", "texture", "faction", "link" },
 	recipes = { "spell", "ready" },
+	gossip = { "option", "icon" },
+	gain = { "faction", "delta" },
+	questmap = { "quest", "x", "y", "type" },
 }
 local SOURCE = { npc = "n", object = "o", item = "i" }
 

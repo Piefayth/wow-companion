@@ -1,6 +1,10 @@
 -- Creatures seen: one "unit" record per creature and way of seeing it (target,
 -- mouse, plate, soft) in a session and quest state (Quests.lua's done line): its ID, level, classification, reaction to the
--- player, whether the player could attack it, whether it was dead, and where the player stood (its health is hidden out of a
+-- player and the player's to it (them: the two can differ), whether the player could attack it, whether it was dead,
+-- whether another player had tagged it (tap), its unit class, sex and PvP flag (uclass, sex, pvp:
+-- hidden where the game keeps a unit's identity secret), which of the game's interaction distances it
+-- was within out of a fight (near, CheckInteractDistance's indexes 1 to 4 as bits 1, 2, 4, 8; none in
+-- one, where the game refuses the call), and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
 -- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
 -- not written, only counted (unit.theirs): it is a player's, not the world's. Nor is one whose
@@ -45,8 +49,27 @@ local function closest(npc, map)
 	return cx, cy, far and math.floor(far + 0.5)
 end
 
+-- the interaction distances unit is within, as bits (index i is bit 2^(i-1)); nil in a fight
+local function near(unit)
+	if InCombatLockdown() then return nil end
+	local bits = 0
+	for i = 1, 4 do
+		if H.Read("unit.near", CheckInteractDistance(unit, i)) then bits = bits + 2 ^ (i - 1) end
+	end
+	return bits
+end
+
 local function sighted(unit, via, guid)
 	local kind, npc = H.Parse(guid)
+	if kind == "object" and via == "soft" then
+		-- a world object the player stood at (soft interact), looted or not: its ID and where
+		H.Count("soft.object")
+		if seen[via .. guid] then return end
+		seen[via .. guid] = true
+		local map, x, y = H.Place()
+		H.Write({ kind = "object", src = "object", id = npc, map = map, x = x, y = y })
+		return
+	end
 	if kind ~= "npc" then return end
 	local controlled = H.Read("unit.controlled", UnitPlayerControlled(unit))
 	if controlled ~= false then
@@ -60,20 +83,53 @@ local function sighted(unit, via, guid)
 	H.Write({ kind = "unit", via = via, npc = npc, level = H.Read("unit.level", UnitLevel(unit)),
 		class = H.Read("unit.class", UnitClassification(unit)), reaction = H.Read("unit.reaction", UnitReaction(unit, "player")),
 		map = map, x = x, y = y, dead = H.Read("unit.dead", UnitIsDead(unit)), cx = cx, cy = cy, cd = cd,
-		attack = H.Read("unit.attack", UnitCanAttack("player", unit)) })
+		attack = H.Read("unit.attack", UnitCanAttack("player", unit)), near = near(unit),
+		tap = H.Read("unit.tap", UnitIsTapDenied(unit)), them = H.Read("unit.them", UnitReaction("player", unit)),
+		sex = H.Read("unit.sex", UnitSex(unit)), pvp = H.Read("unit.pvp", UnitIsPVP(unit)),
+		uclass = H.Read("unit.uclass", (select(2, UnitClassBase(unit)))) })
 end
 
 local function token(unit, via)
 	return function() sighted(unit, via, H.Read("unit.guid." .. via, UnitGUID(unit))) end
 end
 
+local function write(what, unit, any)
+	local src, id = H.Parse(H.Read("dialog.guid", UnitGUID(unit)))
+	if not src and not any then return end
+	local map, x, y = H.Place()
+	H.Write({ kind = "dialog", what = what, src = src, id = id, map = map, x = x, y = y })
+end
 local function dialog(what, unit)
-	return function()
-		local src, id = H.Parse(H.Read("dialog.guid", UnitGUID(unit)))
-		if not src then return end
-		local map, x, y = H.Place()
-		H.Write({ kind = "dialog", what = what, src = src, id = id, map = map, x = x, y = y })
+	return function() write(what, unit) end
+end
+
+-- The game's other windows of an NPC or object (PLAYER_INTERACTION_MANAGER_FRAME_SHOW: bank,
+-- mailbox, flight master, innkeeper, stable, auction house, battlemaster...): a dialog line whose
+-- what is the interaction's name (Enum.PlayerInteractionType's, its first letter small), with
+-- the "npc" unit's ID where the game gives one (a mailbox may give none: the place alone).
+-- Gossip, merchant, quest and trainer windows have their own events, read above and in
+-- Trainers.lua, so they are not written twice.
+local INTERACTION = {}
+for name, n in pairs(Enum.PlayerInteractionType) do INTERACTION[n] = name:sub(1, 1):lower() .. name:sub(2) end
+local OWN = { gossip = true, questGiver = true, merchant = true, trainer = true, none = true }
+local function interaction(kind)
+	local what = INTERACTION[H.Read("interaction.type", kind) or -1]
+	if what and not OWN[what] then write(what, "npc", true) end
+end
+
+-- A gossip window's options as the game numbers them (gossipOptionID) with their icons: which
+-- services an NPC offers, without their text; once per change of an NPC's list in a session.
+local function gossip()
+	local src, id = H.Parse(H.Read("gossip.guid", UnitGUID("npc")))
+	if not src then return end
+	local rows = {}
+	for _, o in ipairs(C_GossipInfo.GetOptions() or {}) do
+		local option = H.Read("gossip.option", o.gossipOptionID)
+		if option then rows[#rows + 1] = { option = option, icon = H.Read("gossip.icon", o.icon) } end
 	end
+	table.sort(rows, function(a, b) return a.option < b.option end)
+	local rec = { kind = "gossip", src = src, id = id, rows = rows }
+	if H.Changed("gossip:" .. src .. id, rec) then H.Write(rec) end
 end
 
 H.Events({
@@ -82,7 +138,9 @@ H.Events({
 	PLAYER_SOFT_ENEMY_CHANGED = token("softenemy", "soft"),
 	PLAYER_SOFT_INTERACT_CHANGED = token("softinteract", "soft"),
 	NAME_PLATE_UNIT_ADDED = function(unit) sighted(unit, "plate", H.Read("unit.guid.plate", UnitGUID(unit))) end,
-	GOSSIP_SHOW = dialog("gossip", "npc"),
+	GOSSIP_SHOW = function() write("gossip", "npc") gossip() end,
+	PLAYER_INTERACTION_MANAGER_FRAME_SHOW = interaction,
+	ITEM_TEXT_BEGIN = dialog("text", "npc"),
 	MERCHANT_SHOW = dialog("merchant", "npc"),
 	QUEST_GREETING = dialog("quest", "questnpc"),
 	QUEST_DETAIL = dialog("quest", "questnpc"),

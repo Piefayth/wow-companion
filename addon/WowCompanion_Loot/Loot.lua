@@ -3,7 +3,9 @@
 -- tooltips and the agents (WowCompanion_LootText). It reads no event of the game:
 -- Harvest watches the game and hands each of its records here (Harvest.On), a kill,
 -- a corpse's result, a loot window's source, a container opened, at the moment it
--- journals them. A window the game hid part of is not counted.
+-- journals them. A window the game hid part of is not counted, nor one whose slots' own
+-- quantities differed from what their sources said they gave (odd), nor a container opened
+-- while a merchant, mail, trade, bank or auction window was open (busy: what it gave is unknown).
 --
 -- What it keeps (a tally is { n windows, c copper, i = items }):
 --   mobs[npcID]  = tally of corpses opened, plus { k kills, e corpses
@@ -214,7 +216,7 @@ function on.corpse(rec)
 end
 
 function on.loot(rec)
-	if rec.hid then return end
+	if rec.hid or rec.odd then return end
 	local d, map = db(), rec.map or 0
 	local e = { items = rec.items, copper = rec.copper }
 	if rec.window == "fish" then
@@ -252,6 +254,7 @@ function on.loot(rec)
 end
 
 function on.container(rec)
+	if rec.busy then return end
 	local d = db()
 	local opened = sub(d.containers, rec.id)
 	tally(opened, rec)

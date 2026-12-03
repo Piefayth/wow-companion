@@ -306,7 +306,17 @@ class Pouches(Lua):
             _, counts = bagsNow()
             self.M.Lock(self.m, key[0], key[1], info and self.table(id=info[0], locked=locked, loot=True, stack=info[1]), False, counts)
 
+        busy = False
         for _ in range(rng.randint(5, 40)):
+            if rng.random() < 0.08:
+                # a merchant, mail, trade, bank or auction window opens or closes: what is pending
+                # then, or opened while it is open, records neither coin nor items
+                busy = not busy
+                self.M.Busy(self.m, busy)
+                if busy:
+                    for o in flight:
+                        o["busy"] = True
+                continue
             step = rng.random()
             free = [key for key in slots if all(o["key"] != key for o in flight)]
             waiting = [o for o in flight if not o["closed"]]
@@ -320,7 +330,8 @@ class Pouches(Lua):
                     self.M.Window(self.m, 0, 0, self.lua.table_from([]))  # it showed its loot: Windows.lua's to record
                     self.M.Closed(self.m, True)
                 else:
-                    flight.append({"key": key, "closed": False, "coin": rng.randrange(1, 500), "items": {4306: rng.randint(1, 2)} if rng.random() < 0.5 else {}})
+                    flight.append({"key": key, "closed": False, "coin": rng.randrange(1, 500), "items": {4306: rng.randint(1, 2)} if rng.random() < 0.5 else {},
+                                   "busy": busy})
             elif step < 0.7 and waiting:
                 o = waiting[0]
                 self.M.Closed(self.m, False)
@@ -342,11 +353,14 @@ class Pouches(Lua):
                         bags[item] = bags.get(item, 0) + n
                 mixed = len(leaving) > 1 and any(o["items"] for o in leaving)
                 for o in leaving:
-                    owed.append({"id": self.POUCH, "copper": o["coin"], "items": {} if mixed else o["items"], "mixed": mixed})
+                    if o["busy"]:
+                        owed.append({"id": self.POUCH, "copper": None, "items": {}, "mixed": None, "busy": True})
+                    else:
+                        owed.append({"id": self.POUCH, "copper": o["coin"], "items": {} if mixed else o["items"], "mixed": mixed, "busy": None})
                 self.M.Bags(self.m, *bagsNow())
             elif not flight:
                 self.M.Bags(self.m, *bagsNow())  # a bag change of something else
-        got = [{k: r.get(k) or ({} if k == "items" else r.get(k)) for k in ("id", "copper", "items", "mixed")} for r in self.out]
+        got = [{k: r.get(k) or ({} if k == "items" else r.get(k)) for k in ("id", "copper", "items", "mixed", "busy")} for r in self.out]
         if got != owed:
             self.problems.append(f"containers recorded {got}, owed {owed}")
         return self.problems
@@ -441,8 +455,27 @@ def fixed():
         {"kind": "trainer", "npc": 3007, "map": 1456, "x": 410, "y": 422, "filtered": True, "hid": None, "rows": [
             {"spell": 2152, "cost": 50, "level": 5, "rank": 1, "state": "available"},
             {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used"}]},
-        {"kind": "handin", "quest": 91234, "src": "npc", "id": 248201, "items": {248772: 1}, "currencies": {3402: 30}},
-        {"kind": "handin", "quest": 91235, "src": None, "id": None, "items": {}, "currencies": {}},
+        {"kind": "handin", "quest": 91234, "src": "npc", "id": 248201, "items": {248772: 1}, "currencies": {3402: 30},
+         "rewards": {2589: 2, 6948: 1}, "choices": {2575: 1, 2576: 1}, "coin": 3500, "xp": 450},
+        {"kind": "handin", "quest": 91235, "src": None, "id": None, "items": {}, "currencies": {}, "rewards": {}, "choices": {},
+         "coin": None, "xp": None},
+        {"kind": "gossip", "src": "npc", "id": 3322, "rows": [{"option": 51521, "icon": 132060}, {"option": 51522, "icon": None}]},
+        {"kind": "gossip", "src": "object", "id": 7, "rows": []},
+        {"kind": "object", "src": "object", "id": 1731, "map": 1411, "x": 400, "y": 600},
+        {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "need": 175, "map": 1411, "x": 1, "y": 2},
+        {"kind": "gain", "xp": 312, "rows": []},
+        {"kind": "gain", "xp": None, "rows": [{"faction": 76, "delta": 25}, {"faction": 530, "delta": -10}]},
+        {"kind": "progress", "quest": 7, "objective": 2, "have": 3, "need": 8, "map": 1411, "x": 10, "y": 990},
+        {"kind": "refuse", "quest": 8, "error": "ERR_QUEST_FAILED_LOW_LEVEL"},
+        {"kind": "questmap", "map": 1411, "rows": [{"quest": 7, "x": 501, "y": 220, "type": 0}, {"quest": 9, "x": 5, "y": 6, "type": None}]},
+        {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1},
+        {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None},
+        {"kind": "variant", "window": "kill", "src": "npc", "id": 3242, "item": 15210, "suffix": -19, "bonus": []},
+        {"kind": "variant", "window": "open", "src": "object", "id": 2843, "item": 15211, "suffix": None, "bonus": [6654, 1691]},
+        {"kind": "container", "id": 5523, "copper": None, "items": {}, "mixed": None, "busy": True},
+        {"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499,
+         "dead": False, "cx": None, "cy": None, "cd": None, "attack": True, "near": 9, "tap": False, "them": 2, "sex": 3, "pvp": False,
+         "uclass": 1},
         {"kind": "vignette", "vignette": 5812, "src": "npc", "id": 14491, "type": 0, "quest": 84210, "map": 1413, "x": 421, "y": -3},
         {"kind": "vignette", "vignette": 6440, "src": "object", "id": 2843, "type": 3, "quest": None, "map": None, "x": None, "y": None},
         {"kind": "vignette", "vignette": 77, "src": None, "id": None, "type": None, "quest": None, "map": 1456, "x": None, "y": None},
@@ -477,12 +510,12 @@ def fixed():
         {"kind": "group", "size": 0, "raid": False},
         {"kind": "skill", "line": 356, "rank": 8},
         {"kind": "loot", "window": "fish", "src": "object", "id": 35591, "k": None, "group": 0, "map": 1454, "x": 500,
-         "y": 420, "copper": 0, "items": {6291: 1}, "rank": None, "hid": None, "facing": 4.712},
+         "y": 420, "copper": 0, "items": {6291: 1}, "rank": None, "hid": None, "facing": 4.712, "odd": 1},
         {"kind": "encounter", "id": 1084, "difficulty": 1, "size": 5, "won": True, "creatures": [11502, 12118]},
         {"kind": "encounter", "id": 1085, "difficulty": None, "size": None, "won": False, "creatures": []},
-        {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01},
-        {"kind": "at", "map": 1411, "x": 3, "y": 998, "as": "taxi", "z": -40.5, "ze": 0},
-        {"kind": "at", "map": 1454, "x": None, "y": None, "as": "ghost", "z": None, "ze": None},
+        {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01, "area": [1519, 5148], "art": 1453},
+        {"kind": "at", "map": 1411, "x": 3, "y": 998, "as": "taxi", "z": -40.5, "ze": 0, "area": [], "art": None},
+        {"kind": "at", "map": 1454, "x": None, "y": None, "as": "ghost", "z": None, "ze": None, "area": [], "art": None},
     ):
         # a list goes to the game's record as its numbers joined (Model.lua's Done, Quests.lua)
         def joined(v, sep=","):

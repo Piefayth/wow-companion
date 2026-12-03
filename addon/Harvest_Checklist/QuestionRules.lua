@@ -17,6 +17,10 @@ HarvestChecklist.QuestionRules = T
 
 -- T1: the resolved corpses a creature's drops are known from (plan.md; the player's number to set)
 T.TRIALS = 100
+-- CheckInteractDistance's indexes 1 to 4 (Harvest's unit `near` bits), in yards: the larger of
+-- what retail (28, 8, 7, 28) and Classic (28, 11.11, 9.9, 28) give, unmeasured on Forever, so a
+-- unit within one stood no further off (a bound too wide only places less)
+T.NEAR = { 28, 11.11, 9.9, 28 }
 -- the reaction (UnitReaction) from which a creature is friendly to the player
 local FRIENDLY = 5
 -- Harvest's gathering windows (Windows.lua: the cast that opened it) by skill line
@@ -32,7 +36,8 @@ function T.Facts()
 		               -- it) or its vignette stood, thousandths of the map
 		seen = {},     -- npc -> map -> { [cell] = true }: where the player stood when sighting it
 		plates = {},   -- npc -> map -> { [cell] = { { x, y, reach }, ... } }: where the player stood (thousandths of
-		               -- the map) when its nameplate showed, and the plates' reach then (yards): it stood within it
+		               -- the map) when it was seen within a known distance (its nameplate's reach then, or an
+		               -- interaction distance: T.NEAR), and that distance (yards): it stood within it
 		killed = {},   -- npc -> map -> { [cell] = true }: where the player stood at a kill of it
 		objects = {},  -- object -> map -> { [cell] = time }: first opened from there (loot, gossip or quest window), or its vignette stood there
 		gathered = {}, -- object -> skill line: opened by a gathering cast (a loot window "herb" or "mine")
@@ -170,14 +175,20 @@ function T.Add(f, rec, cellOf, time, who, reach)
 		local b = (rec.reaction or 0) >= FRIENDLY and set(f.friendly, rec.npc, true)
 		local c = rec.attack and set(f.attackable, rec.npc, true)
 		local here = cell(rec.x, rec.y)
-		if rec.via == "plate" and here and reach and reach > 0 then
+		-- the yards it stood within: the plates' reach for a nameplate; an interaction distance it
+		-- was within, any way seen, when that is less (T.NEAR)
+		local within = rec.via == "plate" and reach and reach > 0 and reach or nil
+		for i, yards in ipairs(T.NEAR) do
+			if rec.near and rec.near % (2 ^ i) >= 2 ^ (i - 1) and yards < (within or math.huge) then within = yards end
+		end
+		if here and within then
 			local maps = f.plates[rec.npc] or {}
 			f.plates[rec.npc] = maps
 			local cells = maps[rec.map] or {}
 			maps[rec.map] = cells
 			local l = cells[here] or {}
 			cells[here] = l
-			l[#l + 1] = { x = rec.x, y = rec.y, reach = reach }
+			l[#l + 1] = { x = rec.x, y = rec.y, reach = within }
 			c = true
 		end
 		return a or b or c

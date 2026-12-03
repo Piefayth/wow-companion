@@ -42,7 +42,15 @@ C.Changed = tell
 -- reaches each taker once
 local takers = {}
 function C.OnRecord(fn) takers[#takers + 1] = fn end
-local function take(rec, time, character, reach)
+-- inside an instance (the session header's or the last instance line's type is not "none"):
+-- what is recorded there stands on no open-world map's cells, so the takers get it unplaced
+local function take(rec, time, character, reach, inside)
+	if inside and rec.map then
+		local copy = {}
+		for k, v in pairs(rec) do copy[k] = v end
+		copy.map = nil
+		rec = copy
+	end
 	for _, fn in ipairs(takers) do fn(rec, time, character, reach) end
 end
 
@@ -133,14 +141,22 @@ local plates = G.Plates({
 	nameplateShowEnemies = C_CVar.GetCVar("nameplateShowEnemies"),
 	nameplateMaxDistance = C_CVar.GetCVar("nameplateMaxDistance"),
 })
+-- whether a record of this kind says the player is now inside an instance (nil: it says nothing)
+local function within(rec)
+	if rec.kind == "session" then return rec.instance ~= nil and rec.instance ~= "none" end
+	if rec.kind == "instance" then return rec.type ~= nil and rec.type ~= "none" end
+end
+local inside -- the live session's
 Harvest.On(function(rec)
+	local now = within(rec)
+	if now ~= nil then inside = now end
 	if rec.kind == "session" then
 		plates = G.Plates({ nameplateShowFriendlyNpcs = rec.nameplateShowFriendlyNpcs,
 			nameplateShowEnemies = rec.nameplateShowEnemies, nameplateMaxDistance = rec.nameplateMaxDistance })
-	elseif rec.kind == "at" and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime(), rec.z, rec.ze) then
+	elseif rec.kind == "at" and not inside and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime(), rec.z, rec.ze) then
 		tell()
 	end
-	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach)
+	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside)
 end)
 
 -- The journal read once, when first asked (the Explore tab's first show), 4 ms a frame,
@@ -159,20 +175,22 @@ function C.Read()
 	end
 	table.sort(queue, function(a, b) return a > b end)
 	reading = CreateFrame("Frame")
-	local read, chunk, whose -- the chunk being read, its session's nameplate settings and character
+	local read, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
 	local function each(rec, time)
+		local now = within(rec)
+		if now ~= nil then indoors = now end
 		if rec.kind == "session" then
 			chunk, whose = G.Plates(rec), rec.character
-		elseif rec.kind == "at" and rec.x and walking(rec.as) then
+		elseif rec.kind == "at" and not indoors and rec.x and walking(rec.as) then
 			see(rec.map, rec.x, rec.y, chunk or G.Plates(), time, rec.z, rec.ze)
 		end
-		take(rec, time, whose, (chunk or G.Plates()).reach)
+		take(rec, time, whose, (chunk or G.Plates()).reach, indoors)
 	end
 	reading:SetScript("OnUpdate", function(self)
 		local start = debugprofilestop()
 		local function spent() return debugprofilestop() - start >= BUDGET end
 		while (read or #queue > 0) and not spent() do
-			if not read then read, chunk, whose = C.Records.Reader(HarvestDB.chunks[table.remove(queue)]), nil, nil end
+			if not read then read, chunk, whose, indoors = C.Records.Reader(HarvestDB.chunks[table.remove(queue)]), nil, nil, nil end
 			if read(each, spent) then read = nil end
 		end
 		if read or #queue > 0 then return end
