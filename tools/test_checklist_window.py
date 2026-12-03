@@ -33,7 +33,9 @@ window's own (closing it); the foot names what cross and circle do. A redraw wit
 the lit row on one shown. Blizzard's cursor never leaves the map in all of it (it went to the
 tabs, where cross changed the tab, 2026-12-02). What only the database expects is greyed (its
 icon desaturated) and listed after what Harvest saw; a creature Harvest saw that the database
-lacks is marked new, and only it.
+lacks is marked new, and only it. Then 400 random presses (d-pad, cross, circle, triangle and its
+items, R3, L1/R1 away and back), each followed by a frame: after each the page's cursor is in one
+legal state and the keys it holds and the foot's words are exactly that state's.
 
 """
 import os
@@ -435,7 +437,6 @@ function walk(cell, map, visit)
 	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: circle from the list is not the map", cell) end
 	if CURSOR ~= map then problem("cell %d: Blizzard's cursor left the map", cell) end
 end
-TABLIKE = CreateFrame("Button")
 local function every()
 	local st = stops()
 	if #st ~= 1 or st[1] ~= page.pad.first() then problem("the page's stops for Blizzard's cursor: %d, the map among them %s", #st, tostring(st[1] == page.pad.first())) end
@@ -445,9 +446,6 @@ local function every()
 	for cell = 0, m.cols * m.rows - 1 do
 		local col, row = cell % m.cols, math.floor(cell / m.cols)
 		local map = page.pad.first()
-		-- Blizzard's cursor elsewhere (a tab): the d-pad is not the map's, cross not the map's
-		SELECT(TABLIKE)
-		if page.pad.move or says("PAD1", "Choose") then problem("cell %d: the map's keys answer with the cursor off the map", cell) end
 		SELECT(map)
 		-- the cursor walked onto the cell from the map's corner, then chosen (cross)
 		for _ = 1, 3 do page.pad.move(-m.cols, -m.rows) end
@@ -502,6 +500,67 @@ local function every()
 	end
 end
 every()
+-- Random presses, each followed by a frame, the window holding the controller: after every one
+-- the page is in one legal state (on the map, or one row lit; the zoom mode or not), Blizzard's
+-- cursor on the map, and the keys and the foot's words are that state's.
+local PRESSES = { "up", "down", "left", "right", "cross", "circle", "triangle", "R3", "L1", "R1" }
+local STEP = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
+local function legal(i, press)
+	local f, n = litRow()
+	local where = ("press %d (%s)"):format(i, press)
+	if n > 1 then problem("%s: %d rows lit", where, n) end
+	if CURSOR ~= page.pad.first() then problem("%s: Blizzard's cursor left the map", where) end
+	if not (page.pad.move and page.pad.cross) then problem("%s: the d-pad or cross not the page's", where) end
+	if says("PADRSTICKAXIS", "Zoom") then
+		if not (page.pad.circle and says("PAD2", "Leave")) then problem("%s: the zoom mode without circle to leave it", where) end
+	elseif f then
+		local want = not rawget(f, "toggle") and "Aim" or nil
+		if not (page.pad.circle and says("PAD2", "Map")) then problem("%s: a row lit without circle to the map", where) end
+		if want and not says("PAD1", want) then problem("%s: cross on a question not Aim", where) end
+		if not want and not (says("PAD1", "Show answered") or says("PAD1", "Hide answered")) then problem("%s: cross on the answered unsaid", where) end
+	else
+		if page.pad.circle then problem("%s: circle held on the map (the window's close is Blizzard's)", where) end
+		for _, p in ipairs(page.pad.prompts()) do
+			if p[1] == "PAD2" then problem("%s: circle named on the map", where) end
+		end
+		if not (says("PAD1", "Choose") or says("PAD1", "Open")) then problem("%s: cross on the map unsaid", where) end
+	end
+end
+math.randomseed(SEED)
+WINDOW = {}
+page.scripts.OnShow(page)
+frames(1)
+for i = 1, 400 do
+	local press = PRESSES[math.random(#PRESSES)]
+	local pad = page.pad
+	if STEP[press] then
+		pad.move(STEP[press][1], STEP[press][2])
+	elseif press == "cross" then
+		pad.cross()
+	elseif press == "circle" then
+		if pad.circle then pad.circle() else
+			-- the window's close, and opened again (WindowKeys puts Blizzard's cursor on the map)
+			page.scripts.OnHide(page)
+			page.scripts.OnShow(page)
+			SELECT(pad.first())
+		end
+	elseif press == "triangle" then
+		local items = pad.menu()
+		if #items > 0 then items[math.random(#items)][2]() end
+	elseif press == "R3" then
+		pad.stick()
+	else
+		-- another tab and back
+		page.scripts.OnHide(page)
+		page.scripts.OnShow(page)
+		SELECT(pad.first())
+	end
+	frames(1)
+	legal(i, press)
+end
+WINDOW = nil
+page.scripts.OnHide(page)
+frames(1)
 MOUSE = true
 every()
 HarvestDB.on = false
@@ -536,6 +595,7 @@ def world(seed):
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.MW, g.MH = MAP, 9, 1, W, H
+    g.SEED = rnd.randrange(1 << 30)
     lua.execute(GAME)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
