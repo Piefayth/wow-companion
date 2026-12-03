@@ -440,7 +440,19 @@ function T.Post(bag, slot, units, each, length, onDone)
 	local info = C_Container.GetContainerItemInfo(bag, slot)
 	if not info then return WC.Say("That item is no longer in your bags.") end
 	local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
-	local isCommodity = C_AuctionHouse.GetItemCommodityStatus(loc) == Enum.ItemCommodityStatus.Commodity
+	-- an item just taken from the mail can read Unknown here: posted as a single item then,
+	-- 300 bat wings from a 20 stack drew no answer at all, three presses (2026-12-02); the
+	-- house's own answer to a look says which it is
+	local status = C_AuctionHouse.GetItemCommodityStatus(loc)
+	local isCommodity = status == Enum.ItemCommodityStatus.Commodity
+	if status ~= Enum.ItemCommodityStatus.Commodity and status ~= Enum.ItemCommodityStatus.Item then
+		local l = looks()[info.itemID]
+		if not l then
+			T.Look(info.itemID, function() end)
+			return WC.Say(("%s: the game is still loading it; press again in a moment."):format(info.hyperlink))
+		end
+		isCommodity = l.commodity
+	end
 	local deposit
 	if isCommodity then deposit = C_AuctionHouse.CalculateCommodityDeposit(info.itemID, length, units)
 	else deposit = C_AuctionHouse.CalculateItemDeposit(loc, length, units) end
