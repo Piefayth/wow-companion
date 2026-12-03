@@ -406,26 +406,25 @@ local function rows(kind, list)
 	return #out > 0 and table.concat(out, ",") or "-"
 end
 
--- The one-time removal (2026-12-03) of the sightings journaled of player summons before
--- Units.lua skipped player-controlled creatures: in chunks ({ [n] = text }, changed in place)
--- each "unit" line of a creature in summons (Summons.lua) whose reaction to the player was
--- friendly (5), unless any chunk has a dialog with that creature (the quest kitten talks).
--- Other lines are kept byte for byte: kills of these creatures (never one's own), and any
--- sighting not friendly (other players' in PvP, and NPCs' totems, share these IDs). The
--- same function cleans the PC's copies (tools/unsummon.py). Gives { [npc] = lines removed }.
--- Deleted with Summons.lua once a release has carried it to every install (docs/PLAN.md).
+-- The one-time removal (2026-12-03) of what was journaled of player summons before
+-- Units.lua and Kills.lua skipped player-controlled creatures (the player: every record of
+-- them goes, whoever's they were): in chunks ({ [n] = text }, changed in place) each unit,
+-- kill, corpse, back and loot line of a creature in summons (Summons.lua). A dialog line
+-- stays (the quest kitten's). Other lines are kept byte for byte. The same function cleans
+-- the PC's copies (tools/unsummon.py). Gives { [npc] = lines removed }. Deleted with
+-- Summons.lua once a release has carried it to every install (docs/PLAN.md).
+local OF = { "^%d+ unit %S+ (%d+) ", "^%d+ kill %S+ (%d+) ", "^%d+ corpse %S+ (%d+) ", "^%d+ back %S+ (%d+)$",
+	"^%d+ loot %S+ n(%d+) " }
 function M.Unsummon(chunks, summons)
-	local talked = {}
-	for _, text in pairs(chunks) do
-		for id in text:gmatch("%f[^\n%z]%d+ dialog %S+ n(%d+)") do talked[tonumber(id)] = true end
-	end
 	local gone = {}
 	for n, text in pairs(chunks) do
 		local kept, cut = {}, false
 		for line in (text .. "\n"):gmatch("(.-)\n") do
-			local npc, reaction = line:match("^%d+ unit %S+ (%d+) %S+ %S+ (%S+)")
-			npc = tonumber(npc)
-			if npc and summons[npc] and not talked[npc] and reaction == "5" then
+			local npc
+			for _, pattern in ipairs(OF) do
+				npc = npc or tonumber(line:match(pattern))
+			end
+			if npc and summons[npc] then
 				gone[npc], cut = (gone[npc] or 0) + 1, true
 			else
 				kept[#kept + 1] = line

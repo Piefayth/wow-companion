@@ -136,8 +136,8 @@ frame:SetScript("OnEvent", function(_, event, a)
 		d.seq = d.seq or 0
 		d.chunks = d.chunks or {}
 		d.live = d.live or {}
-		-- once per install (2026-12-03): the friendly sightings of player summons journaled
-		-- before Units.lua skipped them; unsummoned holds what was removed, by creature
+		-- once per install (2026-12-03): every record of player summons journaled before
+		-- Units.lua and Kills.lua skipped them; unsummoned holds what was removed, by creature
 		if not d.unsummoned then d.unsummoned = M.Unsummon(d.chunks, H.Summons) end
 		if d.on == nil then d.on = true end
 		HarvestCharacterDB = HarvestCharacterDB or {}

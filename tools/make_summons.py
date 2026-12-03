@@ -1,6 +1,6 @@
 """Writes addon/Harvest/Summons.lua: every creature a player's spell can summon under its
-control, for the one-time removal of the friendly sightings Harvest journaled of them before
-Units.lua skipped player-controlled creatures (Model.lua's Unsummon; deleted with it).
+control, for the one-time removal of every record Harvest journaled of them before Units.lua
+and Kills.lua skipped player-controlled creatures (Model.lua's Unsummon; deleted with it).
 
     python -I tools/make_summons.py
 
@@ -10,8 +10,8 @@ those trigger (SpellEffect's EffectTriggerSpell); its summons are its SpellEffec
 Effect 28 (SUMMON: EffectMiscValue_0 the creature, EffectMiscValue_1 its SummonProperties)
 under a SummonProperties Control of 1 (guardian), 2 (pet) or 3 (possessed), and of Effect 56
 (SUMMON_PET). Build 71139: 288 creatures. The same creature can also be an NPC's (Earthbind
-and Windfury Totem, Voidwalker) or stand in the world (the pet shops' critters), so the list
-alone never decides a record: Unsummon takes only sightings friendly to the player.
+and Windfury Totem, Voidwalker) or stand in the world (the pet shops' critters): the player
+chose to remove those records too (2026-12-03).
 """
 import collections
 import os
@@ -50,8 +50,8 @@ def main():
     ids = summons()
     lines = ["-- Written by tools/make_summons.py from the client's tables, build %s: the %d creatures a"
              % (gamedata.BUILD, len(ids)),
-             "-- player's spell can summon under its control. Read only by Model.lua's Unsummon, the one-time",
-             "-- removal of the friendly sightings journaled of them; deleted with it.",
+             "-- player's spell can summon under its control. Read only by Model.lua's Unsummon and Loot.lua's",
+             "-- unsummon, the one-time removal of every record of them; deleted with them.",
              "Harvest.Summons = {"]
     for i in range(0, len(ids), 12):
         lines.append("\t" + " ".join("[%d] = true," % n for n in ids[i:i + 12]))

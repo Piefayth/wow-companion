@@ -1,7 +1,7 @@
 """The PC's copies of Harvest's chunks (src/harvest.rs: %LOCALAPPDATA%\\wow-companion\\harvest\\
 <install>\\<n>.txt) cleaned as the game cleans its save at load: Model.lua's Unsummon, the
-very function, run here through lupa over each install's copies, which the friendly
-sightings of player summons leave (addon/Harvest/Summons.lua). Prints what each install lost,
+very function, run here through lupa over each install's copies, which every record of
+player summons leaves (addon/Harvest/Summons.lua). Prints what each install lost,
 by creature; a second run removes nothing. A chunk the save had not yet cleaned when it was
 copied (closed before the game first loaded the step) is cleaned by running this after.
 

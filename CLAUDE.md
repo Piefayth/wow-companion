@@ -343,7 +343,7 @@ extras a player may use, never required (the player, 2026-11-11).
     boundary where a hidden value is unknown and counted; `Parse`, a GUID's kind and ID; a
     creature a player controls, a totem, guardian or companion, is counted and never journaled:
     `UnitPlayerControlled`; `Summons.lua` and Model.lua's `Unsummon` remove, once per install,
-    the friendly sightings of them journaled before, `tools/unsummon.py` the same from the PC's
+    every record of them journaled before and Loot's of them, `tools/unsummon.py` the same from the PC's
     copies, all deleted once the friend's install has run it, docs/PLAN.md),
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the

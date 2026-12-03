@@ -50,10 +50,11 @@ on one file is how replies got lost.
 - **Delete Harvest's one-time Unsummon** once a release has carried it to the friend and
   their game has loaded it (the player's install ran it at its first load of 2026-12-03's
   build; `HarvestDB.unsummoned` is set where it ran): `addon/Harvest/Summons.lua` and its
-  .toc line, Model.lua's `Unsummon`, its call and `unsummoned` in Journal.lua, the
-  `unsummon` test in tools/test_harvest.py, tools/make_summons.py, tools/unsummon.py.
-  It removed the friendly sightings of player summons journaled before Units.lua
-  skipped player-controlled creatures (3c531b3).
+  .toc line, Model.lua's `Unsummon`, its call and `unsummoned` in Journal.lua, Loot.lua's
+  `unsummon` and its `unsummoned`, the `unsummon` test in tools/test_harvest.py,
+  tools/make_summons.py, tools/unsummon.py. It removed every record of player summons
+  journaled before Units.lua and Kills.lua skipped player-controlled creatures (3c531b3),
+  and Loot's tallies of them.
 
 - **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
 
