@@ -353,7 +353,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `%LOCALAPPDATA%\wow-companion\combatlog\`, the game's files only read; built from retail's documented layout, unverified on Forever; `tools/test_combatlog.py`).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records.
-    `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
+    `Harvest_Checklist` (needs Harvest, Core and the Agent; in the WowCompanion group, so install and the release take it):
     the ground never walked and each cell's open questions (plan.md 6.1), the Companion window's Explore tab, no key
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
     player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s

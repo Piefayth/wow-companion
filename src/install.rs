@@ -250,7 +250,7 @@ mod tests {
         }
         let dictation = companion_addons(&suite, false).unwrap();
         let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
-        assert_eq!(left_out, ["WowCompanion_Agent", "WowCompanion_Errands"]);
+        assert_eq!(left_out, ["Harvest_Checklist", "WowCompanion_Agent", "WowCompanion_Errands"]);
     }
 
     /// The release ships the addons install lays down: its copy of the rule
