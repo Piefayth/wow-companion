@@ -374,32 +374,36 @@ extras a player may use, never required (the player, 2026-11-11).
     the ground never walked and each cell's open questions (plan.md 6.1), the Companion window's Explore tab, no key
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
     player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
-    quarters, art by `tools/make_fog_art.py`), a pin in the map's own icons (Blizzard's atlases) where each thing with
-    open questions stands, exactly on its spot (things within a pin's width of a pin already standing join it, in
+    quarters, art by `tools/make_fog_art.py`; walked is one thing everywhere: seen whole, the cell's ground question
+    answered), a pin in the map's own icons (Blizzard's atlases) where each thing Harvest saw with
+    open questions stands, exactly on its spot (where its window opened, else its cell's middle; the database never
+    puts a thing on the map: its spawns are claims about a world that changes by season, quest state and phase, the
+    player, 2026-12-03; things within a pin's width of a pin already standing join it, in
 `C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
 the view's rim, never cut; answered things none),
     across the page with a band of details under it (the chosen cell's place, its open questions a row each, an icon and a
-    name, the answered folded into one row, the whys in tooltips; what Harvest saw first and in colour, what only the
-    database expects greyed after it, pins too, a creature the database lacks marked new; cross on a cell puts the cursor
-    on its first row: the page is one stop for Blizzard's cursor (the map; the band ignored by it) and walks its own over the map and the rows with the d-pad, cross and circle the window holds while the page has the controller, each from the page's one cursor state (re-set whenever Blizzard's binding stack takes them back); up from the top, or circle, is the map; the foot says what
+    name, the answered folded into one row, the whys in tooltips; a creature the database lacks marked new; cross on a cell puts the cursor
+    on its first row: the page is one stop for Blizzard's cursor (the map; the band ignored by it) and walks its own over the map and the rows with the d-pad, cross and circle the window holds while the page has the controller, each from the page's one cursor state (re-set whenever Blizzard's binding stack takes them back); up from the top row stays there, circle is the map; the foot says what
     cross does there and the zoom mode's keys, `pad.prompts`); the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
     opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
     or nearest open question;
     a zone's map zooms from whole to a cell `CELL_PX` screen pixels wide (the mouse's wheel, its left
     button dragged pans; the view follows the d-pad's cursor), drawing only what is in view; square
-    aims Polestar's arrow and pins. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
+    aims Polestar's arrow and pins at a cell's ground question while it is open, a row at its thing, let go
+    when that question is answered. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
     `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
     and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
-    and the path live through `Harvest.On`; no saved table; a seen cell whole when walked with
-    friendly and enemy nameplates on and reaching it (each chunk's session header); `C.Walk` reads
+    and the path live through `Harvest.On`; no saved table; a cell walked (`C.Whole`) when seen with
+    friendly and enemy nameplates on and reaching it (each chunk's session header), else only visited
+    with what it lacked (`C.Visited`); `C.Walk` reads
     Polestar's walking maps: cells with no ground or water (fatigue sea included) and cells whose ground no
     walk from Polestar's fixed places or the walked path reaches ("unreachable") have nothing to ask, and
     water and stacked levels (more than RADIUS apart) are facts of a cell; a level is seen once a path
     point with a height came within reach of it in 3D, when the walking maps give the levels' heights,
     `G.Lifted`), `Records.lua` (the journal's
     lines read back as the records `Harvest.On` hands over: one path for both, `C.OnRecord`),
-    `QuestionRules.lua` (pure: what a record could still fill in about what stands in a cell; a cell is never
+    `QuestionRules.lua` (pure: what a record could still fill in about what Harvest saw in a cell; a cell is never
     complete (the player, 2026-12-02; `python -I tools/test_checklist_window.py` draws the whole tab on a
     stand-in of the game's frames and holds every text shown to it): a question is open until Harvest records an answer, then kept as a
     fact with what it said and when; nothing ranked or weighed; a quest giver's by the character's quest
@@ -409,9 +413,9 @@ the view's rim, never cut; answered things none),
     answered facts; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
     questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
     cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`), `Window.lua`.
-    **Every read of another addon is `Sources.lua`'s** (Polestar's database, its quests' conditions as plain
-    fields, gathering nodes and walking maps behind an interface of ours; without it, questions of what
-    Harvest saw, nothing expected of a giver, and no cell groundless;
+    **Every read of another addon is `Sources.lua`'s** (Polestar's database: roles, sides and its quests'
+    conditions as plain fields, never a place; gathering nodes and walking maps behind an interface of ours;
+    without it, nothing expected of a giver, and no cell groundless;
     the test holds every other file to it).
 - `player/modules/`: the agent's modules, one `<Name>.lua` each, in the player's data. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
