@@ -3,7 +3,8 @@
 -- player, whether the player could attack it, whether it was dead, and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
 -- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
--- not written, only counted (unit.controlled): it is a player's, not the world's.
+-- not written, only counted (unit.theirs): it is a player's, not the world's. Nor is one whose
+-- answer the game hid (unit.controlled!): only the game's "no" makes a sighting the world's.
 -- The "plate" records after a kill of their ID are what tools/harvest.py's `respawns` lists
 -- after the death, by place: the GUID names a life, never its spawn point (plan.md, m3).
 --
@@ -47,7 +48,11 @@ end
 local function sighted(unit, via, guid)
 	local kind, npc = H.Parse(guid)
 	if kind ~= "npc" then return end
-	if H.Read("unit.controlled", UnitPlayerControlled(unit)) then return H.Count("unit.controlled") end
+	local controlled = H.Read("unit.controlled", UnitPlayerControlled(unit))
+	if controlled ~= false then
+		if controlled then H.Count("unit.theirs") end
+		return
+	end
 	if seen[via .. guid] then return end
 	seen[via .. guid] = true
 	local map, x, y = H.Place()

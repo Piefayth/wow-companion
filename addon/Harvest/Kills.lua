@@ -2,7 +2,13 @@
 -- In a fight only the kill's own lines are written; the game is asked about the
 -- corpses when the fight ends, or 4 s after a kill with no fight around it: at the
 -- kill it never says a corpse holds loot (plan.md, m5). Model.lua has the rules. A creature a
--- player controls (a totem, a guardian) is no kill of the world's: counted, not written.
+-- player controls (a totem, a guardian) is no kill of the world's. With a unit token for it,
+-- the game says (UnitPlayerControlled): a player's is counted (kill.theirs), as is one whose
+-- answer it hid (kill.controlled!), and only its "no" writes the kill. With none (a dead
+-- creature's nameplate may be gone as the kill arrives), its creature ID decides only where it
+-- can: one no player's spell can summon (Summons.lua, from the client's tables) is the
+-- world's; one a player's spell can summon may be either (Earthbind Totem is cast by NPCs as
+-- well), so it is counted (kill.notoken), never guessed at.
 local H = Harvest
 local M = H.Model
 
@@ -25,7 +31,15 @@ H.Events({
 		local kind, npc = H.Parse(target)
 		if kind ~= "npc" then return end
 		local unit = H.UnitOf(target)
-		if unit and H.Read("kill.controlled", UnitPlayerControlled(unit)) then return H.Count("kill.controlled") end
+		if not unit then
+			if H.Summons[npc] then return H.Count("kill.notoken") end
+		else
+			local controlled = H.Read("kill.controlled", UnitPlayerControlled(unit))
+			if controlled ~= false then
+				if controlled then H.Count("kill.theirs") end
+				return
+			end
+		end
 		local map, x, y = H.Place()
 		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y })
 		if not k then return end

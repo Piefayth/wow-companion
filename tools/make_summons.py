@@ -1,6 +1,7 @@
 """Writes addon/Harvest/Summons.lua: every creature a player's spell can summon under its
-control, for the one-time removal of every record Harvest journaled of them before Units.lua
-and Kills.lua skipped player-controlled creatures (Model.lua's Unsummon; deleted with it).
+control: Kills.lua's answer for a kill with no unit to ask whose it is, and the one-time removal
+of every record Harvest journaled of them before Units.lua and Kills.lua skipped
+player-controlled creatures (Model.lua's Unsummon).
 
     python -I tools/make_summons.py
 
@@ -50,8 +51,9 @@ def main():
     ids = summons()
     lines = ["-- Written by tools/make_summons.py from the client's tables, build %s: the %d creatures a"
              % (gamedata.BUILD, len(ids)),
-             "-- player's spell can summon under its control. Read only by Model.lua's Unsummon and Loot.lua's",
-             "-- unsummon, the one-time removal of every record of them; deleted with them.",
+             "-- player's spell can summon under its control. Read by Kills.lua (a kill with no unit to ask",
+             "-- whose it is: one of these may be a player's) and by Model.lua's Unsummon and Loot.lua's",
+             "-- unsummon, the one-time removal of every record of them. Written again for a new build.",
              "Harvest.Summons = {"]
     for i in range(0, len(ids), 12):
         lines.append("\t" + " ".join("[%d] = true," % n for n in ids[i:i + 12]))

@@ -1,6 +1,7 @@
 -- Written by tools/make_summons.py from the client's tables, build 1.60.1.71139: the 288 creatures a
--- player's spell can summon under its control. Read only by Model.lua's Unsummon and Loot.lua's
--- unsummon, the one-time removal of every record of them; deleted with them.
+-- player's spell can summon under its control. Read by Kills.lua (a kill with no unit to ask
+-- whose it is: one of these may be a player's) and by Model.lua's Unsummon and Loot.lua's
+-- unsummon, the one-time removal of every record of them. Written again for a new build.
 Harvest.Summons = {
 	[416] = true, [417] = true, [1860] = true, [1863] = true, [2523] = true, [2630] = true, [2671] = true, [2673] = true, [2674] = true, [2675] = true, [2676] = true, [2678] = true,
 	[3527] = true, [3570] = true, [3573] = true, [3579] = true, [3619] = true, [3902] = true, [3903] = true, [3904] = true, [3906] = true, [3907] = true, [3908] = true, [3909] = true,

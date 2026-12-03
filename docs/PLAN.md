@@ -49,10 +49,10 @@ on one file is how replies got lost.
 
 - **Delete Harvest's one-time Unsummon** once a release has carried it to the friend and
   their game has loaded it (the player's install ran it at its first load of 2026-12-03's
-  build; `HarvestDB.unsummoned` is set where it ran): `addon/Harvest/Summons.lua` and its
-  .toc line, Model.lua's `Unsummon`, its call and `unsummoned` in Journal.lua, Loot.lua's
-  `unsummon` and its `unsummoned`, the `unsummon` test in tools/test_harvest.py,
-  tools/make_summons.py, tools/unsummon.py. It removed every record of player summons
+  build; `HarvestDB.unsummoned` is set where it ran): Model.lua's `Unsummon`, its call and
+  `unsummoned` in Journal.lua, Loot.lua's `unsummon` and its `unsummoned`, the `unsummon` test
+  in tools/test_harvest.py, tools/unsummon.py, and Summons.lua's header naming them
+  (`addon/Harvest/Summons.lua` and tools/make_summons.py stay: Kills.lua reads the list). It removed every record of player summons
   journaled before Units.lua and Kills.lua skipped player-controlled creatures (3c531b3),
   and Loot's tallies of them.
 
