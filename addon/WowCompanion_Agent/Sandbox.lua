@@ -87,10 +87,18 @@ local REFUSED = {
 	LeaveParty = true, GuildLeave = true, GuildDisband = true, GuildUninvite = true,
 	AbandonQuest = true, SetAbandonQuest = true,
 	RunScript = true, loadstring = true, load = true, getfenv = true, setfenv = true,
-	C_AuctionHouse = true, C_TradeInfo = true, C_Mail = true,
+	C_TradeInfo = true, C_Mail = true,
+	-- the auction presses: each acts only from the player's press (an offer's macro)
+	WCAHPost = true, WCAuctionPost = true, WCAHBuy = true, WCAHBuyEach = true, WCAHCancel = true,
 }
 -- inside namespaces we otherwise allow
 local REFUSED_IN = {
+	-- every call that acts at the house (docs/api-surface.tsv: its hardware, restricted
+	-- and acting change tiers); its reads and searches are open
+	C_AuctionHouse = { PostItem = true, PostCommodity = true, ConfirmPostItem = true, ConfirmPostCommodity = true,
+		PlaceBid = true, StartCommoditiesPurchase = true, ConfirmCommoditiesPurchase = true,
+		CancelCommoditiesPurchase = true, CancelAuction = true, CancelSell = true, CloseAuctionHouse = true,
+		SetFavoriteItem = true },
 	C_ChatInfo = { SendAddonMessage = true, SendChatMessage = true },
 	C_Container = { UseContainerItem = true },
 	C_PartyInfo = { LeaveParty = true, ConfirmLeaveParty = true },

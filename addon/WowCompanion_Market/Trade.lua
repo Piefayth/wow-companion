@@ -7,7 +7,12 @@
 --
 -- WowCompanionMarketDB.trades["First Last"], forward only, each { at, ev, house, ... }:
 --   bought    id, units, total, commodity
---   posted    auction, id, name, units, each, length (1..3), deposit (asked before posting)
+--   post      post (its number), step, id, ...: each step of one post (PostModel.lua): sent (units,
+--             each, length, deposit, commodity, cheapest and cheapestUnits: the cheapest other
+--             listing in the look of lookAt), pressed (a press while it was outstanding),
+--             event (the house's events and the throttle's while it is outstanding), confirmed,
+--             and how it ended: created, failed or closed
+--   posted    post, auction, id, name, units, each, length (1..3), deposit (asked before posting)
 --   cancelled auction, id, units, total (the listing's, as the house gives it), cost
 --   expired   auction, id, units
 --   sold      auction, id, units, total (the listing's, as the house gives it)
@@ -30,9 +35,11 @@
 --     its cheapest buyout (refused over the limit), the second press buys.
 --   WCAHBuyEach({id, ...})         one of each not owned (held anywhere, or bought
 --     since this character's mail was last seen), a WCAHBuy press at a time
---   WCAHPost(itemID, units, each, length)   one post from the bags, refused when
---     anyone lists under `each` (checked by a look: with none fresh, the first press
---     looks and the second posts)
+--   WCAHPost(item, units, each, length)   the one way to post (PostModel.lua): one post
+--     from the bags, sent once and outstanding until the house answers or closes; the
+--     price against the cheapest other listing is said with it (with no look under 3
+--     minutes old, the first press looks and the second posts); a warning from the
+--     house waits for the same press again
 --   WC.Trade.Look(itemID, fn)      the house's listings of one item now (no press)
 --   WC.Trade.Looks({ids}, fn)      several, one text when all have answered
 --   WCAHCancel(auctionID)          one of the player's listings
@@ -44,7 +51,6 @@ WC.Trade = T
 
 local house, mailOpen
 local buy      -- { id, n, limit, onDone, total, auctionID, at } while a purchase is open
-local post     -- { id, link, units, each, length, deposit, onDone, at } until the house answers
 local cancel   -- { auction, id, units, total, cost, at } until the house answers
 local commodity = {} -- itemID -> whether the house sells it by quantity
 local skipped = {}   -- itemID -> true: not listed or failed this visit (BuyEach)
@@ -427,93 +433,32 @@ end
 -- The game's names of the three lengths, shortest first (a post's `length` is the index)
 function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE } end
 
--- One post from a bag slot: `units` of it (a commodity may take more than the
--- stack holds), at `each` per unit, for `length` 1..3 (T.Lengths).
--- onDone(ok) when the house answers.
-function T.Post(bag, slot, units, each, length, onDone)
-	if not house then return WC.Say("Open the auction house first.") end
-	-- pressed again after the house's warning: the press confirms it
-	if post and post.warned then return T.ConfirmPost() end
-	if post and GetTime() - post.at > 5 then
-		WC.Say(("No answer for %s; check your auctions."):format(post.link))
-		post = nil
-	end
-	if post then return WC.Say(("Still posting %s: press again in a moment."):format(post.link)) end
-	local info = C_Container.GetContainerItemInfo(bag, slot)
-	if not info then return WC.Say("That item is no longer in your bags.") end
-	local loc = ItemLocation:CreateFromBagAndSlot(bag, slot)
-	-- an item just taken from the mail can read Unknown here: posted as a single item then,
-	-- 300 bat wings from a 20 stack drew no answer at all, three presses (2026-12-02); the
-	-- house's own answer to a look says which it is
-	local status = C_AuctionHouse.GetItemCommodityStatus(loc)
-	local isCommodity = status == Enum.ItemCommodityStatus.Commodity
-	if status ~= Enum.ItemCommodityStatus.Commodity and status ~= Enum.ItemCommodityStatus.Item then
-		local l = looks()[info.itemID]
-		if not l then
-			T.Look(info.itemID, function() end)
-			return WC.Say(("%s: the game is still loading it; press again in a moment."):format(info.hyperlink))
+-- The one post path (PostModel.lua); WCAHPost, a press, is its one way in
+local function inBags(item)
+	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) do
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			if info and (info.itemID == item or info.hyperlink == item) then
+				return ItemLocation:CreateFromBagAndSlot(bag, slot), info
+			end
 		end
-		isCommodity = l.commodity
 	end
-	local deposit
-	if isCommodity then deposit = C_AuctionHouse.CalculateCommodityDeposit(info.itemID, length, units)
-	else deposit = C_AuctionHouse.CalculateItemDeposit(loc, length, units) end
-	if not deposit then return WC.Say(("%s: the house names no deposit for it."):format(info.hyperlink)) end
-	local warn
-	if isCommodity then
-		warn = C_AuctionHouse.PostCommodity(loc, length, units, each)
-	else
-		-- the buyout is per unit (Blizzard's total: quantity * buyout)
-		warn = C_AuctionHouse.PostItem(loc, length, units, nil, each)
-	end
-	if warn then
-		WC.Say(("%s needs the game's price warning confirmed: post it by hand."):format(info.hyperlink))
-		if onDone then onDone(false) end
-		return
-	end
-	post = { id = info.itemID, link = info.hyperlink, units = units, each = each, length = length,
-		deposit = deposit, onDone = onDone, at = GetTime(), commodity = isCommodity, loc = loc }
 end
-
--- The house's warning before a post (AUCTION_HOUSE_POST_WARNING; its text,
--- CONFIRM_AUCTION_POSTING_TEXT, is the coming maintenance that ends auctions early). The
--- post then waits on ConfirmPost*, as Blizzard's popup does; unanswered it hung the
--- character's auction house and its logout, twice (Penny's 300 bat wings, 2026-12-02).
-local function onPostWarning()
-	if not post then return end
-	post.warned = true
-	WC.Say(("The house warns before posting %s: %s Press again to post it anyway."):format(
-		post.link, (CONFIRM_AUCTION_POSTING_TEXT or ""):gsub("|n", " ")))
-end
-
--- confirms the post the house warned about (a press: the confirm is protected; the same
--- post press again, or WCAHConfirmPost())
-function T.ConfirmPost()
-	local p = post
-	if not (p and p.warned) then return WC.Say("No post waits on a warning.") end
-	p.warned, p.at = nil, GetTime()
-	if p.commodity then C_AuctionHouse.ConfirmPostCommodity(p.loc, p.length, p.units, p.each)
-	else C_AuctionHouse.ConfirmPostItem(p.loc, p.length, p.units, nil, p.each) end
-end
-
-local function onPostEvent(event, auctionID)
-	local p = post
-	if not p then return end
-	post = nil
-	if event == "AUCTION_HOUSE_AUCTION_CREATED" then
-		-- the name, as an invoice names what sold (Ledger.lua matches them)
-		note("posted", { auction = auctionID, id = p.id, name = p.link:match("%[(.-)%]"), units = p.units, each = p.each,
-			length = p.length, deposit = p.deposit })
-		WC.Send("AUCTION_POSTED", auctionID, p.id, p.length)
-		WC.Say(("Posted %s x%d at %s each for %s (deposit %s)."):format(p.link, p.units, money(p.each),
-			T.Lengths()[p.length], money(p.deposit)))
-		ask()
-	else
-		WC.Say(("The auction house refused %s.%s"):format(p.link, event == "AUCTION_HOUSE_POST_ERROR"
-			and " " .. (AUCTION_POSTING_ERROR_TEXT or ""):gsub("|n", " ") or ""))
-	end
-	if p.onDone then p.onDone(event == "AUCTION_HOUSE_AUCTION_CREATED") end
-end
+local posting = WC.PostModel.New({
+	ah = C_AuctionHouse, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time,
+	open = function() return house ~= nil end,
+	gold = GetMoney,
+	note = note,
+	serial = function() return #trades() + 1 end,
+	fresh = function(id) return T.Fresh(id) end,
+	look = function(id, fn) T.Look(id, fn) end,
+	say = function(text) WC.Say(text) end,
+	send = WC.Send,
+	owned = function() ask() end,
+	lengths = T.Lengths,
+	warning = function() return ((CONFIRM_AUCTION_POSTING_TEXT or ""):gsub("|n", " ")) end,
+	error = function() return ((AUCTION_POSTING_ERROR_TEXT or ""):gsub("|n", " ")) end,
+})
 
 -- The listings, and their cancel -------------------------------------------
 
@@ -749,43 +694,9 @@ end
 
 function WCAHBuy(itemID, units, limit) T.Buy(itemID, units or 1, limit) end
 function WCAHBuyEach(ids) T.BuyEach(ids) end
--- A post checks the price first: against a look under 3 minutes old (an agent's,
--- or this press's own: then the next press posts), refusing when anyone else lists
--- under `each`.
-function WCAHPost(itemID, units, each, length)
-	local bag, slot
-	for b = 0, NUM_BAG_SLOTS do
-		for s = 1, C_Container.GetContainerNumSlots(b) do
-			local info = C_Container.GetContainerItemInfo(b, s)
-			if not bag and info and info.itemID == itemID then bag, slot = b, s end
-		end
-	end
-	if not bag then return WC.Say(("%s is not in your bags."):format(name(itemID))) end
-	if not house then return WC.Say("Open the auction house first.") end
-	local l = T.Fresh(itemID)
-	if not l then
-		WC.Say(("Checking the price of %s..."):format(name(itemID)))
-		return T.Look(itemID, function(text, got)
-			if not got then return WC.Say(text) end
-			local under
-			for _, r in ipairs(got.rows) do if not r.mine and r.each < each then under = r break end end
-			if under then
-				WC.Say(("%s: someone lists %d at %s, under your %s: not posted. Ask for a new price."):format(
-					name(itemID), under.units, money(under.each), money(each)))
-			else
-				WC.Say(("%s: no one is under %s. Press again to post."):format(name(itemID), money(each)))
-			end
-		end)
-	end
-	for _, r in ipairs(l.rows) do
-		if not r.mine and r.each < each then
-			return WC.Say(("%s: someone lists %d at %s, under your %s: not posted. Ask for a new price."):format(
-				name(itemID), r.units, money(r.each), money(each)))
-		end
-	end
-	T.Post(bag, slot, units, each, length)
-end
-function WCAHConfirmPost() T.ConfirmPost() end
+-- the one way to post: item an itemID (the first in the bags) or an item link (that
+-- item), units, each (copper a unit), length 1..3 (T.Lengths)
+function WCAHPost(item, units, each, length) posting.Press(item, units, each, length) end
 function WCAHCancel(auctionID) T.Cancel(auctionID) end
 function WCMailCollect() T.Collect() end
 
@@ -796,7 +707,11 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
 	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
-	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_POST_WARNING", "OWNED_AUCTIONS_UPDATED",
+	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_POST_WARNING",
+	"AUCTION_MULTISELL_START", "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE",
+	"AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
+	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
+	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "OWNED_AUCTIONS_UPDATED",
 	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY" }) do
 	f:RegisterEvent(e)
 end
@@ -807,7 +722,8 @@ f:SetScript("OnEvent", function(_, event, a, b)
 	elseif event == "AUCTION_HOUSE_CLOSED" then
 		if buy then endBuy(nil) end
 		for id in pairs(looking) do endLook(id, ("LOOK %d: the auction house closed first."):format(id)) end
-		house, post, cancel = nil, nil, nil
+		posting.Event(event)
+		house, cancel = nil, nil
 		wipe(skipped)
 		wipe(listed)
 	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
@@ -823,13 +739,14 @@ f:SetScript("OnEvent", function(_, event, a, b)
 			WowCompanionMarketDB.mailAt[me()] = time()
 		end
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
-		-- the house's refusal answers whichever press is waiting
-		if post then onPostEvent(event)
-		elseif buy then endBuy(false, ("The auction house refused %s x%d (its error %s)."):format(name(buy.id), buy.n, tostring(a))) end
-	elseif event == "AUCTION_HOUSE_POST_WARNING" then
-		onPostWarning()
-	elseif event == "AUCTION_HOUSE_AUCTION_CREATED" or event == "AUCTION_HOUSE_POST_ERROR" then
-		onPostEvent(event, a)
+		-- the house's refusal answers whichever press is waiting, an outstanding post first
+		if not posting.Event(event, a) and buy then
+			endBuy(false, ("The auction house refused %s x%d (its error %s)."):format(name(buy.id), buy.n, tostring(a)))
+		end
+	elseif event:match("^AUCTION_HOUSE_THROTTLED_") or event:match("^AUCTION_MULTISELL_")
+		or event == "AUCTION_HOUSE_POST_WARNING" or event == "AUCTION_HOUSE_POST_ERROR"
+		or event == "AUCTION_HOUSE_AUCTION_CREATED" then
+		posting.Event(event, a, b)
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
 		onOwned()
 	elseif event == "AUCTION_CANCELED" then

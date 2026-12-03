@@ -15,13 +15,23 @@
 -- kind: never a copy while one is posted this visit or among the player's
 -- auctions the house has shown, so the copies do not undercut each other.
 --
--- The post itself is WC.Trade.Post (Market's Trade.lua): one at a time, its
--- deposit asked and said, and recorded.
+-- The post itself is WCAHPost (Market's Trade.lua), the one post path: one at a time,
+-- its deposit asked and said, and recorded; its end (AUCTION_POST_ENDED, any post's)
+-- marks the kind posted or refused this visit.
 
 local E = WC.BagsEval
 local open = false
 local failed = {} -- kind -> true: refused this visit, passed over
 local posted = {} -- kind -> true: a non-commodity listed this visit
+
+local M = WC.Module("AuctionPost")
+M:On("AUCTION_POST_ENDED", function(link, ok)
+	local price = WC.Use("price")
+	local key = price and price.kind(link)
+	if not key then return end
+	if ok then posted[key] = true else failed[key] = true end
+	WC.Send("AUCTION_PLAN_CHANGED")
+end)
 
 local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, math.floor(c))) end
 WC.AuctionMoney = money
@@ -149,11 +159,7 @@ function WCAuctionPost(key)
 	end
 	if not e then return WC.Say(key == nil and "Nothing left worth posting." or "That item is no longer in your bags.") end
 	if e.blocked then return WC.Say(("%s: %s."):format(e.link, e.blocked)) end
-	WC.Trade.Post(e.bag, e.slot, e.q, e.p, e.length, function(ok)
-		if ok and not e.commodity then posted[e.key] = true end
-		if not ok then failed[e.key] = true end
-		WC.Send("AUCTION_PLAN_CHANGED")
-	end)
+	WCAHPost(e.link, e.q, e.p, e.length)
 end
 
 -- the player's terms, on the settings page

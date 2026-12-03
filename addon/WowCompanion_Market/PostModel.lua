@@ -1,0 +1,230 @@
+-- Posting at the auction house: the one post path, pure (every game call through `g`),
+-- so the same code runs in the game and under tools/test_post.py.
+--
+-- A press (WCAHPost, Trade.lua) is the only way in. It first makes the checks Blizzard's
+-- sell frame makes (Blizzard_AuctionHouseSellFrame.lua CanPostItem, SetItem): the house
+-- takes the item, the game says whether it is a commodity (Unknown: nothing is sent),
+-- the units are at most GetAvailablePostCount, the price is whole silver when the house
+-- takes no copper, the deposit is named and affordable, the throttle is ready. The
+-- price against the cheapest other listing is a fact said with the post, never a
+-- refusal; with no look under 3 minutes old the press looks and the next one posts.
+--
+-- One post is outstanding at a time, its state forward only:
+--   sent -> warned -> confirmed -> multisell -> ended (created, failed or closed)
+-- (any state may be skipped). It is sent once: until the house answers
+-- (AUCTION_HOUSE_AUCTION_CREATED, an error, a multisell's end) or closes, no timer and
+-- no press sends it or another again. A warning (PostItem/PostCommodity answering
+-- needsConfirmation, or AUCTION_HOUSE_POST_WARNING) waits for the player: the same post
+-- pressed again confirms it, as Blizzard's popup does. Every event of the post goes into
+-- the trade record (`post`, with `step`), the throttle's too while it is outstanding;
+-- each auction made is a `posted` record.
+--
+-- g: ah (C_AuctionHouse), status (Enum.ItemCommodityStatus), open() (the house),
+-- find(item) -> loc, info (an itemID: the first bag slot holding it; an item link: that
+-- exact item), gold() (GetMoney), coins(c) (money text), now() (time()), note(ev, t)
+-- (into the record, returns t), serial() (a number new for this character's record),
+-- fresh(id) (a look under 3 minutes old), look(id, fn(text, look)), say(text),
+-- send(msg, ...) (the bus), owned() (ask for the player's listings), lengths() (their names),
+-- warning() (the warning's text), error() (the post error's text).
+
+local P = {}
+WC.PostModel = P
+
+local RANK = { sent = 1, warned = 2, confirmed = 3, multisell = 4, ended = 5 }
+
+-- the price against the cheapest listing of anyone else, from a look
+local function fact(g, each, l)
+	local c
+	for _, r in ipairs(l.rows) do
+		if not r.mine then c = r break end
+	end
+	if not c then return ("%s each; no one else lists it"):format(g.coins(each)), nil end
+	local where = each > c.each and "above" or each < c.each and "under" or "level with"
+	return ("%s each, %s the cheapest at %s (x%d)"):format(g.coins(each), where, g.coins(c.each), c.units), c
+end
+
+function P.New(g)
+	local m = { post = nil, last = nil, throttled = nil }
+
+	local function step(p, name, t)
+		t = t or {}
+		t.post, t.step, t.id = p.n, name, p.id
+		return g.note("post", t)
+	end
+
+	local function advance(p, state)
+		if RANK[state] <= RANK[p.state] then return false end
+		p.state = state
+		return true
+	end
+
+	local function finish(p, how, said)
+		advance(p, "ended")
+		p.how = how
+		if m.post == p then m.post = nil end
+		m.last = p
+		step(p, how)
+		if said then g.say(said) end
+		if how == "created" then g.owned() end
+		g.send("AUCTION_POST_ENDED", p.link, how == "created")
+	end
+
+	-- an auction made: a multisell (an item not a commodity, more than one) makes one of
+	-- units / total each, the deposit shared so its sum is whole; the post ends with its last
+	local function created(p, auctionID)
+		p.made = (p.made or 0) + 1
+		local units, deposit = p.units, p.deposit
+		if p.total then
+			units = math.floor(p.units / p.total)
+			deposit = math.floor(p.deposit / p.total) + (p.made == p.total and p.deposit % p.total or 0)
+		end
+		-- the name, as an invoice names what sold (Ledger.lua matches them)
+		g.note("posted", { post = p.n, auction = auctionID, id = p.id, name = p.link:match("%[(.-)%]"), units = units,
+			each = p.each, length = p.length, deposit = deposit })
+		g.send("AUCTION_POSTED", auctionID, p.id, p.length)
+		if m.post == p and p.made >= (p.total or 1) then
+			finish(p, "created", ("Posted %s x%d at %s each for %s (deposit %s)%s."):format(p.link, p.units,
+				g.coins(p.each), g.lengths()[p.length], g.coins(p.deposit), p.total and (", %d auctions"):format(p.total) or ""))
+		end
+	end
+
+	local function warned(p)
+		if not advance(p, "warned") then return end
+		g.say(("The house warns before posting %s: %s Press the same post again to post it anyway."):format(
+			p.link, g.warning()))
+	end
+
+	local function same(p, item, units, each, length)
+		return (item == p.id or item == p.link) and units == p.units and each == p.each and length == p.length
+	end
+
+	-- the press: item an itemID or an item link, units, each (copper a unit), length 1..3
+	function m.Press(item, units, each, length)
+		if not g.open() then return g.say("Open the auction house first.") end
+		local p = m.post
+		if p then
+			if p.state == "warned" and same(p, item, units, each, length) then
+				advance(p, "confirmed")
+				step(p, "confirmed")
+				if p.commodity then g.ah.ConfirmPostCommodity(p.loc, p.length, p.units, p.each)
+				else g.ah.ConfirmPostItem(p.loc, p.length, p.units, nil, p.each) end
+				return
+			end
+			step(p, "pressed", { state = p.state })
+			if p.state == "warned" then
+				return g.say(("%s waits on the house's warning: press that post again to post it anyway; closing the house drops it."):format(p.link))
+			end
+			return g.say(("Still waiting on the house's answer to %s x%d (sent %d s ago): nothing is sent again until it answers or the house closes."):format(
+				p.link, p.units, g.now() - p.at))
+		end
+		local loc, info = g.find(item)
+		if not loc then return g.say(("%s is not in your bags."):format(tostring(item))) end
+		local link = info.hyperlink
+		if not g.ah.IsSellItemValid(loc, false) then return g.say(("The house does not take %s."):format(link)) end
+		local status = g.ah.GetItemCommodityStatus(loc)
+		if status ~= g.status.Commodity and status ~= g.status.Item then
+			-- as Blizzard's sell frame does when an item is set: its key's info, which the game loads
+			g.ah.GetItemKeyInfo(g.ah.GetItemKeyFromItem(loc))
+			return g.say(("The game has not said yet whether %s sells by quantity: press again in a moment."):format(link))
+		end
+		local commodity = status == g.status.Commodity
+		local can = g.ah.GetAvailablePostCount(loc) or 0
+		if type(units) ~= "number" or units < 1 or units ~= math.floor(units) or units > can then
+			return g.say(("%s: %s asked, %d can be posted from your bags."):format(link, tostring(units), can))
+		end
+		if type(each) ~= "number" or each < 1 or each ~= math.floor(each) then
+			return g.say(("%s: %s is not a price in copper."):format(link, tostring(each)))
+		end
+		if each % 100 ~= 0 and not g.ah.SupportsCopperValues() then
+			return g.say(("%s: this house takes whole silver, not %s."):format(link, g.coins(each)))
+		end
+		if not g.lengths()[length] then return g.say(("%s: length %s is not 1, 2 or 3."):format(link, tostring(length))) end
+		local deposit
+		if commodity then deposit = g.ah.CalculateCommodityDeposit(info.itemID, length, units)
+		else deposit = g.ah.CalculateItemDeposit(loc, length, units) end
+		if not deposit then return g.say(("%s: the house names no deposit for it."):format(link)) end
+		if g.gold() < deposit then
+			return g.say(("%s: the deposit is %s, more than the %s you have."):format(link, g.coins(deposit), g.coins(g.gold())))
+		end
+		if not g.ah.IsThrottledMessageSystemReady() then
+			m.throttled = true
+			return g.say("The house is still taking earlier messages (throttled): nothing sent; press again when it says it is ready.")
+		end
+		local l = g.fresh(info.itemID)
+		if not l then
+			return g.look(info.itemID, function(text, got)
+				if not got then return g.say(text) end
+				g.say(("%s x%d: %s. Press again to post."):format(link, units, (fact(g, each, got))))
+			end)
+		end
+		local said, cheapest = fact(g, each, l)
+		p = { id = info.itemID, link = link, loc = loc, units = units, each = each, length = length, deposit = deposit,
+			commodity = commodity, state = "sent", at = g.now(), n = g.serial(),
+			total = not commodity and units > 1 and units or nil }
+		m.post = p
+		step(p, "sent", { name = link:match("%[(.-)%]"), units = units, each = each, length = length, deposit = deposit,
+			commodity = commodity, cheapest = cheapest and cheapest.each, cheapestUnits = cheapest and cheapest.units,
+			lookAt = l.at })
+		g.say(("Posting %s x%d: %s; deposit %s, %s."):format(link, units, said, g.coins(deposit), g.lengths()[length]))
+		local needs
+		if commodity then needs = g.ah.PostCommodity(loc, length, units, each)
+		else needs = g.ah.PostItem(loc, length, units, nil, each) end -- the buyout is per unit
+		if needs and m.post == p then
+			step(p, "warned", { by = "return" })
+			warned(p)
+		end
+	end
+
+	-- every auction house event; returns true when it answered the outstanding post
+	function m.Event(event, a, b)
+		local p = m.post
+		if event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" and m.throttled then
+			m.throttled = nil
+			g.say("The house is ready: press the post again.")
+		end
+		if not p then
+			-- a multisell's last auction may come after its count said done
+			local last = m.last
+			if event == "AUCTION_HOUSE_AUCTION_CREATED" and last and last.total and (last.made or 0) < last.total then
+				created(last, a)
+			end
+			return false
+		end
+		if event == "AUCTION_HOUSE_AUCTION_CREATED" then
+			created(p, a)
+		elseif event == "AUCTION_HOUSE_POST_WARNING" then
+			step(p, "event", { event = event })
+			warned(p)
+		elseif event == "AUCTION_MULTISELL_START" then
+			step(p, "event", { event = event, count = a })
+			advance(p, "multisell")
+			p.total = a
+		elseif event == "AUCTION_MULTISELL_UPDATE" then
+			step(p, "event", { event = event, count = a, total = b })
+			if a == b then
+				finish(p, "created", ("Posted %s: %d auctions at %s each (deposit %s)."):format(p.link, b,
+					g.coins(p.each), g.coins(p.deposit)))
+			end
+		elseif event == "AUCTION_MULTISELL_FAILURE" then
+			step(p, "event", { event = event })
+			finish(p, "failed", ("Posting %s stopped part way (%d of %d made)."):format(p.link, p.made or 0, p.total or 0))
+		elseif event == "AUCTION_HOUSE_POST_ERROR" then
+			step(p, "event", { event = event })
+			finish(p, "failed", ("The house refused %s: %s"):format(p.link, g.error()))
+		elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
+			step(p, "event", { event = event, error = a })
+			finish(p, "failed", ("The house refused %s (its error %s)."):format(p.link, tostring(a)))
+		elseif event == "AUCTION_HOUSE_CLOSED" then
+			finish(p, "closed", ("The house closed before it answered the post of %s x%d: read your listings when it opens."):format(
+				p.link, p.units))
+		elseif event:match("^AUCTION_HOUSE_THROTTLED_") then
+			step(p, "event", { event = event })
+			return false
+		else
+			return false
+		end
+		return true
+	end
+
+	return m
+end
