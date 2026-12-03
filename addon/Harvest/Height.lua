@@ -21,7 +21,8 @@ local PIN = Enum.SuperTrackingMapPinType.TaxiNode
 local MAP_PIN = Enum.SuperTrackingType.MapPin
 
 local broken -- a fix failed with an error: none is tried again this session
-local job -- the fix under way: { inst, anchors = { { id, x, y, z } }, n (the one tracked), readings, done }
+local job -- the fix under way: { inst, anchors = { { id, x, y, z } }, n (the one tracked), set (the frame's
+          -- time it was tracked), readings, done }
 local frame = CreateFrame("Frame")
 frame:Hide()
 
@@ -45,6 +46,8 @@ local function finish()
 end
 
 local function step()
+	-- the frame that tracked it answers for the one before: a pin is read from the next frame on
+	if GetTime() == job.set then return end
 	local a = job.anchors[job.n]
 	if InCombatLockdown() or not alone(a.id) then return finish() end
 	local x, y, _, inst = UnitPosition("player")
@@ -60,6 +63,7 @@ local function step()
 		return finish()
 	end
 	C_SuperTrack.SetSuperTrackedMapPin(PIN, next.id)
+	job.set = GetTime()
 end
 
 frame:SetScript("OnUpdate", function()
@@ -89,7 +93,7 @@ function H.Height(done)
 	if #near < 2 then return false end
 	table.sort(near, function(a, b) return a.h < b.h end)
 	for i = COUNT + 1, #near do near[i] = nil end
-	job = { inst = inst, anchors = near, n = 1, readings = {}, done = done }
+	job = { inst = inst, anchors = near, n = 1, readings = {}, done = done, set = GetTime() }
 	C_SuperTrack.SetSuperTrackedMapPin(PIN, near[1].id)
 	frame:Show()
 	return true
