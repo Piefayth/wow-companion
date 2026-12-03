@@ -5,7 +5,8 @@
 --       own among them (none on a cell that is no ground: Checklist.lua's C.Off): which
 --       creatures stand here (answered by a walk with every nameplate, G.Visit; its lacks
 --       when walked without), and on a cell of stacked levels what stands on the others
---       (which no record of Harvest's answers yet). In T.Before's order, open first; nil off a
+--       (answered once the path, with its heights, came within reach of every level:
+--       Checklist.lua's C.Level). In T.Before's order, open first; nil off a
 --       gridded map.
 --   C.Things(map) -> { thing, ... }: what the map's questions are about, one a creature or
 --       object in a cell, for the map's pins: { key, cell, npc | object, x, y (where the
@@ -92,10 +93,10 @@ local LACKS = { { G.FRIENDLY, "friendly nameplates" }, { G.ENEMIES, "enemy namep
 -- the ground's own questions of a cell, none on one that is no ground
 local function ground(map, cell)
 	if C.Off(map)[cell] then return {} end
-	local whole, missing, high = C.Whole(map)[cell], C.Visited(map)[cell], C.Levels(map)[cell]
+	local whole, missing, high = C.Whole(map)[cell], C.Visited(map)[cell], C.Level(map, cell)
 	local q = { kind = "ground", key = "ground:" .. cell, ask = "which creatures stand here" }
 	if whole then
-		q.answer = high and "seen with every nameplate, on the level walked" or "seen with every nameplate"
+		q.answer = high and not high.when and "seen with every nameplate, on the level walked" or "seen with every nameplate"
 		q.when, q.why = whole, "walked with friendly and enemy nameplates reaching all of it"
 	else
 		q.open = true
@@ -111,9 +112,17 @@ local function ground(map, cell)
 	end
 	local out = { q }
 	if high then
-		out[2] = { kind = "levels", key = "levels:" .. cell, open = true, ask = "what stands on its other levels",
-			why = ("its ground lies on levels more than %d yd apart, and a nameplate's reach counts height"):format(G.RADIUS),
-			how = "no record of Harvest's yet: its path has no height" }
+		local l = { kind = "levels", key = "levels:" .. cell, ask = "what stands on its other levels" }
+		if high.when then
+			l.answer, l.when = "every level seen with every nameplate", high.when
+			l.why = ("a walk with friendly and enemy nameplates came within %d yd of each, its height read"):format(G.RADIUS)
+		else
+			l.open = true
+			l.why = ("its ground lies on levels more than %d yd apart, and a nameplate's reach counts height"):format(G.RADIUS)
+			l.how = high.total and ("a walk with friendly and enemy nameplates within %d yd of each level, its height read (%d of %d places seen)")
+				:format(G.RADIUS, high.total - high.left, high.total) or "nothing yet: the walking maps give no level's height, so its levels are unknown"
+		end
+		out[2] = l
 	end
 	return out
 end

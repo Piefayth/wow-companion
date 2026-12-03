@@ -330,7 +330,10 @@ extras a player may use, never required (the player, 2026-11-11).
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
-    `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
+    `Containers`, `Units`, `Quests`, `Path` (with the height: `Height.lua` super-tracks the four
+    flight masters' pins nearest, one a frame, while the player tracks nothing and out of a fight, and
+    solves the height from `C_Navigation.GetDistance`; `Anchors.lua` written by `tools/make_anchors.py`
+    from the client's TaxiNodes), `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
     sells, a trainer teaches, a quest's hand-in gives, the quest IDs a giver's gossip, greeting or detail window shows (once per change); `Vignettes`, `Questlines`, `Taxis`, `Pois`:
     what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
     (`Harvest.Calm`), each list once per map and session unless it changes; `Recipes`: a profession
@@ -378,7 +381,9 @@ the view's rim, never cut; answered things none),
     friendly and enemy nameplates on and reaching it (each chunk's session header); `C.Walk` reads
     Polestar's walking maps: cells with no ground or water (fatigue sea included) and cells whose ground no
     walk from Polestar's fixed places or the walked path reaches ("unreachable") have nothing to ask, and
-    water and stacked levels (more than RADIUS apart) are facts of a cell), `Records.lua` (the journal's
+    water and stacked levels (more than RADIUS apart) are facts of a cell; a level is seen once a path
+    point with a height came within reach of it in 3D, when the walking maps give the levels' heights,
+    `G.Lifted`), `Records.lua` (the journal's
     lines read back as the records `Harvest.On` hands over: one path for both, `C.OnRecord`),
     `QuestionRules.lua` (pure: what a record could still fill in about what stands in a cell; a cell is never
     complete (the player, 2026-12-02; `python -I tools/test_checklist_window.py` draws the whole tab on a

@@ -521,7 +521,7 @@ def map_yards():
 
 
 def print_path(recs):
-    maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "walked": 0.0, "as": Counter()})
+    maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "zs": [], "walked": 0.0, "as": Counter()})
     before = None
     for rec in recs:
         if rec["kind"] == "session":
@@ -531,6 +531,8 @@ def print_path(recs):
         m = maps[rec["map"]]
         m["n"] += 1
         m["as"][rec["as"] or "on foot"] += 1
+        if rec.get("z") is not None:
+            m["zs"].append(rec["z"])
         if rec["x"] is not None:
             m["xs"].append(rec["x"])
             m["ys"].append(rec["y"])
@@ -541,8 +543,9 @@ def print_path(recs):
         print("no ground walked yet")
     for where, m in sorted(maps.items(), key=lambda e: -e[1]["n"]):
         extent = "x %.1f-%.1f%%, y %.1f-%.1f%%" % (min(m["xs"]) / 10, max(m["xs"]) / 10, min(m["ys"]) / 10, max(m["ys"]) / 10) if m["xs"] else "no position given there"
-        print("map %s: %d breadcrumbs (%s), %s, path %.1f%% of the map's width" % (
-            where, m["n"], ", ".join("%s %d" % e for e in sorted(m["as"].items())), extent, m["walked"] / 10))
+        height = ", %d with a height (%.1f to %.1f yd)" % (len(m["zs"]), min(m["zs"]), max(m["zs"])) if m["zs"] else ""
+        print("map %s: %d breadcrumbs (%s)%s, %s, path %.1f%% of the map's width" % (
+            where, m["n"], ", ".join("%s %d" % e for e in sorted(m["as"].items())), height, extent, m["walked"] / 10))
 
 
 def print_compare(recs):
