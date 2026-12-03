@@ -22,7 +22,7 @@
 local E = WC.BagsEval
 local open = false
 local failed = {} -- kind -> true: refused this visit, passed over
-local posted = {} -- kind -> true: a non-commodity listed this visit
+local posted = {} -- kind -> true: posted this visit (only a non-commodity holds a copy back)
 
 local M = WC.Module("AuctionPost")
 M:On("AUCTION_POST_ENDED", function(link, ok)
