@@ -342,18 +342,25 @@ extras a player may use, never required (the player, 2026-11-11).
     numbers only, in `HarvestDB` (chunks of plain lines). `Core.lua` (`Harvest`: `Read`, the one
     boundary where a hidden value is unknown and counted; `Parse`, a GUID's kind and ID; a
     creature a player controls, a totem, guardian or companion, is counted and never journaled:
-    `UnitPlayerControlled`; `Summons.lua` and Model.lua's `Unsummon` remove, once per install,
-    every record of them journaled before and Loot's of them, `tools/unsummon.py` the same from the PC's
-    copies, all deleted once the friend's install has run it, docs/PLAN.md),
+    only `UnitPlayerControlled`'s "no" makes one the world's, a hidden answer withholds it, and a
+    kill with no unit token is the world's only when no player's spell can summon its creature
+    (`Summons.lua`, by `tools/make_summons.py` from the client's tables); Model.lua's `Unsummon`
+    removes, once per install, every record of them journaled before and Loot's of them,
+    `tools/unsummon.py` the same from the PC's copies, deleted once the friend's install has run
+    it, docs/PLAN.md),
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
-    a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
-    chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
-    `Containers`, `Units` (each creature seen: its level, reaction, whether the player could attack it,
+    a record's line; a GUID names one life, never lived again; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
+    chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Encounters` (each boss
+    encounter's end: won or not, its bosses' creature IDs, where kills' GUIDs are hidden), `Windows` (a
+    fishing catch with the way the player faced at the cast: its source is the bobber, never the school),
+    `Containers`, `Company` (each change of instance, difficulty or group as a record; the session
+    header holds them at a chunk's start), `Skills` (each profession's rank as it changes),
+    `Units` (each creature seen: its level, reaction, whether the player could attack it,
     schema 9, never one a player controls), `Quests`, `Path` (with the height: `Height.lua` super-tracks the four
     flight masters' pins nearest, one a frame, while the player tracks nothing and out of a fight, and
     solves the height from `C_Navigation.GetDistance`; `Anchors.lua` written by `tools/make_anchors.py`
     from the client's TaxiNodes), `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
-    sells, a trainer teaches, a quest's hand-in gives, the quest IDs a giver's gossip, greeting or detail window shows (once per change); `Vignettes`, `Questlines`, `Taxis`, `Pois`:
+    sells (a list with rows unread read again while the window is open), a trainer teaches, a quest's hand-in gives, the quest IDs a giver's gossip, greeting or detail window shows (once per change); `Vignettes`, `Questlines`, `Taxis`, `Pois`:
     what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
     (`Harvest.Calm`), each list once per map and session unless it changes; `Recipes`: a profession
     window's learned recipes, rank and cooldowns, once per change, the character named by a random ID
@@ -365,7 +372,8 @@ extras a player may use, never required (the player, 2026-11-11).
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
     `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
-    `questgivers`, `offers`, `taxis`, `pois`; `respawns`, each kill and the creatures of its ID first seen
+    `questgivers`, `offers`, `taxis`, `pois`; `measure`'s layer stretches, cut at each layer move,
+    instance and group change; `respawns`, each kill and the creatures of its ID first seen
     after it, by place: a GUID names a life, never its spawn point, plan.md m3; `recipes [character]`, `quests [character]`, `reps [character]`); the client's WDB caches (every creature, object and quest it
     was sent, by ID; a creature's title, type, family and classification decoded) by
     `python -I tools/wdb.py`;
