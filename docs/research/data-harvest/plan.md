@@ -552,8 +552,9 @@ setting is rather than opening Blizzard's Settings (never opened from our code).
 cannot be walked (sea, cliffs) is listed like any other: the client's tables do not say which
 it is.
 Each cell's questions built 2026-12-02 (`QuestionRules.lua`, pure and property-tested;
-`Questions.lua`: `C.CellQuestions(map, cell)`, `C.OpenCells(map)`, `C.QuestionCounts(map)`; shown in
-the Explore tab's band, open first, and as a bronze dot sized by a cell's open ones). First built as
+`Questions.lua`: `C.CellQuestions(map, cell)`, `C.Things(map)`, `C.Counts(map)`; shown in the
+Explore tab's band, open first, and as a pin where each thing with open questions stands: the
+bronze dots sized by a cell's open ones covered the map and went, 2026-12-02). First built as
 tasks that blocked a "complete" cell; the player, 2026-12-02: "maybe 'complete' was never a good idea
 and we should just offer everything that could theoretically be filled in or disproven". So a cell is
 never complete: it has facts (walked or not, no ground, unreachable, water, stacked levels) and

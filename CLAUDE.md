@@ -356,8 +356,11 @@ extras a player may use, never required (the player, 2026-11-11).
     `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
     the ground never walked and each cell's open questions (plan.md 6.1), the Companion window's Explore tab, no key
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
-    player's arrow, a zone's cells over it, walked clear and the rest under a fog, a bronze dot sized by a cell's
-    open questions, across the page with a band of details under it (the chosen cell's questions, open first); the d-pad
+    player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
+    quarters, art by `tools/make_fog_art.py`), a pin in the map's own icons (Blizzard's atlases) where each thing with
+    open questions stands, one pin a bucket of two pins' width with a count (answered things none),
+    across the page with a band of details under it (the chosen cell's place, its open questions a row each, an icon and a
+    name, the answered folded into one row, the whys in tooltips; the zoom mode's keys in the window's foot); the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
     opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
     or nearest open question;
@@ -381,7 +384,7 @@ extras a player may use, never required (the player, 2026-11-11).
     possible; the hand-in window of a quest ready now; where the database and its lists disagree, as
     answered facts; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
     questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
-    cell)`, `C.OpenCells(map)`, `C.QuestionCounts(map)`), `Window.lua`.
+    cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`), `Window.lua`.
     **Every read of another addon is `Sources.lua`'s** (Polestar's database, its quests' conditions as plain
     fields, gathering nodes and walking maps behind an interface of ours; without it, questions of what
     Harvest saw, nothing expected of a giver, and no cell groundless;
