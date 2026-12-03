@@ -432,6 +432,9 @@ function T.Lengths() return { AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTIO
 -- onDone(ok) when the house answers.
 function T.Post(bag, slot, units, each, length, onDone)
 	if not house then return WC.Say("Open the auction house first.") end
+	if post and post.warned then
+		return WC.Say(("%s waits on the house's warning: WCAHConfirmPost() posts it."):format(post.link))
+	end
 	if post and GetTime() - post.at > 5 then
 		WC.Say(("No answer for %s; check your auctions."):format(post.link))
 		post = nil
@@ -470,7 +473,27 @@ function T.Post(bag, slot, units, each, length, onDone)
 		return
 	end
 	post = { id = info.itemID, link = info.hyperlink, units = units, each = each, length = length,
-		deposit = deposit, onDone = onDone, at = GetTime() }
+		deposit = deposit, onDone = onDone, at = GetTime(), commodity = isCommodity, loc = loc }
+end
+
+-- The house's warning before a post (AUCTION_HOUSE_POST_WARNING; its text,
+-- CONFIRM_AUCTION_POSTING_TEXT, is the coming maintenance that ends auctions early). The
+-- post then waits on ConfirmPost*, as Blizzard's popup does; unanswered it hung the
+-- character's auction house and its logout, twice (Penny's 300 bat wings, 2026-12-02).
+local function onPostWarning()
+	if not post then return end
+	post.warned = true
+	WC.Say(("The house warns before posting %s: %s Press WCAHConfirmPost() to post it anyway."):format(
+		post.link, (CONFIRM_AUCTION_POSTING_TEXT or ""):gsub("|n", " ")))
+end
+
+-- confirms the post the house warned about (a press: the confirm is protected)
+function T.ConfirmPost()
+	local p = post
+	if not (p and p.warned) then return WC.Say("No post waits on a warning.") end
+	p.warned, p.at = nil, GetTime()
+	if p.commodity then C_AuctionHouse.ConfirmPostCommodity(p.loc, p.length, p.units, p.each)
+	else C_AuctionHouse.ConfirmPostItem(p.loc, p.length, p.units, nil, p.each) end
 end
 
 local function onPostEvent(event, auctionID)
@@ -486,7 +509,8 @@ local function onPostEvent(event, auctionID)
 			T.Lengths()[p.length], money(p.deposit)))
 		ask()
 	else
-		WC.Say(("The auction house refused %s."):format(p.link))
+		WC.Say(("The auction house refused %s.%s"):format(p.link, event == "AUCTION_HOUSE_POST_ERROR"
+			and " " .. (AUCTION_POSTING_ERROR_TEXT or ""):gsub("|n", " ") or ""))
 	end
 	if p.onDone then p.onDone(event == "AUCTION_HOUSE_AUCTION_CREATED") end
 end
@@ -761,6 +785,7 @@ function WCAHPost(itemID, units, each, length)
 	end
 	T.Post(bag, slot, units, each, length)
 end
+function WCAHConfirmPost() T.ConfirmPost() end
 function WCAHCancel(auctionID) T.Cancel(auctionID) end
 function WCMailCollect() T.Collect() end
 
@@ -771,7 +796,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
 	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
-	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "OWNED_AUCTIONS_UPDATED",
+	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_POST_WARNING", "OWNED_AUCTIONS_UPDATED",
 	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY" }) do
 	f:RegisterEvent(e)
 end
@@ -801,6 +826,8 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		-- the house's refusal answers whichever press is waiting
 		if post then onPostEvent(event)
 		elseif buy then endBuy(false, ("The auction house refused %s x%d (its error %s)."):format(name(buy.id), buy.n, tostring(a))) end
+	elseif event == "AUCTION_HOUSE_POST_WARNING" then
+		onPostWarning()
 	elseif event == "AUCTION_HOUSE_AUCTION_CREATED" or event == "AUCTION_HOUSE_POST_ERROR" then
 		onPostEvent(event, a)
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
