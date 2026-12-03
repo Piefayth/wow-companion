@@ -1,13 +1,16 @@
 -- Harvest: a journal of what play shows about the game (kills, corpses, loot, the
--- creatures seen, the ground walked, what vendors sell, trainers teach and quest
--- hand-ins give, what the map marks beyond sight), as IDs and numbers only, kept in
+-- creatures seen, the ground walked, what vendors sell, trainers teach, quest givers
+-- offer and quest hand-ins give, the recipes each character knows, each character's quests,
+-- level and standings, the layer changes, what the map marks beyond sight), as
+-- IDs and numbers only, kept in
 -- HarvestDB for a reader on the PC (docs/research/data-harvest/plan.md). It reads events,
 -- the windows the player opened and the map's lists; it asks the server only what
 -- Blizzard's own map asks (a map's quest lines); it clicks, sends, opens and changes
 -- nothing, and shows nothing.
 --
--- No names, no text, no chat; no character, realm, account or guild. A GUID is read
--- for its kind and ID only (H.Parse), and the journal never holds one.
+-- No names, no text, no chat; no character, realm, account or guild: a character is
+-- told apart only by a random ID of its own (Journal.lua). A GUID is read for its kind
+-- and ID only (H.Parse), and the journal never holds one.
 --
 -- This file: the table the other files share (Harvest), the one boundary every read
 -- of the game goes through (H.Read), and what several of them read.
@@ -36,7 +39,8 @@ function H.Read(site, v)
 	return v
 end
 
--- "Creature-0-server-instance-zone-npcID-spawn": its kind and ID, nothing else.
+-- "Creature-0-server-instance-zone-npcID-spawn": its kind and ID, nothing else (the
+-- spawn part names one life, never the place it stands: plan.md, m3).
 -- Only creatures, vehicles, world objects and items; nil for anything else.
 function H.Parse(guid)
 	if type(guid) ~= "string" then return nil end

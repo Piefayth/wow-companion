@@ -2,7 +2,7 @@
 -- with them: a list page (WC.Style.ListPage), its rows a list's items
 -- (WC.Style.List: the name over its distance); the chosen errand's details
 -- on the light stone, headings as Settings' sections, the facts on the dark stone
--- as Status's rows, between two of the chat's vines grown out of the spine
+-- as Settings' sections, between two of the chat's vines grown out of the spine
 -- (plain joints: the scroll bar stands close on the spine's other side). The
 -- details follow the
 -- cursor; every colour names a kind of fact. The pad (WindowKeys.lua): Square does
@@ -177,7 +177,7 @@ local function build(p)
 	end
 	detail.rule = joinedDivider(seam)
 	detail.rule2 = joinedDivider(seam)
-	-- the facts' band, on the dark stone as Status's rows, from vine to vine:
+	-- the facts' band, on the dark stone as Settings' sections, from vine to vine:
 	-- its edges under their middles, so the vines hide where the stone changes
 	detail.band = p:CreateTexture(nil, "BACKGROUND", nil, 0)
 	S.Stone(detail.band, "you")

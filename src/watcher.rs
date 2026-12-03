@@ -12,7 +12,8 @@
 //!
 //! It also fetches Blizzard's auction data (src/auctions.rs) for as long as it runs,
 //! game open or not: the companion holds the mic, so it lives only while the game
-//! does. `stop` and the icon's Quit end the watcher, and the fetching with it.
+//! does. While the game runs it also reads the game's combat log file (src/combatlog.rs).
+//! `stop` and the icon's Quit end the watcher, and both with it.
 //!
 //! The watcher owns the tray icon (src/tray.rs) and writes what it is doing to
 //! `status.txt` for the setup window. It runs from a copy in the companion's
@@ -27,6 +28,21 @@ use wow_companion_settings::platform;
 const WATCHER: &str = "WOW_COMPANION_WATCHER";
 /// The exe the watcher came from, which it starts `run` with (and `home` reads).
 pub(crate) const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
+
+/// `python -I tools/<script> <args>` from the companion's home, as the watcher runs its
+/// tools (auctions.rs, combatlog.rs): hidden, below normal priority, so the game keeps
+/// the CPU.
+pub(crate) fn tool(script: &str, args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new("python");
+    command.arg("-I").arg(Path::new("tools").join(script)).args(args).current_dir(crate::home());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        command.creation_flags(0x0800_0000 | 0x0000_4000);
+    }
+    command
+}
 
 fn file(name: &str) -> io::Result<PathBuf> {
     Ok(companion_dir()?.join(name))
@@ -53,6 +69,7 @@ pub(crate) fn start() -> io::Result<()> {
     std::mem::forget(lock);
     let _ = fs::remove_file(file("quit.request")?);
     crate::auctions::start();
+    crate::combatlog::start();
     let (choose, choices) = mpsc::channel();
     let worker = thread::spawn(move || watch(choices));
     match tray::run(choose) {
@@ -80,7 +97,11 @@ fn setup_exe() -> Option<PathBuf> {
 
 fn launch() -> io::Result<()> {
     let mut command = std::process::Command::new(source());
-    command.arg("run").env(lifecycle::WATCHED, "1");
+    // never the marker of a companion copy this watcher may have been started from
+    // (a watcher restarted from inside a running companion inherits it): with it, `run`
+    // takes itself for a copy, runs from the build and locks it against rebuilding
+    // (2026-12-02)
+    command.arg("run").env(lifecycle::WATCHED, "1").env_remove(crate::restart::SOURCE_EXE);
     platform::hide_window(&mut command).spawn().map(|_| ())
 }
 

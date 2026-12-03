@@ -1,0 +1,258 @@
+-- The checklist's ground, with no game calls (property-tested: python -I tools/test_checklist.py).
+-- Each map is cut into square cells, counted row * cols + col from 0 at its top left. A
+-- point of the player's path sees each cell lying wholly within RADIUS of it; which creatures
+-- stand in a cell nothing has seen whole is an open question (docs/research/data-harvest/plan.md 6.1).
+local G = {}
+HarvestChecklist = HarvestChecklist or {}
+HarvestChecklist.Grid = G
+
+-- The yards round the player in which the server sends what stands there (plan.md m10).
+-- Measured only as a lower bound: a lone creature's nameplate first showed 40 to 51 yd
+-- from where its dialog later opened (npcs 2137, 4731, 4773, 10468, 10837, 10839, 11057,
+-- 11184, 12740, 256222, 276793 among 40, 2026-11-30 to 12-02), never further, and this
+-- player's nameplateMaxDistance is 45: a plate shows the creature was sent and cannot show
+-- one sent from further. Unmeasured above 45; a bound below the radius makes cells smaller
+-- than they need be, never one called seen that was not. The player's number to set once
+-- measured (plates reaching further, or the cache files' new rows after a walk).
+G.RADIUS = 45
+-- a cell's side: from anywhere in a cell, all of it lies within RADIUS
+G.CELL = G.RADIUS / math.sqrt(2)
+
+-- a map of w by h yards: { w, h, cols, rows }, the last column and row cut at its edge
+function G.Map(w, h)
+	return { w = w, h = h, cols = math.ceil(w / G.CELL), rows = math.ceil(h / G.CELL) }
+end
+
+-- the cell of map m holding the point east, south yards from its top left, nil off the map
+function G.Cell(m, east, south)
+	if not (east and south) or east < 0 or south < 0 or east > m.w or south > m.h then return nil end
+	local col = math.min(m.cols - 1, math.floor(east / G.CELL))
+	local row = math.min(m.rows - 1, math.floor(south / G.CELL))
+	return row * m.cols + col
+end
+
+-- fn(cell) for each cell of map m the point x, y (thousandths of the map, as Harvest's
+-- "at" records) sees: lying wholly within radius (default RADIUS). The point is the
+-- player's place rounded to a thousandth, so up to half a thousandth each way off: the
+-- reach is the radius less that.
+function G.Seen(m, x, y, fn, radius)
+	local s = G.CELL
+	local w, h = m.w, m.h
+	local reach = (radius or G.RADIUS) - math.sqrt(w * w + h * h) / 2000
+	if reach <= 0 then return end
+	local px, py = x * w / 1000, y * h / 1000
+	for row = math.max(0, math.floor((py - reach) / s)), math.min(m.rows - 1, math.floor((py + reach) / s)) do
+		local farY = math.max(math.abs(row * s - py), math.abs(math.min((row + 1) * s, h) - py))
+		for col = math.max(0, math.floor((px - reach) / s)), math.min(m.cols - 1, math.floor((px + reach) / s)) do
+			local farX = math.max(math.abs(col * s - px), math.abs(math.min((col + 1) * s, w) - px))
+			if farX * farX + farY * farY <= reach * reach then fn(row * m.cols + col) end
+		end
+	end
+end
+
+-- What a walk recorded, by the nameplate settings it was walked with (Harvest's session
+-- header: nameplateShowFriendlyNpcs, nameplateShowEnemies, nameplateMaxDistance, the strings
+-- the game gives). A cell is seen whole once a point saw it while friendly and enemy plates
+-- both showed and reached all of it: every creature in it got a plate. Otherwise the visit
+-- is missing what those settings lacked: FRIENDLY (friendly NPCs' plates off), ENEMIES
+-- (enemies' off), FAR (the plates' distance short of it); added, 0 for none.
+G.FRIENDLY, G.ENEMIES, G.FAR = 1, 2, 4
+function G.Plates(header)
+	header = header or {}
+	return { friendly = header.nameplateShowFriendlyNpcs == "1", enemies = header.nameplateShowEnemies == "1",
+		reach = tonumber(header.nameplateMaxDistance) or 0 }
+end
+-- fn(cell, missing) for each cell of map m the point x, y sees (G.Seen) under plates
+function G.Visit(m, x, y, plates, fn)
+	local flags = (plates.friendly and 0 or G.FRIENDLY) + (plates.enemies and 0 or G.ENEMIES)
+	local near
+	if plates.reach < G.RADIUS then
+		near = {}
+		G.Seen(m, x, y, function(cell) near[cell] = true end, plates.reach)
+	end
+	G.Seen(m, x, y, function(cell)
+		fn(cell, flags + ((not near or near[cell]) and 0 or G.FAR))
+	end)
+end
+-- what every one of two visits lacked: the parts of missing a and b both hold
+function G.Both(a, b)
+	local out, part = 0, 1
+	for _ = 1, 3 do
+		if a % (2 * part) >= part and b % (2 * part) >= part then out = out + part end
+		part = part * 2
+	end
+	return out
+end
+
+-- Walkable ground, from the walking maps Sources.lua gives (Sources.Ground), in the world's
+-- frame: x north, y west. A map's top left lies at world x top, y left, and its yards run
+-- east as y falls and south as x falls. The walking maps' tiles are the world's ADT tiles,
+-- TILE yards a side from the world's origin.
+G.TILE = 1600 / 3
+
+-- [rows' first, last] or [columns' first, last] that the run lo..hi of a map's yards
+-- (south from its top, or east from its left; size of them in all) overlaps, nil when none
+local function span(lo, hi, size)
+	local s = G.CELL
+	lo, hi = math.max(0, lo), math.min(size, hi)
+	if lo < hi then return math.floor(lo / s), math.ceil(hi / s) - 1 end
+end
+-- fn(cell) for each cell of map m overlapping the yards east u0..u1 and south v0..v1
+local function cellsIn(m, u0, u1, v0, v1, fn)
+	local r0, r1 = span(v0, v1, m.h)
+	local c0, c1 = span(u0, u1, m.w)
+	if not (r0 and c0) then return end
+	for row = r0, r1 do
+		for col = c0, c1 do fn(row * m.cols + col) end
+	end
+end
+
+-- fn(x, y, cells) for each tile map m overlaps, its top left at world top, left: x, y the
+-- tile's middle, cells(each) calling each(cell) for every cell of m it overlaps
+function G.Tiles(m, top, left, fn)
+	local T = G.TILE
+	for i = math.floor((top - m.h) / T), math.ceil(top / T) - 1 do
+		for j = math.floor((left - m.w) / T), math.ceil(left / T) - 1 do
+			fn((i + 0.5) * T, (j + 0.5) * T, function(each)
+				cellsIn(m, left - (j + 1) * T, left - j * T, top - (i + 1) * T, top - i * T, each)
+			end)
+		end
+	end
+end
+
+-- What one tile of the walking maps holds in map m's cells (its top left at world top, left):
+-- s its C * C cells of cs yards, a byte each (Sources.Ground: 1 ground, 2 water swum, 3 none a
+-- walk from where players are gets to), cell i along x and j along y from the tile's corner x0,
+-- y0 at byte i * C + j + 1, and spread a byte each, the yards between its highest and lowest
+-- surface. into.ground[cell], into.water[cell], into.missed[cell] = true for each cell of m a
+-- tile cell of value 1, 2 or 3 overlaps, and into.levels[cell] = true for each one a ground or
+-- water cell whose surfaces lie more than level yards apart overlaps.
+local VALUES = "[\1\2\3]"
+function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into)
+	local rows, cols = {}, {}
+	for k = 0, C - 1 do
+		local v1, u1 = top - x0 - k * cs, left - y0 - k * cs
+		rows[2 * k + 1], rows[2 * k + 2] = span(v1 - cs, v1, m.h)
+		cols[2 * k + 1], cols[2 * k + 2] = span(u1 - cs, u1, m.w)
+	end
+	local p = s:find(VALUES)
+	while p do
+		local i = math.floor((p - 1) / C)
+		local j = p - 1 - i * C
+		local r0, c0 = rows[2 * i + 1], cols[2 * j + 1]
+		if r0 and c0 then
+			local v = s:byte(p)
+			local set = v == 1 and into.ground or v == 2 and into.water or into.missed
+			local high = v ~= 3 and spread:byte(p) > level
+			for row = r0, rows[2 * i + 2] do
+				for col = c0, cols[2 * j + 2] do
+					set[row * m.cols + col] = true
+					if high then into.levels[row * m.cols + col] = true end
+				end
+			end
+		end
+		p = s:find(VALUES, p + 1)
+	end
+end
+-- what cell is by what the tiles put in it (G.Ground's into): "ground" (any), else "water"
+-- (swum), else "unreachable" (surfaces, none a walk gets to), else "none"
+function G.Kind(into, cell)
+	if into.ground[cell] then return "ground" end
+	if into.water[cell] then return "water" end
+	if into.missed[cell] then return "unreachable" end
+	return "none"
+end
+
+-- The fog over row of map m's cells not in set, within its columns from..to: it fades out over
+-- the half cell next to a cell in set (its alpha a smoothstep of the distance to the nearest
+-- one, tools/make_fog_art.py), so each fog cell is drawn as four quarters, half a cell a side,
+-- each by which of its three neighbours toward that corner are in set (a cell off the map is
+-- fog): the side one and the one above or below "mitre", the side one "edgeX", the one above or
+-- below "edgeY", only the corner one "round", none "solid". fn(half, first, last, kind, right)
+-- for each piece, left to right: half 0 the row's top half, 1 its bottom; first..last the
+-- quarters along it (column * 2, + 1 for a cell's right half); right whether the walked side
+-- is the right (edgeX, mitre, round). Neighbouring solid quarters are one piece, and so are
+-- neighbouring edgeY ones (the fade runs across the row): the part of the map in view drawn as
+-- few pieces as its edges allow.
+function G.Fog(m, set, row, from, to, fn)
+	local function walked(col, r)
+		return col >= 0 and col < m.cols and r >= 0 and r < m.rows and set[r * m.cols + col] and true or false
+	end
+	for half = 0, 1 do
+		local dy = half == 0 and -1 or 1
+		local first, kind
+		local function flush(q)
+			if first then fn(half, first, q - 1, kind, false) end
+			first = nil
+		end
+		for col = from, to do
+			if walked(col, row) then
+				flush(2 * col)
+			else
+				for side = 0, 1 do
+					local dx = side == 0 and -1 or 1
+					local s, v = walked(col + dx, row), walked(col, row + dy)
+					local k = s and v and "mitre" or s and "edgeX" or v and "edgeY"
+						or walked(col + dx, row + dy) and "round" or "solid"
+					local q = 2 * col + side
+					if k == "solid" or k == "edgeY" then
+						if first and kind ~= k then flush(q) end
+						if not first then first, kind = q, k end
+					else
+						flush(q)
+						fn(half, q, q, k, side == 1)
+					end
+				end
+			end
+		end
+		flush(2 * to + 2)
+	end
+end
+
+-- The n cells of map m nearest the point px, py (in yards), none in seen, nearest
+-- first, ties by cell: { cell, col, row, d (yards to its centre), east, south (yards
+-- from the point to its centre) }. Searched ring by ring outward from the point's
+-- cell: ring k's cells lie at least (k - 1) cells away, so the search ends once that
+-- is past the n-th found.
+function G.Nearest(m, seen, px, py, n)
+	local s = G.CELL
+	local c0, r0 = math.floor(px / s), math.floor(py / s)
+	local found = {}
+	local function try(col, row)
+		if col < 0 or row < 0 or col >= m.cols or row >= m.rows then return end
+		local cell = row * m.cols + col
+		if seen[cell] then return end
+		local east, south = (col + 0.5) * s - px, (row + 0.5) * s - py
+		found[#found + 1] = { cell = cell, col = col, row = row, d = math.sqrt(east * east + south * south), east = east, south = south }
+	end
+	local most = math.max(m.cols, m.rows) + math.abs(c0) + math.abs(r0)
+	for k = 0, most do
+		if #found >= n then
+			table.sort(found, function(a, b)
+				if a.d ~= b.d then return a.d < b.d end
+				return a.cell < b.cell
+			end)
+			if (k - 1) * s > found[n].d then break end
+		end
+		if k == 0 then
+			try(c0, r0)
+		else
+			for i = -k, k do
+				try(c0 + i, r0 - k)
+				try(c0 + i, r0 + k)
+			end
+			for i = -k + 1, k - 1 do
+				try(c0 - k, r0 + i)
+				try(c0 + k, r0 + i)
+			end
+		end
+	end
+	table.sort(found, function(a, b)
+		if a.d ~= b.d then return a.d < b.d end
+		return a.cell < b.cell
+	end)
+	for i = #found, n + 1, -1 do found[i] = nil end
+	return found
+end
+
+return G

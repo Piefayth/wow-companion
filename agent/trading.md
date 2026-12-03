@@ -12,7 +12,8 @@ them; the questions you are working on; and your predictions, each a line the sc
 record settle, which only the tool scores (Brier, by probability band). Nobody else writes
 it, and nothing in it is a rule: it is yours to grow, test and prune. A belief moves only
 with a reason that cites what was seen or scored; a question closes with its answer and
-evidence or is deferred with what it waits on. **The notes** (`player/notes-<conversation>.md`)
+evidence or is deferred with what it waits on. What you learn about making gold beyond the
+fund goes in the money journal too, every conversation's (`--of money`, `money.md`). **The notes** (`player/notes-<conversation>.md`)
 keep what the journal does not: how to read this data, how the tools behave, the player's
 terms. A belief that contradicts a measured finding below, or one in this player's
 findings (player/findings.md, Trading), goes to the player with that measurement before
@@ -60,15 +61,21 @@ another, whatever its gold.
   newest scan, one row each (a weapon or armour one row per version, its bonus IDs, once
   scans record them), to a file (it prints the path and the columns): its floor now
   and over 48 h and 7 days, units listed, buyers a day and their gold at the floor, days of
-  buyers listed, the second price level, and from Blizzard's data (below) the units bought
-  over the last 24 h and their median price. Read it with your own code.
-- **What was bought, hour by hour:** `python -I tools/auctions.py sold <id|name> ...
+  buyers listed, the second price level, and from Blizzard's data (below) the last 24 h's
+  units a day by side, `filled_day`, `cheap_day`, `dear_day`, `alone_day`, and the mean and
+  median price of filled and cheap (`bc_mean`, `bc_median`). Read it with your own code.
+- **What left, hour by hour:** `python -I tools/auctions.py gone <id|name> ...
   [--house Horde|Alliance|Neutral] [--hours N]` (the house defaults to the faction played: tools/game.py), from Blizzard's own auction data, fetched
   by the companion every few minutes without the game (since 2026-12-01; Blizzard's terms
   keep it 30 days). Each auction has its own ID there: one gone while its time-left band
-  still had time is `early` (bought, or cancelled), with how many were relisted at once
-  (a cancel and repost looks the same as a sale and a twin); `late` may have run out. By
-  price, units and auctions, on all three houses. The scans' buyers above are guessed
+  still had time is `early` (bought, or cancelled), split by side: `filled`, units bought
+  out of an auction that stayed (its quantity falls only by a purchase); `cheap`, gone at
+  or under the cheapest auction of the item that stayed through the pair (buy-consistent:
+  the house fills the cheapest first, though a cancel at the floor looks the same);
+  `dear`, gone above a cheaper one that stayed (a commodity's was cancelled, never bought;
+  an item that is not a commodity is picked by its buyer, so it proves nothing there);
+  `alone`, gone with none of the item staying to compare; `late` may have run out. By price, units and
+  auctions, on all three houses. The scans' buyers above are guessed
   from listings without IDs; these are not. The raw store and its rules:
   `tools/auctions.py`'s docstring.
 - **Dips under the median:** `python -I tools/market.py dips [house]`, from the
@@ -115,8 +122,12 @@ another, whatever its gold.
 
 - **A bought commodity comes by mail** (~13 s), never the bags: buy, mailbox, post.
 - A cancelled listing comes back by mail; its deposit is lost (cancel cost was 0).
-- **The deposit differs per item and length**: the house names it at posting, the
-  record keeps it. Score a post with that deposit, never a guess or another item's.
+- **The deposit differs per item and length, and is read, never inferred**: while the
+  house is open it quotes one live for any item, units and length
+  (`C_AuctionHouse.CalculateCommodityDeposit(itemID, length, units)`, or
+  `CalculateItemDeposit(itemLocation, length, units)` for an item that is not a
+  commodity), and every post through `WC.Trade` keeps the deposit charged in the trade
+  record (`posted ... deposit`). Score a post with those, never a guess or another item's.
 - Odd-copper and 1-copper unit prices post with no warning.
 - Not measured: which of equal prices sells first. Read it from the record's first
   sales; until then a relist at a price others share is said to compete with them.

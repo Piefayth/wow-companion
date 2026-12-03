@@ -104,7 +104,7 @@ extras a player may use, never required (the player, 2026-11-11).
   presses, `voice::change`, never a restart), `restart.rs`, `install.rs`, `agent.rs` (the agent; its
   rules are `agent/rules.md`), `bells.rs`, `heartbeat.rs`, `doctor.rs`, `modules.rs`; its life:
   `lifecycle.rs` (one companion at a time, clean exits, pause, two clients),
-  `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon, Blizzard's auction data fetched always, `auctions.rs`),
+  `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon, Blizzard's auction data fetched always, `auctions.rs`, the combat log file read while the game runs, `combatlog.rs`),
   `crash.rs` (crash.log, a panicked request ends failed), `video.rs` (the YouTube
   overlay, its own process; the YouTube app casts to it as "WoW TV" through
   `tools/tv_trial.mjs`, started by hand), `logfile.rs` (companion.log). What the OS gives (locks, processes, autostart) is behind
@@ -146,7 +146,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Board.lua` (the agents'
     board; `WC.Board.Post`; `WC.Say`, our addons' notices, each a chat line, never a notice window;
     `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
-    and the Status tab's Problems list), `Providers/` (price, nav, gear, itemSource,
+    and Settings' Status), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
   - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC keys them,
     and their names: the player's, kept in the companion's settings as `name_<key>` and
@@ -184,7 +184,7 @@ extras a player may use, never required (the player, 2026-11-11).
     (`Rename.lua`: a box of ours; with the controller, on Simple Controller: Keyboard's
     `Edit`), Compact, Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps,
     blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
-    addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status;
+    addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status its last section;
     other addons add theirs with `WC.Companion.AddTab`; with the keyboard and mouse, the
     request box under the chat: Enter draws `ask <conversation> <words>` on the strip,
     which the companion begins as it does a heard clip's words, `begin` in main.rs), `Transcript.lua` (lines
@@ -330,22 +330,65 @@ extras a player may use, never required (the player, 2026-11-11).
     `Model.lua` (pure: what became of a corpse, which windows are new, no-window containers,
     a record's line; `python -I tools/test_harvest.py`), `Journal.lua` (`Harvest.Write`, the
     chunks, `Harvest.On(fn)` for other addons), one file per thing watched (`Kills`, `Windows`,
-    `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`: what a merchant
-    sells, a trainer teaches, a quest's hand-in gives; `Vignettes`, `Questlines`, `Taxis`, `Pois`:
+    `Containers`, `Units`, `Quests`, `Path`, `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
+    sells, a trainer teaches, a quest's hand-in gives, the quest IDs a giver's gossip, greeting or detail window shows (once per change); `Vignettes`, `Questlines`, `Taxis`, `Pois`:
     what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
-    (`Harvest.Calm`), each list once per map and session unless it changes), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    (`Harvest.Calm`), each list once per map and session unless it changes; `Recipes`: a profession
+    window's learned recipes, rank and cooldowns, once per change, the character named by a random ID
+    of its own, `HarvestCharacterDB`; under the same ID the character's state, schema 7:
+    `Quests` the quest log and the completed quests (`GetAllCompletedQuestIDs`), `Character` its
+    level-ups and reputation standings, the set and the standings written as changes against what
+    the journal last held, `HarvestCharacterDB.held`; `Layers` each layer move, `SHARD_TRANSFER`: a
+    GUID's parts name no layer since build 71037), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
     `trainers`, `handins`, which `tools/plan.py` and `gamedata.py` read too; `vignettes`,
-    `questgivers`, `taxis`, `pois`); the client's WDB caches (every creature, object and quest it
+    `questgivers`, `offers`, `taxis`, `pois`; `respawns`, each kill and the creatures of its ID first seen
+    after it, by place: a GUID names a life, never its spawn point, plan.md m3; `recipes [character]`, `quests [character]`, `reps [character]`); the client's WDB caches (every creature, object and quest it
     was sent, by ID; a creature's title, type, family and classification decoded) by
     `python -I tools/wdb.py`;
     the game's combat log file (`Logs\WoWCombatLog*.txt`) by `python -I tools/combatlog.py`
-    (`creature`, `status`: each creature's health and the spells it casts, read on asking,
-    kept compact in `%LOCALAPPDATA%\wow-companion\combatlog\`, a file the game has let go deleted once
-    read; built from retail's documented layout, unverified on Forever; `tools/test_combatlog.py`).
+    (`creature`, `status`: each creature's health and the spells it casts; `read`, which the watcher
+    runs every 5 minutes while the game runs, `src/combatlog.rs`; kept compact in
+    `%LOCALAPPDATA%\wow-companion\combatlog\`, the game's files only read; built from retail's documented layout, unverified on Forever; `tools/test_combatlog.py`).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records.
+    `Harvest_Checklist` (needs Harvest, Core and the Agent; outside the WowCompanion group, installed by hand):
+    the ground never walked and each cell's open questions (plan.md 6.1), the Companion window's Explore tab, no key
+    of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
+    player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
+    quarters, art by `tools/make_fog_art.py`), a pin in the map's own icons (Blizzard's atlases) where each thing with
+    open questions stands, one pin a bucket of two pins' width with a count (answered things none),
+    across the page with a band of details under it (the chosen cell's place, its open questions a row each, an icon and a
+    name, the answered folded into one row, the whys in tooltips; the zoom mode's keys in the window's foot); the d-pad
+    (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
+    opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
+    or nearest open question;
+    a zone's map zooms from whole to a cell `CELL_PX` screen pixels wide (the mouse's wheel, its left
+    button dragged pans; the view follows the d-pad's cursor), drawing only what is in view; square
+    aims Polestar's arrow and pins. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
+    `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
+    and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
+    and the path live through `Harvest.On`; no saved table; a seen cell whole when walked with
+    friendly and enemy nameplates on and reaching it (each chunk's session header); `C.Walk` reads
+    Polestar's walking maps: cells with no ground or water (fatigue sea included) and cells whose ground no
+    walk from Polestar's fixed places or the walked path reaches ("unreachable") have nothing to ask, and
+    water and stacked levels (more than RADIUS apart) are facts of a cell), `Records.lua` (the journal's
+    lines read back as the records `Harvest.On` hands over: one path for both, `C.OnRecord`),
+    `QuestionRules.lua` (pure: what a record could still fill in about what stands in a cell; a cell is never
+    complete (the player, 2026-12-02; `python -I tools/test_checklist_window.py` draws the whole tab on a
+    stand-in of the game's frames and holds every text shown to it): a question is open until Harvest records an answer, then kept as a
+    fact with what it said and when; nothing ranked or weighed; a quest giver's by the character's quest
+    state as Harvest recorded it, `T.State`, and our own availability rule over the database's
+    conditions, `T.Possible`: what it offers now, a quest possible now that no list of it was read while
+    possible; the hand-in window of a quest ready now; where the database and its lists disagree, as
+    answered facts; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
+    questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
+    cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`), `Window.lua`.
+    **Every read of another addon is `Sources.lua`'s** (Polestar's database, its quests' conditions as plain
+    fields, gathering nodes and walking maps behind an interface of ours; without it, questions of what
+    Harvest saw, nothing expected of a giver, and no cell groundless;
+    the test holds every other file to it).
 - `modules/`: the agent's modules, one `<Name>.lua` each, in git. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
   (gitignored, reread at every /reload) and also runs it at once. The file is the only copy: deleting it removes the
@@ -361,7 +404,7 @@ wanted. A tool used only for a trial is committed with it and removed after.
 Build with `CUDAARCHS` set to the GPU's generation (the profile says which; one
 generation skips most of ggml's CUDA build);
 libclang is in `C:\Program Files\LLVM`. No Lua here: check addon files with
-`python -I tools/luacheck.py <file>` (syntax) and `python -I tools/luaglobals.py`
+`python -I tools/luacheck.py [file]` (compiled with Lua 5.1, the game's: syntax and the compiler's limits, 60 upvalues a function; no file: every addon, player addon and module file) and `python -I tools/luaglobals.py`
 (globals nothing defines: a local used above its line, a misspelt API name), and
 `python -I tools/luarules.py` (the game-code rules below, checked in our code:
 opening or changing Blizzard's frames, any call Blizzard refuses to an addon in
@@ -402,18 +445,20 @@ Tests: `cargo test --workspace`.
 - `wow-companion doctor <AddOns>` checks the whole chain in seconds: game,
   companion, watcher, auction data, restart, agent, slots, bells, heartbeat, mic. Run it first when
   something seems broken.
-- Also: `install <AddOns>`, `tell <conversation> <text>` (a request from Dev, the developers' session; `note`, the same from the companion's own tools), `think <AddOns> <text> [keep]` (the agent's
+- Also: `install <AddOns>`, `tell <conversation> <text>` (a request from Dev, the developers' session; `note`, the same from the companion's own tools; `ponder`, a note whose run begins with the conversation's thinking time, which an agent runs on a question a turn cannot hold), `think <AddOns> <text> [keep]` (the agent's
   answer, sent nowhere), `context <AddOns>` (what the agent and Whisper are given),
   `miccheck <mic>`, `reconnect`, `buzz`, `transcribe-stream <model folder> <clip.wav>`
   (the streaming engine on a clip at the pace of speech, with its time to final text).
   Each scan kept is new data for the conversation named by `scan_watch` in
-  settings.toml (`market::tell_watcher`): a request in that conversation like any other
-  (its line, progress, cancel; a takeover follows it), whose run begins with its thinking
+  settings.toml (`market::tell_watcher`): a `Sender::Think` note in that conversation, a
+  request like any other (its line, progress, cancel; a takeover follows it), whose run begins with its thinking
   time (`Session::start_thinking`, `agent/think.md`: a fresh high-effort session on the
   model `think` names in settings.toml (else the conversation's), below normal priority, that works on its own questions and leaves its journal and a brief),
   then its own turn. Both start from `market.py visit` (its predictions due, scored; the
   fund's ledger; its journal). The journal is `tools/journal.py` (`player/journal-<conversation>.json`):
-  beliefs as explanations with probabilities, questions, predictions only the tool scores.
+  beliefs as explanations with probabilities, questions, predictions only the tool scores;
+  `--of money` is the one every conversation shares, on making gold, and any journal is
+  readable by every conversation.
   Every tool finds the game's folder and the house it reads by default through
   `tools/game.py` (settings.toml's `addons`; the faction of the character the export
   last saw), never a path or a faction written into it. Importing game also puts the
@@ -437,15 +482,22 @@ Tests: `cargo test --workspace`.
   (`src/auctions.rs`, hidden, below normal priority), game open or not, until `stop` or its
   Quit ends it; a failed tick goes to crash.log, and doctor says how long since each house
   was fetched (`auctions.py last`); the tool fetches what is due, keeps new content, derives
-  each auction gone `early` (its band outlasted the pair: bought or cancelled) and writes
+  each auction gone `early` (its band outlasted the pair: bought or cancelled) and each
+  `filled` (units bought out of one that stayed), split by `auctions.side` into filled, cheap
+  (at or under the cheapest of its item that stayed: buy-consistent), dear (above it: a
+  commodity's cancelled, the house filling cheapest first) and alone; `auctions.demand` is
+  the one count of them (the board, `crafts.py`, the tooltip), and writes
   `WowCompanion_Market\Sales.lua` into the game's AddOns (gitignored) for Market's item
-  tooltip (`Tips.lua`). Nothing past 30 days (Blizzard's terms). `auctions.py sold <item>`
+  tooltip (`Tips.lua`, filled and cheap). Nothing past 30 days (Blizzard's terms). `auctions.py gone <item>`
   reads it; `tools/test_auctions.py` tests the rule. The snapshots are scans to
   `market.py` too (`auctions.scans`, ids `api:<house>@<time>`, kept `market.MED_H` before
   each house's newest; their bands narrowed by how late each was fetched), beside the
   game's, a scan and a snapshot within a minute counted once; a scan's items are read
   when a tool first asks for them; `tools/test_scans.py`.
-  Farms for a level are ranked by `python -I tools/farm.py` (`calibrate`, `mob`): the
+  Farms for a level are listed by `python -I tools/farm.py` (`calibrate`, `mob`; the
+  character named with `--character`, its export's Skinning; each farm's expected gold an
+  hour with and without gear and recipe drops, an hour's standard deviation and kills per
+  rare drop, sorted on any column with `--sort`): the
   loot recorder's own rates and pace first, the Classic database (cmangos classic-db,
   fetched once into `%LOCALAPPDATA%\wow-companion\farm\`) corrected by them second;
   `farm.py sources` goes from the market back: what gold left the house and every way

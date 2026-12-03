@@ -1,7 +1,8 @@
 -- Harvest's rules, with no game calls (property-tested: python -I tools/test_harvest.py):
 -- what became of each corpse, which loot windows are new, containers that pay with no
--- window, and a record's journal line. The game files read the game, hand what they
--- read to these, and every record made here goes out through `emit`.
+-- window, the character's state as what changed, and a record's journal line. The game files
+-- read the game, hand what they read to these, and every record made here goes out through
+-- `emit`.
 --
 -- A corpse. A kill starts a life of its GUID, numbered k (the journal's lines of one
 -- corpse carry it; the GUID itself is never written). Its result is said once known:
@@ -98,11 +99,14 @@ function M.Unasked(m)
 end
 
 -- A creature seen alive is on a new life, even under a GUID already recorded; a
--- pickpocket is taken from the living, so its mark stays until the kill.
+-- pickpocket is taken from the living, so its mark stays until the kill. A GUID killed
+-- and then seen alive says so ("back", with its kill's k): whether a creature comes back
+-- under its old GUID is what that answers (plan.md, m3).
 function M.Alive(m, guid)
 	local l = m.store.lives[guid]
 	if not l then return end
 	local picked = l.w and l.w.pick
+	if l.k then m.emit({ kind = "back", k = l.k, npc = l.npc }) end
 	over(m, guid, "alive")
 	if picked then m.store.lives[guid] = { t = l.t, w = { pick = true } } end
 end
@@ -230,6 +234,44 @@ function M.Bags(m, slot, counts)
 	m.have = now
 end
 
+-- The character's state as journal records: what differs from what the journal last held for
+-- this character (`kept`, nil: nothing), the whole of it (`base`) when it held nothing; nil
+-- when nothing differs. The caller keeps the new state only once its record joined the
+-- journal, so a read after a gap in recording writes what changed in the gap.
+
+local function joined(list)
+	table.sort(list)
+	return #list > 0 and table.concat(list, ",") or nil
+end
+
+-- The completed quests: now is { [quest] = true }; add and drop the quests in one and not the
+-- other, as "id,id".
+function M.Done(kept, now)
+	local add, drop = {}, {}
+	for quest in pairs(now) do
+		if not (kept and kept[quest]) then add[#add + 1] = quest end
+	end
+	for quest in pairs(kept or {}) do
+		if not now[quest] then drop[#drop + 1] = quest end
+	end
+	if kept and #add == 0 and #drop == 0 then return nil end
+	return { kind = "done", base = not kept, add = joined(add), drop = joined(drop) }
+end
+
+-- The reputation standings: kept is { [faction] = reaction }, rows { faction, reaction,
+-- standing } as read. The rows of factions new or at another reaction (its points alone
+-- changing write nothing); a faction no longer read is never dropped (a collapsed header
+-- hides its rows).
+function M.Standings(kept, rows)
+	local out = {}
+	for _, row in ipairs(rows) do
+		if not (kept and kept[row.faction] == row.reaction) then out[#out + 1] = row end
+	end
+	if kept and #out == 0 then return nil end
+	table.sort(out, function(a, b) return a.faction < b.faction end)
+	return { kind = "rep", base = not kept, rows = out }
+end
+
 -- A record's journal line: "<seconds since the chunk began> <kind> <fields>", the
 -- fields in this order, "-" for one not known. A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
@@ -242,23 +284,50 @@ M.FIELDS = {
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" },
 	container = { "id", "copper", "items", "mixed" },
 	at = { "map", "x", "y", "as" },
-	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y" },
+	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd" },
+	back = { "k", "npc" },
 	dialog = { "what", "source", "map", "x", "y" },
-	quest = { "open" },
-	vendor = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
+	log = { "rows" },
+	done = { "base", "add", "drop" },
+	level = { "level" },
+	rep = { "base", "rows" },
+	layer = { "map", "x", "y" },
+	vendor ={ "npc", "map", "x", "y", "hid", "rows" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
 	handin = { "quest", "source", "items", "currencies" },
+	offer = { "source", "window", "hid", "rows" },
 	vignette = { "vignette", "source", "type", "quest", "map", "x", "y" },
 	questline = { "map", "rows" },
 	taxi = { "map", "rows" },
 	poi = { "map", "rows" },
+	recipes = { "line", "rank", "filtered", "rows" },
+}
+-- An older schema's fields where they differ from FIELDS (Journal.lua's SCHEMA says what
+-- each changed): the save keeps every chunk, and a reader takes each by its header's schema
+-- (none: 1). tools/harvest.py's BEFORE is the same table. A kind added (schema 6's offer)
+-- changes no older line, so it is no entry here; a kind no longer written (quest, the item
+-- objectives open, until schema 7's log) is one in each schema that wrote it.
+local UNIT3 = { "via", "npc", "level", "class", "reaction", "map", "x", "y" }
+local VENDOR2 = { "npc", "map", "x", "y", "filtered", "hid", "rows" }
+local QUEST6 = { "open" }
+M.BEFORE = {
+	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6 },
+	{ unit = UNIT3, vendor = VENDOR2, quest = QUEST6 },
+	{ unit = UNIT3, quest = QUEST6 },
+	{ quest = QUEST6 },
+	{ quest = QUEST6 },
+	{ quest = QUEST6 },
 }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
 	trainer = { "spell", "cost", "level", "rank", "state" },
 	questline = { "quest", "line", "x", "y" },
+	offer = { "quest", "state" },
+	log = { "quest", "state", "objectives" },
+	rep = { "faction", "reaction", "standing" },
 	taxi = { "node", "x", "y", "faction", "known" },
 	poi = { "poi", "x", "y", "texture", "faction", "link" },
+	recipes = { "spell", "ready" },
 }
 local SOURCE = { npc = "n", object = "o", item = "i" }
 

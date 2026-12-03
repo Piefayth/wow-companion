@@ -150,8 +150,8 @@ function T.Ledger(who, closed)
 	local home = WC.Market.Home()
 	local cut = WC.Market.Cut(home)
 	local scan = WC.Market.Latest(home)
-	-- gold: live when it is the one logged in, else as it was when that character last
-	-- logged out or reloaded (WowCompanionMarketDB.gold, kept below)
+	-- gold: live when it is the one logged in, else as that character last had it
+	-- (WowCompanionMarketDB.gold, kept below)
 	local gold = who == me() and GetMoney() or (WowCompanionMarketDB.gold or {})[who]
 	return Ledger.Text(list, { name = name, money = money, now = time(), cut = cut, closed = closed, gold = gold,
 		scanAt = scan and scan.taken })
@@ -408,7 +408,9 @@ local function onLookEvent(event, a)
 		for i = 1, C_AuctionHouse.GetNumItemSearchResults(a) do
 			local r = C_AuctionHouse.GetItemSearchResultInfo(a, i)
 			if r and r.buyoutAmount and (r.quantity or 0) > 0 then
-				l.rows[#l.rows + 1] = { each = math.floor(r.buyoutAmount / r.quantity), units = r.quantity,
+				-- one row is a group of like auctions: buyoutAmount is one auction's price and
+				-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
+				l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
 					mine = r.containsOwnerItem or false }
 			end
 		end
@@ -758,7 +760,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
 	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "OWNED_AUCTIONS_UPDATED",
-	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGOUT" }) do
+	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY" }) do
 	f:RegisterEvent(e)
 end
 f:SetScript("OnEvent", function(_, event, a, b)
@@ -771,9 +773,10 @@ f:SetScript("OnEvent", function(_, event, a, b)
 		house, post, cancel = nil, nil, nil
 		wipe(skipped)
 		wipe(listed)
-	elseif event == "PLAYER_LOGOUT" then
-		-- each character's gold as it leaves (a reload too), for the fund's ledger read
-		-- from another character and on the PC (tools/market.py visit)
+	elseif event == "PLAYER_LOGIN" or event == "PLAYER_MONEY" then
+		-- each character's gold at every change, for the fund's ledger read from another
+		-- character and on the PC (tools/market.py visit); GetMoney() at
+		-- PLAYER_LOGOUT answered 0 for every character (2026-12-02)
 		WowCompanionMarketDB.gold = WowCompanionMarketDB.gold or {}
 		WowCompanionMarketDB.gold[me()] = GetMoney()
 	elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then

@@ -16,8 +16,18 @@
     python -I tools/harvest.py vignettes [id] each vignette seen and where (id: a vignette, npc or object)
     python -I tools/harvest.py questgivers [id]  the quests each map offers, where their givers stand
                                           (id: a map or a quest)
+    python -I tools/harvest.py offers [id]    the quests each giver's windows showed, offered or the
+                                          player's (id: an npc, object or quest)
     python -I tools/harvest.py taxis [id]     the flight masters on each map (id: a map or a node)
     python -I tools/harvest.py pois [id]      the points of interest on each map (id: a map or a POI)
+    python -I tools/harvest.py respawns [npc] each kill and the creatures of its ID first seen after
+                                          it, nearer and nearer its spot, with the seconds between
+    python -I tools/harvest.py recipes [character]  the recipes each character knows per
+                                          profession, its rank, and when each cooldown is ready
+    python -I tools/harvest.py quests [character]   each character's completed quests and when,
+                                          its level-ups, and its quest log as last read
+    python -I tools/harvest.py reps [character]     each character's reputation standings, and
+                                          when each reaction changed
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there. IDs only: the journal holds no names (docs/research/data-harvest/plan.md).
@@ -38,6 +48,7 @@ objective asks for is in the quest data the cache reader will bring (stage 4); u
 quest item's rate here is over every corpse, and reads low.
 """
 import collections
+import glob
 import math
 import os
 import re
@@ -46,46 +57,72 @@ import time
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import game  # noqa: E402
 import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 2
+SCHEMA = 7
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
     "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"],
     "container": ["id", "copper", "items", "mixed"],
     "at": ["map", "x", "y", "as"],
-    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y"],
+    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"],
+    "back": ["k", "npc"],
     "dialog": ["what", "source", "map", "x", "y"],
-    "quest": ["open"],
-    "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
+    "log": ["rows"],
+    "done": ["base", "add", "drop"],
+    "level": ["level"],
+    "rep": ["base", "rows"],
+    "layer": ["map", "x", "y"],
+    "vendor": ["npc", "map", "x", "y", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "handin": ["quest", "source", "items", "currencies"],
+    "offer": ["source", "window", "hid", "rows"],
     "vignette": ["vignette", "source", "type", "quest", "map", "x", "y"],
     "questline": ["map", "rows"],
     "taxi": ["map", "rows"],
     "poi": ["map", "rows"],
+    "recipes": ["line", "rank", "filtered", "rows"],
 }
 # a list's row values, as Model.lua's ROWS
 ROWS = {
     "vendor": ["item", "price", "stack", "stock", "usable", "items", "currencies"],
     "trainer": ["spell", "cost", "level", "rank", "state"],
     "questline": ["quest", "line", "x", "y"],
+    "offer": ["quest", "state"],
+    "log": ["quest", "state", "objectives"],
+    "rep": ["faction", "reaction", "standing"],
     "taxi": ["node", "x", "y", "faction", "known"],
     "poi": ["poi", "x", "y", "texture", "faction", "link"],
+    "recipes": ["spell", "ready"],
 }
-# An older schema's fields where they differ from FIELDS: the chunks copied off the save are
-# kept forever, and each chunk is read by the schema its session header names (none: 1). A
-# kind no longer written (schema 1's "can", the m5 measurement's) reads as its kind alone.
+# An older schema's fields where they differ from FIELDS, as Model.lua's BEFORE (the test
+# compares them): the chunks copied off the save are kept forever, and each chunk is read by
+# the schema its session header names (none: 1). A kind no longer written (schema 1's "can",
+# the m5 measurement's) reads as its kind alone. Schema 5 changed a meaning, not a field: a
+# trainer's `filtered` no longer counts the used filter, so before it every list read filtered.
+# Schema 6 added a kind (offer) and changed no older line. Schema 7 wrote the log line in place
+# of quest (the item objectives open, "quest.objective" each, kept as its text) and added done,
+# level, rep and layer.
+UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
+QUEST6 = ["open"]
 BEFORE = {
-    1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"]},
+    1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
+        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6},
+    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6},
+    3: {"unit": UNIT3, "quest": QUEST6},
+    4: {"quest": QUEST6},
+    5: {"quest": QUEST6},
+    6: {"quest": QUEST6},
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known"}
+FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base"}
 TABLES = {"items", "currencies"}  # {id: n}, empty for "-"
+LISTS = {"add", "drop", "objectives"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
 
@@ -104,6 +141,8 @@ def value(name, word, pair=":", sep=","):
     """One field's word as its value; None for "-" (a table: empty)."""
     if name in TABLES:
         return {} if word == "-" else {int(i): int(n) for i, n in (p.split(pair) for p in word.split(sep))}
+    if name in LISTS:
+        return [] if word == "-" else [int(n) for n in re.split("[,+]", word)]
     if word == "-":
         return None
     if name in FLAGS:
@@ -183,14 +222,17 @@ def read():
 
 def lists(recs, kind, key):
     """Each NPC's vendor or trainer list by its records: {npc: {row[key]: row}}, each row
-    with `at`, when it was last seen. A list with nothing left out and no filter on is the
-    whole list and replaces what the NPC had; any other only adds and updates rows, since
-    what it lacks proves nothing (Errands' Sellers.lua keeps its index by the same rule)."""
+    with `at`, when it was last seen. A list with nothing left out (and, for a trainer, its
+    available and unavailable services both shown) is the whole list and replaces what the NPC had; any other only adds and
+    updates rows, since what it lacks proves nothing (Errands' Sellers.lua keeps its index
+    by the same rule). A vendor's old `filtered` flag is ignored: Forever's merchant window
+    has none, and the API's answer marked every list (2026-12-02)."""
     out = {}
     for rec in recs:
         if rec["kind"] != kind:
             continue
-        rows = {} if rec["filtered"] is False and rec["hid"] is None else out.get(rec["npc"], {})
+        whole = rec["hid"] is None and (kind == "vendor" or rec["filtered"] is False)
+        rows = {} if whole else out.get(rec["npc"], {})
         for row in rec["rows"]:
             rows[row[key]] = dict(row, at=rec["at"])
         out[rec["npc"]] = rows
@@ -220,6 +262,18 @@ def handins(recs):
             (item, n), = rec["items"].items()
             out[item] = {"n": n, "currencies": rec["currencies"], "quest": rec["quest"], "at": rec["at"]}
     return out
+
+
+def offers(recs):
+    """The quests each giver's windows showed: {(src, id): {quest: {"state", "window", "at"}}},
+    each quest as last seen. Rows only add: a list is what this character was offered then
+    (quests done or out of reach are not in it), not all the giver has."""
+    out = defaultdict(dict)
+    for rec in recs:
+        if rec["kind"] == "offer" and rec["src"]:
+            for row in rec["rows"]:
+                out[(rec["src"], rec["id"])][row["quest"]] = {"state": row["state"], "window": rec["window"], "at": rec["at"]}
+    return dict(out)
 
 
 def maps(recs, kind, key):
@@ -406,10 +460,44 @@ def print_measure(recs):
         print("m%d %s: %d read, %d holding any" % (m, what, total["m%d.calls" % m], total["m%d.some" % m]))
         if m == 17:
             print("      looks at a map said to show none: %d" % total["m17.unshown"])
+    print("m19 ClosestUnitPosition at a sighting out of a fight: %d asked (%d in a fight, not asked), %d gave a place"
+          " (%d hidden), %d placed on the map" % (total["m19.calls"], total["m19.fight"], total["m19.some"],
+                                                  total["m19.x!"], total["m19.placed"]))
+    print("m20 GetAllCompletedQuestIDs: of %d quests turned in, %d in the set at the next read, %d flagged by"
+          " IsQuestFlaggedCompleted then; reads that answered nothing: %d" % (
+              total["m20.turnin"], total["m20.set"], total["m20.flag"], total["done.none"]))
+    dropped = [q for r in recs if r["kind"] == "done" for q in r["drop"]]
+    again = repeatable()
+    bad = bad_drops(recs, again or set())
+    print("    quests that left a completed set: %d; %s" % (len(dropped), (
+        "none of them" if not bad else "%d of them never offered again by Polestar's Codex, each a set read before the"
+        " game had loaded it: %s" % (len(bad), " ".join(map(str, bad)))) if again is not None else
+        "which were repeatable is unknown (no Polestar_Codex installed)"))
+    print("m25 logins whose set grew from PLAYER_ENTERING_WORLD to the first QUEST_LOG_UPDATE after it: %d of %d" % (
+        total["m25.grew"], total["m25.logins"]))
+    print("m24 reputation list: collapsed headers met (one a header a read): %d; reads with no faction (not loaded): %d" % (
+        total["rep.collapsed"], total["rep.none"]))
+    print("layer moves (SHARD_TRANSFER): %d, in %d layer stretches" % (
+        sum(r["kind"] == "layer" for r in recs), max(layered(recs), default=0)))
     print("read sites (reads, hidden by the game):")
     # a measurement's counts are "mNN.<...>", answered ones' too in older chunks
     for key in sorted(k for k in total if not k.endswith("!") and not re.match(r"m\d+\.", k)):
         print("      %-18s %8d %8d" % (key, total[key], total[key + "!"]))
+
+
+def repeatable():
+    """The quests the game offers again once handed in (their completed flag can be taken off),
+    by Polestar's Codex (a record's field "y"); None without the Codex installed."""
+    import farm
+    if not os.path.isdir(farm.CODEX):
+        return None
+    return {q for q, (_, rec) in farm.codex_group("Quests", "quest").items() if "y" in rec.split(";")[15:]}
+
+
+def bad_drops(recs, again):
+    """The quests a done line dropped that are not in `again` (repeatable): a completed flag is
+    taken off only to offer a quest again, so each is a set read before the game loaded it."""
+    return sorted(q for r in recs if r["kind"] == "done" for q in r["drop"] if q not in again)
 
 
 def map_yards():
@@ -506,6 +594,10 @@ def when(at):
     return time.strftime("%Y-%m-%d", time.localtime(at)) if at else "?"
 
 
+def stamp(at):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(at)) if at else "?"
+
+
 def costs(row):
     parts = ["item %d x%d" % e for e in sorted(row["items"].items())]
     parts += ["currency %d x%d" % e for e in sorted(row["currencies"].items())]
@@ -530,7 +622,7 @@ def print_vendors(recs, only=None):
 def stock_seen(recs):
     """{(npc, item): [(time, stock), ...]} for each limited row (stock not -1), one entry per
     sighting (a change of stock, or the same stock over 10 minutes later), oldest first. A list with rows left out
-    (hid) or filtered still counts for the rows it holds."""
+    (hid) still counts for the rows it holds."""
     out = collections.defaultdict(list)
     for rec in recs:
         if rec["kind"] != "vendor":
@@ -627,6 +719,20 @@ def print_questgivers(recs, only=None):
     print_maps(recs, "questline", "quest", only, lambda r: ", quest line %d" % r["line"] if r["line"] else "")
 
 
+def print_offers(recs, only=None):
+    shown = False
+    for (src, gid), quests in sorted(offers(recs).items()):
+        quests = quests if only in (None, gid) else {q: r for q, r in quests.items() if q == only}
+        if not quests:
+            continue
+        shown = True
+        print("%s %d:" % (src, gid))
+        for quest, r in sorted(quests.items()):
+            print("    quest %d: %s, in its %s window (seen %s)" % (quest, r["state"], r["window"], when(r["at"])))
+    if not shown:
+        print("no giver's window has shown it yet")
+
+
 def print_taxis(recs, only=None):
     print_maps(recs, "taxi", "node", only, lambda r: ", faction %s, %s" % (
         r["faction"], {True: "known", False: "unknown", None: "known?"}[r["known"]]))
@@ -637,6 +743,241 @@ def print_pois(recs, only=None):
         ", %s %s" % (name, r[name]) for name in ("texture", "faction", "link") if r[name] is not None))
 
 
+def respawns(recs):
+    """Each kill of a creature and what was seen after it: {npc: [kill]}, a kill
+    {"at", "map", "x", "y", "back", "seen"}. `back`: seconds until the killed GUID itself was
+    seen alive again (a "back" line), None if never. `seen`: the creatures of the same ID seen
+    for the first time after the death (a first nameplate, not dead) on the same map in the
+    same session, each nearer the death's spot than every one seen before it, as (seconds,
+    x, y, own): own when the place is the creature's (m19's nearest of its ID) rather than the
+    player's when its plate showed. A nameplate is recorded once per creature a session, so a
+    plate after the death is a creature not plated before it; a session is from a login or
+    reload, or Record turned on, or quests added to the completed set (each creature is plated
+    again), to the next."""
+    out, kills, plates, back = defaultdict(list), [], defaultdict(list), {}
+    session = 0
+    for rec in recs:
+        kind = rec["kind"]
+        if (kind == "session" and rec.get("start") != "chunk") or (kind == "done" and rec["add"] and not rec["base"]):
+            session += 1
+        elif kind == "kill" and rec["at"] is not None:
+            kills.append((session, rec))
+        elif kind == "back":
+            back.setdefault(rec["k"], rec["at"])
+        elif kind == "unit" and rec["via"] == "plate" and rec.get("dead") is not True and rec["at"] is not None:
+            own = rec.get("cx") is not None
+            x, y = (rec["cx"], rec["cy"]) if own else (rec["x"], rec["y"])
+            if x is not None:
+                plates[(session, rec["npc"], rec["map"])].append((rec["at"], x, y, own))
+    for session, kill in kills:
+        k = {"at": kill["at"], "map": kill["map"], "x": kill["x"], "y": kill["y"], "seen": [],
+             "back": back[kill["k"]] - kill["at"] if kill["k"] in back else None}
+        if kill["x"] is not None:
+            nearest = None
+            for at, x, y, own in plates[(session, kill["npc"], kill["map"])]:
+                d = math.hypot(x - kill["x"], y - kill["y"])
+                if at > kill["at"] and (nearest is None or d < nearest):
+                    nearest = d
+                    k["seen"].append((at - kill["at"], x, y, own))
+        out[kill["npc"]].append(k)
+    return dict(out)
+
+
+def span(seconds):
+    m, s = divmod(int(seconds), 60)
+    return "%dh%02dm" % divmod(m, 60) if m >= 60 else "%dm%02ds" % (m, s)
+
+
+def print_respawns(recs, only=None):
+    found = {npc: ks for npc, ks in respawns(recs).items() if only in (None, npc)}
+    size = map_yards() if found else {}
+
+    def off(k, x, y):
+        w, h = size.get(k["map"], (None, None))
+        if w:
+            return "%.0f yd" % math.hypot((x - k["x"]) * w / 1000, (y - k["y"]) * h / 1000)
+        return "%.1f thousandths" % math.hypot(x - k["x"], y - k["y"])
+
+    if found:
+        print("each kill: where the player stood, then each creature of its ID first seen after it nearer than the"
+              " last, how long after and how far off (where the player stood when its plate showed, unless"
+              " its own place, m19)")
+    for npc, ks in sorted(found.items(), key=lambda e: (-len(e[1]), e[0])):
+        backs = sorted(k["back"] for k in ks if k["back"] is not None)
+        print("npc %d: %d kills, %d with a new one seen after; its own GUID alive again: %s" % (
+            npc, len(ks), sum(bool(k["seen"]) for k in ks), ", ".join(span(b) for b in backs) or "never"))
+        for k in ks:
+            seen = "; ".join("%s later %s off%s" % (span(s), off(k, x, y), " (its own place)" if own else "")
+                             for s, x, y, own in k["seen"]) or "none seen after"
+            print("    %s map %s %s: %s" % (time.strftime("%m-%d %H:%M:%S", time.localtime(k["at"])), k["map"], spot(k["x"], k["y"]), seen))
+    if not found:
+        print("no kill recorded yet" + ("" if only is None else " of %d" % only))
+
+
+def characters():
+    """{character ID: its folder name, "First-Last"}: each character's own Harvest save
+    (WTF\\Account\\<account>\\<realm>\\<character>\\SavedVariables\\Harvest.lua) holds the
+    random ID the journal's session headers name it by."""
+    out = {}
+    for path in glob.glob(os.path.join(game.client() or "", "WTF", "Account", "*", "*", "*", "SavedVariables", "Harvest.lua")):
+        text = open(path, encoding="utf-8").read()
+        at = text.find("HarvestCharacterDB = {")
+        if at >= 0:
+            ident = market.lua_table(text, text.index("{", at)).get("id")
+            if ident:
+                out[ident] = os.path.basename(os.path.dirname(os.path.dirname(path)))
+    return out
+
+
+def recipes(recs):
+    """What each character knows, by the character ID of the session each record is in:
+    {character: {line: {"rank", "at", "spells": {spell: {"ready", "at"}}}}}. A list with no
+    filter on replaces the profession's; any other only adds and updates, since what it
+    lacks proves nothing. `ready` is when the recipe could next be made, as of `at`; None
+    when it could be then (or has no cooldown)."""
+    out, who = defaultdict(dict), None
+    for rec in recs:
+        if rec["kind"] == "session":
+            who = rec.get("character")
+        elif rec["kind"] == "recipes" and who:
+            known = out[who].get(rec["line"])
+            spells = {} if rec["filtered"] is False or not known else known["spells"]
+            for row in rec["rows"]:
+                spells[row["spell"]] = {"ready": row["ready"], "at": rec["at"]}
+            out[who][rec["line"]] = {"rank": rec["rank"], "at": rec["at"], "spells": spells}
+    return dict(out)
+
+
+def chosen(found, who):
+    """(each character ID's name, the entries of `found` {character: ...} for the character asked
+    for by its whole name or its first, or all with no `who`)."""
+    names = characters()
+    want = who and who.replace(" ", "-").lower()
+    return names, {c: v for c, v in found.items()
+                   if want is None or want in (names.get(c, "").lower(), names.get(c, "").lower().split("-")[0])}
+
+
+def quests(recs):
+    """Each character's quests as the journal tells them, by the session each record is in:
+    {character: {"done": {quest: at}, "base", "dropped": [(at, quest)], "log": {quest: row},
+    "log_at", "levels": [(at, level)]}}. `done` holds each quest completed and when it entered
+    the set: a base's quests at the base's time ("done by then": nothing earlier is known),
+    `base` that time (None: no base read, the set holds only what was added since). A quest
+    dropped leaves `done`. `log` is the last log line's rows (quest, state, objectives)."""
+    out, who = {}, None
+    for rec in recs:
+        kind = rec["kind"]
+        if kind == "session":
+            who = rec.get("character")
+            continue
+        if not who or kind not in ("done", "log", "level"):
+            continue
+        c = out.setdefault(who, {"done": {}, "base": None, "dropped": [], "log": {}, "log_at": None, "levels": []})
+        if kind == "done":
+            if rec["base"]:
+                c["done"], c["base"] = {}, rec["at"]
+            for q in rec["add"]:
+                c["done"][q] = rec["at"]
+            for q in rec["drop"]:
+                c["done"].pop(q, None)
+                c["dropped"].append((rec["at"], q))
+        elif kind == "log":
+            c["log"], c["log_at"] = {row["quest"]: row for row in rec["rows"]}, rec["at"]
+        else:
+            c["levels"].append((rec["at"], rec["level"]))
+    return out
+
+
+def standings(recs):
+    """Each character's reputation standings, by the session each record is in: {character:
+    {faction: [(at, reaction, points)]}}, one entry per line naming the faction (a base names
+    every faction; after it, only a faction new or at another reaction)."""
+    out, who = defaultdict(lambda: defaultdict(list)), None
+    for rec in recs:
+        if rec["kind"] == "session":
+            who = rec.get("character")
+        elif rec["kind"] == "rep" and who:
+            for row in rec["rows"]:
+                out[who][row["faction"]].append((rec["at"], row["reaction"], row["standing"]))
+    return {c: dict(f) for c, f in out.items()}
+
+
+def layered(recs):
+    """Each record's layer stretch, a number per record in order: records with the same number
+    were on one layer. A stretch begins at every login, reload or Record turned on (which layer
+    the game put the character on is unknown) and at every layer line (the game moved it)."""
+    out, n = [], 0
+    for rec in recs:
+        if (rec["kind"] == "session" and rec.get("start") != "chunk") or rec["kind"] == "layer":
+            n += 1
+        out.append(n)
+    return out
+
+
+REACTIONS = {1: "hated", 2: "hostile", 3: "unfriendly", 4: "neutral", 5: "friendly", 6: "honored", 7: "revered", 8: "exalted"}
+
+
+def print_quests(recs, who=None):
+    names, known = chosen(quests(recs), who)
+    if not known:
+        print("no quest state recorded yet" + ("" if who is None else " for %s" % who))
+        return
+    for c, q in sorted(known.items(), key=lambda e: names.get(e[0], e[0])):
+        print("%s (character %s):" % (names.get(c, "a character with no save here"), c))
+        base = [x for x, at in q["done"].items() if at == q["base"]] if q["base"] is not None else []
+        print("    %d quests completed: %s" % (len(q["done"]), "%d by %s (the first read), %d since" % (
+            len(base), when(q["base"]), len(q["done"]) - len(base)) if q["base"] is not None else "no whole set read; only those added since"))
+        for quest, at in sorted(q["done"].items(), key=lambda e: (e[1] or 0, e[0])):
+            if at != q["base"]:
+                print("        quest %d completed %s" % (quest, stamp(at)))
+        for at, quest in q["dropped"]:
+            print("        quest %d left the set %s" % (quest, stamp(at)))
+        for at, level in q["levels"]:
+            print("    level %s reached %s" % (level, stamp(at)))
+        print("    the log (%s): %s" % (when(q["log_at"]), ", ".join("quest %d %s%s" % (
+            quest, r["state"] or "?", " (item objectives open: %s)" % " ".join(map(str, r["objectives"])) if r["objectives"] else "")
+            for quest, r in sorted(q["log"].items())) or "empty"))
+
+
+def print_reps(recs, who=None):
+    names, known = chosen(standings(recs), who)
+    if not known:
+        print("no standing recorded yet" + ("" if who is None else " for %s" % who))
+        return
+    for c, factions in sorted(known.items(), key=lambda e: names.get(e[0], e[0])):
+        print("%s (character %s):" % (names.get(c, "a character with no save here"), c))
+        for faction, seen in sorted(factions.items()):
+            print("    faction %d: %s" % (faction, "; then ".join("%s (%s points) %s" % (
+                REACTIONS.get(r, r), s, stamp(at)) for at, r, s in seen)))
+
+
+def print_recipes(recs, who=None):
+    names, known = chosen(recipes(recs), who)
+    if not known:
+        print("no profession window recorded yet" + ("" if who is None else " for %s" % who))
+        return
+    import gamedata
+    cooldowns = gamedata.cooldowns()
+    now = time.time()
+    for c, lines in sorted(known.items(), key=lambda e: names.get(e[0], e[0])):
+        print("%s (character %s):" % (names.get(c, "a character with no save here"), c))
+        for line, p in sorted(lines.items()):
+            print("    skill line %d, rank %s (seen %s): %d recipes known: %s" % (
+                line, p["rank"], when(p["at"]), len(p["spells"]), " ".join(str(s) for s in sorted(p["spells"]))))
+            for spell, r in sorted(p["spells"].items()):
+                cd = cooldowns.get(str(spell))
+                if r["ready"] is None and not cd:
+                    continue
+                every = " (cooldown %s%s)" % (gamedata.hours(cd[0]), ", shared: " + cd[1] if cd[1] else "") if cd else ""
+                if r["ready"] is None:
+                    state = "ready when seen, %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(r["at"]))
+                elif r["ready"] <= now:
+                    state = "ready since %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ready"]))
+                else:
+                    state = "ready at %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(r["ready"]))
+                print("        spell %d%s: %s" % (spell, every, state))
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
     db, chunks = journal()
@@ -644,9 +985,13 @@ def main():
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")
         return
     recs = records(chunks)
+    by_character = {"recipes": print_recipes, "quests": print_quests, "reps": print_reps}
+    if what in by_character:
+        by_character[what](recs, " ".join(sys.argv[2:]) or None)
+        return
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None
     readers = {"vendors": print_vendors, "stock": print_stock, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
-               "questgivers": print_questgivers, "taxis": print_taxis, "pois": print_pois}
+               "questgivers": print_questgivers, "offers": print_offers, "taxis": print_taxis, "pois": print_pois, "respawns": print_respawns}
     if what in readers:
         readers[what](recs, only)
         return

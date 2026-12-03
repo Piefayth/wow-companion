@@ -1,0 +1,82 @@
+-- Profession windows: a "recipes" record when one opens on the character's own
+-- profession, and again whenever what it says changes in the session (a recipe learned, a
+-- rank gained, a cooldown begun or over): the profession's skill line, the character's
+-- rank in it, and per recipe known its spell and, while it cools, when it is ready, in the
+-- server's time, as Blizzard's own window reads it (C_TradeSkillUI.GetRecipeCooldown; a
+-- recipe with a charge left is ready). The session header's `character` says whose. The
+-- list is the window's (GetFilteredRecipeIDs, Blizzard's list): `filtered` says one of its
+-- filters was on, and such a list proves no absence. Another player's linked profession,
+-- a guild's and an NPC's crafting are not the character's and are left out.
+local H = Harvest
+local M = H.Model
+
+local last = {} -- per skill line, its last record as a line with each ready time as "cools"
+
+-- whether any of the window's filters is on; nil when the game does not say
+local function filtered()
+	local T = C_TradeSkillUI
+	local on, unknown = false, false
+	local function check(v, means)
+		v = H.Read("recipes.filter", v)
+		if v == nil then unknown = true elseif v == means then on = true end
+	end
+	check(T.GetOnlyShowMakeableRecipes(), true)
+	check(T.GetOnlyShowSkillUpRecipes(), true)
+	check(T.GetOnlyShowFirstCraftRecipes(), true)
+	check(T.AreAnyInventorySlotsFiltered(), true)
+	check(T.AnyRecipeCategoriesFiltered(), true)
+	check(T.GetShowLearned(), false)
+	-- the search box's words: never kept, only whether there are any
+	local text = H.Read("recipes.filter", T.GetRecipeItemNameFilter())
+	if text == nil then unknown = true elseif text ~= "" then on = true end
+	local sources = H.Read("recipes.filter", C_PetJournal.GetNumPetSources())
+	if sources == nil then unknown = true end
+	for i = 1, sources or 0 do
+		if H.Read("recipes.filter", T.IsAnyRecipeFromSource(i)) then check(T.IsRecipeSourceTypeFiltered(i), true) end
+	end
+	if on then return true end
+	if unknown then return nil end
+	return false
+end
+
+-- when a recipe can next be made, nil when now (or the game does not say)
+local function ready(recipe, now)
+	local cooldown, _, charges, most = C_TradeSkillUI.GetRecipeCooldown(recipe)
+	cooldown = H.Read("recipes.cooldown", cooldown)
+	charges, most = H.Read("recipes.charges", charges), H.Read("recipes.charges", most)
+	if not cooldown or (most and most > 0 and charges and charges > 0) then return nil end
+	return now + math.floor(cooldown + 0.5)
+end
+
+local function read()
+	local T = C_TradeSkillUI
+	if not H.Read("recipes.ready", T.IsTradeSkillReady()) then return end
+	if H.Read("recipes.other", T.IsTradeSkillLinked()) ~= false or H.Read("recipes.other", T.IsTradeSkillGuild()) ~= false
+		or H.Read("recipes.other", T.IsNPCCrafting()) ~= false then return end
+	local base = T.GetBaseProfessionInfo()
+	local line = base and H.Read("recipes.line", base.professionID)
+	if not line or line == 0 then return end
+	local rank
+	H.Professions(function(l, r) if l == line then rank = r end end)
+	local now, rows, cools = GetServerTime(), {}, {}
+	for _, recipe in ipairs(T.GetFilteredRecipeIDs() or {}) do
+		local info = T.GetRecipeInfo(recipe)
+		if info and H.Read("recipes.learned", info.learned) then
+			local when = ready(recipe, now)
+			rows[#rows + 1] = { spell = recipe, ready = when }
+			cools[#cools + 1] = { spell = recipe, ready = when and "cools" }
+		end
+	end
+	local rec = { kind = "recipes", line = line, rank = rank, filtered = filtered() }
+	local key = M.Line({ kind = "recipes", line = line, rank = rank, filtered = rec.filtered, rows = cools }, 0)
+	if last[line] == key then return end
+	last[line] = key
+	rec.rows = rows
+	H.Write(rec)
+end
+
+H.Events({
+	TRADE_SKILL_SHOW = read,
+	TRADE_SKILL_LIST_UPDATE = read,
+	TRADE_SKILL_DATA_SOURCE_CHANGED = read,
+})

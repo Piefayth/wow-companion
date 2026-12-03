@@ -4,12 +4,15 @@
 -- skill rank it needs (which skill line is the spell's own, in the client's tables), and
 -- its state: available, unavailable, or used (known: those rows are wrong in this game,
 -- fields.md, and kept only as the game gave them). A service the game gave no spell for,
--- or hid any part of, is left out and counted (hid); filtered says one of the window's
--- three filters was off. Either way that list proves no absence.
+-- or hid any part of, is left out and counted (hid); filtered says the window's
+-- available or unavailable filter was off. Either way that list proves no absence. The
+-- used filter is not counted: its rows are wrong, and it is off by default (read
+-- 2026-12-02: available and unavailable on, used off); before schema 5 filtered counted it
+-- too.
 local H = Harvest
 local M = H.Model
 
-local STATES = { "available", "unavailable", "used" }
+local SHOWN = { "available", "unavailable" } -- the filters a whole list needs on
 local last -- the open window's last list, as a line without its time and place
 
 local function row(i)
@@ -33,7 +36,7 @@ local function read()
 		if r then rows[#rows + 1] = r elseif r == nil then hid = hid + 1 end
 	end
 	local off, unknown = false, false
-	for _, state in ipairs(STATES) do
+	for _, state in ipairs(SHOWN) do
 		local shown = H.Read("trainer.filter", GetTrainerServiceTypeFilter(state))
 		if shown == false then off = true elseif shown == nil then unknown = true end
 	end

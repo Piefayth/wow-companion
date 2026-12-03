@@ -1,8 +1,11 @@
 -- The journal: HarvestDB = { install, schema, seq, on, chunks = { [n] = text }, live },
 -- account wide. A chunk is plain lines (Model.lua's Line), the first a session header,
 -- the last the chunk's counts; it closes after 15 minutes or at logout and is then never
--- changed. `install` is a random ID made at first run, the only identity anywhere;
--- `live` is the model's memory of GUIDs across reloads, which stays on this PC.
+-- changed. `install` is a random ID made at first run, and HarvestCharacterDB.id one
+-- made at a character's first login (per character), named in every session header as
+-- `character`: the only identities anywhere (HarvestCharacterDB.held is H.Held's); the PC finds a character's by the folder
+-- its save is in. `live` is the model's memory of GUIDs across reloads, which stays on
+-- this PC.
 --
 -- H.Write(rec) is the one way in: the record's line joins the open chunk while
 -- recording is on, and every subscriber (H.On) is handed the record either way,
@@ -10,7 +13,11 @@
 local H = Harvest
 local M = H.Model
 
-local SCHEMA = 2 -- Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line
+-- The journal's schema, by what changed in Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line; 3 vendor's
+-- filtered; 4 unit's dead, cx, cy, cd, and the back and recipes lines; 5 trainer's filtered
+-- leaves out the used filter (Trainers.lua); 6 the offer line (Offers.lua); 7 the log line
+-- in place of quest, the done, level, rep and layer lines, no quest in the header
+local SCHEMA = 7
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}
@@ -39,12 +46,12 @@ local function session()
 	local prof = {}
 	H.Professions(function(line, rank) prof[line] = rank end)
 	local rec = {
-		kind = "session", start = why, schema = SCHEMA, addon = H.VERSION, install = HarvestDB.install,
+		kind = "session", start = why, schema = SCHEMA, addon = H.VERSION, install = HarvestDB.install, character = HarvestCharacterDB.id,
 		time = GetServerTime(), build = version .. "." .. build, locale = GetLocale(),
 		faction = UnitFactionGroup("player"), race = H.Read("session.race", race), class = H.Read("session.class", class),
 		level = UnitLevel("player"), prof = prof, harvest = H.HarvestRank(),
 		xp = C_GameRules.GetForeverExperiencePreset(), mode = C_GameRules.GetCurrentGameModeRecordID(),
-		group = H.Group(), instance = inside and instance or nil, quest = H.OpenObjectives(),
+		group = H.Group(), instance = inside and instance or nil,
 	}
 	for _, name in ipairs(CVARS) do rec[name] = C_CVar.GetCVar(name) end
 	why = "chunk"
@@ -71,10 +78,11 @@ local function open(now)
 	M.Expire(H.model, now)
 end
 
+-- true when the record joins the journal (recording on)
 function H.Write(rec)
 	if not why then
 		early[#early + 1] = rec
-		return
+		return HarvestDB.on
 	end
 	if HarvestDB.on then
 		local now = GetServerTime()
@@ -83,6 +91,16 @@ function H.Write(rec)
 		lines[#lines + 1] = M.Line(rec, now - start)
 	end
 	tell(rec)
+	return HarvestDB.on
+end
+
+-- What the journal last held of this character's state (its completed quests, its
+-- standings: Quests.lua, Character.lua), in this install's journal; a journal begun anew
+-- holds none of it.
+function H.Held()
+	local c = HarvestCharacterDB
+	if not c.held or c.held.install ~= HarvestDB.install then c.held = { install = HarvestDB.install } end
+	return c.held
 end
 
 -- the Record setting changed
@@ -118,6 +136,8 @@ frame:SetScript("OnEvent", function(_, event, a)
 		d.chunks = d.chunks or {}
 		d.live = d.live or {}
 		if d.on == nil then d.on = true end
+		HarvestCharacterDB = HarvestCharacterDB or {}
+		HarvestCharacterDB.id = HarvestCharacterDB.id or id()
 		H.model = M.new(d.live, H.Write)
 	elseif event == "PLAYER_ENTERING_WORLD" then
 		if why then return end

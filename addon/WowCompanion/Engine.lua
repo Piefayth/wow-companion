@@ -503,7 +503,7 @@ do
 	-- A provider may pass opts.check: a function saying whether the other addon
 	-- still has what the provider calls (ok, or false and why). It runs once its
 	-- addon is loaded; a failure takes the provider out of use for the session and
-	-- is reported (WC.ProviderProblems: the Status tab and the export), so an agent
+	-- is reported (WC.ProviderProblems: Settings' Status and the export), so an agent
 	-- repairs it instead of the feature degrading silently.
 	local function checked(p)
 		if not p.check then return true end

@@ -389,11 +389,12 @@ pub(crate) fn ask(addons: &Path, session: &mut agent::Session, said: &str, line:
         );
         &told
     };
-    // a scan's run begins with the conversation's thinking time; its own turn follows
-    // in the same job (`follow`), with the request kept beside the run for a takeover
+    // a `Sender::Think` note's run begins with the conversation's thinking time; its own
+    // turn follows in the same job (`follow`), with the request kept beside the run for a
+    // takeover
     let begun = match jobs::take_thinking(&session.slot) {
-        Some(scan) => crate::runs::then(lead, said_with_withdrawn)
-            .and_then(|()| session.start_thinking(lead, &agent::Sender::Companion.said(&scan))),
+        Some(note) => crate::runs::then(lead, said_with_withdrawn)
+            .and_then(|()| session.start_thinking(lead, &agent::Sender::Companion.said(&note))),
         None => session.start(lead, 0, said_with_withdrawn, context),
     };
     let run = match begun {
@@ -515,7 +516,7 @@ pub(crate) fn follow(addons: &Path, session: &mut agent::Session, lead: u64, run
                 println!("  ... {handoff}");
                 let _ = tell.send((handoff, true));
                 let next = crate::runs::after_thinking(lead)
-                    .map(|said| crate::market::with_brief(&slot, said))
+                    .map(|said| with_brief(&slot, said))
                     .and_then(|said| session.start(lead, run.round + 1, &said, agent_context_for(addons, &slot)));
                 run = match next {
                     Ok(next) if jobs::set_pid(&slot, next.pid) => next,
@@ -672,6 +673,19 @@ pub(crate) fn think(addons: &Path, spoken: &str, keep: Option<&Path>) -> io::Res
 pub(crate) fn tell_failure(addons: &Path, slot: &str, err: &io::Error) {
     if let Err(also) = post(addons, Line::new(slot, "error", &format!("That request failed: {err}"))) {
         eprintln!("  and telling the game failed too: {also}");
+    }
+}
+
+/// The turn after a thinking time: its request with the brief the thinking left in
+/// the conversation's journal (tools/journal.py's `brief`), so the turn starts from it.
+/// (Found only at the end of `market.py visit`'s long output, it was cut off: a turn
+/// that read only the head of `visit` answered against its own brief.)
+fn with_brief(slot: &str, said: String) -> String {
+    let path = crate::home().join("player").join(format!("journal-{slot}.json"));
+    let brief = fs::read_to_string(path).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    match brief.as_ref().and_then(|j| j.get("brief")).and_then(|b| b.get("text")).and_then(|t| t.as_str()) {
+        Some(text) => format!("{said}\n\nThe brief your thinking time left:\n{text}"),
+        None => said,
     }
 }
 

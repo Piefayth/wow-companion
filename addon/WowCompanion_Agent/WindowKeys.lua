@@ -3,6 +3,8 @@
 -- a page may set page.pad for the rest (the Chat tab's is here):
 --   pad.step(dir)                  d-pad left and right
 --   pad.scroll(pixels)             d-pad up and down, held
+--   pad.move(dx, dy)               all four of the d-pad, one step a press, repeating
+--                                  while held (a cursor of the page's own: the map's)
 --   pad.square(), pad.squareLabel()
 --   pad.squareButton()             a secure button's name for square to click instead
 --                                  (a macro, which a protected call needs), or nil
@@ -11,6 +13,10 @@
 --   pad.first()                    the button the cursor goes to as the page comes up
 --   pad.menu()                     triangle: { { name, fn }, ... } for the window's
 --                                  drawer (ConvMenu.lua), level with the page's top
+--   pad.stick(), pad.stickPrompts() R3, the right stick's click (the map's zoom mode), and
+--                                  the legend's { { key, words }, ... } for the sticks
+--   pad.circle                     circle, while the page sets it (a mode of the page's
+--                                  to leave); unset, circle is Blizzard's close
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
 -- their release, and only when no other button (minus too) was down in the hold.
 -- With the keyboard and mouse (WC.Mouse()) none of this is drawn: the tabs, the
@@ -19,8 +25,10 @@
 -- d-pad's left and right while the pointer is over the window (below).
 
 local SCROLL_SPEED, SCROLL_TAP = 700, 24 -- pixels a second held, and at the press
+local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first repeat, then between
 local keys = CreateFrame("Frame")
 local held, spoiled, bound, scrolling
+local moving, moveWait -- the held move's { dx, dy }, seconds to its next step
 local DIM = 0.35 -- a key's glyph while the window does not have the pad
 local glyphs = {}
 local function glyphAlpha() return WC.Mouse() and 0 or bound and 1 or DIM end
@@ -106,6 +114,8 @@ end
 pagePress("WCWindowViewPrev", function(pad) if pad.step then pad.step(-1) end end)
 pagePress("WCWindowViewNext", function(pad) if pad.step then pad.step(1) end end)
 pagePress("WCWindowSquare", function(pad) if pad.square then pad.square() end end)
+pagePress("WCWindowStick", function(pad) if pad.stick then pad.stick() end end)
+pagePress("WCWindowCircle", function(pad) if pad.circle then pad.circle() end end)
 -- the drawer at the page's top, one place whatever is chosen
 pagePress("WCWindowTriangle", function(pad)
 	local list = pad.menu and pad.menu()
@@ -132,6 +142,24 @@ local function scrollKey(name, dir)
 end
 scrollKey("WCWindowScrollUp", -1)
 scrollKey("WCWindowScrollDown", 1)
+
+local function moveKey(name, dx, dy)
+	local b = CreateFrame("Button", name, UIParent)
+	b:RegisterForClicks("AnyDown", "AnyUp")
+	b:SetScript("OnClick", function(_, _, down)
+		local pad = currentPad()
+		if not down then
+			if moving and moving[1] == dx and moving[2] == dy then moving = nil end
+			return
+		end
+		moving, moveWait = { dx, dy }, MOVE_WAIT
+		if pad and pad.move then pad.move(dx, dy) end
+	end)
+end
+moveKey("WCWindowMoveLeft", -1, 0)
+moveKey("WCWindowMoveRight", 1, 0)
+moveKey("WCWindowMoveUp", 0, -1)
+moveKey("WCWindowMoveDown", 0, 1)
 
 -- A key's glyph on the thing it changes (L1 and R1 on the end tabs, the d-pad on
 -- a row of views): lit while the window holds the keys
@@ -186,15 +214,16 @@ end
 -- (FocusArt.lua)
 function WC.Window.PointerIdle()
 	local flags = bound and bound:match("^[^|]*")
-	return flags and flags:find("s") and flags:find("v") and true or false
+	return flags and (flags:find("d") or flags:find("s") and flags:find("v")) and true or false
 end
 
--- want: nil, or which of the page's keys to hold ("s" step, "v" scroll, "q" square, "m" menu),
+-- want: nil, or which of the page's keys to hold ("s" step, "v" scroll, "d" move, "q" square, "m" menu,
+-- "r" R3, "c" circle),
 -- then "|" and the secure button square clicks, if the page names one
 local function bind(want)
 	if want == bound then return end
 	bound = want
-	held, scrolling = nil, nil
+	held, scrolling, moving = nil, nil, nil
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
 	ClearOverrideBindings(keys)
 	WC.FocusArt.Sync()
@@ -213,23 +242,38 @@ local function bind(want)
 		SetOverrideBindingClick(keys, true, "PADDUP", "WCWindowScrollUp")
 		SetOverrideBindingClick(keys, true, "PADDDOWN", "WCWindowScrollDown")
 	end
+	if want:find("d") then
+		SetOverrideBindingClick(keys, true, "PADDLEFT", "WCWindowMoveLeft")
+		SetOverrideBindingClick(keys, true, "PADDRIGHT", "WCWindowMoveRight")
+		SetOverrideBindingClick(keys, true, "PADDUP", "WCWindowMoveUp")
+		SetOverrideBindingClick(keys, true, "PADDDOWN", "WCWindowMoveDown")
+	end
 	if button ~= "" then
 		SetOverrideBindingClick(keys, true, "PAD3", button)
 	elseif want:find("q") then
 		SetOverrideBindingClick(keys, true, "PAD3", "WCWindowSquare")
 	end
 	if want:find("m") then SetOverrideBindingClick(keys, true, "PAD4", "WCWindowTriangle") end
+	if want:find("r") then SetOverrideBindingClick(keys, true, "PADRSTICK", "WCWindowStick") end
+	if want:find("c") then SetOverrideBindingClick(keys, true, "PAD2", "WCWindowCircle") end
 end
 
 keys:SetScript("OnUpdate", function(_, dt)
 	if held and othersDown(held) then spoiled = true end
 	local pad = currentPad()
 	if scrolling and pad and pad.scroll then pad.scroll(scrolling * SCROLL_SPEED * dt) end
+	if moving and pad and pad.move then
+		moveWait = moveWait - dt
+		if moveWait <= 0 then
+			moveWait = MOVE_EVERY
+			pad.move(moving[1], moving[2])
+		end
+	end
 	if InCombatLockdown() then return end
 	local w = window()
 	if not (w and WC.IsFocused(w)) or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
-	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.square and "q" or "")
-		.. (pad and pad.menu and "m" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
+	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.move and "d" or "") .. (pad and pad.square and "q" or "")
+		.. (pad and pad.menu and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
 end)
 
 -- In a fight the window is the Chat tab alone: minus shows and hides it
@@ -370,5 +414,6 @@ function WC.Window.KeyPrompts(w, glyph)
 	end
 	local menu = pad and pad.menu and pad.menu()
 	if menu and #menu > 0 then out[#out + 1] = glyph("PAD4") .. " Menu" end
+	for _, p in ipairs(pad and pad.stickPrompts and pad.stickPrompts() or {}) do out[#out + 1] = glyph(p[1]) .. " " .. p[2] end
 	return out
 end

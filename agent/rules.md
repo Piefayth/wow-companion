@@ -27,19 +27,38 @@ with its sections; read the whole file, not its first lines.
 
 ## Tools: what answers which question
 
-A question one of these answers starts with it, never a version of your own built from
-raw data or ad hoc Lua (each tool holds data or corrections you cannot rebuild; its
-output says what it leaves out). Python from the repo root, `python -I tools/<name>.py`;
-the docstring at the top of each tool's file gives the rest of its usage.
-- Farms: what gold leaves the house and where each item comes from: `farm.py sources
-  [item]`; what killing is worth at a level: `farm.py <level>`; one creature's drops,
-  theirs beside the Classic database: `farm.py mob <name>`.
-- What sold and for how much, from the archived scans: `market.py sales`; goods
-  listed well under their floor: `market.py dips`; the two faction houses' gaps:
-  `market.py gaps`; one item's floor, book and buyers over the last 30 scans:
-  `market.py history <id or name>`. Live in the game: `WC.Market.Evidence(house, id)` (`money.md`).
-- A recipe or item from the game's own tables (skill, reagents, what teaches it, bind,
-  vendor price): `gamedata.py recipe <name>`, `gamedata.py item <name>`.
+Python from the repo root, `python -I tools/<name>.py`; the docstring at the top of each
+tool's file gives the rest of its usage. Each holds data or corrections you cannot
+rebuild by hand, and its output says what it leaves out. The money tools (prices, demand,
+crafts, farms, the game's tables) give facts to think from: read past their first screen,
+and for a question none of them asks, write your own analysis on the same data (their
+functions import: `market.scans()`, `auctions.demand()`, `gamedata.crafts()`, `crafts.row_of()`).
+What the player holds, their trade record, the channel's audit and checking addon Lua are
+answered by their tool below.
+- Is a craft worth making? Every craft priced at the house, one row each (output and
+  count, cooldown, how it is learned, the product's floor and its demand split by what the
+  auction IDs prove, the reagents' cost through the book or a vendor, margin per craft and
+  per day of cooldown), filtered and sorted on any column: `crafts.py [--skill] [--rank]
+  [--min-demand] [--known] [--sort]`.
+- What is this item for, and what makes it? `gamedata.py uses <item>`, `gamedata.py makes
+  <item>`; a recipe or item from the game's own tables (skill, reagents, how many it makes,
+  its cooldown, what teaches it, bind, vendor price): `gamedata.py recipe <name>`,
+  `gamedata.py item <name>`.
+- Does it sell, and at what price? What left the house hour by hour, split by what the
+  auction IDs prove (bought, cancelled, unproven): `auctions.py gone <item>` (on any of
+  the three houses); every item in one file with that split: `market.py board`; one item's
+  floor and book over the last 30 scans: `market.py history <item>`; the two faction
+  houses' gaps: `market.py gaps`; goods listed well under their floor: `market.py dips`.
+  Live in the game: `WC.Market.Evidence(house, id)` (`money.md`).
+- What is killing or gathering worth? Creatures near a level for a named character (its
+  level, side and Skinning), sorted on any column, each with its expected gold an hour, the
+  spread of an hour's gold and its gear and recipe drops with kills per drop:
+  `farm.py [level] --character <name> --sort <gph|steady_gph|sd_h|per_kill|kills_h|spawns>`;
+  what gold leaves the house and every way each item comes: `farm.py sources [item]`; one
+  creature, theirs beside the Classic database: `farm.py mob <name>`.
+- What have we learned about making gold? The money journal, every conversation's to read
+  and write: `journal.py show --of money` (`money.md`); a trading conversation's own:
+  `journal.py show --of <its key>`.
 - A profession plan to a skill level (recipes, materials, cost, errands):
   `plan.py <skill line> <target>` (`profession-plans.md`).
 - How many of an item the player has: `bags.md`'s Counting. Their own drop and gathering record:
@@ -47,9 +66,8 @@ the docstring at the top of each tool's file gives the rest of its usage.
   A creature's health and the spells it casts or applies, from the game's combat log file
   (when the player writes it): `combatlog.py creature <id or name>`.
 - Buying, posting, cancelling, collecting at the auction house: `WC.Trade` (`auction.md`).
-  The trading fund's positions, each plan beside what happened: `WC.Trade.Ledger(name)`;
-  a trading conversation's own beliefs, questions and scored predictions:
-  `journal.py show` (`trading.md`).
+  The trading fund's positions, each plan beside what happened: `WC.Trade.Ledger(name)`
+  (`trading.md`).
 - What passed between the PC and the game (a reply that never showed, a lost line):
   `audit.py --minutes 30`. How fast our Lua runs: `perf.py`. Taint: `taint_audit.py`.
 - Checking addon Lua before it ships: `luacheck.py <file>`, `luaglobals.py`,
@@ -294,6 +312,13 @@ Hidden) and finish at once. Keep turns short; long work is fine, idle waiting is
 not. Never start a background command or background agent inside your turn (Bash
 run_in_background, a background Task): the turn cannot end until it finishes, so
 your answer waits on it, and its completion wakes you again after you have answered.
+
+A question that needs more than one turn (a turn is at medium effort) takes thinking time:
+answer now with what you have and say the rest is coming, and before your answer run
+`& $env:WOW_COMPANION_EXE ponder <your conversation's key> "<the question>"`. After your
+answer this conversation runs again: first a fresh high-effort session on the question
+(`agent/think.md`: the journals, the data, no steps), then your own turn, handed the brief
+it left, which answers the player.
 
 The game. New addon folders need a full restart: ask first, then offer a `press`
 step with macro /quit (quitting from addon code is protected, and killing Wow.exe

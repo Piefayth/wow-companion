@@ -241,7 +241,7 @@ Style.BLEED_X = Style.PAGE_X - Style.FLOOR
 Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
 -- A page is sunk wells of stone on the window's rock, the rock showing in a
 -- SEAM between them, the thick vine down it (Spine). The darker side's stone
--- darker still (DEEPER), as Status's names and Settings' sections are.
+-- darker still (DEEPER), as Settings' section names are.
 Style.SEAM, Style.DEEPER = 3, 0.6
 local SHADE = 12
 -- the rock under a page's wells, out to its well's floor
@@ -321,13 +321,14 @@ function Style.Well(page, which, shade, raised, sunk)
 	end
 	return t, shades
 end
--- The thick vine down page's whole height, centred x from its left, in a frame
--- of owner's (which decides what it is drawn over)
-function Style.Spine(owner, page, x)
+-- The thick vine down page's whole height, centred x from its left (from its
+-- right when right), in a frame of owner's (which decides what it is drawn over)
+function Style.Spine(owner, page, x, right)
+	local side = right and "RIGHT" or "LEFT"
 	local spine = CreateFrame("Frame", nil, owner)
 	spine:SetWidth(16)
-	spine:SetPoint("TOP", page, "TOPLEFT", x, Style.BLEED_Y)
-	spine:SetPoint("BOTTOM", page, "BOTTOMLEFT", x, -Style.BLEED_Y)
+	spine:SetPoint("TOP", page, "TOP" .. side, x, Style.BLEED_Y)
+	spine:SetPoint("BOTTOM", page, "BOTTOM" .. side, x, -Style.BLEED_Y)
 	Style.VineLine(spine, "Thick", true, true, true)
 	return spine
 end
@@ -600,7 +601,7 @@ end
 
 -- A page of a list and the chosen item's details (the Errands, Auction, Prices
 -- and Loot tabs): the list in a raised well of dark stone down the left, as Settings'
--- and Status's names are, a heading over its rows in a cut in it, scrolled
+-- section names are, a heading over its rows in a cut in it, scrolled
 -- with the chat's bar (WC.ScrollBar); the details on the light stone beside
 -- it, the thick vine down the seam. width: the list's right edge from the
 -- page's left; head: its heading's band; onWidth(): the rows' width changed

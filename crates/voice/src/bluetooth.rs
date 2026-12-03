@@ -56,13 +56,19 @@ pub(crate) fn reconnect_bluetooth_audio(_endpoint: &str) -> Result<(), String> {
     Err("only on Windows".into())
 }
 
-/// For testing the reconnect by hand: `wow-companion reconnect`, on the mic
-/// `wanted` names (a fragment of its name; None is Windows' default input).
+/// `wow-companion reconnect [mic]`: the reconnect by hand, on the mic `wanted` names
+/// (a fragment of its name; None is Windows' default input), or on a Windows endpoint
+/// ID (`{0.0.1.00000000}.{...}`) given as is: a headset that is off or with another
+/// device is no input Windows lists, but its endpoint is still there, unplugged, and
+/// takes the request as Sound settings' Connect sends it.
 pub fn reconnect(wanted: Option<&str>) -> io::Result<()> {
-    let endpoint = find_input(wanted)?.id().map_err(|err| io::Error::other(err.to_string()))?;
-    match reconnect_bluetooth_audio(endpoint.id()) {
-        Ok(()) => println!("reconnect accepted by {}", endpoint.id()),
-        Err(why) => println!("reconnect refused by {}: {why}", endpoint.id()),
+    let id = match wanted.filter(|w| w.starts_with("{0.0.")) {
+        Some(id) => id.to_string(),
+        None => find_input(wanted)?.id().map_err(|err| io::Error::other(err.to_string()))?.id().to_string(),
+    };
+    match reconnect_bluetooth_audio(&id) {
+        Ok(()) => println!("reconnect accepted by {id}"),
+        Err(why) => println!("reconnect refused by {id}: {why}"),
     }
     Ok(())
 }

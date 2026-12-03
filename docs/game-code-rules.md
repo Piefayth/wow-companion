@@ -15,9 +15,11 @@ release: a rule here stands without them.
   textures changes no Lua value (the controller pointer's texture swapped from
   agent code, 2026-11-12: no taint); Blizzard may set it back, so
   re-apply from a `hooksecurefunc` post-hook.
-- **Our keys are addon keybindings in WoW's own Keybindings screen** (a
-  Bindings.xml per owning addon, category "WoW Companion"), never slash commands
-  or override bindings that take a key. The companion's own buttons (talk, the
+- **No new key without the player's agreement first; a feature opens from the
+  Companion button or a tab of the Companion window** (the player's terms: as few
+  bindings as possible). An agreed key is an addon keybinding in WoW's own
+  Keybindings screen (a Bindings.xml per owning addon, category "WoW Companion"),
+  never a slash command or an override binding that takes a key. The companion's own buttons (talk, the
   conversation chords) are the exception: the companion holds them, set on our
   settings page by pressing, and WoW's binding of the talk button is a copy our
   code writes (docs/proposals/settings-in-game.md). So are the starters of Simple

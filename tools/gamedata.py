@@ -1,10 +1,16 @@
 """The game's own data tables for Forever, offline: what the client itself knows.
 
     python -I tools/gamedata.py recipe <spell id | name>    a craft: skill line, colour ranks,
-                                                            reagents, what it makes, the item that
-                                                            teaches it (its skill need, bind, price)
-                                                            or that none does, and the trainers
-                                                            seen teaching it (see below)
+                                                            reagents, what it makes and how many,
+                                                            its cooldown (and the category sharing
+                                                            it), the item that teaches it (its skill
+                                                            need, bind, price) or that none does,
+                                                            and the trainers seen teaching it (see
+                                                            below); an item whose use makes
+                                                            something (the Salt Shaker) is a craft
+    python -I tools/gamedata.py uses <item id | name>       every craft that uses the item, each as
+                                                            `recipe` prints it
+    python -I tools/gamedata.py makes <item id | name>      every craft that makes the item
     python -I tools/gamedata.py item <item id | name>       an item's skill need, bind, prices, the
                                                             spells it casts or teaches, and the
                                                             vendors seen selling it
@@ -103,17 +109,160 @@ def money(c):
     return "%dg%02ds%02dc" % (c // 10000, c // 100 % 100, c % 100)
 
 
-def teachers(spell):
-    """Items whose effect teaches the spell (an ItemEffect naming it, TriggerType 6 'learn')."""
-    effects = {r["ID"] for r in table("ItemEffect") if r["SpellID"] == spell and r["TriggerType"] == "6"}
-    return [r["ItemID"] for r in table("ItemXItemEffect") if r["ItemEffectID"] in effects]
+def count(effect):
+    """How many a create-item effect makes: its base points, none written being one (the
+    Salt Shaker's salt). Cure Rugged Hide's is 2, as Wowhead's Forever tooltip says."""
+    return max(1, round(float(effect["EffectBasePointsF"] or 0)))
+
+
+def category(cat):
+    """A SpellCategory's name."""
+    return next((r["Name_lang"] for r in table("SpellCategory") if r["ID"] == cat), "category %s" % cat)
+
+
+def cooldowns():
+    """{spell: (ms, category name or None)}: a spell's own cooldown (RecoveryTime) or its
+    category's (CategoryRecoveryTime, shared by every spell in that SpellCategory: the
+    transmutes), the longer of the two, and the category's name when that one binds."""
+    cat_of = {r["SpellID"]: r["Category"] for r in table("SpellCategories") if r["DifficultyID"] == "0"}
+    out = {}
+    for r in table("SpellCooldowns"):
+        if r["DifficultyID"] != "0":
+            continue
+        own, shared = int(r["RecoveryTime"] or 0), int(r["CategoryRecoveryTime"] or 0)
+        if shared > own:
+            out[r["SpellID"]] = (shared, category(cat_of.get(r["SpellID"])))
+        elif own:
+            out[r["SpellID"]] = (own, None)
+    return out
+
+
+CRAFTS = None
+
+
+def crafts():
+    """Every craft the client knows, {spell: craft}: each recipe of a SKILLS line that uses or
+    makes an item (SkillLineAbility), and each item whose use makes an item (the Salt Shaker,
+    the essences). A craft is a dict: spell, name, skill (the line's name, or the used item's
+    required skill, or None), learn (the skill the items teaching it or the item used need,
+    None when no item says), yellow and grey (SkillLineAbility's colour ranks, None for an
+    item's), acquire (SkillLineAbility's AcquireMethod: 1 is learned with the profession),
+    reagents [(item, n)] (an item used up by its use among them, a fraction when it has several
+    charges), makes [(item, n)], cooldown (ms, 0 for none), shared (the category
+    whose cooldown it shares), used (the item whose use casts it) and taught ([items])."""
+    global CRAFTS
+    if CRAFTS is not None:
+        return CRAFTS
+    spells = names("spell")
+    sp = sparse()
+    reagents, makes = {}, {}
+    for r in table("SpellReagents"):
+        reagents[r["SpellID"]] = [(r["Reagent_%d" % i], int(r["ReagentCount_%d" % i])) for i in range(8)
+                                  if r.get("Reagent_%d" % i, "0") not in ("0", "")]
+    for r in table("SpellEffect"):
+        if r["Effect"] == "24" and r["EffectItemType"] not in ("0", "") and r["DifficultyID"] == "0":
+            makes.setdefault(r["SpellID"], []).append((r["EffectItemType"], count(r)))
+    cds = cooldowns()
+    effects = {r["ID"]: r for r in table("ItemEffect")}
+    taught, used = {}, {}
+    for r in table("ItemXItemEffect"):
+        e = effects.get(r["ItemEffectID"])
+        if e and e["TriggerType"] == "6":
+            taught.setdefault(e["SpellID"], []).append(r["ItemID"])
+        elif e and e["TriggerType"] == "0" and e["SpellID"] in makes:
+            used.setdefault(e["SpellID"], (r["ItemID"], e))
+
+    def need(items):
+        ranks = [int(sp[i]["RequiredSkillRank"]) for i in items
+                 if i in sp and sp[i]["RequiredSkill"] not in ("", "0")]
+        return min(ranks) if ranks else None
+
+    def craft(spell, skill, yellow, grey, acquire, item=None):
+        cd, shared = cds.get(spell, (0, None))
+        return {"spell": spell, "name": spells.get(spell, "?"), "skill": skill,
+                "learn": need([item] if item else taught.get(spell, [])), "yellow": yellow, "grey": grey,
+                "acquire": acquire, "reagents": reagents.get(spell, []), "makes": makes.get(spell, []),
+                "cooldown": cd, "shared": shared, "used": item, "taught": taught.get(spell, [])}
+
+    CRAFTS = {}
+    for r in table("SkillLineAbility"):
+        spell = r["Spell"]
+        if r["SkillLine"] in SKILLS and spell not in CRAFTS and (spell in reagents or spell in makes):
+            CRAFTS[spell] = craft(spell, SKILLS[r["SkillLine"]], int(r["TrivialSkillLineRankLow"]),
+                                  int(r["TrivialSkillLineRankHigh"]), r["AcquireMethod"])
+    for spell, (item, e) in used.items():
+        if spell in CRAFTS:
+            continue
+        it = sp.get(item, {})
+        c = craft(spell, SKILLS.get(it.get("RequiredSkill"), None), None, None, None, item)
+        # negative charges: the item is used up after that many uses (an essence broken up)
+        if int(e["Charges"]) < 0:
+            c["reagents"] = [(item, 1 / -int(e["Charges"]))] + c["reagents"]
+        # the item's own cooldown on use, and its category's, beside the spell's
+        own, shared = int(e["CoolDownMSec"]), int(e["CategoryCoolDownMSec"])
+        if max(own, shared) > c["cooldown"]:
+            c["cooldown"] = max(own, shared)
+            c["shared"] = category(e["SpellCategoryID"]) if shared > own else None
+        CRAFTS[spell] = c
+    return CRAFTS
+
+
+def hours(ms):
+    if ms < 60000:
+        return "%g s" % (ms / 1000)
+    if ms < 3600000:
+        return "%g min" % round(ms / 60000, 1)
+    return "%g h" % round(ms / 3.6e6, 1)
+
+
+def learned(c, trainers):
+    """How the craft is learned, from the tables and the trainers Harvest saw open."""
+    out = []
+    if c["used"]:
+        out.append("by using item " + item_line(c["used"]))
+    out += ["taught by item " + item_line(i) for i in c["taught"]]
+    for npc, rows in sorted(trainers.items()):
+        r = rows.get(int(c["spell"]))
+        if r:
+            out.append("taught by trainer npc %d: %s, needs skill %s (seen %s)"
+                       % (npc, "cost ?" if r["cost"] is None else money(r["cost"]), r["rank"], harvest.when(r["at"])))
+    if c["acquire"] == "1":
+        out.append("learned with the profession (AcquireMethod 1)")
+    if not out:
+        out.append("taught by no item and by no trainer the journal has seen open: a trainer not opened yet"
+                   " teaches it, or nothing does (server data: Polestar.Codex, Wowhead's Forever data)")
+    return out
+
+
+def craft_text(c, trainers):
+    lines = ["== %s %s" % (c["spell"], c["name"])]
+    if c["yellow"] is not None:
+        lines.append("%s, learnt at %s; yellow %d, grey %d; AcquireMethod %s"
+                     % (c["skill"], c["learn"] if c["learn"] is not None else "the rank its trainer asks",
+                        c["yellow"], c["grey"], c["acquire"]))
+    if c["reagents"]:
+        lines.append("reagents: " + ", ".join("%s x%g" % (item_name(i), n) for i, n in c["reagents"]))
+    lines += ["makes: %d x %s" % (n, item_line(i)) for i, n in c["makes"]]
+    lines.append("cooldown: " + ("none" if not c["cooldown"] else hours(c["cooldown"]) +
+                                 (", shared by every spell of %s" % c["shared"] if c["shared"] else "")))
+    lines += learned(c, trainers)
+    return "\n".join(lines)
+
+
+SPARSE = None
+
+
+def sparse():
+    """ItemSparse by item ID."""
+    global SPARSE
+    SPARSE = SPARSE or {r["ID"]: r for r in table("ItemSparse")}
+    return SPARSE
 
 
 def item_line(item):
-    rows = [r for r in table("ItemSparse") if r["ID"] == item]
-    if not rows:
+    r = sparse().get(item)
+    if not r:
         return "item %s (not in ItemSparse)" % item
-    r = rows[0]
     need = ""
     if r.get("RequiredSkill") not in (None, "", "0"):
         need = ", needs %s %s" % (SKILLS.get(r["RequiredSkill"], "skill " + r["RequiredSkill"]), r["RequiredSkillRank"])
@@ -122,35 +271,21 @@ def item_line(item):
 
 
 def recipe(what):
-    spells = names("spell")
     trainers = harvest.trainers(harvest.read())
-    sla = by(table("SkillLineAbility"), "Spell")
     for spell in resolve("spell", what):
-        print("== %s %s" % (spell, spells.get(spell, "?")))
-        for r in sla.get(spell, []):
-            print("skill line %s (%s); TrivialSkillLineRankLow %s, TrivialSkillLineRankHigh %s; MinSkillLineRank %s; AcquireMethod %s"
-                  % (r["SkillLine"], SKILLS.get(r["SkillLine"], "?"), r["TrivialSkillLineRankLow"],
-                     r["TrivialSkillLineRankHigh"], r["MinSkillLineRank"], r["AcquireMethod"]))
-        for r in table("SpellReagents"):
-            if r["SpellID"] == spell:
-                parts = ["%s x%s" % (item_name(r["Reagent_%d" % i]), r["ReagentCount_%d" % i])
-                         for i in range(8) if r.get("Reagent_%d" % i, "0") not in ("0", "")]
-                print("reagents: " + ", ".join(parts))
-        for r in table("SpellEffect"):
-            if r["SpellID"] == spell and r["Effect"] == "24" and r["EffectItemType"] != "0":
-                print("makes: " + item_line(r["EffectItemType"]))
-        taught = teachers(spell)
-        for item in taught:
-            print("taught by item: " + item_line(item))
-        seen = [(npc, rows[int(spell)]) for npc, rows in sorted(trainers.items())
-                if int(spell) in rows]
-        for npc, r in seen:
-            print("taught by trainer npc %d: %s, needs skill %s (seen %s)"
-                  % (npc, "cost ?" if r["cost"] is None else money(r["cost"]), r["rank"], harvest.when(r["at"])))
-        if not taught and not seen:
-            print("taught by no item and by no trainer the journal has seen open: a trainer not opened yet"
-                  " teaches it, or nothing does. Which trainer is server data: Polestar.Codex, or Wowhead's"
-                  " Forever data.")
+        c = crafts().get(spell)
+        print(craft_text(c, trainers) if c else "== %s %s: no recipe line and no item makes anything with it"
+              % (spell, names("spell").get(spell, "?")))
+
+
+def related(what, side):
+    """Every craft whose reagents (side "reagents": `uses`) or products ("makes") hold the item."""
+    trainers = harvest.trainers(harvest.read())
+    for item in resolve("item", what):
+        found = [c for c in crafts().values() if any(i == item for i, _ in c[side])]
+        print("### %s: crafts %s it: %d" % (item_name(item), "using" if side == "reagents" else "making", len(found)))
+        for c in sorted(found, key=lambda c: (c["skill"] or "", c["learn"] or c["yellow"] or 0, c["name"])):
+            print(craft_text(c, trainers))
 
 
 ITEM_NAMES = None
@@ -192,6 +327,8 @@ def main(argv):
     cmd, rest = argv[0], argv[1:]
     if cmd == "recipe":
         recipe(" ".join(rest))
+    elif cmd in ("uses", "makes"):
+        related(" ".join(rest), "reagents" if cmd == "uses" else "makes")
     elif cmd == "item":
         item(" ".join(rest))
     elif cmd == "table":

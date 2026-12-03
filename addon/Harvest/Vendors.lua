@@ -3,8 +3,10 @@
 -- MERCHANT_SHOW and come with MERCHANT_UPDATE; a purchase changes a stock). Per row the
 -- item ID, its price in copper, stack, stock (-1: unlimited), whether the player can use
 -- it, and its extended cost as item and currency IDs with counts. A row the game gave no
--- data for, or hid any part of, is left out and counted (hid); filtered says Blizzard's
--- filter dropdown was not on All. Either way that list proves no absence.
+-- data for, or hid any part of, is left out and counted (hid): that list proves no
+-- absence. Forever's merchant window is the classic one, with no filter: the API's
+-- GetMerchantFilter answers retail's class default all the same, so it is never read
+-- (it marked every list filtered, 2026-12-02).
 local H = Harvest
 local M = H.Model
 
@@ -41,9 +43,7 @@ local function read()
 		local r = row(i)
 		if r then rows[#rows + 1] = r else hid = hid + 1 end
 	end
-	local filter = H.Read("vendor.filter", GetMerchantFilter())
-	local rec = { kind = "vendor", npc = npc, rows = rows, filtered = filter and filter ~= LE_LOOT_FILTER_ALL,
-		hid = hid > 0 and hid or nil }
+	local rec = { kind = "vendor", npc = npc, rows = rows, hid = hid > 0 and hid or nil }
 	local line = M.Line(rec, 0)
 	if line == last then return end
 	last = line
