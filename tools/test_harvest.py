@@ -477,7 +477,7 @@ def fixed():
         {"kind": "container", "id": 5523, "copper": None, "items": {}, "mixed": None, "busy": True},
         {"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499,
          "dead": False, "cx": None, "cy": None, "cd": None, "attack": True, "near": 9, "tap": False, "them": 2, "sex": 3, "pvp": False,
-         "uclass": 1},
+         "uclass": 1, "behind": True},
         {"kind": "vignette", "vignette": 5812, "src": "npc", "id": 14491, "type": 0, "quest": 84210, "map": 1413, "x": 421, "y": -3},
         {"kind": "vignette", "vignette": 6440, "src": "object", "id": 2843, "type": 3, "quest": None, "map": None, "x": None, "y": None},
         {"kind": "vignette", "vignette": 77, "src": None, "id": None, "type": None, "quest": None, "map": 1456, "x": None, "y": None},

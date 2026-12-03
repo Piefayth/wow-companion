@@ -335,7 +335,7 @@ M.FIELDS = {
 	container = { "id", "copper", "items", "mixed", "busy" },
 	at = { "map", "x", "y", "as", "z", "ze", "area", "art" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
-		"pvp", "uclass" },
+		"pvp", "uclass", "behind" },
 	dialog = { "what", "source", "map", "x", "y" },
 	gossip = { "source", "rows" },
 	object = { "source", "map", "x", "y" },
@@ -399,6 +399,15 @@ local CHANGED11 = { unit = UNIT10, loot = LOOT10, container = CONTAINER10, at = 
 for schema = 1, 10 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}
 	for kind, fields in pairs(CHANGED11) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
+end
+-- schema 12 changed these: every older schema with no entry of its own for one had schema 11's
+local CHANGED12 = {
+	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
+		"pvp", "uclass" },
+}
+for schema = 1, 11 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	for kind, fields in pairs(CHANGED12) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
 end
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },

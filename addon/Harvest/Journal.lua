@@ -24,8 +24,10 @@ local M = H.Model
 -- audit's missing records, 2026-12-03) unit's near, tap, them, sex, pvp and uclass (Units.lua);
 -- loot's odd, the empty and variant lines (Windows.lua); container's busy (Containers.lua);
 -- at's area and art (Path.lua); handin's rewards, choices, coin and xp (Handins.lua); the
--- gossip, object, balk, gain, progress, refuse, questmap, craft and made lines; the header's region
-local SCHEMA = 11
+-- gossip, object, balk, gain, progress, refuse, questmap, craft and made lines; the header's region;
+-- 12 (the Fable audit, 2026-12-03) unit's behind; the header's nameplateShowEnemyMinus and
+-- nameplateShowOffscreen
+local SCHEMA = 12
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}
@@ -42,9 +44,11 @@ local lines, start -- the open chunk, and the server's time at its first line
 local why          -- what begins the next chunk: login, reload, on, chunk
 local early = {}   -- records made before the session began
 
--- The player's nameplate settings, read and never changed: how far a nameplate
--- reaches says what a "plate" sighting's distance means.
-local CVARS = { "nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs" }
+-- The player's nameplate settings, read and never changed: which units get a plate (friendly
+-- NPCs, enemies, the minor ones, out of a fight too, off the screen) and how far it reaches say
+-- what a "plate" sighting, and a walk with none, means (Harvest_Checklist's Grid.lua).
+local CVARS = { "nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs",
+	"nameplateShowEnemyMinus", "nameplateShowOffscreen" }
 
 local function session()
 	local version, build = GetBuildInfo()

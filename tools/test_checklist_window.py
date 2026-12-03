@@ -584,7 +584,7 @@ def journal(lua, M, rnd):
     for s in range(rnd.randint(1, 4)):
         c = rnd.choice(["c1", "c1", "c2"])
         head = dict(chars[c], kind="session", time=t, schema=7, character=c, level=rnd.randint(1, 12),
-                    nameplateMaxDistance="45", nameplateShowFriendlyNpcs="1", nameplateShowEnemies="1")
+                    nameplateMaxDistance="45", nameplateShowFriendlyNpcs="1", nameplateShowEnemies="1", nameplateShowEnemyMinus="1", nameplateShowAll="1")
         lines = [M.Line(tc.to_lua(lua, head), 0)]
         for i in range(rnd.randint(5, 40)):
             r = tc.record(rnd, MAP, rnd.choice(npcs), rnd.choice(range(101, 105)), quests)
@@ -609,7 +609,7 @@ def planted(lua, M):
     reach of where its plate showed (it stands there) and one far off; 4 has two within it (it
     stands nowhere said)."""
     head = {"kind": "session", "time": 1000, "schema": tc.SCHEMA, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
-            "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1"}
+            "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1"}
     def sighted(n, x, y, reaction=5, attack=False):
         return {"kind": "unit", "via": "plate", "npc": n, "level": 5, "class": "normal", "reaction": reaction, "map": MAP, "x": x, "y": y,
                 "attack": attack}

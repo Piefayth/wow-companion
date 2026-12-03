@@ -16,7 +16,7 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
   5. Fog covers each quarter of each unseen cell of a row's columns in view once, and no seen
      one, each by the kind its three neighbours toward that corner give, only solid and edgeY
      pieces longer than a quarter, and no two such pieces of a kind touching
-  7. Visit calls a seen cell whole (missing nothing) exactly when friendly and enemy nameplates
+  7. Visit calls a seen cell whole (missing nothing) exactly when every nameplate setting
      showed and reached all of it, else names each lack
   6. Tiles covers every cell with the walking maps' tiles, and Ground puts a cell in ground,
      water or missed exactly when a tile cell of that value overlaps it, and in levels exactly
@@ -210,19 +210,26 @@ def main():
             check(drawn == want, "run %d: row %d half %d's fog in %d..%d: %s, want %s" % (run, row, half, lo, hi, sorted(drawn.items()), sorted(want.items())))
             check(all(not (mine[i][2] + 1 == mine[i + 1][1] and mine[i][3] == mine[i + 1][3] and mine[i][3] in ("solid", "edgeY"))
                       for i in range(len(mine) - 1)), "run %d: fog pieces %s touch" % (run, mine))
-        # 7: a seen cell is whole (missing 0) exactly when friendly and enemy plates showed
-        # and reached all of it; else missing names each lack; Both keeps what two share
-        plates = lua.table_from({"friendly": rnd.random() < 0.5, "enemies": rnd.random() < 0.7,
-                                 "reach": rnd.choice([0, 20, 30, 40, 45, 60])})
+        # 7: a seen cell is whole (missing 0) exactly when friendly, enemy and minor enemies'
+        # plates showed, always, and reached all of it; else missing names each lack; Both keeps
+        # what two share; a header without a setting lacks it
+        header = {name: rnd.choice(["0", "1", "1", None]) for name in
+                  ("nameplateShowFriendlyNpcs", "nameplateShowEnemies", "nameplateShowEnemyMinus", "nameplateShowAll")}
+        header["nameplateMaxDistance"] = rnd.choice(["0", "20", "30", "40", "45", "60", None])
+        plates = G.Plates(lua.table_from({k: v for k, v in header.items() if v is not None}))
+        check(bool(G.Every(plates)) == all(header[n] == "1" for n in header if n != "nameplateMaxDistance"),
+              "run %d: Every(%s)" % (run, header))
         near = []
         G.Seen(m, x, y, lambda c: near.append(int(c)), min(R, plates.reach) if plates.reach else 0.001)
         visits = {}
         G.Visit(m, x, y, plates, lambda c, miss: visits.__setitem__(int(c), int(miss)))
         check(sorted(visits) == sorted(got), "run %d: Visit's cells are not Seen's" % run)
         for c, miss in visits.items():
-            want_miss = (0 if plates.friendly else 1) + (0 if plates.enemies else 2) + (0 if c in near else 4)
+            want_miss = ((0 if header["nameplateShowFriendlyNpcs"] == "1" else 1) + (0 if header["nameplateShowEnemies"] == "1" else 2)
+                         + (0 if c in near else 4) + (0 if header["nameplateShowEnemyMinus"] == "1" else 8)
+                         + (0 if header["nameplateShowAll"] == "1" else 16))
             check(miss == want_miss, "run %d: cell %d missing %d, want %d (%s)" % (run, c, miss, want_miss, dict(plates)))
-        a, b = rnd.randrange(8), rnd.randrange(8)
+        a, b = rnd.randrange(32), rnd.randrange(32)
         check(G.Both(a, b) == (a & b), "run %d: Both(%d, %d)" % (run, a, b))
         # 6: the walking maps' tiles cover every cell, and a cell is in a value's set exactly when
         # a tile cell of that value overlaps it, in levels exactly when a ground or water one
@@ -373,7 +380,7 @@ def inside(check):
     Cl.Read()
     g.RUN()
     head = {"kind": "session", "time": 100, "schema": SCHEMA, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
-            "nameplateShowEnemies": "1", "instance": "party"}
+            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1", "instance": "party"}
 
     def whole():
         return len(plain(Cl.Whole(7)) or {})
@@ -429,7 +436,7 @@ def stacked(rnd, run, check):
                        "z": round(z, 1), "ze": rnd.choice([0, 0.02, 2])})
     old, live = points[:len(points) // 2], points[len(points) // 2:]
     head = {"kind": "session", "time": 100, "schema": SCHEMA, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
-            "nameplateShowEnemies": "1"}
+            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1"}
     chunk = "\n".join([M.Line(to_lua(lua, head), 0)] + [M.Line(to_lua(lua, r), i + 1) for i, r in enumerate(old)])
     g.HarvestDB = lua.table_from({"seq": 1, "chunks": lua.table_from({1: chunk})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})

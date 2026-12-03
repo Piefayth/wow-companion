@@ -51,20 +51,31 @@ function G.Seen(m, x, y, fn, radius)
 end
 
 -- What a walk recorded, by the nameplate settings it was walked with (Harvest's session
--- header: nameplateShowFriendlyNpcs, nameplateShowEnemies, nameplateMaxDistance, the strings
--- the game gives). A cell is seen whole once a point saw it while friendly and enemy plates
--- both showed and reached all of it: every creature in it got a plate. Otherwise the visit
--- is missing what those settings lacked: FRIENDLY (friendly NPCs' plates off), ENEMIES
--- (enemies' off), FAR (the plates' distance short of it); added, 0 for none.
-G.FRIENDLY, G.ENEMIES, G.FAR = 1, 2, 4
+-- header, the strings the game gives): which units get a plate is nameplateShowFriendlyNpcs
+-- (friendly NPCs), nameplateShowEnemies (enemies), nameplateShowEnemyMinus (the minor ones,
+-- critters: classification "minus", which ShowEnemies alone leaves out), nameplateShowAll
+-- (plates out of a fight too: off, they show only in one), and how far, nameplateMaxDistance
+-- (Blizzard's settings, Blizzard_SettingsDefinitions_Frame/Nameplates.lua). A cell is seen whole
+-- once a point saw it under every one of them on and reaching all of it: every creature in it
+-- got a plate. Otherwise the visit is missing what those settings lacked: FRIENDLY, ENEMIES,
+-- MINOR, ALL (each such setting off, or not in the header: a session before Harvest recorded it
+-- is never taken to have had it), FAR (the plates' distance short of it); added, 0 for none.
+-- nameplateShowOffscreen is recorded beside them and required of nothing: whether a unit off
+-- the screen gets a plate at all is what the unit line's `behind` measures (the Fable audit, 4).
+G.FRIENDLY, G.ENEMIES, G.FAR, G.MINOR, G.ALL = 1, 2, 4, 8, 16
+local PARTS = 5 -- the flags above
 function G.Plates(header)
 	header = header or {}
 	return { friendly = header.nameplateShowFriendlyNpcs == "1", enemies = header.nameplateShowEnemies == "1",
+		minor = header.nameplateShowEnemyMinus == "1", all = header.nameplateShowAll == "1",
 		reach = tonumber(header.nameplateMaxDistance) or 0 }
 end
+-- whether plates show every unit, near enough (FAR aside)
+function G.Every(plates) return plates.friendly and plates.enemies and plates.minor and plates.all end
 -- fn(cell, missing) for each cell of map m the point x, y sees (G.Seen) under plates
 function G.Visit(m, x, y, plates, fn)
 	local flags = (plates.friendly and 0 or G.FRIENDLY) + (plates.enemies and 0 or G.ENEMIES)
+		+ (plates.minor and 0 or G.MINOR) + (plates.all and 0 or G.ALL)
 	local near
 	if plates.reach < G.RADIUS then
 		near = {}
@@ -77,7 +88,7 @@ end
 -- what every one of two visits lacked: the parts of missing a and b both hold
 function G.Both(a, b)
 	local out, part = 0, 1
-	for _ = 1, 3 do
+	for _ = 1, PARTS do
 		if a % (2 * part) >= part and b % (2 * part) >= part then out = out + part end
 		part = part * 2
 	end

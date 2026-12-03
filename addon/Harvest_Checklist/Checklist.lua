@@ -20,7 +20,7 @@ local stacked = {}  -- uiMapID -> { [cell] = { total, unseen = { patch, ... }, w
                     -- patches (G.Ground's floors) when the walking maps give their heights, and
                     -- the time the last was seen (G.Lifted)
 local lifted = {}   -- uiMapID -> { { x, y, z, ze, reach, time }, ... }: the path's points with a
-                    -- height, walked with friendly and enemy plates on
+                    -- height, walked with every plate on (G.Every)
 local clear = {}    -- uiMapID -> the cells under no fog: walked, or off
 local points = {}   -- uiMapID -> { [cell] = { x, y } }: the first walked point in each cell (a reach's seeds)
 local listeners = {}
@@ -120,7 +120,7 @@ local function see(map, x, y, plates, time, z, ze)
 			changed = changed or part[cell] ~= was
 		end
 	end)
-	if z and plates.friendly and plates.enemies and plates.reach > 0 then
+	if z and G.Every(plates) and plates.reach > 0 then
 		local p = { x = x, y = y, z = z, ze = ze, reach = math.min(plates.reach, G.RADIUS), time = time or GetServerTime() }
 		lifted[map] = lifted[map] or {}
 		lifted[map][#lifted[map] + 1] = p
@@ -136,11 +136,14 @@ local function walking(as) return as == nil or as == "ghost" end
 -- The nameplate settings of this session, from its header as Harvest tells it (at login,
 -- a reload, Record turned on, each new chunk): Harvest reads them only then, so a change
 -- in between counts from the next header, as the journal's chunks have it.
-local plates = G.Plates({
-	nameplateShowFriendlyNpcs = C_CVar.GetCVar("nameplateShowFriendlyNpcs"),
-	nameplateShowEnemies = C_CVar.GetCVar("nameplateShowEnemies"),
-	nameplateMaxDistance = C_CVar.GetCVar("nameplateMaxDistance"),
-})
+local PLATES = { "nameplateShowFriendlyNpcs", "nameplateShowEnemies", "nameplateShowEnemyMinus", "nameplateShowAll",
+	"nameplateMaxDistance" }
+local function settings(get)
+	local out = {}
+	for _, name in ipairs(PLATES) do out[name] = get(name) end
+	return out
+end
+local plates = G.Plates(settings(C_CVar.GetCVar))
 -- whether a record of this kind says the player is now inside an instance (nil: it says nothing)
 local function within(rec)
 	if rec.kind == "session" then return rec.instance ~= nil and rec.instance ~= "none" end
@@ -151,8 +154,7 @@ Harvest.On(function(rec)
 	local now = within(rec)
 	if now ~= nil then inside = now end
 	if rec.kind == "session" then
-		plates = G.Plates({ nameplateShowFriendlyNpcs = rec.nameplateShowFriendlyNpcs,
-			nameplateShowEnemies = rec.nameplateShowEnemies, nameplateMaxDistance = rec.nameplateMaxDistance })
+		plates = G.Plates(rec)
 	elseif rec.kind == "at" and not inside and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime(), rec.z, rec.ze) then
 		tell()
 	end

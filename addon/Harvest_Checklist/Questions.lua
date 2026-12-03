@@ -88,7 +88,7 @@ local function lists(map)
 end
 
 local LACKS = { { G.FRIENDLY, "friendly nameplates" }, { G.ENEMIES, "enemy nameplates" },
-	{ G.FAR, "nameplates reaching all of it" } }
+	{ G.MINOR, "minor enemies' nameplates" }, { G.ALL, "nameplates always shown" }, { G.FAR, "nameplates reaching all of it" } }
 -- the ground's own questions of a cell, none on one that is no ground
 local function ground(map, cell)
 	if C.Off(map)[cell] then return {} end
@@ -96,10 +96,10 @@ local function ground(map, cell)
 	local q = { kind = "ground", key = "ground:" .. cell, ask = "which creatures stand here" }
 	if whole then
 		q.answer = high and not high.when and "seen with every nameplate, on the level walked" or "seen with every nameplate"
-		q.when, q.why = whole, "walked with friendly and enemy nameplates reaching all of it"
+		q.when, q.why = whole, "walked with every nameplate on (friendly, enemy, minor, always shown) reaching all of it"
 	else
 		q.open = true
-		q.how = ("a walk with friendly and enemy nameplates on, reaching %d yards"):format(G.RADIUS)
+		q.how = ("a walk with friendly, enemy and minor enemies' nameplates on and always shown, reaching %d yards"):format(G.RADIUS)
 		q.why = "never walked"
 		if missing then
 			local lacks = {}
@@ -114,11 +114,11 @@ local function ground(map, cell)
 		local l = { kind = "levels", key = "levels:" .. cell, ask = "what stands on its other levels" }
 		if high.when then
 			l.answer, l.when = "every level seen with every nameplate", high.when
-			l.why = ("a walk with friendly and enemy nameplates came within %d yd of each, its height read"):format(G.RADIUS)
+			l.why = ("a walk with every nameplate on came within %d yd of each, its height read"):format(G.RADIUS)
 		else
 			l.open = true
 			l.why = ("its ground lies on levels more than %d yd apart, and a nameplate's reach counts height"):format(G.RADIUS)
-			l.how = high.total and ("a walk with friendly and enemy nameplates within %d yd of each level, its height read (%d of %d places seen)")
+			l.how = high.total and ("a walk with every nameplate on within %d yd of each level, its height read (%d of %d places seen)")
 				:format(G.RADIUS, high.total - high.left, high.total) or "nothing yet: the walking maps give no level's height, so its levels are unknown"
 		end
 		out[2] = l

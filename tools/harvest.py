@@ -66,7 +66,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 11
+SCHEMA = 12
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -76,7 +76,7 @@ FIELDS = {
     "container": ["id", "copper", "items", "mixed", "busy"],
     "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
-             "pvp", "uclass"],
+             "pvp", "uclass", "behind"],
     "dialog": ["what", "source", "map", "x", "y"],
     "gossip": ["source", "rows"],
     "object": ["source", "map", "x", "y"],
@@ -139,6 +139,8 @@ ROWS = {
 # audit's missing records) gave unit near, tap, them, sex, pvp and uclass; loot odd; container
 # busy; at area and art; handin rewards, choices, coin and xp; and added the empty, variant,
 # gossip, object, balk, gain, progress, refuse, questmap, craft and made lines and the header's region.
+# Schema 12 (the Fable audit) gave unit behind (a plate's unit behind the camera) and the header
+# nameplateShowEnemyMinus and nameplateShowOffscreen.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -166,9 +168,16 @@ BEFORE = {
 for _schema in range(1, 11):
     for _kind, _fields in {"unit": UNIT10, "loot": LOOT10, "container": CONTAINER10, "at": AT10, "handin": HANDIN10}.items():
         BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
+# schema 12 changed these: every older schema with no entry of its own for one had schema 11's
+CHANGED12 = {
+    "unit": UNIT10 + ["near", "tap", "them", "sex", "pvp", "uclass"],
+}
+for _schema in range(1, 12):
+    for _kind, _fields in CHANGED12.items():
+        BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp"}
+FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind"}
 TABLES = {"items", "currencies", "rewards", "choices"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
@@ -501,9 +510,13 @@ def print_measure(recs):
     if not pairs:
         print("      no creature with both yet")
     print("    the player's nameplate settings, read at each session:")
-    for name in ("nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs"):
+    for name in ("nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs",
+                 "nameplateShowEnemyMinus", "nameplateShowOffscreen"):
         values = sorted({str(rec.get(name)) for rec in recs if rec["kind"] == "session" and rec.get("start") != "carried"})
         print("      %s: %s" % (name, ", ".join(values) or "no session yet"))
+    behind = Counter(rec["behind"] for rec in recs if rec["kind"] == "unit" and rec["via"] == "plate" and "behind" in rec)
+    print("    a plate's unit behind the camera as its plate came (schema 12; the Fable audit's 4: whether a unit")
+    print("    off the screen gets one): %d behind, %d in front, %d not told" % (behind[True], behind[False], behind[None]))
     for m, what in ((15, "vignette lists"), (16, "available quest lines"), (17, "flight master lists"), (18, "area POI lists")):
         print("m%d %s: %d read, %d holding any" % (m, what, total["m%d.calls" % m], total["m%d.some" % m]))
         if m == 17:
