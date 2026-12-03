@@ -1,7 +1,8 @@
 -- Harvest: a journal of what play shows about the game (kills, corpses, loot, the
 -- creatures seen, the ground walked, what vendors sell, trainers teach, quest givers
--- offer and quest hand-ins give, the recipes each character knows, each character's quests,
--- level, professions' ranks and standings, the layer, instance and group changes, the boss
+-- offer and quest hand-ins ask and reward, the other windows NPCs and objects open, the recipes
+-- each character knows and what crafting makes, each character's quests and their progress,
+-- level, experience, professions' ranks and standings, the layer, instance and group changes, the boss
 -- encounters, what the map marks beyond sight), as
 -- IDs and numbers only, kept in
 -- HarvestDB for a reader on the PC (player/research/data-harvest/plan.md). It reads events,

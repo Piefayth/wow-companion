@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Harvest
-## Notes: Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins give, the recipes each character knows and their cooldowns, each character's quests, level, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters, points of interest), as IDs and numbers only. Options > AddOns > Harvest.
+## Notes: Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters, points of interest), as IDs and numbers only. Options > AddOns > Harvest.
 ## SavedVariables: HarvestDB
 ## SavedVariablesPerCharacter: HarvestCharacterDB
 
