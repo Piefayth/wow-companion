@@ -35,6 +35,14 @@ and for a question none of them asks, write your own analysis on the same data (
 functions import: `market.scans()`, `auctions.demand()`, `gamedata.crafts()`, `crafts.row_of()`).
 What the player holds, their trade record, the channel's audit and checking addon Lua are
 answered by their tool below.
+- What the game's own windows hold and where (a spell, a profession's button, a setting,
+  a binding): Forever runs Blizzard's modern interface, game type `camelot`, not Classic's.
+  It has a spellbook and a separate Professions book (`ToggleProfessionsBook`; Fishing,
+  Cooking and First Aid as its secondary professions, each with its own button once
+  learned; read 2026-12-02 in Blizzard_ProfessionsBook/Camelot). Where
+  `docs/wow-ui-source` exists it is this build's interface: read the window there (its
+  `Camelot` files where they exist) before describing it; `docs/api-surface.md` gives
+  every API name's terms. A memory of Classic or retail is a guess about this build.
 - Is a craft worth making? Every craft priced at the house, one row each (output and
   count, cooldown, how it is learned, the product's floor and its demand split by what the
   auction IDs prove, the reagents' cost through the book or a vendor, margin per craft and
