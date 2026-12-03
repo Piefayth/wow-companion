@@ -72,21 +72,27 @@ function Stats.Shift(now, before)
 	return upper((u - n1 * n2 / 2 - 0.5) / math.sqrt(var))
 end
 
--- Only an entry with p <= q can be kept (its bound i / tested * q is at most q),
--- and those come first in p's order, so only they are sorted: all of a list of
--- thousands took 10 ms in one frame.
+-- Kept: every entry at or under the largest p of rank i (in p's order) with
+-- p <= i / tested * q; ties at it are all kept, as the bound only grows. Only
+-- the p values at or under q are sorted, as plain numbers, and only the entries
+-- kept with a comparison of ours: sorting thousands of entries took most of the
+-- 19 ms the last frame of the Prices tab's work took (2026-12-02).
 function Stats.Discoveries(list, tested, q)
-	local under = {}
+	local ps = {}
 	for _, e in ipairs(list) do
-		if e.p <= q then under[#under + 1] = e end
+		if e.p <= q then ps[#ps + 1] = e.p end
 	end
-	table.sort(under, function(a, b) return a.p < b.p end)
-	local keep = 0
-	for i, e in ipairs(under) do
-		if e.p <= i / tested * q then keep = i end
+	table.sort(ps)
+	local cut
+	for i, p in ipairs(ps) do
+		if p <= i / tested * q then cut = p end
 	end
 	local out = {}
-	for i = 1, keep do out[i] = under[i] end
+	if not cut then return out end
+	for _, e in ipairs(list) do
+		if e.p <= cut then out[#out + 1] = e end
+	end
+	table.sort(out, function(a, b) return a.p < b.p end)
 	return out
 end
 
