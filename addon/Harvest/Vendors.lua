@@ -1,6 +1,10 @@
 -- Merchant windows: one "vendor" record when one opens and again whenever what it lists
 -- changes while it is open (rows arrive late: about 4 in 10 have no data at
--- MERCHANT_SHOW and come with MERCHANT_UPDATE; a purchase changes a stock). Per row the
+-- MERCHANT_SHOW; a purchase changes a stock). A list with rows still unread is read again
+-- every READ_AGAIN seconds while the window stays open, until every row is read: the game's
+-- MERCHANT_UPDATE does not follow an item's data arriving, and 15 of 73 visits never got a
+-- whole list waiting for it (the audit, M26; QuestieTrace re-samples the same way). Nothing
+-- is asked of the server for it: the merchant window's own rows load what they show. Per row the
 -- item ID, its price in copper, stack, stock (-1: unlimited), whether the player can use
 -- it, and its extended cost as item and currency IDs with counts. A row the game gave no
 -- data for, or hid any part of, is left out and counted (hid): that list proves no
@@ -10,7 +14,10 @@
 local H = Harvest
 local M = H.Model
 
+local READ_AGAIN = 0.25
 local last -- the open window's last list, as a line without its time and place
+local open -- the open window's number, nil while none is open: a read again for an earlier one stops
+local opened = 0
 
 local function costs(i, row)
 	for c = 1, H.Read("vendor.costs", GetMerchantItemCostInfo(i)) or 0 do
@@ -35,13 +42,26 @@ local function row(i)
 	return r
 end
 
-local function read()
+local read
+local due -- the window a read again is waiting for, so one waits at a time
+local function again(n)
+	return function()
+		if due == n then due = nil end
+		if open == n then read() end
+	end
+end
+
+function read()
 	local src, npc = H.Parse(H.Read("vendor.guid", UnitGUID("npc")))
 	if src ~= "npc" then return end
 	local rows, hid = {}, 0
 	for i = 1, H.Read("vendor.rows", GetMerchantNumItems()) or 0 do
 		local r = row(i)
 		if r then rows[#rows + 1] = r else hid = hid + 1 end
+	end
+	if hid > 0 and open and due ~= open then
+		due = open
+		C_Timer.After(READ_AGAIN, again(open))
 	end
 	local rec = { kind = "vendor", npc = npc, rows = rows, hid = hid > 0 and hid or nil }
 	local line = M.Line(rec, 0)
@@ -52,7 +72,11 @@ local function read()
 end
 
 H.Events({
-	MERCHANT_SHOW = function() last = nil read() end,
+	MERCHANT_SHOW = function()
+		opened = opened + 1
+		open, last = opened, nil
+		read()
+	end,
 	MERCHANT_UPDATE = read,
-	MERCHANT_CLOSED = function() last = nil end,
+	MERCHANT_CLOSED = function() open, last = nil, nil end,
 })
