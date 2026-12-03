@@ -317,6 +317,9 @@ extras a player may use, never required (the player, 2026-11-11).
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel
     and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md;
+    `PostModel.lua` the one post path (`WCAHPost`, a press, its one way in: Blizzard's sell-frame
+    checks, sent once and outstanding until the house answers or closes, every step recorded),
+    pure, tested by `python tools/test_post.py`;
     `Ledger.lua` the fund's positions from that record (a plan per position, its revisions,
     what happened; the fund's buys must fit an open plan, no exit is ever refused), pure,
     tested by `python tools/test_ledger.py`; with the Agent loaded, the Prices tab:

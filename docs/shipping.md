@@ -16,7 +16,7 @@ and their DLLs, and the empty folders player/ and models/.
 - `WowCompanion_Link` (9 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
 - `WowCompanion_Loot` (5 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Loot tab and the agents.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
-- `WowCompanion_Market` (10 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale; and the Prices tab.
+- `WowCompanion_Market` (11 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale; and the Prices tab.
 - `WowCompanion_Pins` (3 files): Pins on the minimap and the world map.
 
 ## Agent (12)

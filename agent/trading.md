@@ -95,11 +95,21 @@ another, whatever its gold.
   - `/run WCAHBuy(itemID, units, limit)`, `limit` copper each: one press, bought only
     while the house's price is within it, else nothing and the notice says why.
     Always pass the limit for a trade.
-  - `/run WCAHPost(itemID, units, each, length)`: length 1 = 2 h, 2 = 8 h (inferred),
-    3 = 24 h. The notice says the deposit. It checks the price first against a look
-    under 3 minutes old and refuses when anyone else lists under `each`; with none
-    fresh, its first press looks and the second posts (offer it `times` 2, or look
-    first yourself so one press posts).
+  - `/run WCAHPost(itemID, units, each, length)`, the one way to post: length 1 = 2 h,
+    2 = 8 h (inferred), 3 = 24 h. It first checks what Blizzard's sell frame checks
+    (the house takes the item; the game says whether it sells by quantity; units within
+    `C_AuctionHouse.GetAvailablePostCount`; the deposit named and affordable; the
+    throttle ready) and sends nothing when one fails, saying which. The notice says the
+    deposit and the price against the cheapest other listing in a look under 3 minutes
+    old ("124c each, above the cheapest at 69c (x40)"); with none fresh, its first press
+    looks and the second posts (offer it `times` 2, or look first yourself so one press
+    posts). A post is sent once and stays outstanding until the house answers or closes:
+    presses meanwhile send nothing. A warning from the house (the coming maintenance)
+    waits for the same press again.
+  - **The record of each post:** `post` lines with its number and `step` (sent, with
+    the facts it was sent with; pressed; event: what the house, the throttle, UI errors
+    and system lines said; confirmed; then created, failed or closed), and a `posted`
+    line per auction made. `WC.Trade.PostTrace()` reads the last post's lines.
 - **One item now, no press** (while the player's character has the house open):
   `strip --send 'WC.Trade.Look(13760, function(t) WowCompanion_Strip.Send(t, 8) end)' 15`
   prints `LOOK <house> <time> <id> (<name>) ...: N listed, cheapest first: each xunits

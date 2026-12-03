@@ -11,8 +11,10 @@ Reading its prices there is fine; what changes its window is a `press`. Nothing 
 ours may type into Blizzard's search box: text our code puts in a box is tainted, the
 player's search then ran tainted and the cursor failed in the results (measured
 2026-11-15). Agent code
-(`lua`, `module`) cannot reach `C_AuctionHouse` or `C_Mail` (Sandbox.lua refuses
-them): auction and mail code is addon code.
+(`lua`, `module`) reads `C_AuctionHouse` freely (searches, results, deposits, item
+status, the throttle); its calls that act (post, confirm, bid, buy, cancel, close,
+favourites) and the presses' globals are refused there (Sandbox.lua): acting is the
+player's press. `C_Mail` is refused.
 `WCAHResults()` returns the last search's rows (name, item key, count, price).
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post, cancel and mail collect,
@@ -25,13 +27,15 @@ cloth, herbs) takes any quantity; any other item (gear, revealed writs) is one l
 quantity 1, its cheapest buyout (refused over `limit`). One of each of several items (a
 quest's pages): a press, `times` 0, `/run WCAHBuyEach({id, ...})`: each press prices the
 next one not owned, the next buys it. Posting one item: `/run WCAHPost(itemID, units,
-each, length)` (length 1..3, 2 h/8 h/24 h; its deposit is asked of the house and said:
-it differs per item; refused when anyone lists under `each`, checked by a look:
-`WC.Trade.Look(itemID, fn)` reads one item's listings now with no press, trading.md); cancelling: `/run WCAHCancel(auctionID)` (ids in the listings); at
+each, length)`, the one way to post (length 1..3, 2 h/8 h/24 h; Blizzard's sell-frame
+checks first; its deposit and its price against the cheapest other listing are said;
+sent once and outstanding until the house answers or closes; trading.md;
+`WC.Trade.Look(itemID, fn)` reads one item's listings now with no press); cancelling: `/run WCAHCancel(auctionID)` (ids in the listings); at
 a mailbox, `/run WCMailCollect()` takes every auction invoice's money and items and the
 returned posts. Modules hear AH_BOUGHT (itemID, quantity: any purchase the trade record
 saw, ours or Blizzard's window's; the game's COMMODITY_PURCHASED never fires here) and
-AUCTION_POSTED (auctionID, itemID, length).
+AUCTION_POSTED (auctionID, itemID, length) and AUCTION_POST_ENDED (item link, true
+when posted).
 
 **Auctioning the bags: `WCAuctionPost()`** (addon/WowCompanion_Bags/AuctionPost.lua),
 one item per press at the auction house, at the price scan's price for the length set:
@@ -43,7 +47,8 @@ deposit comes back then; lost on expiry or cancel): price - the open house's cut
 over vendoring it (`WC.BagsEval.Worth`; a no-vendor item counts vendor 0; the player's
 terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest length
 (2 h), set on the settings page's Auction rows). Offer `/run WCAuctionPost()` as a
-`press` with `times` 0 (each press posts the plan's first advised item;
+`press` with `times` 0 (each press posts the plan's first advised item through
+`WCAHPost`;
 `WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
 now: no reload. **The Companion window's Auction tab** shows the same plan live
 (`WC.AuctionPlan()`: what is worth posting, what is not and why); Square there posts

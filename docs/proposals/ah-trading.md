@@ -51,11 +51,11 @@ the Agent, the Bags' plan, the Prices tab and the keyboard become its callers.
    the first press finds the cheapest buyout, the second bids if it is under
    `limit`. `WCAHBuy`, `WCPriceBuy` and the keyboard's buy are removed; their
    callers pass a limit (the keyboard's is the quote it showed).
-2. **One post: `WC.Trade.Post(itemID, units, unitPrice, hours)`.** Exactly what
-   the caller asks, the deposit said first (`CalculateCommodityDeposit` /
-   `CalculateItemDeposit`). The bags' plan keeps choosing what and at what price
-   and calls it; `WCAuctionPost`'s own posting code goes. The game's price warning
-   still skips the post, as today.
+2. **One post: the press `WCAHPost(item, units, unitPrice, length)`** (built:
+   PostModel.lua, 2026-12-02). Exactly what the caller asks, after the checks
+   Blizzard's sell frame makes, the deposit said first; sent once and outstanding
+   until the house answers or closes; the house's warning waits for the same press
+   again. The bags' plan keeps choosing what and at what price and presses it.
 3. **Our listings and cancel.** `WC.Trade.Listings()` asks the house
    (`QueryOwnedAuctions`) and returns each listing with its price, units, time left
    and whether it is still the floor (from the last search or scan). A cancel press
