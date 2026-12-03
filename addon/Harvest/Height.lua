@@ -12,13 +12,19 @@
 -- it at once. Blizzard's arrow stays hidden through it (SuperTrackedFrame turns transparent for
 -- 0.2 s at every change of what is tracked).
 --   H.Height(done)  starts a fix; done(z, ze) once it is over, z the height in yards and ze its
---                   standard error, both nil when none was taken. false when none can start now.
+--                   standard error, both nil when none was taken. false and why when none can start
+--                   now: "fight", "tracked.<what>" (the kind on top of what the player tracks, by
+--                   Enum.SuperTrackingType's name: Quest, UserWaypoint, MapPin, Corpse...), "unplaced"
+--                   (the game gives no position: an instance), "anchorless" (no flight master on
+--                   that map), "broken" (a fix failed with an error this session).
 local H = Harvest
 local M = H.Model
 
 local COUNT = 4 -- anchors a fix reads: the nearest
 local PIN = Enum.SuperTrackingMapPinType.TaxiNode
 local MAP_PIN = Enum.SuperTrackingType.MapPin
+local KINDS = {} -- Enum.SuperTrackingType's names by value
+for name, value in pairs(Enum.SuperTrackingType) do KINDS[value] = name end
 
 local broken -- a fix failed with an error: none is tried again this session
 local job -- the fix under way: { inst, anchors = { { id, x, y, z } }, n (the one tracked), set (the frame's
@@ -80,17 +86,23 @@ frame:SetScript("OnEvent", function()
 end)
 
 function H.Height(done)
-	if broken or job or InCombatLockdown() or C_SuperTrack.IsSuperTrackingAnything() then return false end
+	if broken or job then return false, "broken" end
+	if InCombatLockdown() then return false, "fight" end
+	if C_SuperTrack.IsSuperTrackingAnything() then
+		local top = C_SuperTrack.GetHighestPrioritySuperTrackingType()
+		return false, "tracked." .. tostring(top and KINDS[top] or top)
+	end
 	local x, y, _, inst = UnitPosition("player")
 	x, y = H.Read("height.x", x), H.Read("height.y", y)
-	local list = x and y and H.Anchors[inst]
-	if not list then return false end
+	if not (x and y) then return false, "unplaced" end
+	local list = H.Anchors[inst]
+	if not list then return false, "anchorless" end
 	local near = {}
 	for i = 1, #list, 4 do
 		near[#near + 1] = { id = list[i], x = list[i + 1], y = list[i + 2], z = list[i + 3],
 			h = (list[i + 1] - x) ^ 2 + (list[i + 2] - y) ^ 2 }
 	end
-	if #near < 2 then return false end
+	if #near < 2 then return false, "anchorless" end
 	table.sort(near, function(a, b) return a.h < b.h end)
 	for i = COUNT + 1, #near do near[i] = nil end
 	job = { inst = inst, anchors = near, n = 1, readings = {}, done = done, set = GetTime() }
