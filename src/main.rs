@@ -182,6 +182,12 @@ fn main() {
             Some(addons) => doctor::run(Path::new(addons)),
             None => Err(io::Error::other("no AddOns folder set: run wow-companion-setup, or give `doctor <AddOns>`")),
         },
+        // whether the running game has loaded the last install's build (src/install.rs)
+        [command, addons] if command == "loaded" => install::loaded(Path::new(addons)),
+        [command] if command == "loaded" => match Settings::load().get("addons") {
+            Some(addons) => install::loaded(Path::new(addons)),
+            None => Err(io::Error::other("no AddOns folder set: run wow-companion-setup, or give `loaded <AddOns>`")),
+        },
         // the newest good copy of the save file back, game closed (src/backups.rs)
         [command, rest @ ..] if command == "restore-save" && rest.len() <= 1 => match Settings::load().get("addons") {
             Some(addons) => backups::restore(Path::new(addons), rest.first().map(Path::new)),
@@ -212,6 +218,7 @@ fn main() {
         _ => {
             eprintln!("usage: wow-companion <command> [args]");
             eprintln!("  install <AddOns>                 lay down the addon and its slots");
+            eprintln!("  loaded [AddOns]                  whether the running game has loaded the last install");
             eprintln!("  tell <conversation> <text>       a typed request to the running companion, from Dev");
             eprintln!("  note <conversation> <text>       the same, from the companion's own tools");
             eprintln!("  ponder <conversation> <text>     the same, its run beginning with the conversation's thinking time");

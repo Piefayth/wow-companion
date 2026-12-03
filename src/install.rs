@@ -18,7 +18,8 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     // is retired below
     let mut written = Vec::new();
     let agents = wow_companion_settings::Settings::load().get("agent") != Some(wow_companion_settings::AGENT_OFF);
-    for name in companion_addons(&suite, agents)? {
+    let names = companion_addons(&suite, agents)?;
+    for name in &names {
         let (source, installed) = (suite.join(&name), addons.join(&name));
         note_fresh(&installed);
         copy_dir(&source, &installed)?;
@@ -26,6 +27,9 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
         written.push(installed);
         println!("installed {name}");
     }
+    let build = build_id(&suite, &names)?;
+    stamp(addons, &build)?;
+    println!("build {build} (`wow-companion loaded` says whether the game runs it)");
     let signals = addons.join(LINK).join("Signals");
     fs::create_dir_all(&signals)?;
     // Install runs while the game plays (the agent installs its own changes), so it
@@ -149,7 +153,7 @@ fn needs_agent(suite: &Path, name: &str) -> bool {
 /// never has: kept when the folder is brought in line with the repo.
 fn generated(addon: &str) -> &'static [&'static str] {
     match addon {
-        LINK => &["Signals"],
+        LINK => &["Signals", BUILD_FILE],
         crate::inbox::MAILBOX => &["Mail.lua"],
         // Blizzard's sales for the item tooltip, written by tools/auctions.py
         "WowCompanion_Market" => &["Sales.lua"],
@@ -157,6 +161,91 @@ fn generated(addon: &str) -> &'static [&'static str] {
         crate::AGENT => &["Shots"],
         _ => &[],
     }
+}
+
+/// The build stamp in the installed Link: `WowCompanion_Build = "<id>"`, which the
+/// game holds from the load that read it until the next.
+const BUILD_FILE: &str = "Build.lua";
+
+/// What an install lays down, named: the source's commit (`git rev-parse`, or
+/// "nogit"), then a 64-bit FNV-1a hash of every file of the addons installed
+/// (`names`, from `suite`), each as its path under the suite with `/`, a zero
+/// byte, its length as 8 bytes, its bytes, in path order. The hash decides: a
+/// change not committed changes it, the commit only names where it came from.
+pub(crate) fn build_id(suite: &Path, names: &[String]) -> io::Result<String> {
+    fn files(dir: &Path, rel: String, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let rel = format!("{rel}/{}", entry.file_name().to_string_lossy());
+            if entry.file_type()?.is_dir() {
+                files(&entry.path(), rel, out)?;
+            } else {
+                out.push((rel, entry.path()));
+            }
+        }
+        Ok(())
+    }
+    let mut all = Vec::new();
+    for name in names {
+        files(&suite.join(name), name.clone(), &mut all)?;
+    }
+    all.sort();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for byte in bytes {
+            hash = (hash ^ *byte as u64).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for (rel, path) in &all {
+        let bytes = fs::read(path)?;
+        feed(rel.as_bytes());
+        feed(&[0]);
+        feed(&(bytes.len() as u64).to_le_bytes());
+        feed(&bytes);
+    }
+    let commit = std::process::Command::new("git")
+        .arg("-C")
+        .arg(suite)
+        .args(["rev-parse", "--short=10", "HEAD"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_else(|| "nogit".into());
+    Ok(format!("{commit}-{hash:016x}"))
+}
+
+/// Write the build stamp into the installed Link (only when it changes).
+fn stamp(addons: &Path, build: &str) -> io::Result<()> {
+    let file = addons.join(LINK).join(BUILD_FILE);
+    let lua = format!("-- written by `wow-companion install`: the build these addons are (src/install.rs build_id)\nWowCompanion_Build = \"{build}\"\n");
+    if fs::read_to_string(&file).is_ok_and(|existing| existing == lua) {
+        return Ok(());
+    }
+    fs::write(file, lua)
+}
+
+/// The build the last install stamped into `addons`, if any.
+pub(crate) fn installed_build(addons: &Path) -> Option<String> {
+    let lua = fs::read_to_string(addons.join(LINK).join(BUILD_FILE)).ok()?;
+    let start = lua.find("WowCompanion_Build = \"")? + "WowCompanion_Build = \"".len();
+    let end = start + lua[start..].find('"')?;
+    Some(lua[start..end].to_string())
+}
+
+/// `wow-companion loaded`: whether the running game has loaded the last install,
+/// its UI session's `WowCompanion_Build` read through the strip.
+pub(crate) fn loaded(addons: &Path) -> io::Result<()> {
+    let installed = installed_build(addons)
+        .ok_or_else(|| io::Error::other(format!("no build stamped in {}: run `wow-companion install` first", addons.display())))?;
+    let running = crate::strip::ask("WowCompanion_Strip.Send(tostring(WowCompanion_Build or \"none\"))", 10.0)?;
+    let running = String::from_utf8_lossy(&running).trim().to_string();
+    if running == installed {
+        println!("loaded {installed}");
+    } else {
+        println!("installed but not loaded yet (reload): installed {installed}, the game runs {running}");
+    }
+    Ok(())
 }
 
 /// Delete what an installed addon folder holds that its repo folder does not
@@ -229,6 +318,34 @@ mod tests {
         );
         let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &check]).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    }
+
+    /// The build id changes with any byte or name of the installed files and with
+    /// nothing else, and the stamp reads back as written.
+    #[test]
+    fn the_build_id_is_the_installed_files_and_the_stamp_reads_back() {
+        let root = std::env::temp_dir().join(format!("wc-build-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (suite, addons) = (root.join("addon"), root.join("AddOns"));
+        fs::create_dir_all(suite.join("A").join("sub")).unwrap();
+        fs::create_dir_all(addons.join(LINK)).unwrap();
+        fs::write(suite.join("A").join("a.lua"), "x = 1").unwrap();
+        fs::write(suite.join("A").join("sub").join("b.lua"), "y = 2").unwrap();
+        let names = vec!["A".to_string()];
+        let hash = |id: String| id.rsplit_once('-').unwrap().1.to_string();
+        let first = hash(build_id(&suite, &names).unwrap());
+        assert_eq!(first.len(), 16);
+        assert_eq!(hash(build_id(&suite, &names).unwrap()), first, "the same files, the same id");
+        fs::write(suite.join("A").join("a.lua"), "x = 2").unwrap();
+        let changed = hash(build_id(&suite, &names).unwrap());
+        assert_ne!(changed, first, "a byte changed");
+        fs::rename(suite.join("A").join("sub").join("b.lua"), suite.join("A").join("sub").join("c.lua")).unwrap();
+        assert_ne!(hash(build_id(&suite, &names).unwrap()), changed, "a file renamed");
+        stamp(&addons, "abc-0123456789abcdef").unwrap();
+        assert_eq!(installed_build(&addons).as_deref(), Some("abc-0123456789abcdef"));
+        // kept when the installed Link is brought in line with the repo's
+        assert!(generated(LINK).contains(&BUILD_FILE));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
