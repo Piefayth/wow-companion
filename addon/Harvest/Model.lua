@@ -358,7 +358,8 @@ M.FIELDS = {
 	at = { "map", "x", "y", "as", "z", "ze", "area", "art" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
 		"pvp", "uclass", "behind", "drunk" },
-	dialog = { "what", "source", "map", "x", "y" },
+	dialog = { "what", "source", "map", "x", "y", "life" },
+	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms" },
 	gossip = { "source", "rows" },
 	object = { "source", "map", "x", "y" },
 	log = { "rows" },
@@ -437,6 +438,11 @@ local CHANGED12 = {
 for schema = 1, 11 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}
 	for kind, fields in pairs(CHANGED12) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
+end
+-- schema 13 changed the dialog line: every older schema had schema 12's
+for schema = 1, 12 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	M.BEFORE[schema].dialog = M.BEFORE[schema].dialog or { "what", "source", "map", "x", "y" }
 end
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },

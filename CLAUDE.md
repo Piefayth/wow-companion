@@ -367,7 +367,11 @@ extras a player may use, never required (the player, 2026-11-11).
     unit class, sex, PvP flag, which interaction distances it was within out of a fight, a plate's unit behind
     the camera or not (whether a unit off the screen gets a plate: unmeasured), the player's drunkenness, never one a player
     controls; world objects at the soft-interact target; the game's other interaction windows (bank, mail,
-    flight master, innkeeper...) as dialog lines; gossip option IDs), `Quests` (also each objective's tick with
+    flight master, innkeeper...) as dialog lines; gossip option IDs), `Edges` (each creature's edges: its plate coming and going and each interaction distance crossed while it has
+    one, out of a fight, asked every 0.2 s as Blizzard's own range checks are, with the player's place, the client's clock in
+    ms and what the game told of a plate's going (dead, a loading screen, within an interaction distance); a creature's life
+    a number within the UI session, never any part of its GUID, which its dialog lines carry too: for a creature standing
+    still, edges from several sides fix its place; `harvest.py edges` measures them against dialog spots, m10), `Quests` (also each objective's tick with
     its place, never a stale count after a loading screen; refusals; each hand-in, `turnin`; the server's quest areas on the
     map, read again whenever the path finds the map changed, as the other map lists are, `H.MapChanged`; an empty
     completed set where the journal holds quests is never written), `Character` (also experience and reputation
@@ -393,7 +397,7 @@ extras a player may use, never required (the player, 2026-11-11).
     which `tools/plan.py` (pricing at this character's own reaction) and `gamedata.py` read too; `check`, the lines no game could
     write, listed, never dropped; `vignettes`,
     `questgivers`, `offers`, `taxis`, `pois`; `measure`'s layer stretches, cut at each layer move,
-    instance and group change; `respawns`, each kill and the creatures of its ID first seen
+    instance and group change; `edges [npc]`, each creature's edges in yards from its dialog's spot and how they spread; `respawns`, each kill and the creatures of its ID first seen
     after it on its layer stretch, by place: a GUID names a life, never its spawn point, plan.md m3; `recipes [character]`, `quests [character]`, `reps [character]`); the client's WDB caches (every creature, object and quest it
     was sent, by ID; a creature's title, type, family and classification decoded) by
     `python -I tools/wdb.py`;

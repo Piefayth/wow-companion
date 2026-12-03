@@ -130,6 +130,17 @@ function H.MapChanged(fn)
 	end)
 end
 
+-- The game's interaction distances unit is within (CheckInteractDistance's indexes 1 to 4 as
+-- bits 1, 2, 4, 8), read at site; nil in a fight, where the game refuses the call.
+function H.Near(unit, site)
+	if InCombatLockdown() then return nil end
+	local bits = 0
+	for i = 1, 4 do
+		if H.Read(site, CheckInteractDistance(unit, i)) then bits = bits + 2 ^ (i - 1) end
+	end
+	return bits
+end
+
 -- how many are in the player's group, 0 alone
 function H.Group() return GetNumGroupMembers() end
 

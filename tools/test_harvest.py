@@ -495,6 +495,11 @@ def fixed():
         {"kind": "variant", "window": "kill", "src": "npc", "id": 3242, "item": 15210, "suffix": -19, "bonus": []},
         {"kind": "variant", "window": "open", "src": "object", "id": 2843, "item": 15211, "suffix": None, "bonus": [6654, 1691]},
         {"kind": "container", "id": 5523, "copper": None, "items": {}, "mixed": None, "busy": True},
+        {"kind": "edge", "edge": "out", "npc": 3242, "life": 17, "near": 9, "dead": False, "loading": True, "map": 1413, "x": 501,
+         "y": 499, "ms": 123456789},
+        {"kind": "edge", "edge": "in", "npc": 3242, "life": 18, "near": None, "dead": None, "loading": False, "map": None, "x": None,
+         "y": None, "ms": 5},
+        {"kind": "dialog", "what": "gossip", "src": "npc", "id": 3242, "map": 1413, "x": 1, "y": 2, "life": 17},
         {"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499,
          "dead": False, "attack": True, "near": 9, "tap": False, "them": 2, "sex": 3, "pvp": False,
          "uclass": 1, "behind": True, "drunk": 2},
@@ -661,6 +666,30 @@ def fixed():
     mid = harvest.recipes(harvest.records(chunks[:1]))["c1"][165]
     if got != want or sorted(mid["spells"]) != [2152, 3753, 9058] or mid["spells"][9058]["ready"] != 1001000:
         p.append(f"recipes read {got} (after the first chunk {mid}), want {want}")
+    # edges: each against its own life's dialog spot (another life's, or the same number after a
+    # reload, is another creature), the plate's edges read as reach only out of every interaction
+    # distance and neither dead nor loading; a distance crossed by the bit that changed
+    chunks = ["0 session start=login schema=13 time=1000 nameplateMaxDistance=45\n"
+              "1 at 1413 500 500 - 10 - - -\n"
+              "2 edge in 3242 1 0 0 0 1413 545 500 100\n"
+              "3 dialog gossip n3242 1413 500 500 1\n"
+              "4 edge near 3242 1 8 0 0 1413 528 500 200\n"
+              "5 edge near 3242 1 9 0 0 1413 510 500 300\n"
+              "6 edge out 3242 1 0 0 0 1413 500 544 400\n"
+              "7 edge in 3242 2 0 0 0 1413 900 900 500\n"
+              "8 edge in 3242 1 0 0 1 1413 520 500 600\n"
+              "9 edge out 3242 1 - 1 0 1413 500 500 700",
+              "0 session start=chunk schema=13 time=1900 nameplateMaxDistance=45\n"
+              "1 edge in 3242 1 9 0 0 1414 500 500 800",
+              "0 session start=reload schema=13 time=2000 nameplateMaxDistance=45\n"
+              "1 dialog gossip n3242 1413 100 100 1"]
+    found = harvest.edges(harvest.records(chunks))
+    st = harvest.edge_stats(found, {1413: (1000, 1000)})
+    want = {"in": [(45.0, 45.0)], "out": [(44.0, 44.0)], "near": {8: [(28.0, 28.0)], 1: [(10.0, 10.0)]},
+            "outs": {"reach": 1, "dead": 1}, "reach": {45}, "unplaced": 1}
+    got = {k: dict(v) if k in ("near", "outs") else v for k, v in st.items()}
+    if list(found) != [(1, 1)] or got != want:
+        p.append(f"edges read {sorted(found)} {got}, want [(1, 1)] {want}")
     lo, hi = harvest.wilson(5, 10)
     if harvest.wilson(0, 0) is not None or abs(lo - 0.2366) > 1e-3 or abs(hi - 0.7634) > 1e-3:
         p.append("the Wilson interval of 5 in 10 is not 23.7-76.3%")

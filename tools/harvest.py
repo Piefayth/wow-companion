@@ -22,6 +22,8 @@
     python -I tools/harvest.py pois [id]      the points of interest on each map (id: a map or a POI)
     python -I tools/harvest.py respawns [npc] each kill and the creatures of its ID first seen after
                                           it, nearer and nearer its spot, with the seconds between
+    python -I tools/harvest.py edges [npc]    each creature's plate coming and going and interaction distances
+                                          crossed, in yards from where its dialog opened, and how they spread
     python -I tools/harvest.py recipes [character]  the recipes each character knows per
                                           profession, its rank, and when each cooldown is ready
     python -I tools/harvest.py quests [character]   each character's completed quests and when,
@@ -66,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 12
+SCHEMA = 13
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -78,7 +80,8 @@ FIELDS = {
     "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
              "pvp", "uclass", "behind", "drunk"],
-    "dialog": ["what", "source", "map", "x", "y"],
+    "dialog": ["what", "source", "map", "x", "y", "life"],
+    "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms"],
     "gossip": ["source", "rows"],
     "object": ["source", "map", "x", "y"],
     "log": ["rows"],
@@ -149,7 +152,9 @@ ROWS = {
 # kill late (made at the loot: a corpse we looted that no kill of ours named); loot currencies,
 # taken (slots already taken), area (a catch's area IDs) and age (a cast's seconds to its window);
 # unit drunk and the drunk line (the player's drunkenness, 0 to 3: a level read drunk may be wrong);
-# the turnin line (a quest handed in, its experience and copper).
+# the turnin line (a quest handed in, its experience and copper). Schema 13 added the edge line (Edges.lua:
+# each plate's coming and going and each interaction distance crossed, with the player's place) and
+# gave dialog life (the creature's life in the UI session, as its edges name it).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -189,9 +194,12 @@ CHANGED12 = {
 for _schema in range(1, 12):
     for _kind, _fields in CHANGED12.items():
         BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
+# schema 13 changed the dialog line: every older schema had schema 12's
+for _schema in range(1, 13):
+    BEFORE.setdefault(_schema, {}).setdefault("dialog", ["what", "source", "map", "x", "y"])
 HEADERS = {"session", "count"}  # key=value lines
-WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late"}
+WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge"}  # kept as text
+FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading"}
 TABLES = {"items", "currencies", "rewards", "choices"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
@@ -535,29 +543,13 @@ def counts(recs):
 def print_measure(recs):
     total = counts(recs)
 
-    plates, dialogs = defaultdict(list), defaultdict(list)
-    for rec in recs:
-        if rec["kind"] == "unit" and rec["via"] == "plate" and rec["x"] is not None:
-            plates[(rec["npc"], rec["map"])].append((rec["x"], rec["y"]))
-        elif rec["kind"] == "dialog" and rec["src"] == "npc" and rec["x"] is not None:
-            dialogs[(rec["id"], rec["map"])].append((rec["x"], rec["y"]))
-    print("m10 a creature's nameplate first shown, against where its dialog opened (in yards, by the map's")
-    print("    size, m13; only a creature standing alone counts):")
-    pairs = sorted(set(plates) & set(dialogs))
-    size = map_yards() if pairs else {}
-    for npc, where in pairs:
-        dx, dy = dialogs[(npc, where)][0]
-        w, h = size.get(where, (None, None))
-        away = ", ".join("%.0f yd" % math.hypot((x - dx) * w / 1000, (y - dy) * h / 1000) if w else
-                         "%.1f thousandths" % math.hypot(x - dx, y - dy) for x, y in plates[(npc, where)])
-        print("      npc %d map %d: dialog at %d,%d; plates first shown %s away%s" % (
-            npc, where, dx, dy, away, "" if w else " (the map's size is not in UiMapAssignment)"))
-    if not pairs:
-        print("      no creature with both yet")
+    print("m10 how far off a creature's nameplate comes and goes, and where its interaction distances are crossed")
+    print("    (Edges.lua), against where its dialog opened (`edges` lists each creature):")
+    print_edge_summary(edge_stats(edges(recs), map_yards() if any(r["kind"] == "edge" for r in recs) else {}))
     print("    the player's nameplate settings, read at each session:")
     for name in ("nameplateMaxDistance", "nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriendlyNpcs",
                  "nameplateShowEnemyMinus", "nameplateShowOffscreen"):
-        values = sorted({str(rec.get(name)) for rec in recs if rec["kind"] == "session" and rec.get("start") != "carried"})
+        values = sorted({str(rec.get(name)) for rec in recs if rec["kind"] == "session"})
         print("      %s: %s" % (name, ", ".join(values) or "no session yet"))
     behind = Counter(rec["behind"] for rec in recs if rec["kind"] == "unit" and rec["via"] == "plate" and "behind" in rec)
     print("    a plate's unit behind the camera as its plate came (schema 12; the Fable audit's 4: whether a unit")
@@ -646,6 +638,118 @@ def map_yards():
             r = [float(a["Region_%d" % i]) for i in range(6)]
             out[int(ui)] = (r[4] - r[1], r[3] - r[0])
     return out
+
+
+def edges(recs):
+    """Each creature's life with both a dialog spot and edges (Edges.lua): {(UI session, life): {"npc",
+    "spots": [(map, x, y, z)], "edges": [edge record with "z" and "reach"]}}. A life is numbered within a
+    UI session (a login or reload begins one; a chunk or Record turned on continues it); a dialog's
+    spot is where the player stood as the creature's window opened. z is the height of the path's
+    last point on that map in the UI session (the path writes one at most 5 thousandths of the map
+    apart, so it is the player's height up to there), None where the path had none; reach the
+    session header's nameplateMaxDistance."""
+    session, z, reach = 0, {}, None
+    spots, lines, npcs = defaultdict(list), defaultdict(list), {}
+    for rec in recs:
+        kind = rec["kind"]
+        if kind == "session":
+            if rec.get("start") in ("login", "reload"):
+                session, z = session + 1, {}
+            reach = rec.get("nameplateMaxDistance")
+        elif kind == "at" and rec.get("z") is not None:
+            z[rec["map"]] = rec["z"]
+        elif kind == "dialog" and rec.get("life") is not None and rec["src"] == "npc" and rec["x"] is not None:
+            spots[(session, rec["life"])].append((rec["map"], rec["x"], rec["y"], z.get(rec["map"])))
+        elif kind == "edge" and rec["life"] is not None:
+            lines[(session, rec["life"])].append(dict(rec, z=z.get(rec["map"]), reach=reach))
+            npcs[(session, rec["life"])] = rec["npc"]
+    return {key: {"npc": npcs[key], "spots": spots[key], "edges": lines[key]} for key in spots if key in lines}
+
+
+def edge_stats(found, size):
+    """What the edges say against their creature's dialog spot (the first), in yards by `size`
+    (map_yards): {"in", "out": [(2D, 3D or None)] of the plate edges read as reach (not dead, not in a
+    loading screen, out of every interaction distance: near 0); "near": {bit: [(2D, 3D)]} of each
+    interaction distance crossed (its bit changed); "outs": Counter of every plate's going by what the
+    game told of it ("dead", "loading", "within" an interaction distance, "unread": the unit already gone
+    or a fight, "reach": none of those); "reach": the nameplateMaxDistance values; "unplaced": edges
+    on another map than the spot or one whose size is unknown}."""
+    out = {"in": [], "out": [], "near": defaultdict(list), "outs": Counter(), "reach": set(), "unplaced": 0}
+    for life in found.values():
+        sm, sx, sy, sz = life["spots"][0]
+        last = None
+        for e in life["edges"]:
+            if e["edge"] == "out":
+                out["outs"]["dead" if e["dead"] else "loading" if e["loading"] else "unread" if e["near"] is None else
+                            "within" if e["near"] else "reach"] += 1
+            w, h = size.get(e["map"], (None, None))
+            if e["map"] != sm or not w or e["x"] is None:
+                out["unplaced"] += 1
+                last = e["near"] if e["edge"] != "out" else None
+                continue
+            flat = math.hypot((e["x"] - sx) * w / 1000, (e["y"] - sy) * h / 1000)
+            d = (flat, math.hypot(flat, e["z"] - sz) if e["z"] is not None and sz is not None else None)
+            if e["edge"] in ("in", "out") and not e["dead"] and not e["loading"] and e["near"] == 0:
+                out[e["edge"]].append(d)
+                if e["reach"] is not None:
+                    out["reach"].add(e["reach"])
+            elif e["edge"] == "near" and last is not None:
+                for bit in (1, 2, 4, 8):
+                    if (last ^ e["near"]) & bit:
+                        out["near"][bit].append(d)
+            last = e["near"] if e["edge"] != "out" else None
+    return out
+
+
+def spread(ds):
+    """n, mean, standard deviation, least and most of distances; None for none."""
+    if not ds:
+        return None
+    mean = sum(ds) / len(ds)
+    sd = math.sqrt(sum((d - mean) ** 2 for d in ds) / (len(ds) - 1)) if len(ds) > 1 else 0.0
+    return len(ds), mean, sd, min(ds), max(ds)
+
+
+def print_spread(label, pairs):
+    for dim, ds in (("2D", [p[0] for p in pairs]), ("3D", [p[1] for p in pairs if p[1] is not None])):
+        s = spread(ds)
+        print("      %-34s %s %s" % (label, dim, "none" if not s else "%d: %.1f yd, sd %.1f, %.1f to %.1f" % s))
+
+
+def print_edge_summary(st):
+    print("      the plates' reach in the session headers: %s" % (", ".join(map(str, sorted(st["reach"], key=str))) or "none read"))
+    print_spread("a plate coming, read as reach", st["in"])
+    print_spread("a plate going, read as reach", st["out"])
+    for bit in sorted(st["near"]):
+        print_spread("interaction distance %d crossed" % (bit.bit_length()), st["near"][bit])
+    n = sum(st["outs"].values())
+    print("      plates gone: %d; %s" % (n, ", ".join("%s %d (%.0f%%)" % (k, v, 100.0 * v / n) for k, v in st["outs"].most_common()) or "none"))
+    print("      edges on another map than the dialog's, or on a map of unknown size: %d" % st["unplaced"])
+
+
+def print_edges(recs, only=None):
+    found = {k: v for k, v in edges(recs).items() if only in (None, v["npc"])}
+    size = map_yards() if found else {}
+    if not found:
+        print("no creature with both a dialog and edges yet" + ("" if only is None else " of npc %d" % only))
+        return
+    print("each creature's edges (Edges.lua), against where the player stood as its dialog opened: in or out (its plate),")
+    print("near (an interaction distance crossed: the bits after), its yards off in 2D (and 3D by the path's height),")
+    print("and what the game told: dead, loading, the interaction distances it was within (near bits)")
+    for (session, life), c in sorted(found.items()):
+        m, x, y, _ = c["spots"][0]
+        w, h = size.get(m, (None, None))
+        print("npc %d (UI session %d, life %d): dialog on map %d at %s, %d dialogs" % (c["npc"], session, life, m, spot(x, y), len(c["spots"])))
+        for e in c["edges"]:
+            if e["map"] == m and w and e["x"] is not None:
+                flat = math.hypot((e["x"] - x) * w / 1000, (e["y"] - y) * h / 1000)
+                off = "%.1f yd" % flat
+            else:
+                off = "map %s" % e["map"]
+            print("    %s %-4s %-9s near %s%s%s" % (time.strftime("%H:%M:%S", time.localtime(e["at"])) if e["at"] else "?", e["edge"], off,
+                                                 "-" if e["near"] is None else e["near"], " dead" if e["dead"] else "", " loading" if e["loading"] else ""))
+    print()
+    print_edge_summary(edge_stats(found, size))
 
 
 def print_path(recs):
@@ -1164,7 +1268,8 @@ def main():
         return
     only = int(sys.argv[2]) if len(sys.argv) > 2 else None
     readers = {"vendors": print_vendors, "stock": print_stock, "trainers": print_trainers, "handins": print_handins, "vignettes": print_vignettes,
-               "questgivers": print_questgivers, "offers": print_offers, "taxis": print_taxis, "pois": print_pois, "respawns": print_respawns}
+               "questgivers": print_questgivers, "offers": print_offers, "taxis": print_taxis, "pois": print_pois, "respawns": print_respawns,
+               "edges": print_edges}
     if what in readers:
         readers[what](recs, only)
         return

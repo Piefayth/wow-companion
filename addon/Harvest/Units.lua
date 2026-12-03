@@ -14,10 +14,8 @@
 -- answer the game hid (unit.controlled!): only the game's "no" makes a sighting the world's.
 -- The "plate" records after a kill of their ID are what tools/harvest.py's `respawns` lists
 -- after the death, by place: the GUID names a life, never its spawn point (plan.md, m3).
---
--- Measurement m10 (plan.md, stage 0), how far off a creature first shows: the "plate"
--- sighting's place, against the place of a "dialog" record for the same creature (the
--- player stands by it when its gossip, merchant or quest window opens).
+-- A dialog line carries the creature's life as Edges.lua numbers it (the player stands by it as its
+-- gossip, merchant or quest window opens), so its edges are measured against that spot (m10).
 local H = Harvest
 
 local seen = {} -- way .. GUID, this session and quest state
@@ -27,16 +25,6 @@ local seen = {} -- way .. GUID, this session and quest state
 H.On(function(rec)
 	if rec.kind == "done" and rec.add and not rec.base then seen = {} end
 end)
-
--- the interaction distances unit is within, as bits (index i is bit 2^(i-1)); nil in a fight
-local function near(unit)
-	if InCombatLockdown() then return nil end
-	local bits = 0
-	for i = 1, 4 do
-		if H.Read("unit.near", CheckInteractDistance(unit, i)) then bits = bits + 2 ^ (i - 1) end
-	end
-	return bits
-end
 
 local function sighted(unit, via, guid)
 	local kind, npc = H.Parse(guid)
@@ -61,7 +49,7 @@ local function sighted(unit, via, guid)
 	H.Write({ kind = "unit", via = via, npc = npc, level = H.Read("unit.level", UnitLevel(unit)),
 		class = H.Read("unit.class", UnitClassification(unit)), reaction = H.Read("unit.reaction", UnitReaction(unit, "player")),
 		map = map, x = x, y = y, dead = H.Read("unit.dead", UnitIsDead(unit)),
-		attack = H.Read("unit.attack", UnitCanAttack("player", unit)), near = near(unit),
+		attack = H.Read("unit.attack", UnitCanAttack("player", unit)), near = H.Near(unit, "unit.near"),
 		tap = H.Read("unit.tap", UnitIsTapDenied(unit)), them = H.Read("unit.them", UnitReaction("player", unit)),
 		sex = H.Read("unit.sex", UnitSex(unit)), pvp = H.Read("unit.pvp", UnitIsPVP(unit)),
 		uclass = H.Read("unit.uclass", (select(2, UnitClassBase(unit)))),
@@ -74,10 +62,11 @@ local function token(unit, via)
 end
 
 local function write(what, unit, any)
-	local src, id = H.Parse(H.Read("dialog.guid", UnitGUID(unit)))
+	local guid = H.Read("dialog.guid", UnitGUID(unit))
+	local src, id = H.Parse(guid)
 	if not src and not any then return end
 	local map, x, y = H.Place()
-	H.Write({ kind = "dialog", what = what, src = src, id = id, map = map, x = x, y = y })
+	H.Write({ kind = "dialog", what = what, src = src, id = id, map = map, x = x, y = y, life = H.Life(guid) })
 end
 local function dialog(what, unit)
 	return function() write(what, unit) end
