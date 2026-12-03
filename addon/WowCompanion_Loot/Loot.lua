@@ -24,6 +24,9 @@
 --                  a skin, herb or mine tally also keeps r = { [rank] = tally },
 --                  by the Bountiful Harvest rank in effect (0 when not taken);
 --                  what its n has beyond them was gathered with the rank unread
+--   party[npcID] = the same, for kills and corpses in a group (Harvest's group size above 0 at
+--                  the kill and at the window): what a group's corpse holds for us is not
+--                  what a lone one's does, so they are never pooled (the Fable audit's 8)
 --   nodes[objectID] = tally + kind, p spots  herb, mine (with r), chests
 --   containers[itemID] = tally               opened from the bags: from its
 --                                            window, or for one that pays
@@ -39,6 +42,7 @@
 --          since the Loot tab's New session
 --   items: [itemID] = { n windows it was in, q total, h = { [stack] = times } }
 --   log: every kill, "time npcID uiMapID"
+--   grouped: [Harvest's number of a kill] = time: a kill in a group, for its corpse's line
 --   found: [Harvest's number of a kill] = { t, item names }: the corpses found
 --          empty and what w counted for each, for as long as Harvest may still
 --          say one was lootable after all
@@ -69,6 +73,8 @@ local function db()
 	d.containers = d.containers or {}
 	d.log = d.log or {}
 	d.found = d.found or {}
+	d.party = d.party or {}
+	d.grouped = d.grouped or {}
 	d.session = d.session or { at = time(), k = 0, n = 0, c = 0, i = {} }
 	if not d.unsummoned then unsummon(d) end
 	return d
@@ -83,12 +89,14 @@ local function spot(tally, rec)
 	tally.p[rec.map][cell] = (tally.p[rec.map][cell] or 0) + 1
 end
 
-local function mob(id)
+-- a creature's tally, alone or in a group
+local function mob(id, group)
 	local d = db()
-	local m = d.mobs[id]
+	local of = group and group > 0 and d.party or d.mobs
+	local m = of[id]
 	if not m then
 		m = { k = 0, n = 0, e = 0, t = 0, c = 0, i = {}, g = {}, m = {}, z = {} }
-		d.mobs[id] = m
+		of[id] = m
 	end
 	return m
 end
@@ -183,10 +191,14 @@ function on.session(rec)
 	for k, found in pairs(d.found) do
 		if time() - found.t >= Harvest.Model.KEEP then d.found[k] = nil end
 	end
+	for k, t in pairs(d.grouped) do
+		if time() - t >= Harvest.Model.KEEP then d.grouped[k] = nil end
+	end
 end
 
 function on.kill(rec)
-	local d, m, map = db(), mob(rec.npc), rec.map or 0
+	local d, m, map = db(), mob(rec.npc, rec.group), rec.map or 0
+	if rec.group and rec.group > 0 then d.grouped[rec.k] = time() end
 	m.k = m.k + 1
 	m.l = time()
 	m.m[map] = (m.m[map] or 0) + 1
@@ -198,7 +210,8 @@ end
 -- a corpse of ours that gave nothing is empty or another player's; one Harvest
 -- called so and then saw opened was neither
 function on.corpse(rec)
-	local d, m = db(), mob(rec.npc)
+	local d = db()
+	local m = mob(rec.npc, d.grouped[rec.k] and 1 or 0)
 	if rec.was == "empty" then
 		m.e = m.e - 1
 		for _, name in ipairs(d.found[rec.k] or {}) do m.w[name] = m.w[name] - 1 end
@@ -228,7 +241,7 @@ function on.loot(rec)
 	elseif rec.src == "npc" then
 		local kind = CORPSE[rec.window]
 		if not kind then return end
-		local m = mob(rec.id)
+		local m = mob(rec.id, rec.group)
 		if kind == "loot" then
 			local need = wanted()
 			questDrops(m, e, need)
@@ -300,17 +313,20 @@ function WowCompanion_LootText(npcID)
 		return text
 	end
 	local ids = {}
-	for id in pairs(d.mobs) do
-		if not npcID or id == npcID then ids[#ids + 1] = id end
+	for _, of in ipairs({ d.mobs, d.party }) do
+		for id in pairs(of) do
+			if not npcID or id == npcID then ids[#ids + 1] = { id = id, m = of[id], group = of == d.party } end
+		end
 	end
-	table.sort(ids, function(x, y) return d.mobs[x].k > d.mobs[y].k end)
+	table.sort(ids, function(x, y) return x.m.k > y.m.k end)
 	local lines = { "-- where to farm, ranked in gold an hour from this record and the Classic database: python -I tools/farm.py <level> (farm.py mob <name>: one creature)" }
-	for _, id in ipairs(ids) do
-		local m = d.mobs[id]
+	for _, e in ipairs(ids) do
+		local id, m = e.id, e.m
 		local maps = {}
 		for map, k in pairs(m.m) do maps[#maps + 1] = map .. "x" .. k end
-		local line = ("npc %d %s | kills %d opened %d empty %d tagged %d copper %d | maps %s | %s"):format(
-			id, WC.LootData.NpcName(id) or "?", m.k, m.n, m.e, m.t or 0, m.c, table.concat(maps, ","), items(m.i))
+		local line = ("npc %d %s%s | kills %d opened %d empty %d tagged %d copper %d | maps %s | %s"):format(
+			id, WC.LootData.NpcName(id) or "?", e.group and " (in a group)" or "", m.k, m.n, m.e, m.t or 0, m.c,
+			table.concat(maps, ","), items(m.i))
 		for kind, g in pairs(m.g) do line = line .. (" | %s %s"):format(kind, record(g)) end
 		for name, of in pairs(m.w or {}) do
 			local r = m.q and m.q[name]
