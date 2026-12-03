@@ -16,9 +16,13 @@ row drawn and hovered (its short line, and its tooltip: why it is asked, the lis
 menu read (out to the continent and into the child zone, each drawn), the zoom mode's prompts
 drawn, and the Record notice shown; the AddOns list's title and notes are read from the .toc. No
 text shown may hold those words, and every kind of question must have been drawn across the
-worlds. The map's pins are drawn: with the whole zone in view, a pin for things with open
-questions whenever there are any, and no two pins nearer than a bucket (Window.lua's BUCKET:
-pins never carpet the map). No frame is made with a parent once the tab is built (WC.ChildFrame).
+worlds. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
+stick and panned with the left: every pin stands exactly on the spot of a thing with open
+questions (C.Things: its spawn, else its cell's middle), its spot in the view, no frame round it
+clipping it (never cut by the view's edge); no two pins nearer than a pin's width (PIN), and
+every thing with open questions in view within a pin's width of one; the pins over the part two
+views share the same in both (a pan moves none). No frame is made with a parent once the tab is
+built (WC.ChildFrame).
 
 """
 import os
@@ -39,7 +43,6 @@ FILES = ["Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRul
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
 SHORT = 40  # a row's short line, at most
-BUCKET = 32  # Window.lua's: a pin's side, twice
 MAP, W, H = 7, 380.0, 260.0
 
 GAME = r"""
@@ -69,11 +72,13 @@ local methods = {
 	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
 	SetShown = function(s, v) s.shown = v and true or false end,
 	IsMouseOver = function() return false end,
+	SetClipsChildren = function(s, on) s.clips = on end,
 	SetAtlas = function(s, name) s.atlas = name end,
 	SetColorTexture = function(s) s.atlas = nil end,
 	SetPoint = function(s, point, rel, _, x, y)
 		if type(rel) == "table" then s.anchor = rel end
 		if point == "CENTER" and type(x) == "number" then s.cx, s.cy = x, y end
+		if point == "TOPLEFT" and type(x) == "number" then s.ox, s.oy = x, y end
 	end,
 	AddLine = function(_, t) if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
@@ -130,8 +135,9 @@ C_CVar = { GetCVar = function(name) return name == "nameplateMaxDistance" and "4
 C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetTitleForQuestID = function() return nil end }
 C_TooltipInfo = { GetHyperlink = function() return nil end }
 C_Texture = { GetAtlasInfo = function() return nil end }
-C_GamePad = { GetActiveDeviceID = function() return 0 end, GetDeviceMappedState = function() return nil end,
-	StickIndexToConfigName = function() return nil end }
+-- STICKS, while set: { { x, y } left, { x, y } right }
+C_GamePad = { GetActiveDeviceID = function() return 0 end, GetDeviceMappedState = function() return STICKS and { sticks = STICKS } end,
+	StickIndexToConfigName = function(i) return i == 0 and "Movement" or "Camera" end }
 C_MapExplorationInfo = { GetExploredMapTextures = function() return {} end }
 local LAYER = { { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256, minScale = 1, maxScale = 1 } }
 -- MAP a zone, its parent a continent, and a child zone of MAP's
@@ -161,7 +167,7 @@ WC = {
 	AimCursor = function() end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
 	Window = { Menu = function() end },
-	Companion = { LOG_KEEP = 300, window = function() return nil end,
+	Companion = { LOG_KEEP = 300, window = function() return WINDOW end,
 		AddTab = function(name, build) TAB = { name = name, build = build } end },
 }
 Harvest = { On = function(fn) HARVEST_ON = fn end }
@@ -187,21 +193,102 @@ end
 page.scripts.OnShow(page)
 frames(400)
 local kinds, subs, prompts = {}, {}, {}
--- the pins on the map: shown textures with an atlas, placed by their middle on their own parent
-local function pins()
-	local out = {}
+PIN = 16 -- Window.lua's
+PINPROBLEMS = {}
+local function problem(...) PINPROBLEMS[#PINPROBLEMS + 1] = string.format(...) end
+-- The pins drawn now, checked against the things: each { x, y } on the canvas, and the view
+-- (x0, x1, y0, y1 in the canvas's pixels, from the pins' layer's place on the map)
+local function pinsNow(label)
+	local out, layer = {}, nil
 	for _, f in ipairs(FRAMES) do
 		local cx = rawget(f, "cx")
-		if f.shown and rawget(f, "atlas") and rawget(f, "anchor") == f.parent and cx then out[#out + 1] = { cx, f.cy } end
+		if f.shown and rawget(f, "atlas") and rawget(f, "anchor") == f.parent and cx then
+			out[#out + 1] = { cx, -f.cy } -- placed down from the layer's top
+			layer = f.parent
+			local up = f
+			while up do
+				if rawget(up, "clips") then problem("%s: a pin at %.1f, %.1f under a frame that clips it", label, cx, -f.cy) end
+				up = rawget(up, "parent")
+			end
+		end
 	end
-	return out
+	local spots, m = {}, C.Map(MAP)
+	if not layer then
+		-- none drawn: only a view of the whole zone must show one when there are things
+		for _, t in ipairs(label == "whole zone" and C.Things(MAP) or {}) do
+			if t.open > 0 then problem("%s: things with open questions and no pin", label) break end
+		end
+		return out
+	end
+	local view = rawget(layer, "anchor")
+	local x0, y0 = -(rawget(layer, "ox") or 0), rawget(layer, "oy") or 0
+	local x1, y1 = x0 + view.w, y0 + view.h
+	for _, t in ipairs(C.Things(MAP)) do
+		if t.open > 0 then
+			local u, v
+			if t.x then u, v = t.x / m.w, t.y / m.h else
+				u, v = (t.cell % m.cols + 0.5) * C.Grid.CELL / m.w, (math.floor(t.cell / m.cols) + 0.5) * C.Grid.CELL / m.h
+			end
+			spots[#spots + 1] = { u * layer.w, v * layer.h }
+		end
+	end
+	local function near(a, b, d) return (a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 < d * d end
+	for i, p in ipairs(out) do
+		local on = false
+		for _, sp in ipairs(spots) do
+			if math.abs(sp[1] - p[1]) < 1e-6 and math.abs(sp[2] - p[2]) < 1e-6 then on = true end
+		end
+		if not on then problem("%s: a pin at %.2f, %.2f on no thing's spot", label, p[1], p[2]) end
+		if p[1] < x0 - 1e-6 or p[1] > x1 + 1e-6 or p[2] < y0 - 1e-6 or p[2] > y1 + 1e-6 then
+			problem("%s: a pin at %.1f, %.1f outside the view %.1f..%.1f, %.1f..%.1f", label, p[1], p[2], x0, x1, y0, y1)
+		end
+		for j = i + 1, #out do
+			if near(p, out[j], PIN - 1e-6) then problem("%s: pins at %.1f, %.1f and %.1f, %.1f nearer than a pin", label, p[1], p[2], out[j][1], out[j][2]) end
+		end
+	end
+	for _, sp in ipairs(spots) do
+		if sp[1] >= x0 and sp[1] <= x1 and sp[2] >= y0 and sp[2] <= y1 then
+			local by = false
+			for _, p in ipairs(out) do
+				if near(sp, p, PIN) then by = true end
+			end
+			if not by then problem("%s: a thing at %.1f, %.1f in view with no pin within a pin's width", label, sp[1], sp[2]) end
+		end
+	end
+	return out, { x0, x1, y0, y1 }
 end
-local open = 0
-for _, t in ipairs(C.Things(MAP)) do
-	if t.open > 0 then open = open + 1 end
+local pins0 = pinsNow("whole zone")
+PINS = #pins0
+-- zoomed in with the right stick, then panned with the left: the pins over what both views show
+-- are the same
+local function inside(p, v) return p[1] >= v[1] and p[1] <= v[2] and p[2] >= v[3] and p[2] <= v[4] end
+local function keyed(list, v)
+	local out = {}
+	for _, p in ipairs(list) do
+		if inside(p, v) then out[#out + 1] = ("%.4f %.4f"):format(p[1], p[2]) end
+	end
+	table.sort(out)
+	return table.concat(out, ",")
 end
-PINS = pins()
-OPEN = open
+WINDOW = {}
+page.pad.stick()
+STICKS = { { x = 0, y = 0 }, { x = 0, y = 1 } }
+frames(2)
+STICKS = { { x = 0, y = 0 }, { x = 0, y = 0 } }
+frames(1)
+local a, va = pinsNow("zoomed")
+STICKS = { { x = 0.4, y = -0.3 }, { x = 0, y = 0 } }
+frames(1)
+STICKS = { { x = 0, y = 0 }, { x = 0, y = 0 } }
+frames(1)
+local b, vb = pinsNow("panned")
+if va and vb then
+	PANNED = va[1] ~= vb[1] or va[3] ~= vb[3]
+	if keyed(a, vb) ~= keyed(b, va) then problem("a pan moved the pins: %s against %s", keyed(a, vb), keyed(b, va)) end
+end
+page.pad.stick()
+STICKS, WINDOW = nil, nil
+frames(1)
 local function every()
 	page.scripts.OnShow(page)
 	frames(3)
@@ -327,9 +414,8 @@ def world(seed):
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
     kinds, subs, prompts = lua.execute(DRAW)
-    pins = [(p[1], p[2]) for p in g.PINS.values()]
     return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
-            pins, int(g.OPEN))
+            int(g.PINS), list(g.PINPROBLEMS.values()), bool(g.PANNED))
 
 
 def main():
@@ -343,12 +429,14 @@ def main():
         m = BANNED.search(line)
         if m:
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
-    drawn = 0
+    drawn, panned = 0, 0
     for i in range(worlds):
-        shown, k, subs, prompts, pins, open_things = world(rnd.randrange(1 << 30))
+        shown, k, subs, prompts, pins, pin_problems, moved = world(rnd.randrange(1 << 30))
         kinds |= k
         texts += len(shown)
-        drawn += len(pins)
+        drawn += pins
+        panned += moved
+        problems.extend("world %d: %s" % (i, p) for p in pin_problems)
         for text in shown:
             m = BANNED.search(text) or WORDY.search(text)
             if m:
@@ -358,20 +446,16 @@ def main():
                 problems.append("world %d: a row's short line of %d characters: %s" % (i, len(sub), sub))
         if "PADLSTICKAXIS" not in prompts or "PADRSTICK" not in prompts:
             problems.append("world %d: the zoom's keys not in the window's foot: %s" % (i, sorted(prompts)))
-        if open_things and not pins:
-            problems.append("world %d: %d things with open questions and no pin" % (i, open_things))
-        for a in range(len(pins)):
-            for b in range(a + 1, len(pins)):
-                if max(abs(pins[a][0] - pins[b][0]), abs(pins[a][1] - pins[b][1])) < BUCKET - 1e-6:
-                    problems.append("world %d: pins at %s and %s overlap a bucket" % (i, pins[a], pins[b]))
     if not drawn:
         problems.append("no pin was drawn in %d worlds" % worlds)
+    if not panned:
+        problems.append("the view never panned in %d worlds" % worlds)
     for want in ("offers", "now", "handin", "quest", "ground", "sells", "drops"):
         if want not in kinds:
             problems.append("no %s question was drawn in %d worlds" % (want, worlds))
     for p in problems[:15]:
         print("FAIL", p)
-    print("%d worlds, seed %d: %d texts and %d pins drawn, %s" % (worlds, seed, texts, drawn, "ok" if not problems else "%d problems" % len(problems)))
+    print("%d worlds, seed %d: %d texts and %d pins drawn, %d views panned, %s" % (worlds, seed, texts, drawn, panned, "ok" if not problems else "%d problems" % len(problems)))
     return 1 if problems else 0
 
 

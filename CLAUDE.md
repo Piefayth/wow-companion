@@ -362,7 +362,9 @@ extras a player may use, never required (the player, 2026-11-11).
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
     player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
     quarters, art by `tools/make_fog_art.py`), a pin in the map's own icons (Blizzard's atlases) where each thing with
-    open questions stands, one pin a bucket of two pins' width with a count (answered things none),
+    open questions stands, exactly on its spot (things within a pin's width of a pin already standing join it, in
+`C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
+the view's rim, never cut; answered things none),
     across the page with a band of details under it (the chosen cell's place, its open questions a row each, an icon and a
     name, the answered folded into one row, the whys in tooltips; the zoom mode's keys in the window's foot); the d-pad
     (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or

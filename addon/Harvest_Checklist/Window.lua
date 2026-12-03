@@ -5,7 +5,8 @@
 -- MapExplorationDataProvider.lua), the player's arrow on it, and over a map with a grid the
 -- unwalked ground under a translucent fog that fades out over the half cell next to walked
 -- ground (G.Fog, tools/make_fog_art.py), and a pin where each thing with open questions stands
--- (C.Things: its spawn, else its cell's middle), in the map's own icons (PINS). Answered things
+-- (C.Things: its spawn, else its cell's middle), in the map's own icons (PINS), those near
+-- another sharing one (PIN). Answered things
 -- get no pin: the map shows where to go, and a thing with nothing open needs no visit (the
 -- cell's list still names it). A cell is never finished: it has questions, open or answered,
 -- and facts (walked or not, no ground, unreachable). It opens on where the player stands, the
@@ -43,12 +44,14 @@ local FOG = { 0.02, 0.03, 0.06, 0.45 } -- over unwalked ground: dimmed, its art 
 local FOG_VERSION = 1 -- tools/make_fog_art.py's VERSION
 local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
 local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
--- A pin's side, in the UI's units whatever the zoom. Pins never carpet the map: the canvas is
--- cut into squares of BUCKET (a pin and a pin's gap), and each square with things in it shows
--- one pin at its middle, with how many when more than one; the true place lies within a pin's
--- width of it, pins never touch, and they cover at most a quarter of the map.
+-- A pin's side, in the UI's units whatever the zoom. A pin stands exactly where its thing
+-- stands. Pins never pile up: at each zoom the things with open questions are taken in C.Things'
+-- order (by key), and each joins the first pin already standing within a pin's width of it,
+-- else stands as a pin of its own, with how many joined it on a badge at its corner. A pin is
+-- so always on a real thing's spot (a centroid could stand where nothing is, a wall between two
+-- houses) and never moves as others join it; no two pins stand closer than a pin's width; and
+-- the pins depend on the zoom alone, never on where the view is, so panning moves none.
 local PIN = 16
-local BUCKET = 2 * PIN
 local ARROW = 18
 local PIN_LAYER = "checklist"
 local CELL_PX = 80 -- a cell's side at the deepest zoom, in the screen's own pixels
@@ -90,7 +93,7 @@ local function icon(t, atlas)
 	end
 end
 
-local band, holder, map, canvas, art, fog, marks, detail, heading, tally, aimSpot, hint
+local band, holder, map, canvas, art, fog, marks, pinned, detail, heading, tally, aimSpot, hint
 local list, rows = nil, {} -- the question list's scroll frame (its content list.content), its rows
 local things = {}          -- the map shown's things (C.Things)
 local page                 -- the tab's page
@@ -99,6 +102,7 @@ local cursor            -- { x, y }, 0-1 on view; on a grid, a cell's centre
 local chosen, aimed     -- { map, cell, col, row }; an aim's question, aimed.question
 local dirty             -- the fog and pins to draw again: what is known changed
 local tiles, overlays, fogs, pins, counts = {}, {}, {}, {}, {}
+local stands, standsAt -- the pins at the zoom standsAt: { x, y (the canvas's pixels), n, q (its icon's question) }
 local shown = { [tiles] = 0, [overlays] = 0 } -- how many of each pool the map's art uses
 local box, pick, glow, arrow
 -- The zoom: the map frame is the view, the canvas (art, fog and marks) the whole map at
@@ -304,11 +308,10 @@ local function fogPiece(t, kind, right, low)
 	t:SetVertexColor(unpack(FOG))
 end
 
--- The fog over the grid's unwalked cells in view (G.Fog's pieces), and a pin for each bucket
--- in view holding things with open questions. Drawn again only when what is known changed,
--- the cells in view did, or the zoom.
+-- The fog over the grid's unwalked cells in view (G.Fog's pieces). Drawn again only when what
+-- is known changed, the cells in view did, or the zoom.
 local function drawFog()
-	local made = { [fogs] = 0, [pins] = 0 }
+	local made = { [fogs] = 0 }
 	if grid and layer then
 		local z, s = zoom(), G.CELL
 		local c0, c1 = math.floor(vx * grid.w / s), math.min(grid.cols - 1, math.floor((vx + 1 / z) * grid.w / s))
@@ -328,49 +331,79 @@ local function drawFog()
 				t:SetPoint("BOTTOMRIGHT", fog, "TOPLEFT", math.min((b + 1) * cw / 2, CW), -math.min(top + ch / 2, CH))
 			end)
 		end
-		-- the pins: things with open questions in view, one pin a bucket
-		local buckets, order = {}, {}
-		local x0, x1, y0, y1 = vx * CW - BUCKET, (vx + 1 / z) * CW + BUCKET, vy * CH - BUCKET, (vy + 1 / z) * CH + BUCKET
-		for _, t in ipairs(things) do
-			if t.open > 0 then
-				local u, v = where(t)
-				local px, py = u * CW, v * CH
-				if px >= x0 and px <= x1 and py >= y0 and py <= y1 then
-					local key = math.floor(px / BUCKET) .. " " .. math.floor(py / BUCKET)
-					local bk = buckets[key]
-					if not bk then
-						bk = { bx = math.floor(px / BUCKET), by = math.floor(py / BUCKET), n = 0 }
-						buckets[key], order[#order + 1] = bk, bk
-					end
-					bk.n = bk.n + 1
-					local q = lead(t)
-					if not bk.q or rank(q) < rank(bk.q) then bk.q = q end
-				end
-			end
-		end
-		for _, bk in ipairs(order) do
-			made[pins] = made[pins] + 1
-			local i = made[pins]
-			local t = texture(pins, i, marks, "ARTWORK")
-			icon(t, atlasOf(bk.q))
-			t:SetSize(PIN, PIN)
-			t:SetPoint("CENTER", marks, "TOPLEFT", (bk.bx + 0.5) * BUCKET, -(bk.by + 0.5) * BUCKET)
-			local n = counts[i]
-			if not n then
-				n = S.Font(marks, "GameFontHighlightSmall")
-				counts[i] = n
-			end
-			n:SetPoint("BOTTOMLEFT", t, "BOTTOMRIGHT", -4, -2)
-			n:SetText(bk.n > 1 and bk.n or "")
-			n:Show()
-		end
 	end
 	dirty = false
 	hideFrom(fogs, made[fogs])
-	hideFrom(pins, made[pins])
-	hideFrom(counts, made[pins])
 end
 drawFog = WC.Perf.Wrap("Explore fog", drawFog)
+
+-- the pins at this zoom (above): each thing with open questions joins the first pin within a
+-- pin's width, found among the pins standing in the squares of a pin's side round it
+local function stand()
+	local out, near = {}, {}
+	for _, t in ipairs(things) do
+		if t.open > 0 then
+			local u, v = where(t)
+			local x, y = u * CW, v * CH
+			local gx, gy = math.floor(x / PIN), math.floor(y / PIN)
+			local best
+			for i = gx - 1, gx + 1 do
+				for j = gy - 1, gy + 1 do
+					for _, p in ipairs(near[i .. " " .. j] or {}) do
+						local dx, dy = p.x - x, p.y - y
+						if dx * dx + dy * dy < PIN * PIN and (not best or p.i < best.i) then best = p end
+					end
+				end
+			end
+			local q = lead(t)
+			if best then
+				best.n = best.n + 1
+				if rank(q) < rank(best.q) then best.q = q end
+			else
+				local p = { i = #out + 1, x = x, y = y, n = 1, q = q }
+				out[p.i] = p
+				local key = gx .. " " .. gy
+				near[key] = near[key] or {}
+				table.insert(near[key], p)
+			end
+		end
+	end
+	return out
+end
+
+-- the pins whose spot is in the view, drawn whole: their layer follows the canvas but is not
+-- clipped to the view, so a pin by its edge reaches over the rim rather than being cut
+local function drawPins()
+	local n = 0
+	if grid and layer then
+		local z = zoom()
+		if standsAt ~= z then stands, standsAt = stand(), z end
+		local x0, x1, y0, y1 = vx * CW, (vx + 1 / z) * CW, vy * CH, (vy + 1 / z) * CH
+		for _, p in ipairs(stands) do
+			if p.x >= x0 and p.x <= x1 and p.y >= y0 and p.y <= y1 then
+				n = n + 1
+				local t = texture(pins, n, pinned, "ARTWORK")
+				icon(t, atlasOf(p.q))
+				t:SetSize(PIN, PIN)
+				t:SetPoint("CENTER", pinned, "TOPLEFT", p.x, -p.y)
+				local c = counts[n]
+				if not c then
+					c = S.Font(pinned, "GameFontHighlightSmall")
+					c:SetShadowColor(0, 0, 0, 1)
+					c:SetShadowOffset(1, -1)
+					counts[n] = c
+				end
+				-- the badge beside the pin's top right corner, clear of the icon
+				c:SetPoint("BOTTOMLEFT", t, "TOPRIGHT", -3, -5)
+				c:SetText(p.n > 1 and p.n or "")
+				c:Show()
+			end
+		end
+	end
+	hideFrom(pins, n)
+	hideFrom(counts, n)
+end
+drawPins = WC.Perf.Wrap("Explore pins", drawPins)
 
 -- a cell's box in the canvas's pixels
 local function cellBox(col, row)
@@ -711,6 +744,8 @@ local function layout()
 	local z = zoom()
 	CW, CH = MW * z, MH * z
 	canvas:SetSize(CW, CH)
+	pinned:SetSize(CW, CH)
+	standsAt = nil
 	local scale = CW / layer.layerWidth
 	for _, pool in ipairs({ tiles, overlays }) do
 		for i = 1, shown[pool] do
@@ -728,8 +763,10 @@ local function pan()
 	local z = zoom()
 	vx, vy = math.max(0, math.min(1 - 1 / z, vx)), math.max(0, math.min(1 - 1 / z, vy))
 	canvas:SetPoint("TOPLEFT", map, "TOPLEFT", -vx * CW, vy * CH)
+	pinned:SetPoint("TOPLEFT", map, "TOPLEFT", -vx * CW, vy * CH)
 	cull()
 	drawFog()
+	drawPins()
 end
 pan = WC.Perf.Wrap("Explore pan", pan)
 
@@ -873,6 +910,7 @@ local function go(mapID, x, y)
 	view, grid = mapID, C.Map(mapID)
 	if grid then C.Walk(view) end
 	things = grid and C.Things(view) or {}
+	standsAt = nil
 	drawArt()
 	local pos = C_Map.GetPlayerMapPosition(view, "player")
 	if not x and pos and not hidden(pos.x) and not hidden(pos.y) then x, y = pos.x, pos.y end
@@ -1019,7 +1057,7 @@ end
 -- let go once its question is answered (a cell's: walked)
 C.OnSeen(function()
 	if view and grid then things = C.Things(view) or {} end
-	dirty = true
+	dirty, standsAt = true, nil
 	if not aimed then return end
 	if not aimed.question then
 		if walked(aimed) then letGo() end
@@ -1118,6 +1156,11 @@ local function buildMap()
 	rim:SetAllPoints(map)
 	rim:SetFrameLevel(map:GetFrameLevel() + 10)
 	S.BarkRim(rim, -3, -3, -3, -3)
+	-- the pins over the rim, following the canvas, never clipped (drawPins)
+	pinned = CreateFrame("Frame", nil, holder)
+	pinned:SetSize(1, 1)
+	pinned:SetPoint("TOPLEFT", map, "TOPLEFT")
+	pinned:SetFrameLevel(rim:GetFrameLevel() + 1)
 end
 
 local function wireMouse()
@@ -1232,6 +1275,7 @@ local function wirePage(p)
 		since = 0
 		if dirty then
 			drawFog()
+			drawPins()
 			drawHeading()
 			if grid and not (chosen and chosen.map == view) then nearest() end
 			drawQuestions()
