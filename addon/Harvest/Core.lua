@@ -60,11 +60,17 @@ function H.Parse(guid)
 end
 
 -- A position the game gave (anything with x and y, 0 to 1 across the map) in
--- thousandths of the map: x, y, or nothing when it gave none or hid either.
+-- thousandths of the map: x, y, or nothing when it gave none or hid either. A place off the
+-- map (not a finite number from 0 to 1, or exactly 0, 0: the game's "none") is no place, and
+-- counted (site.off).
 function H.Point(site, pos)
 	if not pos then return nil end
 	local x, y = H.Read(site .. ".x", pos.x), H.Read(site .. ".y", pos.y)
 	if not x or not y then return nil end
+	if not (x >= 0 and x <= 1 and y >= 0 and y <= 1) or (x == 0 and y == 0) then
+		H.Count(site .. ".off")
+		return nil
+	end
 	return math.floor(x * 1000 + 0.5), math.floor(y * 1000 + 0.5)
 end
 
