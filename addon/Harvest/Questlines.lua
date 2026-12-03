@@ -3,7 +3,8 @@
 -- giver stands on that map. Read as Blizzard's world map reads them
 -- (QuestOfferDataProvider): on a map that shows quests (not a world, continent or
 -- cosmic map), the server is asked for the map's quest lines
--- (C_QuestLine.RequestQuestLinesForMap) when the player's map changes and when the
+-- (C_QuestLine.RequestQuestLinesForMap) when the player's map changes (the zone events and the path's,
+-- H.MapChanged) and when the
 -- game says it needs asking again; C_QuestLine.GetAvailableQuestLines when the game
 -- says they have come (QUESTLINE_UPDATE) and when the quest log changes. Out of a fight.
 --
@@ -45,6 +46,7 @@ local read = H.Calm(function()
 	if H.Changed("questline" .. m, rec) then H.Write(rec) end
 end)
 
+H.MapChanged(ask)
 H.Events({
 	PLAYER_ENTERING_WORLD = ask,
 	ZONE_CHANGED_NEW_AREA = ask,

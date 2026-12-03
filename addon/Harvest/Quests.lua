@@ -29,7 +29,7 @@
 --   and the error's name (UI_ERROR_MESSAGE's type through GetGameMessageInfo, ERR_QUEST_*).
 -- - "questmap": the quests the server marks on a map (C_QuestLog.GetQuestsOnMap: turn-ins and
 --   objectives' areas, M23), each with its place and type, once per change of a map's list in a
---   session, read out of a fight when the player's map changes or the log does.
+--   session, read out of a fight when the player's map changes (H.MapChanged) or the log does.
 -- Neither is read before the game has loaded the quests: no event says the completed set is
 -- loaded (none among the documented ones), and Blizzard reads completion only after
 -- PLAYER_ENTERING_WORLD (its new-player tutorial, at SETTINGS_LOADED) and in QUEST_LOG_UPDATE
@@ -174,6 +174,7 @@ local function questmap()
 	if H.Changed("questmap:" .. map, rec) then H.Write(rec) end
 end
 local calmQuestmap = H.Calm(questmap)
+H.MapChanged(function() if loaded then calmQuestmap() end end)
 
 -- a quest window is open, and which quest it shows (QUEST_DETAIL, QUEST_PROGRESS, QUEST_COMPLETE)
 local window

@@ -3,7 +3,7 @@
 -- node its TaxiNodes ID, its place on that map, its faction (Enum.FlightPathFaction)
 -- and whether this character knows it. Read as Blizzard's world map reads them
 -- (FlightPointDataProvider): C_TaxiMap.GetTaxiNodesForMap on a map that
--- C_TaxiMap.ShouldMapShowTaxiNodes says shows them, at each change of map and on
+-- C_TaxiMap.ShouldMapShowTaxiNodes says shows them, at each change of map (the zone events and the path's, H.MapChanged) and on
 -- TAXI_NODE_STATUS_CHANGED. Out of a fight.
 --
 -- Measurement m17: whether Forever supplies them, "m17.calls" (lists read) against
@@ -33,6 +33,7 @@ local look = H.Calm(function()
 	if H.Changed("taxi" .. m, rec) then H.Write(rec) end
 end)
 
+H.MapChanged(look)
 H.Events({
 	PLAYER_ENTERING_WORLD = look,
 	ZONE_CHANGED_NEW_AREA = look,

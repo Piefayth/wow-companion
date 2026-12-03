@@ -116,6 +116,20 @@ function H.Changed(key, rec)
 	return true
 end
 
+-- fn() each time the player's map changes, as the path records it (Path.lua's at line, written
+-- at every change of map): the zone events can fire before the player's map has changed, so a list
+-- read at them alone was read on the old map and the new one waited (HereBeDragons re-checks for
+-- the same: the Fable audit's 15)
+function H.MapChanged(fn)
+	local last
+	H.On(function(rec)
+		if rec.kind == "at" and rec.map ~= last then
+			last = rec.map
+			fn()
+		end
+	end)
+end
+
 -- how many are in the player's group, 0 alone
 function H.Group() return GetNumGroupMembers() end
 

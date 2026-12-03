@@ -3,7 +3,7 @@
 -- (textureIndex, where the game gives one), the faction it belongs to and the map it
 -- leads into, where given. Read as Blizzard's world map reads them (AreaPOIDataProvider):
 -- C_AreaPoiInfo.GetAreaPOIForMap, then C_AreaPoiInfo.GetAreaPOIInfo of each, at each
--- change of map and on AREA_POIS_UPDATED. Out of a fight.
+-- change of map (the zone events and the path's, H.MapChanged) and on AREA_POIS_UPDATED. Out of a fight.
 --
 -- Measurement m18: whether Forever supplies them, "m18.calls" (lists read) against
 -- "m18.some" (lists holding any).
@@ -30,6 +30,7 @@ local look = H.Calm(function()
 	if H.Changed("poi" .. m, rec) then H.Write(rec) end
 end)
 
+H.MapChanged(look)
 H.Events({
 	PLAYER_ENTERING_WORLD = look,
 	ZONE_CHANGED_NEW_AREA = look,
