@@ -14,6 +14,10 @@ none of this. When the player states a new preference or changes one, write it h
 - **The agent is at full strength** (every tool, no prompts, Opus), by their choice.
 - **Never play for them** (also a product rule): casting, targeting, moving, and the
   step that spends or sends are their press.
+- **Nothing pops up over the game** (2026-12-02): never start or restart a PC program
+  that opens a window or takes focus (Steam restarted, updated and stole focus mid-play)
+  while they play. Change its settings without launching it, or ask first and let
+  them start it when they choose.
 - **Ask before restarting the game, and never launch it for them** (2026-11-27):
   when something must happen while it is closed, a notification on the PC says
   when it is ready and they launch it themselves.
@@ -160,6 +164,9 @@ none of this. When the player states a new preference or changes one, write it h
 - **Auction house trading is Penny Fayth's only, for now** (2026-11-29): the agent-run
   trading of the fund (10 gold to start; docs/proposals/ah-trading.md) is for that character alone;
   no other character trades unless the player says so.
+- **No trade decision while a read is failing** (2026-12-01): when a Look or any read
+  errors or times out, stop and say so plainly; fix or retry it before offering a buy or
+  post. Never skip part of the plan and carry on as if nothing were wrong.
 - **Trades may be timed** (2026-11-29): the agent may ask for a buy or post at a later
   time of day when a pattern favours it, instead of at once. **It calls the player to log
   on Penny when it judges the time about right** (2026-11-30), rather than being at the
@@ -204,6 +211,10 @@ none of this. When the player states a new preference or changes one, write it h
 - Installed addons the agent may use: see the request's `== integrations ==`.
 - **Farm and price planning uses the Horde auction house only** (2026-11-20):
   Booty Bay is for deliberate arbitrage, never a farm's value.
+- **No farms on bleed-immune creatures** (2026-11-30): Pietra fights with bleeds,
+  so elementals (Toxic and Blighted Horrors, the Essence of Water farms) and other
+  bleed-immune creatures are slow for her: leave them out of a farm ranking, or say
+  so beside them. farm.py names each creature's type.
 - **Farms are on top of questing, never instead of it** (2026-11-20): they
   quest anyway, so "go quest" is never a farm answer. Quests count only where
   they overlap a farm (the same mobs, or turn-ins on the farm's route).
@@ -219,6 +230,20 @@ none of this. When the player states a new preference or changes one, write it h
   Sections as vertical strips of whole columns were tried too and looked bad
   (2026-11-27). The cause of both: Blizzard's grid navigation; a fix works
   around the grid, not the look.
+- **L2 wakes at every new snapshot of their own house while the game runs** (2026-12-02):
+  Blizzard's hourly data, through `scan_watch` (src/auctions.rs `wake`), as in-game scans do.
+- **Scans come often now: don't be antsy to trade** (2026-12-02, corrects the same day's
+  note): think as much as is useful at each scan, but a scan is no longer the moment the
+  player stands waiting to buy. Don't call them to Penny just because a scan came in; ask
+  only when the trade is clearly worth it now, else wait for a later scan. They switch to
+  Penny when they're logged in anyway. A trade that is truly urgent may still call them
+  over at once (the player, 12-02).
+- **A misprice is bought at once** (2026-12-02): when a Look shows a deal far under its
+  price (the 31s recipe usually 2g19s), offer the buy press in that same answer, minutes not
+  tens of minutes; record the plan briefly, research afterwards.
+- **Crafting time for the fund** (2026-12-02): Pietra will cook for it; 5-10 minutes here and
+  there, or one big batch of ~10 min a day, is fine. Count crafting time as a cost; lots of
+  it is a problem.
 - **Auctions** (2026-11-19): Medium Leather may be auctioned (unmarked keep).
   Never list duplicates of gear: one copy of a piece up at a time.
 - **Simple Controller releases** (2026-11-26): its own repository,
@@ -226,4 +251,7 @@ none of this. When the player states a new preference or changes one, write it h
   suite's folders here; `RELEASING.md` there says how (a tag per addon, the core
   first). Read its tags and releases before saying anything about a release:
   never assume (the agent once proposed a "first release" at 0.2.5).
-
+
+- **Item tooltips stay lean** (2026-12-02): no "sells better at auction" reason (the prices
+  show it), no count of their characters' copies, no drop/source lines (Polestar's
+  `lookup.tooltip` off). Don't add such lines back.

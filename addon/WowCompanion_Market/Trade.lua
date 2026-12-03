@@ -408,7 +408,9 @@ local function onLookEvent(event, a)
 		for i = 1, C_AuctionHouse.GetNumItemSearchResults(a) do
 			local r = C_AuctionHouse.GetItemSearchResultInfo(a, i)
 			if r and r.buyoutAmount and (r.quantity or 0) > 0 then
-				l.rows[#l.rows + 1] = { each = math.floor(r.buyoutAmount / r.quantity), units = r.quantity,
+				-- one row is a group of like auctions: buyoutAmount is one auction's price and
+				-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
+				l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
 					mine = r.containsOwnerItem or false }
 			end
 		end
