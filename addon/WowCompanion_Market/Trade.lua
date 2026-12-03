@@ -499,7 +499,7 @@ end
 -- The house's warning before a post (AUCTION_HOUSE_POST_WARNING; its text,
 -- CONFIRM_AUCTION_POSTING_TEXT, is the coming maintenance that ends auctions early). The
 -- post then waits on ConfirmPost*, as Blizzard's popup does; unanswered it hung the
--- character's auction house and its logout, twice (Penny's 300 bat wings, 2026-12-02).
+-- character's auction house and its logout, twice (a character's 300 bat wings, 2026-12-02).
 local function onPostWarning()
 	if not post then return end
 	post.warned = true
