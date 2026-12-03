@@ -662,6 +662,16 @@ def fixed():
     return p + lua.problems
 
 
+def impossible():
+    """harvest.py check lists every line no game could write, and only those (M32)."""
+    chunk = "\n".join(["0 session schema=11 time=1", "1 kill 5 3242 0 1411 10 10", "2 kill 5 3242 0 1411 1001 10",
+                       "3 unit plate 1 0 normal 2 1411 0 0", "4 unit plate 2 -1 elite 2 1411 4 5", "5 kill 6 3242 0 1411 3 3",
+                       "6 dialog quest n7 1411 3 3", "6 dialog quest n7 1411 3 3"])
+    got = sorted((line.split(" ")[0], why.split(" (")[0]) for _, line, why in harvest.impossible([chunk]))
+    want = [("2", "a place off its map"), ("2", "kill number 5 used before"), ("3", "a level no creature has"), ("3", "a place off its map")]
+    return [] if got == want else [f"check listed {got}, want {want}"]
+
+
 def anchors(inst):
     """Harvest.Anchors[inst] (addon/Harvest/Anchors.lua) as [(id, x, y, z)]."""
     lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
@@ -767,7 +777,7 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in fixed() + height(random.Random(base)) + unsummon(random.Random(base)):
+    for line in fixed() + impossible() + height(random.Random(base)) + unsummon(random.Random(base)):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")

@@ -28,6 +28,10 @@
                                           its level-ups, and its quest log as last read
     python -I tools/harvest.py reps [character]     each character's reputation standings, and
                                           when each reaction changed
+    python -I tools/harvest.py check      lines no game could have written: a place off its map,
+                                          a kill number used twice, a creature level outside
+                                          1 to 63 (-1, a boss's, allowed);
+                                          each listed, none dropped
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
 chunk kept there. IDs only: the journal holds no names (player/research/data-harvest/plan.md).
@@ -1047,11 +1051,48 @@ def print_recipes(recs, who=None):
                 print("        spell %d%s: %s" % (spell, every, state))
 
 
+def impossible(chunks):
+    """The lines no game could have written (M32), as (chunk number, line, why): a place off
+    its map (outside 0 to 1000, or 0,0, the game's "none"), a kill number used twice in the
+    journal (a chunk doubled; other lines may repeat honestly: a quest window's dialog), a creature
+    level outside 1 to 63 (-1 is a boss's). Read, never dropped: what to do with one is the
+    reader's."""
+    out, kills = [], {}
+    for n, text in enumerate(chunks):
+        schema = 1
+        for line in text.split("\n"):
+            if not line:
+                continue
+            rec = parse_line(line, schema)
+            if rec["kind"] == "session":
+                schema = rec.get("schema") or 1
+            x, y = rec.get("x"), rec.get("y")
+            if isinstance(x, (int, float)) and isinstance(y, (int, float)) and (not (0 <= x <= 1000 and 0 <= y <= 1000) or x == y == 0):
+                out.append((n, line, "a place off its map"))
+            if rec["kind"] == "unit" and isinstance(rec.get("level"), int) and rec["level"] != -1 and not 1 <= rec["level"] <= 63:
+                out.append((n, line, "a level no creature has"))
+            if rec["kind"] == "kill" and rec.get("k") is not None:
+                if rec["k"] in kills:
+                    out.append((n, line, "kill number %s used before (chunk %d)" % (rec["k"], kills[rec["k"]])))
+                kills.setdefault(rec["k"], n)
+    return out
+
+
+def print_check(chunks):
+    found = impossible(chunks)
+    for n, line, why in found:
+        print("chunk %d: %s  (%s)" % (n, line, why))
+    print("%d lines no game could have written" % len(found))
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else "all"
     db, chunks = journal()
     if db is None:
         print("no journal yet: Harvest writes HarvestDB at the first reload or logout after it is installed")
+        return
+    if what == "check":
+        print_check(chunks)
         return
     recs = records(chunks)
     by_character = {"recipes": print_recipes, "quests": print_quests, "reps": print_reps}
