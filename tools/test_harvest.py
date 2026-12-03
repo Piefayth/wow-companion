@@ -464,6 +464,10 @@ def fixed():
         {"kind": "rep", "base": True, "rows": [{"faction": 76, "reaction": 5, "standing": 3100}, {"faction": 530, "reaction": 4, "standing": None}]},
         {"kind": "layer", "map": 1454, "x": 491, "y": 600},
         {"kind": "layer", "map": None, "x": None, "y": None},
+        {"kind": "instance", "type": "pvp", "id": 30, "difficulty": 0},
+        {"kind": "instance", "type": "none", "id": 1, "difficulty": None},
+        {"kind": "group", "size": 40, "raid": True},
+        {"kind": "group", "size": 0, "raid": False},
         {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01},
         {"kind": "at", "map": 1411, "x": 3, "y": 998, "as": "taxi", "z": -40.5, "ze": 0},
         {"kind": "at", "map": 1454, "x": None, "y": None, "as": "ghost", "z": None, "ze": None},
@@ -532,13 +536,14 @@ def fixed():
     got = harvest.standings(harvest.records(chunks))
     if got != {"c1": {76: [(1001, 5, 3100), (1004, 6, 9000)], 530: [(1001, 4, None)]}}:
         p.append(f"standings read {got}")
-    # layer stretches: a new one at a login, reload or Record on, and at each move; never at a chunk
+    # layer stretches: a new one at a login, reload or Record on, at each move, and at each
+    # instance or group change; never at a chunk
     chunks = ["0 session start=login schema=7 time=1000\n1 at 1 2 3 -\n2 layer 1454 1 2\n3 at 1 2 3 -",
               "0 session start=chunk schema=7 time=1900\n1 at 1 2 3 -",
-              "0 session start=reload schema=7 time=2000\n1 at 1 2 3 -"]
+              "0 session start=reload schema=10 time=2000\n1 at 1 2 3 - - -\n2 group 5 0\n3 instance pvp 30 0\n4 at 1 2 3 - - -"]
     got = harvest.layered(harvest.records(chunks))
-    if got != [1, 1, 2, 2, 2, 2, 3, 3]:
-        p.append(f"layer stretches {got}, want [1, 1, 2, 2, 2, 2, 3, 3]")
+    if got != [1, 1, 2, 2, 2, 2, 3, 3, 4, 5, 5]:
+        p.append(f"layer stretches {got}, want [1, 1, 2, 2, 2, 2, 3, 3, 4, 5, 5]")
     # respawns: a kill pairs with the plates first shown after it in its session, each nearer
     # than the last; a dead one, another map's, one before the kill or after a reload do not
     # count, and the creature's own place (m19) is taken over the player's

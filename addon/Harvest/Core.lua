@@ -97,6 +97,19 @@ end
 -- how many are in the player's group, 0 alone
 function H.Group() return GetNumGroupMembers() end
 
+-- The group as a record's fields: size (H.Group) and raid (a raid group, not a party).
+function H.Company()
+	return { size = H.Group(), raid = IsInRaid() }
+end
+
+-- Where the player is, as a record's fields (GetInstanceInfo): type ("none" in the open world,
+-- "party", "raid", "pvp", "arena", "scenario"), id (the instance's map: the continent's in the
+-- open world) and difficulty (its difficulty ID, 0 in the open world).
+function H.Instance()
+	local _, kind, difficulty, _, _, _, _, id = GetInstanceInfo()
+	return { type = H.Read("instance.type", kind), id = H.Read("instance.id", id), difficulty = H.Read("instance.difficulty", difficulty) }
+end
+
 -- fn(skill line, rank, spells, spellbook offset) for each profession
 local function professions(fn, ...)
 	for i = 1, select("#", ...) do

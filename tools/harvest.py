@@ -76,6 +76,8 @@ FIELDS = {
     "level": ["level"],
     "rep": ["base", "rows"],
     "layer": ["map", "x", "y"],
+    "instance": ["type", "id", "difficulty"],
+    "group": ["size", "raid"],
     "vendor": ["npc", "map", "x", "y", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "handin": ["quest", "source", "items", "currencies"],
@@ -107,7 +109,9 @@ ROWS = {
 # of quest (the item objectives open, "quest.objective" each, kept as its text) and added done,
 # level, rep and layer. Schema 8 gave the at line the player's height (z, and its standard
 # error ze, in yards: Height.lua). Schema 9 gave the unit line `attack`: whether the player could
-# attack it (UnitCanAttack). Schema 10 dropped the back line (a GUID never lives again: Model.lua).
+# attack it (UnitCanAttack). Schema 10 dropped the back line (a GUID never lives again: Model.lua),
+# added the instance and group lines (Company.lua: each change of instance, difficulty or group),
+# and the header's instance ("none" in the open world), iid, difficulty and raid.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -127,7 +131,7 @@ BEFORE = {
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack"}
+FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid"}
 TABLES = {"items", "currencies"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
@@ -937,10 +941,12 @@ def standings(recs):
 def layered(recs):
     """Each record's layer stretch, a number per record in order: records with the same number
     were on one layer. A stretch begins at every login, reload or Record turned on (which layer
-    the game put the character on is unknown) and at every layer line (the game moved it)."""
+    the game put the character on is unknown), at every layer line (the game moved it), and at
+    every instance or group line (an instance left or a group joined can put it on another
+    layer; whether SHARD_TRANSFER fires then is unmeasured: Layers.lua)."""
     out, n = [], 0
     for rec in recs:
-        if (rec["kind"] == "session" and rec.get("start") != "chunk") or rec["kind"] == "layer":
+        if (rec["kind"] == "session" and rec.get("start") != "chunk") or rec["kind"] in ("layer", "instance", "group"):
             n += 1
         out.append(n)
     return out

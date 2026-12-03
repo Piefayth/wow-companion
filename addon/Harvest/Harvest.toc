@@ -9,6 +9,7 @@ Model.lua
 Summons.lua
 Anchors.lua
 Journal.lua
+Company.lua
 Quests.lua
 Character.lua
 Layers.lua

@@ -18,7 +18,8 @@ local M = H.Model
 -- leaves out the used filter (Trainers.lua); 6 the offer line (Offers.lua); 7 the log line
 -- in place of quest, the done, level, rep and layer lines, no quest in the header; 8 the at
 -- line's height (z, ze: Height.lua); 9 unit's attack (whether the player could attack it); 10
--- no back line (a GUID never lives again: Model.lua)
+-- no back line (a GUID never lives again: Model.lua); the instance and group lines (Company.lua),
+-- and the header's instance (now "none" in the open world), iid, difficulty and raid
 local SCHEMA = 10
 local CHUNK = 900 -- seconds a chunk stays open
 
@@ -44,7 +45,7 @@ local function session()
 	local version, build = GetBuildInfo()
 	local _, _, race = UnitRace("player")
 	local _, _, class = UnitClass("player")
-	local inside, instance = IsInInstance()
+	local instance, company = H.Instance(), H.Company()
 	local prof = {}
 	H.Professions(function(line, rank) prof[line] = rank end)
 	local rec = {
@@ -53,7 +54,8 @@ local function session()
 		faction = UnitFactionGroup("player"), race = H.Read("session.race", race), class = H.Read("session.class", class),
 		level = UnitLevel("player"), prof = prof, harvest = H.HarvestRank(),
 		xp = C_GameRules.GetForeverExperiencePreset(), mode = C_GameRules.GetCurrentGameModeRecordID(),
-		group = H.Group(), instance = inside and instance or nil,
+		group = company.size, raid = company.raid,
+		instance = instance.type, iid = instance.id, difficulty = instance.difficulty,
 	}
 	for _, name in ipairs(CVARS) do rec[name] = C_CVar.GetCVar(name) end
 	why = "chunk"
