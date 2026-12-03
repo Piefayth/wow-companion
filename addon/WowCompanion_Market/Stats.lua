@@ -10,6 +10,8 @@
 --   Stats.Discoveries(list, tested, q): the entries of list ({ p = }) kept by
 --     Benjamini-Hochberg at false discovery rate q over `tested` tests, most
 --     certain first.
+-- And Stats.Middle(at, total): the lower middle of { [value] = weight } whose
+-- weights sum to total, nil with none.
 local Stats = {}
 WC.Stats = Stats
 
@@ -70,13 +72,36 @@ function Stats.Shift(now, before)
 	return upper((u - n1 * n2 / 2 - 0.5) / math.sqrt(var))
 end
 
+-- Kept: every entry at or under the largest p of rank i (in p's order) with
+-- p <= i / tested * q; ties at it are all kept, as the bound only grows. Only
+-- the p values at or under q are sorted, as plain numbers, and only the entries
+-- kept with a comparison of ours: sorting thousands of entries took most of the
+-- 19 ms the last frame of the Prices tab's work took (2026-12-02).
 function Stats.Discoveries(list, tested, q)
-	table.sort(list, function(a, b) return a.p < b.p end)
-	local keep = 0
-	for i, e in ipairs(list) do
-		if e.p <= i / tested * q then keep = i end
+	local ps = {}
+	for _, e in ipairs(list) do
+		if e.p <= q then ps[#ps + 1] = e.p end
+	end
+	table.sort(ps)
+	local cut
+	for i, p in ipairs(ps) do
+		if p <= i / tested * q then cut = p end
 	end
 	local out = {}
-	for i = 1, keep do out[i] = list[i] end
+	if not cut then return out end
+	for _, e in ipairs(list) do
+		if e.p <= cut then out[#out + 1] = e end
+	end
+	table.sort(out, function(a, b) return a.p < b.p end)
 	return out
+end
+
+function Stats.Middle(at, total)
+	local values, run = {}, 0
+	for v in pairs(at) do values[#values + 1] = v end
+	table.sort(values)
+	for _, v in ipairs(values) do
+		run = run + at[v]
+		if run * 2 >= total then return v end
+	end
 end

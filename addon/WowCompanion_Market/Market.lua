@@ -56,9 +56,15 @@ local reading     -- a scan being read or recorded
 local asked
 hooksecurefunc(C_AuctionHouse, "ReplicateItems", function() asked = true end) -- rules: ok scans asked through it are still answered (archived today)
 
+-- One listing of a scan's items: count, buyout, band (its bonuses passed over).
+-- Every pattern here matches a field as "not a separator": one starting with %d+
+-- is tried again at each digit of a number that fails it, which made reading the
+-- history four times slower and a scan's listings seven (2026-12-02).
+local LISTING = "([^,;]+),([^,;]+),([^,;]+)[^;]*"
+
 local function lowest(raw)
 	local low
-	for count, buyout in (raw or ""):gmatch("(%d+),(%d+),") do
+	for count, buyout in (raw or ""):gmatch(LISTING) do
 		count, buyout = tonumber(count), tonumber(buyout)
 		if count > 0 and buyout > 0 then
 			local each = math.floor(buyout / count)
@@ -73,7 +79,7 @@ local function leftBetween(old, new, bands, gap, mine, cancelled)
 	local safe, now, eligible, stock = {}, {}, 0, 0
 	local skip = {}
 	for buyout, n in pairs(mine and mine.buyouts or {}) do skip[buyout] = n end
-	for count, buyout, band in (old or ""):gmatch("(%d+),(%d+),(%-?%d+)") do
+	for count, buyout, band in (old or ""):gmatch(LISTING) do
 		count, buyout = tonumber(count), tonumber(buyout)
 		if (skip[buyout] or 0) > 0 then
 			skip[buyout] = skip[buyout] - 1
@@ -86,7 +92,7 @@ local function leftBetween(old, new, bands, gap, mine, cancelled)
 			end
 		end
 	end
-	for count, buyout in (new or ""):gmatch("(%d+),(%d+),") do
+	for count, buyout in (new or ""):gmatch(LISTING) do
 		count, buyout = tonumber(count), tonumber(buyout)
 		if count > 0 and buyout > 0 then
 			local each = math.floor(buyout / count)
@@ -111,15 +117,15 @@ local function leftBetween(old, new, bands, gap, mine, cancelled)
 	return left, eligible, stock
 end
 
-local function records(raw, oldest)
+-- An item's records, oldest first.
+local function records(raw)
 	local out = {}
-	for text in (raw or ""):gmatch("[^;]+") do
-		local taken, low, pairsText, eligible, stock, gap = text:match("^(%d+),(%d+),([%d: ]*),?(%d*),?(%d*),?(%d*)$")
-		taken = tonumber(taken)
-		if taken and taken >= oldest then
-			local r = { taken = taken, low = tonumber(low), gone = 0, left = {},
+	for taken, low, pairsText, eligible, stock, gap in (raw or ""):gmatch("([^,;]*),([^,;]*),([^,;]*),?([^,;]*),?([^,;]*),?([^,;]*)") do
+		taken, low = tonumber(taken), tonumber(low)
+		if taken and low then
+			local r = { taken = taken, low = low, gone = 0, left = {}, held = 0, -- held: set by covered
 				eligible = tonumber(eligible) or 0, stock = tonumber(stock) or 0, gap = tonumber(gap) or 0 }
-			for each, units in pairsText:gmatch("(%d+):(%d+)") do
+			for each, units in pairsText:gmatch("([^: ]+):([^: ]+)") do
 				units = tonumber(units)
 				r.left[tonumber(each)] = units
 				r.gone = r.gone + units
@@ -139,12 +145,15 @@ end
 -- An item's records in the window, each with `held`: seconds to the next scan
 -- when that scan found it listed too, else 0. Also the time covered and the
 -- window's first scan.
-local function covered(hist, id)
+local function covered(hist, all)
 	local times = hist.times
 	local newest, at = times[#times], #times
 	while at > 1 and times[at - 1] >= newest - WINDOW do at = at - 1 end
 	local from = times[at]
-	local list, total = records(hist.items[id], from), 0
+	local list, total = {}, 0
+	for _, r in ipairs(all) do
+		if r.taken >= from then list[#list + 1] = r end
+	end
 	for i, r in ipairs(list) do
 		while times[at] < r.taken do at = at + 1 end
 		local nxt = list[i + 1]
@@ -162,7 +171,10 @@ end
 -- WowCompanionMarketDB: Blizzard's data is kept 30 days at most (docs/proposals/
 -- auction-api.md), the game's own scans for good, so the two stay apart and are
 -- only read together, here.
-local merged = {} -- per house, the game's history with Blizzard's records after it
+-- The two are never merged into one table (copying every item's history took
+-- 13 ms in one frame, 2026-12-02): a house's history is a view, its times both's
+-- and an item's records joined when it is read (rawOf).
+local views = {} -- per house: the view read, and the evidence worked out on it
 local function api(h)
 	return WowCompanionMarketAPI and WowCompanionMarketAPI.houses and WowCompanionMarketAPI.houses[h]
 end
@@ -176,27 +188,30 @@ local function after(raw, last)
 end
 local function historyOf(h)
 	local own = WowCompanionMarketDB.history and WowCompanionMarketDB.history[h]
-	local extra = api(h) and api(h).history
-	if not (extra and extra.times and #extra.times > 0) then return own end
+	local a = api(h)
+	local extra = a and a.history and a.history.times and #a.history.times > 0 and a.history or nil
+	if not (own or extra) then return nil end
 	local n = own and #own.times or 0
-	local m = merged[h]
-	if m and m.own == own and m.n == n then return m.hist end
+	local v = views[h]
+	if v and v.own == own and v.n == n then return v end
 	local last = n > 0 and own.times[n] or 0
-	local times, items = {}, {}
+	local times = {}
 	for i = 1, n do times[i] = own.times[i] end
-	for _, t in ipairs(extra.times) do
+	for _, t in ipairs(extra and extra.times or {}) do
 		if t > last then times[#times + 1] = t end
 	end
-	if #times == n then return own end
-	for id, raw in pairs(own and own.items or {}) do items[id] = raw end
-	local whole = extra.times[1] > last -- every record of Blizzard's is newer: no filtering
-	for id, raw in pairs(extra.items) do
-		local add = whole and raw or after(raw, last)
-		if add then items[id] = items[id] and (items[id] .. ";" .. add) or add end
-	end
-	local hist = { times = times, items = items }
-	merged[h] = { own = own, n = n, hist = hist }
-	return hist
+	v = { own = own, n = n, times = times, last = last, mine = own and own.items or {},
+		extra = #times > n and extra.items or nil,
+		whole = extra ~= nil and extra.times[1] > last, -- every record of Blizzard's is newer: no filtering
+		evidence = {} } -- [id] = Evidence's answer, false for none
+	views[h] = v
+	return v
+end
+local function rawOf(v, id)
+	local raw, add = v.mine[id], v.extra and v.extra[id]
+	if add and not v.whole then add = after(add, v.last) end
+	if not add then return raw end
+	return raw and (raw .. ";" .. add) or add
 end
 
 local function record(scan, prev, done)
@@ -249,7 +264,7 @@ local function finish(scan)
 	end
 	record(scan, prev, function()
 		reading = nil
-		merged[scan.house] = nil
+		views[scan.house] = nil
 		WC.Say(("Market: saved %d listings at %s."):format(scan.n, scan.house))
 		WC.Send("MARKET_SCAN", scan)
 	end)
@@ -388,13 +403,46 @@ local function rate(list, from, price)
 	return seconds > 0 and units / seconds or 0
 end
 
+-- What the history says of an item, from all its records (see Evidence below)
+local function evidenceOf(hist, all)
+	local list, days, from = covered(hist, all)
+	-- the time each low held, and the units that left at each price
+	local heldAt, listed, gone, at = {}, false, 0, {}
+	for _, r in ipairs(list) do
+		if r.low > 0 then
+			listed = true
+			heldAt[r.low] = (heldAt[r.low] or 0) + r.held
+		end
+		-- what the window's first scan saw leave, left before the window
+		if r.taken > from then
+			gone = gone + r.gone
+			for each, units in pairs(r.left) do at[each] = (at[each] or 0) + units end
+		end
+	end
+	if not listed then return nil end
+	local normal, sold = WC.Stats.Middle(heldAt, days), WC.Stats.Middle(at, gone)
+	return { days = days / 86400, normal = normal, sold = sold, gone = gone,
+		perDay = rate(list, from) * 86400 }
+end
+
+-- An item's records; each read of them keeps the item's evidence, which holds
+-- until the history changes, so the Prices tab's one read of an item serves its
+-- rows, its chart and Evidence after.
+local function series(hist, id)
+	local all = records(rawOf(hist, id))
+	if hist.evidence[id] == nil then hist.evidence[id] = #all > 0 and evidenceOf(hist, all) or false end
+	return all
+end
+
 -- For readers (the Prices tab, Bags' auction plan, the scan errands), who parse a
--- scan's items themselves: Latest(house) the newest scan of a house, by the names
+-- scan's items themselves (LISTING: one listing's count, buyout and band, for
+-- gmatch): Latest(house) the newest scan of a house, by the names
 -- Home() (the player's faction's) and Neutral() (the goblins'); Open() the
 -- house open now, nil when none; Cut(house) its share of a sale; Where(house)
 -- where the player last opened it, { map, x, y } (0-100), nil before.
 -- MIN_DAYS: the days covered before an item's prices are trusted.
--- Evidence(house, id): what the history says of an item, nil with none:
+-- Evidence(house, id): what the history says of an item, nil with none (one table
+-- an item until the history changes: read it, never write it):
 -- { days (covered), normal (the low it was listed at for the middle of that
 --   time, the lower middle), sold (the unit-weighted median price of what left,
 --   the lower middle; nil if none did), gone (units proven), perDay (units a day,
@@ -405,11 +453,13 @@ end
 --   (units listed at or under it in the newest scan), age (hours since that scan) }.
 -- Series(house, id): every record kept, oldest first, { taken, low, gone, left }.
 -- Times(house): when that house was scanned, oldest first.
+-- Items(house): every item the house has history of, a list.
 -- Scans(house): the scans of it still kept (KEEP), oldest first.
 -- Each reads Blizzard's snapshots with the game's scans (historyOf): Latest(house, own)
--- the game's alone with own; History(house) the history they read, nil with none.
+-- the game's alone with own.
 WC.Market = {
 	MIN_DAYS = 1,
+	LISTING = LISTING,
 	Home = function() return UnitFactionGroup("player") end,
 	Neutral = function() return "Neutral" end,
 	Open = function() return house end,
@@ -423,43 +473,18 @@ WC.Market = {
 		end
 		return best
 	end,
-	-- History(h): the house's history, the game's and Blizzard's after it, nil with none
-	History = function(h) return historyOf(h) end,
 	Evidence = function(h, id)
 		local hist = historyOf(h)
-		if not (hist and hist.items[id]) then return nil end
-		local list, days, from = covered(hist, id)
-		local lows, gone, at = {}, 0, {}
-		for _, r in ipairs(list) do
-			if r.low > 0 then lows[#lows + 1] = r end
-			-- what the window's first scan saw leave, left before the window
-			if r.taken > from then
-				gone = gone + r.gone
-				for each, units in pairs(r.left) do at[each] = (at[each] or 0) + units end
-			end
-		end
-		if #lows == 0 then return nil end
-		table.sort(lows, function(a, b) return a.low < b.low end)
-		local normal, held = nil, 0
-		for _, r in ipairs(lows) do
-			held = held + r.held
-			if held * 2 >= days then normal = r.low break end
-		end
-		local prices, sold, run = {}, nil, 0
-		for each in pairs(at) do prices[#prices + 1] = each end
-		table.sort(prices)
-		for _, each in ipairs(prices) do
-			run = run + at[each]
-			if run * 2 >= gone then sold = each break end
-		end
-		return { days = days / 86400, normal = normal, sold = sold, gone = gone,
-			perDay = rate(list, from) * 86400 }
+		if not hist then return nil end
+		if hist.evidence[id] == nil then series(hist, id) end
+		return hist.evidence[id] or nil
 	end,
 	Demand = function(h, id, price)
 		local hist = historyOf(h)
 		local latest = WC.Market.Latest(h)
-		if not (hist and hist.items[id] and latest) then return nil end
-		local list, days, from = covered(hist, id)
+		local raw = hist and rawOf(hist, id)
+		if not (raw and latest) then return nil end
+		local list, days, from = covered(hist, records(raw))
 		local units, sales = 0, 0
 		for _, r in ipairs(list) do
 			if r.taken > from then
@@ -473,7 +498,7 @@ WC.Market = {
 		local perHour = rate(list, from, price) * 3600
 		if units == 0 or perHour <= 0 then return nil end
 		local ahead = 0
-		for count, buyout in (latest.items[id] or ""):gmatch("(%d+),(%d+),") do
+		for count, buyout in (latest.items[id] or ""):gmatch(LISTING) do
 			count, buyout = tonumber(count), tonumber(buyout)
 			if count > 0 and buyout > 0 and math.floor(buyout / count) <= price then
 				ahead = ahead + count
@@ -495,9 +520,17 @@ WC.Market = {
 		local hist = historyOf(h)
 		return hist and hist.times or {}
 	end,
+	Items = function(h)
+		local hist, out = historyOf(h), {}
+		if not hist then return out end
+		for id in pairs(hist.mine) do out[#out + 1] = id end
+		for id in pairs(hist.extra or {}) do
+			if not hist.mine[id] then out[#out + 1] = id end
+		end
+		return out
+	end,
 	Series = function(h, id)
 		local hist = historyOf(h)
-		return hist and records(hist.items[id], 0) or {}
+		return hist and series(hist, id) or {}
 	end,
 }
-
