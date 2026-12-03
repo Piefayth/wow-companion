@@ -5,8 +5,11 @@
 -- such cast a creature's is "kill", an item's "item" (a container), anything else
 -- "open". Coin is told by the slot's type. A slot the game hid any part of is left
 -- out, and every record of that window says how many were (hid): what it lists is
--- not all the window held; a slot whose own quantity differs from what its sources
--- say they gave is counted (odd): which source gave the difference cannot be told.
+-- not all the window held. A slot's quantity: with one source it is the slot's own (the slot is
+-- that source's alone; a source's own count can read 1 for a stack on Forever, vanThosDB and
+-- WoWDB Profiler both found: the Fable audit's 2); with several, each source's own, and a slot whose
+-- own quantity differs from their sum is counted (odd): which source gave the difference cannot
+-- be told.
 --
 -- A cast's kind is the window's only while nothing says otherwise: the cast failed or was
 -- interrupted (its cast GUID), the player cast again, or the window's sources are not what
@@ -106,8 +109,11 @@ local function read(final)
 		if item or slotType == Enum.LootSlotType.Money then
 			local sources = { GetLootSourceInfo(slot) }
 			local given = 0
+			local own = item and H.Read("loot.quantity", (select(3, GetLootSlotInfo(slot))))
+			local one = #sources == 2 and own
 			for j = 1, #sources, 2 do
 				local guid, q = H.Read("loot.source", sources[j]), H.Read("loot.count", sources[j + 1])
+				if one and guid then q = own end
 				if guid and q then
 					local rec = by[guid]
 					if not rec then
@@ -125,7 +131,6 @@ local function read(final)
 					hid = hid + 1
 				end
 			end
-			local own = item and H.Read("loot.quantity", (select(3, GetLootSlotInfo(slot))))
 			if own and own ~= given then odd = odd + 1 end
 		elseif slotType == nil or slotType == Enum.LootSlotType.Item then
 			hid = hid + 1
