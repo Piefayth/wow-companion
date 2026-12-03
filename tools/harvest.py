@@ -95,6 +95,7 @@ FIELDS = {
     "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
     "gain": ["xp", "rows", "pool", "rested"],
     "drunk": ["degree"],
+    "turnin": ["quest", "xp", "coin"],
     "progress": ["quest", "objective", "have", "need", "map", "x", "y"],
     "refuse": ["quest", "error"],
     "balk": ["source", "error", "need", "map", "x", "y"],
@@ -146,7 +147,8 @@ ROWS = {
 # the player: what its prices are for), gain pool and rested (the rested pool before and after), and
 # kill late (made at the loot: a corpse we looted that no kill of ours named); loot currencies,
 # taken (slots already taken), area (a catch's area IDs) and age (a cast's seconds to its window);
-# unit drunk and the drunk line (the player's drunkenness, 0 to 3: a level read drunk may be wrong).
+# unit drunk and the drunk line (the player's drunkenness, 0 to 3: a level read drunk may be wrong);
+# the turnin line (a quest handed in, its experience and copper).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]

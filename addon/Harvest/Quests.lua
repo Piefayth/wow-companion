@@ -22,6 +22,9 @@
 --   loot: the game ties none to it, and a tick can come before the kill's event (Polestar holds
 --   one 3 s for that), so it is written unpaired; event and exploration objectives' places are
 --   where they completed.
+-- - "turnin": a quest handed in (QUEST_TURNED_IN), with the experience and copper it gave: a
+--   repeatable that never enters the completed set is told from a reward window closed by it
+--   (such quests fire only QUEST_TURNED_IN and QUEST_LOG_UPDATE, Questie found: the Fable audit's 15).
 -- - "refuse": the game refused an accept or turn-in with a quest window open (M21): the quest
 --   and the error's name (UI_ERROR_MESSAGE's type through GetGameMessageInfo, ERR_QUEST_*).
 -- - "questmap": the quests the server marks on a map (C_QuestLog.GetQuestsOnMap: turn-ins and
@@ -241,9 +244,12 @@ H.Events({
 		name = H.Read("refuse.name", name)
 		if name and name:find("^ERR_QUEST") then H.Write({ kind = "refuse", quest = window, error = name }) end
 	end,
-	QUEST_TURNED_IN = function(quest)
+	QUEST_TURNED_IN = function(quest, xp, coin)
 		quest = H.Read("done.turnin", quest)
-		if quest then turned[quest] = true end
+		if quest then
+			turned[quest] = true
+			H.Write({ kind = "turnin", quest = quest, xp = H.Read("turnin.xp", xp), coin = H.Read("turnin.coin", coin) })
+		end
 		C_Timer.After(1, calmDone)
 	end,
 })

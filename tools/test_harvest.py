@@ -483,6 +483,7 @@ def fixed():
         {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "need": 175, "map": 1411, "x": 1, "y": 2},
         {"kind": "gain", "xp": 312, "rows": [], "pool": 4800, "rested": 4488},
         {"kind": "drunk", "degree": 0},
+        {"kind": "turnin", "quest": 91234, "xp": 450, "coin": 3500},
         {"kind": "gain", "xp": None, "rows": [{"faction": 76, "delta": 25}, {"faction": 530, "delta": -10}], "pool": None, "rested": 0},
         {"kind": "progress", "quest": 7, "objective": 2, "have": 3, "need": 8, "map": 1411, "x": 10, "y": 990},
         {"kind": "refuse", "quest": 8, "error": "ERR_QUEST_FAILED_LOW_LEVEL"},
