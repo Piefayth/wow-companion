@@ -26,7 +26,7 @@ local M = H.Model
 -- at's area and art (Path.lua); handin's rewards, choices, coin and xp (Handins.lua); the
 -- gossip, object, balk, gain, progress, refuse, questmap, craft and made lines; the header's region;
 -- 12 (the Fable audit, 2026-12-03) unit's behind; the header's nameplateShowEnemyMinus and
--- nameplateShowOffscreen; vendor's and trainer's reaction; gain's pool and rested; kill's late; loot's
+-- nameplateShowOffscreen; no unit cx, cy, cd (m19: ClosestUnitPosition never answered, 0 of 3,148); vendor's and trainer's reaction; gain's pool and rested; kill's late; loot's
 -- currencies, taken, area and age; unit's drunk and the drunk line; the
 -- turnin line
 local SCHEMA = 12

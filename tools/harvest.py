@@ -76,7 +76,7 @@ FIELDS = {
     "variant": ["window", "source", "item", "suffix", "bonus"],
     "container": ["id", "copper", "items", "mixed", "busy"],
     "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
-    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
+    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
              "pvp", "uclass", "behind", "drunk"],
     "dialog": ["what", "source", "map", "x", "y"],
     "gossip": ["source", "rows"],
@@ -142,7 +142,8 @@ ROWS = {
 # audit's missing records) gave unit near, tap, them, sex, pvp and uclass; loot odd; container
 # busy; at area and art; handin rewards, choices, coin and xp; and added the empty, variant,
 # gossip, object, balk, gain, progress, refuse, questmap, craft and made lines and the header's region.
-# Schema 12 (the Fable audit) gave unit behind (a plate's unit behind the camera) and the header
+# Schema 12 (the Fable audit) dropped unit cx, cy and cd (m19: ClosestUnitPosition never answered,
+# 0 of 3,148), and gave unit behind (a plate's unit behind the camera) and the header
 # nameplateShowEnemyMinus and nameplateShowOffscreen, and vendor and trainer reaction (the NPC's to
 # the player: what its prices are for), gain pool and rested (the rested pool before and after), and
 # kill late (made at the loot: a corpse we looted that no kill of ours named); loot currencies,
@@ -565,9 +566,6 @@ def print_measure(recs):
         print("m%d %s: %d read, %d holding any" % (m, what, total["m%d.calls" % m], total["m%d.some" % m]))
         if m == 17:
             print("      looks at a map said to show none: %d" % total["m17.unshown"])
-    print("m19 ClosestUnitPosition at a sighting out of a fight: %d asked (%d in a fight, not asked), %d gave a place"
-          " (%d hidden), %d placed on the map" % (total["m19.calls"], total["m19.fight"], total["m19.some"],
-                                                  total["m19.x!"], total["m19.placed"]))
     print("m20 GetAllCompletedQuestIDs: of %d quests turned in, %d in the set at the next read, %d flagged by"
           " IsQuestFlaggedCompleted then; reads that answered nothing: %d" % (
               total["m20.turnin"], total["m20.set"], total["m20.flag"], total["done.none"]))
@@ -893,8 +891,7 @@ def respawns(recs):
     {"at", "map", "x", "y", "seen"}. `seen`: the creatures of the same ID seen
     for the first time after the death (a first nameplate, not dead) on the same map in the
     same session, each nearer the death's spot than every one seen before it, as (seconds,
-    x, y, own): own when the place is the creature's (m19's nearest of its ID) rather than the
-    player's when its plate showed. A nameplate is recorded once per creature a session, so a
+    x, y): where the player stood when its plate showed. A nameplate is recorded once per creature a session, so a
     plate after the death is a creature not plated before it; a session is from a login or
     reload, or Record turned on, or quests added to the completed set (each creature is plated
     again), to the next, and cut where the layer stretch changes (layered: a creature on another
@@ -908,19 +905,17 @@ def respawns(recs):
         elif kind == "kill" and rec["at"] is not None:
             kills.append(((session, stretch), rec))
         elif kind == "unit" and rec["via"] == "plate" and rec.get("dead") is not True and rec["at"] is not None:
-            own = rec.get("cx") is not None
-            x, y = (rec["cx"], rec["cy"]) if own else (rec["x"], rec["y"])
-            if x is not None:
-                plates[((session, stretch), rec["npc"], rec["map"])].append((rec["at"], x, y, own))
+            if rec["x"] is not None:
+                plates[((session, stretch), rec["npc"], rec["map"])].append((rec["at"], rec["x"], rec["y"]))
     for session, kill in kills:
         k = {"at": kill["at"], "map": kill["map"], "x": kill["x"], "y": kill["y"], "seen": []}
         if kill["x"] is not None:
             nearest = None
-            for at, x, y, own in plates[(session, kill["npc"], kill["map"])]:
+            for at, x, y in plates[(session, kill["npc"], kill["map"])]:
                 d = math.hypot(x - kill["x"], y - kill["y"])
                 if at > kill["at"] and (nearest is None or d < nearest):
                     nearest = d
-                    k["seen"].append((at - kill["at"], x, y, own))
+                    k["seen"].append((at - kill["at"], x, y))
         out[kill["npc"]].append(k)
     return dict(out)
 
@@ -942,13 +937,11 @@ def print_respawns(recs, only=None):
 
     if found:
         print("each kill: where the player stood, then each creature of its ID first seen after it nearer than the"
-              " last, how long after and how far off (where the player stood when its plate showed, unless"
-              " its own place, m19)")
+              " last, how long after and how far off (where the player stood when its plate showed)")
     for npc, ks in sorted(found.items(), key=lambda e: (-len(e[1]), e[0])):
         print("npc %d: %d kills, %d with a new one seen after" % (npc, len(ks), sum(bool(k["seen"]) for k in ks)))
         for k in ks:
-            seen = "; ".join("%s later %s off%s" % (span(s), off(k, x, y), " (its own place)" if own else "")
-                             for s, x, y, own in k["seen"]) or "none seen after"
+            seen = "; ".join("%s later %s off" % (span(s), off(k, x, y)) for s, x, y in k["seen"]) or "none seen after"
             print("    %s map %s %s: %s" % (time.strftime("%m-%d %H:%M:%S", time.localtime(k["at"])), k["map"], spot(k["x"], k["y"]), seen))
     if not found:
         print("no kill recorded yet" + ("" if only is None else " of %d" % only))

@@ -496,7 +496,7 @@ def fixed():
         {"kind": "variant", "window": "open", "src": "object", "id": 2843, "item": 15211, "suffix": None, "bonus": [6654, 1691]},
         {"kind": "container", "id": 5523, "copper": None, "items": {}, "mixed": None, "busy": True},
         {"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499,
-         "dead": False, "cx": None, "cy": None, "cd": None, "attack": True, "near": 9, "tap": False, "them": 2, "sex": 3, "pvp": False,
+         "dead": False, "attack": True, "near": 9, "tap": False, "them": 2, "sex": 3, "pvp": False,
          "uclass": 1, "behind": True, "drunk": 2},
         {"kind": "vignette", "vignette": 5812, "src": "npc", "id": 14491, "type": 0, "quest": 84210, "map": 1413, "x": 421, "y": -3},
         {"kind": "vignette", "vignette": 6440, "src": "object", "id": 2843, "type": 3, "quest": None, "map": None, "x": None, "y": None},
@@ -553,12 +553,14 @@ def fixed():
     # each chunk is read by its header's schema: a unit line of schema 1 held health, of 2 and
     # 3 nothing past its place, and a can line (a kind no longer written) reads as its kind alone
     unit = {"via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499}
-    whole = dict(unit, dead=False, cx=503, cy=497, cd=12)
-    now = lua.M.Line(lua.table(kind="unit", **whole), 3)
+    whole = {f: dict(unit, dead=False, attack=True).get(f) for f in harvest.FIELDS["unit"]}
+    now = lua.M.Line(lua.table(kind="unit", **{k: v for k, v in whole.items() if v is not None}), 3)
+    four = "0 session schema=4 time=100\n3 unit plate 3242 12 normal 2 1413 501 499 0 503 497 12"
     old = "0 session schema=1 time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1"
     three = "0 session schema=3 time=100\n3 unit plate 3242 12 normal 2 1413 501 499"
     carried = "0 session start=carried time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499"
-    for chunks, want in ((["0 session schema=4 time=100\n" + now], whole), ([three], unit), ([old], dict(unit, health=None)),
+    for chunks, want in ((["0 session schema=%d time=100\n" % harvest.SCHEMA + now], whole),
+                         ([four], dict(unit, dead=False, cx=503, cy=497, cd=12)), ([three], unit), ([old], dict(unit, health=None)),
                          ([carried], dict(unit, health=None))):
         recs = harvest.records(chunks)
         back = {k: v for k, v in recs[1].items() if k not in ("dt", "kind", "at")}
@@ -617,7 +619,7 @@ def fixed():
         p.append(f"layer stretches {got}, want [1, 1, 2, 2, 2, 2, 3, 3, 4, 5, 5]")
     # respawns: a kill pairs with the plates first shown after it in its session, each nearer
     # than the last; a dead one, another map's, one before the kill or after a reload do not
-    # count, and the creature's own place (m19) is taken over the player's
+    # count; a place is where the player stood (m19's cx, an old line's, is not read)
     chunks = ["0 session start=login schema=4 time=1000 character=c1\n"
               "5 unit plate 3242 12 normal 2 1413 500 500 0 - - -\n"
               "10 kill 1 3242 0 1413 500 500\n"
@@ -633,7 +635,7 @@ def fixed():
               "5 unit plate 3242 12 normal 2 1413 500 500 0 - - -"]
     got = harvest.respawns(harvest.records(chunks))
     want = {3242: [{"at": 1010, "map": 1413, "x": 500, "y": 500,
-                    "seen": [(10, 540, 500, False), (40, 505, 500, True), (95, 502, 500, False)]}]}
+                    "seen": [(10, 540, 500), (95, 502, 500)]}]}
     if got != want:
         p.append(f"respawns read {got}, want {want}")
     # quests added plate every creature again: a plate after them is no creature new since the kill

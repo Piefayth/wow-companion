@@ -356,7 +356,7 @@ M.FIELDS = {
 	variant = { "window", "source", "item", "suffix", "bonus" },
 	container = { "id", "copper", "items", "mixed", "busy" },
 	at = { "map", "x", "y", "as", "z", "ze", "area", "art" },
-	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
+	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
 		"pvp", "uclass", "behind", "drunk" },
 	dialog = { "what", "source", "map", "x", "y" },
 	gossip = { "source", "rows" },
