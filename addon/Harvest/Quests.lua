@@ -12,7 +12,13 @@
 --   entering with no log entry and no window is a flag the server set by itself.
 -- - "progress": each tick of an objective (M19): the quest, the objective's number, how many it
 --   has and needs, and where the player stood, at each QUEST_LOG_UPDATE that finds it higher
---   than the last read this session (the first read only notes them). It names no kill or
+--   than the last read this session (the first read only notes them). From a loading screen on
+--   (PLAYER_LEAVING_WORLD or LOADING_SCREEN_ENABLED, whichever comes first) the game answers stale,
+--   lower counts until it has rebuilt its quest data (Questie's QuestLogCache, the Fable audit's
+--   6): a read of a quest then that finds any count lower than the last, or no objectives where
+--   there were some, is not taken, and its counts stay as they were until a read finds none
+--   lower; outside a loading screen a lower count is the game's word (an item sold or used) and
+--   is taken. It names no kill or
 --   loot: the game ties none to it, and a tick can come before the kill's event (Polestar holds
 --   one 3 s for that), so it is written unpaired; event and exploration objectives' places are
 --   where they completed.
@@ -98,7 +104,16 @@ local function done()
 end
 local calmDone = H.Calm(done)
 
-local fulfilled -- quest -> { [objective] = numFulfilled } at the last read this session
+local fulfilled  -- quest -> { [objective] = numFulfilled } at the last read this session
+local recovering = {} -- quest -> true: held at a loading screen, its counts not taken until none reads lower
+local function stale(old, objectives, now)
+	if not old then return false end
+	if #objectives == 0 and next(old) then return true end
+	for index, have in pairs(now) do
+		if old[index] and have < old[index] then return true end
+	end
+	return false
+end
 local function ticks()
 	local first = not fulfilled
 	local now = {}
@@ -107,21 +122,34 @@ local function ticks()
 		local q = C_QuestLog.GetInfo(i)
 		local quest = q and not q.isHeader and H.Read("progress.id", q.questID)
 		if quest then
-			now[quest] = {}
-			for index, o in ipairs(C_QuestLog.GetQuestObjectives(quest) or {}) do
-				local have, need = H.Read("progress.have", o.numFulfilled), H.Read("progress.need", o.numRequired)
-				if have then
-					now[quest][index] = have
-					local was = not first and fulfilled[quest] and fulfilled[quest][index]
+			local objectives, counts, needs = C_QuestLog.GetQuestObjectives(quest) or {}, {}, {}
+			for index, o in ipairs(objectives) do
+				local have = H.Read("progress.have", o.numFulfilled)
+				if have then counts[index], needs[index] = have, H.Read("progress.need", o.numRequired) end
+			end
+			local old = not first and fulfilled[quest]
+			if recovering[quest] and stale(old, objectives, counts) then
+				H.Count("progress.stale")
+				now[quest] = old
+			else
+				recovering[quest] = nil
+				now[quest] = counts
+				for index, have in pairs(counts) do
+					local was = old and old[index]
 					if was and have > was then
 						if not map then map, x, y = H.Place() end
-						H.Write({ kind = "progress", quest = quest, objective = index, have = have, need = need, map = map, x = x, y = y })
+						H.Write({ kind = "progress", quest = quest, objective = index, have = have, need = needs[index], map = map, x = x, y = y })
 					end
 				end
 			end
 		end
 	end
 	fulfilled = now
+end
+-- a loading screen begins: every quest held until its counts recover
+local function loading()
+	recovering = {}
+	for quest in pairs(fulfilled or {}) do recovering[quest] = true end
 end
 
 -- the quests on the player's map, each change of its list
@@ -197,6 +225,8 @@ H.Events({
 		calmQuestmap()
 	end,
 	ZONE_CHANGED_NEW_AREA = function() if loaded then calmQuestmap() end end,
+	PLAYER_LEAVING_WORLD = loading,
+	LOADING_SCREEN_ENABLED = loading,
 	QUEST_DETAIL = shows,
 	QUEST_PROGRESS = shows,
 	QUEST_COMPLETE = shows,
