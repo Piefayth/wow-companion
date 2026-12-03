@@ -13,7 +13,9 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
      Cell gives the cell holding a point
   4. Nearest gives the n unseen cells nearest the player, nearest first, as a search of
      every cell does
-  5. Runs (the fog) covers each unseen cell of a row's columns in view once, and no seen one
+  5. Fog covers each quarter of each unseen cell of a row's columns in view once, and no seen
+     one, each by the kind its three neighbours toward that corner give, only solid and edgeY
+     pieces longer than a quarter, and no two such pieces of a kind touching
   7. Visit calls a seen cell whole (missing nothing) exactly when friendly and enemy nameplates
      showed and reached all of it, else names each lack
   6. Tiles covers every cell with the walking maps' tiles, and Ground puts a cell in ground,
@@ -158,18 +160,38 @@ def main():
               "run %d: nearest %s, all searched %s" % (run, got_near, everyone[:n]))
         for d, c in got_near:
             check(abs(d - math.hypot((c % cols + 0.5) * S - qx, (c // cols + 0.5) * S - qy)) < 1e-6, "run %d: cell %d's distance" % (run, c))
-        # 5: the fog's runs along a row, within the columns in view, cover its unseen cells
-        # there, each once, and no seen one
+        # 5: the fog's pieces along a row's two halves, within the columns in view: each quarter
+        # of each unseen cell there once, of the kind its neighbours toward that corner give, and
+        # no seen one; only solid and edgeY pieces span quarters, and no two of a kind touch
         row = rnd.randrange(rows)
         lo = rnd.randrange(cols)
         hi = rnd.randrange(lo, cols)
         lseen = lua.table_from({c: True for c in seen})
-        fog = []
-        G.Runs(m, lseen, row, lo, hi, lambda a, b: fog.append((int(a), int(b))))
-        covered = [col for a, b in fog for col in range(a, b + 1)]
-        check(covered == [col for col in range(lo, hi + 1) if row * cols + col not in seen],
-              "run %d: row %d's runs in %d..%d %s" % (run, row, lo, hi, fog))
-        check(all(fog[i][1] + 1 < fog[i + 1][0] for i in range(len(fog) - 1)), "run %d: runs %s touch" % (run, fog))
+
+        def walked(col, r):
+            return 0 <= col < cols and 0 <= r < rows and r * cols + col in seen
+        pieces = []
+        G.Fog(m, lseen, row, lo, hi, lambda half, a, b, k, right: pieces.append((int(half), int(a), int(b), k, bool(right))))
+        for half in (0, 1):
+            dy = -1 if half == 0 else 1
+            want = {}
+            for col in range(lo, hi + 1):
+                if walked(col, row):
+                    continue
+                for side in (0, 1):
+                    dx = -1 if side == 0 else 1
+                    s_, v_, d_ = walked(col + dx, row), walked(col, row + dy), walked(col + dx, row + dy)
+                    k = "mitre" if s_ and v_ else "edgeX" if s_ else "edgeY" if v_ else "round" if d_ else "solid"
+                    want[2 * col + side] = (k, side == 1 and k in ("edgeX", "mitre", "round"))
+            drawn, mine = {}, [p for p in pieces if p[0] == half]
+            for _, a, b, k, right in mine:
+                check(a == b or k in ("solid", "edgeY"), "run %d: a %s piece over quarters %d..%d" % (run, k, a, b))
+                for q in range(a, b + 1):
+                    check(q not in drawn, "run %d: quarter %d drawn twice" % (run, q))
+                    drawn[q] = (k, right and k != "solid" and k != "edgeY")
+            check(drawn == want, "run %d: row %d half %d's fog in %d..%d: %s, want %s" % (run, row, half, lo, hi, sorted(drawn.items()), sorted(want.items())))
+            check(all(not (mine[i][2] + 1 == mine[i + 1][1] and mine[i][3] == mine[i + 1][3] and mine[i][3] in ("solid", "edgeY"))
+                      for i in range(len(mine) - 1)), "run %d: fog pieces %s touch" % (run, mine))
         # 7: a seen cell is whole (missing 0) exactly when friendly and enemy plates showed
         # and reached all of it; else missing names each lack; Both keeps what two share
         plates = lua.table_from({"friendly": rnd.random() < 0.5, "enemies": rnd.random() < 0.7,
@@ -836,6 +858,11 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                       not (q.get("open") and q.get("answer")),
                       "run %d: a question says not what it asks, why, or what would answer it or what did: %s" % (run, q))
                 check(not {"done", "complete", "blocks", "finish"} & set(q), "run %d: a question carries a completion: %s" % (run, q))
+                # where it stands: a spawn's question at the database's first point of it in the cell
+                at = [(sp["x"], sp["y"]) for sp in spawns if sp["cell"] == int(c) and sp["id"] == (q.get("npc") or q.get("object"))
+                      and sp["kind"] == ("npc" if q.get("npc") else "object")]
+                check((q.get("x"), q.get("y")) == (at[0] if q["placed"] == "spawn" else (None, None)),
+                      "run %d: %s stands at %s, the database's points %s" % (run, q["key"], (q.get("x"), q.get("y")), at))
         return have
 
     def extra(q):

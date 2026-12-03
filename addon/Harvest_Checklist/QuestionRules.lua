@@ -355,7 +355,9 @@ end
 -- A question: { kind (T.ORDER's), key (the same question in every cell it is listed in has the
 -- same key), npc | object, source ("database": asked because the database places it here;
 -- "harvest": because Harvest saw it here), placed ("spawn", "opened": a window of it opened
--- here, "seen": sighted or killed from here), ask (the question, in words), why (where it comes
+-- here, "seen": sighted or killed from here), x and y (placed "spawn": where the database
+-- places it, yards east and south of the map's top left, its first spawn in the cell), ask (the
+-- question, in words), why (where it comes
 -- from), open (true while no record answers it), how (open: the record that would), answer
 -- and when (answered: what the record said, and the server's time it was written, when known),
 -- have and want (drops: resolved corpses), gather (node: its skill line), visits (offers: the
@@ -637,6 +639,7 @@ function T.Map(f, map, m, spawns, known, who)
 		local info = npcOf(id)
 		local function ask(q)
 			q.npc, q.source, q.placed = id, source, placed
+			if points then q.x, q.y = points[1].x, points[1].y end
 			add(cell, q)
 		end
 		if points then ask(here(id, cell, points)) end
@@ -708,7 +711,7 @@ function T.Map(f, map, m, spawns, known, who)
 			points[#points + 1] = s
 		else
 			objectsHere[s.cell] = objectsHere[s.cell] or {}
-			objectsHere[s.cell][s.id] = true
+			objectsHere[s.cell][s.id] = objectsHere[s.cell][s.id] or s
 		end
 	end
 	for id, cells in pairs(placed) do
@@ -737,9 +740,10 @@ function T.Map(f, map, m, spawns, known, who)
 	local function confirmable(info)
 		return info and (info.treasure or info.loot or info.quest or info.gather)
 	end
-	local function object(cell, id, source, placed, info)
+	-- at: the database's spawn placing it here
+	local function object(cell, id, source, placed, info, at)
 		local line = (info and info.gather) or f.gathered[id]
-		local q = { object = id, source = source, placed = placed, gather = line }
+		local q = { object = id, source = source, placed = placed, gather = line, x = at and at.x, y = at and at.y }
 		if line then
 			q.kind, q.key = "node", "node:" .. id .. ":" .. cell
 			q.ask = ("whether it spawns here (a gathering node, %s)"):format(PROFESSION[line] or "skill line " .. line)
@@ -756,9 +760,9 @@ function T.Map(f, map, m, spawns, known, who)
 		add(cell, q)
 	end
 	for cell, ids in pairs(objectsHere) do
-		for id in pairs(ids) do
+		for id, at in pairs(ids) do
 			local info = objectOf(id)
-			if confirmable(info) then object(cell, id, "database", "spawn", info) end
+			if confirmable(info) then object(cell, id, "database", "spawn", info, at) end
 		end
 	end
 	for id, maps in pairs(f.objects) do

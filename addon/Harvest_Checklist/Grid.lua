@@ -163,18 +163,49 @@ function G.Kind(into, cell)
 	return "none"
 end
 
--- fn(first, last) for each run of cells along row of map m not in set, within its columns
--- from..to, left to right: the fog over the part of the map in view drawn as one piece a run
-function G.Runs(m, set, row, from, to, fn)
-	local base, first = row * m.cols, nil
-	for col = from, to + 1 do
-		local open = col <= to and not set[base + col]
-		if open and not first then
-			first = col
-		elseif not open and first then
-			fn(first, col - 1)
+-- The fog over row of map m's cells not in set, within its columns from..to: it fades out over
+-- the half cell next to a cell in set (its alpha a smoothstep of the distance to the nearest
+-- one, tools/make_fog_art.py), so each fog cell is drawn as four quarters, half a cell a side,
+-- each by which of its three neighbours toward that corner are in set (a cell off the map is
+-- fog): the side one and the one above or below "mitre", the side one "edgeX", the one above or
+-- below "edgeY", only the corner one "round", none "solid". fn(half, first, last, kind, right)
+-- for each piece, left to right: half 0 the row's top half, 1 its bottom; first..last the
+-- quarters along it (column * 2, + 1 for a cell's right half); right whether the walked side
+-- is the right (edgeX, mitre, round). Neighbouring solid quarters are one piece, and so are
+-- neighbouring edgeY ones (the fade runs across the row): the part of the map in view drawn as
+-- few pieces as its edges allow.
+function G.Fog(m, set, row, from, to, fn)
+	local function walked(col, r)
+		return col >= 0 and col < m.cols and r >= 0 and r < m.rows and set[r * m.cols + col] and true or false
+	end
+	for half = 0, 1 do
+		local dy = half == 0 and -1 or 1
+		local first, kind
+		local function flush(q)
+			if first then fn(half, first, q - 1, kind, false) end
 			first = nil
 		end
+		for col = from, to do
+			if walked(col, row) then
+				flush(2 * col)
+			else
+				for side = 0, 1 do
+					local dx = side == 0 and -1 or 1
+					local s, v = walked(col + dx, row), walked(col, row + dy)
+					local k = s and v and "mitre" or s and "edgeX" or v and "edgeY"
+						or walked(col + dx, row + dy) and "round" or "solid"
+					local q = 2 * col + side
+					if k == "solid" or k == "edgeY" then
+						if first and kind ~= k then flush(q) end
+						if not first then first, kind = q, k end
+					else
+						flush(q)
+						fn(half, q, q, k, side == 1)
+					end
+				end
+			end
+		end
+		flush(2 * to + 2)
 	end
 end
 
