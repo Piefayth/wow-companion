@@ -2,18 +2,24 @@
 tools/test_checklist_window.py [worlds] [seed]; needs `pip install lupa`).
 
 A cell and a question are never called complete, done or finished (the player, 2026-12-02: a
-cell has open questions, never "complete"). The rule is about what the player sees, so this
-draws it: the real Style.lua and the whole of Harvest_Checklist (Grid, Records, Sources,
+cell has open questions, never "complete"), and the tab is spare with words (the player,
+2026-12-02: "too many words everywhere"): no "not on this map", no "again", no cut-off text
+(an ellipsis), no count of a zone's questions, and a question's short line under its row at
+most SHORT characters. The rules are about what the player sees, so this draws it: the real Style.lua and the whole of Harvest_Checklist (Grid, Records, Sources,
 Checklist, QuestionRules, Questions, Window) load under Lua 5.1 on a stand-in of the game's
 frames that keeps every text set on them. Each world is a random journal of Harvest's records
 (tools/test_checklist.py's generator: two characters, their quests turned in, logs and levels,
 givers' lists and hand-ins) on one zone, with a random quest database behind a stand-in of
 Polestar's Codex, or none. The tab is shown (its heading, counts and band), then with the
-controller and with the mouse every cell is chosen, every question's line drawn and hovered
-(its why and the lists it read), the menu read (out to the continent and into the child zone,
-each drawn), the zoom mode's legend drawn, and the Record notice shown; the AddOns list's title
-and notes are read from the .toc. No text shown may hold those words, and every kind of question
-must have been drawn across the worlds.
+controller and with the mouse every cell is chosen, its answered row opened, every question's
+row drawn and hovered (its short line, and its tooltip: why it is asked, the lists it read), the
+menu read (out to the continent and into the child zone, each drawn), the zoom mode's prompts
+drawn, and the Record notice shown; the AddOns list's title and notes are read from the .toc. No
+text shown may hold those words, and every kind of question must have been drawn across the
+worlds. The map's pins are drawn: with the whole zone in view, a pin for things with open
+questions whenever there are any, and no two pins nearer than a bucket (Window.lua's BUCKET:
+pins never carpet the map). No frame is made with a parent once the tab is built (WC.ChildFrame).
+
 """
 import os
 import random
@@ -31,10 +37,13 @@ CORE = os.path.join(ROOT, "addon", "WowCompanion")
 ADDON = os.path.join(ROOT, "addon", "Harvest_Checklist")
 FILES = ["Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRules.lua", "Questions.lua", "Window.lua"]
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
+WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
+SHORT = 40  # a row's short line, at most
+BUCKET = 32  # Window.lua's: a pin's side, twice
 MAP, W, H = 7, 380.0, 260.0
 
 GAME = r"""
-SHOWN, FRAMES, TIMERS = {}, {}, {}
+SHOWN, FRAMES, TIMERS, BUILT = {}, {}, {}, false
 local Region = {}
 local function region(parent)
 	local r = setmetatable({ parent = parent, w = 400, h = 300, text = "", shown = true, scripts = {} }, Region)
@@ -60,6 +69,13 @@ local methods = {
 	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
 	SetShown = function(s, v) s.shown = v and true or false end,
 	IsMouseOver = function() return false end,
+	SetAtlas = function(s, name) s.atlas = name end,
+	SetColorTexture = function(s) s.atlas = nil end,
+	SetPoint = function(s, point, rel, _, x, y)
+		if type(rel) == "table" then s.anchor = rel end
+		if point == "CENTER" and type(x) == "number" then s.cx, s.cy = x, y end
+	end,
+	AddLine = function(_, t) if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
 	CreateTexture = function(s) return region(s) end, CreateFontString = function(s) return region(s) end,
 	CreateAnimationGroup = function(s) return region(s) end, CreateAnimation = function(s) return region(s) end,
@@ -79,6 +95,7 @@ local methods = {
 }
 Region.__index = function(_, k) return methods[k] or function() end end
 function CreateFrame(kind, name, parent)
+	assert(not (BUILT and parent), "a frame made with a parent once the tab is built")
 	local f = region(parent)
 	f.kind = kind
 	if name then _G[name] = f end
@@ -96,7 +113,7 @@ NOW = 0
 GetServerTime = function() return NOW end
 debugprofilestop = function() return 0 end
 InCombatLockdown = function() return false end
-GetPhysicalScreenSize = function() return 3840, 2160 end
+GetPhysicalScreenSize = function() return 1920, 1080 end
 GetCursorPosition = function() return 0, 0 end
 GetPlayerFacing = function() return 0 end
 IsShiftKeyDown = function() return false end
@@ -139,7 +156,7 @@ MOUSE = false
 WC = {
 	Mouse = function() return MOUSE end,
 	Has = function() return false end, Use = function() return {} end,
-	HasAtlas = function() end, Module = function() return { On = function() end } end,
+	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	AimCursor = function() end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
@@ -155,6 +172,7 @@ local C = HarvestChecklist
 local page = CreateFrame("Frame")
 SHOWN[#SHOWN + 1] = TAB.name
 TAB.build(page)
+BUILT = true
 local function frames(n)
 	for _ = 1, n do
 		for _, f in ipairs(FRAMES) do
@@ -168,7 +186,22 @@ local function frames(n)
 end
 page.scripts.OnShow(page)
 frames(400)
-local kinds = {}
+local kinds, subs, prompts = {}, {}, {}
+-- the pins on the map: shown textures with an atlas, placed by their middle on their own parent
+local function pins()
+	local out = {}
+	for _, f in ipairs(FRAMES) do
+		local cx = rawget(f, "cx")
+		if f.shown and rawget(f, "atlas") and rawget(f, "anchor") == f.parent and cx then out[#out + 1] = { cx, f.cy } end
+	end
+	return out
+end
+local open = 0
+for _, t in ipairs(C.Things(MAP)) do
+	if t.open > 0 then open = open + 1 end
+end
+PINS = pins()
+OPEN = open
 local function every()
 	page.scripts.OnShow(page)
 	frames(3)
@@ -183,11 +216,16 @@ local function every()
 		for _ = 1, row do page.pad.move(0, 1) end
 		C.CellQuestions(MAP, cell)
 		map.scripts.OnClick(map, "LeftButton")
+		-- the answered row opened, then every row hovered (its short line and tooltip) and clicked
+		for _, f in ipairs(FRAMES) do
+			if rawget(f, "toggle") and f.shown then f.scripts.OnClick(f) end
+		end
 		for _, f in ipairs(FRAMES) do
 			local q = rawget(f, "question")
 			if q and f.shown and f.scripts.OnEnter then
 				kinds[q.kind] = true
 				f.scripts.OnEnter(f)
+				subs[#subs + 1] = f.sub.text
 				f.scripts.OnClick(f)
 				f.scripts.OnLeave(f)
 			end
@@ -197,10 +235,16 @@ local function every()
 		local label = page.pad.squareLabel()
 		if label then SHOWN[#SHOWN + 1] = label end
 	end
-	page.pad.stick()
+	-- the foot's prompts out of the zoom mode and in it (a frame then ends it: the stand-in's
+	-- window never has the controller's focus)
+	for _ = 1, 2 do
+		for _, p in ipairs(page.pad.stickPrompts()) do
+			SHOWN[#SHOWN + 1] = p[2]
+			prompts[p[1]] = true
+		end
+		page.pad.stick()
+	end
 	frames(1)
-	page.pad.stick()
-	SHOWN[#SHOWN + 1] = page.pad.stickLabel
 	-- out to the continent and back in, and into the child zone
 	for _, item in ipairs(page.pad.menu()) do
 		item[2]()
@@ -213,7 +257,7 @@ MOUSE = true
 every()
 HarvestDB.on = false
 frames(2)
-return kinds
+return kinds, subs, prompts
 """
 
 
@@ -282,8 +326,10 @@ def world(seed):
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
-    kinds = lua.execute(DRAW)
-    return list(g.SHOWN.values()), {k for k in kinds.keys()}
+    kinds, subs, prompts = lua.execute(DRAW)
+    pins = [(p[1], p[2]) for p in g.PINS.values()]
+    return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
+            pins, int(g.OPEN))
 
 
 def main():
@@ -297,20 +343,35 @@ def main():
         m = BANNED.search(line)
         if m:
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
+    drawn = 0
     for i in range(worlds):
-        shown, k = world(rnd.randrange(1 << 30))
+        shown, k, subs, prompts, pins, open_things = world(rnd.randrange(1 << 30))
         kinds |= k
         texts += len(shown)
+        drawn += len(pins)
         for text in shown:
-            m = BANNED.search(text)
+            m = BANNED.search(text) or WORDY.search(text)
             if m:
                 problems.append("world %d shows %r: %s" % (i, m.group(0), text))
+        for sub in subs:
+            if len(sub) > SHORT:
+                problems.append("world %d: a row's short line of %d characters: %s" % (i, len(sub), sub))
+        if "PADLSTICKAXIS" not in prompts or "PADRSTICK" not in prompts:
+            problems.append("world %d: the zoom's keys not in the window's foot: %s" % (i, sorted(prompts)))
+        if open_things and not pins:
+            problems.append("world %d: %d things with open questions and no pin" % (i, open_things))
+        for a in range(len(pins)):
+            for b in range(a + 1, len(pins)):
+                if max(abs(pins[a][0] - pins[b][0]), abs(pins[a][1] - pins[b][1])) < BUCKET - 1e-6:
+                    problems.append("world %d: pins at %s and %s overlap a bucket" % (i, pins[a], pins[b]))
+    if not drawn:
+        problems.append("no pin was drawn in %d worlds" % worlds)
     for want in ("offers", "now", "handin", "quest", "ground", "sells", "drops"):
         if want not in kinds:
             problems.append("no %s question was drawn in %d worlds" % (want, worlds))
     for p in problems[:15]:
         print("FAIL", p)
-    print("%d worlds, seed %d: %d texts drawn, %s" % (worlds, seed, texts, "ok" if not problems else "%d problems" % len(problems)))
+    print("%d worlds, seed %d: %d texts and %d pins drawn, %s" % (worlds, seed, texts, drawn, "ok" if not problems else "%d problems" % len(problems)))
     return 1 if problems else 0
 
 

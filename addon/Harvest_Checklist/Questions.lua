@@ -7,23 +7,23 @@
 --       when walked without), and on a cell of stacked levels what stands on the others
 --       (which no record of Harvest's answers yet). In T.Before's order, open first; nil off a
 --       gridded map.
---   C.OpenCells(map) -> { [cell] = n }: the open questions each cell lists, for the map's
---       marks; an unwalked cell's own ground questions left out (its fog says them); nil off
---       a gridded map
---   C.QuestionCounts(map) -> { open, answered (questions: one asked in several cells counted
---       once), walked, total (cells with ground or water), sources (Sources.State(): "ready"
---       when a database's spawns are in them), journal (whether the journal is read: C.Ready()) };
---       nil off a gridded map
+--   C.Things(map) -> { thing, ... }: what the map's questions are about, one a creature or
+--       object in a cell, for the map's pins: { key, cell, npc | object, x, y (where the
+--       database places it, yards east and south of the map's top left; nil when only Harvest
+--       saw it), questions (its, in T.Before's order), open (how many of them are) }, by key;
+--       the ground's own questions are no thing's (the fog says them); nil off a gridded map
+--   C.Counts(map) -> { walked, total (cells with ground or water), sources (Sources.State():
+--       "ready" when a database's spawns are in them) }; nil off a gridded map
 -- A map's lists are made when first asked and again after a change of what Harvest knows
--- (any record changing a fact: T.Add) or of the database; a cell's and the counts are read
--- from them. The first ask starts the journal's read (C.Read) and the database's
+-- (any record changing a fact: T.Add) or of the database; a cell's questions and the things
+-- are read from them. The first ask starts the journal's read (C.Read) and the database's
 -- (Sources.Read).
 local C = HarvestChecklist
 local G, T, S = C.Grid, C.QuestionRules, C.Sources
 
 local facts = T.Facts()
 local version = 0 -- counts every change the lists depend on
-local cache = {}  -- uiMapID -> { version, cells }
+local cache = {}  -- uiMapID -> { version, cells, things (C.Things', once asked) }
 
 -- Harvest's points are thousandths of the map (divided first: 1000 of them is then exactly the
 -- map's edge, never a rounding past it)
@@ -127,51 +127,38 @@ function C.CellQuestions(map, cell)
 	return out
 end
 
-local function open(l)
-	local n = 0
-	for _, q in ipairs(l) do
-		if q.open then n = n + 1 end
-	end
-	return n
-end
-
-function C.OpenCells(map)
+function C.Things(map)
 	local cells = lists(map)
 	if not cells then return nil end
-	local out = {}
+	local c = cache[map]
+	if c.things then return c.things end
+	local out, by = {}, {}
 	for cell, l in pairs(cells) do
-		local n = open(l)
-		if n > 0 then out[cell] = n end
-	end
-	local off = C.Off(map)
-	for cell in pairs(C.Seen(map)) do
-		if not off[cell] then
-			local n = open(ground(map, cell))
-			if n > 0 then out[cell] = (out[cell] or 0) + n end
+		for _, q in ipairs(l) do
+			local key = (q.npc and "npc:" .. q.npc or "object:" .. q.object) .. ":" .. cell
+			local t = by[key]
+			if not t then
+				t = { key = key, cell = cell, npc = q.npc, object = q.object, questions = {}, open = 0 }
+				by[key], out[#out + 1] = t, t
+			end
+			if q.x and not t.x then t.x, t.y = q.x, q.y end
+			t.questions[#t.questions + 1] = q
+			if q.open then t.open = t.open + 1 end
 		end
 	end
+	table.sort(out, function(a, b) return a.key < b.key end)
+	c.things = out
 	return out
 end
 
-function C.QuestionCounts(map)
-	local cells = lists(map)
-	if not cells then return nil end
+function C.Counts(map)
 	local m = C.Map(map)
+	if not m then return nil end
 	local off = C.Off(map)
-	local total, walked, whole, levels = m.cols * m.rows, 0, 0, 0
+	local total, walked = m.cols * m.rows, 0
 	for _ in pairs(off) do total = total - 1 end
 	for cell in pairs(C.Seen(map)) do
 		if not off[cell] then walked = walked + 1 end
 	end
-	for _ in pairs(C.Whole(map)) do whole = whole + 1 end
-	for _ in pairs(C.Levels(map)) do levels = levels + 1 end
-	local asked = {} -- key -> open
-	for _, l in pairs(cells) do
-		for _, q in ipairs(l) do asked[q.key] = q.open == true end
-	end
-	local open, answered = total - whole + levels, whole
-	for _, o in pairs(asked) do
-		if o then open = open + 1 else answered = answered + 1 end
-	end
-	return { open = open, answered = answered, walked = walked, total = total, sources = S.State(), journal = C.Ready() }
+	return { walked = walked, total = total, sources = S.State() }
 end
