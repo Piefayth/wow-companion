@@ -95,7 +95,7 @@ local function read(final)
 		cast, castGUID = nil, nil
 		return true
 	end
-	local spell = cast
+	local spell, castGUID0 = cast, castGUID
 	cast, castGUID = nil, nil
 	windowItem = false
 	local by, recs, hid, odd, variants = {}, {}, 0, 0, {}
@@ -159,6 +159,7 @@ local function read(final)
 		rec.group, rec.map, rec.x, rec.y = group, map, x, y
 		rec.rank = HARVESTED[rec.window] and H.HarvestRank() or nil
 		rec.facing = fishing and facing or nil
+		rec.cast = spell and castGUID0 or nil
 		rec.hid = hid > 0 and hid or nil
 		if rec.src == "item" then
 			windowItem = true
@@ -167,7 +168,7 @@ local function read(final)
 			H.Tap(rec.guid)
 		end
 	end
-	M.Window(H.model, GetServerTime(), group, recs)
+	for _ = 1, M.Window(H.model, GetServerTime(), group, recs) do H.Count("loot.again") end
 	for _, v in ipairs(variants) do
 		local src, id = H.Parse(v.guid)
 		H.Write({ kind = "variant", window = by[v.guid].window, src = src, id = id, item = v.item, suffix = v.suffix, bonus = v.bonus })

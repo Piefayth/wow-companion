@@ -10,7 +10,7 @@ local M = Harvest.Model
 local SOURCE = { n = "npc", o = "object", i = "item" }
 -- written as "1" and "0" (Model.lua's word of true and false)
 local FLAGS = { tap = true, mixed = true, filtered = true, usable = true, known = true, dead = true, base = true, attack = true,
-	raid = true, won = true, busy = true, pvp = true }
+	raid = true, won = true, busy = true, pvp = true, behind = true, late = true }
 -- lists Harvest writes as text ("id,id", "1+2"), one ID alone included
 local TEXT = { add = true, drop = true, objectives = true, creatures = true, area = true, bonus = true }
 

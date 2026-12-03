@@ -8,7 +8,10 @@
 -- creature's nameplate may be gone as the kill arrives), its creature ID decides only where it
 -- can: one no player's spell can summon (Summons.lua, from the client's tables) is the
 -- world's; one a player's spell can summon may be either (Earthbind Totem is cast by NPCs as
--- well), so it is counted (kill.notoken), never guessed at.
+-- well), so it is counted (kill.notoken), never guessed at. A GUID already killed in its life
+-- (Model.lua: one GUID, one life) is counted (kill.again), not written: a count above none says the
+-- rule broke (Blackthornes says a respawn may reuse a GUID since 1.60.1; our measurement, none).
+-- A kill not ours whose corpse we loot is Model.lua's (late).
 local H = Harvest
 local M = H.Model
 
@@ -42,7 +45,7 @@ H.Events({
 		end
 		local map, x, y = H.Place()
 		local k = M.Kill(H.model, target, GetServerTime(), { npc = npc, group = H.Group(), map = map, x = x, y = y })
-		if not k then return end
+		if not k then return H.Count("kill.again") end
 		H.Tap(target)
 		C_Timer.After(4, function()
 			if InCombatLockdown() then return end

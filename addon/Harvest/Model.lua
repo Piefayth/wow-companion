@@ -21,7 +21,15 @@
 -- tagged says lootable again: the last line of a k is its result.
 --
 -- A loot window's source is recorded once per life and kind of window; a stack of
--- containers shares one GUID, so an opening is told by how many are left.
+-- containers shares one GUID, so an opening is told by how many are left, and a gathering's
+-- strikes of one node by their casts (each its own successful cast, its cast GUID: a vein gives
+-- several). A window again of the same is counted, not recorded (M.Window returns how many).
+--
+-- A kill is ours when PARTY_KILL names the player or the pet as its killer (M.Kill). A corpse
+-- whose loot window opens for us (a creature's, no cast: "kill") that no kill of ours names was
+-- killed by someone else whose kill gives us its loot (a group's member, a blow not ours): it is a
+-- kill too, made at the loot (late), as DropTables makes it (the Fable audit's 12), its time the
+-- loot's.
 local M = {}
 Harvest.Model = M
 
@@ -109,13 +117,15 @@ function M.Expire(m, now)
 end
 
 -- A loot window read: one rec per source, each with window (its kind), src ("npc",
--- "object", "item", nil when its GUID names none of them), id, what it gave, and two
--- fields that stay here: guid, and left (how many of a container are left).
+-- "object", "item", nil when its GUID names none of them), id, what it gave, its place, and
+-- three fields that stay here: guid, left (how many of a container are left) and cast (the cast
+-- GUID of the gathering that opened it). Returns how many sources were windows again of the same.
 function M.Window(m, now, group, recs)
 	m.payee = nil -- the coin that follows is this window's
+	local again = 0
 	for _, rec in ipairs(recs) do
-		local guid, left = rec.guid, rec.left
-		rec.guid, rec.left = nil, nil
+		local guid, left, cast = rec.guid, rec.left, rec.cast
+		rec.guid, rec.left, rec.cast = nil, nil, nil
 		rec.kind = "loot"
 		if rec.window == "fish" or not rec.src then
 			-- a bobber is one cast's; a source with no name cannot be told from the next
@@ -127,9 +137,17 @@ function M.Window(m, now, group, recs)
 				m.store.lives[guid] = l
 			end
 			l.w = l.w or {}
-			local key = rec.src == "item" and "open" .. left or rec.window
-			if not l.w[key] then
+			local key = rec.src == "item" and "open" .. left or rec.src == "object" and cast and rec.window .. cast or rec.window
+			if l.w[key] then
+				again = again + 1
+			else
 				l.w[key] = true
+				if rec.src == "npc" and rec.window == "kill" and not l.k then
+					local store = m.store
+					store.k = store.k + 1
+					l.k, l.npc, l.solo = store.k, rec.id, group == 0
+					m.emit({ kind = "kill", k = l.k, npc = rec.id, group = group, map = rec.map, x = rec.x, y = rec.y, late = true })
+				end
 				if rec.src == "npc" and l.k then
 					rec.k = l.k
 					if rec.window == "kill" then
@@ -142,6 +160,7 @@ function M.Window(m, now, group, recs)
 			end
 		end
 	end
+	return again
 end
 
 -- Containers opened with no loot window to read (2026-11-26, measured on Coin
@@ -329,7 +348,7 @@ end
 -- A change to them is a new schema (Journal.lua's SCHEMA, in every session header), and
 -- harvest.py keeps the older schemas' fields, since the PC keeps every chunk.
 M.FIELDS = {
-	kill = { "k", "npc", "group", "map", "x", "y" },
+	kill = { "k", "npc", "group", "map", "x", "y", "late" },
 	corpse = { "k", "npc", "result", "by", "tap" },
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd" },
 	empty = { "window", "map", "x", "y", "rank" },
@@ -409,6 +428,7 @@ local CHANGED12 = {
 	vendor = { "npc", "map", "x", "y", "hid", "rows" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
 	gain = { "xp", "rows" },
+	kill = { "k", "npc", "group", "map", "x", "y" },
 }
 for schema = 1, 11 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}

@@ -96,6 +96,7 @@ class World(Lua):
         self.first = {}      # GUID of a node or container -> when the model first heard of it
         self.expect = []     # loot records owed, as (life number or None, window, source id)
         self.lives = 0
+        self.late = set()    # kills made at the loot
         super().__init__()
 
     def note(self, rec):
@@ -151,21 +152,32 @@ class World(Lua):
                 if life and life.get("dead") and not self.gone(life) and (ours is None or ("k" in life) == ours)]
 
     def window(self, sources):
-        """sources: (life or None, guid, src, id, window, key, left)"""
-        recs = []
-        for life, guid, src, ident, window, key, left in sources:
+        """sources: (life or None, guid, src, id, window, key, left[, cast GUID])"""
+        recs, again = [], 0
+        for life, guid, src, ident, window, key, left, *cast in sources:
+            cast = cast[0] if cast else None
             once = (life["n"] if life else guid, key)
             if not life and window != "fish":
                 # a GUID is remembered KEEP seconds from its first record, then it is a new one
                 if self.now - self.first.setdefault(guid, self.now) >= KEEP:
                     self.first[guid] = self.now
                     self.sent = {e for e in self.sent if e[0] != guid}
+            if window != "fish" and once in self.sent:
+                again += 1
             if window == "fish" or once not in self.sent:
+                if life and window == "kill" and "k" not in life:
+                    # a corpse looted that no kill of ours named: a kill made at the loot (late)
+                    life["k"] = len(self.kills) + 1
+                    self.kills[life["k"]] = life
+                    self.late.add(life["k"])
                 self.expect.append((life and life.get("k"), window, ident))
             self.sent.add(once)
             recs.append(self.table(guid=guid, src=src, id=ident, left=left, window=window, group=self.group, map=1413, x=501, y=499,
-                                   copper=self.rng.randrange(50), items={2589: self.rng.randint(1, 3)} if self.rng.random() < 0.6 else {}))
-        self.M.Window(self.m, self.now, self.group, self.lua.table_from(recs))
+                                   cast=cast, copper=self.rng.randrange(50),
+                                   items={2589: self.rng.randint(1, 3)} if self.rng.random() < 0.6 else {}))
+        told = self.M.Window(self.m, self.now, self.group, self.lua.table_from(recs))
+        if told != again:
+            self.problems.append(f"4 a window of {len(recs)} sources said {told} again, owed {again}")
 
     def open(self):
         with_loot = [life for life in self.dead() if (life["loot"] or "k" not in life)]
@@ -202,8 +214,11 @@ class World(Lua):
         self.window([(life, guid, "npc", life["npc"], "pick", "pick", None)])
 
     def node(self):
+        # a vein gives several strikes, each its own cast; a window opened again is the same cast's
         guid = f"GameObject-0-1-2-3-1731-{self.rng.randrange(4):06X}"
-        self.window([(None, guid, "object", 1731, "mine", "mine", None)])
+        self.casts = getattr(self, "casts", 0) + (self.rng.random() < 0.7)
+        cast = f"Cast-3-1-2-3-2575-{self.casts:010X}"
+        self.window([(None, guid, "object", 1731, "mine", "mine" + cast, None, cast)])
 
     def container(self):
         self.stack = getattr(self, "stack", 40) - 1
@@ -240,6 +255,9 @@ class World(Lua):
         ks = [r["k"] for r in self.out if r["kind"] == "kill"]
         if ks != list(range(1, len(ks) + 1)) or len(ks) != len(self.kills):
             p.append(f"1 kills numbered {ks} for {len(self.kills)} kills")
+        late = {r["k"] for r in self.out if r["kind"] == "kill" and r.get("late")}
+        if late != self.late:
+            p.append(f"1 kills made at the loot {sorted(late)}, owed {sorted(self.late)}")
         said = {}
         for r in self.out:
             if r["kind"] != "corpse":
