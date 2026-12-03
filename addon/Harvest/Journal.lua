@@ -27,7 +27,7 @@ local M = H.Model
 -- gossip, object, balk, gain, progress, refuse, questmap, craft and made lines; the header's region;
 -- 12 (the Fable audit, 2026-12-03) unit's behind; the header's nameplateShowEnemyMinus and
 -- nameplateShowOffscreen; vendor's and trainer's reaction; gain's pool and rested; kill's late; loot's
--- currencies, taken, area and age
+-- currencies, taken, area and age; unit's drunk and the drunk line
 local SCHEMA = 12
 local CHUNK = 900 -- seconds a chunk stays open
 

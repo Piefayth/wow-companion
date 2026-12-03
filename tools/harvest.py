@@ -77,7 +77,7 @@ FIELDS = {
     "container": ["id", "copper", "items", "mixed", "busy"],
     "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
-             "pvp", "uclass", "behind"],
+             "pvp", "uclass", "behind", "drunk"],
     "dialog": ["what", "source", "map", "x", "y"],
     "gossip": ["source", "rows"],
     "object": ["source", "map", "x", "y"],
@@ -94,6 +94,7 @@ FIELDS = {
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction"],
     "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
     "gain": ["xp", "rows", "pool", "rested"],
+    "drunk": ["state"],
     "progress": ["quest", "objective", "have", "need", "map", "x", "y"],
     "refuse": ["quest", "error"],
     "balk": ["source", "error", "need", "map", "x", "y"],
@@ -144,7 +145,8 @@ ROWS = {
 # nameplateShowEnemyMinus and nameplateShowOffscreen, and vendor and trainer reaction (the NPC's to
 # the player: what its prices are for), gain pool and rested (the rested pool before and after), and
 # kill late (made at the loot: a corpse we looted that no kill of ours named); loot currencies,
-# taken (slots already taken), area (a catch's area IDs) and age (a cast's seconds to its window).
+# taken (slots already taken), area (a catch's area IDs) and age (a cast's seconds to its window);
+# unit drunk and the drunk line (the player's drunkenness, 0 to 3: a level read drunk may be wrong).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -1134,7 +1136,8 @@ def impossible(chunks):
             x, y = rec.get("x"), rec.get("y")
             if isinstance(x, (int, float)) and isinstance(y, (int, float)) and (not (0 <= x <= 1000 and 0 <= y <= 1000) or x == y == 0):
                 out.append((n, line, "a place off its map"))
-            if rec["kind"] == "unit" and isinstance(rec.get("level"), int) and rec["level"] != -1 and not 1 <= rec["level"] <= 63:
+            level = rec.get("level") if rec["kind"] == "unit" and not rec.get("drunk") else None
+            if isinstance(level, int) and level != -1 and not 1 <= level <= 63:
                 out.append((n, line, "a level no creature has"))
             if rec["kind"] == "kill" and rec.get("k") is not None:
                 if rec["k"] in kills:

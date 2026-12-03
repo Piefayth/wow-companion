@@ -18,6 +18,12 @@
 --   its end). A gain names no kill or hand-in: the game ties none to it (the chat line that
 --   would names the creature in text, and can come before the kill's event: Polestar holds a
 --   tick 3 s for that), so it is written unpaired.
+-- - "drunk": the character's drunkenness at each change the game tells it (the system message's
+--   DRUNK_MESSAGE_SELF1-4 or DRUNK_MESSAGE_ITEM_SELF2-4, matched against the client's own strings,
+--   nothing of the text kept): 0 sober, 1 tipsy, 2 drunk, 3 completely smashed. UnitLevel can
+--   read a creature's level wrong while drunk (Wowhead Looter's guard; unmeasured on Forever: the
+--   Fable audit's 13), so Units.lua writes H.drunk with each sighting; nil until the game has told
+--   one this UI session (none is said at login).
 local H = Harvest
 local M = H.Model
 
@@ -100,7 +106,31 @@ local function experience()
 	if gain and gain > 0 then H.Write({ kind = "gain", xp = gain, pool = was, rested = rested }) end
 end
 
+-- the game's drunk messages as patterns, by the state each tells
+local DRUNK = {}
+local function said(state, text)
+	if type(text) ~= "string" then return end
+	local pattern = "^" .. text:gsub("[%%%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%%%s", ".+") .. "$"
+	DRUNK[#DRUNK + 1] = { pattern = pattern, state = state }
+end
+for i = 1, 4 do said(i - 1, _G["DRUNK_MESSAGE_SELF" .. i]) end
+for i = 2, 4 do said(i - 1, _G["DRUNK_MESSAGE_ITEM_SELF" .. i]) end
+local function drunk(text)
+	text = H.Read("drunk.text", text)
+	if type(text) ~= "string" then return end
+	for _, d in ipairs(DRUNK) do
+		if text:find(d.pattern) then
+			if H.drunk ~= d.state then
+				H.drunk = d.state
+				H.Write({ kind = "drunk", state = d.state })
+			end
+			return
+		end
+	end
+end
+
 H.Events({
+	CHAT_MSG_SYSTEM = drunk,
 	PLAYER_LOGIN = experience,
 	PLAYER_XP_UPDATE = experience,
 	UPDATE_FACTION = calm,

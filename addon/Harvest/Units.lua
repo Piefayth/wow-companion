@@ -4,7 +4,8 @@
 -- whether another player had tagged it (tap), its unit class, sex and PvP flag (uclass, sex, pvp:
 -- hidden where the game keeps a unit's identity secret), which of the game's interaction distances it
 -- was within out of a fight (near, CheckInteractDistance's indexes 1 to 4 as bits 1, 2, 4, 8; none in
--- one, where the game refuses the call), for a nameplate's sighting whether the unit stood behind the
+-- one, where the game refuses the call), the player's drunkenness then (drunk: Character.lua's, nil
+-- when the game has not told it; a level read drunk may be wrong), for a nameplate's sighting whether the unit stood behind the
 -- camera as its plate came (behind: C_NamePlateManager.IsNamePlateUnitBehindCamera; whether a unit
 -- off the screen gets a plate at all, the Fable audit's 4), and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
@@ -89,7 +90,8 @@ local function sighted(unit, via, guid)
 		tap = H.Read("unit.tap", UnitIsTapDenied(unit)), them = H.Read("unit.them", UnitReaction("player", unit)),
 		sex = H.Read("unit.sex", UnitSex(unit)), pvp = H.Read("unit.pvp", UnitIsPVP(unit)),
 		uclass = H.Read("unit.uclass", (select(2, UnitClassBase(unit)))),
-		behind = via == "plate" and H.Read("unit.behind", C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)) or nil })
+		behind = via == "plate" and H.Read("unit.behind", C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)) or nil,
+		drunk = H.drunk })
 end
 
 local function token(unit, via)
