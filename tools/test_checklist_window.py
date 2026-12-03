@@ -11,7 +11,7 @@ frames that keeps every text set on them. Each world is a random journal of Harv
 (tools/test_checklist.py's generator: two characters, their quests turned in, logs and levels,
 givers' lists and hand-ins) on one zone, with a random quest database behind a stand-in of
 Polestar's Codex, or none. The tab is shown (its heading, counts and band), then with the
-controller and with the mouse every cell is chosen, its answered row opened, every question's
+controller and with the mouse the cursor is put on every cell, its answered row opened, every question's
 row drawn and hovered (its short line, and its tooltip: why it is asked, the lists it read), the
 menu read (out to the continent and into the child zone, each drawn), the zoom mode's prompts
 drawn, and the Record notice shown; the AddOns list's title and notes are read from the .toc. No
@@ -26,11 +26,14 @@ pins over the part two views share the same in both (a pan moves none). No frame
 built (WC.ChildFrame).
 With the controller the page is one stop for Blizzard's cursor (the map: no other button of the
 page is one, the band being ignored by it) and walks its own cursor, through the keys the page
-holds while Blizzard's is on the map (d-pad, cross, circle; none with it elsewhere, a tab): cross
-on a cell chooses it and lights its first row; down lights every row in turn and stops at the
-last, cross on the answered row opens them and they are reached too, cross on a question aims;
-up from the first row stays on it; circle from the list is the map, and on the map circle is the
-window's own (closing it); the foot names what cross and circle do. A redraw with fewer rows keeps
+holds while Blizzard's is on the map (d-pad, cross, circle; none with it elsewhere, a tab): the
+band is always the cursor's cell (the d-pad moving the cursor moves the band, the player,
+2026-12-03); cross on a cell goes into its list, lighting its first row, the cell unchanged, and
+on a cell with no rows does nothing and is not named; down lights every row in turn and stops at
+the last, cross on the answered row opens them and they are reached too, cross on a question aims;
+up from the first row stays on it; circle from the list is the map, the cursor on the same cell,
+and on the map circle is the window's own (closing it); the foot names what cross and circle do.
+A redraw with fewer rows keeps
 the lit row on one shown. Blizzard's cursor never leaves the map in all of it (it went to the
 tabs, where cross changed the tab, 2026-12-02). A creature Harvest saw that the database lacks
 is marked new, and only it; square aims at a cell exactly while its ground is not walked. Then 400 random presses (d-pad, cross, circle, triangle and its
@@ -342,6 +345,24 @@ local function litRow()
 	end
 	return at, n
 end
+-- whether the band shows cell's list: its open questions, every one (the map MAP)
+local function bandIs(cell)
+	local want, got = {}, {}
+	for _, q in ipairs(C.CellQuestions(MAP, cell) or {}) do
+		if q.open then want[#want + 1] = q.key end
+	end
+	for _, f in ipairs(rowsShown()) do
+		local q = rawget(f, "question")
+		if q and q.open then got[#got + 1] = q.key end
+	end
+	table.sort(want)
+	table.sort(got)
+	return table.concat(want, ",") == table.concat(got, ",")
+end
+-- on the map: no row lit, circle the window's, cross named exactly while the cell has rows
+local function onMap()
+	return not litRow() and not page.pad.circle and (says("PAD1", "List") or false) == (#rowsShown() > 0)
+end
 local function ignored(f)
 	while f do
 		if rawget(f, "ignored") then return true end
@@ -366,11 +387,13 @@ function walk(cell, map, visit)
 		local f, n = litRow()
 		if n > 1 or f ~= want then problem("cell %d: %s: lit %s of %d", cell, what, tostring(f and f.top), n) end
 	end
-	if page.pad.circle or not says("PAD1", "Choose") then problem("cell %d: on the map circle is not the window's, or cross not Choose", cell) end
+	if not onMap() then problem("cell %d: on the map circle is not the window's, or cross named %s with %d rows", cell, tostring(says("PAD1", "List")), #rowsShown()) end
+	if not bandIs(cell) then problem("cell %d: the d-pad onto it left the band on another cell", cell) end
 	page.pad.cross()
 	local shown = rowsShown()
 	if #shown == 0 then return lit(nil, "no rows") end
 	lit(shown[1], "cross on the cell")
+	if not bandIs(cell) then problem("cell %d: cross into the list changed the cell", cell) end
 	local seen, opened = {}, false
 	for _ = 1, 200 do
 		local f = litRow()
@@ -404,11 +427,13 @@ function walk(cell, map, visit)
 	for _ = 1, 200 do page.pad.move(0, -1) end
 	lit(rowsShown()[1], "up from the first row")
 	page.pad.circle()
-	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: circle from the top row is not the map", cell) end
+	if not onMap() then problem("cell %d: circle from the top row is not the map", cell) end
+	if not bandIs(cell) then problem("cell %d: circle back to the map changed the cell", cell) end
 	page.pad.cross()
 	lit(rowsShown()[1], "cross again")
 	page.pad.circle()
-	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: circle from the list is not the map", cell) end
+	if not onMap() then problem("cell %d: circle from the list is not the map", cell) end
+	if not bandIs(cell) then problem("cell %d: circle back to the map changed the cell", cell) end
 	if CURSOR ~= map then problem("cell %d: Blizzard's cursor left the map", cell) end
 end
 local function every()
@@ -421,7 +446,7 @@ local function every()
 		local col, row = cell % m.cols, math.floor(cell / m.cols)
 		local map = page.pad.first()
 		SELECT(map)
-		-- the cursor walked onto the cell from the map's corner, then chosen (cross)
+		-- the cursor walked onto the cell from the map's corner (with the mouse, clicked too)
 		for _ = 1, 3 do page.pad.move(-m.cols, -m.rows) end
 		for _ = 1, col do page.pad.move(1, 0) end
 		for _ = 1, row do page.pad.move(0, 1) end
@@ -503,7 +528,8 @@ local function legal(i, press)
 		for _, p in ipairs(page.pad.prompts()) do
 			if p[1] == "PAD2" then problem("%s: circle named on the map", where) end
 		end
-		if not (says("PAD1", "Choose") or says("PAD1", "Open")) then problem("%s: cross on the map unsaid", where) end
+		if #rowsShown() > 0 and not (says("PAD1", "List") or says("PAD1", "Open")) then problem("%s: cross on the map unsaid", where) end
+		if says("PAD1", "List") and #rowsShown() == 0 then problem("%s: cross named on a cell with no rows", where) end
 	end
 end
 math.randomseed(SEED)

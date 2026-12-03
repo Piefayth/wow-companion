@@ -11,25 +11,28 @@
 -- get no pin: the map shows where to go, and a thing with nothing open needs no visit (the
 -- cell's list still names it). A cell is never finished: it has questions, open or answered,
 -- and facts (walked, its ground seen whole, or not; no ground; unreachable). It opens on where the player stands, the
--- cursor and the chosen cell the nearest unwalked. The map across the page's width; under it
--- a band: the chosen cell's place and fact, its questions (a row each, an icon and a name, the
+-- cursor on the nearest unwalked. The map across the page's width; under it a band, always the
+-- cursor's cell (the cursor is the one cell looked at: the player, 2026-12-03, "the list just
+-- changes as i navigate"): its place and fact, its questions (a row each, an icon and a name, the
 -- row with the cursor or the aim showing one short line under it; the answered folded into
 -- one row that opens them; a thing the database lacks marked new; why each is asked in its
 -- tooltip), and at the right the map's name,
 -- how much of it is walked and the aim's button.
 -- A zone's map zooms smoothly from whole to a cell CELL_PX of the screen's pixels wide, the
 -- view kept on the map. Controller: the page is one stop for Blizzard's cursor and walks its own
--- (below, sel): the d-pad moves it a cell, the view following it, cross chooses the cell under
--- it and lights its first row, the d-pad then walks the rows (up out of the top, or circle, back
--- to the map), where cross aims at one or opens the answered; the foot names what cross and
+-- (below, sel): the d-pad moves it a cell, the view and the band following it, cross goes down
+-- into the cell's list (its first row), the d-pad then walks the rows (circle back to the map, the
+-- cursor where it was), where cross aims at one or opens the answered; the foot names what cross and
 -- circle do where it is (pad.prompts); R3 (or
 -- the menu) is the zoom mode, the sticks panning and zooming (below), its keys in the
 -- window's foot; on a map with no grid (a continent) the cursor lights a zone, as the world
--- map does, and cross opens its map. Mouse: the pointer is the cursor, a click chooses or
--- opens, the wheel zooms about the pointer, the left button held and moved pans; a question's
--- row is hovered and clicked. Triangle (a right click) is the menu: the zoom mode, the nearest
+-- map does, and cross opens its map. Mouse: a click puts the cursor on the cell (on a continent
+-- the pointer is the cursor and a click opens the zone); the pointer over the map only lights the
+-- cell under it, so crossing the map to the band moves nothing; the wheel zooms about the
+-- pointer, the left button held and moved pans; a question's row is hovered and clicked.
+-- Triangle (a right click) is the menu: the zoom mode, the nearest
 -- unwalked, the nearest open question, out to the parent map, into a child, where the player
--- is (those centre the view). Square (the page's button) aims at the chosen cell's ground while
+-- is (those centre the view). Square (the page's button) aims at the cursor's cell's ground while
 -- it is not walked, a question's row at what it asks about (where it stands): the nav provider's arrow and the pins
 -- provider's map pin, WoW Companion: Pins' minimap mark. No key of its own (the Companion
 -- button opens everything).
@@ -108,12 +111,14 @@ local things = {}          -- the map shown's things (C.Things)
 local page                 -- the tab's page
 local view, grid, layer -- the uiMapID shown, its grid (C.Map) or false, its art layer (C_Map.GetMapArtLayers)
 local cursor            -- { x, y }, 0-1 on view; on a grid, a cell's centre
-local chosen, aimed     -- { map, cell, col, row }; an aim's question, aimed.question
+local atCell            -- the cursor's cell on a grid, { map, cell, col, row }: what the band shows; nil on a map of zones
+local aimed             -- { map, cell, col, row } aimed at, its question aimed.question
+local seek              -- the cursor still to go to the nearest unwalked once the journal is read (the tab's opening)
 local dirty             -- the fog and pins to draw again: what is known changed
 local tiles, overlays, fogs, pins, counts = {}, {}, {}, {}, {}
 local stands, standsAt -- the pins at the zoom standsAt: { x, y (the canvas's pixels), n, q (its icon's question) }
 local shown = { [tiles] = 0, [overlays] = 0 } -- how many of each pool the map's art uses
-local box, pick, glow, arrow
+local box, hover, glow, arrow
 -- The zoom: the map frame is the view, the canvas (art, fog and marks) the whole map at
 -- zoomed times the frame's size, moved under it and clipped to it; zoomed runs from the
 -- whole map (1) to deepest, a cell CELL_PX wide (1 on a map with no grid).
@@ -453,17 +458,15 @@ local function fit()
 	tally:SetWidth(RIGHT - PAD)
 end
 
--- the cursor and the chosen cell
+-- the cursor: its cell ringed, on a map of zones its point
 local function drawMarks()
 	box:Hide()
-	pick:Hide()
-	if grid and cursor then box:Box(cellBox(cellAt(cursor.x, cursor.y))) end
+	if atCell then box:Box(cellBox(atCell.col, atCell.row)) end
 	-- on a map of zones the controller's cursor is a point (the mouse's is the pointer)
 	if not grid and cursor and not WC.Mouse() then
 		local x, y = cursor.x * CW, cursor.y * CH
 		box:Box(x - 1, y - 1, x + 1, y + 1)
 	end
-	if grid and chosen and chosen.map == view then pick:Box(cellBox(chosen.col, chosen.row)) end
 	drawGlow()
 end
 
@@ -502,7 +505,7 @@ end
 local NO_AIM = "No arrow or map pin addon to aim with"
 local RECORD_OFF = "Harvest's Record is off (Options > AddOns > Harvest)"
 
--- The band's height, the same whatever is chosen: the header and ROWS rows, one with its
+-- The band's height, the same whatever the cell: the header and ROWS rows, one with its
 -- short line (and the Record notice when shown), or the right column's heading, tally (two
 -- lines) and the button, whichever is taller
 local function placeBand()
@@ -597,11 +600,11 @@ local function unwalked(e)
 	end
 end
 local function aimedAt(q)
-	return aimed and aimed.question and chosen and aimed.map == chosen.map and aimed.cell == chosen.cell and aimed.question.key == q.key
+	return aimed and aimed.question and atCell and aimed.map == atCell.map and aimed.cell == atCell.cell and aimed.question.key == q.key
 end
 
--- The chosen cell's list: its open questions, then one row for the answered, which opens them
--- (opened, per cell chosen)
+-- The cursor's cell's list: its open questions, then one row for the answered, which opens them
+-- (opened, closed again as the cursor leaves the cell)
 local entries = {} -- { question } or { answered = n }, as the rows show them
 local opened       -- the answered are shown
 local onRow        -- the entry whose row has the pointer (the mouse's)
@@ -609,9 +612,9 @@ local onRow        -- the entry whose row has the pointer (the mouse's)
 -- (its cell, cursor above), else on row sel of the list. Every key the page holds and every word
 -- of the foot follow from that state (and the zoom mode) alone, never from where Blizzard's cursor
 -- is: the map is the page's one stop for Blizzard's cursor (the band is ignored by it), and while
--- the window has the controller on this page it holds the d-pad (a cell, or a row; up out of the
--- top row is the map), cross (choose the cell and go into its list, or press the row) and, in the
--- list, circle (back to the map); on the map circle is the window's close, and the tabs are L1/R1.
+-- the window has the controller on this page it holds the d-pad (a cell, or a row), cross (into
+-- the cell's list, or press the row) and, in the list, circle (back to the map); on the map circle
+-- is the window's close, and the tabs are L1/R1.
 -- So nothing on the page walks Blizzard's cursor anywhere. Three rounds of steering it over the
 -- map and the rows left two cursors that disagreed: it reached the tabs from the list, where cross
 -- changed the tab, while circle still went back to the map (the player, 2026-12-02).
@@ -639,7 +642,7 @@ local function activate(en)
 		opened = not opened
 		return drawQuestions()
 	end
-	if en.question and chosen then aimQuestion(chosen, en.question) end
+	if en.question and atCell then aimQuestion(atCell, en.question) end
 	drawList()
 end
 local function rowAt(i)
@@ -742,9 +745,9 @@ local function selectRow(i)
 end
 toMap = function() selectRow(0) end
 
--- the chosen cell's questions as entries, drawn again when the cell or what is known changes
+-- the cursor's cell's questions as entries, drawn again when the cell or what is known changes
 drawQuestions = function()
-	local e = grid and chosen and chosen.map == view and chosen
+	local e = atCell
 	local done = {}
 	entries = {}
 	for _, q in ipairs(e and C.CellQuestions(e.map, e.cell) or {}) do
@@ -792,10 +795,10 @@ local function drawDetail()
 		detail.note:SetText((WC.Mouse() and "Click" or WowCompanion_Glyph("PAD1")) .. " to open it")
 		return fit()
 	end
-	local e = chosen and chosen.map == view and chosen
+	local e = atCell
 	if not e then
 		detail:ShowHead(false)
-		detail.empty:SetText(WC.Mouse() and "Click a cell" or (WowCompanion_Glyph("PAD1") .. " chooses a cell"))
+		detail.empty:SetText("")
 		return
 	end
 	detail:ShowHead(true)
@@ -905,23 +908,24 @@ local function follow()
 	end
 end
 
-local function choose(col, row)
-	if not (chosen and chosen.map == view and chosen.col == col and chosen.row == row) then opened = false end
-	setSel(0)
-	chosen = cell(view, col, row)
-	drawMarks()
-	drawQuestions()
-	drawDetail()
-end
-
+-- the cursor to x, y (0-1; on a grid its cell's centre); the band follows it, its list built
+-- again only when the cell changes (the answered closed, the page's cursor on the map)
 local function moveTo(x, y)
 	cursor = { x = math.max(0, math.min(1, x)), y = math.max(0, math.min(1, y)) }
+	local was = atCell
+	atCell = nil
 	if grid then
 		local col, row = cellAt(cursor.x, cursor.y)
 		cursor.x, cursor.y = (col + 0.5) * G.CELL / grid.w, (row + 0.5) * G.CELL / grid.h
+		atCell = was and was.map == view and was.col == col and was.row == row and was or cell(view, col, row)
 	end
 	drawMarks()
-	if not grid then drawDetail() end
+	if atCell ~= was then
+		opened = false
+		setSel(0)
+		drawQuestions()
+	end
+	if atCell ~= was or not grid then drawDetail() end
 end
 
 -- where the player stands on the map shown, in yards, else the cursor
@@ -937,14 +941,14 @@ local function nearest()
 	local px, py = from()
 	if not px then return end
 	local e = G.Nearest(grid, C.Clear(view), px, py, 1)[1]
+	seek = nil
 	if not e then return end
 	moveTo((e.col + 0.5) * G.CELL / grid.w, (e.row + 0.5) * G.CELL / grid.h)
-	choose(e.col, e.row)
 	centreOn(cursor.x, cursor.y)
 end
 
 -- the thing with open questions (a pin) nearest the player when they stand on the map shown,
--- else the cursor: its cell chosen
+-- else the cursor: the cursor on its cell
 local function nearestOpen()
 	if not grid then return end
 	local px, py = from()
@@ -961,7 +965,6 @@ local function nearestOpen()
 	if not best then return end
 	local col, row = best.cell % grid.cols, math.floor(best.cell / grid.cols)
 	moveTo((col + 0.5) * G.CELL / grid.w, (row + 0.5) * G.CELL / grid.h)
-	choose(col, row)
 	centreOn(cursor.x, cursor.y)
 end
 local function anyOpen()
@@ -971,10 +974,12 @@ local function anyOpen()
 end
 
 -- the map mapID shown, the cursor at x, y (0-1; else where the player stands on it, else
--- its middle) and the view centred on it at the zoom kept, the chosen cell the
--- nearest unwalked when the player stands there
+-- its middle) and the view centred on it at the zoom kept; when the player stands there, the
+-- cursor on the nearest unwalked (once the journal is read: seek); the page's cursor on the map
 local function go(mapID, x, y)
 	view, grid = mapID, C.Map(mapID)
+	if not (grid and atCell and atCell.map == view) then atCell = nil end
+	setSel(0)
 	if grid then C.Walk(view) end
 	things = grid and C.Things(view) or {}
 	standsAt = nil
@@ -985,7 +990,8 @@ local function go(mapID, x, y)
 	drawHeading()
 	moveTo(x or 0.5, y or 0.5)
 	centreOn(cursor.x, cursor.y)
-	if grid and not (chosen and chosen.map == view) and pos then nearest() end
+	seek = grid and pos and true or nil
+	if seek then nearest() end
 	drawQuestions()
 	drawDetail()
 end
@@ -1008,11 +1014,9 @@ local function out()
 	if x0 then go(parent, (x0 + x1) / 2, (y0 + y1) / 2) else go(parent) end
 end
 
--- the cursor's press: a cell chosen, or the zone under it opened
-local function press()
-	if not cursor then return end
-	if grid then return choose(cellAt(cursor.x, cursor.y)) end
-	local child = childAt(cursor.x, cursor.y)
+-- on a map of zones, the zone under the cursor opened
+local function openZone()
+	local child = cursor and not grid and childAt(cursor.x, cursor.y)
 	if child then go(child.mapID) end
 end
 
@@ -1045,6 +1049,12 @@ local function onCursor(x, y)
 	local c0, r0 = cellAt(x, y)
 	local c1, r1 = cellAt(cursor.x, cursor.y)
 	return c0 == c1 and r0 == r1
+end
+-- with the mouse on a grid, the cell under the pointer at x, y (0-1; nil off the map) lit
+-- faintly, unless it is the cursor's
+local function drawHover(x, y)
+	if not (grid and x) or onCursor(x, y) then return hover:Hide() end
+	hover:Box(cellBox(cellAt(x, y)))
 end
 
 -- the pointer's place on the map (0-1), and in the view (0-1), while it is over it
@@ -1126,23 +1136,24 @@ C.OnSeen(function()
 	end
 end)
 
--- cross on the page's cursor: on the map the cell chosen and the cursor onto its first row (or
--- the zone opened); in the list the row pressed
+-- cross on the page's cursor: on the map down into the cell's list, its first row (on a map of
+-- zones, the zone opened); in the list the row pressed
 padCross = function()
 	if sel > 0 then return activate(entries[sel]) end
-	press()
-	if grid and #entries > 0 then selectRow(1) end
+	if not grid then return openZone() end
+	if #entries > 0 then selectRow(1) end
 end
 
 -- the d-pad's step of the page's cursor: in the list a row, held between the first and the
 -- last (only circle leaves the list: up out of it read as nonsense, the player, 2026-12-02);
--- on the map a cell, the view following it
+-- on the map a cell, the view and the band following it
 padMove = function(dx, dy)
 	if sel > 0 then
 		if dy ~= 0 then selectRow(math.max(1, sel + dy)) end
 		return
 	end
 	if not cursor then return end
+	seek = nil
 	if grid then
 		local col, row = cellAt(cursor.x, cursor.y)
 		moveTo((col + dx + 0.5) * G.CELL / grid.w, (row + dy + 0.5) * G.CELL / grid.h)
@@ -1218,8 +1229,8 @@ local function buildMap()
 	end
 	glow = marks:CreateTexture(nil, "ARTWORK")
 	glow:SetBlendMode("ADD")
-	-- the chosen cell ringed in bronze, the cursor's in white round that, both over the arrow
-	pick = outline(marks, { S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 1 }, 2, 1, 3)
+	-- the cursor's cell ringed in white, the pointer's (the mouse's) faintly, both over the arrow
+	hover = outline(marks, { 1, 1, 1, 0.4 }, 1, 5, 3)
 	box = outline(marks, { 1, 1, 1, 0.95 }, 2, 5, 5)
 	arrow = marks:CreateTexture(nil, "OVERLAY", nil, 1)
 	if C_Texture.GetAtlasInfo("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
@@ -1236,12 +1247,18 @@ local function buildMap()
 end
 
 local function wireMouse()
-	-- the mouse: the wheel zooms about the pointer; the left button held and moved pans,
-	-- and that press chooses nothing
+	-- the mouse: a click puts the cursor on the cell under the pointer (on a map of zones opens
+	-- the zone); the wheel zooms about the pointer; the left button held and moved pans, and
+	-- that press moves nothing
 	map:SetScript("OnClick", function(_, button)
 		if button == "RightButton" then return WC.Window.Menu() end
 		if dragged then return end
-		press()
+		if not grid then return openZone() end
+		local x, y = pointer()
+		if not x then return end
+		seek = nil
+		moveTo(x, y)
+		drawHover(x, y)
 	end)
 	map:SetScript("OnMouseDown", function() dragged = false end)
 	map:SetScript("OnDragStart", function()
@@ -1254,12 +1271,15 @@ local function wireMouse()
 		local u, v, fx, fy = pointer()
 		if u then zoomAt(zoomed * WHEEL ^ delta, u, v, fx, fy) end
 	end)
-	map:SetScript("OnLeave", function() if WC.Mouse() then box:Hide() glow:Hide() end end)
+	map:SetScript("OnLeave", function()
+		hover:Hide()
+		if WC.Mouse() and not grid then glow:Hide() end
+	end)
 	WC.MarkFocusable(map)
 end
 
 local function buildBand()
-	-- the band's left column: the chosen cell's place and its fact on one line (or the zone
+	-- the band's left column: the cursor's cell's place and its fact on one line (or the zone
 	-- under the cursor), its questions under them, the Record notice under that
 	detail = CreateFrame("Frame", nil, band)
 	detail:SetPoint("TOPLEFT")
@@ -1326,8 +1346,9 @@ local function buildBand()
 end
 
 local function wirePage(p)
-	-- while shown: the arrow as the player moves and turns, the pointer as the cursor with
-	-- the mouse, and twice a second the fog and pins when what is known changed
+	-- while shown: the arrow as the player moves and turns, with the mouse the cell under the
+	-- pointer lit (on a map of zones the pointer is the cursor), and twice a second the fog and
+	-- pins when what is known changed
 	local since = 0
 	p:SetScript("OnUpdate", function(_, elapsed)
 		if not view then return end
@@ -1340,7 +1361,8 @@ local function wirePage(p)
 			pan()
 		elseif WC.Mouse() then
 			local x, y = pointer()
-			if x and not onCursor(x, y) then moveTo(x, y) end
+			if not grid and x and not onCursor(x, y) then moveTo(x, y) end
+			drawHover(x, y)
 		end
 		since = since + elapsed
 		if since < 0.5 then return end
@@ -1349,7 +1371,7 @@ local function wirePage(p)
 			drawFog()
 			drawPins()
 			drawHeading()
-			if grid and not (chosen and chosen.map == view) then nearest() end
+			if seek then nearest() end
 			drawQuestions()
 		end
 		drawDetail()
@@ -1357,7 +1379,6 @@ local function wirePage(p)
 	p:HookScript("OnHide", function() zoomTo(false) end)
 	p:HookScript("OnShow", function()
 		C.Read()
-		chosen = nil
 		local at = here() or view
 		if at then return go(at) end
 		heading:SetText("No map here")
@@ -1365,25 +1386,29 @@ local function wirePage(p)
 		detail.empty:SetText("The game gives no map here")
 	end)
 	-- the window's pad (WindowKeys.lua): the d-pad and cross the page's cursor's, circle as setSel
-	-- says, square (the page's button) aims at the chosen cell while it is not walked, triangle the menu
+	-- says, square (the page's button) aims at the cursor's cell while it is not walked, triangle the menu
 	p.pad = {
 		spot = aimSpot,
 		spotCentre = true,
 		move = padMove,
 		cross = padCross,
 		square = function()
-			local q = grid and chosen and chosen.map == view and unwalked(chosen)
-			if q then aimQuestion(chosen, q) drawList() end
+			local q = atCell and unwalked(atCell)
+			if q then aimQuestion(atCell, q) drawList() end
 		end,
-		squareLabel = function() return grid and chosen and chosen.map == view and unwalked(chosen) and aimLabel() or nil end,
+		squareLabel = function() return atCell and unwalked(atCell) and aimLabel() or nil end,
 		menu = menu,
 		first = function() return map end,
 		-- R3 enters the zoom mode and leaves it
 		stick = function() zoomTo(not zoomMode) end,
 		-- the foot's words for cross and circle where the page's cursor is, and for the sticks
+		-- (cross on a cell with no rows does nothing, and is not named)
 		prompts = function()
 			if zoomMode then return { { "PADLSTICKAXIS", "Pan" }, { "PADRSTICKAXIS", "Zoom" }, { "PAD2", "Leave" } } end
-			if sel == 0 then return { { "PAD1", grid and "Choose" or "Open" }, { "PADRSTICK", "Zoom" } } end
+			if sel == 0 then
+				if grid and #entries == 0 then return { { "PADRSTICK", "Zoom" } } end
+				return { { "PAD1", grid and "List" or "Open" }, { "PADRSTICK", "Zoom" } }
+			end
 			return { { "PAD1", entries[sel].answered and (opened and "Hide answered" or "Show answered") or "Aim" },
 				{ "PAD2", "Map" }, { "PADRSTICK", "Zoom" } }
 		end,

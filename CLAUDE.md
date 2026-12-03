@@ -381,12 +381,12 @@ extras a player may use, never required (the player, 2026-11-11).
     player, 2026-12-03; things within a pin's width of a pin already standing join it, in
 `C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
 the view's rim, never cut; answered things none),
-    across the page with a band of details under it (the chosen cell's place, its open questions a row each, an icon and a
-    name, the answered folded into one row, the whys in tooltips; a creature the database lacks marked new; cross on a cell puts the cursor
-    on its first row: the page is one stop for Blizzard's cursor (the map; the band ignored by it) and walks its own over the map and the rows with the d-pad, cross and circle the window holds while the page has the controller, each from the page's one cursor state (re-set whenever Blizzard's binding stack takes them back); up from the top row stays there, circle is the map; the foot says what
+    across the page with a band of details under it, always the cursor's cell, following it as it moves (its place, its open questions a row each, an icon and a
+    name, the answered folded into one row, the whys in tooltips; a creature the database lacks marked new; cross on a cell goes down into its
+    list, the cursor on its first row, the cell unchanged: the page is one stop for Blizzard's cursor (the map; the band ignored by it) and walks its own over the map and the rows with the d-pad, cross and circle the window holds while the page has the controller, each from the page's one cursor state (re-set whenever Blizzard's binding stack takes them back); up from the top row stays there, circle is the map; the foot says what
     cross does there and the zoom mode's keys, `pad.prompts`); the d-pad
-    (the page's `pad.move`) or the pointer moves a cursor, cross or a click chooses a cell or
-    opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
+    (the page's `pad.move`) or a click moves the cursor (the pointer only lights the cell under it), cross
+    or a click on a continent opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
     or nearest open question;
     a zone's map zooms from whole to a cell `CELL_PX` screen pixels wide (the mouse's wheel, its left
     button dragged pans; the view follows the d-pad's cursor), drawing only what is in view; square
