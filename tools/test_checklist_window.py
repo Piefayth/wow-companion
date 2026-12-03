@@ -28,7 +28,9 @@ overrides: cross on the map puts the cursor on the first row; down reaches every
 stops at the last, cross on the answered row opens them and they are reached too; up from the
 first row is the map; left and right go nowhere, so no row leads the cursor out to the window's
 tabs (cross there opened the Chat tab, 2026-12-02). A redraw that hides the cursor's row puts the
-cursor on a row shown. What only the database expects is greyed (its icon desaturated) and listed
+cursor on a row shown. The map's keys (the d-pad, cross's Choose) answer only while Blizzard's
+cursor is on the map (they once answered with it on the Explore tab, where cross pressed the
+tab); on a row circle goes back to the map, and the foot says so. What only the database expects is greyed (its icon desaturated) and listed
 after what Harvest saw; a creature Harvest saw that the database lacks is marked new, and only it.
 
 """
@@ -172,13 +174,22 @@ WC = {
 	Has = function() return false end, Use = function() return {} end,
 	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
-	AimCursor = function(_, b) CURSOR = b end, IsFocused = function() return true end,
+	AimCursor = function(_, b) SELECT(b) end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
 	Window = { Menu = function() end },
 	Companion = { LOG_KEEP = 300, window = function() return WINDOW end,
 		AddTab = function(name, build) TAB = { name = name, build = build } end },
 }
 Harvest = { On = function(fn) HARVEST_ON = fn end }
+CURSOR = nil
+-- Blizzard's cursor: the button it is on, left and entered as it moves (SelectButton)
+function SELECT(b)
+	if CURSOR == b then return end
+	local was = CURSOR
+	CURSOR = b
+	if was and was.scripts.OnLeave then was.scripts.OnLeave(was) end
+	if b and b.scripts.OnEnter then b.scripts.OnEnter(b) end
+end
 -- Blizzard's cursor's jump overrides, kept to walk the rows as it would
 SMART_NAV_INPUT_DIRECTION = { UP = { dirKey = "up" }, DOWN = { dirKey = "down" }, LEFT = { dirKey = "left" }, RIGHT = { dirKey = "right" } }
 OVERRIDES = {}
@@ -346,15 +357,22 @@ function order(cell)
 	end
 end
 -- the controller's walk down the rows, as Blizzard's cursor takes the rows' overrides
+local function says(key, words)
+	for _, p in ipairs(page.pad.prompts()) do
+		if p[1] == key and p[2] == words then return true end
+	end
+end
 function walk(cell, map, visit)
 	local shown = rowsShown()
 	if #shown == 0 then return end
 	if CURSOR ~= shown[1] then return problem("cell %d: cross on the map left the cursor off the first row", cell) end
-	local seen, f, opened, last = {}, CURSOR, false, nil
+	local seen, f, opened = {}, CURSOR, false
 	for _ = 1, 200 do
-		f.scripts.OnEnter(f)
+		SELECT(f)
 		seen[f] = true
 		visit(f)
+		if page.pad.move then problem("cell %d: the d-pad moves the map's cursor while Blizzard's is on a row", cell) end
+		if page.pad.circle ~= nil and not says("PAD2", "Map") then problem("cell %d: circle goes to the map unsaid", cell) end
 		local o = OVERRIDES[f] or {}
 		if o.left ~= true or o.right ~= true then problem("cell %d: left or right leaves a row", cell) end
 		if f == shown[1] and (type(o.up) ~= "function" or o.up() ~= map) then problem("cell %d: up from the first row is not the map", cell) end
@@ -368,32 +386,32 @@ function walk(cell, map, visit)
 		end
 		local down = type(o.down) == "function" and o.down()
 		if down == nil or down == false then return problem("cell %d: no way down from a row", cell) end
-		if down == true then
-			f.scripts.OnLeave(f)
-			last = f
-			break
-		end
+		if down == true then break end
 		if not (rawget(down, "entry") and down.shown) then return problem("cell %d: down leads off the rows", cell) end
 		if down.top <= f.top then return problem("cell %d: down goes up", cell) end
-		f.scripts.OnLeave(f)
 		f = down
 	end
 	for _, r in ipairs(rowsShown()) do
 		if not seen[r] then problem("cell %d: a row the cursor never reaches", cell) end
 	end
 	-- the answered closed again with the cursor on the last row: the cursor comes onto a row shown
-	if opened and last then
-		last.scripts.OnEnter(last)
-		CURSOR = nil
+	local last = CURSOR
+	if opened then
 		for _, r in ipairs(rowsShown()) do
 			if rawget(r, "toggle") then r.scripts.OnClick(r) end
 		end
-		if not last.shown and not (CURSOR and rawget(CURSOR, "entry") and CURSOR.shown) then
+		if not last.shown and not (CURSOR and CURSOR.shown) then
 			problem("cell %d: the cursor's row hidden and the cursor left on it", cell)
 		end
-		last.scripts.OnLeave(last)
+	end
+	-- circle from the list: the cursor on the map, the d-pad its cursor's again, cross choosing
+	if not page.pad.circle then return problem("cell %d: no circle back to the map from the list", cell) end
+	page.pad.circle()
+	if CURSOR ~= map or not page.pad.move or page.pad.circle or not says("PAD1", "Choose") then
+		problem("cell %d: circle from the list did not put the cursor on the map with its keys", cell)
 	end
 end
+TABLIKE = CreateFrame("Button")
 local function every()
 	page.scripts.OnShow(page)
 	frames(3)
@@ -401,13 +419,15 @@ local function every()
 	for cell = 0, m.cols * m.rows - 1 do
 		local col, row = cell % m.cols, math.floor(cell / m.cols)
 		local map = page.pad.first()
-		map.scripts.OnEnter(map)
+		-- Blizzard's cursor elsewhere (a tab): the d-pad is not the map's, cross not the map's
+		SELECT(TABLIKE)
+		if page.pad.move or says("PAD1", "Choose") then problem("cell %d: the map's keys answer with the cursor off the map", cell) end
+		SELECT(map)
 		-- the cursor walked onto the cell from the map's corner, then chosen (cross)
 		for _ = 1, 3 do page.pad.move(-m.cols, -m.rows) end
 		for _ = 1, col do page.pad.move(1, 0) end
 		for _ = 1, row do page.pad.move(0, 1) end
 		C.CellQuestions(MAP, cell)
-		CURSOR = nil
 		map.scripts.OnClick(map, "LeftButton")
 		local function visit(f)
 			local q = rawget(f, "question")

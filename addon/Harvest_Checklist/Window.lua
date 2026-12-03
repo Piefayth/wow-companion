@@ -631,6 +631,18 @@ local entries = {} -- { question } or { answered = n }, as the rows show them
 local opened       -- the answered are shown
 local onRow        -- the entry whose row has the cursor or the pointer
 local cursorRow    -- the row the controller's cursor is on, nil while it is elsewhere
+local onMap        -- the controller's cursor is on the map
+-- Where the controller's cursor is decides what the page's keys do, never the other way: the
+-- d-pad moves the map's cursor only while Blizzard's cursor is on the map (it once stayed bound
+-- with Blizzard's on the Explore tab itself, so the map's cursor moved and cross pressed the
+-- tab, 2026-12-02); circle leaves the zoom mode, else goes from the list back to the map, else
+-- is Blizzard's close.
+local padMove, leaveZoom
+local function toMap() WC.AimCursor(WC.Companion.window(), map) end
+local function keysFor()
+	page.pad.move = onMap and padMove or nil
+	page.pad.circle = zoomMode and leaveZoom or cursorRow and toMap or nil
+end
 local drawList, drawQuestions
 -- The controller's way through the list (Blizzard's jump overrides, set once a row, out of a
 -- fight: the tab never shows in one): up a row, out of the top onto the map; down a row, and
@@ -681,15 +693,21 @@ local function rowAt(i)
 	r:RegisterForClicks("LeftButtonUp")
 	r:SetScript("OnEnter", function(b)
 		onRow = b.entry
-		-- the d-pad walks the rows (Blizzard's cursor) while one has it; up out of the top
-		-- goes back to the map, whose OnEnter gives the d-pad back to its cursor
-		if not WC.Mouse() then page.pad.move, cursorRow = nil, b end
+		-- the d-pad walks the rows (Blizzard's cursor) while one has it; up out of the top, or
+		-- circle, goes back to the map
+		if not WC.Mouse() then
+			cursorRow = b
+			keysFor()
+		end
 		if b.question then explain(b, b.question) end
 		drawList()
 	end)
 	r:SetScript("OnLeave", function(b)
 		onRow = nil
-		if cursorRow == b then cursorRow = nil end
+		if cursorRow == b then
+			cursorRow = nil
+			keysFor()
+		end
 		GameTooltip:Hide()
 		drawList()
 	end)
@@ -757,6 +775,7 @@ drawList = function()
 	-- map, never left on a hidden row for Blizzard's search to carry off
 	if cursorRow and not cursorRow:IsShown() then
 		cursorRow = nil
+		keysFor()
 		WC.AimCursor(WC.Companion.window(), #entries > 0 and inView(rows[#entries]) or map)
 	end
 end
@@ -1119,8 +1138,9 @@ zoomTo = function(on)
 	if not on and not zoomMode then return end
 	zoomMode = on
 	sticks:SetShown(on)
-	page.pad.circle = on and function() zoomTo(false) end or nil
+	keysFor()
 end
+leaveZoom = function() zoomTo(false) end
 sticks:RegisterEvent("PLAYER_REGEN_DISABLED")
 sticks:SetScript("OnEvent", function() zoomTo(false) end)
 -- a frame of the mode: the view panned by the left stick, the cursor kept in it; zoomed
@@ -1158,7 +1178,7 @@ C.OnSeen(function()
 end)
 
 -- the d-pad's step of the map's cursor: a cell, the view following it
-local function padMove(dx, dy)
+padMove = function(dx, dy)
 	if not cursor then return end
 	if grid then
 		local col, row = cellAt(cursor.x, cursor.y)
@@ -1271,9 +1291,16 @@ local function wireMouse()
 		local u, v, fx, fy = pointer()
 		if u then zoomAt(zoomed * WHEEL ^ delta, u, v, fx, fy) end
 	end)
-	map:SetScript("OnLeave", function() if WC.Mouse() then box:Hide() glow:Hide() end end)
-	-- the cursor back on the map (up out of the question list): the d-pad is its cursor's again
-	map:SetScript("OnEnter", function() page.pad.move, cursorRow = padMove, nil end)
+	map:SetScript("OnLeave", function()
+		if WC.Mouse() then box:Hide() glow:Hide() end
+		onMap = false
+		keysFor()
+	end)
+	-- the controller's cursor on the map: the d-pad is the map cursor's
+	map:SetScript("OnEnter", function()
+		onMap = true
+		keysFor()
+	end)
 	WC.MarkFocusable(map)
 end
 
@@ -1386,19 +1413,21 @@ local function wirePage(p)
 	p.pad = {
 		spot = aimSpot,
 		spotCentre = true,
-		move = padMove,
 		square = function() if chosen and chosen.map == view then aim(chosen) drawList() end end,
 		squareLabel = function() return grid and chosen and chosen.map == view and not off(chosen) and aimLabel() or nil end,
 		menu = menu,
 		first = function() return map end,
-		-- R3 enters the zoom mode and leaves it; circle leaves it too (zoomTo sets pad.circle)
+		-- R3 enters the zoom mode and leaves it; move and circle as keysFor says
 		stick = function() zoomTo(not zoomMode) end,
-		-- the foot's words for cross where the cursor is, and for the sticks
+		-- the foot's words for cross and circle where the cursor is, and for the sticks
 		prompts = function()
 			if zoomMode then return { { "PADLSTICKAXIS", "Pan" }, { "PADRSTICKAXIS", "Zoom" }, { "PAD2", "Leave" } } end
-			local cross = not cursorRow and (grid and "Choose" or "Open")
-				or cursorRow.toggle and (opened and "Hide answered" or "Show answered") or "Aim"
-			return { { "PAD1", cross }, { "PADRSTICK", "Zoom" } }
+			if onMap then return { { "PAD1", grid and "Choose" or "Open" }, { "PADRSTICK", "Zoom" } } end
+			if cursorRow then
+				return { { "PAD1", cursorRow.toggle and (opened and "Hide answered" or "Show answered") or "Aim" },
+					{ "PAD2", "Map" }, { "PADRSTICK", "Zoom" } }
+			end
+			return { { "PADRSTICK", "Zoom" } }
 		end,
 	}
 end

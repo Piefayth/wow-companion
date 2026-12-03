@@ -29,6 +29,7 @@ local MOVE_WAIT, MOVE_EVERY = 0.3, 0.05 -- a held move: seconds to its first rep
 local keys = CreateFrame("Frame")
 local held, spoiled, bound, scrolling
 local moving, moveWait -- the held move's { dx, dy }, seconds to its next step
+local hadFocus -- the window had the controller's focus at the last frame
 local DIM = 0.35 -- a key's glyph while the window does not have the pad
 local glyphs = {}
 local function glyphAlpha() return WC.Mouse() and 0 or bound and 1 or DIM end
@@ -271,7 +272,13 @@ keys:SetScript("OnUpdate", function(_, dt)
 	end
 	if InCombatLockdown() then return end
 	local w = window()
-	if not (w and WC.IsFocused(w)) or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
+	local focused = w and WC.IsFocused(w)
+	-- the window come into the controller's focus: the cursor onto the page's first button
+	-- (Blizzard's own pick is the last button or the top left, a tab: Explore's map keys then
+	-- answered while cross pressed the tab, 2026-12-02)
+	if focused and not hadFocus and pad and pad.first then aim(w) end
+	hadFocus = focused
+	if not focused or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
 	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.move and "d" or "") .. (pad and pad.square and "q" or "")
 		.. (pad and pad.menu and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
 end)
