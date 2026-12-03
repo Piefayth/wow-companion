@@ -62,13 +62,13 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 7
+SCHEMA = 8
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y"],
     "corpse": ["k", "npc", "result", "by", "tap"],
     "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid"],
     "container": ["id", "copper", "items", "mixed"],
-    "at": ["map", "x", "y", "as"],
+    "at": ["map", "x", "y", "as", "z", "ze"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"],
     "back": ["k", "npc"],
     "dialog": ["what", "source", "map", "x", "y"],
@@ -106,17 +106,20 @@ ROWS = {
 # trainer's `filtered` no longer counts the used filter, so before it every list read filtered.
 # Schema 6 added a kind (offer) and changed no older line. Schema 7 wrote the log line in place
 # of quest (the item objectives open, "quest.objective" each, kept as its text) and added done,
-# level, rep and layer.
+# level, rep and layer. Schema 8 gave the at line the player's height (z, and its standard
+# error ze, in yards: Height.lua).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 QUEST6 = ["open"]
+AT7 = ["map", "x", "y", "as"]
 BEFORE = {
     1: {"unit": ["via", "npc", "level", "class", "reaction", "health", "map", "x", "y"],
-        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6},
-    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6},
-    3: {"unit": UNIT3, "quest": QUEST6},
-    4: {"quest": QUEST6},
-    5: {"quest": QUEST6},
-    6: {"quest": QUEST6},
+        "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
+    2: {"unit": UNIT3, "vendor": ["npc", "map", "x", "y", "filtered", "hid", "rows"], "quest": QUEST6, "at": AT7},
+    3: {"unit": UNIT3, "quest": QUEST6, "at": AT7},
+    4: {"quest": QUEST6, "at": AT7},
+    5: {"quest": QUEST6, "at": AT7},
+    6: {"quest": QUEST6, "at": AT7},
+    7: {"at": AT7},
 }
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state"}  # kept as text
@@ -518,7 +521,7 @@ def map_yards():
 
 
 def print_path(recs):
-    maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "walked": 0.0, "as": Counter()})
+    maps = defaultdict(lambda: {"n": 0, "xs": [], "ys": [], "zs": [], "walked": 0.0, "as": Counter()})
     before = None
     for rec in recs:
         if rec["kind"] == "session":
@@ -528,6 +531,8 @@ def print_path(recs):
         m = maps[rec["map"]]
         m["n"] += 1
         m["as"][rec["as"] or "on foot"] += 1
+        if rec.get("z") is not None:
+            m["zs"].append(rec["z"])
         if rec["x"] is not None:
             m["xs"].append(rec["x"])
             m["ys"].append(rec["y"])
@@ -538,8 +543,9 @@ def print_path(recs):
         print("no ground walked yet")
     for where, m in sorted(maps.items(), key=lambda e: -e[1]["n"]):
         extent = "x %.1f-%.1f%%, y %.1f-%.1f%%" % (min(m["xs"]) / 10, max(m["xs"]) / 10, min(m["ys"]) / 10, max(m["ys"]) / 10) if m["xs"] else "no position given there"
-        print("map %s: %d breadcrumbs (%s), %s, path %.1f%% of the map's width" % (
-            where, m["n"], ", ".join("%s %d" % e for e in sorted(m["as"].items())), extent, m["walked"] / 10))
+        height = ", %d with a height (%.1f to %.1f yd)" % (len(m["zs"]), min(m["zs"]), max(m["zs"])) if m["zs"] else ""
+        print("map %s: %d breadcrumbs (%s)%s, %s, path %.1f%% of the map's width" % (
+            where, m["n"], ", ".join("%s %d" % e for e in sorted(m["as"].items())), height, extent, m["walked"] / 10))
 
 
 def print_compare(recs):

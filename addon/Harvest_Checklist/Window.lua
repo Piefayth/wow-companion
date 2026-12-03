@@ -17,10 +17,11 @@
 -- it, a thing the database lacks marked new; why each is asked in its tooltip), and at the right the map's name,
 -- how much of it is walked and the aim's button.
 -- A zone's map zooms smoothly from whole to a cell CELL_PX of the screen's pixels wide, the
--- view kept on the map. Controller: the d-pad moves the cursor a cell (the page's pad.move),
--- the view following it, cross chooses the cell under it and puts the cursor on its first row
--- (d-pad up out of the list's top goes back), where cross aims at one or opens the answered;
--- the foot names what cross does where the cursor is (pad.prompts); R3 (or
+-- view kept on the map. Controller: the page is one stop for Blizzard's cursor and walks its own
+-- (below, sel): the d-pad moves it a cell, the view following it, cross chooses the cell under
+-- it and lights its first row, the d-pad then walks the rows (up out of the top, or circle, back
+-- to the map), where cross aims at one or opens the answered; the foot names what cross and
+-- circle do where it is (pad.prompts); R3 (or
 -- the menu) is the zoom mode, the sticks panning and zooming (below), its keys in the
 -- window's foot; on a map with no grid (a continent) the cursor lights a zone, as the world
 -- map does, and cross opens its map. Mouse: the pointer is the cursor, a click chooses or
@@ -629,13 +630,26 @@ end
 -- (opened, per cell chosen)
 local entries = {} -- { question } or { answered = n }, as the rows show them
 local opened       -- the answered are shown
-local onRow        -- the entry whose row has the cursor or the pointer
-local cursorRow    -- the row the controller's cursor is on, nil while it is elsewhere
+local onRow        -- the entry whose row has the pointer (the mouse's)
+-- The controller: the page has one cursor of its own, and one state for it: sel, 0 on the map
+-- (its cell, cursor above), else on row sel of the list. Every key the page holds and every word
+-- of the foot follow from that state (and the zoom mode) alone, never from where Blizzard's cursor
+-- is: the map is the page's one stop for Blizzard's cursor (the band is ignored by it), and while
+-- the window has the controller on this page it holds the d-pad (a cell, or a row; up out of the
+-- top row is the map), cross (choose the cell and go into its list, or press the row) and, in the
+-- list, circle (back to the map); on the map circle is the window's close, and the tabs are L1/R1.
+-- So nothing on the page walks Blizzard's cursor anywhere. Three rounds of steering it over the
+-- map and the rows left two cursors that disagreed: it reached the tabs from the list, where cross
+-- changed the tab, while circle still went back to the map (the player, 2026-12-02).
+local sel = 0
+local padMove, padCross, leaveZoom, toMap
+-- the cursor's state set, and what circle does with it
+local function setSel(i)
+	sel = i
+	page.pad.circle = zoomMode and leaveZoom or sel > 0 and toMap or nil
+end
 local drawList, drawQuestions
--- The controller's way through the list (Blizzard's jump overrides, set once a row, out of a
--- fight: the tab never shows in one): up a row, out of the top onto the map; down a row, and
--- nowhere past the last; never left or right. Left to its own search the cursor went from the
--- list's left side up to the window's tabs, where cross opened the Chat tab.
+-- the list scrolled as little as shows row r
 local function inView(r)
 	local top, bottom = r.top, r.top + r:GetHeight()
 	local at = list:GetVerticalScroll()
@@ -643,21 +657,16 @@ local function inView(r)
 	elseif bottom > at + list:GetHeight() then list:SetVerticalScroll(bottom - list:GetHeight()) end
 	return r
 end
-local function steer(r, i)
-	local D = SMART_NAV_INPUT_DIRECTION
-	if not (SmartNavigation_AddJumpNavigationOverride and D) or InCombatLockdown() then return end
-	SmartNavigation_AddJumpNavigationOverride(r, D.UP, function() -- rules: ok out of a fight only (guarded above)
-		local up = rows[i - 1]
-		if up and up:IsShown() then return inView(up) end
-		return map
-	end)
-	SmartNavigation_AddJumpNavigationOverride(r, D.DOWN, function() -- rules: ok out of a fight only (guarded above)
-		local down = rows[i + 1]
-		if down and down:IsShown() then return inView(down) end
-		return true
-	end)
-	SmartNavigation_AddJumpNavigationOverride(r, D.LEFT, true) -- rules: ok out of a fight only (guarded above)
-	SmartNavigation_AddJumpNavigationOverride(r, D.RIGHT, true) -- rules: ok out of a fight only (guarded above)
+-- a row pressed (a click, or cross on the page's cursor): the answered opened or closed, else
+-- its question aimed at
+local function activate(en)
+	if not en then return end
+	if en.answered then
+		opened = not opened
+		return drawQuestions()
+	end
+	if en.question and chosen then aimQuestion(chosen, en.question) end
+	drawList()
 end
 local function rowAt(i)
 	if rows[i] then return rows[i] end
@@ -678,39 +687,34 @@ local function rowAt(i)
 	r.sub:SetPoint("RIGHT", -2, 0)
 	r.sub:SetWordWrap(false)
 	S.Hover(r)
+	-- the page's cursor on it: lit as the pointer lights a row
+	r.lit = r:CreateTexture(nil, "BACKGROUND")
+	r.lit:SetTexture([[Interface\QuestFrame\UI-QuestTitleHighlight]])
+	r.lit:SetBlendMode("ADD")
+	r.lit:SetAlpha(0.5)
+	r.lit:SetAllPoints()
+	r.lit:Hide()
 	r:RegisterForClicks("LeftButtonUp")
 	r:SetScript("OnEnter", function(b)
 		onRow = b.entry
-		-- the d-pad walks the rows (Blizzard's cursor) while one has it; up out of the top
-		-- goes back to the map, whose OnEnter gives the d-pad back to its cursor
-		if not WC.Mouse() then page.pad.move, cursorRow = nil, b end
 		if b.question then explain(b, b.question) end
 		drawList()
 	end)
-	r:SetScript("OnLeave", function(b)
+	r:SetScript("OnLeave", function()
 		onRow = nil
-		if cursorRow == b then cursorRow = nil end
 		GameTooltip:Hide()
 		drawList()
 	end)
-	r:SetScript("OnClick", function(b)
-		if b.toggle then
-			opened = not opened
-			return drawQuestions()
-		end
-		if b.question and chosen then aimQuestion(chosen, b.question) end
-		drawList()
-	end)
-	WC.MarkFocusable(r)
-	steer(r, i)
+	r:SetScript("OnClick", function(b) activate(b.entry) end)
 	rows[i] = r
 	return r
 end
 
--- the rows of entries, each a row high, the one with the cursor (else the aimed one) a short
--- line taller
+-- the rows of entries, each a row high, the one with the pointer or the page's cursor (else the
+-- aimed one) a short line taller
 drawList = function()
-	local lit = onRow
+	if sel > #entries then setSel(#entries) end
+	local lit = WC.Mouse() and onRow or entries[sel]
 	if not lit then
 		for _, en in ipairs(entries) do
 			if en.question and aimedAt(en.question) then lit = en end
@@ -740,6 +744,7 @@ drawList = function()
 		r.sub:SetText(tall and short(q) or "")
 		r.sub:SetShown(tall)
 		r:SetHeight(tall and ROW + SUB or ROW)
+		r.lit:SetShown(i == sel)
 		r.top = y
 		r:ClearAllPoints()
 		r:SetPoint("TOPLEFT", 0, -y)
@@ -753,13 +758,18 @@ drawList = function()
 	end
 	list.content:SetHeight(math.max(1, y))
 	list:SetVerticalScroll(math.min(list:GetVerticalScroll(), math.max(0, y - list:GetHeight())))
-	-- the cursor's row gone (fewer rows after a redraw): the cursor onto the last row, else the
-	-- map, never left on a hidden row for Blizzard's search to carry off
-	if cursorRow and not cursorRow:IsShown() then
-		cursorRow = nil
-		WC.AimCursor(WC.Companion.window(), #entries > 0 and inView(rows[#entries]) or map)
-	end
+	if sel > 0 then inView(rows[sel]) end
 end
+
+-- the page's cursor onto row i of the list (0: the map), its tooltip with it
+local function selectRow(i)
+	setSel(math.max(0, math.min(i, #entries)))
+	GameTooltip:Hide()
+	drawList()
+	local en = entries[sel]
+	if en and en.question then explain(rows[sel], en.question) end
+end
+toMap = function() selectRow(0) end
 
 -- the chosen cell's questions as entries, drawn again when the cell or what is known changes
 drawQuestions = function()
@@ -929,6 +939,7 @@ end
 
 local function choose(col, row)
 	if not (chosen and chosen.map == view and chosen.col == col and chosen.row == row) then opened = false end
+	setSel(0)
 	chosen = cell(view, col, row)
 	drawMarks()
 	drawQuestions()
@@ -1030,15 +1041,10 @@ local function out()
 	if x0 then go(parent, (x0 + x1) / 2, (y0 + y1) / 2) else go(parent) end
 end
 
--- the cursor's press: a cell chosen, the controller's cursor then on its first row (up out of
--- the list comes back), or the zone under it opened
+-- the cursor's press: a cell chosen, or the zone under it opened
 local function press()
 	if not cursor then return end
-	if grid then
-		choose(cellAt(cursor.x, cursor.y))
-		if not WC.Mouse() and rows[1] and rows[1]:IsShown() then WC.AimCursor(WC.Companion.window(), inView(rows[1])) end
-		return
-	end
+	if grid then return choose(cellAt(cursor.x, cursor.y)) end
 	local child = childAt(cursor.x, cursor.y)
 	if child then go(child.mapID) end
 end
@@ -1119,8 +1125,9 @@ zoomTo = function(on)
 	if not on and not zoomMode then return end
 	zoomMode = on
 	sticks:SetShown(on)
-	page.pad.circle = on and function() zoomTo(false) end or nil
+	setSel(sel)
 end
+leaveZoom = function() zoomTo(false) end
 sticks:RegisterEvent("PLAYER_REGEN_DISABLED")
 sticks:SetScript("OnEvent", function() zoomTo(false) end)
 -- a frame of the mode: the view panned by the left stick, the cursor kept in it; zoomed
@@ -1157,8 +1164,22 @@ C.OnSeen(function()
 	end
 end)
 
--- the d-pad's step of the map's cursor: a cell, the view following it
-local function padMove(dx, dy)
+-- cross on the page's cursor: on the map the cell chosen and the cursor onto its first row (or
+-- the zone opened); in the list the row pressed
+padCross = function()
+	if sel > 0 then return activate(entries[sel]) end
+	press()
+	if grid and #entries > 0 then selectRow(1) end
+end
+
+-- the d-pad's step of the page's cursor: in the list a row, held between the first and the
+-- last (only circle leaves the list: up out of it read as nonsense, the player, 2026-12-02);
+-- on the map a cell, the view following it
+padMove = function(dx, dy)
+	if sel > 0 then
+		if dy ~= 0 then selectRow(math.max(1, sel + dy)) end
+		return
+	end
 	if not cursor then return end
 	if grid then
 		local col, row = cellAt(cursor.x, cursor.y)
@@ -1272,8 +1293,6 @@ local function wireMouse()
 		if u then zoomAt(zoomed * WHEEL ^ delta, u, v, fx, fy) end
 	end)
 	map:SetScript("OnLeave", function() if WC.Mouse() then box:Hide() glow:Hide() end end)
-	-- the cursor back on the map (up out of the question list): the d-pad is its cursor's again
-	map:SetScript("OnEnter", function() page.pad.move, cursorRow = padMove, nil end)
 	WC.MarkFocusable(map)
 end
 
@@ -1321,6 +1340,8 @@ local function buildBand()
 	detail.foot:SetText(RECORD_OFF)
 	detail.foot:Hide()
 	detail:SetScript("OnSizeChanged", placeBand)
+	-- the list's rows are the page's own cursor's, never Blizzard's (above)
+	WC.MarkIgnored(detail)
 	-- the right column: the map's name, how much is walked, and the aim's button
 	-- (WindowKeys.lua's, centred under aimSpot) or, with nothing to aim with, why not
 	heading = S.Heading(band)
@@ -1381,24 +1402,25 @@ local function wirePage(p)
 		detail:ShowHead(false)
 		detail.empty:SetText("The game gives no map here")
 	end)
-	-- the window's pad (WindowKeys.lua): the d-pad moves the map's cursor, cross presses
-	-- the map, square (the page's button) aims at the chosen cell, triangle the menu
+	-- the window's pad (WindowKeys.lua): the d-pad and cross the page's cursor's, circle as setSel
+	-- says, square (the page's button) aims at the chosen cell, triangle the menu
 	p.pad = {
 		spot = aimSpot,
 		spotCentre = true,
 		move = padMove,
+		cross = padCross,
 		square = function() if chosen and chosen.map == view then aim(chosen) drawList() end end,
 		squareLabel = function() return grid and chosen and chosen.map == view and not off(chosen) and aimLabel() or nil end,
 		menu = menu,
 		first = function() return map end,
-		-- R3 enters the zoom mode and leaves it; circle leaves it too (zoomTo sets pad.circle)
+		-- R3 enters the zoom mode and leaves it
 		stick = function() zoomTo(not zoomMode) end,
-		-- the foot's words for cross where the cursor is, and for the sticks
+		-- the foot's words for cross and circle where the page's cursor is, and for the sticks
 		prompts = function()
 			if zoomMode then return { { "PADLSTICKAXIS", "Pan" }, { "PADRSTICKAXIS", "Zoom" }, { "PAD2", "Leave" } } end
-			local cross = not cursorRow and (grid and "Choose" or "Open")
-				or cursorRow.toggle and (opened and "Hide answered" or "Show answered") or "Aim"
-			return { { "PAD1", cross }, { "PADRSTICK", "Zoom" } }
+			if sel == 0 then return { { "PAD1", grid and "Choose" or "Open" }, { "PADRSTICK", "Zoom" } } end
+			return { { "PAD1", entries[sel].answered and (opened and "Hide answered" or "Show answered") or "Aim" },
+				{ "PAD2", "Map" }, { "PADRSTICK", "Zoom" } }
 		end,
 	}
 end

@@ -16,20 +16,27 @@ row drawn and hovered (its short line, and its tooltip: why it is asked, the lis
 menu read (out to the continent and into the child zone, each drawn), the zoom mode's prompts
 drawn, and the Record notice shown; the AddOns list's title and notes are read from the .toc. No
 text shown may hold those words, and every kind of question must have been drawn across the
-worlds. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
+worlds: the first world is planted (planted()) to hold each kind, a creature new to the database,
+pins and a pan, so that holds by construction for every seed; the rest are random. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
 stick and panned with the left: every pin stands exactly on the spot of a thing with open
 questions (C.Things: its spawn, else its cell's middle), its spot in the view, no frame round it
 clipping it (never cut by the view's edge); no two pins nearer than a pin's width (PIN), and
 every thing with open questions a pin's width inside the view within a pin's width of one; the
 pins over the part two views share the same in both (a pan moves none). No frame is made with a parent once the tab is
 built (WC.ChildFrame).
-With the controller, each cell is walked as Blizzard's cursor walks it, by the rows' own jump
-overrides: cross on the map puts the cursor on the first row; down reaches every row shown and
-stops at the last, cross on the answered row opens them and they are reached too; up from the
-first row is the map; left and right go nowhere, so no row leads the cursor out to the window's
-tabs (cross there opened the Chat tab, 2026-12-02). A redraw that hides the cursor's row puts the
-cursor on a row shown. What only the database expects is greyed (its icon desaturated) and listed
-after what Harvest saw; a creature Harvest saw that the database lacks is marked new, and only it.
+With the controller the page is one stop for Blizzard's cursor (the map: no other button of the
+page is one, the band being ignored by it) and walks its own cursor, through the keys the page
+holds while Blizzard's is on the map (d-pad, cross, circle; none with it elsewhere, a tab): cross
+on a cell chooses it and lights its first row; down lights every row in turn and stops at the
+last, cross on the answered row opens them and they are reached too, cross on a question aims;
+up from the first row stays on it; circle from the list is the map, and on the map circle is the
+window's own (closing it); the foot names what cross and circle do. A redraw with fewer rows keeps
+the lit row on one shown. Blizzard's cursor never leaves the map in all of it (it went to the
+tabs, where cross changed the tab, 2026-12-02). What only the database expects is greyed (its
+icon desaturated) and listed after what Harvest saw; a creature Harvest saw that the database
+lacks is marked new, and only it. Then 400 random presses (d-pad, cross, circle, triangle and its
+items, R3, L1/R1 away and back), each followed by a frame: after each the page's cursor is in one
+legal state and the keys it holds and the foot's words are exactly that state's.
 
 """
 import os
@@ -172,19 +179,21 @@ WC = {
 	Has = function() return false end, Use = function() return {} end,
 	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
-	AimCursor = function(_, b) CURSOR = b end, IsFocused = function() return true end,
+	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
 	Window = { Menu = function() end },
 	Companion = { LOG_KEEP = 300, window = function() return WINDOW end,
 		AddTab = function(name, build) TAB = { name = name, build = build } end },
 }
 Harvest = { On = function(fn) HARVEST_ON = fn end }
--- Blizzard's cursor's jump overrides, kept to walk the rows as it would
-SMART_NAV_INPUT_DIRECTION = { UP = { dirKey = "up" }, DOWN = { dirKey = "down" }, LEFT = { dirKey = "left" }, RIGHT = { dirKey = "right" } }
-OVERRIDES = {}
-function SmartNavigation_AddJumpNavigationOverride(b, dir, to)
-	OVERRIDES[b] = OVERRIDES[b] or {}
-	OVERRIDES[b][dir.dirKey] = to
+CURSOR = nil
+-- Blizzard's cursor: the button it is on, left and entered as it moves (SelectButton)
+function SELECT(b)
+	if CURSOR == b then return end
+	local was = CURSOR
+	CURSOR = b
+	if was and was.scripts.OnLeave then was.scripts.OnLeave(was) end
+	if b and b.scripts.OnEnter then b.scripts.OnEnter(b) end
 end
 """
 
@@ -346,69 +355,104 @@ function order(cell)
 	end
 end
 -- the controller's walk down the rows, as Blizzard's cursor takes the rows' overrides
+local function says(key, words)
+	for _, p in ipairs(page.pad.prompts()) do
+		if p[1] == key and p[2] == words then return true end
+	end
+end
+-- the row the page's cursor lights, and how many are lit
+local function litRow()
+	local at, n = nil, 0
+	for _, f in ipairs(rowsShown()) do
+		if f.lit.shown then at, n = f, n + 1 end
+	end
+	return at, n
+end
+local function ignored(f)
+	while f do
+		if rawget(f, "ignored") then return true end
+		f = rawget(f, "parent")
+	end
+	return false
+end
+-- Blizzard's stops on the page: its buttons not ignored
+local function stops()
+	local out = {}
+	for _, f in ipairs(FRAMES) do
+		if f.kind == "Button" and not ignored(f) then
+			local up = f
+			while up and up ~= page do up = rawget(up, "parent") end
+			if up then out[#out + 1] = f end
+		end
+	end
+	return out
+end
 function walk(cell, map, visit)
+	local function lit(want, what)
+		local f, n = litRow()
+		if n > 1 or f ~= want then problem("cell %d: %s: lit %s of %d", cell, what, tostring(f and f.top), n) end
+	end
+	if page.pad.circle or not says("PAD1", "Choose") then problem("cell %d: on the map circle is not the window's, or cross not Choose", cell) end
+	page.pad.cross()
 	local shown = rowsShown()
-	if #shown == 0 then return end
-	if CURSOR ~= shown[1] then return problem("cell %d: cross on the map left the cursor off the first row", cell) end
-	local seen, f, opened, last = {}, CURSOR, false, nil
+	if #shown == 0 then return lit(nil, "no rows") end
+	lit(shown[1], "cross on the cell")
+	local seen, opened = {}, false
 	for _ = 1, 200 do
-		f.scripts.OnEnter(f)
+		local f = litRow()
+		if not f then return problem("cell %d: no row lit in the list", cell) end
 		seen[f] = true
 		visit(f)
-		local o = OVERRIDES[f] or {}
-		if o.left ~= true or o.right ~= true then problem("cell %d: left or right leaves a row", cell) end
-		if f == shown[1] and (type(o.up) ~= "function" or o.up() ~= map) then problem("cell %d: up from the first row is not the map", cell) end
+		if not (page.pad.circle and says("PAD2", "Map")) then problem("cell %d: circle not back to the map, or unsaid", cell) end
 		if rawget(f, "toggle") and not opened then
 			opened = true
 			local before = #rowsShown()
-			f.scripts.OnClick(f)
+			page.pad.cross()
 			if #rowsShown() <= before then problem("cell %d: cross on the answered row opened nothing", cell) end
 		elseif rawget(f, "question") then
-			f.scripts.OnClick(f)
+			page.pad.cross()
 		end
-		local down = type(o.down) == "function" and o.down()
-		if down == nil or down == false then return problem("cell %d: no way down from a row", cell) end
-		if down == true then
-			f.scripts.OnLeave(f)
-			last = f
-			break
-		end
-		if not (rawget(down, "entry") and down.shown) then return problem("cell %d: down leads off the rows", cell) end
-		if down.top <= f.top then return problem("cell %d: down goes up", cell) end
-		f.scripts.OnLeave(f)
-		f = down
+		page.pad.move(0, 1)
+		if litRow() == f then break end
 	end
 	for _, r in ipairs(rowsShown()) do
-		if not seen[r] then problem("cell %d: a row the cursor never reaches", cell) end
+		if not seen[r] then problem("cell %d: a row the page's cursor never reaches", cell) end
 	end
-	-- the answered closed again with the cursor on the last row: the cursor comes onto a row shown
-	if opened and last then
-		last.scripts.OnEnter(last)
-		CURSOR = nil
+	-- the answered closed by the pointer with the page's cursor below them: a row shown stays lit
+	if opened then
 		for _, r in ipairs(rowsShown()) do
 			if rawget(r, "toggle") then r.scripts.OnClick(r) end
 		end
-		if not last.shown and not (CURSOR and rawget(CURSOR, "entry") and CURSOR.shown) then
-			problem("cell %d: the cursor's row hidden and the cursor left on it", cell)
-		end
-		last.scripts.OnLeave(last)
+		local f, n = litRow()
+		if n ~= 1 or not f.shown then problem("cell %d: fewer rows left %d lit", cell, n) end
 	end
+	-- up to the top, held there; circle out; cross back in
+	for _ = 1, 200 do page.pad.move(0, -1) end
+	lit(rowsShown()[1], "up from the first row")
+	page.pad.circle()
+	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: circle from the top row is not the map", cell) end
+	page.pad.cross()
+	lit(rowsShown()[1], "cross again")
+	page.pad.circle()
+	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: circle from the list is not the map", cell) end
+	if CURSOR ~= map then problem("cell %d: Blizzard's cursor left the map", cell) end
 end
 local function every()
+	local st = stops()
+	if #st ~= 1 or st[1] ~= page.pad.first() then problem("the page's stops for Blizzard's cursor: %d, the map among them %s", #st, tostring(st[1] == page.pad.first())) end
 	page.scripts.OnShow(page)
 	frames(3)
 	local m = C.Map(MAP)
 	for cell = 0, m.cols * m.rows - 1 do
 		local col, row = cell % m.cols, math.floor(cell / m.cols)
 		local map = page.pad.first()
-		map.scripts.OnEnter(map)
+		SELECT(map)
 		-- the cursor walked onto the cell from the map's corner, then chosen (cross)
 		for _ = 1, 3 do page.pad.move(-m.cols, -m.rows) end
 		for _ = 1, col do page.pad.move(1, 0) end
 		for _ = 1, row do page.pad.move(0, 1) end
 		C.CellQuestions(MAP, cell)
-		CURSOR = nil
-		map.scripts.OnClick(map, "LeftButton")
+		if MOUSE then map.scripts.OnClick(map, "LeftButton") end
 		local function visit(f)
 			local q = rawget(f, "question")
 			if not q then return end
@@ -456,6 +500,67 @@ local function every()
 	end
 end
 every()
+-- Random presses, each followed by a frame, the window holding the controller: after every one
+-- the page is in one legal state (on the map, or one row lit; the zoom mode or not), Blizzard's
+-- cursor on the map, and the keys and the foot's words are that state's.
+local PRESSES = { "up", "down", "left", "right", "cross", "circle", "triangle", "R3", "L1", "R1" }
+local STEP = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
+local function legal(i, press)
+	local f, n = litRow()
+	local where = ("press %d (%s)"):format(i, press)
+	if n > 1 then problem("%s: %d rows lit", where, n) end
+	if CURSOR ~= page.pad.first() then problem("%s: Blizzard's cursor left the map", where) end
+	if not (page.pad.move and page.pad.cross) then problem("%s: the d-pad or cross not the page's", where) end
+	if says("PADRSTICKAXIS", "Zoom") then
+		if not (page.pad.circle and says("PAD2", "Leave")) then problem("%s: the zoom mode without circle to leave it", where) end
+	elseif f then
+		local want = not rawget(f, "toggle") and "Aim" or nil
+		if not (page.pad.circle and says("PAD2", "Map")) then problem("%s: a row lit without circle to the map", where) end
+		if want and not says("PAD1", want) then problem("%s: cross on a question not Aim", where) end
+		if not want and not (says("PAD1", "Show answered") or says("PAD1", "Hide answered")) then problem("%s: cross on the answered unsaid", where) end
+	else
+		if page.pad.circle then problem("%s: circle held on the map (the window's close is Blizzard's)", where) end
+		for _, p in ipairs(page.pad.prompts()) do
+			if p[1] == "PAD2" then problem("%s: circle named on the map", where) end
+		end
+		if not (says("PAD1", "Choose") or says("PAD1", "Open")) then problem("%s: cross on the map unsaid", where) end
+	end
+end
+math.randomseed(SEED)
+WINDOW = {}
+page.scripts.OnShow(page)
+frames(1)
+for i = 1, 400 do
+	local press = PRESSES[math.random(#PRESSES)]
+	local pad = page.pad
+	if STEP[press] then
+		pad.move(STEP[press][1], STEP[press][2])
+	elseif press == "cross" then
+		pad.cross()
+	elseif press == "circle" then
+		if pad.circle then pad.circle() else
+			-- the window's close, and opened again (WindowKeys puts Blizzard's cursor on the map)
+			page.scripts.OnHide(page)
+			page.scripts.OnShow(page)
+			SELECT(pad.first())
+		end
+	elseif press == "triangle" then
+		local items = pad.menu()
+		if #items > 0 then items[math.random(#items)][2]() end
+	elseif press == "R3" then
+		pad.stick()
+	else
+		-- another tab and back
+		page.scripts.OnHide(page)
+		page.scripts.OnShow(page)
+		SELECT(pad.first())
+	end
+	frames(1)
+	legal(i, press)
+end
+WINDOW = nil
+page.scripts.OnHide(page)
+frames(1)
 MOUSE = true
 every()
 HarvestDB.on = false
@@ -485,28 +590,59 @@ def journal(lua, M, rnd):
     return chunks, t
 
 
-def world(seed):
+def planted(lua, M):
+    """A journal and database built to hold every kind of question the test requires, so its
+    coverage never rests on luck: the character (c1, a level 10 orc warrior) read creature 1's
+    list before its quests were on record, then turned quest 1 in (quest 2, which creature 1
+    gives after it, is possible now and no list read covers it: "now"); quest 3 is ready in the
+    log and creature 3 takes it ("handin"; creature 3 never read: "offers"); creature 2's list
+    showed quest 5, which the database lacks ("quest"); creature 4 sells ("sells"); creature 6
+    has no role ("drops"); creature 50 was seen and is in no database (new)."""
+    head = {"kind": "session", "time": 1000, "schema": 7, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
+            "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1"}
+    recs = [
+        {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
+        {"kind": "done", "base": True, "add": "1"},
+        {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},
+        {"kind": "offer", "src": "npc", "id": 2, "window": "gossip", "rows": [{"quest": 5, "state": "offer"}]},
+        {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
+        {"kind": "at", "map": MAP, "x": 500, "y": 500},
+    ]
+    lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]
+    quests = {1: {"title": "Q1", "start": {"npc": [1]}, "end": {"npc": [1]}},
+              2: {"title": "Q2", "all": [1], "start": {"npc": [1]}, "end": {"npc": [1]}},
+              3: {"title": "Q3", "start": {"npc": [5]}, "end": {"npc": [3]}}}
+    roles = {n: [] for n in range(1, 9)}
+    roles[4] = ["vendor"]
+    return ["\n".join(lines)], 1000 + len(recs) + 10, quests, roles
+
+
+def world(seed, plant=False):
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.MW, g.MH = MAP, 9, 1, W, H
+    g.SEED = rnd.randrange(1 << 30)
     lua.execute(GAME)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     lua.execute(child.group(0))
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
-    chunks, now = journal(lua, M, rnd)
+    if plant:
+        chunks, now, quests, roles = planted(lua, M)
+    else:
+        chunks, now = journal(lua, M, rnd)
+        quests, roles = None, None
+        if rnd.random() < 0.7:
+            quests = {q: tc.random_quest(rnd, q, list(range(1, 10))) for q in range(1, 10) if rnd.random() < 0.85}
+            for q in quests:
+                for key in ("start", "end"):
+                    quests[q].setdefault(key, {"npc": rnd.sample(range(1, 9), rnd.choice([0, 1, 2]))})
     g.NOW = now
     g.HarvestDB = lua.table_from({"on": True, "seq": len(chunks), "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
-    db = rnd.random() < 0.7
-    if db:
-        quests = {q: tc.random_quest(rnd, q, list(range(1, 10))) for q in range(1, 10) if rnd.random() < 0.85}
-        for q in quests:
-            for key in ("start", "end"):
-                quests[q].setdefault(key, {"npc": rnd.sample(range(1, 9), rnd.choice([0, 1, 2]))})
-
+    if quests is not None:
         def to_codex(q):
             c = quests[q]
             return tc.to_lua(lua, {"title": c.get("title"), "level": c.get("level"), "minLevel": c.get("min"), "faction": c.get("side"),
@@ -515,7 +651,7 @@ def world(seed):
                                    "start": c["start"], "end": c["end"]})
 
         def npc(n):
-            return tc.to_lua(lua, {"roles": rnd.choice([[], ["vendor"], ["trainer:164"]]),
+            return tc.to_lua(lua, {"roles": roles[n] if roles else rnd.choice([[], ["vendor"], ["trainer:164"]]),
                                    "spawns": [{"map": MAP, "x": rnd.uniform(1, 99), "y": rnd.uniform(1, 99)}]})
 
         def each(kind, fn):
@@ -547,7 +683,8 @@ def main():
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
     drawn, panned, news = 0, 0, 0
     for i in range(worlds):
-        shown, k, subs, prompts, pins, pin_problems, moved, n = world(rnd.randrange(1 << 30))
+        # the first world is planted with every required kind; the rest are random
+        shown, k, subs, prompts, pins, pin_problems, moved, n = world(rnd.randrange(1 << 30), plant=i == 0)
         news += n
         kinds |= k
         texts += len(shown)

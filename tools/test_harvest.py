@@ -483,6 +483,9 @@ def fixed():
         {"kind": "rep", "base": True, "rows": [{"faction": 76, "reaction": 5, "standing": 3100}, {"faction": 530, "reaction": 4, "standing": None}]},
         {"kind": "layer", "map": 1454, "x": 491, "y": 600},
         {"kind": "layer", "map": None, "x": None, "y": None},
+        {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01},
+        {"kind": "at", "map": 1411, "x": 3, "y": 998, "as": "taxi", "z": -40.5, "ze": 0},
+        {"kind": "at", "map": 1454, "x": None, "y": None, "as": "ghost", "z": None, "ze": None},
     ):
         # a list goes to the game's record as its numbers joined (Model.lua's Done, Quests.lua)
         def joined(v, sep=","):
@@ -509,6 +512,10 @@ def fixed():
         back = {k: v for k, v in recs[1].items() if k not in ("dt", "kind", "at")}
         if back != want or recs[1]["at"] != 103 or recs[2:] not in ([], [{"dt": 4, "kind": "can", "at": 104}]):
             p.append(f"6 {chunks} read back as {recs}")
+    # schema 7's at line had no height
+    recs = harvest.records(["0 session schema=7 time=100\n3 at 1454 500 420 -"])
+    if recs[1] != {"dt": 3, "kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "at": 103}:
+        p.append(f"6 schema 7's at line read back as {recs}")
     # schema 6's quest line (the item objectives open) reads as its text
     recs = harvest.records(["0 session schema=6 time=100 quest=844.2\n3 quest 844.2,845.1"])
     if recs[1] != {"dt": 3, "kind": "quest", "open": "844.2,845.1", "at": 103} or recs[0]["quest"] != "844.2":
@@ -611,11 +618,63 @@ def fixed():
     return p + lua.problems
 
 
+def anchors(inst):
+    """Harvest.Anchors[inst] (addon/Harvest/Anchors.lua) as [(id, x, y, z)]."""
+    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute("Harvest = {}")
+    lua.execute(open(os.path.join(HERE, "..", "addon", "Harvest", "Anchors.lua"), encoding="utf-8").read())
+    flat = list(lua.eval("Harvest.Anchors")[inst].values())
+    return [tuple(flat[i:i + 4]) for i in range(0, len(flat), 4)]
+
+
+def height(rng):
+    """Model.lua's M.Height, the player's height from distances to anchors (Height.lua)."""
+    p = []
+    lua = Lua()
+
+    def solve(readings):
+        out = lua.M.Height(lua.lua.table_from([lua.lua.table_from(r) for r in readings]))
+        return out if isinstance(out, tuple) else (out, None)
+
+    # a fix taken in game (2026-12-02, Orgrimmar, standing): the seven nearest Kalimdor anchors'
+    # distances as the game gave them agree to 0.013 yd at z 17.13
+    kal = {a[0]: a for a in anchors(1)}
+    live = {23: 115.1218, 35: 414.6816, 64: 1188.8497, 44: 1997.4556, 61: 2002.5582, 80: 2642.0308, 25: 2789.9434}
+    for ids in ((23, 35, 64, 44), tuple(live)):
+        z, ze = solve([{"x": 1666.6, "y": -4421.5, "ax": kal[i][1], "ay": kal[i][2], "az": kal[i][3], "d": live[i]} for i in ids])
+        if z is None or abs(z - 17.13) > 0.05 or ze > 0.05:
+            p.append(f"height: the Orgrimmar fix of anchors {ids} solved to {z} (error {ze}), not 17.13")
+    # synthetic players among the real anchors, the four nearest read with noise: the height is
+    # found above and below the nearest anchor, its error said within reason (noise up to twice
+    # the misses measured; at 0.1 yd a lone near anchor among far ones can take the mirror height)
+    for anchors_of in (anchors(0), anchors(1)):
+        for _ in range(300):
+            near = rng.choice(anchors_of)
+            x, y = near[1] + rng.uniform(-400, 400), near[2] + rng.uniform(-400, 400)
+            z = near[3] + rng.uniform(-120, 120)
+            noise = rng.choice((0.0, 0.01, 0.02))
+            four = sorted(anchors_of, key=lambda a: (a[1] - x) ** 2 + (a[2] - y) ** 2)[:4]
+            readings = [{"x": x + rng.gauss(0, 0.01), "y": y + rng.gauss(0, 0.01), "ax": a[1], "ay": a[2], "az": a[3],
+                         "d": ((a[1] - x) ** 2 + (a[2] - y) ** 2 + (a[3] - z) ** 2) ** 0.5 + rng.gauss(0, noise)} for a in four]
+            got, ze = solve(readings)
+            if got is None:
+                p.append(f"height: no fix at {x:.1f}, {y:.1f}, {z:.1f} from {four}")
+            elif abs(got - z) > max(1.0, 6 * ze):
+                p.append(f"height: {got:.2f} (error {ze:.3f}) for a true {z:.2f}, noise {noise}, anchors {four}")
+    # one reading cannot tell the sign; anchors all level with the player tell nothing
+    one = [{"x": 0, "y": 0, "ax": 30, "ay": 40, "az": 10, "d": 51}]
+    level = [{"x": 0, "y": 0, "ax": 30, "ay": 40, "az": 5, "d": 50}, {"x": 0, "y": 0, "ax": -60, "ay": 80, "az": 5, "d": 100}]
+    for readings in (one, level):
+        if solve(readings)[0] is not None:
+            p.append(f"height: {readings} gave a height {solve(readings)}")
+    return p
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     base = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     failed = 0
-    for line in fixed():
+    for line in fixed() + height(random.Random(base)):
         failed += 1
         print("fixed:", line)
     print(f"seeds {base} to {base + runs - 1} (one again: python -I tools/test_harvest.py 1 <seed>)")

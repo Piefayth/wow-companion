@@ -16,8 +16,9 @@ local M = H.Model
 -- The journal's schema, by what changed in Model.lua's FIELDS and ROWS: 2 dropped unit's health and the can line; 3 vendor's
 -- filtered; 4 unit's dead, cx, cy, cd, and the back and recipes lines; 5 trainer's filtered
 -- leaves out the used filter (Trainers.lua); 6 the offer line (Offers.lua); 7 the log line
--- in place of quest, the done, level, rep and layer lines, no quest in the header
-local SCHEMA = 7
+-- in place of quest, the done, level, rep and layer lines, no quest in the header; 8 the at
+-- line's height (z, ze: Height.lua)
+local SCHEMA = 8
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

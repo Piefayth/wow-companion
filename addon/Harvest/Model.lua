@@ -234,6 +234,50 @@ function M.Bags(m, slot, counts)
 	m.have = now
 end
 
+-- The player's height from ranges to anchors whose places are known (Height.lua): readings
+-- { { x, y, ax, ay, az, d }, ... }, the player's x, y when each was read, the anchor's place and
+-- the 3D distance the game gave to it. The height z making the ranges sqrt(h^2 + (z - az)^2)
+-- (h the horizontal distance) fit the distances best, least squares in the distances: from
+-- each of the nearest reading's two heights (az plus or minus sqrt(d^2 - h^2)), Newton's steps
+-- on the sum of squared misses (Gauss-Newton: the misses' slopes are (z - az) / range); the
+-- start that ends with the smaller sum wins, so two anchors at different heights tell the sign.
+-- Returns z and its standard error (the misses' spread over the slopes; yards), nil when fewer
+-- than two readings or no slope (every anchor level with the player: the height is not told).
+function M.Height(readings)
+	local n = #readings
+	if n < 2 then return nil end
+	local h2, near = {}, 1
+	for i, r in ipairs(readings) do
+		h2[i] = (r.x - r.ax) ^ 2 + (r.y - r.ay) ^ 2
+		if r.d < readings[near].d then near = i end
+	end
+	local function fit(z)
+		local sum, slope
+		for _ = 1, 30 do
+			local g, s = 0, 0
+			sum, slope = 0, 0
+			for i, r in ipairs(readings) do
+				local dz = z - r.az
+				local range = math.sqrt(h2[i] + dz * dz)
+				local miss, j = range - r.d, range > 0 and dz / range or 0
+				sum, slope, g, s = sum + miss * miss, slope + j * j, g + j * miss, s + j * j
+			end
+			if s == 0 then break end
+			local step = g / s
+			z = z - step
+			if math.abs(step) < 1e-4 then break end
+		end
+		return z, sum, slope
+	end
+	local r = readings[near]
+	local up = math.sqrt(math.max(0, r.d * r.d - h2[near]))
+	local z, sum, slope = fit(r.az + up)
+	local z2, sum2, slope2 = fit(r.az - up)
+	if sum2 < sum then z, sum, slope = z2, sum2, slope2 end
+	if slope == 0 then return nil end
+	return z, math.sqrt(sum / (n - 1) / slope)
+end
+
 -- The character's state as journal records: what differs from what the journal last held for
 -- this character (`kept`, nil: nothing), the whole of it (`base`) when it held nothing; nil
 -- when nothing differs. The caller keeps the new state only once its record joined the
@@ -283,7 +327,7 @@ M.FIELDS = {
 	corpse = { "k", "npc", "result", "by", "tap" },
 	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid" },
 	container = { "id", "copper", "items", "mixed" },
-	at = { "map", "x", "y", "as" },
+	at = { "map", "x", "y", "as", "z", "ze" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd" },
 	back = { "k", "npc" },
 	dialog = { "what", "source", "map", "x", "y" },
@@ -310,13 +354,15 @@ M.FIELDS = {
 local UNIT3 = { "via", "npc", "level", "class", "reaction", "map", "x", "y" }
 local VENDOR2 = { "npc", "map", "x", "y", "filtered", "hid", "rows" }
 local QUEST6 = { "open" }
+local AT7 = { "map", "x", "y", "as" }
 M.BEFORE = {
-	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6 },
-	{ unit = UNIT3, vendor = VENDOR2, quest = QUEST6 },
-	{ unit = UNIT3, quest = QUEST6 },
-	{ quest = QUEST6 },
-	{ quest = QUEST6 },
-	{ quest = QUEST6 },
+	{ unit = { "via", "npc", "level", "class", "reaction", "health", "map", "x", "y" }, vendor = VENDOR2, quest = QUEST6, at = AT7 },
+	{ unit = UNIT3, vendor = VENDOR2, quest = QUEST6, at = AT7 },
+	{ unit = UNIT3, quest = QUEST6, at = AT7 },
+	{ quest = QUEST6, at = AT7 },
+	{ quest = QUEST6, at = AT7 },
+	{ quest = QUEST6, at = AT7 },
+	{ at = AT7 },
 }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },

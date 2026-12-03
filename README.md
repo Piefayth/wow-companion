@@ -7,7 +7,8 @@ and streaming dictation.
 ## You need
 
 * Windows (other platforms WIP)
-* WoW: Forever, a microphone, and a controller or a keyboard and mouse
+* WoW: Forever, and a controller or a keyboard and mouse
+* (For speech) a microphone; without one, requests are typed
 * (For agentic features) [Claude Code](https://claude.com/claude-code), and
   [Python 3.10 or newer](https://www.python.org/downloads/) on PATH for the agents'
   tools (the settings window installs the packages they use)
@@ -15,6 +16,11 @@ and streaming dictation.
 ## Install
 
 Download the [latest release](https://github.com/Piefayth/wow-companion/releases/latest), unzip, run `wow-companion-setup.exe`.
+
+## Update
+
+Quit the companion (its tray icon, Quit), unzip the new release, run its
+`wow-companion-setup.exe`, install the addons again from there, then Start. In the game, `/reload`.
 
 ## Settings
 
@@ -34,7 +40,7 @@ Download the [latest release](https://github.com/Piefayth/wow-companion/releases
   [develop.battle.net](https://develop.battle.net/access/clients)), its ID and secret,
   and your realm's type; the region is read from the game. Test fetches one snapshot
   of your house. While the companion's watcher runs (Start, or Start with Windows), game
-  open or not, it fetches your realm's three houses every 15 minutes, and the agents' price and market tools read them; nothing is kept past
+  open or not, it fetches your realm's three houses as Blizzard updates them (about hourly), and the agents' price and market tools read them; nothing is kept past
   Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate
   on) is optional and adds the moments you are at the house
 * Start: Start now, or Start with Windows
