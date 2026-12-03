@@ -673,8 +673,8 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
     let mut compacted: Option<(u64, u64, bool)> = None;
     // Signs of life between steps (the player, 2026-12-03: a line unchanged for 20
     // minutes looked hung): the reasoning's size as it grows (the stream carries its
-    // token count, never its words) and a slow command's heartbeat, each on the last
-    // step's line, at most one every LIVE so the strip is not flooded.
+    // token count, never its words) on the last step's line (no timer of a step's
+    // own: the window's clock for the whole run is the one timer, the player 2026-12-03), at most one every LIVE so the strip is not flooded.
     const LIVE: std::time::Duration = std::time::Duration::from_secs(10);
     let mut last_line = String::new();
     let mut live_at = std::time::Instant::now();
@@ -700,14 +700,6 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
                     live_at = std::time::Instant::now();
                     let words = format!("reasoning, ~{} words", grouped(tokens * 3 / 4 / 50 * 50));
                     let shown = if last_line.is_empty() { words } else { format!("{last_line} · then {words}") };
-                    progress(Progress::Doing(&shown));
-                }
-            }
-            (Some("tool_progress"), _) => {
-                let secs = event.get("elapsed_time_seconds").and_then(Value::as_u64).unwrap_or(0);
-                if live_at.elapsed() >= LIVE && secs > 0 && !last_line.is_empty() {
-                    live_at = std::time::Instant::now();
-                    let shown = format!("{last_line} · {}", if secs < 120 { format!("{secs} s") } else { format!("{} min", secs / 60) });
                     progress(Progress::Doing(&shown));
                 }
             }
