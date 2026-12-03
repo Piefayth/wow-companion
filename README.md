@@ -9,13 +9,23 @@ and streaming dictation.
 * Windows (other platforms WIP)
 * WoW: Forever, and a controller or a keyboard and mouse
 * (For speech) a microphone; without one, requests are typed
-* (For agentic features) [Claude Code](https://claude.com/claude-code), and
+* (For agentic features only) [Claude Code](https://claude.com/claude-code), Anthropic's
+  command-line program: the agents are its `claude` command, on your own Claude
+  subscription. Install it with its Windows installer (in PowerShell:
+  `irm https://claude.ai/install.ps1 | iex`), then run `claude` once in a terminal to
+  sign in. With the agent Off (dictation only) nothing needs it. And
   [Python 3.10 or newer](https://www.python.org/downloads/) on PATH for the agents'
   tools (the settings window installs the packages they use)
 
 ## Install
 
-Download the [latest release](https://github.com/Piefayth/wow-companion/releases/latest), unzip, run `wow-companion-setup.exe`.
+Download the [latest release](https://github.com/Piefayth/wow-companion/releases/latest), unzip, run `wow-companion-setup.exe`,
+and press "Install the addons into the game" on its Game card. Then fully restart the game.
+
+Install the addons only that way (or `wow-companion install <the game's Interface\AddOns folder>`):
+copying the release's `addon` folders into the game by hand cannot work, since the companion
+reaches the game through 512 slot addons, sound files and the mailbox's `Mail.lua` that
+install writes.
 
 ## Update
 
@@ -24,8 +34,9 @@ Quit the companion (its tray icon, Quit), unzip the new release, run its
 
 ## Settings
 
-* Game: Automatically detects your WoW folder, may need to correct manually.
-  Once detected, can install the addons through here
+* Game: the game's folder, found from Battle.net's own record of where Forever is
+  installed; else paste it (World of Warcraft, or the `_forever_` folder in it). Install
+  puts the addons in its `Interface\AddOns`, making that folder when a fresh game has none
 * Controller: your controller, or None: keyboard and mouse
 * Microphone: Input audio device selection. (Note: Some device + OS + Bluetooth
   card combinations may not support bidirectional audio / will require

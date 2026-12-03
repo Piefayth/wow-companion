@@ -76,7 +76,7 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - tools/requirements.txt
 - tools/taint_audit.py
 
-## Source (61)
+## Source (62)
 
 - Cargo.lock
 - Cargo.toml
@@ -93,6 +93,7 @@ and their DLLs, and the empty folders player/, modules/ and models/.
 - crates/settings/src/stream_model.rs
 - crates/setup/Cargo.lock
 - crates/setup/Cargo.toml
+- crates/setup/src/game.rs
 - crates/setup/src/look.rs
 - crates/setup/src/main.rs
 - crates/setup/src/models.rs
