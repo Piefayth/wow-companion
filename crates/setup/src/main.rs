@@ -4,6 +4,7 @@
 //! stays in the game; this is for the first run and for changing hardware.
 #![windows_subsystem = "windows"]
 
+mod game;
 mod look;
 mod models;
 mod python;
@@ -69,6 +70,9 @@ struct Setup {
     /// is open (by hand, by another window) is never written over.
     settings: Settings,
     file_modified: Option<SystemTime>,
+    /// the game folder as the player named it (the client folder, or the one holding
+    /// `_forever_`); `addons`, the setting, is its client's Interface\AddOns
+    game: String,
     addons: String,
     model: String,
     pad: String,
@@ -80,14 +84,18 @@ struct Setup {
     /// the streaming model's folder
     speech: String,
     stream_model: String,
-    found_addons: Vec<String>,
+    /// the Forever clients Battle.net records (game.rs)
+    found_games: Vec<String>,
     models: Vec<String>,
     /// a model file typed by hand, outside the folders searched
     other_model: bool,
     pads: Vec<(u16, u16, String)>,
     mics: Vec<String>,
     meter: Meter,
+    /// Claude Code's `claude` command: its version, empty when missing, and whether
+    /// it is signed in (None when it cannot say)
     claude: String,
+    signed_in: Option<bool>,
     /// alias -> None while checking, Some(Ok) usable, Some(Err(why)) not
     agents: Arc<Mutex<Vec<(&'static str, Option<Result<(), String>>)>>>,
     /// output of doctor or the last save
@@ -166,6 +174,7 @@ impl Setup {
             game_region: (String::new(), None),
             auction_test: Arc::default(),
             python: Arc::default(),
+            game: String::new(),
             addons: value("addons"),
             model: value("model"),
             pad: value("pad"),
@@ -176,13 +185,14 @@ impl Setup {
             stream_model: value("stream_model"),
             settings,
             file_modified: file_modified(),
-            found_addons: find_addons(),
+            found_games: game::found().iter().map(|client| client.display().to_string()).collect(),
             models: find_models(),
             other_model: false,
             pads: Vec::new(),
             mics: Vec::new(),
             meter: Meter::default(),
             claude: claude_version(),
+            signed_in: claude_signed_in(),
             agents: Arc::new(Mutex::new(AGENT_MODELS.iter().map(|(alias, ..)| (*alias, None)).collect())),
             report: Arc::default(),
             talk: Arc::default(),
@@ -203,9 +213,10 @@ impl Setup {
             looked: Instant::now(),
         };
         setup.refresh_devices();
-        if setup.addons.is_empty() {
-            setup.addons = setup.found_addons.first().cloned().unwrap_or_default();
-        }
+        setup.game = match game::of_addons(Path::new(&setup.addons)) {
+            Some(client) if !setup.addons.is_empty() => client.display().to_string(),
+            _ => setup.found_games.first().cloned().unwrap_or_default(),
+        };
         if setup.model.is_empty() {
             setup.model = setup.models.first().cloned().unwrap_or_default();
         }
@@ -280,11 +291,14 @@ impl Setup {
         self.file_modified = modified;
         let file = Settings::load();
         let read = std::mem::replace(&mut self.settings, file.clone());
-        let mic = self.mic.clone();
+        let (mic, addons) = (self.mic.clone(), self.addons.clone());
         for (key, value) in self.fields() {
             if file.get(key) != read.get(key) {
                 *value = file.get(key).unwrap_or_default().to_string();
             }
+        }
+        if self.addons != addons {
+            self.game = game::of_addons(Path::new(&self.addons)).map(|client| client.display().to_string()).unwrap_or_default();
         }
         if self.mic != mic && self.meter.on() {
             self.meter.watch(&self.mic);
@@ -345,39 +359,51 @@ impl eframe::App for Setup {
 // the cards
 impl Setup {
     fn game(&mut self, ui: &mut egui::Ui) {
-        let exists = Path::new(&self.addons).is_dir();
-        let status = if self.addons.is_empty() {
-            Status::Todo("not found")
-        } else if exists {
-            Status::Ready("found")
-        } else {
-            Status::Problem("folder missing")
+        let client = game::client(Path::new(self.game.trim()));
+        // the setting follows the folder shown; install makes AddOns in a fresh game
+        self.addons = client.as_deref().map(|client| game::addons(client).display().to_string()).unwrap_or_default();
+        let status = match (&client, self.game.trim().is_empty()) {
+            (Some(_), _) => Status::Ready("found"),
+            (None, true) => Status::Todo("not found"),
+            (None, false) => Status::Problem("no game there"),
         };
         look::card(ui, 1, "Game", status, |ui| {
-            ui.label(RichText::new("The game's AddOns folder").color(look::MUTED));
-            if self.found_addons.len() > 1 || (!self.found_addons.is_empty() && !self.found_addons.contains(&self.addons)) {
-                egui::ComboBox::from_id_salt("addons")
+            ui.label(RichText::new("The game's folder: World of Warcraft, or the _forever_ folder in it").color(look::MUTED));
+            if self.found_games.len() > 1 || (!self.found_games.is_empty() && !self.found_games.contains(&self.game)) {
+                egui::ComboBox::from_id_salt("game")
                     .width(ui.available_width())
-                    .selected_text(&self.addons)
+                    .selected_text(&self.game)
                     .show_ui(ui, |ui| {
-                        for found in &self.found_addons {
-                            ui.selectable_value(&mut self.addons, found.clone(), found);
+                        for found in &self.found_games {
+                            ui.selectable_value(&mut self.game, found.clone(), found);
                         }
                     });
             }
-            ui.add(egui::TextEdit::singleline(&mut self.addons).desired_width(f32::INFINITY).hint_text(
-                r"...\World of Warcraft\_forever_\Interface\AddOns",
-            ));
-            if !self.addons.is_empty() && !exists {
-                ui.colored_label(look::BAD, "That folder does not exist.");
-            }
-            if exists {
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Install the addon into the game").clicked() {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.game)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(r"C:\Program Files (x86)\World of Warcraft\_forever_"),
+            );
+            match &client {
+                Some(_) => {
+                    let note = if Path::new(&self.addons).is_dir() { "Addons go in" } else { "Install makes" };
+                    ui.label(RichText::new(format!("{note} {}", self.addons)).small().color(look::MUTED));
+                    ui.add_space(4.0);
+                    if ui.button("Install the addons into the game").clicked() {
                         self.install();
                     }
-                });
+                    ui.label(
+                        RichText::new("Install only from here: the addons need files it writes, so copying them by hand cannot work.")
+                            .small()
+                            .color(look::MUTED),
+                    );
+                }
+                None if self.found_games.is_empty() && self.game.trim().is_empty() => {
+                    ui.label(RichText::new("Battle.net has no record of WoW: Forever on this PC. Paste the folder it is installed in (Battle.net: the game's cog, Show in Explorer).").color(look::MUTED));
+                }
+                None => {
+                    ui.colored_label(look::BAD, format!("No {} there, nor in a _forever_ folder in it.", game::EXE));
+                }
             }
         });
     }
@@ -667,6 +693,8 @@ impl Setup {
             Status::Ready("off: dictation only")
         } else if self.claude.is_empty() {
             Status::Problem("Claude Code missing")
+        } else if self.signed_in == Some(false) {
+            Status::Problem("Claude Code signed out")
         } else {
             match &chosen_state {
                 None if agents.iter().any(|(alias, _)| *alias == chosen) => Status::Busy("checking"),
@@ -675,13 +703,24 @@ impl Setup {
             }
         };
         look::card(ui, 5, "Agent", status, |ui| {
+            ui.label(
+                RichText::new(
+                    "The agents are Claude Code, Anthropic's command-line program (its `claude` command), on your own Claude subscription.                      Only they need it: with the agent Off, everything you say goes to the chat box and nothing needs Claude.",
+                )
+                .color(look::MUTED),
+            );
             if self.claude.is_empty() {
                 ui.colored_label(
                     look::BAD,
-                    "Claude Code was not found. Install it and sign in (claude.com/claude-code), or turn the agent off for dictation only.",
+                    "No `claude` command on this PC. Install Claude Code with its Windows installer (claude.com/claude-code;                      in PowerShell: irm https://claude.ai/install.ps1 | iex), run `claude` once in a terminal to sign in,                      then reopen this window. Or choose Off below.",
+                );
+            } else if self.signed_in == Some(false) {
+                ui.colored_label(
+                    look::BAD,
+                    format!("Claude Code {} is installed but signed out: run `claude` once in a terminal to sign in, then reopen this window.", self.claude),
                 );
             } else {
-                ui.label(RichText::new(format!("Claude Code {}, on your own subscription.", self.claude)).color(look::MUTED));
+                ui.label(RichText::new(format!("Claude Code {} found.", self.claude)).color(look::MUTED));
             }
             ui.add_space(4.0);
             let selected = if off {
@@ -695,12 +734,14 @@ impl Setup {
                 .show_ui(ui, |ui| {
                     for (alias, name, about) in AGENT_MODELS {
                         let state = agents.iter().find(|(a, _)| a == alias).and_then(|(_, s)| s.clone());
+                        let ready = !self.claude.is_empty() && self.signed_in != Some(false);
                         let suffix = match &state {
+                            None if !ready => "",
                             None => "  (checking...)",
                             Some(Ok(())) => "",
                             Some(Err(_)) => "  (not on this account)",
                         };
-                        let usable = !self.claude.is_empty() && !matches!(state, Some(Err(_)));
+                        let usable = ready && !matches!(state, Some(Err(_)));
                         let value = if *alias == "opus" { String::new() } else { alias.to_string() };
                         ui.add_enabled_ui(usable, |ui| {
                             ui.selectable_value(&mut self.agent, value, format!("{name}: {about}{suffix}"));
@@ -1002,9 +1043,15 @@ impl Setup {
         thread::spawn(move || {
             let out = companion().map(|exe| Command::new(exe).arg("install").arg(&addons).creation_flags(NO_WINDOW).output());
             *report.lock().unwrap() = match out {
-                Some(Ok(out)) => format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
-                Some(Err(err)) => format!("Could not run the install: {err}"),
-                None => "wow-companion.exe was not found next to this window.".into(),
+                Some(Ok(out)) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
+                Some(Ok(out)) => format!(
+                    "{}{}
+The install did not finish: the line above says why. Close the game if it holds a file,                      or if access was denied, give your account write access to that folder; then Install again.",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+                Some(Err(err)) => format!("Could not run the install: {err}. Unzip the whole release and run this window from it."),
+                None => "wow-companion.exe was not found next to this window: unzip the whole release and run this window from it.".into(),
             };
         });
     }
@@ -1332,7 +1379,7 @@ impl Setup {
     /// Which agent models this account may use: one tiny request each, with no
     /// tools and no project files, in parallel.
     fn check_agents(&self) {
-        if self.claude.is_empty() {
+        if self.claude.is_empty() || self.signed_in == Some(false) {
             return;
         }
         for (alias, ..) in AGENT_MODELS {
@@ -1559,20 +1606,6 @@ fn pad_label(vid: u16, name: &str) -> String {
     }
 }
 
-/// Where Forever is usually installed, on every drive.
-fn find_addons() -> Vec<String> {
-    let mut found = Vec::new();
-    for drive in 'C'..='Z' {
-        for base in ["", "Program Files (x86)\\", "Program Files\\", "Games\\"] {
-            let path = format!("{drive}:\\{base}World of Warcraft\\_forever_\\Interface\\AddOns");
-            if Path::new(&path).is_dir() {
-                found.push(path);
-            }
-        }
-    }
-    found
-}
-
 /// Whisper model files in the usual places: the models folder beside this
 /// program, the checkout's, and %LOCALAPPDATA%\wow-companion\models.
 fn find_models() -> Vec<String> {
@@ -1607,6 +1640,13 @@ fn claude_version() -> String {
         }
         _ => String::new(),
     }
+}
+
+/// Whether Claude Code is signed in, from `claude auth status`, which sends no
+/// request; None when it cannot say.
+fn claude_signed_in() -> Option<bool> {
+    let out = Command::new("claude").args(["auth", "status"]).creation_flags(NO_WINDOW).output().ok()?;
+    serde_json::from_slice::<serde_json::Value>(&out.stdout).ok()?["loggedIn"].as_bool()
 }
 
 /// When the settings file was last modified; None while there is none.
