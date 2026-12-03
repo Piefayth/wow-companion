@@ -1,7 +1,0 @@
-## Interface: 16001
-## Title: WoW Companion: Focus log
-## Notes: The developers': every step of the controller's window focus, recorded as it happens.
-## Dependencies: WowCompanion
-## SavedVariables: WowCompanionFocusLogDB
-
-FocusLog.lua
