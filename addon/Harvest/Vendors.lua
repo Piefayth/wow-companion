@@ -6,7 +6,10 @@
 -- whole list waiting for it (the audit, M26; QuestieTrace re-samples the same way). Nothing
 -- is asked of the server for it: the merchant window's own rows load what they show. Per row the
 -- item ID, its price in copper, stack, stock (-1: unlimited), whether the player can use
--- it, and its extended cost as item and currency IDs with counts. A row the game gave no
+-- it, and its extended cost as item and currency IDs with counts; and the NPC's reaction to the
+-- player (reaction: UnitReaction), which its prices are for: a vendor's price falls with the
+-- player's standing with it (29 rows 10% apart by character, the Fable audit's 1), so a price is
+-- this standing's, never the item's. A row the game gave no
 -- data for, or hid any part of, is left out and counted (hid): that list proves no
 -- absence. Forever's merchant window is the classic one, with no filter: the API's
 -- GetMerchantFilter answers retail's class default all the same, so it is never read
@@ -63,7 +66,8 @@ function read()
 		due = open
 		C_Timer.After(READ_AGAIN, again(open))
 	end
-	local rec = { kind = "vendor", npc = npc, rows = rows, hid = hid > 0 and hid or nil }
+	local rec = { kind = "vendor", npc = npc, rows = rows, hid = hid > 0 and hid or nil,
+		reaction = H.Read("vendor.reaction", UnitReaction("npc", "player")) }
 	local line = M.Line(rec, 0)
 	if line == last then return end
 	last = line

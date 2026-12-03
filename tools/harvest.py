@@ -89,8 +89,8 @@ FIELDS = {
     "group": ["size", "raid"],
     "skill": ["line", "rank"],
     "encounter": ["id", "difficulty", "size", "won", "creatures"],
-    "vendor": ["npc", "map", "x", "y", "hid", "rows"],
-    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
+    "vendor": ["npc", "map", "x", "y", "hid", "rows", "reaction"],
+    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction"],
     "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
     "gain": ["xp", "rows"],
     "progress": ["quest", "objective", "have", "need", "map", "x", "y"],
@@ -140,7 +140,8 @@ ROWS = {
 # busy; at area and art; handin rewards, choices, coin and xp; and added the empty, variant,
 # gossip, object, balk, gain, progress, refuse, questmap, craft and made lines and the header's region.
 # Schema 12 (the Fable audit) gave unit behind (a plate's unit behind the camera) and the header
-# nameplateShowEnemyMinus and nameplateShowOffscreen.
+# nameplateShowEnemyMinus and nameplateShowOffscreen, and vendor and trainer reaction (the NPC's to
+# the player: what its prices are for).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -171,6 +172,8 @@ for _schema in range(1, 11):
 # schema 12 changed these: every older schema with no entry of its own for one had schema 11's
 CHANGED12 = {
     "unit": UNIT10 + ["near", "tap", "them", "sex", "pvp", "uclass"],
+    "vendor": ["npc", "map", "x", "y", "hid", "rows"],
+    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
 }
 for _schema in range(1, 12):
     for _kind, _fields in CHANGED12.items():
@@ -277,29 +280,55 @@ def read():
     return records(journal()[1])
 
 
-def lists(recs, kind, key):
+def lists(recs, kind, key, money):
     """Each NPC's vendor or trainer list by its records: {npc: {row[key]: row}}, each row
     with `at`, when it was last seen. A list with nothing left out (and, for a trainer, its
     available and unavailable services both shown) is the whole list and replaces what the NPC had; any other only adds and
     updates rows, since what it lacks proves nothing (Errands' Sellers.lua keeps its index
     by the same rule). A vendor's old `filtered` flag is ignored: Forever's merchant window
-    has none, and the API's answer marked every list (2026-12-02)."""
-    out = {}
+    has none, and the API's answer marked every list (2026-12-02).
+    A price falls with the buyer's standing with the NPC (the Fable audit's 1), so each row's
+    `money` field (price, cost) is by reaction: `<money>s` {reaction: copper} over every list
+    of the NPC (None: not told; a list before schema 12 takes the reaction of a sighting of the
+    NPC earlier in its session, the same reading), and `<money>` the highest of them, the least
+    discounted seen, never the newest."""
+    out, by, react = {}, {}, {}
     for rec in recs:
+        if rec["kind"] == "session":
+            react = {}
+        elif rec["kind"] == "unit" and rec.get("reaction") is not None:
+            react[rec["npc"]] = rec["reaction"]
         if rec["kind"] != kind:
             continue
+        reaction = rec.get("reaction")
+        if reaction is None:
+            reaction = react.get(rec["npc"])
         whole = rec["hid"] is None and (kind == "vendor" or rec["filtered"] is False)
         rows = {} if whole else out.get(rec["npc"], {})
         for row in rec["rows"]:
-            rows[row[key]] = dict(row, at=rec["at"])
+            seen = by.setdefault((rec["npc"], row[key]), {})
+            seen[reaction] = row[money]
+            rows[row[key]] = dict(row, at=rec["at"], **{money + "s": dict(seen), money: max(seen.values())})
         out[rec["npc"]] = rows
+    return out
+
+
+def reactions(recs):
+    """{(character, npc): reaction} each NPC's reaction to each character (the session header's
+    `character`), the newest the journal holds: a vendor's or trainer's list, or a sighting."""
+    out, who = {}, None
+    for rec in recs:
+        if rec["kind"] == "session":
+            who = rec.get("character")
+        elif rec["kind"] in ("vendor", "trainer", "unit") and rec.get("reaction") is not None:
+            out[(who, rec.get("npc"))] = rec["reaction"]
     return out
 
 
 def vendors(recs):
     """What each vendor sells: {npc: {item: row}}, a row's price in copper for its stack,
     stock -1 for unlimited, and its extended cost (items, currencies: {id: n})."""
-    return lists(recs, "vendor", "item")
+    return lists(recs, "vendor", "item", "price")
 
 
 def trainers(recs):
@@ -307,7 +336,7 @@ def trainers(recs):
     skill rank it needs and its state (available, unavailable). Rows of services already
     known ("used") are wrong in this game (player/research/data-harvest/fields.md) and left out."""
     return {npc: {s: r for s, r in rows.items() if r["state"] != "used"}
-            for npc, rows in lists(recs, "trainer", "spell").items()}
+            for npc, rows in lists(recs, "trainer", "spell", "cost").items()}
 
 
 def handins(recs):
@@ -696,6 +725,14 @@ def costs(row):
     return " + " + ", ".join(parts) if parts else ""
 
 
+def by_reaction(prices):
+    """A row's prices by the NPC's reaction, when they differ: "; by reaction 4 500c, 6 450c"."""
+    if len(set(prices.values())) < 2:
+        return ""
+    return "; by reaction " + ", ".join("%s %dc" % ("?" if r is None else r, c) for r, c in
+                                        sorted(prices.items(), key=lambda e: (e[0] is None, e[0] or 0)))
+
+
 def print_vendors(recs, only=None):
     shown = False
     for npc, rows in sorted(vendors(recs).items()):
@@ -705,8 +742,8 @@ def print_vendors(recs, only=None):
         shown = True
         print("npc %d:" % npc)
         for item, r in sorted(rows.items()):
-            print("    item %d: %dc for %d%s%s (seen %s)" % (item, r["price"], r["stack"], costs(r),
-                  "" if r["stock"] == -1 else ", stock %d" % r["stock"], when(r["at"])))
+            print("    item %d: %dc for %d%s%s (seen %s)%s" % (item, r["price"], r["stack"], costs(r),
+                  "" if r["stock"] == -1 else ", stock %d" % r["stock"], when(r["at"]), by_reaction(r["prices"])))
     if not shown:
         print("no vendor list holds it yet")
 
@@ -761,7 +798,8 @@ def print_trainers(recs, only=None):
             need = ", ".join(p for p in ("level %s" % r["level"] if r["level"] else "",
                                          "skill %s" % r["rank"] if r["rank"] else "") if p)
             cost = "?" if r["cost"] is None else "%dc" % r["cost"]
-            print("    spell %d: %s, %s%s (seen %s)" % (spell, cost, r["state"], ", needs " + need if need else "", when(r["at"])))
+            print("    spell %d: %s, %s%s (seen %s)%s" % (spell, cost, r["state"], ", needs " + need if need else "", when(r["at"]),
+                  by_reaction(r["costs"])))
     if not shown:
         print("no trainer list holds it yet")
 

@@ -5,7 +5,9 @@
 -- its state: available, unavailable, or used (known: those rows are wrong in this game,
 -- fields.md, and kept only as the game gave them). A service the game gave no spell for,
 -- or hid any part of, is left out and counted (hid); filtered says the window's
--- available or unavailable filter was off. Either way that list proves no absence. The
+-- available or unavailable filter was off. Either way that list proves no absence.
+-- The NPC's reaction to the player (reaction: UnitReaction) is written with the list: a cost falls
+-- with the player's standing (8 spells 10% apart by character, the Fable audit's 1). The
 -- used filter is not counted: its rows are wrong, and it is off by default (read
 -- 2026-12-02: available and unavailable on, used off); before schema 5 filtered counted it
 -- too.
@@ -42,7 +44,8 @@ local function read()
 	end
 	local filtered = false
 	if off then filtered = true elseif unknown then filtered = nil end
-	local rec = { kind = "trainer", npc = npc, rows = rows, filtered = filtered, hid = hid > 0 and hid or nil }
+	local rec = { kind = "trainer", npc = npc, rows = rows, filtered = filtered, hid = hid > 0 and hid or nil,
+		reaction = H.Read("trainer.reaction", UnitReaction("npc", "player")) }
 	local line = M.Line(rec, 0)
 	if line == last then return end
 	last = line

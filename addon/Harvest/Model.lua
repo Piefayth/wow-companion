@@ -348,8 +348,8 @@ M.FIELDS = {
 	group = { "size", "raid" },
 	skill = { "line", "rank" },
 	encounter = { "id", "difficulty", "size", "won", "creatures" },
-	vendor ={ "npc", "map", "x", "y", "hid", "rows" },
-	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
+	vendor = { "npc", "map", "x", "y", "hid", "rows", "reaction" },
+	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows", "reaction" },
 	handin = { "quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp" },
 	gain = { "xp", "rows" },
 	progress = { "quest", "objective", "have", "need", "map", "x", "y" },
@@ -404,6 +404,8 @@ end
 local CHANGED12 = {
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd", "attack", "near", "tap", "them", "sex",
 		"pvp", "uclass" },
+	vendor = { "npc", "map", "x", "y", "hid", "rows" },
+	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
 }
 for schema = 1, 11 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}

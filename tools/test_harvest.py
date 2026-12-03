@@ -450,11 +450,11 @@ def fixed():
         {"kind": "vendor", "npc": 248201, "map": 1413, "x": 516, "y": 300, "hid": 2, "rows": [
             {"item": 2320, "price": 10, "stack": 1, "stock": -1, "usable": True, "items": {}, "currencies": {}},
             {"item": 252850, "price": 0, "stack": 1, "stock": 3, "usable": False, "items": {248772: 2, 2321: 1},
-             "currencies": {3402: 150}}]},
-        {"kind": "vendor", "npc": 3500, "map": None, "x": None, "y": None, "hid": None, "rows": []},
+             "currencies": {3402: 150}}], "reaction": 6},
+        {"kind": "vendor", "npc": 3500, "map": None, "x": None, "y": None, "hid": None, "rows": [], "reaction": None},
         {"kind": "trainer", "npc": 3007, "map": 1456, "x": 410, "y": 422, "filtered": True, "hid": None, "rows": [
             {"spell": 2152, "cost": 50, "level": 5, "rank": 1, "state": "available"},
-            {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used"}]},
+            {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used"}], "reaction": 5},
         {"kind": "handin", "quest": 91234, "src": "npc", "id": 248201, "items": {248772: 1}, "currencies": {3402: 30},
          "rewards": {2589: 2, 6948: 1}, "choices": {2575: 1, 2576: 1}, "coin": 3500, "xp": 450},
         {"kind": "handin", "quest": 91235, "src": None, "id": None, "items": {}, "currencies": {}, "rewards": {}, "choices": {},

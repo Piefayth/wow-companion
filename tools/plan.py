@@ -171,6 +171,8 @@ for _, c in ipairs(crates) do
     for n, what in tostring(l.leftText):gmatch('%%- (%%d+) ([^\n|]+)') do o[#o+1] = 'bundle ' .. c .. ' ' .. n .. ' ' .. what end
   end
 end
+-- Harvest's own name for this character: whom its journal's vendor lists were shown to
+o[#o+1] = 'character ' .. (HarvestCharacterDB and HarvestCharacterDB.id or '')
 local ci = C_CurrencyInfo.GetCurrencyInfo(3402)
 o[#o+1] = 'favor ' .. (ci and ci.quantity or 0)
 o[#o+1] = 'gold ' .. GetMoney()
@@ -180,17 +182,19 @@ WowCompanion_Strip.Send(table.concat(o, '\n'))
 
 def read_state(data, spells, items, crates):
     st = {"skill": None, "known": set(), "have": {}, "held": {}, "bank": {}, "mail": {}, "alts": {}, "vendor": {}, "bundles": {}, "station": {},
-          "favor": 0, "gold": 0, "favorlog": {}, "npcname": {}}
+          "favor": 0, "gold": 0, "favorlog": {}, "npcname": {}, "character": None}
     # the journal: each vendor's offers of these items for gold or Favor alone (one asking any
     # other item or currency cannot be priced here), and the Favor per Sealed crate handed in
     recs = harvest.read()
     want = set(items)
+    offers = []
     for npc, rows in harvest.vendors(recs).items():
         for item, r in rows.items():
             others = r["items"] or set(r["currencies"]) - {FAVOR}
             if str(item) in want and not others:
-                st["vendor"].setdefault(str(item), []).append({"npc": str(npc), "each": r["price"] / max(1, r["stack"]),
-                                                               "favor": r["currencies"].get(FAVOR, 0)})
+                offer = {"npc": str(npc), "favor": r["currencies"].get(FAVOR, 0)}
+                offers.append((offer, r))
+                st["vendor"].setdefault(str(item), []).append(offer)
     for item, h in harvest.handins(recs).items():
         if item in SEALED and FAVOR in h["currencies"]:
             st["favorlog"][item] = h["currencies"][FAVOR] / h["n"]
@@ -219,8 +223,16 @@ def read_state(data, spells, items, crates):
             st["station"].setdefault(f[1], []).append(" ".join(f[2:]))
         elif f[0] in ("favor", "gold"):
             st[f[0]] = int(f[1])
+        elif f[0] == "character":
+            st["character"] = f[1] if len(f) > 1 else None
     if st["skill"] is None:
         sys.exit("the game did not answer (is the companion running and the game out of a fight?):\n" + out)
+    # a price is the buyer's standing's (harvest.lists): the one this character was shown, when
+    # the journal holds its reaction to the NPC and a list at it; else the least discounted seen
+    react = harvest.reactions(recs)
+    for offer, r in offers:
+        price = r["prices"].get(react.get((st["character"], int(offer["npc"]))), r["price"])
+        offer["each"] = price / max(1, r["stack"])
     return st
 
 
