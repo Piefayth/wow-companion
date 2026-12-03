@@ -132,6 +132,15 @@ function T.Add(f, rec, cellOf, time, who, reach)
 		end
 		ch.profs[#ch.profs + 1] = { time = time, value = prof }
 		return true
+	elseif kind == "skill" then
+		-- a rank changed since the header (Harvest's Skills.lua): the ranks from then on
+		local ch = character(f, who)
+		if not (ch and time and rec.line and rec.rank) then return false end
+		local prof = {}
+		for line, rank in pairs(ch.profs[#ch.profs] and ch.profs[#ch.profs].value or {}) do prof[line] = rank end
+		prof[rec.line] = rec.rank
+		ch.profs[#ch.profs + 1] = { time = time, value = prof }
+		return true
 	elseif kind == "done" or kind == "level" or kind == "log" then
 		local ch = character(f, who)
 		if not (ch and time) then return false end

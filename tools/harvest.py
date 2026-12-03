@@ -78,6 +78,7 @@ FIELDS = {
     "layer": ["map", "x", "y"],
     "instance": ["type", "id", "difficulty"],
     "group": ["size", "raid"],
+    "skill": ["line", "rank"],
     "vendor": ["npc", "map", "x", "y", "hid", "rows"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "handin": ["quest", "source", "items", "currencies"],
@@ -111,7 +112,8 @@ ROWS = {
 # error ze, in yards: Height.lua). Schema 9 gave the unit line `attack`: whether the player could
 # attack it (UnitCanAttack). Schema 10 dropped the back line (a GUID never lives again: Model.lua),
 # added the instance and group lines (Company.lua: each change of instance, difficulty or group),
-# and the header's instance ("none" in the open world), iid, difficulty and raid.
+# and the header's instance ("none" in the open world), iid, difficulty and raid; and the skill
+# line (Skills.lua: a profession's rank at each change).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]

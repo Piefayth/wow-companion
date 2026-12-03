@@ -468,6 +468,7 @@ def fixed():
         {"kind": "instance", "type": "none", "id": 1, "difficulty": None},
         {"kind": "group", "size": 40, "raid": True},
         {"kind": "group", "size": 0, "raid": False},
+        {"kind": "skill", "line": 356, "rank": 8},
         {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01},
         {"kind": "at", "map": 1411, "x": 3, "y": 998, "as": "taxi", "z": -40.5, "ze": 0},
         {"kind": "at", "map": 1454, "x": None, "y": None, "as": "ghost", "z": None, "ze": None},

@@ -486,7 +486,7 @@ def record(rnd, mp, npc, obj, quests=range(1, 10)):
     quests = list(quests)
     x, y = rnd.randint(0, 1000), rnd.randint(0, 1000)
     kind = rnd.choice(["unit", "unit", "dialog", "dialog", "vendor", "trainer", "handin", "offer", "offer", "loot", "vignette",
-                       "kill", "corpse", "at", "done", "done", "log", "level"])
+                       "kill", "corpse", "at", "done", "done", "log", "level", "skill"])
     if kind == "done":
         return {"kind": kind, "base": rnd.random() < 0.4, "add": ids(rnd, quests, 4), "drop": ids(rnd, quests, 1) if rnd.random() < 0.2 else None}
     if kind == "log":
@@ -494,6 +494,8 @@ def record(rnd, mp, npc, obj, quests=range(1, 10)):
                                        for q in sorted(rnd.sample(quests, rnd.randint(0, 3)))]}
     if kind == "level":
         return {"kind": kind, "level": rnd.randint(1, 12)}
+    if kind == "skill":
+        return {"kind": kind, "line": rnd.choice([182, 393]), "rank": rnd.randint(1, 3)}
     if kind == "unit":
         return {"kind": kind, "via": rnd.choice(["plate", "soft"]), "npc": npc, "level": 10, "class": "normal",
                 "reaction": rnd.randint(1, 8), "map": mp, "x": x, "y": y, "dead": rnd.choice([True, False]),
@@ -731,6 +733,8 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
             t = head["time"] + 1 + i
             if r["kind"] == "level":
                 ch["levels"].append((t, r["level"]))
+            elif r["kind"] == "skill":
+                ch["profs"].append((t, {**ch["profs"][-1][1], r["line"]: r["rank"]}))
             elif r["kind"] == "log":
                 ch["logs"].append((t, {row["quest"]: row["state"] for row in r["rows"]}))
             elif r["kind"] == "done":
