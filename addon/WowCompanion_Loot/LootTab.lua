@@ -38,11 +38,18 @@ local function itemRow(id, count, worth)
 		name = itemName(id), count = count, worth = worth }
 end
 
--- each drop's chance on the corpses seen (the player, 2026-12-02), most likely first
 local function pct(x)
 	if x >= 0.1 then return ("%.0f%%"):format(100 * x) end
 	return ("%.1f%%"):format(100 * x)
 end
+
+-- Every drop's row, wherever it is listed: its chance, and what one drop is worth (its average
+-- stack), never its share of a kill, which read as the item's price (the player, 2026-12-02)
+local function dropRow(id, chance, seen, each)
+	return itemRow(id, seen and ("%s  (%s)"):format(pct(chance), seen) or pct(chance), D.Money(each))
+end
+
+-- each drop's chance on the corpses seen, most likely first
 local function dropRows(drops, of)
 	local sorted = {}
 	for i, d in ipairs(drops) do sorted[i] = d end
@@ -55,10 +62,7 @@ local function dropRows(drops, of)
 	end)
 	local out = {}
 	for _, d in ipairs(sorted) do
-		-- worth: what one drop is worth (its average stack), not its share of a kill
-		-- (the player, 2026-12-02: the share read as the item's price)
-		local each = d.n > 0 and d.worth * (d.of or of) / d.n or 0
-		out[#out + 1] = itemRow(d.id, ("%s  (%d of %d)"):format(pct(chance(d)), d.n, d.of or of), D.Money(each))
+		out[#out + 1] = dropRow(d.id, chance(d), ("%d of %d"):format(d.n, d.of or of), d.each)
 	end
 	return out
 end
@@ -284,10 +288,11 @@ local function grindNodes()
 		out[#out + 1] = { key = "grind" .. g.id, name = r.name, line = ("%s  level %s"):format(D.Money(g.worth), levels(r)),
 			doc = function()
 				local body = {}
-				table.sort(g.drops, function(a, b) return a.chance * D.Price(a.id) > b.chance * D.Price(b.id) end)
-				for _, d in ipairs(g.drops) do
-					body[#body + 1] = itemRow(d.id, ("%.1f%%"):format(d.chance), D.Money(d.chance / 100 * D.Price(d.id)))
-				end
+				table.sort(g.drops, function(a, b)
+					if a.chance ~= b.chance then return a.chance > b.chance end
+					return a.id < b.id
+				end)
+				for _, d in ipairs(g.drops) do body[#body + 1] = dropRow(d.id, d.chance / 100, nil, D.Price(d.id)) end
 				return { title = r.name, big = D.Money(g.worth), sub = ("materials a kill, level %s, %s"):format(levels(r), npcZone(r)),
 					sections = { { label = "Polestar's database, an estimate", right = "", rows = body } } }
 			end,
