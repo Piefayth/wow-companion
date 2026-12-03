@@ -101,7 +101,7 @@ local function done()
 	local held = H.Held()
 	-- an empty set where the journal holds quests is a read before the game has the set (at a
 	-- logout, Questie found: the Fable audit's 10), never every quest dropped: no quest leaves the
-	-- set but one at a time (a repeatable's reset)
+	-- whole set at once (a repeatable's reset drops its own)
 	if next(now) == nil and held.done and next(held.done) then return H.Count("done.empty") end
 	local rec = M.Done(held.done, now)
 	if rec and H.Write(rec) then held.done = now end

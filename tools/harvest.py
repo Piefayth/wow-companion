@@ -893,20 +893,21 @@ def respawns(recs):
     player's when its plate showed. A nameplate is recorded once per creature a session, so a
     plate after the death is a creature not plated before it; a session is from a login or
     reload, or Record turned on, or quests added to the completed set (each creature is plated
-    again), to the next."""
+    again), to the next, and cut where the layer stretch changes (layered: a creature on another
+    layer is not the one that died, RareScanner's gap; the Fable audit's 11)."""
     out, kills, plates = defaultdict(list), [], defaultdict(list)
     session = 0
-    for rec in recs:
+    for rec, stretch in zip(recs, layered(recs)):
         kind = rec["kind"]
         if (kind == "session" and rec.get("start") != "chunk") or (kind == "done" and rec["add"] and not rec["base"]):
             session += 1
         elif kind == "kill" and rec["at"] is not None:
-            kills.append((session, rec))
+            kills.append(((session, stretch), rec))
         elif kind == "unit" and rec["via"] == "plate" and rec.get("dead") is not True and rec["at"] is not None:
             own = rec.get("cx") is not None
             x, y = (rec["cx"], rec["cy"]) if own else (rec["x"], rec["y"])
             if x is not None:
-                plates[(session, rec["npc"], rec["map"])].append((rec["at"], x, y, own))
+                plates[((session, stretch), rec["npc"], rec["map"])].append((rec["at"], x, y, own))
     for session, kill in kills:
         k = {"at": kill["at"], "map": kill["map"], "x": kill["x"], "y": kill["y"], "seen": []}
         if kill["x"] is not None:
