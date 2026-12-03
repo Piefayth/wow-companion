@@ -1172,11 +1172,12 @@ padCross = function()
 	if grid and #entries > 0 then selectRow(1) end
 end
 
--- the d-pad's step of the page's cursor: in the list a row (up from the first, the map), on the
--- map a cell, the view following it
+-- the d-pad's step of the page's cursor: in the list a row, held between the first and the
+-- last (only circle leaves the list: up out of it read as nonsense, the player, 2026-12-02);
+-- on the map a cell, the view following it
 padMove = function(dx, dy)
 	if sel > 0 then
-		if dy ~= 0 then selectRow(sel + dy) end
+		if dy ~= 0 then selectRow(math.max(1, sel + dy)) end
 		return
 	end
 	if not cursor then return end

@@ -29,7 +29,7 @@ page is one, the band being ignored by it) and walks its own cursor, through the
 holds while Blizzard's is on the map (d-pad, cross, circle; none with it elsewhere, a tab): cross
 on a cell chooses it and lights its first row; down lights every row in turn and stops at the
 last, cross on the answered row opens them and they are reached too, cross on a question aims;
-up from the first row is the map; circle from the list is the map, and on the map circle is the
+up from the first row stays on it; circle from the list is the map, and on the map circle is the
 window's own (closing it); the foot names what cross and circle do. A redraw with fewer rows keeps
 the lit row on one shown. Blizzard's cursor never leaves the map in all of it (it went to the
 tabs, where cross changed the tab, 2026-12-02). What only the database expects is greyed (its
@@ -426,12 +426,11 @@ function walk(cell, map, visit)
 		local f, n = litRow()
 		if n ~= 1 or not f.shown then problem("cell %d: fewer rows left %d lit", cell, n) end
 	end
-	-- up to the top and out onto the map; cross back in; circle out
-	for _ = 1, 200 do
-		if not litRow() then break end
-		page.pad.move(0, -1)
-	end
-	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: up from the first row is not the map", cell) end
+	-- up to the top, held there; circle out; cross back in
+	for _ = 1, 200 do page.pad.move(0, -1) end
+	lit(rowsShown()[1], "up from the first row")
+	page.pad.circle()
+	if litRow() or not says("PAD1", "Choose") or page.pad.circle then problem("cell %d: circle from the top row is not the map", cell) end
 	page.pad.cross()
 	lit(rowsShown()[1], "cross again")
 	page.pad.circle()
