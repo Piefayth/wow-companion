@@ -350,7 +350,8 @@ end
 M.FIELDS = {
 	kill = { "k", "npc", "group", "map", "x", "y", "late" },
 	corpse = { "k", "npc", "result", "by", "tap" },
-	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd" },
+	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd", "currencies", "taken",
+		"area", "age" },
 	empty = { "window", "map", "x", "y", "rank" },
 	variant = { "window", "source", "item", "suffix", "bonus" },
 	container = { "id", "copper", "items", "mixed", "busy" },
@@ -429,6 +430,7 @@ local CHANGED12 = {
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows" },
 	gain = { "xp", "rows" },
 	kill = { "k", "npc", "group", "map", "x", "y" },
+	loot = { "window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd" },
 }
 for schema = 1, 11 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}

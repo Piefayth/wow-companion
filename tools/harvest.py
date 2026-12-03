@@ -70,7 +70,8 @@ SCHEMA = 12
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
-    "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd"],
+    "loot": ["window", "source", "k", "group", "map", "x", "y", "copper", "items", "rank", "hid", "facing", "odd", "currencies", "taken",
+             "area", "age"],
     "empty": ["window", "map", "x", "y", "rank"],
     "variant": ["window", "source", "item", "suffix", "bonus"],
     "container": ["id", "copper", "items", "mixed", "busy"],
@@ -142,7 +143,8 @@ ROWS = {
 # Schema 12 (the Fable audit) gave unit behind (a plate's unit behind the camera) and the header
 # nameplateShowEnemyMinus and nameplateShowOffscreen, and vendor and trainer reaction (the NPC's to
 # the player: what its prices are for), gain pool and rested (the rested pool before and after), and
-# kill late (made at the loot: a corpse we looted that no kill of ours named).
+# kill late (made at the loot: a corpse we looted that no kill of ours named); loot currencies,
+# taken (slots already taken), area (a catch's area IDs) and age (a cast's seconds to its window).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -177,6 +179,7 @@ CHANGED12 = {
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows"],
     "gain": ["xp", "rows"],
     "kill": ["k", "npc", "group", "map", "x", "y"],
+    "loot": LOOT10 + ["odd"],
 }
 for _schema in range(1, 12):
     for _kind, _fields in CHANGED12.items():
@@ -462,7 +465,9 @@ def facts(recs):
             elif rec["window"] == "kill" and rec["src"] == "npc":
                 creatures["solo" if rec["group"] == 0 else "group"][rec["id"]].opened.add(rec)
             elif rec["window"] == "fish":
-                other[("fish", "map", rec["map"])].add(rec)
+                # by the catch's area IDs where the line has them (schema 12), else its map
+                where = rec.get("area")
+                other[("fish", "area", ",".join(map(str, where))) if where else ("fish", "map", rec["map"])].add(rec)
             elif rec["src"]:
                 other[(rec["window"], rec["src"], rec["id"])].add(rec)
             else:

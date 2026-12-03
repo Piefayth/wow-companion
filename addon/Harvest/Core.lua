@@ -75,6 +75,20 @@ function H.Point(site, pos)
 	return math.floor(x * 1000 + 0.5), math.floor(y * 1000 + 0.5)
 end
 
+-- The game's area IDs at a place of map (thousandths): its subzone and zone as the client's
+-- AreaTable numbers them (C_MapExplorationInfo, explored by being there), as "id,id"; nil when none.
+function H.Areas(map, x, y)
+	if not (map and x) then return nil end
+	local area = {}
+	for _, id in ipairs(C_MapExplorationInfo.GetExploredAreaIDsAtPosition(map, CreateVector2D(x / 1000, y / 1000)) or {}) do
+		id = H.Read("path.area", id)
+		if id then area[#area + 1] = id end
+	end
+	if #area == 0 then return nil end
+	table.sort(area)
+	return table.concat(area, ",")
+end
+
 -- Where the player stands: uiMapID, and x and y in thousandths of the map (nil
 -- where the game gives no position: indoors of an instance).
 function H.Place()

@@ -3,7 +3,10 @@
 -- LOOT_OPENED. The kind of window comes from the cast that opened it, never from
 -- its contents: skin, herb, mine, pick, disenchant; fishing from the game; with no
 -- such cast a creature's is "kill", an item's "item" (a container), anything else
--- "open". Coin is told by the slot's type. A slot the game hid any part of is left
+-- "open". Coin and currencies are told by the slot's type (a currency's ID from GetLootSlotInfo,
+-- as Blizzard's loot frame reads it); a slot of type None (already taken: autoloot, or another
+-- looter) is counted (taken), so a window read after something left it says so (the Fable audit's
+-- 9). A slot the game hid any part of is left
 -- out, and every record of that window says how many were (hid): what it lists is
 -- not all the window held. A slot's quantity: with one source it is the slot's own (the slot is
 -- that source's alone; a source's own count can read 1 for a stack on Forever, vanThosDB and
@@ -32,7 +35,10 @@
 -- landed and whether it was a school are not readable. What is: the way the player faced as
 -- the fishing cast went out (GetPlayerFacing, radians anticlockwise from north; none in an
 -- instance), written with the catch as `facing`, so a reader can take the water's direction
--- from where the player stood.
+-- from where the player stood, and the area IDs there (area, H.Areas), so catches are told apart by
+-- subzone. A window a cast labels carries age: the seconds from the cast's success to the window
+-- read, as the game's events gave them (nothing is decided by it: a reader can see a stale cast's
+-- label, the Fable audit's 15).
 local H = Harvest
 local M = H.Model
 
@@ -64,6 +70,7 @@ end
 
 local cast       -- the cast waiting for its window: a kind of window
 local castGUID   -- and its cast GUID
+local castAt     -- and when it succeeded (GetTime)
 -- the source each cast kind opens
 local OPENS = { skin = "npc", pick = "npc", herb = "object", mine = "object", disenchant = "item" }
 
@@ -98,18 +105,20 @@ local function read(final)
 	local spell, castGUID0 = cast, castGUID
 	cast, castGUID = nil, nil
 	windowItem = false
-	local by, recs, hid, odd, variants = {}, {}, 0, 0, {}
+	local by, recs, hid, odd, taken, variants = {}, {}, 0, 0, 0, {}
 	for slot = 1, count do
 		local slotType = H.Read("loot.type", GetLootSlotType(slot))
-		local item, link
+		local item, link, currency
 		if slotType == Enum.LootSlotType.Item then
 			link = H.Read("loot.link", GetLootSlotLink(slot))
 			item = link and C_Item.GetItemInfoInstant(link)
+		elseif slotType == Enum.LootSlotType.Currency then
+			currency = H.Read("loot.currency", (select(4, GetLootSlotInfo(slot))))
 		end
-		if item or slotType == Enum.LootSlotType.Money then
+		if item or currency or slotType == Enum.LootSlotType.Money then
 			local sources = { GetLootSourceInfo(slot) }
 			local given = 0
-			local own = item and H.Read("loot.quantity", (select(3, GetLootSlotInfo(slot))))
+			local own = (item or currency) and H.Read("loot.quantity", (select(3, GetLootSlotInfo(slot))))
 			local one = #sources == 2 and own
 			for j = 1, #sources, 2 do
 				local guid, q = H.Read("loot.source", sources[j]), H.Read("loot.count", sources[j + 1])
@@ -117,11 +126,13 @@ local function read(final)
 				if guid and q then
 					local rec = by[guid]
 					if not rec then
-						rec = { guid = guid, items = {}, copper = 0 }
+						rec = { guid = guid, items = {}, currencies = {}, copper = 0 }
 						by[guid] = rec
 						recs[#recs + 1] = rec
 					end
-					if item then rec.items[item] = (rec.items[item] or 0) + q else rec.copper = rec.copper + q end
+					if item then rec.items[item] = (rec.items[item] or 0) + q
+					elseif currency then rec.currencies[currency] = (rec.currencies[currency] or 0) + q
+					else rec.copper = rec.copper + q end
 					given = given + q
 					if item then
 						local suffix, bonus = variant(link)
@@ -132,7 +143,9 @@ local function read(final)
 				end
 			end
 			if own and own ~= given then odd = odd + 1 end
-		elseif slotType == nil or slotType == Enum.LootSlotType.Item then
+		elseif slotType == Enum.LootSlotType.None then
+			taken = taken + 1
+		else
 			hid = hid + 1
 		end
 	end
@@ -159,7 +172,10 @@ local function read(final)
 		rec.group, rec.map, rec.x, rec.y = group, map, x, y
 		rec.rank = HARVESTED[rec.window] and H.HarvestRank() or nil
 		rec.facing = fishing and facing or nil
+		rec.area = fishing and H.Areas(map, x, y) or nil
 		rec.cast = spell and castGUID0 or nil
+		rec.age = spell and castAt and math.floor((GetTime() - castAt) * 10 + 0.5) / 10 or nil
+		rec.taken = taken > 0 and taken or nil
 		rec.hid = hid > 0 and hid or nil
 		if rec.src == "item" then
 			windowItem = true
@@ -206,6 +222,7 @@ H.Events({
 		spell = H.Read("cast.spell", spell)
 		cast = spell and gatherSpell[spell]
 		castGUID = cast and H.Read("cast.guid", guid)
+		castAt = GetTime()
 		if spell and fishSpell[spell] then
 			local f = H.Read("fish.facing", GetPlayerFacing())
 			facing = f and math.floor(f * 1000 + 0.5) / 1000

@@ -71,6 +71,8 @@ class Lua:
         fields = [f for f in harvest.FIELDS[rec["kind"]] if f != "source"] + (["src", "id"] if "source" in harvest.FIELDS[rec["kind"]] else [])
         for f in fields:
             want = rec.get(f)
+            if f in harvest.LISTS and want is None:
+                want = []  # a list its writer joins is "-" when it holds none
             if back.get(f) != want:
                 self.problems.append(f"6 {line!r}: {f} reads back {back.get(f)!r}, was {want!r}")
         rec["line"] = line
@@ -528,7 +530,7 @@ def fixed():
         {"kind": "group", "size": 0, "raid": False},
         {"kind": "skill", "line": 356, "rank": 8},
         {"kind": "loot", "window": "fish", "src": "object", "id": 35591, "k": None, "group": 0, "map": 1454, "x": 500,
-         "y": 420, "copper": 0, "items": {6291: 1}, "rank": None, "hid": None, "facing": 4.712, "odd": 1},
+         "y": 420, "copper": 0, "items": {6291: 1}, "rank": None, "hid": None, "facing": 4.712, "odd": 1, "currencies": {3402: 2}, "taken": 1, "area": [1519, 5148], "age": None},
         {"kind": "encounter", "id": 1084, "difficulty": 1, "size": 5, "won": True, "creatures": [11502, 12118]},
         {"kind": "encounter", "id": 1085, "difficulty": None, "size": None, "won": False, "creatures": []},
         {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01, "area": [1519, 5148], "art": 1453},
