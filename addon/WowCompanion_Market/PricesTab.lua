@@ -63,7 +63,7 @@ local function percent(house) return math.floor(WC.Market.Cut(house) * 100 + 0.5
 -- settles the trends, a frame each. The view shown is sorted and drawn at most once a
 -- second, only while the tab is shown (the bags as soon as they are judged). It
 -- starts at login (M:Enable), so the tab opens on ready data: the player's save
--- (7,500 items over 63 scans) is 2.3 s of work in about 1,100 frames (Lua 5.1,
+-- (7,500 items over 63 scans) is 2.6 s of work in about 1,200 frames (Lua 5.1,
 -- 2026-12-02). Scans done are kept: reopening the tab on the same scans judges
 -- only the bags again.
 local BUDGET = 2 -- ms a frame
