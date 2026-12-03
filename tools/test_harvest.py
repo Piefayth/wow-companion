@@ -71,8 +71,6 @@ class Lua:
         fields = [f for f in harvest.FIELDS[rec["kind"]] if f != "source"] + (["src", "id"] if "source" in harvest.FIELDS[rec["kind"]] else [])
         for f in fields:
             want = rec.get(f)
-            if f == "items":
-                want = want or {}
             if back.get(f) != want:
                 self.problems.append(f"6 {line!r}: {f} reads back {back.get(f)!r}, was {want!r}")
         rec["line"] = line

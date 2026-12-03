@@ -258,6 +258,7 @@ function on.container(rec)
 	if rec.busy then return end
 	local d = db()
 	local opened = sub(d.containers, rec.id)
+	rec = { copper = rec.copper, items = rec.items or {}, mixed = rec.mixed } -- mixed: its items unknown
 	tally(opened, rec)
 	if rec.mixed then opened.mixed = (opened.mixed or 0) + 1 end
 	tally(d.session, rec)

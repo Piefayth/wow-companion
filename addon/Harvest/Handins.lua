@@ -4,9 +4,13 @@
 -- (a Merchant's Favor hand-in: the Sealed crate asked, the Favor given; no game table
 -- holds either), and what the reward window offers (M20): its rewards and choices (items: n),
 -- coin (copper) and experience. What it offers, whether or not the player then completes it.
+-- Written once a window: QUEST_COMPLETE fires twice for one here (5 of 106 quests, both in one
+-- second: the Fable audit's 5), so a quest's reward window, until QUEST_FINISHED closes it, is one
+-- record, and the items asked are kept for it until then.
 local H = Harvest
 
-local asked -- { quest, items } from the last progress window
+local asked   -- { quest, items } from the last progress window
+local written -- the quest whose reward window is written, until the window closes
 
 H.Events({
 	QUEST_PROGRESS = function()
@@ -25,7 +29,7 @@ H.Events({
 	end,
 	QUEST_COMPLETE = function()
 		local quest = H.Read("handin.quest", GetQuestID())
-		if not quest then return end
+		if not quest or written == quest then return end
 		local currencies = {}
 		for _, c in ipairs(C_QuestInfoSystem.GetQuestRewardCurrencies(quest) or {}) do
 			local id, n = H.Read("handin.currency", c.currencyID), H.Read("handin.amount", c.totalRewardAmount)
@@ -48,6 +52,7 @@ H.Events({
 			rewards = offered("reward", H.Read("handin.rewards", GetNumQuestRewards())),
 			choices = offered("choice", H.Read("handin.choices", GetNumQuestChoices())),
 			coin = H.Read("handin.coin", GetRewardMoney()), xp = H.Read("handin.xp", GetRewardXP()) })
-		asked = nil
+		written = quest
 	end,
+	QUEST_FINISHED = function() asked, written = nil, nil end,
 })

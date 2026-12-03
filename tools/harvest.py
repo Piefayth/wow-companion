@@ -198,10 +198,13 @@ def number(text):
             return text
 
 
-def value(name, word, pair=":", sep=","):
-    """One field's word as its value; None for "-" (a table: empty)."""
+def value(name, word, pair=":", sep=",", schema=SCHEMA):
+    """One field's word as its value; None for "-" (not known); a table empty for "." (known to
+    hold nothing; before schema 12 "-" was both, read as empty); a list (text its writer joined)
+    empty for "-", which its writers give for none."""
+    empty = word == "." or (word == "-" and schema < 12)
     if name in TABLES:
-        return {} if word == "-" else {int(i): int(n) for i, n in (p.split(pair) for p in word.split(sep))}
+        return {} if empty else None if word == "-" else {int(i): int(n) for i, n in (p.split(pair) for p in word.split(sep))}
     if name in LISTS:
         return [] if word == "-" else [int(n) for n in re.split("[,+]", word)]
     if word == "-":
@@ -228,10 +231,10 @@ def parse_line(line, schema=SCHEMA):
         if name == "source":
             rec["src"], rec["id"] = (None, None) if word == "-" else (SOURCES[word[0]], int(word[1:]))
         elif name == "rows":
-            rec[name] = [] if word == "-" else [
-                {n: value(n, w, "*", "+") for n, w in zip(ROWS[kind], row.split("/"))} for row in word.split(",")]
+            rec[name] = [] if word == "." or (word == "-" and schema < 12) else None if word == "-" else [
+                {n: value(n, w, "*", "+", schema=schema) for n, w in zip(ROWS[kind], row.split("/"))} for row in word.split(",")]
         else:
-            rec[name] = value(name, word)
+            rec[name] = value(name, word, schema=schema)
     return rec
 
 
@@ -345,7 +348,7 @@ def handins(recs):
     {id: n}, "quest", "at"}}, the newest offer for each item."""
     out = {}
     for rec in recs:
-        if rec["kind"] == "handin" and len(rec["items"]) == 1:
+        if rec["kind"] == "handin" and len(rec["items"] or {}) == 1:
             (item, n), = rec["items"].items()
             out[item] = {"n": n, "currencies": rec["currencies"], "quest": rec["quest"], "at": rec["at"]}
     return out

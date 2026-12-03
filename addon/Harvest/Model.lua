@@ -231,7 +231,7 @@ function M.Bags(m, slot, counts)
 		if o.busy then
 			m.emit({ kind = "container", id = o.id, busy = true })
 		else
-			m.emit({ kind = "container", id = o.id, items = mixed and {} or items, copper = o.copper, mixed = mixed })
+			m.emit({ kind = "container", id = o.id, items = not mixed and items or nil, copper = o.copper, mixed = mixed })
 		end
 		if m.payee == o then m.payee = nil end
 	end
@@ -321,7 +321,9 @@ function M.Standings(kept, rows)
 end
 
 -- A record's journal line: "<seconds since the chunk began> <kind> <fields>", the
--- fields in this order, "-" for one not known. A list (`rows`) is one row after another
+-- fields in this order, "-" for one not known and "." for a table or a list of rows known to hold
+-- nothing (before schema 12 both were "-": the Fable audit's 5; a list of IDs its writer joins as
+-- text, "id,id", is "-" when it holds none). A list (`rows`) is one row after another
 -- joined by ",", each its ROWS values joined by "/", a table among them as "id*n" pairs
 -- joined by "+". tools/harvest.py reads them back by the same tables (FIELDS, ROWS there).
 -- A change to them is a new schema (Journal.lua's SCHEMA, in every session header), and
@@ -436,7 +438,7 @@ local function word(v)
 	local out = {}
 	for id, n in pairs(v) do out[#out + 1] = id .. ":" .. n end
 	table.sort(out)
-	return #out > 0 and table.concat(out, ",") or "-"
+	return #out > 0 and table.concat(out, ",") or "."
 end
 
 local function cell(v)
@@ -444,17 +446,18 @@ local function cell(v)
 	local out = {}
 	for id, n in pairs(v) do out[#out + 1] = id .. "*" .. n end
 	table.sort(out)
-	return #out > 0 and table.concat(out, "+") or "-"
+	return #out > 0 and table.concat(out, "+") or "."
 end
 
 local function rows(kind, list)
+	if list == nil then return "-" end
 	local out = {}
-	for i, row in ipairs(list or {}) do
+	for i, row in ipairs(list) do
 		local cells = {}
 		for j, name in ipairs(M.ROWS[kind]) do cells[j] = cell(row[name]) end
 		out[i] = table.concat(cells, "/")
 	end
-	return #out > 0 and table.concat(out, ",") or "-"
+	return #out > 0 and table.concat(out, ",") or "."
 end
 
 -- The one-time removal (2026-12-03) of what was journaled of player summons before

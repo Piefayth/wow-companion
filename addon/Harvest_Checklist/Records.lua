@@ -16,6 +16,7 @@ local TEXT = { add = true, drop = true, objectives = true, creatures = true, are
 
 local function value(name, word)
 	if word == "-" then return nil end
+	if word == "." then return "" end -- a table or list known to hold nothing (schema 12)
 	if FLAGS[name] then return word == "1" end
 	if TEXT[name] then return word end
 	return tonumber(word) or word
@@ -24,7 +25,7 @@ end
 -- a list's rows: { [name] = value } each, a table among them left as its text
 local function rows(kind, word)
 	local out, names = {}, M.ROWS[kind]
-	if word == "-" then return out end
+	if word == "-" or word == "." then return out end
 	for text in word:gmatch("[^,]+") do
 		local row, i = {}, 0
 		for cell in (text .. "/"):gmatch("([^/]*)/") do
