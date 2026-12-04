@@ -72,10 +72,16 @@ local MOVED = 10 -- yards the player walks before the near list's distances are 
 local aimedAt -- the key of the entry aimed at
 local draw, drawChosen
 
--- where entry e stands on map: T.Places' answer for a creature, the points the player opened an
--- object from for one; nil when it has none there
-local function placeOf(e, map)
-	local m = C.Map(map)
+-- Where entry e stands on map: T.Places' answer for a creature, the points the player opened an
+-- object from for one; nil when it has none there. A creature's is solved once and kept until a
+-- record of it comes (C.OnRecord above). The lists ask with later: an unsolved one is queued for
+-- solving a few milliseconds a frame (BUDGET: the first solves of a crowded map's creatures took
+-- 420 ms in Lua 5.1 on Orgrimmar's journal, 2026-12-04; once solved, 6 ms), and is unknown (nil,
+-- true) until then; with cached, one never solved is left unknown and not queued.
+local BUDGET = 4 -- milliseconds a frame
+local queue, queued = {}, {} -- { e, map, key } to solve, oldest first; key -> true while queued
+local function placeOf(e, map, later, cached)
+	local m = map and C.Map(map)
 	if not m then return nil end
 	if e.object then
 		local pts = e.points[map]
@@ -87,6 +93,14 @@ local function placeOf(e, map)
 	local key = e.npc .. ":" .. map
 	local p = places[key]
 	if p == nil then
+		if cached then return nil end
+		if later then
+			if not queued[key] then
+				queued[key] = true
+				queue[#queue + 1] = { e = e, map = map, key = key }
+			end
+			return nil, true
+		end
 		p = T.Places(C.Facts(), map, m, e.npc, nil)
 		if #p.spots == 0 and #p.areas == 0 and not p.patches then p = false end
 		places[key] = p
@@ -95,6 +109,19 @@ local function placeOf(e, map)
 		ks[#ks + 1] = key
 	end
 	return p or nil
+end
+-- the queue solved for a few milliseconds; true when one was
+local function solve()
+	if #queue == 0 then return false end
+	local start, i = debugprofilestop(), 0
+	while i < #queue and debugprofilestop() - start < BUDGET do
+		i = i + 1
+		local q = queue[i]
+		queued[q.key] = nil
+		placeOf(q.e, q.map)
+	end
+	for _ = 1, i do table.remove(queue, 1) end
+	return i > 0
 end
 
 local function nameOf(e)
@@ -132,8 +159,9 @@ local function resolvedOf(npc)
 	return resolved[npc] or 0
 end
 
-local function gapsOf(e, map)
-	return B.Gaps(e, e.npc and resolvedOf(e.npc), T.TRIALS, e.npc and map and e.maps[map] and placeOf(e, map) or nil)
+-- its gaps on map, where it stands there as placed says
+local function gapsOf(e, placed)
+	return B.Gaps(e, e.npc and resolvedOf(e.npc), T.TRIALS, placed)
 end
 
 local function levels(e)
@@ -170,9 +198,11 @@ local function entries()
 		if not here or (map and e.maps[map]) then
 			local key = (e.npc and "npc:" .. e.npc) or "object:" .. e.object
 			local row = { e = e, key = key, name = nameOf(e) }
-			if here and px then row.dist = B.Distance(placeOf(e, map), px, py) end
-			local gaps = gapsOf(e, here and map or lastMap(e))
-			local first = here and (row.dist and yards(row.dist) or "not placed") or zoneName(lastMap(e))
+			local on = here and map or lastMap(e)
+			local placed, pending = placeOf(e, on, here, not here)
+			if here and px then row.dist = B.Distance(placed, px, py) end
+			local gaps = gapsOf(e, placed)
+			local first = here and (row.dist and yards(row.dist) or pending and "finding its place" or "not placed") or zoneName(on)
 			row.line = #gaps > 0 and ("%s  %s"):format(first, S.GREY .. gaps[1].words .. "|r") or first
 			out[#out + 1] = row
 		end
@@ -315,7 +345,7 @@ local function docOf(row, map)
 		if #out > 0 then sections[#sections + 1] = { label = label, right = right or "", rows = out } end
 	end
 	local gaps = {}
-	for _, g in ipairs(gapsOf(e, map)) do gaps[#gaps + 1] = { texture = NO_ICON, name = g.words, count = "", worth = "" } end
+	for _, g in ipairs(gapsOf(e, e.maps[map or 0] and placeOf(e, map) or nil)) do gaps[#gaps + 1] = { texture = NO_ICON, name = g.words, count = "", worth = "" } end
 	section("Open", nil, gaps)
 	if e.vendor then
 		local out = {}
@@ -537,14 +567,19 @@ WC.Companion.AddTab("Compendium", function(p)
 	-- while shown: the arrow as the player moves and turns; the list again when what Harvest saw
 	-- changed, the player's map did, or near you the player walked MOVED yards
 	local since = 0
+	local solved = false
 	p:SetScript("OnUpdate", function(_, elapsed)
 		drawArrow()
+		solved = solve() or solved
 		since = since + elapsed
 		if since < 0.5 then return end
 		since = 0
 		local map, x, y = player()
 		local walked = here and x and drawnX and math.sqrt((x - drawnX) ^ 2 + (y - drawnY) ^ 2) >= MOVED
-		if drawnAt ~= version or map ~= drawnMap or walked then draw() end
+		if drawnAt ~= version or map ~= drawnMap or walked or solved then
+			solved = false
+			draw()
+		end
 	end)
 	p:HookScript("OnShow", function()
 		C.Read()
