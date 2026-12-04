@@ -212,6 +212,48 @@ if biggest then
 	say("  a zone heading of %d things crossed and stepped off at once: settled in %d frames", #biggest.entry.list, s)
 	if s < 0 then wrong("%s: still finding after a zone heading was crossed and stepped off at once", TAG) end
 end
+-- whether a page has a map has one owner (the critique's fifth round): an empty view shows none,
+-- and the smallest window's entry page shows none, a record of the view arriving or not
+local mini
+for _, f in ipairs(FRAMES) do if rawget(f, "parent") == detail and f.scripts.OnSizeChanged then mini = f end end
+local leftover = 0
+for _ = 1, #B.KINDS do
+	frames(1)
+	settle()
+	frames(2)
+	local any = false
+	for _, f in ipairs(rows()) do if f.entry.e then any = true end end
+	if not any and mini.shown then
+		leftover = leftover + 1
+		wrong("%s, %s: an empty view shows a map", TAG, B.KINDS[C.BookView()].key)
+	end
+	page.pad.step(1)
+end
+detail.w, detail.h = 270, 230
+frames(2)
+local heading, entry, other
+for _, f in ipairs(rows()) do
+	if (f.entry.zone or f.entry.section) and not heading then heading = f end
+	if f.entry.e and not entry then entry = f elseif f.entry.e and not other then other = f end
+end
+if heading and entry then
+	SELECT(heading)
+	frames(1)
+	SELECT(entry)
+	frames(1)
+	if other then HARVEST_ON({ kind = "unit", via = "plate", npc = other.entry.e.npc or 0, map = MAP, x = 500, y = 600 }) end
+	for _ = 1, 3 do
+		frames(1)
+		if mini.shown then
+			leftover = leftover + 1
+			wrong("%s: the smallest window's entry page shows a map", TAG)
+			break
+		end
+	end
+end
+detail.w, detail.h = 470, 398
+frames(2)
+say("  a map left over on a page that has none: %d", leftover)
 -- a creature a window of which was recorded with its place is a spot there (the critique's fifth
 -- round: the rounding of records in whole thousandths filed two thirds of them as areas), unless
 -- it moved while watched

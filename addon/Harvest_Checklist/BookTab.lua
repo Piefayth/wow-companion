@@ -697,6 +697,18 @@ local function noMap()
 	hideFrom(pins, 0)
 	arrow:Hide()
 end
+-- Whether the page shown has a map, and where: { x, top, w, h } in the details, or nil for none.
+-- One owner (the critique's fifth round: an empty view and the smallest window showed the last
+-- page's map, as each caller decided again): each page lays it as it draws, and drawMap draws only
+-- into what is laid
+local laid
+local function lay(box)
+	laid = box
+	if not box then return noMap() end
+	mini:ClearAllPoints()
+	mini:SetPoint("TOPLEFT", detail, "TOPLEFT", box.x, box.top)
+	mini:SetSize(math.max(1, box.w), math.max(1, box.h))
+end
 
 -- the view of map that holds box (yards: x0, y0, x1, y1, or nil for the whole map), laid once
 local function frame(map, box)
@@ -768,6 +780,7 @@ end
 -- zone; for a heading, its overview: its zone whole (a section: the player's, round its rows), its
 -- things dim
 local function drawMap(found)
+	if not laid then return noMap() end
 	local pmap = player()
 	local heading = found and (found.zone or found.section or found.none)
 	local items = heading and headingItems(found) or shownRows
@@ -1162,16 +1175,12 @@ local function docOf(r)
 	local W, H = detail:GetWidth(), detail:GetHeight()
 	local low, narrow = H < LOW, W < NARROW
 	local aside = narrow and 0 or math.min(MAP_W, math.floor(W * ASIDE))
-	if aside == 0 then noMap() end
+	if aside == 0 then lay(nil) end
 	local sub, big = about ~= "" and about or nil, where
 	if low then sub, big = where, nil end
 	return { title = title, sub = sub, big = big, bigLine = true, twoLine = narrow, gap = low and 0 or nil,
 		head = low and HEAD_LOW or aside > 0 and HEAD_H or HEAD_TALL, aside = aside,
-		place = aside > 0 and function(x, top, w, h)
-			mini:ClearAllPoints()
-			mini:SetPoint("TOPLEFT", detail, "TOPLEFT", x, top)
-			mini:SetSize(w, h)
-		end or nil,
+		place = aside > 0 and function(x, top, w, h) lay({ x = x, top = top, w = w, h = h }) end or nil,
 		sections = sections, start = detailStart,
 		onRow = function(i, y, h, row)
 			nStops = nStops + 1
@@ -1215,7 +1224,7 @@ drawChosen = function(r)
 	empty:SetWidth(detail:GetWidth() - 4)
 	if r and r.none then
 		-- what the journal holds with no map on record: no map to show, the why in its words
-		noMap()
+		lay(nil)
 		ledger:Draw({ title = r.name:gsub("^[-+] ", ""), sub = r.line, head = HEAD_LOW, sections = {} })
 		empty:SetText(S.GREY .. "Read by an older recorder, which kept no place. Seeing one records its place.|r")
 		empty:ClearAllPoints()
@@ -1231,14 +1240,13 @@ drawChosen = function(r)
 		local name = r.name:gsub("^[-+] ", "")
 		empty:Hide()
 		ledger:Draw({ title = name, sub = r.line, head = HEAD_LOW, sections = {} })
-		mini:ClearAllPoints()
-		mini:SetPoint("TOPLEFT", detail, "TOPLEFT", 4, -(HEAD_LOW + 6))
-		mini:SetSize(math.max(1, W - 8), math.max(1, H - HEAD_LOW - 50))
+		lay({ x = 4, top = -(HEAD_LOW + 6), w = W - 8, h = H - HEAD_LOW - 50 })
 		framed = nil
 		drawMap(r)
 		return
 	end
-	drawMap(nil)
+	-- an empty view: its words, no map
+	lay(nil)
 	local k = B.KINDS[kind]
 	local map = player()
 	local words = not C.Ready() and "Reading your journal" or waiting and "Finding where things stand"
