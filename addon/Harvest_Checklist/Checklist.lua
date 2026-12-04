@@ -163,7 +163,7 @@ Harvest.On(function(rec)
 	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside, "live")
 end)
 
--- The journal read once, when first asked (the Explore tab's first show), 4 ms a frame,
+-- The journal read once, from the first entering of the world (below), 4 ms a frame out of a fight,
 -- oldest first: the chunks closed before this session (those closed since came live). The
 -- whole save (91 chunks, 593 KB, 15,996 records, 2026-12-02) took 94 ms in plain Lua 5.1 on
 -- this PC, read into records and their facts (Questions.lua), the longest chunk 4 ms, so a chunk
@@ -193,6 +193,7 @@ function C.Read()
 		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope)
 	end
 	reading:SetScript("OnUpdate", function(self)
+		if InCombatLockdown() then return end
 		local start = debugprofilestop()
 		local function spent() return debugprofilestop() - start >= BUDGET end
 		while (read or #queue > 0) and not spent() do
@@ -206,6 +207,15 @@ function C.Read()
 	end)
 end
 function C.Ready() return ready end
+-- begun as the world first shows after a login or reload, not at the first look at a tab (the
+-- player, 2026-12-04: the Compendium changed beyond recognition when a read begun at its opening
+-- ended), so a tab is normally ready when opened; the same slices, never in a fight
+local login = CreateFrame("Frame")
+login:RegisterEvent("PLAYER_ENTERING_WORLD")
+login:SetScript("OnEvent", function(self)
+	self:UnregisterAllEvents()
+	C.Read()
+end)
 
 -- The walking maps (Sources.Ground: terrain, water, buildings, slopes too steep to climb, the
 -- sea the game tires you in left out), each map read once a session when first asked, after

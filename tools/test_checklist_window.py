@@ -286,14 +286,14 @@ local kinds, subs, prompts = {}, {}, {}
 PIN = 16 -- Window.lua's
 PINPROBLEMS = {}
 local function problem(...) PINPROBLEMS[#PINPROBLEMS + 1] = string.format(...) end
--- a disc's shade by its colour's alpha (Window.lua's ROAM, AREA)
+-- a disc's shade by its colour's alpha (MapArt.LOOK's roam, area: the palette Window.lua draws with)
 local DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]]
 local function shade(f, a)
 	local c = rawget(f, "colour")
 	return rawget(f, "texture") == DISC and c and c[4] and math.abs(c[4] - a) < 1e-6
 end
-function ROAMING(f) return shade(f, 0.16) end
-function AREAOF(f) return shade(f, 0.22) end
+function ROAMING(f) return shade(f, HarvestChecklist.MapArt.LOOK.roam[4]) end
+function AREAOF(f) return shade(f, HarvestChecklist.MapArt.LOOK.area[4]) end
 ROAMS = 0
 -- The pins drawn now, checked against the things: each { x, y } on the canvas, and the view
 -- (x0, x1, y0, y1 in the canvas's pixels, from the pins' layer's place on the map)
@@ -1329,6 +1329,10 @@ end""")
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
+    # every pin and the player's arrow drawn over a dark halo (MapArt.Halo): counted as drawn
+    lua.execute("""HALOS = 0
+local halo = HarvestChecklist.MapArt.Halo
+HarvestChecklist.MapArt.Halo = function(...) HALOS = HALOS + 1 return halo(...) end""")
     if first:
         lua.execute(FIRST)
         book_problems, book_views = lua.execute(BOOK)
@@ -1343,6 +1347,9 @@ end""")
                 ["compendium, opened first: " + p for p in book_problems.values()], False, 0, 0, set(book_views.keys()), len(uniq))
     kinds, subs, prompts = lua.execute(DRAW)
     problems = list(g.PINPROBLEMS.values())
+    problems.extend(contrast(lua))
+    if int(g.PINS) > 0 and int(g.HALOS) == 0:
+        problems.append("%d pins drawn with no halo under them" % int(g.PINS))
     if plant:
         # what drops is asked of a creature the player could attack, and where a sighted one stands
         things = {}
@@ -1399,6 +1406,27 @@ end""")
     end""")()
     return (list(uniq.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
             int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED), set(book_views.keys()), int(count))
+
+
+# The maps' palette (MapArt.LOOK) held to floors: the player could not read what the maps
+# expressed in Orgrimmar at the old values (2026-12-04: fog 0.45, areas 0.22, roaming patches 0.16,
+# their edge 0.8, the other things' areas 0.07, dim pins 0.55 at 10 px, no halo), so none may drift
+# faint again: each alpha (the colour's fourth) or size at least this
+FLOORS = {"fog": 0.55, "area": 0.33, "faint": 0.15, "roam": 0.28, "roamEdge": 0.95, "halo": 0.6}
+SIZE_FLOORS = {"dimAlpha": 0.85, "dimSize": 12, "arrow": 20, "haloScale": 1.5}
+
+
+def contrast(lua):
+    look = lua.eval("HarvestChecklist.MapArt.LOOK")
+    out = []
+    for name, floor in FLOORS.items():
+        a = float(look[name][4])
+        if a < floor:
+            out.append("the maps' %s at alpha %.2f, under its floor %.2f" % (name, a, floor))
+    for name, floor in SIZE_FLOORS.items():
+        if float(look[name]) < floor:
+            out.append("the maps' %s at %s, under its floor %s" % (name, look[name], floor))
+    return out
 
 
 def main():

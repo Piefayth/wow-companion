@@ -455,7 +455,10 @@ the view's rim, never cut; answered things none),
     aims Polestar's arrow and pins at a cell's ground question while it is open, a row at its thing, let go
     when that question is answered. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
     `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
-    and what is seen (every chunk of HarvestDB, read over a few frames when the tab first shows,
+    and what is seen (every chunk of HarvestDB, read 4 ms a frame out of a fight from the first entering of the
+    world, so a tab is normally ready when opened; the Compendium then solves the places of the player's map's
+    creatures in the background, and until both are done shows only "Reading your journal", never a growing list;
+    `MapArt.lua`'s `LOOK` the maps' one palette, a dark halo under every pin and the arrow, held to floors by the window test,
     and the path live through `Harvest.On`; no saved table; a cell walked (`C.Whole`) when seen with
     friendly, enemy and minor enemies' nameplates on and always shown, reaching it (each chunk's session header; a
     setting a header lacks, as every one before schema 12 lacks the minor ones', counts as off; nothing recorded inside an

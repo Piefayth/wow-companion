@@ -371,7 +371,7 @@ def main():
 # the game as Checklist.lua reads it: one zone of 600 by 600 yd, its top left at world 5000, 5000
 STAGE = """
 local frames = {}
-function CreateFrame() local f = { scripts = {} } function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end return f end
+function CreateFrame() local f = { scripts = {} } function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end function f:RegisterEvent() end function f:UnregisterAllEvents() end return f end
 function RUN() for _ = 1, 10000 do local any = false for f in pairs(frames) do local fn = f.scripts.OnUpdate if fn then any = true fn(f, 0.01) end end if not any then return end end end
 debugprofilestop = function() return os.clock() * 1000 end
 InCombatLockdown = function() return false end

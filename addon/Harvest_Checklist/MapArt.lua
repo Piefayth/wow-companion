@@ -8,6 +8,42 @@ local A = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.MapArt = A
 
+-- What the maps draw over the art, one palette for Explore's map and the Compendium's (the player,
+-- 2026-12-04: "the contrast of most iconography and area highlighting ... is so low that it's often
+-- hard to see what is trying to be expressed"; tools/test_checklist_window.py holds each to a floor
+-- so it cannot drift faint again). Colours are r, g, b, a.
+A.LOOK = {
+	fog = { 0.02, 0.03, 0.06, 0.6 },       -- over unwalked ground
+	area = { 1, 0.82, 0.3, 0.38 },          -- where a creature may stand (its row lit)
+	faint = { 1, 0.82, 0.3, 0.18 },         -- the list's other things known only to an area
+	roam = { 0.45, 0.7, 1, 0.32 },          -- where a creature roams: its patches
+	roamEdge = { 0.75, 0.9, 1, 1 },         -- and their dashed edge
+	halo = { 0, 0, 0, 0.7 },                -- a dark disc under every pin and the player's arrow
+	haloScale = 1.7,                        -- its width, the icon's times this
+	dimAlpha = 0.9,                         -- a pin not chosen
+	dimSize = 13,                           -- its side (the chosen: the page's PIN)
+	arrow = 22,                             -- the player's arrow's side
+}
+A.DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]] -- a white disc (Blizzard's portrait mask)
+
+-- the dark disc of pool's i-th under an icon of side size at x, y of parent's TOPLEFT (layer
+-- BORDER's top sublevel: over the areas' discs, under the icons)
+function A.Halo(pool, i, parent, x, y, size)
+	local t = pool[i]
+	if not t then
+		t = parent:CreateTexture(nil, "BORDER", nil, 7)
+		t:SetTexture(A.DISC)
+		pool[i] = t
+	end
+	t:SetVertexColor(unpack(A.LOOK.halo))
+	local s = size * A.LOOK.haloScale
+	t:SetSize(s, s)
+	t:ClearAllPoints()
+	t:SetPoint("CENTER", parent, "TOPLEFT", x, -y)
+	t:Show()
+	return t
+end
+
 local Art = {}
 Art.__index = Art
 

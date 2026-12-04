@@ -76,16 +76,16 @@ local MAP_W = 230       -- the head's map at most this wide (and at most ASIDE o
 local ASIDE = 0.45
 local MARGIN = 40       -- yards round the player and the list's things that the map shows
 local ROW_ROOM = 36     -- a row's second line: the list's width less its inset (14), its right pad (8) and the dot's room
-local PIN, DIM_PIN, ARROW = 16, 10, 18
+local PIN, DIM_PIN, ARROW = 16, C.MapArt.LOOK.dimSize, C.MapArt.LOOK.arrow -- the maps' one palette (MapArt.lua)
 local NO_ICON, COIN_ICON = 134400, 133784
 local QUEST_ICON = [[Interface\GossipFrame\AvailableQuestIcon]] -- the game's yellow "!": a quest to take
 local READY_ICON = [[Interface\GossipFrame\ActiveQuestIcon]]    -- its yellow "?": one to hand in
 local MARK = "communities-icon-notification" -- the game's own unread dot (the Communities list's): a visit would read more
 local LIT_ROW = [[Interface\QuestFrame\UI-QuestTitleHighlight]] -- a detail row under the cursor, as a hovered row
-local DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]] -- a white disc (Blizzard's portrait mask)
-local AREA = { 0.95, 0.8, 0.45, 0.22 } -- where a creature may stand: Explore's colours
-local ROAM = { 0.55, 0.75, 1, 0.16 } -- where it roams
-local FAINT = { 0.95, 0.8, 0.45, 0.07 } -- the list's other things known only to an area
+local DISC = C.MapArt.DISC
+local AREA = C.MapArt.LOOK.area -- where a creature may stand: Explore's colours
+local ROAM = C.MapArt.LOOK.roam -- where it roams
+local FAINT = C.MapArt.LOOK.faint -- the list's other things known only to an area
 -- each list's pin, the map's own icons (Explore's PINS)
 local ATLAS = { vendor = "crosshair_buy_32", trainer = "crosshair_trainer_32", giver = "questnormal",
 	service = "chatballon", creature = "vignettekill", object = "vignetteloot" }
@@ -828,12 +828,15 @@ local function entries()
 	-- none here: the list says so above the other zones (no stop: a heading lit for it showed
 	-- another zone's map under "Objects in Orgrimmar", the critique's sixth round)
 	noneHere = not waiting and order ~= nil and nHere == 0
-	return out, map, waiting, taken
+	-- while waiting, no rows at all: one calm state replaced once by the whole list, never zone
+	-- headings growing under it as the journal is read (the player, 2026-12-04: "like you weren't even
+	-- looking at the same screen")
+	return waiting and {} or out, map, waiting, taken
 end
 
 local page, list, content, detail, rows, ledger, views, empty, othersLabel
 local mini, view, canvas, art, marks, mapNote -- the head's map: its frame, the view clipped, the canvas moved under it
-local pins, discs = {}, {}
+local pins, discs = { halos = {} }, {} -- pins.halos: the dark disc under each (MapArt.Halo)
 local arrow
 local chosen, chosenRow      -- the chosen row's key and button
 local shownRows = {}         -- the rows as drawn
@@ -856,14 +859,17 @@ local function hideFrom(pool, n) for i = n + 1, #pool do pool[i]:Hide() end end
 
 local function drawArrow()
 	local on = shownOn
-	if not on then return arrow:Hide() end
 	local pmap, ppx, ppy = player()
-	if not (pmap == on.map and ppx) then return arrow:Hide() end
+	if not (on and pmap == on.map and ppx) then
+		arrow.halo:Hide()
+		return arrow:Hide()
+	end
 	arrow:ClearAllPoints()
 	arrow:SetPoint("CENTER", canvas, "TOPLEFT", ppx / on.m.w * on.CW, -ppy / on.m.h * on.CH)
 	local facing = GetPlayerFacing()
 	arrow:SetRotation(facing and not hidden(facing) and facing or 0)
 	arrow:Show()
+	arrow.halo:Show()
 end
 
 local framed -- { map, box, VW, VH } as last laid (one state with shownOn: cleared together)
@@ -872,7 +878,9 @@ local function noMap()
 	shownOn, framed = nil, nil
 	hideFrom(discs, 0)
 	hideFrom(pins, 0)
+	hideFrom(pins.halos, 0)
 	arrow:Hide()
+	arrow.halo:Hide()
 end
 -- Whether the page shown has a map, and where: { x, top, w, h } in the details, or nil for none.
 -- One owner (the critique's fifth round: an empty view and the smallest window showed the last
@@ -991,9 +999,10 @@ local function drawMap(found)
 		if WC.HasAtlas(atlas) then t:SetAtlas(atlas) else t:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
 		local size = lit and PIN or DIM_PIN
 		t:SetSize(size, size)
-		t:SetAlpha(lit and 1 or 0.55)
+		t:SetAlpha(lit and 1 or C.MapArt.LOOK.dimAlpha)
 		t:ClearAllPoints()
 		t:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+		C.MapArt.Halo(pins.halos, np, marks, x, y, size)
 	end
 	local function atlasOf(r) return (r.e.gather and NODES[r.e.gather]) or ATLAS[B.KINDS[kind].key] end
 	-- the list's things on this map, dim, the chosen one apart
@@ -1024,6 +1033,7 @@ local function drawMap(found)
 	end
 	hideFrom(discs, nd)
 	hideFrom(pins, np)
+	hideFrom(pins.halos, np)
 	mapNote:SetText(showZone and S.GREY .. zoneName(showZone) .. "|r" or found and found.e and not placed and found.map == map and S.GREY .. "Its spot is not known yet|r"
 		or heading and S.GREY .. zoneName(map) .. "|r" or "")
 	drawArrow()
@@ -1470,7 +1480,7 @@ drawChosen = function(r)
 	lay(nil)
 	local k = B.KINDS[kind]
 	local map = player()
-	local words = not C.Ready() and "Reading your journal" or waiting and "Finding where things stand"
+	local words = waiting and "Reading your journal"
 		or ("No %s seen in %s yet. %s"):format(k.name:lower(), zoneName(map), FILL[k.key])
 	empty:SetText(S.GREY .. words .. "|r")
 	empty:Show()
@@ -1493,6 +1503,36 @@ local function paintViews()
 	views:Paint(kind, dim)
 end
 
+-- Ready before the first look (the player, 2026-12-04): once the journal is read, the places of
+-- the creatures seen on the player's map are solved while the page is hidden, the page's own slice
+-- a frame (BUDGET), out of a fight, and again for a map the player comes to; shown, the page's
+-- OnUpdate solves instead (never two slices in one frame). It sleeps while nothing is left.
+do
+	local warm = CreateFrame("Frame")
+	C.BookWarm = warm
+	local warmedMap
+	warm:SetScript("OnUpdate", function(self)
+		if InCombatLockdown() or not C.Ready() then return end
+		if page and page:IsVisible() then return self:Hide() end
+		local map = player()
+		if map and map ~= warmedMap then
+			warmedMap = map
+			for _, e in pairs(book.npcs) do
+				if e.maps[map] then placeOf(e, map) end
+			end
+		end
+		frameNo = frameNo + 1
+		solve()
+		if not job and qHead > qTail then self:Hide() end
+	end)
+	warm:RegisterEvent("PLAYER_ENTERING_WORLD")
+	warm:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+	warm:RegisterEvent("ZONE_CHANGED")
+	warm:RegisterEvent("ZONE_CHANGED_INDOORS")
+	warm:SetScript("OnEvent", function(self) self:Show() end)
+	C.OnSeen(function() if C.Ready() then warm:Show() end end)
+end
+
 C.BookDraws = 0 -- the list's draws in all (book_replay counts them while records come)
 draw = function()
 	if not page:IsVisible() then return end
@@ -1508,7 +1548,7 @@ draw = function()
 	if taken and not inDetails then chosen = nil end
 	local k = B.KINDS[kind]
 	local zone = map and zoneName(map) or "this place"
-	list.header:SetText(waiting and S.GREY .. (C.Ready() and "Finding where things stand" or "Reading your journal") .. "|r"
+	list.header:SetText(waiting and S.GREY .. "Reading your journal|r"
 		or ("%s in %s"):format(k.name, zone))
 	-- the lit row: the chosen, else the first thing here (a section's heading when every section is
 	-- closed); none when nothing is here: the details then say so, never another zone's heading
@@ -1680,6 +1720,13 @@ local function build(p)
 	arrow = marks:CreateTexture(nil, "OVERLAY")
 	if C_Texture.GetAtlasInfo("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	arrow:SetSize(ARROW, ARROW)
+	-- a dark disc under it (MapArt's LOOK.halo), so the arrow reads on any art
+	arrow.halo = marks:CreateTexture(nil, "ARTWORK")
+	arrow.halo:SetTexture(DISC)
+	arrow.halo:SetVertexColor(unpack(C.MapArt.LOOK.halo))
+	arrow.halo:SetSize(ARROW * C.MapArt.LOOK.haloScale, ARROW * C.MapArt.LOOK.haloScale)
+	arrow.halo:SetPoint("CENTER", arrow)
+	arrow.halo:Hide()
 	local rim = CreateFrame("Frame", nil, mini)
 	rim:SetAllPoints()
 	rim:SetFrameLevel(mini:GetFrameLevel() + 10)
@@ -1854,6 +1901,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			paintViews()
 		end
 	end)
+	p:HookScript("OnHide", function() C.BookWarm:Show() end)
 	p:HookScript("OnShow", function()
 		C.Read()
 		-- a fresh look: the order taken again, the nearest first
