@@ -67,7 +67,7 @@ local NARROW = 400      -- a details pane narrower than this has no map in its h
 local MAP_W = 230       -- the head's map at most this wide (and at most ASIDE of the details')
 local ASIDE = 0.45
 local MARGIN = 40       -- yards round the player and the list's things that the map shows
-local ROW_LINE = 36     -- letters a row's second line holds at the list's width
+local ROW_ROOM = 36     -- a row's second line: the list's width less its inset (14), its right pad (8) and the dot's room
 local PIN, DIM_PIN, ARROW = 16, 10, 18
 local NO_ICON, COIN_ICON = 134400, 133784
 local QUEST_ICON = [[Interface\GossipFrame\AvailableQuestIcon]] -- the game's yellow "!": a quest to take
@@ -119,7 +119,6 @@ local kind = 1               -- the view shown (B.KINDS')
 -- count kept beside them leaked when a place was solved outside the queue: five views said
 -- "finding" for the rest of the session, the critique's fourth round).
 local BUDGET = 4 -- milliseconds a frame
-local MOVED = 10             -- yards the player walks before the distances are drawn again (and the order retaken)
 local places, stale, placeKeys = {}, {}, {} -- npc:map -> T.Places' answer (false: none); -> true: stale; npc -> { key, ... }
 -- The queue: two counters, head and tail (never a length asked of a table with holes: Lua 5.1's
 -- # of one emptied from its head can be 0, which dropped what was left, the critique's third
@@ -140,7 +139,34 @@ end
 local rowSaid = {}           -- entry key -> its rows' words as last drawn
 local rowSaying              -- fn(e): its rows' words now (set below the row rules)
 local restale = {}           -- npc:map key -> { e, map, key }: a stale place a row shown asks for
+-- A record written while the game gave a continent (or the world) as the player's map is put on
+-- the zone the game puts at its point (C_Map.GetMapInfoAtPosition, its place on it by the zone's
+-- rectangle on the continent, GetMapRectOnMap): no continent is a zone something was seen in (the
+-- critique's sixth round: 48 entries had "Kalimdor" as a second zone, 2 a heading of it). One the
+-- game names no zone at stays on its continent.
+local WIDE = { [Enum.UIMapType.Cosmic] = true, [Enum.UIMapType.World] = true, [Enum.UIMapType.Continent] = true }
+local zoneAt = {} -- continent -> { "x y" -> { map, x, y } or false }
+local function onZone(rec)
+	local info = rec.map and rec.map > 0 and rec.x and C_Map.GetMapInfo(rec.map)
+	if not (info and WIDE[info.mapType]) then return rec end
+	local key = math.floor(rec.x) .. " " .. math.floor(rec.y)
+	local at = zoneAt[rec.map] or {}
+	zoneAt[rec.map] = at
+	if at[key] == nil then
+		at[key] = false
+		local z = C_Map.GetMapInfoAtPosition(rec.map, rec.x / 1000, rec.y / 1000)
+		if z and z.mapID ~= rec.map and not WIDE[z.mapType] then
+			local x0, x1, y0, y1 = C_Map.GetMapRectOnMap(z.mapID, rec.map)
+			if x0 and x1 > x0 and y1 > y0 then at[key] = { map = z.mapID, x0 = x0, x1 = x1, y0 = y0, y1 = y1 } end
+		end
+	end
+	local z = at[key]
+	if not z then return rec end
+	return setmetatable({ map = z.map, x = (rec.x / 1000 - z.x0) / (z.x1 - z.x0) * 1000, y = (rec.y / 1000 - z.y0) / (z.y1 - z.y0) * 1000 },
+		{ __index = rec })
+end
 C.OnRecord(function(rec, time, character)
+	rec = onZone(rec)
 	local side, id = B.Add(book, rec, time, character)
 	if not side then return end
 	version = version + 1
@@ -201,7 +227,12 @@ local function store(q, p)
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
 	return true
 end
--- jobs from nextItem() (nil: none left) until the slice is spent; true when one finished
+-- jobs from nextItem() (nil: none left) until the slice is spent; true when one of the player's
+-- map finished new or different (the list's: drawn again); one of another map sets mapStale (a
+-- heading's overview: its map alone drawn again, never the list, the critique's sixth round: the
+-- cursor passing 27 closed headings drew the list 7 times)
+local drawnMap -- the player's map the list was last drawn at
+local mapStale = false
 local function work(nextItem)
 	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 	local any = false
@@ -223,7 +254,9 @@ local function work(nextItem)
 				job = nil
 				geterrorhandler()(p)
 			elseif coroutine.status(job.co) == "dead" then
-				any = store(job.q, p) or any
+				if store(job.q, p) then
+					if job.q.map == drawnMap then any = true else mapStale = true end
+				end
 				job = nil
 			end
 		end
@@ -376,14 +409,21 @@ local function zoneName(map)
 	return info and info.name or "Unknown place"
 end
 
--- the map the entry was last recorded on
+-- whether map is a continent, the world or the cosmos (no zone a thing is seen in: onZone)
+local function isWide(map)
+	local info = C_Map.GetMapInfo(map)
+	return info ~= nil and WIDE[info.mapType] == true
+end
+-- the map the entry was last recorded on: a zone before a continent (onZone's leftovers)
 local function lastMap(e)
-	local at, when
+	local at, when, atWide
 	for map, t in pairs(e.maps) do
-		if not when or t > when then at, when = map, t end
+		local w = isWide(map)
+		if not at or (atWide and not w) or (w == atWide and t > when) then at, when, atWide = map, t, w end
 	end
 	return at
 end
+local headWhere, headMapped -- the head's words of where its thing stands, and whether it had a map beside
 
 -- the player's map and place on it in yards (nil while the game hides it)
 local function player()
@@ -451,10 +491,14 @@ local function wares(e)
 	end
 	table.sort(order2, function(a, b) if kinds[a] ~= kinds[b] then return kinds[a] > kinds[b] end return a < b end)
 	local head = plural(n, "ware", "wares")
-	if #order2 == 0 then return head end
-	-- the commonest kind with its own count: "30 wares, 12 Consumable", never "30 wares: Consumable"
-	return ("%s, %d %s"):format(head, kinds[order2[1]], order2[1])
+	-- the kind most of them are, when more than half are ("30 wares, most Consumable"); a class's
+	-- name is no noun to count by ("12 Weapon", the critique's sixth round)
+	if #order2 == 0 or kinds[order2[1]] * 2 <= n then return head end
+	return ("%s, most %s"):format(head, order2[1])
 end
+-- a creature's title as the game gives it (Questions.lua's C.NpcTitle): nil for an object or none
+local function titleOf(e) return e.npc and C.NpcTitle(e.npc) or nil end
+local function gapsOf(e) return B.Gaps(e, titleOf(e)) end
 
 -- A quest at giver e as it stands for this character, from the game's live log and the records:
 -- "done" (turned in); "ready" (complete in the log, and this giver takes it: B.Takes); "log" (in the log,
@@ -499,20 +543,22 @@ local function quests(e)
 			done }, ", ")
 	end
 	local mine = e.read[me()]
-	if mine then return join({ ("none to take %s"):format(day(mine)), done }, ", ") end
+	if mine then return join({ ("none to take as of %s"):format(day(mine)), done }, ", ") end
 	-- read by another character, or in a session that named none ("?": no claim of whose)
 	local last
 	for _, t in pairs(e.read) do if not last or t > last then last = t end end
-	return join({ (e.read["?"] and "read %s" or "alt read %s"):format(day(last)), done }, ", ")
+	return join({ (e.read["?"] and "quests read %s" or "quests read by an alt %s"):format(day(last)), done }, ", ")
 end
 
--- what the row's second line says of the thing itself, by the list
+-- what the row's second line says of the thing itself, by the list: a creature's title first, the
+-- game's own word for what it is
 local function says(e, k)
-	if k == "vendor" then return wares(e) end
-	if k == "trainer" then return plural(#e.trainer.rows, "lesson", "lessons") end
-	if k == "giver" then return quests(e) end
+	local title = titleOf(e)
+	if k == "vendor" then return join({ title, e.vendor and e.vendor.repair and "repairs" or nil, wares(e) }, ", ") end
+	if k == "trainer" then return join({ title, plural(#e.trainer.rows, "lesson", "lessons") }, ", ") end
+	if k == "giver" then return join({ title, quests(e) }, ", ") end
 	if k == "creature" then
-		return join({ CLASS[e.class or ""], levels(e), e.kills > 0 and ("%d killed"):format(e.kills) or nil }, ", ")
+		return join({ title, CLASS[e.class or ""], levels(e), e.kills > 0 and ("%d killed"):format(e.kills) or nil }, ", ")
 	end
 	if k == "object" then
 		-- its name says what it gave most: the line, how many more kinds and how often it was opened
@@ -527,33 +573,74 @@ end
 -- The rows of the list. Each { key, e?, name, line, map, what? (a service row's), group? (a
 -- creature's section), mark, placed, pending, dist }, a heading { key, zone (its map) or section (a group's key),
 -- name, line, n }. A service is a row per service a thing gave.
+-- Whether text fits a row's second line: measured in the line's own font against the room the row
+-- gives it (the list's width less the inset, the right pad and the dot's room), never a count of
+-- letters (the critique's sixth round: 36 letters stood in for a width in a proportional font)
+local measure, rowRoom
+local function fits(text, room)
+	if not measure then return true end
+	measure:SetText(text)
+	local w = measure.GetUnboundedStringWidth and measure:GetUnboundedStringWidth() or measure:GetStringWidth()
+	return w <= (room or rowRoom())
+end
+-- what a line holds (a row's, else room's: the head's grey line, the same font): first, then the
+-- clauses each only while it fits ("30 wares, most Consumable" keeps "30 wares"), never one cut;
+-- the first said whatever its length
+local function fitted(first, clauses, room)
+	local said = ""
+	for clause in (clauses .. ", "):gmatch("(.-), ") do
+		local try = said == "" and clause or (said .. ", " .. clause)
+		if clause ~= "" and (fits(join({ first, try }), room) or join({ first, said }) == "") then said = try end
+	end
+	return join({ first, said })
+end
 local function rowsOf(k, e, map, here, px, py)
 	local placed, pending, old
 	if here then placed, pending, old = placeOf(e, map) end
 	local where = here and (pending and "" or whereWords(placed, px, py)) or nil
-	local mark = #B.Gaps(e) > 0
+	local mark = #gapsOf(e) > 0
 	if k.key == "service" then
 		local out = {}
 		for _, what in ipairs(B.Services(e)) do
 			out[#out + 1] = { key = keyOf(e) .. ":" .. what, e = e, what = what, name = SERVICE[what] or what, map = map, mark = mark,
-				line = join({ e.npc and nameOf(e) or nil, where }), placed = placed, pending = pending, old = old }
+				line = fitted(where, e.npc and nameOf(e) or ""), where = where, placed = placed, pending = pending, old = old }
 		end
 		return out
 	end
 	local q = k.key == "giver" and questCounts(e) or nil
-	-- what a row holds (ROW_LINE letters): where it stands, then what it is clause by clause, each
-	-- only while it fits ("30 wares, 12 Consumable" keeps "30 wares"), never one cut
-	local said = ""
-	for clause in (says(e, k.key) .. ", "):gmatch("(.-), ") do
-		local try = said == "" and clause or (said .. ", " .. clause)
-		local whole = join({ where, try })
-		if clause ~= "" and (#whole:gsub("[\128-\191]", "") <= ROW_LINE or join({ where, said }) == "") then said = try end
-	end
-	local line = join({ where, said })
-	return { { key = keyOf(e), e = e, name = nameOf(e), map = map, mark = mark, line = line, placed = placed,
-		pending = pending, old = old, offered = q and q.offered > 0, ready = q and q.ready > 0 } }
+	return { { key = keyOf(e), e = e, name = nameOf(e), map = map, mark = mark, line = fitted(where, says(e, k.key)), where = where,
+		placed = placed, pending = pending, old = old, offered = q and q.offered > 0, ready = q and q.ready > 0 } }
 end
 
+-- A heading says what is under it in its rows' own terms and carries their marks (the critique's
+-- sixth round: standing in a zone, 5 of 101 dots and 8 of 25 "!" were visible, the rest under
+-- closed headings): its count, how many a visit would read more of (the dot), and for quest givers
+-- how many have a quest to hand in or to take (the "?" and "!"). items: rows (a section's) or
+-- entries (a zone's).
+local function headed(h, count, items)
+	local giverView = B.KINDS[kind].key == "giver"
+	local visit, take, ready = 0, 0, 0
+	for _, it in ipairs(items) do
+		local m, o, r
+		if it.e or it.line then m, o, r = it.mark, it.offered, it.ready
+		else
+			m = #gapsOf(it) > 0
+			if giverView then
+				local n = questCounts(it)
+				o, r = n.offered > 0, n.ready > 0
+			end
+		end
+		if m then visit = visit + 1 end
+		if o then take = take + 1 end
+		if r then ready = ready + 1 end
+	end
+	h.mark, h.offered, h.ready = visit > 0, take > 0, ready > 0
+	h.line = fitted(count, join({ ready > 0 and ("%d to hand in"):format(ready) or nil, take > 0 and ("%d to take"):format(take) or nil,
+		visit > 0 and ("%d to visit"):format(visit) or nil }, ", "))
+	return h
+end
+
+local noneHere               -- the view holds nothing on the player's map, and other zones' things
 local opened = {}            -- uiMapID -> true: another zone's heading opened
 local closed = {}            -- a section's key -> true: closed
 local order                  -- { kind, map, rank = { key -> n } }: the order held
@@ -587,11 +674,12 @@ end
 
 -- The list: returns rows, the player's map, whether its places are being found (no order yet),
 -- and whether an order was taken anew for a fresh look (the cursor then goes to the nearest)
-local drawnMap, drawnX, drawnY, drawnW, drawnH -- what the list was drawn at: the player's map and place, the details' size
+local drawnX, drawnY, drawnW, drawnH -- what the list was drawn at (drawnMap, above): the player's place, the details' size
 -- what an entry's rows say, as one text (rowSaid's): its section, the zone it falls under, and
 -- each row's name, line and marks; rs nil for an entry under a closed zone's heading
 local function sig(e, rs)
-	local parts = { B.Standing(e) or "", tostring(lastMap(e)) }
+	-- its mark too: a heading over it carries it (headed, above)
+	local parts = { B.Standing(e) or "", tostring(lastMap(e)), tostring(#gapsOf(e) > 0) }
 	for _, r in ipairs(rs or {}) do
 		parts[#parts + 1] = ("%s|%s|%s|%s|%s"):format(r.name or "", r.line or "", tostring(r.mark), tostring(r.offered), tostring(r.ready))
 	end
@@ -633,15 +721,16 @@ local function entries()
 		end
 	end
 	-- the order, a function of where the player stands: taken anew for a fresh look or another view
-	-- or map, when the player has walked MOVED yards from where it was taken (never while the
-	-- cursor is in the details: the cursor stays on its entry as rows move, drawn below), and at
-	-- every draw while no thumb is on the list; records and places solved again never move rows
-	-- under a thumb (the critique's fifth round: held for a whole look, 43 of 95 rows out of the
-	-- order their words said after a 400 yd walk). Taken once the journal is read and the places of
-	-- the rows here are found and current (pending, old: asked of the places, the one truth)
+	-- or map, at a draw after the player moved (never while the cursor is in the details: the
+	-- cursor stays on its entry as rows move, drawn below; a draw comes when a row's words would
+	-- change, the tick's), and at every draw while no thumb is on the list; records and places
+	-- solved again never move rows under a thumb (the critique's fifth round: held for a whole
+	-- look, 43 of 95 rows out of the order their words said after a 400 yd walk). Taken once the
+	-- journal is read and the places of the rows here are found and current (pending, old: asked
+	-- of the places, the one truth)
 	local new = fresh or not order or order.kind ~= kind or order.map ~= map
-	local walked = order and px and order.x and math.sqrt((px - order.x) ^ 2 + (py - order.y) ^ 2) >= MOVED
-	local retake = new or not held() or (walked and not inDetails)
+	local moved = order and px and (px ~= order.x or py ~= order.y)
+	local retake = new or not held() or (moved and not inDetails)
 	local behind = pending or (retake and old)
 	local waiting = new and behind
 	local taken = false
@@ -664,8 +753,8 @@ local function entries()
 				end
 				if #rs > 0 then
 					local key = "group:" .. g.key
-					out[#out + 1] = { key = key, section = g.key, name = (closed[key] and "+ " or "- ") .. g.name,
-						line = plural(#rs, "seen here", "seen here"), rows = rs, map = map }
+					out[#out + 1] = headed({ key = key, section = g.key, name = (closed[key] and "+ " or "- ") .. g.name, rows = rs, map = map },
+						plural(#rs, "seen here", "seen here"), rs)
 					if not closed[key] then
 						for _, r in ipairs(rs) do
 							r.group = g.key
@@ -684,9 +773,10 @@ local function entries()
 		zs[#zs + 1] = z
 	end
 	table.sort(zs, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.map < b.map end)
+	local nHere = #out
 	for i, z in ipairs(zs) do
-		out[#out + 1] = { key = "zone:" .. z.map, zone = z.map, name = (opened[z.map] and "- " or "+ ") .. z.name,
-			line = plural(z.n, "seen there", "seen there"), first = i == 1, list = z.list, map = z.map }
+		out[#out + 1] = headed({ key = "zone:" .. z.map, zone = z.map, name = (opened[z.map] and "- " or "+ ") .. z.name,
+			first = i == 1, list = z.list, map = z.map }, plural(z.n, "seen there", "seen there"), z.list)
 		if opened[z.map] then
 			local rs = {}
 			for _, e in ipairs(z.list) do
@@ -702,8 +792,8 @@ local function entries()
 		end
 	end
 	if unplaced.n > 0 then
-		out[#out + 1] = { key = "none", none = true, name = (opened.none and "- " or "+ ") .. "Place not recorded",
-			line = plural(unplaced.n, "listed", "listed"), list = unplaced.list }
+		out[#out + 1] = headed({ key = "none", none = true, name = (opened.none and "- " or "+ ") .. "Place not recorded",
+			first = #zs == 0, list = unplaced.list }, plural(unplaced.n, "listed", "listed"), unplaced.list)
 		if opened.none then
 			local rs = {}
 			for _, e in ipairs(unplaced.list) do
@@ -716,6 +806,9 @@ local function entries()
 			end
 		end
 	end
+	-- none here: the list says so above the other zones (no stop: a heading lit for it showed
+	-- another zone's map under "Objects in Orgrimmar", the critique's sixth round)
+	noneHere = not waiting and order ~= nil and nHere == 0
 	return out, map, waiting, taken
 end
 
@@ -828,7 +921,8 @@ local function boxOf(map, items)
 	for _, r in ipairs(items) do
 		if r.e and r.map == map and r.placed then
 			for _, p in ipairs(r.placed.spots) do take(p.x, p.y, MARGIN) end
-			for _, p in ipairs(r.placed.areas) do take(p.x, p.y, p.r) end
+			-- an area holding a spot adds nothing to where it stands (B.Apart)
+			for _, p in ipairs(B.Apart(r.placed)) do take(p.x, p.y, p.r) end
 			for _, p in ipairs(r.placed.patches or {}) do take(p.x, p.y, p.r) end
 		end
 	end
@@ -897,7 +991,7 @@ local function drawMap(found)
 	end
 	local placed = found and found.e and map and (found.map == map) and (found.placed or placeOf(found.e, map))
 	if placed then
-		for _, p in ipairs(placed.areas) do disc(p, AREA) end
+		for _, p in ipairs(B.Apart(placed)) do disc(p, AREA) end
 		for _, p in ipairs(placed.patches or {}) do disc(p, ROAM) end
 		for _, p in ipairs(placed.spots) do
 			local x, y = at(p.x, p.y)
@@ -916,28 +1010,30 @@ local function drawMap(found)
 	drawArrow()
 end
 
--- Where square aims for row r: its spots, nearest first; known only to an area (or where it roams),
--- the nearest point of the nearest one's edge from the player, a place it may stand (never the
--- middle), with the area to let go in; nil when there is nothing to aim at (no place, the player
--- off its map or already inside its area)
+-- Where square aims for row r: the nearest of its places, as its words say (B.Place): its spots,
+-- nearest first, with the spots to let go at; else (an area apart from its spots nearer, or none
+-- but areas, or where it roams) the nearest point of the nearest one's edge from the player, a
+-- place it may stand (never the middle), with the area to let go in; nil when there is nothing to
+-- aim at (no place, the player off its map or already inside its area)
 local function aimOf(r)
 	local placed = r and r.e and r.map and (r.placed or placeOf(r.e, r.map))
 	local m = r and r.map and C.Map(r.map)
 	if not (placed and m) then return nil end
 	local pmap, px, py = player()
 	local name = (r.name:gsub("^%s+", ""))
-	if #placed.spots > 0 then
+	local here = pmap == r.map and px
+	if #placed.spots > 0 and (not here or B.Place(placed, px, py) == "spot") then
 		local pts = {}
 		for _, p in ipairs(placed.spots) do
 			pts[#pts + 1] = { map = r.map, x = p.x / m.w * 100, y = p.y / m.h * 100,
-				d = (pmap == r.map and px) and (p.x - px) ^ 2 + (p.y - py) ^ 2 or 0 }
+				d = here and (p.x - px) ^ 2 + (p.y - py) ^ 2 or 0 }
 		end
 		table.sort(pts, function(a, b) return a.d < b.d end)
-		return pts
+		return pts, nil, placed.spots
 	end
-	if pmap ~= r.map or not px then return nil end
+	if not here then return nil end
 	local nearest, edge
-	for _, l in ipairs({ placed.areas, placed.patches or {} }) do
+	for _, l in ipairs({ B.Apart(placed), placed.patches or {} }) do
 		for _, p in ipairs(l) do
 			local d = math.sqrt((p.x - px) ^ 2 + (p.y - py) ^ 2) - p.r
 			if not edge or d < edge then nearest, edge = p, d end
@@ -949,13 +1045,16 @@ local function aimOf(r)
 	return { { map = r.map, x = x / m.w * 100, y = y / m.h * 100, label = ("%s: the edge of where it may stand"):format(name) } },
 		{ map = r.map, x = nearest.x, y = nearest.y, r = nearest.r }
 end
-local aimedArea -- { key, map, x, y, r }: an area aimed at, let go once the player is inside it or it is a spot
+-- what is aimed at, to let go on arrival: { key, e, map, area = { x, y, r } (let go once the player
+-- is inside it, or its thing has a spot) or spots = { { x, y }, ... } (let go once the player stands
+-- within a window's reach of one, T.WINDOW: the reach that made it a spot) }
+local aimed
 local function aimAt(r)
 	if not (r and r.e) then return end
-	local pts, area = aimOf(r)
+	local pts, area, spots = aimOf(r)
 	if not pts then return end
 	WC.Aim.Set("compendium", keyOf(r.e), pts, (r.name:gsub("^%s+", "")))
-	aimedArea = area and { key = keyOf(r.e), e = r.e, map = area.map, x = area.x, y = area.y, r = area.r } or nil
+	aimed = { key = keyOf(r.e), e = r.e, map = r.map, area = area, spots = spots }
 end
 
 -- The details: a ledger whose rows are the cursor's stops
@@ -1162,7 +1261,7 @@ local function docOf(r)
 	end
 	local out = {}
 	for _, what in ipairs(B.Services(e)) do
-		if SERVICE[what] then out[#out + 1] = { name = SERVICE[what], count = "first used", worth = day(e.windows[what]) } end
+		if SERVICE[what] then out[#out + 1] = { name = SERVICE[what], count = "used since", worth = day(e.windows[what]) } end
 	end
 	section("Services", nil, out)
 	if e.npc then
@@ -1195,15 +1294,37 @@ local function docOf(r)
 	-- zone on the map (one zone is the head's own, a row cross would do nothing on: the critique's
 	-- fifth round, 996 of 1,058 pages); the day it was last seen is the head's
 	out = {}
-	for m, t in pairs(e.maps) do out[#out + 1] = { name = zoneName(m), count = "", worth = day(t), t = t, job = { zone = m } } end
+	for m, t in pairs(e.maps) do
+		if not isWide(m) then out[#out + 1] = { name = zoneName(m), count = "", worth = day(t), t = t, job = { zone = m } } end
+	end
 	table.sort(out, function(a, b) return a.t > b.t end)
 	if #out > 1 then section("Seen in", nil, out) end
 	-- where it stands: never solved here (a place not known yet is queued; the page says so and
 	-- is drawn again when it comes)
 	local placed, finding = r.placed, r.pending
 	if r.map and not placed then placed, finding = placeOf(e, r.map) end
+	-- what the journal holds of a creature besides (the critique's sixth round: 782 of 869 creature
+	-- pages were a head over empty stone): its levels, kills, when first and last seen, how many
+	-- places it is known at here, whether it could be fought
+	if e.npc then
+		out = {}
+		if levels(e) then out[#out + 1] = { name = "Levels read", count = "", worth = levels(e):gsub("^level ", "") } end
+		if e.kills > 0 then out[#out + 1] = { name = "Killed", count = "", worth = plural(e.kills, "time", "times") } end
+		if placed then
+			local spots, areas = #placed.spots, #B.Apart(placed)
+			if placed.patches then out[#out + 1] = { name = "Roams", count = "", worth = plural(#placed.patches, "patch seen", "patches seen") }
+			elseif spots + areas > 0 then
+				out[#out + 1] = { name = "Known at", count = "", worth = join({ spots > 0 and plural(spots, "spot", "spots") or nil,
+					areas > 0 and plural(areas, "area", "areas") or nil }, ", ") }
+			end
+		end
+		if e.attack then out[#out + 1] = { name = "Could be fought", count = "", worth = "" } end
+		if e.first then out[#out + 1] = { name = "First seen", count = "", worth = day(e.first) } end
+		if e.last and day(e.last) ~= day(e.first) then out[#out + 1] = { name = "Last seen", count = "", worth = day(e.last) } end
+		section("Seen", nil, out)
+	end
 	out = {}
-	for _, g in ipairs(B.Gaps(e)) do out[#out + 1] = { name = g.words, count = "", worth = "", job = aimOf(r) and { aim = true } or nil } end
+	for _, g in ipairs(gapsOf(e)) do out[#out + 1] = { name = g.words, count = "", worth = "", job = aimOf(r) and { aim = true } or nil } end
 	section("Still to learn", nil, out)
 
 	-- the page leads with why it was opened, the view's own section, then what a visit would
@@ -1226,10 +1347,14 @@ local function docOf(r)
 	elseif r.map ~= pmap then where = ("Last seen in %s, %s"):format(zoneName(r.map), day(e.maps[r.map]))
 	elseif finding then where = "Finding where it stands"
 	else where = whereWords(placed, px, py, true, W0 >= NARROW) end
+	-- the head's words of where it stands, as the tick compares them (wordsMoved)
+	headWhere, headMapped = (r.map == pmap and not finding) and where or nil, W0 >= NARROW
 	local about
 	if e.npc then
+		-- the game's own title first: what it is
 		local reaction = REACTION[e.reaction or 0]
-		about = join({ levels(e), CLASS[e.class or ""], reaction, e.attack and reaction ~= "hostile" and reaction ~= "hated" and "can be fought" or nil }, ", ")
+		about = join({ titleOf(e), e.vendor and e.vendor.repair and "repairs" or nil, levels(e), CLASS[e.class or ""], reaction,
+			e.attack and reaction ~= "hostile" and reaction ~= "hated" and "can be fought" or nil }, ", ")
 	else
 		about = says(e, "object")
 	end
@@ -1246,8 +1371,13 @@ local function docOf(r)
 	-- always fit under it (the cursor needs a next row to move to)
 	local W, H = detail:GetWidth(), detail:GetHeight()
 	local low, narrow = H < LOW, W < NARROW
-	local aside = narrow and 0 or math.min(MAP_W, math.floor(W * ASIDE))
+	-- a thing with no place on record has no map (the critique's sixth round: it showed the
+	-- player's surroundings, implying it was near): its words take the width
+	local aside = (narrow or not r.map) and 0 or math.min(MAP_W, math.floor(W * ASIDE))
 	if aside == 0 then lay(nil) end
+	-- the grey line holds what fits its width (Style.Ledger's: left of the map, else the pane's), the
+	-- title first, never cut
+	about = fitted(nil, about, aside > 0 and W - aside - 10 or W - 4)
 	local sub, big = about ~= "" and about or nil, where
 	if low then sub, big = where, nil end
 	return { title = title, sub = sub, big = big, bigLine = true, twoLine = narrow, gap = low and 0 or nil,
@@ -1361,12 +1491,14 @@ draw = function()
 	local zone = map and zoneName(map) or "this place"
 	list.header:SetText(waiting and S.GREY .. (C.Ready() and "Finding where things stand" or "Reading your journal") .. "|r"
 		or ("%s in %s"):format(k.name, zone))
+	-- the lit row: the chosen, else the first thing here (a section's heading when every section is
+	-- closed); none when nothing is here: the details then say so, never another zone's heading
 	local r0 = chosenOf()
 	if not r0 then
 		for _, r in ipairs(shownRows) do
 			if r.e then r0 = r break end
 		end
-		r0 = r0 or shownRows[1]
+		if not r0 and not noneHere then r0 = shownRows[1] end
 	end
 	local was = chosenRow
 	chosenRow = nil
@@ -1400,15 +1532,17 @@ draw = function()
 		mark.take:SetPoint("TOPRIGHT", r.ready and mark.ready or b.face, r.ready and "TOPLEFT" or "TOPRIGHT", r.ready and -2 or -8, r.ready and 0 or -6)
 		mark.take:SetShown(r.offered and true or false)
 		if r0 and r.key == r0.key then chosenRow = b end
-		-- the break before the other zones: room for its words
+		-- the break before the other zones: room for its words (and, with none here, the words that
+		-- say so above them)
 		if r.first then
-			room[i] = i > 1 and 26 or 20
+			room[i] = noneHere and 38 or i > 1 and 26 or 20
 			others = b
 		end
 	end
 	content:SetHeight(math.max(1, -rows:Lay(#shownRows, 0, 2, room)))
 	othersLabel:ClearAllPoints()
 	if others then
+		othersLabel:SetText(noneHere and ("%sNone seen in %s yet|r\nOther zones"):format(S.GREY, zone) or "Other zones")
 		othersLabel:SetPoint("BOTTOMLEFT", others, "TOPLEFT", 10, 4)
 		othersLabel:Show()
 	else
@@ -1483,6 +1617,13 @@ local function build(p)
 	list, content, detail = parts.list, parts.content, parts.detail
 	ledger = S.Ledger(detail)
 	rows = S.List(content, hover, press)
+	-- a hidden line in a row's second line's font (Style.List's GameFontHighlightSmall), to measure by
+	measure = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	measure:SetWordWrap(false)
+	measure:Hide()
+	-- the rows' width is the scroll's (content takes it at its size change, after the first layout)
+	rowRoom = function() return math.max(40, parts.scroll:GetWidth() - ROW_ROOM) end
+	C.BookRowRoom, C.BookScroll = rowRoom, parts.scroll -- the window test sizes the scroll as the game lays it
 	othersLabel = content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	othersLabel:SetText("Other zones")
 	othersLabel:SetTextColor(unpack(S.HEAD))
@@ -1530,16 +1671,27 @@ local function build(p)
 	mini:SetScript("OnSizeChanged", function() if found and found.e then drawMap(found) end end)
 end
 
--- the game sent a name the page asked for (or the quest log changed while quests are shown): the
--- page again, soon
-local soonWaiting
-local function soon()
-	if soonWaiting or not (page and page:IsVisible()) then return end
+-- the game sent a name the page asked for: the page again, soon. The quest log changed while quests
+-- are shown (several a second in a fight): the list again only when a row's words changed with it,
+-- as a record's (the critique's sixth round: every QUEST_LOG_UPDATE drew Quest givers), the
+-- details when they show a giver's quests
+local soonWaiting, soonNames
+local function soon(names)
+	if not (page and page:IsVisible()) then return end
+	soonNames = soonNames or names
+	if soonWaiting then return end
 	soonWaiting = true
 	C_Timer.After(0.2, function()
 		soonWaiting = false
 		if found and found.e then changed[keyOf(found.e)] = true end
-		listDirty = true
+		if soonNames then
+			listDirty = true
+		else
+			for _, r in ipairs(shownRows) do
+				if r.e and rowSaid[keyOf(r.e)] ~= rowSaying(r.e) then listDirty = true break end
+			end
+		end
+		soonNames = false
 		draw()
 	end)
 end
@@ -1549,27 +1701,39 @@ names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
 names:RegisterEvent("QUEST_LOG_UPDATE")
 names:SetScript("OnEvent", function(_, event, id)
 	if event == "ITEM_DATA_LOAD_RESULT" then
-		if askedItems[id] then soon() end
+		if askedItems[id] then soon(true) end
 	elseif event == "QUEST_DATA_LOAD_RESULT" then
-		if askedQuests[id] then soon() end
+		if askedQuests[id] then soon(true) end
 	elseif B.KINDS[kind].key == "giver" or (found and found.e and (next(found.e.offers) or next(found.e.handins))) then
 		soon()
 	end
 end)
 WC.Aim.OnChange(function() if page and page:IsVisible() and not inDetails then WC.Window.AimPage() end end)
 
--- an aimed area let go once the player is inside it, or once its thing has a spot
+-- an aim let go on arrival: at an area once the player is inside it, or once its thing has a spot;
+-- at a spot once the player stands within a window's reach of it (the critique's sixth round: a
+-- pin's aim held on its spot until square was pressed again)
 local function letGo()
-	local a = aimedArea
+	local a = aimed
 	if not a then return end
-	if not WC.Aim.Holds("compendium", a.key) then aimedArea = nil return end
+	if not WC.Aim.Holds("compendium", a.key) then aimed = nil return end
 	local pmap, px, py = player()
-	local placed = placeOf(a.e, a.map)
-	if (placed and #placed.spots > 0) or (pmap == a.map and px and (px - a.x) ^ 2 + (py - a.y) ^ 2 <= a.r * a.r) then
+	local there = pmap == a.map and px
+	local reached = false
+	if a.area then
+		local placed = placeOf(a.e, a.map)
+		reached = (placed and #placed.spots > 0) or (there and (px - a.area.x) ^ 2 + (py - a.area.y) ^ 2 <= a.area.r ^ 2)
+	elseif there then
+		for _, s in ipairs(a.spots or {}) do
+			if (px - s.x) ^ 2 + (py - s.y) ^ 2 <= T.WINDOW ^ 2 then reached = true end
+		end
+	end
+	if reached then
 		WC.Aim.Release("compendium")
-		aimedArea = nil
+		aimed = nil
 	end
 end
+C.BookLetGo = letGo -- the window test stands the player on an aimed spot and lets the tick run
 
 WC.Companion.AddTab("Compendium", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
@@ -1589,7 +1753,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			if not (r and r.e) then return end
 			if WC.Aim.Holds("compendium", keyOf(r.e)) then
 				WC.Aim.Release("compendium")
-				aimedArea = nil
+				aimed = nil
 			else
 				aimAt(r)
 			end
@@ -1618,14 +1782,30 @@ WC.Companion.AddTab("Compendium", function(p)
 				local open = (r.zone and opened[r.zone]) or (r.none and opened.none) or (r.section and not closed[r.key])
 				return { { "PAD1", open and "Close" or "Open" } }
 			end
-			if r and r.e then return { { "PAD1", "Details" } } end
+			-- "Details" only where the page drew a row for cross to go to (the critique's sixth round:
+			-- 99 of 111 creature rows offered it and cross did nothing)
+			if r and r.e and detailTotal > 0 then return { { "PAD1", "Details" } } end
 			return {}
 		end,
 	}
+	-- a row's words would change with the player's place (only what B.Place says, at the place the
+	-- list was drawn at): the tick draws then, and only then, for a move (the critique's sixth round:
+	-- a 10 yd step left a row saying "7 yd" beside a head saying "0 yd away")
+	local function wordsMoved(map, x, y)
+		if not x or (x == drawnX and y == drawnY) then return false end
+		if found and found.e and found.map == map and headWhere ~= nil and headWhere ~= whereWords(found.placed, x, y, true, headMapped) then
+			return true
+		end
+		for _, r in ipairs(shownRows) do
+			if r.e and r.where and r.map == map and not r.pending and r.where ~= whereWords(r.placed, x, y) then return true end
+		end
+		return false
+	end
 	-- while shown: the arrow as the player moves and turns; the list again when a record of its view
-	-- came, the player's map changed, the player walked MOVED yards, places were found, or the window
-	-- was sized; and each frame its slice of solving (shared with a draw's stale places, never two
-	-- slices in one frame)
+	-- came, the player's map changed, a row's words would change with the player's place, places of
+	-- the player's map were found, or the window was sized (a place of another zone found, for a
+	-- heading's overview: its map alone); and each frame its slice of solving (shared with a draw's
+	-- stale places, never two slices in one frame)
 	local since = 0
 	local solved = false
 	p:SetScript("OnUpdate", function(_, elapsed)
@@ -1643,10 +1823,14 @@ WC.Companion.AddTab("Compendium", function(p)
 		-- came out different
 		solved = resolve() or solved
 		local map, x, y = player()
-		local walked = x and drawnX and math.sqrt((x - drawnX) ^ 2 + (y - drawnY) ^ 2) >= MOVED
-		if listDirty or map ~= drawnMap or walked or solved or waiting or detail:GetWidth() ~= drawnW or detail:GetHeight() ~= drawnH then
+		if listDirty or map ~= drawnMap or solved or waiting or detail:GetWidth() ~= drawnW or detail:GetHeight() ~= drawnH
+			or wordsMoved(map, x, y) then
 			solved = false
+			mapStale = false
 			draw()
+		elseif mapStale then
+			mapStale = false
+			if found and not found.e then drawMap(found) end
 		elseif dimAt ~= version then
 			paintViews()
 		end

@@ -85,6 +85,10 @@ local methods = {
 	GetVerticalScroll = function() return 0 end, GetVerticalScrollRange = function() return 0 end,
 	GetStringHeight = function() return 12 end, GetStringWidth = function() return 50 end,
 	GetUnboundedStringWidthForText = function(_, t) return #t * 6 end,
+	-- a line's own width, 6 a letter (colour codes and a letter's UTF-8 tail bytes none)
+	GetUnboundedStringWidth = function(s)
+		return #(tostring(s.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("[\128-\191]", "")) * 6
+	end,
 	GetText = function(s) return s.text end,
 	SetText = function(s, t)
 		s.text = t
@@ -169,7 +173,14 @@ WowCompanion_Glyph = function(name) return "[" .. name .. "]" end
 C_CVar = { GetCVar = function(name) return name == "nameplateMaxDistance" and "45" or "1" end }
 C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetTitleForQuestID = function() return nil end,
 	ReadyForTurnIn = function(q) return q % 3 == 0 end, IsOnQuest = function(q) return q % 3 == 1 end, RequestLoadQuestByID = function() end }
-C_TooltipInfo = { GetHyperlink = function() return nil end }
+-- a creature's tooltip: its name, then (every fourth) its title, or (the next) the level line the
+-- title reader must leave alone; the rest give none (the item source names them)
+TOOLTIP_UNIT_LEVEL = "Level %s"
+C_TooltipInfo = { GetHyperlink = function(link)
+	local id = tonumber(tostring(link):match("^unit:Creature%-0%-0%-0%-0%-(%d+)"))
+	if not id or id % 4 > 1 then return nil end
+	return { lines = { { leftText = "Creature " .. id, type = 2 }, { leftText = id % 4 == 0 and ("Title " .. id) or "Level 5", type = 0 } } }
+end }
 C_Texture = { GetAtlasInfo = function() return nil end }
 -- STICKS, while set: { { x, y } left, { x, y } right }
 C_GamePad = { GetActiveDeviceID = function() return 0 end, GetDeviceMappedState = function() return STICKS and { sticks = STICKS } end,
@@ -255,6 +266,8 @@ BOOKPAGE = CreateFrame("Frame")
 BOOKPAGE.shown = false
 SHOWN[#SHOWN + 1] = TABS[2].name
 TABS[2].build(BOOKPAGE)
+-- the list's scroll as the game lays it (the list 250 wide, less the cut's sides and its bar)
+HarvestChecklist.BookScroll.w = 226
 BUILT = true
 local function frames(n)
 	for _ = 1, n do
@@ -837,6 +850,21 @@ local function check(where)
 			problem("%s: the heading %s lit while things are listed", where, f.entry.key)
 		end
 	end
+	-- nothing here and other zones' headings: none lit, and the list says none is here (the
+	-- critique's sixth round: a heading lit for it showed another zone's map under "Objects in Orgrimmar")
+	local headings = 0
+	for _, f in ipairs(rs) do if f.entry.zone then headings = headings + 1 end end
+	if seenHere == 0 and headings > 0 then
+		NONEHERE = (NONEHERE or 0) + 1
+		for _, f in ipairs(rs) do
+			if rawget(f, "chosen") then problem("%s: nothing here, and the heading %s lit", where, f.entry.key) end
+		end
+		local said
+		for _, g in ipairs(FRAMES) do
+			if g.shown and type(g.text) == "string" and g.text:find("None seen in", 1, true) and inBook(g) then said = true end
+		end
+		if not said then problem("%s: nothing here, and the list does not say so", where) end
+	end
 	local last, headed
 	for _, f in ipairs(rs) do
 		local r = f.entry
@@ -850,7 +878,17 @@ local function check(where)
 				if last and last.dist and r.dist and r.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it", where, r.key) end
 				last = r
 			end
-			if #r.line:gsub("[\128-\191]", "") > 36 then problem("%s: %s's line %q longer than a row holds", where, r.key, r.line) end
+			local width = #plain(r.line):gsub("[\128-\191]", "") * 6
+			if width > C.BookRowRoom() then problem("%s: %s's line %q (%d px) wider than a row's %d", where, r.key, r.line, width, C.BookRowRoom()) end
+			-- the game's own title says what it is, first (the critique's sixth round)
+			local title = r.e.npc and r.e.npc % 4 == 0 and ("Title " .. r.e.npc)
+			if title and r.line:find("Level 5", 1, true) then problem("%s: %s's line names the level line as a title", where, r.key) end
+			if title and not r.what and C.Book.KINDS[C.BookView()].key ~= "service" then TITLED = (TITLED or 0) + 1 end
+			if title and r.line ~= "" and not r.line:find(title, 1, true) and not r.what then
+				-- what fits: the title is the first clause after where it stands, dropped only when it is too long to fit
+				local alone = (r.line:match("^(.-) · ") or r.line) .. " · " .. title
+				if #alone * 6 <= C.BookRowRoom() then problem("%s: %s's line %q lacks its title", where, r.key, r.line) end
+			end
 		end
 	end
 	for _, f in ipairs(rs) do
@@ -886,6 +924,12 @@ local function check(where)
 				if sec.label == "Seen in" and #sec.rows < 2 then problem("%s: %s's Seen in holds one zone", where, r.key) end
 			end
 			if not MOUSE then
+				-- the foot offers "Details" exactly where cross puts the cursor into the details (the
+				-- critique's sixth round: 99 of 111 creature rows offered it and cross did nothing)
+				local offers = false
+				for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD1" and p[2] == "Details" then offers = true end end
+				local _, rowsThere = stops()
+				if offers ~= (rowsThere > 0) then problem("%s: %s's foot says Details %s, its page has %d rows", where, r.key, tostring(offers), rowsThere) end
 				-- cross: the cursor into the details, walked down to the last row, then cross back
 				f.scripts.OnClick(f, "LeftButton")
 				local _, n = stops()
@@ -926,6 +970,18 @@ local function check(where)
 					end
 				end
 			end
+		end
+	end
+	-- a heading carries the marks of what is under it (the critique's sixth round: 5 of 101 dots
+	-- visible, the rest under closed headings): a zone's heading the dot when a thing under it has a gap
+	for _, f in ipairs(rs) do
+		local h = f.entry
+		if h.zone and h.list then
+			local any = false
+			for _, e in ipairs(h.list) do
+				if #C.Book.Gaps(e, e.npc and C.NpcTitle(e.npc) or nil) > 0 then any = true end
+			end
+			if any ~= (h.mark and true or false) then problem("%s: the heading %s's mark %s, a gap under it %s", where, h.key, tostring(h.mark), tostring(any)) end
 		end
 	end
 	-- over a heading and back (the critique's third round: the map went dark): the heading's page is
@@ -1057,6 +1113,45 @@ for _ = 1, #C.Book.KINDS do
 	end
 	page.pad.step(1)
 end
+-- An aim at a spot lets go once the player stands within a window's reach of it, as an area's lets
+-- go inside it (the critique's sixth round: a pin's aim held on its spot until square was pressed
+-- again); a step short of that reach it holds
+local aimedOne
+for _ = 1, #C.Book.KINDS do
+	frames(1)
+	settle("an aim")
+	for _, f in ipairs(rows()) do
+		local r = f.entry
+		-- one whose nearest place from the player is a spot (one nearer an area apart is aimed at that area)
+		if not aimedOne and r.e and r.map == MAP and r.placed and #r.placed.spots > 0 and not r.name:find("^  ")
+			and C.Book.Place(r.placed, 0.4 * m.w, 0.6 * m.h) == "spot" then aimedOne = f end
+	end
+	if aimedOne then break end
+	page.pad.step(1)
+end
+if aimedOne then
+	local r = aimedOne.entry
+	SELECT(aimedOne)
+	page.pad.square()
+	local key = (r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object
+	if not WC.Aim.Holds("compendium", key) then problem("square on %s aimed at nothing", r.key) end
+	local s = r.placed.spots[1]
+	local was = C_Map.GetPlayerMapPosition
+	local function stand(dx)
+		C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = (s.x + dx) / m.w, y = s.y / m.h } end end
+		frames(2)
+	end
+	stand(C.QuestionRules.WINDOW + 3)
+	if not WC.Aim.Holds("compendium", key) then problem("the aim at %s let go %d yd off its spot", r.key, C.QuestionRules.WINDOW + 3) end
+	stand(C.QuestionRules.WINDOW - 3)
+	if WC.Aim.Holds("compendium", key) then problem("the aim at %s held with the player %d yd from its spot", r.key, C.QuestionRules.WINDOW - 3) end
+	C_Map.GetPlayerMapPosition = was
+	WC.Aim.Release("compendium")
+	frames(2)
+elseif WEST then
+	-- the planted world (WEST set) has spots: creature 1, spoken to
+	problem("no spot to aim at")
+end
 page.shown = false
 WINDOW = nil
 return problems, views
@@ -1096,7 +1191,9 @@ def planted(lua, M):
     wares, more than the Compendium's details hold at once (they scroll). Each was seen on the map (the database puts nothing there): 1 and 2 spoken
     to, the others sighted. The database's spawns (0-100 of the map): 3 has one within the plates'
     reach of where its plate showed (it stands there) and one far off; 4 has two within it (it
-    stands nowhere said)."""
+    stands nowhere said). Creature 9 is a trainer seen only on the neighbouring map, its lessons read
+    with a filter on: the Trainers view holds nothing here and one zone's heading, which carries its
+    dot; creature 12 is friendly, titled (the stand-in's tooltip: every fourth) and never spoken to."""
     head = {"kind": "session", "time": 1000, "schema": tc.SCHEMA, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
             "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1"}
     def sighted(n, x, y, reaction=5, attack=False):
@@ -1125,6 +1222,9 @@ def planted(lua, M):
         {"kind": "life", "life": 1, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000A"},
         {"kind": "life", "life": 2, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000B"},
         sighted(7, 250, 300, reaction=2, attack=True),
+        {"kind": "trainer", "npc": 9, "map": 77, "x": 500, "y": 500, "filtered": True, "reaction": 5,
+         "rows": [{"spell": 900, "cost": 10, "level": 5, "state": "available"}]},
+        sighted(12, 450, 450),
     ] + [{"kind": "edge", "edge": "near", "npc": 7, "life": life, "near": 15, "dead": False, "loading": False, "map": MAP,
           "x": x, "y": y, "ms": 0} for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400))]
     lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]
@@ -1150,6 +1250,8 @@ BOOKPAGE = CreateFrame("Frame")
 BOOKPAGE.shown = false
 SHOWN[#SHOWN + 1] = TABS[2].name
 TABS[2].build(BOOKPAGE)
+-- the list's scroll as the game lays it (the list 250 wide, less the cut's sides and its bar)
+HarvestChecklist.BookScroll.w = 226
 BUILT = true
 """
 

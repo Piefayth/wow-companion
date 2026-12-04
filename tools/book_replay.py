@@ -63,6 +63,7 @@ TAB.build(page0)
 local page = CreateFrame("Frame")
 page.shown = false
 TABS[2].build(page)
+C.BookScroll.w = 226
 BUILT = true
 -- the tab's own work in each frame (its solving and drawing, on the stand-in's frames), timed
 local ticks, slow, longest = 0, 0, 0

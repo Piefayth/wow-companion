@@ -35,25 +35,47 @@ function C.Facts() return facts end
 
 -- A creature's name as the game's own cache has it (the tooltip of its unit link), else the
 -- item source provider's, else its ID; a name found is kept, and one not found is not looked up
--- again for RETRY seconds (a list drawn twice a second asked the tooltip for every unnamed row)
-local names = {}
+-- again for RETRY seconds (a list drawn twice a second asked the tooltip for every unnamed row).
+-- Its title is the same tooltip's second line ("Stable Master", "Leatherworking Supplies": this
+-- client's creature cache holds one for 59 of 62 vendors seen, the critique's sixth round; read
+-- as Questie reads it, player/research/data-harvest/fields.md; unconfirmed in game): a plain line
+-- (the tooltip's line type None), never the level line (the game's own TOOLTIP_UNIT_LEVEL words).
+-- What the game says of the creature, never a database's.
+local names, titles = {}, {}
 local missed = {} -- id -> the server's time a lookup last found no name: asked again after RETRY
 local RETRY = 5
-function C.NpcName(id)
-	if names[id] then return names[id] end
-	if missed[id] and GetServerTime() - missed[id] < RETRY then return "Creature " .. id end
+local LEVEL = type(TOOLTIP_UNIT_LEVEL) == "string" and TOOLTIP_UNIT_LEVEL:match("^(.-)%%") or "Level"
+local function plainLine(line)
+	local text = line and line.leftText
+	if type(text) ~= "string" or text == "" then return nil end
+	if line.type and line.type ~= 0 then return nil end
+	if LEVEL ~= "" and text:sub(1, #LEVEL) == LEVEL then return nil end
+	return text
+end
+local function look(id)
+	if names[id] then return true end
+	if missed[id] and GetServerTime() - missed[id] < RETRY then return false end
 	local ok, data = pcall(C_TooltipInfo.GetHyperlink, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))
-	local line = ok and data and data.lines and data.lines[1]
-	local name = line and line.leftText
-	if not (type(name) == "string" and name ~= "") and WC.Has("itemSource", "npcName") then
-		name = WC.Use("itemSource").npcName(id)
+	local lines = ok and data and data.lines
+	local name = lines and lines[1] and lines[1].leftText
+	if type(name) == "string" and name ~= "" then
+		names[id], titles[id] = name, plainLine(lines[2]) or false
+		return true
 	end
+	if WC.Has("itemSource", "npcName") then name = WC.Use("itemSource").npcName(id) end
 	if type(name) == "string" and name ~= "" then
 		names[id] = name
-		return name
+		return true
 	end
 	missed[id] = GetServerTime()
-	return "Creature " .. id
+	return false
+end
+function C.NpcName(id)
+	return look(id) and names[id] or "Creature " .. id
+end
+-- its title as the game gives it; nil with none (or none known yet)
+function C.NpcTitle(id)
+	return look(id) and titles[id] or nil
 end
 -- uiMapID -> its lists, made in parts: { all (made again whole when next asked), dirty = { [key]
 -- = true } (made again when next asked), chars (the quest givers' too), parts = { [key] = { [cell]
