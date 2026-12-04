@@ -37,23 +37,25 @@ local function tell()
 	end
 end
 
--- fn(rec, time, character, reach, scope) for every record of Harvest's: the journal's as it is
--- read, then each live one as Harvest writes it (time the server's then, character the ID its
+-- fn(rec, time, character, reach, scope, events) for every record of Harvest's: the journal's as it
+-- is read, then each live one as Harvest writes it (time the server's then, character the ID its
 -- session header names, nil when none, reach the nameplates' distance its header gives, yards,
 -- scope the UI session Harvest's creature lives are numbered in: "live" for this one, else the
--- time of the login or reload that began it); a record reaches each taker once
+-- time of the login or reload that began it, events the holidays on when it was written, as the
+-- header or the last events line gave them: { [eventID] = icon }, nil when unknown (before schema
+-- 18, or before the calendar answered)); a record reaches each taker once
 local takers = {}
 function C.OnRecord(fn) takers[#takers + 1] = fn end
 -- inside an instance (the session header's or the last instance line's type is not "none"):
 -- what is recorded there stands on no open-world map's cells, so the takers get it unplaced
-local function take(rec, time, character, reach, inside, scope)
+local function take(rec, time, character, reach, inside, scope, events)
 	if inside and rec.map then
 		local copy = {}
 		for k, v in pairs(rec) do copy[k] = v end
 		copy.map = nil
 		rec = copy
 	end
-	for _, fn in ipairs(takers) do fn(rec, time, character, reach, scope) end
+	for _, fn in ipairs(takers) do fn(rec, time, character, reach, scope, events) end
 end
 
 -- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
@@ -151,15 +153,19 @@ local function within(rec)
 	if rec.kind == "instance" then return rec.type ~= nil and rec.type ~= "none" end
 end
 local inside -- the live session's
+local events -- the live session's holidays (nil: unknown)
+-- the holidays on now as Harvest last recorded them ({ [eventID] = icon }; nil: unknown)
+function C.EventsNow() return events end
 Harvest.On(function(rec)
 	local now = within(rec)
 	if now ~= nil then inside = now end
+	if rec.kind == "session" or rec.kind == "events" then events = rec.events end
 	if rec.kind == "session" then
 		plates = G.Plates(rec)
 	elseif rec.kind == "at" and not inside and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime(), rec.z, rec.ze) then
 		tell()
 	end
-	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside, "live")
+	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside, "live", events)
 end)
 
 -- The journal read once, from the first entering of the world (below), 4 ms a frame out of a fight,
@@ -193,16 +199,18 @@ function C.Read()
 	reading = CreateFrame("Frame")
 	local read, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
 	local scope -- the UI session being read: the time of the login or reload that began it (chunks run oldest first)
+	local held -- the holidays on as the chunk's header or its last events line gave them (nil: unknown)
 	local function each(rec, time)
 		local now = within(rec)
 		if now ~= nil then indoors = now end
+		if rec.kind == "session" or rec.kind == "events" then held = rec.events end
 		if rec.kind == "session" then
 			chunk, whose = G.Plates(rec), rec.character
 			if rec.start == "login" or rec.start == "reload" or not scope then scope = rec.time end
 		elseif rec.kind == "at" and not indoors and rec.x and walking(rec.as) then
 			see(rec.map, rec.x, rec.y, chunk or G.Plates(), time, rec.z, rec.ze)
 		end
-		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope)
+		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope, held)
 	end
 	local size = 0 -- the chunk in hand's bytes
 	reading:SetScript("OnUpdate", function(self)

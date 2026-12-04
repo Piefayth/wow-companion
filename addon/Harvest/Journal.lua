@@ -38,8 +38,9 @@ local M = H.Model
 -- no trainer list before its services load, and a trainer window's dialog line; unit's ctype,
 -- related and quests; vendor rows' purchasable and queststart; handin's spells and skill; offer
 -- rows' trivial, frequency and repeatable; gossip rows' override; craft's place; the flight,
--- graveyard and entrance lines; an empty window's corpse as its kill window (Model.lua's Shut)
-local SCHEMA = 17
+-- graveyard and entrance lines; an empty window's corpse as its kill window (Model.lua's Shut); 18
+-- the header's events and the events line (Holidays.lua: the holidays on, by the calendar)
+local SCHEMA = 18
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}
@@ -81,7 +82,7 @@ local function session()
 		xp = C_GameRules.GetForeverExperiencePreset(), mode = C_GameRules.GetCurrentGameModeRecordID(),
 		group = company.size, raid = company.raid,
 		instance = instance.type, iid = instance.id, difficulty = instance.difficulty,
-		region = C_CVar.GetCVar("portal"),
+		region = C_CVar.GetCVar("portal"), events = H.Holidays(),
 	}
 	for _, name in ipairs(CVARS) do rec[name] = C_CVar.GetCVar(name) end
 	why = "chunk"

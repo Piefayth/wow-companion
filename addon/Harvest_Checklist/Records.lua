@@ -14,7 +14,17 @@ local FLAGS = { tap = true, mixed = true, filtered = true, usable = true, repair
 -- lists Harvest writes as text ("id,id", "1+2"), one ID alone included
 local TEXT = { add = true, drop = true, objectives = true, creatures = true, area = true, bonus = true }
 
+-- tables Harvest writes as "id:n,id:n" ("." none): read back as Harvest held them, { [id] = n }
+local TABLES = { events = true }
+local function tableOf(word)
+	if word == nil or word == "-" then return nil end
+	local out = {}
+	for id, n in word:gmatch("(%-?%d+):(%-?%d+)") do out[tonumber(id)] = tonumber(n) end
+	return out
+end
+
 local function value(name, word)
+	if TABLES[name] then return tableOf(word) end
 	if word == "-" then return nil end
 	if word == "." then return "" end -- a table or list known to hold nothing (schema 12)
 	if FLAGS[name] then return word == "1" end
@@ -47,6 +57,7 @@ local function line(text, head, fn)
 		local rec = { kind = "session" }
 		for key, word in rest:gmatch("(%w+)=(%S*)") do rec[key] = word ~= "-" and word or nil end
 		rec.time, rec.schema = tonumber(rec.time), tonumber(rec.schema)
+		rec.events = tableOf(rec.events)
 		head.start, head.schema = rec.time, rec.schema or 1
 		fn(rec, head.start)
 	elseif kind then

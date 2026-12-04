@@ -551,6 +551,8 @@ def fixed():
         {"kind": "group", "size": 40, "raid": True},
         {"kind": "group", "size": 0, "raid": False},
         {"kind": "skill", "line": 356, "rank": 8},
+        {"kind": "events", "events": {141: 235469, 409: 0}},
+        {"kind": "events", "events": {}},
         {"kind": "loot", "window": "fish", "src": "object", "id": 35591, "k": None, "group": 0, "map": 1454, "x": 500,
          "y": 420, "copper": 0, "items": {6291: 1}, "rank": None, "hid": None, "facing": 4.712, "odd": 1, "currencies": {3402: 2}, "taken": 1, "area": [1519, 5148], "age": None},
         {"kind": "encounter", "id": 1084, "difficulty": 1, "size": 5, "won": True, "creatures": [11502, 12118]},
@@ -595,6 +597,14 @@ def fixed():
     want = [(1000, "c1", {"free": 4, "tracked.Quest": 1, "fight": 2, "height": 3}), (4000, "c2", {"unplaced": 5})]
     if got != want:
         p.append(f"path_tracking read {got}, want {want}")
+    # the header's holidays (schema 18): a table of event ID to icon, "." none on, "-" unknown
+    for word, want in (("141:235469,409:0", {141: 235469, 409: 0}), (".", {}), ("-", None)):
+        recs = harvest.records(["0 session schema=18 time=100 events=%s" % word])
+        if recs[0].get("events", "absent") != want:
+            p.append(f"6 a header's events={word} read back as {recs[0]}")
+    line = lua.M.Line(lua.lua.table_from({"kind": "session", "schema": 18, "events": {141: 235469}}, recursive=True), 0)
+    if harvest.parse_line(line).get("events") != {141: 235469}:
+        p.append(f"6 a header's events written {line!r} read back as {harvest.parse_line(line)}")
     # schema 9's loot line had no facing
     recs = harvest.records(["0 session schema=9 time=100\n3 loot fish o35591 - 0 1454 500 420 0 6291:1 - -"])
     if recs[1].get("facing", "absent") != "absent" or recs[1]["items"] != {6291: 1}:

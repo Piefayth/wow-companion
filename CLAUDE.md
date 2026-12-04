@@ -383,7 +383,10 @@ extras a player may use, never required (the player, 2026-11-11).
     slot's own, a several-source slot's differing from its sources' counted (odd); currency slots and slots already
     taken; a cast's seconds to its window (age); errors at a world object, "balk"),
     `Containers` (an opening while a window that moves money or items is open records neither), `Company` (each change of instance, difficulty or group as a record; the session
-    header holds them at a chunk's start), `Skills` (each profession's rank as it changes),
+    header holds them at a chunk's start), `Holidays` (the holidays on, by the game's calendar: the session header's
+    `events` and an `events` line at each change, IDs and icons only; unknown until the calendar answers, never "none";
+    the Compendium reads a thing seen only while one was on as that holiday's: "during Children's Week", the guide
+    never sent there while it is off, an absence from outside it never cutting its ground), `Skills` (each profession's rank as it changes),
     `Units` (each creature seen: its level, reaction both ways, whether the player could attack it, tagged,
     unit class, sex, PvP flag, creature type, which interaction distances it was within out of a fight, a plate's unit behind
     the camera or not (whether a unit off the screen gets a plate: unmeasured), the player's drunkenness, whether it bears on
