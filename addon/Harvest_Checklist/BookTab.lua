@@ -279,6 +279,14 @@ local objectSpots = {} -- object:map -> { n, place }
 -- player/research/plate-triangulation-results.md). Never a place of ours: a record of Harvest's
 -- makes it seen and T.Places' answers take over.
 FX.DIED = 42.3
+FX.SHOWN = 100 -- a search's rows made, in its order (findList)
+-- the name the search's index holds for key (FX.fields' name as indexed): no game call a hit
+function FX.nameIn(key)
+	local ent = FX.ix.entries[key]
+	for _, tx in ipairs(ent and ent.texts or {}) do
+		if tx.field == "name" then return tx.text end
+	end
+end
 -- A claim's places on a continent (where its players stood while the game gave the continent as
 -- their map) put on the zone the game puts at each point, as Harvest's own records are (onZone):
 -- no continent is a zone something was seen in. Once a claim.
@@ -318,7 +326,14 @@ function FX.claimPlace(e, map, m)
 	elseif died then
 		local pts = yd(died)
 		local u = G.Discs(pts, FX.DIED)
-		if u then place = { spots = {}, areas = { { shape = u, x = pts[1].x, y = pts[1].y, r = FX.DIED } }, claimed = true } end
+		-- its ground is drawn as where its killers stood (faint dots: their records' facts), never a
+		-- shape traced round the discs (an edge and an inside of a hundred discs made each frame of
+		-- the map's ease 15 ms on the real journal, 3 ms without); the shape answers how far and
+		-- whether inside (apart and drawn false: nothing traced)
+		if u then
+			place = { spots = {}, areas = { { shape = u, x = pts[1].x, y = pts[1].y, r = FX.DIED } }, claimed = true,
+				killed = pts, apart = false, drawn = false }
+		end
 	end
 	FX.claimPlaces[key] = place
 	return place or nil
@@ -1729,15 +1744,29 @@ local function findList(ent)
 		end
 		return out, false
 	end
-	local items = {}
+	-- The hits in the search's order (Find.lua's F.Before: its fields alone, from the hit, the name,
+	-- the distance here and the zone elsewhere), then a row made for the first FX.SHOWN only: a
+	-- first letter matched 1,232 things on the real journal and made a row of each, 55 ms a letter;
+	-- the rest are said in a line, more letters narrowing them
+	local light = {}
 	for key, hit in pairs(FX.hits) do
 		local e = FX.entryOf(key)
 		if e then
 			local here = pmap and e.maps[pmap]
-			local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
-			it.why, it.best, it.whole, it.exact, it.away = FX.why(e, hit), hit.best or 0, hit.whole or 0, hit.exact or false, (not here) and it.right or nil
-			items[#items + 1] = it
+			local placed = here and placeOf(e, pmap)
+			local at = not here and lastMap(e)
+			light[#light + 1] = { key = keyOf(e), e = e, hit = hit, here = here, best = hit.best or 0, whole = hit.whole or 0,
+				exact = hit.exact or false, dist = placed and B.Distance(placed, px, py) or nil,
+				away = (not here) and (at and zoneName(at) or "no place") or nil, name = FX.nameIn(key) or nameOf(e) }
 		end
+	end
+	table.sort(light, C.Find.Before)
+	local items = {}
+	for i = 1, math.min(FX.SHOWN, #light) do
+		local l = light[i]
+		local it = M.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py)
+		it.why, it.best, it.whole, it.exact, it.away = FX.why(l.e, l.hit), l.best, l.whole, l.exact, l.away
+		items[#items + 1] = it
 	end
 	if ent.query ~= FX.query then
 		ent.query, ent.order = FX.query, nil
@@ -1746,6 +1775,7 @@ local function findList(ent)
 	local out = { box }
 	for _, it in ipairs(M.grouped(items, o, { { key = "hits", name = plural(FX.n, "match", "matches") } })) do out[#out + 1] = it end
 	if FX.n == 0 then out[#out + 1] = { note = "0 matches", key = "note" } end
+	if #light > FX.SHOWN then out[#out + 1] = { note = ("%d more: more letters narrow them"):format(#light - FX.SHOWN), key = "note:more" } end
 	return out, false
 end
 
@@ -2839,6 +2869,7 @@ local function drawMap(sub)
 	end
 	if placed and sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), lit = true, other = sub.e.unseen } end
+		for _, p in ipairs(placed.killed or {}) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), other = true } end
 		if #placed.spots == 0 and placed.roams then
 			local s = placed.roams
 			local row = s.rows[s.j0]
