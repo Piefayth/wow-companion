@@ -55,7 +55,9 @@ now: no reload. **The Companion window's Auction tab** opens on its Counter; its
 history, the sellers up now with the asking price standing among them, how many units are ahead of
 it and how long they take to leave. Cross there posts the row (the cursor stays, so the next is under
 the thumb), left and right move the asking price along the sellers (`WC.AuctionAsking(key)`, which
-`WCAuctionPost(key)` posts at), square holds a row back or puts it back: point the player there
+`WCAuctionPost(key)` posts at), square holds a row back or puts it back. Its Yours lists the player's auctions (beaten,
+first in line, running out; cross cancels, the cost said first), Buying the fund's open plans with
+room left (cross buys up to the plan's limit), Collect what the mail holds of the house's: point the player there
 instead of reading it for them.
 
 **Prices in the Compendium** (the Companion window's Compendium tab): an item's page shows its

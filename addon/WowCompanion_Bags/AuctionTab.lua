@@ -1,8 +1,14 @@
 -- The Auction tab in the Companion window (with the Agent loaded): a counter, then a conveyor (the
 -- window design, section 3, player/research/window-information-design-2026-12-04.md). Its front is
 -- the Counter: a door for each job at the house in the order a visit goes, each with the count that
--- says whether it needs opening (Selling today; the house's other jobs join it), then what happened
--- since the player was last at the house, as lines. Selling is the conveyor of WC.AuctionPlan
+-- says whether it needs opening (Selling, Yours, Buying at the house, Collect at the mailbox), then
+-- what happened since the player was last at the house, as lines. Yours: the player's auctions as
+-- the house last sent them (beaten, first in line, running out), the same ladder beside them, cross
+-- cancels (a secure button) and the panel says what that costs before it is pressed. Collect: what
+-- the mail holds of the house's (sold, came back, since the last collect), Take all first. Buying:
+-- the fund's open plans with room left (an agent's offers to buy: never a second house browser),
+-- the chart with the plan's limit through it, the plan in the agent's own words, cross buys up to
+-- the limit (a secure button; the sum in the prompt). Selling is the conveyor of WC.AuctionPlan
 -- (AuctionPost.lua): TO POST (what is advised), HELD BACK (what the player's terms or the facts hold
 -- back, each with its reason), POSTED THIS VISIT; beside the rows the reason for the price: the item's
 -- reads as a chart (Core's WC.Chart) with the asking price drawn through it, the ladder of what is up
@@ -24,6 +30,15 @@ local page, list, content, detail, rows
 local at = "counter" -- the place shown: "counter" or "selling"
 local from -- a link's place under Selling (the Compendium's page that opened it), circle back to it
 local plan, chosen, chosenRow, chosenEntry = {}, nil, nil, nil
+local CANCEL, BUY = "WCAuctionCancelButton", "WCAuctionBuyButton"
+local cancelButton = CreateFrame("Button", CANCEL, UIParent, "SecureActionButtonTemplate")
+cancelButton:SetAttribute("type", "macro")
+cancelButton:SetAttribute("macrotext", "/run WCAHCancel(WCAuctionTabAuction())")
+cancelButton:RegisterForClicks("AnyDown")
+local buyButton = CreateFrame("Button", BUY, UIParent, "SecureActionButtonTemplate")
+buyButton:SetAttribute("type", "macro")
+buyButton:SetAttribute("macrotext", "/run WCAHBuy(WCAuctionTabBuy())")
+buyButton:RegisterForClicks("AnyDown")
 local POST = "WCAuctionPostButton"
 local postButton = CreateFrame("Button", POST, UIParent, "SecureActionButtonTemplate")
 postButton:SetAttribute("type", "macro")
@@ -32,6 +47,11 @@ postButton:RegisterForClicks("AnyDown")
 
 local draw
 function WCAuctionTabChosen() return chosenEntry and chosenEntry.key end
+function WCAuctionTabAuction() return chosenEntry and chosenEntry.auction end
+function WCAuctionTabBuy()
+	local e = chosenEntry
+	if e and e.buy then return e.id, e.room, e.limit end
+end
 
 -- an item's facts at the player's faction's house: the ladder of what is up in the newest read
 -- ({ { each, count } } cheapest first), the usual band (the middle half of its cheapest prices over
@@ -109,6 +129,8 @@ local function build(p)
 			at = e.door
 			chosen = nil
 			draw()
+		elseif e.take then
+			WCMailCollect()
 		end
 	end)
 	S.DetailHead(detail)
@@ -159,8 +181,22 @@ local function drawCounter()
 	for _, e in ipairs(plan) do
 		if e.post then n, total = n + 1, total + e.q * (WC.AuctionAsking(e.key) or e.p) end
 	end
+	local up, beaten, asked = 0, 0, 0
+	for _, a in ipairs(M.mine()) do
+		up, asked = up + 1, asked + a.total
+		if a.beaten then beaten = beaten + 1 end
+	end
+	local offers, spend = 0, 0
+	for _, o in ipairs(M.offers()) do offers, spend = offers + 1, spend + o.room * o.limit end
+	local mail, mailMoney = M.mail()
 	local doors = { { door = "selling", key = "door:selling", name = "Selling",
-		line = n > 0 and ("%d to post, about %s"):format(n, money(total)) or "nothing to post" } }
+		line = n > 0 and ("%d to post, about %s"):format(n, money(total)) or "nothing to post" },
+		{ door = "yours", key = "door:yours", name = "Yours",
+		line = up > 0 and ("%d up, %d beaten, %s asked"):format(up, beaten, money(asked)) or (WC.Market.Open() and "none up" or "read at the house") },
+		{ door = "buying", key = "door:buying", name = "Buying",
+		line = offers > 0 and ("%d offered by the fund, up to %s"):format(offers, money(spend)) or "no offer to buy" },
+		{ door = "collect", key = "door:collect", name = "Collect",
+		line = #mail > 0 and ("%d to take, %s"):format(#mail, money(mailMoney)) or "nothing waiting" } }
 	local found
 	for i, d in ipairs(doors) do
 		local b = rows:Row(i)
@@ -170,6 +206,7 @@ local function drawCounter()
 		if chosen == d.key or (not chosen and i == 1) then found = b end
 	end
 	rows:Label(1, "At the house")
+	rows:Label(4, "At the mailbox")
 	content:SetHeight(math.max(1, -rows:Lay(#doors, 0, 2)))
 	chosenRow, chosenEntry = found, nil
 	detail.chart:Hide()
@@ -269,12 +306,201 @@ local function drawSelling()
 	say(lines)
 end
 
+-- a page of rows in runs beside a panel: runs { { label, rows = { entry } } }, panel(e) its lines
+local function drawRuns(title, runs, empty, panel)
+	list.header:SetText(title)
+	local found
+	for _, run in ipairs(runs) do
+		for _, e in ipairs(run.rows) do if e.key == chosen then found = e end end
+	end
+	for _, run in ipairs(runs) do if not found then found = run.rows[1] end end
+	chosen, chosenEntry, chosenRow = found and found.key, found, nil
+	local i = 0
+	for _, run in ipairs(runs) do
+		if #run.rows > 0 then
+			rows:Label(i + 1, run.label)
+			for _, e in ipairs(run.rows) do
+				i = i + 1
+				local b = rows:Row(i)
+				b.entry = e
+				b:SetLines(e.name, e.line)
+				b:SetChosen(e == found)
+				if e == found then chosenRow = b end
+			end
+		end
+	end
+	content:SetHeight(math.max(1, -rows:Lay(i, 0, 2)))
+	detail:ShowHead(found ~= nil)
+	if not found then
+		detail.chart:Hide()
+		detail.empty:SetText(empty)
+		say({})
+		return
+	end
+	detail.title:SetText(found.link or found.name)
+	panel(found)
+end
+
+-- the ladder of the item's sellers up now with a price standing in it, as the panel's lines
+local function ladderLines(f, each, units, words)
+	local lines = { "On the house now" }
+	local mine = false
+	for _, l in ipairs(f.ladder) do
+		if #lines >= 6 then break end
+		if not mine and each <= l.each then
+			mine = true
+			lines[#lines + 1] = ("|cffffd100> %s   x%d   %s|r"):format(money(each), units, words)
+		end
+		lines[#lines + 1] = ("   %s   x%d"):format(money(l.each), l.count)
+	end
+	if not mine and #lines < 7 then lines[#lines + 1] = ("|cffffd100> %s   x%d   %s|r"):format(money(each), units, words) end
+	return lines
+end
+
+-- the player's auctions up, as the house last sent them: { key, auction, id, link, units, total,
+-- each, left, beaten (units listed cheaper in the newest read), deposit (its post's) }
+function M.mine()
+	local out = {}
+	local deposits = {}
+	local db = WowCompanionMarketDB
+	for _, list_ in pairs(db and db.trades or {}) do
+		for _, t in ipairs(list_) do if t.ev == "posted" and t.auction then deposits[t.auction] = t.deposit end end
+	end
+	for _, a in ipairs(WC.Trade.Listings()) do
+		if a.status == "active" then
+			local f = facts(a.id)
+			local under = ahead(f, a.each)
+			out[#out + 1] = { key = "auction:" .. a.auction, auction = a.auction, id = a.id, link = a.link, name = a.link or ("item " .. a.id),
+				units = a.units, total = a.total, each = a.each, left = a.left, beaten = under > 0 and under or nil, deposit = deposits[a.auction] }
+		end
+	end
+	return out
+end
+-- the fund's open plans with room to buy: { key, id, room (units), limit (each), plan }
+function M.offers()
+	local out = {}
+	local L, T = WC.TradeLedger, WC.Trade
+	local who = T.Fund and T.Fund()
+	local list_ = who and WowCompanionMarketDB.trades and WowCompanionMarketDB.trades[who]
+	if not (L and list_) then return out end
+	for _, pos in ipairs(L.Positions(list_)) do
+		local room = not pos.closed and (pos.plan.units or 0) - ((pos.facts and pos.facts.bought) or 0) or 0
+		if room > 0 and pos.plan.limit then
+			out[#out + 1] = { key = "offer:" .. pos.pos, buy = true, id = pos.id, room = room, limit = pos.plan.limit, plan = pos.plan,
+				name = select(2, C_Item.GetItemInfo(pos.id)) or ("item " .. pos.id) }
+		end
+	end
+	return out
+end
+-- what the mail holds of the house's since the last collect: { { key, kind, name, total, at } }, its money
+function M.mail()
+	local db = WowCompanionMarketDB
+	local first, last = UnitName("player")
+	local me = last and last ~= "" and (first .. " " .. last) or first
+	local list_ = db and db.trades and db.trades[me] or {}
+	local since = 0
+	for _, t in ipairs(list_) do if t.ev == "collected" then since = math.max(since, t.at or 0) end end
+	local out, total = {}, 0
+	for k, t in ipairs(list_) do
+		if (t.at or 0) > since and (t.ev == "sold" or t.ev == "expired" or t.ev == "cancelled") then
+			local name = select(2, C_Item.GetItemInfo(t.id)) or ("item " .. tostring(t.id))
+			out[#out + 1] = { key = "mail:" .. k, kind = t.ev, name = name, units = t.units, total = t.ev == "sold" and (t.total or 0) or 0, at = t.at }
+			if t.ev == "sold" then total = total + (t.total or 0) end
+		end
+	end
+	return out, total
+end
+
+local function ago(t)
+	local m = math.max(0, time() - (t or time())) / 60
+	if m < 60 then return ("%d min ago"):format(math.floor(m + 0.5)) end
+	if m < 48 * 60 then return ("%d h ago"):format(math.floor(m / 60 + 0.5)) end
+	return ("%d days ago"):format(math.floor(m / 1440 + 0.5))
+end
+
+local function drawYours()
+	local beaten, first, ending = {}, {}, {}
+	for _, a in ipairs(M.mine()) do
+		local words = a.units > 1 and ("x%d  %s each"):format(a.units, money(a.each)) or money(a.each)
+		a.line = S.GREY .. words .. "|r"
+		if (a.left or 0) > 0 and a.left < 1800 then
+			a.line = S.GREY .. words .. "  under 30 min|r"
+			ending[#ending + 1] = a
+		elseif a.beaten then beaten[#beaten + 1] = a else first[#first + 1] = a end
+	end
+	drawRuns("Auction  >  Yours", { { label = "Beaten", rows = beaten }, { label = "First in line", rows = first }, { label = "Running out", rows = ending } },
+		WC.Market.Open() and "None of yours is up." or "Your auctions are read at the house: open it to see them.", function(a)
+		local f = facts(a.id)
+		detail.state:SetText(S.GREY .. (a.beaten and ("%d listed cheaper"):format(a.beaten) or "first in line") .. "|r")
+		detail.chart:Show()
+		detail.chart:Plot(f.reads, a.each, nil)
+		detail.chart:Range(USUAL_DAYS * 86400)
+		local lines = ladderLines(f, a.each, a.units, "yours")
+		local n = ahead(f, a.each)
+		if f.perDay and f.perDay > 0 then
+			local hours = n / f.perDay * 24
+			lines[#lines + 1] = ("%d ahead of you: about %s"):format(n, hours < 48 and ("%d hours"):format(math.floor(hours + 0.5)) or ("%d days"):format(math.floor(hours / 24 + 0.5)))
+		end
+		if a.left then lines[#lines + 1] = ("%d hours left"):format(math.floor(a.left / 3600 + 0.5)) end
+		lines[#lines + 1] = a.deposit and ("Cancelling returns it by mail and keeps the %s deposit"):format(money(a.deposit))
+			or "Cancelling returns it by mail and keeps its deposit"
+		say(lines)
+	end)
+end
+
+local function drawCollect()
+	local sold, back = {}, {}
+	local mail, total = M.mail()
+	for _, m in ipairs(mail) do
+		if m.kind == "sold" then
+			m.line = S.GREY .. ("x%d  %s  %s"):format(m.units or 0, money(m.total), ago(m.at)) .. "|r"
+			sold[#sold + 1] = m
+		else
+			m.line = S.GREY .. (m.kind == "expired" and "ran out" or "cancelled") .. "  " .. ago(m.at) .. "|r"
+			back[#back + 1] = m
+		end
+	end
+	local all = {}
+	if #mail > 0 then all[1] = { key = "take", take = true, name = "Take all", line = S.WHITE .. ("%s and %d more"):format(money(total), #back) .. "|r" } end
+	drawRuns("Auction  >  Collect", { { label = nil, rows = all }, { label = "Sold", rows = sold }, { label = "Came back", rows = back } },
+		"Nothing of the house's waits in the mail.", function(m)
+		detail.chart:Hide()
+		detail.state:SetText(S.GREY .. (m.take and "At a mailbox: everything the house sent" or m.kind) .. "|r")
+		say({ m.take and "Cross takes every auction invoice's money and items." or ("%s %s"):format(m.name, ago(m.at)) })
+	end)
+end
+
+local function drawBuying()
+	local offers = M.offers()
+	for _, o in ipairs(offers) do o.line = S.GREY .. ("x%d up to %s each"):format(o.room, money(o.limit)) .. "|r" end
+	drawRuns("Auction  >  Buying", { { label = "Offered by the fund", rows = offers } }, "No offer to buy: the fund plans its buys, and they show here.",
+		function(o)
+			local f = facts(o.id)
+			detail.state:SetText(S.GREY .. (o.plan.why or "") .. "|r")
+			detail.chart:Show()
+			detail.chart:Plot(f.reads, o.limit, nil)
+			detail.chart:Range(USUAL_DAYS * 86400)
+			local cheapest = f.ladder[1]
+			local lines = {
+				cheapest and ("Cheapest up %s, x%d, read %s"):format(money(cheapest.each), cheapest.count, ago(f.read)) or "None up at the newest read",
+				o.plan.target and ("To post at %s"):format(money(o.plan.target)) or nil,
+				o.plan.expect,
+			}
+			local out = {}
+			for k = 1, 3 do if lines[k] then out[#out + 1] = lines[k] end end
+			say(out)
+		end)
+end
+
 draw = function()
 	if not (page and page:IsVisible()) then return end
 	local why
 	plan, why = WC.AuctionPlan()
 	for _, r in ipairs(rows.rows) do r.entry = nil end
 	if at == "counter" then return drawCounter() end
+	if at == "yours" then return drawYours() end
+	if at == "collect" then return drawCollect() end
+	if at == "buying" then return drawBuying() end
 	drawSelling()
 	if why then say({ why }) end
 end
@@ -350,7 +576,9 @@ WC.Companion.AddTab("Auction", function(p)
 		step = step,
 		crossButton = function()
 			local e = chosenEntry
-			return at == "selling" and e and not e.posted and not e.blocked and POST or nil
+			if at == "selling" then return e and not e.posted and not e.blocked and POST or nil end
+			if at == "yours" then return e and e.auction and CANCEL or nil end
+			if at == "buying" then return e and e.buy and BUY or nil end
 		end,
 		square = hold,
 		squareLabel = function()
@@ -368,6 +596,15 @@ WC.Companion.AddTab("Auction", function(p)
 				if e and not e.posted and not e.blocked then out[#out + 1] = { "PAD1", e.post and "Post" or "Post anyway" } end
 				out[#out + 1] = { "PAD2", from and from.trail[#from.trail] or "Auction" }
 				if e and not e.posted then out[#out + 1] = { "PADDLEFT", "Price" } end
+			elseif at == "yours" then
+				if e then out[#out + 1] = { "PAD1", "Cancel" } end
+				out[#out + 1] = { "PAD2", "Auction" }
+			elseif at == "buying" then
+				if e then out[#out + 1] = { "PAD1", ("Buy for %s"):format(money(e.room * e.limit)) } end
+				out[#out + 1] = { "PAD2", "Auction" }
+			elseif at == "collect" then
+				if e and e.take then out[#out + 1] = { "PAD1", "Take all" } end
+				out[#out + 1] = { "PAD2", "Auction" }
 			end
 			return out
 		end,
