@@ -1,0 +1,117 @@
+"""The Compendium's words held to the real journal, on this PC only (the developers'; never run by
+the agents, never committed data): the PC's copies of Harvest's closed chunks
+(%LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\<n>.txt, src/harvest.rs) folded through the real
+Records.lua and Book.lua, as the game folds them. Prints counts only, and fails on a fact the
+Compendium would say wrongly of them (the critique's third round, 2026-12-04: a generator's
+invented records hid gaps that could never fire; only the real journal shows what Harvest writes).
+
+    python -I tools/book_real.py          (needs `pip install lupa`)
+
+Each list: its entries, how many have a gap, the most on one map. Then the checks:
+  - a giver with no quest list read is a gap (its row: "quests not read" when nothing was handed in
+    there either), never "0 quests"
+  - a trainer is one whose lessons were read (Harvest writes no trainer dialog), and a list read
+    with a filter on, or with a lesson hidden, is a gap
+  - every creature listed falls under its reaction's section, or "not read"; none killed is said
+    never to have been a foe (the sections are the reaction last read)
+"""
+import glob
+import os
+import sys
+
+from lupa import lua51
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..")
+
+
+def main():
+    files = sorted(glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "harvest", "*", "*.txt")),
+                   key=lambda p: (os.path.dirname(p), int(os.path.splitext(os.path.basename(p))[0])))
+    if not files:
+        print("no journal copies on this PC")
+        return 0
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute("Harvest = {}")
+    lua.globals().Harvest.Model = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Records.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "Harvest_Checklist", "Book.lua"), encoding="utf-8").read())
+    fold = lua.eval(r"""
+function(texts)
+	local B, R = HarvestChecklist.Book, HarvestChecklist.Records
+	local b = B.Facts()
+	local who = "?"
+	for _, text in ipairs(texts) do
+		R.Read(text, function(rec, time)
+			if rec.kind == "session" then who = rec.character or "?" end
+			B.Add(b, rec, time, who)
+		end)
+	end
+	local out, bad = {}, {}
+	local function say(...) out[#out + 1] = string.format(...) end
+	local function wrong(...) bad[#bad + 1] = string.format(...) end
+	local function gapped(e, key)
+		for _, g in ipairs(B.Gaps(e)) do if g.key == key then return true end end
+		return false
+	end
+	for _, k in ipairs(B.KINDS) do
+		local l = B.List(b, k.key)
+		local per, gaps, most = {}, 0, 0
+		for _, e in ipairs(l) do
+			for map in pairs(e.maps) do
+				per[map] = (per[map] or 0) + 1
+				most = math.max(most, per[map])
+			end
+			if #B.Gaps(e) > 0 then gaps = gaps + 1 end
+		end
+		say("%-9s %4d entries, %4d with a gap, at most %d on one map", k.key, #l, gaps, most)
+	end
+	local unread, filtered, sections = 0, 0, {}
+	for _, e in ipairs(B.List(b, "giver")) do
+		if not e.read then
+			unread = unread + 1
+			if not gapped(e, "quests") then wrong("giver %s: no quest list read, and no gap", tostring(e.npc or e.object)) end
+		end
+	end
+	for _, e in ipairs(B.List(b, "trainer")) do
+		if not e.trainer then wrong("trainer %d listed with no lessons read", e.npc) end
+		if e.trainer and not e.trainer.whole then
+			filtered = filtered + 1
+			if not gapped(e, "teaches") then wrong("trainer %d: lessons read with a filter on, and no gap", e.npc) end
+		end
+	end
+	local killedUnread = 0
+	for _, e in ipairs(B.List(b, "creature")) do
+		local s = B.Standing(e) or "unread"
+		sections[s] = (sections[s] or 0) + 1
+		if e.kills > 0 and s == "unread" then killedUnread = killedUnread + 1 end
+	end
+	say("givers with no quest list read (each a gap): %d", unread)
+	say("trainers read with a filter on or a lesson hidden (each a gap): %d", filtered)
+	say("creatures by the reaction last read: hostile %d, neutral %d, friendly %d, not read %d (of those, killed: %d)",
+		sections.hostile or 0, sections.neutral or 0, sections.friendly or 0, sections.unread or 0, killedUnread)
+	local lessons, ranked = 0, 0
+	for _, e in pairs(b.npcs) do
+		if e.trainer then
+			for _, w in ipairs(e.trainer.rows) do
+				lessons = lessons + 1
+				if (w.rank and w.rank > 0) or (w.level and w.level > 0) then ranked = ranked + 1 end
+			end
+		end
+	end
+	say("lessons: %d, with a rank or level to show: %d", lessons, ranked)
+	return out, bad
+end
+""")
+    texts = [open(p, encoding="utf-8").read() for p in files]
+    out, bad = fold(lua.table_from({i + 1: t for i, t in enumerate(texts)}))
+    print("%d chunks" % len(files))
+    for line in out.values():
+        print(line)
+    for line in bad.values():
+        print("FAIL", line)
+    return 1 if len(bad) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
