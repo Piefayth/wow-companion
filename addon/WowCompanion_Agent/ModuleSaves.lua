@@ -33,8 +33,10 @@ local function shrink()
 	while WC.SaveConstants("WowCompanionAgentDB", "WowCompanionModulesDB") > WC.SAVE_SAFE do
 		local biggest, most
 		for name, db in pairs(WowCompanionModulesDB) do
-			local n = type(db) == "table" and WC.SaveConstants(db) or 1
-			if not most or n > most then biggest, most = name, n end
+			if type(db) == "table" then
+				local n = WC.SaveConstants(db)
+				if not most or n > most then biggest, most = name, n end
+			end
 		end
 		if not biggest then return end
 		WowCompanionModulesDB[biggest] = nil
@@ -48,16 +50,24 @@ loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, _, addon)
 	if addon ~= "WowCompanion_Agent" then return end
 	self:UnregisterEvent("ADDON_LOADED")
-	-- once: what Core's save held for the modules (WowCompanionDB.mods) moved here; Core's
-	-- problems and Market's chart are taken by their own owners (until docs/PLAN.md's removal)
+	-- once: what Core's save held for the modules (WowCompanionDB.mods) copied here, marked
+	-- _moved; the old copy is deleted only when this save has come back from disk with the
+	-- mark (whether a /reload reads a SavedVariables entry new to the .toc is unmeasured: if
+	-- not, the copy is made again and nothing is lost). Core's problems and Market's chart are
+	-- taken by their own owners. Until docs/PLAN.md's removal.
 	local old = WowCompanionDB and WowCompanionDB.mods
 	if old then
+		local back = WowCompanionModulesDB._moved
 		for name, db in pairs(old) do
 			if name ~= "Problems" and name ~= "PriceChart" then
-				if WowCompanionModulesDB[name] == nil then WowCompanionModulesDB[name] = db end
-				old[name] = nil
+				if back then
+					old[name] = nil
+				elseif WowCompanionModulesDB[name] == nil then
+					WowCompanionModulesDB[name] = db
+				end
 			end
 		end
+		WowCompanionModulesDB._moved = true
 		if next(old) == nil then WowCompanionDB.mods = nil end
 	end
 	for name, db in pairs(asked) do
