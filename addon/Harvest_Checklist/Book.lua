@@ -3,7 +3,7 @@
 -- self discovers and guides you to fill in gaps"; "browsing from the map grid is just not a
 -- particularly useful interface"). Only Harvest's records, folded one at a time (B.Add); nothing
 -- of a database (the player: "leave db out in first pass"): an entry exists because Harvest saw
--- it, and says only what its records say. Where a creature stands is QuestionRules' T.Places
+-- it, and says only what its records say. Where a creature stands is Places.lua's T.Places
 -- with no database spawn; the window (BookTab.lua) asks it and the names.
 --
 -- An entry, by creature ID ({ npc }) or object ID ({ object }):

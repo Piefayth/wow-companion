@@ -1,48 +1,19 @@
-"""Every word the checklist's Explore tab shows, drawn and read back (python -I
+"""Every word the Compendium tab shows, drawn and read back (python -I
 tools/test_checklist_window.py [worlds] [seed]; needs `pip install lupa`).
 
-A cell and a question are never called complete, done or finished (the player, 2026-12-02: a
-cell has open questions, never "complete"), and the tab is spare with words (the player,
-2026-12-02: "too many words everywhere"): no "not on this map", no "again", no cut-off text
-(an ellipsis), no count of a zone's questions, and a question's short line under its row at
-most SHORT characters. The rules are about what the player sees, so this draws it: the real Style.lua and the whole of Harvest_Checklist (Grid, Records, Sources,
-Checklist, QuestionRules, Questions, Window) load under Lua 5.1 on a stand-in of the game's
-frames that keeps every text set on them. Each world is a random journal of Harvest's records
-(tools/test_checklist.py's generator: two characters, their quests turned in, logs and levels,
-givers' lists and hand-ins) on one zone, with a random quest database behind a stand-in of
-Polestar's Codex, or none. The tab is shown (its heading, counts and band), then with the
-controller and with the mouse the cursor is put on every cell, every question's
-row drawn and hovered (its short line, and its tooltip: why it is asked, the lists it read), the
-menu read (out to the continent and into the child zone, each drawn), the zoom mode's prompts
-drawn, and the Record notice shown; the AddOns list's title and notes are read from the .toc. No
-text shown may hold those words, and every kind of question must have been drawn across the
-worlds: the first world is planted (planted()) to hold each kind, a creature new to the database,
-pins and a pan, so that holds by construction for every seed; the rest are random. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
-stick and panned with the left: every pin stands exactly on the spot of a thing with open
-questions (C.Things: a creature's spot, an object's cell's middle), or on the top of the first
-patch of one that roams (its patches each a shaded disc, their edge dashed), its spot in the view,
-no frame round it clipping it (never cut by the view's edge); an area (where a creature may stand)
-is drawn only while a row of its creature is lit, exactly those overlapping the cell; no two pins nearer than a
-pin's width (PIN), and every thing with open questions a pin's width inside the view within a pin's
-width of one; the
-pins over the part two views share the same in both (a pan moves none). No frame is made with a parent once the tab is
-built (WC.ChildFrame).
-With the controller the page is one stop for Blizzard's cursor (the map: no other button of the
-page is one, the band being ignored by it) and walks its own cursor, through the keys the page
-holds while Blizzard's is on the map (d-pad, cross, circle; none with it elsewhere, a tab): the
-band is always the cursor's cell (the d-pad moving the cursor moves the band, the player,
-2026-12-03); cross on a cell goes into its list, lighting its first row, the cell unchanged, and
-on a cell with no rows does nothing and is not named; down lights every row in turn and stops at
-the last (the answered among them, after their label, no stop), cross on a question aims;
-up from the first row stays on it; circle from the list is the map, the cursor on the same cell,
-and on the map circle is the window's own (closing it); the foot names what cross and circle do.
-A redraw with fewer rows keeps
-the lit row on one shown. Blizzard's cursor never leaves the map in all of it (it went to the
-tabs, where cross changed the tab, 2026-12-02). A creature Harvest saw that the database lacks
-is marked new, and only it; square aims at a cell exactly while its ground is not walked. Then 400 random presses (d-pad, cross, circle, triangle and its
-items, R3, L1/R1 away and back), each followed by a frame: after each the page's cursor is in one
-legal state and the keys it holds and the foot's words are exactly that state's.
-
+Nothing is ever called complete, done or finished (the player, 2026-12-02), and the tab is spare
+with words (the player, 2026-12-02: "too many words everywhere"): no "not on this map", no "again",
+no cut-off text (an ellipsis), no count of a zone's questions. The rules are about what the player
+sees, so this draws it: the real Style.lua and the whole of Harvest_Checklist load under Lua 5.1 on
+a stand-in of the game's frames that keeps every text set on them. Each world is a random journal
+of Harvest's records (tools/test_checklist.py's generator) on one zone; half of them hide some of the
+game's answers (a battleground's secret values) and give a creature's tooltip in any shape. The
+Compendium is walked as a player would (BOOK below: every place on the stack, the cursor down every
+row, every row pressed in and back out, the Map, the search, at the three window sizes, with the
+controller and the mouse), then the Loot tab (LOOT). No text shown may hold those words; the first
+world is planted (planted()) so every kind of thing is there whatever the seed; no frame is made
+with a parent once the tab is built (WC.ChildFrame); no secret value of the game's reaches a frame;
+the maps' palette is held to floors (contrast()).
 """
 import multiprocessing
 import os
@@ -64,7 +35,6 @@ with open(os.path.join(ADDON, "Harvest_Checklist.toc"), encoding="utf-8") as _to
     FILES = [line.strip() for line in _toc if line.strip().endswith(".lua")]
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
-SHORT = 40  # a row's short line, at most
 MAP, W, H = 7, 380.0, 260.0
 # the planted world's walking maps: their cells' side (Grid's TILE over the stand-in's 64), and
 # the share of MAP's width, from its west edge, the game puts on a neighbouring map
@@ -340,470 +310,24 @@ HIDEABLE = ["C_TooltipInfo.GetHyperlink", "C_Item.GetItemNameByID", "C_Item.GetI
             "GetPlayerFacing"]
 TIP_SHAPES = ["whole", "one", "empty", "bare"]
 
-DRAW = r"""
-local C = HarvestChecklist
-local page = CreateFrame("Frame")
-SHOWN[#SHOWN + 1] = TAB.name
-TAB.build(page)
--- the Compendium, built hidden with the window as the game builds every tab
+# the Compendium, built hidden with the window as the game builds every tab
+BUILD = r"""
 BOOKPAGE = CreateFrame("Frame")
 BOOKPAGE.shown = false
-SHOWN[#SHOWN + 1] = TABS[2].name
-TABS[2].build(BOOKPAGE)
+SHOWN[#SHOWN + 1] = TABS[1].name
+TABS[1].build(BOOKPAGE)
 BUILT = true
-local function frames(n)
-	for _ = 1, n do
-		for _, f in ipairs(FRAMES) do
-			local u = f.scripts.OnUpdate
-			if u then u(f, 0.6) end
-		end
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
-end
-page.scripts.OnShow(page)
-frames(400)
-local kinds, subs, prompts = {}, {}, {}
-PIN = 16 -- Window.lua's
-PINPROBLEMS = {}
-local function problem(...) PINPROBLEMS[#PINPROBLEMS + 1] = string.format(...) end
--- a disc's shade by its colour's alpha (MapArt.LOOK's roam, area: the palette Window.lua draws with)
-local DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]]
-local function shade(f, a)
-	local c = rawget(f, "colour")
-	return rawget(f, "texture") == DISC and c and c[4] and math.abs(c[4] - a) < 1e-6
-end
-function ROAMING(f) return shade(f, HarvestChecklist.MapArt.LOOK.roam[4]) end
-function AREAOF(f) return shade(f, HarvestChecklist.MapArt.LOOK.area[4]) end
-ROAMS = 0
--- The pins drawn now, checked against the things: each { x, y } on the canvas, and the view
--- (x0, x1, y0, y1 in the canvas's pixels, from the pins' layer's place on the map)
-local function pinsNow(label)
-	local out, layer = {}, nil
-	for _, f in ipairs(FRAMES) do
-		local cx = rawget(f, "cx")
-		if f.shown and rawget(f, "atlas") and rawget(f, "anchor") == f.parent and cx then
-			out[#out + 1] = { cx, -f.cy } -- placed down from the layer's top
-			layer = f.parent
-			local up = f
-			while up do
-				if rawget(up, "clips") then problem("%s: a pin at %.1f, %.1f under a frame that clips it", label, cx, -f.cy) end
-				up = rawget(up, "parent")
-			end
-		end
-	end
-	local spots, m = {}, C.Map(MAP)
-	if not layer then
-		-- none drawn: only a view of the whole zone must show one when there are things
-		for _, t in ipairs(label == "whole zone" and C.Things(MAP) or {}) do
-			if t.open > 0 and t.kind ~= "area" then problem("%s: things with open questions and no pin", label) break end
-		end
-		return out
-	end
-	local view = rawget(layer, "anchor")
-	local x0, y0 = -(rawget(layer, "ox") or 0), rawget(layer, "oy") or 0
-	local x1, y1 = x0 + view.w, y0 + view.h
-	-- a roaming creature's patches in view each a disc, its icon on its first patch's top; a spot
-	-- or an object a pin; an area nothing (only its row lit shows it: focusIs)
-	local rims, discs = {}, 0
-	for _, t in ipairs(C.Things(MAP)) do
-		if t.open > 0 and t.kind == "roams" then
-			for i, p in ipairs(t.patches) do
-				local x, y, r = p.x / m.w * layer.w, p.y / m.h * layer.h, math.max(p.r / m.w * layer.w, 1)
-				if x + r >= x0 and x - r <= x1 and y + r >= y0 and y - r <= y1 then
-					discs = discs + 1
-					if i == 1 and y - r >= y0 and x >= x0 and x <= x1 then rims[#rims + 1] = { x, y - r } end
-				end
-			end
-		elseif t.open > 0 and t.kind ~= "area" then
-			local u, v
-			if t.x then u, v = t.x / m.w, t.y / m.h else
-				u, v = (t.cell % m.cols + 0.5) * C.Grid.CELL / m.w, (math.floor(t.cell / m.cols) + 0.5) * C.Grid.CELL / m.h
-			end
-			spots[#spots + 1] = { u * layer.w, v * layer.h }
-		end
-	end
-	local drawn, dashes = 0, 0
-	for _, f in ipairs(FRAMES) do
-		if f.shown and rawget(f, "texture") == [[Interface\CharacterFrame\TempPortraitAlphaMask]] and ROAMING(f) then drawn = drawn + 1 end
-		if f.shown and rawget(f, "line") then dashes = dashes + 1 end
-	end
-	if drawn ~= discs then problem("%s: %d roaming patches drawn, %d in view", label, drawn, discs) end
-	if dashes > 0 and discs == 0 or label == "whole zone" and discs > 0 and dashes == 0 then
-		problem("%s: %d roaming patches in view, %d dashes of their edge", label, discs, dashes)
-	end
-	if discs > 0 then ROAMS = ROAMS + 1 end
-	local function near(a, b, d) return (a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 < d * d end
-	local pins = {}
-	for _, p in ipairs(out) do
-		local on, rim = false, false
-		for _, sp in ipairs(spots) do
-			if math.abs(sp[1] - p[1]) < 1e-6 and math.abs(sp[2] - p[2]) < 1e-6 then on = true end
-		end
-		for _, sp in ipairs(rims) do
-			if math.abs(sp[1] - p[1]) < 1e-6 and math.abs(sp[2] - p[2]) < 1e-6 then rim = true end
-		end
-		if not (on or rim) then problem("%s: a pin at %.2f, %.2f on no thing's spot", label, p[1], p[2]) end
-		if on then pins[#pins + 1] = p end
-		if p[1] < x0 - 1e-6 or p[1] > x1 + 1e-6 or p[2] < y0 - 1e-6 or p[2] > y1 + 1e-6 then
-			problem("%s: a pin at %.1f, %.1f outside the view %.1f..%.1f, %.1f..%.1f", label, p[1], p[2], x0, x1, y0, y1)
-		end
-	end
-	for i, p in ipairs(pins) do
-		for j = i + 1, #pins do
-			if near(p, pins[j], PIN - 1e-6) then problem("%s: pins at %.1f, %.1f and %.1f, %.1f nearer than a pin", label, p[1], p[2], pins[j][1], pins[j][2]) end
-		end
-	end
-	for _, sp in ipairs(rims) do
-		local by = false
-		for _, p in ipairs(out) do
-			if math.abs(sp[1] - p[1]) < 1e-6 and math.abs(sp[2] - p[2]) < 1e-6 then by = true end
-		end
-		if not by then problem("%s: an area's icon at %.1f, %.1f not drawn", label, sp[1], sp[2]) end
-	end
-	out = pins
-	for _, sp in ipairs(spots) do
-		-- a pin's width inside the view: nearer its edge, the pin it joined may stand outside
-		if sp[1] >= x0 + PIN and sp[1] <= x1 - PIN and sp[2] >= y0 + PIN and sp[2] <= y1 - PIN then
-			local by = false
-			for _, p in ipairs(out) do
-				if near(sp, p, PIN) then by = true end
-			end
-			if not by then problem("%s: a thing at %.1f, %.1f in view with no pin within a pin's width", label, sp[1], sp[2]) end
-		end
-	end
-	return out, { x0, x1, y0, y1 }
-end
-local pins0 = pinsNow("whole zone")
-PINS = #pins0
--- zoomed in with the right stick, then panned with the left: the pins over what both views show
--- are the same
-local function inside(p, v) return p[1] >= v[1] and p[1] <= v[2] and p[2] >= v[3] and p[2] <= v[4] end
-local function keyed(list, v)
-	local out = {}
-	for _, p in ipairs(list) do
-		if inside(p, v) then out[#out + 1] = ("%.4f %.4f"):format(p[1], p[2]) end
-	end
-	table.sort(out)
-	return table.concat(out, ",")
-end
-WINDOW = {}
-page.pad.stick()
-STICKS = { { x = 0, y = 0 }, { x = 0, y = 1 } }
-frames(2)
-STICKS = { { x = 0, y = 0 }, { x = 0, y = 0 } }
-frames(1)
-local a, va = pinsNow("zoomed")
-STICKS = { { x = 0.4, y = -0.3 }, { x = 0, y = 0 } }
-frames(1)
-STICKS = { { x = 0, y = 0 }, { x = 0, y = 0 } }
-frames(1)
-local b, vb = pinsNow("panned")
-if va and vb then
-	PANNED = va[1] ~= vb[1] or va[3] ~= vb[3]
-	if keyed(a, vb) ~= keyed(b, va) then problem("a pan moved the pins: %s against %s", keyed(a, vb), keyed(b, va)) end
-end
-page.pad.stick()
-STICKS, WINDOW = nil, nil
-frames(1)
--- the frames pred holds of, found again only once frames were made (asking all of them, textures
--- and all, at every row visited was most of the test's time)
-local among = {}
-local function AMONG(name, pred)
-	local c = among[name]
-	if not c or c.n ~= #FRAMES then
-		c = { n = #FRAMES, list = {} }
-		for _, f in ipairs(FRAMES) do
-			if pred(f) then c.list[#c.list + 1] = f end
-		end
-		among[name] = c
-	end
-	return c.list
-end
-local function rowsShown()
-	local out = {}
-	for _, f in ipairs(AMONG("rows", function(f) return rawget(f, "entry") ~= nil end)) do
-		if rawget(f, "entry") and f.shown then out[#out + 1] = f end
-	end
-	table.sort(out, function(a, b) return a.top < b.top end)
-	return out
-end
-NEWS, FOCUSED = 0, 0
--- the areas drawn are exactly those of the creature the lit row (its short line shown) asks
--- about that overlap the band's cell: where it may stand, shown only while its row is lit
-local function focusIs(cell, where)
-	local q
-	for _, f in ipairs(rowsShown()) do
-		if f.sub.shown and rawget(f, "question") then q = f.question end
-	end
-	local m, want = C.Map(MAP), 0
-	if q and q.npc then
-		local cx, cy = (cell % m.cols + 0.5) * C.Grid.CELL, (math.floor(cell / m.cols) + 0.5) * C.Grid.CELL
-		local half = C.Grid.CELL / 2 * math.sqrt(2)
-		for _, t in ipairs(C.Things(MAP)) do
-			if t.npc == q.npc and t.kind == "area" and (t.x - cx) ^ 2 + (t.y - cy) ^ 2 <= (t.r + half) ^ 2 then want = want + 1 end
-		end
-	end
-	local got = 0
-	for _, f in ipairs(AMONG("discs", function(f) return rawget(f, "texture") == DISC end)) do
-		if f.shown and AREAOF(f) then got = got + 1 end
-	end
-	if got ~= want then problem("cell %d, %s: %d areas drawn, the lit row's creature has %d here", cell, where, got, want) end
-	if got > 0 then FOCUSED = FOCUSED + 1 end
-end
-function style(f, q, cell)
-	local isNew = C.Sources.State() == "ready"
-		and (q.npc and not C.Sources.Npc(q.npc) or (not q.npc and q.object and not C.Sources.Object(q.object))) or false
-	if (f.text.text:find("new|r", 1, true) ~= nil) ~= isNew then problem("cell %d: %s new %s, its row: %s", cell, q.key, tostring(isNew), f.text.text) end
-	if isNew then NEWS = NEWS + 1 end
-end
--- the controller's walk down the rows, as Blizzard's cursor takes the rows' overrides
-local function says(key, words)
-	for _, p in ipairs(page.pad.prompts()) do
-		if p[1] == key and p[2] == words then return true end
-	end
-end
--- the row the page's cursor lights, and how many are lit
-local function litRow()
-	local at, n = nil, 0
-	for _, f in ipairs(rowsShown()) do
-		if f.lit.shown then at, n = f, n + 1 end
-	end
-	return at, n
-end
--- whether the band shows cell's list: its open questions, every one (the map MAP)
-local function bandIs(cell)
-	local want, got = {}, {}
-	for _, q in ipairs(C.CellQuestions(MAP, cell) or {}) do
-		if q.open then want[#want + 1] = q.key end
-	end
-	for _, f in ipairs(rowsShown()) do
-		local q = rawget(f, "question")
-		if q and q.open then got[#got + 1] = q.key end
-	end
-	table.sort(want)
-	table.sort(got)
-	return table.concat(want, ",") == table.concat(got, ",")
-end
--- on the map: no row lit, circle the window's, cross named exactly while the cell has rows
-local function onMap()
-	return not litRow() and not page.pad.circle and (says("PAD1", "List") or false) == (#rowsShown() > 0)
-end
-local function ignored(f)
-	while f do
-		if rawget(f, "ignored") then return true end
-		f = rawget(f, "parent")
-	end
-	return false
-end
--- Blizzard's stops on the page: its buttons not ignored
-local function stops()
-	local out = {}
-	for _, f in ipairs(FRAMES) do
-		if f.kind == "Button" and not ignored(f) then
-			local up = f
-			while up and up ~= page do up = rawget(up, "parent") end
-			if up then out[#out + 1] = f end
-		end
-	end
-	return out
-end
-function walk(cell, map, visit)
-	local function lit(want, what)
-		local f, n = litRow()
-		if n > 1 or f ~= want then problem("cell %d: %s: lit %s of %d", cell, what, tostring(f and f.top), n) end
-	end
-	if not onMap() then problem("cell %d: on the map circle is not the window's, or cross named %s with %d rows", cell, tostring(says("PAD1", "List")), #rowsShown()) end
-	if not bandIs(cell) then problem("cell %d: the d-pad onto it left the band on another cell", cell) end
-	page.pad.cross()
-	local shown = rowsShown()
-	if #shown == 0 then return lit(nil, "no rows") end
-	lit(shown[1], "cross on the cell")
-	if not bandIs(cell) then problem("cell %d: cross into the list changed the cell", cell) end
-	local seen = {}
-	local before = #rowsShown()
-	for _ = 1, 200 do
-		local f = litRow()
-		if not f then return problem("cell %d: no row lit in the list", cell) end
-		seen[f] = true
-		visit(f)
-		if not (page.pad.circle and says("PAD2", "Map")) then problem("cell %d: circle not back to the map, or unsaid", cell) end
-		if not rawget(f, "question") then problem("cell %d: a row lit that is no question", cell) end
-		page.pad.cross()
-		-- a press never changes the rows (the player, 2026-12-04: no group is a row that opens in place)
-		if #rowsShown() ~= before then problem("cell %d: cross changed the rows from %d to %d", cell, before, #rowsShown()) end
-		page.pad.move(0, 1)
-		if litRow() == f then break end
-	end
-	for _, r in ipairs(rowsShown()) do
-		if not seen[r] then problem("cell %d: a row the page's cursor never reaches", cell) end
-	end
-	-- up to the top, held there; circle out; cross back in
-	for _ = 1, 200 do page.pad.move(0, -1) end
-	lit(rowsShown()[1], "up from the first row")
-	page.pad.circle()
-	if not onMap() then problem("cell %d: circle from the top row is not the map", cell) end
-	if not bandIs(cell) then problem("cell %d: circle back to the map changed the cell", cell) end
-	page.pad.cross()
-	lit(rowsShown()[1], "cross again")
-	page.pad.circle()
-	if not onMap() then problem("cell %d: circle from the list is not the map", cell) end
-	focusIs(cell, "on the map")
-	if not bandIs(cell) then problem("cell %d: circle back to the map changed the cell", cell) end
-	if CURSOR ~= map then problem("cell %d: Blizzard's cursor left the map", cell) end
-end
-local clickable, clickedAt = {}, -1
-local function every()
-	local st = stops()
-	if #st ~= 1 or st[1] ~= page.pad.first() then problem("the page's stops for Blizzard's cursor: %d, the map among them %s", #st, tostring(st[1] == page.pad.first())) end
-	page.scripts.OnShow(page)
-	frames(3)
-	local m = C.Map(MAP)
-	for cell = 0, m.cols * m.rows - 1 do
-		local col, row = cell % m.cols, math.floor(cell / m.cols)
-		local map = page.pad.first()
-		SELECT(map)
-		-- the cursor walked onto the cell from the map's corner (with the mouse, clicked too)
-		for _ = 1, 3 do page.pad.move(-m.cols, -m.rows) end
-		for _ = 1, col do page.pad.move(1, 0) end
-		for _ = 1, row do page.pad.move(0, 1) end
-		C.CellQuestions(MAP, cell)
-		if MOUSE then map.scripts.OnClick(map, "LeftButton") end
-		local function visit(f)
-			local q = rawget(f, "question")
-			if not q then return end
-			kinds[q.kind] = true
-			subs[#subs + 1] = f.sub.text
-			style(f, q, cell)
-			focusIs(cell, "a row lit")
-		end
-		if MOUSE then
-			-- every row hovered (its short line and tooltip) and clicked:
-			-- among the frames that take a click (looked for again only once frames were made; walking
-			-- every frame, textures and all, for every cell was half the test's time)
-			if #FRAMES ~= clickedAt then
-				clickable, clickedAt = {}, #FRAMES
-				for _, f in ipairs(FRAMES) do
-					if f.scripts.OnClick then clickable[#clickable + 1] = f end
-				end
-			end
-			for _, f in ipairs(clickable) do
-				if rawget(f, "question") and f.shown and f.scripts.OnEnter then
-					f.scripts.OnEnter(f)
-					visit(f)
-					f.scripts.OnClick(f)
-					f.scripts.OnLeave(f)
-				end
-			end
-		else
-			walk(cell, map, visit)
-		end
-		frames(1)
-		for _, item in ipairs(page.pad.menu()) do SHOWN[#SHOWN + 1] = item[1] end
-		local label = page.pad.squareLabel()
-		if label then SHOWN[#SHOWN + 1] = label end
-		-- square aims exactly while the cell's ground is not walked (its question open)
-		local open = false
-		for _, q in ipairs(C.CellQuestions(MAP, cell) or {}) do
-			if q.kind == "ground" then open = q.open == true end
-		end
-		if (label ~= nil) ~= open then problem("cell %d: square offered %s, its ground open %s", cell, tostring(label), tostring(open)) end
-		if label then page.pad.square() end
-	end
-	-- the foot's prompts out of the zoom mode and in it (a frame then ends it: the stand-in's
-	-- window never has the controller's focus)
-	for _ = 1, 2 do
-		for _, p in ipairs(page.pad.prompts()) do
-			SHOWN[#SHOWN + 1] = p[2]
-			prompts[p[1]] = true
-		end
-		page.pad.stick()
-	end
-	frames(1)
-	-- out to the continent and back in, and into the child zone
-	for _, item in ipairs(page.pad.menu()) do
-		item[2]()
-		frames(1)
-		for _, again in ipairs(page.pad.menu()) do SHOWN[#SHOWN + 1] = again[1] end
-	end
-end
-every()
--- Random presses, each followed by a frame, the window holding the controller: after every one
--- the page is in one legal state (on the map, or one row lit; the zoom mode or not), Blizzard's
--- cursor on the map, and the keys and the foot's words are that state's.
-local PRESSES = { "up", "down", "left", "right", "cross", "circle", "triangle", "R3", "L1", "R1" }
-local STEP = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
-local function legal(i, press)
-	local f, n = litRow()
-	local where = ("press %d (%s)"):format(i, press)
-	if n > 1 then problem("%s: %d rows lit", where, n) end
-	if CURSOR ~= page.pad.first() then problem("%s: Blizzard's cursor left the map", where) end
-	if not (page.pad.move and page.pad.cross) then problem("%s: the d-pad or cross not the page's", where) end
-	if says("PADRSTICKAXIS", "Zoom") then
-		if not (page.pad.circle and says("PAD2", "Leave")) then problem("%s: the zoom mode without circle to leave it", where) end
-	elseif f then
-		if not (page.pad.circle and says("PAD2", "Map")) then problem("%s: a row lit without circle to the map", where) end
-		if not says("PAD1", "Aim") then problem("%s: cross on a question not Aim", where) end
-	else
-		if page.pad.circle then problem("%s: circle held on the map (the window's close is Blizzard's)", where) end
-		for _, p in ipairs(page.pad.prompts()) do
-			if p[1] == "PAD2" then problem("%s: circle named on the map", where) end
-		end
-		if #rowsShown() > 0 and not (says("PAD1", "List") or says("PAD1", "Open")) then problem("%s: cross on the map unsaid", where) end
-		if says("PAD1", "List") and #rowsShown() == 0 then problem("%s: cross named on a cell with no rows", where) end
-	end
-end
-math.randomseed(SEED)
-WINDOW = {}
-page.scripts.OnShow(page)
-frames(1)
-for i = 1, 400 do
-	local press = PRESSES[math.random(#PRESSES)]
-	local pad = page.pad
-	if STEP[press] then
-		pad.move(STEP[press][1], STEP[press][2])
-	elseif press == "cross" then
-		pad.cross()
-	elseif press == "circle" then
-		if pad.circle then pad.circle() else
-			-- the window's close, and opened again (WindowKeys puts Blizzard's cursor on the map)
-			page.scripts.OnHide(page)
-			page.scripts.OnShow(page)
-			SELECT(pad.first())
-		end
-	elseif press == "triangle" then
-		local items = pad.menu()
-		if #items > 0 then items[math.random(#items)][2]() end
-	elseif press == "R3" then
-		pad.stick()
-	else
-		-- another tab and back
-		page.scripts.OnHide(page)
-		page.scripts.OnShow(page)
-		SELECT(pad.first())
-	end
-	frames(1)
-	legal(i, press)
-end
-WINDOW = nil
-page.scripts.OnHide(page)
-frames(1)
-MOUSE = true
-every()
-HarvestDB.on = false
-frames(2)
-return kinds, subs, prompts
 """
-
-# The Compendium after Explore (its marks and Explore's share the stand-in's one list of frames),
-# its details at the default window's size (the critique, 2026-12-04: a 300-high pane drew no
-# section, so what the page says of a vendor was never read): every view, with the controller and
-# the mouse. The list holds what was seen on the player's map, in the order of its distances, then
-# every other zone's heading; every entry is chosen; its details hold its sections (a vendor's
-# wares under "Sells"), each row a stop the cursor walks down to the last (the ledger moving a row
-# as it reaches the edge) and circle (or the d-pad's left) takes the cursor back to the entry; the map shows the
-# list's things dim and the chosen one's spots lit; and no text of the page is wider than its box.
+# The Compendium walked as a player would (player/research/compendium-navigation-design-2026-12-04.md):
+# every place a mode opens, at the three window sizes with the controller and the default with the
+# mouse: the trail says the stack (Home none), circle's word names the place behind, headings are
+# never stops, Nearby holds every thing of its filter seen here under each heading nearest first,
+# the cursor walks every row (one lit, the preview's map lighting its thing's spots), every row is
+# pressed in and back out (the place it named, the trail one deeper, back to the same place with the
+# cursor on the row it went in through, the list unchanged), a Thing's sections in one order with an
+# "All" door past five rows; Home's tiles by line; a trail too long folds into "N more"; the Map
+# (steps by direction, one cursor with its list, unwalked ground under fog); the preview's ease;
+# records arriving keep the cursor and the rows; an aim lets go on arrival; the search typed.
 BOOK = r"""
 local C = HarvestChecklist
 local page = BOOKPAGE
@@ -848,6 +372,14 @@ local function keys()
 	for _, b in ipairs(shown()) do t[#t + 1] = b.item.key end
 	return table.concat(t, ",")
 end
+-- which rows a list holds (the rule: a press never changes which rows; popping back to a list that
+-- depends on where the player stands sorts it again, the design's section 5)
+local function held()
+	local t = {}
+	for _, b in ipairs(shown()) do t[#t + 1] = b.item.key end
+	table.sort(t)
+	return table.concat(t, ",")
+end
 local function under() return UI.items[UI.stops[UI.sel] or 0] end
 -- frames until what the page shows has arrived (bounded: a stalled queue fails)
 local function settle(where)
@@ -858,7 +390,16 @@ local function settle(where)
 	problem("%s: still finding after 400 frames", where)
 end
 -- the preview's lit pins (the chosen thing's, larger, never a shadow or the arrow) and ring
+-- the preview's camera brought to rest (pins are placed where the view shows them)
+local function rest()
+	local E = C.BookEase.frame
+	for _ = 1, 600 do
+		if not E.scripts.OnUpdate then return end
+		E.scripts.OnUpdate(E, 1 / 60)
+	end
+end
 local function lit()
+	rest()
 	local n = 0
 	for _, f in ipairs(FRAMES) do
 		if f.shown and rawget(f, "atlas") and rawget(f, "cx") and f ~= UI.arrow and inBook(f) and not (f.colour and f.colour[1] == 0) and (f.w or 0) > 18 then n = n + 1 end
@@ -977,7 +518,7 @@ local function check(where, press)
 	end
 	if not press then return end
 	-- every row pressed (cross in, circle out)
-	local before, id = keys(), p.id
+	local before, id = held(), p.id
 	for i = 1, math.min(n, 30) do
 		local item = UI.items[UI.stops[i]]
 		if item and item.act then
@@ -1005,9 +546,9 @@ local function check(where, press)
 				if not (now and now.key == it) then problem("%s: back, the cursor on %s, it went in through %s", where, tostring(now and now.key), tostring(it)) end
 			end
 		end
-		if nav:Top().place.id == id and keys() ~= before then
-			problem("%s: a press changed the list's rows", where)
-			before = keys()
+		if nav:Top().place.id == id and held() ~= before then
+			problem("%s: a press changed which rows the list holds", where)
+			before = held()
 		end
 	end
 end
@@ -1087,6 +628,72 @@ do
 		trail("folded")
 		UI.trail.w = was
 		C.BookRedraw()
+	end
+end
+-- The Map: triangle on a list pushes it (the same set drawn on the ground, the trail one deeper);
+-- the d-pad steps to a thing in that direction; cross opens its page, circle comes back to the Map
+-- on the same thing, circle again to the list with its cursor on that thing (one cursor); on the
+-- Map triangle goes to the nearest unwalked ground, its band saying so; the fog drawn where any is
+do
+	C.BookMode(1)
+	frames(1)
+	settle("map")
+	local listId = nav:Top().place.id
+	page.pad.triangle()
+	frames(1)
+	if nav:Top().place.kind ~= "map" then problem("triangle on Nearby did not open the Map")
+	else
+		trail("map")
+		local set = UI.mapSet or {}
+		local chosen = UI.mapChosen
+		if #set > 0 and not chosen then problem("the Map chose nothing of %d things", #set) end
+		if chosen then
+			local w = want(chosen)
+			if w and lit() ~= w then problem("the Map: %s chosen, %d lit pins, it stands at %d", chosen.key, lit(), w) end
+			local c0 = chosen.placed and (chosen.placed.spots[1] or chosen.placed.areas[1] or (chosen.placed.patches or {})[1])
+			for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+				local was = UI.mapChosen
+				local a = was.placed.spots[1] or was.placed.areas[1] or (was.placed.patches or {})[1]
+				page.pad.move(d[1], d[2])
+				local now = UI.mapChosen
+				if now ~= was then
+					MAPSTEPS = (MAPSTEPS or 0) + 1
+					local b = now.placed.spots[1] or now.placed.areas[1] or (now.placed.patches or {})[1]
+					local vx, vy = b.x - a.x, b.y - a.y
+					local len = math.sqrt(vx * vx + vy * vy)
+					if len > 0 and (vx * d[1] + vy * d[2]) / len < 0.5 - 1e-9 then problem("the Map: a step %d,%d went to a thing off that way", d[1], d[2]) end
+				end
+			end
+			local key = UI.mapChosen.key
+			page.pad.cross()
+			frames(1)
+			if nav:Top().place.kind ~= "thing" then problem("cross on the Map's thing opened no page") end
+			page.pad.circle()
+			frames(1)
+			if nav:Top().place.kind ~= "map" or UI.mapChosen.key ~= key then problem("back to the Map, the thing chosen was lost") end
+			page.pad.circle()
+			frames(1)
+			if nav:Top().place.id ~= listId then problem("circle from the Map did not go back to the list") end
+			if not (under() and under().key == key) then problem("back from the Map, the list's cursor not on %s (on %s)", key, tostring(under() and under().key)) end
+			page.pad.triangle()
+			frames(1)
+		end
+		if nav:Top().place.kind == "map" then
+			page.pad.triangle()
+			frames(1)
+			if UI.mapGround then
+				GROUNDED = true
+				local said
+				for _, f in ipairs(UI.facts) do if f.shown and type(f.text) == "string" and f.text:find("Ground never walked", 1, true) then said = true end end
+				if not said then problem("the Map's unwalked ground: its band does not say so") end
+				local fog = 0
+				for _, f in ipairs(FRAMES) do if f.shown and rawget(f, "parent") == UI.fog then fog = fog + 1 end end
+				if fog == 0 then problem("the Map has unwalked ground and no fog") end
+				page.pad.square()
+				if not WC.Aim.Holds("compendium", ("ground:%d:%d"):format(MAP, UI.mapGround.cell)) then problem("square on unwalked ground aimed at nothing") end
+				WC.Aim.Release("compendium")
+			end
+		end
 	end
 end
 -- The preview's map eases from one framing to the next (the player, 2026-12-04: it "jerks / steps
@@ -1210,10 +817,10 @@ if aimedOne then
 		C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = (s.x + dx) / m.w, y = s.y / m.h } end end
 		frames(2)
 	end
-	stand(C.QuestionRules.WINDOW + 3)
-	if not WC.Aim.Holds("compendium", key) then problem("the aim at %s let go %d yd off its spot", r.key, C.QuestionRules.WINDOW + 3) end
-	stand(C.QuestionRules.WINDOW - 3)
-	if WC.Aim.Holds("compendium", key) then problem("the aim at %s held with the player %d yd from its spot", r.key, C.QuestionRules.WINDOW - 3) end
+	stand(C.Places.WINDOW + 3)
+	if not WC.Aim.Holds("compendium", key) then problem("the aim at %s let go %d yd off its spot", r.key, C.Places.WINDOW + 3) end
+	stand(C.Places.WINDOW - 3)
+	if WC.Aim.Holds("compendium", key) then problem("the aim at %s held with the player %d yd from its spot", r.key, C.Places.WINDOW - 3) end
 	C_Map.GetPlayerMapPosition = was
 	WC.Aim.Release("compendium")
 	frames(2)
@@ -1364,6 +971,8 @@ do
 	SimpleControllerKeyboard = nil
 end
 if doors == 0 and WEST then problem("no section long enough for an All door was drawn") end
+if WEST and not MAPSTEPS then problem("the Map never stepped from one thing to another") end
+if WEST and not GROUNDED then problem("the Map never went to unwalked ground") end
 page.shown = false
 WINDOW = nil
 return problems, views
@@ -1371,7 +980,7 @@ return problems, views
 
 
 def journal(lua, M, rnd):
-    """A random journal (test_checklist's sessions) as HarvestDB's chunks, and the database."""
+    """A random journal (test_checklist's sessions) as HarvestDB's chunks."""
     quests, npcs = list(range(1, 10)), list(range(1, 9)) + [50]  # 50: in no database
     chars = {c: {"class": rnd.choice([1, 11]), "race": rnd.choice([1, 2, 95]), "faction": rnd.choice(["Alliance", "Horde"])}
              for c in ("c1", "c2")}
@@ -1392,20 +1001,12 @@ def journal(lua, M, rnd):
 
 
 def planted(lua, M):
-    """A journal and database built to hold every kind of question the test requires, so its
-    coverage never rests on luck: the character (c1, a level 10 orc warrior) read creature 1's
-    list before its quests were on record, then turned quest 1 in (quest 2, which creature 1
-    gives after it, is possible now and no list read covers it: "now"); quest 3 is ready in the
-    log and creature 3 takes it ("handin"; creature 3 never read: "offers"); creature 2's list
-    showed quest 5, which the database lacks ("quest"); creature 4 sells ("sells"); creature 6
-    could be attacked ("drops"; 3, friendly, could not: none of it); creature 50 was seen and is in
-    no database (new); creature 2 is a banker too (the Compendium's services); creature 8 sells 30
-    wares, more than the Compendium's details hold at once (they scroll). Each was seen on the map (the database puts nothing there): 1 and 2 spoken
-    to, the others sighted. The database's spawns (0-100 of the map): 3 has one within the plates'
-    reach of where its plate showed (it stands there) and one far off; 4 has two within it (it
-    stands nowhere said). Creature 9 is a trainer seen only on the neighbouring map, its lessons read
-    with a filter on: the Trainers view holds nothing here and one zone's heading, which carries its
-    dot; creature 12 is friendly, titled (the stand-in's tooltip: every fourth) and never spoken to."""
+    """A journal built to hold every kind of thing the test requires, so its coverage never rests on
+    luck: creatures 1 and 2 spoken to (2 a banker too, its quests one of each kind out of ID order:
+    turned in, ready, to take), 3, 4, 6 (could be attacked), 12 (friendly, titled, never spoken
+    to) and 50 sighted, 8 selling 30 wares (more than a section shows: its "All" door), 7 two lives
+    seen over overlapping times that moved (where it roams, at least 2 at once), 9 a trainer seen
+    only on the neighbouring map, its lessons read with a filter on."""
     head = {"kind": "session", "time": 1000, "schema": tc.SCHEMA, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
             "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1"}
     def sighted(n, x, y, reaction=5, attack=False):
@@ -1440,30 +1041,9 @@ def planted(lua, M):
     ] + [{"kind": "edge", "edge": "near", "npc": 7, "life": life, "near": 15, "dead": False, "loading": False, "map": MAP,
           "x": x, "y": y, "ms": 0} for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400))]
     lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]
-    quests = {1: {"title": "Q1", "start": {"npc": [1]}, "end": {"npc": [1]}},
-              2: {"title": "Q2", "all": [1], "start": {"npc": [1]}, "end": {"npc": [1]}},
-              3: {"title": "Q3", "start": {"npc": [5]}, "end": {"npc": [3]}}}
-    roles = {n: [] for n in range(1, 9)}
-    roles[4] = ["vendor"]
-    spawns = {3: [(31, 71), (80, 10)], 4: [(70, 72), (72, 70)]}
-    return ["\n".join(lines)], 1000 + len(recs) + 10, quests, roles, spawns
+    return ["\n".join(lines)], 1000 + len(recs) + 10
 
 
-# The Compendium opened first in a session, before Explore has read the journal (the critique's
-# fourth round: its first look took an order on an empty book, and a place solved outside the
-# queue left five views "finding" for good): the window built as the game builds it, and the
-# Compendium's walk below at once.
-FIRST = r"""
-local page0 = CreateFrame("Frame")
-page0.shown = false
-SHOWN[#SHOWN + 1] = TAB.name
-TAB.build(page0)
-BOOKPAGE = CreateFrame("Frame")
-BOOKPAGE.shown = false
-SHOWN[#SHOWN + 1] = TABS[2].name
-TABS[2].build(BOOKPAGE)
-BUILT = true
-"""
 
 
 # The Loot tab on a stand-in of its data (WowCompanion_Loot's LootData), every view walked: a
@@ -1570,7 +1150,7 @@ return problems
 """
 
 
-def world(seed, plant=False, first=False):
+def world(seed, plant=False):
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
@@ -1600,7 +1180,7 @@ end""")
     lua.execute(open(os.path.join(CORE, "Aim.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     if plant:
-        chunks, now, quests, roles, spawns = planted(lua, M)
+        chunks, now = planted(lua, M)
         # walking maps: ground everywhere, the game putting MAP's west on a neighbouring map
         g.WEST = WEST
         lua.execute(r"""Polestar_NavEngine = {
@@ -1611,87 +1191,32 @@ end""")
             Reach = function() return { Step = function() return true end } end }""")
     else:
         chunks, now = journal(lua, M, rnd)
-        quests, roles, spawns = None, None, {}
-        if rnd.random() < 0.7:
-            quests = {q: tc.random_quest(rnd, q, list(range(1, 10))) for q in range(1, 10) if rnd.random() < 0.85}
-            for q in quests:
-                for key in ("start", "end"):
-                    quests[q].setdefault(key, {"npc": rnd.sample(range(1, 9), rnd.choice([0, 1, 2]))})
     g.NOW = now
     g.HarvestDB = lua.table_from({"on": True, "seq": len(chunks), "chunks": lua.table_from({i + 1: c for i, c in enumerate(chunks)})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     # WoW Companion: Pins, present with nothing in it: the aim's button is offered (its words drawn)
     g.WCPins = lua.table()
-    if quests is not None:
-        def to_codex(q):
-            c = quests[q]
-            return tc.to_lua(lua, {"title": c.get("title"), "level": c.get("level"), "minLevel": c.get("min"), "faction": c.get("side"),
-                                   "pre": c.get("all"), "preAny": c.get("any"), "closedBy": c.get("closedBy"), "parent": c.get("parent"),
-                                   "skill": c.get("skill"), "skillRank": c.get("rank"), "repeatable": c.get("repeatable"),
-                                   "start": c["start"], "end": c["end"]})
-
-        def npc(n):
-            return tc.to_lua(lua, {"roles": roles[n] if roles else rnd.choice([[], ["vendor"], ["trainer:164"]]),
-                                   "spawns": [{"map": MAP, "x": x, "y": y} for x, y in spawns.get(n, [])]})
-
-        def each(kind, fn):
-            for i in (sorted(quests) if kind == "quest" else range(1, 9) if kind == "npc" else []):
-                fn(i)
-        g.Polestar = lua.table_from({"Codex": lua.table_from({
-            "Load": lambda: True, "Each": each, "Quest": lambda q: to_codex(q) if q in quests else None,
-            "Npc": npc, "Object": lambda o: None})})
     for name in FILES:
         text = open(os.path.join(ADDON, name), encoding="utf-8").read()
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
-    if first:
-        lua.execute(FIRST)
-        book_problems, book_views = lua.execute(BOOK)
-        uniq = lua.eval("""function()
-            local seen, out = {}, {}
-            for _, t in ipairs(SHOWN) do
-                if not seen[t] then seen[t] = true out[#out + 1] = t end
-            end
-            return out
-        end""")()
-        return (list(uniq.values()), set(), [], {"PADLSTICKAXIS", "PADRSTICK"}, 0,
-                ["compendium, opened first: " + p for p in book_problems.values()], False, 0, 0, set(book_views.keys()), len(uniq))
-    kinds, subs, prompts = lua.execute(DRAW)
-    problems = list(g.PINPROBLEMS.values())
-    problems.extend(contrast(lua))
+    lua.execute(BUILD)
+    problems = contrast(lua)
+    book_problems, book_views = lua.execute(BOOK)
+    problems.extend("compendium: " + p for p in book_problems.values())
     if plant:
-        # what drops is asked of a creature the player could attack, and where a sighted one stands
-        things = {}
-        for t in lua.eval("HarvestChecklist.Things(MAP)").values():
-            things.setdefault(t.npc, []).append(t)
-        asks = lambda n: {q.kind for t in things.get(n, []) for q in t.questions.values()}
-        if "drops" not in asks(6):
-            problems.append("creature 6, which the player could attack, is not asked what it drops: %s" % sorted(asks(6)))
-        if "drops" in asks(3):
-            problems.append("creature 3, which the player could not attack, is asked what it drops")
-        at3 = [(t.kind, t.x, t.y) for t in things.get(3, [])]
-        if at3 != [("spot", 0.31 * W, 0.71 * H)]:
-            problems.append("creature 3 stands at %s, not on its one spawn in the plates' reach" % at3)
-        at4 = [t.kind for t in things.get(4, [])]
-        if at4 != ["area"]:
-            problems.append("creature 4, with two spawns in the plates' reach, is not one area: %s" % at4)
-        at7 = sorted(t.kind for t in things.get(7, []))
-        if at7 != ["area", "roams"]:
-            problems.append("creature 7, which moved, is %s, not where it roams and its sighting's area" % at7)
-        moves = [q for q in things[7][0].questions.values() if q.kind == "moves"] if 7 in things else []
-        if len(moves) != 1 or moves[0].atLeast != 2:
-            problems.append("creature 7's two lives seen at once: its moves fact says %s" % [q.answer for q in moves])
-        if not g.ROAMS:
-            problems.append("creature 7's roaming patches were never drawn")
-        # a cell whose ground the game puts on the neighbouring map is that map's, asked nothing
-        if not any("Test Neighbour's ground" in str(t) for t in g.SHOWN.values()):
-            problems.append("no cell said its ground is Test Neighbour's")
+        # creature 7, two lives each within every interaction distance of two places 38 yd apart:
+        # it moved (where it roams), at least 2 of it seen at once
+        T = lua.eval("HarvestChecklist.Places")
+        p7 = T.Places(lua.eval("HarvestChecklist.Facts()"), MAP, lua.eval("HarvestChecklist.Map(MAP)"), 7)
+        if not (p7.moved and p7.patches and p7.atOnce == 2):
+            problems.append("creature 7, which moved, is not where it roams with 2 seen at once: moved %s, atOnce %s" % (p7.moved, p7.atOnce))
+    if plant:
+        # a cell whose ground the game puts on the neighbouring map is that map's (no fog over it)
         away = lua.eval("HarvestChecklist.Elsewhere(MAP)")
         cols = int(lua.eval("HarvestChecklist.Map(MAP).cols"))
         cs = float(lua.eval("HarvestChecklist.Grid.CELL"))
-        # a cell is the neighbour's exactly when no walking-map cell whose middle is MAP's overlaps
-        # it: every cell a walking-map cell's side (SAMPLE) west of the edge, none past it
         off = lua.eval("HarvestChecklist.Off(MAP)")
         for cell in range(cols * int(lua.eval("HarvestChecklist.Map(MAP).rows"))):
             east = ((cell % cols) + 1) * cs
@@ -1700,12 +1225,6 @@ end""")
                 problems.append("cell %d, west of the neighbour's edge, is %s (%s)" % (cell, kind, away[cell]))
             if kind == "elsewhere" and east > WEST * W + SAMPLE:
                 problems.append("cell %d, east of the neighbour's edge, is the neighbour's" % cell)
-        if not any(k == "elsewhere" for k in lua.eval("HarvestChecklist.Off(MAP)").values()):
-            problems.append("no cell is the neighbour's")
-    # the Compendium last: its test feeds live records, which change what Explore's things are
-    book_problems, book_views = lua.execute(BOOK)
-    problems.extend("compendium: " + p for p in book_problems.values())
-    if plant:
         lua.execute(LOOT_DATA)
         lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Loot", "LootTab.lua"), encoding="utf-8").read())
         problems.extend("loot: " + p for p in lua.execute(LOOT).values())
@@ -1721,8 +1240,7 @@ end""")
         end
         return out, #SHOWN
     end""")()
-    return (list(uniq.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
-            int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED), set(book_views.keys()), int(count))
+    return list(uniq.values()), problems, set(book_views.keys()), int(count)
 
 
 # The maps' palette (MapArt.LOOK) held to floors: the player could not read what the maps
@@ -1757,53 +1275,29 @@ def main():
         m = BANNED.search(line)
         if m:
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
-    drawn, panned, news, focused, listed = 0, 0, 0, 0, set()
+    listed, texts = set(), 0
     # the first world is planted with every required kind; the rest are random. Each world is its
     # own Lua state, so they are drawn side by side (a few processes: the test is minutes otherwise)
     jobs = [(rnd.randrange(1 << 30), i == 0) for i in range(worlds)]
-    # and the planted world again, the Compendium opened before Explore read its journal
-    jobs.append((jobs[0][0], True, True))
     # and worlds that once failed, kept: 601491366 (seed 197766751's world 25) names none of its
     # creatures, so its index holds no name to type
     jobs.append((601491366, False))
     with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
         results = pool.starmap(world, jobs)
-    for i, result in enumerate(results):
-        shown, k, subs, prompts, pins, pin_problems, moved, n, fo, bv, count = result
-        listed |= bv
-        news += n
-        focused += fo
-        kinds |= k
+    for i, (shown, world_problems, views, count) in enumerate(results):
+        listed |= views
         texts += count
-        drawn += pins
-        panned += moved
-        problems.extend("world %d: %s" % (i, p) for p in pin_problems)
+        problems.extend("world %d: %s" % (i, p) for p in world_problems)
         for text in shown:
             m = BANNED.search(text) or WORDY.search(text)
             if m:
                 problems.append("world %d shows %r: %s" % (i, m.group(0), text))
-        for sub in subs:
-            if len(sub) > SHORT:
-                problems.append("world %d: a row's short line of %d characters: %s" % (i, len(sub), sub))
-        if "PADLSTICKAXIS" not in prompts or "PADRSTICK" not in prompts:
-            problems.append("world %d: the zoom's keys not in the window's foot: %s" % (i, sorted(prompts)))
-    if not drawn:
-        problems.append("no pin was drawn in %d worlds" % worlds)
-    if not news:
-        problems.append("no creature new to the database was drawn in %d worlds" % worlds)
-    if not panned:
-        problems.append("the view never panned in %d worlds" % worlds)
-    if not focused:
-        problems.append("no lit row showed its creature's areas in %d worlds" % worlds)
     for want in ("all", "vendor", "trainer", "giver", "service", "creature", "object", "todo"):
         if want not in listed:
             problems.append("the Compendium's %s list never held a row in %d worlds" % (want, worlds))
-    for want in ("offers", "now", "handin", "quest", "ground", "sells", "drops", "moves"):
-        if want not in kinds:
-            problems.append("no %s question was drawn in %d worlds" % (want, worlds))
     for p in problems[:15]:
         print("FAIL", p)
-    print("%d worlds, seed %d: %d texts and %d pins drawn, %d views panned, %s" % (worlds, seed, texts, drawn, panned, "ok" if not problems else "%d problems" % len(problems)))
+    print("%d worlds, seed %d: %d texts drawn, %s" % (worlds, seed, texts, "ok" if not problems else "%d problems" % len(problems)))
     return 1 if problems else 0
 
 

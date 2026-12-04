@@ -1,4 +1,4 @@
-"""The Explore map's fog edges (Harvest_Checklist's Window.lua, Grid.lua's G.Fog).
+"""The Compendium map's fog edges (Harvest_Checklist's BookTab.lua, Grid.lua's G.Fog).
 
     python tools/make_fog_art.py   writes addon/Harvest_Checklist/Art/Fog-*-<VERSION>.tga
 

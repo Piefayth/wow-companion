@@ -1,6 +1,6 @@
 -- A map's art as Blizzard's map canvas tiles it (Blizzard_MapCanvasDetailLayer.lua), with the
 -- explored overlays the world map shows (MapExplorationDataProvider.lua; not the ones shown only
--- under the mouse), on a frame of ours: Explore's map (Window.lua) and the Compendium's
+-- under the mouse), on a frame of ours: the Compendium's preview and Map
 -- (BookTab.lua). A.New(parent) -> art; art:Draw(uiMapID) lays the map's pieces (its art layer,
 -- or nil when it has none), art:Layout(scale) sizes and places them at scale (the frame's units
 -- an art pixel), art:Cull(x0, y0, x1, y1) shows only those overlapping that part of the map (0-1),
@@ -10,7 +10,7 @@ HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.MapArt = A
 local R = HarvestChecklist.Game -- every read of the game's (Game.lua)
 
--- What the maps draw over the art, one palette for Explore's map and the Compendium's (the player,
+-- What the maps draw over the art, one palette (the player,
 -- 2026-12-04: "the contrast of most iconography and area highlighting ... is so low that it's often
 -- hard to see what is trying to be expressed"; tools/test_checklist_window.py holds each to a floor
 -- so it cannot drift faint again). Colours are r, g, b, a. No dark disc under the icons: tried and

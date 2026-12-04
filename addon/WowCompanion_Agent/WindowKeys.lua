@@ -13,12 +13,14 @@
 --   pad.first()                    the button the cursor goes to as the page comes up
 --   pad.menu()                     triangle: { { name, fn }, ... } for the window's
 --                                  drawer (ConvMenu.lua), level with the page's top
+--   pad.triangle()                 triangle, while the page sets it: the page's own (the
+--                                  Compendium's Map), never a drawer
 --   pad.stick()                    R3, the right stick's click (the map's zoom mode)
 --   pad.prompts()                  the legend's { { key, words }, ... } for the page's own keys
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
 --   pad.cross                      cross, while the page sets it (a page that is one stop for
---                                  Blizzard's cursor and walks its own: the Explore map's);
+--                                  Blizzard's cursor and walks its own: the Compendium's);
 --                                  unset, cross is Blizzard's press of the button under its cursor
 -- L1 and R1 also pick a conversation with the talk button, so a tab changes on
 -- their release, and only when no other button (minus too) was down in the hold.
@@ -123,6 +125,7 @@ pagePress("WCWindowCircle", function(pad) if pad.circle then pad.circle() end en
 pagePress("WCWindowCross", function(pad) if pad.cross then pad.cross() end end)
 -- the drawer at the page's top, one place whatever is chosen
 pagePress("WCWindowTriangle", function(pad)
+	if pad.triangle then return pad.triangle() end
 	local list = pad.menu and pad.menu()
 	if list and #list > 0 then WC.ConvMenu.Show(list, page(window())) end
 end)
@@ -298,13 +301,13 @@ keys:SetScript("OnUpdate", function(_, dt)
 	local w = window()
 	local focused = w and WC.IsFocused(w)
 	-- the window come into the controller's focus: the cursor onto the page's first button
-	-- (Blizzard's own pick is the last button or the top left, a tab: Explore's map keys then
+	-- (Blizzard's own pick is the last button or the top left, a tab: a page's own keys then
 	-- answered while cross pressed the tab, 2026-12-02)
 	if focused and not hadFocus and pad and pad.first then aim(w) end
 	hadFocus = focused
 	if not focused or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
 	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.move and "d" or "") .. (pad and pad.square and "q" or "")
-		.. (pad and pad.menu and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. (pad and pad.cross and "x" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
+		.. (pad and (pad.menu or pad.triangle) and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. (pad and pad.cross and "x" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
 end)
 
 -- In a fight the window is the Chat tab alone: minus shows and hides it

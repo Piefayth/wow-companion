@@ -145,7 +145,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
     what of ours ran in them, timed spans; every module event and message is one;
     read live with `python -I tools/perf.py`),
-    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; `List`, its rows, with `list:Label(i, text)` over a run of them; `Levels`, a list of sets entered with cross and left with circle; `Ledger`, those details as bands and plates (the Loot tab's); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`. **Every stop in a list is one of the list's things, and a press never changes the list in place** (the player, 2026-12-04: "forcing it into the existing list box because it's a list"; player/research/grouped-lists-review-2026-12-04.md): a group is never a row, no heading the cursor lands on, nothing that opens or closes. Ask what the group is to the player: a set they pick one of is a level (cross in, circle back, `WC.Style.Levels`) or, few and fixed, a view (`WC.Window.Views`, the menu's filter); a property of rows they read through is their order and a label between runs (`list:Label`, never a stop); a part of one thing is a section of its details (`WC.Style.Ledger`). A tree only where the game's own screen for that data is one, built as Blizzard's is. A new shape is a new part in Style.lua first, agreed, never an improvisation inside a tab (the Loot tab's folds spread to the Compendium by citation); `tools/test_checklist_window.py` presses every row of the Compendium's, Explore's and the Loot tab's lists and fails a press that changes the rows under the same head),
+    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; `List`, its rows, with `list:Label(i, text)` over a run of them; `Levels`, a list of sets entered with cross and left with circle; `Ledger`, those details as bands and plates (the Loot tab's); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`. **Every stop in a list is one of the list's things, and a press never changes the list in place** (the player, 2026-12-04: "forcing it into the existing list box because it's a list"; player/research/grouped-lists-review-2026-12-04.md): a group is never a row, no heading the cursor lands on, nothing that opens or closes. Ask what the group is to the player: a set they pick one of is a level (cross in, circle back, `WC.Style.Levels`) or, few and fixed, a view (`WC.Window.Views`, the menu's filter); a property of rows they read through is their order and a label between runs (`list:Label`, never a stop); a part of one thing is a section of its details (`WC.Style.Ledger`). A tree only where the game's own screen for that data is one, built as Blizzard's is. A new shape is a new part in Style.lua first, agreed, never an improvisation inside a tab (the Loot tab's folds spread to the Compendium by citation); `tools/test_checklist_window.py` presses every row of the Compendium's and the Loot tab's lists and fails a press that changes the rows under the same head),
     `ScrollBar.lua` (our windows' scroll bar and the chat's dividers, `WC.ScrollBar`),
     `Rows.lua` (settings rows as controller stops, `WC.RowStop`, `WC.SliderStop`),
     `SettingsPage.lua` (the one settings page, `WC.SettingsPage.Add` for each
@@ -159,7 +159,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
     and Settings' Status), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins), `Aim.lua` (`WC.Aim`, the one aim: what the nav arrow and the "aim" pins point at
-    and which page set it, its one pair of words; Explore, the Compendium and Loot share it, so one's aim
+    and which page set it, its one pair of words; the Compendium and Loot share it, so one's aim
     lets another's go). Saved: `WowCompanionDB` (Core's own: problems, perf spikes, the load list).
     **Every save file of ours stays loadable** (`WC.Saved`'s guard, Engine.lua): the game reads a
     save file back as one Lua 5.1 chunk of at most 262,143 distinct constants, and past it loads
@@ -413,7 +413,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Quests` the quest log and the completed quests (`GetAllCompletedQuestIDs`), `Character` its
     level-ups and reputation standings, the set and the standings written as changes against what
     the journal last held, `HarvestCharacterDB.held`; `Layers` each layer move, `SHARD_TRANSFER`: a
-    GUID's parts name no layer since build 71037), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off; Harvest mode and its hidden plates, off until ticked: `Mode.lua` sets every nameplate setting Explore's "seen whole" needs and plates for creatures off the screen (with them off, plates come and go with the camera, `harvest.py edges`), and with the second the plates' four alphas at 0 (measured: plates and their events stay at alpha 0), the player's own values kept in `HarvestDB.modeKept` and put back at off and at every logout (the game's config keeps them), set again at login; one the player changes while it is on is theirs; a plate setting changed by anyone ends the journal's chunk, so the next header reads it). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
+    GUID's parts name no layer since build 71037), `Settings.lua` (Record, on once installed; Write the combat log, on once installed: on, `LoggingCombat(true)` at each login, never turned off; Harvest mode and its hidden plates, off until ticked: `Mode.lua` sets every nameplate setting the Compendium map's "seen whole" needs and plates for creatures off the screen (with them off, plates come and go with the camera, `harvest.py edges`), and with the second the plates' four alphas at 0 (measured: plates and their events stay at alpha 0), the player's own values kept in `HarvestDB.modeKept` and put back at off and at every logout (the game's config keeps them), set again at login; one the player changes while it is on is theirs; a plate setting changed by anyone ends the journal's chunk, so the next header reads it). The companion copies each closed chunk off the save when it lands (`src/harvest.rs`,
     `%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt`; nothing is deleted from the save). Read on
     the PC by `python -I tools/harvest.py` (rates with intervals, the measurements, the path; `vendors`,
     `trainers` (each price by the NPC's reaction, the highest the least discounted, never the newest), `handins`,
@@ -436,73 +436,28 @@ extras a player may use, never required (the player, 2026-11-11).
     screen places, walk-by fixes scored; `tools/test_plates.py` on a simulated save).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records; a group's kills and corpses apart from lone ones (`party`).
-    `Harvest_Checklist` (needs Harvest, Core and the Agent, reads Loot's tallies when loaded; in the WowCompanion group, so install and the release take it):
-    the ground never walked and each cell's open questions (plan.md 6.1), the Companion window's Explore tab, no key
-    of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
-    player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
-    quarters, art by `tools/make_fog_art.py`; walked is one thing everywhere: seen whole, the cell's ground question
-    answered), each thing Harvest saw with open questions where it stands: a creature only where its records prove
-    (each bounds its distance from where the player stood: a plate within the reach, the interaction distances and
-    the spell ranges within or past their measured yards, a window within interaction distance 2, `T.NEAR`, `T.RANGE`,
-    `T.PLATE`, `T.WINDOW`; one life's bounds together, `G.Region`, a life its GUID's across reloads (Harvest's life
-    line), a sighting no life names alone; inside that place its one database spawn when there is exactly one; a place
-    holding a smaller one of the creature left out), an object in the cell it was
-    opened from; the database never puts an unseen thing on the map: its spawns are claims about a
-    world that changes by season, quest state and phase, the player, 2026-12-03. A creature is one ID: one row in each
-    cell it is in, and three kinds of place (`T.Places`, its things `ctx.creature`'s): a spot (no wider than `T.SPOT`, a window's reach, plus the rounding of a record in whole thousandths; the
-    spots of one ID that overlap one) a pin in the map's own icons (Blizzard's atlases); where it roams (a life whose
-    bounds share no point moved, proven: each of its records' bounds a patch, shaded with a dashed edge, its row
-    "wanders" with how many of it were seen at once at most); an area (wider, not yet a spot) drawn only while its
-    row is lit; pins within a pin's width of a pin already standing join it, in
-`C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
-the view's rim, never cut; answered things none),
-    across the page with a band of details under it, always the cursor's cell, following it as it moves (its place, its open questions a row each, an icon and a
-    name, the answered after them dimmed under a label that is no stop, the whys in tooltips; a creature the database lacks marked new; cross on a cell goes down into its
-    list, the cursor on its first row, the cell unchanged: the page is one stop for Blizzard's cursor (the map; the band ignored by it) and walks its own over the map and the rows with the d-pad, cross and circle the window holds while the page has the controller, each from the page's one cursor state (re-set whenever Blizzard's binding stack takes them back); up from the top row stays there, circle is the map; the foot says what
-    cross does there and the zoom mode's keys, `pad.prompts`); the d-pad
-    (the page's `pad.move`) or a click moves the cursor (the pointer only lights the cell under it), cross
-    or a click on a continent opens a zone, triangle (a right click) zooms in or out, goes out, in, home or to the nearest unwalked
-    or nearest open question;
-    a zone's map zooms from whole to a cell `CELL_PX` screen pixels wide (the mouse's wheel, its left
-    button dragged pans; the view follows the d-pad's cursor), drawing only what is in view; square
-    aims Polestar's arrow and pins at a cell's ground question while it is open, a row at its thing, let go
-    when that question is answered. All of it computed in game, no PC step: `Grid.lua` the cells and RADIUS (pure,
-    `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
-    and what is seen (every chunk of HarvestDB, read 4 ms a frame out of a fight from the first entering of the
-    world, so a tab is normally ready when opened; the Compendium then solves the places of the player's map's
-    creatures in the background, and until both are done shows one wait, never a growing list: what it waits on in
-    the list's head ("Reading your journal", "Building the search", "Finding where things stand") over a progress bar
-    (`Style.Progress`, the Prices tab's too) of how far it is (the journal's bytes read, `C.ReadProgress`; the places
-    awaited found), places gone stale solved each frame while a fresh look waits on them; `C.LoadLog` the read's and
-    the waits' cost, for a look through the strip;
-    `MapArt.lua`'s `LOOK` the maps' one palette, no disc under any icon, held to floors by the window test,
-    and the path live through `Harvest.On`; no saved table; a cell walked (`C.Whole`) when seen with
-    friendly, enemy and minor enemies' nameplates on and always shown, reaching it (each chunk's session header; a
-    setting a header lacks, as every one before schema 12 lacks the minor ones', counts as off; nothing recorded inside an
-    instance stands on a map's cells), else only visited
-    with what it lacked (`C.Visited`); `C.Walk` reads
-    Polestar's walking maps: cells with no ground or water (fatigue sea included) and cells whose ground no
-    walk from Polestar's fixed places or the walked path reaches ("unreachable") have nothing to ask, nor
-    do cells whose ground the game puts on another map ("elsewhere", `C.Elsewhere`: `C_Map.GetMapInfoAtPosition`
-    at each walking-map cell's middle; a child map's rectangle holds its neighbours' ground, where the player
-    stands on those maps: Orgrimmar's held 205 such cells, Durotar's, the Barrens', Ashenvale's, Azshara's), and
-    water and stacked levels (more than RADIUS apart) are facts of a cell; a level is seen once a path
-    point with a height came within reach of it in 3D, when the walking maps give the levels' heights,
-    `G.Lifted`), `Records.lua` (the journal's
-    lines read back as the records `Harvest.On` hands over: one path for both, `C.OnRecord`),
-    `QuestionRules.lua` (pure: what a record could still fill in about what Harvest saw in a cell; a cell is never
-    complete (the player, 2026-12-02; `python -I tools/test_checklist_window.py` draws the whole tab on a
-    stand-in of the game's frames and holds every text shown to it): a question is open until Harvest records an answer, then kept as a
-    fact with what it said and when; nothing ranked or weighed; a quest giver's by the character's quest
-    state as Harvest recorded it, `T.State`, and our own availability rule over the database's
-    conditions, `T.Possible`: what it offers now, a quest possible now that no list of it was read while
-    possible; the hand-in window of a quest ready now; where the database and its lists disagree, as
-    answered facts; what a creature drops, asked only of one recorded as the player could attack it,
-    or killed; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
-    questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
-    cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`; `C.Facts()` the folded
-    records, `C.NpcName`, `C.NpcNamed`), `Window.lua`, `MapArt.lua` (a map's art and explored overlays on a frame of ours, Explore's
-    and the Compendium's). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
+    `Harvest_Checklist` (titled "Harvest: Compendium"; needs Harvest, Core and the Agent, reads Loot's tallies when loaded;
+    in the WowCompanion group, so install and the release take it): the Companion window's Compendium tab, no key of its own,
+    all of it computed in game, no PC step. `Grid.lua` the ground's cells and RADIUS (pure, `python -I tools/test_checklist.py`),
+    `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize` and what is seen (every chunk of HarvestDB, read 4 ms a
+    frame out of a fight from the first entering of the world, `C.ReadProgress`, `C.LoadLog`; the path live through
+    `Harvest.On`; no saved table): a cell walked (`C.Whole`) when seen with friendly, enemy and minor enemies' nameplates on
+    and always shown, reaching it (each chunk's session header; a setting a header lacks counts as off; nothing recorded
+    inside an instance stands on a map's cells), else only visited (`C.Visited`); `C.Walk` reads Polestar's walking maps:
+    cells with no ground or water, cells no walk from Polestar's fixed places reaches ("unreachable"), cells whose ground
+    the game puts on another map ("elsewhere", `C.Elsewhere`, `C_Map.GetMapInfoAtPosition`) are under no fog, and
+    stacked levels are seen once a path point with a height came within reach of each (`G.Lifted`); `Records.lua` the
+    journal's lines read back as the records `Harvest.On` hands over (one path for both, `C.OnRecord`); `Places.lua`
+    (pure: where a creature stands from Harvest's records alone, each bounding its distance from where the player stood,
+    `T.Add`: a nameplate within the plates' reach, the interaction distances and spell ranges as read (`T.NEAR`, `T.RANGE`,
+    measured, player/research/plate-triangulation-results.md), a window within its reach (`T.WINDOW`); a life is one GUID;
+    `T.Places`: a spot (no wider than `T.SPOT`; the spots of one ID that overlap one), an area, or where it roams when one
+    life's bounds share no point, with how many were seen at once; never a database's spawn: its spawns are claims about
+    a world that changes by season, quest state and phase, the player, 2026-12-03), `Creatures.lua` (the facts folded,
+    `C.Facts`, and what the game calls a creature, `C.NpcName`, `C.NpcTitle`: its tooltip's lines), `Book.lua` (pure, the
+    entries the Compendium lists), `Find.lua` (the search's index), `Nav.lua` (the stack of places), `MapArt.lua` (a map's
+    art and explored overlays on a frame of ours, shaded under the pins; `LOOK` the maps' one palette, held to floors by
+    the window test). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
     Wowhead that discovers by itself and guides to its gaps; its navigation designed without reading this code,
     player/research/compendium-navigation-design-2026-12-04.md, the player: "go ahead w the design as long as we can
     revert if big miss": the tag `pre-compendium-nav` is the state before it): what Harvest saw and what the game says
@@ -518,7 +473,11 @@ the view's rim, never cut; answered things none),
     part of the zone the game names at each, "Not placed" last; a need's answers, here then elsewhere; Find, the box then
     the matches; all of a thing's section); a Thing (an NPC or object, an item: who sells, drops, gave or teaches it; a
     quest: who gives and takes it), its sections as headings in one order (services, what it gives, what it takes,
-    "To fill in", where it was seen), a section past five rows cut to five and an "All n" door; the Map. **A list holds
+    "To fill in", where it was seen), a section past five rows cut to five and an "All n" door; the Map (triangle on a List
+    or a Thing: that set on the ground across the page, one cursor with the List it came from, the fog of `G.Fog` over the
+    unwalked cells in view (`tools/make_fog_art.py`'s edges), the d-pad stepping to the nearest thing that way, triangle
+    to the nearest unwalked ground, square aiming there until it is walked; the mouse's wheel zooms, a drag pans, a click
+    chooses and a second opens). **A list holds
     headings (never a stop) and rows** (one thing each, its icon, its words at the right, a chevron when it goes
     deeper); a press never changes the list it is in. Two columns at every size: rows (clamp(width x 0.55, 240, 340))
     and the preview of the row under the cursor (a map over what it is, where it stands, what is unknown, "?"); its map
@@ -542,10 +501,7 @@ the view's rim, never cut; answered things none),
     through the real tab `python -I tools/book_replay.py` (counts only: what arrives said and bounded, every list in the
     order its words say, every entry reachable, no draw for a record that changes no row, frames under 8 ms at a
     player's pace, the preview framing its thing, every creature a window placed a spot, a thing's page under 8 ms).
-    **Every read of another addon is `Sources.lua`'s** (Polestar's database: roles, sides and its quests'
-    conditions as plain fields, and a creature's spawn points, which only place one Harvest saw; gathering nodes and walking maps behind an interface of ours;
-    without it, nothing expected of a giver, and no cell groundless;
-    the test holds every other file to it). **Every read of the game is `Game.lua`'s** (`HarvestChecklist.Game`, as
+    **Every read of another addon is `Sources.lua`'s** (Polestar's walking maps behind an interface of ours; without them every cell is ground; the test holds every other file to it). **Every read of the game is `Game.lua`'s** (`HarvestChecklist.Game`, as
     Harvest's `H.Read`): what the game hides (a secret value, in a battleground, an instance or a fight) and an answer
     missing a part (a tooltip with no second line) are unknown (nil), never compared, joined or indexed (a creature's
     tooltip text compared in a battleground, 2026-12-04); `tools/luarules.py`'s game-read rule fails a read of the

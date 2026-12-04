@@ -34,7 +34,7 @@ H.Events({
 			Settings.VarType.Boolean, "Harvest mode", Settings.Default.False)
 		mode:SetValueChangedCallback(H.ModeApply)
 		Settings.CreateCheckbox(category, mode,
-			"Turns on every nameplate setting a walk needs for Explore to count the ground seen whole: friendly NPCs', enemies' and minor creatures' plates, plates out of a fight, plates for creatures off the screen, and plates reaching 45 yards. Your own settings are kept and put back when it is turned off, and at every logout (it sets them again at login). A setting you change yourself while it is on stays as you set it. In a fight the change waits for its end.")
+			"Turns on every nameplate setting a walk needs for the Compendium's map to count the ground seen whole: friendly NPCs', enemies' and minor creatures' plates, plates out of a fight, plates for creatures off the screen, and plates reaching 45 yards. Your own settings are kept and put back when it is turned off, and at every logout (it sets them again at login). A setting you change yourself while it is on stays as you set it. In a fight the change waits for its end.")
 
 		local hidden = Settings.RegisterAddOnSetting(category, "HARVEST_MODE_HIDDEN", "modeHidden", HarvestDB,
 			Settings.VarType.Boolean, "Harvest mode: hide the plates", Settings.Default.False)

@@ -1,5 +1,9 @@
 # The Compendium: three ways in, one page, no Explore tab
 
+(Stages 1 and 2 were built; the navigation was then rebuilt as places on a stack, from a design made
+without reading the code: player/research/compendium-navigation-design-2026-12-04.md. The Explore tab is
+removed, its map the Compendium's Map place.)
+
 Status: stages 1 and 2 built (2026-12-04: the doors Nearby and To do, the shared page, the kind views a
 filter; then Find: the index, the box, matching and ranking, quick picks); the player's answers to
 section 10 are folded in below.

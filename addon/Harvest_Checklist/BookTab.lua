@@ -44,7 +44,7 @@
 if not (WC.Companion and WC.Companion.AddTab) then return end
 
 local C = HarvestChecklist
-local B, T = C.Book, C.QuestionRules
+local B, T = C.Book, C.Places
 local S = WC.Style
 local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 20, 22, 26, 22 -- a row, a heading, the trail's band, the chips' strip
 local TILE_W, TILE_H = 76, 40 -- Home's tiles
@@ -62,9 +62,9 @@ local ART = {
 	lit = [[Interface\QuestFrame\UI-QuestTitleHighlight]], -- a detail row under the cursor, as a hovered row
 }
 local DISC = C.MapArt.DISC
-local AREA = C.MapArt.LOOK.area -- where a creature may stand: Explore's colours
+local AREA = C.MapArt.LOOK.area -- where a creature may stand (MapArt's palette)
 local ROAM = C.MapArt.LOOK.roam -- where it roams
--- each list's pin, the map's own icons (Explore's PINS)
+-- each kind's pin, the map's own icons (Blizzard's atlases)
 local ATLAS = { vendor = "crosshair_buy_32", trainer = "crosshair_trainer_32", giver = "questnormal",
 	service = "chatballon", creature = "vignettekill", object = "vignetteloot" }
 local NODES = { [182] = "professions_tracking_herb", [186] = "professions_tracking_ore" }
@@ -201,7 +201,7 @@ local function work(nextItem)
 			local m = C.Map(q.map)
 			if m then
 				stale[q.key] = nil
-				job = { q = q, co = coroutine.create(function() return T.Places(C.Facts(), q.map, m, q.e.npc, nil, pace) end) }
+				job = { q = q, co = coroutine.create(function() return T.Places(C.Facts(), q.map, m, q.e.npc, pace) end) }
 			elseif places[q.key] == nil then
 				places[q.key] = false
 			end
@@ -531,7 +531,7 @@ local function wares(e)
 	if #order2 == 0 or kinds[order2[1]] * 2 <= n then return head end
 	return ("%s, most %s"):format(head, order2[1])
 end
--- a creature's title as the game gives it (Questions.lua's C.NpcTitle): nil for an object or none
+-- a creature's title as the game gives it (Creatures.lua's C.NpcTitle): nil for an object or none
 local function titleOf(e) return e.npc and C.NpcTitle(e.npc) or nil end
 local function gapsOf(e) return B.Gaps(e, titleOf(e)) end
 
@@ -1471,6 +1471,12 @@ end
 function M.of(ent)
 	local place = ent.place
 	if place.kind == "home" then return { items = homeItems() } end
+	if place.kind == "map" then
+		-- its first draw the list's rows as just drawn (the push costs no second making of them)
+		local items = place.items or M.of(place.from).items
+		place.items = nil
+		return { items = items, map = true }
+	end
 	if place.kind == "thing" then return { items = thingList(ent) } end
 	local set = place.set
 	local items, waiting
@@ -1635,6 +1641,7 @@ function E.apply(s)
 	oy = CH <= VH and (VH - CH) / 2 or math.max(VH - CH, math.min(0, oy))
 	UI.canvas:ClearAllPoints()
 	UI.canvas:SetPoint("TOPLEFT", UI.view, "TOPLEFT", ox, -oy)
+	UI.ox, UI.oy = ox, oy
 	UI.art:Cull(-ox / CW, -oy / CH, (VW - ox) / CW, (VH - oy) / CH)
 	UI.shownOn = { map = s.map, m = m, CW = CW, CH = CH }
 	return rescaled
@@ -1660,7 +1667,7 @@ function E.step(_, dt)
 		E.cur.cx, E.cur.cy, E.cur.px = E.target.cx, E.target.cy, E.target.px
 		if not E.fading then E.frame:SetScript("OnUpdate", nil) end
 	end
-	E.apply(E.cur)
+	if E.apply(E.cur) and UI.fogMap then UI.drawFog() end
 	placeMarks()
 	drawArrow()
 	-- the chosen pin's ring pulses once as the camera arrives
@@ -1715,9 +1722,15 @@ placeMarks = function()
 	local m = f.m
 	local np, nd = 0, 0
 	local ringed
+	-- only what lies in view (a pin's width round it) is placed: the Map holds every thing of its set
+	local x0, y0 = -(UI.ox or 0) - PIN, -(UI.oy or 0) - PIN
+	local x1, y1 = x0 + UI.mini:GetWidth() + 2 * PIN, y0 + UI.mini:GetHeight() + 2 * PIN
 	for _, k in ipairs(E.marks) do
 		local x, y = k.x / m.w * f.CW, k.y / m.h * f.CH
-		if k.colour then
+		local r = k.colour and k.r / m.w * f.CW or 0
+		if x + r < x0 or x - r > x1 or y + r < y0 or y - r > y1 then
+			-- out of view
+		elseif k.colour then
 			nd = nd + 1
 			local d = texture(discs, nd, "BORDER")
 			d:SetTexture(DISC)
@@ -1788,6 +1801,11 @@ local function atlasOfEntry(e) return (e.gather and NODES[e.gather]) or ATLAS[B.
 local function drawMap(sub)
 	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
 	local box = not sub.whole and boxOf(sub.map, sub.placed) or nil
+	if box and (UI.mapZoom or 1) ~= 1 then
+		local cx, cy, hw, hh = (box[1] + box[3]) / 2, (box[2] + box[4]) / 2, (box[3] - box[1]) / 2 / UI.mapZoom, (box[4] - box[2]) / 2 / UI.mapZoom
+		box = { cx - hw, cy - hh, cx + hw, cy + hh }
+	end
+	if box and UI.mapPan then box = { box[1] + UI.mapPan.x, box[2] + UI.mapPan.y, box[3] + UI.mapPan.x, box[4] + UI.mapPan.y } end
 	if not frame(sub.map, box) then return noMap() end
 	UI.mini:Show()
 	E.marks = {}
@@ -1898,6 +1916,205 @@ local function drawPreview()
 			f:Hide()
 		end
 	end
+end
+
+-- The Map (the design, 9.5): the set of the place it was opened from, drawn on the ground across
+-- the page, a two-line band at its foot about the thing chosen; the same cursor (by identity, the
+-- place it came from left on what was chosen here); the unwalked ground under its fog (Grid's
+-- G.Fog over Checklist's cells: walked is seen whole, C.Whole; no ground none, C.Off). The d-pad
+-- steps to the nearest thing in that direction, cross opens its page, triangle goes to the nearest
+-- unwalked ground (its band says so, square aims there, let go once it is walked); the mouse's
+-- wheel zooms, its left button dragged pans, a click chooses the pin nearest it (and opens it when
+-- already chosen).
+local G = C.Grid
+local FOG_VERSION = 1 -- tools/make_fog_art.py's VERSION
+local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
+local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
+local fogs = {}
+-- a thing of the set's place on map: { x, y } yards (its first spot, else area, else patch)
+local function centreOf(it, map)
+	local p = it.e and it.map == map and it.placed
+	local c = p and (p.spots[1] or p.areas[1] or (p.patches or {})[1])
+	return c and { x = c.x, y = c.y } or nil
+end
+function UI.mapStops(ent)
+	local out = {}
+	for _, it in ipairs(UI.items) do
+		if it.e and centreOf(it, ent.place.map) then out[#out + 1] = it end
+	end
+	return out
+end
+-- the fog over the map's unwalked cells, at the framing shown (drawn again when its scale changed)
+function UI.drawFog()
+	local f, map = UI.shownOn, UI.fogMap
+	local n = 0
+	local m = map and C.Map(map)
+	if f and m and f.map == map then
+		local s = G.CELL
+		local cw, ch = s / m.w * f.CW, s / m.h * f.CH
+		local clear = C.Clear(map)
+		-- only the cells in view (the canvas's part the view shows)
+		local vx, vy = -(UI.ox or 0), -(UI.oy or 0)
+		local c0, c1 = math.max(0, math.floor(vx / cw)), math.min(m.cols - 1, math.floor((vx + UI.mini:GetWidth()) / cw))
+		local r0, r1 = math.max(0, math.floor(vy / ch)), math.min(m.rows - 1, math.floor((vy + UI.mini:GetHeight()) / ch))
+		for row = r0, r1 do
+			G.Fog(m, clear, row, c0, c1, function(half, a, b, kind, right)
+				n = n + 1
+				local t = fogs[n]
+				if not t then
+					t = UI.fog:CreateTexture(nil, "ARTWORK")
+					fogs[n] = t
+				end
+				t:Show()
+				if kind == "solid" then
+					t:SetColorTexture(1, 1, 1, 1)
+					t:SetTexCoord(0, 1, 0, 1)
+				else
+					t:SetTexture(FOG_ART .. FOG_FILE[kind] .. "-" .. FOG_VERSION, "CLAMP", "CLAMP", "LINEAR")
+					local t0 = half == 1 and 1 or 0
+					if kind == "edgeY" then t:SetTexCoord(t0, 0, 1 - t0, 0, t0, 1, 1 - t0, 1)
+					else
+						local l = right and 1 or 0
+						t:SetTexCoord(l, 1 - l, t0, 1 - t0)
+					end
+				end
+				t:SetVertexColor(unpack(C.MapArt.LOOK.fog))
+				local top = row * ch + half * ch / 2
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", UI.fog, "TOPLEFT", a * cw / 2, -top)
+				t:SetPoint("BOTTOMRIGHT", UI.fog, "TOPLEFT", math.min((b + 1) * cw / 2, f.CW), -math.min(top + ch / 2, f.CH))
+			end)
+		end
+	end
+	for i = n + 1, #fogs do fogs[i]:Hide() end
+end
+-- the Map drawn: the chosen thing (or ground) framed with the player, every thing of the set a pin,
+-- the chosen lit, the fog, the band
+function UI.drawMapPlace(ent)
+	local map = ent.place.map
+	C.Walk(map)
+	local stops = UI.mapStops(ent)
+	UI.mapSet = stops
+	local chosen, ground
+	if ent.cursor and ent.cursor:find("^ground:") then
+		local cell = tonumber(ent.cursor:match("^ground:(%d+)$"))
+		local m = C.Map(map)
+		if cell and m then ground = { cell = cell, x = (cell % m.cols + 0.5) * G.CELL, y = (math.floor(cell / m.cols) + 0.5) * G.CELL } end
+	end
+	if not ground then
+		for _, it in ipairs(stops) do if it.key == ent.cursor then chosen = it end end
+		chosen = chosen or stops[1]
+		ent.cursor = chosen and chosen.key or nil
+		if ent.place.from and chosen then ent.place.from.cursor = chosen.key end
+	end
+	UI.mapChosen, UI.mapGround = chosen, ground
+	UI.fogMap = C.Map(map) and map or nil
+	local sub = chosen and { e = chosen.e, map = map, placed = chosen.placed, set = stops }
+		or { map = map, set = stops, placed = ground and { spots = {}, areas = { { x = ground.x, y = ground.y, r = G.CELL / 2 } } } or nil }
+	-- the player's own zoom and pan (the wheel, a drag) over the framing
+	UI.mapZoom, UI.mapPan = ent.zoom or 1, ent.pan
+	drawMap(sub)
+	UI.drawFog()
+	local lines
+	if ground then
+		local _, px, py = player()
+		local d = px and math.sqrt((px - ground.x) ^ 2 + (py - ground.y) ^ 2)
+		lines = { "|cffffd100Ground never walked|r", d and ("%s from you; walk it with every nameplate on"):format(yards(d)) or "Walk it with every nameplate on" }
+	elseif chosen then
+		local all = factLines(chosen)
+		lines = { join({ all[1], all[2] }, "  "), join({ all[3], all[#all] ~= all[3] and all[#all] or nil }, "  ") }
+	else
+		lines = { "Nothing of this list stands on this map" }
+	end
+	for i = 1, 8 do
+		local f = UI.facts[i]
+		if lines[i] then
+			f:SetText(lines[i])
+			f:ClearAllPoints()
+			f:SetPoint("TOPLEFT", UI.mini, "BOTTOMLEFT", 4, -4 - (i - 1) * 16)
+			f:SetWidth(UI.mini:GetWidth() - 8)
+			f:Show()
+		else
+			f:Hide()
+		end
+	end
+end
+-- the d-pad on the Map: the nearest thing of the set in that direction (within 60 degrees of it)
+function UI.mapMove(dx, dy)
+	local ent = nav:Top()
+	local map = ent.place.map
+	local from = UI.mapChosen and centreOf(UI.mapChosen, map) or UI.mapGround
+	if not from then
+		local _, px, py = player()
+		from = px and { x = px, y = py }
+	end
+	if not from then return end
+	local best, bd
+	for _, it in ipairs(UI.mapSet or {}) do
+		local c = centreOf(it, map)
+		if c and it ~= UI.mapChosen then
+			local vx, vy = c.x - from.x, c.y - from.y
+			local d = math.sqrt(vx * vx + vy * vy)
+			if d > 0 and (vx * dx + vy * dy) / d >= 0.5 and (not bd or d < bd) then best, bd = it, d end
+		end
+	end
+	if best then
+		ent.cursor = best.key
+		if ent.place.from then ent.place.from.cursor = best.key end
+		UI.drawMapPlace(ent)
+	end
+end
+-- triangle on the Map: the nearest unwalked ground from the player (else the chosen thing)
+function UI.mapUnwalked()
+	local ent = nav:Top()
+	local map = ent.place.map
+	local m = C.Map(map)
+	if not (m and C.Ready()) then return end
+	local _, px, py = player()
+	local from = px and { x = px, y = py } or (UI.mapChosen and centreOf(UI.mapChosen, map))
+	if not from then return end
+	local e = G.Nearest(m, C.Clear(map), from.x, from.y, 1)[1]
+	if not e then return end
+	ent.cursor = "ground:" .. (e.row * m.cols + e.col)
+	UI.drawMapPlace(ent)
+end
+-- the pointer's place on the Map, yards
+local function pointerYards()
+	local f, s = UI.shownOn, UI.view:GetEffectiveScale()
+	if not (f and UI.ox) then return nil end
+	local cx, cy = GetCursorPosition()
+	local x = cx / s - (UI.view:GetLeft() or 0) - UI.ox
+	local y = (UI.view:GetTop() or 0) - cy / s - UI.oy
+	return x / f.CW * f.m.w, y / f.CH * f.m.h
+end
+UI.pointerYards = pointerYards
+function UI.mapClick()
+	local x, y = pointerYards()
+	if not x then return end
+	local ent = nav:Top()
+	local best, bd
+	for _, it in ipairs(UI.mapSet or {}) do
+		local c = centreOf(it, ent.place.map)
+		local d = c and ((c.x - x) ^ 2 + (c.y - y) ^ 2)
+		if d and (not bd or d < bd) then best, bd = it, d end
+	end
+	if not best then return end
+	if UI.mapChosen == best then return UI.push(P.thing(keyOf(best.e))) end
+	ent.cursor = best.key
+	if ent.place.from then ent.place.from.cursor = best.key end
+	UI.drawMapPlace(ent)
+end
+-- the map a place's Map shows: a zone's list its zone, a thing's page where it was seen (here
+-- first), else the player's
+function UI.mapOf(ent)
+	local p = ent.place
+	if p.set == "zone" and type(p.arg) == "number" then return p.arg end
+	if p.kind == "thing" then
+		local e = M.thingOf(p.key)
+		local pmap = player()
+		if e then return (pmap and e.maps[pmap]) and pmap or lastMap(e) end
+	end
+	return player()
 end
 
 -- Rows ----------------------------------------------------------------------------------------
@@ -2217,6 +2434,27 @@ local function draw()
 	else
 		UI.homeBar:Hide()
 	end
+	local onMap = ent.place.kind == "map"
+	if UI.wasMap ~= onMap then
+		UI.wasMap = onMap
+		UI.lay()
+	end
+	if not onMap then
+		UI.fogMap = nil
+		UI.drawFog()
+	end
+	UI.scroll:SetShown(not onMap)
+	UI.dark:SetShown(not onMap)
+	if onMap then
+		UI.stops, UI.sel = {}, 0
+		for _, b in ipairs(UI.rowPool) do b:Hide() end
+		for _, h in ipairs(UI.headPool) do h:Hide() end
+		UI.drawMapPlace(ent)
+		changed = {}
+		UI.drawnMap, UI.drawnX, UI.drawnY = player()
+		UI.drawnW, UI.drawnH = page:GetWidth(), page:GetHeight()
+		return
+	end
 	layRows()
 	-- the cursor: on the entry's thing by identity, else its row (clamped), else the first stop
 	local want
@@ -2281,6 +2519,26 @@ function UI.wordsMoved(map, x, y)
 	return false
 end
 
+-- the player moved and nothing else changed: each row's distance said again in place, and the
+-- preview (never the whole page made again: the walk's frames)
+function UI.retext(map, x, y)
+	for _, b in ipairs(UI.rowPool) do
+		local it = b:IsShown() and b.item
+		if it and it.placed and it.map == map and not it.pending then
+			if it.tile then
+				local d = B.Distance(it.placed, x, y)
+				if d then it.right = yards(d) end
+			elseif it.e and it.right ~= "" then
+				it.right, it.dist = whereWords(it.placed, x, y), B.Distance(it.placed, x, y)
+			end
+			b.right:SetText(it.right or "")
+			if it.e then rowSaid[keyOf(it.e)] = nil end
+		end
+	end
+	if nav:Top().place.kind == "map" then UI.drawMapPlace(nav:Top()) else drawPreview() end
+	UI.drawnX, UI.drawnY = x, y
+end
+
 -- the cursor onto stop i (its row lit, the preview following)
 function UI.choose(i)
 	if i < 1 or i > #UI.stops then return end
@@ -2334,6 +2592,10 @@ function UI.setFilter(key)
 end
 -- cross: in (the row's place), or its one action
 function UI.cross()
+	if nav:Top().place.kind == "map" then
+		if UI.mapChosen then UI.push(P.thing(keyOf(UI.mapChosen.e))) end
+		return
+	end
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	if not it then return end
 	if it.act then return it.act(rowOf(UI.sel)) end
@@ -2343,6 +2605,7 @@ end
 -- the d-pad: up and down along the stops (Home's tiles by line), left and right sideways: a tile on
 -- the same line, else the List's filter
 function UI.move(dx, dy)
+	if nav:Top().place.kind == "map" then return UI.mapMove(dx, dy) end
 	if #UI.stops == 0 then
 		if dx ~= 0 and UI.model and UI.model.chips then UI.turnChip(dx) end
 		return
@@ -2373,9 +2636,25 @@ function UI.turnChip(dx)
 	UI.setFilter(chips[(at - 1 + dx) % #chips + 1].key)
 end
 
+-- triangle: the Map of what the page holds; on the Map, the nearest unwalked ground
+function UI.triangle()
+	local ent = nav:Top()
+	if ent.place.kind == "map" then return UI.mapUnwalked() end
+	if ent.place.kind == "home" then return end
+	local map = UI.mapOf(ent)
+	if not (map and C.Map(map)) then return end
+	local place = P.map(ent)
+	place.map, place.items = map, UI.items
+	UI.push(place)
+end
 -- Guide me: the one aim (WC.Aim) at the thing under the cursor (a tile's: the nearest answer), else
 -- the page's thing
 local function subjectRow()
+	if nav:Top().place.kind == "map" then
+		local c = UI.mapChosen
+		if c then return { e = c.e, map = nav:Top().place.map, placed = c.placed, name = nameOf(c.e) } end
+		return nil
+	end
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	if it and it.e and it.map then return { e = it.e, map = it.map, placed = it.placed, name = nameOf(it.e) } end
 	local top = nav:Top().place
@@ -2535,7 +2814,9 @@ local function letGo()
 	local pmap, px, py = player()
 	local there = pmap == a.map and px
 	local reached = false
-	if a.area then
+	if a.ground then
+		reached = C.Whole(a.map)[a.ground] ~= nil
+	elseif a.area then
 		local placed = placeOf(a.e, a.map)
 		reached = (placed and #placed.spots > 0) or (there and (px - a.area.x) ^ 2 + (py - a.area.y) ^ 2 <= a.area.r ^ 2)
 	elseif there then
@@ -2638,9 +2919,12 @@ local function build(p)
 	local artFrame = CreateFrame("Frame", nil, UI.canvas)
 	artFrame:SetAllPoints()
 	UI.art = C.MapArt.New(artFrame)
+	UI.fog = CreateFrame("Frame", nil, UI.canvas)
+	UI.fog:SetAllPoints()
+	UI.fog:SetFrameLevel(artFrame:GetFrameLevel() + 1)
 	UI.marks = CreateFrame("Frame", nil, UI.canvas)
 	UI.marks:SetAllPoints()
-	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 1)
+	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 2)
 	UI.arrow = UI.marks:CreateTexture(nil, "OVERLAY", nil, 7)
 	if R.Atlas("UI-WorldMapArrow") then UI.arrow:SetAtlas("UI-WorldMapArrow") else UI.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	UI.arrow:SetSize(ARROW, ARROW)
@@ -2664,6 +2948,32 @@ local function build(p)
 	rim:SetFrameLevel(UI.mini:GetFrameLevel() + 10)
 	S.BarkRim(rim, -3, -3, -3, -3)
 	WC.MarkIgnored(UI.mini)
+	-- the Map's mouse: the wheel zooms (a third of a doubling a notch), the left button dragged pans,
+	-- a click chooses the pin nearest it (and opens one already chosen)
+	UI.mini:EnableMouse(true)
+	UI.mini:EnableMouseWheel(true)
+	UI.mini:RegisterForDrag("LeftButton")
+	UI.mini:SetScript("OnMouseWheel", function(_, delta)
+		local ent = nav:Top()
+		if ent.place.kind ~= "map" then return end
+		ent.zoom = math.max(0.25, math.min(16, (ent.zoom or 1) * 2 ^ (delta / 3)))
+		UI.drawMapPlace(ent)
+	end)
+	UI.mini:SetScript("OnDragStart", function()
+		local x, y = UI.pointerYards()
+		if x and nav:Top().place.kind == "map" then UI.dragFrom = { x = x, y = y, pan = nav:Top().pan or { x = 0, y = 0 } } end
+	end)
+	UI.mini:SetScript("OnDragStop", function()
+		local d, ent = UI.dragFrom, nav:Top()
+		UI.dragFrom = nil
+		local x, y = UI.pointerYards()
+		if not (d and x and ent.place.kind == "map") then return end
+		ent.pan = { x = d.pan.x - (x - d.x), y = d.pan.y - (y - d.y) }
+		UI.drawMapPlace(ent)
+	end)
+	UI.mini:SetScript("OnMouseUp", function(_, button)
+		if button == "LeftButton" and nav:Top().place.kind == "map" and not UI.dragFrom then UI.mapClick() end
+	end)
 	-- the page is one stop for Blizzard's cursor: the rows column, walked by the page's own cursor
 	WC.MarkFocusable(UI.scroll)
 	-- the layout at every size (the design, section 6: rows = clamp(width x 0.55, 240, 340), the
@@ -2687,6 +2997,16 @@ local function build(p)
 		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
 		local PW = W - LW - S.SEAM - 12
 		UI.mini:SetSize(math.max(1, PW - 4), math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2))))
+		if nav:Top().place.kind == "map" then
+			-- the Map: the light stone across the page, the map over it, a two-line band at its foot
+			UI.light:ClearAllPoints()
+			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, 0)
+			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+			UI.preview:ClearAllPoints()
+			UI.preview:SetPoint("TOPLEFT", 4, -4)
+			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
+			UI.mini:SetSize(math.max(1, W - 12), math.max(1, H - 48))
+		end
 		E.cur = nil
 	end
 	UI.shift:SetScript("OnSizeChanged", function()
@@ -2767,8 +3087,22 @@ WC.Companion.AddTab("Compendium", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
 		move = function(dx, dy) UI.move(dx, dy) end,
+		triangle = function() UI.triangle() end,
 		cross = function() UI.cross() end,
 		square = function()
+			local g = nav:Top().place.kind == "map" and UI.mapGround
+			if g then
+				local map, m = nav:Top().place.map, C.Map(nav:Top().place.map)
+				local key = ("ground:%d:%d"):format(map, g.cell)
+				if WC.Aim.Holds("compendium", key) then
+					WC.Aim.Release("compendium")
+					aimed = nil
+				else
+					WC.Aim.Set("compendium", key, { { map = map, x = g.x / m.w * 100, y = g.y / m.h * 100 } }, "Ground never walked")
+					aimed = { key = key, map = map, ground = g.cell }
+				end
+				return
+			end
 			local r = subjectRow()
 			if not r then return end
 			if WC.Aim.Holds("compendium", keyOf(r.e)) then
@@ -2779,6 +3113,10 @@ WC.Companion.AddTab("Compendium", function(p)
 			end
 		end,
 		squareLabel = function()
+			local g = nav:Top().place.kind == "map" and UI.mapGround
+			if g and WC.Aim.Can() then
+				return WC.Aim.Words(WC.Aim.Holds("compendium", ("ground:%d:%d"):format(nav:Top().place.map, g.cell)))
+			end
 			local r = subjectRow()
 			if not (r and WC.Aim.Can()) then return nil end
 			if WC.Aim.Holds("compendium", keyOf(r.e)) then return WC.Aim.Words(true) end
@@ -2789,6 +3127,12 @@ WC.Companion.AddTab("Compendium", function(p)
 		prompts = function()
 			if WC.Mouse() then return {} end
 			local out = {}
+			if nav:Top().place.kind == "map" then
+				if UI.mapChosen then out[1] = { "PAD1", nameOf(UI.mapChosen.e) } end
+				out[#out + 1] = { "PAD2", M.name(nav:Under().place) }
+				out[#out + 1] = { "PAD4", "Unwalked" }
+				return out
+			end
 			local it = UI.items[UI.stops[UI.sel] or 0]
 			if it and it.act then
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
@@ -2796,6 +3140,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			local under = nav:Under()
 			out[#out + 1] = { "PAD2", under and M.name(under.place) or "Close" }
 			if UI.model and UI.model.chips then out[#out + 1] = { "PADDLEFT", "Kind" } end
+			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
 			return out
 		end,
 	}
@@ -2822,9 +3167,11 @@ WC.Companion.AddTab("Compendium", function(p)
 		solved = resolve() or solved
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
-		if listDirty or map ~= UI.drawnMap or solved or (UI.arriving and C.BookFinding()) or moved or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
+		if listDirty or map ~= UI.drawnMap or solved or UI.arriving or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
 			solved = false
 			draw()
+		elseif moved then
+			UI.retext(map, x, y)
 		end
 	end)
 	p:HookScript("OnHide", function()

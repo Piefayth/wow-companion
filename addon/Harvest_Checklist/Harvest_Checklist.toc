@@ -1,6 +1,6 @@
 ## Interface: 16001
-## Title: Harvest: Checklist
-## Notes: The ground nobody has walked yet and each place's open questions (what a record of Harvest's could still fill in), on a map of its own, from Harvest's record of where you went and what you saw. Its tabs are Explore and Compendium in the Companion window.
+## Title: Harvest: Compendium
+## Notes: What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
 ## Dependencies: Harvest, WowCompanion, WowCompanion_Agent
 ## OptionalDeps: WowCompanion_Loot
 ## Group: WowCompanion
@@ -10,11 +10,10 @@ Grid.lua
 Records.lua
 Sources.lua
 Checklist.lua
-QuestionRules.lua
-Questions.lua
+Places.lua
+Creatures.lua
 Book.lua
 Find.lua
 Nav.lua
 MapArt.lua
-Window.lua
 BookTab.lua

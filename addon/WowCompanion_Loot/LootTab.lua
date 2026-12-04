@@ -484,7 +484,7 @@ drawChosen = function(found)
 		if doc.session then
 			setMap("New session", function() D.NewSession() draw() end)
 		elseif WC.Aim.Holds("loot", found.key) then
-			-- the one aim (WC.Aim, Core's Aim.lua), shared with Explore and the Compendium
+			-- the one aim (WC.Aim, Core's Aim.lua), shared with the Compendium
 			setMap(WC.Aim.Words(true), function()
 				WC.Aim.Release("loot")
 				draw()

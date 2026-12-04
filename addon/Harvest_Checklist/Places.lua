@@ -1,0 +1,382 @@
+-- Where a creature stands, from Harvest's records alone, with no game calls (property-tested:
+-- python -I tools/test_checklist.py). Each record bounds the creature's distance from where the
+-- player stood (T.Add: a nameplate within the plates' reach, the interaction distances and the
+-- spell ranges as read, a window within its reach), and its place is where every bound of one
+-- life holds (Grid.lua's G.Region; a life is one GUID, Harvest's Edges.lua): a spot, an area, or
+-- where it roams when its bounds share no point (it moved, proven). A database never puts a thing
+-- anywhere: its spawns are claims about a world that changes by season, quest state and phase (the
+-- player, 2026-12-03). The Compendium (BookTab.lua) asks it of each creature it shows.
+local T = {}
+HarvestChecklist = HarvestChecklist or {}
+HarvestChecklist.Places = T
+
+-- The distances a record bounds, measured on Forever (player/research/plate-triangulation-results.md,
+-- run 10, the truth a circle fitted to interaction distance 1's crossings; a bound too wide only
+-- places less, one too narrow can call a creature that stood still one that moved):
+-- CheckInteractDistance's indexes 1 to 4 (Harvest's `near` bits), { least, most } yards at which
+-- each changes: 1 26.4 to 30.6 across creature kinds, 4 the same distance (28.9 on one); 2 and 3
+-- read 9.5 on one creature, their spread across kinds unmeasured and taken as 1's (2.1 either way)
+T.NEAR = { { 26.4, 30.6 }, { 7.4, 11.6 }, { 7.4, 11.6 }, { 26.4, 30.6 } }
+-- a spell's range (Harvest's edge `range`, its rungs line's yards) changes this far past its
+-- maximum: 0.6 to 1.8 yd on three spells (the creature's combat reach, most likely), widened by half
+-- a yard each way for the kinds unmeasured
+T.RANGE = { 0.1, 2.3 }
+-- yards past the plates' reach (the header's nameplateMaxDistance) a creature with a plate may
+-- stand: the target's plate shows further (run 3), by how much unmeasured
+T.PLATE = 15
+-- a window of a creature (gossip, merchant, quest, trainer) opens within interaction distance 2:
+-- the edges round each window recorded so far had all four distances within (near 15)
+T.WINDOW = T.NEAR[2][2]
+-- a place no wider than this (its radius, yards) is a spot, a pin on the map: known at least as
+-- exactly as a window opened by the creature places it (T.WINDOW), plus the rounding of the
+-- record that bounds it most tightly (a place Harvest wrote in whole thousandths, before schema
+-- 14, was rounded by up to half of one each way: a window recorded so is still a window's place).
+-- A wider one is an area: where it may stand, not where it stands
+T.SPOT = T.WINDOW
+
+-- What Harvest's records say of where creatures stood: bounds on a creature's distance from the
+-- player's places (thousandths of the map), { x, y, lo, hi }: it stood between lo and hi yards
+-- from there; times are the server's when the record was written.
+function T.Facts()
+	return {
+		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has = { [bound's text] = true }, first,
+		               -- last }: one creature's life (Harvest's Edges.lua), the bounds its edges and windows
+		               -- set on one map and the server's times of its first and last; life its GUID where a
+		               -- life line named one, else scope:number (scope the UI session its numbers count in)
+		guids = {},    -- scope:number -> the GUID Harvest's life line gave that life
+		livesOf = {},  -- npc -> { life, ... }: the same lives, by creature
+		sights = {},   -- npc -> map -> { bound, ... }: a sighting no life names, each a creature of its own
+		               -- (a unit line, a vendor's or trainer's list, a window before schema 13; a vignette
+		               -- the creature's own place, lo and hi 0)
+		rungs = {},    -- scope -> { [spell] = { min, max } }: the spell ranges its edges read (Harvest's rungs)
+	}
+end
+
+-- a bound of lo to hi yards from the record's place: in the list l unless one the same is
+-- (has: its texts), true when added
+local function bound(l, has, rec, lo, hi)
+	local text = ("%s %s %s %s"):format(rec.x, rec.y, lo, hi)
+	if has[text] then return false end
+	has[text] = true
+	l[#l + 1] = { x = rec.x, y = rec.y, lo = lo, hi = hi }
+	return true
+end
+-- a sighting of creature npc no life names: lo to hi yards from the record's place
+local function sight(f, npc, rec, lo, hi)
+	if not (npc and rec.map and rec.x and rec.y) then return false end
+	local maps = f.sights[npc] or {}
+	f.sights[npc] = maps
+	local s = maps[rec.map] or { has = {} }
+	maps[rec.map] = s
+	return bound(s, s.has, rec, lo, hi)
+end
+-- the life of one creature on the record's map, as scope (the UI session) numbers it: its GUID's
+-- where a life line named one (one GUID across reloads is one life), seen at time t; and whether
+-- that widened its times
+local function life(f, scope, n, npc, rec, t)
+	if not (scope and n and npc and rec.map and rec.x and rec.y) then return nil, false end
+	local id = ("%s:%s"):format(scope, n)
+	local key = ("%s:%s"):format(f.guids[id] or id, rec.map)
+	local l = f.lives[key]
+	if not l then
+		l = { npc = npc, map = rec.map, bounds = {}, has = {} }
+		f.lives[key] = l
+		local of = f.livesOf[npc] or {}
+		f.livesOf[npc] = of
+		of[#of + 1] = l
+	end
+	local wider = false
+	if t then
+		if not l.first or t < l.first then l.first, wider = t, true end
+		if not l.last or t > l.last then l.last, wider = t, true end
+	end
+	return l, wider
+end
+-- an edge's bounds go on the life being folded (T.Add's edge), without a closure an edge
+local edgeLife, edgeRec, edgeChanged
+local function addEdge(lo, hi)
+	edgeChanged = bound(edgeLife.bounds, edgeLife.has, edgeRec, lo, hi) or edgeChanged
+end
+-- the interaction distances' bounds of near (Harvest's bits): within each one set, past each one not
+local function nearBounds(near, add)
+	for i, yards in ipairs(T.NEAR) do
+		if near % (2 ^ i) >= 2 ^ (i - 1) then add(0, yards[2]) else add(yards[1], math.huge) end
+	end
+end
+-- an edge's spell ranges: { [spell] = 1 within, 0 beyond }, a table live or "id:n,..." read back
+local function ranges(v)
+	if type(v) == "table" then return v end
+	local out = {}
+	for spell, n in tostring(v or ""):gmatch("(%d+):(%d+)") do out[tonumber(spell)] = tonumber(n) end
+	return out
+end
+
+-- Fold one of Harvest's records (Model.lua's shape, as Harvest.On hands it over or Records.lua
+-- reads it back) into facts f: time the server's when it was written, scope the UI session its
+-- lives are numbered in (a login or reload begins one), reach the nameplates' distance then
+-- (yards; its session header's nameplateMaxDistance). True when the facts changed.
+function T.Add(f, rec, time, scope, reach)
+	local kind = rec.kind
+	if kind == "unit" then
+		-- one sighting, no life: within the plates' reach (and T.PLATE) for a nameplate, and the
+		-- interaction distances' bounds when read (T.NEAR); nothing without a bound on how far
+		local lo, hi = 0, rec.via == "plate" and reach and reach > 0 and reach + T.PLATE or math.huge
+		if rec.near then nearBounds(rec.near, function(x, z) lo, hi = math.max(lo, x), math.min(hi, z) end) end
+		return hi < math.huge and sight(f, rec.npc, rec, lo, hi) or false
+	elseif kind == "edge" then
+		-- one life's bounds at an edge (Harvest's Edges.lua), none during a loading screen: within
+		-- the plates' reach while it has a plate (every edge but its going), the interaction
+		-- distances' and the spell ranges' bounds as read (T.NEAR, T.RANGE: a range with a minimum
+		-- bounds only from within, being beyond it two places at once)
+		if rec.loading then return false end
+		local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
+		if not l then return false end
+		edgeLife, edgeRec, edgeChanged = l, rec, wider
+		if rec.edge ~= "out" and reach and reach > 0 then addEdge(0, reach + T.PLATE) end
+		if rec.near then nearBounds(rec.near, addEdge) end
+		local rungs = f.rungs[scope]
+		if rungs then
+			for spell, n in pairs(ranges(rec.range)) do
+				local r = rungs[spell]
+				if r and n == 1 then
+					addEdge(r.min > 0 and r.min + T.RANGE[1] or 0, r.max + T.RANGE[2])
+				elseif r and n == 0 and r.min == 0 then
+					addEdge(r.max + T.RANGE[1], math.huge)
+				end
+			end
+		end
+		edgeLife, edgeRec = nil, nil
+		return edgeChanged
+	elseif kind == "life" then
+		-- the GUID of a life Harvest numbered in this UI session: its edges and windows from here
+		-- on go on the GUID's life (Edges.lua writes it before the life's first edge)
+		if not (scope and rec.life and rec.guid) then return false end
+		f.guids[("%s:%s"):format(scope, rec.life)] = rec.guid
+		return false
+	elseif kind == "rungs" then
+		-- read only as later edges are folded: no question changes with it
+		if not scope then return false end
+		local rungs = {}
+		for _, row in ipairs(rec.rows or {}) do
+			if row.spell and row.min and row.max then rungs[row.spell] = { min = row.min, max = row.max } end
+		end
+		f.rungs[scope] = rungs
+		return false
+	elseif kind == "dialog" then
+		-- within a window's reach (T.WINDOW): of its life when the line names one, else a sighting
+		if rec.src ~= "npc" then return false end
+		local l, wider = life(f, scope, rec.life, rec.id, rec, time)
+		if l then return bound(l.bounds, l.has, rec, 0, T.WINDOW) or wider end
+		return sight(f, rec.id, rec, 0, T.WINDOW)
+	elseif kind == "vendor" or kind == "trainer" then
+		return sight(f, rec.npc, rec, 0, T.WINDOW)
+	elseif kind == "vignette" then
+		return rec.src == "npc" and sight(f, rec.id, rec, 0, 0) or false
+	end
+	return false
+end
+
+-- A list of bounds in yards on map m (yards(b) each: cons), the tightest, and the place where
+-- every one holds (p: G.Region; nil when none does or none bounds how far), kept for each list
+-- while it grows no longer: a life's bounds only grow, and its creature's questions are made
+-- again at each of its records
+local regions = setmetatable({}, { __mode = "k" })
+local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
+local function solved(bounds, m, yards, pace)
+	local c = regions[bounds]
+	if c and c.n == #bounds and c.m == m then return c end
+	local cons, tight, p = {}, nil, nil
+	for i, b in ipairs(bounds) do
+		cons[i] = yards(b)
+		if not tight or cons[i].hi < tight.hi then tight = cons[i] end
+	end
+	if tight and tight.hi < math.huge then
+		if #cons == 1 then
+			p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
+		else
+			p = HarvestChecklist.Grid.Region(cons, pace)
+		end
+		-- the rounding the spot test allows (T.SPOT): the tightest bound's, which the place lies in
+		if p then p.e = tight.e or 0 end
+	end
+	c = { n = #bounds, m = m, cons = cons, tight = tight, p = p }
+	regions[bounds] = c
+	return c
+end
+
+-- Where creature id stands on map (m: its size in yards, { w, h }), from Harvest's records alone:
+-- each life's place, where all its bounds hold (G.Region), and each sighting no life names its
+-- own. A place holding a smaller one of the same creature says nothing that one does not, and is
+-- left out. pace, when given, is called after each life and sighting (the Compendium yields there, so
+-- one creature's first solve spreads over frames). What is left, { spots, areas, patches, moved,
+-- atOnce }:
+--   spots    places no wider than T.SPOT ({ x, y, r } yards): where it stands; the spots of one ID
+--            that overlap are one spot (the tightest of them), as many as the distinct spots it
+--            stands on
+--   areas    the wider places: where it may stand
+--   patches  the lives whose bounds share no point moved while watched (proven): where each was at
+--            each moment Harvest read it (the bounds one record set, from one place of the
+--            player's), all of them where it roams, a patch inside another left out; nil when
+--            none did. moved is whether one did, and atOnce then how many of it were seen at once
+--            at most: lives of it seen over times that overlap, which only lives on one layer can
+--            (each layer's copy has its own GUID)
+local function before(a, b)
+	if a.r ~= b.r then return a.r < b.r end
+	if a.x ~= b.x then return a.x < b.x end
+	return a.y < b.y
+end
+local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+local BUCKET = 20 -- yards: the side of the squares T.Places finds a place's neighbours in
+-- the most lives of a list seen over times that overlap: a sweep of their first and last
+local function atOnce(lives)
+	local ends = {}
+	for _, l in ipairs(lives) do
+		if l.first then
+			ends[#ends + 1] = { t = l.first, d = 1 }
+			ends[#ends + 1] = { t = l.last, d = -1 }
+		end
+	end
+	table.sort(ends, function(a, b)
+		if a.t ~= b.t then return a.t < b.t end
+		return a.d > b.d -- one life's start before another's end at the same second: both seen then
+	end)
+	local n, most = 0, 1
+	for _, e in ipairs(ends) do
+		n = n + e.d
+		if n > most then most = n end
+	end
+	return most
+end
+function T.Places(f, map, m, id, pace)
+	-- a bound in yards; a place in whole thousandths (as Harvest wrote every one before schema
+	-- 14) was rounded up to half of one each way, which widens it by that much
+	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
+	local function yards(b)
+		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
+		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e }
+	end
+	local places, patches = {}, {}
+	local function placed(bounds)
+		local s = solved(bounds, m, yards, pace)
+		local cons, tight, p = s.cons, s.tight, s.p
+		if not tight or tight.hi == math.huge then return end -- no bound on how far: no place
+		if not p then
+			-- moved: where it was at each record, its bounds then (one moment's, all round the one
+			-- place the player stood: the circle of the nearest, none when they share no point)
+			if not s.patches then
+				local by, order = {}, {}
+				for _, c in ipairs(cons) do
+					local k = c.x .. " " .. c.y
+					local a = by[k]
+					if not a then
+						a = { x = c.x, y = c.y, lo = 0, r = math.huge }
+						by[k], order[#order + 1] = a, a
+					end
+					a.lo, a.r = math.max(a.lo, c.lo), math.min(a.r, c.hi)
+				end
+				s.patches = {}
+				for _, a in ipairs(order) do
+					if a.r < math.huge and a.lo <= a.r then s.patches[#s.patches + 1] = { x = a.x, y = a.y, r = a.r } end
+				end
+			end
+			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
+			return true
+		end
+		places[#places + 1] = p
+	end
+	local moved = false
+	local mine = {}
+	for _, l in ipairs(f.livesOf[id] or {}) do
+		if l.map == map then
+			mine[#mine + 1] = l
+			moved = placed(l.bounds) or moved
+			if pace then pace() end
+		end
+	end
+	local maps = f.sights[id]
+	for _, b in ipairs(maps and maps[map] or {}) do
+		local one = singles[b] or { b }
+		singles[b] = one
+		placed(one)
+		if pace then pace() end
+	end
+	-- smallest first, each kept unless one kept already lies inside it (the same circle again
+	-- among them). Each looks only at the places near it (BUCKET yards squares): a place inside
+	-- another has its middle within the other's radius, and spots that overlap are within two
+	-- spots' widths (all against all took 100 ms for the guards' 665 places, 2026-12-04)
+	table.sort(places, before)
+	local kept, near = {}, {}
+	local function bucket(x, y) return math.floor(x / BUCKET) .. " " .. math.floor(y / BUCKET) end
+	local function around(p, r, fn)
+		for i = math.floor((p.x - r) / BUCKET), math.floor((p.x + r) / BUCKET) do
+			for j = math.floor((p.y - r) / BUCKET), math.floor((p.y + r) / BUCKET) do
+				for _, b in ipairs(near[i .. " " .. j] or {}) do
+					if fn(b) then return true end
+				end
+			end
+		end
+		return false
+	end
+	for _, a in ipairs(places) do
+		if not around(a, a.r, function(b) return b.r <= a.r and apart(a, b) + b.r <= a.r end) then
+			kept[#kept + 1] = a
+			local k = bucket(a.x, a.y)
+			near[k] = near[k] or {}
+			table.insert(near[k], a)
+		end
+	end
+	-- the spots that overlap one another: one spot, the tightest of them (kept is smallest first)
+	local function spot(a) return a.r <= T.SPOT + (a.e or 0) end
+	local spots, areas, joined = {}, {}, {}
+	near = {}
+	local index = {}
+	for i, a in ipairs(kept) do
+		if spot(a) then
+			index[a] = i
+			local k = bucket(a.x, a.y)
+			near[k] = near[k] or {}
+			table.insert(near[k], a)
+		end
+	end
+	for i, a in ipairs(kept) do
+		if spot(a) and not joined[i] then
+			joined[i] = true
+			local group, n = { a }, 1
+			while n <= #group do
+				local g = group[n]
+				around(g, 2 * (T.SPOT + rounded), function(b)
+					if not joined[index[b]] and apart(g, b) <= g.r + b.r then
+						joined[index[b]] = true
+						group[#group + 1] = b
+					end
+				end)
+				n = n + 1
+			end
+			spots[#spots + 1] = a
+		end
+	end
+	for _, a in ipairs(kept) do
+		if not spot(a) then areas[#areas + 1] = a end
+	end
+	local whole
+	if #patches > 0 then
+		-- a patch inside another adds nothing to where it roams: widest first, each kept unless
+		-- a kept one holds it
+		table.sort(patches, function(a, b)
+			if a.r ~= b.r then return a.r > b.r end
+			if a.x ~= b.x then return a.x < b.x end
+			return a.y < b.y
+		end)
+		whole = {}
+		for _, a in ipairs(patches) do
+			local inside = false
+			for _, b in ipairs(whole) do
+				if apart(a, b) + a.r <= b.r then inside = true break end
+			end
+			if not inside then whole[#whole + 1] = a end
+		end
+	end
+	return { spots = spots, areas = areas, patches = whole, moved = moved, atOnce = moved and atOnce(mine) or nil }
+end
+
+return T

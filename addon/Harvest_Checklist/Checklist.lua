@@ -6,7 +6,7 @@
 -- walking maps Sources.lua gives (when it has any) say of each cell: ground, water swum, none,
 -- none a walk from where players are reaches, levels further apart than a nameplate reaches
 -- (each seen once a path point with a height came within that reach of all of it, in 3D).
--- Every record, read back or live, goes on to C.OnRecord's takers (Questions.lua). The checklist
+-- Every record, read back or live, goes on to C.OnRecord's takers (Creatures.lua, BookTab.lua). The checklist
 -- keeps no table of its own.
 local C = HarvestChecklist
 local G = C.Grid
@@ -27,8 +27,7 @@ local clear = {}    -- uiMapID -> the cells under no fog: walked, or off
 local points = {}   -- uiMapID -> { [cell] = { x, y } }: the first walked point in each cell (a reach's seeds)
 local listeners = {}
 
--- fn() runs whenever a cell is walked or visited or a cell's questions may have changed (C.Changed), and
--- once the journal is read
+-- fn() runs whenever a cell is walked or visited, and once the journal is read
 function C.OnSeen(fn) listeners[#listeners + 1] = fn end
 local function tell()
 	for _, fn in ipairs(listeners) do
@@ -36,7 +35,6 @@ local function tell()
 		if not ok then geterrorhandler()(err) end
 	end
 end
-C.Changed = tell
 
 -- fn(rec, time, character, reach, scope) for every record of Harvest's: the journal's as it is
 -- read, then each live one as Harvest writes it (time the server's then, character the ID its
@@ -165,7 +163,7 @@ end)
 -- The journal read once, from the first entering of the world (below), 4 ms a frame out of a fight,
 -- oldest first: the chunks closed before this session (those closed since came live). The
 -- whole save (91 chunks, 593 KB, 15,996 records, 2026-12-02) took 94 ms in plain Lua 5.1 on
--- this PC, read into records and their facts (Questions.lua), the longest chunk 4 ms, so a chunk
+-- this PC, read into records and their facts (Creatures.lua, BookTab.lua), the longest chunk 4 ms, so a chunk
 -- is read in parts. C.Ready() says whether it is done, C.ReadProgress() how far it is (bytes read
 -- of the whole, for the tabs' waiting bar), and C.LoadLog what the read cost (for a look through
 -- the strip: when it began and ended, its work, its frames, the frames a fight held it).

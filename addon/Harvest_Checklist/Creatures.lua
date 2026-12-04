@@ -1,0 +1,58 @@
+-- What Harvest saw of creatures, as the Compendium reads it: where each stood (Places.lua's facts,
+-- every record folded in as Checklist.lua hands it over: C.Facts) and what the game calls each.
+local C = HarvestChecklist
+local T = C.Places
+local R = C.Game -- every read of the game's (Game.lua)
+
+local facts = T.Facts()
+-- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
+function C.Facts() return facts end
+C.OnRecord(function(rec, time, _, reach, scope) T.Add(facts, rec, time, scope, reach) end)
+
+-- A creature's name as the game's own cache has it (the tooltip of its unit link), else the
+-- item source provider's, else its ID; a name found is kept, and one not found is not looked up
+-- again for RETRY seconds (a list drawn twice a second asked the tooltip for every unnamed row).
+-- Its title is the same tooltip's second line ("Stable Master", "Leatherworking Supplies": this
+-- client's creature cache holds one for 59 of 62 vendors seen, the critique's sixth round; read
+-- as Questie reads it, player/research/data-harvest/fields.md; unconfirmed in game): a plain line
+-- (the tooltip's line type None), never the level line (the game's own TOOLTIP_UNIT_LEVEL words).
+-- What the game says of the creature, never a database's.
+local names, titles = {}, {}
+local missed = {} -- id -> the server's time a lookup last found no name: asked again after RETRY
+local RETRY = 5
+local LEVEL = type(TOOLTIP_UNIT_LEVEL) == "string" and TOOLTIP_UNIT_LEVEL:match("^(.-)%%") or "Level"
+-- a line of the creature's tooltip (Game.lua's: its text nil when hidden or empty) as a title: a
+-- plain line (type 0 or none), never the level line
+local function plainLine(line)
+	local text = line and line.text
+	if not text or (line.type and line.type ~= 0) then return nil end
+	if LEVEL ~= "" and text:sub(1, #LEVEL) == LEVEL then return nil end
+	return text
+end
+-- a name the game hides (in a battleground or an instance) is not known yet: asked again after RETRY
+local function look(id)
+	if names[id] then return true end
+	if missed[id] and GetServerTime() - missed[id] < RETRY then return false end
+	local lines = R.CreatureTooltip(id)
+	local name = lines[1] and lines[1].text
+	if name then
+		names[id], titles[id] = name, plainLine(lines[2]) or false
+		return true
+	end
+	if WC.Has("itemSource", "npcName") then name = R.Text(WC.Use("itemSource").npcName(id)) end
+	if name then
+		names[id] = name
+		return true
+	end
+	missed[id] = GetServerTime()
+	return false
+end
+function C.NpcName(id)
+	return look(id) and names[id] or "Creature " .. id
+end
+-- whether the game has named it (C.NpcName's words are then its name, not a stand-in)
+function C.NpcNamed(id) return look(id) end
+-- its title as the game gives it; nil with none (or none known yet)
+function C.NpcTitle(id)
+	return look(id) and titles[id] or nil
+end

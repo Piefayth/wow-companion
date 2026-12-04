@@ -1,5 +1,5 @@
 -- The one aim: what the nav provider's arrow and the pins provider's "aim" layer point at, and
--- which page set it (the Compendium's critique, 2026-12-04: Explore, the Compendium and Loot each
+-- which page set it (the Compendium's critique, 2026-12-04: the Compendium and Loot each
 -- kept their own "I hold the arrow" over the one arrow, so aiming in one left another's button
 -- saying "Stop aiming" and its let-go dropped the other's aim; three pairs of words for one act).
 --   WC.Aim.Set(owner, key, points, label)   points { { map, x, y, label?, color?, f? }, ... } (x, y

@@ -62,16 +62,13 @@ C_Item.GetItemNameByID = function(id) return "Item " .. id end
 """
 
 DRIVE = r"""
-local C, B, T = HarvestChecklist, HarvestChecklist.Book, HarvestChecklist.QuestionRules
+local C, B, T = HarvestChecklist, HarvestChecklist.Book, HarvestChecklist.Places
 local out, bad = {}, {}
 local function say(...) out[#out + 1] = string.format(...) end
 local function wrong(...) bad[#bad + 1] = string.format(...) end
-local page0 = CreateFrame("Frame")
-page0.shown = false
-TAB.build(page0)
 local page = CreateFrame("Frame")
 page.shown = false
-TABS[2].build(page)
+TABS[1].build(page)
 BUILT = true
 local UI, nav, M = C.BookUI, C.BookNav, C.BookM
 -- the page at the default window's size
@@ -485,6 +482,36 @@ do
 	end
 	say("  %d things' pages opened: the longest push %.1f ms", pages, worst)
 	if worst > 8 then wrong("%s: a thing's page took %.1f ms to open", TAG, worst) end
+end
+-- The Map: pushed from Nearby (the fog over its unwalked cells, its things pins), stepped between
+-- things with the d-pad and eased each time, then triangle to the nearest unwalked ground: each
+-- press's work, and the ease's frames, under 8 ms
+do
+	C.BookMode(modeOf["nearby:all"])
+	frames(1)
+	settle()
+	EASE_MS = 0
+	local t = CLOCK()
+	page.pad.triangle()
+	local pushed = (CLOCK() - t) * 1000
+	local worst = 0
+	for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 0 }, { 1, 0 } }) do
+		local t2 = CLOCK()
+		page.pad.move(d[1], d[2])
+		worst = math.max(worst, (CLOCK() - t2) * 1000)
+		for _ = 1, 40 do
+			if not EASE.scripts.OnUpdate then break end
+			frames(1, 1 / 60)
+		end
+	end
+	local t3 = CLOCK()
+	page.pad.triangle()
+	local unwalked = (CLOCK() - t3) * 1000
+	say("  the Map: pushed in %.1f ms (%d things), a step at most %.1f ms, the nearest unwalked %.1f ms, the ease's frames at most %.2f ms",
+		pushed, #(UI.mapSet or {}), worst, unwalked, EASE_MS or 0)
+	if pushed > 8 or worst > 8 or unwalked > 8 or (EASE_MS or 0) > 8 then wrong("%s: the Map's work over 8 ms", TAG) end
+	page.pad.circle()
+	frames(2)
 end
 -- Find: the index's size; a search for each entry's name finds it, every match ranked before it of
 -- that name; typing at a player's pace

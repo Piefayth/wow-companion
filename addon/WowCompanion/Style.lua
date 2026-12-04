@@ -488,7 +488,7 @@ end
 -- the bark rim round the box l, t, r, b in from frame's sides
 function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
 -- A progress bar: a bronze fill in the bark rim over a dark ground, its words centred over it (the
--- Prices tab's scan, the Compendium's and Explore's wait for the journal). Style.Progress(parent)
+-- Prices tab's scan, the Compendium's wait for the journal). Style.Progress(parent)
 -- -> bar (a frame 20 high, placed by its maker); bar:Set(done, total, words).
 function Style.Progress(parent)
 	local bar = CreateFrame("Frame", nil, parent)
