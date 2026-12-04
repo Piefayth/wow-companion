@@ -882,6 +882,8 @@ local function check(where)
 					end
 					QUESTPAGES = (QUESTPAGES or 0) + 1
 				end
+				-- a zone list is shown only where there is more than one: one is the head's, a dead stop
+				if sec.label == "Seen in" and #sec.rows < 2 then problem("%s: %s's Seen in holds one zone", where, r.key) end
 			end
 			if not MOUSE then
 				-- cross: the cursor into the details, walked down to the last row, then cross back

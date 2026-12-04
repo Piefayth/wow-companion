@@ -1124,10 +1124,13 @@ local function docOf(r)
 		end
 		section("Gave", e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened), out)
 	end
+	-- the zones it was seen in, only where there is more than one: each row's cross shows that
+	-- zone on the map (one zone is the head's own, a row cross would do nothing on: the critique's
+	-- fifth round, 996 of 1,058 pages); the day it was last seen is the head's
 	out = {}
 	for m, t in pairs(e.maps) do out[#out + 1] = { name = zoneName(m), count = "", worth = day(t), t = t, job = { zone = m } } end
 	table.sort(out, function(a, b) return a.t > b.t end)
-	section("Seen in", nil, out)
+	if #out > 1 then section("Seen in", nil, out) end
 	-- where it stands: never solved here (a place not known yet is queued; the page says so and
 	-- is drawn again when it comes)
 	local placed, finding = r.placed, r.pending
@@ -1163,6 +1166,8 @@ local function docOf(r)
 	else
 		about = says(e, "object")
 	end
+	-- the day it was last seen here (another zone's is in where it stands)
+	if r.map and r.map == pmap and e.maps[r.map] then about = join({ about, ("seen %s"):format(day(e.maps[r.map])) }, ", ") end
 	-- a service row's page is the NPC's: its name the title, the service in the grey line
 	local title = r.name:gsub("^%s+", "")
 	if r.what and e.npc then
