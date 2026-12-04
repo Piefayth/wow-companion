@@ -1502,6 +1502,110 @@ BUILT = true
 """
 
 
+# The Loot tab on a stand-in of its data (WowCompanion_Loot's LootData), every view walked: a
+# press on a row never changes which rows its list holds under the same head (the player,
+# 2026-12-04: no group is a row that opens in place); Zones and Materials are levels (cross in,
+# the head naming the set, circle back with the cursor on it); Gather and Fishing one list with
+# labels over their runs, every row a thing.
+LOOT_DATA = r"""
+local function mob(id, name, maps)
+	return { id = id, name = name, worth = id, kills = 3, corpses = 3, last = nil,
+		sections = { { coin = 5, drops = {}, times = 3, worth = 5, label = "Corpses" } }, m = { m = maps, p = {} } }
+end
+local mobs = { mob(1, "Boar", { [MAP] = 2, [NEIGHBOUR] = 1 }), mob(2, "Wolf", { [MAP] = 1 }), mob(3, "Crab", { [NEIGHBOUR] = 4 }) }
+WowCompanionLootDB = { nodes = { [11] = { kind = "herb", n = 2, c = 0 }, [12] = { kind = "herb", n = 1 }, [13] = { kind = "mine", n = 4 } },
+	fish = { [MAP] = { [0] = { n = 3 }, [21] = { n = 1 } }, [NEIGHBOUR] = { [0] = { n = 2 } } } }
+UnitLevel = UnitLevel or function() return 20 end
+time = time or os.time
+WC.LootData = { Mobs = function() return mobs end, Money = function(c) return tostring(math.floor(c)) .. "c" end,
+	Day = function() return "Dec 3" end, ZoneName = function(map) return "Zone " .. map end, Codex = function() return nil end,
+	Sources = function() return { [101] = { { mob = mobs[1], n = 1, of = 3 } } } end, Price = function() return 7 end,
+	Drops = function() return {}, 0 end, Grind = function() return {} end,
+	MaterialIDs = function() return { cloth = { 101, 102 }, leather = { 103 } } end,
+	MATERIALS = { { "cloth", "Cloth" }, { "leather", "Leather" } }, Changed = function() end, NewSession = function() end }
+"""
+LOOT = r"""
+local problems = {}
+local function problem(...) problems[#problems + 1] = string.format(...) end
+local tab
+for _, t in ipairs(TABS) do if t.name == "Loot" then tab = t end end
+if not tab then return { "no Loot tab" } end
+-- built as the game builds every tab, with the window
+BUILT = false
+local page = CreateFrame("Frame")
+tab.build(page)
+BUILT = true
+page.pad.spot.w, page.pad.spot.h = 470, 398
+page.shown = true
+BOOKPAGE = page -- the stand-in's AimPage aims at the shown page's first
+local function frames(n)
+	for _ = 1, n do
+		local due = TIMERS
+		TIMERS = {}
+		for _, fn in ipairs(due) do fn() end
+	end
+end
+page.scripts.OnShow(page)
+frames(2)
+local function inPage(f)
+	local up = f
+	while up do
+		if up == page then return true end
+		up = rawget(up, "parent")
+	end
+end
+local function rows()
+	local out = {}
+	for _, f in ipairs(FRAMES) do
+		if f.shown and type(rawget(f, "entry")) == "table" and rawget(f.entry, "key") and inPage(f) then out[#out + 1] = f end
+	end
+	return out
+end
+local function keys()
+	local out = {}
+	for _, f in ipairs(rows()) do out[#out + 1] = f.entry.key end
+	return table.concat(out, ",")
+end
+local function shownText(text)
+	for _, g in ipairs(FRAMES) do
+		if g.shown and g.text == text and inPage(g) then return true end
+	end
+end
+local entered, labels = 0, 0
+for v = 1, 8 do
+	frames(2)
+	local before = keys()
+	for _, f in ipairs(rows()) do
+		local node = f.entry
+		if f.shown and node.name:find("^[-+ ]") then problem("view %d: %s's name %q marks it as a fold", v, node.key, node.name) end
+		if node.label then labels = labels + 1 end
+		SELECT(f)
+		f.scripts.OnClick(f, "LeftButton")
+		frames(2)
+		if node.kids then
+			entered = entered + 1
+			if not shownText(node.name) then problem("view %d: %s entered, the head does not name it", v, node.key) end
+			for _, g in ipairs(rows()) do
+				if g.entry.kids then problem("view %d: %s entered, its list holds the set %s", v, node.key, g.entry.key) end
+			end
+			if not page.pad.circle then problem("view %d: %s entered, no circle back", v, node.key)
+			else
+				page.pad.circle()
+				frames(2)
+				if not (CURSOR and rawget(CURSOR, "entry") and CURSOR.entry.key == node.key) then problem("view %d: back from %s, the cursor not on it", v, node.key) end
+				if page.pad.circle then problem("view %d: back from %s, circle still set", v, node.key) end
+			end
+		end
+		if keys() ~= before then problem("view %d: a press on %s changed the rows under the same head", v, node.key) before = keys() end
+	end
+	page.pad.step(1)
+end
+if entered < 4 then problem("only %d sets entered (Zones' two, Materials' two)", entered) end
+if labels < 4 then problem("only %d labelled runs (Gather's two kinds, Fishing's two zones)", labels) end
+return problems
+"""
+
+
 def world(seed, plant=False, first=False):
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -1635,6 +1739,10 @@ HarvestChecklist.MapArt.Halo = function(...) HALOS = HALOS + 1 return halo(...) 
     # the Compendium last: its test feeds live records, which change what Explore's things are
     book_problems, book_views = lua.execute(BOOK)
     problems.extend("compendium: " + p for p in book_problems.values())
+    if plant:
+        lua.execute(LOOT_DATA)
+        lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Loot", "LootTab.lua"), encoding="utf-8").read())
+        problems.extend("loot: " + p for p in lua.execute(LOOT).values())
     # every text shown, each once (a world shows the same words hundreds of thousands of times; read
     # back and scanned whole they took most of the test's time), and how many were shown
     uniq, count = lua.eval("""function()

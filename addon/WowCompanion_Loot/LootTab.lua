@@ -2,7 +2,10 @@
 -- along the top (VIEWS), each a list down the left with the chosen thing's
 -- ledger beside it, and its places on the map on the player's press. What the
 -- player recorded and what Polestar's database says are always in separate
--- sections.
+-- sections. No group is a row that opens in place (the player, 2026-12-04): Zones and
+-- Materials are lists of sets, cross going into one (WC.Style.Levels: the list its
+-- things, the head naming it) and circle coming back; Gather and Fishing one list, its
+-- runs (a kind, a zone's waters) under labels that are no stop (list:Label).
 if not (WC.Companion and WC.Companion.AddTab) then return end
 
 local S = WC.Style
@@ -15,14 +18,14 @@ local page, list, content, detail, rows, ledger
 local views -- the row of views (WC.Window.Views)
 local view, picked = 1, {}
 local chosen, chosenRow, mapWord, mapAct
-local open = {}
+local lev = S.Levels() -- a set entered (a zone, a kind of material)
 local draw, drawChosen, nearestFirst
 
 local function itemName(id)
 	local name = C_Item.GetItemNameByID(id)
 	if not name then
 		C_Item.RequestLoadItemDataByID(id)
-		return "..."
+		return "An item the game has not sent yet"
 	end
 	local colour = ITEM_QUALITY_COLORS[C_Item.GetItemQualityByID(id) or 1]
 	return colour and (colour.hex .. name .. "|r") or name
@@ -240,6 +243,13 @@ local function tallyNode(key, name, rec, spawns)
 		pins = function() return spawnPoints(ownPoints({}, rec.p, name), spawns, name) end }
 end
 
+-- a run of nodes under its label (the first node's), in out
+local function run(out, label, nodes)
+	if #nodes == 0 then return end
+	nodes[1].label = ("%s  %s%d|r"):format(label, S.GREY, #nodes)
+	for _, n in ipairs(nodes) do out[#out + 1] = n end
+end
+
 local GATHER = { { "herb", "Herbs" }, { "mine", "Ore" }, { "object", "Chests and objects" } }
 local function gatherNodes()
 	local out = {}
@@ -252,10 +262,8 @@ local function gatherNodes()
 				kids[#kids + 1] = tallyNode("node" .. id, r and r.name or ("Object " .. id), o, r and r.spawns)
 			end
 		end
-		if #kids > 0 then
-			table.sort(kids, function(a, b) return a.sort > b.sort end)
-			out[#out + 1] = { key = "gather" .. g[1], name = g[2], line = #kids .. " kinds", kids = function() return kids end }
-		end
+		table.sort(kids, function(a, b) return a.sort > b.sort end)
+		run(out, g[2], kids)
 	end
 	return out
 end
@@ -263,15 +271,17 @@ end
 local function fishNodes()
 	local out = {}
 	local C = D.Codex()
-	for map, sources in pairs(WowCompanionLootDB.fish or {}) do
+	local maps = {}
+	for map in pairs(WowCompanionLootDB.fish or {}) do maps[#maps + 1] = map end
+	table.sort(maps, function(a, b) return D.ZoneName(a) < D.ZoneName(b) end)
+	for _, map in ipairs(maps) do
 		local kids = {}
-		for id, rec in pairs(sources) do
+		for id, rec in pairs(WowCompanionLootDB.fish[map]) do
 			local r = id > 0 and C and C.Object(id)
 			kids[#kids + 1] = tallyNode("fish" .. map .. "-" .. id, r and r.name or "Open water", rec)
 		end
 		table.sort(kids, function(a, b) return a.sort > b.sort end)
-		out[#out + 1] = { key = "fishzone" .. map, name = D.ZoneName(map), line = #kids .. " sources",
-			kids = function() return kids end }
+		run(out, D.ZoneName(map), kids)
 	end
 	return out
 end
@@ -302,12 +312,17 @@ local function materialNodes()
 	for _, kind in ipairs(D.MATERIALS) do
 		local ids = by[kind[1]]
 		if ids then
-			out[#out + 1] = { key = "material" .. kind[1], name = kind[2], line = #ids .. " items",
-				kids = function()
-					local kids = {}
-					for _, id in ipairs(ids) do kids[#kids + 1] = itemNode(id, "material") end
-					table.sort(kids, function(a, b) return a.key < b.key end)
-					return kids
+			local function kids()
+				local out2 = {}
+				for _, id in ipairs(ids) do out2[#out2 + 1] = itemNode(id, "material") end
+				table.sort(out2, function(a, b) return a.key < b.key end)
+				return out2
+			end
+			out[#out + 1] = { key = "material" .. kind[1], name = kind[2], line = #ids .. " items", kids = kids,
+				doc = function()
+					local body = {}
+					for _, n in ipairs(kids()) do body[#body + 1] = { name = n.name, count = "", worth = n.line } end
+					return { title = kind[2], sub = ("%d items"):format(#ids), sections = { { label = "Items", right = "", rows = body } } }
 				end }
 		end
 	end
@@ -344,15 +359,6 @@ local VIEWS = {
 	{ "Session", "Since you logged in", sessionNodes },
 }
 
-local function flatten(nodes, depth, out)
-	for _, node in ipairs(nodes) do
-		node.depth = depth
-		out[#out + 1] = node
-		if node.kids and open[node.key] then flatten(node.kids(), depth + 1, out) end
-	end
-	return out
-end
-
 -- on the cursor only the lit row and the ledger change
 local function hover(node, row)
 	if chosen == node.key then return end
@@ -361,9 +367,28 @@ local function hover(node, row)
 	row:SetChosen(true)
 	drawChosen(node)
 end
+-- circle: back out of a set entered, else the window's own
+local popLevel
+local function setCircle()
+	if page and page.pad then page.pad.circle = lev:Circle(popLevel) end
+end
+popLevel = function(from)
+	chosen = from
+	setCircle()
+	draw()
+	if page:IsVisible() then WC.Window.AimPage() end
+end
+-- a press on a set (a zone, a kind of material) enters it: the list its things, circle back
 local function press(node)
 	chosen = node.key
-	if node.kids then open[node.key] = not open[node.key] or nil end
+	if node.kids then
+		lev:Push({ kids = node.kids, head = node.name }, node.key)
+		chosen = nil
+		setCircle()
+		draw()
+		if page:IsVisible() then WC.Window.AimPage() end
+		return
+	end
 	draw()
 end
 
@@ -380,7 +405,7 @@ local function paintViews() views:Paint(view) end
 local loading
 local function drawNext()
 	paintViews()
-	list.header:SetText(S.GREY .. "Loading...|r")
+	list.header:SetText(S.GREY .. "Loading|r")
 	if loading then return end
 	loading = true
 	C_Timer.After(0, function()
@@ -391,7 +416,9 @@ local function drawNext()
 end
 
 local function setView(i)
-	picked[view] = chosen
+	if lev:Depth() == 0 then picked[view] = chosen end
+	lev:Reset()
+	setCircle()
 	view = (i - 1) % #VIEWS + 1
 	chosen = picked[view]
 	drawNext()
@@ -407,17 +434,12 @@ local function build(p)
 	rows = S.List(content, hover, press)
 end
 
-local function childLine(node)
-	if node.depth == 0 and node.kids then return (open[node.key] and "- " or "+ ") .. node.name end
-	local prefix = ("  "):rep(node.depth)
-	return prefix .. (node.kids and ((open[node.key] and "- " or "+ ") .. node.name) or node.name)
-end
-
 draw = function()
 	if not page:IsVisible() then return end
 	paintViews()
-	local shown = flatten(VIEWS[view][3](), 0, {})
-	list.header:SetText(VIEWS[view][2])
+	local top = lev:Top()
+	local shown = top and top.kids() or VIEWS[view][3]()
+	list.header:SetText(lev:Head(VIEWS[view][2]))
 	local found
 	for _, node in ipairs(shown) do if node.key == chosen then found = node end end
 	found = found or shown[1]
@@ -426,9 +448,10 @@ draw = function()
 	for i, node in ipairs(shown) do
 		local b = rows:Row(i)
 		b.entry = node
-		b:SetLines(childLine(node), S.GREY .. (node.line or "") .. "|r")
+		b:SetLines(node.name, S.GREY .. (node.line or "") .. "|r")
 		b:SetChosen(node.key == chosen)
 		if node.key == chosen then chosenRow = b end
+		if node.label then rows:Label(i, node.label) end
 	end
 	content:SetHeight(math.max(1, -rows:Lay(#shown, 0, 2)))
 	drawChosen(found)
@@ -455,7 +478,7 @@ drawChosen = function(found)
 	if not found then
 		ledger:Text(0, -2, S.GREY .. "Nothing here yet.|r", "GameFontNormalLarge", detail:GetWidth())
 		setMap(nil)
-	elseif found.doc then
+	else
 		local doc = found.doc()
 		ledger:Draw(doc)
 		if doc.session then
@@ -474,10 +497,6 @@ drawChosen = function(found)
 				draw()
 			end)
 		end
-	else
-		ledger:Text(0, -2, found.name, "GameFontNormalLarge", detail:GetWidth()):SetTextColor(unpack(S.NAME_LIT))
-		ledger:Text(0, -30, S.GREY .. "Press to open or close this list.|r", "GameFontHighlightSmall", detail:GetWidth())
-		setMap(nil)
 	end
 end
 
@@ -508,6 +527,15 @@ WC.Companion.AddTab("Loot", function(p)
 		square = function() if mapWord and mapAct then mapAct() end end,
 		squareLabel = function() return mapWord end,
 		first = function() return chosenRow end,
+		-- the foot's words: cross into a set, circle back out of one
+		prompts = function()
+			if WC.Mouse() then return {} end
+			local out = {}
+			local node = chosenRow and chosenRow.entry
+			if node and node.kids then out[1] = { "PAD1", "Open" } end
+			if lev:Depth() > 0 then out[#out + 1] = { "PAD2", "Back" } end
+			return out
+		end,
 	}
 	p:HookScript("OnShow", function()
 		D.Changed()
