@@ -65,9 +65,11 @@ function T.Facts()
 		               -- the creature's own place, lo and hi 0)
 		rungs = {},    -- scope -> { [spell] = { min, max } }: the spell ranges its edges read (Harvest's rungs)
 		scopes = {},   -- scope -> { schema, trust, stretch, k (its path points so far), open = { [life] =
-		               -- run }, ring (its latest plate edges, for bursts), last (its last path point), pending }
-		paths = {},    -- map -> { [bucket] = { point, ... } }: where the player walked, { x, y, sk (scope and
-		               -- stretch), k, trust }; a stretch is one layer and instance between moves
+		               -- run }, ring (its latest plate edges, for bursts), last and lastI (its last path point: its map's paths and index), pending }
+		paths = {},    -- map -> { x, y, sk (scope and stretch), k, ok (trusted): where the player walked, one
+		               -- array a field (a table a point made the collector's work show in the replay's
+		               -- frames), by = { [bucket] = { index, ... } } }; a stretch is one layer and instance
+		               -- between moves
 		peace = {},    -- npc -> true: seen only as the player could not attack it, never killed
 		stats = { cut = 0, overruled = 0, lives = 0 }, -- absences applied, overruled by presence, lives cut
 	}
@@ -173,7 +175,7 @@ local function plate(sc, l, rec)
 				end
 			end
 		end
-		if sc.last then sc.last.trust = false end
+		if sc.last then sc.last.ok[sc.lastI] = false end
 		sc.pending = true
 	end
 	return true
@@ -333,15 +335,20 @@ function T.Add(f, rec, time, scope, reach)
 		local sc = scopeOf(f, scope)
 		sc.sk = sc.sk or scope .. "#" .. sc.stretch
 		sc.k = sc.k + 1
-		local pt = { x = rec.x, y = rec.y, sk = sc.sk, k = sc.k, trust = sc.trust and not rec.as and not sc.pending or false }
+		local P = f.paths[rec.map]
+		if not P then
+			P = { x = {}, y = {}, sk = {}, k = {}, ok = {}, by = {} }
+			f.paths[rec.map] = P
+		end
+		local i = #P.x + 1
+		P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
+		P.ok[i] = sc.trust and not rec.as and not sc.pending or false
 		sc.pending = false
-		sc.last = pt
-		local by = f.paths[rec.map] or {}
-		f.paths[rec.map] = by
+		sc.last, sc.lastI = P, i
 		local key = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
-		local list = by[key] or {}
-		by[key] = list
-		list[#list + 1] = pt
+		local list = P.by[key] or {}
+		P.by[key] = list
+		list[#list + 1] = i
 		return true
 	elseif kind == "vendor" or kind == "trainer" then
 		return sight(f, rec.npc, rec, 0, T.WINDOW)
@@ -386,16 +393,16 @@ end
 -- round the one place the player stood: the ring between the farthest least and the nearest most,
 -- none when they share no point). A bound in yards: a place in whole thousandths (as Harvest wrote
 -- every one before schema 14) was rounded up to half of one each way, which widens it by that much.
--- whether path point pt, in a stretch where life l was seen, read its plate missing where a plate
+-- whether the path's point k of stretch sk, where life l was seen, read its plate missing where a plate
 -- would have shown: between two of its runs whose first ended at a distance and whose second began
 -- outside a burst (it was there before and after, so then too), or before its first or after its
 -- last when the player could never attack it (peace: no one of the player's side ends its life, so
 -- it stood there all the stretch); never while its plate showed
-local function absent(l, pt, peace)
+local function absent(l, sk, k, peace)
 	local prev, nxt
-	for _, r in ipairs(l.runs[pt.sk]) do
-		if r.from < pt.k and (not r.to or pt.k <= r.to) then return false end
-		if r.to and r.to < pt.k then prev = r elseif r.from >= pt.k and not nxt then nxt = r end
+	for _, r in ipairs(l.runs[sk]) do
+		if r.from < k and (not r.to or k <= r.to) then return false end
+		if r.to and r.to < k then prev = r elseif r.from >= k and not nxt then nxt = r end
 	end
 	if prev and nxt then return prev.plain and not nxt.burst end
 	if nxt then return peace and not nxt.burst end
@@ -412,8 +419,8 @@ local function cut(f, l, s, m, pace)
 	s.cutDone = true
 	local p = s.p
 	if not (p and l and l.sk and l.runs) or l.window then return end
-	local by = f.paths[l.map]
-	if not by then return end
+	local P = f.paths[l.map]
+	if not P then return end
 	local G = HarvestChecklist.Grid
 	local shape = T.Shape(p, pace)
 	if not shape then return end
@@ -425,12 +432,14 @@ local function cut(f, l, s, m, pace)
 	local cuts, over = {}, 0
 	for i = math.floor((cx - rx) / PATH_BUCKET), math.floor((cx + rx) / PATH_BUCKET) do
 		for j = math.floor((cy - ry) / PATH_BUCKET), math.floor((cy + ry) / PATH_BUCKET) do
-			for _, pt in ipairs(by[i .. " " .. j] or {}) do
-				if pt.trust and l.sk[pt.sk] then
-					local x, y = pt.x / 1000 * m.w, pt.y / 1000 * m.h
-					local e = (pt.x % 1 == 0 and pt.y % 1 == 0) and rounded or 0
-					local c = { x = x, y = y, lo = T.ABSENT - e }
-					if (x - p.x) ^ 2 + (y - p.y) ^ 2 < (p.r + c.lo) ^ 2 and absent(l, pt, peace) then
+			for _, n in ipairs(P.by[i .. " " .. j] or {}) do
+				local sk = P.sk[n]
+				if P.ok[n] and l.sk[sk] then
+					local px, py = P.x[n], P.y[n]
+					local x, y = px / 1000 * m.w, py / 1000 * m.h
+					local lo = T.ABSENT - ((px % 1 == 0 and py % 1 == 0) and rounded or 0)
+					if (x - p.x) ^ 2 + (y - p.y) ^ 2 < (p.r + lo) ^ 2 and absent(l, sk, P.k[n], peace) then
+						local c = { x = x, y = y, lo = lo }
 						if G.Covers(shape, c) then over = over + 1 else cuts[#cuts + 1] = c end
 					end
 				end

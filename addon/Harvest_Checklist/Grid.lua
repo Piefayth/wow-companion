@@ -365,31 +365,31 @@ function G.Cut(s, cuts)
 		local row = s.rows[j]
 		if row then
 			local y0, y1 = j * S, (j + 1) * S
-			local mine = {}
-			for _, c in ipairs(cuts) do
-				if c.y - c.lo < y1 and c.y + c.lo > y0 then mine[#mine + 1] = c end
-			end
-			local out = {}
+			local out
 			for k = 1, #row, 2 do
 				for i = row[k], row[k + 1] do
 					local x0, x1 = i * S, (i + 1) * S
 					local gone = false
-					for _, c in ipairs(mine) do
-						local dx = math.max(math.abs(x0 - c.x), math.abs(x1 - c.x))
+					for q = 1, #cuts do
+						local c = cuts[q]
 						local dy = math.max(math.abs(y0 - c.y), math.abs(y1 - c.y))
-						if dx * dx + dy * dy < c.lo * c.lo then
-							gone = true
-							break
+						if dy < c.lo then
+							local dx = math.max(math.abs(x0 - c.x), math.abs(x1 - c.x))
+							if dx * dx + dy * dy < c.lo * c.lo then
+								gone = true
+								break
+							end
 						end
 					end
 					if not gone then
+						out = out or {}
 						local n = #out
 						if n > 0 and out[n] == i - 1 then out[n] = i else out[n + 1], out[n + 2] = i, i end
 						count = count + 1
 					end
 				end
 			end
-			if #out > 0 then
+			if out then
 				rows[j] = out
 				if not lo then lo = j end
 				hi = j
