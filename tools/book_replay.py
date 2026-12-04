@@ -270,6 +270,8 @@ for v = 1, #C.BookModes do
 	end
 	if k.key == "find" then
 		say("  find     (its words match: each entry's name searched for, below)")
+	elseif k.key == "zones" then
+		say("  zones    %4d zones (each entered for the reach of the lists above)", #rows())
 	else
 		say("  %-8s %4d here, %4d in all, %d out of the order their words say, %d unreachable", k.key, here, nwant, disorder, missing)
 	end
@@ -575,7 +577,7 @@ do
 	SimpleControllerKeyboard = nil
 	say("  typing a letter: the longest search and draw %.1f ms, at %s", worst, word)
 end
-say("  the tab's work in all %d frames (the harness's: every heading opened, every frame a tick): %d over 8 ms, the longest %.1f ms",
+say("  the tab's work in all %d frames (the harness's: every zone entered, every frame a tick): %d over 8 ms, the longest %.1f ms",
 	ticks, slow, longest)
 return out, bad
 """

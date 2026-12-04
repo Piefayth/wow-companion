@@ -1353,7 +1353,8 @@ do
 		if FX.typing or FX.query ~= "" then problem("find, mouse: Escape left %q", FX.query) end
 	end
 	MOUSE = false
-	-- the quick picks: each heading opened lists exactly what answers it
+	-- the quick picks: each a set cross enters, listing exactly what answers it under a head naming
+	-- it; circle comes back to the picks, the cursor on the one it left
 	frames(1)
 	for _, p in ipairs(FX.PICKS) do
 		local head
@@ -1372,26 +1373,30 @@ do
 			if p.key ~= "unkind" or n > 0 then problem("find: no %s pick", p.key) end
 		else
 			if head.entry.n ~= n then problem("find: the %s pick counts %d, %d answer it", p.key, head.entry.n, n) end
+			local key = head.entry.key
 			SELECT(head)
 			head.scripts.OnClick(head, "LeftButton")
 			frames(1)
+			if C.BookLevel() ~= 1 then problem("find: the %s pick entered no level", p.key) end
 			local got = 0
 			for _, f in ipairs(listedRows()) do
 				local r = f.entry
-				if r.pick0 == p.key then
+				if r.e then
 					got = got + 1
 					if not want[(r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object] then problem("find: %s under the %s pick", r.key, p.key) end
+				elseif r.box or r.pick then problem("find: the %s pick's list holds %s", p.key, r.key)
 				end
 			end
-			if got ~= n then problem("find: the %s pick opened on %d, %d answer it", p.key, got, n) end
+			if got ~= n then problem("find: the %s pick listed %d, %d answer it", p.key, got, n) end
 			if n > 0 then PICKED = (PICKED or 0) + 1 end
 			fits("find, pick " .. p.key)
-			for _, f in ipairs(FRAMES) do
-				local e = rawget(f, "entry")
-				if f.shown and type(e) == "table" and e.pick == p.key and inBook(f) then head = f end
+			if not page.pad.circle then problem("find: no circle back from the %s pick", p.key)
+			else
+				page.pad.circle()
+				frames(1)
+				if C.BookLevel() ~= 0 then problem("find: circle left the %s pick's level at %d", p.key, C.BookLevel()) end
+				if not (CURSOR and rawget(CURSOR, "entry") and CURSOR.entry.key == key) then problem("find: back from the %s pick, the cursor not on it", p.key) end
 			end
-			head.scripts.OnClick(head, "LeftButton")
-			frames(1)
 		end
 	end
 	-- the planted world (WEST set) has a banker: its pick held it

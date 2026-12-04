@@ -128,7 +128,8 @@ local L = { door = 2, filter = "all", todo = "all",
 		service = "Use a banker, flight master, innkeeper or mailbox and it appears here.",
 		creature = "Creatures you see appear here.", object = "Herbs, ore and containers you open appear here.",
 		todo = "Every thing seen here is read whole: nothing a visit would add.",
-		zones = "Each zone you see something in appears here." } }
+		zones = "Each zone you see something in appears here.",
+		find = "What you see, talk to or open appears here." } }
 for _, k in ipairs(B.KINDS) do L.filters[#L.filters + 1] = { key = k.key, name = k.name } end
 -- the records that say the player reached a thing: the aim at it lets go
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
@@ -138,7 +139,7 @@ local book = B.Facts()
 local changed = {}          -- entry key -> true: changed since the details were drawn
 local listDirty = true      -- a record of the list shown came since it was drawn
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
--- the list's levels (Style.Levels): the Zones door's zone entered
+-- the list's levels (Style.Levels): the Zones door's zone entered, Find's quick pick
 local lev = S.Levels()
 -- the list shown: "find", "todo", "zones" (the zones), or Nearby's filter ("all" or a kind's key),
 -- which a zone entered shows too
@@ -155,7 +156,7 @@ end
 -- Find: the search's index (Find.lua), kept in the background from login, and the door's state
 -- (its functions are below the row rules)
 local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = false, waitItem = {}, waitQuest = {}, unnamed = {},
-	query = "", hits = {}, n = 0, opened = {} }
+	query = "", hits = {}, n = 0 }
 
 -- Where entry e stands on map: T.Places' answer for a creature, its spots (B.ObjectSpots) for an
 -- object; nil when it has none there. A creature's is solved once, kept, and solved again when a
@@ -486,6 +487,10 @@ function L.name()
 end
 function L.none(lk, zone)
 	if lk == "zones" then return "Nothing seen yet." end
+	if lk == "find" then
+		local top = lev:Top()
+		return top and ("No %s seen yet."):format(top.head:lower()) or "Nothing matches."
+	end
 	if lk == "todo" then return ("Nothing to do in %s."):format(zone) end
 	if lk == "all" then return ("Nothing seen in %s yet."):format(zone) end
 	return ("No %s seen in %s yet."):format(L.name():lower(), zone)
@@ -825,8 +830,8 @@ end
 -- had not named yet every few seconds. The door shows one "Reading your journal" state until it is
 -- built. Its list: the box first (cross types: through Simple Controller: Keyboard with the
 -- controller, the keys with the mouse; without either, the quick picks alone, and the box says
--- why); with no words, the quick picks, each a heading that opens and closes on the things that
--- answer a need, nearest first (repair, mailbox, bank, flight master, innkeeper, auctioneer, stable
+-- why); with no words, the quick picks, each a set cross enters (its list the things that answer
+-- a need, nearest first; circle back) (repair, mailbox, bank, flight master, innkeeper, auctioneer, stable
 -- master, trainers by the kind the game gave: class and weapon, profession, pet, and those read
 -- before a kind was recorded); with words, every thing they match (Find.lua's exact rule), ranked
 -- (Find.lua's F.Before: best field, whole words, the exact text, then distance, then zone), each
@@ -1030,7 +1035,7 @@ end
 -- entry e's row in Find's list: a match's (hit) or a pick's (pick, its key); here: on the player's
 -- map, its place asked and where it stands from the player at px, py; elsewhere its zone
 function FX.row(e, map, px, py, hit, pick)
-	local r = { key = keyOf(e) .. (pick and (":" .. pick) or ""), e = e, name = nameOf(e), mark = #gapsOf(e) > 0, pick0 = pick }
+	local r = { key = keyOf(e) .. (pick and (":" .. pick) or ""), e = e, name = nameOf(e), mark = #gapsOf(e) > 0 }
 	if B.QuestsAt(e) then
 		local q = questCounts(e)
 		r.offered, r.ready = q.offered > 0, q.ready > 0
@@ -1052,78 +1057,101 @@ function FX.row(e, map, px, py, hit, pick)
 	r.best, r.whole, r.exact = hit and hit.best or 0, hit and hit.whole or 0, hit and hit.exact or false
 	return r
 end
--- the rows of entry e in Find's list as drawn (its match's, and each open pick's it answers)
-function FX.rowsFor(e)
-	local out = {}
-	local hit = FX.query ~= "" and FX.hits[keyOf(e)]
-	if hit then out[1] = FX.row(e, drawnMap, drawnX, drawnY, hit) end
-	if FX.query == "" then
-		for _, p in ipairs(FX.PICKS) do
-			if FX.opened[p.key] and FX.answers(e, p) then out[#out + 1] = FX.row(e, drawnMap, drawnX, drawnY, nil, p.key) end
-		end
+-- the quick pick of key k (FX.PICKS')
+function FX.pick(k)
+	for _, p in ipairs(FX.PICKS) do
+		if p.key == k then return p end
 	end
-	return out
 end
--- which picks are open, as one text (an order is taken anew when it changes)
-function FX.openPicks()
+-- the rows of entry e in Find's list as drawn: its match's, or its row among a pick's answers
+-- entered; with no words at the first level, the picks it answers (their rows count it)
+function FX.rowsFor(e)
+	local top = lev:Top()
+	if top and top.pick then
+		return FX.answers(e, FX.pick(top.pick)) and { FX.row(e, drawnMap, drawnX, drawnY, nil, top.pick) } or {}
+	end
+	if FX.query ~= "" then
+		local hit = FX.hits[keyOf(e)]
+		return hit and { FX.row(e, drawnMap, drawnX, drawnY, hit) } or {}
+	end
 	local out = {}
 	for _, p in ipairs(FX.PICKS) do
-		if FX.opened[p.key] then out[#out + 1] = p.key end
+		if FX.answers(e, p) then out[#out + 1] = { name = p.key } end
 	end
-	return table.concat(out, ",")
+	return out
 end
 
 -- Find's list: returns rows, the player's map, whether it waits (no rows: the journal being read,
 -- the index being built, or a fresh look's places being found), and whether an order was taken
--- anew for a fresh look
+-- anew for a fresh look. With no words, its first level is the box and the quick picks, each a set
+-- entered with cross (Style.Levels: the list its answers, nearest first, the head naming it,
+-- circle back; the player, 2026-12-04: no group is a row that opens in place); with words, the box
+-- and the matches.
 function FX.entries()
 	local map, px, py = player()
 	if not (C.Ready() and FX.built) then return {}, map, true, false end
+	local top = lev:Top()
+	local pick = top and top.pick
 	local box = { key = "find:box", box = true, name = FX.query ~= "" and ("Search: " .. FX.query) or "Search",
 		line = FX.canType() and (FX.query ~= "" and "cross to change the words" or "a name, a ware, a quest, a zone")
 			or "typing needs Simple Controller: Keyboard" }
-	-- the rows to rank: the matches', or each open pick's; each pick's heading counts its answers
-	local all, heads = {}, {}
-	local function take(r) all[#all + 1] = r end
-	if FX.query ~= "" then
-		for key, hit in pairs(FX.hits) do
-			local e = FX.entryOf(key)
-			if e then take(FX.row(e, map, px, py, hit)) end
-		end
-	else
-		for _, p in ipairs(FX.PICKS) do
-			local h = { key = "pick:" .. p.key, pick = p.key, rows = {}, map = map, here = 0, n = 0 }
-			local unknown = 0
-			for _, t in ipairs({ book.npcs, book.objects }) do
-				for _, e in pairs(t) do
+	if FX.query == "" and not pick then
+		-- the picks: each says how many answer it here and in all (a pick none answers says why)
+		local out = { box }
+		local heads = {}
+		for _, p in ipairs(FX.PICKS) do heads[p.key] = { key = "pick:" .. p.key, pick = p.key, name = p.name, map = map, list = {}, here = 0, n = 0, unknown = 0 } end
+		for _, t in ipairs({ book.npcs, book.objects }) do
+			for _, e in pairs(t) do
+				rowSaid[keyOf(e)] = sig(e, FX.rowsFor(e))
+				for _, p in ipairs(FX.PICKS) do
+					local h = heads[p.key]
 					if FX.answers(e, p) then
 						h.n = h.n + 1
-						if map and e.maps[map] then h.here = h.here + 1 end
-						if FX.opened[p.key] then take(FX.row(e, map, px, py, nil, p.key)) end
+						if map and e.maps[map] then
+							h.here = h.here + 1
+							h.list[#h.list + 1] = e
+						end
 					elseif p.key == "repair" and e.vendor and e.vendor.repair == nil then
-						unknown = unknown + 1
+						h.unknown = h.unknown + 1
 					end
 				end
 			end
-			-- what the heading says: how many here and in all; a pick none answers says why
+		end
+		for _, p in ipairs(FX.PICKS) do
+			local h = heads[p.key]
 			if h.n > 0 then
 				h.line = join({ ("%d here"):format(h.here), h.n > h.here and ("%d elsewhere"):format(h.n - h.here) or nil }, ", ")
-			elseif p.key == "repair" and unknown > 0 then
+			elseif p.key == "repair" and h.unknown > 0 then
 				h.line = "fills as shops are reopened"
 			else
 				h.line = "none seen yet"
 			end
 			-- the trainers read before a kind was recorded: a pick only while there are some
-			if p.key ~= "unkind" or h.n > 0 then
-				h.name = (FX.opened[p.key] and "- " or "+ ") .. p.name
-				heads[#heads + 1] = h
+			if p.key ~= "unkind" or h.n > 0 then out[#out + 1] = headed(h, h.line, h.list) end
+		end
+		local taken = fresh
+		fresh = false
+		return out, map, false, taken
+	end
+	-- the rows to rank: the matches', or the pick's answers
+	local all = {}
+	if pick then
+		local p = FX.pick(pick)
+		for _, t in ipairs({ book.npcs, book.objects }) do
+			for _, e in pairs(t) do
+				if FX.answers(e, p) then all[#all + 1] = FX.row(e, map, px, py, nil, pick) end
 			end
 		end
+	else
+		for key, hit in pairs(FX.hits) do
+			local e = FX.entryOf(key)
+			if e then all[#all + 1] = FX.row(e, map, px, py, hit) end
+		end
 	end
-	-- the order: taken anew for a fresh look, other words, picks opened or closed, another map,
-	-- and as Nearby's when the player moved with no thumb on the list; a fresh look waits for its
-	-- places, a query never (its rows still being placed rank after the placed, until the next order)
-	local new = fresh or not order or order.list ~= "find" or order.map ~= map or order.query ~= FX.query or order.picks ~= FX.openPicks()
+	-- the order: taken anew for a fresh look, other words, another pick, another map, and as
+	-- Nearby's when the player moved with no thumb on the list; a fresh look waits for its places, a
+	-- query never (its rows still being placed rank after the placed, until the next order)
+	local new = fresh or not order or order.list ~= "find" or order.map ~= map or order.query ~= FX.query or order.pick ~= pick
 	local moved = order and px and (px ~= order.x or py ~= order.y)
 	local retake = new or not held() or (moved and not inDetails)
 	local pending, old = false, false
@@ -1139,36 +1167,15 @@ function FX.entries()
 		local rank = {}
 		for i, r in ipairs(all) do rank[r.key] = i end
 		taken = new and fresh
-		order = { list = "find", map = map, rank = rank, x = px, y = py, query = FX.query, picks = FX.openPicks() }
+		order = { list = "find", map = map, rank = rank, x = px, y = py, query = FX.query, pick = pick }
 		fresh = false
 	end
 	table.sort(all, byRank(order.rank))
-	-- each entry's rows as FX.rowsFor makes them (its match's; each open pick's, in the picks' order),
-	-- what a record is compared with
-	local out, mine = { box }, {}
-	local function said(r)
-		local key = keyOf(r.e)
-		mine[key] = mine[key] or {}
-		table.insert(mine[key], r)
+	local out = pick and {} or { box }
+	for _, r in ipairs(all) do
+		out[#out + 1] = r
+		rowSaid[keyOf(r.e)] = sig(r.e, { r })
 	end
-	if FX.query ~= "" then
-		for _, r in ipairs(all) do
-			out[#out + 1] = r
-			said(r)
-		end
-	else
-		for _, h in ipairs(heads) do
-			out[#out + 1] = h
-			for _, r in ipairs(all) do
-				if r.pick0 == h.pick then
-					out[#out + 1] = r
-					said(r)
-					if r.map == map then h.rows[#h.rows + 1] = r end
-				end
-			end
-		end
-	end
-	for key, rs in pairs(mine) do rowSaid[key] = sig(rs[1].e, rs) end
 	return out, map, false, taken
 end
 
@@ -1464,7 +1471,9 @@ end
 local function headingItems(h)
 	if h.rows then return h.rows end
 	local out = {}
-	for _, e in ipairs(h.list or {}) do out[#out + 1] = { e = e, map = h.zone, placed = h.zone and placeOf(e, h.zone) or nil } end
+	-- a zone's things on it, a quick pick's answers on the player's map
+	local map = h.zone or (h.pick and h.map)
+	for _, e in ipairs(h.list or {}) do out[#out + 1] = { e = e, map = map, placed = map and placeOf(e, map) or nil } end
 	return out
 end
 -- the map for the rows drawn and the chosen one: the player's zone round them, else the chosen's
@@ -1764,14 +1773,16 @@ local function docOf(r)
 		if #out == 0 then out[1] = { name = S.GREY .. "Teaches nothing|r", count = "", worth = "" } end
 		if not e.trainer.whole then
 			-- what the read says: a filter off, lessons the game hid, or (a read before schema 5,
-			-- whose filter word counted the used filter too) not known
+			-- whose filter word counted the used filter too) not known; a list read with a filter on
+			-- is what its reader could learn then: whose it was, on a row of its own (the plate's right
+			-- holds only its prices: there it was cut)
 			local why = (e.trainer.filtered and "A filter hid some lessons") or (e.trainer.hid and "Some lessons were hidden")
 				or "Whether a filter hid some is not known"
+			local whose = (e.trainer.by == me() and "Read by you") or (e.trainer.by and e.trainer.by ~= "?" and "Read by an alt") or nil
+			if whose then table.insert(out, 1, { name = S.GREY .. whose .. "|r", count = "", worth = "" }) end
 			table.insert(out, 1, { name = S.GREY .. why .. "|r", count = "", worth = "" })
 		end
-		-- a list read with a filter on is what its reader could learn then: whose it was
-		local whose = (e.trainer.by == me() and "as read by you") or (e.trainer.by and e.trainer.by ~= "?" and "as read by an alt") or nil
-		section("Teaches", join({ priced(e.trainer), not e.trainer.whole and whose or nil }), out)
+		section("Teaches", priced(e.trainer), out)
 	end
 	do
 		local out, mine = {}, me()
@@ -2092,7 +2103,7 @@ draw = function()
 	if taken and not inDetails then chosen = nil end
 	local zone = map and zoneName(map) or "this place"
 	local lk, top = listKey(), lev:Top()
-	local head = lk == "find" and FX.header() or lk == "zones" and L.name()
+	local head = lk == "find" and lev:Head(FX.header()) or lk == "zones" and L.name()
 		or (top and top.none and ("%s, place not recorded"):format(L.name())) or ("%s in %s"):format(L.name(), zone)
 	list.header:SetText(waiting and S.GREY .. "Reading your journal|r" or head)
 	-- the lit row: the chosen, else the first (none when the list is empty: the details then say so)
@@ -2222,9 +2233,10 @@ local function hover(r, b)
 	b:SetChosen(true)
 	drawChosen(r)
 end
--- into a zone (the Zones door's row r): the list its things, its head the zone, circle back to it
+-- into a set (the Zones door's zone, Find's quick pick: row r): the list its things, its head
+-- naming it, circle back to it
 local function enter(r)
-	lev:Push({ zone = r.zone, none = r.none, head = r.name }, r.key)
+	lev:Push({ zone = r.zone, none = r.none, pick = r.pick, head = r.name }, r.key)
 	chosen, found, fresh = nil, nil, true
 	setInDetails(false)
 	draw()
@@ -2237,20 +2249,14 @@ popLevel = function(from)
 	draw()
 	if page:IsVisible() then WC.Window.AimPage() end
 end
--- a press: a zone is entered; with the controller, an entry's details take the cursor
+-- a press: a set is entered; with the controller, an entry's details take the cursor
 local function press(r, b)
 	if r.box then
 		-- the cursor is on it: it stays lit while the words change the rows under it
 		chosen = r.key
 		return FX.type(b)
 	end
-	if r.pick then
-		FX.opened[r.pick] = not FX.opened[r.pick] or nil
-		chosen = r.key
-		draw()
-		return
-	end
-	if r.zone or r.none then return enter(r) end
+	if r.zone or r.none or r.pick then return enter(r) end
 	if WC.Mouse() then return end
 	hover(r, b)
 	local first = detailRows and detailRows[detailStart]
@@ -2485,7 +2491,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			if r and r.box then return FX.canType() and { { "PAD1", "Type" } } or {} end
 			local out = {}
 			if r and (r.zone or r.none) then out[1] = { "PAD1", "Open" }
-			elseif r and r.pick then out[1] = { "PAD1", FX.opened[r.pick] and "Close" or "Open" }
+			elseif r and r.pick then out[1] = { "PAD1", "Open" }
 			-- "Details" only where the page drew a row for cross to go to (the critique's sixth round:
 			-- 99 of 111 creature rows offered it and cross did nothing)
 			elseif r and r.e and detailTotal > 0 then out[1] = { "PAD1", "Details" } end
