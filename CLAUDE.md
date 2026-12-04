@@ -568,7 +568,8 @@ the view's rim, never cut; answered things none),
     log, then turned in, newest first; the game's "!" and "?" only where they mean what the game means; turned in said
     once, with its day), services (a service row's page is its NPC's), Loot's drops, what an object gave, what the journal holds of a creature (levels, kills, where it is known,
     first and last seen); a map at the head's right that goes to the chosen thing (its place and the player, never enlarged past the
-    art; the other rows' spots dim, areas faint, the chosen lit with its area or roaming patches, the player's arrow);
+    art; the other rows' spots dim, areas faint, the chosen lit with its area or roaming patches, the player's arrow; from one
+    framing to the next on a map it eases, frame-rate independent, about a quarter second, no frame running at rest: the player, "jerks");
     whether a page has a map is laid by that page as it draws, one owner: on a narrow pane (the Small window's) and an
     empty list or a thing with no place on record no map, rows on two lines (`Style.Ledger`'s twoLine), on a low one a two-line head so two rows fit; square aims the
     one aim (`WC.Aim`) at its nearest place as its row says: its spots, else the nearest point of an area's edge

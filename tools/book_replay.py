@@ -100,10 +100,19 @@ local function frames(n, dt)
 			for _, f in ipairs(FRAMES) do
 				if f.scripts.OnUpdate then updaters[#updaters + 1] = f end
 			end
+			-- the map's ease sets its OnUpdate only while it moves
+			local ease = HarvestChecklist.BookEase and HarvestChecklist.BookEase.frame
+			if ease and not ease.scripts.OnUpdate then updaters[#updaters + 1] = ease end
 		end
 		for _, f in ipairs(updaters) do
 			local u = f.scripts.OnUpdate
-			if u then u(f, dt or 0.6) end
+			if u and f == (HarvestChecklist.BookEase and HarvestChecklist.BookEase.frame) then
+				-- the map's ease, timed apart (its frames are the page's too)
+				local t = CLOCK()
+				u(f, dt or 0.6)
+				local ms = (CLOCK() - t) * 1000
+				EASES, EASE_MS = (EASES or 0) + 1, math.max(EASE_MS or 0, ms)
+			elseif u then u(f, dt or 0.6) end
 		end
 		local due = TIMERS
 		TIMERS = {}
@@ -348,6 +357,8 @@ end
 say("  after a 9 yd walk: %d rows here saying another distance than the player's place gives", stale)
 if stale > 0 then wrong("%s: %d rows' distances stale after a 9 yd walk", TAG, stale) end
 say("  the tab's work at a player's pace (%d frames walking): %d over 8 ms, the longest %.1f ms", ticks - t0, slow, longest)
+say("  the map's ease: %d frames of it in all, the longest %.2f ms", EASES or 0, EASE_MS or 0)
+if (EASE_MS or 0) > 8 then wrong("%s: a frame of the map's ease took %.1f ms", TAG, EASE_MS) end
 slow, longest = s0 + slow, math.max(l0, longest)
 PX = x1
 frames(40, 1 / 60)
@@ -454,6 +465,11 @@ for _, f in ipairs(rows()) do
 	if r.e and r.placed and #r.placed.spots > 0 and spans < 60 then
 		SELECT(f)
 		frames(1, 1 / 60)
+		-- the map eases to it: measured once at rest
+		for _ = 1, 120 do
+			if not C.BookEase.frame.scripts.OnUpdate then break end
+			frames(1, 1 / 60)
+		end
 		local canvas = canvasNow()
 		if mini.shown and canvas and canvas.w > 0 then
 			local span = mini.w * m0.w / canvas.w

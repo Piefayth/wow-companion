@@ -56,8 +56,10 @@
 -- past the art's own pixels), the other rows' spots dim pins and those known only to an area faint
 -- discs where they fall, the chosen one lit with where it may stand (an area apart from its spots
 -- a gold disc, where it roams in blue), and the player's arrow; a thing of another zone shows that
--- zone whole. Whether a page has a map is laid by the page as it draws (lay), none on a narrow
--- pane, an empty list or a thing with no place on record.
+-- zone whole; from one framing to the next on the same map it eases (E, below: about a quarter of
+-- a second, nothing running at rest), the arrow drawn each frame where the player stands. Whether
+-- a page has a map is laid by the page as it draws (lay), none on a narrow pane, an empty list or a
+-- thing with no place on record.
 -- A zone's page is its overview: its map at the head's right, every thing there a pin, and the
 -- names of what it holds. A quick pick's page is its answers on the player's map.
 -- Square (the page's button) aims the one aim (WC.Aim, shared with Explore and Loot) at the chosen
@@ -1383,9 +1385,22 @@ local function drawArrow()
 end
 
 local framed -- { map, box, VW, VH } as last laid (one state with shownOn: cleared together)
+-- The framing eases (the player, 2026-12-04: the map "jerks / steps discretely"): cur, the framing
+-- shown, approaches target, the one laid last, each frame by 1 - e^(-dt / EASE) of the way (frame
+-- rate independent; 0.5 px is reached in about 0.25 s), the centre in yards and the scale in its
+-- logarithm, so each approaches its own target without overshoot; a new target mid-move
+-- continues from where cur is. Another map, or another size, is shown at once. Only while it
+-- moves does a frame run (the ease's frame's OnUpdate, removed at rest); the art, the marks and the
+-- arrow are placed at cur each frame of it. A framing: { map, m, layer, VW, VH, cx, cy, px } (px: the
+-- view's units a yard).
+-- E: EASE, cur, target, frame (the ease's), marks (those drawMap laid, in yards: { x, y, r?,
+-- colour? (a disc), atlas?, lit? (a pin) }), apply, step
+local E = { EASE = 0.04, frame = CreateFrame("Frame"), marks = {} }
 local function noMap()
 	mini:Hide()
-	shownOn, framed = nil, nil
+	shownOn, framed, E.cur, E.target, E.scale = nil, nil, nil, nil, nil
+	E.frame:SetScript("OnUpdate", nil)
+	E.marks = {}
 	hideFrom(discs, 0)
 	hideFrom(pins, 0)
 	hideFrom(pins.halos, 0)
@@ -1405,7 +1420,49 @@ local function lay(box)
 	mini:SetSize(math.max(1, box.w), math.max(1, box.h))
 end
 
--- the view of map that holds box (yards: x0, y0, x1, y1, or nil for the whole map), laid once
+-- the canvas, the art and shownOn at framing s; true when its scale changed (the marks, laid on
+-- the canvas at its scale, are then placed again; a move alone carries them with it)
+function E.apply(s)
+	local m, layer, VW, VH = s.m, s.layer, s.VW, s.VH
+	local scale = s.px * m.w / layer.layerWidth
+	local CW, CH = layer.layerWidth * scale, layer.layerHeight * scale
+	local rescaled = scale ~= E.scale
+	if rescaled then
+		E.scale = scale
+		canvas:SetSize(CW, CH)
+		art:Layout(scale)
+	end
+	local ox, oy = VW / 2 - s.cx / m.w * CW, VH / 2 - s.cy / m.h * CH
+	ox = CW <= VW and (VW - CW) / 2 or math.max(VW - CW, math.min(0, ox))
+	oy = CH <= VH and (VH - CH) / 2 or math.max(VH - CH, math.min(0, oy))
+	canvas:ClearAllPoints()
+	canvas:SetPoint("TOPLEFT", view, "TOPLEFT", ox, -oy)
+	art:Cull(-ox / CW, -oy / CH, (VW - ox) / CW, (VH - oy) / CH)
+	shownOn = { map = s.map, m = m, CW = CW, CH = CH }
+	return rescaled
+end
+local placeMarks
+-- one frame of the ease: cur a step toward target, the map drawn at it; at rest the frame stops
+function E.step(_, dt)
+	if not (E.cur and E.target) then return E.frame:SetScript("OnUpdate", nil) end
+	local k = 1 - math.exp(-math.max(dt, 0) / E.EASE)
+	E.cur.cx = E.cur.cx + (E.target.cx - E.cur.cx) * k
+	E.cur.cy = E.cur.cy + (E.target.cy - E.cur.cy) * k
+	E.cur.px = E.cur.px * (E.target.px / E.cur.px) ^ k
+	if math.abs(E.target.cx - E.cur.cx) * E.cur.px < 0.5 and math.abs(E.target.cy - E.cur.cy) * E.cur.px < 0.5
+		and math.abs(E.target.px / E.cur.px - 1) * math.max(E.cur.VW, E.cur.VH) < 0.5 then
+		E.cur.cx, E.cur.cy, E.cur.px = E.target.cx, E.target.cy, E.target.px
+		E.frame:SetScript("OnUpdate", nil)
+	end
+	if E.apply(E.cur) then
+		placeMarks()
+		drawArrow()
+	end
+end
+C.BookEase = { frame = E.frame, framing = function() return E.cur, E.target end } -- the window test steps it
+
+-- the view of map that holds box (yards: x0, y0, x1, y1, or nil for the whole map), laid once:
+-- eased to from the framing shown on the same map and size, else shown at once
 local function frame(map, box)
 	local m = C.Map(map)
 	local VW, VH = mini:GetWidth(), mini:GetHeight()
@@ -1417,6 +1474,8 @@ local function frame(map, box)
 	end
 	local layer = (not f or f.map ~= map) and art:Draw(map) or art.layer
 	if not layer then return nil end
+	-- art drawn anew is laid at no scale yet
+	if not f or f.map ~= map then E.scale = nil end
 	local cx, cy, span
 	-- never enlarged past the art's own pixels: at least the span the view shows at one art pixel a pixel
 	local least = VW * m.w / layer.layerWidth
@@ -1427,20 +1486,53 @@ local function frame(map, box)
 		cx, cy, span = m.w / 2, m.h / 2, m.w
 	end
 	local whole = math.min(VW / m.w, VH / m.h)
-	local px = math.max(whole, VW / span)
-	local scale = px * m.w / layer.layerWidth
-	local CW, CH = layer.layerWidth * scale, layer.layerHeight * scale
-	canvas:SetSize(CW, CH)
-	art:Layout(scale)
-	local ox, oy = VW / 2 - cx / m.w * CW, VH / 2 - cy / m.h * CH
-	ox = CW <= VW and (VW - CW) / 2 or math.max(VW - CW, math.min(0, ox))
-	oy = CH <= VH and (VH - CH) / 2 or math.max(VH - CH, math.min(0, oy))
-	canvas:ClearAllPoints()
-	canvas:SetPoint("TOPLEFT", view, "TOPLEFT", ox, -oy)
-	art:Cull(-ox / CW, -oy / CH, (VW - ox) / CW, (VH - oy) / CH)
+	E.target = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = math.max(whole, VW / span) }
 	framed = { map = map, box = box, VW = VW, VH = VH }
-	shownOn = { map = map, m = m, CW = CW, CH = CH }
+	if E.cur and E.cur.map == map and E.cur.VW == VW and E.cur.VH == VH and E.cur.layer == layer then
+		-- a change of scale under a pixel at the view's edge is taken at once: only the centre eases
+		-- (a walk changes the box a little at every draw; each step of scale lays every mark again)
+		if math.abs(E.target.px / E.cur.px - 1) * math.max(VW, VH) < 1 then E.cur.px = E.target.px end
+		E.frame:SetScript("OnUpdate", E.step)
+	else
+		E.cur = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = E.target.px }
+		E.frame:SetScript("OnUpdate", nil)
+	end
+	E.apply(E.cur)
 	return shownOn
+end
+
+-- the marks drawMap laid, at the framing shown
+placeMarks = function()
+	local f = shownOn
+	if not f then return end
+	local m = f.m
+	local nd, np = 0, 0
+	for _, k in ipairs(E.marks) do
+		local x, y = k.x / m.w * f.CW, k.y / m.h * f.CH
+		if k.colour then
+			nd = nd + 1
+			local t = texture(discs, nd, "BORDER")
+			t:SetTexture(DISC)
+			t:SetVertexColor(unpack(k.colour))
+			local r = math.max(k.r / m.w * f.CW, 2)
+			t:SetSize(2 * r, 2 * r)
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+		else
+			np = np + 1
+			local t = texture(pins, np, k.lit and "OVERLAY" or "ARTWORK")
+			if WC.HasAtlas(k.atlas) then t:SetAtlas(k.atlas) else t:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
+			local size = k.lit and PIN or DIM_PIN
+			t:SetSize(size, size)
+			t:SetAlpha(k.lit and 1 or C.MapArt.LOOK.dimAlpha)
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+			C.MapArt.Halo(pins.halos, np, marks, x, y, size)
+		end
+	end
+	hideFrom(discs, nd)
+	hideFrom(pins, np)
+	hideFrom(pins.halos, np)
 end
 
 -- the box of the player and the whole places of items on map (their spots and areas), whole
@@ -1491,31 +1583,11 @@ local function drawMap(found)
 	local f = map and frame(map, box)
 	if not f then return noMap() end
 	mini:Show()
-	local m = f.m
-	local function at(x, y) return x / m.w * f.CW, y / m.h * f.CH end
-	local nd, np = 0, 0
-	local function disc(p, colour)
-		nd = nd + 1
-		local t = texture(discs, nd, "BORDER")
-		t:SetTexture(DISC)
-		t:SetVertexColor(unpack(colour))
-		local x, y = at(p.x, p.y)
-		local r = math.max(p.r / m.w * f.CW, 2)
-		t:SetSize(2 * r, 2 * r)
-		t:ClearAllPoints()
-		t:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
-	end
-	local function pin(x, y, atlas, lit)
-		np = np + 1
-		local t = texture(pins, np, lit and "OVERLAY" or "ARTWORK")
-		if WC.HasAtlas(atlas) then t:SetAtlas(atlas) else t:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
-		local size = lit and PIN or DIM_PIN
-		t:SetSize(size, size)
-		t:SetAlpha(lit and 1 or C.MapArt.LOOK.dimAlpha)
-		t:ClearAllPoints()
-		t:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
-		C.MapArt.Halo(pins.halos, np, marks, x, y, size)
-	end
+	-- the marks in yards, placed at the framing shown (placeMarks, again each frame of an ease)
+	E.marks = {}
+	local function at(x, y) return x, y end
+	local function disc(p, colour) E.marks[#E.marks + 1] = { x = p.x, y = p.y, r = p.r, colour = colour } end
+	local function pin(x, y, atlas, lit) E.marks[#E.marks + 1] = { x = x, y = y, atlas = atlas, lit = lit } end
 	local function atlasOf(r) return (r.e.gather and NODES[r.e.gather]) or ATLAS[B.KindOf(r.e) or "creature"] end
 	-- the list's things on this map, dim, the chosen one apart
 	for _, r in ipairs(items) do
@@ -1543,9 +1615,7 @@ local function drawMap(found)
 			pin(x, y, atlasOf(found), true)
 		end
 	end
-	hideFrom(discs, nd)
-	hideFrom(pins, np)
-	hideFrom(pins.halos, np)
+	placeMarks()
 	mapNote:SetText(showZone and S.GREY .. zoneName(showZone) .. "|r" or found and found.e and not placed and found.map == map and S.GREY .. "Its spot is not known yet|r"
 		or heading and S.GREY .. zoneName(map) .. "|r" or "")
 	drawArrow()

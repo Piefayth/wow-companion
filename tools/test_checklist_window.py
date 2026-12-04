@@ -1100,6 +1100,53 @@ for i = 1, #C.BookModes do
 end
 if pressed == 0 then problem("no row pressed") end
 if entered == 0 then problem("no zone entered") end
+-- The head's map eases from one framing to the next (the player, 2026-12-04: it "jerks / steps
+-- discretely"): from one thing to another of this map, at 60 frames a second, the centre and scale
+-- each approach their target without passing it, the ease done within a second and its frame then
+-- running nothing (no work at rest)
+local E = C.BookEase
+for i = 1, #C.BookModes do
+	if C.BookModes[i].door == 2 and C.BookModes[i].filter == "all" then C.BookMode(i) end
+end
+frames(2)
+settle("an ease")
+local a, b
+for _, f in ipairs(rows()) do
+	local r = f.entry
+	if r.e and r.map == MAP and r.placed and #r.placed.spots > 0 then
+		if not a then a = f
+		elseif not b and math.abs(r.placed.spots[1].x - a.entry.placed.spots[1].x) > 20 then b = f end
+	end
+end
+if a and b then
+	SELECT(a)
+	frames(1)
+	SELECT(b)
+	local cur, target = E.framing()
+	if not (cur and target) then problem("an ease: no framing")
+	else
+		local function gaps() return target.cx - cur.cx, target.cy - cur.cy, math.log(target.px / cur.px) end
+		local gx, gy, gp = gaps()
+		local steps = 0
+		while E.frame.scripts.OnUpdate and steps < 600 do
+			E.frame.scripts.OnUpdate(E.frame, 1 / 60)
+			steps = steps + 1
+			local nx, ny, np = gaps()
+			for _, pair in ipairs({ { gx, nx, "centre x" }, { gy, ny, "centre y" }, { gp, np, "scale" } }) do
+				if math.abs(pair[2]) > math.abs(pair[1]) + 1e-9 or pair[1] * pair[2] < -1e-12 then
+					problem("an ease: the %s went from %.4f to %.4f off its target", pair[3], pair[1], pair[2])
+				end
+			end
+			gx, gy, gp = nx, ny, np
+		end
+		if E.frame.scripts.OnUpdate then problem("an ease still running after %d frames", steps)
+		elseif steps == 0 then problem("an ease: a new framing was shown at once")
+		elseif steps > 60 then problem("an ease took %d frames, over a second", steps) end
+		EASED = steps
+	end
+end
+-- the planted world (WEST set) has things at several spots: one ease was watched
+if WEST and not EASED then problem("an ease: no two things of the map with spots apart to ease between") end
 -- A creature never seen before, recorded while the cursor is on the list: the cursor stays on the
 -- row it lit (rows moving under it, the pointer follows its entry)
 MOUSE = false
