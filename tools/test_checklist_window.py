@@ -146,7 +146,11 @@ C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
 date = os.date
 NOW = 0
 GetServerTime = function() return NOW end
-debugprofilestop = function() return 0 end
+-- the clock moves 1.5 ms a reading: a job of a few milliseconds a frame (the Compendium's places)
+-- runs over several frames as in the game, never all in the frame that draws (the critique's
+-- third round: a stand-in that solved every place at once hid a queue that stalled the list)
+CLOCK = 0
+debugprofilestop = function() CLOCK = CLOCK + 1.5 return CLOCK end
 InCombatLockdown = function() return false end
 GetPhysicalScreenSize = function() return 1920, 1080 end
 GetCursorPosition = function() return 0, 0 end
@@ -215,7 +219,13 @@ function WC.Window.Views(p, names, pick)
 	function views:Paint(i, dim) self.lit, self.dim = i, dim end
 	return views
 end
-WC.Window.AimPage = function() end
+-- WindowKeys' AimPage: the cursor on the shown page's first (pad.first), else on the window's tab
+TABBUTTON = { scripts = {}, shown = true }
+WC.Window.AimPage = function()
+	local p = BOOKPAGE and BOOKPAGE.shown and BOOKPAGE or nil
+	if not (p and p.pad) then return end
+	SELECT(p.pad.first and p.pad.first() or TABBUTTON)
+end
 ITEM_QUALITY_COLORS = {}
 C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id) or nil end, RequestLoadItemDataByID = function() end,
 	GetItemQualityByID = function() return 1 end, GetItemIconByID = function() return 1 end,
@@ -689,7 +699,7 @@ return kinds, subs, prompts
 # the mouse. The list holds what was seen on the player's map, in the order of its distances, then
 # every other zone's heading; every entry is chosen; its details hold its sections (a vendor's
 # wares under "Sells"), each row a stop the cursor walks down to the last (the ledger moving a row
-# as it reaches the edge) and cross on a row takes the cursor back to the entry; the map shows the
+# as it reaches the edge) and circle (or the d-pad's left) takes the cursor back to the entry; the map shows the
 # list's things dim and the chosen one's spots lit; and no text of the page is wider than its box.
 BOOK = r"""
 local C = HarvestChecklist
@@ -728,7 +738,7 @@ local function rows()
 	local out = {}
 	for _, f in ipairs(FRAMES) do
 		local e = rawget(f, "entry")
-		if f.shown and type(e) == "table" and (e.e or e.zone) and inBook(f) then out[#out + 1] = f end
+		if f.shown and type(e) == "table" and (e.e or e.zone or e.section) and inBook(f) then out[#out + 1] = f end
 	end
 	return out
 end
@@ -764,17 +774,50 @@ local function fits(where)
 end
 local m = C.Map(MAP)
 local backs = 0
+-- the lit pins entry r wants: its spots (and a roaming one's patch), on the player's map (a narrow
+-- pane's head has no map)
+local function want(r)
+	if not (r.map == MAP and detail.w >= 400) then return 0 end
+	if r.e.npc then
+		local placed = C.QuestionRules.Places(C.Facts(), MAP, m, r.e.npc, nil)
+		return #placed.spots + (placed.patches and 1 or 0)
+	end
+	return #(r.e.points[MAP] or {})
+end
+-- frames until the solver has found the places it was given (bounded: a stalled queue fails)
+local function settle(where)
+	for _ = 1, 400 do
+		if not C.BookFinding() then return end
+		frames(1)
+	end
+	problem("%s: the list was still finding where things stand after 400 frames", where)
+end
 local function check(where)
+	settle(where)
 	local rs = rows()
+	-- every thing of the view seen on the player's map is listed (a view that held some and listed
+	-- none never noticed, the critique's third round)
+	local seenHere = 0
+	for _, e in ipairs(C.Book.List(C.BookFacts(), C.Book.KINDS[C.BookView()].key)) do
+		if e.maps[MAP] then seenHere = seenHere + 1 end
+	end
+	local listed = 0
+	for _, f in ipairs(rs) do if f.entry.e and not f.entry.name:find("^  ") then listed = listed + 1 end end
+	if seenHere > 0 and listed == 0 then problem("%s: %d things seen here and none listed", where, seenHere) end
+	-- a fresh look lights the first thing, never a heading
+	for _, f in ipairs(rs) do
+		if rawget(f, "chosen") and not f.entry.e and listed > 0 and not MOUSE then
+			problem("%s: the heading %s lit while things are listed", where, f.entry.key)
+		end
+	end
 	local last, headed
 	for _, f in ipairs(rs) do
 		local r = f.entry
 		if r.zone then headed = true
+		elseif r.section then last = nil
 		else
 			if not saw[r.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, r.key) end
 			if not headed then
-				-- Creatures' sections: each in the order of its own distances
-				if last and last.group ~= r.group then last = nil end
 				if not r.e.maps[MAP] then problem("%s: %s listed here, never seen on the player's map", where, r.key) end
 				if last and last.dist == nil and r.dist ~= nil then problem("%s: %s placed after one not placed", where, r.key) end
 				if last and last.dist and r.dist and r.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it", where, r.key) end
@@ -788,24 +831,15 @@ local function check(where)
 		if r.e then
 			if MOUSE then f.scripts.OnClick(f, "LeftButton") else SELECT(f) end
 			fits(where .. ", " .. r.key)
-			-- its lit pins: its spots (and a roaming one's patch), on the player's map
-			-- (a narrow pane's head has no map)
-			local want = 0
-			if r.map == MAP and detail.w >= 400 then
-				if r.e.npc then
-					local placed = C.QuestionRules.Places(C.Facts(), MAP, m, r.e.npc, nil)
-					want = #placed.spots + (placed.patches and 1 or 0)
-				else
-					want = #(r.e.points[MAP] or {})
-				end
-			end
 			local lit = pins()
-			if lit ~= want then problem("%s: %s chosen, %d lit pins on its map, it stands at %d", where, r.key, lit, want) end
-			-- a vendor's wares are on its page
-			if r.e.vendor and #r.e.vendor.rows > 0 then
+			if lit ~= want(r) then problem("%s: %s chosen, %d lit pins on its map, it stands at %d", where, r.key, lit, want(r)) end
+			-- the page leads with the view's own section: a vendor's wares under Vendors, a trainer's
+			-- lessons under Trainers (the critique's third round: a giver's quests 30 rows down)
+			local lead = ({ vendor = r.e.vendor and "Sells", trainer = r.e.trainer and "Teaches" })[C.Book.KINDS[C.BookView()].key]
+			if lead then
 				local said
-				for _, g in ipairs(FRAMES) do if g.shown and g.text == "Sells" and inBook(g) then said = true end end
-				if not said then problem("%s: %s's wares not shown", where, r.key) end
+				for _, g in ipairs(FRAMES) do if g.shown and g.text == lead and inBook(g) then said = true end end
+				if not said then problem("%s: %s's %s not shown", where, r.key, lead) end
 			end
 			if not MOUSE then
 				-- cross: the cursor into the details, walked down to the last row, then cross back
@@ -850,8 +884,29 @@ local function check(where)
 			end
 		end
 	end
-	local _, dim = pins()
-	if #rs > 0 and dim < 0 then problem("%s: dim pins %d", where, dim) end
+	-- over a heading and back (the critique's third round: the map went dark): the heading's page is
+	-- its overview, and the entry's map comes back whole
+	if not MOUSE then
+		local entry, heading
+		for _, f in ipairs(rs) do
+			if f.entry.e and not entry then entry = f end
+			if not f.entry.e and not heading then heading = f end
+		end
+		if entry and heading then
+			SELECT(entry)
+			SELECT(heading)
+			local shown
+			for _, g in ipairs(FRAMES) do
+				if g.shown and type(g.text) == "string" and g.text == heading.entry.name:gsub("^[-+] ", "") and inBook(g) then shown = true end
+			end
+			if not shown then problem("%s: the heading %s's page does not name it", where, heading.entry.key) end
+			SELECT(entry)
+			local lit = pins()
+			if lit ~= want(entry.entry) then
+				problem("%s: over the heading %s and back to %s, %d lit pins, it stands at %d", where, heading.entry.key, entry.entry.key, lit, want(entry.entry))
+			end
+		end
+	end
 	return #rs
 end
 -- the window, which has the controller's focus (the stand-in's IsFocused): a thumb is on the list
@@ -871,8 +926,57 @@ for _, pass in ipairs({ { false, 470, 398 }, { false, 270, 218 }, { false, 690, 
 		if n > 0 then views[C.Book.KINDS[i].key] = true end
 		page.pad.step(1)
 		frames(1)
+		-- stepping into a view never leaves the cursor on a hidden row (an empty view's first button
+		-- still held the last view's entry)
+		if not MOUSE and CURSOR and inBook(CURSOR) and not CURSOR.shown then
+			problem("%s: the next view put the cursor on a hidden row", where)
+		end
 	end
 end
+-- A creature never seen before, recorded while the cursor is on the list: the cursor stays on the
+-- row it lit (rows moving under it, the pointer follows its entry)
+MOUSE = false
+detail.w, detail.h = 470, 398
+for i = 1, #C.Book.KINDS do
+	if C.Book.KINDS[C.BookView()].key == "creature" then break end
+	page.pad.step(1)
+	frames(1)
+end
+settle("a new creature")
+local function litRow()
+	for _, f in ipairs(rows()) do if rawget(f, "chosen") then return f end end
+end
+local lit = litRow()
+if lit and lit.entry.e then
+	SELECT(lit)
+	local key = lit.entry.key
+	HARVEST_ON({ kind = "unit", via = "plate", npc = 990, level = 3, class = "normal", reaction = 2, map = MAP, x = 1, y = 1 })
+	frames(3)
+	settle("a new creature")
+	frames(2)
+	local now = litRow()
+	if not (now and now.entry.key == key) then problem("a new creature moved the lit row off %s", key)
+	elseif CURSOR ~= now then problem("a new creature left the cursor off %s's row", key) end
+end
+-- Records churning (every listed creature's, each frame): a place is solved again only for a row of
+-- the view shown, at most once a draw
+local rs = rows()
+local creatures = 0
+for _, f in ipairs(rs) do if f.entry.e and f.entry.e.npc then creatures = creatures + 1 end end
+local before = C.BookSolves
+for _ = 1, 10 do
+	for _, f in ipairs(rows()) do
+		local e = f.entry.e
+		if e and e.npc then
+			for _ = 1, 5 do HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
+		end
+	end
+	frames(1)
+end
+settle("churn")
+local solves = C.BookSolves - before
+CHURN = ("%d solves for %d creatures over 10 frames of 5 records each"):format(solves, creatures)
+if solves > creatures * 11 then problem("churn: %s", CHURN) end
 -- A live record of every creature listed while the cursor is in an entry's details (the critique's
 -- second round: one record blanked the list, said nothing was seen and threw the cursor back to row
 -- 1): the rows, the lit row and the cursor stay as they were, and circle still goes back.
@@ -1046,8 +1150,6 @@ def world(seed, plant=False):
         lua.execute(text)
     kinds, subs, prompts = lua.execute(DRAW)
     problems = list(g.PINPROBLEMS.values())
-    book_problems, book_views = lua.execute(BOOK)
-    problems.extend("compendium: " + p for p in book_problems.values())
     if plant:
         # what drops is asked of a creature the player could attack, and where a sighted one stands
         things = {}
@@ -1090,6 +1192,9 @@ def world(seed, plant=False):
                 problems.append("cell %d, east of the neighbour's edge, is the neighbour's" % cell)
         if not any(k == "elsewhere" for k in lua.eval("HarvestChecklist.Off(MAP)").values()):
             problems.append("no cell is the neighbour's")
+    # the Compendium last: its test feeds live records, which change what Explore's things are
+    book_problems, book_views = lua.execute(BOOK)
+    problems.extend("compendium: " + p for p in book_problems.values())
     return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
             int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED), set(book_views.keys()))
 

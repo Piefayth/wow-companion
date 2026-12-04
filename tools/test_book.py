@@ -24,13 +24,17 @@ generator, with edges, object sightings and the game's other interaction windows
   5. B.Distance is the distance from the nearest spot's, area's or patch's edge (0 inside one),
      nil with no place
   6. B.Gaps names exactly the open gaps: wares unread while a merchant window opened, lessons
-     unread while a trainer window did; never its place (its row says how well it is known) nor
-     its drops (a count of kills, no visit)
+     read with a filter on or a lesson hidden, a giver none of whose quest lists was read; never
+     its place (its row says how well it is known) nor its drops (a count of kills, no visit).
+     B.Has says whether a list holds any entry, B.Standing the game's three reactions
+  0. the generators make only records Harvest writes: Model.lua's fields and rows, and no dialog
+     of a window Units.lua leaves to its own reader (a trainer's)
   7. B.Place says what a place is (a spot, else roaming, else an area, else none) and the yards
      to the nearest one's edges
 """
 import math
 import os
+import re
 import random
 import sys
 
@@ -43,7 +47,11 @@ import test_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
 MAPS = [1411, 1454]
-WHAT = ["merchant", "gossip", "quest", "trainer", "banker", "taxiNode", "binder", "text", "mailInfo"]
+# the dialog lines Harvest writes (Units.lua): gossip, merchant, quest, text, and the game's other
+# interaction windows by name, never those its own events read (OWN there: a trainer window is
+# Trainers.lua's list, no dialog line); main() holds this to Units.lua's OWN
+WHAT = ["merchant", "gossip", "quest", "banker", "taxiNode", "binder", "text", "mailInfo"]
+UNITS = os.path.join(HERE, "..", "addon", "Harvest", "Units.lua")
 GATHER = {"herb": 182, "mine": 186}
 
 
@@ -68,7 +76,7 @@ def record(rnd, npcs, objs):
                 "class": rnd.choice(["normal", "elite", "rare"]), "reaction": rnd.randint(1, 8), "them": rnd.randint(1, 8),
                 "map": mp, "x": round(x, 3), "y": round(y, 3), "attack": rnd.random() < 0.4}
     rec = tc.record(rnd, mp, npc, obj)
-    if rec["kind"] in ("vendor", "trainer") and rnd.random() < 0.15:
+    if rec["kind"] in ("vendor", "trainer", "offer") and rnd.random() < 0.15:
         rec["rows"] = None  # a list whose rows went unread: Model.lua writes "-"
     return rec
 
@@ -105,7 +113,7 @@ def model(recs):
             return
         if was and t < was["time"] and (was["whole"] or not whole):
             return
-        e[kind] = {"n": len(r.get("rows") or []), "whole": whole, "time": t, "reaction": r.get("reaction")}
+        e[kind] = {"n": len(r.get("rows") or []), "whole": whole, "time": t, "reaction": r.get("reaction"), "by": CHAR}
 
     for r, t in recs:
         k = r["kind"]
@@ -141,6 +149,8 @@ def model(recs):
         elif k == "offer" and r["src"] in ("npc", "object"):
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
+            if r.get("rows") is not None:
+                e["read"] = True
             for row in r.get("rows") or []:
                 e["offers"].setdefault(row["quest"], {})[CHAR] = row.get("state") or "offer"
         elif k == "handin" and r["src"] in ("npc", "object"):
@@ -187,9 +197,9 @@ def kinds_of(key, e):
     if is_npc:
         if e.get("vendor") or "merchant" in w:
             out.add("vendor")
-        if e.get("trainer") or "trainer" in w:
+        if e.get("trainer"):
             out.add("trainer")
-        if not (service or giver or e.get("vendor") or "merchant" in w or e.get("trainer") or "trainer" in w):
+        if not (service or giver or e.get("vendor") or "merchant" in w or e.get("trainer")):
             out.add("creature")
     elif not service and not giver and not e["fish"] and e["opened"] > 0:
         out.add("object")
@@ -212,6 +222,29 @@ def main():
     B = lua.execute(open(os.path.join(ADDON, "Book.lua"), encoding="utf-8").read())
     plain = tc.plain
     problems = []
+    # 0: the generators make only what Harvest writes (the critique's third round: a generator that
+    # invented trainer dialogs hid a gap that could never fire): every field of every record is one
+    # Model.lua's FIELDS (and ROWS) names, and no dialog is of a window Units.lua leaves to its own
+    # reader
+    own = set(re.findall(r"(\w+) = true", re.search(r"local OWN = \{(.*?)\}", open(UNITS, encoding="utf-8").read()).group(1)))
+    for w in WHAT:
+        if w in own and w not in ("gossip", "merchant"):
+            problems.append("the generator writes a %s dialog, which Harvest never writes" % w)
+    shape_rnd = random.Random(seed)
+    for _ in range(2000):
+        r = record(shape_rnd, [100, 101], [500])
+        fields = set(M.FIELDS[r["kind"]].values()) if M.FIELDS[r["kind"]] else set()
+        extra = set(r) - fields - {"kind", "src", "id"}
+        if extra:
+            problems.append("a generated %s record has fields Harvest never writes: %s" % (r["kind"], sorted(extra)))
+        shape = M.ROWS[r["kind"]]
+        for row in r.get("rows") or []:
+            bad = set(row) - set(shape.values() if shape else [])
+            if bad:
+                problems.append("a generated %s row has fields Harvest never writes: %s" % (r["kind"], sorted(bad)))
+                break
+        if len(problems) > 5:
+            break
 
     def check(cond, what):
         if not cond:
@@ -260,11 +293,15 @@ def main():
                 check(asdict(g.get("windows")) == w["windows"], "run %d: %s's windows %s, want %s" % (run, key, g.get("windows"), w["windows"]))
                 check(nested(g.get("offers")) == w["offers"], "run %d: %s's offers %s, want %s" % (run, key, g.get("offers"), w["offers"]))
                 check(nested(g.get("handins")) == w["handins"], "run %d: %s's hand-ins" % (run, key))
+                check(bool(g.get("read")) == bool(w.get("read")), "run %d: %s's quests read %s" % (run, key, g.get("read")))
+                stand = None if w.get("reaction") is None else "hostile" if w["reaction"] <= 3 else "neutral" if w["reaction"] == 4 else "friendly"
+                check(B.Standing(b.npcs[key[1]]) == stand, "run %d: %s's standing %s, want %s" % (run, key, B.Standing(b.npcs[key[1]]), stand))
                 for lk in ("vendor", "trainer"):
                     gl, wl = g.get(lk), w.get(lk)
                     check((gl is None) == (wl is None), "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
                     if gl and wl:
-                        check(len(gl.get("rows") or []) == wl["n"] and bool(gl.get("whole")) == wl["whole"] and gl.get("time") == wl["time"],
+                        check(len(gl.get("rows") or []) == wl["n"] and bool(gl.get("whole")) == wl["whole"] and gl.get("time") == wl["time"]
+                              and gl.get("by") == wl["by"],
                               "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
             else:
                 check(g["opened"] == w["opened"] and g.get("gather") == w.get("gather"), "run %d: %s's openings %s" % (run, key, g))
@@ -279,6 +316,7 @@ def main():
         # 2
         for k in plain(B.KINDS):
             listed = set()
+            check(bool(B.Has(b, k["key"])) == bool(len(B.List(b, k["key"]))), "run %d: B.Has(%s) says %s" % (run, k["key"], B.Has(b, k["key"])))
             for e in B.List(b, k["key"]).values():
                 e = plain(e)
                 listed.add(("npc", e["npc"]) if e.get("npc") else ("object", e["object"]))
@@ -312,15 +350,15 @@ def main():
         check(B.Distance(None, px, py) is None, "run %d: a distance with no place" % run)
         # 6
         for key, w in want.items():
-            if key[0] != "npc":
-                continue
-            e = b.npcs[key[1]]
+            e = (b.npcs if key[0] == "npc" else b.objects)[key[1]]
             gaps = [g["key"] for g in plain(B.Gaps(e)) or []]
             should = []
-            if "merchant" in w["windows"] and not (w.get("vendor") and w["vendor"]["whole"]):
+            if key[0] == "npc" and "merchant" in w["windows"] and not (w.get("vendor") and w["vendor"]["whole"]):
                 should.append("sells")
-            if "trainer" in w["windows"] and not (w.get("trainer") and w["trainer"]["whole"]):
+            if key[0] == "npc" and w.get("trainer") and not w["trainer"]["whole"]:
                 should.append("teaches")
+            if not w["fish"] and (w["offers"] or w["handins"] or "quest" in w["windows"]) and not w.get("read"):
+                should.append("quests")
             check(gaps == should, "run %d: %s's gaps %s, want %s" % (run, key, gaps, should))
         # 7
         kind_want = "spot" if placed["spots"] else "roams" if placed.get("patches") else "area" if placed["areas"] else None

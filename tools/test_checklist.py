@@ -589,9 +589,11 @@ def record(rnd, mp, npc, obj, quests=range(1, 10)):
                 "rows": [{"item": rnd.randint(1, 99), "price": 5, "stack": 1, "stock": rnd.choice([-1, -1, 0, 3]),
                           "usable": rnd.choice([True, False])} for _ in range(rnd.randint(0, 3))]}
     if kind == "trainer":
-        return {"kind": kind, "npc": npc, "map": mp, "x": x, "y": y, "filtered": rnd.choice([True, False]),
-                "hid": rnd.choice([None, None, 1]),
-                "rows": [{"spell": rnd.randint(1, 99), "cost": 10, "level": 5, "state": "available"}]}
+        return {"kind": kind, "npc": npc, "map": mp, "x": x, "y": y, "filtered": rnd.choice([True, False, False, None]),
+                "hid": rnd.choice([None, None, 1]), "reaction": rnd.randint(4, 8),
+                "rows": [dict({"spell": rnd.randint(1, 99), "cost": rnd.choice([0, 10]), "level": rnd.choice([0, 5]),
+                               "state": rnd.choice(["available", "unavailable"])}, **({"rank": 35} if rnd.random() < 0.5 else {}))
+                         for _ in range(rnd.randint(0, 3))]}
     if kind == "handin":
         src = rnd.choice(["npc", "object"])
         return {"kind": kind, "quest": rnd.choice(quests), "src": src, "id": npc if src == "npc" else obj}

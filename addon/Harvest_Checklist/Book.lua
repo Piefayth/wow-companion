@@ -16,7 +16,10 @@
 --   kills     kills of it by the player or the pet (Harvest's kill lines)
 --   vendor, trainer   the list read: { rows, reaction (its reaction to whoever read it: the
 --             prices are for it), time, whole (nothing left out: no row hidden, for a trainer no
---             filter on) }; the last whole one, else the last one while none was whole
+--             filter on), by (the character whose read it was: a trainer's list with a filter on is
+--             what that character could learn then) }; the last whole one, else the last one while
+--             none was whole. A trainer is one whose lessons were read: Harvest writes no dialog
+--             line of a trainer window (Units.lua leaves it to Trainers.lua, which writes the list)
 --   windows   what -> the server's time it first opened: Harvest's dialog lines (gossip,
 --             merchant, quest, text, and the game's other interaction windows by name: banker,
 --             taxiNode, binder, mailInfo, auctioneer, stableMaster...)
@@ -24,6 +27,8 @@
 --             showed it ("offer", "active", "ready") }: whose list it was is kept, so a quest is
 --             "new" only from this character's own list, and the giver takes a quest only where a
 --             list showed it active or ready, or its reward window opened (B.Takes)
+--   read      some character's list of its quests was read (an offer record whose rows are known,
+--             none included): a giver none was read of has its quests still to learn
 --   handins   quest -> { [character] = the server's time its reward window first opened for it }
 --   (an object that gave or took a quest has offers and handins too: a wanted board is a giver)
 --   opened, gather   an object's: times opened (a loot or dialog window), and the gathering cast's
@@ -57,7 +62,7 @@ local function service(e)
 	return false
 end
 local function vendor(e) return e.npc and (e.vendor or e.windows.merchant) and true or false end
-local function trainer(e) return e.npc and (e.trainer or e.windows.trainer) and true or false end
+local function trainer(e) return e.npc ~= nil and e.trainer ~= nil end
 local function giver(e) return (next(e.offers) or next(e.handins) or e.windows.quest) and true or false end
 -- An object is listed once opened (a loot or a dialog window: one the player only stood at, a door
 -- or a chair at the soft target, is no find), never a fishing bobber; one that gave or took a
@@ -132,12 +137,12 @@ end
 
 -- a list read (vendor, trainer): the last whole one, else the last while none was; a list whose
 -- rows are unknown (a line's "-", read back as nil; never "." a list known empty) is no read
-local function list(e, kind, rec, time, whole)
+local function list(e, kind, rec, time, whole, character)
 	if rec.rows == nil then return false end
 	local was = e[kind]
 	if was and was.whole and not whole then return false end
 	if was and was.time and time and time < was.time and (was.whole or not whole) then return false end
-	e[kind] = { rows = rec.rows, reaction = rec.reaction, time = time, whole = whole }
+	e[kind] = { rows = rec.rows, reaction = rec.reaction, time = time, whole = whole, by = character }
 	return true
 end
 
@@ -193,12 +198,13 @@ function B.Add(b, rec, time, character)
 		local e = entry(b, rec.npc)
 		seen(e, rec, time)
 		local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
-		list(e, kind, rec, time, whole)
+		list(e, kind, rec, time, whole, character)
 		return "npc", rec.npc
 	elseif kind == "offer" then
 		local e, side = giverOf(b, rec)
 		if not e then return nil end
 		seen(e, rec, time)
+		if rec.rows ~= nil then e.read = true end
 		for _, row in ipairs(rec.rows or {}) do
 			if row.quest then
 				local by = e.offers[row.quest] or {}
@@ -248,6 +254,32 @@ function B.Add(b, rec, time, character)
 		return "object", rec.id
 	end
 	return nil
+end
+
+-- whether list kind holds any entry (a view filled once is never empty again: no list is built)
+function B.Has(b, kind)
+	local of
+	for _, k in ipairs(B.KINDS) do
+		if k.key == kind then of = k.of end
+	end
+	if not of then return false end
+	for _, t in ipairs({ b.npcs, b.objects }) do
+		for _, e in pairs(t) do
+			if of(e) then return true end
+		end
+	end
+	return false
+end
+
+-- A creature's standing by the reaction last read, the game's own three (UnitReaction: 1 hated,
+-- 2 hostile and 3 unfriendly are red and orange, 4 neutral yellow, 5 friendly and above green);
+-- nil while none was read
+function B.Standing(e)
+	local r = e.reaction
+	if not r then return nil end
+	if r <= 3 then return "hostile" end
+	if r == 4 then return "neutral" end
+	return "friendly"
 end
 
 -- the entries of list kind (B.KINDS' key), in no order
@@ -306,9 +338,11 @@ function B.Place(placed, x, y)
 end
 
 -- What an entry's records leave open that a visit would answer with content, each { key, words },
--- in the words of what to do: its wares or lessons unread or read in part. Nothing else is a gap
--- (the critique's second round, 2026-12-04: a mark on every row marks nothing): how well a place
--- is known its row says itself ("38-62 yd"), and drops are a count of kills, a fact of its page.
+-- in the words of what to do: its wares unread or read in part, its lessons read with a filter on
+-- or a lesson hidden, its quests never read. Nothing else is a gap (the critique's second round,
+-- 2026-12-04: a mark on every row marks nothing): how well a place is known its row says itself
+-- ("38-62 yd"), and drops are a count of kills, a fact of its page. Each is asked of the list the
+-- records hold, never of which dialog lines exist (Harvest writes none for a trainer window).
 function B.Gaps(e)
 	local out = {}
 	if e.npc then
@@ -316,10 +350,12 @@ function B.Gaps(e)
 			out[#out + 1] = { key = "sells", words = e.vendor and "Some wares went unread: open its shop to read them"
 				or "Open its shop to see what it sells" }
 		end
-		if e.windows.trainer and not (e.trainer and e.trainer.whole) then
-			out[#out + 1] = { key = "teaches", words = e.trainer and "Its lessons were read with a filter on: open them with every filter ticked"
-				or "Open its lessons to see what it teaches" }
+		if e.trainer and not e.trainer.whole then
+			out[#out + 1] = { key = "teaches", words = "Some lessons were hidden: open them with every filter ticked" }
 		end
+	end
+	if not e.fish and giver(e) and not e.read then
+		out[#out + 1] = { key = "quests", words = "Talk to it to read its quests" }
 	end
 	return out
 end
