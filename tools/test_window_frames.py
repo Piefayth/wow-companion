@@ -66,6 +66,7 @@ for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFont
 	_G[font] = region()
 end
 GameTooltip = region()
+wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 C_Spell = { GetSpellTexture = function() return 136096 end }
 C_Item = { GetItemIconByID = function() return 135349 end, GetItemQualityByID = function() return 4 end,
 	GetItemQualityColor = function() return 0.64, 0.21, 0.93 end }
