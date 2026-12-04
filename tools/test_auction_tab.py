@@ -24,8 +24,22 @@ from lupa import lua51
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 STANDIN = r"""
-WC = { Companion = { AddTab = function() end }, Style = {}, AuctionMoney = function(c) return tostring(c) end }
-WC.Module = function() return setmetatable({}, { __index = function() return function() end end }) end
+WC = { Companion = { AddTab = function() end }, AuctionMoney = function(c) return tostring(c) end,
+	-- a count as the game groups it (BreakUpLargeNumbers)
+	Style = { Count = function(n)
+		local s = tostring(math.floor(n + 0.5))
+		while true do
+			local k
+			s, k = s:gsub("^(%d+)(%d%d%d)", "%1,%2")
+			if k == 0 then return s end
+		end
+	end } }
+MODULES = {}
+WC.Module = function(name)
+	local m = setmetatable({}, { __index = function() return function() end end })
+	MODULES[name] = m
+	return m
+end
 CreateFrame = function() return setmetatable({}, { __index = function() return function() end end }) end
 UIParent = {}
 """
@@ -103,6 +117,33 @@ def buying(lua, rnd, runs):
     return problems
 
 
+def scan_words(lua):
+    """The Scan door's words: its age said once (the door's value), the facts' counts grouped as the
+    game groups them, and no word of the companion's own workings."""
+    lua.execute("""
+    local now = time and time() or os.time()
+    time = time or os.time
+    MARKET_OPEN = false
+    WC.Market = {
+        Open = function() return MARKET_OPEN and "Horde" end, Home = function() return "Horde" end,
+        Reading = function() return nil end, ScanWait = function() return 0 end,
+        Latest = function(h, own) return own and { taken = now - 15 * 3600, n = 314074 } or { taken = now - 56 * 60 } end,
+    }""")
+    m = lua.eval("MODULES.AuctionTab")
+    out = []
+    for open_ in (False, True):
+        lua.execute("MARKET_OPEN = %s" % ("true" if open_ else "false"))
+        line = m.scanLine()
+        if "ago" in line or "min" in line and "next" not in line:
+            out.append("the Scan door's line repeats its age: %r" % line)
+    facts = [str(v) for v in m.scanFacts().values()]
+    if not any("314,074 listings" in f for f in facts):
+        out.append("the scan's listings not grouped: %s" % facts)
+    if any("watcher" in f or "companion" in f for f in facts):
+        out.append("the facts name the companion's workings: %s" % facts)
+    return out
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 500
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
@@ -138,6 +179,7 @@ def main():
             if down != (below[-1] if below else each):
                 problems.append("%s: down from %d went to %d" % (where, each, down))
     problems += buying(lua, rnd, runs)
+    problems += scan_words(lua)
     for p in problems[:30]:
         print("FAIL", p)
     print("%d runs, seed %d: %s" % (runs, seed, "%d problems" % len(problems) if problems else "ok"))

@@ -118,7 +118,7 @@ local function facts(e)
 	local m = E.Measured(e.id)
 	local out = {}
 	if m and m.yards then
-		out.where = E.C_PLACE .. E.YardsText(m.yards) .. "|r"
+		out.where = E.C_PLACE .. WC.Style.Yards(m.yards) .. "|r"
 	else
 		local info = C_Map.GetMapInfo(p.map)
 		out.where = E.C_PLACE .. (info and info.name or "") .. "|r"
@@ -362,7 +362,7 @@ liveTick = function()
 				local yd = math.floor(math.sqrt(dn * dn + dw * dw) + 0.5)
 				if yd ~= c.yd then
 					c.yd = yd
-					c.text:SetText(E.C_PLACE .. E.YardsText(yd) .. "|r")
+					c.text:SetText(E.C_PLACE .. WC.Style.Yards(yd) .. "|r")
 				end
 			else
 				c.glyph:SetAlpha(0) -- this map has no world position here: no false direction

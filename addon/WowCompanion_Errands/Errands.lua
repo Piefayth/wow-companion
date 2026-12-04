@@ -390,9 +390,6 @@ end
 function E.Measured(id) return measured[id] end
 -- the views' words for a place and a time, each its own colour
 E.C_PLACE, E.C_TIME = "|cff8fc8ff", "|cffffd27a"
-function E.YardsText(yards)
-	return yards >= 1000 and ("%.1f km"):format(yards / 1000) or ("%d yd"):format(yards)
-end
 function E.MinutesText(seconds) return ("%d min"):format(math.max(1, math.floor(seconds / 60 + 0.5))) end
 E.SkillRank, E.ZoneName = skillRank, zoneName
 

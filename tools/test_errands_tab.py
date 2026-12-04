@@ -78,6 +78,8 @@ GameTooltip = region()
 UIParent = region()
 wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
 C_Item = { GetItemNameByID = function() return "an item" end, GetItemCount = function() return 0 end }
+C_QuestLog = { GetTitleForQuestID = function(id) return id == 96913 and "Field of Honor: Week 2" or nil end,
+	RequestLoadQuestByID = function() end }
 C_Map = { GetMapInfo = function(m) return { name = "Map " .. m } end, GetBestMapForUnit = function() return 1454 end,
 	GetPlayerMapPosition = function() return { x = 0.5, y = 0.6 } end }
 GetPlayerFacing = function() return 1 end
@@ -108,10 +110,12 @@ for i, s in ipairs({ { A, true }, { B, true }, { C }, { C }, { D }, { F } }) do
 	steps[i] = { id = i, step = i, plan = "Town run", text = "Step " .. i, place = s[1], at = s[1], done = {},
 		doneAt = s[2] and 1 or nil, added = 0 }
 end
+-- the step the page opens on asks a quest taken: said by its title, never its ID
+steps[3].done = { quest = { id = 96913, state = "accepted" } }
 WC.Errands = {
 	Views = {}, C_PLACE = "", Plan = function(name) return name == "Town run" and steps or {} end,
 	List = function() return steps end, Where = function(e) return e.at end, Measured = function() return nil end,
-	Store = function() return { following = "Town run" } end, YardsText = function(y) return y .. " yd" end,
+	Store = function() return { following = "Town run" } end,
 	MinutesText = function(s) return s .. " s" end, HaveOf = function() return 0 end, ZoneName = function() return "" end,
 }
 """
@@ -131,6 +135,19 @@ for _, r in ipairs(REGIONS) do
 	if r.kind == "Button" and r.entry and r.entry.planRow then planRow = r end
 end
 assert(planRow, "no plan row on the front")
+-- the head's count is the plans and errands listed; the row's words stop short of its value
+local listed = 0
+for _, r in ipairs(REGIONS) do
+	if r.kind == "Button" and r.entry and r.shown and (r.entry.planRow or not r.entry.plan) then listed = listed + 1 end
+end
+for _, r in ipairs(REGIONS) do
+	if r.kind == "FontString" and r.shown and type(r.text) == "string" and r.text:match("^Plans  ") then
+		front.count = tonumber(r.text:match("(%d+)|r$")) front.listed = listed
+	end
+end
+local right = planRow.right
+front.overlap = not (right and right.shown and planRow.detail.w == planRow.text.w
+	and planRow.text.w + right:GetStringWidth() + 10 <= 400)
 planRow.scripts.OnClick(planRow, "LeftButton")
 return front, MADE
 """
@@ -161,7 +178,17 @@ def main():
     problems = []
     if not front["right"]:
         problems.append("the plan's row does not say 2/5 stops done at its right")
+    if front["count"] != front["listed"]:
+        problems.append("the head counts %s but the front lists %s" % (front["count"], front["listed"]))
+    if front["overlap"]:
+        problems.append("the plan row's words do not stop short of its value at the right")
     regions = list(lua.eval("REGIONS").values())
+    texts = [str(r["text"]) for r in regions if r["kind"] == "FontString" and shown_up(r) and r["text"]]
+    raw = [t for t in texts if re.search(r"\b(quest|item|NPC) \d+", t)]
+    if raw:
+        problems.append("a raw ID shown: %s" % raw[:3])
+    if not any("Field of Honor: Week 2 taken" in t for t in texts):
+        problems.append("the quest step does not name its quest: %s" % [t for t in texts if "quest" in t.lower()][:3])
 
     def visible(r):
         return shown_up(r)

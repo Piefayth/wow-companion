@@ -148,8 +148,6 @@ local function build(p)
 	for i = 1, 10 do
 		local fs = S.Font(detail, "GameFontHighlightSmall")
 		fs:SetJustifyH("LEFT")
-		fs:SetPoint("TOPLEFT", detail.chart, "BOTTOMLEFT", 2, -4 - (i - 1) * 15)
-		fs:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
 		fs:SetWordWrap(false)
 		detail.lines[i] = fs
 	end
@@ -241,7 +239,12 @@ end
 
 local function say(lines)
 	ladder(nil)
+	-- under the chart when it shows, else straight under the head: never a gap where it would be
+	local over = detail.chart:IsShown() and detail.chart or detail.state
 	for i, fs in ipairs(detail.lines) do
+		fs:ClearAllPoints()
+		fs:SetPoint("TOPLEFT", over, "BOTTOMLEFT", over == detail.chart and 2 or 0, -6 - (i - 1) * 15)
+		fs:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
 		fs:SetText(lines[i] or "")
 		fs:SetShown(lines[i] ~= nil)
 	end
@@ -277,22 +280,21 @@ end
 function M.scanLine()
 	local Mk = WC.Market
 	local n, total = Mk.Reading()
-	if n then return total and ("reading, %d of %d"):format(n, total) or "asked, waiting for the list" end
+	if n then return total and ("reading, %s of %s"):format(S.Count(n), S.Count(total)) or "asked, waiting for the list" end
 	local latest = Mk.Latest(Mk.Open() or Mk.Home())
-	local read = latest and ("read %s"):format(ago(latest.taken)) or "never read"
-	if not Mk.Open() then return read .. "; scan at the house" end
+	if not Mk.Open() then return latest and "scan at the house" or "never read; scan at the house" end
 	local wait = Mk.ScanWait()
-	if wait > 0 then return ("%s; next in %d min"):format(read, math.ceil(wait / 60)) end
-	return read .. "; scan now"
+	if wait > 0 then return ("next scan in %d min"):format(math.ceil(wait / 60)) end
+	return "scan now"
 end
 function M.scanFacts()
 	local Mk = WC.Market
 	local h = Mk.Open() or Mk.Home()
 	local own, any = Mk.Latest(h, true), Mk.Latest(h)
 	local lines = { ("The %s house"):format(h) }
-	lines[#lines + 1] = own and ("Your newest scan %s, %d listings"):format(ago(own.taken), own.n or 0) or "No scan of yours kept"
+	lines[#lines + 1] = own and ("Your newest scan %s, %s listings"):format(ago(own.taken), S.Count(own.n or 0)) or "No scan of yours kept"
 	if any and any ~= own then
-		lines[#lines + 1] = ("Blizzard's hourly read %s (the companion's watcher fetches it)"):format(ago(any.taken))
+		lines[#lines + 1] = ("Blizzard's hourly prices %s, fetched on your PC even with the game closed"):format(ago(any.taken))
 	end
 	lines[#lines + 1] = "A scan reads every listing: prices now, and what sold since the last."
 	lines[#lines + 1] = "The server allows one in 15 minutes across your characters."

@@ -546,6 +546,14 @@ local function makeRow(row)
 	p.cast = { down }
 	return p
 end
+-- A distance in yards and a count, as every page of ours says them: whole yards, thousands
+-- grouped as the game groups them (BreakUpLargeNumbers), never another unit
+function Style.Count(n)
+	n = math.floor(n + 0.5)
+	return BreakUpLargeNumbers and BreakUpLargeNumbers(n) or tostring(n)
+end
+function Style.Yards(d) return Style.Count(d) .. " yd" end
+
 local LABEL_PAD = 16 -- a label's room above its row beyond its words' height
 function Style.List(content, onEnter, onPress)
 	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
@@ -569,9 +577,9 @@ function Style.List(content, onEnter, onPress)
 		row.text:SetPoint("TOPLEFT", INSET, -PAD)
 		row.detail = row.face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		row.detail:SetJustifyH("LEFT")
-		row.detail:SetWordWrap(false)
+		row.detail:SetMaxLines(2)
+		-- its width set by Lay with the words': both stop short of the value at the right
 		row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
-		row.detail:SetPoint("RIGHT", -8, 0)
 		function row:SetLines(name, detail)
 			self.text:SetText(name)
 			self.detail:SetText(detail or "")
@@ -669,6 +677,7 @@ function Style.List(content, onEnter, onPress)
 				if row.iconed then tw = tw - ICON - 6 end
 				if row.right and row.right:IsShown() then tw = tw - math.ceil(row.right:GetStringWidth()) - 10 end
 				row.text:SetWidth(math.max(1, tw))
+				row.detail:SetWidth(math.max(1, tw))
 				local h = 2 * PAD + row.text:GetStringHeight()
 				if (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
 				row:SetHeight(math.floor(h + 0.5))

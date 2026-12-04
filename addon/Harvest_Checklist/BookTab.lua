@@ -671,7 +671,7 @@ local function player()
 	return map, x * m.w, y * m.h
 end
 
-local function yards(d) return ("%d yd"):format(math.floor(d + 0.5)) end
+local yards = WC.Style.Yards -- the one distance format of our pages
 local function day(t)
 	if not (t and t > 0) then return "" end
 	return date("%b ", t) .. tonumber(date("%d", t))

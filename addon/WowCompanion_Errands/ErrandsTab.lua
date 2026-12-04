@@ -58,24 +58,46 @@ local function valueOf(e)
 	local ok, v = pcall(function() return price and price.auction(e.item) end)
 	if ok and type(v) == "number" and v > 0 then return GetMoneyString(v) end
 end
+-- a thing's name as the game gives it, never its ID: one the game has not sent yet is asked for
+-- and the page drawn again when it comes (below: ITEM_ and QUEST_DATA_LOAD_RESULT)
+local asked = {}
+local function itemName(id)
+	local name = C_Item.GetItemNameByID(id)
+	if name then return name end
+	asked["i" .. id] = true
+	if C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+	return "an item not loaded yet"
+end
+local function questName(id)
+	local title = C_QuestLog.GetTitleForQuestID(id)
+	if title and title ~= "" then return title end
+	asked["q" .. id] = true
+	if C_QuestLog.RequestLoadQuestByID then C_QuestLog.RequestLoadQuestByID(id) end
+	return "a quest not loaded yet"
+end
+local function npcName(id)
+	local C = HarvestChecklist
+	return C and C.NpcNamed and C.NpcNamed(id) and C.NpcName(id) or "its NPC"
+end
+local QUEST_STATE = { accepted = "taken", complete = "complete", turnedin = "handed in" }
 local function describeDone(done)
 	local parts = {}
 	if done.have and done.have.items then
 		local n, nx = E.HaveOf(done.have)
 		parts[#parts + 1] = ("%d of %d in your bags%s"):format(n, #done.have.items,
-			nx and (", next " .. (C_Item.GetItemNameByID(nx) or ("item " .. nx))) or "")
+			nx and (", next " .. itemName(nx)) or "")
 	elseif done.have then parts[#parts + 1] = ("%d x %s in your bags"):format(done.have.count,
-		C_Item.GetItemNameByID(done.have.item) or ("item " .. done.have.item)) end
+		itemName(done.have.item)) end
 	if done.bought and done.bought.items then
 		local n, nx = WC.Errands.BoughtOf(done.bought)
 		parts[#parts + 1] = ("bought %d of %d%s"):format(n, #done.bought.items,
-			nx and (", next " .. (C_Item.GetItemNameByID(nx) or ("item " .. nx))) or "")
-	elseif done.bought then parts[#parts + 1] = ("buy %s: %d/%d"):format(C_Item.GetItemNameByID(done.bought.item) or ("item " .. done.bought.item),
+			nx and (", next " .. itemName(nx)) or "")
+	elseif done.bought then parts[#parts + 1] = ("buy %s: %d/%d"):format(itemName(done.bought.item),
 		math.min(done.bought.got or 0, done.bought.count), done.bought.count) end
-	if done.visit then parts[#parts + 1] = ("open %s with NPC %d"):format(done.visit.kind == "any" and "any window" or done.visit.kind, done.visit.npc) end
+	if done.visit then parts[#parts + 1] = ("open %s with %s"):format(done.visit.kind == "any" and "any window" or done.visit.kind, npcName(done.visit.npc)) end
 	if done.reach then parts[#parts + 1] = done.reach.zone and ("reach " .. E.ZoneName(done.reach.zone))
 		or ("reach %.0f, %.0f"):format(done.reach.x, done.reach.y) end
-	if done.quest then parts[#parts + 1] = ("quest %d %s"):format(done.quest.id, done.quest.state) end
+	if done.quest then parts[#parts + 1] = ("%s %s"):format(questName(done.quest.id), QUEST_STATE[done.quest.state] or done.quest.state) end
 	if done.level then parts[#parts + 1] = "level " .. done.level end
 	if done.skill then parts[#parts + 1] = ("%s %d"):format(done.skill.name, done.skill.rank) end
 	return table.concat(parts, ", ")
@@ -108,7 +130,7 @@ local function joinedDivider(seam)
 end
 local function distText(m)
 	local parts = {}
-	if m and m.yards then parts[#parts + 1] = E.YardsText(m.yards) end
+	if m and m.yards then parts[#parts + 1] = WC.Style.Yards(m.yards) end
 	if m and m.eta then parts[#parts + 1] = E.MinutesText(m.eta) .. " away" end
 	return table.concat(parts, ", ")
 end
@@ -127,6 +149,16 @@ local function rowLine2(e)
 	return ""
 end
 local drawPage
+local names = CreateFrame("Frame")
+names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
+names:SetScript("OnEvent", function(_, event, id)
+	local key = (event == "QUEST_DATA_LOAD_RESULT" and "q" or "i") .. tostring(id)
+	if asked[key] then
+		asked[key] = nil
+		drawPage()
+	end
+end)
 local function choose(id) if selectedId ~= id then selectedId = id drawPage() end end
 
 -- A joint: a number in Blizzard's minimap ring over its dark disc, on layer (textures and words
@@ -524,7 +556,7 @@ local function frontRows()
 		for _, st in ipairs(stops) do if st.done then done = done + 1 end end
 		out[#out + 1] = { entry = { id = "plan:" .. name, planRow = name, text = name }, right = ("%d/%d"):format(done, #stops),
 			line = S.GREY .. (nextOpen and ("next: %s%s"):format(where and where.name or nextOpen.text,
-				d and d.yards and (", " .. E.YardsText(d.yards)) or "") or "every stop done") .. "|r", label = label }
+				d and d.yards and (", " .. WC.Style.Yards(d.yards)) or "") or "every stop done") .. "|r", label = label }
 	end
 	if following and seen[following] then planRow(following, "Following") end
 	local first = true
@@ -549,7 +581,7 @@ local function planRows(name)
 			local d = E.Measured(st.e.id)
 			-- its number is its joint on the vine; the label its place and how far, or that it is done
 			label = (st.p and st.p.name or st.e.text) .. (st.done and (S.GREY .. "   done|r")
-				or (d and d.yards and ("   " .. E.C_PLACE .. E.YardsText(d.yards) .. "|r") or ""))
+				or (d and d.yards and ("   " .. E.C_PLACE .. WC.Style.Yards(d.yards) .. "|r") or ""))
 		end
 		out[#out + 1] = { entry = e, line = e.doneAt and (S.GREY .. "done|r") or rowLine2(e), label = label, dim = e.doneAt ~= nil }
 	end
@@ -561,7 +593,7 @@ drawPage = function()
 	if inPlan and #E.Plan(inPlan) == 0 then inPlan = nil end
 	local rowsShown, stops, firstRowOf
 	if inPlan then rowsShown, stops, firstRowOf = planRows(inPlan) else rowsShown = frontRows() end
-	list.header:SetText(inPlan and ("Plans  >  %s"):format(inPlan) or ("Plans  %s%d|r"):format(S.GREY, #E.List()))
+	list.header:SetText(inPlan and ("Plans  >  %s"):format(inPlan) or ("Plans  %s%d|r"):format(S.GREY, #rowsShown))
 	local found = false
 	for _, r in ipairs(rowsShown) do if r.entry.id == selectedId then found = true end end
 	if not found then
@@ -661,7 +693,7 @@ drawPage = function()
 			prev = st.p or prev
 		end
 		facts[#facts + 1] = { "Route", S.WHITE .. ("%d of %d stops done%s"):format(done, #all,
-			whole > 0 and (", " .. E.YardsText(math.floor(whole + 0.5)) .. " end to end") or "") .. "|r" }
+			whole > 0 and (", " .. WC.Style.Yards(math.floor(whole + 0.5)) .. " end to end") or "") .. "|r" }
 	end
 	local worth = valueOf(e)
 	if worth then facts[#facts + 1] = { "Value", worth } end
