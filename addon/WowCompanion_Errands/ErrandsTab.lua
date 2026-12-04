@@ -1,4 +1,12 @@
--- The Errands tab, made of our other pages' parts (WC.Style), so it changes
+-- The Errands tab, an itinerary (the window design, section 4, player/research/window-information-
+-- design-2026-12-04.md): its front the plans, FOLLOWING (the one the arrow follows), WAITING (the
+-- other plans, in the order they wait on each other), and the errands of no plan; cross on a plan goes
+-- into it, circle comes back. A plan is its stops in order: a stop a label (its number, its place,
+-- ticked when its steps are done), never a stop of the cursor; under it its steps, done ones dim, the
+-- route's whole length in the details. Steps the game can see done are ticked by the game (every
+-- errand completes itself, Errands.lua). Cross is a step's one thing: its press (a secure button),
+-- square points the arrow at it (a plan's step: the arrow then follows the plan).
+-- Made of our other pages' parts (WC.Style), so it changes
 -- with them: a list page (WC.Style.ListPage), its rows a list's items
 -- (WC.Style.List: the name over its distance); the chosen errand's details
 -- on the light stone, headings as Settings' sections, the facts on the dark stone
@@ -80,6 +88,7 @@ local LIST, HEAD = 214, 30
 -- the details' left edge from the spine's middle
 local INDENT = 12 + S.SEAM / 2
 local list, content, detail, items, selectedId, chosenRow = nil, nil, nil, nil, nil, nil
+local inPlan -- the plan shown, nil on the front
 -- a section's vine across the details, grown out of the spine through a plain
 -- joint; in the seam's frame, over the spine, so the joint lies on it
 local function joinedDivider(seam)
@@ -128,7 +137,14 @@ local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() drawPage() end)
 	list, content, detail = parts.list, parts.content, parts.detail
 	local seam = parts.seam
-	items = S.List(content, function(entry) choose(entry.id) end) -- the details follow the cursor
+	items = S.List(content, function(entry) choose(entry.id) end, function(entry) -- the details follow the cursor
+		if entry.planRow then
+			inPlan, selectedId = entry.planRow, nil
+			drawPage()
+		else
+			choose(entry.id)
+		end
+	end)
 	detail.added = S.Font(detail, "GameFontHighlightSmall", S.DIM)
 	detail.added:SetPoint("TOPRIGHT", 0, -7)
 	detail.added:SetJustifyH("RIGHT")
@@ -198,43 +214,114 @@ local function build(p)
 	detail.emptyHint:SetJustifyH("CENTER")
 	detail.emptyHint:SetText("Ask the companion to add one, for example: remind me to sell my cloth at the auction house.")
 end
-drawPage = function()
-	if not (page and page:IsVisible()) then return end
-	local open = E.List()
-	list.header:SetText(("Errands  %s%d|r"):format(S.GREY, #open))
-	local found = false
-	for _, e in ipairs(open) do if e.id == selectedId then found = true end end
-	if not found then selectedId = open[1] and open[1].id or nil end
-	-- the rows across the cut, flush with its sides, 2 apart
-	chosenRow = nil
-	for i, e in ipairs(open) do
-		local b = rowFor(i)
-		b.entry = e
-		b:SetLines(e.text, rowLine2(e))
-		b:SetChosen(e.id == selectedId)
-		if e.id == selectedId then chosenRow = b end
-		if b.pinMark then b.pinMark:SetShown(E.Where(e) ~= nil and e.pinned ~= false) end
-	end
-	-- a label over each plan's open steps, its name and how far along it is, and one over the
-	-- errands of no plan when there are plans
-	local group = false
-	for i, e in ipairs(open) do
-		local g = e.plan or ""
-		if g ~= group then
-			group = g
-			if e.plan then
-				local all, left = E.Plan(e.plan), 0
-				for _, x in ipairs(all) do if not x.doneAt then left = left + 1 end end
-				items:Label(i, ("%s  %s%d of %d done|r"):format(e.plan, S.GREY, #all - left, #all))
-			elseif i > 1 then
-				items:Label(i, "Errands")
+-- the same place, so the same stop: its spot's name, else its map and point
+local function placeKey(e)
+	local p = E.Where(e)
+	if not p then return "none:" .. e.id end
+	return ("%s|%d|%.0f|%.0f"):format(p.name or "", p.map or 0, p.x or 0, p.y or 0)
+end
+-- the front's rows: { entry, line, label (over it) }: the plan followed, the plans waiting, then
+-- the errands of no plan
+local function frontRows()
+	local out, seen = {}, {}
+	local following = E.Store().following
+	local plans = {}
+	local singles = {}
+	for _, e in ipairs(E.List()) do
+		if e.plan then
+			if not seen[e.plan] then
+				seen[e.plan] = true
+				plans[#plans + 1] = e.plan
 			end
+		else
+			singles[#singles + 1] = e
 		end
 	end
-	content:SetHeight(math.max(1, -items:Lay(#open, 0, 2)))
-	-- the chosen errand
+	local function planRow(name, label)
+		local all, left, nextOpen = E.Plan(name), 0, nil
+		for _, x in ipairs(all) do
+			if not x.doneAt then
+				left = left + 1
+				nextOpen = nextOpen or x
+			end
+		end
+		local where = nextOpen and E.Where(nextOpen)
+		local d = nextOpen and E.Measured(nextOpen.id)
+		out[#out + 1] = { entry = { id = "plan:" .. name, planRow = name, text = name },
+			line = S.GREY .. ("%d of %d done%s"):format(#all - left, #all, nextOpen and ("   next: %s%s"):format(where and where.name or nextOpen.text,
+				d and d.yards and (", " .. E.YardsText(d.yards)) or "") or "") .. "|r", label = label }
+	end
+	if following and seen[following] then planRow(following, "Following") end
+	local first = true
+	for _, name in ipairs(plans) do
+		if name ~= following then
+			planRow(name, first and "Waiting" or nil)
+			first = false
+		end
+	end
+	for i, e in ipairs(singles) do out[#out + 1] = { entry = e, line = rowLine2(e), label = i == 1 and "Errands" or nil } end
+	return out
+end
+-- a plan's rows: each step under its stop's label (the stop's number, its place, ticked when done)
+local function planRows(name)
+	local out = {}
+	local stop, lastKey, stopDone = 0, nil, {}
+	local steps = E.Plan(name)
+	local keys = {}
+	for i, e in ipairs(steps) do
+		keys[i] = placeKey(e)
+		stopDone[keys[i]] = (stopDone[keys[i]] == nil and true or stopDone[keys[i]]) and e.doneAt ~= nil
+	end
+	for i, e in ipairs(steps) do
+		local label
+		if keys[i] ~= lastKey then
+			stop, lastKey = stop + 1, keys[i]
+			local where = E.Where(e)
+			local d = E.Measured(e.id)
+			label = ("%d   %s%s"):format(stop, where and where.name or e.text,
+				stopDone[keys[i]] and "   done" or (d and d.yards and ("   " .. E.YardsText(d.yards)) or ""))
+		end
+		out[#out + 1] = { entry = e, line = e.doneAt and (S.GREY .. "done|r") or rowLine2(e), label = label, dim = e.doneAt ~= nil }
+	end
+	return out
+end
+
+drawPage = function()
+	if not (page and page:IsVisible()) then return end
+	if inPlan and #E.Plan(inPlan) == 0 then inPlan = nil end
+	local rowsShown = inPlan and planRows(inPlan) or frontRows()
+	list.header:SetText(inPlan and ("Errands  >  %s"):format(inPlan) or ("Errands  %s%d|r"):format(S.GREY, #E.List()))
+	local found = false
+	for _, r in ipairs(rowsShown) do if r.entry.id == selectedId then found = true end end
+	if not found then
+		selectedId = nil
+		for _, r in ipairs(rowsShown) do
+			if not r.dim then selectedId = r.entry.id break end
+		end
+		selectedId = selectedId or (rowsShown[1] and rowsShown[1].entry.id)
+	end
+	-- the rows across the cut, flush with its sides, 2 apart
+	chosenRow = nil
+	for i, r in ipairs(rowsShown) do
+		local e = r.entry
+		local b = rowFor(i)
+		b.entry = e
+		b:SetLines(r.dim and (S.GREY .. e.text .. "|r") or e.text, r.line)
+		b:SetChosen(e.id == selectedId)
+		if e.id == selectedId then chosenRow = b end
+		if b.pinMark then b.pinMark:SetShown(not e.planRow and E.Where(e) ~= nil and e.pinned ~= false) end
+		if r.label then items:Label(i, r.label) end
+	end
+	content:SetHeight(math.max(1, -items:Lay(#rowsShown, 0, 2)))
+	-- the chosen errand (a plan's row: its next open step's)
 	local e
-	for _, x in ipairs(open) do if x.id == selectedId then e = x end end
+	for _, r in ipairs(rowsShown) do if r.entry.id == selectedId then e = r.entry end end
+	if e and e.planRow then
+		for _, x in ipairs(E.Plan(e.planRow)) do
+			if not x.doneAt then e = x break end
+		end
+		if e.planRow then e = nil end
+	end
 	local showing = e ~= nil
 	setPress(e)
 	for _, r in ipairs({ detail.title, detail.added, detail.whenLabel, detail.when, detail.notes, detail.noteLabel, detail.rule, detail.rule2, detail.band }) do r:SetShown(showing) end
@@ -282,6 +369,14 @@ drawPage = function()
 	end
 	local src = sourcesOf(e)
 	if src then facts[#facts + 1] = { "Source", S.WHITE .. src .. "|r" } end
+	if inPlan then
+		local whole = 0
+		for _, x in ipairs(E.Plan(inPlan)) do
+			local mx = not x.doneAt and E.Measured(x.id)
+			if mx and mx.yards then whole = math.max(whole, mx.yards) end
+		end
+		if whole > 0 then facts[#facts + 1] = { "Route", S.WHITE .. ("the farthest stop %s away"):format(E.YardsText(whole)) .. "|r" } end
+	end
 	local worth = valueOf(e)
 	if worth then facts[#facts + 1] = { "Value", worth } end
 	local y2 = -4
@@ -324,7 +419,7 @@ drawPage = function()
 end
 -- the chosen errand, for the pad
 local function chosen()
-	for _, e in ipairs(E.List()) do if e.id == selectedId then return e end end
+	for _, e in ipairs(inPlan and E.Plan(inPlan) or E.List()) do if e.id == selectedId then return e end end
 end
 -- its tab in the Companion window, added at load: no Errands, no tab
 WC.Companion.AddTab("Errands", function(p)
@@ -372,7 +467,27 @@ WC.Companion.AddTab("Errands", function(p)
 			return list
 		end,
 		first = function() return chosenRow end,
+		-- cross: a step's press (a secure button, the same as square's)
+		crossButton = function()
+			local e = chosen()
+			return e and e.press and not e.doneAt and DO or nil
+		end,
+		prompts = function()
+			if WC.Mouse() then return {} end
+			local out = {}
+			local e = chosen()
+			if e and e.press and not e.doneAt then out[#out + 1] = { "PAD1", e.press.label } end
+			if inPlan then out[#out + 1] = { "PAD2", "Errands" } end
+			return out
+		end,
 	}
+	-- circle: out of a plan to the front
+	p:HookScript("OnUpdate", function()
+		p.pad.circle = inPlan and function()
+			inPlan, selectedId = nil, nil
+			drawPage()
+		end or nil
+	end)
 	p:HookScript("OnShow", drawPage)
 end)
 E.Views[#E.Views + 1] = drawPage
