@@ -346,7 +346,9 @@ extras a player may use, never required (the player, 2026-11-11).
     `AuctionSearch.lua` the player's last search, `WCAHResults`).
     And `WowCompanion_Errands` (needs the Agent, Market and Harvest: agents add errands;
     `Sellers.lua` which vendors sell what, from Harvest's vendor
-    records, `WowCompanionErrandsDB.sells`).
+    records, `WowCompanionErrandsDB.sells`; `ErrandsTab.lua` a plan drawn as its route: the vine down
+    the steps with a numbered joint at each stop, and the route's map beside them, its art
+    Harvest_Checklist's MapArt when loaded (OptionalDeps), `python -I tools/test_errands_tab.py`).
     The addons' dependencies point one way: an addon reads only addons its .toc names
     (OptionalDeps when it works without), and one hears an addon that needs it only on the
     bus (`WC.Send`/`M:On`) or through a registry it offers (`WC.Companion.AddTab`,

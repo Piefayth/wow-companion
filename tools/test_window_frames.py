@@ -50,7 +50,11 @@ local methods = {
 	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
 	IsEnabled = function() return true end,
 }
-Region.__index = function(_, k) return methods[k] or function() end end
+-- a method this does not keep is a no-op; a field never set reads nil, as on the game's frames
+Region.__index = function(_, k)
+	if methods[k] then return methods[k] end
+	if type(k) == "string" and k:match("^%u") then return function() end end
+end
 function CreateFrame(kind, name, parent, template)
 	if parent ~= nil and DRAWING then
 		error("a " .. kind .. " made with a parent while drawing:\n" .. debug.traceback(), 2)
@@ -81,6 +85,7 @@ WC = {
 	HasAtlas = function() end, Mouse = function() return false end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	Companion = { LOG_KEEP = 300 },
+	FadeStacked = function(tex) return tex end, -- Window.lua's (the faded window's stacked stones)
 }
 """
 

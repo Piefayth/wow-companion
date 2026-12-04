@@ -455,12 +455,16 @@ end
 -- with the mouse at a click (its hover only lights the row).
 -- list:Label(i, text) puts a label over row i at the next Lay: where a run of rows changes (a
 -- plan's steps, "Price too low"), never a stop and never opened or closed (the player,
--- 2026-12-04: a group is never a row; CLAUDE.md). list:Lay(n, y, gap) stacks rows 1..n across
--- content from y down, gap apart, each label's room above its row, hides the rest and the labels
--- not given since the last Lay, and returns the y under them.
+-- 2026-12-04: a group is never a row; CLAUDE.md). list:Lay(n, y, gap, indent) stacks rows 1..n
+-- across content from y down (indent in from its left: room for a spine beside them), gap apart,
+-- each label's room above its row, hides the rest and the labels not given since the last Lay, and
+-- returns the y under them; list.tops[i] and list.labelTops[i] are then each laid row's and label's
+-- { y (its top), h }. row:SetIcon(icon, atlas) an icon left of the words, row:SetRight(text) a
+-- value at the row's right (a door's count).
 local LIST_ITEM_VERSION = 1 -- make_listitem_art.py's VERSION
 local function listArt(piece) return ART .. "ListItem-" .. piece .. "-" .. LIST_ITEM_VERSION end
 local PAD, GAP, INSET = 8, 2, 14 -- the words' inset top and bottom, between the lines, from the left
+local ICON = 24 -- a row's icon (row:SetIcon)
 local function listStone(row, which)
 	local tex = row:CreateTexture(nil, "BACKGROUND")
 	Style.Stone(tex, which)
@@ -544,7 +548,7 @@ local function makeRow(row)
 end
 local LABEL_PAD = 16 -- a label's room above its row beyond its words' height
 function Style.List(content, onEnter, onPress)
-	local list = { rows = {}, labels = {}, pool = {} }
+	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
 	function list:Label(i, text) self.labels[i] = text end
 	function list:Row(i)
 		local row = self.rows[i]
@@ -571,6 +575,33 @@ function Style.List(content, onEnter, onPress)
 		function row:SetLines(name, detail)
 			self.text:SetText(name)
 			self.detail:SetText(detail or "")
+		end
+		-- an icon at the row's left (a texture path or file ID; an atlas name when atlas), the
+		-- words moved right of it; nil takes it away
+		function row:SetIcon(icon, atlas)
+			if icon and not self.icon then
+				self.icon = self.face:CreateTexture(nil, "ARTWORK")
+				self.icon:SetSize(ICON, ICON)
+				self.icon:SetPoint("LEFT", INSET - 4, 0)
+			end
+			if self.icon then
+				if icon and atlas then self.icon:SetAtlas(icon) elseif icon then self.icon:SetTexture(icon) end
+				self.icon:SetShown(icon ~= nil)
+			end
+			self.text:SetPoint("TOPLEFT", icon and INSET + ICON + 6 or INSET, -PAD)
+			self.iconed = icon ~= nil
+		end
+		-- a value at the row's right, larger than its words (a count, a sum); nil or "" none
+		function row:SetRight(text)
+			if text and text ~= "" and not self.right then
+				self.right = self.face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+				self.right:SetJustifyH("RIGHT")
+				self.right:SetPoint("RIGHT", -10, 0)
+			end
+			if self.right then
+				self.right:SetText(text or "")
+				self.right:SetShown(text ~= nil and text ~= "")
+			end
 		end
 		function row:SetChosen(on)
 			if self.chosen == on then return end
@@ -600,9 +631,12 @@ function Style.List(content, onEnter, onPress)
 		self.rows[i] = row
 		return row
 	end
-	function list:Lay(n, y, gap)
-		local w = math.max(1, content:GetWidth() - INSET - 8)
+	function list:Lay(n, y, gap, indent)
+		indent = indent or 0
+		local w = math.max(1, content:GetWidth() - indent - INSET - 8)
 		local used = 0
+		wipe(self.tops)
+		wipe(self.labelTops)
 		for i, row in ipairs(self.rows) do
 			local p = row.parts
 			if i > n then
@@ -622,17 +656,23 @@ function Style.List(content, onEnter, onPress)
 					h:SetWidth(w)
 					h:SetText(text)
 					h:ClearAllPoints()
-					h:SetPoint("TOPLEFT", content, "TOPLEFT", INSET, y - LABEL_PAD / 2)
+					h:SetPoint("TOPLEFT", content, "TOPLEFT", indent + INSET, y - LABEL_PAD / 2)
 					h:Show()
-					y = y - math.floor(h:GetStringHeight() + LABEL_PAD + 0.5)
+					self.labelTops[i] = { y = y, h = math.floor(h:GetStringHeight() + LABEL_PAD + 0.5) }
+					y = y - self.labelTops[i].h
 				end
 				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
+				row:SetPoint("TOPLEFT", content, "TOPLEFT", indent, y)
 				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
-				row.text:SetWidth(w)
+				-- the words' width less the icon's and the value's room
+				local tw = w
+				if row.iconed then tw = tw - ICON - 6 end
+				if row.right and row.right:IsShown() then tw = tw - math.ceil(row.right:GetStringWidth()) - 10 end
+				row.text:SetWidth(math.max(1, tw))
 				local h = 2 * PAD + row.text:GetStringHeight()
 				if (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
 				row:SetHeight(math.floor(h + 0.5))
+				self.tops[i] = { y = y, h = row:GetHeight() }
 				shown(p.cast, true)
 				row:Show()
 				y = y - row:GetHeight() - (i < n and gap or 0)

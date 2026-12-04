@@ -27,6 +27,12 @@ local S = WC.Style
 local M = WC.Module("AuctionTab")
 local LIST, HEAD = 250, 30
 local USUAL_DAYS = 14
+-- the ladder beside a row's chart: its rows, a row's height, the price column's width
+local LADDER, LADDER_ROW, PRICE_W = 6, 15, 78
+-- each door's icon (the game's own)
+local DOOR_ICON = { scan = [[Interface\Icons\INV_Misc_Spyglass_02]], selling = [[Interface\Icons\INV_Misc_Bag_08]],
+	yours = [[Interface\Icons\INV_Misc_Note_01]], buying = [[Interface\Icons\INV_Misc_Coin_02]],
+	collect = [[Interface\Icons\INV_Letter_15]] }
 local money = WC.AuctionMoney
 local page, list, content, detail, rows
 local at = "counter" -- the place shown: "counter" or "selling"
@@ -151,9 +157,94 @@ local function build(p)
 		fs:SetWordWrap(false)
 		detail.lines[i] = fs
 	end
+	-- the ladder: a heading, then the sellers up now in two columns (each price right-aligned, the
+	-- units after it), the asking price's row lit across in bronze; under it the consequences as
+	-- facts, their names in the labels' bronze
+	local lad = { head = S.Heading(detail), rows = {}, facts = {} }
+	lad.head:SetText("On the house now")
+	lad.head:SetPoint("TOPLEFT", detail.chart, "BOTTOMLEFT", 2, -8)
+	for i = 1, LADDER do
+		local r = { price = S.Font(detail, "GameFontHighlight"), units = S.Font(detail, "GameFontHighlightSmall"),
+			who = S.Font(detail, "GameFontHighlightSmall"), lit = detail:CreateTexture(nil, "BACKGROUND", nil, 2) }
+		local y = -2 - (i - 1) * LADDER_ROW
+		r.price:SetPoint("TOPRIGHT", lad.head, "BOTTOMLEFT", PRICE_W, y)
+		r.price:SetJustifyH("RIGHT")
+		r.units:SetPoint("TOPLEFT", lad.head, "BOTTOMLEFT", PRICE_W + 10, y - 1)
+		r.who:SetPoint("TOPLEFT", lad.head, "BOTTOMLEFT", PRICE_W + 52, y - 1)
+		r.lit:SetPoint("TOPLEFT", lad.head, "BOTTOMLEFT", -4, y + 2)
+		r.lit:SetPoint("RIGHT", detail, "RIGHT", -2, 0)
+		r.lit:SetHeight(LADDER_ROW)
+		r.lit:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.22)
+		lad.rows[i] = r
+	end
+	for i = 1, 4 do
+		local f = { label = S.Font(detail, "GameFontNormalSmall", S.LABEL), value = S.Font(detail, "GameFontHighlightSmall") }
+		f.label:SetJustifyH("RIGHT")
+		f.label:SetWidth(PRICE_W)
+		f.value:SetPoint("TOPLEFT", f.label, "TOPRIGHT", 10, 0)
+		f.value:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
+		lad.facts[i] = f
+	end
+	detail.ladder = lad
+end
+
+-- the ladder block: the sellers up now with the asking price standing where it falls among them (its
+-- row lit, words beside it), then the facts { { name, value } }; f nil hides it
+local function ladder(f, each, units, words, facts_)
+	local lad = detail.ladder
+	lad.head:SetShown(f ~= nil)
+	if not f then
+		for _, r in ipairs(lad.rows) do r.price:Hide() r.units:Hide() r.who:Hide() r.lit:Hide() end
+		for _, x in ipairs(lad.facts) do x.label:Hide() x.value:Hide() end
+		return
+	end
+	local list_, mine = {}, false
+	for _, l in ipairs(f.ladder) do
+		if not mine and each <= l.each then
+			mine = true
+			list_[#list_ + 1] = { each = each, count = units, mine = true }
+		end
+		list_[#list_ + 1] = { each = l.each, count = l.count }
+	end
+	if not mine then list_[#list_ + 1] = { each = each, count = units, mine = true } end
+	-- LADDER rows at most, always holding the asking price's, it as near their middle as the ends allow
+	local at = 1
+	for i, l in ipairs(list_) do if l.mine then at = i end end
+	local from = math.max(1, math.min(at - math.floor(LADDER / 2), #list_ - LADDER + 1))
+	local shownRows = 0
+	for i, r in ipairs(lad.rows) do
+		local l = list_[from + i - 1]
+		r.price:SetShown(l ~= nil)
+		r.units:SetShown(l ~= nil)
+		r.who:SetShown(l ~= nil and l.mine)
+		r.lit:SetShown(l ~= nil and l.mine)
+		if l then
+			shownRows = i
+			r.price:SetText(money(l.each))
+			r.units:SetText(S.GREY .. "x" .. l.count .. "|r")
+			r.price:SetTextColor(unpack(l.mine and S.NAME_LIT or { 0.85, 0.85, 0.85 }))
+			r.who:SetText(l.mine and words or "")
+			r.who:SetTextColor(unpack(S.BRONZE_LIT))
+		end
+	end
+	-- the facts under it, each its name right-aligned in the price column, its value beside
+	local y = -2 - shownRows * LADDER_ROW - 8
+	for i, x in ipairs(lad.facts) do
+		local fact = facts_[i]
+		x.label:SetShown(fact ~= nil)
+		x.value:SetShown(fact ~= nil)
+		if fact then
+			x.label:ClearAllPoints()
+			x.label:SetPoint("TOPRIGHT", lad.head, "BOTTOMLEFT", PRICE_W, y)
+			x.label:SetText(fact[1])
+			x.value:SetText(fact[2])
+			y = y - math.max(x.value:GetStringHeight(), 12) - 5
+		end
+	end
 end
 
 local function say(lines)
+	ladder(nil)
 	for i, fs in ipairs(detail.lines) do
 		fs:SetText(lines[i] or "")
 		fs:SetShown(lines[i] ~= nil)
@@ -234,19 +325,27 @@ local function drawCounter()
 	local offers, spend = 0, 0
 	for _, o in ipairs(M.offers()) do offers, spend = offers + 1, spend + o.room * o.limit end
 	local mail, mailMoney = M.mail()
-	local doors = { { scan = true, key = "door:scan", name = "Scan", line = M.scanLine() }, { door = "selling", key = "door:selling", name = "Selling",
-		line = n > 0 and ("%d to post, about %s"):format(n, money(total)) or "nothing to post" },
-		{ door = "yours", key = "door:yours", name = "Yours",
-		line = up > 0 and ("%d up, %d beaten, %s asked"):format(up, beaten, money(asked)) or (WC.Market.Open() and "none up" or "read at the house") },
-		{ door = "buying", key = "door:buying", name = "Buying",
-		line = offers > 0 and ("%d offered by the fund, up to %s"):format(offers, money(spend)) or "no offer to buy" },
-		{ door = "collect", key = "door:collect", name = "Collect",
-		line = #mail > 0 and ("%d to take, %s"):format(#mail, money(mailMoney)) or "nothing waiting" } }
+	local newest = WC.Market.Latest(WC.Market.Open() or WC.Market.Home())
+	local doors = { { scan = true, key = "door:scan", name = "Scan", icon = "scan", line = M.scanLine(),
+		count = newest and ago(newest.taken):gsub(" ago", "") or "never", work = true },
+		{ door = "selling", key = "door:selling", name = "Selling", icon = "selling", count = n,
+		line = n > 0 and ("to post, about %s"):format(money(total)) or "nothing to post" },
+		{ door = "yours", key = "door:yours", name = "Yours", icon = "yours", count = up,
+		line = up > 0 and ("up, %d beaten, %s asked"):format(beaten, money(asked)) or (WC.Market.Open() and "none up" or "read at the house") },
+		{ door = "buying", key = "door:buying", name = "Buying", icon = "buying", count = offers,
+		line = offers > 0 and ("offered by the fund, up to %s"):format(money(spend)) or "no offer to buy" },
+		{ door = "collect", key = "door:collect", name = "Collect", icon = "collect", count = #mail,
+		line = #mail > 0 and ("to take, %s"):format(money(mailMoney)) or "nothing waiting" } }
 	local found
 	for i, d in ipairs(doors) do
 		local b = rows:Row(i)
 		b.entry = d
-		b:SetLines(d.name, S.GREY .. d.line .. "|r")
+		-- a door with nothing behind it is still a stop, dimmed (the design, 3.2)
+		local idle = not d.work and d.count == 0
+		b:SetIcon(DOOR_ICON[d.icon])
+		if b.icon then b.icon:SetDesaturated(idle) b.icon:SetAlpha(idle and 0.6 or 1) end
+		b:SetLines(idle and (S.GREY .. d.name .. "|r") or d.name, S.GREY .. d.line .. "|r")
+		b:SetRight(d.work and (S.GREY .. d.count .. "|r") or (idle and "" or tostring(d.count)))
 		b:SetChosen(chosen == d.key)
 		if chosen == d.key or (not chosen and i == 1) then found = b end
 	end
@@ -328,28 +427,18 @@ local function drawSelling()
 	detail.chart:Show()
 	detail.chart:Plot(f.reads, each, nil)
 	detail.chart:Range(USUAL_DAYS * 86400)
-	local lines = { "On the house now" }
-	local mine = false
-	for _, l in ipairs(f.ladder) do
-		if #lines >= 6 then break end
-		if not mine and each <= l.each then
-			mine = true
-			lines[#lines + 1] = ("|cffffd100> %s   x%d   yours|r"):format(money(each), e.q)
-		end
-		lines[#lines + 1] = ("   %s   x%d"):format(money(l.each), l.count)
-	end
-	if not mine and #lines < 7 then lines[#lines + 1] = ("|cffffd100> %s   x%d   yours|r"):format(money(each), e.q) end
 	local n = ahead(f, each)
+	local wait
 	if f.perDay and f.perDay > 0 then
 		local hours = n / f.perDay * 24
-		lines[#lines + 1] = ("%d ahead of you: about %s at %d a day"):format(n,
+		wait = ("%d units, about %s at %d a day"):format(n,
 			hours < 48 and ("%d hours"):format(math.floor(hours + 0.5)) or ("%d days"):format(math.floor(hours / 24 + 0.5)), math.floor(f.perDay + 0.5))
 	else
-		lines[#lines + 1] = ("%d ahead of you; how fast it leaves is not known"):format(n)
+		wait = ("%d units; how fast it leaves is not known"):format(n)
 	end
-	lines[#lines + 1] = ("Deposit %s    you get %s"):format(e.deposit and money(e.deposit) or "known at the house",
-		money(e.q * each * (1 - WC.BagsEval.Cut())))
-	say(lines)
+	say({})
+	ladder(f, each, e.q, "yours", { { "Ahead", wait }, { "Deposit", e.deposit and money(e.deposit) or "known at the house" },
+		{ "You get", money(e.q * each * (1 - WC.BagsEval.Cut())) } })
 end
 
 -- a page of rows in runs beside a panel: runs { { label, rows = { entry } } }, panel(e) its lines
@@ -385,22 +474,6 @@ local function drawRuns(title, runs, empty, panel)
 	end
 	detail.title:SetText(found.link or found.name)
 	panel(found)
-end
-
--- the ladder of the item's sellers up now with a price standing in it, as the panel's lines
-local function ladderLines(f, each, units, words)
-	local lines = { "On the house now" }
-	local mine = false
-	for _, l in ipairs(f.ladder) do
-		if #lines >= 6 then break end
-		if not mine and each <= l.each then
-			mine = true
-			lines[#lines + 1] = ("|cffffd100> %s   x%d   %s|r"):format(money(each), units, words)
-		end
-		lines[#lines + 1] = ("   %s   x%d"):format(money(l.each), l.count)
-	end
-	if not mine and #lines < 7 then lines[#lines + 1] = ("|cffffd100> %s   x%d   %s|r"):format(money(each), units, words) end
-	return lines
 end
 
 -- the player's auctions up, as the house last sent them: { key, auction, id, link, units, total,
@@ -474,16 +547,19 @@ local function drawYours()
 		detail.chart:Show()
 		detail.chart:Plot(f.reads, a.each, nil)
 		detail.chart:Range(USUAL_DAYS * 86400)
-		local lines = ladderLines(f, a.each, a.units, "yours")
 		local n = ahead(f, a.each)
+		local facts_ = {}
 		if f.perDay and f.perDay > 0 then
 			local hours = n / f.perDay * 24
-			lines[#lines + 1] = ("%d ahead of you: about %s"):format(n, hours < 48 and ("%d hours"):format(math.floor(hours + 0.5)) or ("%d days"):format(math.floor(hours / 24 + 0.5)))
+			facts_[#facts_ + 1] = { "Ahead", ("%d units, about %s"):format(n, hours < 48 and ("%d hours"):format(math.floor(hours + 0.5)) or ("%d days"):format(math.floor(hours / 24 + 0.5))) }
+		else
+			facts_[#facts_ + 1] = { "Ahead", ("%d units"):format(n) }
 		end
-		if a.left then lines[#lines + 1] = ("%d hours left"):format(math.floor(a.left / 3600 + 0.5)) end
-		lines[#lines + 1] = a.deposit and ("Cancelling returns it by mail and keeps the %s deposit"):format(money(a.deposit))
-			or "Cancelling returns it by mail and keeps its deposit"
-		say(lines)
+		if a.left then facts_[#facts_ + 1] = { "Left", ("%d hours"):format(math.floor(a.left / 3600 + 0.5)) } end
+		facts_[#facts_ + 1] = { "Cancel", a.deposit and ("returns it by mail, keeps the %s deposit"):format(money(a.deposit))
+			or "returns it by mail, keeps its deposit" }
+		say({})
+		ladder(f, a.each, a.units, "yours", facts_)
 	end)
 end
 
@@ -534,7 +610,11 @@ end
 draw = function()
 	if not (page and page:IsVisible()) then return end
 	plan = WC.AuctionPlan()
-	for _, r in ipairs(rows.rows) do r.entry = nil end
+	for _, r in ipairs(rows.rows) do
+		r.entry = nil
+		r:SetIcon(nil)
+		r:SetRight(nil)
+	end
 	if at == "counter" then return drawCounter() end
 	if at == "yours" then return drawYours() end
 	if at == "collect" then return drawCollect() end
