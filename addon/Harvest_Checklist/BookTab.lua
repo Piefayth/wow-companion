@@ -1348,7 +1348,7 @@ end
 
 local page, list, content, detail, rows, ledger, views, empty
 local mini, view, canvas, art, marks, mapNote -- the head's map: its frame, the view clipped, the canvas moved under it
-local pins, discs = { halos = {} }, {} -- pins.halos: the dark disc under each (MapArt.Halo)
+local pins, discs = {}, {}
 local arrow
 local chosen, chosenRow      -- the chosen row's key and button
 local shownRows = {}         -- the rows as drawn
@@ -1373,7 +1373,6 @@ local function drawArrow()
 	local on = shownOn
 	local pmap, ppx, ppy = player()
 	if not (on and pmap == on.map and ppx) then
-		arrow.halo:Hide()
 		return arrow:Hide()
 	end
 	arrow:ClearAllPoints()
@@ -1381,7 +1380,6 @@ local function drawArrow()
 	local facing = GetPlayerFacing()
 	arrow:SetRotation(facing and not hidden(facing) and facing or 0)
 	arrow:Show()
-	arrow.halo:Show()
 end
 
 local framed -- { map, box, VW, VH } as last laid (one state with shownOn: cleared together)
@@ -1403,9 +1401,7 @@ local function noMap()
 	E.marks = {}
 	hideFrom(discs, 0)
 	hideFrom(pins, 0)
-	hideFrom(pins.halos, 0)
 	arrow:Hide()
-	arrow.halo:Hide()
 end
 -- Whether the page shown has a map, and where: { x, top, w, h } in the details, or nil for none.
 -- One owner (the critique's fifth round: an empty view and the smallest window showed the last
@@ -1527,12 +1523,10 @@ placeMarks = function()
 			t:SetAlpha(k.lit and 1 or C.MapArt.LOOK.dimAlpha)
 			t:ClearAllPoints()
 			t:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
-			C.MapArt.Halo(pins.halos, np, marks, x, y, size)
 		end
 	end
 	hideFrom(discs, nd)
 	hideFrom(pins, np)
-	hideFrom(pins.halos, np)
 end
 
 -- the box of the player and the whole places of items on map (their spots and areas), whole
@@ -2412,13 +2406,6 @@ local function build(p)
 	arrow = marks:CreateTexture(nil, "OVERLAY")
 	if C_Texture.GetAtlasInfo("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	arrow:SetSize(ARROW, ARROW)
-	-- a dark disc under it (MapArt's LOOK.halo), so the arrow reads on any art
-	arrow.halo = marks:CreateTexture(nil, "ARTWORK")
-	arrow.halo:SetTexture(DISC)
-	arrow.halo:SetVertexColor(unpack(C.MapArt.LOOK.halo))
-	arrow.halo:SetSize(ARROW * C.MapArt.LOOK.haloScale, ARROW * C.MapArt.LOOK.haloScale)
-	arrow.halo:SetPoint("CENTER", arrow)
-	arrow.halo:Hide()
 	local rim = CreateFrame("Frame", nil, mini)
 	rim:SetAllPoints()
 	rim:SetFrameLevel(mini:GetFrameLevel() + 10)

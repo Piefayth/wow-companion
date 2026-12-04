@@ -1725,10 +1725,6 @@ end""")
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
-    # every pin and the player's arrow drawn over a dark halo (MapArt.Halo): counted as drawn
-    lua.execute("""HALOS = 0
-local halo = HarvestChecklist.MapArt.Halo
-HarvestChecklist.MapArt.Halo = function(...) HALOS = HALOS + 1 return halo(...) end""")
     if first:
         lua.execute(FIRST)
         book_problems, book_views = lua.execute(BOOK)
@@ -1744,8 +1740,6 @@ HarvestChecklist.MapArt.Halo = function(...) HALOS = HALOS + 1 return halo(...) 
     kinds, subs, prompts = lua.execute(DRAW)
     problems = list(g.PINPROBLEMS.values())
     problems.extend(contrast(lua))
-    if int(g.PINS) > 0 and int(g.HALOS) == 0:
-        problems.append("%d pins drawn with no halo under them" % int(g.PINS))
     if plant:
         # what drops is asked of a creature the player could attack, and where a sighted one stands
         things = {}
@@ -1810,10 +1804,10 @@ HarvestChecklist.MapArt.Halo = function(...) HALOS = HALOS + 1 return halo(...) 
 
 # The maps' palette (MapArt.LOOK) held to floors: the player could not read what the maps
 # expressed in Orgrimmar at the old values (2026-12-04: fog 0.45, areas 0.22, roaming patches 0.16,
-# their edge 0.8, the other things' areas 0.07, dim pins 0.55 at 10 px, no halo), so none may drift
+# their edge 0.8, the other things' areas 0.07, dim pins 0.55 at 10 px), so none may drift
 # faint again: each alpha (the colour's fourth) or size at least this
-FLOORS = {"fog": 0.55, "area": 0.33, "faint": 0.15, "roam": 0.28, "roamEdge": 0.95, "halo": 0.6}
-SIZE_FLOORS = {"dimAlpha": 0.85, "dimSize": 12, "arrow": 20, "haloScale": 1.5}
+FLOORS = {"fog": 0.55, "area": 0.33, "faint": 0.15, "roam": 0.28, "roamEdge": 0.95}
+SIZE_FLOORS = {"dimAlpha": 0.85, "dimSize": 12, "arrow": 20}
 
 
 def contrast(lua):

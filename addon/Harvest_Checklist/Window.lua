@@ -123,7 +123,7 @@ local atCell            -- the cursor's cell on a grid, { map, cell, col, row }:
 local aimed             -- { map, cell, col, row } aimed at, its question aimed.question
 local seek              -- the cursor still to go to the nearest unwalked once the journal is read (the tab's opening)
 local dirty             -- the fog and pins to draw again: what is known changed
-local fogs, pins, counts, discs, halos = {}, {}, {}, {}, {}
+local fogs, pins, counts, discs = {}, {}, {}, {}
 local areas, edges = {}, {} -- the lit row's creature's areas (discs); the roaming patches' dashes (lines)
 local stands, standsAt -- the pins at the zoom standsAt: { x, y (the canvas's pixels), n, q (its icon's question) },
                        -- and .roams, the roaming creatures': { patches = { { x, y, r (pixels) } }, dashes, q }
@@ -459,7 +459,6 @@ local function drawPins()
 						icon(t, atlasOf(ro.q))
 						t:SetSize(PIN, PIN)
 						t:SetPoint("CENTER", pinned, "TOPLEFT", p.x, -(p.y - p.r))
-						HarvestChecklist.MapArt.Halo(halos, n, pinned, p.x, p.y - p.r, PIN)
 						badge(n, t, "")
 					end
 				end
@@ -488,7 +487,6 @@ local function drawPins()
 				icon(t, atlasOf(p.q))
 				t:SetSize(PIN, PIN)
 				t:SetPoint("CENTER", pinned, "TOPLEFT", p.x, -p.y)
-				HarvestChecklist.MapArt.Halo(halos, n, pinned, p.x, p.y, PIN)
 				badge(n, t, p.n > 1 and p.n or "")
 			end
 		end
@@ -496,7 +494,6 @@ local function drawPins()
 	hideFrom(discs, d)
 	hideFrom(edges, k)
 	hideFrom(pins, n)
-	hideFrom(halos, n)
 	hideFrom(counts, n)
 	drawFocus(focus)
 end
@@ -558,14 +555,12 @@ local function drawArrow()
 	local pos = view and C_Map.GetPlayerMapPosition(view, "player")
 	local facing = GetPlayerFacing()
 	if not pos or hidden(pos.x) or hidden(pos.y) or pos.x < 0 or pos.x > 1 or pos.y < 0 or pos.y > 1 then
-		arrow.halo:Hide()
 		return arrow:Hide()
 	end
 	arrow:ClearAllPoints()
 	arrow:SetPoint("CENTER", canvas, "TOPLEFT", pos.x * CW, -pos.y * CH)
 	arrow:SetRotation(facing and not hidden(facing) and facing or 0)
 	arrow:Show()
-	arrow.halo:Show()
 end
 
 -- how much of map is walked, and whether the database is still being read
@@ -1305,13 +1300,6 @@ local function buildMap()
 	arrow = marks:CreateTexture(nil, "OVERLAY", nil, 1)
 	if C_Texture.GetAtlasInfo("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	arrow:SetSize(ARROW, ARROW)
-	-- a dark disc under it (LOOK.halo), so the arrow reads on any art
-	arrow.halo = marks:CreateTexture(nil, "OVERLAY", nil, 0)
-	arrow.halo:SetTexture(DISC)
-	arrow.halo:SetVertexColor(unpack(LOOK.halo))
-	arrow.halo:SetSize(ARROW * LOOK.haloScale, ARROW * LOOK.haloScale)
-	arrow.halo:SetPoint("CENTER", arrow)
-	arrow.halo:Hide()
 	local rim = CreateFrame("Frame", nil, holder)
 	rim:SetAllPoints(map)
 	rim:SetFrameLevel(map:GetFrameLevel() + 10)
