@@ -61,9 +61,11 @@ function H.Parse(guid)
 end
 
 -- A position the game gave (anything with x and y, 0 to 1 across the map) in
--- thousandths of the map: x, y, or nothing when it gave none or hid either. A place off the
--- map (not a finite number from 0 to 1, or exactly 0, 0: the game's "none") is no place, and
--- counted (site.off).
+-- thousandths of the map to three decimals (a millionth: under 0.01 yd on the largest zones;
+-- whole thousandths, as schemas before 14 wrote, are up to 4 yd, and a creature's place solved
+-- from rounded places drifted 0.5 to 13 yd, plate-triangulation-results.md run 10): x, y, or
+-- nothing when it gave none or hid either. A place off the map (not a finite number from 0 to 1,
+-- or exactly 0, 0: the game's "none") is no place, and counted (site.off).
 function H.Point(site, pos)
 	if not pos then return nil end
 	local x, y = H.Read(site .. ".x", pos.x), H.Read(site .. ".y", pos.y)
@@ -72,7 +74,7 @@ function H.Point(site, pos)
 		H.Count(site .. ".off")
 		return nil
 	end
-	return math.floor(x * 1000 + 0.5), math.floor(y * 1000 + 0.5)
+	return math.floor(x * 1000000 + 0.5) / 1000, math.floor(y * 1000000 + 0.5) / 1000
 end
 
 -- The game's area IDs at a place of map (thousandths): its subzone and zone as the client's

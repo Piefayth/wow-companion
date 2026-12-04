@@ -29,8 +29,11 @@ local M = H.Model
 -- nameplateShowOffscreen; no unit cx, cy, cd (m19: ClosestUnitPosition never answered, 0 of 3,148); vendor's and trainer's reaction; gain's pool and rested; kill's late; loot's
 -- currencies, taken, area and age; unit's drunk and the drunk line; the
 -- turnin line; 13 the edge line (Edges.lua: each plate's coming and going and each interaction
--- distance crossed, for a creature's place) and dialog's life (the creature's, Edges.lua's)
-local SCHEMA = 13
+-- distance crossed, for a creature's place) and dialog's life (the creature's, Edges.lua's); 14
+-- places to a millionth of the map (thousandths to three decimals, H.Point), the edge line's
+-- alpha and range and the "range" edge, and the rungs line (Edges.lua: the spells whose ranges
+-- the edges read)
+local SCHEMA = 14
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

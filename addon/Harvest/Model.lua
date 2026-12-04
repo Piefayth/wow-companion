@@ -359,7 +359,8 @@ M.FIELDS = {
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
 		"pvp", "uclass", "behind", "drunk" },
 	dialog = { "what", "source", "map", "x", "y", "life" },
-	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms" },
+	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range" },
+	rungs = { "rows" },
 	gossip = { "source", "rows" },
 	object = { "source", "map", "x", "y" },
 	log = { "rows" },
@@ -444,6 +445,9 @@ for schema = 1, 12 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}
 	M.BEFORE[schema].dialog = M.BEFORE[schema].dialog or { "what", "source", "map", "x", "y" }
 end
+-- schema 14 changed the edge line (schema 13 wrote it first)
+M.BEFORE[13] = M.BEFORE[13] or {}
+M.BEFORE[13].edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms" }
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
 	trainer = { "spell", "cost", "level", "rank", "state" },
@@ -457,6 +461,7 @@ M.ROWS = {
 	gossip = { "option", "icon" },
 	gain = { "faction", "delta" },
 	questmap = { "quest", "x", "y", "type" },
+	rungs = { "spell", "min", "max" },
 }
 local SOURCE = { npc = "n", object = "o", item = "i" }
 

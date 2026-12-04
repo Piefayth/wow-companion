@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 13
+SCHEMA = 14
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -81,7 +81,8 @@ FIELDS = {
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
              "pvp", "uclass", "behind", "drunk"],
     "dialog": ["what", "source", "map", "x", "y", "life"],
-    "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms"],
+    "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range"],
+    "rungs": ["rows"],
     "gossip": ["source", "rows"],
     "object": ["source", "map", "x", "y"],
     "log": ["rows"],
@@ -126,6 +127,7 @@ ROWS = {
     "gossip": ["option", "icon"],
     "gain": ["faction", "delta"],
     "questmap": ["quest", "x", "y", "type"],
+    "rungs": ["spell", "min", "max"],
 }
 # An older schema's fields where they differ from FIELDS, as Model.lua's BEFORE (the test
 # compares them): the chunks copied off the save are kept forever, and each chunk is read by
@@ -197,10 +199,12 @@ for _schema in range(1, 12):
 # schema 13 changed the dialog line: every older schema had schema 12's
 for _schema in range(1, 13):
     BEFORE.setdefault(_schema, {}).setdefault("dialog", ["what", "source", "map", "x", "y"])
+# schema 14 changed the edge line (schema 13 wrote it first)
+BEFORE.setdefault(13, {})["edge"] = ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms"]
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading"}
-TABLES = {"items", "currencies", "rewards", "choices"}  # {id: n}, empty for "-"
+TABLES = {"items", "currencies", "rewards", "choices", "range"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
@@ -647,8 +651,9 @@ def edges(recs):
     spot is where the player stood as the creature's window opened. z is the height of the path's
     last point on that map in the UI session (the path writes one at most 5 thousandths of the map
     apart, so it is the player's height up to there), None where the path had none; reach the
-    session header's nameplateMaxDistance."""
-    session, z, reach = 0, {}, None
+    session header's nameplateMaxDistance; each edge's "rungs" the spells' ranges as the last rungs
+    record before it gave them, {spell: (min, max)}."""
+    session, z, reach, rungs = 0, {}, None, {}
     spots, lines, npcs = defaultdict(list), defaultdict(list), {}
     for rec in recs:
         kind = rec["kind"]
@@ -658,10 +663,12 @@ def edges(recs):
             reach = rec.get("nameplateMaxDistance")
         elif kind == "at" and rec.get("z") is not None:
             z[rec["map"]] = rec["z"]
+        elif kind == "rungs" and rec["rows"] is not None:
+            rungs = {r["spell"]: (r["min"], r["max"]) for r in rec["rows"]}
         elif kind == "dialog" and rec.get("life") is not None and rec["src"] == "npc" and rec["x"] is not None:
             spots[(session, rec["life"])].append((rec["map"], rec["x"], rec["y"], z.get(rec["map"])))
         elif kind == "edge" and rec["life"] is not None:
-            lines[(session, rec["life"])].append(dict(rec, z=z.get(rec["map"]), reach=reach))
+            lines[(session, rec["life"])].append(dict(rec, z=z.get(rec["map"]), reach=reach, rungs=rungs))
             npcs[(session, rec["life"])] = rec["npc"]
     return {key: {"npc": npcs[key], "spots": spots[key], "edges": lines[key]} for key in spots if key in lines}
 
@@ -670,14 +677,15 @@ def edge_stats(found, size):
     """What the edges say against their creature's dialog spot (the first), in yards by `size`
     (map_yards): {"in", "out": [(2D, 3D or None)] of the plate edges read as reach (not dead, not in a
     loading screen, out of every interaction distance: near 0); "near": {bit: [(2D, 3D)]} of each
-    interaction distance crossed (its bit changed); "outs": Counter of every plate's going by what the
+    interaction distance crossed (its bit changed); "rung": {(spell, min, max): [(2D, 3D)]} of each
+    spell range crossed (its answer changed between two edges of the life); "outs": Counter of every plate's going by what the
     game told of it ("dead", "loading", "within" an interaction distance, "unread": the unit already gone
     or a fight, "reach": none of those); "reach": the nameplateMaxDistance values; "unplaced": edges
     on another map than the spot or one whose size is unknown}."""
-    out = {"in": [], "out": [], "near": defaultdict(list), "outs": Counter(), "reach": set(), "unplaced": 0}
+    out = {"in": [], "out": [], "near": defaultdict(list), "rung": defaultdict(list), "outs": Counter(), "reach": set(), "unplaced": 0}
     for life in found.values():
         sm, sx, sy, sz = life["spots"][0]
-        last = None
+        last, ranges = None, None
         for e in life["edges"]:
             if e["edge"] == "out":
                 out["outs"]["dead" if e["dead"] else "loading" if e["loading"] else "unread" if e["near"] is None else
@@ -686,6 +694,7 @@ def edge_stats(found, size):
             if e["map"] != sm or not w or e["x"] is None:
                 out["unplaced"] += 1
                 last = e["near"] if e["edge"] != "out" else None
+                ranges = e.get("range") if e["edge"] != "out" else None
                 continue
             flat = math.hypot((e["x"] - sx) * w / 1000, (e["y"] - sy) * h / 1000)
             d = (flat, math.hypot(flat, e["z"] - sz) if e["z"] is not None and sz is not None else None)
@@ -697,7 +706,12 @@ def edge_stats(found, size):
                 for bit in (1, 2, 4, 8):
                     if (last ^ e["near"]) & bit:
                         out["near"][bit].append(d)
+            if e.get("range") is not None and ranges is not None:
+                for spell, now in e["range"].items():
+                    if spell in ranges and ranges[spell] != now and spell in e["rungs"]:
+                        out["rung"][(spell,) + tuple(e["rungs"][spell])].append(d)
             last = e["near"] if e["edge"] != "out" else None
+            ranges = e.get("range") if e["edge"] != "out" else None
     return out
 
 
@@ -722,6 +736,8 @@ def print_edge_summary(st):
     print_spread("a plate going, read as reach", st["out"])
     for bit in sorted(st["near"]):
         print_spread("interaction distance %d crossed" % (bit.bit_length()), st["near"][bit])
+    for spell, lo, hi in sorted(st["rung"], key=lambda k: (k[2], k[1], k[0])):
+        print_spread("spell %d's range (%g-%g yd) crossed" % (spell, lo, hi), st["rung"][(spell, lo, hi)])
     n = sum(st["outs"].values())
     print("      plates gone: %d; %s" % (n, ", ".join("%s %d (%.0f%%)" % (k, v, 100.0 * v / n) for k, v in st["outs"].most_common()) or "none"))
     print("      edges on another map than the dialog's, or on a map of unknown size: %d" % st["unplaced"])
@@ -746,8 +762,11 @@ def print_edges(recs, only=None):
                 off = "%.1f yd" % flat
             else:
                 off = "map %s" % e["map"]
-            print("    %s %-4s %-9s near %s%s%s" % (time.strftime("%H:%M:%S", time.localtime(e["at"])) if e["at"] else "?", e["edge"], off,
-                                                 "-" if e["near"] is None else e["near"], " dead" if e["dead"] else "", " loading" if e["loading"] else ""))
+            within = sorted(s for s, v in (e.get("range") or {}).items() if v)
+            print("    %s %-5s %-9s near %s%s%s%s%s" % (
+                time.strftime("%H:%M:%S", time.localtime(e["at"])) if e["at"] else "?", e["edge"], off,
+                "-" if e["near"] is None else e["near"], "" if e.get("range") is None else " within " + (",".join(map(str, within)) or "none"),
+                "" if e.get("alpha") is None else " alpha %.2f" % e["alpha"], " dead" if e["dead"] else "", " loading" if e["loading"] else ""))
     print()
     print_edge_summary(edge_stats(found, size))
 

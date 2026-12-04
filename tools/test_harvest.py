@@ -495,10 +495,13 @@ def fixed():
         {"kind": "variant", "window": "kill", "src": "npc", "id": 3242, "item": 15210, "suffix": -19, "bonus": []},
         {"kind": "variant", "window": "open", "src": "object", "id": 2843, "item": 15211, "suffix": None, "bonus": [6654, 1691]},
         {"kind": "container", "id": 5523, "copper": None, "items": {}, "mixed": None, "busy": True},
-        {"kind": "edge", "edge": "out", "npc": 3242, "life": 17, "near": 9, "dead": False, "loading": True, "map": 1413, "x": 501,
-         "y": 499, "ms": 123456789},
+        {"kind": "edge", "edge": "out", "npc": 3242, "life": 17, "near": 9, "dead": False, "loading": True, "map": 1413, "x": 501.25,
+         "y": 499.003, "ms": 123456789, "alpha": 0.4, "range": {339: 1, 5185: 0}},
+        {"kind": "edge", "edge": "range", "npc": 3242, "life": 17, "near": 9, "dead": False, "loading": False, "map": 1413, "x": 501,
+         "y": 499, "ms": 6, "alpha": 1, "range": {}},
         {"kind": "edge", "edge": "in", "npc": 3242, "life": 18, "near": None, "dead": None, "loading": False, "map": None, "x": None,
-         "y": None, "ms": 5},
+         "y": None, "ms": 5, "alpha": None, "range": None},
+        {"kind": "rungs", "rows": [{"spell": 339, "min": 0, "max": 36}, {"spell": 414924, "min": 8, "max": 25}]},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 3242, "map": 1413, "x": 1, "y": 2, "life": 17},
         {"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499,
          "dead": False, "attack": True, "near": 9, "tap": False, "them": 2, "sex": 3, "pvp": False,
@@ -685,11 +688,23 @@ def fixed():
               "1 dialog gossip n3242 1413 100 100 1"]
     found = harvest.edges(harvest.records(chunks))
     st = harvest.edge_stats(found, {1413: (1000, 1000)})
-    want = {"in": [(45.0, 45.0)], "out": [(44.0, 44.0)], "near": {8: [(28.0, 28.0)], 1: [(10.0, 10.0)]},
+    want = {"in": [(45.0, 45.0)], "out": [(44.0, 44.0)], "near": {8: [(28.0, 28.0)], 1: [(10.0, 10.0)]}, "rung": {},
             "outs": {"reach": 1, "dead": 1}, "reach": {45}, "unplaced": 1}
-    got = {k: dict(v) if k in ("near", "outs") else v for k, v in st.items()}
+    got = {k: dict(v) if k in ("near", "outs", "rung") else v for k, v in st.items()}
     if list(found) != [(1, 1)] or got != want:
         p.append(f"edges read {sorted(found)} {got}, want [(1, 1)] {want}")
+    # schema 14: a spell's range crossed where its answer changed (places to three decimals); a
+    # rung that answered nothing on one edge is no crossing
+    chunks = ["0 session start=login schema=14 time=1000 nameplateMaxDistance=45\n"
+              "1 rungs 339/0/36,5185/0/40\n"
+              "2 dialog gossip n3242 1413 500 500 1\n"
+              "3 edge in 3242 1 0 0 0 1413 545 500 100 0.33 339:0\n"
+              "4 edge range 3242 1 0 0 0 1413 536.5 500 200 0.41 339:1,5185:1\n"
+              "5 edge range 3242 1 0 0 0 1413 541.25 500 300 0.38 339:1,5185:0"]
+    st = harvest.edge_stats(harvest.edges(harvest.records(chunks)), {1413: (1000, 1000)})
+    want = {(339, 0, 36): [(36.5, None)], (5185, 0, 40): [(41.25, None)]}
+    if dict(st["rung"]) != want:
+        p.append(f"spell ranges crossed {dict(st['rung'])}, want {want}")
     lo, hi = harvest.wilson(5, 10)
     if harvest.wilson(0, 0) is not None or abs(lo - 0.2366) > 1e-3 or abs(hi - 0.7634) > 1e-3:
         p.append("the Wilson interval of 5 in 10 is not 23.7-76.3%")

@@ -340,7 +340,8 @@ extras a player may use, never required (the player, 2026-11-11).
   - `Harvest` (a working name), a standalone addon (needs nothing of ours, no window;
     player/research/data-harvest/plan.md): a journal of what play shows about the game, IDs and
     numbers only, in `HarvestDB` (chunks of plain lines). `Core.lua` (`Harvest`: `Read`, the one
-    boundary where a hidden value is unknown and counted; `Parse`, a GUID's kind and ID; a
+    boundary where a hidden value is unknown and counted; `Parse`, a GUID's kind and ID; `Point`, every place in
+    thousandths of the map to three decimals (whole thousandths cost a solved place 0.5 to 13 yd); a
     creature a player controls, a totem, guardian or companion, is counted and never journaled:
     only `UnitPlayerControlled`'s "no" makes one the world's, a hidden answer withholds it, and a
     kill with no unit token is the world's only when no player's spell can summon its creature
@@ -367,11 +368,15 @@ extras a player may use, never required (the player, 2026-11-11).
     unit class, sex, PvP flag, which interaction distances it was within out of a fight, a plate's unit behind
     the camera or not (whether a unit off the screen gets a plate: unmeasured), the player's drunkenness, never one a player
     controls; world objects at the soft-interact target; the game's other interaction windows (bank, mail,
-    flight master, innkeeper...) as dialog lines; gossip option IDs), `Edges` (each creature's edges: its plate coming and going and each interaction distance crossed while it has
-    one, out of a fight, asked every 0.2 s as Blizzard's own range checks are, with the player's place, the client's clock in
-    ms and what the game told of a plate's going (dead, a loading screen, within an interaction distance); a creature's life
+    flight master, innkeeper...) as dialog lines; gossip option IDs), `Edges` (each creature's edges: its plate coming and going and each interaction distance or range of the
+    character's own spells crossed while it has one (the rungs: one spell per distinct range in the spellbook, a "rungs"
+    line with their yards; items not held answer no range), out of a fight, asked every 0.2 s as Blizzard's own range checks
+    are, with the player's place, the client's clock in ms, the plate's alpha (0.4 times out of sight) and what the game told
+    of a plate's going (dead, a loading screen, within an interaction distance); a creature's life
     a number within the UI session, never any part of its GUID, which its dialog lines carry too: for a creature standing
-    still, edges from several sides fix its place; `harvest.py edges` measures them against dialog spots, m10), `Quests` (also each objective's tick with
+    still, edges from several sides fix its place (measured, player/research/plate-triangulation-results.md: the distances
+    and ranges sharp to 0.2 yd, a range about 1.5 yd past the spell's, the plate's a coarse ring near 41 yd with bursts
+    inside it); `harvest.py edges` measures them against dialog spots, m10), `Quests` (also each objective's tick with
     its place, never a stale count after a loading screen; refusals; each hand-in, `turnin`; the server's quest areas on the
     map, read again whenever the path finds the map changed, as the other map lists are, `H.MapChanged`; an empty
     completed set where the journal holds quests is never written), `Character` (also experience and reputation
