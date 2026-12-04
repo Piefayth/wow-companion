@@ -4207,6 +4207,7 @@ do
 	frame, drawTrail, drawChips = W("Compendium frame", frame), W("Compendium trail", drawTrail), W("Compendium chips", drawChips)
 	UI.layShapes, UI.drawMapPlace, UI.drawFog = W("Compendium shapes", UI.layShapes), W("Compendium map place", UI.drawMapPlace), W("Compendium fog", UI.drawFog)
 	UI.retext, UI.wordsMoved, UI.choose = W("Compendium retext", UI.retext), W("Compendium words moved", UI.wordsMoved), W("Compendium choose", UI.choose)
+	UI.paint = W("Compendium paint", UI.paint)
 end
 WC.Companion.AddTab("Compendium", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
