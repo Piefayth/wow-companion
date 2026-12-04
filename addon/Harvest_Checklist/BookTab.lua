@@ -2212,6 +2212,12 @@ function M.creditSections()
 	return out
 end
 
+-- a recipe's schematic, asked of the game once a session (Game.lua's R.Recipe; false: none)
+M.recipes = {}
+function M.recipe(spell)
+	if M.recipes[spell] == nil then M.recipes[spell] = R.Recipe(spell) or false end
+	return M.recipes[spell] or nil
+end
 -- an item's page: who sells it, who drops it, what gave it, who teaches it (all of Harvest's
 -- records: the book's entries and Loot's tallies)
 function M.itemSections(id)
@@ -2241,7 +2247,8 @@ function M.itemSections(id)
 		local rows = {}
 		if f.count > 0 then
 			rows[#rows + 1] = { key = "price:history", name = "History", right = plural(f.count, "read", "reads"), go = P.chart(id) }
-			if f.cheapest then rows[#rows + 1] = { key = "price:now", name = "Now", right = ("%s, %d up"):format(money(f.cheapest), f.up) } end
+			if f.cheapest then rows[#rows + 1] = { key = "price:now", name = "Now", right = ("%s, %d up"):format(money(f.cheapest), f.up),
+				go = WC.Companion.CanOpen and WC.Companion.CanOpen("buy") and { kind = "link", open = "buy", arg = id, name = "Buy" } or nil } end
 			if f.usualLo then rows[#rows + 1] = { key = "price:usual", name = "Usual", right = ("%s to %s"):format(money(f.usualLo), money(f.usualHi)),
 				why = ("The middle half of its cheapest prices over the last %d days"):format(MK.USUAL_DAYS) } end
 			if f.perDay then rows[#rows + 1] = { key = "price:leaves", name = "Leaves", right = f.perDay >= 1 and ("about %d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day" } end
@@ -2249,12 +2256,47 @@ function M.itemSections(id)
 		local sell = R.ItemSellPrice(id)
 		if sell and sell > 0 then rows[#rows + 1] = { key = "price:vendor", name = "Vendor", right = money(sell) } end
 		if #rows > 0 then out[#out + 1] = { label = "Price", right = f.read and ("read %s"):format(MK.ago(f.read)) or "", rows = rows } end
+		-- when it sells: the units seen leaving the house, by the part of the day of the read that saw
+		-- them gone (a read sees what left since the one before, so a part of the day is when it was seen)
+		local parts, gone = { 0, 0, 0, 0 }, 0
+		for _, r in ipairs(WC.Market.Series(MK.house(), id)) do
+			if (r.gone or 0) > 0 then
+				local hour = tonumber(date("%H", r.taken)) or 0
+				local k = math.floor(hour / 6) + 1
+				parts[k], gone = parts[k] + r.gone, gone + r.gone
+			end
+		end
+		if gone > 0 then
+			local names = { "Night, 0 to 6", "Morning, 6 to 12", "Afternoon, 12 to 18", "Evening, 18 to 24" }
+			local when = {}
+			for k = 1, 4 do
+				when[#when + 1] = { key = "sells:" .. k, name = names[k], right = ("%d%%"):format(math.floor(parts[k] / gone * 100 + 0.5)),
+					why = "The share of the units seen gone in the reads made in those hours" }
+			end
+			out[#out + 1] = { label = "When it sells", right = plural(gone, "unit seen gone", "units seen gone"), rows = when }
+		end
 		local gaps = {}
 		for _, h in ipairs(MK.houses()) do
 			if #WC.Market.Series(h, id) == 0 then gaps[#gaps + 1] = { key = "gap:house:" .. h, name = ("The %s house never read it"):format(h), right = "?" } end
 		end
 		MK.gaps = gaps
 	end
+	-- used in: the recipes the player's characters know that take it (the game's own schematic of each)
+	local used, seenRecipe = {}, {}
+	for _, known in pairs(book.recipes or {}) do
+		for spell in pairs(known) do
+			if not seenRecipe[spell] then
+				seenRecipe[spell] = true
+				local r = M.recipe(spell)
+				if r and r.takes[id] then
+					used[#used + 1] = { key = "usedin:" .. spell, name = r.name or ("Recipe " .. spell), right = ("%d each"):format(r.takes[id]),
+						link = r.makes and { item = r.makes } or nil, go = r.makes and P.thing("item:" .. r.makes) or nil }
+				end
+			end
+		end
+	end
+	table.sort(used, function(x, y) return x.name < y.name end)
+	if #used > 0 then out[#out + 1] = { label = "Used in", right = tostring(#used), rows = used } end
 	local D = WC.LootData
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do

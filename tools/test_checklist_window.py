@@ -489,7 +489,7 @@ local function trail(where)
 	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
-local ORDER = { Yours = 1, Price = 1, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+local ORDER = { Yours = 1, Price = 1, ["When it sells"] = 1, ["Used in"] = 5, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7 }
 local doors = 0
 local function thingPage(where)

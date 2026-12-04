@@ -339,6 +339,15 @@ function B.Add(b, rec, time, character)
 		seen(e, rec, time)
 		if rec.what and not e.windows[rec.what] then e.windows[rec.what] = time or 0 end
 		return "npc", rec.id
+	elseif kind == "recipes" then
+		-- the recipes each character knows (a profession window's list): b.recipes[character][spell]
+		b.recipes = b.recipes or {}
+		local known = b.recipes[character] or {}
+		b.recipes[character] = known
+		for _, r in ipairs(type(rec.rows) == "table" and rec.rows or {}) do
+			if type(r) == "table" and r.spell then known[r.spell] = true end
+		end
+		return nil
 	elseif kind == "vendor" or kind == "trainer" then
 		if not rec.npc then return nil end
 		local e = entry(b, rec.npc)
