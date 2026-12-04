@@ -234,7 +234,8 @@ class Tile:
             if not layers:
                 continue
             cy, cx = divmod(i, 16)
-            deep = struct.unpack_from("<Q", d, oa + 8)[0] if oa else 0
+            # the sea tires a swimmer where its "deep" bit is set; a chunk with no attributes is deep all over
+            deep = struct.unpack_from("<Q", d, oa + 8)[0] if oa else (1 << 64) - 1
             for layer in range(layers):
                 kind, lvf, lo, hi, xo, yo, w, h, oe, ov = struct.unpack_from("<HH2f4B2I", d, oi + layer * 24)
                 if oe:

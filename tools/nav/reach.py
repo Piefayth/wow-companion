@@ -3,14 +3,19 @@
     python tools/nav/reach.py <map id> [--sub N]     joins the built tiles (build.py), prints the counts,
                                                      writes <map>-<sub>/levels.npz beside them
 
-    levels(map id, sub) -> {(tx, ty): {"cell", "z", "zmin", "zmax", "kind", "reached"}}: each tile's
-        levels (surfaces.py: a cell's surfaces, sorted by cell then height), reached True where a walk
-        from a seed (places.py) gets to one of the level's nodes, dropping at most surfaces.DROP.
+    levels(map id, sub) -> ({(tx, ty): {"cell", "z", "kind", "level", "comp", "reach"}}, {"drops", "reach"})
+        each tile's surfaces, one entry for each of the map's walk components a level holds (surfaces.py: a
+        level is a cell's nodes within LEVEL of each other; a wall through a cell leaves one level in two
+        components), sorted by cell then height: "level" numbers the tile's levels, "comp" is the map's
+        component, "reach" how a walk from a fixed place (places.py) gets there: WALK (2) its component holds
+        a fixed place, so every step there can be walked back; DROP (1) only through a fall of at most
+        surfaces.DROP, one way; 0 not at all. The map's own: "drops" (n, 2), each a component a fall leaves
+        and the one it lands in; "reach" per component.
 
 Each tile was worked out with a margin of its neighbours' samples (surfaces.build), so its walk
 components and drops already hold the steps over its edge: tiles join where a margin's node is the
 neighbour's own node of that sample, into the map's components; drops are one-way edges between them;
-the search is breadth first from the seeds' components.
+the search is breadth first from the fixed places' components.
 """
 import os
 import sys
@@ -25,6 +30,7 @@ import surfaces  # noqa: E402
 from surfaces import K, ZOFF  # noqa: E402
 
 SAME = 0.02  # yards: one sample worked out in two tiles
+WALK, DROP = 2, 1
 
 
 def folder(map_id, sub, version=None):
@@ -37,7 +43,7 @@ def _key(i, j, z):
 
 
 def solve(tiles, trace=None, sub=surfaces.SUB):
-    """tiles: {(tx, ty): a tile's result}. -> {(tx, ty): reached (bool per level)}, counts."""
+    """tiles: {(tx, ty): a tile's result}. -> what levels() gives, and the counts."""
     S = 128 * sub
     base, total = {}, 0
     for key in sorted(tiles):
@@ -80,24 +86,28 @@ def solve(tiles, trace=None, sub=surfaces.SUB):
     wa, wb, da, db = (np.concatenate(v) if v else np.zeros(0, np.int64) for v in (wa, wb, da, db))
     n, label = connected_components(coo_matrix((np.ones(len(wa), np.int8), (wa, wb)), shape=(total, total)), directed=False)
     seeds = np.unique(np.concatenate([label[t["seeds"] + base[k]] for k, t in tiles.items()] + [np.zeros(0, np.int64)]).astype(np.int64))
+    edges = np.unique(np.stack([label[da], label[db]], 1), axis=0) if len(da) else np.zeros((0, 2), np.int64)
+    edges = edges[edges[:, 0] != edges[:, 1]]
     # one more node, the start, with an edge to every seed
-    src = np.concatenate([label[da], np.full(len(seeds), n)])
-    dst = np.concatenate([label[db], seeds])
+    src = np.concatenate([edges[:, 0], np.full(len(seeds), n)])
+    dst = np.concatenate([edges[:, 1], seeds])
     graph = coo_matrix((np.ones(len(src), np.int8), (src, dst)), shape=(n + 1, n + 1)).tocsr()
     order, before = breadth_first_order(graph, n, directed=True, return_predecessors=True)
-    got = np.zeros(n + 1, bool)
-    got[order] = True
+    how = np.zeros(n + 1, np.uint8)
+    how[order] = DROP
+    how[seeds] = WALK
+    how = how[:n]
     if trace is not None:
         trace.update(base=base, label=label, before=before, start=n, drops=(da, db), walks=(wa, wb))
     out = {}
     for key, t in tiles.items():
-        comp_reached = got[label[base[key]:base[key] + int(t["comps"][0])]]
-        reached = np.zeros(len(t["cell"]), bool)
         pairs = t["level_comp"]
-        reached[pairs[comp_reached[pairs[:, 1]], 0]] = True
-        out[key] = reached
-    return out, {"tile components": total, "map components": n, "seed components": len(seeds), "reached components": int(got.sum()) - 1,
-                 "margin nodes": shared, "of them the neighbour's own": matched}
+        comp = label[base[key] + pairs[:, 1]]
+        out[key] = {"cell": t["cell"][pairs[:, 0]], "z": t["z"][pairs[:, 0]], "kind": t["kind"][pairs[:, 0]],
+                    "level": pairs[:, 0].astype(np.int32), "comp": comp.astype(np.int32), "reach": how[comp]}
+    counts = {"tile components": total, "map components": n, "with a fixed place": len(seeds), "reached": int((how > 0).sum()),
+              "drops": len(edges), "margin nodes": shared, "of them the neighbour's own": matched}
+    return out, {"drops": edges.astype(np.int32), "reach": how}, counts
 
 
 def load_tiles(map_id, sub):
@@ -114,22 +124,23 @@ def load_tiles(map_id, sub):
 def levels(map_id, sub=surfaces.SUB, fresh=False):
     path = os.path.join(folder(map_id, sub), "levels.npz")
     if fresh or not os.path.exists(path):
-        tiles = load_tiles(map_id, sub)
-        reached, counts = solve(tiles, sub=sub)
-        flat = {}
-        for (tx, ty), t in tiles.items():
-            for k in ("cell", "z", "zmin", "zmax", "kind"):
-                flat["%d_%d_%s" % (tx, ty, k)] = t[k]
-            flat["%d_%d_reached" % (tx, ty)] = reached[tx, ty]
+        out, whole, counts = solve(load_tiles(map_id, sub), sub=sub)
+        flat = {"map_" + k: v for k, v in whole.items()}
+        for (tx, ty), t in out.items():
+            for k, v in t.items():
+                flat["%d_%d_%s" % (tx, ty, k)] = v
         np.savez_compressed(path + ".part.npz", **flat)
         os.replace(path + ".part.npz", path)
         levels.counts = counts
-    out = {}
+    out, whole = {}, {}
     with np.load(path) as z:
         for name in z.files:
             tx, ty, k = name.split("_")
-            out.setdefault((int(tx), int(ty)), {})[k] = z[name]
-    return out
+            if tx == "map":
+                whole[k] = z[name]
+            else:
+                out.setdefault((int(tx), int(ty)), {})[k] = z[name]
+    return out, whole
 
 
 if __name__ == "__main__":
@@ -137,7 +148,9 @@ if __name__ == "__main__":
     sub = int(sys.argv[sys.argv.index("--sub") + 1]) if "--sub" in sys.argv else surfaces.SUB
     if "--sub" in sys.argv:
         args.remove(str(sub))
-    lv = levels(int(args[0]), sub, fresh=True)
+    lv, whole = levels(int(args[0]), sub, fresh=True)
     n = sum(len(t["cell"]) for t in lv.values())
-    r = sum(int(t["reached"].sum()) for t in lv.values())
-    print("%d tiles, %d levels, %d reached (%.1f%%); %s" % (len(lv), n, r, 100.0 * r / max(n, 1), levels.counts))
+    walk = sum(int((t["reach"] == WALK).sum()) for t in lv.values())
+    drop = sum(int((t["reach"] == DROP).sum()) for t in lv.values())
+    print("%d tiles, %d surfaces: %d (%.1f%%) walked to from a fixed place, %d more (%.1f%%) only by a drop; %s" % (
+        len(lv), n, walk, 100.0 * walk / max(n, 1), drop, 100.0 * drop / max(n, 1), levels.counts))

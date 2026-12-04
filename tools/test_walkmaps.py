@@ -13,9 +13,10 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
      the game tires you in is nothing
   7. a sample's place: a tile's cell (I, J) is the ground at x0 + I cells, y0 + J cells (the corner
      Sources.lua's Ground counts from), with the tile's rows read from the north-west
+  9. the packed files (tools/nav/pack.py) read back by tools/nav/reader.lua under Lua 5.1 (needs lupa)
   8. two tiles side by side are one walk (the samples they share are the same nodes in both); reach
-     from a seed gets everything joined to it, down a drop over a tile's edge too, and nothing behind
-     a wall or up a cliff
+     from a fixed place gets everything joined to it (walked to), and what a drop leads to, over a
+     tile's edge too (by a drop only), and nothing behind a wall or up a cliff
 """
 import math
 import os
@@ -86,6 +87,85 @@ def comps_at(out, I, J):
     a, b = np.searchsorted(out["cell"], [I * 128 + J, I * 128 + J + 1])
     pairs = out["level_comp"]
     return {int(c) for lvl, c in pairs if a <= lvl < b}
+
+
+def packed():
+    """9: what pack.py writes, reader.lua reads (under Lua 5.1): random tiles' surfaces come back the same; Ground
+    counts a cell's surfaces as Sources.lua wants them; Reach is the fixed places' components and, from a
+    component given, what its drops lead to."""
+    import base64
+    import random
+    import zlib
+    try:
+        from lupa import lua51
+    except ImportError:
+        import game  # noqa: F401  (puts this PC's packages on the path)
+        from lupa import lua51
+    import pack
+    rnd = random.Random(7)
+    # components 0..5: 0 holds a fixed place, 1 is dropped to from 0, 2 from 1; 3 and 4 nothing reaches, 3 drops to 4
+    whole = {"reach": np.array([2, 1, 1, 0, 0, 0], np.uint8), "drops": np.array([[0, 1], [1, 2], [3, 4]], np.int32)}
+    lv = {}
+    for key in ((3, 7), (4, 7)):
+        cells, zs, kinds, comps, levels = [], [], [], [], []
+        for cell in range(16384):
+            z = rnd.uniform(-500, 2000)
+            for _ in range(rnd.choice((0, 1, 1, 1, 2, 3))):
+                cells.append(cell)
+                zs.append(round(z * 4) / 4)
+                kinds.append(rnd.choice((1, 1, 2)))
+                comps.append(rnd.randrange(6))
+                levels.append(len(levels))
+                z += rnd.choice((0.5, 3, 40))
+        comps = np.array(comps, np.int32)
+        lv[key] = {"cell": np.array(cells, np.uint16), "z": np.array(zs, np.float32), "kind": np.array(kinds, np.uint8),
+                   "level": np.array(levels, np.int32), "comp": comps, "reach": whole["reach"][comps]}
+    tiles, head = pack.pack(lv, whole, everything=True)
+    for key, s in tiles.items():
+        cell, z, kind, comp = pack.unpack_tile(zlib.decompress(base64.b64decode(s)))
+        t = lv[key]
+        check("pack: a tile unpacks to what went in", (cell == t["cell"]).all() and (z == t["z"]).all() and (kind == t["kind"]).all() and (comp == t["comp"]).all())
+    lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
+    wrap = lua.eval("function(f) return function(...) return f(...) end end")
+    lua.globals().C_EncodingUtil = lua.table(
+        DecodeBase64=wrap(lambda s: base64.b64decode(s).decode("latin-1")),
+        DecompressString=wrap(lambda s, _=None: zlib.decompress(s.encode("latin-1")).decode("latin-1")))
+    lua.execute("Enum = { CompressionMethod = { Zlib = 1 } }")
+    for name, body in pack.sources(9, tiles, head):
+        lua.execute(body)
+    R = lua.execute(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "nav", "reader.lua"), encoding="utf-8").read())
+    t = R.Tile(9, 3, 7)
+    mine = lv[3, 7]
+    n = len(mine["cell"])
+    check("reader: a tile's surfaces are the packed ones", t.n == n and all(
+        t.z[i + 1] == mine["z"][i] and t.kind[i + 1] == mine["kind"][i] and t.comp[i + 1] == mine["comp"][i] for i in range(0, n, 37)))
+    check("reader: no tile where none was packed", R.Tile(9, 5, 7) is None and R.Ground(9, 5, 7) is False)
+    for given, want in ((None, {0, 1, 2}), ([3], {0, 1, 2, 3, 4}), ([5], {0, 1, 2, 5})):
+        reach_ = R.Reach(9, lua.table_from(given) if given else None)
+        check("reader: reach from %s is %s" % (given, sorted(want)), {c for c in range(6) if reach_[c]} == want)
+        s, spread, floors = R.Ground(9, 3, 7, reach_)
+        s, spread = s.encode("latin-1"), spread.encode("latin-1")
+        ok = len(s) == 16384
+        at = 0
+        for cell in range(16384):
+            rows = []
+            while at < n and mine["cell"][at] == cell:
+                rows.append((float(mine["z"][at]), int(mine["kind"][at]), int(mine["comp"][at]) in want))
+                at += 1
+            kept = [r for r in rows if r[2]]
+            v = 1 if any(k == 1 for _, k, _ in kept) else 2 if kept else 3 if rows else 0
+            heights = []
+            for z, _, _ in kept:
+                if not heights or z - last > 2:
+                    heights.append(z)
+                last = z
+            sp = min(255, int(kept[-1][0] - kept[0][0])) if kept else 0
+            fl = floors[cell + 1]
+            got = [fl[i] for i in range(1, len(fl) + 1)] if fl else None
+            if s[cell] != v or spread[cell] != sp or (got or None) != (heights if len(heights) > 1 else None):
+                ok = False
+                break
+        check("reader: Ground with reach from %s says each cell's kind, spread and floors" % (given,), ok)
 
 
 def main():
@@ -161,14 +241,20 @@ def main():
         a = build(A, around={(1, 0): North, (0, 1): West}, seeds=() if down else [(50.0, 50.0, 0.0)])
         north = build(North, TILE, 0.0, around={(-1, 0): A})
         west = build(West, 0.0, TILE, around={(0, -1): A}, seeds=[(50.0, TILE + 50.0, cliff)] if down else ())
-        reached, counts = reach.solve({(5, 5): a, (5, 4): north, (4, 5): west})
+        out, whole, counts = reach.solve({(5, 5): a, (5, 4): north, (4, 5): west})
         check("every margin node is its neighbour's own", counts["margin nodes"] == counts["of them the neighbour's own"] > 0)
-        check("reach: the seed's tile whole", reached[5, 5].all())
-        n = reached[5, 4]
-        cells = north["cell"].astype(int)
-        check("reach: the neighbour up to its wall, nothing behind", n[cells // 128 < 23].all() and not n[cells // 128 > 24].any())
-        check("reach: %s a %d yard cliff over a tile's edge" % ("down" if down else "not up", cliff), reached[4, 5].all() if down else not reached[4, 5].any())
+        here, n, up = out[5, 5]["reach"], out[5, 4], out[4, 5]["reach"]
+        cells = n["cell"].astype(int)
+        if down:
+            check("reach: the cliff's top walked to, its foot only by the drop, 12 yards over a tile's edge",
+                  (up == reach.WALK).all() and (here == reach.DROP).all() and len(whole["drops"]) == 1)
+            check("reach: the neighbour up to its wall, nothing behind", (n["reach"][cells // 128 < 23] == reach.DROP).all() and not n["reach"][cells // 128 > 24].any())
+        else:
+            check("reach: the seed's tile whole", (here == reach.WALK).all())
+            check("reach: the neighbour up to its wall, nothing behind", (n["reach"][cells // 128 < 23] == reach.WALK).all() and not n["reach"][cells // 128 > 24].any())
+            check("reach: not up a 20 yard cliff", not up.any())
 
+    packed()
     for p in problems:
         print("FAILED: " + p)
     print("walking maps: %s" % ("ok" if not problems else "%d problems" % len(problems)))
