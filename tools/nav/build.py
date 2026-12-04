@@ -41,6 +41,38 @@ def setup(map_id):
     return _state["storage"], _state["wdt"][map_id]
 
 
+def tile(map_id, tx, ty):
+    """A tile read (geometry.Tile) with its quads (.quads), None where the map has no such tile; the last few hundred kept."""
+    storage, tiles = setup(map_id)
+    cache = _state.setdefault("tiles", {})
+    key = (map_id, tx, ty)
+    if key not in cache:
+        if len(cache) > 300:
+            cache.clear()
+        ids = tiles.get((tx, ty))
+        t = cache[key] = geometry.Tile(storage, ids, _state["models"], _state["kinds"]) if ids else None
+        if t:
+            t.quads = surfaces.quads(t)
+    return cache[key]
+
+
+def inputs(map_id, tx, ty):
+    """What surfaces.build takes for a tile: its quads widened by its eight neighbours' (u rises north, where ty
+    falls; v rises west, where tx falls), every model of the nine that reaches the wider grid, its least x and y."""
+    around, placements = {}, {}
+    for du in (-1, 0, 1):
+        for dv in (-1, 0, 1):
+            t = tile(map_id, tx - dv, ty - du)
+            around[du, dv] = t.quads if t else None
+            if t:
+                placements.update(t.placements)
+    cx, cy = geometry.corner(tx, ty)
+    x0, y0 = cx - geometry.TILE, cy - geometry.TILE
+    pad = surfaces.PAD * geometry.UNIT + 2
+    tris = geometry.triangles(_state["models"], placements, (x0 - pad, y0 - pad), (cx + pad, cy + pad))
+    return surfaces.widen(around), tris, x0, y0
+
+
 def one(job):
     map_id, tx, ty, sub, force = job
     start = time.time()
@@ -48,11 +80,9 @@ def one(job):
     path = os.path.join(folder(storage.version, map_id, sub), "%d_%d.npz" % (tx, ty))
     if os.path.exists(path) and not force:
         return tx, ty, 0.0, None
-    tile = geometry.Tile(storage, tiles[(tx, ty)], _state["models"], _state["kinds"])
-    cx, cy = geometry.corner(tx, ty)
-    x0, y0 = cx - geometry.TILE, cy - geometry.TILE
-    seeds = [p for p in _state["seeds", map_id] if x0 <= p[0] < cx and y0 <= p[1] < cy]
-    out = surfaces.build(tile, x0, y0, sub, seeds)
+    q, triangles, x0, y0 = inputs(map_id, tx, ty)
+    seeds = [p for p in _state["seeds", map_id] if x0 <= p[0] < x0 + geometry.TILE and y0 <= p[1] < y0 + geometry.TILE]
+    out = surfaces.build(q, triangles, x0, y0, sub, seeds)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     np.savez_compressed(path + ".part.npz", **out)
     os.replace(path + ".part.npz", path)

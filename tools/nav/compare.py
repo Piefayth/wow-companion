@@ -1,8 +1,10 @@
 """Our walking maps measured: against Polestar's, cell by cell, and against the ground the player walked.
 
     python tools/nav/compare.py polestar <map id> <x0> <y0> <x1> <y1> [--examples N]
-        every cell of the world box (yards; UnitPosition's frame): ground or not in each, how many
-        levels each counts, and the heights apart, with the worst disagreements as world points
+    python tools/nav/compare.py polestar zone <uiMapID> [--examples N]
+        every cell of the world box (yards; UnitPosition's frame; a zone map's own box, UiMapAssignment):
+        ground or not in each, how many levels each counts, and the heights apart, with examples of
+        the disagreements as world points
     python tools/nav/compare.py walked <map id>
         every point of Harvest's journal on the map (on foot, with its height when it has one):
         whether a reached level of ours is under it
@@ -165,7 +167,11 @@ if __name__ == "__main__":
     if "--examples" in argv:
         examples = int(argv.pop(argv.index("--examples") + 1))
         argv.remove("--examples")
-    if argv[0] == "polestar":
+    if argv[0] == "polestar" and argv[1] == "zone":
+        import gamedata
+        a = next(r for r in gamedata.table("UiMapAssignment") if r["UiMapID"] == argv[2])
+        polestar(int(a["MapID"]), [float(a["Region_%d" % i]) for i in (0, 1, 3, 4)], sub, examples)
+    elif argv[0] == "polestar":
         polestar(int(argv[1]), [float(v) for v in argv[2:6]], sub, examples)
     else:
         walked(int(argv[1]), sub)

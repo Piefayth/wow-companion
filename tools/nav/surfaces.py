@@ -14,11 +14,12 @@ I * 128 + J: the numbering Sources.lua's Ground answers in.
   3. nodes: a walkable hit with nothing over it for HEIGHT yards. Water deeper than SWIM takes the
      ground under it away and, where the game does not tire the swimmer, is a node on its surface.
   4. steps: two nodes side by side walk to each other when their heights differ by STEP at most
-     (a jump's reach) and no link interval stands in the body's way; one more than STEP and at
-     most DROP over the other drops to it, one way.
-  5. the tile's walk components, its cells' levels (a cell's nodes apart by more than LEVEL), and
-     what its neighbours need to join it: the nodes along its four sides and its two far sides'
-     links.
+     (a jump's reach) and no link interval stands in the body's way. Where a node has no step to
+     a side, a body goes off its edge: down the surfaces too steep to stand on, sample by sample
+     that way, to the first node, at most DROP under where it left: a drop, one way.
+  5. the tile's walk components and its cells' levels (a cell's nodes apart by more than LEVEL).
+     A tile is worked out with PAD quads of each neighbour around it, so nothing is special at its
+     edge: tiles join where the samples they share hold the same nodes (reach.py).
 """
 import math
 
@@ -35,6 +36,7 @@ STEP = 1.6     # yards up a jump gets
 CLEAR = 0.6    # yards over the higher foot from where a thing between two samples is in the way
 SWIM = 1.3     # yards of water that swim
 DROP = 14.57   # yards a fall may be before it hurts
+PAD = 4        # quads of each neighbour a tile is worked out with: as far as a fall slides down a bank
 LEVEL = 2.0    # yards apart two nodes of a cell are two levels
 EPS = 0.1
 K = 16384.0    # more than any height's span: a sample's or link's heights sort inside its own band
@@ -43,27 +45,60 @@ ZOFF = 6000.0
 GROUND, WATER = 1, 2
 
 
-def terrain(tile, sub=SUB):
-    """z (S,S), walkable (S,S), there (S,S) at the samples, and the liquid's surface (S,S; nan none) and kind."""
+def quads(tile):
+    """A tile's terrain as grids in the tile frame (u, v rising): the quads' corner heights (129,129) and middle
+    heights (128,128), whether each quad is there (128,128), the liquid's corner heights (129,129; nan none) and
+    kind (128,128)."""
     H = tile.heights + tile.base[:, :, 2:3]
     outer = np.zeros((129, 129), np.float32)
     inner = np.zeros((128, 128), np.float32)
     for r in range(9):
-        block = H[:, :, r * 17:r * 17 + 9]
         for c in range(9):
-            outer[r:r + 128:8, c:c + 128:8] = block[:, :, c]
+            outer[r:r + 128:8, c:c + 128:8] = H[:, :, r * 17 + c]
     for r in range(8):
-        block = H[:, :, r * 17 + 9:r * 17 + 17]
         for c in range(8):
-            inner[r::8, c::8] = block[:, :, c]
-    there_q = np.repeat(np.repeat(tile.has, 8, 0), 8, 1) & ~tile.holes
-    outer, inner, there_q = outer[::-1, ::-1], inner[::-1, ::-1], there_q[::-1, ::-1]
+            inner[r::8, c::8] = H[:, :, r * 17 + 9 + c]
+    there = np.repeat(np.repeat(tile.has, 8, 0), 8, 1) & ~tile.holes
+    # the file's rows run south from the north, its columns east from the west: both fall in the tile frame
+    return tuple(np.ascontiguousarray(m[::-1, ::-1]) for m in (outer, inner, there, tile.liquid_z, tile.liquid))
+
+
+def widen(around):
+    """The tile's quads with PAD more on every side from its neighbours: around[(du, dv)] is the quads of the tile
+    du tiles further along u and dv along v (0, 0 the tile itself), None where the map has none. A missing
+    neighbour's quads are not there."""
+    n = 128 + 2 * PAD
+    O = np.zeros((n + 1, n + 1), np.float32)
+    I = np.zeros((n, n), np.float32)
+    T = np.zeros((n, n), bool)
+    Z = np.full((n + 1, n + 1), np.nan, np.float32)
+    Kd = np.zeros((n, n), np.uint8)
+    # a neighbour gives its quads nearest us; ours last, so a shared line is ours
+    part = {-1: (128 - PAD, 128, 0), 0: (0, 128, PAD), 1: (0, PAD, PAD + 128)}
+    for du, dv in sorted(around, key=lambda k: k == (0, 0)):
+        q = around[du, dv]
+        if q is None:
+            continue
+        (a0, a1, ad), (b0, b1, bd) = part[du], part[dv]
+        outer, inner, there, lz, kind = q
+        qs = (slice(ad, ad + a1 - a0), slice(bd, bd + b1 - b0))
+        vs = (slice(ad, ad + a1 - a0 + 1), slice(bd, bd + b1 - b0 + 1))
+        O[vs], I[qs], T[qs], Kd[qs] = outer[a0:a1 + 1, b0:b1 + 1], inner[a0:a1, b0:b1], there[a0:a1, b0:b1], kind[a0:a1, b0:b1]
+        mine = lz[a0:a1 + 1, b0:b1 + 1]
+        Z[vs] = np.where(np.isnan(mine), Z[vs], mine)
+    return O, I, T, Z, Kd
+
+
+def terrain(q, sub=SUB):
+    """At the samples of the quads q (n by m): z, walkable, there, the liquid's surface (nan none) and its kind."""
+    outer, inner, there_q, lz, kind = q
+    n, m = inner.shape
     h00, h10, h01, h11 = outer[:-1, :-1], outer[1:, :-1], outer[:-1, 1:], outer[1:, 1:]
     f = (np.arange(sub) + 0.5) / sub
     a = f[None, :, None, None]
     b = f[None, None, None, :]
-    q = lambda m: m[:, None, :, None]
-    h00, h10, h01, h11, hc = q(h00), q(h10), q(h01), q(h11), q(inner)
+    g = lambda v: v[:, None, :, None]
+    h00, h10, h01, h11, hc = g(h00), g(h10), g(h01), g(h11), g(inner)
     blow = (b <= a) & (b <= 1 - a)
     bhigh = (b >= a) & (b >= 1 - a) & ~blow
     alow = (a <= b) & (a <= 1 - b) & ~blow & ~bhigh
@@ -73,18 +108,15 @@ def terrain(tile, sub=SUB):
                  h10 * (a - b) + h11 * (a + b - 1) + hc * (2 - 2 * a))))
     ga = np.where(blow, h10 - h00, np.where(bhigh, h11 - h01, np.where(alow, 2 * hc - h00 - h01, h10 + h11 - 2 * hc)))
     gb = np.where(blow, 2 * hc - h00 - h10, np.where(bhigh, h01 + h11 - 2 * hc, np.where(alow, h01 - h00, h11 - h10)))
-    S = 128 * sub
     walk = (ga * ga + gb * gb) <= (math.tan(math.radians(SLOPE)) * UNIT) ** 2
-    there = np.repeat(np.repeat(there_q, sub, 0), sub, 1)
-    lz = tile.liquid_z[::-1, ::-1]
     corners = np.stack([lz[:-1, :-1], lz[1:, :-1], lz[:-1, 1:], lz[1:, 1:]])
-    kind = tile.liquid[::-1, ::-1]
     with np.errstate(invalid="ignore"):
         count = (~np.isnan(corners)).sum(0)
         wz = np.where(count > 0, np.nansum(corners, 0) / np.maximum(count, 1), np.nan)
     wz = np.where(kind > 0, wz, np.nan).astype(np.float32)
-    up = lambda m: np.repeat(np.repeat(m, sub, 0), sub, 1)
-    return z.reshape(S, S).astype(np.float32), np.broadcast_to(walk, z.shape).reshape(S, S), there, up(wz), up(kind)
+    up = lambda v: np.repeat(np.repeat(v, sub, 0), sub, 1)
+    shape = (n * sub, m * sub)
+    return z.reshape(shape).astype(np.float32), np.broadcast_to(walk, z.shape).reshape(shape), up(there_q), up(wz), up(kind)
 
 
 def _scan(P, h, S):
@@ -100,6 +132,8 @@ def _scan(P, h, S):
     a1 = np.full(len(t), -np.inf)
     z0 = np.zeros(len(t))
     z1 = np.zeros(len(t))
+    zlo = np.full(len(t), np.inf)
+    zhi = np.full(len(t), -np.inf)
     for e in range(3):
         pa, pb = P[t, e], P[t, (e + 1) % 3]
         d = pb[:, 1] - pa[:, 1]
@@ -111,8 +145,12 @@ def _scan(P, h, S):
         a0, z0 = np.where(lo, a, a0), np.where(lo, z, z0)
         hi = ok & (a > a1)
         a1, z1 = np.where(hi, a, a1), np.where(hi, z, z1)
+        zlo, zhi = np.where(ok, np.minimum(zlo, z), zlo), np.where(ok, np.maximum(zhi, z), zhi)
     ok = a0 <= a1
-    return t[ok], j[ok], a0[ok], a1[ok], z0[ok], z1[ok]
+    # an upright triangle is cut in one point of the line: its heights there are the cut's, not one of them
+    up = ok & (a1 - a0 < 1e-6)
+    z0, z1 = np.where(up, zlo, z0), np.where(up, zhi, z1)
+    return t[ok], j[ok], a0[ok], a1[ok], z0[ok], z1[ok], up[ok]
 
 
 def _spread(lo, hi):
@@ -122,17 +160,17 @@ def _spread(lo, hi):
     return row, lo[row] + np.arange(len(row)) - np.repeat(np.cumsum(cnt) - cnt, cnt)
 
 
-def _links(j, a0, a1, z0, z1, h, S):
-    """The links (i to i + 1 on line j) a cut crosses: (i, j, lo, hi), i in 0..S-1."""
+def _links(j, a0, a1, z0, z1, up, h, S):
+    """The links (i to i + 1 on line j) a cut crosses: (i, j, lo, hi), i in 0..S-2."""
     lo = np.maximum(np.ceil(a0 / h - 1.5), 0).astype(np.int64)
-    hi = np.minimum(np.floor(a1 / h - 0.5), S - 1).astype(np.int64)
+    hi = np.minimum(np.floor(a1 / h - 0.5), S - 2).astype(np.int64)
     row, i = _spread(lo, hi)
     A0, A1, Z0, Z1 = a0[row], a1[row], z0[row], z1[row]
     span = np.where(A1 > A0, A1 - A0, 1)
     ca = np.maximum(A0, (i + 0.5) * h)
     cb = np.minimum(A1, (i + 1.5) * h)
-    za = Z0 + (Z1 - Z0) * (ca - A0) / span
-    zb = Z0 + (Z1 - Z0) * (cb - A0) / span
+    za = np.where(up[row], Z0, Z0 + (Z1 - Z0) * (ca - A0) / span)
+    zb = np.where(up[row], Z1, Z0 + (Z1 - Z0) * (cb - A0) / span)
     return i, j[row], np.minimum(za, zb), np.maximum(za, zb)
 
 
@@ -159,38 +197,48 @@ def _blocked(blockers, link, wlo, whi):
     return ok & (blink[at] == link) & (blo[at] < whi)
 
 
-def build(tile, x0, y0, sub=SUB, seeds=()):
-    """A tile's result (a dict of arrays; see the module's text). x0, y0: its least x and y. seeds: (x, y, z or None)."""
+def build(q, triangles, x0, y0, sub=SUB, seeds=(), debug=None):
+    """A tile's result (a dict of arrays). q: its quads widened by its neighbours' (quads, widen); triangles: the
+    models' (n,3,3) in world yards, the neighbours' too where they reach the wider grid; x0, y0: the tile's
+    least x and y; seeds: (x, y, z or None).
+
+    The grid is the tile's S x S samples and M more on every side (E a side), the neighbours' nearest samples,
+    worked out here exactly as each neighbour works them out: nothing is special at a tile's edge, a step or a
+    drop over it is one inside this grid, and the tiles join where the samples they share hold the same nodes
+    ("margin": the nodes outside the tile; "band": the tile's own within M of its edge)."""
     S = 128 * sub
+    M = PAD * sub
+    E = S + 2 * M
     h = UNIT / sub
-    tz, twalk, there, wz, wkind = terrain(tile, sub)
-    P = tile.triangles.astype(np.float64) - np.array([x0, y0, 0.0])
+    slide = M
+    tz, twalk, there, wz, wkind = terrain(q, sub)
+    P = triangles.astype(np.float64) - np.array([x0 - M * h, y0 - M * h, 0.0])
     if len(P):
         lo, hi = P[:, :, :2].min(1), P[:, :, :2].max(1)
-        P = P[(hi[:, 0] >= -h) & (hi[:, 1] >= -h) & (lo[:, 0] <= TILE + h) & (lo[:, 1] <= TILE + h)]
+        P = P[(hi[:, 0] >= -h) & (hi[:, 1] >= -h) & (lo[:, 0] <= (E + 1) * h) & (lo[:, 1] <= (E + 1) * h)]
     n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
     length = np.linalg.norm(n, axis=1)
     P, n, length = P[length > 0], n[length > 0], length[length > 0]
     walkable = np.abs(n[:, 2]) >= math.cos(math.radians(SLOPE)) * length
 
     # 1. hits
-    t, j, a0, a1, z0, z1 = _scan(P, h, S)
-    row, i = _spread(np.maximum(np.ceil(a0 / h - 0.5), 0).astype(np.int64), np.minimum(np.floor(a1 / h - 0.5), S - 1).astype(np.int64))
+    t, j, a0, a1, z0, z1, up = _scan(P, h, E)
+    row, i = _spread(np.maximum(np.ceil(a0 / h - 0.5), 0).astype(np.int64), np.minimum(np.floor(a1 / h - 0.5), E - 1).astype(np.int64))
     span = np.where(a1[row] > a0[row], a1[row] - a0[row], 1)
     hz = z0[row] + (z1[row] - z0[row]) * ((i + 0.5) * h - a0[row]) / span
     ts = np.flatnonzero(there.ravel())
-    sample = np.concatenate([ts, i * S + j[row]])
+    sample = np.concatenate([ts, i * E + j[row]])
     z = np.concatenate([tz.ravel()[ts], hz])
     walk = np.concatenate([twalk.ravel()[ts], walkable[t[row]]])
     key = sample * K + z + ZOFF
     order = np.argsort(key, kind="stable")
     sample, z, walk, key = sample[order], z[order], walk[order], key[order]
 
-    # 2. links: 0..S*S-1 from (i, j) to (i + 1, j); S*S.. from (i, j) to (i, j + 1)
-    li, lj, llo, lhi = _links(j, a0, a1, z0, z1, h, S)
-    t2, i2, b0, b1, y0_, y1_ = _scan(P[:, :, [1, 0, 2]], h, S)
-    mj, mi, mlo, mhi = _links(i2, b0, b1, y0_, y1_, h, S)
-    blockers = _merge(np.concatenate([li * S + lj, S * S + mi * S + mj]), np.concatenate([llo, mlo]), np.concatenate([lhi, mhi]))
+    # 2. links: i * E + j from (i, j) to (i + 1, j); E * E + i * E + j from (i, j) to (i, j + 1)
+    li, lj, llo, lhi = _links(j, a0, a1, z0, z1, up, h, E)
+    _, i2, b0, b1, c0, c1, up2 = _scan(P[:, :, [1, 0, 2]], h, E)
+    mj, mi, mlo, mhi = _links(i2, b0, b1, c0, c1, up2, h, E)
+    blockers = _merge(np.concatenate([li * E + lj, E * E + mi * E + mj]), np.concatenate([llo, mlo]), np.concatenate([lhi, mhi]))
 
     # 3. nodes
     above = np.searchsorted(key, key + EPS, side="right")
@@ -219,16 +267,16 @@ def build(tile, x0, y0, sub=SUB, seeds=()):
     order = np.argsort(nkey, kind="stable")
     ns, nz, kind, nkey = ns[order], nz[order], kind[order], nkey[order]
     N = len(ns)
-    ni, nj = ns // S, ns % S
+    ni, nj = ns // E, ns % E
 
     # 4. steps
     walks_a, walks_b, drops_a, drops_b = [], [], [], []
 
     def toward(di, dj):
         ti, tj = ni + di, nj + dj
-        inside = np.flatnonzero((ti >= 0) & (ti < S) & (tj >= 0) & (tj < S))
-        target = ti[inside] * S + tj[inside]
-        link = (np.minimum(ni[inside], ti[inside]) * S + nj[inside]) if di else (S * S + ni[inside] * S + np.minimum(nj[inside], tj[inside]))
+        inside = np.flatnonzero((ti >= 0) & (ti < E) & (tj >= 0) & (tj < E))
+        target = ti[inside] * E + tj[inside]
+        link = (np.minimum(ni[inside], ti[inside]) * E + nj[inside]) if di else (E * E + ni[inside] * E + np.minimum(nj[inside], tj[inside]))
         at = np.searchsorted(nkey, target * K + nz[inside] + ZOFF)
         return inside, target, link, at
 
@@ -236,6 +284,7 @@ def build(tile, x0, y0, sub=SUB, seeds=()):
         a, target, link, at = toward(di, dj)
         if not N:
             break
+        near = np.zeros(len(a), bool)
         for off in (-1, 0):
             b = at + off
             ok = (b >= 0) & (b < N)
@@ -248,11 +297,34 @@ def build(tile, x0, y0, sub=SUB, seeds=()):
                 step[step] = ~_blocked(blockers, link[step], top[step] + CLEAR, top[step] + HEIGHT)
                 walks_a.append(a[step])
                 walks_b.append(b[step])
-            if off == -1:
-                fall = ok & (dz < -STEP) & (dz >= -DROP)
-                fall[fall] = ~_blocked(blockers, link[fall], nz[a][fall] + CLEAR, nz[a][fall] + HEIGHT)
-                drops_a.append(a[fall])
-                drops_b.append(b[fall])
+            near |= ok & (np.abs(dz) <= STEP)
+        # no step that way: off the edge, down what is there (a bank too steep to stand on) to the first node
+        origin = a[~near]
+        cur_i, cur_j, cur_z = ni[origin] + di, nj[origin] + dj, nz[origin].copy()
+        prev = ns[origin]
+        for _ in range(slide):
+            cur = cur_i * E + cur_j
+            link = np.minimum(prev, cur) if di else E * E + np.minimum(prev, cur)
+            go = ~_blocked(blockers, link, cur_z + CLEAR, cur_z + HEIGHT)
+            under = np.searchsorted(key, cur * K + cur_z + EPS + ZOFF)
+            over = np.minimum(under, len(key) - 1)
+            go &= ~((under < len(key)) & (sample[over] == cur) & (z[over] < cur_z + HEIGHT))
+            hit = np.maximum(under - 1, 0)
+            zh = np.where((under > 0) & (sample[hit] == cur), z[hit], -np.inf)
+            nb = np.searchsorted(nkey, cur * K + cur_z + EPS + ZOFF) - 1
+            nbc = np.maximum(nb, 0)
+            zn = np.where((nb >= 0) & (ns[nbc] == cur), nz[nbc], -np.inf)
+            land = go & (zn >= zh - EPS) & (zn > -np.inf)
+            fell = nz[origin] - zn
+            good = land & (fell <= DROP) & (fell > EPS)
+            drops_a.append(origin[good])
+            drops_b.append(nbc[good])
+            go &= ~land & (zh > -np.inf) & (nz[origin] - zh <= DROP)
+            cur_i, cur_j = cur_i + di, cur_j + dj
+            go &= (cur_i >= 0) & (cur_i < E) & (cur_j >= 0) & (cur_j < E)
+            origin, prev, cur_i, cur_j, cur_z = origin[go], cur[go], cur_i[go], cur_j[go], zh[go]
+            if not len(origin):
+                break
     wa = np.concatenate(walks_a) if walks_a else np.zeros(0, np.int64)
     wb = np.concatenate(walks_b) if walks_b else np.zeros(0, np.int64)
     ncomp, comp = connected_components(coo_matrix((np.ones(len(wa), np.int8), (wa, wb)), shape=(N, N)), directed=False) if N else (0, np.zeros(0, np.int32))
@@ -260,15 +332,19 @@ def build(tile, x0, y0, sub=SUB, seeds=()):
     db = comp[np.concatenate(drops_b)] if drops_b else np.zeros(0, np.int32)
     drops = np.unique(np.stack([da, db], 1)[da != db], axis=0) if len(da) else np.zeros((0, 2), np.int32)
 
-    # 5. levels
-    cell = (ni // sub) * 128 + nj // sub
-    order = np.lexsort((nz, cell))
-    c, zc, kc, cc = cell[order], nz[order], kind[order], comp[order]
-    new = np.ones(N, bool)
-    if N:
+    # 5. levels: of the tile's own samples
+    oi, oj = ni - M, nj - M
+    mine = (oi >= 0) & (oi < S) & (oj >= 0) & (oj < S)
+    own = np.flatnonzero(mine)
+    cell = (oi[own] // sub) * 128 + oj[own] // sub
+    order = np.lexsort((nz[own], cell))
+    c, zc, kc, cc = cell[order], nz[own][order], kind[own][order], comp[own][order]
+    owned = len(own)
+    new = np.ones(owned, bool)
+    if owned:
         new[1:] = (c[1:] != c[:-1]) | (zc[1:] - zc[:-1] > LEVEL)
     level = np.cumsum(new) - 1
-    L = int(level[-1]) + 1 if N else 0
+    L = int(level[-1]) + 1 if owned else 0
     count = np.bincount(level, minlength=L)
     lz = np.bincount(level, weights=zc, minlength=L) / np.maximum(count, 1)
     lmin = np.full(L, np.inf)
@@ -277,28 +353,25 @@ def build(tile, x0, y0, sub=SUB, seeds=()):
     np.maximum.at(lmax, level, zc)
     lkind = np.full(L, WATER, np.uint8)
     lkind[level[kc == GROUND]] = GROUND
-    pairs = np.unique(np.stack([level, cc], 1), axis=0) if N else np.zeros((0, 2), np.int64)
+    pairs = np.unique(np.stack([level, cc], 1), axis=0) if owned else np.zeros((0, 2), np.int64)
 
     out = {
         "cell": c[new].astype(np.uint16), "z": lz.astype(np.float32), "kind": lkind, "nodes": count.astype(np.uint16),
         "zmin": lmin.astype(np.float32), "zmax": lmax.astype(np.float32),
         "level_comp": pairs.astype(np.int32), "comps": np.array([ncomp]), "drops": drops.astype(np.int32),
     }
-    for name, mask, pos in (("u0", ni == 0, nj), ("u1", ni == S - 1, nj), ("v0", nj == 0, ni), ("v1", nj == S - 1, ni)):
-        out["side_" + name] = np.stack([pos[mask].astype(np.float64), nz[mask], comp[mask].astype(np.float64)], 1) if N else np.zeros((0, 3))
-    blink, blo, bkhi = blockers
-    bhi = bkhi - blink * K - ZOFF
-    far_u = (blink < S * S) & (blink // S == S - 1)
-    far_v = (blink >= S * S) & (blink % S == S - 1)
-    out["far_u"] = np.stack([(blink[far_u] % S).astype(np.float64), blo[far_u], bhi[far_u]], 1)
-    out["far_v"] = np.stack([((blink[far_v] - S * S) // S).astype(np.float64), blo[far_v], bhi[far_v]], 1)
+    edge = mine & ((oi < M) | (oi >= S - M) | (oj < M) | (oj >= S - M))
+    for name, mask in (("band", edge), ("margin", ~mine)):
+        out[name] = np.stack([oi[mask].astype(np.float64), oj[mask], nz[mask], comp[mask]], 1) if N else np.zeros((0, 4))
     found = []
     for x, y, zs in seeds:
-        si, sj = int((x - x0) / h), int((y - y0) / h)
+        si, sj = int((x - x0) / h) + M, int((y - y0) / h) + M
         near = np.flatnonzero((np.abs(ni - si) <= 2) & (np.abs(nj - sj) <= 2) & (kind == GROUND))
         if len(near):
             score = np.hypot(ni[near] - si, nj[near] - sj) * h + (np.abs(nz[near] - zs) * 2 if zs is not None else -nz[near] * 1e-3)
             found.append(int(comp[near[np.argmin(score)]]))
     out["seeds"] = np.array(sorted(set(found)), np.int32)
-    out["stats"] = np.array([len(P), len(key), N, len(wa), len(blink)])
+    out["stats"] = np.array([len(P), len(key), N, len(wa), len(blockers[0])])
+    if debug is not None:
+        debug.update(ns=ns, nz=nz, kind=kind, comp=comp, sample=sample, z=z, walk=walk, blockers=blockers, wa=wa, wb=wb, S=E, h=h)
     return out

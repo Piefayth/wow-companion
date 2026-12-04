@@ -9,8 +9,9 @@ World frame throughout: UnitPosition's (x north, y west, z up), yards.
     tiles(storage, wdt)          {(tx, ty): (root, obj0)} FileDataIDs; a tile's file is <map>_<tx>_<ty>
     Tile(storage, ids, models)   .heights (16,16,145), .base (16,16,3), .holes (128,128) bool,
                                  .liquid (129,129 heights, 128,128 kind: 0 none, 1 water, 2 deep
-                                 (the game tires you), 3 magma, 4 slime), .triangles (n,3,3) the
-                                 buildings' and doodads' collision triangles in world yards
+                                 (the game tires you), 3 magma, 4 slime), .placements: its buildings
+                                 and doodads
+    triangles(models, placements, lo, hi)   their collision triangles (n,3,3) in world yards
 """
 import math
 import struct
@@ -212,32 +213,20 @@ class Tile:
                         break
         if mh2o:
             self._liquid(mh2o, kinds)
-        parts = []
-        self.placed = 0
+        self.placements = {}  # (kind, the placement's unique ID): (file, position, rotation, scale, doodad set)
         b = storage.read(obj) if obj else None
         for tag, data in chunks(b) if b else ():
             if tag == "MDDF":
                 for i in range(len(data) // 36):
-                    name, _, px, py, pz, rx, ry, rz, scale, flags = struct.unpack_from("<II6fHH", data, i * 36)
-                    if not flags & 0x40:
-                        continue
-                    t = models.m2(name)
-                    if len(t):
-                        m, o = placement((px, py, pz), (rx, ry, rz), scale / 1024.0)
-                        parts.append(t.astype(np.float64) @ m.T + o)
-                        self.placed += 1
+                    name, uid, px, py, pz, rx, ry, rz, scale, flags = struct.unpack_from("<II6fHH", data, i * 36)
+                    if flags & 0x40:
+                        self.placements["m2", uid] = (name, (px, py, pz), (rx, ry, rz), scale / 1024.0, 0)
             elif tag == "MODF":
                 for i in range(len(data) // 64):
-                    name, _, px, py, pz, rx, ry, rz = struct.unpack_from("<II6f", data, i * 64)
+                    name, uid, px, py, pz, rx, ry, rz = struct.unpack_from("<II6f", data, i * 64)
                     flags, doodads, _, scale = struct.unpack_from("<4H", data, i * 64 + 56)
-                    if not flags & 0x8:
-                        continue
-                    t = models.wmo(name, doodads)
-                    if len(t):
-                        m, o = placement((px, py, pz), (rx, ry, rz), scale / 1024.0 if flags & 0x4 else 1.0)
-                        parts.append(t.astype(np.float64) @ m.T + o)
-                        self.placed += 1
-        self.triangles = np.concatenate(parts).astype(np.float32) if parts else np.zeros((0, 3, 3), np.float32)
+                    if flags & 0x8:
+                        self.placements["wmo", uid] = (name, (px, py, pz), (rx, ry, rz), scale / 1024.0 if flags & 0x4 else 1.0, doodads)
 
     def _liquid(self, d, kinds):
         for i in range(256):
@@ -285,3 +274,20 @@ class Liquids:
             return obj
         t = self.types.get(self.objects.get(obj, type_id))
         return self.materials.get(int(t["MaterialID"]), 0) if t else 0
+
+
+def triangles(models, placements, lo, hi):
+    """The collision triangles (n,3,3; world yards) of placements ({key: a Tile's placement}) that reach into the
+    world box lo..hi (x, y)."""
+    parts = []
+    for (kind, _), (name, pos, rot, scale, doodads) in placements.items():
+        t = models.m2(name) if kind == "m2" else models.wmo(name, doodads)
+        if not len(t):
+            continue
+        m, o = placement(pos, rot, scale)
+        w = t.astype(np.float64) @ m.T + o
+        a, b = w[:, :, :2].min(1), w[:, :, :2].max(1)
+        keep = (b[:, 0] >= lo[0]) & (b[:, 1] >= lo[1]) & (a[:, 0] <= hi[0]) & (a[:, 1] <= hi[1])
+        if keep.any():
+            parts.append(w[keep])
+    return np.concatenate(parts).astype(np.float32) if parts else np.zeros((0, 3, 3), np.float32)
