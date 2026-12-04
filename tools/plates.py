@@ -178,6 +178,11 @@ class Run:
         self.fights = []  # (ms, 1|0)
         self.existing = set()
         self.unit = []  # (ms, ux, uy)
+        self.looks = {}  # guid -> [(ms, alpha, scale, level, behind, target, soft)]
+        self.zooms = []  # (ms, zoom)
+        self.heights = []  # (ms, z, ze) or (ms, None, why)
+        self.screen_why = raw.get("screenWhy")
+        self.alpha_dead = bool(raw.get("alphaDead"))
         for line in as_list(raw.get("lines")):
             p = line.split(" ")
             k = p[0]
@@ -211,6 +216,15 @@ class Run:
                 self.loading.append((int(p[1]), int(p[2])))
             elif k == "F":
                 self.fights.append((int(p[1]), int(p[2])))
+            elif k == "V":
+                self.looks.setdefault(p[2], []).append((int(p[1]), num(p[3]), num(p[4]), int(p[5]), p[6] == "1", p[7] == "1", p[8]))
+            elif k == "Z":
+                self.zooms.append((int(p[1]), num(p[2])))
+            elif k == "H":
+                if p[2] == "-":
+                    self.heights.append((int(p[1]), None, " ".join(p[3:])))
+                else:
+                    self.heights.append((int(p[1]), num(p[2]), num(p[3])))
 
     def at(self, t):
         """The player at ms t, linear between the samples: (east, south, z, facing), or None."""
@@ -454,14 +468,32 @@ def reach_fit(es, key="d2"):
     return {"in": x[0], "out": x[1], "latency": x[2], "sd": sd, "n": len(use)}
 
 
+BURST, BURST_MS = 5, 150  # plates going together: this many within this long
+
+
+def bursts(run, kind="R"):
+    """The ms of each plate edge of kind that is part of a burst (BURST or more within BURST_MS)."""
+    times = sorted(ms for ms, _, k, _, _, _ in run.plates if k == kind)
+    out, j = set(), 0
+    for i in range(len(times)):
+        while times[i] - times[j] > BURST_MS:
+            j += 1
+        if i - j + 1 >= BURST:
+            out.update(times[j:i + 1])
+    return out
+
+
 def causes(runs, truth, fit):
     """Why each plate went: counts by cause, and the edges nearer than the reach."""
     count, inside = {}, []
     for run in runs:
+        burst = bursts(run)
         for ms, guid, kind, dead, _, _ in run.plates:
             if kind != "R":
                 continue
-            if dead:
+            if ms in burst:
+                why = "in a burst (%d+ within %d ms: not distance)" % (BURST, BURST_MS)
+            elif dead:
                 why = "dead"
             elif run.within(run.loading, ms):
                 why = "a loading screen"
@@ -707,6 +739,69 @@ def axes(runs):
     return out
 
 
+# ---------- a plate's look (alpha, scale) ----------
+
+def looks(runs, truth):
+    """Each look of a creature with a truth, not the target: (run, guid, ms, d2, alpha, scale, soft)."""
+    out = []
+    for run in runs:
+        for guid, rows in run.looks.items():
+            t = truth.get(guid)
+            if not t or t["map"] != run.map:
+                continue
+            for ms, alpha, scale, _, _, target, soft in rows:
+                p = run.at(ms)
+                if p and not target:
+                    out.append((run, guid, ms, dist(t, p), alpha, scale, soft))
+    return out
+
+
+def binned(rows, value, width=5):
+    """rows' value by true distance in bins of width yards: [(from, n, mean, sd)]."""
+    bins = {}
+    for r in rows:
+        v = value(r)
+        if v is not None:
+            bins.setdefault(int(r[3] // width) * width, []).append(v)
+    out = []
+    for b in sorted(bins):
+        n, mean, sd = len(bins[b]), sum(bins[b]) / len(bins[b]), 0.0
+        if n > 1:
+            sd = math.sqrt(sum((v - mean) ** 2 for v in bins[b]) / (n - 1))
+        out.append((b, n, mean, sd))
+    return out
+
+
+def lag_fit(runs, truth, field):
+    """Whether field (4 alpha, 5 scale) follows distance at once or eased: for each lag 0-1000 ms,
+    the residual of a straight line through field against the distance lag ms before, over the
+    watched creatures' looks between 10 and 40 yd. [(lag, residual sd, n)]."""
+    out = []
+    for lag in range(0, 1001, 100):
+        xs, ys = [], []
+        for run in runs:
+            for guid, rows in run.looks.items():
+                t = truth.get(guid)
+                if not t or t["map"] != run.map or run.who == "all":
+                    continue
+                for row in rows:
+                    p = run.at(row[0] - lag)
+                    v = row[field - 3]
+                    if p and v is not None and not row[5]:
+                        d = dist(t, p)
+                        if 10 <= d <= 40:
+                            xs.append(d)
+                            ys.append(v)
+        if len(xs) < 10:
+            continue
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        sxx = sum((x - mx) ** 2 for x in xs)
+        b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else 0
+        res = math.sqrt(sum((y - my - b * (x - mx)) ** 2 for x, y in zip(xs, ys)) / len(xs))
+        out.append((lag, res, len(xs)))
+    return out
+
+
 # ---------- the report ----------
 
 def report(runs):
@@ -773,6 +868,55 @@ def report(runs):
     came_near = sum(1 for e in es if e["kind"] == "A" and e["near"])
     if came_near:
         say("  plates that came within an interaction distance (not distance): %d" % came_near)
+    say("")
+    say("LOOK (each plate's alpha and scale against its true distance; the target left out)")
+    if any(r.alpha_dead for r in runs):
+        say("  ALPHA DEAD in runs %s: the plates were hidden (alphas 0); their alpha says nothing"
+            % ",".join(str(r.index) for r in runs if r.alpha_dead))
+    lk = looks(runs, truth)
+    if not lk:
+        say("  none: no V lines of a creature with a truth (a probe before 2026-12-03 wrote none)")
+    else:
+        live = [r for r in lk if not r[0].alpha_dead]
+        for name, value, rows in (("alpha", lambda r: r[4], live), ("scale", lambda r: r[5], lk)):
+            say("  %s by true distance (5 yd bins: n, mean, sd):" % name)
+            for b, n, mean, sd in binned(rows, value):
+                say("    %3d-%-3d yd: %5d  %.4f  %.4f" % (b, b + 5, n, mean, sd))
+            fits = lag_fit(runs, truth, 4 if name == "alpha" else 5)
+            if fits:
+                best = min(fits, key=lambda f: f[1])
+                say("  %s eased? residual of a line against distance by lag: %s; best at %d ms"
+                    % (name, ", ".join("%d ms %.4f" % (lag, res) for lag, res, _ in fits), best[0]))
+        soft = {}
+        for r in lk:
+            soft.setdefault(r[6], []).append(r[3])
+        for k in sorted(soft):
+            if k != "-":
+                say("  soft target %s: %s" % (k, says(stats(soft[k]))))
+    zs = [r for r in runs if r.zooms]
+    for r in zs:
+        v = [z for _, z in r.zooms]
+        say("  run %d camera zoom: %d changes, %.1f to %.1f yd" % (r.index, len(v), min(v), max(v)))
+    for r in runs:
+        if r.screen_why:
+            say("  run %d screen place: %s" % (r.index, r.screen_why))
+    say("")
+    say("HEIGHT (the player's, Harvest.Height)")
+    any_h = False
+    for r in runs:
+        got = [h for h in r.heights if h[1] is not None]
+        why = {}
+        for h in r.heights:
+            if h[1] is None:
+                why[h[2]] = why.get(h[2], 0) + 1
+        if got or why:
+            any_h = True
+            zs_ = [h[1] for h in got]
+            say("  run %d: %d fixes%s%s" % (r.index, len(got),
+                ", %.2f to %.2f yd, se %.3f mean" % (min(zs_), max(zs_), sum(h[2] or 0 for h in got) / len(got)) if got else "",
+                "; none taken: " + ", ".join("%s %d" % kv for kv in sorted(why.items())) if why else ""))
+    if not any_h:
+        say("  none: no H lines (a probe before 2026-12-03, or Harvest not loaded)")
     say("")
     say("BEARINGS (the camera fitted to every screen place of a creature with a truth)")
     cam = camera_fit(views(measured, truth))

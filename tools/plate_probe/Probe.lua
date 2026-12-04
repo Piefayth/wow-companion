@@ -7,14 +7,23 @@
 --                                    height and its first two values as given, GetPlayerFacing
 --   E ms guid                        a creature's plate already up as the run began (no edge)
 --   A ms guid sx sy behind dead      a creature's plate came: its screen position in pixels from the
---                                    bottom left, whether its unit is behind the camera, dead
+--                                    bottom left (always "-": GetCenter on a plate fails, "Can't measure
+--                                    restricted regions", 2026-12-03; run.screenWhy keeps the error),
+--                                    whether its unit is behind the camera, dead
 --   R ms guid dead                   its plate went
 --   N ms guid bits                   the interaction distances (CheckInteractDistance 1-4 as bits 1,
 --                                    2, 4, 8) a plated creature is within, on each change, out of a fight
 --   K ms guid results                the watched creature's range checks (run.checks, in order: 1, 0
 --                                    or - for no answer), on each change, out of a fight
---   S ms guid sx sy behind           the watched creature's plate on screen, on each move over half a
---                                    pixel (with "all": every plate's, twice a second, over 2 pixels)
+--   V ms guid alpha scale level behind target soft
+--                                    a plate's look: its frame's alpha and scale (Blizzard's engine sets
+--                                    both from distance and sight; nothing in its Lua does), frame level,
+--                                    behind the camera, whether it is the target, the soft target (e
+--                                    enemy, f friend, i interact, - none); the watched creature's every
+--                                    sample, every plate's every 5th, written on a change
+--   Z ms zoom                        the camera's zoom (GetCameraZoom), on a change over 0.05 yd
+--   H ms z ze | H ms - why           the player's height from Harvest.Height (yards, its standard error),
+--                                    tried each second; why when none could be taken
 --   D guid npc e,s;e,s...            the database's spawns of a plated creature's ID on the run's map
 --                                    (Harvest_Checklist's sources, when loaded), once an ID a run
 --   C ms name value                  a setting changed (CVAR_UPDATE)
@@ -29,7 +38,7 @@
 local P = {}
 HarvestPlateProbe = P
 
-local MAX_LINES = 50000 -- every run's lines together; the oldest runs go first
+local MAX_LINES = 150000 -- every run's lines together; the oldest runs go first
 local EVERY = 0.05
 -- the settings that decide plates and the camera, written at each run's start
 local CVARS = { "nameplateShowFriendlyNpcs", "nameplateShowEnemies", "nameplateShowEnemyMinus",
@@ -37,7 +46,15 @@ local CVARS = { "nameplateShowFriendlyNpcs", "nameplateShowEnemies", "nameplateS
 	"nameplateOccludedAlphaMult", "nameplateMinAlpha", "nameplateMaxAlpha", "nameplateOtherTopInset",
 	"nameplateOtherBottomInset", "nameplateLargeTopInset", "nameplateLargeBottomInset", "nameplateMotion",
 	"nameplateOverlapV", "nameplateOverlapH", "cameraFov", "cameraDistanceMaxZoomFactor",
-	"test_cameraDynamicPitch", "cameraPivot", "cameraSmoothStyle", "cameraYawSmoothSpeed" }
+	"test_cameraDynamicPitch", "cameraPivot", "cameraSmoothStyle", "cameraYawSmoothSpeed",
+	"nameplateMinAlphaDistance", "nameplateMaxAlphaDistance", "nameplateMinScale", "nameplateMaxScale",
+	"nameplateMinScaleDistance", "nameplateMaxScaleDistance", "nameplateSelectedScale", "nameplateSelectedAlpha",
+	"nameplateNotSelectedAlpha", "nameplateLargerScale", "nameplateGlobalScale", "SoftTargetEnemy",
+	"SoftTargetFriend", "SoftTargetInteract", "SoftTargetEnemyArc", "SoftTargetEnemyRange", "SoftTargetFriendArc",
+	"SoftTargetFriendRange", "SoftTargetInteractArc", "SoftTargetInteractRange" }
+-- items whose use answers a range check, every 5 yards (the game's tables): Discover tries each on
+-- the target, held or not
+local LADDER = { 1251, 10645, 13289, 835, 18904, 4945, 4390, 274093, 273771, 5507 }
 
 local secret = issecretvalue or function() return false end
 local function plain(v) if secret(v) then return nil end return v end
@@ -94,14 +111,31 @@ local function unitOf(guid)
 end
 
 -- a unit's plate on the screen, in pixels from the bottom left, and whether it is behind the camera
+-- GetCenter on a plate fails (restricted regions, 2026-12-03), so its place is tried once a run
+-- and the reason kept; only the behind flag is read
 local function screen(unit)
-	local plate = C_NamePlate.GetNamePlateForUnit(unit, false)
 	local behind = plain(C_NamePlateManager.IsNamePlateUnitBehindCamera(unit))
-	if not plate then return nil, nil, behind end
-	local ok, x, y = pcall(plate.GetCenter, plate)
-	local s = plate:GetEffectiveScale()
-	if not ok or not x or not y or secret(x) then return nil, nil, behind end
-	return x * s, y * s, behind
+	if run and not run.screenWhy then
+		local plate = C_NamePlate.GetNamePlateForUnit(unit, false)
+		if plate then
+			local ok, x = pcall(plate.GetCenter, plate)
+			run.screenWhy = not ok and tostring(x):match("^[^\n]*") or x == nil and "nil" or secret(x) and "secret" or "read"
+		end
+	end
+	return nil, nil, behind
+end
+
+local SOFT = { { "softenemy", "e" }, { "softfriend", "f" }, { "softinteract", "i" } }
+-- a plate's look: alpha, scale, level, behind, target, soft target
+local function look(unit)
+	local plate = C_NamePlate.GetNamePlateForUnit(unit, false)
+	if not plate then return nil end
+	local soft = "-"
+	for _, s in ipairs(SOFT) do
+		if plain(UnitIsUnit(unit, s[1])) then soft = s[2] break end
+	end
+	return plain(plate:GetAlpha()), plain(plate:GetScale()), plate:GetFrameLevel(),
+		plain(C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)), plain(UnitIsUnit(unit, "target")), soft
 end
 
 -- the player: yards east and south of the run's map's top left, height, UnitPosition's own values, facing
@@ -170,7 +204,8 @@ local function spawns(guid)
 end
 
 -- each plated creature's interaction bits and the watched one's checks and screen place, as last written
-local bitsOf, checksOf, screenOf = {}, {}, {}
+local bitsOf, checksOf, screenOf, lookOf = {}, {}, {}, {}
+local zoomWas, heightAt = nil, 0
 local last -- the last P line's text after its time
 
 local tick = 0 -- samples this run
@@ -183,6 +218,19 @@ local function sample()
 		last = text
 		put(("P %d %s"):format(ms(), text))
 		live.east, live.south = east, south
+	end
+	local zoom = plain(GetCameraZoom())
+	if zoom and (not zoomWas or math.abs(zoom - zoomWas) > 0.05) then
+		zoomWas = zoom
+		put(("Z %d %.2f"):format(ms(), zoom))
+	end
+	if Harvest and Harvest.Height and GetTime() - heightAt >= 1 then
+		heightAt = GetTime()
+		local at = ms()
+		local ok, why = Harvest.Height(function(hz, ze)
+			if run then put(("H %d %s %s"):format(at, num(hz, "%.3f"), num(ze, "%.3f"))) end
+		end)
+		if ok == false and why ~= "broken" then put(("H %d - %s"):format(at, tostring(why))) end
 	end
 	for unit, guid in pairs(units) do
 		if not fight then
@@ -198,14 +246,14 @@ local function sample()
 				put(("N %d %s %d"):format(ms(), guid, bits))
 			end
 		end
-		-- the watched creature's plate every sample; with "all", every plate's at 2 a second
-		local each = run.who == "all"
-		if watched(guid) or (each and tick % 10 == 0) then
-			local sx, sy, behind = screen(unit)
-			local s, step = screenOf[guid], each and 2 or 0.5
-			if sx and (not s or math.abs(s[1] - sx) > step or math.abs(s[2] - sy) > step) or (not sx and s) then
-				screenOf[guid] = sx and { sx, sy } or nil
-				put(("S %d %s %s %s %s"):format(ms(), guid, num(sx, "%.1f"), num(sy, "%.1f"), flag(behind)))
+		-- the watched creature's look every sample, every plate's every 5th
+		if watched(guid) or tick % 5 == 0 then
+			local al, sc, lv, behind, tg, soft = look(unit)
+			local w = lookOf[guid]
+			if al and (not w or math.abs(w[1] - al) > 0.005 or math.abs(w[2] - (sc or 0)) > 0.001 or w[3] ~= lv
+				or w[4] ~= behind or w[5] ~= tg or w[6] ~= soft) then
+				lookOf[guid] = { al, sc or 0, lv, behind, tg, soft }
+				put(("V %d %s %.3f %s %d %s %s %s"):format(ms(), guid, al, num(sc, "%.4f"), lv, flag(behind), flag(tg), soft))
 			end
 		end
 	end
@@ -317,6 +365,7 @@ function P.Start(step, who)
 	t0 = GetTimePreciseSec()
 	live = { ring = {}, up = 0, came = 0, went = 0, far = 0 }
 	spawned, bitsOf, checksOf, screenOf, last, tick = {}, {}, {}, {}, nil, 0
+	lookOf, zoomWas, heightAt = {}, nil, 0
 	fight = InCombatLockdown() and true or false
 	for unit, guid in pairs(units) do
 		put(("E 0 %s"):format(guid))
@@ -326,7 +375,9 @@ function P.Start(step, who)
 	clock, shown = EVERY, 0.5
 	panel:Show()
 	local c = run.cvars
-	return summary() .. ("\nsettings: offscreen %s, reach %s, always shown %s, friendly %s, enemies %s, minor %s; %d range checks")
+	-- Harvest's hidden plates set the alphas to 0: alpha then measures nothing
+	run.alphaDead = tonumber(c.nameplateMinAlpha) == 0 and tonumber(c.nameplateMaxAlpha) == 0 or nil
+	return (run.alphaDead and "ALPHA DEAD: the plates are hidden (alphas 0), so the fade is not measured\n" or "") .. summary() .. ("\nsettings: offscreen %s, reach %s, always shown %s, friendly %s, enemies %s, minor %s; %d range checks")
 		:format(tostring(c.nameplateShowOffscreen), tostring(c.nameplateMaxDistance), tostring(c.nameplateShowAll),
 			tostring(c.nameplateShowFriendlyNpcs), tostring(c.nameplateShowEnemies), tostring(c.nameplateShowEnemyMinus), #run.checks)
 end
@@ -335,9 +386,10 @@ function P.Stop()
 	if not run then return "no run" end
 	local text = summary()
 	run.seconds = GetTimePreciseSec() - t0
+	local stopped = run
 	run = nil
 	panel:Hide()
-	return text .. "\nstopped: a reload writes it to the save"
+	return text .. ("\nscreen place: %s"):format(tostring(stopped.screenWhy)) .. "\nstopped: a reload writes it to the save"
 end
 
 function P.Note(text)
@@ -392,6 +444,27 @@ function P.Discover()
 			end
 		end
 	end
+	for _, id in ipairs(LADDER) do
+		if not items[id] then
+			items[id] = true
+			local ok, r = pcall(C_Item.IsItemInRange, id, "target")
+			r = ok and plain(r) or nil
+			local spell = select(2, C_Item.GetItemSpell(id))
+			local si = spell and C_Spell.GetSpellInfo(spell)
+			if r ~= nil then
+				checks[#checks + 1] = { kind = "item", id = id, max = si and si.maxRange }
+			end
+			out[#out + 1] = ("ladder %d (%s yd): %s"):format(id, tostring(si and si.maxRange), r == nil and "no answer" or r and "in" or "out")
+		end
+	end
+	-- one-call distance reads on a unit, each said as it answers
+	local function try(name, f, ...)
+		local ok, a, b, c = pcall(f, ...)
+		if not ok then return ("%s: error"):format(name) end
+		return ("%s: %s %s %s"):format(name, tostring(plain(a)), tostring(plain(b)), tostring(plain(c)))
+	end
+	if UnitDistanceSquared then out[#out + 1] = try("UnitDistanceSquared", UnitDistanceSquared, "target") end
+	out[#out + 1] = try("UnitPosition(target)", UnitPosition, "target")
 	db.checks = checks
 	local _, _, z = UnitPosition("player")
 	out[#out + 1] = ("%d checks kept; UnitPosition height: %s; facing: %s"):format(#checks, tostring(plain(z)), tostring(plain(GetPlayerFacing())))
