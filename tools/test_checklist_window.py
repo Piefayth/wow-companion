@@ -806,25 +806,32 @@ local function check(where)
 			if not MOUSE then
 				-- cross: the cursor into the details, walked down to the last row, then cross back
 				f.scripts.OnClick(f, "LeftButton")
-				local at, n = stops()
+				local _, n = stops()
 				if n > 0 then
-					if not (CURSOR and rawget(CURSOR, "index")) then problem("%s: cross on %s left the cursor off the details", where, r.key) end
-					local i, total = CURSOR and CURSOR.index or 1, 0
-					for _ = 1, 200 do
-						at = stops()
-						local nxt = at[i + 1]
-						if not nxt then break end
-						SELECT(nxt)
-						i = CURSOR.index
-						total = i
+					local i = CURSOR and rawget(CURSOR, "index")
+					if not i then
+						problem("%s: cross on %s left the cursor off the details", where, r.key)
+					else
+						-- down every row: the ledger moves as the cursor reaches its foot, until none is below
+						local walked = 1
+						for _ = 1, 200 do
+							local nxt = stops()[i + 1]
+							if not nxt then break end
+							SELECT(nxt)
+							i = rawget(CURSOR, "index")
+							walked = walked + 1
+						end
+						for _, g in ipairs(FRAMES) do
+							if g.shown and type(g.text) == "string" and g.text:find("more below") and inBook(g) then
+								problem("%s: the cursor stopped at row %d of %s's details, %s", where, i, r.key, plain(g.text))
+							end
+						end
+						if r.e.vendor and #r.e.vendor.rows >= 30 and walked < 30 then
+							problem("%s: walked %d rows of %s's 30 wares", where, walked, r.key)
+						end
+						CURSOR.scripts.OnClick(CURSOR, "LeftButton")
+						if CURSOR ~= f then problem("%s: cross on a row of %s's details did not go back to it", where, r.key) end
 					end
-					local _, all = stops()
-					if all > 0 and C.Book and total > 0 then
-						local s2 = stops()
-						if s2[i + 1] then problem("%s: %s's details stop short of row %d", where, r.key, i + 1) end
-					end
-					CURSOR.scripts.OnClick(CURSOR, "LeftButton")
-					if CURSOR ~= f then problem("%s: cross on a row of %s's details did not go back to it", where, r.key) end
 				end
 			end
 		end
@@ -880,7 +887,8 @@ def planted(lua, M):
     log and creature 3 takes it ("handin"; creature 3 never read: "offers"); creature 2's list
     showed quest 5, which the database lacks ("quest"); creature 4 sells ("sells"); creature 6
     could be attacked ("drops"; 3, friendly, could not: none of it); creature 50 was seen and is in
-    no database (new); creature 2 is a banker too (the Compendium's services). Each was seen on the map (the database puts nothing there): 1 and 2 spoken
+    no database (new); creature 2 is a banker too (the Compendium's services); creature 8 sells 30
+    wares, more than the Compendium's details hold at once (they scroll). Each was seen on the map (the database puts nothing there): 1 and 2 spoken
     to, the others sighted. The database's spawns (0-100 of the map): 3 has one within the plates'
     reach of where its plate showed (it stands there) and one far off; 4 has two within it (it
     stands nowhere said)."""
@@ -900,6 +908,9 @@ def planted(lua, M):
         {"kind": "offer", "src": "npc", "id": 2, "window": "gossip", "rows": [{"quest": 5, "state": "offer"}]},
         {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
         {"kind": "at", "map": MAP, "x": 500, "y": 500},
+        {"kind": "dialog", "what": "merchant", "src": "npc", "id": 8, "map": MAP, "x": 520, "y": 520},
+        {"kind": "vendor", "npc": 8, "map": MAP, "x": 520, "y": 520, "reaction": 5,
+         "rows": [{"item": 200 + i, "price": 5 + i, "stack": 1, "stock": -1, "usable": True} for i in range(30)]},
         # creature 7, two lives seen over times that overlap, each within every interaction
         # distance of two places 38 yd apart: it moved (where it roams), at least 2 seen at once
         {"kind": "life", "life": 1, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000A"},
