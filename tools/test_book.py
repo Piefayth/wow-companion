@@ -21,18 +21,22 @@ generator, with edges, object sightings and the game's other interaction windows
   3. B.Add says which entry it changed exactly when it folded a record of one
   4. the fold of the records as Harvest hands them over equals the fold of the same records
      written and read back (Model.lua's lines, Records.lua)
-  5. B.Distance is the distance the row's words say (B.Place's near: the nearest spot's edge, else
-     the nearest patch's, else the nearest area's; 0 inside one), nil with no place or no player's
-     place: one distance for the order and the words
+  5. B.Distance is the distance the row's words say (B.Place's near: the nearest edge of all its
+     places, spots, patches and the areas apart from every spot (B.Apart); 0 inside one), nil with no
+     place or no player's place: one distance for the order and the words
   6. B.Gaps names exactly the open gaps: wares unread while a merchant window opened, lessons
      read with a filter on or a lesson hidden, a giver none of whose quest lists was read, a place
-     never recorded (no map); never how well a place is known (its row says it) nor its drops (a
-     count of kills, no visit).
+     never recorded (no map), a friendly creature with a title never spoken to (no window, list,
+     offer or hand-in); never how well a place is known (its row says it) nor its drops (a count of
+     kills, no visit).
      B.Has says whether a list holds any entry, B.Standing the game's three reactions
   0. the generators make only records Harvest writes: Model.lua's fields and rows, and no dialog
      of a window Units.lua leaves to its own reader (a trainer's)
-  7. B.Place says what a place is (a spot, else roaming, else an area, else none) and the yards
-     to the nearest one's edges
+  7. B.Place says what a place is (the kind of the nearest of its places, an area holding a spot
+     being none of its own; without the player's place a spot, else roaming, else an area) and the
+     yards to the nearest one's edges
+  10. an offer to a character lapses when a later whole list of the giver (gossip or greeting,
+     nothing hidden) by that character lacks it; a vendor's repair is kept with its list
   8. B.ObjectSpots makes one object of the points whose reaches overlap: as many spots as groups
 """
 import math
@@ -116,7 +120,8 @@ def model(recs):
             return
         if was and t < was["time"] and (was["whole"] or not whole):
             return
-        e[kind] = {"n": len(r.get("rows") or []), "whole": whole, "time": t, "reaction": r.get("reaction"), "by": CHAR}
+        e[kind] = {"n": len(r.get("rows") or []), "whole": whole, "time": t, "reaction": r.get("reaction"), "by": CHAR,
+                   "repair": r.get("repair")}
 
     for r, t in recs:
         k = r["kind"]
@@ -157,6 +162,13 @@ def model(recs):
                 rd[CHAR] = max(rd.get(CHAR, t), t)
             for row in r.get("rows") or []:
                 e["offers"].setdefault(row["quest"], {})[CHAR] = row.get("state") or "offer"
+            if r.get("window") in ("gossip", "greeting") and r.get("rows") is not None and r.get("hid") is None:
+                shown = {row["quest"] for row in r["rows"]}
+                for q in list(e["offers"]):
+                    if e["offers"][q].get(CHAR) == "offer" and q not in shown:
+                        del e["offers"][q][CHAR]
+                        if not e["offers"][q]:
+                            del e["offers"][q]
         elif k == "handin" and r["src"] in ("npc", "object"):
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
@@ -308,7 +320,7 @@ def main():
                     check((gl is None) == (wl is None), "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
                     if gl and wl:
                         check(len(gl.get("rows") or []) == wl["n"] and bool(gl.get("whole")) == wl["whole"] and gl.get("time") == wl["time"]
-                              and gl.get("by") == wl["by"],
+                              and gl.get("by") == wl["by"] and gl.get("repair") == wl["repair"],
                               "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
             else:
                 check(g["opened"] == w["opened"] and g.get("gather") == w.get("gather"), "run %d: %s's openings %s" % (run, key, g))
@@ -351,10 +363,17 @@ def main():
                   "areas": [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(12, 60)} for _ in range(rnd.randint(0, 2))]}
         if rnd.random() < 0.3:
             placed["patches"] = [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(5, 40)}]
-        # the distance the list is ordered by is the one its words say: the nearest of the kind B.Place
-        # speaks of (spots, else patches, else areas)
-        said = placed["spots"] or placed.get("patches") or placed["areas"]
-        ds = [max(0, math.hypot(p["x"] - px, p["y"] - py) - p["r"]) for p in said]
+        # the distance the list is ordered by is the one its words say: the nearest of all its places,
+        # an area that holds a spot being none of its own
+        if rnd.random() < 0.3 and placed["spots"]:
+            s0 = placed["spots"][0]
+            placed["areas"].append({"x": s0["x"] + 3, "y": s0["y"], "r": 20})
+
+        def apart(a):
+            return not any(math.hypot(s["x"] - a["x"], s["y"] - a["y"]) <= a["r"] + s["r"] for s in placed["spots"])
+        own = [a for a in placed["areas"] if apart(a)]
+        every = [("spot", p) for p in placed["spots"]] + [("roams", p) for p in placed.get("patches", [])] + [("area", p) for p in own]
+        ds = [max(0, math.hypot(p["x"] - px, p["y"] - py) - p["r"]) for _, p in every]
         got_d = B.Distance(tc.to_lua(lua, placed), px, py)
         check((got_d is None and not ds) or (ds and abs(got_d - min(ds)) < 1e-6), "run %d: distance %s, want %s" % (run, got_d, ds))
         check(B.Distance(None, px, py) is None, "run %d: a distance with no place" % run)
@@ -362,8 +381,12 @@ def main():
         # 6
         for key, w in want.items():
             e = (b.npcs if key[0] == "npc" else b.objects)[key[1]]
-            gaps = [g["key"] for g in plain(B.Gaps(e)) or []]
+            title = rnd.choice([None, "Stable Master"])
+            gaps = [g["key"] for g in plain(B.Gaps(e, title)) or []]
             should = []
+            if (key[0] == "npc" and title and w.get("reaction") is not None and w["reaction"] >= 5 and not w["windows"]
+                    and not w.get("vendor") and not w.get("trainer") and not w["offers"] and not w["handins"]):
+                should.append("talk")
             if key[0] == "npc" and "merchant" in w["windows"] and not (w.get("vendor") and w["vendor"]["whole"]):
                 should.append("sells")
             if key[0] == "npc" and w.get("trainer") and not w["trainer"]["whole"]:
@@ -374,14 +397,19 @@ def main():
                 should.append("place")
             check(gaps == should, "run %d: %s's gaps %s, want %s" % (run, key, gaps, should))
         # 7
-        kind_want = "spot" if placed["spots"] else "roams" if placed.get("patches") else "area" if placed["areas"] else None
+        RANK = {"spot": 1, "roams": 2, "area": 3}
+        best = min(every, key=lambda kp: (max(0, math.hypot(kp[1]["x"] - px, kp[1]["y"] - py) - kp[1]["r"]), RANK[kp[0]])) if every else None
+        kind_want = best[0] if best else None
         got_k = B.Place(tc.to_lua(lua, placed), px, py)
         got_k = tuple(got_k) if isinstance(got_k, tuple) else (got_k,)
         got_kind, got_near, got_far = (got_k + (None, None, None))[:3]
         check(got_kind == kind_want, "run %d: place %s, want %s" % (run, got_kind, kind_want))
+        bare = B.Place(tc.to_lua(lua, placed), None, None)
+        bare = bare[0] if isinstance(bare, tuple) else bare
+        check(bare == ("spot" if placed["spots"] else "roams" if placed.get("patches") else "area" if own else None),
+              "run %d: place without the player's %s" % (run, bare))
         if kind_want:
-            lst = placed["spots"] if kind_want == "spot" else placed["patches"] if kind_want == "roams" else placed["areas"]
-            near = min(lst, key=lambda p: max(0, math.hypot(p["x"] - px, p["y"] - py) - p["r"]))
+            near = best[1]
             d = math.hypot(near["x"] - px, near["y"] - py)
             check(abs(got_near - max(0, d - near["r"])) < 1e-6, "run %d: place's near %s" % (run, got_near))
             if kind_want == "area":
@@ -421,6 +449,17 @@ def main():
         words = [g.words for g in B.Gaps(b.npcs[7]).values()]
         check(words == (["Open its lessons to read them whole"] if want_filtered is None else ["Open its lessons with the default filters"]),
               "schema %d trainer's gap: %s" % (schema, words))
+
+    # 10: an offer lapses when a later whole list by the same character lacks it, never by a detail
+    # window's list nor another character's, nor a list with a quest hidden
+    for window, hid, other, lapses in (("gossip", None, False, True), ("greeting", None, False, True), ("detail", None, False, False),
+                                       ("gossip", 1, False, False), ("gossip", None, True, False)):
+        b = B.Facts()
+        B.Add(b, tc.to_lua(lua, {"kind": "offer", "src": "npc", "id": 7, "window": "gossip", "rows": [{"quest": 11, "state": "offer"}]}), 10, CHAR)
+        B.Add(b, tc.to_lua(lua, dict({"kind": "offer", "src": "npc", "id": 7, "window": window, "rows": [{"quest": 12, "state": "offer"}]},
+                                     **({"hid": hid} if hid else {}))), 20, "c2" if other else CHAR)
+        still = bool(B.OfferedTo(b.npcs[7], 11, CHAR))
+        check(still == (not lapses), "an offer after a later %s list (hid %s, %s): still offered %s" % (window, hid, "another's" if other else "own", still))
 
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
     for p in problems:

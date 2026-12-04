@@ -18,7 +18,8 @@
 --             prices are for it), time, whole (nothing left out: no row hidden, for a trainer no
 --             filter on), by (the character whose read it was: a trainer's list with a filter on is
 --             what that character could learn then), filtered (a trainer's: true a filter was off,
---             nil not known: a read before schema 5, Records.lua), hid (rows the game hid) }; the
+--             nil not known: a read before schema 5, Records.lua), hid (rows the game hid), repair
+--             (a vendor's: it repairs, from schema 16; nil not known) }; the
 --             last whole one, else the last one while
 --             none was whole. A trainer is one whose lessons were read: Harvest writes no dialog
 --             line of a trainer window (Units.lua leaves it to Trainers.lua, which writes the list)
@@ -26,7 +27,8 @@
 --             merchant, quest, text, and the game's other interaction windows by name: banker,
 --             taxiNode, binder, mailInfo, auctioneer, stableMaster...)
 --   offers    quest -> { [character] = its state in that character's last list of the giver that
---             showed it ("offer", "active", "ready") }: whose list it was is kept, so a quest is
+--             showed it ("offer", "active", "ready"); an offer lapses when a later whole list of
+--             that character's lacks it }: whose list it was is kept, so a quest is
 --             "new" only from this character's own list, and the giver takes a quest only where a
 --             list showed it active or ready, or its reward window opened (B.Takes)
 --   read      character -> the server's time its list of the giver's quests was last read (an offer
@@ -105,6 +107,9 @@ function B.Facts()
 end
 
 local GATHER = { herb = 182, mine = 186 }
+-- the giver's windows that list all it has for the player: an offer line of one of these with
+-- nothing hidden is whole
+local WHOLE = { gossip = true, greeting = true }
 
 local function entry(b, npc, object)
 	local t, id = npc and b.npcs or b.objects, npc or object
@@ -148,7 +153,7 @@ local function list(e, kind, rec, time, whole, character)
 	if was and was.whole and not whole then return false end
 	if was and was.time and time and time < was.time and (was.whole or not whole) then return false end
 	e[kind] = { rows = rec.rows, reaction = rec.reaction, time = time, whole = whole, by = character,
-		filtered = rec.filtered, hid = rec.hid }
+		filtered = rec.filtered, hid = rec.hid, repair = rec.repair }
 	return true
 end
 
@@ -220,11 +225,25 @@ function B.Add(b, rec, time, character)
 		if not e then return nil end
 		seen(e, rec, time)
 		if rec.rows ~= nil then read(e, time, character) end
+		local shows = {}
 		for _, row in ipairs(rec.rows or {}) do
 			if row.quest then
+				shows[row.quest] = true
 				local by = e.offers[row.quest] or {}
 				e.offers[row.quest] = by
 				by[character] = row.state or "offer"
+			end
+		end
+		-- a whole list (the gossip window or the quest greeting, nothing hidden) is all the giver had
+		-- for this character then: an offer to them it lacks has lapsed (taken, done, or withdrawn; the
+		-- critique's sixth round: 13 of 64 offers outlived a later whole list). A detail, progress or
+		-- reward window shows one quest and proves nothing of the others
+		if WHOLE[rec.window] and rec.rows ~= nil and not rec.hid then
+			for q, by in pairs(e.offers) do
+				if by[character] == "offer" and not shows[q] then
+					by[character] = nil
+					if not next(by) then e.offers[q] = nil end
+				end
 			end
 		end
 		return side, rec.id
@@ -314,28 +333,50 @@ function B.List(b, kind)
 	return out
 end
 
--- What a thing's place on a map is, for its words: "spot" (where it stands; near: yards to the
--- edge of its nearest spot), "roams" (it moves; near: to the nearest patch's edge) or "area"
--- (somewhere in a circle; near and far: the nearest circle's edges); nil with no place there.
--- The yards are from x, y (nil without the player's place). The list is ordered by this near
--- (B.Distance), the number its rows say: one distance for both.
+-- A place's areas that say something of their own: an area that holds one of its spots adds
+-- nothing to where the thing stands (the same NPC bounded more loosely); one apart from every spot
+-- is another place of it (the critique's sixth round: a mob's area 240 yd off while its nearest
+-- pin was 1,328). The areas of a place with no spot are all its own.
+function B.Apart(placed)
+	local spots, areas = placed and placed.spots or {}, placed and placed.areas or {}
+	if #spots == 0 then return areas end
+	local out = {}
+	for _, a in ipairs(areas) do
+		local holds = false
+		for _, s in ipairs(spots) do
+			if (s.x - a.x) ^ 2 + (s.y - a.y) ^ 2 <= (a.r + (s.r or 0)) ^ 2 then holds = true break end
+		end
+		if not holds then out[#out + 1] = a end
+	end
+	return out
+end
+
+-- What a thing's place on a map is, for its words: the nearest of its places speaks, in the words
+-- of its kind: "spot" (where it stands; near: yards to the spot's edge), "roams" (it moves; near: to
+-- the nearest patch's edge) or "area" (somewhere in a circle apart from its spots, B.Apart; near and
+-- far: that circle's edges); nil with no place there. The yards are from x, y; without the
+-- player's place (x nil) a spot speaks before a patch, a patch before an area. The list is ordered
+-- by this near (B.Distance), the number its rows say: one distance for both.
+local RANK = { spot = 1, roams = 2, area = 3 }
 function B.Place(placed, x, y)
 	if not placed then return nil end
-	local function edges(list)
-		local near, far
+	local kind, near, far
+	local function take(list, k)
 		for _, p in ipairs(list or {}) do
 			if x then
 				local d = math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2)
 				local a = math.max(0, d - (p.r or 0))
-				if not near or a < near then near, far = a, d + (p.r or 0) end
+				if not near or a < near or (a == near and RANK[k] < RANK[kind]) then kind, near, far = k, a, d + (p.r or 0) end
+			elseif not kind or RANK[k] < RANK[kind] then
+				kind = k
 			end
 		end
-		return near, far
 	end
-	if placed.spots and #placed.spots > 0 then return "spot", (edges(placed.spots)) end
-	if placed.patches and #placed.patches > 0 then return "roams", (edges(placed.patches)) end
-	if placed.areas and #placed.areas > 0 then return "area", edges(placed.areas) end
-	return nil
+	take(placed.spots, "spot")
+	take(placed.patches, "roams")
+	take(B.Apart(placed), "area")
+	if kind == "area" then return kind, near, far end
+	return kind, near
 end
 -- How far the player at x, y is from where a thing stands, as its words say it (B.Place's near);
 -- nil with no place there or without the player's place
@@ -385,8 +426,17 @@ end
 -- 2026-12-04: a mark on every row marks nothing): how well a place is known its row says itself
 -- ("38-62 yd"), and drops are a count of kills, a fact of its page. Each is asked of the list the
 -- records hold, never of which dialog lines exist (Harvest writes none for a trainer window).
-function B.Gaps(e)
+-- title: the creature's title as the game gives it (its tooltip's second line, BookTab's: "Stable
+-- Master", "Leatherworking Supplies"): a friendly creature with a title no window of which was ever
+-- recorded is one never spoken to, which a visit answers (the critique's sixth round: 216 such
+-- rows among the friendly, unmarked). Its words are never read for a kind (a heuristic, and
+-- titles are guilds' names too): the title alone, a plain fact of the game's, makes the gap.
+function B.Gaps(e, title)
 	local out = {}
+	if e.npc and title and B.Standing(e) == "friendly" and not next(e.windows) and not e.vendor and not e.trainer
+		and not next(e.offers) and not next(e.handins) then
+		out[#out + 1] = { key = "talk", words = "Talk to it: never spoken to" }
+	end
 	if e.npc then
 		if e.windows.merchant and not (e.vendor and e.vendor.whole) then
 			out[#out + 1] = { key = "sells", words = e.vendor and "Open its shop: some wares went unread"
@@ -399,7 +449,7 @@ function B.Gaps(e)
 		end
 	end
 	if not e.fish and giver(e) and not e.read then
-		out[#out + 1] = { key = "quests", words = "Talk to it to read its quests" }
+		out[#out + 1] = { key = "quests", words = e.object and "Open it to read its quests" or "Talk to it to read its quests" }
 	end
 	if not next(e.maps) then
 		out[#out + 1] = { key = "place", words = "See it once to record its place" }

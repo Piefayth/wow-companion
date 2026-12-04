@@ -33,8 +33,8 @@ local M = H.Model
 -- places to a millionth of the map (thousandths to three decimals, H.Point), the edge line's
 -- alpha and range and the "range" edge, and the rungs line (Edges.lua: the spells whose ranges
 -- the edges read); 15 the life line (Edges.lua: a life's number in its UI session and its
--- GUID, so one GUID across reloads is one life)
-local SCHEMA = 15
+-- GUID, so one GUID across reloads is one life); 16 the vendor line's repair (CanMerchantRepair)
+local SCHEMA = 16
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

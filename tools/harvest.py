@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 15
+SCHEMA = 16
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -95,7 +95,7 @@ FIELDS = {
     "group": ["size", "raid"],
     "skill": ["line", "rank"],
     "encounter": ["id", "difficulty", "size", "won", "creatures"],
-    "vendor": ["npc", "map", "x", "y", "hid", "rows", "reaction"],
+    "vendor": ["npc", "map", "x", "y", "hid", "rows", "reaction", "repair"],
     "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction"],
     "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
     "gain": ["xp", "rows", "pool", "rested"],
@@ -157,7 +157,8 @@ ROWS = {
 # unit drunk and the drunk line (the player's drunkenness, 0 to 3: a level read drunk may be wrong);
 # the turnin line (a quest handed in, its experience and copper). Schema 13 added the edge line (Edges.lua:
 # each plate's coming and going and each interaction distance crossed, with the player's place) and
-# gave dialog life (the creature's life in the UI session, as its edges name it).
+# gave dialog life (the creature's life in the UI session, as its edges name it). Schema 16 gave the
+# vendor line repair (CanMerchantRepair: whether the NPC repairs).
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -202,9 +203,12 @@ for _schema in range(1, 13):
     BEFORE.setdefault(_schema, {}).setdefault("dialog", ["what", "source", "map", "x", "y"])
 # schema 14 changed the edge line (schema 13 wrote it first)
 BEFORE.setdefault(13, {})["edge"] = ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms"]
+# schema 16 gave the vendor line repair (CanMerchantRepair): every older schema had schema 15's
+for _schema in range(1, 16):
+    BEFORE.setdefault(_schema, {}).setdefault("vendor", ["npc", "map", "x", "y", "hid", "rows", "reaction"])
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading"}
+FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading"}
 TABLES = {"items", "currencies", "rewards", "choices", "range"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}

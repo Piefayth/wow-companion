@@ -10,7 +10,8 @@
 -- it, and its extended cost as item and currency IDs with counts; and the NPC's reaction to the
 -- player (reaction: UnitReaction), which its prices are for: a vendor's price falls with the
 -- player's standing with it (29 rows 10% apart by character, the Fable audit's 1), so a price is
--- this standing's, never the item's. A row the game gave no
+-- this standing's, never the item's. Whether the NPC repairs (repair: CanMerchantRepair, the
+-- merchant window's own repair buttons' test; schema 16). A row the game gave no
 -- data for, or hid any part of, is left out and counted (hid): that list proves no
 -- absence. Forever's merchant window is the classic one, with no filter: the API's
 -- GetMerchantFilter answers retail's class default all the same, so it is never read
@@ -62,7 +63,7 @@ local function read()
 	end
 	waiting(hid > 0 and open)
 	local rec = { kind = "vendor", npc = npc, rows = rows, hid = hid > 0 and hid or nil,
-		reaction = H.Read("vendor.reaction", UnitReaction("npc", "player")) }
+		reaction = H.Read("vendor.reaction", UnitReaction("npc", "player")), repair = H.Read("vendor.repair", CanMerchantRepair()) }
 	local line = M.Line(rec, 0)
 	if line == last then return end
 	last = line

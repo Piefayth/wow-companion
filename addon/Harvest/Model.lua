@@ -373,7 +373,7 @@ M.FIELDS = {
 	group = { "size", "raid" },
 	skill = { "line", "rank" },
 	encounter = { "id", "difficulty", "size", "won", "creatures" },
-	vendor = { "npc", "map", "x", "y", "hid", "rows", "reaction" },
+	vendor = { "npc", "map", "x", "y", "hid", "rows", "reaction", "repair" },
 	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows", "reaction" },
 	handin = { "quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp" },
 	gain = { "xp", "rows", "pool", "rested" },
@@ -449,6 +449,11 @@ end
 -- schema 14 changed the edge line (schema 13 wrote it first)
 M.BEFORE[13] = M.BEFORE[13] or {}
 M.BEFORE[13].edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms" }
+-- schema 16 gave the vendor line repair: every older schema with no entry of its own had schema 15's
+for schema = 1, 15 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	M.BEFORE[schema].vendor = M.BEFORE[schema].vendor or { "npc", "map", "x", "y", "hid", "rows", "reaction" }
+end
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
 	trainer = { "spell", "cost", "level", "rank", "state" },

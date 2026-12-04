@@ -586,6 +586,7 @@ def record(rnd, mp, npc, obj, quests=range(1, 10)):
         return {"kind": kind, "what": rnd.choice(WHAT), "src": src, "id": npc if src == "npc" else obj, "map": mp, "x": x, "y": y}
     if kind == "vendor":
         return {"kind": kind, "npc": npc, "map": mp, "x": x, "y": y, "hid": rnd.choice([None, 2]),
+                "repair": rnd.choice([None, True, False]),
                 "rows": [{"item": rnd.randint(1, 99), "price": 5, "stack": 1, "stock": rnd.choice([-1, -1, 0, 3]),
                           "usable": rnd.choice([True, False])} for _ in range(rnd.randint(0, 3))]}
     if kind == "trainer":
