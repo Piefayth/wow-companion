@@ -344,24 +344,39 @@ def fetch_house(cfg, house):
             f"{house}: {len(rows)} auctions; {kinds['early'] + kinds['late']} left since the last, the span unknown")
 
 
+def discard(path):
+    """Remove an expired file. One another process has open (a tool reading a snapshot as it
+    is pruned: Windows refuses, WinError 32; crash.log 2026-12-04) is left for the next prune,
+    never fatal to the tick: True when removed."""
+    try:
+        os.remove(path)
+        return True
+    except PermissionError:
+        return False
+
+
 def prune():
+    """Every snapshot, history and left file past keeping removed; one still open elsewhere is
+    removed by a later prune. Returns how many were left that way."""
     now = time.time()
+    held = 0
     for house in os.listdir(os.path.join(DIR, "snap")) if os.path.isdir(os.path.join(DIR, "snap")) else []:
         kept = snaps(int(house))
         for first, path in kept:
             if kept[-1][0] - first > market.MED_H * 3600 or now - first > KEEP_DAYS * 86400:
-                os.remove(path)
+                held += not discard(path)
     hist = os.path.join(DIR, "hist")
     for house in os.listdir(hist) if os.path.isdir(hist) else []:
         for first, path in hist_since(int(house), 0):
             if now - first > KEEP_DAYS * 86400:
-                os.remove(path)
+                held += not discard(path)
     left = os.path.join(DIR, "left")
     for house in os.listdir(left) if os.path.isdir(left) else []:
         for name in os.listdir(os.path.join(left, house)):
             day = time.mktime(time.strptime(name[:10], "%Y-%m-%d"))
             if now - day > (KEEP_DAYS - 1) * 86400:
-                os.remove(os.path.join(left, house, name))
+                held += not discard(os.path.join(left, house, name))
+    return held
     for name in os.listdir(DIR):
         if name.startswith("fetches-") and name.endswith(".log"):
             path = os.path.join(DIR, name)
@@ -611,7 +626,9 @@ def tick():
                 except Exception as e:
                     print(f"{faction} {house}: {type(e).__name__}: {e}")
                     failed += 1
-        prune()
+        held = prune()
+        if held:
+            print(f"prune: {held} expired files still open elsewhere, left for the next tick")
         made = sales_lua(cfg)
         if made:
             print(f"tooltips: {made[1]} items in {made[0]}")

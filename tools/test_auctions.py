@@ -102,5 +102,35 @@ def check_demand():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def check_prune():
+    """A snapshot past keeping that another process has open (Windows refuses its removal) is
+    left, never fatal to the tick, and removed by the next prune once it is closed
+    (crash.log 2026-12-04: the tick died in prune on WinError 32)."""
+    home = tempfile.mkdtemp(prefix="wc-auctions-")
+    auctions.DIR = home
+    try:
+        d = os.path.join(home, "snap", "1")
+        os.makedirs(d)
+        old = int(time.time()) - (auctions.KEEP_DAYS + 1) * 86400
+        paths = [os.path.join(d, f"{old + i}.tsv.gz") for i in range(2)] + [os.path.join(d, f"{int(time.time())}.tsv.gz")]
+        for path in paths:
+            with open(path, "wb") as f:
+                f.write(b"x")
+        reader = open(paths[0], "rb")
+        try:
+            held = auctions.prune()
+        finally:
+            reader.close()
+        assert os.path.exists(paths[2]), "the newest snapshot pruned"
+        assert not os.path.exists(paths[1]), "an expired snapshot nobody holds kept"
+        if os.name == "nt":
+            assert held == 1 and os.path.exists(paths[0]), (held, os.path.exists(paths[0]))
+        assert auctions.prune() == 0 and not os.path.exists(paths[0]), "the held snapshot never removed"
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 if __name__ == "__main__":
     check()
+    check_prune()
+    print("prune: ok")
