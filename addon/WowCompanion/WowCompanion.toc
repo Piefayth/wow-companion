@@ -9,6 +9,7 @@
 Engine.lua
 Perf.lua
 Style.lua
+Chart.lua
 ScrollBar.lua
 Rows.lua
 SettingsPage.lua

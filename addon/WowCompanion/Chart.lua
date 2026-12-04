@@ -1,0 +1,170 @@
+-- One item's prices over time, one house at a time: the window's one chart part (the window
+-- design, 2.2, player/research/window-information-design-2026-12-04.md), drawn small as a page's
+-- preview and whole as the Chart level, and beside Auction's ladder. A dot is a read of the house
+-- (its cheapest each, a scan or a snapshot); nothing joins two dots, since a line across the time
+-- between reads is a price nobody saw (a read that found none listed draws no dot, so it shows as a
+-- gap). Under them, how many left at each read, on the same time axis. A price line across (an
+-- asking price, a buy price), a time cursor on a read. The range eases from one span to the next
+-- (a target and a current, as the Compendium's map camera does), nothing running at rest.
+--
+-- WC.ChartLayout(reads, from, to, line, w, h, strip) -> the drawing, pure (tools/test_chart.py):
+--   reads { { t, low (nil: none listed), gone }, ... } oldest first; from, to the times shown; line
+--   a price or nil; w, h the plot's size; strip the height of the strip of what left (0: none).
+--   { dots = { { x, y, t } }, bars = { { x, h } }, ticks = { { y, value } }, lineY, lo, hi }:
+--   every dot and bar of a read inside [from, to]; the prices' scale from the dots in range and the
+--   line, a little room above and below; ticks at its bottom, middle and top.
+-- WC.Chart(parent) -> chart: chart:Plot(reads, line, cursor) draws them (cursor: a read's t, its
+-- dot lit and a line down through it); chart:Range(span, now, eased) the span shown up to now (nil
+-- span: all the reads), eased or at once; chart:Words(text) the words shown when nothing is in range.
+local S = WC.Style
+
+local PAD = 0.1 -- the share of the prices' span left above and below them
+local DOT = 5
+
+function WC.ChartLayout(reads, from, to, line, w, h, strip)
+	local out = { dots = {}, bars = {}, ticks = {} }
+	if to <= from or w <= 0 or h <= strip then return out end
+	local lo, hi, most = nil, nil, 0
+	for _, r in ipairs(reads) do
+		if r.t >= from and r.t <= to then
+			if r.low then lo, hi = math.min(lo or r.low, r.low), math.max(hi or r.low, r.low) end
+			most = math.max(most, r.gone or 0)
+		end
+	end
+	if line then lo, hi = math.min(lo or line, line), math.max(hi or line, line) end
+	if not lo then return out end
+	if hi == lo then lo, hi = lo * 0.9, hi * 1.1 + 1 end
+	local pad = (hi - lo) * PAD
+	lo, hi = math.max(0, lo - pad), hi + pad
+	out.lo, out.hi = lo, hi
+	local function x(t) return (t - from) / (to - from) * w end
+	local function y(v) return strip + (v - lo) / (hi - lo) * (h - strip) end
+	for _, r in ipairs(reads) do
+		if r.t >= from and r.t <= to then
+			if r.low then out.dots[#out.dots + 1] = { x = x(r.t), y = y(r.low), t = r.t } end
+			if strip > 0 and most > 0 and (r.gone or 0) > 0 then
+				out.bars[#out.bars + 1] = { x = x(r.t), h = math.max(1, r.gone / most * (strip - 2)) }
+			end
+		end
+	end
+	for i = 0, 2 do
+		local v = lo + (hi - lo) * i / 2
+		out.ticks[#out.ticks + 1] = { y = y(v), value = v }
+	end
+	if line then out.lineY = y(line) end
+	return out
+end
+
+-- a price short enough for an axis: 1.8g, 85s, 40c
+local function short(c)
+	if c >= 10000 then return ("%.1fg"):format(c / 10000) end
+	if c >= 100 then return ("%ds"):format(c / 100) end
+	return ("%dc"):format(c)
+end
+
+local EASE = 12 -- how quickly the range comes to its target, a second's share (exponential)
+local STRIP = 18
+
+function WC.Chart(parent)
+	local c = CreateFrame("Frame", nil, parent)
+	local back = c:CreateTexture(nil, "BACKGROUND")
+	back:SetAllPoints()
+	back:SetColorTexture(0, 0, 0, 0.35)
+	local plot = CreateFrame("Frame", nil, c)
+	plot:SetPoint("TOPLEFT", 34, -6)
+	plot:SetPoint("BOTTOMRIGHT", -6, 14)
+	local function text(justify)
+		local fs = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		fs:SetTextColor(unpack(S.DIM))
+		fs:SetJustifyH(justify)
+		return fs
+	end
+	local words = text("CENTER")
+	words:SetPoint("CENTER", plot)
+	local left, right = text("LEFT"), text("RIGHT")
+	left:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -1)
+	right:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -1)
+	local ticks = {}
+	for i = 1, 3 do ticks[i] = text("RIGHT") end
+	local pool, n = {}, 0
+	local function rect(x, y, w, h, rgb, a, layer)
+		n = n + 1
+		local t = pool[n]
+		if not t then
+			t = plot:CreateTexture()
+			pool[n] = t
+		end
+		t:SetDrawLayer(layer or "BORDER")
+		t:SetColorTexture(rgb[1], rgb[2], rgb[3], a)
+		t:SetSize(math.max(1, w), math.max(1, h))
+		t:ClearAllPoints()
+		t:SetPoint("BOTTOMLEFT", x, y)
+		t:Show()
+	end
+
+	local reads, line, cursor, say = {}, nil, nil, "No prices read yet."
+	local from, to, goal -- the range shown, and where it is going ({ from, to })
+	local function draw()
+		for i = 1, n do pool[i]:Hide() end
+		n = 0
+		local w, h = plot:GetSize()
+		if not from or w <= 0 then return end
+		local lay = WC.ChartLayout(reads, from, to, line, w, h, STRIP)
+		local has = #lay.dots > 0
+		words:SetShown(not has)
+		words:SetText(say)
+		for i, t in ipairs(ticks) do
+			local k = lay.ticks[i]
+			t:SetShown(has and k ~= nil)
+			if k then
+				t:ClearAllPoints()
+				t:SetPoint("RIGHT", plot, "BOTTOMLEFT", -4, k.y)
+				t:SetText(short(k.value))
+				rect(0, k.y, w, 1, S.BRONZE, 0.14)
+			end
+		end
+		left:SetText(date("%b %d", from))
+		right:SetText(to >= time() - 600 and "now" or date("%b %d", to))
+		for _, b in ipairs(lay.bars) do rect(b.x - 1, 0, 3, b.h, S.BRONZE, 0.6, "ARTWORK") end
+		if lay.lineY then
+			for px = 0, w - 8, 12 do rect(px, lay.lineY - 1, 8, 2, S.HEAD, 0.9, "ARTWORK") end
+		end
+		for _, d in ipairs(lay.dots) do
+			local lit = cursor and d.t == cursor
+			rect(d.x - DOT / 2, d.y - DOT / 2, DOT, DOT, lit and S.HEAD or { 0.82, 0.62, 0.36 }, 1, "OVERLAY")
+			if lit then rect(d.x, 0, 1, h, S.HEAD, 0.5, "ARTWORK") end
+		end
+	end
+	local function ease(_, dt)
+		if not goal then
+			c:SetScript("OnUpdate", nil)
+			return
+		end
+		local k = 1 - math.exp(-EASE * dt)
+		from, to = from + (goal[1] - from) * k, to + (goal[2] - to) * k
+		if math.abs(goal[1] - from) < 30 and math.abs(goal[2] - to) < 30 then
+			from, to, goal = goal[1], goal[2], nil
+		end
+		draw()
+	end
+	function c:Plot(newReads, newLine, newCursor)
+		reads, line, cursor = newReads or {}, newLine, newCursor
+		draw()
+	end
+	function c:Words(text) say = text end
+	function c:Range(span, now, eased)
+		now = now or time()
+		local first = reads[1] and reads[1].t or now - 86400
+		local a = span and now - span or math.min(first, now - 3600)
+		if eased and from then
+			goal = { a, now }
+			c:SetScript("OnUpdate", ease)
+		else
+			from, to, goal = a, now, nil
+			c:SetScript("OnUpdate", nil)
+			draw()
+		end
+	end
+	plot:SetScript("OnSizeChanged", draw)
+	return c
+end
