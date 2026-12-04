@@ -55,18 +55,17 @@ now: no reload. **The Companion window's Auction tab** shows the same plan live
 the item the player is looking at, and its menu has Leave out / Include and Refresh:
 point the player there instead of reading it for them.
 
-**The Prices tab** is each item's price history and what to do about it: arbitrage,
-the neutral house and the faction's both ways, from the newest replicate scan of each house
-(`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutral())`, `WC.Market.Cut(house)`
-5% or 15%, `WC.House` in Engine.lua; Market.lua). A deal sells only at a price the
-history proves (`WC.Market.Evidence(house, id)`: normal, sold (the typical price of
-units proven gone, what the player's characters bought or cancelled left out), per day;
-a day of listings covered at least, so a quick rescan adds nothing); one good only at a
-spike is listed apart. Each shows its price chart (`WC.PriceChart`, real time, step
-line, its tools in a column; from `WC.Market.Series(house, id)` and `Times(house)`), as
-does anything in the bags with history. Its Buy press is `WCPriceBuy()`
-(Market's PricesTab.lua), commodities only, never over the deal's limit. Point the player there
-for arbitrage checks.
+**Prices in the Compendium** (the Companion window's Compendium tab): an item's page shows its
+price at the player's faction's house (the cheapest now and how many are up, its usual band: the
+middle half of its cheapest prices over the last 14 days, how many leave a day), and History opens
+its reads as a chart, one house at a time (up and down switch to the neutral one). Home's Market
+row lists the player's own (bags, auctions up, the fund's positions) and the house's items by units
+leaving a day, under or over their usual band. All from Market.lua: the newest replicate scan or
+snapshot of each house (`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutral())`,
+`WC.Market.Cut(house)` 5% or 15%, `WC.House` in Engine.lua), `WC.Market.Evidence(house, id)`
+(normal, sold: the typical price of units proven gone, what the player's characters bought or
+cancelled left out; per day; a day of listings covered at least), `WC.Market.Series(house, id)`
+and `Times(house)`. Point the player at an item's page for its history.
 
 **The scans** (WowCompanion_Market): every replicate scan
 (Auctionator's Full Scan, when Auctionator is installed, with its Advanced option Replicate Scan on; off, the button

@@ -16,7 +16,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## The Companion window
 
-- **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings (Status its last section), plus Auction, Prices, Errands, Loot from the extra addons.
+- **Window** (SHIPS, `WowCompanion_Agent`). Tap the talk button. Tabs: Chat, Settings (Status its last section), plus Compendium, Auction, Errands from the extra addons.
 - **Chat tab** (SHIPS). Transcript, queued and working messages with Cancel / Send now; triangle menu: Clear chat, Compact, Start over.
 - **Offers** (SHIPS). At most one button per answer, pressed with L3 (or clicked with the mouse).
 - **Minimap status** (SHIPS). Coloured while the companion hears you, yellow without a mic, grey/red when not running.
@@ -34,7 +34,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 ## Trading and the auction house
 
 - **Market scans** (SHIPS, `WowCompanion_Market`). Rides on Auctionator's Full Scan (Replicate on), which you start; every listing is saved. The companion copies each scan to `%LOCALAPPDATA%\wow-companion\market\` and keeps it forever (`src/market.rs`).
-- **Prices tab and price chart** (SHIPS). Price history and trends.
+- **Prices in the Compendium** (SHIPS). An item's page: its price now, its usual band, how many leave a day, and its history as a chart; the Market list of what you hold and what moves.
 - **Trading** (SHIPS, `Trade.lua`, `agent/trading.md`). Buy, post, cancel and collect mail, each a press of yours, all in a trade record. The agent can run a "fund" with plans and a research journal (`tools/journal.py`, `player/journal-*.json`).
 - **Auction posting from the bags** (SHIPS, `WowCompanion_Bags`). Auction tab: what is worth posting and why; posting length from sales evidence.
 - **Scan thinking time** (SHIPS, off). With `scan_watch` set in settings.toml (no setup row), every kept scan wakes that conversation for a high-effort Claude session, then a turn.

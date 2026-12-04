@@ -337,6 +337,8 @@ function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from =
 -- tool's tab back as it was) }. Never drawn: the stack's top is never it; popping to it hands the
 -- player back to the tool's tab and leaves the Compendium at Home.
 function P.tool(from) return { id = "tool:" .. from.key, kind = "tool", from = from } end
+-- an item's prices over time, given the whole page (the window design, 2.2)
+function P.chart(id) return { id = "chart:" .. id, kind = "chart", item = id } end
 local nav = C.Nav.New(P.home())
 C.BookNav = nav -- the window test walks the stack
 
@@ -1145,6 +1147,201 @@ local function haulHereList(ent)
 	return out, false
 end
 
+-- The market (the window design, 2.1 to 2.3): what Market's reads say of an item at a house
+-- (WowCompanion_Market, when loaded). An item's facts: the cheapest each and how many are up in the
+-- newest read, its usual band (the middle half of its cheapest prices read over the last MK.USUAL_DAYS:
+-- the reads' 25th to 75th, a fact with a definition, never a verdict), how many leave a day
+-- (Market's estimate), the reads for the chart. The Market list: Yours (what the bags hold, the
+-- player's auctions up, the fund's positions), then the house's every item ordered by a stated
+-- measure; every item's facts made a few milliseconds a frame (MK.work) once asked.
+local MK = { summary = {}, qi = 1 }
+M.market = MK
+MK.USUAL_DAYS = 14
+MK.CHIPS = { { key = "all", name = "Yours" }, { key = "sold", name = "Most sold" }, { key = "under", name = "Under usual" },
+	{ key = "over", name = "Over usual" }, { key = "every", name = "All" } }
+function MK.house() return WC.Market and WC.Market.Home() end
+-- the houses an item's prices are read at: the player's faction's first, then the neutral one
+function MK.houses()
+	if not WC.Market then return {} end
+	return { WC.Market.Home(), WC.Market.Neutral() }
+end
+function MK.facts(house, id, withReads)
+	local Mk = WC.Market
+	local f = { up = 0, house = house }
+	local latest = Mk.Latest(house)
+	if latest then
+		f.read = latest.taken
+		for count, buyout in (latest.items[id] or ""):gmatch(Mk.LISTING) do
+			count, buyout = tonumber(count), tonumber(buyout)
+			if count and buyout and count > 0 and buyout > 0 then
+				local each = math.floor(buyout / count)
+				f.up = f.up + count
+				if not f.cheapest or each < f.cheapest then f.cheapest = each end
+			end
+		end
+	end
+	local lows, from = {}, (f.read or time()) - MK.USUAL_DAYS * 86400
+	local reads = withReads and {} or nil
+	local series = Mk.Series(house, id)
+	for _, r in ipairs(series) do
+		if reads then reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
+		if r.taken >= from and r.low > 0 then lows[#lows + 1] = r.low end
+	end
+	f.reads, f.count = reads, #series
+	table.sort(lows)
+	if #lows > 0 then
+		f.usualLo = lows[math.floor((#lows - 1) * 0.25) + 1]
+		f.usualHi = lows[math.floor((#lows - 1) * 0.75) + 1]
+	end
+	local ev = Mk.Evidence(house, id)
+	f.perDay = ev and ev.perDay
+	return f
+end
+-- a read's age in words ("40 min ago", "17 hours ago", "3 days ago")
+function MK.ago(t)
+	local s = math.max(0, time() - t)
+	if s < 3600 then return ("%d min ago"):format(math.floor(s / 60 + 0.5)) end
+	if s < 2 * 86400 then return plural(math.floor(s / 3600 + 0.5), "hour ago", "hours ago") end
+	return plural(math.floor(s / 86400 + 0.5), "day ago", "days ago")
+end
+-- an item's price facts as the preview's lines
+function MK.priceLines(f)
+	local out = {}
+	if f.cheapest then out[#out + 1] = ("Cheapest now %s, %d up"):format(money(f.cheapest), f.up)
+	elseif f.read then out[#out + 1] = "None up at the newest read" end
+	if f.usualLo then out[#out + 1] = ("Usual %s to %s"):format(money(f.usualLo), money(f.usualHi)) end
+	if f.perDay then out[#out + 1] = f.perDay >= 1 and ("Leaves about %d a day"):format(math.floor(f.perDay + 0.5)) or "Leaves under 1 a day" end
+	if f.read then out[#out + 1] = ("%s, read %s"):format(f.house, MK.ago(f.read)) end
+	return out
+end
+-- every item of the house's history made into facts, a few milliseconds a frame; true once all are
+function MK.work()
+	if not MK.queue or MK.qi > #MK.queue then return false end
+	if not (nav:Top().place.set == "market") then return false end
+	local t0 = debugprofilestop()
+	local house = MK.house()
+	while MK.qi <= #MK.queue and debugprofilestop() - t0 < 3 do
+		local id = MK.queue[MK.qi]
+		MK.summary[id] = MK.facts(house, id)
+		MK.qi = MK.qi + 1
+	end
+	return MK.qi > #MK.queue
+end
+-- the reads changed (a new scan or snapshot): every item's facts made again when next asked
+function MK.fresh()
+	local latest = WC.Market and WC.Market.Latest(MK.house())
+	local at = latest and latest.taken
+	if MK.at ~= at then MK.at, MK.summary, MK.queue, MK.qi = at, {}, nil, 1 end
+	return latest
+end
+function MK.row(id, f)
+	local lines = MK.priceLines(f)
+	return M.itemRow(id, f.cheapest and money(f.cheapest) or "none up", { whyLines = lines, item = id })
+end
+-- the player's own: what the bags hold of items the house has read, their auctions up, the fund's
+function MK.yours()
+	local ids, out = {}, { bags = {}, up = {}, fund = {} }
+	for _, id in ipairs(MK.queue or {}) do
+		local n = R.ItemCount(id)
+		if n and n > 0 then out.bags[#out.bags + 1] = { id = id, n = n } ids[id] = true end
+	end
+	local T = WC.Trade
+	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
+		local id = type(a) == "table" and (a.id or a.itemID)
+		if id and not out.up[id] then out.up[id] = (out.up[id] or 0) + (a.units or a.quantity or 1) end
+	end
+	local L = WC.TradeLedger
+	local who = T and T.Fund and T.Fund()
+	local list = who and WowCompanionMarketDB and WowCompanionMarketDB.trades and WowCompanionMarketDB.trades[who]
+	if L and L.Positions and list then
+		for _, pos in ipairs(L.Positions(list)) do
+			if not pos.closed and pos.id then out.fund[#out.fund + 1] = pos end
+		end
+	end
+	return out
+end
+function MK.list(ent)
+	if not WC.Market then return { { note = "Market's prices are not loaded.", key = "note" } }, false end
+	local latest = MK.fresh()
+	if not latest then return { { note = "No read of the house yet: a scan at the auction house starts it.", key = "note" } }, false end
+	if not MK.queue then MK.queue, MK.qi = WC.Market.Items(MK.house()), 1 end
+	local filter = ent.filter or "all"
+	local out = {}
+	local function factsOf(id)
+		local f = MK.summary[id]
+		if not f then
+			f = MK.facts(MK.house(), id)
+			MK.summary[id] = f
+		end
+		return f
+	end
+	if filter == "all" then
+		local y = MK.yours()
+		table.sort(y.bags, function(a, b) return (factsOf(a.id).cheapest or 0) * a.n > (factsOf(b.id).cheapest or 0) * b.n end)
+		if #y.bags > 0 then
+			out[#out + 1] = { heading = "In your bags", right = tostring(#y.bags), key = "head:bags" }
+			for _, b in ipairs(y.bags) do
+				local r = MK.row(b.id, factsOf(b.id))
+				r.key, r.name = "bags:" .. r.key, ("%s x%d"):format(r.name, b.n)
+				out[#out + 1] = r
+			end
+		end
+		local up = {}
+		for id, n in pairs(y.up) do up[#up + 1] = { id = id, n = n } end
+		table.sort(up, function(a, b) return a.id < b.id end)
+		if #up > 0 then
+			out[#out + 1] = { heading = "On the house", right = tostring(#up), key = "head:up" }
+			for _, a in ipairs(up) do
+				local r = MK.row(a.id, factsOf(a.id))
+				r.key, r.name = "up:" .. r.key, ("%s x%d"):format(r.name, a.n)
+				out[#out + 1] = r
+			end
+		end
+		if #y.fund > 0 then
+			out[#out + 1] = { heading = "The fund", right = tostring(#y.fund), key = "head:fund" }
+			for _, pos in ipairs(y.fund) do
+				local r = MK.row(pos.id, factsOf(pos.id))
+				r.key = "fund:" .. r.key
+				out[#out + 1] = r
+			end
+		end
+		if #out == 0 then out[1] = { note = "Nothing of yours the house has read: what you carry, post or the fund holds shows here.", key = "note" } end
+		return out, false, ("%s, read %s"):format(MK.house(), MK.ago(latest.taken))
+	end
+	if MK.qi <= #MK.queue then
+		return { { note = ("Reading the market, %d of %d items"):format(MK.qi - 1, #MK.queue), key = "note", progress = (MK.qi - 1) / math.max(1, #MK.queue) } }, true
+	end
+	local ids = {}
+	for id, f in pairs(MK.summary) do
+		local keep = filter == "every"
+			or (filter == "sold" and f.perDay and f.perDay > 0)
+			or (filter == "under" and f.cheapest and f.usualLo and f.cheapest < f.usualLo)
+			or (filter == "over" and f.cheapest and f.usualHi and f.cheapest > f.usualHi)
+		if keep then ids[#ids + 1] = id end
+	end
+	local S_ = MK.summary
+	local function by(a, b, ka, kb)
+		if ka ~= kb then return ka > kb end
+		return a < b
+	end
+	if filter == "sold" then
+		table.sort(ids, function(a, b) return by(a, b, S_[a].perDay, S_[b].perDay) end)
+	elseif filter == "under" then
+		table.sort(ids, function(a, b) return by(a, b, 1 - S_[a].cheapest / S_[a].usualLo, 1 - S_[b].cheapest / S_[b].usualLo) end)
+	elseif filter == "over" then
+		table.sort(ids, function(a, b) return by(a, b, S_[a].cheapest / S_[a].usualHi, S_[b].cheapest / S_[b].usualHi) end)
+	else
+		table.sort(ids, function(a, b)
+			local na, nb = itemName(a) or "", itemName(b) or ""
+			if na ~= nb then return na < nb end
+			return a < b
+		end)
+	end
+	for _, id in ipairs(ids) do out[#out + 1] = MK.row(id, S_[id]) end
+	if #out == 0 then out[1] = { note = "None at the newest read.", key = "note" } end
+	return out, false, ("%s, read %s"):format(MK.house(), MK.ago(latest.taken))
+end
+
 -- the chips of Nearby and a zone (B.KINDS), To do's (B.TODO)
 local KIND_CHIPS = { { key = "all", name = "All" } }
 for _, k in ipairs(B.KINDS) do KIND_CHIPS[#KIND_CHIPS + 1] = { key = k.key, name = k.name } end
@@ -1551,7 +1748,39 @@ function M.itemSections(id)
 		table.sort(rows, before or byDistance)
 		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows }
 	end
-	local sells, drops, gave, teaches = {}, {}, {}, {}
+	local sells, drops, gave, teaches, ways = {}, {}, {}, {}, {}
+	-- yours: what the bags hold, the player's auctions of it up, the fund's position in it
+	local yoursRows = {}
+	local n = R.ItemCount(id)
+	if n and n > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in your bags"):format(n), right = "", atlas = "bags-icon",
+		go = WC.Companion.CanOpen and WC.Companion.CanOpen("selling") and { kind = "link", open = "selling", arg = id } or nil } end
+	local T = WC.Trade
+	local up = 0
+	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
+		if type(a) == "table" and (a.id or a.itemID) == id then up = up + (a.units or a.quantity or 1) end
+	end
+	if up > 0 then yoursRows[#yoursRows + 1] = { key = "yours:up", name = ("%d up at the house"):format(up), right = "", atlas = "Auctioneer" } end
+	if #yoursRows > 0 then out[#out + 1] = { label = "Yours", right = "", rows = yoursRows } end
+	-- its price at each house read: the reads as a chart, the facts as rows; a house never read a gap
+	if WC.Market then
+		local f = MK.facts(MK.house(), id)
+		local rows = {}
+		if f.count > 0 then
+			rows[#rows + 1] = { key = "price:history", name = "History", right = plural(f.count, "read", "reads"), go = P.chart(id) }
+			if f.cheapest then rows[#rows + 1] = { key = "price:now", name = "Now", right = ("%s, %d up"):format(money(f.cheapest), f.up) } end
+			if f.usualLo then rows[#rows + 1] = { key = "price:usual", name = "Usual", right = ("%s to %s"):format(money(f.usualLo), money(f.usualHi)),
+				why = ("The middle half of its cheapest prices over the last %d days"):format(MK.USUAL_DAYS) } end
+			if f.perDay then rows[#rows + 1] = { key = "price:leaves", name = "Leaves", right = f.perDay >= 1 and ("about %d a day"):format(math.floor(f.perDay + 0.5)) or "under 1 a day" } end
+		end
+		local sell = R.ItemSellPrice(id)
+		if sell and sell > 0 then rows[#rows + 1] = { key = "price:vendor", name = "Vendor", right = money(sell) } end
+		if #rows > 0 then out[#out + 1] = { label = "Price", right = f.read and ("read %s"):format(MK.ago(f.read)) or "", rows = rows } end
+		local gaps = {}
+		for _, h in ipairs(MK.houses()) do
+			if #WC.Market.Series(h, id) == 0 then gaps[#gaps + 1] = { key = "gap:house:" .. h, name = ("The %s house never read it"):format(h), right = "?" } end
+		end
+		MK.gaps = gaps
+	end
 	local D = WC.LootData
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do
@@ -1570,17 +1799,30 @@ function M.itemSections(id)
 			if e.gave and e.gave[id] then gave[#gave + 1] = row(("%d in all"):format(e.gave[id])) end
 			if e.npc and D and D.Mob then
 				local mob = D.Mob(e.npc)
-				local s = mob and mob.sections and mob.sections[1]
-				for _, d in ipairs(s and s.drops or {}) do
-					if d.id == id then drops[#drops + 1] = row(("%s of %d"):format(pct(d.n / math.max(1, s.times)), s.times)) break end
+				for i, ms in ipairs(mob and mob.sections or {}) do
+					for _, d in ipairs(ms.drops or {}) do
+						local over = d.of or ms.times
+						if d.id == id then
+							local way = i == 1 and drops or (ways[verb(ms.label)] or {})
+							ways[verb(ms.label)] = i > 1 and way or ways[verb(ms.label)]
+							way[#way + 1] = row(("%s of %d"):format(pct(d.n / math.max(1, over)), over))
+							break
+						end
+					end
 				end
 			end
 		end
 	end
 	section("Sold by", sells)
 	section("Dropped by", drops)
+	local wayNames = {}
+	for label in pairs(ways) do wayNames[#wayNames + 1] = label end
+	table.sort(wayNames)
+	for _, label in ipairs(wayNames) do section(label .. " from", ways[label]) end
 	section("Comes from", gave)
 	section("Taught by", teaches)
+	if MK.gaps and #MK.gaps > 0 then out[#out + 1] = { label = "To fill in", right = "", rows = MK.gaps } end
+	MK.gaps = nil
 	return out
 end
 
@@ -1686,6 +1928,11 @@ local function homeItems()
 	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), atlas = "questnormal", right = ("%d here%s"):format(todo, so) }
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), atlas = "poi-town", right = "" }
+	if WC.Market then
+		local latest = WC.Market.Latest(WC.Market.Home())
+		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), atlas = "Auctioneer",
+			right = latest and ("read %s"):format(MK.ago(latest.taken)) or "not read yet" }
+	end
 	local D = WC.LootData
 	if D and D.Haul then
 		local _, _, worth = haulList({ filter = "all" })
@@ -1720,6 +1967,7 @@ function M.of(ent)
 		return { items = items, map = true }
 	end
 	if place.kind == "thing" then return { items = thingList(ent) } end
+	if place.kind == "chart" then return { items = {}, chart = true } end
 	local set = place.set
 	local items, waiting, right
 	local chips
@@ -1753,6 +2001,9 @@ function M.of(ent)
 		items, waiting, right = haulList(ent)
 	elseif set == "haulhere" then
 		items, waiting = haulHereList(ent)
+	elseif set == "market" then
+		chips = MK.CHIPS
+		items, waiting, right = MK.list(ent)
 	end
 	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" and not waiting then
 		local head, rows = haulHere(place.arg)
@@ -1777,6 +2028,7 @@ end
 function M.name(place)
 	if place.kind == "home" then return "Compendium" end
 	if place.kind == "tool" then return place.from.trail[#place.from.trail] end
+	if place.kind == "chart" then return "Prices" end
 	if place.kind == "thing" then return M.thingName(place.key) end
 	if place.kind == "map" then return "Map" end
 	return place.name or "List"
@@ -2298,9 +2550,76 @@ end
 
 -- the preview for the cursor's item: the nearest thing with a place reading outward from the
 -- cursor (the design, section 6): the row's thing, else the page's thing, else the page's zone
+-- the item the preview is about: the Chart's, the row's (an item row), else the page's (an item's)
+function UI.previewItem(it, top)
+	if top.place.kind == "chart" then return top.place.item end
+	if it and it.e then return nil end
+	if it and (it.item or (it.link and it.link.item)) then return it.item or it.link.item end
+	if top.place.kind == "thing" then return tonumber(top.place.key:match("^item:(%d+)$")) end
+end
+UI.CHART_RANGES = { { 86400, "a day" }, { 7 * 86400, "a week" }, { 14 * 86400, "14 days" }, { 30 * 86400, "a month" }, { nil, "all" } }
+-- the Chart's band: the read under its cursor, then the range's statistics
+function UI.chartLines(ent, f)
+	local out = {}
+	local priced = {}
+	for _, r in ipairs(f.reads) do if r.low then priced[#priced + 1] = r end end
+	ent.read = math.max(1, math.min(ent.read or #priced, #priced))
+	local r = priced[ent.read]
+	if r then
+		out[#out + 1] = ("%s    cheapest %s    %s"):format(date("%b %d, %H:%M", r.t) or "", money(r.low), r.gone > 0 and ("%d left by then"):format(r.gone) or "none seen leaving")
+	end
+	local span = UI.CHART_RANGES[ent.range or 3]
+	local from = span[1] and time() - span[1] or 0
+	local lows = {}
+	for _, x in ipairs(priced) do if x.t >= from then lows[#lows + 1] = x.low end end
+	table.sort(lows)
+	if #lows > 0 then
+		out[#out + 1] = ("%s: middle %s    low %s    high %s    %s"):format(span[2], money(lows[math.floor((#lows - 1) / 2) + 1]), money(lows[1]),
+			money(lows[#lows]), plural(#lows, "read", "reads"))
+	end
+	return out, r and r.t
+end
 local function drawPreview()
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	local top = nav:Top()
+	local item = WC.Market and UI.previewItem(it, top)
+	local f = item and MK.facts(top.place.house or MK.house(), item, true)
+	local hasReads = false
+	for _, r in ipairs(f and f.reads or {}) do if r.low then hasReads = true break end end
+	UI.previewChartable = hasReads and top.place.kind == "thing"
+	if hasReads and (top.place.kind == "chart" or not UI.previewMap) then
+		noMap()
+		local lines, cursor
+		if top.place.kind == "chart" then
+			lines, cursor = UI.chartLines(top, f)
+		else
+			lines = { ("|cffffd100%s|r"):format(itemName(item) or "An item") }
+			for _, l in ipairs(MK.priceLines(f)) do lines[#lines + 1] = l end
+			for _, l in ipairs(it and not it.e and it.whyLines or {}) do lines[#lines + 1] = l end
+		end
+		UI.chart:Show()
+		UI.chart:Plot(f.reads, nil, cursor)
+		local span = UI.CHART_RANGES[top.place.kind == "chart" and (top.range or 3) or 3]
+		UI.chart:Range(span[1], nil, UI.chartShown == top.place.id)
+		UI.chartShown = top.place.id
+		local y = -(UI.chart:GetHeight() + 8)
+		for i = 1, 8 do
+			local fs = UI.facts[i]
+			if lines[i] then
+				fs:SetText(lines[i])
+				fs:ClearAllPoints()
+				fs:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
+				fs:SetWidth(UI.preview:GetWidth() - 8)
+				fs:Show()
+				y = y - math.floor(fs:GetStringHeight() + 4)
+			else
+				fs:Hide()
+			end
+		end
+		return
+	end
+	UI.chart:Hide()
+	UI.chartShown = nil
 	local sub
 	if it and it.e and it.map then
 		sub = { e = it.e, map = it.map, placed = it.placed or placeOf(it.e, it.map), set = UI.items }
@@ -2860,16 +3179,27 @@ local function draw()
 		UI.homeBar:Hide()
 	end
 	local onMap = ent.place.kind == "map"
-	if UI.wasMap ~= onMap then
-		UI.wasMap = onMap
+	local onChart = ent.place.kind == "chart"
+	if UI.wasMap ~= (onMap or onChart) then
+		UI.wasMap = onMap or onChart
 		UI.lay()
 	end
 	if not onMap then
 		UI.fogMap = nil
 		UI.drawFog()
 	end
-	UI.scroll:SetShown(not onMap)
-	UI.dark:SetShown(not onMap)
+	UI.scroll:SetShown(not (onMap or onChart))
+	UI.dark:SetShown(not (onMap or onChart))
+	if onChart then
+		UI.stops, UI.sel = {}, 0
+		for _, b in ipairs(UI.rowPool) do b:Hide() end
+		for _, h in ipairs(UI.headPool) do h:Hide() end
+		drawPreview()
+		changed = {}
+		UI.drawnMap, UI.drawnX, UI.drawnY = player()
+		UI.drawnW, UI.drawnH = page:GetWidth(), page:GetHeight()
+		return
+	end
 	if onMap then
 		UI.stops, UI.sel = {}, 0
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
@@ -3069,6 +3399,18 @@ end
 -- the same line, else the List's filter
 function UI.move(dx, dy)
 	if nav:Top().place.kind == "map" then return UI.mapMove(dx, dy) end
+	if nav:Top().place.kind == "chart" then
+		local ent = nav:Top()
+		if dx ~= 0 then ent.read = math.max(1, (ent.read or 1) + dx) end
+		if dy ~= 0 then
+			local hs = MK.houses()
+			local at = 1
+			for i, h in ipairs(hs) do if h == (ent.place.house or MK.house()) then at = i end end
+			ent.place.house = hs[(at - 1 + dy) % #hs + 1]
+			ent.read = nil
+		end
+		return drawPreview()
+	end
 	if #UI.stops == 0 then
 		if dx ~= 0 and UI.model and UI.model.chips then UI.turnChip(dx) end
 		return
@@ -3090,7 +3432,11 @@ function UI.move(dx, dy)
 	for _, b in ipairs(UI.rowPool) do
 		if b:IsShown() and b.stop and b.line == cur.line and b.col == cur.col + dx then return UI.choose(b.stop) end
 	end
-	if UI.model and UI.model.chips then UI.turnChip(dx) end
+	if UI.model and UI.model.chips then return UI.turnChip(dx) end
+	if UI.previewChartable then
+		UI.previewMap = not UI.previewMap
+		drawPreview()
+	end
 end
 function UI.turnChip(dx)
 	local chips = UI.model.chips
@@ -3103,6 +3449,10 @@ end
 function UI.triangle()
 	local ent = nav:Top()
 	if ent.place.kind == "map" then return UI.mapUnwalked() end
+	if ent.place.kind == "chart" then
+		ent.range = (ent.range or 3) % #UI.CHART_RANGES + 1
+		return drawPreview()
+	end
 	if ent.place.kind == "home" then return end
 	local map = UI.mapOf(ent)
 	if not (map and C.Map(map)) then return end
@@ -3474,6 +3824,10 @@ local function build(p)
 	UI.homeBar:SetPoint("TOPRIGHT", -8, -(ROW_H + 2))
 	UI.homeBar:SetHeight(14)
 	UI.homeBar:Hide()
+	-- an item's prices over time, in the preview's place or across the page (the Chart)
+	UI.chart = WC.Chart(UI.preview)
+	UI.chart:SetPoint("TOPLEFT", 2, -2)
+	UI.chart:Hide()
 	-- the preview's map, in a bark rim
 	UI.mini = CreateFrame("Frame", nil, UI.preview)
 	UI.mini:SetPoint("TOPLEFT", 2, -2)
@@ -3575,6 +3929,16 @@ local function build(p)
 		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
 		local PW = W - LW - S.SEAM - 12
 		UI.mini:SetSize(math.max(1, PW - 4), math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2))))
+		UI.chart:SetSize(UI.mini:GetWidth(), UI.mini:GetHeight())
+		if nav:Top().place.kind == "chart" then
+			UI.light:ClearAllPoints()
+			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, 0)
+			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+			UI.preview:ClearAllPoints()
+			UI.preview:SetPoint("TOPLEFT", 4, -4)
+			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
+			UI.chart:SetSize(math.max(1, W - 12), math.max(1, H - 48))
+		end
 		if nav:Top().place.kind == "map" then
 			-- the Map: the light stone across the page, the map over it, a two-line band at its foot
 			UI.light:ClearAllPoints()
@@ -3636,6 +4000,9 @@ C.BookModes[#C.BookModes + 1] = { set = "todo", filter = "all" }
 for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { set = "todo", filter = t.key } end
 C.BookModes[#C.BookModes + 1] = { set = "zones" }
 C.BookModes[#C.BookModes + 1] = { set = "find" }
+C.BookModes[#C.BookModes + 1] = { set = "market", filter = "all" }
+C.BookModes[#C.BookModes + 1] = { set = "market", filter = "sold" }
+C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
 C.BookModes[#C.BookModes + 1] = { home = true }
@@ -3651,6 +4018,7 @@ function C.OpenFrom(from, key)
 	draw()
 end
 if WC.Companion.Opens then WC.Companion.Opens("thing", function(key, from) C.OpenFrom(from, key) end) end
+C.BookPlaces = P -- the window test pushes places (the Chart)
 C.BookFind = FX
 C.BookUI = UI
 C.BookM = M
@@ -3658,7 +4026,7 @@ function C.BookMode(i)
 	local m = C.BookModes[i]
 	nav:Reset()
 	if not m.home then
-		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", find = "Find", haul = "Haul" }
+		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", find = "Find", haul = "Haul", market = "Market" }
 		nav:Push(P.list(m.set, nil, names[m.set]))
 		nav:Top().filter = m.filter
 		nav:Top().order = nil
@@ -3718,13 +4086,21 @@ WC.Companion.AddTab("Compendium", function(p)
 				if E.heatKey then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 				return out
 			end
+			if nav:Top().place.kind == "chart" then
+				out[1] = { "PAD2", M.name(nav:Under().place) }
+				out[2] = { "PADDLEFT", "Time" }
+				out[3] = { "PADDUP", nav:Top().place.house or MK.house() or "House" }
+				out[4] = { "PAD4", ("Range: %s"):format(UI.CHART_RANGES[nav:Top().range or 3][2]) }
+				return out
+			end
 			local it = UI.items[UI.stops[UI.sel] or 0]
 			if it and it.act then
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
 			local under = nav:Under()
 			out[#out + 1] = { "PAD2", under and M.name(under.place) or "Close" }
-			if UI.model and UI.model.chips then out[#out + 1] = { "PADDLEFT", "Kind" } end
+			if UI.model and UI.model.chips then out[#out + 1] = { "PADDLEFT", "Kind" }
+			elseif UI.previewChartable then out[#out + 1] = { "PADDLEFT", UI.previewMap and "Prices" or "Map" } end
 			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
 			if E.heatKey and UI.mini:IsShown() then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 			return out
@@ -3741,6 +4117,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		frameNo = frameNo + 1
 		setCircle()
 		drawArrow()
+		if MK.work() then listDirty = true end
 		solved = solve() or solved
 		if C.BookFinding() then solved = resolve() or solved end
 		if heatWork() then UI.layShapes() end

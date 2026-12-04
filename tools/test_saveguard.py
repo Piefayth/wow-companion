@@ -157,7 +157,7 @@ def main():
             problems += 1
     # the next load: a reload that never read the new save copies again, one that did deletes
     for came_back, expect in ((False, "WowCompanionDB.mods.Kept and WowCompanionModulesDB.Kept.b == 3"),
-                              (True, "WowCompanionDB.mods.Problems and WowCompanionDB.mods.PriceChart and not WowCompanionDB.mods.Kept and not WowCompanionDB.mods.Other")):
+                              (True, "WowCompanionDB.mods.Problems and not WowCompanionDB.mods.PriceChart and not WowCompanionDB.mods.Kept and not WowCompanionDB.mods.Other")):
         again = fresh()
         again.execute("""
 			WowCompanionDB = { mods = { Problems = { list = { 1 } }, PriceChart = { log = true },

@@ -169,6 +169,10 @@ function R.ItemIcon(id) return known((ask(C_Item.GetItemIconByID, id))) end
 function R.ItemType(id) return str((select(2, ask(C_Item.GetItemInfoInstant, id)))) end
 -- the game asked for the item's data (ITEM_DATA_LOAD_RESULT tells when it comes)
 function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
+-- how many of an item the character holds, bags and bank (GetItemCount's), nil when hidden
+function R.ItemCount(id) return num((ask(C_Item.GetItemCount, id, true))) end
+-- what a vendor pays for one (GetItemInfo's eleventh), nil when unknown
+function R.ItemSellPrice(id) return num((select(11, ask(C_Item.GetItemInfo, id)))) end
 function R.SpellName(id) return str((ask(C_Spell.GetSpellName, id))) end
 function R.SpellIcon(id) return known((ask(C_Spell.GetSpellTexture, id))) end
 -- a currency's icon file

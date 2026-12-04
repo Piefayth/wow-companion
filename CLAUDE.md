@@ -332,8 +332,9 @@ extras a player may use, never required (the player, 2026-11-11).
     pure, tested by `python tools/test_post.py`;
     `Ledger.lua` the fund's positions from that record (a plan per position, its revisions,
     what happened; the fund's buys must fit an open plan, no exit is ever refused), pure,
-    tested by `python tools/test_ledger.py`; with the Agent loaded, the Prices tab:
-    `PricesTab.lua`, `PriceChart.lua`, `Stats.lua` its tests, `python tools/test_stats.py`;
+    tested by `python tools/test_ledger.py`; `Stats.lua` (tests on sales, `python tools/test_stats.py`); its prices are read
+    on the Compendium's item pages (Price: now, usual, leaving a day; History, the Chart level) and its Market list
+    (Yours, Most sold, Under and Over usual, All), drawn by Core's `Chart.lua` (`WC.Chart`, `python -I tools/test_chart.py`);
     `AuctionSearch.lua` the player's last search, `WCAHResults`).
     And `WowCompanion_Errands` (needs the Agent, Market and Harvest: agents add errands;
     `Sellers.lua` which vendors sell what, from Harvest's vendor

@@ -443,7 +443,7 @@ local function trail(where)
 	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
 end
 -- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
-local ORDER = { Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+local ORDER = { Yours = 1, Price = 1, Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
 	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7 }
 local doors = 0
 local function thingPage(where)
@@ -452,7 +452,7 @@ local function thingPage(where)
 		if it.heading then
 			local r = ORDER[it.heading]
 			-- what it gives by each way, and a group's kills (the window design, 2.4)
-			for _, give in ipairs({ "^Skinned", "^Herbs gathered", "^Mined", "^Pickpocketed", "^In a group$", "^While a quest" }) do
+			for _, give in ipairs({ "^Skinned", "^Herbs gathered", "^Mined", "^Pickpocketed", "^In a group$", "^While a quest", " from$" }) do
 				if not r and it.heading:find(give) then r = 5 end
 			end
 			if not r then problem("%s: a section %q no page names", where, it.heading)
@@ -1264,6 +1264,35 @@ if WEST and not MAPSTEPS then problem("the Map never stepped from one thing to a
 if WEST and not GROUNDED then problem("the Map never went to unwalked ground") end
 -- a tool's link to a thing (the window design, section 1): the trail the tool's crumbs then the
 -- thing, circle naming the tool's place and handing the player back to it, the Compendium at Home
+-- the Chart (the window design, 2.2): an item's reads across the page, the band the read under its
+-- cursor and the range's statistics, left and right the time cursor, triangle the range, up and
+-- down the house, circle back to the page it came from
+if WEST then
+	nav:Reset()
+	UI.push(C.BookPlaces.chart(101))
+	frames(1)
+	local said = {}
+	for _, f in ipairs(UI.facts) do if f.shown then said[#said + 1] = f.text end end
+	local band = table.concat(said, " | ")
+	if not band:find("cheapest") or not band:find("middle") then problem("the Chart's band says %s", band) end
+	local was = nav:Top().read
+	page.pad.move(-1, 0)
+	if nav:Top().read ~= was - 1 then problem("the Chart: left did not step the time cursor back (%s to %s)", tostring(was), tostring(nav:Top().read)) end
+	local range
+	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD4" then range = p[2] end end
+	UI.triangle()
+	local after
+	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD4" then after = p[2] end end
+	if not range or range == after then problem("the Chart: triangle did not change the range (%s)", tostring(range)) end
+	page.pad.move(0, 1)
+	if nav:Top().place.house ~= "Neutral" then problem("the Chart: down went to %s, not the neutral house", tostring(nav:Top().place.house)) end
+	local none = true
+	for _, f in ipairs(UI.facts) do if f.shown then none = false end end
+	if not none and not UI.chart.shown then problem("the Chart: no chart drawn") end
+	page.pad.circle()
+	frames(1)
+	if nav:Depth() ~= 1 then problem("the Chart: circle left the stack %d deep", nav:Depth()) end
+end
 if WEST then
 	local backed = 0
 	local from = { key = "test:selling", tab = "Auction", trail = { "Auction", "Selling" }, back = function() backed = backed + 1 end }
@@ -1394,6 +1423,21 @@ WC.LootData = { Mob = function(id) return model(id, 87) end,
 	HaulHere = function(map) return run("here", 7, 20, { [101] = { n = 4, q = 9 }, [102] = { n = 1, q = 1 }, [103] = { n = 2, q = 2 },
 		[104] = { n = 1, q = 1 }, [105] = { n = 1, q = 1 }, [106] = { n = 1, q = 1 }, [107] = { n = 1, q = 3 } }) end,
 	Node = function(id) return { kind = "mine", n = 6, c = 0, i = { [104] = { n = 5, q = 9 } } } end }
+-- Market's reads as the Compendium reads them (WowCompanion_Market's WC.Market): two houses, an
+-- item read 30 times over 20 days with a gap, the newest read's listings; one in the bags
+local function reads(id)
+	local out = {}
+	for i = 1, 30 do
+		if i ~= 12 then out[#out + 1] = { taken = (NOW or 0) - (31 - i) * 16 * 3600, low = i % 7 == 0 and 0 or 18000 + i * 300 + id, gone = i % 3 } end
+	end
+	return out
+end
+WC.Market = { LISTING = "([^,;]+),([^,;]+),([^,;]+)[^;]*", Home = function() return "Horde" end, Neutral = function() return "Neutral" end,
+	Latest = function(h) return { taken = (NOW or 0) - 2400, items = { [101] = "20,370000,3;12,220000,4", [104] = "5,5000,2" } } end,
+	Series = function(h, id) if h == "Horde" and (id == 101 or id == 104) then return reads(id) end return {} end,
+	Evidence = function(h, id) if id == 101 then return { perDay = 60 } end end,
+	Items = function() return { 101, 104, 105 } end }
+if C_Item then C_Item.GetItemCount = function(id) return id == 101 and 12 or 0 end end
 """
 
 
@@ -1418,6 +1462,7 @@ def world(seed, plant=False):
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     lua.execute(child.group(0))
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(CORE, "Chart.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Aim.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     if plant:
@@ -1486,7 +1531,9 @@ def world(seed, plant=False):
         # rare drop's line in To fill in
         for want in ("of 87 looted", "SKINNED", "IN A GROUP", "between", "A kill is worth", "may not have shown yet",
                      # the Haul (the window design, 2.5): Home's row, its runs, a zone's haul, an object's openings
-                     "Haul", "FROM KILLS", "GATHERED", "This session", "All time", "an hour", "YOUR HAUL HERE", "MINED"):
+                     "Haul", "FROM KILLS", "GATHERED", "This session", "All time", "an hour", "YOUR HAUL HERE", "MINED",
+                     # the market (the window design, 2.1 to 2.3): Home's row, the Market list, an item's prices
+                     "Market", "IN YOUR BAGS", "Most sold", "PRICE", "History", "Usual", "Cheapest now", "never read it"):
             if not any(isinstance(t, str) and want in t for t in uniq):
                 problems.append("no creature page said %r" % want)
     return uniq, problems, set(book_views.keys()), int(count)

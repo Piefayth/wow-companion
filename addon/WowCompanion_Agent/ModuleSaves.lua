@@ -53,13 +53,15 @@ loader:SetScript("OnEvent", function(self, _, addon)
 	-- once: what Core's save held for the modules (WowCompanionDB.mods) copied here, marked
 	-- _moved; the old copy is deleted only when this save has come back from disk with the
 	-- mark (whether a /reload reads a SavedVariables entry new to the .toc is unmeasured: if
-	-- not, the copy is made again and nothing is lost). Core's problems and Market's chart are
-	-- taken by their own owners. Until docs/PLAN.md's removal.
+	-- not, the copy is made again and nothing is lost). Core's problems are taken by their own
+	-- owner; the old price chart's settings went with that chart (the Compendium's Chart keeps
+	-- none). Until docs/PLAN.md's removal.
 	local old = WowCompanionDB and WowCompanionDB.mods
 	if old then
+		old.PriceChart = nil
 		local back = WowCompanionModulesDB._moved
 		for name, db in pairs(old) do
-			if name ~= "Problems" and name ~= "PriceChart" then
+			if name ~= "Problems" then
 				if back then
 					old[name] = nil
 				elseif WowCompanionModulesDB[name] == nil then

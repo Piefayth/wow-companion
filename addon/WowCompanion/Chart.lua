@@ -107,7 +107,7 @@ function WC.Chart(parent)
 	local function draw()
 		for i = 1, n do pool[i]:Hide() end
 		n = 0
-		local w, h = plot:GetSize()
+		local w, h = plot:GetWidth(), plot:GetHeight()
 		if not from or w <= 0 then return end
 		local lay = WC.ChartLayout(reads, from, to, line, w, h, STRIP)
 		local has = #lay.dots > 0
@@ -123,8 +123,8 @@ function WC.Chart(parent)
 				rect(0, k.y, w, 1, S.BRONZE, 0.14)
 			end
 		end
-		left:SetText(date("%b %d", from))
-		right:SetText(to >= time() - 600 and "now" or date("%b %d", to))
+		left:SetText(date("%b %d", from) or "")
+		right:SetText(to >= time() - 600 and "now" or date("%b %d", to) or "")
 		for _, b in ipairs(lay.bars) do rect(b.x - 1, 0, 3, b.h, S.BRONZE, 0.6, "ARTWORK") end
 		if lay.lineY then
 			for px = 0, w - 8, 12 do rect(px, lay.lineY - 1, 8, 2, S.HEAD, 0.9, "ARTWORK") end
