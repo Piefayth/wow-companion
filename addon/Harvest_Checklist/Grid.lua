@@ -95,6 +95,83 @@ function G.Both(a, b)
 	return out
 end
 
+-- Where a creature can stand, from bounds on its distance from points: cons = { { x, y, lo, hi },
+-- ... }, each saying the creature stood between lo and hi yards from the point x, y (yards east
+-- and south of a map's top left). G.Inside says whether a point meets every bound; G.Region
+-- gives { x, y, r }, a circle holding every point that does (the middle of their extent, and half
+-- its diagonal), nil when none does (it did not stand still). Each side of the extent is found by
+-- halving squares from the tightest bound's, nearest that side first: a square some bound rules
+-- out wholly is dropped, as is one that cannot reach past the side found so far; one every bound
+-- allows wholly, or STEP yards a side, sets the side. So no point that meets them is ever left
+-- outside, and each side is at most STEP too far out.
+G.STEP = 0.5
+function G.Inside(cons, x, y)
+	for _, c in ipairs(cons) do
+		local d = math.sqrt((x - c.x) ^ 2 + (y - c.y) ^ 2)
+		if d < c.lo or d > c.hi then return false end
+	end
+	return true
+end
+-- the square of side s at x, y: "out" (some bound rules all of it out), "whole" (every bound
+-- allows all of it) or "part"
+local function test(cons, x, y, s)
+	local half = s / 2
+	local mx, my, reach = x + half, y + half, half * math.sqrt(2)
+	local whole = true
+	for _, c in ipairs(cons) do
+		local d = math.sqrt((mx - c.x) ^ 2 + (my - c.y) ^ 2)
+		if d - reach > c.hi or d + reach < c.lo then return "out" end
+		if d + reach > c.hi or d - reach < c.lo then whole = false end
+	end
+	return whole and "whole" or "part"
+end
+-- the least key(x, y, s) of a square allowed, from the square of side s at x, y; nil when none is
+local function least(cons, x, y, s, key)
+	local best
+	local function go(sx, sy, ss)
+		if best and key(sx, sy, ss) >= best then return end
+		local t = test(cons, sx, sy, ss)
+		if t == "out" then return end
+		if t == "whole" or ss <= G.STEP then
+			best = key(sx, sy, ss)
+			return
+		end
+		local h = ss / 2
+		local kids = { { sx, sy }, { sx + h, sy }, { sx, sy + h }, { sx + h, sy + h } }
+		table.sort(kids, function(a, b) return key(a[1], a[2], h) < key(b[1], b[2], h) end)
+		for _, k in ipairs(kids) do go(k[1], k[2], h) end
+	end
+	go(x, y, s)
+	return best
+end
+local SIDES = {
+	function(x) return x end, function(x, _, s) return -(x + s) end,
+	function(_, y) return y end, function(_, y, s) return -(y + s) end,
+}
+function G.Region(cons)
+	local tight
+	for _, c in ipairs(cons) do
+		if not tight or c.hi < tight.hi then tight = c end
+	end
+	if not tight then return nil end
+	local x, y, s = tight.x - tight.hi, tight.y - tight.hi, 2 * tight.hi
+	local x0 = least(cons, x, y, s, SIDES[1])
+	if not x0 then return nil end
+	local x1, y0, y1 = -least(cons, x, y, s, SIDES[2]), least(cons, x, y, s, SIDES[3]), -least(cons, x, y, s, SIDES[4])
+	return { x = (x0 + x1) / 2, y = (y0 + y1) / 2, r = math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2) / 2 }
+end
+-- fn(cell) for each cell of map m the circle of r yards round x, y (yards) overlaps
+function G.Under(m, x, y, r, fn)
+	local s = G.CELL
+	for row = math.max(0, math.floor((y - r) / s)), math.min(m.rows - 1, math.floor((y + r) / s)) do
+		local ny = math.max(row * s, math.min(y, math.min((row + 1) * s, m.h)))
+		for col = math.max(0, math.floor((x - r) / s)), math.min(m.cols - 1, math.floor((x + r) / s)) do
+			local nx = math.max(col * s, math.min(x, math.min((col + 1) * s, m.w)))
+			if (nx - x) ^ 2 + (ny - y) ^ 2 <= r * r then fn(row * m.cols + col) end
+		end
+	end
+end
+
 -- Walkable ground, from the walking maps Sources.lua gives (Sources.Ground), in the world's
 -- frame: x north, y west. A map's top left lies at world x top, y left, and its yards run
 -- east as y falls and south as x falls. The walking maps' tiles are the world's ADT tiles,

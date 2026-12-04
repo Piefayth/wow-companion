@@ -423,12 +423,16 @@ extras a player may use, never required (the player, 2026-11-11).
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
     player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
     quarters, art by `tools/make_fog_art.py`; walked is one thing everywhere: seen whole, the cell's ground question
-    answered), a pin in the map's own icons (Blizzard's atlases) where each thing Harvest saw with
-    open questions stands, exactly on its spot (where its window opened; else, for a creature seen by its nameplate
-    or within an interaction distance, its one database spawn within that reach (the plates', or the interaction
-    distance's yards, the nearer) of a point it was seen from in the cell, none or several
-    leaving the cell's middle; the database never puts an unseen thing on the map: its spawns are claims about a
-    world that changes by season, quest state and phase, the player, 2026-12-03; things within a pin's width of a pin already standing join it, in
+    answered), each thing Harvest saw with open questions where it stands: a creature only where its records prove
+    (each bounds its distance from where the player stood: a plate within the reach, the interaction distances and
+    the spell ranges within or past their measured yards, a window within interaction distance 2, `T.NEAR`, `T.RANGE`,
+    `T.PLATE`, `T.WINDOW`; one life's bounds together, `G.Region`, a sighting no life names alone; inside that place
+    its one database spawn when there is exactly one; a life whose bounds share no point moved, a fact; a place
+    holding a smaller one of the creature left out; listed in every cell it overlaps), an object in the cell it was
+    opened from; the database never puts an unseen thing on the map: its spawns are claims about a
+    world that changes by season, quest state and phase, the player, 2026-12-03; a place no wider than a pin at the
+    zoom is a pin in the map's own icons (Blizzard's atlases), a wider one a translucent disc, its icon on its rim;
+    pins within a pin's width of a pin already standing join it, in
 `C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
 the view's rim, never cut; answered things none),
     across the page with a band of details under it, always the cursor's cell, following it as it moves (its place, its open questions a row each, an icon and a

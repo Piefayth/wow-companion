@@ -38,9 +38,15 @@ For random records of what Harvest saw and a random database of roles and quests
      attack or killed drops (never asked of one recorded neither); T4 the
      character's side, class and unlocked vendors), each answered exactly when Harvest's
      records answer it, with what they said and when, in T.Before's order (open first), a
-     creature whose window opened there standing where the player first stood as it did; a
-     question carries no completion of any kind; and Sources.lua with no Polestar answers
-     nothing (no ground, no reach)
+     creature listed in every cell its place overlaps: the circle its record's bound allows
+     round where the player stood (a vignette its own spot), the one database spawn inside it
+     when there is one, a place holding a smaller one of the creature left out; a question
+     carries no completion of any kind; and Sources.lua with no Polestar answers nothing (no
+     ground, no reach)
+  13. a record bounds a creature's distance by what it read (the plates' reach, the interaction
+     distances, the spell ranges): Region never loses a point every bound allows and is nil
+     only when no point is allowed; a creature standing still is placed where it stood from its
+     edges, one that moved is called moved
   9. T.Add says a change exactly when the facts changed, and the facts from the records as
      Harvest hands them over equal those from the same records written and read back
   10. no file of the addon but Sources.lua names Polestar (what the tab shows, never "complete",
@@ -308,18 +314,23 @@ def main():
         if len(problems) > 10:
             break
         questions(lua, M, G, Rec, Rules, random.Random(rnd.randrange(1 << 30)), run, check)
-    # 13: a sighting within an interaction distance (Harvest's unit `near` bits) stood within that
-    # many yards, any way it was seen; a nameplate's within the plates' reach, or the nearer
+    # 13: a sighting bounds its creature by the interaction distances (Harvest's `near` bits:
+    # within each set, past each not) and a nameplate's by the plates' reach (and T.PLATE); one
+    # with no bound on how far is no place
     cellOf = lua.eval("function(map, x, y) return 0 end")
-    for via, near, reach, want in (("target", 4, None, 9.9), ("plate", None, 45, 45), ("plate", 8, 45, 28), ("mouse", 0, None, None),
-                                   ("plate", 1 + 2 + 4 + 8, 45, 9.9)):
+    n1, n2, plate = Rules.NEAR[1], Rules.NEAR[2], Rules.PLATE
+    for via, near, reach, want in (("target", 9, None, (n2[1], n1[2])), ("plate", None, 45, (0, 45 + plate)),
+                                   ("plate", 9, 45, (n2[1], n1[2])), ("mouse", 0, None, None), ("plate", 15, 45, (0, n2[2])),
+                                   ("plate", 0, 45, (n1[1], 45 + plate))):
         f = Rules.Facts()
         rec = {"kind": "unit", "via": via, "npc": 9, "map": 7, "x": 1, "y": 2}
         if near is not None:
             rec["near"] = near
         Rules.Add(f, lua.table_from(rec), cellOf, 100, "c1", reach)
-        got = lua.eval("function(f) local l = f.plates[9] and f.plates[9][7] and f.plates[9][7][0] return l and l[1].reach end")(f)
-        check(got == want, "13: %s seen with near %s and plates' reach %s stood within %s, want %s" % (via, near, reach, got, want))
+        got = lua.eval("function(f) local l = f.sights[9] and f.sights[9][7] and f.sights[9][7][1] return l and l.lo, l and l.hi end")(f)
+        got = None if got[0] is None else tuple(got)
+        check(got == want, "13: %s seen with near %s and plates' reach %s bounds %s, want %s" % (via, near, reach, got, want))
+    regions(lua, G, Rules, rnd, check)
     inside(check)
     states = set()
     for run in range(max(10, runs // 10)):
@@ -592,6 +603,81 @@ def record(rnd, mp, npc, obj, quests=range(1, 10)):
     return {"kind": "at", "map": mp, "x": x, "y": y}
 
 
+def regions(lua, G, T, rnd, check):
+    """13: Region against bounds every point of a random set allows or none does, and a
+    creature's place from its edges (Harvest's Edges.lua) as T.Add and T.Map make it."""
+    def cons_lua(cons):
+        return lua.table_from([lua.table_from({"x": x, "y": y, "lo": lo, "hi": hi}) for x, y, lo, hi in cons])
+
+    def inside(cons, x, y):
+        return all(lo <= math.hypot(x - cx, y - cy) <= hi for cx, cy, lo, hi in cons)
+    for run in range(60):
+        tx, ty = rnd.uniform(0, 100), rnd.uniform(0, 100)
+        cons = []
+        for _ in range(rnd.randint(1, 6)):
+            px, py = rnd.uniform(-50, 150), rnd.uniform(-50, 150)
+            d = math.hypot(tx - px, ty - py)
+            kind = rnd.choice(["disc", "past", "ring"])
+            lo = max(0.0, d - rnd.uniform(0, 4)) if kind != "disc" else 0.0
+            hi = d + rnd.uniform(0, 4) if kind != "past" else math.inf
+            cons.append((px, py, lo, hi))
+        cons.append((tx + rnd.uniform(-30, 30), ty + rnd.uniform(-30, 30), 0.0, 60.0))
+        cons[-1] = cons[-1][:3] + (max(60.0, math.hypot(tx - cons[-1][0], ty - cons[-1][1]) + 1),)
+        if rnd.random() < 0.3:
+            # a bound the point breaks: allowed or not, as sampled
+            cons.append((tx, ty, 70.0, 80.0))
+        reg = G.Region(cons_lua(cons))
+        tight = min(cons, key=lambda c: c[3])
+        allowed = [(x, y) for x, y in ((tight[0] + rnd.uniform(-tight[3], tight[3]), tight[1] + rnd.uniform(-tight[3], tight[3]))
+                                       for _ in range(3000)) if inside(cons, x, y)]
+        if inside(cons, tx, ty):
+            allowed.append((tx, ty))
+        if reg is None:
+            check(not allowed, "13 run %d: Region says no point fits, yet %s does" % (run, allowed[:1]))
+            continue
+        for x, y in allowed:
+            check(math.hypot(x - reg.x, y - reg.y) <= reg.r + 1e-6,
+                  "13 run %d: Region (%.2f, %.2f, r %.2f) loses %s" % (run, reg.x, reg.y, reg.r, (x, y)))
+    # a creature's edges, from its truth: near bits at the bands' middles, a spell's range at
+    # its maximum plus the middle of T.RANGE, a plate within the reach
+    m = G.Map(1000, 1000)
+    cell_lua = lua.eval("function(m, G) return function(map, x, y) return G.Cell(m, x / 1000 * m.w, y / 1000 * m.h) end end")(m, G)
+    mid = [(a + b) / 2 for a, b in ((c[1], c[2]) for c in T.NEAR.values())]
+    off = (T.RANGE[1] + T.RANGE[2]) / 2
+    who = lua.table_from({"faction": "H", "class": "DRUID", "flagged": lambda q: False, "character": "c1", "now": 1000})
+    for run in range(20):
+        moves = run % 4 == 3
+        f = T.Facts()
+        T.Add(f, lua.table_from({"kind": "rungs", "rows": lua.table_from([lua.table_from({"spell": 339, "min": 0, "max": 30}),
+                                                                         lua.table_from({"spell": 5185, "min": 8, "max": 25})])}),
+              cell_lua, 1, "c1", 45, "s")
+        T.Add(f, lua.table_from({"kind": "kill", "k": 1, "npc": 9, "group": 0, "map": 7, "x": 500, "y": 500}), cell_lua, 1, "c1", 45, "s")
+        tx, ty = rnd.uniform(400, 600), rnd.uniform(400, 600)
+        for i in range(40):
+            if moves and i == 20:
+                tx += 80
+            a, d = rnd.uniform(0, 2 * math.pi), rnd.uniform(3, 44)
+            px, py = tx + d * math.cos(a), ty + d * math.sin(a)
+            near = sum(1 << j for j in range(4) if d <= mid[j])
+            rng = {339: 1 if d <= 30 + off else 0}
+            if 8 + off <= d <= 25 + off:
+                rng[5185] = 1
+            rec = {"kind": "edge", "edge": rnd.choice(["in", "near", "range"]), "npc": 9, "life": 1, "near": near, "dead": False,
+                   "loading": False, "map": 7, "x": px / m.w * 1000, "y": py / m.h * 1000, "ms": i, "range": lua.table_from(rng)}
+            T.Add(f, lua.table_from(rec), cell_lua, 2 + i, "c1", 45, "s")
+        got = T.Map(f, 7, m, None, who)
+        drops = [q for l in got.values() for q in l.values() if q.kind == "drops"]
+        moved = [q for l in got.values() for q in l.values() if q.kind == "moves"]
+        check(drops, "13 life %d: the creature is listed nowhere" % run)
+        if moves:
+            check(moved, "13 life %d: a creature that moved is not called moved" % run)
+            continue
+        check(not moved, "13 life %d: a creature that stood still is called moved" % run)
+        for q in drops:
+            check(math.hypot(q.x - tx, q.y - ty) <= q.r + 1e-6 and q.r < 6,
+                  "13 life %d: placed within %.1f yd of (%.1f, %.1f), it stood %.1f off" % (run, q.r, q.x, q.y, math.hypot(q.x - tx, q.y - ty)))
+
+
 def questions(lua, M, G, Rec, T, rnd, run, check):
     """8 and 9: a cell's questions against the rules stated again here, from random records and a
     random database (or none)."""
@@ -718,29 +804,62 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                 out.setdefault(key(r), set()).add(cell_of(r["x"], r["y"]))
         return out
     npc_key = lambda r: r.get("npc") if r["kind"] in ("vendor", "trainer") else (r["id"] if r.get("src") == "npc" else None)
-    at = cells_of({"dialog", "vendor", "trainer", "vignette"}, npc_key)
-    # where the player stood as each creature's window first opened in a cell (yards)
-    first_at = {}
+    # each sighting's bound on where its creature stood (no record here names a life): lo to hi
+    # yards from where the player stood; a vignette the creature's own spot
+    window = T.NEAR[2][2]
+    bounds = {}
     for r in recs:
-        if r["kind"] in ("dialog", "vendor", "trainer", "vignette") and r.get("map") == MAP and npc_key(r) is not None:
-            first_at.setdefault((npc_key(r), cell_of(r["x"], r["y"])), (r["x"] / 1000 * w, r["y"] / 1000 * h))
-    seen = cells_of({"unit"}, lambda r: r["npc"])
-    # where the player stood when each creature's nameplate showed, by the cell (yards)
-    plate_pts = {}
-    for r in recs:
-        if r["kind"] == "unit" and r["map"] == MAP and r["via"] == "plate" and reach > 0:
-            plate_pts.setdefault((r["npc"], cell_of(r["x"], r["y"])), []).append((r["x"] / 1000 * w, r["y"] / 1000 * h))
+        if r.get("map") != MAP:
+            continue
+        n, b = npc_key(r), None
+        if r["kind"] == "unit":
+            n, hi = r["npc"], reach + T.PLATE if r["via"] == "plate" and reach > 0 else math.inf
+            b = (0, hi) if hi < math.inf else None
+        elif r["kind"] in ("dialog", "vendor", "trainer") and n is not None:
+            b = (0, window)
+        elif r["kind"] == "vignette" and n is not None:
+            b = (0, 0)
+        if b and (n, r["x"], r["y"], b) not in bounds.setdefault(n, []):
+            bounds[n].append((n, r["x"], r["y"], b))
+    # each creature's places: (x, y, r) yards, its one spawn inside a bound when there is one,
+    # a place holding a smaller one left out
+    places = {}
+    for n, l in bounds.items():
+        got = []
+        for _, x, y, (lo, hi) in l:
+            px, py = x / 1000 * w, y / 1000 * h
+            if x == int(x) and y == int(y):
+                # a place in whole thousandths was rounded by up to half of one each way
+                e = math.sqrt(w * w + h * h) / 2000
+                lo, hi = max(0, lo - e), hi + e
+            p = (px, py, hi)
+            if hi > 0:
+                inside = [(sx, sy) for sx, sy in spawns.get(n, []) if lo <= math.hypot(sx - px, sy - py) <= hi]
+                if len(inside) == 1:
+                    p = (inside[0][0], inside[0][1], 0)
+            got.append(p)
+        kept = []
+        for i, a in enumerate(got):
+            if not any(i != j and math.hypot(a[0] - b[0], a[1] - b[1]) + b[2] <= a[2] + 1e-9
+                       and (math.hypot(a[0] - b[0], a[1] - b[1]) + a[2] > b[2] + 1e-9 or j < i) for j, b in enumerate(got)):
+                kept.append(a)
+        places[n] = kept
 
-    def only(n, c):
-        """The index of creature n's one spawn within the reach of a nameplate of it seen from cell c."""
-        pts = plate_pts.get((n, c))
-        found = [i for i, (sx, sy) in enumerate(spawns.get(n, []))
-                 if pts and any((sx - px) * (sx - px) + (sy - py) * (sy - py) <= reach * reach for px, py in pts)]
-        return found[0] if len(found) == 1 else None
-
-    def cell_at(x, y):
-        return min(rows - 1, math.floor(y / S)) * cols + min(cols - 1, math.floor(x / S))
-    killed = cells_of({"kill"}, lambda r: r["npc"])
+    def under(x, y, r):
+        """The cells a place overlaps."""
+        if r == 0:
+            if not (0 <= x <= w and 0 <= y <= h):
+                return set()
+            return {min(rows - 1, math.floor(y / S)) * cols + min(cols - 1, math.floor(x / S))}
+        out = set()
+        for row in range(rows):
+            for col in range(cols):
+                nx = max(col * S, min(x, min((col + 1) * S, w)))
+                ny = max(row * S, min(y, min((row + 1) * S, h)))
+                if (nx - x) ** 2 + (ny - y) ** 2 <= r * r:
+                    out.add(row * cols + col)
+        return out
+    killed = {r["npc"] for r in recs if r["kind"] == "kill"}
     opened_obj, opened = {}, {}
     for r, t in zip(recs, times):
         if r["kind"] in ("dialog", "loot", "vignette") and r.get("src") == "object" and r["map"] == MAP:
@@ -1035,22 +1154,11 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
             have = resolved.get(n, 0)
             add(cell, "drops:%d" % n, "drops", n, "known from %d resolved corpses" % have if have >= 3 else None, None, have)
 
-    stands_at = dict(first_at)  # (creature, cell) -> where it stands (yards)
-    for n in npcs:
-        if n in at:
-            for c in at[n]:
-                npc(c, n)
-        else:
-            spots = {}
-            for c in seen.get(n, set()) | killed.get(n, set()):
-                i = only(n, c)
-                c2 = cell_at(*spawns[n][i]) if i is not None else c
-                spots.setdefault(c2, set())
-                if i is not None:
-                    spots[c2].add(i)
-            for c, found in spots.items():
-                if len(found) == 1:
-                    stands_at[(n, c)] = spawns[n][next(iter(found))]
+    stands_at = {}  # (creature, cell) -> the places listed there
+    for n, ps in places.items():
+        for p in ps:
+            for c in under(*p):
+                stands_at.setdefault((n, c), []).append(p)
                 npc(c, n)
     for o, cs in opened_obj.items():
         for c, when in cs.items():
@@ -1079,13 +1187,12 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                       not (q.get("open") and q.get("answer")),
                       "run %d: a question says not what it asks, why, or what would answer it or what did: %s" % (run, q))
                 check(not {"done", "complete", "blocks", "finish"} & set(q), "run %d: a question carries a completion: %s" % (run, q))
-                # where it stands: where the player first stood as its window opened in the cell, else on its
-                # one spawn the nameplates seen allow, else nowhere
-                spot = stands_at.get((q.get("npc"), int(c)), (None, None)) if q.get("npc") else (None, None)
-                got_at = (q.get("x"), q.get("y"))
-                check(got_at == spot or (None not in got_at and None not in spot and
-                                         abs(got_at[0] - spot[0]) < 1e-6 and abs(got_at[1] - spot[1]) < 1e-6),
-                      "run %d: %s stands at %s, the rules say %s" % (run, q["key"], got_at, spot))
+                # where it stands: one of the places of it the rules list in this cell
+                if q.get("npc"):
+                    spots = stands_at.get((q["npc"], int(c)), [])
+                    got_at = (q.get("x"), q.get("y"), q.get("r"))
+                    check(any(None not in got_at and all(abs(a - b) < 1e-6 for a, b in zip(got_at, s)) for s in spots),
+                          "run %d: %s stands at %s, the rules say one of %s" % (run, q["key"], got_at, spots))
         return have
 
     def extra(q):

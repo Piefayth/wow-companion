@@ -19,9 +19,11 @@ text shown may hold those words, and every kind of question must have been drawn
 worlds: the first world is planted (planted()) to hold each kind, a creature new to the database,
 pins and a pan, so that holds by construction for every seed; the rest are random. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
 stick and panned with the left: every pin stands exactly on the spot of a thing with open
-questions (C.Things: where its window opened, else its cell's middle), its spot in the view, no frame round it
-clipping it (never cut by the view's edge); no two pins nearer than a pin's width (PIN), and
-every thing with open questions a pin's width inside the view within a pin's width of one; the
+questions (C.Things: a creature's place's middle, an object's cell's), or on the top of the rim of
+one whose place is wider than a pin (an area, its disc drawn whole round its middle), its spot in
+the view, no frame round it clipping it (never cut by the view's edge); no two pins nearer than a
+pin's width (PIN), and every thing with open questions a pin's width inside the view within a pin's
+width of one; the
 pins over the part two views share the same in both (a pan moves none). No frame is made with a parent once the tab is
 built (WC.ChildFrame).
 With the controller the page is one stop for Blizzard's cursor (the map: no other button of the
@@ -91,7 +93,8 @@ local methods = {
 	SetClipsChildren = function(s, on) s.clips = on end,
 	SetDesaturated = function(s, on) s.desat = on and true or false end,
 	SetAtlas = function(s, name) s.atlas = name end,
-	SetColorTexture = function(s) s.atlas = nil end,
+	SetColorTexture = function(s) s.atlas, s.texture = nil, nil end,
+	SetTexture = function(s, file) s.atlas, s.texture = nil, file end,
 	SetPoint = function(s, point, rel, _, x, y)
 		if type(rel) == "table" then s.anchor = rel end
 		if point == "CENTER" and type(x) == "number" then s.cx, s.cy = x, y end
@@ -249,29 +252,59 @@ local function pinsNow(label)
 	local view = rawget(layer, "anchor")
 	local x0, y0 = -(rawget(layer, "ox") or 0), rawget(layer, "oy") or 0
 	local x1, y1 = x0 + view.w, y0 + view.h
+	local rims, discs = {}, 0 -- the areas' icons' spots in view; the areas a disc must show
 	for _, t in ipairs(C.Things(MAP)) do
 		if t.open > 0 then
 			local u, v
 			if t.x then u, v = t.x / m.w, t.y / m.h else
 				u, v = (t.cell % m.cols + 0.5) * C.Grid.CELL / m.w, (math.floor(t.cell / m.cols) + 0.5) * C.Grid.CELL / m.h
 			end
-			spots[#spots + 1] = { u * layer.w, v * layer.h }
+			local r = (t.r or 0) / m.w * layer.w
+			if 2 * r > PIN then
+				local x, y = u * layer.w, v * layer.h
+				if x + r >= x0 and x - r <= x1 and y + r >= y0 and y - r <= y1 then
+					discs = discs + 1
+					if y - r >= y0 and x >= x0 and x <= x1 then rims[#rims + 1] = { x, y - r } end
+				end
+			else
+				spots[#spots + 1] = { u * layer.w, v * layer.h }
+			end
 		end
 	end
+	local drawn = 0
+	for _, f in ipairs(FRAMES) do
+		if f.shown and rawget(f, "texture") == [[Interface\CharacterFrame\TempPortraitAlphaMask]] then drawn = drawn + 1 end
+	end
+	if drawn ~= discs then problem("%s: %d areas' discs drawn, %d areas in view", label, drawn, discs) end
 	local function near(a, b, d) return (a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 < d * d end
-	for i, p in ipairs(out) do
-		local on = false
+	local pins = {}
+	for _, p in ipairs(out) do
+		local on, rim = false, false
 		for _, sp in ipairs(spots) do
 			if math.abs(sp[1] - p[1]) < 1e-6 and math.abs(sp[2] - p[2]) < 1e-6 then on = true end
 		end
-		if not on then problem("%s: a pin at %.2f, %.2f on no thing's spot", label, p[1], p[2]) end
+		for _, sp in ipairs(rims) do
+			if math.abs(sp[1] - p[1]) < 1e-6 and math.abs(sp[2] - p[2]) < 1e-6 then rim = true end
+		end
+		if not (on or rim) then problem("%s: a pin at %.2f, %.2f on no thing's spot", label, p[1], p[2]) end
+		if on then pins[#pins + 1] = p end
 		if p[1] < x0 - 1e-6 or p[1] > x1 + 1e-6 or p[2] < y0 - 1e-6 or p[2] > y1 + 1e-6 then
 			problem("%s: a pin at %.1f, %.1f outside the view %.1f..%.1f, %.1f..%.1f", label, p[1], p[2], x0, x1, y0, y1)
 		end
-		for j = i + 1, #out do
-			if near(p, out[j], PIN - 1e-6) then problem("%s: pins at %.1f, %.1f and %.1f, %.1f nearer than a pin", label, p[1], p[2], out[j][1], out[j][2]) end
+	end
+	for i, p in ipairs(pins) do
+		for j = i + 1, #pins do
+			if near(p, pins[j], PIN - 1e-6) then problem("%s: pins at %.1f, %.1f and %.1f, %.1f nearer than a pin", label, p[1], p[2], pins[j][1], pins[j][2]) end
 		end
 	end
+	for _, sp in ipairs(rims) do
+		local by = false
+		for _, p in ipairs(out) do
+			if math.abs(sp[1] - p[1]) < 1e-6 and math.abs(sp[2] - p[2]) < 1e-6 then by = true end
+		end
+		if not by then problem("%s: an area's icon at %.1f, %.1f not drawn", label, sp[1], sp[2]) end
+	end
+	out = pins
 	for _, sp in ipairs(spots) do
 		-- a pin's width inside the view: nearer its edge, the pin it joined may stand outside
 		if sp[1] >= x0 + PIN and sp[1] <= x1 - PIN and sp[2] >= y0 + PIN and sp[2] <= y1 - PIN then
@@ -699,9 +732,9 @@ def world(seed, plant=False):
         at3 = [(t.x, t.y) for t in things.get(3, [])]
         if at3 != [(0.31 * W, 0.71 * H)]:
             problems.append("creature 3 stands at %s, not on its one spawn in the plates' reach" % at3)
-        at4 = [(t.x, t.y) for t in things.get(4, [])]
-        if at4 != [(None, None)]:
-            problems.append("creature 4, with two spawns in the plates' reach, stands at %s" % at4)
+        at4 = [t.r for t in things.get(4, [])]
+        if not at4 or any(r == 0 for r in at4):
+            problems.append("creature 4, with two spawns in the plates' reach, is placed on a spot: radii %s" % at4)
     return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
             int(g.PINS), problems, bool(g.PANNED), int(g.NEWS))
 

@@ -36,22 +36,23 @@ local function tell()
 end
 C.Changed = tell
 
--- fn(rec, time, character, reach) for every record of Harvest's: the journal's as it is read,
--- then each live one as Harvest writes it (time the server's then, character the ID its session
--- header names, nil when none, reach the nameplates' distance its header gives, yards); a record
--- reaches each taker once
+-- fn(rec, time, character, reach, scope) for every record of Harvest's: the journal's as it is
+-- read, then each live one as Harvest writes it (time the server's then, character the ID its
+-- session header names, nil when none, reach the nameplates' distance its header gives, yards,
+-- scope the UI session Harvest's creature lives are numbered in: "live" for this one, else the
+-- time of the login or reload that began it); a record reaches each taker once
 local takers = {}
 function C.OnRecord(fn) takers[#takers + 1] = fn end
 -- inside an instance (the session header's or the last instance line's type is not "none"):
 -- what is recorded there stands on no open-world map's cells, so the takers get it unplaced
-local function take(rec, time, character, reach, inside)
+local function take(rec, time, character, reach, inside, scope)
 	if inside and rec.map then
 		local copy = {}
 		for k, v in pairs(rec) do copy[k] = v end
 		copy.map = nil
 		rec = copy
 	end
-	for _, fn in ipairs(takers) do fn(rec, time, character, reach) end
+	for _, fn in ipairs(takers) do fn(rec, time, character, reach, scope) end
 end
 
 -- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
@@ -158,7 +159,7 @@ Harvest.On(function(rec)
 	elseif rec.kind == "at" and not inside and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime(), rec.z, rec.ze) then
 		tell()
 	end
-	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside)
+	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside, "live")
 end)
 
 -- The journal read once, when first asked (the Explore tab's first show), 4 ms a frame,
@@ -178,15 +179,17 @@ function C.Read()
 	table.sort(queue, function(a, b) return a > b end)
 	reading = CreateFrame("Frame")
 	local read, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
+	local scope -- the UI session being read: the time of the login or reload that began it (chunks run oldest first)
 	local function each(rec, time)
 		local now = within(rec)
 		if now ~= nil then indoors = now end
 		if rec.kind == "session" then
 			chunk, whose = G.Plates(rec), rec.character
+			if rec.start == "login" or rec.start == "reload" or not scope then scope = rec.time end
 		elseif rec.kind == "at" and not indoors and rec.x and walking(rec.as) then
 			see(rec.map, rec.x, rec.y, chunk or G.Plates(), time, rec.z, rec.ze)
 		end
-		take(rec, time, whose, (chunk or G.Plates()).reach, indoors)
+		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope)
 	end
 	reading:SetScript("OnUpdate", function(self)
 		local start = debugprofilestop()

@@ -9,10 +9,11 @@
 --       (answered once the path, with its heights, came within reach of every level:
 --       Checklist.lua's C.Level). In T.Before's order, open first; nil off a
 --       gridded map.
---   C.Things(map) -> { thing, ... }: what the map's questions are about, one a creature or
---       object Harvest saw in a cell, for the map's pins: { key, cell, npc | object, x, y (where
---       it stands, yards east and south of the map's top left, as T.Map's questions say; nil when
---       unknown), questions (its, in T.Before's order), open (how many of them are) }, by key;
+--   C.Things(map) -> { thing, ... }: what the map's questions are about, one a creature's place
+--       (in every cell it overlaps) or an object Harvest saw in a cell, for the map's pins: { key,
+--       cell (a creature's: the one its place's middle lies in), npc | object, x, y, r (a
+--       creature's place: within r yards of x, y east and south of the map's top left, as T.Map's
+--       questions say), questions (its, in T.Before's order), open (how many of them are) }, by key;
 --       the ground's own questions are no thing's (the fog says them); nil off a gridded map
 --   C.Counts(map) -> { walked (seen whole), total (cells with ground or water), sources
 --       (Sources.State(): "ready" when the database's facts are in the questions) }; nil off a
@@ -46,8 +47,8 @@ local function changed()
 		C.Changed()
 	end)
 end
-C.OnRecord(function(rec, time, character, reach)
-	if T.Add(facts, rec, cellOf, time, character, reach) then changed() end
+C.OnRecord(function(rec, time, character, reach, scope)
+	if T.Add(facts, rec, cellOf, time, character, reach, scope) then changed() end
 end)
 S.OnReady(changed)
 -- a quest handed in may open a vendor (T4: Sources.Npc's after)
@@ -143,15 +144,17 @@ function C.Things(map)
 	local out, by = {}, {}
 	for cell, l in pairs(cells) do
 		for _, q in ipairs(l) do
-			local key = (q.npc and "npc:" .. q.npc or "object:" .. q.object) .. ":" .. cell
+			-- a creature's place is one thing in every cell it overlaps; an object one in each cell
+			local key = q.npc and ("npc:%d:%s"):format(q.npc, q.place) or ("object:%d:%d"):format(q.object, cell)
 			local t = by[key]
 			if not t then
-				t = { key = key, cell = cell, npc = q.npc, object = q.object, questions = {}, open = 0 }
+				t = { key = key, cell = q.home or cell, npc = q.npc, object = q.object, x = q.x, y = q.y, r = q.r, questions = {}, open = 0 }
 				by[key], out[#out + 1] = t, t
 			end
-			if q.x and not t.x then t.x, t.y = q.x, q.y end
-			t.questions[#t.questions + 1] = q
-			if q.open then t.open = t.open + 1 end
+			if t.cell == cell then
+				t.questions[#t.questions + 1] = q
+				if q.open then t.open = t.open + 1 end
+			end
 		end
 	end
 	table.sort(out, function(a, b) return a.key < b.key end)
