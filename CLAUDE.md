@@ -225,7 +225,7 @@ extras a player may use, never required (the player, 2026-11-11).
     (docs/proposals/pressed-chords.md); and eight extra buttons,
     each keeping its spells on slots chosen for it once and kept, per character: an
     empty keyboard action bar (2-8) first, controller pages last; its rules are `Model.lua`, tested by
-    `python tools/test_simplecontroller.py` (every chord, hold and slot choice). In game,
+    `python -I tools/test_simplecontroller.py` (which bar a press picks, which chords can be set, the slots each keeps; the secure snippets need the game). In game,
     `python -I tools/sc_bars_test.py install` adds a guided test run (a panel says what to
     press, each step checks the real slots; started and read through the strip). The extra buttons are bound
     in Blizzard's Keybindings screen, mirrored as non-priority overrides so L3 works
