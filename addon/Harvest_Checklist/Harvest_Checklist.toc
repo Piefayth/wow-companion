@@ -12,6 +12,7 @@ Checklist.lua
 QuestionRules.lua
 Questions.lua
 Book.lua
+Find.lua
 MapArt.lua
 Window.lua
 BookTab.lua

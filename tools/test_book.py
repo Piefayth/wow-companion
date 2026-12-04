@@ -41,6 +41,14 @@ generator, with edges, object sightings and the game's other interaction windows
   10. an offer to a character lapses when a later whole list of the giver (gossip or greeting,
      nothing hidden) by that character lacks it; a vendor's repair is kept with its list
   8. B.ObjectSpots makes one object of the points whose reaches overlap: as many spots as groups
+  12. the search (Find.lua), for random entries' fields (words sharing prefixes, mixed case,
+     apostrophes) changed and removed at random: the index kept by F.Set and F.Remove equals one
+     built anew from the entries as they end (its words, their byte order, each entry's words); a
+     query matches exactly the entries every one of whose words is a prefix of some word of theirs;
+     every entry is found by each word of each of its fields, and by each word's every prefix; each
+     match says its best field, its whole words, the text that says why (the best field's text
+     matching the most query words) and whether that text is exactly the query; F.Before orders
+     by best field, whole words, exactness, distance (here, then by zone, then no place), name, key
 """
 import math
 import os
@@ -55,6 +63,11 @@ sys.path.insert(0, HERE)
 import test_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
 
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
+FIND_FIELDS = ["name", "title", "service", "ware", "lesson", "drop", "gave", "quest", "zone"]
+FIND_RANK = {"name": 1, "title": 2, "service": 3, "ware": 4, "lesson": 4, "drop": 4, "gave": 4, "quest": 5, "zone": 6}
+# a vocabulary with shared prefixes, cases and apostrophes, and a UTF-8 letter
+VOCAB = ["Linen", "Cloth", "Light", "Leather", "lin", "Grunt", "Grunts", "Mok'Nathal", "Mok", "Thrall", "bank", "Banker",
+         "Stable", "Master", "Orgrimmar", "Durotar", "Ogre", "Og", "Silk", "silken", "Zul'jin", "Braseroé"]
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
 MAPS = [1411, 1454]
 # the dialog lines Harvest writes (Units.lua): gossip, merchant, quest, text, trainer (schema 17), and
@@ -523,6 +536,103 @@ def main():
                                      **({"hid": hid} if hid else {}))), 20, "c2" if other else CHAR)
         still = bool(B.OfferedTo(b.npcs[7], 11, CHAR))
         check(still == (not lapses), "an offer after a later %s list (hid %s, %s): still offered %s" % (window, hid, "another's" if other else "own", still))
+
+    # 12: the search's index and rules
+    Fd = lua.execute(open(os.path.join(ADDON, "Find.lua"), encoding="utf-8").read())
+
+    def words(text):
+        b = text.encode("utf-8").lower()
+        return [w.decode("utf-8", "replace") for w in re.findall(rb"[0-9a-z\x80-\xff']+", b)]
+
+    def lua_list(v):
+        v = plain(v)
+        return list(v.values()) if isinstance(v, dict) else (v or [])
+    for run in range(max(1, runs // 3)):
+        if len(problems) > 10:
+            break
+        ix = Fd.New()
+        live = {}
+        keys = ["npc:%d" % i for i in range(rnd.randint(1, 12))]
+        for _ in range(rnd.randint(1, 40)):
+            key = rnd.choice(keys)
+            if rnd.random() < 0.2:
+                Fd.Remove(ix, key)
+                live.pop(key, None)
+                continue
+            fields = {}
+            for f in rnd.sample(FIND_FIELDS, rnd.randint(0, 4)):
+                fields[f] = [" ".join(rnd.sample(VOCAB, rnd.randint(1, 3))) for _ in range(rnd.randint(1, 2))]
+            Fd.Set(ix, key, tc.to_lua(lua, fields))
+            live[key] = fields
+        fresh = Fd.New()
+        for key, fields in live.items():
+            Fd.Set(fresh, key, tc.to_lua(lua, fields))
+        kept = (plain(ix.words), lua_list(ix.sorted), {k: plain(e.has) for k, e in ix.entries.items()})
+        anew = (plain(fresh.words), lua_list(fresh.sorted), {k: plain(e.has) for k, e in fresh.entries.items()})
+        check(kept == anew, "find run %d: the index kept differs from one built anew" % run)
+        allw = sorted({w for fields in live.values() for ts in fields.values() for t in ts for w in words(t)}, key=lambda w: w.encode("utf-8"))
+        check(lua_list(ix.sorted) == allw, "find run %d: the words' order %s, want %s" % (run, lua_list(ix.sorted)[:8], allw[:8]))
+
+        def entry_texts(fields):
+            return [(f, t, words(t)) for f in FIND_FIELDS for t in fields.get(f, []) if words(t)]
+
+        def expect(query):
+            qs = words(query)
+            out = {}
+            if not qs:
+                return out
+            for key, fields in live.items():
+                texts = entry_texts(fields)
+                if not all(any(w.startswith(q) for _, _, ws in texts for w in ws) for q in qs):
+                    continue
+                best = None
+                for f, t, ws in texts:
+                    n = sum(1 for q in qs if any(w.startswith(q) for w in ws))
+                    if n and (best is None or FIND_RANK[f] < best[0] or (FIND_RANK[f] == best[0] and n > best[3])):
+                        best = (FIND_RANK[f], f, t, n, ws)
+                whole = sum(1 for q in qs if any(w == q for _, _, ws in texts for w in ws))
+                out[key] = {"best": best[0], "field": best[1], "why": best[2], "whole": whole, "exact": " ".join(best[4]) == " ".join(qs)}
+            return out
+
+        def got(query):
+            return {h["key"]: {k: h[k] for k in ("best", "field", "why", "whole", "exact")} for h in lua_list(Fd.Query(ix, query))}
+        queries = []
+        for key, fields in live.items():
+            for _, t, ws in entry_texts(fields):
+                for w in ws:
+                    queries.append((key, w))
+                    queries.append((key, w[:rnd.randint(1, len(w))]))
+        for key, q in queries[:60]:
+            hits = got(q)
+            check(key in hits, "find run %d: %s not found by %r" % (run, key, q))
+        for _ in range(25):
+            pool = [w for ws in ([words(v) for v in VOCAB]) for w in ws]
+            q = " ".join(rnd.choice(pool)[:rnd.randint(1, 4)] for _ in range(rnd.randint(1, 3)))
+            if rnd.random() < 0.2:
+                q = q.upper() + " "
+            check(got(q) == expect(q), "find run %d: %r matched %s, want %s" % (run, q, got(q), expect(q)))
+        check(got("  ") == {}, "find run %d: a query of no words matched" % run)
+        # F.Before: the order of random hits
+        hits = []
+        for i in range(rnd.randint(2, 12)):
+            h = {"key": "k%d" % i, "best": rnd.randint(1, 3), "whole": rnd.randint(0, 2), "exact": rnd.random() < 0.3,
+                 "name": rnd.choice(["Grunt", "Thrall", "Ogre"])}
+            where = rnd.random()
+            if where < 0.5:
+                h["dist"] = rnd.choice([0, 5.5, 40, 40])
+            elif where < 0.8:
+                h["zone"] = rnd.choice(["Durotar", "Orgrimmar", "Barrens"])
+            hits.append(h)
+        lua_hits = lua.table_from([tc.to_lua(lua, h) for h in hits])
+        lua.globals().FIND_SORTED = lua_hits
+        lua.execute("table.sort(FIND_SORTED, HarvestChecklist.Find.Before)")
+        order = [h["key"] for h in lua_list(lua.globals().FIND_SORTED)]
+
+        def rank(h):
+            place = (0, h["dist"], "") if "dist" in h else (1, 0, h["zone"].encode()) if "zone" in h else (2, 0, b"")
+            return (h["best"], -h["whole"], 0 if h["exact"] else 1, place[0], place[1], place[2], h["name"].encode(), h["key"].encode())
+        want_order = [h["key"] for h in sorted(hits, key=rank)]
+        check(order == want_order, "find run %d: F.Before ordered %s, want %s" % (run, order, want_order))
 
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
     for p in problems:

@@ -1,0 +1,208 @@
+-- The Compendium's search (no game calls; property-tested: python -I tools/test_book.py): an
+-- inverted index of the words of every entry's fields, kept as entries change, and the exact rules
+-- a query is matched and ranked by (docs/proposals/compendium.md, section 3; the player,
+-- 2026-12-04: "a user would want full fancy text search", and on typos: "exact").
+--
+-- An entry is indexed by fields, each a list of texts (BookTab.lua gives them, from what the game
+-- names: names, titles, wares, lessons, drops, quests, zones): name, title, service, ware, lesson,
+-- drop, gave, quest, zone. A text's words are its runs of letters, digits and apostrophes (any byte
+-- of a UTF-8 letter included), lowercased: "Mok'Nathal Grunt" is "mok'nathal" and "grunt".
+--
+-- Matching, an exact rule: an entry matches a query when every word of the query is a prefix of
+-- some word of one of its fields ("lin clo" matches "Linen Cloth"). No typo forgiveness, no score.
+--
+-- Ranking, an exact order (F.Before):
+--   1. the best field any query word matched in: name, title, service, then ware, lesson, drop and
+--      gave alike, quest, zone
+--   2. the count of query words equal to a whole word of the entry's (whole before prefix)
+--   3. the text that says why it matched (the best field's text matching the most query words)
+--      being exactly the query's words, nothing left over: an entry named "Grunt" before "Grunt
+--      Commander" for "grunt" (so a search for a thing's name finds those of that name first)
+--   4. distance from the player (things with no place on the player's map after, by their zone's
+--      name; no place on record last)
+--   5. name, then the entry's key (equal rows never swap)
+--
+-- The index: words[w] = { [key] = how many of the entry's texts hold w }, sorted = every word in
+-- byte order (a binary search to the first word with a prefix, a walk while it holds: never Lua's
+-- `<` on strings, which follows the C library's collation), entries[key] = { texts = { { field,
+-- text, words }, ... }, has = { [w] = n } }. F.Set replaces an entry's words with exactly its new
+-- ones, so an index kept by F.Set and F.Remove equals one built anew from the same entries.
+local F = {}
+HarvestChecklist = HarvestChecklist or {}
+HarvestChecklist.Find = F
+
+F.FIELDS = { "name", "title", "service", "ware", "lesson", "drop", "gave", "quest", "zone" }
+F.RANK = { name = 1, title = 2, service = 3, ware = 4, lesson = 4, drop = 4, gave = 4, quest = 5, zone = 6 }
+
+-- A text's words, lowercased (colour codes and texture codes left out). Only A to Z are lowered:
+-- string.lower follows the C library's locale, which on this PC turned a UTF-8 letter's first byte
+-- into another (0xC3 to 0xE3), breaking the letter.
+local LOWER = {}
+for c = 65, 90 do LOWER[string.char(c)] = string.char(c + 32) end
+function F.Words(text)
+	local out = {}
+	if type(text) ~= "string" then return out end
+	text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", " "):gsub("[A-Z]", LOWER)
+	for w in text:gmatch("[0-9a-z\128-\255']+") do out[#out + 1] = w end
+	return out
+end
+
+-- a before b, byte by byte
+local function less(a, b)
+	if a == b then return false end
+	local n = math.min(#a, #b)
+	for i = 1, n do
+		local x, y = a:byte(i), b:byte(i)
+		if x ~= y then return x < y end
+	end
+	return #a < #b
+end
+F.Less = less
+
+-- the first index of sorted whose word is not before w (#sorted + 1 when none)
+local function first(sorted, w)
+	local lo, hi = 1, #sorted + 1
+	while lo < hi do
+		local mid = math.floor((lo + hi) / 2)
+		if less(sorted[mid], w) then lo = mid + 1 else hi = mid end
+	end
+	return lo
+end
+
+function F.New() return { words = {}, sorted = {}, entries = {} } end
+
+local function addWord(ix, w, key)
+	local keys = ix.words[w]
+	if not keys then
+		keys = {}
+		ix.words[w] = keys
+		table.insert(ix.sorted, first(ix.sorted, w), w)
+	end
+	keys[key] = (keys[key] or 0) + 1
+end
+local function dropWord(ix, w, key)
+	local keys = ix.words[w]
+	keys[key] = keys[key] - 1
+	if keys[key] > 0 then return end
+	keys[key] = nil
+	if next(keys) then return end
+	ix.words[w] = nil
+	table.remove(ix.sorted, first(ix.sorted, w))
+end
+
+function F.Remove(ix, key)
+	local e = ix.entries[key]
+	if not e then return end
+	for w, n in pairs(e.has) do
+		for _ = 1, n do dropWord(ix, w, key) end
+	end
+	ix.entries[key] = nil
+end
+
+-- entry key's fields now: { [field] = { text, ... } }, each field one of F.FIELDS
+function F.Set(ix, key, fields)
+	F.Remove(ix, key)
+	local e = { texts = {}, has = {} }
+	for _, field in ipairs(F.FIELDS) do
+		for _, text in ipairs(fields[field] or {}) do
+			local words = F.Words(text)
+			if #words > 0 then
+				e.texts[#e.texts + 1] = { field = field, text = text, words = words }
+				local once = {}
+				for _, w in ipairs(words) do
+					if not once[w] then
+						once[w] = true
+						e.has[w] = (e.has[w] or 0) + 1
+						addWord(ix, w, key)
+					end
+				end
+			end
+		end
+	end
+	ix.entries[key] = e
+end
+
+-- the keys of entries with a word that has prefix p: { [key] = true }
+local function prefixed(ix, p)
+	local out = {}
+	local i = first(ix.sorted, p)
+	while i <= #ix.sorted do
+		local w = ix.sorted[i]
+		if w:sub(1, #p) ~= p then break end
+		for key in pairs(ix.words[w]) do out[key] = true end
+		i = i + 1
+	end
+	return out
+end
+
+-- What the query matches: { { key, best (F.RANK's), field, why (the text that says why), whole (query
+-- words equal to a whole word), exact (why's words are the query's) }, ... } in no order; none for
+-- a query of no words.
+function F.Query(ix, query)
+	local qs = F.Words(query)
+	local out = {}
+	if #qs == 0 then return out end
+	local keys
+	for _, q in ipairs(qs) do
+		local these = prefixed(ix, q)
+		if not keys then keys = these
+		else
+			for key in pairs(keys) do
+				if not these[key] then keys[key] = nil end
+			end
+		end
+	end
+	local joined = table.concat(qs, " ")
+	for key in pairs(keys) do
+		local e = ix.entries[key]
+		local best, whole, why, field, most = nil, 0, nil, nil, -1
+		local wholes = {}
+		for _, t in ipairs(e.texts) do
+			local n = 0
+			for qi, q in ipairs(qs) do
+				local hit = false
+				for _, w in ipairs(t.words) do
+					if w:sub(1, #q) == q then
+						hit = true
+						if w == q then wholes[qi] = true end
+					end
+				end
+				if hit then n = n + 1 end
+			end
+			if n > 0 then
+				local r = F.RANK[t.field]
+				-- the best field's text that matched the most query words, the first of those
+				if not best or r < best or (r == best and n > most) then best, why, field, most = r, t, t.field, n end
+			end
+		end
+		for _ in pairs(wholes) do whole = whole + 1 end
+		out[#out + 1] = { key = key, best = best, field = field, why = why.text, whole = whole,
+			exact = table.concat(why.words, " ") == joined }
+	end
+	return out
+end
+
+-- a ranked before b (F.Query's hits with, from the caller: dist, the yards from the player, nil with
+-- no place on the player's map; zone, the name of the zone it is in elsewhere, nil with no place on
+-- record; name)
+function F.Before(a, b)
+	if a.best ~= b.best then return a.best < b.best end
+	if a.whole ~= b.whole then return a.whole > b.whole end
+	if a.exact ~= b.exact then return a.exact end
+	local ra = a.dist and 1 or a.zone and 2 or 3
+	local rb = b.dist and 1 or b.zone and 2 or 3
+	if ra ~= rb then return ra < rb end
+	if ra == 1 and a.dist ~= b.dist then return a.dist < b.dist end
+	if ra == 2 and a.zone ~= b.zone then return less(a.zone, b.zone) end
+	if a.name ~= b.name then return less(a.name or "", b.name or "") end
+	return less(a.key, b.key)
+end
+
+-- how big the index is: its words and entries
+function F.Size(ix)
+	local n = 0
+	for _ in pairs(ix.entries) do n = n + 1 end
+	return #ix.sorted, n
+end
+
+return F

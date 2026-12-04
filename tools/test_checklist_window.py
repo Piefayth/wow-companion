@@ -59,7 +59,7 @@ import test_checklist as tc  # noqa: E402 (the journal and database generators)
 ROOT = os.path.join(HERE, "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 ADDON = os.path.join(ROOT, "addon", "Harvest_Checklist")
-FILES = ["Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRules.lua", "Questions.lua", "Book.lua", "MapArt.lua",
+FILES = ["Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRules.lua", "Questions.lua", "Book.lua", "Find.lua", "MapArt.lua",
          "Window.lua", "BookTab.lua"]
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
