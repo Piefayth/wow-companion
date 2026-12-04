@@ -1,0 +1,181 @@
+-- The Counter's buying side, its rules (the AH browse and buy design,
+-- player/research/ah-browse-buy-design-2026-12-04.md): pure, held by tools/test_auction_buy.py.
+-- AuctionBuyTab.lua draws them; the presses are Market's (Trade.lua).
+--
+-- A ladder is its rungs, cheapest first: { { each, count, mine } }, one rung a price (and owner).
+-- A choice on it is { r, k }: every unit of the rungs above r and k of rung r (1..its count), what
+-- the house would sell for that many (it sells cheapest first). Up and down put the choice through
+-- a rung (all of it); left and right trim one unit, past a rung's end onto the next.
+local B = {}
+WC.AuctionBuy = B
+
+-- the rungs of one item's listings in a read ("count,buyout,band[,bonuses];..."): each listing's
+-- price a unit, like prices together; mineAt (optional) a set of unit prices that are the player's
+function B.FromScan(raw, mineAt)
+	local by = {}
+	for count, buyout in (raw or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
+		count, buyout = tonumber(count), tonumber(buyout)
+		if count and buyout and count > 0 and buyout > 0 then
+			local each = math.floor(buyout / count)
+			by[each] = (by[each] or 0) + count
+		end
+	end
+	local out = {}
+	for each, count in pairs(by) do out[#out + 1] = { each = each, count = count, mine = mineAt and mineAt[each] or nil } end
+	table.sort(out, function(a, b) return a.each < b.each end)
+	return out
+end
+
+-- the rungs of a live read (Trade.lua's look rows: { each, units, mine }, cheapest first)
+function B.FromLook(rows)
+	local out = {}
+	for _, r in ipairs(rows or {}) do
+		local last = out[#out]
+		if last and last.each == r.each and (last.mine or false) == (r.mine or false) then
+			last.count = last.count + r.units
+		else
+			out[#out + 1] = { each = r.each, count = r.units, mine = r.mine or nil }
+		end
+	end
+	return out
+end
+
+-- what a choice buys: n units, total copper, the dearest unit's price
+function B.Sum(rungs, sel)
+	local n, total, dearest = 0, 0, nil
+	if not (sel and rungs[sel.r]) then return 0, 0, nil end
+	for i = 1, sel.r do
+		local take = i < sel.r and rungs[i].count or math.min(sel.k, rungs[i].count)
+		n, total, dearest = n + take, total + take * rungs[i].each, rungs[i].each
+	end
+	return n, total, dearest
+end
+
+-- through rung r: all of it and every rung above (r clamped to the ladder, at most `last`)
+function B.Through(rungs, r, last)
+	local top = math.min(#rungs, last or #rungs)
+	if top < 1 then return nil end
+	r = math.max(1, math.min(r, top))
+	return { r = r, k = rungs[r].count }
+end
+
+-- one unit fewer (dir -1) or more (dir 1): past a rung's end onto the next, its first unit; before
+-- its first onto the one above, its last; never past the ladder's (or `last` rung's) ends
+function B.Trim(rungs, sel, dir, last)
+	local top = math.min(#rungs, last or #rungs)
+	if top < 1 then return nil end
+	if not sel then return { r = 1, k = 1 } end
+	local r, k = math.min(sel.r, top), sel.k + dir
+	if k > rungs[r].count then
+		if r < top then r, k = r + 1, 1 else k = rungs[r].count end
+	elseif k < 1 then
+		if r > 1 then r, k = r - 1, rungs[r - 1].count else k = 1 end
+	end
+	return { r = r, k = k }
+end
+
+-- the choice that buys n units (the whole ladder's, or the first `last` rungs', when fewer are up)
+function B.ForUnits(rungs, n, last)
+	local top = math.min(#rungs, last or #rungs)
+	if top < 1 then return nil end
+	n = math.max(1, n or 1)
+	for i = 1, top do
+		if n <= rungs[i].count then return { r = i, k = n } end
+		n = n - rungs[i].count
+	end
+	return { r = top, k = rungs[top].count }
+end
+
+-- the last rung at or under a price (a plan's limit: its buys stop there); 0 when none is
+function B.Upto(rungs, limit)
+	local last = 0
+	for i, r in ipairs(rungs) do if r.each <= limit then last = i end end
+	return last
+end
+
+-- An item's versions in a read: the listings grouped by their bonus IDs ("" the plain one),
+-- { { bonus, count, cheapest } } cheapest first
+function B.Versions(raw)
+	local by, out = {}, {}
+	for count, buyout, _, rest in (raw or ""):gmatch("([^,;]+),([^,;]+),([^,;]+),?([^;]*)") do
+		count, buyout = tonumber(count), tonumber(buyout)
+		if count and buyout and count > 0 and buyout > 0 then
+			local bonus = rest or ""
+			local v = by[bonus]
+			if not v then
+				v = { bonus = bonus, count = 0 }
+				by[bonus] = v
+				out[#out + 1] = v
+			end
+			v.count = v.count + count
+			local each = math.floor(buyout / count)
+			if not v.cheapest or each < v.cheapest then v.cheapest = each end
+		end
+	end
+	table.sort(out, function(a, b) return a.cheapest < b.cheapest end)
+	return out
+end
+
+-- Finding: a name's words, lowercased
+local function words(s)
+	local out = {}
+	for w in (s or ""):lower():gmatch("[%w']+") do out[#out + 1] = w end
+	return out
+end
+B.Words = words
+
+-- how a name answers what was typed (exact: every typed word is the start of one of the name's
+-- words, in any order, no typo forgiven): 1 the whole name, 2 the name's first word starts with the
+-- first typed one, 3 every word matches somewhere; nil not at all (nothing typed: nil)
+function B.Match(name, query)
+	local q = words(query)
+	if #q == 0 then return nil end
+	local n = words(name)
+	if #n == 0 then return nil end
+	for _, w in ipairs(q) do
+		local hit = false
+		for _, v in ipairs(n) do
+			if v:sub(1, #w) == w then hit = true break end
+		end
+		if not hit then return nil end
+	end
+	if table.concat(q, " ") == table.concat(n, " ") then return 1 end
+	if n[1]:sub(1, #q[1]) == q[1] then return 2 end
+	return 3
+end
+
+-- the order of a found list: best match, then most sold (units a day), then name, then ID
+function B.Before(a, b)
+	if (a.match or 9) ~= (b.match or 9) then return (a.match or 9) < (b.match or 9) end
+	if (a.perDay or 0) ~= (b.perDay or 0) then return (a.perDay or 0) > (b.perDay or 0) end
+	if (a.name or "") ~= (b.name or "") then return (a.name or "") < (b.name or "") end
+	return a.id < b.id
+end
+
+-- Blizzard's shelves for this game, in its order (item class IDs: weapons, armour, containers,
+-- consumables, trade goods, projectiles, recipes, quest items, miscellaneous); a class not named
+-- here comes after them, by ID
+B.SHELVES = { 2, 4, 1, 0, 7, 6, 9, 12, 15 }
+function B.ShelfOrder(a, b)
+	local ia, ib
+	for i, c in ipairs(B.SHELVES) do
+		if c == a then ia = i end
+		if c == b then ib = i end
+	end
+	return (ia or 100 + a) < (ib or 100 + b)
+end
+
+-- The house's named refusals (Enum.AuctionHouseError's names), in the row's words
+B.REFUSED = {
+	ItemNotFound = "Gone: sold or cancelled",
+	NotEnoughMoney = "Not enough gold",
+	HigherBid = "Someone bid more", BidIncrement = "Someone bid more", MinBid = "Someone bid more",
+	BidOwn = "That is your own auction",
+	IsBusy = "The house is busy: cross asks again", Unavailable = "The house is busy: cross asks again",
+	DatabaseError = "The house is busy: cross asks again",
+}
+-- an error number the house sent, in words (nil names: the house's own number)
+function B.Refused(err, names)
+	local key = names and names[err]
+	return key and B.REFUSED[key] or (key and ("The house says %s"):format(key)) or ("The house refused (%s)"):format(tostring(err))
+end

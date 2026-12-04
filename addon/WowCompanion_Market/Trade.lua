@@ -33,6 +33,12 @@
 --     the house's price confirmed only when within it; with no limit the first
 --     press shows the price and the second buys at it. Anything else: units 1,
 --     its cheapest buyout (refused over the limit), the second press buys.
+--   WCAHPrice(itemID, units, limit) the Auction tab's Buy page (AuctionBuyTab.lua): a commodity's
+--     first press asks the house's price for that many, the next press buys at it; nothing is
+--     confirmed by itself (a limit refuses a quote over it). WC.Trade.Pending() is the purchase
+--     open (its total once quoted); the bus says AH_BUY at each change
+--   WCAHBuyListing(auctionID, buyout, itemID)  one listing at its buyout (the Buy page's second
+--     press, after Take); the house's refusal is WC.Trade.Refusal()
 --   WCAHBuyEach({id, ...})         one of each not owned (held anywhere, or bought
 --     since this character's mail was last seen), a WCAHBuy press at a time
 --   WCAHPost(item, units, each, length)   the one way to post (PostModel.lua): one post
@@ -170,12 +176,20 @@ local function bought(id, units, total, isCommodity)
 	WC.Send("AH_BOUGHT", id, units)
 end
 
+local refusal -- { auctionID, id, err, at }: the house's last refusal of a purchase
+
 local function endBuy(ok, said)
 	local b = buy
 	buy = nil
 	if said then WC.Say(said) end
 	if b and b.onDone then b.onDone(ok) end
+	WC.Send("AH_BUY")
 end
+
+-- the purchase open: { id, n, limit, total (once the house quoted), auctionID (a listing), at }
+function T.Pending() return buy end
+-- the house's last refusal of a purchase: { auctionID, id, err, at }
+function T.Refusal() return refusal end
 
 -- the price the house quoted for this many, while the next press would buy them
 function T.Quote(itemID, units)
@@ -186,9 +200,10 @@ function T.Quote(itemID, units)
 	end
 end
 
--- onDone(ok) when the house answers: true bought, false not, nil the house closed.
+-- onDone(ok) when the house answers: true bought, false not, nil the house closed. hold: the
+-- quote waits for the next press even under the limit (the Buy page's two presses).
 -- Returns true when a purchase was started.
-function T.Buy(itemID, units, limit, onDone)
+function T.Buy(itemID, units, limit, onDone, hold)
 	if not house then return WC.Say("Open the auction house first.") end
 	if T.Fund() == me() then
 		local ok, why = Ledger.Fits(trades(), itemID, units, limit)
@@ -207,9 +222,11 @@ function T.Buy(itemID, units, limit, onDone)
 		local info = C_AuctionHouse.GetItemKeyInfo(C_AuctionHouse.MakeItemKey(itemID))
 		if info then commodity[itemID] = info.isCommodity end
 	end
-	buy = { id = itemID, n = units, limit = limit, onDone = onDone, at = GetTime() }
+	buy = { id = itemID, n = units, limit = limit, onDone = onDone, at = GetTime(), hold = hold }
+	refusal = nil
 	if commodity[itemID] then
 		C_AuctionHouse.StartCommoditiesPurchase(itemID, units)
+		WC.Send("AH_BUY")
 		return true
 	else
 		-- a single item, or not known yet: the results say which
@@ -238,6 +255,23 @@ local function owns(id)
 	end
 	return false
 end
+-- one listing at its buyout (its auction ID from a look this visit): a press; the answer is
+-- AUCTION_HOUSE_PURCHASE_COMPLETED, or the house's refusal (T.Refusal)
+function T.BuyListing(auctionID, buyout, itemID)
+	if not house then return WC.Say("Open the auction house first.") end
+	if buy and GetTime() - buy.at < 5 then return WC.Say(("Still buying %s."):format(name(buy.id))) end
+	if T.Fund() == me() then
+		local ok, why = Ledger.Fits(trades(), itemID, 1, buyout)
+		if not ok then return WC.Say(("Not bought: %s: %s."):format(name(itemID), why)) end
+	end
+	listed[auctionID] = { id = itemID, buyout = buyout }
+	buy = { id = itemID, n = 1, auctionID = auctionID, total = buyout, at = GetTime(), hold = true }
+	refusal = nil
+	C_AuctionHouse.PlaceBid(auctionID, buyout)
+	WC.Send("AH_BUY")
+	return true
+end
+
 function T.BuyEach(ids)
 	if buy and buy.total and buy.n == 1 and tContains(ids, buy.id) then return T.Buy(buy.id, 1) end
 	for _, id in ipairs(ids) do
@@ -284,7 +318,15 @@ local function onBuyEvent(event, a, b)
 		endBuy(false, ("%s is sold by quantity: press again for the price."):format(name(a)))
 	elseif event == "COMMODITY_PRICE_UPDATED" then
 		local total = b
-		if buy.limit then
+		if buy.hold then
+			if buy.limit and total / buy.n > buy.limit then
+				C_AuctionHouse.CancelCommoditiesPurchase()
+				return endBuy(false, ("%s x%d costs %s now, over the plan's %s each; not bought."):format(
+					name(buy.id), buy.n, money(total), money(buy.limit)))
+			end
+			buy.total = total
+			WC.Send("AH_BUY")
+		elseif buy.limit then
 			if total / buy.n <= buy.limit then
 				buy.total = total
 				C_AuctionHouse.ConfirmCommoditiesPurchase(buy.id, buy.n)
@@ -417,7 +459,9 @@ local function onLookEvent(event, a)
 				-- one row is a group of like auctions: buyoutAmount is one auction's price and
 				-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
 				l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
-					mine = r.containsOwnerItem or false }
+					mine = r.containsOwnerItem or false, auctionID = r.auctionID, link = r.itemLink,
+					left = r.timeLeft, bid = r.bidAmount, minBid = r.minBid }
+				if r.auctionID then listed[r.auctionID] = { id = id, buyout = r.buyoutAmount } end
 			end
 		end
 		table.sort(l.rows, function(x, y) return x.each < y.each end)
@@ -711,6 +755,8 @@ end
 
 function WCAHBuy(itemID, units, limit) T.Buy(itemID, units or 1, limit) end
 function WCAHBuyEach(ids) T.BuyEach(ids) end
+function WCAHPrice(itemID, units, limit) if itemID then T.Buy(itemID, units or 1, limit, nil, true) end end
+function WCAHBuyListing(auctionID, buyout, itemID) if auctionID then T.BuyListing(auctionID, buyout, itemID) end end
 -- the last post's steps, one line each, from the record (`who`: nil, the character logged in)
 function T.PostTrace(who)
 	local list, n = trades(who), nil
@@ -784,6 +830,7 @@ f:SetScript("OnEvent", function(_, event, a, b)
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- the house's refusal answers whichever press is waiting, an outstanding post first
 		if not answered and buy then
+			refusal = { auctionID = buy.auctionID, id = buy.id, err = a, at = time() }
 			endBuy(false, ("The auction house refused %s x%d (its error %s)."):format(name(buy.id), buy.n, tostring(a)))
 		end
 	elseif event == "OWNED_AUCTIONS_UPDATED" then
