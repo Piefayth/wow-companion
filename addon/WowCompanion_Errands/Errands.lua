@@ -44,6 +44,8 @@
 --   bought = { item = id, count = n }         that many bought at the auction house since it was added
 --                                             (our AH_BOUGHT: done before the mail comes)
 --   bought = { items = { id, ... } }          one of each bought since it was added, or held (WCAHBuyEach's list)
+--   posted = { item = id, count = n }         that many posted at the auction house since it was added
+--                                             (our AUCTION_POSTED, from WCAHPost)
 --   visit = { npc = id, kind = "merchant"|"trainer"|"gossip"|"bank"|"any" }  window opened with that NPC
 --   reach = { zone = uiMapID } | { map, x, y, r = yards }  on that map or one inside it, or within r of a point
 --   quest = { id = n, state = "accepted"|"complete"|"turnedin" }
@@ -159,6 +161,7 @@ local function holds(kind, c)
 		if c.items then return E.BoughtOf(c) == #c.items end
 		return (c.got or 0) >= c.count
 	end
+	if kind == "posted" then return (c.got or 0) >= c.count end
 	if kind == "visit" then return c.seen == true end
 	if kind == "reach" then
 		if c.seen then return true end
@@ -191,12 +194,12 @@ local function allHold(done)
 end
 
 -- validating a `done` -----------------------------------------------------------
-local KINDS = { have = true, bought = true, visit = true, reach = true, quest = true, level = true, skill = true, known = true, scanned = true, currency = true }
+local KINDS = { have = true, bought = true, posted = true, visit = true, reach = true, quest = true, level = true, skill = true, known = true, scanned = true, currency = true }
 local VISITS = { merchant = true, trainer = true, gossip = true, bank = true, any = true }
 local function num(v) return type(v) == "number" and v == v end
 local function checkDone(done)
 	if type(done) ~= "table" or next(done) == nil then
-		return "no done condition: say what the game will report when it is finished (have, bought, visit, reach, quest, level, skill, known, scanned, currency)"
+		return "no done condition: say what the game will report when it is finished (have, bought, posted, visit, reach, quest, level, skill, known, scanned, currency)"
 	end
 	for kind, c in pairs(done) do
 		if not KINDS[kind] then return "unknown done kind " .. tostring(kind) end
@@ -219,6 +222,10 @@ local function checkDone(done)
 		elseif kind == "bought" then
 			if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return "bought needs { item = id, count = n } or { items = { id, ... } }" end
 			if not C_Item.GetItemInfoInstant(c.item) then return "bought: no item " .. c.item end
+			c.got = 0
+		elseif kind == "posted" then
+			if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return "posted needs { item = id, count = n }" end
+			if not C_Item.GetItemInfoInstant(c.item) then return "posted: no item " .. c.item end
 			c.got = 0
 		elseif kind == "visit" then
 			if type(c) ~= "table" or not num(c.npc) then return "visit needs { npc = id, kind = ... }" end
@@ -535,7 +542,7 @@ function E.Add(e)
 	if line then e.place = { nearest = "trainer", line = line } end
 	local list = e.everyone and account().items or store().items
 	local item = { id = nextId(), added = time(), text = e.text, note = e.note, place = e.place,
-		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item), done = e.done,
+		item = e.item or (e.done.have and e.done.have.item) or (e.done.bought and e.done.bought.item) or (e.done.posted and e.done.posted.item), done = e.done,
 		press = e.press, plan = e.plan, step = e.step, after = e.after, needs = e.needs, due = e.due,
 		everyone = e.everyone and true or nil }
 	list[#list + 1] = item
@@ -733,6 +740,25 @@ function Bought:Enable()
 				local take = math.min(n, b.count - (b.got or 0))
 				if take > 0 then b.got = (b.got or 0) + take; n = n - take end
 			end
+		end
+		sweep()
+		E.Show()
+	end)
+	-- units posted by WCAHPost, counted toward the pressed errand first, then the rest
+	self:On("AUCTION_POSTED", function(_, id, _, n)
+		if not WowCompanionErrandsDB or not n then return end
+		local list = {}
+		for _, e in ipairs(E.List()) do
+			local c = e.done.posted
+			if c and c.item == id then
+				if e.id == E.pressing then table.insert(list, 1, e) else list[#list + 1] = e end
+			end
+		end
+		for _, e in ipairs(list) do
+			if n <= 0 then break end
+			local c = e.done.posted
+			local take = math.min(n, c.count - (c.got or 0))
+			if take > 0 then c.got = (c.got or 0) + take; n = n - take end
 		end
 		sweep()
 		E.Show()

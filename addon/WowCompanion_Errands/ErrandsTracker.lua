@@ -72,6 +72,10 @@ local function objectiveLine(e)
 		local name = C_Item.GetItemNameByID(d.have.item) or "item"
 		return ("%d/%d %s"):format(math.min(C_Item.GetItemCount(d.have.item) or 0, d.have.count), d.have.count, name)
 	end
+	if d.posted then
+		local name = C_Item.GetItemNameByID(d.posted.item) or "item"
+		return ("Posted %d/%d %s"):format(math.min(d.posted.got or 0, d.posted.count), d.posted.count, name)
+	end
 	if d.bought and d.bought.items then
 		local n, nx = E.BoughtOf(d.bought)
 		return ("Bought %d/%d%s"):format(n, #d.bought.items, nx and (", next " .. (C_Item.GetItemNameByID(nx) or "item")) or "")

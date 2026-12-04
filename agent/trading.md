@@ -126,7 +126,7 @@ another, whatever its gold.
     the returned posts, each recorded.
 - **Several presses are an errands plan** (one press per answer): each buy an errand
   with `press={label=, macro='/run WCAHBuy(...)'}` and `done={bought={item=,count=}}`,
-  the collect and each post after it (`needs=`), routed.
+  the collect (`done={have=...}`) and each post (`done={posted=...}`) after it (`needs=`), routed.
 
 ## Measured on Forever (2026-11-29)
 

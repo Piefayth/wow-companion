@@ -69,6 +69,10 @@ macro='/run WCAHBuy(4234, 20)'}`; a `WCAHBuyEach` list step:
 last item alone); carrying a list out of the mail: `done={have={items={id,...}}}` (each in
 the bags) with `press={label='Take mail', macro='/run WCMailTake(<errand id>)'}`
 (MailTake.lua: at an open mailbox, one of each not carried, nothing else).
+A post step: `done={posted={item=id,count=n}}` (done when that many are posted through
+`WCAHPost`), `press={label='Post 300 Tangy', macro='/run WCAHPost(5504, 300, 97, 2)'}`; a
+collect before it: `done={have={item=id,count=n}}` with `/run WCMailCollect()`, split
+in rounds when the bags hold fewer than the mail (a collect, then its post, then the next).
 Pins go through `WC.Use('pins').set(layer, points)`.
 
 **Stops that may be done in any order are never ordered by you**: add them as one plan, then `WC.Errands.Route(plan)` (Route.lua) orders it by
