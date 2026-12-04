@@ -2823,13 +2823,14 @@ function UI.mapStops(ent)
 	return out
 end
 -- the fog over the map's unwalked cells, at the framing shown (drawn again when its scale changed)
--- The fog is laid at one scale over the cells in view and half a view round them, and while the
--- camera eases within UI.FOG_SPAN of that scale and the view stays inside what was laid it is only
--- scaled (UI.fog:SetScale), never laid again (each frame of a zoom laid it anew, 2026-12-04); force:
--- laid again (the ground walked changed, or another map)
+-- The fog is laid at one scale over the cells in view and a third of a view round them (half a
+-- view made the Map's push 8 ms), and while its
+-- map's ground walked is as laid (C.ClearStamp), the camera within UI.FOG_SPAN of that scale and the
+-- view inside what was laid, it is only scaled (UI.fog:SetScale), never laid again (each frame of a
+-- zoom, and each step on the Map, laid it anew, 2026-12-04)
 UI.FOG_SPAN = 1.4
 UI.fogLaid = {}
-function UI.drawFog(force)
+function UI.drawFog()
 	local f, map = UI.shownOn, UI.fogMap
 	local n = 0
 	local m = map and C.Map(map)
@@ -2842,16 +2843,17 @@ function UI.drawFog(force)
 		local r0, r1 = math.max(0, math.floor(vy / ch)), math.min(m.rows - 1, math.floor((vy + vh) / ch))
 		local L = UI.fogLaid
 		local kb = f.CW / m.w
-		if not force and L.map == map and L.kb and kb / L.kb < UI.FOG_SPAN and L.kb / kb < UI.FOG_SPAN
+		local stamp = C.ClearStamp(map)
+		if L.map == map and L.stamp == stamp and L.kb and kb / L.kb < UI.FOG_SPAN and L.kb / kb < UI.FOG_SPAN
 			and c0 >= L.c0 and c1 <= L.c1 and r0 >= L.r0 and r1 <= L.r1 then
 			UI.fog:SetScale(kb / L.kb)
 			return
 		end
 		UI.fog:SetScale(1)
-		local mc, mr = math.ceil(vw / cw / 2), math.ceil(vh / ch / 2)
+		local mc, mr = math.ceil(vw / cw / 3), math.ceil(vh / ch / 3)
 		c0, c1 = math.max(0, c0 - mc), math.min(m.cols - 1, c1 + mc)
 		r0, r1 = math.max(0, r0 - mr), math.min(m.rows - 1, r1 + mr)
-		L.map, L.kb, L.c0, L.c1, L.r0, L.r1 = map, kb, c0, c1, r0, r1
+		L.map, L.stamp, L.kb, L.c0, L.c1, L.r0, L.r1 = map, stamp, kb, c0, c1, r0, r1
 		local clear = C.Clear(map)
 		for row = r0, r1 do
 			G.Fog(m, clear, row, c0, c1, function(half, a, b, kind, right)
@@ -2862,19 +2864,25 @@ function UI.drawFog(force)
 					fogs[n] = t
 				end
 				t:Show()
-				if kind == "solid" then
-					t:SetColorTexture(1, 1, 1, 1)
-					t:SetTexCoord(0, 1, 0, 1)
-				else
-					t:SetTexture(FOG_ART .. FOG_FILE[kind] .. "-" .. FOG_VERSION, "CLAMP", "CLAMP", "LINEAR")
-					local t0 = half == 1 and 1 or 0
-					if kind == "edgeY" then t:SetTexCoord(t0, 0, 1 - t0, 0, t0, 1, 1 - t0, 1)
+				-- its art, corners and colour set only when they differ from what it holds (the fog is
+				-- laid again as the camera moves on: most pieces keep their look)
+				local look = kind .. (half == 1 and "1" or "0") .. (right and "r" or "l")
+				if t.look ~= look then
+					t.look = look
+					if kind == "solid" then
+						t:SetColorTexture(1, 1, 1, 1)
+						t:SetTexCoord(0, 1, 0, 1)
 					else
-						local l = right and 1 or 0
-						t:SetTexCoord(l, 1 - l, t0, 1 - t0)
+						t:SetTexture(FOG_ART .. FOG_FILE[kind] .. "-" .. FOG_VERSION, "CLAMP", "CLAMP", "LINEAR")
+						local t0 = half == 1 and 1 or 0
+						if kind == "edgeY" then t:SetTexCoord(t0, 0, 1 - t0, 0, t0, 1, 1 - t0, 1)
+						else
+							local l = right and 1 or 0
+							t:SetTexCoord(l, 1 - l, t0, 1 - t0)
+						end
 					end
+					t:SetVertexColor(unpack(C.MapArt.LOOK.fog))
 				end
-				t:SetVertexColor(unpack(C.MapArt.LOOK.fog))
 				local top = row * ch + half * ch / 2
 				t:ClearAllPoints()
 				t:SetPoint("TOPLEFT", UI.fog, "TOPLEFT", a * cw / 2, -top)
@@ -2886,8 +2894,8 @@ function UI.drawFog(force)
 	if n == 0 then UI.fogLaid.map = nil end
 end
 -- the Map drawn: the chosen thing (or ground) framed with the player, every thing of the set a pin,
--- the chosen lit, the fog (not when keepFog: a place of a thing changed, the ground did not), the band
-function UI.drawMapPlace(ent, keepFog)
+-- the chosen lit, the fog, the band
+function UI.drawMapPlace(ent)
 	local map = ent.place.map
 	C.Walk(map)
 	local stops = UI.mapStops(ent)
@@ -2912,7 +2920,7 @@ function UI.drawMapPlace(ent, keepFog)
 	-- the player's own zoom and pan (the wheel, a drag) over the framing
 	UI.mapZoom, UI.mapPan = ent.zoom or 1, ent.pan
 	drawMap(sub)
-	if not keepFog then UI.drawFog(true) end
+	UI.drawFog()
 	local lines
 	if ground then
 		local _, px, py = player()
@@ -3395,7 +3403,7 @@ function UI.patch(keys)
 		for _, it in ipairs(UI.mapSet or {}) do
 			if it.e and keys[keyOf(it.e)] then
 				it.placed = placeOf(it.e, place.map)
-				UI.drawMapPlace(ent, true)
+				UI.drawMapPlace(ent)
 				break
 			end
 		end

@@ -24,6 +24,7 @@ local stacked = {}  -- uiMapID -> { [cell] = { total, unseen = { patch, ... }, w
 local lifted = {}   -- uiMapID -> { { x, y, z, ze, reach, time }, ... }: the path's points with a
                     -- height, walked with every plate on (G.Every)
 local clear = {}    -- uiMapID -> the cells under no fog: walked, or off
+local stamps = {}   -- uiMapID -> a count grown at each change of its clear cells (C.ClearStamp)
 local points = {}   -- uiMapID -> { [cell] = { x, y } }: the first walked point in each cell (a reach's seeds)
 local listeners = {}
 
@@ -113,6 +114,7 @@ local function see(map, x, y, plates, time, z, ze)
 		if full[cell] or none[cell] then return end
 		if missing == 0 then
 			full[cell], shut[cell], part[cell], changed = time or true, true, nil, true
+			stamps[map] = (stamps[map] or 0) + 1
 		else
 			local was = part[cell]
 			part[cell] = was and G.Both(was, missing) or missing
@@ -294,6 +296,7 @@ local function finish(job)
 		if high[cell] then st[cell] = { total = #patches, unseen = { unpack(patches) } } end
 	end
 	off[job.map], swim[job.map], levels[job.map], clear[job.map], stacked[job.map] = none, wet, high, shut, st
+	stamps[job.map] = (stamps[job.map] or 0) + 1
 	away[job.map] = other
 	for _, p in ipairs(lifted[job.map] or {}) do lift(job.map, p) end
 	reads[job.map] = job.partial and "partial" or "read"
@@ -377,6 +380,8 @@ function C.Level(map, cell)
 end
 -- map's cells under no fog (walked, or off), { [cell] = true }
 function C.Clear(map) return clear[map] or {} end
+-- a count that grows whenever map's clear cells change (the Compendium's fog is laid again then)
+function C.ClearStamp(map) return stamps[map] or 0 end
 -- map's cells walked (seen whole), { [cell] = time (the server's, first) }, and its cells
 -- visited and never walked, { [cell] = missing } (G.Visit), neither holding an off cell
 function C.Whole(map) return whole[map] or {} end
