@@ -16,6 +16,23 @@ function WC.Companion.AddTab(name, fill)
 	if addTab then return addTab(name, fill) end
 	added[#added + 1] = { name = name, fill = fill }
 end
+-- The window's tabs by name, and links between them (the window design, section 1: a tool's row
+-- naming a thing opens the thing's Compendium page with the tool beneath it). A tab that shows pages
+-- registers what it opens: WC.Companion.Opens(kind, fn(arg, from)); WC.Companion.Open(kind, arg,
+-- from) asks it (nil when nothing opens that kind: the addon is not loaded); WC.Companion.CanOpen(kind).
+-- from = { key, tab, trail = { crumbs }, back = fn }: the place the link came from, back puts it again.
+-- WC.Companion.ShowTab(name) chooses a tab by its name (out of a fight: tabs change only then).
+local openers = {}
+function WC.Companion.Opens(kind, fn) openers[kind] = fn end
+function WC.Companion.CanOpen(kind) return openers[kind] ~= nil end
+function WC.Companion.Open(kind, arg, from)
+	local fn = openers[kind]
+	if fn then return fn(arg, from) end
+end
+local showTab -- set once the window is built
+function WC.Companion.ShowTab(name)
+	if showTab and not InCombatLockdown() then return showTab(name) end
+end
 -- Status, the settings page's last section: what is running and the problems, as facts
 -- read fresh while the page is shown (SettingsPage.lua), a short colour-blind-safe word
 -- for good or bad and grey detail (WC.Style.GOOD...)
@@ -549,6 +566,14 @@ local function buildTabs(frame, messages)
 		frame.placeLip()
 	end
 	frame.pages = pages
+	showTab = function(name)
+		for i, n in ipairs(names) do
+			if n == name then
+				frame.SelectTab(i)
+				return true
+			end
+		end
+	end
 	frame.SelectTab(1)
 end
 

@@ -332,6 +332,11 @@ function P.home() return { id = "home", kind = "home" } end
 function P.list(set, arg, name) return { id = "list:" .. set .. ":" .. tostring(arg or ""), kind = "list", set = set, arg = arg, name = name } end
 function P.thing(key) return { id = "thing:" .. key, kind = "thing", key = key } end
 function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from = from } end
+-- a tool's place beneath a page it linked to (the window design, section 1: "Links between tabs"):
+-- from = { key, tab (the tool's tab), trail (its crumbs: { "Auction", "Selling" }), back (puts the
+-- tool's tab back as it was) }. Never drawn: the stack's top is never it; popping to it hands the
+-- player back to the tool's tab and leaves the Compendium at Home.
+function P.tool(from) return { id = "tool:" .. from.key, kind = "tool", from = from } end
 local nav = C.Nav.New(P.home())
 C.BookNav = nav -- the window test walks the stack
 
@@ -1771,6 +1776,7 @@ end
 -- a place's name, for the trail and the back prompt
 function M.name(place)
 	if place.kind == "home" then return "Compendium" end
+	if place.kind == "tool" then return place.from.trail[#place.from.trail] end
 	if place.kind == "thing" then return M.thingName(place.key) end
 	if place.kind == "map" then return "Map" end
 	return place.name or "List"
@@ -2598,8 +2604,17 @@ end
 
 -- the trail's crumbs as the stack says, folded when they do not fit (Nav.Fold)
 local function drawTrail()
-	local names = {}
-	for i = 1, nav:Depth() do names[i] = M.name(nav:Entry(i).place) end
+	local names, at = {}, {}
+	local first = 1
+	for i = 1, nav:Depth() do if nav:Entry(i).place.kind == "tool" then first = i end end
+	for i = first, nav:Depth() do
+		local place = nav:Entry(i).place
+		if place.kind == "tool" then
+			for _, t in ipairs(place.from.trail) do names[#names + 1], at[#names + 1] = t, i end
+		else
+			names[#names + 1], at[#names + 1] = M.name(place), i
+		end
+	end
 	local room = UI.trail:GetWidth() - 40
 	local measure = UI.measure
 	local crumbs = C.Nav.Fold(names, function(texts)
@@ -2629,7 +2644,7 @@ local function drawTrail()
 			b.text:SetFontObject(last and "GameFontNormal" or "GameFontHighlightSmall")
 			b.text:SetText(last and c.text:upper() or c.text)
 			b.text:SetTextColor(unpack(last and S.HEAD or { 0.62, 0.6, 0.56 }))
-			b.at = (not last) and c.at or nil
+			b.at = (not last) and c.at and at[c.at] or nil
 			b:SetSize(math.max(8, b.text:GetStringWidth()), TRAIL_H)
 			b:ClearAllPoints()
 			b:SetPoint("LEFT", UI.trail, "LEFT", x, 0)
@@ -2999,10 +3014,20 @@ function UI.push(place)
 	UI.slide(nav:Depth() > depth and 1 or -1)
 	draw()
 end
+-- the top come down to a tool's place: the Compendium back at Home, the player back at the tool
+local function handBack()
+	local top = nav:Top().place
+	if top.kind ~= "tool" then return false end
+	nav:Reset()
+	draw()
+	top.from.back()
+	return true
+end
 function UI.pop()
 	if nav:Depth() <= 1 then return end
 	FX.done(true)
 	local ent = nav:Pop()
+	if handBack() then return end
 	ent.reorder = true
 	UI.restoreScroll = ent.scroll
 	UI.slide(-1)
@@ -3012,6 +3037,7 @@ function UI.popTo(i)
 	if i >= nav:Depth() then return end
 	FX.done(true)
 	local ent = nav:PopTo(i)
+	if handBack() then return end
 	ent.reorder = true
 	UI.restoreScroll = ent.scroll
 	UI.slide(-1)
@@ -3611,6 +3637,18 @@ C.BookModes[#C.BookModes + 1] = { set = "find" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
 C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
 C.BookModes[#C.BookModes + 1] = { home = true }
+-- a tool's link to a thing's page (WC.Companion.Open("thing", key, from)): the Compendium's tab,
+-- the stack Home, the tool's place, the thing; circle on the thing names the tool's place and goes
+-- back to the tool's tab
+function C.OpenFrom(from, key)
+	nav:Reset()
+	nav:Push(P.tool(from))
+	nav:Push(P.thing(key))
+	UI.restoreScroll = 0
+	if WC.Companion.ShowTab then WC.Companion.ShowTab("Compendium") end
+	draw()
+end
+if WC.Companion.Opens then WC.Companion.Opens("thing", function(key, from) C.OpenFrom(from, key) end) end
 C.BookFind = FX
 C.BookUI = UI
 C.BookM = M

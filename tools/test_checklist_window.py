@@ -1241,6 +1241,30 @@ end
 if doors == 0 and WEST then problem("no section long enough for an All door was drawn") end
 if WEST and not MAPSTEPS then problem("the Map never stepped from one thing to another") end
 if WEST and not GROUNDED then problem("the Map never went to unwalked ground") end
+-- a tool's link to a thing (the window design, section 1): the trail the tool's crumbs then the
+-- thing, circle naming the tool's place and handing the player back to it, the Compendium at Home
+if WEST then
+	local backed = 0
+	local from = { key = "test:selling", tab = "Auction", trail = { "Auction", "Selling" }, back = function() backed = backed + 1 end }
+	C.OpenFrom(from, "npc:8")
+	frames(1)
+	local got = {}
+	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = b.text.text end end
+	local said = table.concat(got, " > ")
+	if said ~= "Auction > Selling > " .. M.name(nav:Top().place):upper() then problem("a tool's link: the trail says %s", said) end
+	local back
+	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD2" then back = p[2] end end
+	if back ~= "Selling" then problem("a tool's link: circle says %s, not the tool's place", tostring(back)) end
+	page.pad.circle()
+	frames(1)
+	if backed ~= 1 or nav:Depth() ~= 1 then problem("a tool's link: circle handed back %d times, the stack %d deep", backed, nav:Depth()) end
+	-- a crumb of the tool's hands back too
+	C.OpenFrom(from, "npc:8")
+	frames(1)
+	for _, b in ipairs(UI.crumbs) do if b.shown and b.text.text == "Auction" then b.scripts.OnClick(b) break end end
+	frames(1)
+	if backed ~= 2 or nav:Depth() ~= 1 then problem("a tool's link: its crumb handed back %d times in all, the stack %d deep", backed, nav:Depth()) end
+end
 page.shown = false
 WINDOW = nil
 return problems, views
