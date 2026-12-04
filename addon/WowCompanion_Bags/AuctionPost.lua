@@ -3,7 +3,8 @@
 -- An item posts when the bags' verdict is auction (WC.BagsEval.Verdict: never
 -- junk, keep, an upgrade, or held for a quest in the log) and it passes
 -- WC.BagsEval.Worth; at the house, one whose deposit it will not name stays.
--- WCAuctionPost(key) posts one kind (nil: the plan's first worth posting), one
+-- WCAuctionPost(key) posts one kind (nil: the plan's first worth posting) at the asking price
+-- Selling set for it (WC.AuctionAsking), else the scanned price, one
 -- a press: PostItem/PostCommodity need a hardware press, so its callers are a
 -- /run macro the player presses and the Auction tab's secure Post button (the
 -- item the player is looking at, advised or not). Only what the house cannot
@@ -23,6 +24,15 @@ local E = WC.BagsEval
 local open = false
 local failed = {} -- kind -> true: refused this visit, passed over
 local posted = {} -- kind -> true: posted this visit (only a non-commodity holds a copy back)
+-- this visit's posts as they ended, newest last: { link, q, each, ok } (Selling's POSTED THIS VISIT);
+-- the asking price each kind was set to on Selling (left and right along the ladder), kind -> each
+local visit, asking = {}, {}
+function WC.AuctionVisit() return visit end
+function WC.AuctionAsking(key, each)
+	if each then asking[key] = each end
+	return asking[key]
+end
+local sent = {} -- the post outstanding: { link, q, each }
 
 local M = WC.Module("AuctionPost")
 M:On("AUCTION_POST_ENDED", function(link, ok)
@@ -30,6 +40,7 @@ M:On("AUCTION_POST_ENDED", function(link, ok)
 	local key = price and price.kind(link)
 	if not key then return end
 	if ok then posted[key] = true else failed[key] = true end
+	visit[#visit + 1] = { link = link, q = sent.q, each = sent.each, ok = ok and true or false }
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
@@ -44,6 +55,7 @@ events:SetScript("OnEvent", function(_, event)
 	E.house = open and WC.House.Here() or nil
 	wipe(failed)
 	wipe(posted)
+	if open then wipe(visit) wipe(asking) end
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
@@ -159,7 +171,9 @@ function WCAuctionPost(key)
 	end
 	if not e then return WC.Say(key == nil and "Nothing left worth posting." or "That item is no longer in your bags.") end
 	if e.blocked then return WC.Say(("%s: %s."):format(e.link, e.blocked)) end
-	WCAHPost(e.link, e.q, e.p, e.length)
+	local each = asking[e.key] or e.p
+	sent = { link = e.link, q = e.q, each = each }
+	WCAHPost(e.link, e.q, each, e.length)
 end
 
 -- the player's terms, on the settings page

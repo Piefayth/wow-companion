@@ -322,7 +322,9 @@ extras a player may use, never required (the player, 2026-11-11).
   - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
     `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
     `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
-    `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window),
+    `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window: the Counter, then Selling, a conveyor where cross
+    posts (a secure button, WindowKeys' `pad.crossButton`) and left and right move the asking price along the sellers up now,
+    `python -I tools/test_auction_tab.py`),
     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel

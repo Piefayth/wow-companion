@@ -1,21 +1,28 @@
--- The Auction tab in the Companion window (with the Agent loaded): what is
--- worth posting now, read again whenever the bags, the house or the player's
--- terms change (WC.AuctionPlan, AuctionPost.lua), and what is not and why. A
--- list page (WC.Style.ListPage): the advised posts, then what is left out though
--- its price passes (Include advises it), then what the price turns down, down
--- the left; the chosen item's numbers beside them. The pad (WindowKeys.lua):
--- Square posts the chosen item, advised or not, unless the house cannot take it
--- (a secure button: posting needs the player's press); Triangle's menu has
--- Leave out / Include (the player's mark, WC.BagsEval.Mark) and Refresh (prices
--- change with a scan, which sends no event we hear). The terms are the settings
--- page's Auction rows.
+-- The Auction tab in the Companion window (with the Agent loaded): a counter, then a conveyor (the
+-- window design, section 3, player/research/window-information-design-2026-12-04.md). Its front is
+-- the Counter: a door for each job at the house in the order a visit goes, each with the count that
+-- says whether it needs opening (Selling today; the house's other jobs join it), then what happened
+-- since the player was last at the house, as lines. Selling is the conveyor of WC.AuctionPlan
+-- (AuctionPost.lua): TO POST (what is advised), HELD BACK (what the player's terms or the facts hold
+-- back, each with its reason), POSTED THIS VISIT; beside the rows the reason for the price: the item's
+-- reads as a chart (Core's WC.Chart) with the asking price drawn through it, the ladder of what is up
+-- now (Market's newest read of the house) with the asking price standing in it, how many units are
+-- ahead of it and how long they take to leave at the item's own rate, the deposit and what the post
+-- pays. The pad (WindowKeys.lua): cross posts the row (a secure button, posting needs the player's
+-- press; the cursor stays, so the next row is under the thumb), left and right move the asking price
+-- along the ladder (just under the next seller up or down, past its ends the item's usual band),
+-- square holds a row back or puts it back (the player's mark, WC.BagsEval.Mark), triangle the menu
+-- (its page in the Compendium, the length, Refresh), circle back to the Counter.
 if not (WC.Companion and WC.Companion.AddTab) then return end
 
 local S = WC.Style
 local M = WC.Module("AuctionTab")
 local LIST, HEAD = 250, 30
+local USUAL_DAYS = 14
 local money = WC.AuctionMoney
 local page, list, content, detail, rows
+local at = "counter" -- the place shown: "counter" or "selling"
+local from -- a link's place under Selling (the Compendium's page that opened it), circle back to it
 local plan, chosen, chosenRow, chosenEntry = {}, nil, nil, nil
 local POST = "WCAuctionPostButton"
 local postButton = CreateFrame("Button", POST, UIParent, "SecureActionButtonTemplate")
@@ -25,114 +32,313 @@ postButton:RegisterForClicks("AnyDown")
 
 local draw
 function WCAuctionTabChosen() return chosenEntry and chosenEntry.key end
-local function choose(key) if chosen ~= key then chosen = key draw() end end
-local function pick(e) choose(e.key) end
 
--- the whole post if it sells: what it brings after the cut (the deposit comes
--- back), and over vendoring it
-local function nets(e) return e.q * e.p * (1 - WC.BagsEval.Cut()) end
-local function gain(e) return nets(e) - e.q * e.v end
+-- an item's facts at the player's faction's house: the ladder of what is up in the newest read
+-- ({ { each, count } } cheapest first), the usual band (the middle half of its cheapest prices over
+-- USUAL_DAYS: the reads' 25th to 75th), units leaving a day, the reads for the chart
+local function facts(id)
+	local Mk = WC.Market
+	local house = Mk.Home()
+	local f = { ladder = {}, reads = {} }
+	local latest = Mk.Latest(house)
+	if latest then
+		f.read = latest.taken
+		local by = {}
+		for count, buyout in (latest.items[id] or ""):gmatch(Mk.LISTING) do
+			count, buyout = tonumber(count), tonumber(buyout)
+			if count and buyout and count > 0 and buyout > 0 then
+				local each = math.floor(buyout / count)
+				by[each] = (by[each] or 0) + count
+			end
+		end
+		for each, count in pairs(by) do f.ladder[#f.ladder + 1] = { each = each, count = count } end
+		table.sort(f.ladder, function(a, b) return a.each < b.each end)
+	end
+	local lows, since = {}, (f.read or time()) - USUAL_DAYS * 86400
+	for _, r in ipairs(Mk.Series(house, id)) do
+		f.reads[#f.reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone }
+		if r.taken >= since and r.low > 0 then lows[#lows + 1] = r.low end
+	end
+	table.sort(lows)
+	if #lows > 0 then
+		f.usualLo, f.usualHi = lows[math.floor((#lows - 1) * 0.25) + 1], lows[math.floor((#lows - 1) * 0.75) + 1]
+	end
+	local ev = Mk.Evidence(house, id)
+	f.perDay = ev and ev.perDay
+	return f
+end
+
+-- the asking prices left and right step through: just under each seller's price on the ladder,
+-- and the usual band's ends past the ladder's; ascending, each once
+local function steps(f)
+	local out, seen = {}, {}
+	local function add(v)
+		v = math.max(1, math.floor(v))
+		if not seen[v] then seen[v] = true out[#out + 1] = v end
+	end
+	if f.usualLo then add(f.usualLo) end
+	for _, l in ipairs(f.ladder) do add(l.each - 1) end
+	if f.usualHi then add(f.usualHi) end
+	table.sort(out)
+	return out
+end
+-- the next asking price from each in direction dir (1 up, -1 down), each itself at the ends
+local function stepFrom(f, each, dir)
+	local s = steps(f)
+	if dir > 0 then
+		for _, v in ipairs(s) do if v > each then return v end end
+	else
+		for i = #s, 1, -1 do if s[i] < each then return s[i] end end
+	end
+	return each
+end
+WC.AuctionSteps = { steps = steps, stepFrom = stepFrom } -- tools/test_auction_tab.py holds them
+
+-- the units listed under the asking price (ahead of it in the queue of sellers)
+local function ahead(f, each)
+	local n = 0
+	for _, l in ipairs(f.ladder) do if l.each < each then n = n + l.count end end
+	return n
+end
 
 local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
-	rows = S.List(content, pick)
-
-	S.DetailHead(detail)
-	S.DetailFacts(detail, 8, function(label, i)
-		label:SetPoint("TOPLEFT", detail.state, "BOTTOMLEFT", 0, -14 - (i - 1) * 21)
+	rows = S.List(content, function(e) if chosen ~= e.key then chosen = e.key draw() end end, function(e)
+		if e.door then
+			at = e.door
+			chosen = nil
+			draw()
+		end
 	end)
+	S.DetailHead(detail)
+	detail.chart = WC.Chart(detail)
+	detail.chart:SetPoint("TOPLEFT", detail.state, "BOTTOMLEFT", 0, -6)
+	detail.chart:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
+	detail.chart:SetHeight(110)
+	detail.lines = {}
+	for i = 1, 10 do
+		local fs = S.Font(detail, "GameFontHighlightSmall")
+		fs:SetJustifyH("LEFT")
+		fs:SetPoint("TOPLEFT", detail.chart, "BOTTOMLEFT", 2, -4 - (i - 1) * 15)
+		fs:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
+		fs:SetWordWrap(false)
+		detail.lines[i] = fs
+	end
+end
+
+local function say(lines)
+	for i, fs in ipairs(detail.lines) do
+		fs:SetText(lines[i] or "")
+		fs:SetShown(lines[i] ~= nil)
+	end
+end
+
+-- what happened since the player was last at the house: what sold, ran out and was cancelled in
+-- the trade record after the last close of the house (WowCompanionBagsDB.lastHouse)
+local function since()
+	local db = WowCompanionMarketDB
+	local first, last = UnitName("player")
+	local me = last and last ~= "" and (first .. " " .. last) or first
+	local list_ = db and db.trades and db.trades[me] or {}
+	local t0 = WowCompanionBagsDB and WowCompanionBagsDB.lastHouse or 0
+	local sold, soldFor, expired, cancelled = 0, 0, 0, 0
+	for _, t in ipairs(list_) do
+		if (t.at or 0) > t0 then
+			if t.ev == "sold" then sold, soldFor = sold + 1, soldFor + (t.total or 0)
+			elseif t.ev == "expired" then expired = expired + 1
+			elseif t.ev == "cancelled" then cancelled = cancelled + 1 end
+		end
+	end
+	return sold, soldFor, expired, cancelled, t0
+end
+
+local function drawCounter()
+	list.header:SetText("Auction")
+	local n, total = 0, 0
+	for _, e in ipairs(plan) do
+		if e.post then n, total = n + 1, total + e.q * (WC.AuctionAsking(e.key) or e.p) end
+	end
+	local doors = { { door = "selling", key = "door:selling", name = "Selling",
+		line = n > 0 and ("%d to post, about %s"):format(n, money(total)) or "nothing to post" } }
+	local found
+	for i, d in ipairs(doors) do
+		local b = rows:Row(i)
+		b.entry = d
+		b:SetLines(d.name, S.GREY .. d.line .. "|r")
+		b:SetChosen(chosen == d.key)
+		if chosen == d.key or (not chosen and i == 1) then found = b end
+	end
+	rows:Label(1, "At the house")
+	content:SetHeight(math.max(1, -rows:Lay(#doors, 0, 2)))
+	chosenRow, chosenEntry = found, nil
+	detail.chart:Hide()
+	detail:ShowHead(true)
+	local latest = WC.Market.Latest(WC.Market.Home())
+	detail.title:SetText(WC.Market.Open() and "You are at the house" or "Away from the house")
+	detail.state:SetText(S.GREY .. (latest and ("Prices read %s"):format(date("%b %d %H:%M", latest.taken) or "") or "No read of the house yet") .. "|r")
+	local sold, soldFor, expired, cancelled, t0 = since()
+	if t0 > 0 then
+		say({ "Since you were last here", ("Sold %d for %s    Ran out %d    Cancelled %d"):format(sold, money(soldFor), expired, cancelled),
+			S.GREY .. (date("%b %d %H:%M", t0) or "") .. "|r" })
+	else
+		say({ "Nothing recorded from an earlier visit yet." })
+	end
+end
+
+local function drawSelling()
+	list.header:SetText(from and ("%s  >  Selling"):format(from.trail[#from.trail]) or "Auction  >  Selling")
+	-- the runs: to post, held back, posted this visit; each a label, never a stop
+	local toPost, held = {}, {}
+	for _, e in ipairs(plan) do
+		if e.post then toPost[#toPost + 1] = e else held[#held + 1] = e end
+	end
+	local found
+	for _, e in ipairs(plan) do if e.key == chosen then found = e end end
+	found = found or toPost[1] or held[1]
+	chosen = found and found.key
+	chosenRow, chosenEntry = nil, found
+	local i = 0
+	local function row(e, line)
+		i = i + 1
+		local b = rows:Row(i)
+		b.entry = e
+		b:SetLines(e.name or e.link or "?", line)
+		b:SetChosen(e == found)
+		if e == found then chosenRow = b end
+	end
+	local first = i + 1
+	for _, e in ipairs(toPost) do
+		local each = WC.AuctionAsking(e.key) or e.p
+		row(e, S.WHITE .. (e.q > 1 and ("x%d  %s each"):format(e.q, money(each)) or money(each)) .. "|r")
+	end
+	if i >= first then rows:Label(first, "To post") end
+	first = i + 1
+	for _, e in ipairs(held) do row(e, S.GREY .. (e.why or "") .. "|r") end
+	if i >= first then rows:Label(first, "Held back") end
+	first = i + 1
+	for k = #WC.AuctionVisit(), 1, -1 do
+		local v = WC.AuctionVisit()[k]
+		row({ key = "posted:" .. k, link = v.link, name = v.link, posted = v },
+			(v.ok and S.GOOD .. "posted|r " or S.BAD .. "refused|r ") .. S.GREY .. ("x%d  %s"):format(v.q or 0, money(v.each or 0)) .. "|r")
+	end
+	if i >= first then rows:Label(first, "Posted this visit") end
+	content:SetHeight(math.max(1, -rows:Lay(i, 0, 2)))
+	local e = found
+	detail:ShowHead(e ~= nil)
+	if not e then
+		detail.chart:Hide()
+		detail.empty:SetText("Nothing left to post.")
+		say({})
+		return
+	end
+	detail.title:SetText(e.link)
+	if e.posted then
+		detail.chart:Hide()
+		detail.state:SetText(S.GREY .. "Posted this visit|r")
+		say({})
+		return
+	end
+	local f = facts(e.id)
+	local each = WC.AuctionAsking(e.key) or e.p
+	detail.state:SetText(e.blocked and (S.BAD .. "Can't post: " .. e.blocked .. "|r") or e.post and (S.GOOD .. "To post|r") or (S.GREY .. "Held back: " .. (e.why or "") .. "|r"))
+	detail.chart:Show()
+	detail.chart:Plot(f.reads, each, nil)
+	detail.chart:Range(USUAL_DAYS * 86400)
+	local lines = { "On the house now" }
+	local mine = false
+	for _, l in ipairs(f.ladder) do
+		if #lines >= 6 then break end
+		if not mine and each <= l.each then
+			mine = true
+			lines[#lines + 1] = ("|cffffd100> %s   x%d   yours|r"):format(money(each), e.q)
+		end
+		lines[#lines + 1] = ("   %s   x%d"):format(money(l.each), l.count)
+	end
+	if not mine and #lines < 7 then lines[#lines + 1] = ("|cffffd100> %s   x%d   yours|r"):format(money(each), e.q) end
+	local n = ahead(f, each)
+	if f.perDay and f.perDay > 0 then
+		local hours = n / f.perDay * 24
+		lines[#lines + 1] = ("%d ahead of you: about %s at %d a day"):format(n,
+			hours < 48 and ("%d hours"):format(math.floor(hours + 0.5)) or ("%d days"):format(math.floor(hours / 24 + 0.5)), math.floor(f.perDay + 0.5))
+	else
+		lines[#lines + 1] = ("%d ahead of you; how fast it leaves is not known"):format(n)
+	end
+	lines[#lines + 1] = ("Deposit %s    you get %s"):format(e.deposit and money(e.deposit) or "known at the house",
+		money(e.q * each * (1 - WC.BagsEval.Cut())))
+	say(lines)
 end
 
 draw = function()
 	if not (page and page:IsVisible()) then return end
 	local why
 	plan, why = WC.AuctionPlan()
-	local n, total = 0, 0
-	for _, e in ipairs(plan) do
-		if e.post then n, total = n + 1, total + e.q * e.p end
-	end
-	list.header:SetText(("Worth posting  %s%d|r  %s"):format(S.GREY, n, n > 0 and money(total) or ""))
-	local found
-	for _, e in ipairs(plan) do if e.key == chosen then found = e end end
-	found = found or plan[1]
-	chosen = found and found.key
-	chosenRow, chosenEntry = nil, found
-
-	-- the rows: the posts, then what is left out though its price passes, then what the price
-	-- turns down, each run after the first under its label
-	local RUNS = { { label = nil }, { label = "Left out, price passes" }, { label = "Price too low" } }
-	local function run(e) return e.post and 1 or e.worth and 2 or 3 end
-	local order = {}
-	for i, e in ipairs(plan) do order[i] = { e = e, i = i } end
-	table.sort(order, function(a, b)
-		if run(a.e) ~= run(b.e) then return run(a.e) < run(b.e) end
-		return a.i < b.i
-	end)
-	local last
-	for i, o in ipairs(order) do
-		local e = o.e
-		local b = rows:Row(i)
-		b.entry = e
-		local each = e.q > 1 and ("x%d, %s each"):format(e.q, money(e.p)) or money(e.p)
-		b:SetLines(e.name or e.link, e.post and (S.WHITE .. each .. "|r") or (S.GREY .. e.why .. "|r"))
-		b:SetChosen(e.key == chosen)
-		if e.key == chosen then chosenRow = b end
-		if run(e) ~= last then
-			last = run(e)
-			if RUNS[last].label then rows:Label(i, RUNS[last].label) end
-		end
-	end
-	local y = rows:Lay(#order, 0, 2)
-	content:SetHeight(math.max(1, -y))
-
-	detail:HideFacts()
-	local e = found
-	detail:ShowHead(e ~= nil)
-	if not e then
-		detail.empty:SetText(why or "Nothing in your bags has an auction price. Scan at the auction house (Auctionator's Full Scan) to price them.")
-		return
-	end
-	detail.title:SetText(e.link)
-	if e.post then
-		detail.state:SetText(S.GOOD .. "Worth posting|r")
-	elseif e.blocked then
-		detail.state:SetText(S.BAD .. "Can't post: " .. e.blocked .. "|r")
-	else
-		detail.state:SetText(S.GREY .. "Not advised: " .. e.why .. "|r")
-	end
-	local i = 0
-	local function add(label, value) i = i + 1 detail:Fact(i, label, value) end
-	add("Quantity", S.WHITE .. e.q .. "|r" .. (e.copies > 1 and not e.commodity and (S.GREY .. ("  one of %d copies"):format(e.copies) .. "|r") or ""))
-	add("Auction", money(e.p) .. (e.q > 1 and (S.GREY .. " each|r") or ""))
-	add("Vendor", e.v > 0 and (money(e.v) .. (e.q > 1 and (S.GREY .. " each|r") or "")) or (S.GREY .. "no vendor buys it|r"))
-	add("Deposit", e.deposit and (money(e.deposit) .. S.GREY .. "  back if it sells|r") or (S.GREY .. "known at the house|r"))
-	add("Length", S.WHITE .. WC.Trade.Lengths()[e.length] .. "|r" .. (e.lengthWhy and (S.GREY .. "  " .. e.lengthWhy .. "|r") or ""))
-	add("You get", money(nets(e)) .. S.GREY .. ("  after the %d%% cut|r"):format(WC.BagsEval.Cut() * 100 + 0.5))
-	local g = gain(e)
-	add("Over vendor", g >= 0 and (S.GOOD .. money(g) .. "|r") or (S.BAD .. "-" .. money(-g) .. "|r"))
+	for _, r in ipairs(rows.rows) do r.entry = nil end
+	if at == "counter" then return drawCounter() end
+	drawSelling()
+	if why then say({ why }) end
 end
 
--- Triangle: the chosen item's mark, and Refresh
+-- the asking price along the ladder (left and right on Selling)
+local function step(dir)
+	local e = chosenEntry
+	if at ~= "selling" or not e or e.posted then return end
+	WC.AuctionAsking(e.key, stepFrom(facts(e.id), WC.AuctionAsking(e.key) or e.p, dir))
+	draw()
+end
+
+-- where a link came from is told, and circle goes back to it
+local function back()
+	if at == "selling" and from then
+		local f = from
+		from, at = nil, "counter"
+		return f.back()
+	end
+	at, chosen = "counter", nil
+	draw()
+end
+
+-- the Compendium (an item's page's "in your bags") opens Selling on that item, itself beneath
+if WC.Companion.Opens then
+	WC.Companion.Opens("selling", function(id, came)
+		at, from = "selling", came
+		chosen = nil
+		for _, e in ipairs(WC.AuctionPlan()) do if e.id == id then chosen = e.key break end end
+		if WC.Companion.ShowTab then WC.Companion.ShowTab("Auction") end
+		draw()
+	end)
+end
+
+-- Triangle: its page in the Compendium, its mark, Refresh
 local function menu()
 	local out = {}
 	local e = chosenEntry
-	if e then
-		local mine = WowCompanionBagsDB and WowCompanionBagsDB.marks and WowCompanionBagsDB.marks[e.id]
-		if e.post or mine == "auction" then
-			out[#out + 1] = { "Leave out", function() WC.BagsEval.Mark(e.id, "keep") draw() end }
-		elseif e.worth then -- including changes the verdict only: an item the rule turns down stays
-			out[#out + 1] = { "Include", function() WC.BagsEval.Mark(e.id, "auction") draw() end }
-		end
+	if e and not e.posted and WC.Companion.CanOpen and WC.Companion.CanOpen("thing") then
+		out[#out + 1] = { "Its page", function()
+			WC.Companion.Open("thing", "item:" .. e.id, { key = "auction:selling", tab = "Auction", trail = { "Auction", "Selling" },
+				back = function() at = "selling" if WC.Companion.ShowTab then WC.Companion.ShowTab("Auction") end draw() end })
+		end }
 	end
 	out[#out + 1] = { "Refresh", function() draw() end }
 	return out
+end
+
+-- square: a row held back, or put back (the player's mark)
+local function hold()
+	local e = chosenEntry
+	if at ~= "selling" or not e or e.posted then return end
+	if e.post then WC.BagsEval.Mark(e.id, "keep") elseif e.worth then WC.BagsEval.Mark(e.id, "auction") end
+	draw()
 end
 
 function M:Enable()
 	for _, ev in ipairs({ "BAG_UPDATE_DELAYED", "OWNED_AUCTIONS_UPDATED", "QUEST_LOG_UPDATE" }) do
 		self:Event(ev, function() draw() end)
 	end
+	self:Event("AUCTION_HOUSE_CLOSED", function()
+		WowCompanionBagsDB.lastHouse = time()
+		draw()
+	end)
 	self:On("AUCTION_PLAN_CHANGED", function() draw() end)
 end
 
@@ -141,14 +347,32 @@ WC.Companion.AddTab("Auction", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
 		spot = detail,
-		squareButton = function() return chosenEntry and not chosenEntry.blocked and POST or nil end,
+		step = step,
+		crossButton = function()
+			local e = chosenEntry
+			return at == "selling" and e and not e.posted and not e.blocked and POST or nil
+		end,
+		square = hold,
 		squareLabel = function()
 			local e = chosenEntry
-			if not e or e.blocked then return nil end
-			return e.post and "Post" or "Post anyway"
+			if at ~= "selling" or not e or e.posted then return nil end
+			return e.post and "Hold back" or (e.worth and "Put back") or nil
 		end,
 		menu = menu,
 		first = function() return chosenRow end,
+		prompts = function()
+			if WC.Mouse() then return {} end
+			local out = {}
+			local e = chosenEntry
+			if at == "selling" then
+				if e and not e.posted and not e.blocked then out[#out + 1] = { "PAD1", e.post and "Post" or "Post anyway" } end
+				out[#out + 1] = { "PAD2", from and from.trail[#from.trail] or "Auction" }
+				if e and not e.posted then out[#out + 1] = { "PADDLEFT", "Price" } end
+			end
+			return out
+		end,
 	}
+	local function setCircle() p.pad.circle = at ~= "counter" and back or nil end
 	p:HookScript("OnShow", function() draw() end)
+	p:HookScript("OnUpdate", setCircle)
 end)

@@ -1753,7 +1753,7 @@ function M.itemSections(id)
 	local yoursRows = {}
 	local n = R.ItemCount(id)
 	if n and n > 0 then yoursRows[#yoursRows + 1] = { key = "yours:bags", name = ("%d in your bags"):format(n), right = "", atlas = "bags-icon",
-		go = WC.Companion.CanOpen and WC.Companion.CanOpen("selling") and { kind = "link", open = "selling", arg = id } or nil } end
+		go = WC.Companion.CanOpen and WC.Companion.CanOpen("selling") and { kind = "link", open = "selling", arg = id, name = "Selling" } or nil } end
 	local T = WC.Trade
 	local up = 0
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
@@ -2029,6 +2029,7 @@ function M.name(place)
 	if place.kind == "home" then return "Compendium" end
 	if place.kind == "tool" then return place.from.trail[#place.from.trail] end
 	if place.kind == "chart" then return "Prices" end
+	if place.kind == "link" then return place.name end
 	if place.kind == "thing" then return M.thingName(place.key) end
 	if place.kind == "map" then return "Map" end
 	return place.name or "List"
@@ -3392,6 +3393,12 @@ function UI.cross()
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	if not it then return end
 	if it.act then return it.act(rowOf(UI.sel)) end
+	-- a link to another tab (Auction's Selling on this item): that tab, this page beneath it
+	if it.go and it.go.kind == "link" then
+		local top = nav:Top().place
+		return WC.Companion.Open(it.go.open, it.go.arg, { key = "compendium:" .. top.id, tab = "Compendium", trail = { "Compendium", M.name(top) },
+			back = function() if WC.Companion.ShowTab then WC.Companion.ShowTab("Compendium") end draw() end })
+	end
 	if it.go then UI.push(it.go) end
 end
 

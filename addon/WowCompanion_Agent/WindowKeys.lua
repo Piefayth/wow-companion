@@ -8,6 +8,7 @@
 --   pad.square(), pad.squareLabel()
 --   pad.squareButton()             a secure button's name for square to click instead
 --                                  (a macro, which a protected call needs), or nil
+--   pad.crossButton()              the same for cross (Auction's Selling posts with it)
 --   pad.spot                       the page's details pane: square's action is also a
 --                                  button at its bottom left, in either mode (below)
 --   pad.first()                    the button the cursor goes to as the page comes up
@@ -245,7 +246,7 @@ end
 
 -- want: nil, or which of the page's keys to hold ("s" step, "v" scroll, "d" move, "q" square, "m" menu,
 -- "r" R3, "c" circle, "x" cross),
--- then "|" and the secure button square clicks, if the page names one
+-- then "|" and the secure button square clicks, then "|" and cross's, if the page names them
 local function bind(want)
 	if want == bound and (not want or ours()) then return end
 	bound = want
@@ -255,7 +256,7 @@ local function bind(want)
 	ClearOverrideBindings(keys)
 	WC.FocusArt.Sync()
 	if not want then return end
-	local flags, button = want:match("^([^|]*)|(.*)$")
+	local flags, button, crossButton = want:match("^([^|]*)|([^|]*)|?(.*)$")
 	want = flags
 	-- L1 is the game's emulated Ctrl, so its press may arrive under either name
 	set("PADLSHOULDER", "WCWindowTabPrev")
@@ -283,7 +284,11 @@ local function bind(want)
 	if want:find("m") then set("PAD4", "WCWindowTriangle") end
 	if want:find("r") then set("PADRSTICK", "WCWindowStick") end
 	if want:find("c") then set("PAD2", "WCWindowCircle") end
-	if want:find("x") then set("PAD1", "WCWindowCross") end
+	if crossButton ~= "" then
+		set("PAD1", crossButton)
+	elseif want:find("x") then
+		set("PAD1", "WCWindowCross")
+	end
 end
 
 keys:SetScript("OnUpdate", function(_, dt)
@@ -307,7 +312,8 @@ keys:SetScript("OnUpdate", function(_, dt)
 	hadFocus = focused
 	if not focused or (WC.ConvMenu and WC.ConvMenu.Open()) then return bind(nil) end
 	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.move and "d" or "") .. (pad and pad.square and "q" or "")
-		.. (pad and (pad.menu or pad.triangle) and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. (pad and pad.cross and "x" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or ""))
+		.. (pad and (pad.menu or pad.triangle) and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. (pad and pad.cross and "x" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or "")
+		.. "|" .. (pad and pad.crossButton and pad.crossButton() or ""))
 end)
 
 -- In a fight the window is the Chat tab alone: minus shows and hides it

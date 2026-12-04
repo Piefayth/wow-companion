@@ -50,10 +50,13 @@ terms in `WC.BagsEval.Rule()`, default 1.25, 2 silver and the game's shortest le
 `press` with `times` 0 (each press posts the plan's first advised item through
 `WCAHPost`;
 `WCAuctionPost(key)` one kind, advised or not). Each press reads the bags and prices
-now: no reload. **The Companion window's Auction tab** shows the same plan live
-(`WC.AuctionPlan()`: what is worth posting, what is not and why); Square there posts
-the item the player is looking at, and its menu has Leave out / Include and Refresh:
-point the player there instead of reading it for them.
+now: no reload. **The Companion window's Auction tab** opens on its Counter; its Selling is the same plan live
+(`WC.AuctionPlan()`: to post, held back with why, posted this visit), beside each item its price
+history, the sellers up now with the asking price standing among them, how many units are ahead of
+it and how long they take to leave. Cross there posts the row (the cursor stays, so the next is under
+the thumb), left and right move the asking price along the sellers (`WC.AuctionAsking(key)`, which
+`WCAuctionPost(key)` posts at), square holds a row back or puts it back: point the player there
+instead of reading it for them.
 
 **Prices in the Compendium** (the Companion window's Compendium tab): an item's page shows its
 price at the player's faction's house (the cheapest now and how many are up, its usual band: the
