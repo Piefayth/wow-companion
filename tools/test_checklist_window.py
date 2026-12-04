@@ -843,46 +843,64 @@ local function check(where)
 	local lk = C.BookList()
 	for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
 		for _, e in pairs(t) do
-			if e.maps[MAP] and C.BookHolds(e) and (lk ~= "todo" or #C.Book.Todo(e, nil, nil, nil) > 0) then seenHere = seenHere + 1 end
+			local todo = false
+			for _, t in ipairs(lk == "todo" and C.Book.Todo(e, nil, nil, nil) or {}) do
+				if C.BookTodoFilter() == "all" or t.key == C.BookTodoFilter() then todo = true end
+			end
+			if e.maps[MAP] and C.BookHolds(e) and (lk ~= "todo" or todo) then seenHere = seenHere + 1 end
 		end
 	end
 	local listed = 0
 	for _, f in ipairs(rs) do if f.entry.e and not f.entry.name:find("^  ") then listed = listed + 1 end end
-	-- (Find lists what its words match, or its picks: none of it by being here)
-	if seenHere > 0 and listed == 0 and lk ~= "find" then problem("%s: %d things seen here and none listed", where, seenHere) end
+	-- (Find lists what its words match, or its picks: none of it by being here; the Zones door its zones)
+	if seenHere > 0 and listed == 0 and lk ~= "find" and lk ~= "zones" then problem("%s: %d things seen here and none listed", where, seenHere) end
+	-- the Zones door: a row a zone, the player's first, each holding only what was seen there
+	if lk == "zones" then
+		for i, f in ipairs(rs) do
+			local z = f.entry
+			if not (z.zone or z.none) then problem("%s: row %s is no zone", where, z.key) end
+			if i > 1 and z.zone == MAP then problem("%s: the player's zone is row %d", where, i) end
+			for _, e in ipairs(z.list or {}) do
+				if z.zone and not e.maps[z.zone] then problem("%s: %s under %s, never seen there", where, tostring(e.npc or e.object), z.key) end
+			end
+		end
+		ZONEROWS = (ZONEROWS or 0) + #rs
+	end
 	-- a fresh look lights the first thing, never a heading
 	for _, f in ipairs(rs) do
 		if rawget(f, "chosen") and not f.entry.e and listed > 0 and not MOUSE then
 			problem("%s: the heading %s lit while things are listed", where, f.entry.key)
 		end
 	end
-	-- nothing here and other zones' headings: none lit, and the list says none is here (the
-	-- critique's sixth round: a heading lit for it showed another zone's map under "Objects in Orgrimmar")
-	local headings = 0
-	for _, f in ipairs(rs) do if f.entry.zone then headings = headings + 1 end end
-	if seenHere == 0 and headings > 0 then
+	-- nothing here: the details say so (no row stands for it: a group is never a row, the player,
+	-- 2026-12-04)
+	if seenHere == 0 and listed == 0 and lk ~= "find" and lk ~= "zones" then
 		NONEHERE = (NONEHERE or 0) + 1
-		for _, f in ipairs(rs) do
-			if rawget(f, "chosen") then problem("%s: nothing here, and the heading %s lit", where, f.entry.key) end
-		end
 		local said
 		for _, g in ipairs(FRAMES) do
 			if g.shown and type(g.text) == "string" and (g.text:find("seen in", 1, true) or g.text:find("Nothing to do in", 1, true)) and inBook(g) then said = true end
 		end
-		if not said then problem("%s: nothing here, and the list does not say so", where) end
+		if not said then problem("%s: nothing here, and the details do not say so", where) end
 	end
-	local last, headed, section
-	-- quest givers here are in sections by what there is to do (the critique's sixth round): to hand
-	-- in, to take, none to take now, quests not read
-	local function todo(r) return (r.ready and "handin") or (r.offered and "take") or (r.e.read and "nothing") or "notread" end
+	local last, run
+	-- quest givers here are in labelled runs by what there is to do (the critique's sixth round): to
+	-- hand in, to take, none to take now, quests not read; To do's everything by what to do; nearest
+	-- first inside each run, and the runs in their order
+	local GIVER = { handin = 1, take = 2, nothing = 3, notread = 4 }
+	local TODO = {}
+	for i, t in ipairs(C.Book.TODO) do TODO[t.key] = i end
+	local function runOf(r)
+		if lk == "giver" then return GIVER[(r.ready and "handin") or (r.offered and "take") or (r.e.read and "nothing") or "notread"] end
+		if lk == "todo" then return TODO[r.todo] end
+		return 0
+	end
+	local headed = lk == "zones" or C.BookLevel() > 0
 	for _, f in ipairs(rs) do
 		local r = f.entry
-		if r.zone then headed = true
-		elseif r.section then last, section = nil, r.section
-		else
-			if lk == "giver" and not headed and section ~= todo(r) then
-				problem("%s: giver %s under %s, its state %s", where, r.key, tostring(section), todo(r))
-			end
+		if r.e then
+			local k = runOf(r)
+			if run and k < run then problem("%s: %s in run %d after run %d", where, r.key, k, run) end
+			if k ~= run then last, run = nil, k end
 			if not saw[r.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, r.key) end
 			-- (Find's matches are ranked by their best field before their distance, and come from every zone)
 			if not headed and lk ~= "find" then
@@ -1050,6 +1068,54 @@ for _, pass in ipairs({ { false, 470, 398 }, { false, 270, 218 }, { false, 690, 
 		end
 	end
 end
+-- A press never changes which rows a list holds while its head stays the same (the player,
+-- 2026-12-04: a group is never a row that opens in place): every row of every list pressed (cross,
+-- then back out of what it opened); a press that changed the rows under the same head fails. And
+-- the Zones door's levels: cross on a zone makes the list its things under a head naming it, circle
+-- comes back to the zones with the cursor on the zone it left.
+MOUSE = false
+detail.w, detail.h = 470, 398
+local function keys()
+	local out = {}
+	for _, f in ipairs(rows()) do out[#out + 1] = f.entry.key end
+	return table.concat(out, ",")
+end
+local pressed, entered = 0, 0
+for i = 1, #C.BookModes do
+	C.BookMode(i)
+	frames(1)
+	settle("press, list " .. C.BookList())
+	local before, head = keys(), C.BookList() .. tostring(C.BookLevel())
+	for _, f in ipairs(rows()) do
+		if f.shown and f.entry and not f.entry.box then
+			SELECT(f)
+			local depth, z = C.BookLevel(), f.entry
+			f.scripts.OnClick(f, "LeftButton")
+			pressed = pressed + 1
+			if C.BookLevel() > depth then
+				-- a level entered: the list is the zone's things, its head naming it; circle comes back
+				entered = entered + 1
+				for _, g in ipairs(rows()) do
+					if g.entry.e and z.zone and not g.entry.e.maps[z.zone] then problem("zone %s entered: %s listed, never seen there", z.key, g.entry.key) end
+				end
+				if not page.pad.circle then problem("zone %s entered: no circle back", z.key)
+				else
+					page.pad.circle()
+					if C.BookLevel() ~= depth then problem("zone %s: circle left the level at %d", z.key, C.BookLevel()) end
+					if not (CURSOR and rawget(CURSOR, "entry") and CURSOR.entry.key == z.key) then problem("zone %s: circle came back, the cursor not on it", z.key) end
+				end
+			elseif page.pad.circle then
+				page.pad.circle()
+			end
+			if C.BookList() .. tostring(C.BookLevel()) == head and keys() ~= before then
+				problem("list %s: a press on %s changed its rows under the same head", C.BookList(), f.entry.key)
+				before = keys()
+			end
+		end
+	end
+end
+if pressed == 0 then problem("no row pressed") end
+if entered == 0 then problem("no zone entered") end
 -- A creature never seen before, recorded while the cursor is on the list: the cursor stays on the
 -- row it lit (rows moving under it, the pointer follows its entry)
 MOUSE = false
@@ -1122,7 +1188,11 @@ for i = 1, #C.BookModes do
 				if e and e.npc then HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
 			end
 			frames(3)
-			if keys() ~= before then problem("a live record moved the list: %s, was %s", keys(), before) end
+			-- (a thing new to the list goes after the held order: the rows before stay as they were)
+			local after = keys()
+			if after:sub(1, #before) ~= before or (#after > #before and after:sub(#before + 1, #before + 1) ~= " ") then
+				problem("a live record moved the list: %s, was %s", after, before)
+			end
 			if CURSOR ~= cur then problem("a live record moved the cursor out of %s's details", target.entry.key) end
 			if not page.pad.circle then problem("a live record left %s's details without circle", target.entry.key)
 			else page.pad.circle() end

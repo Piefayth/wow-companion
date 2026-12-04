@@ -8,15 +8,16 @@
 -- triangle's menu (Everything, or Vendors, Trainers, Quest givers, Services, Creatures, Objects:
 -- B.KINDS, the old views as a filter); To do, every item a visit, a kill or a walk would answer
 -- (Book's B.Todo: quests to hand in and to take, what a visit would read, creatures never killed,
--- creatures known only to an area), in its sections, a row per thing and section. One list down the left (WC.Style.ListPage): what was seen on the player's map,
--- nearest first (in sections that open and close: To do's; Creatures by the reaction last read, the
--- game's own three in its colours and those none was read of; Quest givers by what there is to do,
--- to hand in, to take, none now, not read), then,
--- under "Other zones" (with nothing here, the list says so above it), every other zone where some
--- was seen as a heading that opens and closes (cross, a click), as the Loot tab's zones do, and last
--- "Place not recorded" (what an older recorder read with no map: every entry the journal holds is
--- in its list). A heading says what is under it, its count and how many to hand in, to take, to
--- visit, with their marks. A row says what the thing is, not only its name, clause by clause while
+-- creatures known only to an area), a row per thing and section, filtered by section from
+-- triangle's menu; Zones, a row a zone (the player's first, then by name, and last "Place not
+-- recorded": what an older recorder read with no map), each saying how many of Nearby's filter
+-- were seen there and how many to hand in, to take, to visit, with their marks: cross goes into a
+-- zone (Style.Levels: the list its things, by name, Nearby's filter still on, the head naming the
+-- zone) and circle comes back to it (the player, 2026-12-04: a group is never a row that opens in
+-- place). One list down the left (WC.Style.ListPage): Nearby and To do hold what was seen on the
+-- player's map, nearest first; Quest givers and To do's everything in labelled runs (list:Label,
+-- never a stop) by what there is to do: to hand in, to take, none now, not read; To do's sections
+-- in B.TODO's order. With nothing here, the details say so. A row says what the thing is, not only its name, clause by clause while
 -- it fits the row's width (measured in its font): a creature's title as the game gives it first
 -- ("Stable Master": Questions.lua's C.NpcTitle), a vendor's wares and whether it repairs, a
 -- trainer's lessons, a giver's quests as they stand for this character (the game's own yellow "!"
@@ -57,8 +58,8 @@
 -- a gold disc, where it roams in blue), and the player's arrow; a thing of another zone shows that
 -- zone whole. Whether a page has a map is laid by the page as it draws (lay), none on a narrow
 -- pane, an empty list or a thing with no place on record.
--- A heading's page is its overview: its zone (or, for a section, the player's) across the pane,
--- every thing under it a pin, and how many. A fresh look lights the first thing, never a heading.
+-- A zone's page is its overview: its map at the head's right, every thing there a pin, and the
+-- names of what it holds. A quick pick's page is its answers on the player's map.
 -- Square (the page's button) aims the one aim (WC.Aim, shared with Explore and Loot) at the chosen
 -- thing's nearest place as its words say: its spots, or an area's (or a roaming patch's) nearest
 -- edge point (a place it may stand, never an area's middle); the aim lets go when the player
@@ -112,32 +113,23 @@ local SERVICE = { banker = "Banker", taxiNode = "Flight master", binder = "Innke
 	transmogrifier = "Transmogrifier", characterBanker = "Banker", accountBanker = "Warband bank" }
 -- The lists. The doors along the top (L.doors): what a player comes with (docs/proposals/compendium.md;
 -- the player, 2026-12-04: "organized like a database not organized around how a user would actually
--- use it"): Find (the search, FX below), Nearby, To do. Nearby's filter (L.filters, triangle's
--- menu): everything, or one kind (B.KINDS: the old views as a filter). What fills an empty list
--- (L.fill). The door open and the filter (L.door, L.filter), kept for the session; Nearby first.
-local L = { door = 2, filter = "all",
-	doors = { { key = "find", name = "Find" }, { key = "nearby", name = "Nearby" }, { key = "todo", name = "To do" } },
+-- use it"): Find (the search, FX below), Nearby (the player's map's things), To do, Zones (a list of
+-- zones: cross goes into one, its things, circle back; the player, 2026-12-04: a group is never a
+-- row that opens in place). Nearby's filter (L.filters, triangle's menu; the Zones door's too):
+-- everything, or one kind (B.KINDS: the old views as a filter); To do's (L.todo: everything, or one
+-- of B.TODO). What fills an empty list (L.fill). The door open and the filters, kept for the
+-- session; Nearby first.
+local L = { door = 2, filter = "all", todo = "all",
+	doors = { { key = "find", name = "Find" }, { key = "nearby", name = "Nearby" }, { key = "todo", name = "To do" },
+		{ key = "zones", name = "Zones" } },
 	filters = { { key = "all", name = "Everything" } },
 	fill = { all = "What you see, talk to or open appears here.", vendor = "Open a vendor's shop and it appears here.",
 		trainer = "Open a trainer's lessons and it appears here.", giver = "Talk to a quest giver and it appears here.",
 		service = "Use a banker, flight master, innkeeper or mailbox and it appears here.",
 		creature = "Creatures you see appear here.", object = "Herbs, ore and containers you open appear here.",
-		todo = "Every thing seen here is read whole: nothing a visit would add." } }
+		todo = "Every thing seen here is read whole: nothing a visit would add.",
+		zones = "Each zone you see something in appears here." } }
 for _, k in ipairs(B.KINDS) do L.filters[#L.filters + 1] = { key = k.key, name = k.name } end
--- A list's sections here, each { groups, of(row) -> its group's key }: Creatures by the reaction last
--- read (Book's B.Standing), named in the game's colours; Quest givers by what there is to do there,
--- as a giver's page is ordered (the critique's sixth round: 8 givers with something to take scattered
--- among 44): to hand in, to take, none to take now, quests not read; nearest first inside each
-local SECTIONS = {
-	creature = { groups = { { key = "hostile", name = "|cffff2020Hostile|r" }, { key = "neutral", name = "|cffffff00Neutral|r" },
-		{ key = "friendly", name = "|cff20ff20Friendly|r" }, { key = "unread", name = "Reaction not read" } },
-		of = function(r) return B.Standing(r.e) or "unread" end },
-	giver = { groups = { { key = "handin", name = "To hand in" }, { key = "take", name = "To take" },
-		{ key = "nothing", name = "None to take now" }, { key = "notread", name = "Quests not read" } },
-		of = function(r) return (r.ready and "handin") or (r.offered and "take") or (r.e.read and "nothing") or "notread" end },
-	-- To do by what to do (Book's B.TODO): a row is one entry's items of one section
-	todo = { groups = B.TODO, of = function(r) return r.todo end },
-}
 -- the records that say the player reached a thing: the aim at it lets go
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
 local hidden = issecretvalue or function() return false end
@@ -146,15 +138,19 @@ local book = B.Facts()
 local changed = {}          -- entry key -> true: changed since the details were drawn
 local listDirty = true      -- a record of the list shown came since it was drawn
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
--- the list shown: "find", "todo", or Nearby's filter ("all" or a kind's key)
+-- the list's levels (Style.Levels): the Zones door's zone entered
+local lev = S.Levels()
+-- the list shown: "find", "todo", "zones" (the zones), or Nearby's filter ("all" or a kind's key),
+-- which a zone entered shows too
 local function listKey()
 	local d = L.doors[L.door].key
+	if d == "zones" then return lev:Top() and L.filter or "zones" end
 	return (d == "find" or d == "todo") and d or L.filter
 end
 -- the kind the list shown may hold (B.Holds'): Find's and To do's any entry
 function L.holds()
 	local lk = listKey()
-	return (lk == "find" or lk == "todo") and "all" or lk
+	return (lk == "find" or lk == "todo") and "all" or lk == "zones" and L.filter or lk
 end
 -- Find: the search's index (Find.lua), kept in the background from login, and the door's state
 -- (its functions are below the row rules)
@@ -294,8 +290,8 @@ local function store(q, p)
 end
 -- jobs from nextItem() (nil: none left) until the slice is spent; true when one of the player's
 -- map finished new or different (the list's: drawn again); one of another map sets mapStale (a
--- heading's overview: its map alone drawn again, never the list, the critique's sixth round: the
--- cursor passing 27 closed headings drew the list 7 times)
+-- zone's overview: its map alone drawn again, never the list, the critique's sixth round: the
+-- cursor passing 27 zones drew the list 7 times)
 local drawnMap -- the player's map the list was last drawn at
 local mapStale = false
 local function work(nextItem)
@@ -482,12 +478,14 @@ end
 -- the list's name (its header's: a door's, a filter's), and what an empty one says of zone
 function L.name()
 	local lk = listKey()
-	if lk == "todo" or lk == "all" or lk == "find" then return L.doors[L.door].name end
+	if lk == "todo" or lk == "find" or lk == "zones" or (lk == "all" and not lev:Top()) then return L.doors[L.door].name end
+	if lk == "all" then return "Everything" end
 	for _, f in ipairs(L.filters) do
 		if f.key == lk then return f.name end
 	end
 end
 function L.none(lk, zone)
+	if lk == "zones" then return "Nothing seen yet." end
 	if lk == "todo" then return ("Nothing to do in %s."):format(zone) end
 	if lk == "all" then return ("Nothing seen in %s yet."):format(zone) end
 	return ("No %s seen in %s yet."):format(L.name():lower(), zone)
@@ -660,9 +658,9 @@ local function says(e, k)
 	return ""
 end
 
--- The rows of the list. Each { key, e?, name, line, map, what? (a service row's), group? (a
--- creature's section), mark, placed, pending, dist }, a heading { key, zone (its map) or section (a group's key),
--- name, line, n }. A service is a row per service a thing gave.
+-- The rows of the list. Each { key, e?, name, line, map, what? (a service row's), todo? (a To do
+-- row's section), mark, placed, pending, dist }; the Zones door's rows { key, zone (its map) or none,
+-- name, line, list }. A service is a row per service a thing gave.
 -- Whether text fits a row's second line: measured in the line's own font against the room the row
 -- gives it (the list's width less the inset, the right pad and the dot's room), never a count of
 -- letters (the critique's sixth round: 36 letters stood in for a width in a proportional font)
@@ -705,7 +703,7 @@ local function rowsOf(lk, e, map, here, px, py)
 	end
 	if lk == "todo" then
 		-- a row for each section the entry has items in: its first item's few words (the section's
-		-- heading says what to do), and how many more
+		-- label says what to do), and how many more
 		local by, order2 = {}, {}
 		for _, t in ipairs(todosOf(e, placed)) do
 			if not by[t.key] then
@@ -730,11 +728,10 @@ local function rowsOf(lk, e, map, here, px, py)
 		where = where, placed = placed, pending = pending, old = old, offered = q and q.offered > 0, ready = q and q.ready > 0 } }
 end
 
--- A heading says what is under it in its rows' own terms and carries their marks (the critique's
--- sixth round: standing in a zone, 5 of 101 dots and 8 of 25 "!" were visible, the rest under
--- closed headings): its count, how many a visit would read more of (the dot), and for quest givers
--- how many have a quest to hand in or to take (the "?" and "!"). items: rows (a section's) or
--- entries (a zone's).
+-- A zone's row (and a quick pick's) says what is in it in its things' own terms and carries their
+-- marks (the critique's sixth round: 5 of 101 dots and 8 of 25 "!" were visible, the rest out of
+-- sight): its count, how many a visit would read more of (the dot), and for quest givers how many
+-- have a quest to hand in or to take (the "?" and "!"). items: rows (a pick's) or entries (a zone's).
 local function headed(h, count, items)
 	local visit, take, ready = 0, 0, 0
 	for _, it in ipairs(items) do
@@ -757,9 +754,6 @@ local function headed(h, count, items)
 	return h
 end
 
-local noneHere               -- the list holds nothing on the player's map, and other zones' things
-local opened = {}            -- uiMapID -> true: another zone's heading opened
-local closed = {}            -- a section's key -> true: closed
 local order                  -- { list, map, rank = { key -> n } }: the order held
 local fresh = true           -- the order is to be taken anew: the tab shown, the list changed
 local inDetails = false      -- the controller's cursor is in the details
@@ -792,11 +786,14 @@ end
 -- The list: returns rows, the player's map, whether its places are being found (no order yet),
 -- and whether an order was taken anew for a fresh look (the cursor then goes to the nearest)
 local drawnX, drawnY, drawnW, drawnH -- what the list was drawn at (drawnMap, above): the player's place, the details' size
--- what an entry's rows say, as one text (rowSaid's): its section, the zone it falls under, and
--- each row's name, line and marks; rs nil for an entry under a closed zone's heading
+-- what an entry's rows say, as one text (rowSaid's): the zones it was seen in, its mark, and each
+-- row's name, line and marks; rs nil where the list shows no row of it (the Zones door's zones)
 local function sig(e, rs)
-	-- its mark too: a heading over it carries it (headed, above)
-	local parts = { B.Standing(e) or "", tostring(lastMap(e)), tostring(#gapsOf(e) > 0) }
+	local maps = {}
+	for map in pairs(e.maps) do maps[#maps + 1] = map end
+	table.sort(maps)
+	-- its mark too: a zone's row carries it (headed, above)
+	local parts = { table.concat(maps, ","), tostring(#gapsOf(e) > 0) }
 	for _, r in ipairs(rs or {}) do
 		parts[#parts + 1] = ("%s|%s|%s|%s|%s"):format(r.name or "", r.line or "", tostring(r.mark), tostring(r.offered), tostring(r.ready))
 	end
@@ -805,11 +802,16 @@ end
 -- an entry's rows' words in the list shown, at the map and place the list was last drawn at, as
 -- entries() makes them
 rowSaying = function(e)
-	local lk, map = listKey(), drawnMap
+	local lk, map = listKey(), lev:Top() and lev:Top().zone or drawnMap
 	if lk == "find" then return sig(e, FX.rowsFor(e)) end
-	if map and e.maps[map] then return sig(e, rowsOf(lk, e, map, true, drawnX, drawnY)) end
-	local at = lastMap(e)
-	return sig(e, at and opened[at] and rowsOf(lk, e, at, false) or nil)
+	if lk == "zones" then return sig(e, nil) end
+	local top = lev:Top()
+	if top and top.none then return sig(e, next(e.maps) == nil and rowsOf(lk, e, nil, false) or nil) end
+	if map and e.maps[map] then
+		if map == player() then return sig(e, rowsOf(lk, e, map, true, drawnX, drawnY)) end
+		return sig(e, rowsOf(lk, e, map, false))
+	end
+	return sig(e, nil)
 end
 
 -- Find (docs/proposals/compendium.md, section 3). The index (Find.lua) holds every entry by the
@@ -1076,7 +1078,6 @@ end
 -- anew for a fresh look
 function FX.entries()
 	local map, px, py = player()
-	noneHere = false
 	if not (C.Ready() and FX.built) then return {}, map, true, false end
 	local box = { key = "find:box", box = true, name = FX.query ~= "" and ("Search: " .. FX.query) or "Search",
 		line = FX.canType() and (FX.query ~= "" and "cross to change the words" or "a name, a ware, a quest, a zone")
@@ -1171,42 +1172,129 @@ function FX.entries()
 	return out, map, false, taken
 end
 
+-- The Zones door's first level: a row a zone (the player, 2026-12-04: a group is never a row that
+-- opens in place; cross goes into a zone, circle comes back): how many of Nearby's filter were seen
+-- there, and the marks of what is there. Every zone a
+-- thing was seen in holds it (a continent only for one seen on nothing narrower); what the journal
+-- holds with no map on record is the last row, "Place not recorded". The player's zone first, then
+-- by name.
+local function zonesList(pmap)
+	if not C.Ready() then return {}, pmap, true, false end
+	local fk = L.filter
+	local zones, none = {}, { list = {}, n = 0 }
+	for _, t in ipairs({ book.npcs, book.objects }) do
+		for _, e in pairs(t) do
+			if B.Holds(e, fk) then
+				rowSaid[keyOf(e)] = sig(e, nil)
+				local count = fk == "service" and #B.Services(e) or 1
+				local narrow, any = false, false
+				for map in pairs(e.maps) do
+					any = true
+					if not isWide(map) then narrow = true end
+				end
+				for map in pairs(e.maps) do
+					if not narrow or not isWide(map) then
+						local z = zones[map] or { map = map, list = {}, n = 0 }
+						zones[map] = z
+						z.list[#z.list + 1] = e
+						z.n = z.n + count
+					end
+				end
+				if not any then
+					none.list[#none.list + 1] = e
+					none.n = none.n + count
+				end
+			end
+		end
+	end
+	local zs = {}
+	for _, z in pairs(zones) do
+		z.name = zoneName(z.map)
+		zs[#zs + 1] = z
+	end
+	table.sort(zs, function(a, b)
+		if (a.map == pmap) ~= (b.map == pmap) then return a.map == pmap end
+		if a.name ~= b.name then return a.name < b.name end
+		return a.map < b.map
+	end)
+	local out = {}
+	for _, z in ipairs(zs) do
+		out[#out + 1] = headed({ key = "zone:" .. z.map, zone = z.map, name = z.name, list = z.list, map = z.map },
+			plural(z.n, "seen there", "seen there"), z.list)
+	end
+	if none.n > 0 then
+		out[#out + 1] = headed({ key = "none", none = true, name = "Place not recorded", list = none.list },
+			plural(none.n, "listed", "listed"), none.list)
+	end
+	local taken = fresh
+	fresh = false
+	return out, pmap, false, taken
+end
+
+-- The labelled runs of a list here: quest givers by what there is to do there (the critique's
+-- sixth round: to hand in, to take, none to take now, quests not read), To do's everything by
+-- what to do (B.TODO); each label is no stop (list:Label) and counts its run. nil: no runs.
+local RUNS = {
+	giver = { groups = { { key = "handin", name = "To hand in" }, { key = "take", name = "To take" },
+		{ key = "nothing", name = "None to take now" }, { key = "notread", name = "Quests not read" } },
+		of = function(r) return (r.ready and "handin") or (r.offered and "take") or (r.e.read and "nothing") or "notread" end },
+	todo = { groups = B.TODO, of = function(r) return r.todo end },
+}
+local runLabels = {} -- row index -> its label, as the last list made them
+
+-- The list: returns rows, its map, whether its places are being found (no order yet), and whether
+-- an order was taken anew for a fresh look (the cursor then goes to the first). A list of things is
+-- the player's map's (Nearby, To do), or a zone's (the Zones door's second level: the player's own
+-- zone is a list here); here, the order is by distance, elsewhere by name.
 local function entries()
 	local lk = listKey()
+	runLabels = {}
 	if lk == "find" then return FX.entries() end
-	local map, px, py = player()
-	local here, zones, unplaced = {}, {}, { list = {}, n = 0 }
-	local pending, old = not C.Ready(), false
+	local pmap, px, py = player()
+	if lk == "zones" then return zonesList(pmap) end
+	local top = lev:Top()
+	local map = top and top.zone or (not top and pmap) or nil
+	local here = map ~= nil and map == pmap
+	local id = lk .. (top and (":" .. tostring(top.zone or "none")) or "")
 	-- the entries the list may hold: To do's are every listed one's (each asked for its items)
 	local cands = {}
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do
-			if B.Holds(e, lk == "todo" and "all" or lk) then cands[#cands + 1] = e end
+			local at = (map and e.maps[map]) or (top and top.none and next(e.maps) == nil)
+			if at and B.Holds(e, lk == "todo" and "all" or lk) then cands[#cands + 1] = e end
 		end
 	end
-	for _, e in ipairs(cands) do
-		if map and e.maps[map] then
-			-- its place asked before its rows: a To do row may wait on it (a creature known only to an
-			-- area), and the list waits for it rather than grow a row when it comes
-			local _, pend = placeOf(e, map)
-			pending = pending or pend
-			local rs = rowsOf(lk, e, map, true, px, py)
+	if not here then
+		-- another zone's things, or those with no place on record: by name, nothing to wait for but
+		-- the journal
+		if not C.Ready() then return {}, map, true, false end
+		local out = {}
+		for _, e in ipairs(cands) do
+			local rs = rowsOf(lk, e, map, false)
 			rowSaid[keyOf(e)] = sig(e, rs)
-			for _, r in ipairs(rs) do
+			for _, r in ipairs(rs) do out[#out + 1] = r end
+		end
+		table.sort(out, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.key < b.key end)
+		local taken = fresh
+		fresh = false
+		return out, map, false, taken
+	end
+	local rows0 = {}
+	local pending, old = not C.Ready(), false
+	for _, e in ipairs(cands) do
+		-- its place asked before its rows: a To do row may wait on it (a creature known only to an
+		-- area), and the list waits for it rather than grow a row when it comes
+		local _, pend = placeOf(e, map)
+		pending = pending or pend
+		local rs = rowsOf(lk, e, map, true, px, py)
+		rowSaid[keyOf(e)] = sig(e, rs)
+		for _, r in ipairs(rs) do
+			if lk ~= "todo" or L.todo == "all" or r.todo == L.todo then
 				r.dist = B.Distance(r.placed, px, py)
 				pending = pending or r.pending
 				old = old or r.old
-				here[#here + 1] = r
+				rows0[#rows0 + 1] = r
 			end
-		elseif lk ~= "todo" or #todosOf(e) > 0 then
-			rowSaid[keyOf(e)] = sig(e, nil)
-			-- elsewhere: under its zone's heading; with no map on record (an older recorder's list), under
-			-- "Place not recorded", so every entry the journal holds is in its list
-			local at = lastMap(e)
-			local z = at and (zones[at] or { map = at, list = {}, n = 0 }) or unplaced
-			if at then zones[at] = z end
-			z.list[#z.list + 1] = e
-			z.n = z.n + (lk == "service" and #B.Services(e) or 1)
 		end
 	end
 	-- the order, a function of where the player stands: taken anew for a fresh look or another list
@@ -1217,92 +1305,36 @@ local function entries()
 	-- look, 43 of 95 rows out of the order their words said after a 400 yd walk). Taken once the
 	-- journal is read and the places of the rows here are found and current (pending, old: asked
 	-- of the places, the one truth)
-	local new = fresh or not order or order.list ~= lk or order.map ~= map
+	local new = fresh or not order or order.list ~= id or order.map ~= map
 	local moved = order and px and (px ~= order.x or py ~= order.y)
 	local retake = new or not held() or (moved and not inDetails)
 	local behind = pending or (retake and old)
 	local waiting = new and behind
 	local taken = false
 	if retake and not behind then
-		table.sort(here, byDistance)
+		table.sort(rows0, byDistance)
 		local rank = {}
-		for i, r in ipairs(here) do rank[r.key] = i end
+		for i, r in ipairs(rows0) do rank[r.key] = i end
 		taken = new and fresh
-		order = { list = lk, map = map, rank = rank, x = px, y = py }
+		order = { list = id, map = map, rank = rank, x = px, y = py }
 		fresh = false
 	end
+	-- while waiting, no rows at all: one calm state replaced once by the whole list (the player,
+	-- 2026-12-04: "like you weren't even looking at the same screen")
+	if waiting or not order then return {}, map, waiting, false end
+	table.sort(rows0, byRank(order.rank))
+	local runs = RUNS[lk]
+	if lk == "todo" and L.todo ~= "all" then runs = nil end
+	if not runs then return rows0, map, false, taken end
 	local out = {}
-	if not waiting and order then
-		table.sort(here, byRank(order.rank))
-		local sections = SECTIONS[lk]
-		if sections then
-			for _, g in ipairs(sections.groups) do
-				local rs = {}
-				for _, r in ipairs(here) do
-					if sections.of(r) == g.key then rs[#rs + 1] = r end
-				end
-				if #rs > 0 then
-					local key = "group:" .. g.key
-					out[#out + 1] = headed({ key = key, section = g.key, name = (closed[key] and "+ " or "- ") .. g.name, rows = rs, map = map },
-						plural(#rs, lk == "todo" and "to do here" or "seen here", lk == "todo" and "to do here" or "seen here"), rs)
-					if not closed[key] then
-						for _, r in ipairs(rs) do
-							r.group = g.key
-							out[#out + 1] = r
-						end
-					end
-				end
-			end
-		else
-			for _, r in ipairs(here) do out[#out + 1] = r end
+	for _, g in ipairs(runs.groups) do
+		local start = #out + 1
+		for _, r in ipairs(rows0) do
+			if runs.of(r) == g.key then out[#out + 1] = r end
 		end
+		if #out >= start then runLabels[start] = ("%s  %s%d|r"):format(g.name, S.GREY, #out - start + 1) end
 	end
-	local zs = {}
-	for _, z in pairs(zones) do
-		z.name = zoneName(z.map)
-		zs[#zs + 1] = z
-	end
-	table.sort(zs, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.map < b.map end)
-	local nHere = #out
-	for i, z in ipairs(zs) do
-		out[#out + 1] = headed({ key = "zone:" .. z.map, zone = z.map, name = (opened[z.map] and "- " or "+ ") .. z.name,
-			first = i == 1, list = z.list, map = z.map }, plural(z.n, lk == "todo" and "to do there" or "seen there", lk == "todo" and "to do there" or "seen there"), z.list)
-		if opened[z.map] then
-			local rs = {}
-			for _, e in ipairs(z.list) do
-				local ers = rowsOf(lk, e, z.map, false)
-				rowSaid[keyOf(e)] = sig(e, ers)
-				for _, r in ipairs(ers) do rs[#rs + 1] = r end
-			end
-			table.sort(rs, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.key < b.key end)
-			for _, r in ipairs(rs) do
-				r.name = "  " .. r.name
-				out[#out + 1] = r
-			end
-		end
-	end
-	if unplaced.n > 0 then
-		out[#out + 1] = headed({ key = "none", none = true, name = (opened.none and "- " or "+ ") .. "Place not recorded",
-			first = #zs == 0, list = unplaced.list }, plural(unplaced.n, "listed", "listed"), unplaced.list)
-		if opened.none then
-			local rs = {}
-			for _, e in ipairs(unplaced.list) do
-				for _, r in ipairs(rowsOf(lk, e, nil, false)) do rs[#rs + 1] = r end
-			end
-			table.sort(rs, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.key < b.key end)
-			for _, r in ipairs(rs) do
-				r.name = "  " .. r.name
-				out[#out + 1] = r
-			end
-		end
-	end
-	-- none here: the list says so above the other zones (no stop: a heading lit for it showed
-	-- another zone's map under "Objects in Orgrimmar", the critique's sixth round)
-	noneHere = not waiting and order ~= nil and nHere == 0
-	-- while waiting, no rows at all: one calm state replaced once by the whole list, never zone
-	-- headings growing under it as the journal is read (the player, 2026-12-04: "like you weren't even
-	-- looking at the same screen")
-	return waiting and {} or out, map, waiting, taken
+	return out, map, false, taken
 end
 
 local page, list, content, detail, rows, ledger, views, empty
@@ -1436,16 +1468,16 @@ local function headingItems(h)
 	return out
 end
 -- the map for the rows drawn and the chosen one: the player's zone round them, else the chosen's
--- zone; for a heading, its overview: its zone whole (a section: the player's, round its rows), its
--- things dim
+-- zone; for a zone's row, its overview: the zone whole, its things dim; for a quick pick's, the
+-- player's zone round its answers
 local function drawMap(found)
 	if not laid then return noMap() end
 	local pmap = player()
-	local heading = found and (found.zone or found.section or found.none or found.pick)
+	local heading = found and (found.zone or found.none or found.pick)
 	local items = heading and headingItems(found) or shownRows
 	local map = showZone or (found and found.map) or pmap
 	local box
-	if heading then box = (found.section or found.pick) and boxOf(map, items) or nil
+	if heading then box = found.pick and boxOf(map, items) or nil
 	elseif map == pmap and not showZone then box = boxOf(map, found and found.e and { found } or {}) end
 	local f = map and frame(map, box)
 	if not f then return noMap() end
@@ -1583,11 +1615,12 @@ local function stopOf(i)
 	return d and d.stop
 end
 
--- the cursor in the details or out: circle is back to the entry while it is in
-local back
+-- the cursor in the details or out: circle is back to the entry while it is in, else back out of a
+-- level (Style.Levels: a zone entered), else the window's own
+local back, popLevel
 local function setInDetails(on)
 	inDetails = on
-	if page and page.pad then page.pad.circle = on and back or nil end
+	if page and page.pad then page.pad.circle = on and back or lev:Circle(popLevel) end
 	if not on then cursorRow = nil end
 end
 back = function()
@@ -1948,14 +1981,25 @@ drawChosen = function(r)
 	ledger:Clear()
 	for i = 1, #stops do stops[i]:Hide() end
 	empty:SetWidth(detail:GetWidth() - 4)
-	if r and r.none then
-		-- what the journal holds with no map on record: no map to show, the why in its words
-		lay(nil)
-		ledger:Draw({ title = r.name:gsub("^[-+] ", ""), sub = r.line, head = HEAD_LOW, sections = {} })
-		empty:SetText(S.GREY .. "Read by an older recorder, which kept no place. Seeing one records its place.|r")
-		empty:ClearAllPoints()
-		empty:SetPoint("TOPLEFT", 2, -(HEAD_LOW + 6))
-		empty:Show()
+	if r and (r.zone or r.none) then
+		-- a zone's page (the Zones door's rows): its map, every thing there a pin, and the names of
+		-- what it holds, read without a press (the grouped-lists review, 2026-12-04); what the journal
+		-- holds with no map on record has no map, the why first
+		local W, H = detail:GetWidth(), detail:GetHeight()
+		local names = {}
+		if r.none then names[1] = { name = S.GREY .. "Read by an older recorder, which kept no place|r", count = "", worth = "" } end
+		local sorted = {}
+		for _, e in ipairs(r.list) do sorted[#sorted + 1] = { name = nameOf(e), count = says(e, B.KindOf(e) or "creature"), worth = "" } end
+		table.sort(sorted, function(a, b) return a.name < b.name end)
+		for _, n in ipairs(sorted) do names[#names + 1] = n end
+		local aside = (W < NARROW or r.none) and 0 or math.min(MAP_W, math.floor(W * ASIDE))
+		if aside == 0 then lay(nil) end
+		framed = nil
+		ledger:Draw({ title = r.name, sub = r.line, head = H < LOW and HEAD_LOW or aside > 0 and HEAD_H or HEAD_TALL, aside = aside,
+			twoLine = W < NARROW, gap = H < LOW and 0 or nil,
+			place = aside > 0 and function(x, top, w, h) lay({ x = x, top = top, w = w, h = h }) end or nil,
+			sections = { { label = r.none and "Listed" or "Seen there", right = "", rows = names } } })
+		if aside > 0 then drawMap(r) end
 		return
 	end
 	empty:ClearAllPoints()
@@ -1971,8 +2015,8 @@ drawChosen = function(r)
 		empty:Show()
 		return
 	end
-	if r and (r.zone or r.section or r.pick) then
-		-- a heading's page: its overview, the map across the pane under its name and count
+	if r and r.pick then
+		-- a quick pick's page: its overview, the map across the pane under its name and count
 		local W, H = detail:GetWidth(), detail:GetHeight()
 		local name = r.name:gsub("^[-+] ", "")
 		empty:Hide()
@@ -1985,7 +2029,9 @@ drawChosen = function(r)
 	-- an empty view: its words, no map
 	lay(nil)
 	local lk = listKey()
-	local words = waiting and "Reading your journal" or ("%s %s"):format(L.none(lk, zoneName(player())), L.fill[lk])
+	local top = lev:Top()
+	local zone = top and (top.none and "no recorded place" or zoneName(top.zone)) or zoneName(player())
+	local words = waiting and "Reading your journal" or ("%s %s"):format(L.none(lk, zone), L.fill[lk])
 	empty:SetText(S.GREY .. words .. "|r")
 	empty:Show()
 end
@@ -2045,16 +2091,12 @@ draw = function()
 	-- an order taken for a fresh look: the nearest is the one lit, and the cursor goes to it
 	if taken and not inDetails then chosen = nil end
 	local zone = map and zoneName(map) or "this place"
-	list.header:SetText(waiting and S.GREY .. "Reading your journal|r" or listKey() == "find" and FX.header() or ("%s in %s"):format(L.name(), zone))
-	-- the lit row: the chosen, else the first thing here (a section's heading when every section is
-	-- closed); none when nothing is here: the details then say so, never another zone's heading
-	local r0 = chosenOf()
-	if not r0 then
-		for _, r in ipairs(shownRows) do
-			if r.e then r0 = r break end
-		end
-		if not r0 and not noneHere then r0 = shownRows[1] end
-	end
+	local lk, top = listKey(), lev:Top()
+	local head = lk == "find" and FX.header() or lk == "zones" and L.name()
+		or (top and top.none and ("%s, place not recorded"):format(L.name())) or ("%s in %s"):format(L.name(), zone)
+	list.header:SetText(waiting and S.GREY .. "Reading your journal|r" or head)
+	-- the lit row: the chosen, else the first (none when the list is empty: the details then say so)
+	local r0 = chosenOf() or shownRows[1]
 	local was = chosenRow
 	chosenRow = nil
 	for i, r in ipairs(shownRows) do
@@ -2086,14 +2128,14 @@ draw = function()
 		mark.take:SetPoint("TOPRIGHT", r.ready and mark.ready or b.face, r.ready and "TOPLEFT" or "TOPRIGHT", r.ready and -2 or -8, r.ready and 0 or -6)
 		mark.take:SetShown(r.offered and true or false)
 		if r0 and r.key == r0.key then chosenRow = b end
-		-- the break before the other zones (and, with none here, the words that say so above them)
-		if r.first then rows:Label(i, noneHere and ("%s%s|r\nOther zones"):format(S.GREY, L.none(listKey(), zone)) or "Other zones") end
+		if runLabels[i] then rows:Label(i, runLabels[i]) end
 	end
 	content:SetHeight(math.max(1, -rows:Lay(#shownRows, 0, 2)))
 	-- the details again only when what they show changed: another entry, its records, the player's place
 	local px = select(2, player())
 	local W, H = detail:GetWidth(), detail:GetHeight()
-	local again = not found or not r0 or found.key ~= r0.key or (r0.e and changed[keyOf(r0.e)]) or drawnMap ~= map or drawnX ~= px
+	local pmap = player()
+	local again = not found or not r0 or found.key ~= r0.key or (r0.e and changed[keyOf(r0.e)]) or drawnMap ~= pmap or drawnX ~= px
 		or drawnW ~= W or drawnH ~= H
 	if again then
 		local keep = found and r0 and found.key == r0.key and detailStart or 1
@@ -2107,7 +2149,7 @@ draw = function()
 		drawMap(found)
 	end
 	changed = {}
-	drawnMap, drawnW, drawnH = map, W, H
+	drawnMap, drawnW, drawnH = pmap, W, H
 	drawnX, drawnY = select(2, player())
 	if taken and not inDetails then WC.Window.AimPage()
 	elseif was and chosenRow and was ~= chosenRow and not inDetails and not WC.Mouse() and held() then
@@ -2180,7 +2222,22 @@ local function hover(r, b)
 	b:SetChosen(true)
 	drawChosen(r)
 end
--- a press: a heading opens or closes; with the controller, an entry's details take the cursor
+-- into a zone (the Zones door's row r): the list its things, its head the zone, circle back to it
+local function enter(r)
+	lev:Push({ zone = r.zone, none = r.none, head = r.name }, r.key)
+	chosen, found, fresh = nil, nil, true
+	setInDetails(false)
+	draw()
+	if page:IsVisible() then WC.Window.AimPage() end
+end
+-- back out of a level: the cursor on the row it was entered from
+popLevel = function(from)
+	chosen, found = from, nil
+	setInDetails(false)
+	draw()
+	if page:IsVisible() then WC.Window.AimPage() end
+end
+-- a press: a zone is entered; with the controller, an entry's details take the cursor
 local function press(r, b)
 	if r.box then
 		-- the cursor is on it: it stays lit while the words change the rows under it
@@ -2193,26 +2250,23 @@ local function press(r, b)
 		draw()
 		return
 	end
-	if r.zone or r.section or r.none then
-		if r.zone then opened[r.zone] = not opened[r.zone] or nil
-		elseif r.none then opened.none = not opened.none or nil
-		else closed[r.key] = not closed[r.key] or nil end
-		chosen = r.key
-		draw()
-		return
-	end
+	if r.zone or r.none then return enter(r) end
 	if WC.Mouse() then return end
 	hover(r, b)
 	local first = detailRows and detailRows[detailStart]
 	if first then WC.AimCursor(window(), first.stop) end
 end
 
--- the door i open (one step past the last comes round), or Nearby's filter f
-local function setView(i, f)
+-- the door i open (one step past the last comes round, its levels left), or a filter: Nearby's
+-- (and the Zones door's) f, To do's t
+local function setView(i, f, t)
 	FX.done(true)
 	wipe(rowSaid)
-	L.door = (i - 1) % #L.doors + 1
+	local door = (i - 1) % #L.doors + 1
+	if door ~= L.door then lev:Reset() end
+	L.door = door
 	L.filter = f or L.filter
+	L.todo = t or L.todo
 	chosen, found, fresh = nil, nil, true
 	setInDetails(false)
 	draw()
@@ -2221,12 +2275,16 @@ end
 
 C.BookModes = {}
 for _, f in ipairs(L.filters) do C.BookModes[#C.BookModes + 1] = { door = 2, filter = f.key } end
-C.BookModes[#C.BookModes + 1] = { door = 3 }
+C.BookModes[#C.BookModes + 1] = { door = 3, todo = "all" }
+for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { door = 3, todo = t.key } end
+C.BookModes[#C.BookModes + 1] = { door = 4, filter = "all" }
 C.BookModes[#C.BookModes + 1] = { door = 1 }
 C.BookFind = FX -- the tests type into the search
+C.BookLevel = function() return lev:Depth() end
+C.BookTodoFilter = function() return L.todo end
 function C.BookMode(i)
 	local m = C.BookModes[i]
-	setView(m.door, m.filter)
+	setView(m.door, m.filter, m.todo)
 end
 
 local function build(p)
@@ -2380,10 +2438,15 @@ WC.Companion.AddTab("Compendium", function(p)
 				if FX.query == "" then return {} end
 				return { { "Clear the search", function() FX.search("") draw() end } }
 			end
-			if L.doors[L.door].key ~= "nearby" then return {} end
 			local out = {}
+			local function lit(on, name) return on and ("|cffffd100%s|r"):format(name) or name end
+			if L.doors[L.door].key == "todo" then
+				out[1] = { lit(L.todo == "all", "Everything"), function() setView(L.door, nil, "all") end }
+				for _, t in ipairs(B.TODO) do out[#out + 1] = { lit(L.todo == t.key, t.name), function() setView(L.door, nil, t.key) end } end
+				return out
+			end
 			for _, f in ipairs(L.filters) do
-				out[#out + 1] = { f.key == L.filter and ("|cffffd100%s|r"):format(f.name) or f.name, function() setView(L.door, f.key) end }
+				out[#out + 1] = { lit(f.key == L.filter, f.name), function() setView(L.door, f.key) end }
 			end
 			return out
 		end,
@@ -2420,14 +2483,14 @@ WC.Companion.AddTab("Compendium", function(p)
 			end
 			local r = found
 			if r and r.box then return FX.canType() and { { "PAD1", "Type" } } or {} end
-			if r and (r.zone or r.section or r.none or r.pick) then
-				local open = (r.zone and opened[r.zone]) or (r.none and opened.none) or (r.section and not closed[r.key]) or (r.pick and FX.opened[r.pick])
-				return { { "PAD1", open and "Close" or "Open" } }
-			end
+			local out = {}
+			if r and (r.zone or r.none) then out[1] = { "PAD1", "Open" }
+			elseif r and r.pick then out[1] = { "PAD1", FX.opened[r.pick] and "Close" or "Open" }
 			-- "Details" only where the page drew a row for cross to go to (the critique's sixth round:
 			-- 99 of 111 creature rows offered it and cross did nothing)
-			if r and r.e and detailTotal > 0 then return { { "PAD1", "Details" } } end
-			return {}
+			elseif r and r.e and detailTotal > 0 then out[1] = { "PAD1", "Details" } end
+			if lev:Depth() > 0 then out[#out + 1] = { "PAD2", "Back" } end
+			return out
 		end,
 	}
 	-- a row's words would change with the player's place (only what B.Place says, at the place the
@@ -2446,7 +2509,7 @@ WC.Companion.AddTab("Compendium", function(p)
 	-- while shown: the arrow as the player moves and turns; the list again when a record of its list
 	-- came, the player's map changed, a row's words would change with the player's place, places of
 	-- the player's map were found, or the window was sized (a place of another zone found, for a
-	-- heading's overview: its map alone); and each frame its slice of solving (shared with a draw's
+	-- zone's overview: its map alone); and each frame its slice of solving (shared with a draw's
 	-- stale places, never two slices in one frame)
 	local since = 0
 	local solved = false

@@ -7,10 +7,12 @@ on what the critique's fourth round found by this replay (2026-12-04), which the
 random worlds could not show:
   - the tab opened before the journal is read (the Compendium opened before Explore in a
     session), and again with it read: every view lists, none says "finding" for good
-  - cross on the biggest zone heading of Creatures and down at once: the same
-  - each view's rows here in the order of the distance each row says (one distance for both)
-  - every entry the journal holds reachable in its view (a heading opened shows its things;
-    "Place not recorded" holds those with no map)
+  - cross on the biggest zone of the Zones door (Creatures) and down at once: the same
+  - each view's rows here in the order of the distance each row says (one distance for both),
+    inside each labelled run
+  - every entry the journal holds reachable: here, or in a zone of the Zones door under the same
+    filter (each zone entered; "Place not recorded" holds those with no map); To do's under
+    Everything
   - the tab's work in a frame (its solving and drawing, on the stand-in's frames): the longest,
     and how many frames passed 8 ms
   - (the fifth round) every creature a window of which was recorded is a spot on that map, unless
@@ -175,20 +177,54 @@ local n = settle(8000)
 if n < 0 then wrong("%s: still finding after 8000 frames", TAG) end
 frames(3)
 local map, px, py = MAP, PX * C.Map(MAP).w, PY * C.Map(MAP).h
-local creatureMode
+local creatureMode, zonesMode
+for v = 1, #C.BookModes do
+	if C.BookModes[v].filter == "creature" and C.BookModes[v].door == 2 then creatureMode = v end
+	if C.BookModes[v].door == 4 then zonesMode = v end
+end
+-- every entry key a zone of the Zones door holds under filter f: each zone entered, circle back
+local function zonesReach(f)
+	C.BookModes[zonesMode].filter = f
+	C.BookMode(zonesMode)
+	frames(1)
+	settle()
+	local zoneRows, got = {}, {}
+	for _, z in ipairs(rows()) do zoneRows[#zoneRows + 1] = z.entry.key end
+	for _, key in ipairs(zoneRows) do
+		for _, z in ipairs(rows()) do
+			if z.entry.key == key then
+				SELECT(z)
+				z.scripts.OnClick(z, "LeftButton")
+				frames(1)
+				settle()
+				for _, g in ipairs(rows()) do
+					local e = g.entry.e
+					if e then got[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true end
+				end
+				if page.pad.circle then page.pad.circle() end
+				frames(1)
+				break
+			end
+		end
+	end
+	C.BookModes[zonesMode].filter = "all"
+	return got
+end
+local elsewhere = {}
 for v = 1, #C.BookModes do
 	C.BookMode(v)
-	if C.BookModes[v].filter == "creature" then creatureMode = v end
 	local k = { key = C.BookList() }
 	frames(1)
 	if settle() < 0 then wrong("%s, %s: still finding", TAG, k.key) end
 	frames(2)
-	-- the rows here: in the order of the distance each says (B.Place's), the section restarting it
-	local here, disorder, last, unknown = 0, 0, nil, false
+	-- the rows here: in the order of the distance each says (B.Place's), each labelled run (a To
+	-- do section, a giver's state) restarting it
+	local here, disorder, last, unknown, run = 0, 0, nil, false, nil
 	for _, f in ipairs(rows()) do
 		local r = f.entry
 		if r.zone or r.none then break end
-		if r.section then last, unknown = nil, false end
+		local k2 = r.todo or (k.key == "giver" and r.e and ((r.ready and 1) or (r.offered and 2) or (r.e.read and 3) or 4)) or 0
+		if k2 ~= run then last, unknown, run = nil, false, k2 end
 		if r.e then
 			here = here + 1
 			local _, near = B.Place(r.placed, px, py)
@@ -200,31 +236,33 @@ for v = 1, #C.BookModes do
 			end
 		end
 	end
-	-- every entry reachable: each heading opened, the keys drawn against the list's
-	-- (To do's: those with an item the journal alone decides, a gap or a first kill)
+	-- every entry reachable: here, or in a zone of the Zones door under the same filter (To do's:
+	-- those with an item the journal alone decides, under Everything)
 	local want = {}
+	local todoFilter = C.BookModes[v].todo
 	for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
 		for _, e in pairs(t) do
-			if C.BookHolds(e) and (k.key ~= "todo" or #B.Todo(e, nil, nil, nil) > 0) then
+			local todo = false
+			for _, t2 in ipairs(k.key == "todo" and B.Todo(e, nil, nil, nil) or {}) do
+				if todoFilter == "all" or t2.key == todoFilter then todo = true end
+			end
+			if C.BookHolds(e) and (k.key ~= "todo" or todo) then
 				want[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true
 			end
 		end
-	end
-	for _ = 1, 60 do
-		local closedOne
-		for _, f in ipairs(rows()) do
-			local r = f.entry
-			if (r.zone or r.none) and r.name:find("^%+") then closedOne = f break end
-		end
-		if not closedOne then break end
-		SELECT(closedOne)
-		closedOne.scripts.OnClick(closedOne, "LeftButton")
-		frames(1)
 	end
 	local reached, nwant, missing = {}, 0, 0
 	for _, f in ipairs(rows()) do
 		local e = f.entry.e
 		if e then reached[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true end
+	end
+	if k.key ~= "find" and k.key ~= "zones" then
+		local filter = k.key == "todo" and "all" or k.key
+		elsewhere[filter] = elsewhere[filter] or zonesReach(filter)
+		for key in pairs(elsewhere[filter]) do reached[key] = true end
+		C.BookMode(v)
+		frames(1)
+		settle()
 	end
 	for key in pairs(want) do
 		nwant = nwant + 1
@@ -237,36 +275,30 @@ for v = 1, #C.BookModes do
 	end
 	if disorder > 0 then wrong("%s, %s: %d rows out of the order of the distance they say", TAG, k.key, disorder) end
 	-- (Find reaches each by its name: below)
-	if missing > 0 and k.key ~= "find" then wrong("%s, %s: %d of %d entries reachable nowhere", TAG, k.key, missing, nwant) end
+	if missing > 0 and k.key ~= "find" and k.key ~= "zones" then wrong("%s, %s: %d of %d entries reachable nowhere", TAG, k.key, missing, nwant) end
 end
--- Creatures: the biggest zone heading crossed, and down at once
-C.BookMode(creatureMode)
+-- the Zones door under Creatures: the biggest zone entered, and down at once
+C.BookModes[zonesMode].filter = "creature"
+C.BookMode(zonesMode)
 frames(1)
 settle()
--- close what the reach check opened: a heading's cross opens it again
 local biggest
 for _, f in ipairs(rows()) do
 	local r = f.entry
 	if r.zone and r.list and (not biggest or #r.list > #biggest.entry.list) then biggest = f end
 end
 if biggest then
-	if biggest.entry.name:find("^%-") then
-		biggest.scripts.OnClick(biggest, "LeftButton")
-		frames(1)
-		for _, f in ipairs(rows()) do if f.entry.key == biggest.entry.key then biggest = f end end
-	end
+	local n = #biggest.entry.list
 	SELECT(biggest)
 	biggest.scripts.OnClick(biggest, "LeftButton")
-	local seen, nextRow = false, nil
-	for _, f in ipairs(rows()) do
-		if seen and f.entry.e then nextRow = f break end
-		if f.entry.key == biggest.entry.key then seen = true end
-	end
-	if nextRow then SELECT(nextRow) end
+	local rs = rows()
+	if rs[2] then SELECT(rs[2]) end
 	local s = settle()
-	say("  a zone heading of %d things crossed and stepped off at once: settled in %d frames", #biggest.entry.list, s)
-	if s < 0 then wrong("%s: still finding after a zone heading was crossed and stepped off at once", TAG) end
+	say("  a zone of %d things entered and stepped down at once: settled in %d frames", n, s)
+	if s < 0 then wrong("%s: still finding after a zone was entered and stepped down at once", TAG) end
+	if page.pad.circle then page.pad.circle() end
 end
+C.BookModes[zonesMode].filter = "all"
 -- a record that changes nothing a row says draws nothing (the critique's fifth round: 96% of the
 -- list's draws in a town changed nothing): each listed creature here seen again as it was last
 -- read, the player still, two seconds of frames
@@ -291,18 +323,6 @@ if drawn > 0 then wrong("%s: %d draws of the list for records that change no row
 -- player stands (the critique's sixth round: a 10 yd step was waited for, a row said "7 yd" beside
 -- a head saying "0 yd away"), and the tab's work in those frames
 local m1 = C.Map(MAP)
--- as a player has it: the other zones' headings the reach check opened closed again
-for _ = 1, 60 do
-	local open
-	for _, f in ipairs(rows()) do
-		local r = f.entry
-		if (r.zone or r.none) and r.name:find("^%-") then open = f break end
-	end
-	if not open then break end
-	SELECT(open)
-	open.scripts.OnClick(open, "LeftButton")
-	frames(1)
-end
 frames(40, 1 / 60)
 local t0, s0, l0 = ticks, slow, longest
 slow, longest = 0, 0
@@ -353,7 +373,6 @@ local wrongly, last, unknown = 0, nil, false
 for _, f in ipairs(rows()) do
 	local r = f.entry
 	if r.zone or r.none then break end
-	if r.section then last, unknown = nil, false end
 	if r.e then
 		local _, near = B.Place(r.placed, wx, wy)
 		if near == nil then unknown = true
@@ -377,8 +396,7 @@ for i = 1, #C.BookModes do
 	frames(1)
 	settle()
 	frames(2)
-	local any = false
-	for _, f in ipairs(rows()) do if f.entry.e then any = true end end
+	local any = #rows() > 0
 	if not any and mini.shown then
 		leftover = leftover + 1
 		wrong("%s, %s: an empty view shows a map", TAG, C.BookList())
@@ -390,13 +408,12 @@ frames(2)
 settle()
 detail.w, detail.h = 270, 230
 frames(2)
-local heading, entry, other
+local entry, other
 for _, f in ipairs(rows()) do
-	if (f.entry.zone or f.entry.section) and not heading then heading = f end
 	if f.entry.e and not entry then entry = f elseif f.entry.e and not other then other = f end
 end
-if heading and entry then
-	SELECT(heading)
+if entry then
+	if other then SELECT(other) end
 	frames(1)
 	SELECT(entry)
 	frames(1)
