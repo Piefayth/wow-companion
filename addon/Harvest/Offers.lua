@@ -2,8 +2,11 @@
 -- that list changes in a session (per giver and kind of window). Read as Blizzard's own
 -- windows read them: the gossip window (GOSSIP_SHOW, and QUEST_LOG_UPDATE while it is open,
 -- as GossipFrame updates: C_GossipInfo.GetAvailableQuests, GetActiveQuests), the quest
--- greeting (QUEST_GREETING: GetAvailableQuestInfo's questID, GetActiveQuestID) and a quest's
--- detail window (QUEST_DETAIL: GetQuestID, the one quest it shows). Per quest its ID and
+-- greeting (QUEST_GREETING: GetAvailableQuestInfo's questID, GetActiveQuestID), a quest's
+-- detail window (QUEST_DETAIL: GetQuestID, the one quest it shows), and the windows of the
+-- player's own quest at it, progress (QUEST_PROGRESS: "ready" when IsQuestCompletable) and
+-- reward (QUEST_COMPLETE: "ready"), which the game opens with no greeting when that quest is
+-- all the giver has for them (2026-12-04: of 106 givers, 31 known only by hand-ins). Per quest its ID and
 -- whether it is offered, the player's ("active"), or the player's and complete ("ready", from
 -- schema 7: the gossip row's isComplete, GetActiveTitle's second value); a quest whose ID the game
 -- hid is left out and counted (hid). What this character is offered then, not all the giver
@@ -62,5 +65,15 @@ H.Events({
 	QUEST_DETAIL = function()
 		local rows = {}
 		write("detail", "questnpc", rows, add(rows, GetQuestID(), "offer"))
+	end,
+	-- the giver's window of the player's own quest: what it shows of the giver, as the detail
+	-- window does (the game opens it straight away when that quest is all it has for them)
+	QUEST_PROGRESS = function()
+		local rows = {}
+		write("progress", "questnpc", rows, add(rows, GetQuestID(), H.Read("offer.complete", IsQuestCompletable()) and "ready" or "active"))
+	end,
+	QUEST_COMPLETE = function()
+		local rows = {}
+		write("reward", "questnpc", rows, add(rows, GetQuestID(), "ready"))
 	end,
 })

@@ -599,7 +599,7 @@ def record(rnd, mp, npc, obj, quests=range(1, 10)):
         return {"kind": kind, "quest": rnd.choice(quests), "src": src, "id": npc if src == "npc" else obj}
     if kind == "offer":
         src = rnd.choice(["npc", "npc", "object"])
-        return {"kind": kind, "src": src, "id": npc if src == "npc" else obj, "window": rnd.choice(["gossip", "greeting", "detail"]),
+        return {"kind": kind, "src": src, "id": npc if src == "npc" else obj, "window": rnd.choice(["gossip", "greeting", "detail", "progress", "reward"]),
                 "hid": rnd.choice([None, None, 1]),
                 "rows": [{"quest": q, "state": rnd.choice(["offer", "offer", "active", "ready"])}
                          for q in sorted(rnd.sample(quests, rnd.randint(0, 3)))]}
@@ -1042,7 +1042,7 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
     for r, t, c in zip(recs, times, whose):
         if r["kind"] == "offer" and r["src"] == "npc":
             windows.setdefault(r["id"], []).append({"time": t, "character": c, "rows": {row["quest"]: row["state"] for row in r["rows"]},
-                                                    "whole": r["window"] != "detail" and r["hid"] is None})
+                                                    "whole": r["window"] in ("gossip", "greeting") and r["hid"] is None})
         if r["kind"] == "handin" and r["src"] == "npc":
             handins.setdefault(r["id"], {}).setdefault(r["quest"], t)
     current = state("c1", now)

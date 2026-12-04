@@ -334,7 +334,9 @@ function T.Add(f, rec, cellOf, time, who, reach, scope)
 		end
 		local l = f.lists[rec.id] or {}
 		f.lists[rec.id] = l
-		l[#l + 1] = { time = time, character = who, whole = rec.window ~= "detail" and rec.hid == nil, rows = rows }
+		-- whole: a list of all it has for the character (a gossip or greeting window hiding none),
+		-- never a window of one quest (its detail, progress or reward window)
+		l[#l + 1] = { time = time, character = who, whole = (rec.window == "gossip" or rec.window == "greeting") and rec.hid == nil, rows = rows }
 		return true
 	elseif kind == "handin" then
 		if rec.src ~= "npc" then return false end
@@ -531,7 +533,9 @@ end
 -- own. Inside a place, the one spawn spawnsOf(id) gives there is where it stands (Sources.lua's
 -- database for the map; nil for none: the Compendium's, which shows only what Harvest saw); a
 -- place holding a smaller one of the same creature says nothing that one does not, and is left
--- out. What is left, { spots, areas, patches, moved, atOnce }:
+-- out. pace, when given, is called after each life and sighting (the Compendium yields there, so
+-- one creature's first solve spreads over frames). What is left, { spots, areas, patches, moved,
+-- atOnce }:
 --   spots    places no wider than T.SPOT ({ x, y, r } yards): where it stands; the spots of one ID
 --            that overlap are one spot (the tightest of them), as many as the distinct spots it
 --            stands on
@@ -548,6 +552,7 @@ local function before(a, b)
 	return a.y < b.y
 end
 local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+local BUCKET = 20 -- yards: the side of the squares T.Places finds a place's neighbours in
 -- the most lives of a list seen over times that overlap: a sweep of their first and last
 local function atOnce(lives)
 	local ends = {}
@@ -568,7 +573,7 @@ local function atOnce(lives)
 	end
 	return most
 end
-function T.Places(f, map, m, id, spawnsOf)
+function T.Places(f, map, m, id, spawnsOf, pace)
 	local G = HarvestChecklist.Grid
 	-- a bound in yards; a place in whole thousandths (as Harvest wrote every one before schema
 	-- 14) was rounded up to half of one each way, which widens it by that much
@@ -622,6 +627,7 @@ function T.Places(f, map, m, id, spawnsOf)
 		if l.map == map then
 			mine[#mine + 1] = l
 			moved = placed(l.bounds) or moved
+			if pace then pace() end
 		end
 	end
 	local maps = f.sights[id]
@@ -629,33 +635,57 @@ function T.Places(f, map, m, id, spawnsOf)
 		local one = singles[b] or { b }
 		singles[b] = one
 		placed(one)
+		if pace then pace() end
 	end
 	-- smallest first, each kept unless one kept already lies inside it (the same circle again
-	-- among them)
+	-- among them). Each looks only at the places near it (BUCKET yards squares): a place inside
+	-- another has its middle within the other's radius, and spots that overlap are within two
+	-- spots' widths (all against all took 100 ms for the guards' 665 places, 2026-12-04)
 	table.sort(places, before)
-	local kept = {}
-	for _, a in ipairs(places) do
-		local wider = false
-		for _, b in ipairs(kept) do
-			if b.r > a.r then break end
-			if apart(a, b) + b.r <= a.r then wider = true break end
+	local kept, near = {}, {}
+	local function bucket(x, y) return math.floor(x / BUCKET) .. " " .. math.floor(y / BUCKET) end
+	local function around(p, r, fn)
+		for i = math.floor((p.x - r) / BUCKET), math.floor((p.x + r) / BUCKET) do
+			for j = math.floor((p.y - r) / BUCKET), math.floor((p.y + r) / BUCKET) do
+				for _, b in ipairs(near[i .. " " .. j] or {}) do
+					if fn(b) then return true end
+				end
+			end
 		end
-		if not wider then kept[#kept + 1] = a end
+		return false
+	end
+	for _, a in ipairs(places) do
+		if not around(a, a.r, function(b) return b.r <= a.r and apart(a, b) + b.r <= a.r end) then
+			kept[#kept + 1] = a
+			local k = bucket(a.x, a.y)
+			near[k] = near[k] or {}
+			table.insert(near[k], a)
+		end
 	end
 	-- the spots that overlap one another: one spot, the tightest of them (kept is smallest first)
 	local spots, areas, joined = {}, {}, {}
+	near = {}
+	local index = {}
+	for i, a in ipairs(kept) do
+		if a.r <= T.SPOT then
+			index[a] = i
+			local k = bucket(a.x, a.y)
+			near[k] = near[k] or {}
+			table.insert(near[k], a)
+		end
+	end
 	for i, a in ipairs(kept) do
 		if a.r <= T.SPOT and not joined[i] then
 			joined[i] = true
 			local group, n = { a }, 1
 			while n <= #group do
 				local g = group[n]
-				for j, b in ipairs(kept) do
-					if not joined[j] and b.r <= T.SPOT and apart(g, b) <= g.r + b.r then
-						joined[j] = true
+				around(g, 2 * T.SPOT, function(b)
+					if not joined[index[b]] and apart(g, b) <= g.r + b.r then
+						joined[index[b]] = true
 						group[#group + 1] = b
 					end
-				end
+				end)
 				n = n + 1
 			end
 			spots[#spots + 1] = a

@@ -27,8 +27,10 @@
 --             showed it ("offer", "active", "ready") }: whose list it was is kept, so a quest is
 --             "new" only from this character's own list, and the giver takes a quest only where a
 --             list showed it active or ready, or its reward window opened (B.Takes)
---   read      some character's list of its quests was read (an offer record whose rows are known,
---             none included): a giver none was read of has its quests still to learn
+--   read      character -> the server's time its list of the giver's quests was last read (an offer
+--             record whose rows are known, none included: the gossip window, the quest greeting,
+--             a quest's detail, progress or reward window); nil while none was: a giver none was
+--             read of has its quests still to learn
 --   handins   quest -> { [character] = the server's time its reward window first opened for it }
 --   (an object that gave or took a quest has offers and handins too: a wanted board is a giver)
 --   opened, gather   an object's: times opened (a loot or dialog window), and the gathering cast's
@@ -204,7 +206,11 @@ function B.Add(b, rec, time, character)
 		local e, side = giverOf(b, rec)
 		if not e then return nil end
 		seen(e, rec, time)
-		if rec.rows ~= nil then e.read = true end
+		if rec.rows ~= nil then
+			e.read = e.read or {}
+			local was = e.read[character]
+			if not was or (time and time > was) then e.read[character] = time or was or 0 end
+		end
 		for _, row in ipairs(rec.rows or {}) do
 			if row.quest then
 				local by = e.offers[row.quest] or {}
@@ -298,26 +304,11 @@ function B.List(b, kind)
 	return out
 end
 
--- How far the player at x, y (yards on the map) is from where a creature stands (T.Places'
--- answer for that map): from the edge of its nearest spot, area or patch (0 inside one); nil
--- when it has no place there.
-function B.Distance(placed, x, y)
-	if not placed then return nil end
-	local best
-	local function try(p)
-		local d = math.max(0, math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2) - (p.r or 0))
-		if not best or d < best then best = d end
-	end
-	for _, p in ipairs(placed.spots or {}) do try(p) end
-	for _, p in ipairs(placed.areas or {}) do try(p) end
-	for _, p in ipairs(placed.patches or {}) do try(p) end
-	return best
-end
-
 -- What a thing's place on a map is, for its words: "spot" (where it stands; near: yards to the
 -- edge of its nearest spot), "roams" (it moves; near: to the nearest patch's edge) or "area"
 -- (somewhere in a circle; near and far: the nearest circle's edges); nil with no place there.
--- The yards are from x, y (nil without the player's place).
+-- The yards are from x, y (nil without the player's place). The list is ordered by this near
+-- (B.Distance), the number its rows say: one distance for both.
 function B.Place(placed, x, y)
 	if not placed then return nil end
 	local function edges(list)
@@ -336,10 +327,51 @@ function B.Place(placed, x, y)
 	if placed.areas and #placed.areas > 0 then return "area", edges(placed.areas) end
 	return nil
 end
+-- How far the player at x, y is from where a thing stands, as its words say it (B.Place's near);
+-- nil with no place there or without the player's place
+function B.Distance(placed, x, y)
+	if not (placed and x) then return nil end
+	local _, near = B.Place(placed, x, y)
+	return near
+end
+
+-- Where an object stands on a map, from the points the player opened it from (yards; each within
+-- reach yards of it): points whose reaches overlap are one object, as one creature's spots that
+-- overlap are one (T.Places), standing where every reach of its points holds (region(cons):
+-- G.Region of their discs; the first point when they share none, a chain of overlaps wider than
+-- one reach). Groups apart are objects of that ID apart. Returns { { x, y, r = 0 }, ... }.
+function B.ObjectSpots(points, reach, region)
+	local spots, joined = {}, {}
+	for i, a in ipairs(points) do
+		if not joined[i] then
+			joined[i] = true
+			local group, n = { a }, 1
+			while n <= #group do
+				local g = group[n]
+				for j, b in ipairs(points) do
+					if not joined[j] and (g.x - b.x) ^ 2 + (g.y - b.y) ^ 2 <= (2 * reach) ^ 2 then
+						joined[j] = true
+						group[#group + 1] = b
+					end
+				end
+				n = n + 1
+			end
+			local p
+			if #group > 1 and region then
+				local cons = {}
+				for k, g in ipairs(group) do cons[k] = { x = g.x, y = g.y, lo = 0, hi = reach } end
+				p = region(cons)
+			end
+			spots[#spots + 1] = { x = p and p.x or a.x, y = p and p.y or a.y, r = 0 }
+		end
+	end
+	return spots
+end
 
 -- What an entry's records leave open that a visit would answer with content, each { key, words },
 -- in the words of what to do: its wares unread or read in part, its lessons read with a filter on
--- or a lesson hidden, its quests never read. Nothing else is a gap (the critique's second round,
+-- or a lesson hidden, its quests never read, its place never recorded (an older recorder's list
+-- with no map: seeing it once records it). Nothing else is a gap (the critique's second round,
 -- 2026-12-04: a mark on every row marks nothing): how well a place is known its row says itself
 -- ("38-62 yd"), and drops are a count of kills, a fact of its page. Each is asked of the list the
 -- records hold, never of which dialog lines exist (Harvest writes none for a trainer window).
@@ -347,15 +379,18 @@ function B.Gaps(e)
 	local out = {}
 	if e.npc then
 		if e.windows.merchant and not (e.vendor and e.vendor.whole) then
-			out[#out + 1] = { key = "sells", words = e.vendor and "Some wares went unread: open its shop to read them"
+			out[#out + 1] = { key = "sells", words = e.vendor and "Open its shop: some wares went unread"
 				or "Open its shop to see what it sells" }
 		end
 		if e.trainer and not e.trainer.whole then
-			out[#out + 1] = { key = "teaches", words = "Some lessons were hidden: open them with every filter ticked" }
+			out[#out + 1] = { key = "teaches", words = "Open its lessons with every filter on" }
 		end
 	end
 	if not e.fish and giver(e) and not e.read then
 		out[#out + 1] = { key = "quests", words = "Talk to it to read its quests" }
+	end
+	if not next(e.maps) then
+		out[#out + 1] = { key = "place", words = "See it once to record its place" }
 	end
 	return out
 end

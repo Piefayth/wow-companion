@@ -1,0 +1,283 @@
+"""The real journal through the real Compendium tab, on this PC only (the developers'; never run
+by the agents, never committed data): the PC's copies of Harvest's closed chunks
+(%LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\<n>.txt, src/harvest.rs) read by the real
+Harvest_Checklist on tools/test_checklist_window.py's stand-in of the game's frames, the tab
+opened and walked as a player would, standing on each map named. Prints counts only, and fails
+on what the critique's fourth round found by this replay (2026-12-04), which the planted and
+random worlds could not show:
+  - the tab opened before the journal is read (the Compendium opened before Explore in a
+    session), and again with it read: every view lists, none says "finding" for good
+  - cross on the biggest zone heading of Creatures and down at once: the same
+  - each view's rows here in the order of the distance each row says (one distance for both)
+  - every entry the journal holds reachable in its view (a heading opened shows its things;
+    "Place not recorded" holds those with no map)
+  - the tab's work in a frame (its solving and drawing, on the stand-in's frames): the longest,
+    and how many frames passed 8 ms
+
+    python -I tools/book_replay.py [uiMapID x y ...] [--character ID]   (needs `pip install lupa`)
+
+Each map is stood on at x, y (0-1 of the map; default Orgrimmar 1454 at 0.5, 0.6). The character
+is the one with the most sessions in the journal unless named. Map sizes are the stand-in's
+(Orgrimmar's approximate, others 5000 by 3333 yd): yards and pixels are indicative, counts exact.
+"""
+import collections
+import glob
+import os
+import re
+import sys
+import time
+
+from lupa import lua51
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_checklist_window as tcw  # noqa: E402 (the stand-in of the game's frames)
+
+ROOT = os.path.join(HERE, "..")
+
+SETUP = r"""
+local SIZES = { [1454] = { 1402, 935 }, [1411] = { 5287, 3525 }, [1413] = { 10133, 6756 } }
+C_Map.GetMapWorldSize = function(map) local s = SIZES[map] if s then return s[1], s[2] end if map > 0 then return 5000, 3333 end return 0, 0 end
+C_Map.GetMapInfo = function(map) if map > 0 then return { mapID = map, name = "Zone" .. map, mapType = 3, parentMapID = -1 } end end
+C_Map.GetMapArtLayers = function() return { { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256, minScale = 1, maxScale = 1 } } end
+C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = PX, y = PY } end end
+C_Map.GetMapInfoAtPosition = function(map) return C_Map.GetMapInfo(map) end
+C_Map.GetMapChildrenInfo = function() return {} end
+debugprofilestop = function() return CLOCK() * 1000 end
+C_QuestLog.GetTitleForQuestID = function(q) return "Quest " .. q end
+C_QuestLog.ReadyForTurnIn = function() return false end
+C_QuestLog.IsOnQuest = function() return false end
+C_Item.GetItemNameByID = function(id) return "Item " .. id end
+"""
+
+DRIVE = r"""
+local C, B, T = HarvestChecklist, HarvestChecklist.Book, HarvestChecklist.QuestionRules
+local out, bad = {}, {}
+local function say(...) out[#out + 1] = string.format(...) end
+local function wrong(...) bad[#bad + 1] = string.format(...) end
+local page0 = CreateFrame("Frame")
+page0.shown = false
+TAB.build(page0)
+local page = CreateFrame("Frame")
+page.shown = false
+TABS[2].build(page)
+BUILT = true
+-- the tab's own work in each frame (its solving and drawing, on the stand-in's frames), timed
+local ticks, slow, longest = 0, 0, 0
+local tick = page.scripts.OnUpdate
+page.scripts.OnUpdate = function(...)
+	local t = CLOCK()
+	tick(...)
+	local ms = (CLOCK() - t) * 1000
+	ticks = ticks + 1
+	if ms > 8 then slow = slow + 1 end
+	if ms > longest then longest = ms end
+end
+local detail = page.pad.spot
+detail.w, detail.h = 470, 398
+-- a frame: every OnUpdate, then the timers due. The frames with an OnUpdate are found again only
+-- when frames were made (the stand-in keeps thousands, a pin or row each: walking them all every
+-- frame made a replay minutes long)
+local updaters, scanned = {}, -1
+local function frames(n)
+	for _ = 1, n do
+		if #FRAMES ~= scanned then
+			updaters, scanned = {}, #FRAMES
+			for _, f in ipairs(FRAMES) do
+				if f.scripts.OnUpdate then updaters[#updaters + 1] = f end
+			end
+		end
+		for _, f in ipairs(updaters) do
+			local u = f.scripts.OnUpdate
+			if u then u(f, 0.6) end
+		end
+		local due = TIMERS
+		TIMERS = {}
+		for _, fn in ipairs(due) do fn() end
+	end
+end
+local function inBook(f)
+	local up = f
+	while up do
+		if up == page then return true end
+		up = rawget(up, "parent")
+	end
+end
+local function rows()
+	local o = {}
+	for _, f in ipairs(FRAMES) do
+		local e = rawget(f, "entry")
+		if f.shown and type(e) == "table" and (e.e or e.zone or e.section or e.none) and inBook(f) then o[#o + 1] = f end
+	end
+	return o
+end
+-- frames until the list is no longer finding (and the journal read): how many, -1 for never
+local function settle(limit)
+	for i = 1, limit or 4000 do
+		if C.Ready() and not C.BookFinding() then return i end
+		frames(1)
+	end
+	return -1
+end
+WINDOW = {}
+page.shown = true
+if PREREAD then
+	C.Read()
+	for _ = 1, 6000 do if C.Ready() then break end frames(1) end
+end
+local t0 = CLOCK()
+page.scripts.OnShow(page)
+say("%s: the first draw %.1f ms", TAG, (CLOCK() - t0) * 1000)
+local n = settle(8000)
+if n < 0 then wrong("%s: still finding after 8000 frames", TAG) end
+frames(3)
+local map, px, py = MAP, PX * C.Map(MAP).w, PY * C.Map(MAP).h
+for v = 1, #B.KINDS do
+	local k = B.KINDS[C.BookView()]
+	frames(1)
+	if settle() < 0 then wrong("%s, %s: still finding", TAG, k.key) end
+	frames(2)
+	-- the rows here: in the order of the distance each says (B.Place's), the section restarting it
+	local here, disorder, last, unknown = 0, 0, nil, false
+	for _, f in ipairs(rows()) do
+		local r = f.entry
+		if r.zone or r.none then break end
+		if r.section then last, unknown = nil, false end
+		if r.e then
+			here = here + 1
+			local _, near = B.Place(r.placed, px, py)
+			if near == nil then
+				unknown = true
+			else
+				if unknown or (last and near < last - 1e-6) then disorder = disorder + 1 end
+				last = near
+			end
+		end
+	end
+	-- every entry reachable: each heading opened, the keys drawn against the list's
+	local want = {}
+	for _, e in ipairs(B.List(C.BookFacts(), k.key)) do want[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true end
+	for _ = 1, 60 do
+		local closedOne
+		for _, f in ipairs(rows()) do
+			local r = f.entry
+			if (r.zone or r.none) and r.name:find("^%+") then closedOne = f break end
+		end
+		if not closedOne then break end
+		SELECT(closedOne)
+		closedOne.scripts.OnClick(closedOne, "LeftButton")
+		frames(1)
+	end
+	local reached, nwant, missing = {}, 0, 0
+	for _, f in ipairs(rows()) do
+		local e = f.entry.e
+		if e then reached[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true end
+	end
+	for key in pairs(want) do
+		nwant = nwant + 1
+		if not reached[key] then missing = missing + 1 end
+	end
+	say("  %-8s %4d here, %4d in all, %d out of the order their words say, %d unreachable", k.key, here, nwant, disorder, missing)
+	if disorder > 0 then wrong("%s, %s: %d rows out of the order of the distance they say", TAG, k.key, disorder) end
+	if missing > 0 then wrong("%s, %s: %d of %d entries reachable nowhere", TAG, k.key, missing, nwant) end
+	page.pad.step(1)
+end
+-- Creatures: the biggest zone heading crossed, and down at once
+while B.KINDS[C.BookView()].key ~= "creature" do page.pad.step(1) end
+frames(1)
+settle()
+-- close what the reach check opened: a heading's cross opens it again
+local biggest
+for _, f in ipairs(rows()) do
+	local r = f.entry
+	if r.zone and r.list and (not biggest or #r.list > #biggest.entry.list) then biggest = f end
+end
+if biggest then
+	if biggest.entry.name:find("^%-") then
+		biggest.scripts.OnClick(biggest, "LeftButton")
+		frames(1)
+		for _, f in ipairs(rows()) do if f.entry.key == biggest.entry.key then biggest = f end end
+	end
+	SELECT(biggest)
+	biggest.scripts.OnClick(biggest, "LeftButton")
+	local seen, nextRow = false, nil
+	for _, f in ipairs(rows()) do
+		if seen and f.entry.e then nextRow = f break end
+		if f.entry.key == biggest.entry.key then seen = true end
+	end
+	if nextRow then SELECT(nextRow) end
+	local s = settle()
+	say("  a zone heading of %d things crossed and stepped off at once: settled in %d frames", #biggest.entry.list, s)
+	if s < 0 then wrong("%s: still finding after a zone heading was crossed and stepped off at once", TAG) end
+end
+say("  the tab's work in %d frames: %d over 8 ms, the longest %.1f ms", ticks, slow, longest)
+return out, bad
+"""
+
+
+def chunks():
+    files = sorted(glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "harvest", "*", "*.txt")),
+                   key=lambda p: (os.path.dirname(p), int(os.path.splitext(os.path.basename(p))[0])))
+    return [open(p, encoding="utf-8").read() for p in files]
+
+
+def run(texts, character, map_, x, y, preread):
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    g = lua.globals()
+    g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = map_, -9, -1, -77, 1400.0, 933.0
+    g.SEED = 1
+    lua.execute(tcw.GAME)
+    g.CLOCK = time.perf_counter
+    g.PX, g.PY = x, y
+    lua.execute(SETUP)
+    engine = open(os.path.join(tcw.CORE, "Engine.lua"), encoding="utf-8").read()
+    lua.execute(re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine).group(0))
+    for name in ("Style.lua", "Aim.lua"):
+        lua.execute(open(os.path.join(tcw.CORE, name), encoding="utf-8").read())
+    lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
+    g.NOW = 1797000000
+    g.HarvestDB = lua.table_from({"on": True, "seq": len(texts), "chunks": lua.table_from({i + 1: c for i, c in enumerate(texts)})})
+    g.HarvestCharacterDB = lua.table_from({"id": character})
+    g.WCPins = lua.table()
+    for name in tcw.FILES:
+        if name == "Grid.lua":
+            lua.execute("HarvestChecklist = HarvestChecklist or {}")
+        lua.execute(open(os.path.join(tcw.ADDON, name), encoding="utf-8").read())
+    g.PREREAD = preread
+    g.TAG = "%d, journal %s" % (map_, "read first" if preread else "unread at the open")
+    out, bad = lua.execute(DRIVE)
+    return list(out.values()), list(bad.values())
+
+
+def main():
+    args = sys.argv[1:]
+    character = None
+    if "--character" in args:
+        i = args.index("--character")
+        character = args[i + 1]
+        del args[i:i + 2]
+    spots = [(int(args[i]), float(args[i + 1]), float(args[i + 2])) for i in range(0, len(args) - 2, 3)] or [(1454, 0.5, 0.6)]
+    texts = chunks()
+    if not texts:
+        print("no journal copies on this PC")
+        return 0
+    if not character:
+        sessions = collections.Counter(c for t in texts for c in re.findall(r"(?m)^\d+ session .*?\bcharacter=(\S+)", t))
+        character = sessions.most_common(1)[0][0] if sessions else "?"
+    print("%d chunks" % len(texts))
+    failed = 0
+    for map_, x, y in spots:
+        for preread in (False, True):
+            t = time.perf_counter()
+            out, bad = run(texts, character, map_, x, y, preread)
+            for line in out:
+                print(line)
+            print("  (%.0f s)" % (time.perf_counter() - t))
+            for line in bad:
+                print("FAIL", line)
+            failed += len(bad)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

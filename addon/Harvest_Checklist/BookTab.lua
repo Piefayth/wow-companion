@@ -7,16 +7,18 @@
 -- that open and close by the reaction last read: hostile, neutral, friendly, the game's own three
 -- in its colours, and those none was read of), then, under
 -- "Other zones", every other zone where some was seen as a heading that opens and closes (cross,
--- a click), as the Loot tab's zones do. A row says what the thing is, not only its name: a
--- vendor's wares by kind, a trainer's lessons, a giver's quests as they stand for this character
--- (the game's own yellow "!" for one it offers this character, "?" for one ready to hand in there),
--- the service an NPC or a mailbox gives, a creature's levels and kills, a node by what it gave, a
--- container by what it gave; a bronze edge down its right side when a visit would read something its
--- records leave unread (Book's gaps: an unread or partly read shop, lessons read with a filter on,
--- quests never read).
--- The order is taken when the tab shows, the view or the player's map changes (once the solver has
--- found the places it was given: "finding" is the solver's state, never a row's, so no row can
--- hold the list), and, while nobody's thumb is on the list (the window without the controller's
+-- a click), as the Loot tab's zones do, and last "Place not recorded" (what an older recorder read
+-- with no map: every entry the journal holds is in its list). A row says what the thing is, not
+-- only its name, clause by clause while it fits a row: a vendor's wares by kind, a trainer's
+-- lessons, a giver's quests as they stand for this character (the game's own yellow "!" for one it
+-- offers this character, "?" for one ready to hand in there; "quests not read" exactly when its
+-- dot says so), the service an NPC or a mailbox gives, a creature's levels and kills, a node or a
+-- container named by what it gave most; the game's own unread dot when a visit would read
+-- something its records leave unread (Book's gaps: an unread or partly read shop, lessons read
+-- with a filter on, quests never read, a place never recorded).
+-- The order is taken when the tab shows, the view or the player's map changes, once the journal is
+-- read and the places of the rows here are found (asked of the places, never of a count kept
+-- beside them), and, while nobody's thumb is on the list (the window without the controller's
 -- focus, the pointer off it), at every draw; never because a record came or a place was solved
 -- again. A record of a listed creature marks its place stale; a row of the view shown solves it
 -- again in the background, at most once a draw: the old place answers until the new one replaces
@@ -27,7 +29,8 @@
 -- (a spot's yards, an area's near and far edges, where it roams), a map at the head's right, then
 -- what it sells (its prices in coin, currencies and items), teaches, offers and takes, the
 -- services it gave, its drops (WoW Companion: Loot's tallies, when loaded), what an object gave,
--- the zones it was seen in, and last what a visit would still tell ("Still to learn"). The ledger
+-- the zones it was seen in; the view's own section first, then what a visit would still tell
+-- ("Still to learn": what the row's dot means). The ledger
 -- scrolls, and the controller's cursor goes into it: cross on an entry puts Blizzard's cursor on
 -- its first row, each row a stop with its item's, spell's or quest's tooltip, the ledger scrolling
 -- a row at a time as the cursor reaches its edge; circle or the d-pad's left is back to the entry
@@ -46,8 +49,10 @@
 -- place it may stand, never an area's middle); the aim lets go when the player reaches it (a window
 -- of it, a kill, a loot; inside an aimed area) or the area becomes a spot. Only Harvest's records:
 -- nothing of a database (the player: "leave db out in first pass"); a creature stands where
--- T.Places puts it with no database spawn, an object where the player stood as it was opened.
--- Drawn only while shown; a record redraws the list only when it is of the view shown.
+-- T.Places puts it with no database spawn, an object where its openings' reaches overlap
+-- (B.ObjectSpots: one mailbox opened from 22 points is one pin). The order and the words say one
+-- distance (B.Distance, B.Place's). Drawn only while shown; a record redraws the list only when it
+-- is of the view shown.
 if not (WC.Companion and WC.Companion.AddTab) then return end
 
 local C = HarvestChecklist
@@ -66,6 +71,7 @@ local PIN, DIM_PIN, ARROW = 16, 10, 18
 local NO_ICON, COIN_ICON = 134400, 133784
 local QUEST_ICON = [[Interface\GossipFrame\AvailableQuestIcon]] -- the game's yellow "!": a quest to take
 local READY_ICON = [[Interface\GossipFrame\ActiveQuestIcon]]    -- its yellow "?": one to hand in
+local MARK = "communities-icon-notification" -- the game's own unread dot (the Communities list's): a visit would read more
 local LIT_ROW = [[Interface\QuestFrame\UI-QuestTitleHighlight]] -- a detail row under the cursor, as a hovered row
 local DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]] -- a white disc (Blizzard's portrait mask)
 local AREA = { 0.95, 0.8, 0.45, 0.22 } -- where a creature may stand: Explore's colours
@@ -102,23 +108,24 @@ local listDirty = true      -- a record of the view shown came since the list wa
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
 local kind = 1               -- the view shown (B.KINDS')
 
--- Where entry e stands on map: T.Places' answer for a creature, the points the player opened an
--- object from for one; nil when it has none there. A creature's is solved once, kept, and solved
--- again when a record of it comes and a row asks, a few milliseconds a draw (stale until then: the
--- old place answers). Never-solved ones are queued and solved a few milliseconds a frame (BUDGET: the first solves of
--- a crowded map's creatures took 420 ms in Lua 5.1 on Orgrimmar's journal, 2026-12-04; once
--- solved, 6 ms); placeOf(e, map, true) queues one and says it is pending (nil, true).
+-- Where entry e stands on map: T.Places' answer for a creature, its spots (B.ObjectSpots) for an
+-- object; nil when it has none there. A creature's is solved once, kept, and solved again when a
+-- record of it comes and a row asks, a few milliseconds a draw (stale until then: the old place
+-- answers). One never solved is queued and solved a few milliseconds a frame (BUDGET: the first
+-- solves of a crowded map's creatures took 420 ms in Lua 5.1 on Orgrimmar's journal, 2026-12-04;
+-- once solved, 6 ms), never at once on the cursor's path: placeOf(e, map) queues it and says it is
+-- pending (nil, true). Whether something is being found is asked of places, the one truth (a
+-- count kept beside them leaked when a place was solved outside the queue: five views said
+-- "finding" for the rest of the session, the critique's fourth round).
 local BUDGET = 4 -- milliseconds a frame
 local places, stale, placeKeys = {}, {}, {} -- npc:map -> T.Places' answer (false: none); -> true: stale; npc -> { key, ... }
 -- The queue: two counters, head and tail (never a length asked of a table with holes: Lua 5.1's
 -- # of one emptied from its head can be 0, which dropped what was left, the critique's third
--- round). queued[key] is cleared in the one place an entry leaves it; unsolved counts the queued
--- keys never solved, the list's "finding" (a stale one's old place answers meanwhile).
-local queue, qHead, qTail, queued, unsolved = {}, 1, 0, {}, 0
+-- round). queued[key] is cleared in the one place an entry leaves it.
+local queue, qHead, qTail, queued = {}, 1, 0, {}
 local function enqueue(e, map, key)
 	if queued[key] then return end
 	queued[key] = true
-	if places[key] == nil then unsolved = unsolved + 1 end
 	qTail = qTail + 1
 	queue[qTail] = { e = e, map = map, key = key }
 end
@@ -138,86 +145,126 @@ C.OnRecord(function(rec, time, character)
 	if REACHED[rec.kind] and WC.Aim.Holds("compendium", key) then WC.Aim.Release("compendium") end
 end)
 
-local function solveNow(e, map, m, key)
-	local p = T.Places(C.Facts(), map, m, e.npc, nil)
-	if #p.spots == 0 and #p.areas == 0 and not p.patches then p = false end
-	if places[key] == nil then
-		local ks = placeKeys[e.npc] or {}
-		placeKeys[e.npc] = ks
-		ks[#ks + 1] = key
-	end
-	places[key], stale[key] = p, nil
-	return p
+-- The solver: one creature's place at a time (a job), T.Places run in a coroutine that yields
+-- after any life or sighting once the slice's BUDGET is spent, so no first solve takes more than
+-- a slice of a frame however much of a creature the journal holds (the guards' took 100 ms at once
+-- on Orgrimmar's journal, the critique's fourth round). The job in hand finishes first, whoever
+-- resumes it: the queue of places never solved, a slice each frame (solve), or the stale ones rows
+-- of the view shown asked for, a slice each draw (resolve: never each frame, since in a crowd
+-- records keep coming). Both share one slice a frame (the page's OnUpdate counts the frames). A
+-- place's staleness is taken as its job starts, so a record during the job marks it stale again.
+local job          -- { q = { e, map, key }, co }
+local sliceStart, sliceFrame, frameNo = 0, -1, 0
+local function pace()
+	if debugprofilestop() - sliceStart >= BUDGET then coroutine.yield() end
 end
--- the stale places rows of the view shown asked for: solved again in one BUDGET a draw (never
--- every frame: in a crowd records keep coming, and a re-solve each frame would spend the budget in
--- every frame for as long as the tab shows), the old place answering meanwhile
-local restale = {} -- key -> { e, map }
-local function placeOf(e, map, later)
+local function store(q, p)
+	if #p.spots == 0 and #p.areas == 0 and not p.patches then p = false end
+	if places[q.key] == nil then
+		local ks = placeKeys[q.e.npc] or {}
+		placeKeys[q.e.npc] = ks
+		ks[#ks + 1] = q.key
+	end
+	places[q.key] = p
+	changed[keyOf(q.e)] = true -- its details again, with where it stands
+	C.BookSolves = C.BookSolves + 1
+end
+-- jobs from nextItem() (nil: none left) until the slice is spent; true when one finished
+local function work(nextItem)
+	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
+	local any = false
+	while debugprofilestop() - sliceStart < BUDGET do
+		if not job then
+			local q = nextItem()
+			if not q then return any end
+			local m = C.Map(q.map)
+			if m then
+				stale[q.key] = nil
+				job = { q = q, co = coroutine.create(function() return T.Places(C.Facts(), q.map, m, q.e.npc, nil, pace) end) }
+			elseif places[q.key] == nil then
+				places[q.key] = false
+			end
+		end
+		if job then
+			local ok, p = coroutine.resume(job.co)
+			if not ok then
+				job = nil
+				geterrorhandler()(p)
+			elseif coroutine.status(job.co) == "dead" then
+				store(job.q, p)
+				job = nil
+				any = true
+			end
+		end
+	end
+	return any
+end
+-- the stale places rows of the view shown asked for, the old place answering meanwhile
+local restale = {} -- key -> { e, map, key }
+-- an object's spots on a map, made again only when its points there grew
+local objectSpots = {} -- object:map -> { n, place }
+local function placeOf(e, map)
 	local m = map and C.Map(map)
 	if not m then return nil end
 	if e.object then
 		local pts = e.points[map]
 		if not pts then return nil end
-		local spots = {}
-		for _, p in ipairs(pts) do spots[#spots + 1] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h, r = 0 } end
-		return { spots = spots, areas = {} }
+		local key = e.object .. ":" .. map
+		local was = objectSpots[key]
+		if was and was.n == #pts then return was.place end
+		local yd = {}
+		for i, p in ipairs(pts) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
+		local place = { spots = B.ObjectSpots(yd, T.WINDOW, C.Grid.Region), areas = {} }
+		objectSpots[key] = { n = #pts, place = place }
+		return place
 	end
 	local key = e.npc .. ":" .. map
 	local p = places[key]
 	if p == nil then
-		if later then
-			enqueue(e, map, key)
-			return nil, true
-		end
-		p = solveNow(e, map, m, key)
-	elseif stale[key] and later then
-		restale[key] = { e = e, map = map }
+		enqueue(e, map, key)
+		return nil, true
+	elseif stale[key] then
+		restale[key] = { e = e, map = map, key = key }
 	end
 	return p or nil
 end
--- the stale places asked for, solved again for a few milliseconds (once a draw); true when any
+-- the stale places asked for, a slice of solving (once a draw); true when one finished
 local function resolve()
-	local start, any = debugprofilestop(), false
-	for key, q in pairs(restale) do
-		restale[key] = nil
-		local m = C.Map(q.map)
-		if m and stale[key] then
-			solveNow(q.e, q.map, m, key)
-			C.BookSolves = C.BookSolves + 1
-			any = true
+	return work(function()
+		for key, q in pairs(restale) do
+			restale[key] = nil
+			if stale[key] then return q end
 		end
-		if debugprofilestop() - start >= BUDGET then break end
-	end
-	return any
+		return nil
+	end)
 end
--- the queue of places never solved, solved for a few milliseconds a frame; true when it solved any
+-- the queue of places never solved, a slice of solving a frame; true when one finished
+local function solve()
+	return work(function()
+		while qHead <= qTail do
+			local q = queue[qHead]
+			queue[qHead] = nil
+			qHead = qHead + 1
+			queued[q.key] = nil
+			if places[q.key] == nil then return q end
+		end
+		queue, qHead, qTail = {}, 1, 0
+		return nil
+	end)
+end
 C.BookSolves = 0 -- places solved in all (the window test counts them while records churn)
-function C.BookFinding() return unsolved > 0 end
+-- whether a place asked for is still unknown: the journal still being read, the job in hand on
+-- one never solved, or a queued one unsolved
+function C.BookFinding()
+	if not C.Ready() then return true end
+	if job and places[job.q.key] == nil then return true end
+	for i = qHead, qTail do
+		if places[queue[i].key] == nil then return true end
+	end
+	return false
+end
 function C.BookView() return kind end
 function C.BookFacts() return book end
-local function solve()
-	if qHead > qTail then return false end
-	local start, any = debugprofilestop(), false
-	repeat
-		local q = queue[qHead]
-		queue[qHead] = nil
-		qHead = qHead + 1
-		queued[q.key] = nil
-		local never = places[q.key] == nil
-		local m = C.Map(q.map)
-		if m and never then
-			solveNow(q.e, q.map, m, q.key)
-			C.BookSolves = C.BookSolves + 1
-			any = true
-		elseif never then
-			places[q.key] = false
-		end
-		if never then unsolved = unsolved - 1 end
-	until qHead > qTail or debugprofilestop() - start >= BUDGET
-	if qHead > qTail then queue, qHead, qTail = {}, 1, 0 end
-	return any
-end
 
 -- the names the page asked the game for: an answer for one of them redraws the page
 local askedItems, askedQuests = {}, {}
@@ -258,7 +305,7 @@ end
 
 -- an object by what its records say it is (the game names no object by its ID, and Harvest
 -- journals IDs and numbers only): a service, a giver by its first quest's title, a gathering node
--- by what it gave most, else the kind of window it opened
+-- or a container by what it gave most (its kind beside it), else the kind of window it opened
 local function best(e)
 	local item, most
 	for i, n in pairs(e.gave) do
@@ -278,13 +325,13 @@ local function nameOf(e, what)
 		end
 		return "Something with a quest"
 	end
-	if e.gather then
+	if e.gather or next(e.gave) then
 		local item = best(e)
 		local name = item and C_Item.GetItemNameByID(item)
 		if not name and item then itemName(item) end
-		return name and ("%s (%s)"):format(name, NODE_WORDS[e.gather]:lower()) or NODE_WORDS[e.gather]
+		local what = e.gather and NODE_WORDS[e.gather] or "Container"
+		return name and ("%s (%s)"):format(name, what:lower()) or what
 	end
-	if next(e.gave) then return "Container" end
 	if e.windows.text then return "Something to read" end
 	return "Object"
 end
@@ -342,7 +389,7 @@ local function whereWords(placed, x, y, whole, mapped)
 	elseif k == "area" then
 		if not near then return whole and (mapped and "Somewhere in the gold circle" or "Somewhere in an area seen") or "somewhere near" end
 		if near < 0.5 then
-			return whole and ((mapped and "Inside the gold circle, %d yd across" or "Inside its area, %d yd across")):format(math.floor(far + 0.5))
+			return whole and ((mapped and "Inside the gold circle, within %d yd" or "Inside its area, within %d yd")):format(math.floor(far + 0.5))
 				or ("within %s"):format(yards(far))
 		end
 		return whole and ("%d-%d yd away%s"):format(math.floor(near + 0.5), math.floor(far + 0.5), mapped and ", in the gold circle" or "")
@@ -388,6 +435,7 @@ local function questState(e, q)
 	end
 	return "takes"
 end
+local ICONS = { offered = QUEST_ICON, ready = READY_ICON } -- by a quest's state; none for the rest
 local QUEST_WORDS = { done = "turned in", ready = "ready to hand in", log = "in your log", offered = "offered to you",
 	theirs = "offered to an alt", takes = "takes it" }
 -- what a giver holds for this character: how many it offers, are ready there, were turned in
@@ -399,13 +447,21 @@ local function questCounts(e)
 	end
 	return n
 end
--- a giver's row's words: what the icons do not say (they say what to take and to hand in)
+-- a giver's row's words: what the icons do not say (they say what to take and to hand in), asked
+-- of the same fact as its gap (e.read: a list of its quests read), so a row never denies its mark;
+-- "nothing new" is of the day this character's list was read, never of now (quests open with
+-- level and with other quests)
 local function quests(e)
-	if not e.read and not next(e.handins) then return "quests not read" end
 	local n = questCounts(e)
-	if n.offered > 0 or n.ready > 0 then return n.done > 0 and ("%d turned in"):format(n.done) or "" end
-	if n.done > 0 then return ("%d turned in"):format(n.done) end
-	return "nothing for you now"
+	local done = n.done > 0 and ("%d turned in"):format(n.done) or nil
+	if not e.read then return join({ "quests not read", done }, ", ") end
+	if n.offered > 0 or n.ready > 0 then return done or "" end
+	local mine = e.read[me()]
+	if mine then return join({ ("nothing new %s"):format(day(mine)), done }, ", ") end
+	-- read by another character, or in a session that named none ("?": no claim of whose)
+	local last
+	for _, t in pairs(e.read) do if not last or t > last then last = t end end
+	return join({ (e.read["?"] and "read %s" or "alt read %s"):format(day(last)), done }, ", ")
 end
 
 -- what the row's second line says of the thing itself, by the list
@@ -417,15 +473,11 @@ local function says(e, k)
 		return join({ CLASS[e.class or ""], levels(e), e.kills > 0 and ("%d killed"):format(e.kills) or nil }, ", ")
 	end
 	if k == "object" then
-		local item = not e.gather and best(e)
-		if item then
-			local others = -1
-			for _ in pairs(e.gave) do others = others + 1 end
-			local name = C_Item.GetItemNameByID(item)
-			if not name then itemName(item) end
-			return join({ name and ("gave %s"):format(name) or "gave an item", others > 0 and ("%d more"):format(others) or nil }, ", ")
-		end
-		return e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened)
+		-- its name says what it gave most: the line, how many more kinds and how often it was opened
+		local others = -1
+		for _ in pairs(e.gave) do others = others + 1 end
+		return join({ others > 0 and plural(others, "more item", "more items") or nil,
+			e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened) }, ", ")
 	end
 	return ""
 end
@@ -435,7 +487,7 @@ end
 -- name, line, n }. A service is a row per service a thing gave.
 local function rowsOf(k, e, map, here, px, py)
 	local placed, pending
-	if here then placed, pending = placeOf(e, map, true) end
+	if here then placed, pending = placeOf(e, map) end
 	local where = here and (pending and "" or whereWords(placed, px, py)) or nil
 	local mark = #B.Gaps(e) > 0
 	if k.key == "service" then
@@ -447,11 +499,15 @@ local function rowsOf(k, e, map, here, px, py)
 		return out
 	end
 	local q = k.key == "giver" and questCounts(e) or nil
-	local line = join({ where, says(e, k.key) })
-	-- a vendor's line past what a row holds (ROW_LINE letters) says how many wares, not their kind
-	if k.key == "vendor" and #line:gsub("[\128-\191]", "") > ROW_LINE and e.vendor then
-		line = join({ where, plural(#e.vendor.rows, "ware", "wares") })
+	-- what a row holds (ROW_LINE letters): where it stands, then what it is clause by clause, each
+	-- only while it fits ("30 wares, 12 Consumable" keeps "30 wares"), never one cut
+	local said = ""
+	for clause in (says(e, k.key) .. ", "):gmatch("(.-), ") do
+		local try = said == "" and clause or (said .. ", " .. clause)
+		local whole = join({ where, try })
+		if clause ~= "" and (#whole:gsub("[\128-\191]", "") <= ROW_LINE or join({ where, said }) == "") then said = try end
 	end
+	local line = join({ where, said })
 	return { { key = keyOf(e), e = e, name = nameOf(e), map = map, mark = mark, line = line, placed = placed,
 		pending = pending, offered = q and q.offered > 0, ready = q and q.ready > 0 } }
 end
@@ -492,27 +548,28 @@ end
 local function entries()
 	local k = B.KINDS[kind]
 	local map, px, py = player()
-	local here, zones = {}, {}
+	local here, zones, unplaced = {}, {}, { list = {}, n = 0 }
+	local pending = not C.Ready()
 	for _, e in ipairs(B.List(book, k.key)) do
 		if map and e.maps[map] then
 			for _, r in ipairs(rowsOf(k, e, map, true, px, py)) do
-				r.dist = r.placed and px and B.Distance(r.placed, px, py) or nil
+				r.dist = B.Distance(r.placed, px, py)
+				pending = pending or r.pending
 				here[#here + 1] = r
 			end
 		else
+			-- elsewhere: under its zone's heading; with no map on record (an older recorder's list), under
+			-- "Place not recorded", so every entry the journal holds is in its list
 			local at = lastMap(e)
-			if at then
-				local z = zones[at] or { map = at, list = {}, n = 0 }
-				zones[at] = z
-				z.list[#z.list + 1] = e
-				z.n = z.n + (k.key == "service" and #B.Services(e) or 1)
-			end
+			local z = at and (zones[at] or { map = at, list = {}, n = 0 }) or unplaced
+			if at then zones[at] = z end
+			z.list[#z.list + 1] = e
+			z.n = z.n + (k.key == "service" and #B.Services(e) or 1)
 		end
 	end
-	-- the order: anew for a fresh look or another view or map (once the solver has found the places
-	-- it was given), and at every draw while no thumb is on the list; held otherwise, new things after
-	-- it by name
-	local pending = unsolved > 0
+	-- the order: anew for a fresh look or another view or map, once the journal is read and the
+	-- places of the rows here are found (pending: asked of the places, the one truth), and at every
+	-- draw while no thumb is on the list; held otherwise, new things after it by name
 	local new = fresh or not order or order.kind ~= kind or order.map ~= map
 	local waiting = new and pending
 	local taken = false
@@ -562,6 +619,21 @@ local function entries()
 			local rs = {}
 			for _, e in ipairs(z.list) do
 				for _, r in ipairs(rowsOf(k, e, z.map, false)) do rs[#rs + 1] = r end
+			end
+			table.sort(rs, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.key < b.key end)
+			for _, r in ipairs(rs) do
+				r.name = "  " .. r.name
+				out[#out + 1] = r
+			end
+		end
+	end
+	if unplaced.n > 0 then
+		out[#out + 1] = { key = "none", none = true, name = (opened.none and "- " or "+ ") .. "Place not recorded",
+			line = plural(unplaced.n, "listed", "listed"), list = unplaced.list }
+		if opened.none then
+			local rs = {}
+			for _, e in ipairs(unplaced.list) do
+				for _, r in ipairs(rowsOf(k, e, nil, false)) do rs[#rs + 1] = r end
 			end
 			table.sort(rs, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.key < b.key end)
 			for _, r in ipairs(rs) do
@@ -682,7 +754,7 @@ end
 local function headingItems(h)
 	if h.rows then return h.rows end
 	local out = {}
-	for _, e in ipairs(h.list or {}) do out[#out + 1] = { e = e, map = h.zone, placed = placeOf(e, h.zone, true) } end
+	for _, e in ipairs(h.list or {}) do out[#out + 1] = { e = e, map = h.zone, placed = h.zone and placeOf(e, h.zone) or nil } end
 	return out
 end
 -- the map for the rows drawn and the chosen one: the player's zone round them, else the chosen's
@@ -690,7 +762,7 @@ end
 -- things dim
 local function drawMap(found)
 	local pmap = player()
-	local heading = found and (found.zone or found.section)
+	local heading = found and (found.zone or found.section or found.none)
 	local items = heading and headingItems(found) or shownRows
 	local map = showZone or (found and found.map) or pmap
 	local box
@@ -736,7 +808,7 @@ local function drawMap(found)
 			end
 		end
 	end
-	local placed = found and found.e and (found.map == map) and (found.placed or placeOf(found.e, map))
+	local placed = found and found.e and map and (found.map == map) and (found.placed or placeOf(found.e, map))
 	if placed then
 		for _, p in ipairs(placed.areas) do disc(p, AREA) end
 		for _, p in ipairs(placed.patches or {}) do disc(p, ROAM) end
@@ -962,7 +1034,7 @@ local function docOf(r)
 		if #out == 0 then out[1] = { name = S.GREY .. "Teaches nothing|r", count = "", worth = "" } end
 		if not e.trainer.whole then table.insert(out, 1, { name = S.GREY .. "Some lessons were hidden by a filter|r", count = "", worth = "" }) end
 		-- a list read with a filter on is what its reader could learn then: whose it was
-		local whose = e.trainer.by == me() and "as read by you" or "as read by an alt"
+		local whose = (e.trainer.by == me() and "as read by you") or (e.trainer.by and e.trainer.by ~= "?" and "as read by an alt") or nil
 		section("Teaches", join({ priced(e.trainer), not e.trainer.whole and whose or nil }), out)
 	end
 	do
@@ -970,8 +1042,12 @@ local function docOf(r)
 		for _, q in ipairs(questsOf(e)) do
 			local s = questState(e, q)
 			local by = e.handins[q]
-			out[#out + 1] = { texture = s == "ready" and READY_ICON or QUEST_ICON, name = questTitle(q) or "A quest the game has not sent yet",
-				count = QUEST_WORDS[s], worth = by and by[mine] and ("handed in %s"):format(day(by[mine])) or "", link = { quest = q } }
+			-- the game's icons only where they mean what the game means: "!" to take, "?" to hand in, a
+			-- grey "?" in the log; none for the rest. Turned in is said once, with its day
+			local done = s == "done" and by and by[mine]
+			out[#out + 1] = { texture = ICONS[s], name = questTitle(q) or "A quest the game has not sent yet",
+				count = done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s],
+				worth = not done and by and by[mine] and ("handed in %s"):format(day(by[mine])) or "", link = { quest = q } }
 		end
 		section("Quests", nil, out)
 	end
@@ -1010,26 +1086,34 @@ local function docOf(r)
 	for m, t in pairs(e.maps) do out[#out + 1] = { name = zoneName(m), count = "", worth = day(t), t = t, job = { zone = m } } end
 	table.sort(out, function(a, b) return a.t > b.t end)
 	section("Seen in", nil, out)
-	local placed = r.map and (r.placed or placeOf(e, r.map))
+	-- where it stands: never solved here (a place not known yet is queued; the page says so and
+	-- is drawn again when it comes)
+	local placed, finding = r.placed, r.pending
+	if r.map and not placed then placed, finding = placeOf(e, r.map) end
 	out = {}
 	for _, g in ipairs(B.Gaps(e)) do out[#out + 1] = { name = g.words, count = "", worth = "", job = aimOf(r) and { aim = true } or nil } end
 	section("Still to learn", nil, out)
 
-	-- the page leads with why it was opened: the view's own section first
+	-- the page leads with why it was opened, the view's own section, then what a visit would
+	-- still tell (what the row's dot means), then the rest
 	local FIRST = { vendor = "Sells", trainer = "Teaches", giver = "Quests", service = "Services" }
 	local lead = FIRST[B.KINDS[kind].key]
-	for i, s in ipairs(sections) do
-		if s.label == lead and i > 1 then
-			table.remove(sections, i)
-			table.insert(sections, 1, s)
-			break
+	for _, label in ipairs({ "Still to learn", lead }) do
+		for i, s in ipairs(sections) do
+			if s.label == label and i > 1 then
+				table.remove(sections, i)
+				table.insert(sections, 1, s)
+				break
+			end
 		end
 	end
 	local W0 = detail:GetWidth()
 	local pmap, px, py = player()
 	local where
-	if r.map == pmap then where = whereWords(placed, px, py, true, W0 >= NARROW)
-	else where = ("Last seen in %s, %s"):format(zoneName(r.map), day(e.maps[r.map])) end
+	if not r.map then where = "Its place was never recorded"
+	elseif r.map ~= pmap then where = ("Last seen in %s, %s"):format(zoneName(r.map), day(e.maps[r.map]))
+	elseif finding then where = "Finding where it stands"
+	else where = whereWords(placed, px, py, true, W0 >= NARROW) end
 	local about
 	if e.npc then
 		local reaction = REACTION[e.reaction or 0]
@@ -1100,6 +1184,18 @@ drawChosen = function(r)
 	ledger:Clear()
 	for i = 1, #stops do stops[i]:Hide() end
 	empty:SetWidth(detail:GetWidth() - 4)
+	if r and r.none then
+		-- what the journal holds with no map on record: no map to show, the why in its words
+		noMap()
+		ledger:Draw({ title = r.name:gsub("^[-+] ", ""), sub = r.line, head = HEAD_LOW, sections = {} })
+		empty:SetText(S.GREY .. "Read by an older recorder, which kept no place. Seeing one records its place.|r")
+		empty:ClearAllPoints()
+		empty:SetPoint("TOPLEFT", 2, -(HEAD_LOW + 6))
+		empty:Show()
+		return
+	end
+	empty:ClearAllPoints()
+	empty:SetPoint("TOPLEFT", 2, -4)
 	if r and (r.zone or r.section) then
 		-- a heading's page: its overview, the map across the pane under its name and count
 		local W, H = detail:GetWidth(), detail:GetHeight()
@@ -1150,7 +1246,8 @@ draw = function()
 	if taken and not inDetails then chosen = nil end
 	local k = B.KINDS[kind]
 	local zone = map and zoneName(map) or "this place"
-	list.header:SetText(waiting and S.GREY .. "Finding where things stand|r" or ("%s in %s"):format(k.name, zone))
+	list.header:SetText(waiting and S.GREY .. (C.Ready() and "Finding where things stand" or "Reading your journal") .. "|r"
+		or ("%s in %s"):format(k.name, zone))
 	local r0 = chosenOf()
 	if not r0 then
 		for _, r in ipairs(shownRows) do
@@ -1166,23 +1263,23 @@ draw = function()
 		b.entry = r
 		b:SetLines(r.name, S.GREY .. (r.line ~= "" and r.line or " ") .. "|r")
 		b:SetChosen(r0 ~= nil and r.key == r0.key)
-		-- the row's marks: a bronze edge down its right side when a visit would read more (part of
-		-- the row, never a glyph floating on its stone), the game's "!" and "?" for a giver's quests
+		-- the row's marks: the game's own unread dot at the right of its second line when a visit
+		-- would read more (what it would read: its page's "Still to learn", next after the view's
+		-- own section), the game's "!" and "?" for a giver's quests
 		local mark = rowMarks[b]
 		if not mark then
-			mark = { edge = b.face:CreateTexture(nil, "OVERLAY"), take = b.face:CreateTexture(nil, "OVERLAY"),
+			mark = { dot = b.face:CreateTexture(nil, "OVERLAY"), take = b.face:CreateTexture(nil, "OVERLAY"),
 				ready = b.face:CreateTexture(nil, "OVERLAY") }
-			mark.edge:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.9)
-			mark.edge:SetPoint("TOPRIGHT", -1, -1)
-			mark.edge:SetPoint("BOTTOMRIGHT", -1, 1)
-			mark.edge:SetWidth(3)
+			if WC.HasAtlas(MARK) then mark.dot:SetAtlas(MARK) end
+			mark.dot:SetSize(11, 11)
+			mark.dot:SetPoint("BOTTOMRIGHT", -8, 6)
 			mark.take:SetTexture(QUEST_ICON)
 			mark.take:SetSize(14, 14)
 			mark.ready:SetTexture(READY_ICON)
 			mark.ready:SetSize(14, 14)
 			rowMarks[b] = mark
 		end
-		mark.edge:SetShown(r.mark and true or false)
+		mark.dot:SetShown(r.mark and WC.HasAtlas(MARK) and true or false)
 		mark.ready:ClearAllPoints()
 		mark.ready:SetPoint("TOPRIGHT", -8, -6)
 		mark.ready:SetShown(r.ready and true or false)
@@ -1242,8 +1339,10 @@ local function hover(r, b)
 end
 -- a press: a heading opens or closes; with the controller, an entry's details take the cursor
 local function press(r, b)
-	if r.zone or r.section then
-		if r.zone then opened[r.zone] = not opened[r.zone] or nil else closed[r.key] = not closed[r.key] or nil end
+	if r.zone or r.section or r.none then
+		if r.zone then opened[r.zone] = not opened[r.zone] or nil
+		elseif r.none then opened.none = not opened.none or nil
+		else closed[r.key] = not closed[r.key] or nil end
 		chosen = r.key
 		draw()
 		return
@@ -1402,8 +1501,9 @@ WC.Companion.AddTab("Compendium", function(p)
 				return out
 			end
 			local r = found
-			if r and (r.zone or r.section) then
-				return { { "PAD1", (r.zone and opened[r.zone] or r.section and not closed[r.key]) and "Close" or "Open" } }
+			if r and (r.zone or r.section or r.none) then
+				local open = (r.zone and opened[r.zone]) or (r.none and opened.none) or (r.section and not closed[r.key])
+				return { { "PAD1", open and "Close" or "Open" } }
 			end
 			if r and r.e then return { { "PAD1", "Details" } } end
 			return {}
@@ -1411,10 +1511,12 @@ WC.Companion.AddTab("Compendium", function(p)
 	}
 	-- while shown: the arrow as the player moves and turns; the list again when a record of its view
 	-- came, the player's map changed, the player walked MOVED yards, places were found, or the window
-	-- was sized
+	-- was sized; and each frame its slice of solving (shared with a draw's stale places, never two
+	-- slices in one frame)
 	local since = 0
 	local solved = false
 	p:SetScript("OnUpdate", function(_, elapsed)
+		frameNo = frameNo + 1
 		drawArrow()
 		solved = solve() or solved
 		since = since + elapsed

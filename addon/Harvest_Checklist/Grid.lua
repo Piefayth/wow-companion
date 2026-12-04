@@ -113,24 +113,27 @@ function G.Inside(cons, x, y)
 	return true
 end
 -- the square of side s at x, y: "out" (some bound rules all of it out), "whole" (every bound
--- allows all of it) or "part"
+-- allows all of it) or "part", with the bounds that allow only part of it (a bound that allows
+-- the whole square allows the whole of each square halved from it, so only these are asked
+-- again below it: a life's thousands of bounds cost the few that bind there; the guards' first
+-- solve asked them all at every square, 120 ms on Orgrimmar's journal, 2026-12-04)
 local function test(cons, x, y, s)
 	local half = s / 2
 	local mx, my, reach = x + half, y + half, half * math.sqrt(2)
-	local whole = true
+	local part = {}
 	for _, c in ipairs(cons) do
 		local d = math.sqrt((mx - c.x) ^ 2 + (my - c.y) ^ 2)
 		if d - reach > c.hi or d + reach < c.lo then return "out" end
-		if d + reach > c.hi or d - reach < c.lo then whole = false end
+		if d + reach > c.hi or d - reach < c.lo then part[#part + 1] = c end
 	end
-	return whole and "whole" or "part"
+	return #part == 0 and "whole" or "part", part
 end
 -- the least key(x, y, s) of a square allowed, from the square of side s at x, y; nil when none is
 local function least(cons, x, y, s, key)
 	local best
-	local function go(sx, sy, ss)
+	local function go(sx, sy, ss, cs)
 		if best and key(sx, sy, ss) >= best then return end
-		local t = test(cons, sx, sy, ss)
+		local t, part = test(cs, sx, sy, ss)
 		if t == "out" then return end
 		if t == "whole" or ss <= G.STEP then
 			best = key(sx, sy, ss)
@@ -139,9 +142,9 @@ local function least(cons, x, y, s, key)
 		local h = ss / 2
 		local kids = { { sx, sy }, { sx + h, sy }, { sx, sy + h }, { sx + h, sy + h } }
 		table.sort(kids, function(a, b) return key(a[1], a[2], h) < key(b[1], b[2], h) end)
-		for _, k in ipairs(kids) do go(k[1], k[2], h) end
+		for _, k in ipairs(kids) do go(k[1], k[2], h, part) end
 	end
-	go(x, y, s)
+	go(x, y, s, cons)
 	return best
 end
 local SIDES = {
@@ -155,6 +158,12 @@ function G.Region(cons)
 	end
 	if not tight then return nil end
 	local x, y, s = tight.x - tight.hi, tight.y - tight.hi, 2 * tight.hi
+	-- the bounds that bind in the tightest one's square: each side's search starts from them
+	local t
+	t, cons = test(cons, x, y, s)
+	if t == "out" then return nil end
+	-- only the tightest binds there: the extent is its own circle's square, exactly
+	if #cons == 1 and cons[1] == tight then return { x = tight.x, y = tight.y, r = tight.hi * math.sqrt(2) } end
 	local x0 = least(cons, x, y, s, SIDES[1])
 	if not x0 then return nil end
 	local x1, y0, y1 = -least(cons, x, y, s, SIDES[2]), least(cons, x, y, s, SIDES[3]), -least(cons, x, y, s, SIDES[4])

@@ -44,6 +44,7 @@ items, R3, L1/R1 away and back), each followed by a frame: after each the page's
 legal state and the keys it holds and the foot's words are exactly that state's.
 
 """
+import multiprocessing
 import os
 import random
 import re
@@ -411,9 +412,23 @@ end
 page.pad.stick()
 STICKS, WINDOW = nil, nil
 frames(1)
+-- the frames pred holds of, found again only once frames were made (asking all of them, textures
+-- and all, at every row visited was most of the test's time)
+local among = {}
+local function AMONG(name, pred)
+	local c = among[name]
+	if not c or c.n ~= #FRAMES then
+		c = { n = #FRAMES, list = {} }
+		for _, f in ipairs(FRAMES) do
+			if pred(f) then c.list[#c.list + 1] = f end
+		end
+		among[name] = c
+	end
+	return c.list
+end
 local function rowsShown()
 	local out = {}
-	for _, f in ipairs(FRAMES) do
+	for _, f in ipairs(AMONG("rows", function(f) return rawget(f, "entry") ~= nil end)) do
 		if rawget(f, "entry") and f.shown then out[#out + 1] = f end
 	end
 	table.sort(out, function(a, b) return a.top < b.top end)
@@ -436,7 +451,7 @@ local function focusIs(cell, where)
 		end
 	end
 	local got = 0
-	for _, f in ipairs(FRAMES) do
+	for _, f in ipairs(AMONG("discs", function(f) return rawget(f, "texture") == DISC end)) do
 		if f.shown and AREAOF(f) then got = got + 1 end
 	end
 	if got ~= want then problem("cell %d, %s: %d areas drawn, the lit row's creature has %d here", cell, where, got, want) end
@@ -554,6 +569,7 @@ function walk(cell, map, visit)
 	if not bandIs(cell) then problem("cell %d: circle back to the map changed the cell", cell) end
 	if CURSOR ~= map then problem("cell %d: Blizzard's cursor left the map", cell) end
 end
+local clickable, clickedAt = {}, -1
 local function every()
 	local st = stops()
 	if #st ~= 1 or st[1] ~= page.pad.first() then problem("the page's stops for Blizzard's cursor: %d, the map among them %s", #st, tostring(st[1] == page.pad.first())) end
@@ -579,11 +595,19 @@ local function every()
 			focusIs(cell, "a row lit")
 		end
 		if MOUSE then
-			-- the answered row opened, then every row hovered (its short line and tooltip) and clicked
-			for _, f in ipairs(FRAMES) do
+			-- the answered row opened, then every row hovered (its short line and tooltip) and clicked:
+			-- among the frames that take a click (looked for again only once frames were made; walking
+			-- every frame, textures and all, for every cell was half the test's time)
+			if #FRAMES ~= clickedAt then
+				clickable, clickedAt = {}, #FRAMES
+				for _, f in ipairs(FRAMES) do
+					if f.scripts.OnClick then clickable[#clickable + 1] = f end
+				end
+			end
+			for _, f in ipairs(clickable) do
 				if rawget(f, "toggle") and f.shown then f.scripts.OnClick(f) end
 			end
-			for _, f in ipairs(FRAMES) do
+			for _, f in ipairs(clickable) do
 				if rawget(f, "question") and f.shown and f.scripts.OnEnter then
 					f.scripts.OnEnter(f)
 					visit(f)
@@ -782,7 +806,10 @@ local function want(r)
 		local placed = C.QuestionRules.Places(C.Facts(), MAP, m, r.e.npc, nil)
 		return #placed.spots + (placed.patches and 1 or 0)
 	end
-	return #(r.e.points[MAP] or {})
+	-- an object's points whose reaches overlap are one object (B.ObjectSpots, tested in test_book.py)
+	local yd = {}
+	for i, p in ipairs(r.e.points[MAP] or {}) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
+	return #C.Book.ObjectSpots(yd, C.QuestionRules.WINDOW, C.Grid.Region)
 end
 -- frames until the solver has found the places it was given (bounded: a stalled queue fails)
 local function settle(where)
@@ -1089,7 +1116,24 @@ def planted(lua, M):
     return ["\n".join(lines)], 1000 + len(recs) + 10, quests, roles, spawns
 
 
-def world(seed, plant=False):
+# The Compendium opened first in a session, before Explore has read the journal (the critique's
+# fourth round: its first look took an order on an empty book, and a place solved outside the
+# queue left five views "finding" for good): the window built as the game builds it, and the
+# Compendium's walk below at once.
+FIRST = r"""
+local page0 = CreateFrame("Frame")
+page0.shown = false
+SHOWN[#SHOWN + 1] = TAB.name
+TAB.build(page0)
+BOOKPAGE = CreateFrame("Frame")
+BOOKPAGE.shown = false
+SHOWN[#SHOWN + 1] = TABS[2].name
+TABS[2].build(BOOKPAGE)
+BUILT = true
+"""
+
+
+def world(seed, plant=False, first=False):
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
@@ -1148,6 +1192,18 @@ def world(seed, plant=False):
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
+    if first:
+        lua.execute(FIRST)
+        book_problems, book_views = lua.execute(BOOK)
+        uniq = lua.eval("""function()
+            local seen, out = {}, {}
+            for _, t in ipairs(SHOWN) do
+                if not seen[t] then seen[t] = true out[#out + 1] = t end
+            end
+            return out
+        end""")()
+        return (list(uniq.values()), set(), [], {"PADLSTICKAXIS", "PADRSTICK"}, 0,
+                ["compendium, opened first: " + p for p in book_problems.values()], False, 0, 0, set(book_views.keys()), len(uniq))
     kinds, subs, prompts = lua.execute(DRAW)
     problems = list(g.PINPROBLEMS.values())
     if plant:
@@ -1195,8 +1251,17 @@ def world(seed, plant=False):
     # the Compendium last: its test feeds live records, which change what Explore's things are
     book_problems, book_views = lua.execute(BOOK)
     problems.extend("compendium: " + p for p in book_problems.values())
-    return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
-            int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED), set(book_views.keys()))
+    # every text shown, each once (a world shows the same words hundreds of thousands of times; read
+    # back and scanned whole they took most of the test's time), and how many were shown
+    uniq, count = lua.eval("""function()
+        local seen, out = {}, {}
+        for _, t in ipairs(SHOWN) do
+            if not seen[t] then seen[t] = true out[#out + 1] = t end
+        end
+        return out, #SHOWN
+    end""")()
+    return (list(uniq.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
+            int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED), set(book_views.keys()), int(count))
 
 
 def main():
@@ -1211,14 +1276,20 @@ def main():
         if m:
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
     drawn, panned, news, focused, listed = 0, 0, 0, 0, set()
-    for i in range(worlds):
-        # the first world is planted with every required kind; the rest are random
-        shown, k, subs, prompts, pins, pin_problems, moved, n, fo, bv = world(rnd.randrange(1 << 30), plant=i == 0)
+    # the first world is planted with every required kind; the rest are random. Each world is its
+    # own Lua state, so they are drawn side by side (a few processes: the test is minutes otherwise)
+    jobs = [(rnd.randrange(1 << 30), i == 0) for i in range(worlds)]
+    # and the planted world again, the Compendium opened before Explore read its journal
+    jobs.append((jobs[0][0], True, True))
+    with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
+        results = pool.starmap(world, jobs)
+    for i, result in enumerate(results):
+        shown, k, subs, prompts, pins, pin_problems, moved, n, fo, bv, count = result
         listed |= bv
         news += n
         focused += fo
         kinds |= k
-        texts += len(shown)
+        texts += count
         drawn += pins
         panned += moved
         problems.extend("world %d: %s" % (i, p) for p in pin_problems)

@@ -21,16 +21,19 @@ generator, with edges, object sightings and the game's other interaction windows
   3. B.Add says which entry it changed exactly when it folded a record of one
   4. the fold of the records as Harvest hands them over equals the fold of the same records
      written and read back (Model.lua's lines, Records.lua)
-  5. B.Distance is the distance from the nearest spot's, area's or patch's edge (0 inside one),
-     nil with no place
+  5. B.Distance is the distance the row's words say (B.Place's near: the nearest spot's edge, else
+     the nearest patch's, else the nearest area's; 0 inside one), nil with no place or no player's
+     place: one distance for the order and the words
   6. B.Gaps names exactly the open gaps: wares unread while a merchant window opened, lessons
-     read with a filter on or a lesson hidden, a giver none of whose quest lists was read; never
-     its place (its row says how well it is known) nor its drops (a count of kills, no visit).
+     read with a filter on or a lesson hidden, a giver none of whose quest lists was read, a place
+     never recorded (no map); never how well a place is known (its row says it) nor its drops (a
+     count of kills, no visit).
      B.Has says whether a list holds any entry, B.Standing the game's three reactions
   0. the generators make only records Harvest writes: Model.lua's fields and rows, and no dialog
      of a window Units.lua leaves to its own reader (a trainer's)
   7. B.Place says what a place is (a spot, else roaming, else an area, else none) and the yards
      to the nearest one's edges
+  8. B.ObjectSpots makes one object of the points whose reaches overlap: as many spots as groups
 """
 import math
 import os
@@ -150,7 +153,8 @@ def model(recs):
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
             if r.get("rows") is not None:
-                e["read"] = True
+                rd = e.setdefault("read", {})
+                rd[CHAR] = max(rd.get(CHAR, t), t)
             for row in r.get("rows") or []:
                 e["offers"].setdefault(row["quest"], {})[CHAR] = row.get("state") or "offer"
         elif k == "handin" and r["src"] in ("npc", "object"):
@@ -293,7 +297,7 @@ def main():
                 check(asdict(g.get("windows")) == w["windows"], "run %d: %s's windows %s, want %s" % (run, key, g.get("windows"), w["windows"]))
                 check(nested(g.get("offers")) == w["offers"], "run %d: %s's offers %s, want %s" % (run, key, g.get("offers"), w["offers"]))
                 check(nested(g.get("handins")) == w["handins"], "run %d: %s's hand-ins" % (run, key))
-                check(bool(g.get("read")) == bool(w.get("read")), "run %d: %s's quests read %s" % (run, key, g.get("read")))
+                check(asdict(g.get("read")) == w.get("read", {}), "run %d: %s's quests read %s, want %s" % (run, key, g.get("read"), w.get("read")))
                 stand = None if w.get("reaction") is None else "hostile" if w["reaction"] <= 3 else "neutral" if w["reaction"] == 4 else "friendly"
                 check(B.Standing(b.npcs[key[1]]) == stand, "run %d: %s's standing %s, want %s" % (run, key, B.Standing(b.npcs[key[1]]), stand))
                 for lk in ("vendor", "trainer"):
@@ -344,10 +348,14 @@ def main():
                   "areas": [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(12, 60)} for _ in range(rnd.randint(0, 2))]}
         if rnd.random() < 0.3:
             placed["patches"] = [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(5, 40)}]
-        ds = [max(0, math.hypot(p["x"] - px, p["y"] - py) - p["r"]) for p in placed["spots"] + placed["areas"] + placed.get("patches", [])]
+        # the distance the list is ordered by is the one its words say: the nearest of the kind B.Place
+        # speaks of (spots, else patches, else areas)
+        said = placed["spots"] or placed.get("patches") or placed["areas"]
+        ds = [max(0, math.hypot(p["x"] - px, p["y"] - py) - p["r"]) for p in said]
         got_d = B.Distance(tc.to_lua(lua, placed), px, py)
         check((got_d is None and not ds) or (ds and abs(got_d - min(ds)) < 1e-6), "run %d: distance %s, want %s" % (run, got_d, ds))
         check(B.Distance(None, px, py) is None, "run %d: a distance with no place" % run)
+        check(B.Distance(tc.to_lua(lua, placed), None, None) is None, "run %d: a distance without the player's place" % run)
         # 6
         for key, w in want.items():
             e = (b.npcs if key[0] == "npc" else b.objects)[key[1]]
@@ -359,6 +367,8 @@ def main():
                 should.append("teaches")
             if not w["fish"] and (w["offers"] or w["handins"] or "quest" in w["windows"]) and not w.get("read"):
                 should.append("quests")
+            if not w["maps"]:
+                should.append("place")
             check(gaps == should, "run %d: %s's gaps %s, want %s" % (run, key, gaps, should))
         # 7
         kind_want = "spot" if placed["spots"] else "roams" if placed.get("patches") else "area" if placed["areas"] else None
@@ -373,6 +383,28 @@ def main():
             check(abs(got_near - max(0, d - near["r"])) < 1e-6, "run %d: place's near %s" % (run, got_near))
             if kind_want == "area":
                 check(abs(got_far - (d + near["r"])) < 1e-6, "run %d: area's far %s, want %s" % (run, got_far, d + near["r"]))
+
+        # 8: an object's points whose reaches overlap are one object: as many spots as the points'
+        # groups (points joined within two reaches, by chains), each spot one of its group's points
+        # with no region to solve them by
+        reach = rnd.choice([5, 11.6])
+        pts = [{"x": rnd.uniform(0, 120), "y": rnd.uniform(0, 120)} for _ in range(rnd.randint(0, 12))]
+        parent = list(range(len(pts)))
+
+        def root(i):
+            while parent[i] != i:
+                i = parent[i]
+            return i
+        for i in range(len(pts)):
+            for j in range(i + 1, len(pts)):
+                if math.hypot(pts[i]["x"] - pts[j]["x"], pts[i]["y"] - pts[j]["y"]) <= 2 * reach:
+                    parent[root(i)] = root(j)
+        groups = len({root(i) for i in range(len(pts))})
+        spots = plain(B.ObjectSpots(tc.to_lua(lua, pts), reach, None)) or []
+        spots = list(spots.values()) if isinstance(spots, dict) else spots
+        check(len(spots) == groups, "run %d: %d object spots from %d groups of points" % (run, len(spots), groups))
+        check(all(any(abs(s["x"] - p["x"]) < 1e-9 and abs(s["y"] - p["y"]) < 1e-9 for p in pts) for s in spots),
+              "run %d: an object spot on none of its points" % run)
 
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
     for p in problems:
