@@ -437,7 +437,10 @@ local function questState(e, q)
 end
 local ICONS = { offered = QUEST_ICON, ready = READY_ICON } -- by a quest's state; none for the rest
 local QUEST_WORDS = { done = "turned in", ready = "ready to hand in", log = "in your log", offered = "offered to you",
-	theirs = "offered to an alt", takes = "takes it" }
+	theirs = "offered to an alt", takes = "hand-in here" }
+-- a giver's page leads with what to do there: hand in, then take, then the rest; turned in last,
+-- the newest first
+local QUEST_ORDER = { ready = 1, offered = 2, log = 3, theirs = 4, takes = 5, done = 6 }
 -- what a giver holds for this character: how many it offers, are ready there, were turned in
 local function questCounts(e)
 	local n = { offered = 0, ready = 0, done = 0 }
@@ -449,15 +452,19 @@ local function questCounts(e)
 end
 -- a giver's row's words: what the icons do not say (they say what to take and to hand in), asked
 -- of the same fact as its gap (e.read: a list of its quests read), so a row never denies its mark;
--- "nothing new" is of the day this character's list was read, never of now (quests open with
--- level and with other quests)
+-- "none to take" is of the day this character's list was read, never of now (quests open with
+-- level and with other quests); what the icons show, the words count
 local function quests(e)
 	local n = questCounts(e)
 	local done = n.done > 0 and ("%d turned in"):format(n.done) or nil
 	if not e.read then return join({ "quests not read", done }, ", ") end
-	if n.offered > 0 or n.ready > 0 then return done or "" end
+	-- the icons say there is something; the words say how much
+	if n.offered > 0 or n.ready > 0 then
+		return join({ n.ready > 0 and ("%d to hand in"):format(n.ready) or nil, n.offered > 0 and ("%d to take"):format(n.offered) or nil,
+			done }, ", ")
+	end
 	local mine = e.read[me()]
-	if mine then return join({ ("nothing new %s"):format(day(mine)), done }, ", ") end
+	if mine then return join({ ("none to take %s"):format(day(mine)), done }, ", ") end
 	-- read by another character, or in a session that named none ("?": no claim of whose)
 	local last
 	for _, t in pairs(e.read) do if not last or t > last then last = t end end
@@ -1048,8 +1055,19 @@ local function docOf(r)
 	end
 	do
 		local out, mine = {}, me()
-		for _, q in ipairs(questsOf(e)) do
-			local s = questState(e, q)
+		local qs, state = questsOf(e), {}
+		for _, q in ipairs(qs) do state[q] = questState(e, q) end
+		local function turned(q) local by = e.handins[q] return by and by[mine] or 0 end
+		table.sort(qs, function(a, b)
+			local sa, sb = QUEST_ORDER[state[a]], QUEST_ORDER[state[b]]
+			if sa ~= sb then return sa < sb end
+			if state[a] == "done" and turned(a) ~= turned(b) then return turned(a) > turned(b) end
+			return a < b
+		end)
+		local n = { ready = 0, offered = 0, done = 0 }
+		for _, q in ipairs(qs) do
+			local s = state[q]
+			if n[s] then n[s] = n[s] + 1 end
 			local by = e.handins[q]
 			-- the game's icons only where they mean what the game means: "!" to take, "?" to hand in, a
 			-- grey "?" in the log; none for the rest. Turned in is said once, with its day
@@ -1058,7 +1076,9 @@ local function docOf(r)
 				count = done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s],
 				worth = not done and by and by[mine] and ("handed in %s"):format(day(by[mine])) or "", link = { quest = q } }
 		end
-		section("Quests", nil, out)
+		-- the counts beside the heading where the pane is wide enough for them (the rows say it too)
+		section("Quests", wide and join({ n.ready > 0 and ("%d to hand in"):format(n.ready) or nil,
+			n.offered > 0 and ("%d to take"):format(n.offered) or nil, n.done > 0 and ("%d turned in"):format(n.done) or nil }, ", ") or nil, out)
 	end
 	local out = {}
 	for _, what in ipairs(B.Services(e)) do

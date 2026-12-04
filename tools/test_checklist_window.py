@@ -868,6 +868,21 @@ local function check(where)
 				for _, g in ipairs(FRAMES) do if g.shown and g.text == lead and inBook(g) then said = true end end
 				if not said then problem("%s: %s's %s not shown", where, r.key, lead) end
 			end
+			-- a giver's quests lead with what to do there (the critique's fifth round: in ID order, what
+			-- to take was scattered): hand in, take, in the log, an alt's, hand-in here, turned in
+			for _, sec in ipairs(LASTDOC and LASTDOC.sections or {}) do
+				if sec.label == "Quests" then
+					local RANK = { ["ready to hand in"] = 1, ["offered to you"] = 2, ["in your log"] = 3, ["offered to an alt"] = 4,
+						["hand-in here"] = 5 }
+					local was = 0
+					for _, row in ipairs(sec.rows) do
+						local rank = RANK[row.count] or (tostring(row.count):find("^turned in") and 6) or 0
+						if rank < was then problem("%s: %s's quests out of the order of what to do: %q after a later kind", where, r.key, row.count) end
+						was = rank
+					end
+					QUESTPAGES = (QUESTPAGES or 0) + 1
+				end
+			end
 			if not MOUSE then
 				-- cross: the cursor into the details, walked down to the last row, then cross back
 				f.scripts.OnClick(f, "LeftButton")
@@ -1094,6 +1109,10 @@ def planted(lua, M):
         {"kind": "done", "base": True, "add": "1"},
         {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},
         {"kind": "offer", "src": "npc", "id": 2, "window": "gossip", "rows": [{"quest": 5, "state": "offer"}]},
+        # creature 2's page holds a quest of each kind out of ID order: 1 turned in there, 3 ready
+        # in the log and shown ready in its list, 5 to take (what to do comes first)
+        {"kind": "handin", "src": "npc", "id": 2, "quest": 1},
+        {"kind": "offer", "src": "npc", "id": 2, "window": "quest", "rows": [{"quest": 3, "state": "ready"}]},
         {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
         {"kind": "at", "map": MAP, "x": 500, "y": 500},
         {"kind": "dialog", "what": "merchant", "src": "npc", "id": 8, "map": MAP, "x": 520, "y": 520},
@@ -1144,6 +1163,14 @@ def world(seed, plant=False, first=False):
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     lua.execute(child.group(0))
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
+    # the last doc a ledger drew, for the checks of what a page says in what order
+    lua.execute("""local made = WC.Style.Ledger
+WC.Style.Ledger = function(...)
+	local l = made(...)
+	local draw = l.Draw
+	l.Draw = function(self, doc, ...) LASTDOC = doc return draw(self, doc, ...) end
+	return l
+end""")
     lua.execute(open(os.path.join(CORE, "Aim.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     if plant:
