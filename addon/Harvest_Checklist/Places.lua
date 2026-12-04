@@ -503,8 +503,9 @@ end
 -- Where creature id stands on map (m: its size in yards, { w, h }), from Harvest's records alone:
 -- each life's place, where all its bounds hold (G.Region), and each sighting no life names its
 -- own. A place holding a smaller one of the same creature says nothing that one does not, and is
--- left out. pace, when given, is called after each life and sighting (the Compendium yields there, so
--- one creature's first solve spreads over frames). What is left, { spots, areas, patches, moved,
+-- left out. pace, when given, is called after each life, sighting and place weighed (the Compendium
+-- yields there, so one creature's first solve spreads over frames: between a guard's last sighting and
+-- its first shape it ran 18 ms unpaced in the game, 2026-12-04). What is left, { spots, areas, patches, moved,
 -- atOnce }:
 --   spots    places no wider than T.SPOT ({ x, y, r } yards): where it stands; the spots of one ID
 --            that overlap are one spot (the tightest of them), as many as the distinct spots it
@@ -592,6 +593,7 @@ function T.Places(f, map, m, id, pace)
 		return false
 	end
 	for _, a in ipairs(places) do
+		if pace then pace() end
 		if not around(a, a.r, function(b) return b.r <= a.r and apart(a, b) + b.r <= a.r and within(b, a, pace) end) then
 			kept[#kept + 1] = a
 			local k = bucket(a.x, a.y)
@@ -613,6 +615,7 @@ function T.Places(f, map, m, id, pace)
 		end
 	end
 	for i, a in ipairs(kept) do
+		if pace then pace() end
 		if spot(a) and not joined[i] then
 			joined[i] = true
 			local group, n = { a }, 1
@@ -643,6 +646,7 @@ function T.Places(f, map, m, id, pace)
 		end)
 		whole = {}
 		for _, a in ipairs(patches) do
+			if pace then pace() end
 			local inside = false
 			for _, b in ipairs(whole) do
 				if apart(a, b) + a.r <= b.r and within(a, b, pace) then inside = true break end
@@ -651,11 +655,17 @@ function T.Places(f, map, m, id, pace)
 		end
 	end
 	-- every area and patch with its shape made now, the solve's pace still at hand
-	for _, a in ipairs(areas) do T.Shape(a, pace) end
+	for _, a in ipairs(areas) do
+		if pace then pace() end
+		T.Shape(a, pace)
+	end
 	local roams
 	if whole then
 		local shapes = {}
-		for _, a in ipairs(whole) do shapes[#shapes + 1] = T.Shape(a, pace) end
+		for _, a in ipairs(whole) do
+			if pace then pace() end
+			shapes[#shapes + 1] = T.Shape(a, pace)
+		end
 		roams = HarvestChecklist.Grid.Union(shapes, pace)
 	end
 	return { spots = spots, areas = areas, patches = whole, roams = roams, moved = moved, atOnce = moved and atOnce(mine) or nil }

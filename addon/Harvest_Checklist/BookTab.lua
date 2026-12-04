@@ -1578,30 +1578,51 @@ local function pickList(ent, p)
 	return M.grouped(items, o, PICK_GROUPS), pending
 end
 
--- need p here: its nearest answer { e, dist, placed, map } or nil, how many answer it here and in
--- all, its nearest unchecked thing here (the same shape) or nil, and how many are unchecked in all
-function M.nearest(p)
+-- every need's answers in one pass over the book, kept for one draw or patch (each clears it) at
+-- the player's place: Home asks each need's tile, Find each need's row, and each asked alone walked
+-- every entry (ten needs, ten passes, a list per entry per pass: Home's model took 7.5 ms on average
+-- in the game, 2026-12-04)
+M.nearestMemo = {}
+function M.nearestAll()
 	local pmap, px, py = player()
-	local best, here, all, near, unchecked = nil, 0, 0, nil, 0
+	local memo = M.nearestMemo
+	if memo.by and memo.map == pmap and memo.x == px and memo.y == py then return memo.by end
+	local by = {}
+	for _, p in ipairs(FX.PICKS) do by[p.key] = { here = 0, all = 0, unchecked = 0 } end
+	M.nearestMemo = { map = pmap, x = px, y = py, by = by }
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do
-			local a = FX.answers(e, p)
-			if a ~= "no" then
-				if a == "yes" then all = all + 1 else unchecked = unchecked + 1 end
-				if pmap and e.maps[pmap] then
-					if a == "yes" then here = here + 1 end
-					local placed = placeOf(e, pmap)
-					local d = B.Distance(placed, px, py)
-					local was = a == "yes" and best or near
-					if d and (not was or d < was.dist) then
-						if a == "yes" then best = { e = e, dist = d, placed = placed, map = pmap }
-						else near = { e = e, dist = d, placed = placed, map = pmap } end
+			local here = pmap and e.maps[pmap]
+			local placed, d, solved
+			for _, p in ipairs(FX.PICKS) do
+				local a = FX.answers(e, p)
+				if a ~= "no" then
+					local r = by[p.key]
+					if a == "yes" then r.all = r.all + 1 else r.unchecked = r.unchecked + 1 end
+					if here then
+						if a == "yes" then r.here = r.here + 1 end
+						if not solved then
+							solved = true
+							placed = placeOf(e, pmap)
+							d = B.Distance(placed, px, py)
+						end
+						local was = a == "yes" and r.best or r.near
+						if d and (not was or d < was.dist) then
+							local it = { e = e, dist = d, placed = placed, map = pmap }
+							if a == "yes" then r.best = it else r.near = it end
+						end
 					end
 				end
 			end
 		end
 	end
-	return best, here, all, near, unchecked
+	return by
+end
+-- need p here: its nearest answer { e, dist, placed, map } or nil, how many answer it here and in
+-- all, its nearest unchecked thing here (the same shape) or nil, and how many are unchecked in all
+function M.nearest(p)
+	local r = M.nearestAll()[p.key]
+	return r.best, r.here, r.all, r.near, r.unchecked
 end
 
 -- The search: the box first (cross types), then what the words match ranked (Find.lua's exact
@@ -3221,6 +3242,7 @@ local function rowOf(i) return UI.painted[i] end
 -- shows: a page drawn again, or a row patched for a record, sets only what changed)
 UI.DIM = { 0.55, 0.53, 0.5 }
 function UI.paintRow(b, it)
+	if it.wordsStale then UI.reword(it) end
 	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
 	local icon = atlas or it.icon or false
 	if b.shownIcon ~= icon then
@@ -3405,6 +3427,7 @@ end
 -- so (a thing's rows came or went, or the place is drawn only whole): the caller draws the page.
 function UI.patch(keys)
 	if not next(keys) then return true end
+	M.nearestMemo = {}
 	local ent = nav:Top()
 	local place = ent.place
 	if place.kind == "chart" then return true end
@@ -3472,6 +3495,7 @@ end
 -- preview. A slide (UI.slide) when the depth changed.
 C.BookDraws = 0
 local function draw()
+	M.nearestMemo = {}
 	if not (page and page:IsVisible()) then return end
 	C.BookDraws = C.BookDraws + 1
 	resolve()
@@ -3626,22 +3650,31 @@ end
 -- the player moved and nothing else changed: each row's distance said again in place, and the
 -- preview (never the whole page made again: the walk's frames)
 function UI.retext(map, x, y)
-	-- every row's words (a row out of view is painted with them when scrolled to), and the painted
-	-- rows' text
+	-- every row's words go stale (cheap), and are made again as a row is painted: the painted ones
+	-- now, one out of view when scrolled to (every row's distance made again at each move took 4 ms
+	-- in the game, 2026-12-04, most of them rows out of view)
+	UI.wordsAt = { map = map, x = x, y = y }
 	for _, it in ipairs(UI.items) do
-		if it.placed and it.map == map and not it.pending then
-			if it.tile then
-				local d = B.Distance(it.placed, x, y)
-				if d then it.right = M.led(it, yards(d)) end
-			elseif it.e and it.right ~= "" then
-				it.right, it.dist = M.led(it, whereWords(it.placed, x, y)), B.Distance(it.placed, x, y)
-			end
+		if it.placed and it.map == map and not it.pending and (it.tile or (it.e and it.right ~= "")) then
+			it.wordsStale = true
 			if it.e then rowSaid[keyOf(it.e)] = nil end
 		end
 	end
 	for _, b in pairs(UI.painted) do if b.item then UI.paintRow(b, b.item) end end
 	if nav:Top().place.kind == "map" then UI.drawMapPlace(nav:Top()) else drawPreview() end
 	UI.drawnX, UI.drawnY = x, y
+end
+-- a row's words at the player's place as of the last move (UI.retext), made when it is painted
+function UI.reword(it)
+	it.wordsStale = nil
+	local at = UI.wordsAt
+	if not at then return end
+	if it.tile then
+		local d = B.Distance(it.placed, at.x, at.y)
+		if d then it.right = M.led(it, yards(d)) end
+	else
+		it.right, it.dist = M.led(it, whereWords(it.placed, at.x, at.y)), B.Distance(it.placed, at.x, at.y)
+	end
 end
 
 -- the cursor onto stop i (its row lit, the preview following)

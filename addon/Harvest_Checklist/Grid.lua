@@ -297,6 +297,8 @@ end
 -- the shape of the points cons all allow (each { x, y, lo, hi }, as G.Region's), within the circle
 -- x, y, r that holds them (G.Region's answer); pace as G.Region's
 function G.Shape(cons, x, y, r, pace)
+	-- paced as it begins too: many small shapes, each under PACE squares, ran on unpaced in a row
+	if pace then pace() end
 	local S = G.SHAPE
 	local i0, j0 = math.floor((x - r) / S), math.floor((y - r) / S)
 	local need = math.max(math.floor((x + r) / S) - i0, math.floor((y + r) / S) - j0) + 1
