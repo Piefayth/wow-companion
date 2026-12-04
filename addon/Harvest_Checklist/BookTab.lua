@@ -2784,13 +2784,15 @@ local function point(g, i, px, py)
 	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name) or g.name
 	WC.Aim.Set("compendium", g.key, { { map = g.map, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
 end
--- the nearest place not reached from the player (by its edge; 0 inside), else the first not reached
+-- the nearest place not reached from the player (by its edge; 0 inside), else the first not reached;
+-- the place already gone to wins a tie (standing in two overlapping areas, the guide stays with the
+-- one it was taking the player to)
 local function nearest(g, px, py)
 	local best, bd
 	for i, p in ipairs(g.places) do
 		if not g.reached[i] then
 			local d = px and math.max(0, math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - (p.kind == "area" and p.r or 0)) or i
-			if not bd or d < bd then best, bd = i, d end
+			if not bd or d < bd or (d == bd and i == g.target) then best, bd = i, d end
 		end
 	end
 	return best
@@ -2814,6 +2816,8 @@ function GD.step()
 	end
 	local pmap, px, py = player()
 	local here = pmap == g.map and px
+	-- each area the player stands in, apart (a thing's areas may overlap: standing in two at once,
+	-- each is walked out of on its own)
 	for i, p in ipairs(g.places) do
 		if not g.reached[i] then
 			if p.kind == "ground" then
@@ -2821,19 +2825,32 @@ function GD.step()
 			elseif here then
 				local inside = (px - p.x) ^ 2 + (py - p.y) ^ 2 <= p.r ^ 2
 				if p.kind == "spot" then
-					if inside then g.reached[i] = true end
-				elseif inside and g.inside ~= i then
-					g.inside = i
-					say(("%s: you're in its area, %d yd across"):format(g.name, math.floor(2 * p.r + 0.5)))
-				elseif not inside and g.inside == i then
+					if inside then g.reached[i], g.last = true, i end
+				elseif inside then
+					g.insides[i] = true
+				elseif g.insides[i] then
 					-- walked out of it without seeing it: searched
-					g.inside, g.reached[i] = nil, true
+					g.insides[i], g.reached[i], g.last = nil, true, i
 				end
 			end
 		end
 	end
 	local i = nearest(g, here and px or nil, here and py or nil)
-	if not i then return GD.stop() end
+	if not i then
+		-- every place reached: said once, so a press at the thing itself is never silent
+		local last = g.last and g.places[g.last]
+		if not g.seen then
+			say(last and last.kind == "spot" and ("%s: you're there"):format(g.name)
+				or ("%s: every place it may stand is searched"):format(g.name))
+		end
+		return GD.stop()
+	end
+	-- the target's area, when the player stands in it: the arrow gives way, said once per entry
+	g.inside = g.insides[i] and i or nil
+	if g.inside and not g.said[i] then
+		g.said[i] = true
+		say(("%s: you're in its area, %d yd across"):format(g.name, math.floor(2 * g.places[i].r + 0.5)))
+	end
 	local inside = g.inside == i
 	if i ~= g.target or inside ~= g.wasInside then
 		g.target, g.wasInside = i, inside
@@ -2845,6 +2862,7 @@ function GD.plate(unit)
 	local g = GD.cur
 	if not (g and g.npc and R.UnitNpc(unit) == g.npc) then return end
 	say(("%s in view"):format(g.name))
+	g.seen = true
 	local pmap, px, py = player()
 	local reach = (tonumber(R.CVar("nameplateMaxDistance") or "") or 45) + T.PLATE
 	if pmap == g.map and px then
@@ -2854,7 +2872,7 @@ function GD.plate(unit)
 	else
 		g.reached[g.target or 1] = true
 	end
-	g.inside = nil
+	g.inside, g.insides = nil, {}
 	GD.step()
 end
 local since = 0
@@ -2874,7 +2892,7 @@ function GD.start(sub)
 		places = guidePlaces(sub.placed or placeOf(sub.e, sub.map))
 	end
 	if #places == 0 or not C.Map(sub.map) then return end
-	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, map = sub.map, name = sub.name, places = places, reached = {} }
+	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {} }
 	-- held first, so the step that points the arrow finds the guide its own
 	WC.Aim.Hold("compendium", GD.cur.key)
 	GD.frame:SetScript("OnUpdate", tick)

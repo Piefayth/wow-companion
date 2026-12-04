@@ -867,16 +867,25 @@ end
 if aimedOne then
 	UI.choose(aimedOne)
 	local r = under()
-	page.pad.square()
 	local key = (r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object
-	if not WC.Aim.Holds("compendium", key) then problem("square on %s aimed at nothing", r.key) end
 	local s = r.placed.spots[1]
 	local was = C_Map.GetPlayerMapPosition
 	local function stand(dx)
 		C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = (s.x + dx) / m.w, y = s.y / m.h } end end
 		frames(2)
 	end
+	-- pressed standing at the thing: its one place is reached at once, said, and nothing held
+	stand(C.Places.WINDOW - 3)
+	SAID = {}
+	page.pad.square()
+	if WC.Aim.Holds("compendium", key) then problem("square at %s itself held an aim", r.key) end
+	local there = false
+	for _, t in ipairs(SAID) do if t:find("you're there", 1, true) then there = true end end
+	if not there then problem("square at %s itself said nothing (said %s)", r.key, table.concat(SAID, " | ")) end
+	-- pressed from beyond a window's reach: held until reached
 	stand(C.Places.WINDOW + 3)
+	page.pad.square()
+	if not WC.Aim.Holds("compendium", key) then problem("square on %s aimed at nothing", r.key) end
 	if not WC.Aim.Holds("compendium", key) then problem("the aim at %s let go %d yd off its spot", r.key, C.Places.WINDOW + 3) end
 	stand(C.Places.WINDOW - 3)
 	if WC.Aim.Holds("compendium", key) then problem("the aim at %s held with the player %d yd from its spot", r.key, C.Places.WINDOW - 3) end
@@ -1458,8 +1467,13 @@ def main():
     # own Lua state, so they are drawn side by side (a few processes: the test is minutes otherwise)
     jobs = [(rnd.randrange(1 << 30), i == 0) for i in range(worlds)]
     # and worlds that once failed, kept: 601491366 (seed 197766751's world 25) names none of its
-    # creatures, so its index holds no name to type
-    jobs.append((601491366, False))
+    # creatures, so its index holds no name to type; 775365019 (seed 2's world 3) has the player
+    # within a window's reach of the spot aimed at as square is pressed; 661718012 (seed 2's world
+    # 5) and 258380279 (seed 902336620's world 16) stand the player in two overlapping areas at once;
+    # 1045363872 (seed 13's world 25) and 788754710 (seed 15's world 8) stand the player at the middle
+    # of the area gone to, inside a nearer-listed one too (the area gone to wins the tie)
+    jobs += [(601491366, False), (775365019, False), (661718012, False), (258380279, False),
+             (1045363872, False), (788754710, False)]
     with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
         results = pool.starmap(world, jobs)
     for i, (shown, world_problems, views, count) in enumerate(results):
