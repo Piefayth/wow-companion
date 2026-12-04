@@ -104,8 +104,8 @@ local kind = 1               -- the view shown (B.KINDS')
 
 -- Where entry e stands on map: T.Places' answer for a creature, the points the player opened an
 -- object from for one; nil when it has none there. A creature's is solved once, kept, and solved
--- again in the background when a record of it comes (stale until then: the old place answers).
--- Never-solved ones are queued and solved a few milliseconds a frame (BUDGET: the first solves of
+-- again when a record of it comes and a row asks, a few milliseconds a draw (stale until then: the
+-- old place answers). Never-solved ones are queued and solved a few milliseconds a frame (BUDGET: the first solves of
 -- a crowded map's creatures took 420 ms in Lua 5.1 on Orgrimmar's journal, 2026-12-04; once
 -- solved, 6 ms); placeOf(e, map, true) queues one and says it is pending (nil, true).
 local BUDGET = 4 -- milliseconds a frame
@@ -149,6 +149,10 @@ local function solveNow(e, map, m, key)
 	places[key], stale[key] = p, nil
 	return p
 end
+-- the stale places rows of the view shown asked for: solved again in one BUDGET a draw (never
+-- every frame: in a crowd records keep coming, and a re-solve each frame would spend the budget in
+-- every frame for as long as the tab shows), the old place answering meanwhile
+local restale = {} -- key -> { e, map }
 local function placeOf(e, map, later)
 	local m = map and C.Map(map)
 	if not m then return nil end
@@ -168,11 +172,26 @@ local function placeOf(e, map, later)
 		end
 		p = solveNow(e, map, m, key)
 	elseif stale[key] and later then
-		enqueue(e, map, key)
+		restale[key] = { e = e, map = map }
 	end
 	return p or nil
 end
--- the queue solved for a few milliseconds; true when it solved any
+-- the stale places asked for, solved again for a few milliseconds (once a draw); true when any
+local function resolve()
+	local start, any = debugprofilestop(), false
+	for key, q in pairs(restale) do
+		restale[key] = nil
+		local m = C.Map(q.map)
+		if m and stale[key] then
+			solveNow(q.e, q.map, m, key)
+			C.BookSolves = C.BookSolves + 1
+			any = true
+		end
+		if debugprofilestop() - start >= BUDGET then break end
+	end
+	return any
+end
+-- the queue of places never solved, solved for a few milliseconds a frame; true when it solved any
 C.BookSolves = 0 -- places solved in all (the window test counts them while records churn)
 function C.BookFinding() return unsolved > 0 end
 function C.BookView() return kind end
@@ -187,7 +206,7 @@ local function solve()
 		queued[q.key] = nil
 		local never = places[q.key] == nil
 		local m = C.Map(q.map)
-		if m and (never or stale[q.key]) then
+		if m and never then
 			solveNow(q.e, q.map, m, q.key)
 			C.BookSolves = C.BookSolves + 1
 			any = true
@@ -1122,6 +1141,7 @@ end
 
 draw = function()
 	if not page:IsVisible() then return end
+	resolve()
 	paintViews()
 	local map, taken
 	shownRows, map, waiting, taken = entries()
