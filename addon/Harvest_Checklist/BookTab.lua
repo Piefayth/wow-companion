@@ -2108,7 +2108,7 @@ end
 
 -- a place's name, for the trail and the back prompt
 function M.name(place)
-	if place.kind == "home" then return "Compendium" end
+	if place.kind == "home" then return "Home" end
 	if place.kind == "tool" then return place.from.trail[#place.from.trail] end
 	if place.kind == "chart" then return "Prices" end
 	if place.kind == "link" then return place.name end
@@ -3108,6 +3108,16 @@ local function drawTrail()
 		end
 	end
 	local room = UI.trail:GetWidth() - 40
+	-- laid out again only when its words, its room or the back button changed: a draw that leaves
+	-- the trail as it was touches none of its frames (the player saw the head stutter)
+	local count = UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
+	if count ~= UI.countText then
+		UI.countText = count
+		UI.count:SetText(count)
+	end
+	local key = table.concat(names, "\1") .. "\2" .. table.concat(at, ",") .. "\2" .. room .. "\2" .. tostring(UI.back:IsShown())
+	if key == UI.trailKey then return end
+	UI.trailKey = key
 	local measure = UI.measure
 	local crumbs = C.Nav.Fold(names, function(texts)
 		local w = 0
@@ -3156,7 +3166,6 @@ local function drawTrail()
 			b.sep:Hide()
 		end
 	end
-	UI.count:SetText(UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or "")
 end
 
 -- the chips (a List's filter), the one on gold

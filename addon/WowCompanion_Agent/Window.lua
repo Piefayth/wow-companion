@@ -596,8 +596,6 @@ local function buildTabs(frame, messages)
 		end
 		WC.FocusArt.Dress(frame, frame.Tabs[id].plaque)
 		local chat = id == 1
-		-- the page's name in the title, as Collections does
-		if frame.SetTitle then frame:SetTitle(chat and "Companion" or names[id]) end
 		messages.scroll:SetShown(chat)
 		for _, part in ipairs(frame.chatParts or {}) do part:SetShown(chat) end
 		frame.placeAsk()

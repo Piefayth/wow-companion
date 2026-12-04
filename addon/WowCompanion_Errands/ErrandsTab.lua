@@ -259,7 +259,7 @@ local function frontRows()
 			first = false
 		end
 	end
-	for i, e in ipairs(singles) do out[#out + 1] = { entry = e, line = rowLine2(e), label = i == 1 and "Errands" or nil } end
+	for i, e in ipairs(singles) do out[#out + 1] = { entry = e, line = rowLine2(e), label = i == 1 and "Without a plan" or nil } end
 	return out
 end
 -- a plan's rows: each step under its stop's label (the stop's number, its place, ticked when done)
@@ -290,7 +290,7 @@ drawPage = function()
 	if not (page and page:IsVisible()) then return end
 	if inPlan and #E.Plan(inPlan) == 0 then inPlan = nil end
 	local rowsShown = inPlan and planRows(inPlan) or frontRows()
-	list.header:SetText(inPlan and ("Errands  >  %s"):format(inPlan) or ("Errands  %s%d|r"):format(S.GREY, #E.List()))
+	list.header:SetText(inPlan and ("Plans  >  %s"):format(inPlan) or ("Plans  %s%d|r"):format(S.GREY, #E.List()))
 	local found = false
 	for _, r in ipairs(rowsShown) do if r.entry.id == selectedId then found = true end end
 	if not found then
@@ -477,7 +477,7 @@ WC.Companion.AddTab("Errands", function(p)
 			local out = {}
 			local e = chosen()
 			if e and e.press and not e.doneAt then out[#out + 1] = { "PAD1", e.press.label } end
-			if inPlan then out[#out + 1] = { "PAD2", "Errands" } end
+			if inPlan then out[#out + 1] = { "PAD2", "Plans" } end
 			return out
 		end,
 	}

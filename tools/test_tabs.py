@@ -16,6 +16,31 @@ SRC = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Window.lua")
 LETTER = 7.5
 
 
+def titles(window):
+    """The window's title is set once, as it is built, never as a tab is chosen or a page draws (the
+    player saw the title bar stutter, 2026-12-04); and no tab's page heads itself with the tab's own
+    name ("auction tab says auction beneath it"): a heading or circle's word says where inside the tab."""
+    out = []
+    calls = re.findall(r"SetTitle\(", window)
+    if len(calls) != 1:
+        out.append("Window.lua sets the title %d times; once, as it is built" % len(calls))
+    select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
+    if select and "SetTitle" in select.group(0):
+        out.append("choosing a tab sets the title")
+    addon = os.path.join(ROOT, "addon")
+    for dirpath, _, files in os.walk(addon):
+        for f in files:
+            if not f.endswith(".lua"):
+                continue
+            path = os.path.join(dirpath, f)
+            src = open(path, encoding="utf-8").read()
+            for name in re.findall(r'WC\.Companion\.AddTab\("([^"]+)"', src):
+                for m in re.finditer(r'(?:header:SetText\(|drawRuns\(|"PAD2", )\(?"%s(?:"|  )' % re.escape(name), src):
+                    line = src.count("\n", 0, m.start()) + 1
+                    out.append("%s:%d: the %s tab heads itself or names its way back with its own name" % (os.path.relpath(path, ROOT), line, name))
+    return out
+
+
 def main():
     text = open(SRC, encoding="utf-8").read()
     consts = re.search(r"(?m)^local TABS_X = .*$", text).group(0)
@@ -43,6 +68,7 @@ def main():
                     problems.append("%d wide: %r drawn smaller though it fits" % (w, n))
                 if names is sets[0] and o.scale < 0.6:
                     problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
+    problems += titles(text)
     for p in problems:
         print("FAIL", p)
     print("tabs: %s" % ("%d problems" % len(problems) if problems else "ok"))

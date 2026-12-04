@@ -221,7 +221,7 @@ function M.scan()
 end
 
 local function drawCounter()
-	list.header:SetText("Auction")
+	list.header:SetText("Counter")
 	local n, total = 0, 0
 	for _, e in ipairs(plan) do
 		if e.post then n, total = n + 1, total + e.q * (WC.AuctionAsking(e.key) or e.p) end
@@ -270,7 +270,7 @@ local function drawCounter()
 end
 
 local function drawSelling()
-	list.header:SetText(from and ("%s  >  Selling"):format(from.trail[#from.trail]) or "Auction  >  Selling")
+	list.header:SetText(from and ("%s  >  Selling"):format(from.trail[#from.trail]) or "Counter  >  Selling")
 	-- the runs: to post, held back, posted this visit; each a label, never a stop
 	local toPost, held = {}, {}
 	for _, e in ipairs(plan) do
@@ -467,7 +467,7 @@ local function drawYours()
 			ending[#ending + 1] = a
 		elseif a.beaten then beaten[#beaten + 1] = a else first[#first + 1] = a end
 	end
-	drawRuns("Auction  >  Yours", { { label = "Beaten", rows = beaten }, { label = "First in line", rows = first }, { label = "Running out", rows = ending } },
+	drawRuns("Counter  >  Yours", { { label = "Beaten", rows = beaten }, { label = "First in line", rows = first }, { label = "Running out", rows = ending } },
 		WC.Market.Open() and "None of yours is up." or "Your auctions are read at the house: open it to see them.", function(a)
 		local f = facts(a.id)
 		detail.state:SetText(S.GREY .. (a.beaten and ("%d listed cheaper"):format(a.beaten) or "first in line") .. "|r")
@@ -501,7 +501,7 @@ local function drawCollect()
 	end
 	local all = {}
 	if #mail > 0 then all[1] = { key = "take", take = true, name = "Take all", line = S.WHITE .. ("%s and %d more"):format(money(total), #back) .. "|r" } end
-	drawRuns("Auction  >  Collect", { { label = nil, rows = all }, { label = "Sold", rows = sold }, { label = "Came back", rows = back } },
+	drawRuns("Counter  >  Collect", { { label = nil, rows = all }, { label = "Sold", rows = sold }, { label = "Came back", rows = back } },
 		"Nothing of the house's waits in the mail.", function(m)
 		detail.chart:Hide()
 		detail.state:SetText(S.GREY .. (m.take and "At a mailbox: everything the house sent" or m.kind) .. "|r")
@@ -512,7 +512,7 @@ end
 local function drawBuying()
 	local offers = M.offers()
 	for _, o in ipairs(offers) do o.line = S.GREY .. ("x%d up to %s each"):format(o.room, money(o.limit)) .. "|r" end
-	drawRuns("Auction  >  Buying", { { label = "Offered by the fund", rows = offers } }, "No offer to buy: the fund plans its buys, and they show here.",
+	drawRuns("Counter  >  Buying", { { label = "Offered by the fund", rows = offers } }, "No offer to buy: the fund plans its buys, and they show here.",
 		function(o)
 			local f = facts(o.id)
 			detail.state:SetText(S.GREY .. (o.plan.why or "") .. "|r")
@@ -632,19 +632,19 @@ WC.Companion.AddTab("Auction", function(p)
 			local e = chosenEntry
 			if at == "selling" then
 				if e and not e.posted and not e.blocked then out[#out + 1] = { "PAD1", e.post and "Post" or "Post anyway" } end
-				out[#out + 1] = { "PAD2", from and from.trail[#from.trail] or "Auction" }
+				out[#out + 1] = { "PAD2", from and from.trail[#from.trail] or "Counter" }
 				if e and not e.posted then out[#out + 1] = { "PADDLEFT", "Price" } end
 			elseif at == "yours" then
 				if e then out[#out + 1] = { "PAD1", "Cancel" } end
-				out[#out + 1] = { "PAD2", "Auction" }
+				out[#out + 1] = { "PAD2", "Counter" }
 			elseif at == "buying" then
 				if e then out[#out + 1] = { "PAD1", ("Buy for %s"):format(money(e.room * e.limit)) } end
-				out[#out + 1] = { "PAD2", "Auction" }
+				out[#out + 1] = { "PAD2", "Counter" }
 			elseif at == "counter" then
 				if (chosen or "door:scan") == "door:scan" and WC.Market.Open() then out[#out + 1] = { "PAD1", "Scan" } end
 			elseif at == "collect" then
 				if e and e.take then out[#out + 1] = { "PAD1", "Take all" } end
-				out[#out + 1] = { "PAD2", "Auction" }
+				out[#out + 1] = { "PAD2", "Counter" }
 			end
 			return out
 		end,

@@ -452,6 +452,24 @@ local function trail(where)
 		if got[1] ~= names[1] or got[#got] ~= names[#names]:upper() then
 			problem("%s: the trail says %s for %s", where, table.concat(got, " > "), table.concat(names, " > "))
 		end
+		-- the tab's own name is never a crumb of its own places (the player, 2026-12-04: a tab saying
+		-- its name again under itself); a tool's crumbs (another tab's) may name that tab
+		local tool = false
+		for i = 1, nav:Depth() do if nav:Entry(i).place.kind == "tool" then tool = true end end
+		for _, t in ipairs(got) do
+			if not tool and (t == "Compendium" or t == "COMPENDIUM") then problem("%s: the trail names the tab: %s", where, table.concat(got, " > ")) end
+		end
+		-- a draw that changes nothing leaves the trail's frames alone (the head stuttered)
+		local moved = 0
+		local saved = {}
+		for _, b in ipairs(UI.crumbs) do
+			saved[b] = { b.ClearAllPoints, b.text.SetText }
+			b.ClearAllPoints = function(self, ...) moved = moved + 1 return saved[b][1](self, ...) end
+			b.text.SetText = function(self, ...) moved = moved + 1 return saved[b][2](self, ...) end
+		end
+		C.BookRedraw()
+		for b, s in pairs(saved) do b.ClearAllPoints, b.text.SetText = s[1], s[2] end
+		if moved > 0 then problem("%s: a draw that changed nothing touched the trail %d times", where, moved) end
 		if #got ~= #names then
 			local folded = false
 			for _, t in ipairs(got) do if t:find("^%d+ more$") then folded = true end end
