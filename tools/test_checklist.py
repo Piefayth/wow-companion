@@ -677,15 +677,50 @@ def shapes(lua, G, lcons, cons, reg, allowed, inside, rnd, check, run):
         want = max(math.hypot(max(abs(x - i * S), abs(x - (i + 1) * S)), max(abs(y - j * S), abs(y - (j + 1) * S))) for i, j in sq)
         check(abs(far - want) < 1e-6, "13 run %d: ShapeFar %.3f, want %.3f" % (run, far, want))
         check(abs(math.hypot(nx - x, ny - y) - near) < 1e-6, "13 run %d: ShapeNear's point is not at its distance" % run)
-    # the outline runs along the edge: each point within a square of a square in and of one out
-    for line in G.Outline(s).values():
-        pts = list(line.values())
+    # the outline runs round the edge, never through a square of the shape (the player, 2026-12-04:
+    # the inside and the heat spilled past an edge drawn through the edge squares): each point near
+    # the shape and in none of its squares, each square's corners inside the lines (even-odd), so
+    # no line crosses a square; and G.Fill's trapezoids hold exactly what the lines hold
+    lines = [list(line.values()) for line in G.Outline(s).values()]
+
+    def inside(x, y):
+        n = False
+        for pts in lines:
+            m = len(pts) // 2
+            for q in range(m):
+                ax, ay, bx, by = pts[2 * q], pts[2 * q + 1], pts[2 * ((q + 1) % m)], pts[2 * ((q + 1) % m) + 1]
+                if (ay > y) != (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay):
+                    n = not n
+        return n
+    for pts in lines:
         check(len(pts) >= 6, "13 run %d: an outline of %d points" % (run, len(pts) // 2))
         for q in range(0, len(pts), 2):
             x, y = pts[q], pts[q + 1]
             check(G.ShapeNear(s, x, y)[0] <= S, "13 run %d: an outline point %s off the shape" % (run, (x, y)))
-            around = [(math.floor(x / S) + di, math.floor(y / S) + dj) for di in (-1, 0, 1) for dj in (-1, 0, 1)]
-            check(any(c not in have for c in around), "13 run %d: an outline point %s deep inside" % (run, (x, y)))
+            fx, fy = x / S, y / S
+            check(not ((math.floor(fx), math.floor(fy)) in have and fx % 1 > 1e-9 and fy % 1 > 1e-9),
+                  "13 run %d: an outline point %s inside a square of the shape" % (run, (x, y)))
+    for i, j in sq[:600]:
+        e = 1e-6
+        for cx, cy in ((i + e, j + e), (i + 1 - e, j + e), (i + e, j + 1 - e), (i + 1 - e, j + 1 - e), (i + 0.5, j + 0.5)):
+            if not inside(cx * S, cy * S):
+                check(False, "13 run %d: the edge cuts square %s near %s" % (run, (i, j), (cx, cy)))
+                break
+    traps = [list(t.values()) for t in G.Fill(s).values()]
+    for y0, y1, a0, a1, b0, b1 in traps:
+        check(y0 < y1 and a0 <= b0 + 1e-9 and a1 <= b1 + 1e-9, "13 run %d: a bad trapezoid %s" % (run, (y0, y1, a0, a1, b0, b1)))
+
+    def filled(x, y):
+        for y0, y1, a0, a1, b0, b1 in traps:
+            if y0 <= y < y1:
+                f = (y - y0) / (y1 - y0)
+                if a0 + (a1 - a0) * f <= x < b0 + (b1 - b0) * f:
+                    return True
+        return False
+    for _ in range(200):
+        x, y = reg.x + rnd.uniform(-reg.r - 10, reg.r + 10), reg.y + rnd.uniform(-reg.r - 10, reg.r + 10)
+        check(filled(x, y) == inside(x, y), "13 run %d: the fill %s the lines at %s" % (
+            run, "past" if filled(x, y) else "short of", (x, y)))
     # Heat: how many shapes hold a square; ShapeWithin: containment of squares
     box = G.BoxShape(reg.x - reg.r / 2, reg.y - reg.r / 2, reg.x + reg.r / 2, reg.y + reg.r / 2)
     heat = G.Heat(lua.table_from([s, box, s]))

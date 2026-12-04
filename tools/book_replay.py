@@ -500,6 +500,50 @@ if PREREAD then
 	end
 	say("  heat maps of %d drawn things: %d squares past the ground drawn as made, %d once held to it", things, raw, held)
 	if held > 0 then wrong("%s: %d heat squares past the ground drawn", TAG, held) end
+	-- and the edge drawn round every square of each shape drawn (G.Outline): the inside (G.Fill, the
+	-- edge's own) and the heat (the shapes' squares) never past it
+	local function inside(s, x, y)
+		local n = false
+		for _, pts in ipairs(G.Outline(s)) do
+			local m = #pts / 2
+			for q = 1, m do
+				local r = q % m + 1
+				local ax, ay, bx, by = pts[2 * q - 1], pts[2 * q], pts[2 * r - 1], pts[2 * r]
+				if (ay > y) ~= (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay) then n = not n end
+			end
+		end
+		return n
+	end
+	local shapes, cut, segs, traps = 0, 0, 0, 0
+	for npc, e in pairs(book.npcs) do
+		for m in pairs(e.maps) do
+			local mm = C.Map(m)
+			local p = mm and T.Places(f, m, mm, npc)
+			local list = {}
+			if p then
+				B.Drawn(p)
+				if p.apart then list[#list + 1] = p.apart end
+				if p.roams then list[#list + 1] = p.roams end
+			end
+			for _, s in ipairs(list) do
+				shapes = shapes + 1
+				for _, line in ipairs(G.Outline(s)) do segs = segs + #line / 2 end
+				traps = traps + #G.Fill(s)
+				local S, e6 = s.step, 1e-6
+				for j, row in pairs(s.rows) do
+					for q = 1, #row, 2 do
+						for i = row[q], row[q + 1] do
+							for _, c in ipairs({ { e6, e6 }, { 1 - e6, e6 }, { e6, 1 - e6 }, { 1 - e6, 1 - e6 } }) do
+								if not inside(s, (i + c[1]) * S, (j + c[2]) * S) then cut = cut + 1 break end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	say("  edges of %d shapes drawn (%d edge lines, %d inside trapezoids): %d squares cut by their edge", shapes, segs, traps, cut)
+	if cut > 0 then wrong("%s: %d squares cut by the edge drawn round them", TAG, cut) end
 end
 -- Thing pages: every entry here pushed (its page drawn), its sections in the design's order
 do

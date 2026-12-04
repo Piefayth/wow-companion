@@ -573,42 +573,42 @@ function G.Union(shapes)
 	if count == 0 then return nil end
 	return { step = heat.step, rows = rows, j0 = lo, j1 = hi, n = count }
 end
--- The runs of shape s drawn in bands of k rows (rows thinner than a pixel are joined): band b
--- holds the squares of any of rows b * k to b * k + k - 1, { [b] = { c0, c1, ... } }
-function G.ShapeBands(s, k)
-	if k <= 1 then return s.rows end
-	local spans = {}
-	for j, row in pairs(s.rows) do
-		local b = math.floor(j / k)
-		local list = spans[b] or {}
-		spans[b] = list
-		for q = 1, #row, 2 do list[#list + 1] = { row[q], row[q + 1] } end
-	end
-	local out = {}
-	for b, list in pairs(spans) do out[b] = runs(list) end
-	return out
-end
--- The edge of shape s as closed lines { { x1, y1, x2, y2, ... }, ... } (yards): marching squares
--- over the squares' middles (a corner cut on the diagonal, not a staircase), thinned to the points
--- that bend it by more than SIMPLE of a square (Douglas-Peucker: a long curved edge of a thousand
--- steps is a few dozen lines), then rounded once (Chaikin's corner cutting). Only squares beside a
--- run's end can hold an edge, so the cost is the edge's length, not the shape's area.
-local SIMPLE = 0.75
+-- The edge of shape s as closed lines { { x1, y1, x2, y2, ... }, ... } (yards), round every square
+-- of it, never through one (the player, 2026-12-04: the inside and the heat map spilled past an
+-- edge drawn through the edge squares' middles): marching squares over the squares' corners, a
+-- corner in when a square of s touches it (the edge then runs half a square out along a side, and
+-- a corner is cut on the diagonal, not a staircase, a quarter of a square's diagonal (0.35 of a
+-- side) clear of the square's own corner), thinned to the points that bend it by more than SIMPLE of a square (Douglas-Peucker: a
+-- long curved edge of a thousand steps is a few dozen lines), then rounded once, each corner cut
+-- at a quarter of its sides but never more than CUT of a square (Chaikin's corner cutting): each
+-- step moves the edge in by at most its own amount, and SIMPLE + CUT is under 0.35, so no square of s
+-- is ever cut. Only squares beside a run's end can hold an edge, so the cost is the edge's length,
+-- not the shape's area.
+local SIMPLE, OUT, CUT = 0.18, 0.75, 0.15
 -- the points of pts (flat x, y) from i to j kept by Douglas-Peucker within tol, into keep
-local function thin(pts, i, j, tol, keep)
+local function thin(pts, i, j, keep, orient)
 	local ax, ay, bx, by = pts[2 * i - 1], pts[2 * i], pts[2 * j - 1], pts[2 * j]
 	local dx, dy = bx - ax, by - ay
 	local len = math.sqrt(dx * dx + dy * dy)
-	local far, at = 0, nil
+	local worst, at = 0, nil
 	for k = i + 1, j - 1 do
 		local px, py = pts[2 * k - 1], pts[2 * k]
-		local d = len > 0 and math.abs(dy * px - dx * py + bx * ay - by * ax) / len or math.sqrt((px - ax) ^ 2 + (py - ay) ^ 2)
-		if d > far then far, at = d, k end
+		local over
+		if len > 0 then
+			-- the side of the chord the dropped point lies on: past it outward (the chord then
+			-- runs inside the edge) only SIMPLE, inward OUT
+			local c = (dx * (py - ay) - dy * (px - ax)) / len
+			local v = c * orient
+			over = v > 0 and v - OUT * 2 or -v - SIMPLE * 2
+		else
+			over = math.sqrt((px - ax) ^ 2 + (py - ay) ^ 2) - SIMPLE * 2
+		end
+		if over > worst then worst, at = over, k end
 	end
-	if at and far > tol then
-		thin(pts, i, at, tol, keep)
+	if at then
+		thin(pts, i, at, keep, orient)
 		keep[at] = true
-		thin(pts, at, j, tol, keep)
+		thin(pts, at, j, keep, orient)
 	end
 end
 local CASES = { -- corners TL 8, TR 4, BR 2, BL 1; edges T, R, B, L
@@ -633,9 +633,23 @@ function G.Outline(s, pace)
 	if s.outline then return s.outline end
 	local S = s.step
 	local segs, at = {}, {}
+	-- the corners of s's squares (corner i, j at the top left of square i, j): in when one of the
+	-- four squares round it is s's. The marching below reads them as it reads squares, its
+	-- sample i at half square 2i + 1: a corner is at 2i, so its points sit a half square back
+	local corners = {}
+	for j, row in pairs(s.rows) do
+		for k = 1, #row, 2 do
+			for _, cj in ipairs({ j, j + 1 }) do
+				local list = corners[cj] or {}
+				corners[cj] = list
+				list[#list + 1] = { row[k], row[k + 1] + 1 }
+			end
+		end
+	end
+	for j, list in pairs(corners) do corners[j] = runs(list) end
 	local function point(i, j, e)
 		local d = EDGE[e]
-		return 2 * i + d[1], 2 * j + d[2]
+		return 2 * i + d[1] - 1, 2 * j + d[2] - 1
 	end
 	local function hold(k, n)
 		local l = at[k]
@@ -653,9 +667,9 @@ function G.Outline(s, pace)
 		hold(ax * KEY + ay, n)
 		hold(bx * KEY + by, n)
 	end
-	for j = s.j0 - 1, s.j1 do
+	for j = s.j0 - 1, s.j1 + 1 do
 		if pace and (j - s.j0) % 16 == 0 then pace() end
-		local top, bottom = s.rows[j], s.rows[j + 1]
+		local top, bottom = corners[j], corners[j + 1]
 		-- the squares an edge can cross: beside a run's end (an edge across), and over a stretch
 		-- where one row is in and the other out (an edge along)
 		local cols, ev = {}, {}
@@ -690,8 +704,8 @@ function G.Outline(s, pace)
 			end
 		end
 	end
-	-- chain the segments into closed lines
-	local used, lines = {}, {}
+	-- chain the segments into closed loops
+	local used, loops = {}, {}
 	for first = 1, #segs do
 		if not used[first] then
 			used[first] = true
@@ -714,43 +728,140 @@ function G.Outline(s, pace)
 				if q[1] == cx and q[2] == cy then cx, cy = q[3], q[4] else cx, cy = q[1], q[2] end
 				pts[#pts + 1], pts[#pts + 2] = cx, cy
 			end
-			-- the loop closes on its first point: it is split there and at the point farthest from
-			-- it, each half thinned
 			local m = #pts / 2
 			if m > 1 and pts[2 * m - 1] == pts[1] and pts[2 * m] == pts[2] then
 				pts[2 * m - 1], pts[2 * m] = nil, nil
-				m = m - 1
 			end
-			local half, far = 1, -1
-			for p = 2, m do
-				local d = (pts[2 * p - 1] - pts[1]) ^ 2 + (pts[2 * p] - pts[2]) ^ 2
-				if d > far then far, half = d, p end
-			end
-			local keep = { [1] = true, [half] = true }
-			pts[2 * m + 1], pts[2 * m + 2] = pts[1], pts[2]
-			thin(pts, 1, half, SIMPLE * 2, keep)
-			thin(pts, half, m + 1, SIMPLE * 2, keep)
-			local kept = {}
-			for p = 1, m do
-				if keep[p] then kept[#kept + 1], kept[#kept + 2] = pts[2 * p - 1] * S / 2, pts[2 * p] * S / 2 end
-			end
-			if #kept < 6 then
-				kept = {}
-				for p = 1, 2 * m do kept[p] = pts[p] * S / 2 end
-			end
-			-- rounded once: each corner cut at a quarter of each side
-			local round, k = {}, #kept / 2
-			for p = 1, k do
-				local ax, ay = kept[2 * p - 1], kept[2 * p]
-				local bx, by = kept[2 * (p % k) + 1], kept[2 * (p % k) + 2]
-				round[#round + 1], round[#round + 2] = 0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by
-				round[#round + 1], round[#round + 2] = 0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by
-			end
-			lines[#lines + 1] = round
+			loops[#loops + 1] = pts
 		end
+	end
+	-- which way the shape lies of each loop: a loop round a hole (inside an odd number of the
+	-- others) has the shape outside it; with the loop's turn (its signed area), the side of a chord
+	-- that is the shape's
+	local function within(px, py, pts)
+		local n, m = false, #pts / 2
+		for q = 1, m do
+			local r = q % m + 1
+			local ax, ay, bx, by = pts[2 * q - 1], pts[2 * q], pts[2 * r - 1], pts[2 * r]
+			if (ay > py) ~= (by > py) and px < ax + (bx - ax) * (py - ay) / (by - ay) then n = not n end
+		end
+		return n
+	end
+	local lines = {}
+	for li, pts in ipairs(loops) do
+		local m = #pts / 2
+		local area = 0
+		for q = 1, m do
+			local r = q % m + 1
+			area = area + pts[2 * q - 1] * pts[2 * r] - pts[2 * r - 1] * pts[2 * q]
+		end
+		-- a point off the lattice's lines, so never on another loop
+		local px, py = pts[1] + 0.25, pts[2] + 0.125
+		local hole = false
+		for lj, other in ipairs(loops) do
+			if lj ~= li and within(px, py, other) then hole = not hole end
+		end
+		local orient = (area > 0 and 1 or -1) * (hole and -1 or 1)
+		-- split at the first point and the point farthest from it, each half thinned
+		local half, far = 1, -1
+		for p = 2, m do
+			local d = (pts[2 * p - 1] - pts[1]) ^ 2 + (pts[2 * p] - pts[2]) ^ 2
+			if d > far then far, half = d, p end
+		end
+		local keep = { [1] = true, [half] = true }
+		pts[2 * m + 1], pts[2 * m + 2] = pts[1], pts[2]
+		thin(pts, 1, half, keep, orient)
+		thin(pts, half, m + 1, keep, orient)
+		local kept = {}
+		for p = 1, m do
+			if keep[p] then kept[#kept + 1], kept[#kept + 2] = pts[2 * p - 1] * S / 2, pts[2 * p] * S / 2 end
+		end
+		if #kept < 6 then
+			kept = {}
+			for p = 1, 2 * m do kept[p] = pts[p] * S / 2 end
+		end
+		-- rounded once: each corner cut at a quarter of each side, at most CUT of a square
+		local round, k = {}, #kept / 2
+		for p = 1, k do
+			local ax, ay = kept[2 * p - 1], kept[2 * p]
+			local bx, by = kept[2 * (p % k) + 1], kept[2 * (p % k) + 2]
+			local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+			local t = len > 0 and math.min(0.25, CUT * S / len) or 0.25
+			round[#round + 1], round[#round + 2] = ax + (bx - ax) * t, ay + (by - ay) * t
+			round[#round + 1], round[#round + 2] = bx + (ax - bx) * t, by + (ay - by) * t
+		end
+		lines[#lines + 1] = round
 	end
 	s.outline = lines
 	return lines
+end
+-- The inside of shape s's edge (G.Outline) as trapezoids { y0, y1, a0, a1, b0, b1 } (yards: from
+-- y0 down to y1, the left side from a0 to a1, the right side from b0 to b1), even-odd over every
+-- line of it (a line round a hole leaves the hole empty): exactly what the edge holds, each drawn
+-- as one texture with its corners moved (SetVertexOffset). Cut at every point's height; a
+-- trapezoid whose two sides run on along the same lines past a cut stays one. Made once and kept.
+function G.Fill(s)
+	if s.fill then return s.fill end
+	local edges, ys = {}, {}
+	for _, line in ipairs(G.Outline(s)) do
+		local n = #line / 2
+		for q = 1, n do
+			local r = q % n + 1
+			local ax, ay, bx, by = line[2 * q - 1], line[2 * q], line[2 * r - 1], line[2 * r]
+			ys[#ys + 1] = ay
+			if ay ~= by then
+				if ay > by then ax, ay, bx, by = bx, by, ax, ay end
+				edges[#edges + 1] = { ax, ay, bx, by }
+			end
+		end
+	end
+	table.sort(ys)
+	-- the edges by where they begin, swept down: only those spanning a cut's height are looked at
+	table.sort(edges, function(p, q) return p[2] < q[2] end)
+	local function at(e, y)
+		local g = edges[e]
+		return g[1] + (g[3] - g[1]) * (y - g[2]) / (g[4] - g[2])
+	end
+	local out, open, act, live, nextEdge = {}, {}, {}, {}, 1
+	for k = 1, #ys - 1 do
+		local y0, y1 = ys[k], ys[k + 1]
+		if y1 > y0 then
+			while nextEdge <= #edges and edges[nextEdge][2] <= y0 do
+				live[#live + 1] = nextEdge
+				nextEdge = nextEdge + 1
+			end
+			local ym, n, kept = (y0 + y1) / 2, 0, 0
+			for q = 1, #live do
+				local e = live[q]
+				if edges[e][4] > y0 then
+					kept = kept + 1
+					live[kept] = e
+					n = n + 1
+					act[n] = act[n] or {}
+					act[n].e, act[n].x = e, at(e, ym)
+				end
+			end
+			for q = kept + 1, #live do live[q] = nil end
+			for q = n + 1, #act do act[q] = nil end
+			table.sort(act, function(p, q) return p.x < q.x end)
+			local now = {}
+			for q = 1, n - 1, 2 do
+				local L, R = act[q].e, act[q + 1].e
+				local key = L * 65536 + R
+				local t = open[key]
+				if t then
+					t[2], t[4], t[6] = y1, at(L, y1), at(R, y1)
+				else
+					t = { y0, y1, at(L, y0), at(L, y1), at(R, y0), at(R, y1) }
+					out[#out + 1] = t
+				end
+				now[key] = t
+			end
+			open = now
+		end
+	end
+	s.fill = out
+	return out
 end
 -- fn(cell) for each cell of map m the circle of r yards round x, y (yards) overlaps
 function G.Under(m, x, y, r, fn)

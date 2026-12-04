@@ -1026,6 +1026,24 @@ end
 -- map over it (once made, in the solver's slice) and takes it off again
 -- every heat square laid lies in the ground drawn (the player, 2026-12-04: "sometimes the heat
 -- map is outside of the shape")
+-- whether the point x, y (yards) lies inside the edges drawn of the shapes laid (even-odd over
+-- each shape's outline, as the inside is filled)
+local function inEdges(x, y)
+	local G = HarvestChecklist.Grid
+	for _, s in ipairs(C.BookShapes.shapes or {}) do
+		local n = false
+		for _, pts in ipairs(G.Outline(s)) do
+			local m = #pts / 2
+			for q = 1, m do
+				local r = q % m + 1
+				local ax, ay, bx, by = pts[2 * q - 1], pts[2 * q], pts[2 * r - 1], pts[2 * r]
+				if (ay > y) ~= (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay) then n = not n end
+			end
+		end
+		if n then return true end
+	end
+	return false
+end
 local function heatInside(who)
 	local SH, G = C.BookShapes, HarvestChecklist.Grid
 	local heat, d = SH.heat, SH.drawn
@@ -1035,6 +1053,9 @@ local function heatInside(who)
 			for i = row[q], row[q + 1] do
 				if not (d and G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step)) then
 					return problem(("%s's heat map lies past its drawn ground at square %d, %d"):format(who, i, j))
+				end
+				if not inEdges((i + 0.5) * heat.step, (j + 0.5) * heat.step) then
+					return problem(("%s's heat map lies past the edge drawn at square %d, %d"):format(who, i, j))
 				end
 			end
 		end

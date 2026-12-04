@@ -195,8 +195,8 @@ end
 -- and of where it roams
 local function prepare(p, paced)
 	B.Drawn(p)
-	if p.apart then G.Outline(p.apart, paced) end
-	if p.roams then G.Outline(p.roams, paced) end
+	if p.apart then G.Outline(p.apart, paced) G.Fill(p.apart) end
+	if p.roams then G.Outline(p.roams, paced) G.Fill(p.roams) end
 	return p
 end
 C.BookPrepare = prepare
@@ -2034,10 +2034,11 @@ end
 -- map, on UI.shapes: a frame over the art and the fog and under the pins, laid in yards times laid.kb
 -- (the canvas's pixels a yard when laid) and scaled by the frame as the camera eases (a step of the
 -- ease sets one scale, never each texture), laid again when that scale strays past laid.SPAN either
--- way. A fill is one texture a run of squares in a band of rows (rows thinner than a pixel joined,
--- G.ShapeBands), an edge one line a side of its outline (G.Outline: the corners cut, never a
--- staircase), the heat one texture a run of one count, blended from heatLow (held by one place) to
--- heatHigh (by the most).
+-- way. An edge is one line a side of its outline (G.Outline: round every square of the shape, the
+-- corners cut, never a staircase), the inside exactly what the edge holds, one texture a trapezoid
+-- of it with its corners moved (G.Fill, SetVertexOffset), and the heat one texture a run of one
+-- count, its squares the shape's own and so inside the edge, blended from heatLow (held by one
+-- place) to heatHigh (by the most).
 local laid = { fills = {}, lines = {}, heats = {}, SPAN = 1.4 }
 local function shapeTexture(pool, i, layer, sub)
 	local t = pool[i]
@@ -2090,20 +2091,21 @@ function UI.layShapes()
 		UI.shapes:SetScale(1)
 		for _, sp in ipairs(E.shapes) do
 			local s = sp.shape
-			local S = s.step
-			local band = math.max(1, math.ceil(1 / (S * kb)))
-			s.bands = s.bands or {}
-			local rows = s.bands[band] or G.ShapeBands(s, band)
-			s.bands[band] = rows
-			for b, row in pairs(rows) do
-				for q = 1, #row, 2 do
-					nf = nf + 1
-					local t = shapeTexture(laid.fills, nf, "BORDER", 1)
-					t:SetColorTexture(unpack(sp.fill))
-					t:ClearAllPoints()
-					t:SetPoint("TOPLEFT", UI.shapes, "TOPLEFT", row[q] * S * kb, -b * band * S * kb)
-					t:SetSize((row[q + 1] - row[q] + 1) * S * kb, band * S * kb)
-				end
+			for _, z in ipairs(G.Fill(s)) do
+				local y0, y1, a0, a1, b0, b1 = z[1], z[2], z[3], z[4], z[5], z[6]
+				local x0, x1 = math.min(a0, a1), math.max(b0, b1)
+				nf = nf + 1
+				local t = shapeTexture(laid.fills, nf, "BORDER", 1)
+				t:SetColorTexture(unpack(sp.fill))
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", UI.shapes, "TOPLEFT", x0 * kb, -y0 * kb)
+				t:SetSize((x1 - x0) * kb, (y1 - y0) * kb)
+				-- the box's corners moved onto the trapezoid's: 1 top left, 2 bottom left, 3 top
+				-- right, 4 bottom right
+				t:SetVertexOffset(1, (a0 - x0) * kb, 0)
+				t:SetVertexOffset(2, (a1 - x0) * kb, 0)
+				t:SetVertexOffset(3, (b0 - x1) * kb, 0)
+				t:SetVertexOffset(4, (b1 - x1) * kb, 0)
 			end
 			for _, line in ipairs(G.Outline(s)) do
 				local n = #line / 2

@@ -489,7 +489,10 @@ extras a player may use, never required (the player, 2026-11-11).
     larger with Blizzard's gold ring pulsing once as the camera arrives; where a creature may stand apart from its
     spots, and where it roams, each its true shape (`Places.lua`'s `T.Shape`: Grid.lua's `G.Shape`, every 4 yd square
     some point its bounds allow may lie in, never the circle round them; a roamer's patches one shape, `G.Union`) with
-    an opaque edge round a translucent inside (the player, 2026-12-04), laid in a frame scaled as the camera eases and
+    an opaque edge round a translucent inside (the player, 2026-12-04): the edge round every square, never through one
+    (`G.Outline`: marching squares over the squares' corners, thinned and rounded only by less than the clearance), the
+    inside exactly what the edge holds (`G.Fill`'s trapezoids, a texture each with its corners moved), the heat the
+    shapes' own squares, so neither spills past the edge; laid in a frame scaled as the camera eases and
     made in the solver's slice (`prepare`), never a pin at its middle; R3 (the mouse: the map's Heat button) lays the
     chosen creature's heat map over it, how many of its places hold each point (`T.Heat`), never where the player
     stood, held to the ground drawn (`B.Drawn`, `G.Clip`: never past the shapes' edges). Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
