@@ -78,7 +78,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/requirements.txt
 - tools/taint_audit.py
 
-## Source (63)
+## Source (64)
 
 - Cargo.lock
 - Cargo.toml
@@ -120,6 +120,7 @@ and their DLLs, and the empty folders player/ and models/.
 - src/data.rs
 - src/doctor.rs
 - src/duplication.rs
+- src/extensions.rs
 - src/harvest.rs
 - src/heartbeat.rs
 - src/hook.rs
