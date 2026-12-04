@@ -80,8 +80,6 @@ local LIST, HEAD = 214, 30
 -- the details' left edge from the spine's middle
 local INDENT = 12 + S.SEAM / 2
 local list, content, detail, items, selectedId, chosenRow = nil, nil, nil, nil, nil, nil
-local heads = {} -- a heading over each plan's steps, and over the errands after them
-local HEAD_ROOM = 34
 -- a section's vine across the details, grown out of the spine through a plain
 -- joint; in the seam's frame, over the spine, so the joint lies on it
 local function joinedDivider(seam)
@@ -217,9 +215,9 @@ drawPage = function()
 		if e.id == selectedId then chosenRow = b end
 		if b.pinMark then b.pinMark:SetShown(E.Where(e) ~= nil and e.pinned ~= false) end
 	end
-	-- a heading over each plan's open steps, its name and how far along it is, and
-	-- one over the errands of no plan when there are plans
-	local room, titles, group = {}, {}, false
+	-- a label over each plan's open steps, its name and how far along it is, and one over the
+	-- errands of no plan when there are plans
+	local group = false
 	for i, e in ipairs(open) do
 		local g = e.plan or ""
 		if g ~= group then
@@ -227,30 +225,13 @@ drawPage = function()
 			if e.plan then
 				local all, left = E.Plan(e.plan), 0
 				for _, x in ipairs(all) do if not x.doneAt then left = left + 1 end end
-				titles[i] = ("%s  %s%d of %d done|r"):format(e.plan, S.GREY, #all - left, #all)
+				items:Label(i, ("%s  %s%d of %d done|r"):format(e.plan, S.GREY, #all - left, #all))
 			elseif i > 1 then
-				titles[i] = "Errands"
+				items:Label(i, "Errands")
 			end
-			if titles[i] then room[i] = HEAD_ROOM end
 		end
 	end
-	local y = items:Lay(#open, 0, 2, room)
-	content:SetHeight(math.max(1, -y))
-	for _, h in ipairs(heads) do h:Hide() end
-	local n = 0
-	for i in pairs(titles) do
-		n = n + 1
-		local h = heads[n]
-		if not h then
-			h = S.Heading(content)
-			h:SetJustifyH("LEFT")
-			heads[n] = h
-		end
-		h:SetText(titles[i])
-		h:ClearAllPoints()
-		h:SetPoint("BOTTOMLEFT", items:Row(i), "TOPLEFT", 14, 8)
-		h:Show()
-	end
+	content:SetHeight(math.max(1, -items:Lay(#open, 0, 2)))
 	-- the chosen errand
 	local e
 	for _, x in ipairs(open) do if x.id == selectedId then e = x end end

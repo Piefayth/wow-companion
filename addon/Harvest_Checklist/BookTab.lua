@@ -1305,7 +1305,7 @@ local function entries()
 	return waiting and {} or out, map, waiting, taken
 end
 
-local page, list, content, detail, rows, ledger, views, empty, othersLabel
+local page, list, content, detail, rows, ledger, views, empty
 local mini, view, canvas, art, marks, mapNote -- the head's map: its frame, the view clipped, the canvas moved under it
 local pins, discs = { halos = {} }, {} -- pins.halos: the dark disc under each (MapArt.Halo)
 local arrow
@@ -2057,7 +2057,6 @@ draw = function()
 	end
 	local was = chosenRow
 	chosenRow = nil
-	local room, others = {}, nil
 	for i, r in ipairs(shownRows) do
 		local b = rows:Row(i)
 		b.entry = r
@@ -2087,22 +2086,10 @@ draw = function()
 		mark.take:SetPoint("TOPRIGHT", r.ready and mark.ready or b.face, r.ready and "TOPLEFT" or "TOPRIGHT", r.ready and -2 or -8, r.ready and 0 or -6)
 		mark.take:SetShown(r.offered and true or false)
 		if r0 and r.key == r0.key then chosenRow = b end
-		-- the break before the other zones: room for its words (and, with none here, the words that
-		-- say so above them)
-		if r.first then
-			room[i] = noneHere and 38 or i > 1 and 26 or 20
-			others = b
-		end
+		-- the break before the other zones (and, with none here, the words that say so above them)
+		if r.first then rows:Label(i, noneHere and ("%s%s|r\nOther zones"):format(S.GREY, L.none(listKey(), zone)) or "Other zones") end
 	end
-	content:SetHeight(math.max(1, -rows:Lay(#shownRows, 0, 2, room)))
-	othersLabel:ClearAllPoints()
-	if others then
-		othersLabel:SetText(noneHere and ("%s%s|r\nOther zones"):format(S.GREY, L.none(listKey(), zone)) or "Other zones")
-		othersLabel:SetPoint("BOTTOMLEFT", others, "TOPLEFT", 10, 4)
-		othersLabel:Show()
-	else
-		othersLabel:Hide()
-	end
+	content:SetHeight(math.max(1, -rows:Lay(#shownRows, 0, 2)))
 	-- the details again only when what they show changed: another entry, its records, the player's place
 	local px = select(2, player())
 	local W, H = detail:GetWidth(), detail:GetHeight()
@@ -2258,10 +2245,6 @@ local function build(p)
 	-- the rows' width is the scroll's (content takes it at its size change, after the first layout)
 	rowRoom = function() return math.max(40, parts.scroll:GetWidth() - ROW_ROOM) end
 	C.BookRowRoom, C.BookScroll = rowRoom, parts.scroll -- the window test sizes the scroll as the game lays it
-	othersLabel = content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	othersLabel:SetText("Other zones")
-	othersLabel:SetTextColor(unpack(S.HEAD))
-	othersLabel:Hide()
 	-- what the details say when no entry is chosen, wrapped to their width
 	empty = detail:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	empty:SetPoint("TOPLEFT", 2, -4)

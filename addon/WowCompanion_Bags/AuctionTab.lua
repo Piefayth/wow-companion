@@ -15,7 +15,7 @@ local S = WC.Style
 local M = WC.Module("AuctionTab")
 local LIST, HEAD = 250, 30
 local money = WC.AuctionMoney
-local page, list, content, detail, posts, passes, fails, passesHead, failsHead
+local page, list, content, detail, rows
 local plan, chosen, chosenRow, chosenEntry = {}, nil, nil, nil
 local POST = "WCAuctionPostButton"
 local postButton = CreateFrame("Button", POST, UIParent, "SecureActionButtonTemplate")
@@ -36,11 +36,7 @@ local function gain(e) return nets(e) - e.q * e.v end
 local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
-	posts, passes, fails = S.List(content, pick), S.List(content, pick), S.List(content, pick)
-	passesHead = S.Heading(content)
-	passesHead:SetText("Left out, price passes")
-	failsHead = S.Heading(content)
-	failsHead:SetText("Price too low")
+	rows = S.List(content, pick)
 
 	S.DetailHead(detail)
 	S.DetailFacts(detail, 8, function(label, i)
@@ -63,30 +59,31 @@ draw = function()
 	chosen = found and found.key
 	chosenRow, chosenEntry = nil, found
 
-	-- the rows: the posts, then each heading and its group
-	local n = { [posts] = 0, [passes] = 0, [fails] = 0 }
-	for _, e in ipairs(plan) do
-		local l = e.post and posts or e.worth and passes or fails
-		n[l] = n[l] + 1
-		local b = l:Row(n[l])
+	-- the rows: the posts, then what is left out though its price passes, then what the price
+	-- turns down, each run after the first under its label
+	local RUNS = { { label = nil }, { label = "Left out, price passes" }, { label = "Price too low" } }
+	local function run(e) return e.post and 1 or e.worth and 2 or 3 end
+	local order = {}
+	for i, e in ipairs(plan) do order[i] = { e = e, i = i } end
+	table.sort(order, function(a, b)
+		if run(a.e) ~= run(b.e) then return run(a.e) < run(b.e) end
+		return a.i < b.i
+	end)
+	local last
+	for i, o in ipairs(order) do
+		local e = o.e
+		local b = rows:Row(i)
 		b.entry = e
 		local each = e.q > 1 and ("x%d, %s each"):format(e.q, money(e.p)) or money(e.p)
 		b:SetLines(e.name or e.link, e.post and (S.WHITE .. each .. "|r") or (S.GREY .. e.why .. "|r"))
 		b:SetChosen(e.key == chosen)
 		if e.key == chosen then chosenRow = b end
-	end
-	local y = posts:Lay(n[posts], 0, 2)
-	for _, g in ipairs({ { passesHead, passes }, { failsHead, fails } }) do
-		local head, l = g[1], g[2]
-		head:SetShown(n[l] > 0)
-		if n[l] > 0 then
-			head:ClearAllPoints()
-			head:SetPoint("TOP", content, "TOP", 0, y - 10)
-			y = l:Lay(n[l], y - 34, 2)
-		else
-			l:Lay(0, y, 2)
+		if run(e) ~= last then
+			last = run(e)
+			if RUNS[last].label then rows:Label(i, RUNS[last].label) end
 		end
 	end
+	local y = rows:Lay(#order, 0, 2)
 	content:SetHeight(math.max(1, -y))
 
 	detail:HideFacts()

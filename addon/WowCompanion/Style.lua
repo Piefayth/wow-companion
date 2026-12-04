@@ -453,9 +453,11 @@ end
 -- marks, row.entry what onEnter and onPress are given, onEnter again on a press
 -- without onPress). onEnter is the row being chosen: as the cursor arrives, or
 -- with the mouse at a click (its hover only lights the row).
--- list:Lay(n, y, gap, room) stacks rows 1..n across content from
--- y down, gap apart (room[i], when given, more above row i: a section's
--- heading), hides the rest and returns the y under them.
+-- list:Label(i, text) puts a label over row i at the next Lay: where a run of rows changes (a
+-- plan's steps, "Price too low"), never a stop and never opened or closed (the player,
+-- 2026-12-04: a group is never a row; CLAUDE.md). list:Lay(n, y, gap) stacks rows 1..n across
+-- content from y down, gap apart, each label's room above its row, hides the rest and the labels
+-- not given since the last Lay, and returns the y under them.
 local LIST_ITEM_VERSION = 1 -- make_listitem_art.py's VERSION
 local function listArt(piece) return ART .. "ListItem-" .. piece .. "-" .. LIST_ITEM_VERSION end
 local PAD, GAP, INSET = 8, 2, 14 -- the words' inset top and bottom, between the lines, from the left
@@ -513,8 +515,10 @@ local function makeRow(row)
 	p.cast = { down }
 	return p
 end
+local LABEL_PAD = 16 -- a label's room above its row beyond its words' height
 function Style.List(content, onEnter, onPress)
-	local list = { rows = {} }
+	local list = { rows = {}, labels = {}, pool = {} }
+	function list:Label(i, text) self.labels[i] = text end
 	function list:Row(i)
 		local row = self.rows[i]
 		if row then return row end
@@ -569,15 +573,32 @@ function Style.List(content, onEnter, onPress)
 		self.rows[i] = row
 		return row
 	end
-	function list:Lay(n, y, gap, room)
+	function list:Lay(n, y, gap)
 		local w = math.max(1, content:GetWidth() - INSET - 8)
+		local used = 0
 		for i, row in ipairs(self.rows) do
 			local p = row.parts
 			if i > n then
 				row:Hide()
 				shown(p.cast, false)
 			else
-				y = y - (room and room[i] or 0)
+				local text = self.labels[i]
+				if text then
+					-- the label in the room above the row, its words wrapped to the row's width
+					used = used + 1
+					local h = self.pool[used]
+					if not h then
+						h = Style.Heading(content)
+						h:SetJustifyH("LEFT")
+						self.pool[used] = h
+					end
+					h:SetWidth(w)
+					h:SetText(text)
+					h:ClearAllPoints()
+					h:SetPoint("TOPLEFT", content, "TOPLEFT", INSET, y - LABEL_PAD / 2)
+					h:Show()
+					y = y - math.floor(h:GetStringHeight() + LABEL_PAD + 0.5)
+				end
 				row:ClearAllPoints()
 				row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
 				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
@@ -590,6 +611,8 @@ function Style.List(content, onEnter, onPress)
 				y = y - row:GetHeight() - (i < n and gap or 0)
 			end
 		end
+		for j = used + 1, #self.pool do self.pool[j]:Hide() end
+		wipe(self.labels)
 		if self.added then
 			self.added = nil
 			WC.RereadCursor(content)
@@ -597,6 +620,34 @@ function Style.List(content, onEnter, onPress)
 		return y
 	end
 	return list
+end
+
+-- A list's levels: a list of sets the player picks one of (zones, kinds, quick picks), where
+-- cross on a set makes the list its things and circle comes back to the set it left (the player,
+-- 2026-12-04: a group is never a row that opens in place). Style.Levels() -> levels:
+-- levels:Push(level, from) enters level ({ key, head, ... }, the caller's), from the row key the
+-- cursor was on; levels:Pop() leaves the deepest, giving back the row key it was entered from (the
+-- cursor goes back to it); levels:Top() the deepest (nil at the first), levels:Depth(), levels:Reset();
+-- levels:Head(first) the list's heading: the deepest level's head, else first; levels:Circle(onPop)
+-- what circle does: back out a level (onPop(fromKey) told after), nil at the first level, where
+-- circle is the window's own.
+function Style.Levels()
+	local stack = {}
+	local levels = {}
+	function levels:Push(level, from) stack[#stack + 1] = { level = level, from = from } end
+	function levels:Pop()
+		local t = table.remove(stack)
+		return t and t.from
+	end
+	function levels:Top() return stack[#stack] and stack[#stack].level end
+	function levels:Depth() return #stack end
+	function levels:Reset() wipe(stack) end
+	function levels:Head(first) return stack[#stack] and stack[#stack].level.head or first end
+	function levels:Circle(onPop)
+		if #stack == 0 then return nil end
+		return function() onPop(self:Pop()) end
+	end
+	return levels
 end
 
 -- A page of a list and the chosen item's details (the Errands, Auction, Prices
