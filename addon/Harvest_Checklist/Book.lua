@@ -1,10 +1,12 @@
 -- The Compendium's rules (no game calls; property-tested: python -I tools/test_book.py): what
 -- Harvest saw, by thing, browsed as lists (the player, 2026-12-04: "an in-game wowhead that
 -- self discovers and guides you to fill in gaps"; "browsing from the map grid is just not a
--- particularly useful interface"). Only Harvest's records, folded one at a time (B.Add); nothing
--- of a database (the player: "leave db out in first pass"): an entry exists because Harvest saw
--- it, and says only what its records say. Where a creature stands is Places.lua's T.Places
--- with no database spawn; the window (BookTab.lua) asks it and the names.
+-- particularly useful interface"). Harvest's records, folded one at a time (B.Add); beside them,
+-- never folded in, what other players recorded (B.Claim: Claims.lua's claims), which makes an
+-- entry for a thing Harvest never saw, "unseen" until a record of ours names it (the player:
+-- "the compendium still should distinguish between seen/unseen, even if subtly"). Where a
+-- creature stands is Places.lua's T.Places from Harvest's records alone; the window
+-- (BookTab.lua) asks it and the names.
 --
 -- An entry, by creature ID ({ npc }) or object ID ({ object }):
 --   maps      uiMapID -> the server's time it was last recorded there (any record of it there)
@@ -57,6 +59,11 @@
 --             (the research pass, 2026-12-04: 71 gossip lines named services no window had)
 --   points    an object's: uiMapID -> { { x, y }, ... }, where the player stood as it was opened
 --             or stood at (thousandths of the map, one per whole thousandth): within reach of it
+--   claims    what other players recorded of it (Claims.lua: EG Link's records, B.Claim), never a
+--             record of ours: names, services, quests given and taken, wares, lessons, where they
+--             stood; kept beside, never folded into the fields above
+--   unseen    true while claims alone know it: no record of Harvest's has named it. Its maps are
+--             the claims' until a record of ours comes, which makes it seen and its maps ours
 local B = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Book = B
@@ -72,7 +79,7 @@ B.GOSSIP = { [132050] = "banker", [132051] = "battleMaster", [132052] = "binder"
 -- the services entry e gave or offers (its windows, its gossip options: Harvest's names), sorted
 function B.Services(e)
 	local out, has = {}, {}
-	for _, t in ipairs({ e.windows or {}, e.gossip or {} }) do
+	for _, t in ipairs({ e.windows or {}, e.gossip or {}, e.claims and e.claims.windows or {} }) do
 		for what in pairs(t) do
 			if not SERVICE_SKIP[what] and not has[what] then
 				has[what] = true
@@ -91,12 +98,20 @@ local function service(e)
 	for what in pairs(e.gossip or {}) do
 		if not SERVICE_SKIP[what] then return true end
 	end
+	for what in pairs(e.claims and e.claims.windows or {}) do
+		if not SERVICE_SKIP[what] then return true end
+	end
 	return false
 end
-local function offers(e, what) return (e.windows[what] or (e.gossip and e.gossip[what])) and true or false end
+-- a service of e's: a window of ours, a gossip option of ours, or one other players opened (claims)
+local function claimed(e, what) return e.claims ~= nil and e.claims.windows[what] ~= nil end
+local function offers(e, what) return (e.windows[what] or (e.gossip and e.gossip[what]) or claimed(e, what)) and true or false end
 local function vendor(e) return e.npc and (e.vendor or offers(e, "merchant")) and true or false end
 local function trainer(e) return e.npc ~= nil and (e.trainer ~= nil or offers(e, "trainer")) end
-local function giver(e) return (next(e.offers) or next(e.handins) or e.windows.quest) and true or false end
+local function giver(e)
+	return (next(e.offers) or next(e.handins) or e.windows.quest
+		or (e.claims and (next(e.claims.offers) or next(e.claims.takes)))) and true or false
+end
 -- An object is listed once opened (a loot or a dialog window: one the player only stood at, a door
 -- or a chair at the soft target, is no find), never a fishing bobber; one that gave or took a
 -- quest is a quest giver.
@@ -165,8 +180,39 @@ local function entry(b, npc, object)
 		e = npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0, corpses = 0, empty = 0 }
 			or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
 		t[id] = e
+	elseif e.unseen then
+		-- a record of ours names one only claims knew: seen now, its maps ours alone
+		e.unseen, e.maps = nil, {}
 	end
 	return e
+end
+
+-- Claims of a thing (Claims.lua's npc or object claim: what other players recorded) kept beside its
+-- entry; one Harvest never recorded is made, unseen, on the maps the claims put it on (where its
+-- players stood at it: its window's, else where it died, else where they walked up to it). Returns
+-- the entry.
+function B.Claim(b, kind, id, c)
+	local t = kind == "npc" and b.npcs or b.objects
+	local e = t[id]
+	if not e then
+		e = kind == "npc" and { npc = id, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0, corpses = 0, empty = 0 }
+			or { object = id, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
+		e.unseen = true
+		t[id] = e
+	end
+	e.claims = c
+	if e.unseen then
+		for _, pts in ipairs({ c.points or {}, c.died or {}, c.near or {} }) do
+			for map in pairs(pts) do e.maps[map] = e.maps[map] or 0 end
+		end
+	end
+	return e
+end
+-- a fact of B.FACTS that other players' records say (Claims: whether a vendor repairs, a trainer's
+-- kind); nil when none says; only ever shown as theirs
+local CLAIMED = { repair = "repairs", trainerType = "trainerType" }
+function B.Claimed(e, name)
+	return e.claims and CLAIMED[name] and e.claims[CLAIMED[name]]
 end
 
 -- the record seen at time on its map: the entry's times and maps
@@ -551,6 +597,15 @@ end
 -- titles are guilds' names too): the title alone, a plain fact of the game's, makes the gap.
 function B.Gaps(e, title)
 	local out = {}
+	-- one only other players saw: a visit is what there is to do. A creature's or an object's is no
+	-- to-do (To do would flood with every mob others killed and every herb they walked past)
+	if e.unseen then
+		local kind = B.KindOf(e)
+		if kind and kind ~= "creature" and kind ~= "object" then
+			out[1] = { key = "unseen", words = "Not seen by you yet: visit it" }
+		end
+		return out
+	end
 	if e.npc and title and B.Standing(e) == "friendly" and not next(e.windows) and not e.vendor and not e.trainer
 		and not next(e.offers) and not next(e.handins) then
 		out[#out + 1] = { key = "talk", words = "Talk to it: never spoken to" }
@@ -578,7 +633,7 @@ function B.Gaps(e, title)
 end
 
 -- a gap in a row's few words (B.Gaps' keys)
-local GAP_SHORT = { talk = "never spoken to", sells = "shop not read", teaches = "lessons not read", quests = "quests not read",
+local GAP_SHORT = { unseen = "not seen yet", talk = "never spoken to", sells = "shop not read", teaches = "lessons not read", quests = "quests not read",
 	place = "place not recorded" }
 -- To do's sections, in the order it shows them: what a visit, a kill or a walk would answer
 B.TODO = {
@@ -607,6 +662,7 @@ function B.Todo(e, title, placed, q)
 			short = q.offered == 1 and "1 quest" or ("%d quests"):format(q.offered) }
 	end
 	for _, g in ipairs(B.Gaps(e, title)) do out[#out + 1] = { key = "visit", words = g.words, short = GAP_SHORT[g.key], gap = g.key } end
+	if e.unseen then return out end -- its place and kills are other players' claims: no walk or kill to-do
 	if e.npc and e.attack and e.kills == 0 then
 		out[#out + 1] = { key = "kill", words = "Never killed: one kill shows its drops", short = "drops not known" }
 	end

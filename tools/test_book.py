@@ -43,6 +43,11 @@ generator, with edges, object sightings and the game's other interaction windows
      vendor repairs, a trainer's kind) is the newest record's that carries it, in its three states
      (known yes, known no or a kind, not known: B.Fact nil), whatever list that record's rows are in
   8. B.ObjectSpots makes one object of the points whose reaches overlap: as many spots as groups
+  13. other players' claims (Claims.lua over the real data addon, addon/Compendium_EGLink): every
+      record parses; a claim makes an unseen entry on its claims' maps, a record of Harvest's makes
+      it seen with its maps Harvest's alone, a claim never adds maps to a seen entry; an unseen
+      thing's kind comes from its claims, its one gap is a visit (none for a creature or an
+      object), and it has no kill or walk to-do; B.Claimed says the claim's facts
   12. the search (Find.lua), for random entries' fields (words sharing prefixes, mixed case,
      apostrophes) changed and removed at random: the index kept by F.Set and F.Remove equals one
      built anew from the entries as they end (its words, their byte order, each entry's words); a
@@ -710,6 +715,84 @@ def main():
             return (h["best"], -h["whole"], 0 if h["exact"] else 1, place[0], place[1], place[2], h["name"].encode(), h["key"].encode())
         want_order = [h["key"] for h in sorted(hits, key=rank)]
         check(order == want_order, "find run %d: F.Before ordered %s, want %s" % (run, order, want_order))
+
+    # 13: other players' claims, over the real data addon
+    data = os.path.join(HERE, "..", "addon", "Compendium_EGLink")
+    if os.path.exists(os.path.join(data, "Compendium_EGLink.toc")):
+        import time
+        files = [l.strip() for l in open(os.path.join(data, "Compendium_EGLink.toc"), encoding="utf-8") if l.strip().endswith(".lua")]
+        t0 = time.perf_counter()
+        for f in files:
+            lua.execute(open(os.path.join(data, f), encoding="utf-8").read())
+        load_ms = (time.perf_counter() - t0) * 1000
+        lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read())
+        Cl = lua.execute(open(os.path.join(ADDON, "Claims.lua"), encoding="utf-8").read())
+        ids = {k: lua_list(Cl.Ids(k)) for k in ("npc", "object")}
+        t0 = time.perf_counter()
+        bad = [i for i in ids["npc"] if Cl.Npc(i) is None] + [i for i in ids["object"] if Cl.Object(i) is None]
+        parse_ms = (time.perf_counter() - t0) * 1000
+        check(not bad, "claims: %d records parse to nothing: %s" % (len(bad), bad[:5]))
+        d = lua.globals().CompendiumEGLink
+        for kind, get in (("vendor", Cl.Vendor), ("trainer", Cl.Trainer), ("quest", Cl.Quest)):
+            ks = list(plain(d[kind]).keys())
+            check(all(get(k) is not None for k in ks), "claims: a %s record parses to nothing" % kind)
+        lk = list(plain(d.loot).keys())
+        check(all(Cl.Loot(k) is not None for k in lk), "claims: a loot record parses to nothing")
+        src = Cl.Source(1, "vendors")
+        check(src is not None and src.link.startswith("https://github.com/JIVESCORP/eg-link-output-wowf/blob/"), "claims: a source's link %s" % (src and src.link))
+        check(len(lua_list(Cl.CREDITS())) == 1, "claims: one credit")
+        def keyset(v):
+            v = plain(v)
+            return set(v.keys()) if isinstance(v, dict) else set(range(1, len(v or []) + 1))
+        for run in range(max(1, runs // 10)):
+            b = B.Facts()
+            sample = rnd.sample(ids["npc"], 20)
+            for i in sample:
+                B.Claim(b, "npc", i, Cl.Npc(i))
+            for i in sample:
+                e, c = b.npcs[i], Cl.Npc(i)
+                maps = set()
+                for pts in (c.points, c.died):
+                    maps |= keyset(pts)
+                check(e.unseen and keyset(e.maps) == maps, "claims run %d: npc %d unseen %s maps %s, want %s" % (run, i, e.unseen, plain(e.maps), maps))
+                kind = B.KindOf(e)
+                gaps = [g["key"] for g in lua_list(B.Gaps(e))]
+                want = [] if kind in (None, "creature", "object") else ["unseen"]
+                check(gaps == want, "claims run %d: npc %d (%s) gaps %s, want %s" % (run, i, kind, gaps, want))
+                todo = [t["key"] for t in lua_list(B.Todo(e, None, None, None))]
+                check(not ({"kill", "pin"} & set(todo)), "claims run %d: unseen npc %d to-dos %s" % (run, i, todo))
+                if "merchant" in keyset(c.windows):
+                    check(kind == "vendor", "claims run %d: npc %d with a claimed shop is %s" % (run, i, kind))
+                check(B.Claimed(e, "repair") == c.repairs, "claims run %d: npc %d repair %s, claim %s" % (run, i, B.Claimed(e, "repair"), c.repairs))
+            # a record of ours: seen, its maps ours alone; a claim after never adds maps
+            i = sample[0]
+            B.Add(b, tc.to_lua(lua, {"kind": "unit", "npc": i, "map": 99999, "x": 500, "y": 500, "level": 3}), 10, CHAR)
+            e = b.npcs[i]
+            check(not e.unseen and keyset(e.maps) == {99999}, "claims run %d: npc %d after a record: unseen %s maps %s" % (run, i, e.unseen, plain(e.maps)))
+            B.Claim(b, "npc", i, Cl.Npc(i))
+            check(keyset(e.maps) == {99999}, "claims run %d: a claim added maps to a seen npc: %s" % (run, plain(e.maps)))
+        # G.Discs (an unseen creature's ground: within r of where other players' kills stood): every
+        # point within r of a point is in it, and none of its squares lies wholly beyond r of all
+        for run in range(max(1, runs // 10)):
+            pts = [{"x": rnd.uniform(0, 300), "y": rnd.uniform(0, 300)} for _ in range(rnd.randint(1, 12))]
+            r = rnd.choice([5.0, 12.5, 42.3])
+            sh = G.Discs(tc.to_lua(lua, pts), r)
+            for _ in range(200):
+                p0 = rnd.choice(pts)
+                a, d = rnd.uniform(0, 2 * math.pi), r * math.sqrt(rnd.random()) * 0.999
+                x, y = p0["x"] + d * math.cos(a), p0["y"] + d * math.sin(a)
+                check(G.InShape(sh, x, y), "discs run %d: %.1f,%.1f within %.1f of a point, not in the shape" % (run, x, y, r))
+            S = float(G.SHAPE)
+            rows = plain(sh.rows)
+            for j, row in (rows.items() if isinstance(rows, dict) else enumerate(rows, 1)):
+                row = list(row.values()) if isinstance(row, dict) else row
+                for k in range(0, len(row), 2):
+                    for c in (row[k], row[k + 1]):
+                        cx, cy = (c + 0.5) * S, (j + 0.5) * S
+                        near = min(math.hypot(cx - p0["x"], cy - p0["y"]) for p0 in pts)
+                        check(near <= r + S * 0.75, "discs run %d: square %d,%d %.1f yd from every point, r %.1f" % (run, c, j, near, r))
+        print("claims: %d creatures, %d objects; the data addon read in %.0f ms, every record parsed in %.0f ms (Lua 5.1, lupa)"
+              % (len(ids["npc"]), len(ids["object"]), load_ms, parse_ms))
 
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
     for p in problems:

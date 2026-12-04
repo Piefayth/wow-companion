@@ -805,6 +805,12 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
     g.HarvestDB = lua.table_from({"on": True, "seq": len(texts), "chunks": lua.table_from({i + 1: c for i, c in enumerate(texts)})})
     g.HarvestCharacterDB = lua.table_from({"id": character})
     g.WCPins = lua.table()
+    # other players' records, as the game loads the data addon before the Compendium (its OptionalDeps)
+    data = os.path.join(ROOT, "addon", "Compendium_EGLink")
+    if os.path.exists(os.path.join(data, "Compendium_EGLink.toc")):
+        for line in open(os.path.join(data, "Compendium_EGLink.toc"), encoding="utf-8"):
+            if line.strip().endswith(".lua"):
+                lua.execute(open(os.path.join(data, line.strip()), encoding="utf-8").read())
     for name in tcw.FILES:
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")

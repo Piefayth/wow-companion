@@ -1,8 +1,9 @@
 -- What other addons tell the checklist, behind one small interface of our own: the only file
--- here that names another addon. Today that is Polestar's walking maps (an optional integration,
+-- here that names another addon. Today that is our data addon of EG Link's records (S.EGLink,
+-- below), and Polestar's walking maps (an optional integration,
 -- integrations/Polestar.md: Polestar_NavEngine.Ground and .Reach, from its fixed places:
--- Polestar.Nav.GetTravelData), which say where there is ground to walk. Nothing of its database:
--- the Compendium shows only what Harvest saw (the player, 2026-12-04: "leave db out"). Without it
+-- Polestar.Nav.GetTravelData), which say where there is ground to walk. Nothing of Polestar's
+-- database. Without Polestar
 -- every function answers nothing, and every cell is ground (none called groundless, unreachable,
 -- water or of levels). Delete the Polestar parts and the same holds.
 --   S.Ground(inst, x, y, reach, ms)  the walking maps' tile holding world point x, y (x north,
@@ -21,9 +22,17 @@
 --                    places (flight masters, inns, boat, zeppelin and portal ends); a handle whose
 --                    .Step(ms) works that long and says whether it is done (nil: not now); nil
 --                    when the walking maps cannot tell
+--   S.EGLink()       EG Link's Forever data (Compendium_EGLink, Efficient Games' players' records,
+--                    CC BY 4.0): its raw table of one string a record (Claims.lua reads it); nil when
+--                    that addon is not loaded. A claim of other players', never a record of ours.
 local S = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
+
+function S.EGLink()
+	local d = CompendiumEGLink
+	if type(d) == "table" and type(d.npc) == "table" and type(d.builds) == "table" then return d end
+end
 
 local function engine()
 	local E = Polestar_NavEngine

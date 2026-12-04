@@ -2,13 +2,14 @@
 ## Title: Harvest: Compendium
 ## Notes: What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
 ## Dependencies: Harvest, WowCompanion, WowCompanion_Agent
-## OptionalDeps: WowCompanion_Loot, WowCompanion_Market
+## OptionalDeps: WowCompanion_Loot, WowCompanion_Market, Compendium_EGLink
 ## Group: WowCompanion
 
 Game.lua
 Grid.lua
 Records.lua
 Sources.lua
+Claims.lua
 Checklist.lua
 Places.lua
 Creatures.lua

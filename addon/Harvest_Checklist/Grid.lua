@@ -356,6 +356,36 @@ function G.BoxShape(x0, y0, x1, y1)
 	for j = j0, j1 do rows[j] = { c0, c1 } end
 	return { step = S, rows = rows, j0 = j0, j1 = j1, n = (c1 - c0 + 1) * (j1 - j0 + 1) }
 end
+-- The shape of the points within r yards of any of points ({ { x, y }, ... }, yards): every square
+-- one of them reaches (each disc's widest reach across a row's band, so no point within r is left
+-- out), the discs' rows merged as G.Shape's are; nil with no point. One pass a disc and a row: the
+-- places other players' kills put a creature (BookTab's FX.claimPlace), hundreds of points in all.
+function G.Discs(points, r)
+	local S = G.SHAPE
+	local spans = {}
+	for _, p in ipairs(points) do
+		for j = math.floor((p.y - r) / S), math.floor((p.y + r) / S) do
+			local top, bottom = j * S, (j + 1) * S
+			local dy = (p.y >= top and p.y <= bottom) and 0 or math.min(math.abs(top - p.y), math.abs(bottom - p.y))
+			if dy <= r then
+				local half = math.sqrt(r * r - dy * dy)
+				local row = spans[j] or {}
+				spans[j] = row
+				row[#row + 1] = { math.floor((p.x - half) / S), math.floor((p.x + half) / S) }
+			end
+		end
+	end
+	local rows, lo, hi, count = {}, nil, nil, 0
+	for j, row in pairs(spans) do
+		local out = runs(row)
+		rows[j] = out
+		for k = 1, #out, 2 do count = count + out[k + 1] - out[k] + 1 end
+		if not lo or j < lo then lo = j end
+		if not hi or j > hi then hi = j end
+	end
+	if count == 0 then return nil end
+	return { step = S, rows = rows, j0 = lo, j1 = hi, n = count }
+end
 -- whether the point x, y (yards) lies in shape s
 -- Shape s less the squares wholly inside one of cuts ({ { x, y, lo }, ... }: the ground within lo
 -- yards of x, y; a square is wholly inside when its farthest corner is), a new shape; nil when no

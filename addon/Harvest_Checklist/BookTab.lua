@@ -271,9 +271,42 @@ end
 -- the stale places rows of the list shown asked for (restale, above), the old place answering meanwhile
 -- an object's spots on a map, made again only when its points there grew
 local objectSpots = {} -- object:map -> { n, place }
+-- An unseen thing's place (Claims.lua: what other players recorded), made once a map and marked
+-- claimed (drawn subtly, said as theirs): where they stood at its window, each within a window's
+-- reach of it (its spots, joined as an object's points are, B.ObjectSpots), else where they walked
+-- up to it (an object's), else where they stood as it died (an area: within FX.DIED yards of each,
+-- their union: a spell reads in range up to 2.3 yd past its 40, measured,
+-- player/research/plate-triangulation-results.md). Never a place of ours: a record of Harvest's
+-- makes it seen and T.Places' answers take over.
+FX.DIED = 42.3
+FX.claimPlaces = {}
+function FX.claimPlace(e, map, m)
+	local key = keyOf(e) .. ":" .. map
+	local was = FX.claimPlaces[key]
+	if was ~= nil then return was or nil end
+	local c = e.claims
+	local function yd(pts)
+		local out = {}
+		for i, p in ipairs(pts) do out[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
+		return out
+	end
+	local place = false
+	local at = c and ((c.points and c.points[map]) or (c.near and c.near[map]))
+	local died = c and c.died and c.died[map]
+	if at then
+		place = { spots = B.ObjectSpots(yd(at), T.WINDOW, C.Grid.Region), areas = {}, claimed = true }
+	elseif died then
+		local pts = yd(died)
+		local u = G.Discs(pts, FX.DIED)
+		if u then place = { spots = {}, areas = { { shape = u, x = pts[1].x, y = pts[1].y, r = FX.DIED } }, claimed = true } end
+	end
+	FX.claimPlaces[key] = place
+	return place or nil
+end
 local function placeOf(e, map)
 	local m = map and C.Map(map)
 	if not m then return nil end
+	if e.unseen then return FX.claimPlace(e, map, m) end
 	if e.object then
 		local pts = e.points[map]
 		if not pts then return nil end
@@ -488,7 +521,9 @@ local function questTitle(q)
 		askedQuests[q] = true
 		R.LoadQuest(q)
 	end
-	return nil
+	-- while the game has not sent it: the title other players' games were sent (EG Link's)
+	local c = C.Claims.Quest(q)
+	return c and c.title or nil
 end
 
 local function me() return HarvestCharacterDB and HarvestCharacterDB.id or "?" end
@@ -514,8 +549,13 @@ local function best(e)
 	return item
 end
 local function nameOf(e, what)
-	if e.npc then return C.NpcName(e.npc) end
+	if e.npc then
+		if e.claims and e.claims.name and not C.NpcNamed(e.npc) then return e.claims.name end
+		return C.NpcName(e.npc)
+	end
 	if what and SERVICE[what] then return SERVICE[what] end
+	-- the object's own name as other players' games gave it (EG Link's object cache): the game's word
+	if e.claims and e.claims.name then return e.claims.name end
 	local services = B.Services(e)
 	if services[1] then return SERVICE[services[1]] or "Service" end
 	if next(e.offers) or next(e.handins) then
@@ -630,7 +670,7 @@ local function wares(e)
 	return ("%s, most %s"):format(head, order2[1])
 end
 -- a creature's title as the game gives it (Creatures.lua's C.NpcTitle): nil for an object or none
-local function titleOf(e) return e.npc and C.NpcTitle(e.npc) or nil end
+local function titleOf(e) return e.npc and (C.NpcTitle(e.npc) or (e.claims and e.claims.title)) or nil end
 local function gapsOf(e) return B.Gaps(e, titleOf(e)) end
 
 -- A quest at giver e as it stands for this character, from the game's live log and the records:
@@ -824,6 +864,27 @@ end
 -- until the slice is spent. Built once every entry was indexed after the journal was read.
 function FX.work()
 	if not C.Ready() then return end
+	-- other players' claims (Claims.lua) beside the book's entries, a slice a frame: every creature
+	-- and object a source knows, an entry made unseen for one Harvest never recorded
+	if not FX.claimsDone then
+		if not FX.claimIds then
+			FX.claimIds, FX.claimAt = {}, 1
+			for _, kind in ipairs({ "npc", "object" }) do
+				for _, id in ipairs(C.Claims.Ids(kind)) do FX.claimIds[#FX.claimIds + 1] = { kind, id } end
+			end
+		end
+		if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
+		local ids = FX.claimIds
+		while FX.claimAt <= #ids and debugprofilestop() - sliceStart < BUDGET do
+			local k = ids[FX.claimAt]
+			FX.claimAt = FX.claimAt + 1
+			local c = k[1] == "npc" and C.Claims.Npc(k[2]) or C.Claims.Object(k[2])
+			if c then B.Claim(book, k[1], k[2], c) end
+		end
+		if FX.claimAt <= #ids then return end
+		FX.claimsDone, FX.claimIds = true, nil
+		listDirty = true
+	end
 	if not FX.seeded then
 		FX.seeded = true
 		for _, t in ipairs({ book.npcs, book.objects }) do
@@ -905,6 +966,7 @@ function FX.answers(e, p)
 	end
 	if not B.Holds(e, p.of) then return "no" end
 	local v = B.Fact(e, p.fact)
+	if v == nil then v = B.Claimed(e, p.fact) end -- other players' word, its row said as theirs
 	if v == nil then return "unchecked" end
 	return v == p.want and "yes" or "no"
 end
@@ -984,7 +1046,7 @@ end
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said)
 function M.thingRow(e, map, here, px, py, keySuffix)
 	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = nameOf(e), go = P.thing(keyOf(e)), map = map,
-		mark = #gapsOf(e) > 0 }
+		mark = #gapsOf(e) > 0, unseen = e.unseen }
 	if B.QuestsAt(e) then
 		local q = questCounts(e)
 		item.offered, item.ready = q.offered > 0, q.ready > 0
@@ -1814,6 +1876,7 @@ function M.sections(e)
 		for _, id in ipairs(gave) do rows[#rows + 1] = itemRow(id, ("%d in all"):format(e.gave[id])) end
 		section("Gave", e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened), rows)
 	end
+	for _, cs in ipairs(M.claimSections(e)) do section(cs.label, cs.right, cs.rows) end
 	rows = {}
 	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
 	local looted = e.npc and select(4, M.killWorth(e.npc))
@@ -1831,6 +1894,103 @@ function M.sections(e)
 		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = day(z.t), go = P.list("zone", z.m, zoneName(z.m)), atlas = "poi-town", map = z.m }
 	end
 	section(#rows == 1 and "In" or "Seen in", nil, rows)
+	return out
+end
+
+-- What other players recorded of entry e (Claims.lua), each section under a label saying whose it
+-- is, never mixed into ours: services and quests ours lack; their read of its shop or lessons where
+-- we have none, and where we have a whole read of ours, each of their wares we confirm or not; what
+-- their corpses of it gave, their counts beside ours, never a rate confirmed; the source last, with
+-- its build, how many players' files, and the file's link.
+local CLAIM = " (others)"
+function M.claimSections(e)
+	local c = e.claims
+	local out = {}
+	if not c then return out end
+	local CL = C.Claims
+	local function section(label, right, rows) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows } end end
+	local rows = {}
+	for what in pairs(c.windows or {}) do
+		if SERVICE[what] and not e.windows[what] and not (e.gossip and e.gossip[what]) then
+			rows[#rows + 1] = { key = "csvc:" .. what, name = SERVICE[what], right = "others", atlas = "chatballon", dim = true }
+		end
+	end
+	if c.repairs and B.Fact(e, "repair") == nil then rows[#rows + 1] = { key = "csvc:repair", name = "Repairs your gear", right = "others", atlas = "crosshair_buy_32", dim = true } end
+	table.sort(rows, function(a, b) return a.key < b.key end)
+	section("Services" .. CLAIM, nil, rows)
+	local function cost(w)
+		for st = 4, 8 do if w.cost[st] then return w.cost[st] end end
+	end
+	local v = e.npc and CL.Vendor(e.npc)
+	if v then
+		rows = {}
+		local ours = {}
+		if e.vendor and e.vendor.whole then for _, w in ipairs(e.vendor.rows) do if w.item then ours[w.item] = true end end end
+		local confirmed = 0
+		for _, w in ipairs(v.rows) do
+			if w.item then
+				local mine = e.vendor and e.vendor.whole and (ours[w.item] and "confirmed" or "not in your read")
+				if mine == "confirmed" then confirmed = confirmed + 1 end
+				local p = cost(w)
+				local r = itemRow(w.item, join({ mine or (p and money(p)) or nil, w.limited and "limited" or nil }, "  "))
+				r.dim = mine ~= "confirmed"
+				rows[#rows + 1] = r
+			end
+		end
+		section("Sells" .. CLAIM, e.vendor and e.vendor.whole and ("%d of %d in your read"):format(confirmed, #v.rows) or tostring(#v.rows), rows)
+	end
+	local t = e.npc and not e.trainer and CL.Trainer(e.npc)
+	if t then
+		rows = {}
+		for _, w in ipairs(t.rows) do
+			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
+			local p = cost(w)
+			rows[#rows + 1] = { key = "cspell:" .. (w.spell or 0), name = R.SpellName(w.spell) or "A spell the game has not sent yet",
+				icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, p and p > 0 and money(p) or nil }, "  "), link = { spell = w.spell }, dim = true }
+		end
+		section("Teaches" .. CLAIM, tostring(#t.rows), rows)
+	end
+	rows = {}
+	local qs = {}
+	for q in pairs(c.offers or {}) do if not e.offers[q] then qs[#qs + 1] = { q = q, w = "gives" } end end
+	for q in pairs(c.takes or {}) do if not e.handins[q] then qs[#qs + 1] = { q = q, w = "takes" } end end
+	table.sort(qs, function(a, b) return a.q < b.q or (a.q == b.q and a.w < b.w) end)
+	for _, it in ipairs(qs) do
+		rows[#rows + 1] = { key = "cquest:" .. it.q .. it.w, name = questTitle(it.q) or "A quest the game has not sent yet",
+			icon = [[Interface\GossipFrame\IncompleteQuestIcon]], right = it.w, link = { quest = it.q }, go = P.thing("quest:" .. it.q), dim = true }
+	end
+	section("Quests" .. CLAIM, nil, rows)
+	local l = e.npc and CL.Loot("npc:" .. e.npc)
+	if l and l.windows > 0 then
+		rows = {}
+		table.sort(l.items, function(a, b) return a.drops > b.drops or (a.drops == b.drops and a.item < b.item) end)
+		for _, it in ipairs(l.items) do
+			rows[#rows + 1] = itemRow(it.item, ("%d of %d"):format(it.drops, l.windows))
+			rows[#rows].dim = true
+		end
+		section("Drops" .. CLAIM, ("of %d looted"):format(l.windows), rows)
+	end
+	local src = CL.Source(c.build, "npcs")
+	if src and #out > 0 or (src and e.unseen) then
+		out[#out + 1] = { label = "Source", right = "", rows = {
+			{ key = "csrc:name", name = ("%s, build %s"):format(src.name, src.build or "?"), right = c.sources and ("%s+ players"):format(c.sources) or "", dim = true },
+			{ key = "csrc:link", name = src.link, right = "", dim = true },
+			{ key = "csrc:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } } }
+	end
+	return out
+end
+
+-- The Credits page: every source the Compendium reads besides Harvest, its licence, the line it asks
+-- to be credited with, and its link
+function M.creditSections()
+	local out = {}
+	for i, cr in ipairs(C.Claims.CREDITS()) do
+		out[#out + 1] = { label = cr.name, right = cr.licence, rows = {
+			{ key = "credit:" .. i .. ":line", name = cr.line, right = "" },
+			{ key = "credit:" .. i .. ":link", name = cr.link, right = "", dim = true } } }
+	end
+	out[#out + 1] = { label = "Harvest", right = "yours", rows = {
+		{ key = "credit:harvest", name = "What your own play recorded (Harvest's journal): CC BY-SA 4.0 as this companion publishes it", right = "" } } }
 	return out
 end
 
@@ -1953,6 +2113,7 @@ function M.thingName(key)
 	if e then return nameOf(e) end
 	if side == "item" then return R.ItemName(id) or "An item" end
 	if side == "quest" then return questTitle(id) or "A quest" end
+	if side == "credits" then return "Credits" end
 	return "?"
 end
 function M.sectionsOf(key)
@@ -1960,6 +2121,7 @@ function M.sectionsOf(key)
 	if e then return M.sections(e) end
 	if side == "item" then return M.itemSections(id) end
 	if side == "quest" then return M.questSections(id) end
+	if side == "credits" then return M.creditSections() end
 	return {}
 end
 
@@ -2024,6 +2186,9 @@ local function homeItems()
 	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), atlas = "questnormal", right = ("%d here%s"):format(todo, so) }
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), atlas = "poi-town", right = "" }
+	if C.Claims.Has() then
+		out[#out + 1] = { key = "home:credits", name = "Credits", go = P.thing("credits:1"), atlas = "poi-town", right = "where its words come from" }
+	end
 	if WC.Market then
 		local latest = WC.Market.Latest(WC.Market.Home())
 		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), atlas = "Auctioneer",
@@ -2623,7 +2788,7 @@ local function drawMap(sub)
 	E.marks = {}
 	for _, it in ipairs(sub.set or {}) do
 		if it.e and it.map == sub.map and it.placed then
-			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(it.e) } end
+			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(it.e), other = it.e.unseen } end
 		end
 	end
 	-- the chosen thing: its spots lit pins; where it may stand apart from them its true shape, an
@@ -2637,11 +2802,19 @@ local function drawMap(sub)
 	if placed then
 		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 		E.drawn = B.Drawn(placed)
-		if placed.apart then E.shapes[#E.shapes + 1] = { shape = placed.apart, fill = LOOK.area, edge = LOOK.areaEdge } end
+		if placed.apart then
+			-- ground other players' records put it on: the same edge and inside at half their strength
+			local fill, edge = LOOK.area, LOOK.areaEdge
+			if placed.claimed then
+				fill = { fill[1], fill[2], fill[3], (fill[4] or 1) / 2 }
+				edge = { edge[1], edge[2], edge[3], (edge[4] or 1) / 2 }
+			end
+			E.shapes[#E.shapes + 1] = { shape = placed.apart, fill = fill, edge = edge }
+		end
 		if placed.roams then E.shapes[#E.shapes + 1] = { shape = placed.roams, fill = LOOK.roam, edge = LOOK.roamEdge } end
 	end
 	if placed and sub.e then
-		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), lit = true } end
+		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), lit = true, other = sub.e.unseen } end
 		if #placed.spots == 0 and placed.roams then
 			local s = placed.roams
 			local row = s.rows[s.j0]
@@ -2689,6 +2862,7 @@ local function factLines(it)
 		return out
 	end
 	out[1] = ("|cffffd100%s|r"):format(nameOf(e))
+	if e.unseen then out[#out + 1] = "|cff9d9d9dNot seen by you: Efficient Games' players saw it|r" end
 	local about = says(e, B.KindOf(e) or "creature")
 	if about ~= "" then out[#out + 1] = about end
 	if it.why then out[#out + 1] = it.why end
@@ -3246,6 +3420,7 @@ local function rowOf(i) return UI.painted[i] end
 -- a row's icon, words and mark as item it says (each set only when it differs from what the row
 -- shows: a page drawn again, or a row patched for a record, sets only what changed)
 UI.DIM = { 0.55, 0.53, 0.5 }
+UI.UNSEEN = { 0.76, 0.73, 0.66 }
 function UI.paintRow(b, it)
 	if it.wordsStale then UI.reword(it) end
 	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
@@ -3254,9 +3429,13 @@ function UI.paintRow(b, it)
 		b.shownIcon = icon
 		if atlas then b.icon:SetAtlas(atlas) elseif it.icon then b.icon:SetTexture(it.icon) else b.icon:SetTexture(nil) end
 	end
-	local name, right, dim = it.name or "", it.right or "", it.dim and true or false
+	-- an unseen thing (other players' claims alone): its name a little greyer, its icon fainter
+	local unseen = (it.unseen or (it.e and it.e.unseen)) and true or false
+	local name, right = it.name or "", it.right or ""
+	local dim = it.dim and "dim" or unseen and "unseen" or "plain"
 	if b.shownName ~= name then b.shownName = name b.name:SetText(name) end
-	if b.shownDim ~= dim then b.shownDim = dim b.name:SetTextColor(unpack(dim and UI.DIM or S.NAME)) end
+	if b.shownDim ~= dim then b.shownDim = dim b.name:SetTextColor(unpack(dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or S.NAME)) end
+	if b.shownUnseen ~= unseen then b.shownUnseen = unseen b.icon:SetAlpha(unseen and 0.6 or 1) end
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
 end

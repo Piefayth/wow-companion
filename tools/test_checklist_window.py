@@ -1488,8 +1488,10 @@ if C_Item then C_Item.GetItemCount = function(id) return id == 101 and 12 or 0 e
 
 
 
-def setup(seed, plant=False):
-    """A world's game, journal and the Compendium built hidden: the Lua state, the calls it hides."""
+def setup(seed, plant=False, claims=False):
+    """A world's game, journal and the Compendium built hidden: the Lua state, the calls it hides.
+    claims: other players' records planted too (CLAIMS, as the data addon Compendium_EGLink holds
+    them)."""
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
@@ -1529,6 +1531,8 @@ def setup(seed, plant=False):
     # WoW Companion: Pins, present with nothing in it: the aim's button is offered (its words drawn)
     g.WCPins = lua.table()
     lua.execute(BOOK_LOOT)
+    if claims:
+        lua.execute(CLAIMS)
     for name in FILES:
         text = open(os.path.join(ADDON, name), encoding="utf-8").read()
         if name == "Grid.lua":
@@ -1536,6 +1540,129 @@ def setup(seed, plant=False):
         lua.execute(text)
     lua.execute(BUILD)
     return lua, hidden
+
+
+# Other players' records, as the data addon Compendium_EGLink holds them (tools/data/eglink_pack.py's
+# fields): 900 a vendor Harvest never met, its shop read by them; 901 a creature they killed
+# (where they stood as it died), never seen by us; 8 the planted journal's vendor (seen, its shop
+# read whole by us), their read of it holding one ware ours lacks and one ours holds
+CLAIMS = r"""
+CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, flight = {},
+	builds = { "1.60.1.71139" }, repo = "JIVESCORP/eg-link-output-wowf", commit = "c0ffee", product = "wowf",
+	credit = "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)." }
+local m = MAP
+CompendiumEGLink.npc[900] = "Claimed Vendor\tGeneral Goods\tH\t30\t30\t0\t7\tmerchant\t" .. m .. ",550,560\t\t\t1\t\t1\t3\t\tH5"
+CompendiumEGLink.vendor[900] = "i159,5,,,25/25/25//,\t1\t3"
+CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t0\t1\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
+CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\t7\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
+CompendiumEGLink.vendor[8] = "WARES\t1\t4"
+"""
+
+CLAIMS_CHECK = r"""
+local C = HarvestChecklist
+local UI, M, B = C.BookUI, C.BookM, C.Book
+local problems = {}
+local function problem(...) problems[#problems + 1] = string.format(...) end
+local function frames(n)
+	for _ = 1, n do
+		for _, f in ipairs(FRAMES) do
+			local u = f.scripts.OnUpdate
+			if u then u(f, 0.6) end
+		end
+		local due = TIMERS
+		TIMERS = {}
+		for _, fn in ipairs(due) do fn() end
+	end
+end
+BOOKPAGE.shown = true
+BOOKPAGE.scripts.OnShow(BOOKPAGE)
+for _ = 1, 600 do
+	frames(1)
+	if C.BookFind.claimsDone and not C.BookFinding() then break end
+end
+if not C.BookFind.claimsDone then problem("claims never folded") end
+local book = C.BookFacts()
+local v, w, s8 = book.npcs[900], book.npcs[901], book.npcs[8]
+if not (v and v.unseen and B.KindOf(v) == "vendor") then problem("claimed vendor 900: unseen %s kind %s", tostring(v and v.unseen), tostring(v and B.KindOf(v))) end
+if not (w and w.unseen and B.KindOf(w) == "creature") then problem("claimed wolf 901: unseen %s kind %s", tostring(w and w.unseen), tostring(w and B.KindOf(w))) end
+if not (s8 and not s8.unseen and s8.claims) then problem("seen vendor 8: unseen %s, claims %s", tostring(s8 and s8.unseen), tostring(s8 and s8.claims)) end
+if not (v and w) then return problems end
+-- its row subtly apart: Nearby holds it, its icon fainter, its name its claims'
+C.BookMode(1)
+frames(2)
+local row
+for i, b in pairs(UI.painted) do if b.item and b.item.key == "npc:900" then row = b end end
+if not row then
+	local keys = {}
+	for i = 1, #UI.stops do keys[#keys + 1] = tostring(UI.items[UI.stops[i]].key) end
+	problem("Nearby holds no row of the claimed vendor: %s", table.concat(keys, ","))
+else
+	if math.abs((row.icon.alpha or 1) - 0.6) > 0.01 then problem("the claimed vendor's icon at alpha %s, not fainter", tostring(row.icon.alpha)) end
+	-- the game's name first; theirs while the game has none
+	local want = C.NpcNamed(900) and C.NpcName(900) or "Claimed Vendor"
+	if row.item.name ~= want then problem("the claimed vendor's row named %s, want %s", tostring(row.item.name), want) end
+end
+for i, b in pairs(UI.painted) do
+	if b.item and b.item.key == "npc:8" and math.abs((b.icon.alpha or 1) - 1) > 0.01 then problem("a seen vendor's icon at alpha %s", tostring(b.icon.alpha)) end
+end
+-- pages: theirs under a label saying so, the source last; ours confirmed or not
+local function section(key, label)
+	for _, sec in ipairs(M.sectionsOf(key)) do if sec.label == label then return sec end end
+end
+local sells = section("npc:900", "Sells (others)")
+if not sells then problem("the claimed vendor's page has no Sells (others)") end
+local src = section("npc:900", "Source")
+if not (src and src.rows[1].name:find("Efficient Games", 1, true) and src.rows[2].name:find("https://github.com/JIVESCORP/eg-link-output-wowf/blob/c0ffee/", 1, true)) then
+	problem("the claimed vendor's source: %s", src and (src.rows[1].name .. " | " .. src.rows[2].name) or "none")
+end
+local gapped = false
+for _, sec in ipairs(M.sectionsOf("npc:900")) do
+	for _, r in ipairs(sec.rows) do if r.name == "Not seen by you yet: visit it" then gapped = true end end
+end
+if not gapped then problem("the claimed vendor's page has no visit to do") end
+local theirs = section("npc:8", "Sells (others)")
+local confirmed, missing = 0, 0
+for _, r in ipairs(theirs and theirs.rows or {}) do
+	if r.right == "confirmed" then confirmed = confirmed + 1 elseif (r.right or ""):find("not in your read", 1, true) then missing = missing + 1 end
+end
+if not (theirs and confirmed == 1 and missing == 1 and theirs.right == "1 of 2 in your read") then
+	problem("the seen vendor's Sells (others): %s, %d confirmed, %d not in our read", theirs and theirs.right or "none", confirmed, missing)
+end
+local credits = M.sectionsOf("credits:1")
+if not (credits[1] and credits[1].label:find("Efficient Games", 1, true) and credits[1].rows[1].name:find("CC BY 4.0", 1, true)) then
+	problem("the Credits page: %s", credits[1] and credits[1].label or "none")
+end
+-- To do: the unseen vendor a visit, the unseen wolf nothing
+local function todoKeys(e)
+	local out = {}
+	for _, t in ipairs(B.Todo(e, nil, nil, nil)) do out[#out + 1] = t.key end
+	return table.concat(out, ",")
+end
+if todoKeys(v) ~= "visit" then problem("the claimed vendor's to-dos: %s", todoKeys(v)) end
+if todoKeys(w) ~= "" then problem("the claimed wolf's to-dos: %s", todoKeys(w)) end
+-- the wolf's place: their ground, an area, claimed (drawn at half strength)
+local it = M.thingRow(w, MAP, true, 500, 500)
+if not (it.placed and it.placed.claimed and #it.placed.areas == 1 and #it.placed.spots == 0) then problem("the claimed wolf's place: %s", tostring(it.placed)) end
+local vit = M.thingRow(v, MAP, true, 500, 500)
+if not (vit.placed and vit.placed.claimed and #vit.placed.spots == 1) then problem("the claimed vendor's place: %s", tostring(vit.placed)) end
+return problems
+"""
+
+
+def claims_world(seed):
+    lua, _ = setup(seed, plant=True, claims=True)
+    # vendor 8's read as theirs: one ware ours holds (its first) and one ours lacks
+    lua.execute("""
+local first
+for _, text in ipairs(HarvestDB.chunks) do
+	HarvestChecklist.Records.Read(text, function(rec)
+		if rec.kind == "vendor" and rec.npc == 8 and not first then first = rec.rows[1].item end
+	end)
+end
+CompendiumEGLink.vendor[8] = CompendiumEGLink.vendor[8]:gsub("WARES", "i" .. first .. ",1,,,10////,;i99999,1,,,10////,")
+""")
+    out = lua.execute(CLAIMS_CHECK)
+    return ["claims: " + p for p in out.values()]
 
 
 def world(seed, plant=False):
@@ -1760,7 +1887,9 @@ def main():
     orders = list(itertools.permutations(["journal", "search", "places", "market"]))
     with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
         waits = pool.map_async(loading, orders)
+        claimed = pool.apply_async(claims_world, (rnd.randrange(1 << 30),))
         results = pool.starmap(world, jobs)
+        problems.extend(claimed.get())
         for found in waits.get():
             problems.extend(found)
     for i, (shown, world_problems, views, count) in enumerate(results):
