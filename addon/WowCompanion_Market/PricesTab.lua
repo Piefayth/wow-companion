@@ -302,8 +302,7 @@ local function progress()
 	local left = #todo
 	bar:SetShown(left > 0 and total > 0)
 	if left > 0 and total > 0 then
-		bar.fill:SetValue(total - left)
-		bar.text:SetText(("Checking %s of %s items"):format(BreakUpLargeNumbers(total - left), BreakUpLargeNumbers(total)))
+		bar:Set(total - left, total, ("Checking %s of %s items"):format(BreakUpLargeNumbers(total - left), BreakUpLargeNumbers(total)))
 	end
 end
 
@@ -375,7 +374,7 @@ local function check()
 		end
 	end
 	total = #todo
-	if bar then bar.fill:SetMinMaxValues(0, math.max(1, total)) end
+
 	worker:Show()
 	draw()
 end
@@ -459,25 +458,9 @@ local function build(p)
 	detail.chart:SetPoint("BOTTOMRIGHT", detail, "BOTTOMRIGHT", -4, 42 + FACTS * 20)
 
 	-- the progress bar beside Buy: bronze fill in the bark rim
-	bar = CreateFrame("Frame", nil, detail)
+	bar = S.Progress(detail)
 	bar:SetPoint("BOTTOMLEFT", 142, 4)
 	bar:SetPoint("BOTTOMRIGHT", -6, 4)
-	bar:SetHeight(20)
-	bar.fill = CreateFrame("StatusBar", nil, bar)
-	bar.fill:SetAllPoints()
-	bar.fill:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
-	bar.fill:SetStatusBarColor(unpack(S.BRONZE))
-	bar.fill:SetMinMaxValues(0, math.max(1, total))
-	local back = bar.fill:CreateTexture(nil, "BACKGROUND")
-	back:SetAllPoints()
-	back:SetColorTexture(0, 0, 0, 0.45)
-	local rim = CreateFrame("Frame", nil, bar)
-	rim:SetAllPoints()
-	rim:SetFrameLevel(bar.fill:GetFrameLevel() + 2)
-	S.BarkRim(rim, -1, -1, -1, -1)
-	bar.text = S.Font(rim, "GameFontHighlightSmall")
-	bar.text:SetPoint("CENTER")
-	bar.text:SetJustifyH("CENTER")
 	progress()
 
 	-- Buy: a secure macro button (built out of combat), cross bound to it

@@ -462,7 +462,11 @@ the view's rim, never cut; answered things none),
     `python -I tools/test_checklist.py`), `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize`
     and what is seen (every chunk of HarvestDB, read 4 ms a frame out of a fight from the first entering of the
     world, so a tab is normally ready when opened; the Compendium then solves the places of the player's map's
-    creatures in the background, and until both are done shows only "Reading your journal", never a growing list;
+    creatures in the background, and until both are done shows one wait, never a growing list: what it waits on in
+    the list's head ("Reading your journal", "Building the search", "Finding where things stand") over a progress bar
+    (`Style.Progress`, the Prices tab's too) of how far it is (the journal's bytes read, `C.ReadProgress`; the places
+    awaited found), places gone stale solved each frame while a fresh look waits on them; `C.LoadLog` the read's and
+    the waits' cost, for a look through the strip;
     `MapArt.lua`'s `LOOK` the maps' one palette, no disc under any icon, held to floors by the window test,
     and the path live through `Harvest.On`; no saved table; a cell walked (`C.Whole`) when seen with
     friendly, enemy and minor enemies' nameplates on and always shown, reaching it (each chunk's session header; a

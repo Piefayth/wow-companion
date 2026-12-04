@@ -151,10 +151,13 @@ def main():
         Rec.Read(text, lambda r, t: lines.append((plain(r), t)))
         want = [(dict(head), 5)] + [({k: v for k, v in r.items() if v is not None}, 5 + dt) for r, dt in zip(recs, dts)]
         check(lines == want, "run %d: Records read %s, wrote %s" % (run, lines, want))
-        parts, read, stops = [], Rec.Reader(text), [0]
+        (read, progress), parts, stops, seen = Rec.Reader(text), [], [0], [0]
         while not read(lambda r, t: parts.append((plain(r), t)), lambda: rnd.random() < 0.5 and not stops.append(1)):
-            pass
+            # the reader's progress (the tabs' waiting bar): bytes read, never back, within the text
+            check(seen[-1] <= progress() <= len(text.encode()), "run %d: a reader's progress %d after %d" % (run, progress(), seen[-1]))
+            seen.append(progress())
         check(parts == want, "run %d: Records read in %d parts %s" % (run, len(stops), parts))
+        check(progress() == len(text.encode()), "run %d: a read reader's progress %d of %d bytes" % (run, progress(), len(text.encode())))
         old = []
         Rec.Read("0 session time=7\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1", lambda r, t: old.append((plain(r), t)))
         check(old == [({"kind": "session", "time": 7}, 7), ({"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal",
@@ -374,6 +377,7 @@ local frames = {}
 function CreateFrame() local f = { scripts = {} } function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end function f:RegisterEvent() end function f:UnregisterAllEvents() end return f end
 function RUN() for _ = 1, 10000 do local any = false for f in pairs(frames) do local fn = f.scripts.OnUpdate if fn then any = true fn(f, 0.01) end end if not any then return end end end
 debugprofilestop = function() return os.clock() * 1000 end
+GetTime = function() return os.clock() end
 InCombatLockdown = function() return false end
 GetServerTime = function() return NOW end
 geterrorhandler = function() return error end

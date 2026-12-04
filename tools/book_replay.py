@@ -152,20 +152,61 @@ local t0 = CLOCK()
 page.scripts.OnShow(page)
 say("%s: the first draw %.1f ms", TAG, (CLOCK() - t0) * 1000)
 -- a view's rows drawn in the frame its places are all found (the critique's fifth round: at the
--- next half second, 31 frames after), at a player's pace of frames (60 a second)
+-- next half second, 31 frames after), at a player's pace of frames (60 a second). A wait is said
+-- in the list's head (BookTab's L.W: the journal, the search, the places) over its bar
+local WAITS = { "Reading your journal", "Building the search", "Finding where things stand" }
 local function finding()
 	for _, f in ipairs(FRAMES) do
-		if f.shown and type(f.text) == "string" and f.text:find("Reading your journal", 1, true) and inBook(f) then return true end
+		if f.shown and type(f.text) == "string" and inBook(f) then
+			for _, w in ipairs(WAITS) do
+				if f.text:find(w, 1, true) then return w end
+			end
+		end
 	end
 end
 -- the journal read at the first open of a session, at that pace (the checklist's reader, shared
 -- with Explore: a slice of each frame)
-local reading, readAt = 0, CLOCK()
+-- (the player, 2026-12-04: "the loading process providing no feedback hurts"): the wait says what
+-- it waits on and how far it is, its bar never going back; a fight of half a second at the 50th
+-- frame holds the read (never in a fight), and the read's cost is its own load log's
+local reading, readAt, backwards, said, lastDone = 0, CLOCK(), 0, {}, -1
+local fighting = InCombatLockdown
 while not C.Ready() and reading < 20000 do
+	if reading == 50 then InCombatLockdown = function() return true end end
+	if reading == 80 then InCombatLockdown = fighting end
 	frames(1, 1 / 60)
 	reading = reading + 1
+	local words, d = C.BookWait()
+	if words == "Reading your journal" then
+		if d < lastDone then backwards = backwards + 1 end
+		lastDone = d
+	end
+	local w = finding()
+	if w then said[w] = (said[w] or 0) + 1 end
 end
-if reading > 0 then say("  the journal read in %d frames (%.1f s at 60 a second, %.0f ms of work here)", reading, reading / 60, (CLOCK() - readAt) * 1000) end
+InCombatLockdown = fighting
+if reading > 0 then
+	local log = C.LoadLog.read
+	say("  the journal read in %d frames (%.1f s at 60 a second), %d of them held by a fight; %d chunks, %.0f KB, %.0f ms of its own work in %d frames",
+		reading, reading / 60, log.fight, log.chunks, log.bytes / 1024, log.work, log.frames)
+	say("  while it read, the head said: %s", (function()
+		local o = {}
+		for w, n in pairs(said) do o[#o + 1] = ("%q %d frames"):format(w, n) end
+		return #o > 0 and table.concat(o, ", ") or "nothing of a wait"
+	end)())
+	if backwards > 0 then wrong("%s: the journal's bar went back %d times", TAG, backwards) end
+	if log.fight ~= 30 then wrong("%s: a fight of 30 frames held the read %d frames", TAG, log.fight) end
+	if not said["Reading your journal"] then wrong("%s: the tab, open as the journal was read, never said so", TAG) end
+	-- then the places of the list open (Nearby, the first door): frames until it lists
+	local after, on = 0, nil
+	for _ = 1, 4000 do
+		local w = finding()
+		if not w then break end
+		on, after = w, after + 1
+		frames(1, 1 / 60)
+	end
+	say("  then %d frames (%.2f s) until the open list listed%s", after, after / 60, on and (", saying %q"):format(on) or "")
+end
 local lag = 0
 for i = 1, #C.BookModes do
 	C.BookMode(i)
@@ -330,6 +371,44 @@ frames(120, 1 / 60)
 local drawn = C.BookDraws - n0
 say("  %d listed creatures seen again as they were: %d draws of the list", again, drawn)
 if drawn > 0 then wrong("%s: %d draws of the list for records that change no row", TAG, drawn) end
+-- a crowd while the tab is hidden (the player, 2026-12-04: "sometimes a screen will say reading
+-- journal when I kinda expected it to be loaded already"): every listed creature here seen again,
+-- each record making its place stale, then the tab opened on a fresh look: how long it waits, and
+-- on what (once its places were solved again only a slice each half-second tick)
+local crowd = {}
+for _, f in ipairs(rows()) do
+	local e = f.entry.e
+	if e and e.npc then crowd[#crowd + 1] = e end
+end
+page.shown = false
+page.scripts.OnHide(page)
+for _, e in ipairs(crowd) do
+	HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, level = e.level and e.level.hi, class = e.class, reaction = e.reaction,
+		them = e.them, attack = e.attack, map = MAP, x = PX * 1000 + 2, y = PY * 1000 })
+end
+frames(10, 1 / 60)
+page.shown = true
+page.scripts.OnShow(page)
+local todoMode
+for v = 1, #C.BookModes do if C.BookModes[v].door == 3 and C.BookModes[v].todo == "all" then todoMode = v end end
+C.BookMode(todoMode or creatureMode)
+local waited, on, barBack, last = 0, nil, 0, -1
+for _ = 1, 4000 do
+	frames(1, 1 / 60)
+	local w = finding()
+	if not w then break end
+	on, waited = w, waited + 1
+	local _, d = C.BookWait()
+	if d < last then barBack = barBack + 1 end
+	last = d
+end
+say("  %d creatures here seen again while the tab was hidden, then a fresh look: %d frames waiting (%.2f s at 60 a second)%s",
+	#crowd, waited, waited / 60, on and (", on %q"):format(on) or "")
+if waited > 120 then wrong("%s: a fresh look after a crowd waited %d frames", TAG, waited) end
+if barBack > 0 then wrong("%s: the places' bar went back %d times", TAG, barBack) end
+C.BookMode(creatureMode)
+frames(2)
+settle()
 -- a walk of a few yards, at a player's pace: every row here then says the distance from where the
 -- player stands (the critique's sixth round: a 10 yd step was waited for, a row said "7 yd" beside
 -- a head saying "0 yd away"), and the tab's work in those frames

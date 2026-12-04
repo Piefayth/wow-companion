@@ -222,9 +222,10 @@ G.Nearest), `MapArt.lua`, `Records.lua`, `Sources.lua` (walking maps and ground 
 
 ## 7. What must hold (the critique rounds' lessons)
 
-- **No partial screens**: a door shows one "Reading your journal" state until the journal, the places
-  of the player's map and the index are ready, replaced once; never a list that reshuffles when loading
-  ends.
+- **No partial screens**: a door shows one wait until the journal, the places of the player's map and
+  the index are ready, replaced once; never a list that reshuffles when loading ends. The wait says what
+  it waits on and how far it is, on a bar (the player, 2026-12-04: "the loading process providing no
+  feedback hurts").
 - **Stable order**: an order is taken on show, door change, filter change, query change or map change,
   and when the player has moved and nobody's thumb is on the list; never because a record came or a
   place was solved again. The cursor follows its entry when rows move.

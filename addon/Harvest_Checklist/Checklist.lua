@@ -167,17 +167,30 @@ end)
 -- oldest first: the chunks closed before this session (those closed since came live). The
 -- whole save (91 chunks, 593 KB, 15,996 records, 2026-12-02) took 94 ms in plain Lua 5.1 on
 -- this PC, read into records and their facts (Questions.lua), the longest chunk 4 ms, so a chunk
--- is read in parts. C.Ready() says whether it is done.
+-- is read in parts. C.Ready() says whether it is done, C.ReadProgress() how far it is (bytes read
+-- of the whole, for the tabs' waiting bar), and C.LoadLog what the read cost (for a look through
+-- the strip: when it began and ended, its work, its frames, the frames a fight held it).
 local BUDGET = 4 -- milliseconds a frame
 local before = HarvestDB and HarvestDB.seq or 0 -- the last chunk closed before this session
 local reading, ready
+local total, done, at = 0, 0, nil -- the journal's bytes, those of the chunks read whole, the chunk in hand's progress
+C.LoadLog = {}
+function C.ReadProgress()
+	if ready then return total, total end
+	return done + (at and at() or 0), total
+end
 function C.Read()
 	if reading then return end
 	local queue = {}
-	for n in pairs(HarvestDB and HarvestDB.chunks or {}) do
-		if n <= before then queue[#queue + 1] = n end
+	for n, text in pairs(HarvestDB and HarvestDB.chunks or {}) do
+		if n <= before then
+			queue[#queue + 1] = n
+			total = total + #text
+		end
 	end
 	table.sort(queue, function(a, b) return a > b end)
+	local log = { began = GetTime(), chunks = #queue, bytes = total, work = 0, frames = 0, fight = 0 }
+	C.LoadLog.read = log
 	reading = CreateFrame("Frame")
 	local read, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
 	local scope -- the UI session being read: the time of the login or reload that began it (chunks run oldest first)
@@ -192,16 +205,28 @@ function C.Read()
 		end
 		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope)
 	end
+	local size = 0 -- the chunk in hand's bytes
 	reading:SetScript("OnUpdate", function(self)
-		if InCombatLockdown() then return end
+		if InCombatLockdown() then
+			log.fight = log.fight + 1
+			return
+		end
 		local start = debugprofilestop()
 		local function spent() return debugprofilestop() - start >= BUDGET end
 		while (read or #queue > 0) and not spent() do
-			if not read then read, chunk, whose, indoors = C.Records.Reader(HarvestDB.chunks[table.remove(queue)]), nil, nil, nil end
-			if read(each, spent) then read = nil end
+			if not read then
+				local text = HarvestDB.chunks[table.remove(queue)]
+				read, at = C.Records.Reader(text)
+				size, chunk, whose, indoors = #text, nil, nil, nil
+			end
+			if read(each, spent) then
+				read, at, done = nil, nil, done + size
+			end
 		end
+		log.frames, log.work = log.frames + 1, log.work + debugprofilestop() - start
 		if read or #queue > 0 then return end
 		self:SetScript("OnUpdate", nil)
+		log.ended = GetTime()
 		ready = true
 		tell()
 	end)

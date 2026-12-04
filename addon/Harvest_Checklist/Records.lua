@@ -74,7 +74,8 @@ end
 
 -- A chunk read a part at a time: R.Reader(text) gives read(fn, stop), which calls fn(rec, time)
 -- for each line from where it last stopped, in order, until stop() (asked every few lines)
--- says to stop; true once every line is read. rec is the record as Harvest made it (a source
+-- says to stop; true once every line is read (and a second function: how many of the text's
+-- bytes are read so far, for a reader's progress). rec is the record as Harvest made it (a source
 -- as src and id; "-" as nil), time the server's when the line was written (its session
 -- header's time and the line's offset; nil before a header). A session header is a record
 -- too (kind "session", its key=value words as the text the game gave, as a live one's, time
@@ -92,7 +93,7 @@ function R.Reader(text)
 			at = e + 1
 		end
 		return true
-	end
+	end, function() return math.min(at - 1, #text) end
 end
 
 -- every line of a chunk at once

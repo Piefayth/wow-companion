@@ -575,7 +575,9 @@ local function drawHeading()
 	local info = C_Map.GetMapInfo(view)
 	heading:SetText(info and info.name or "")
 	if not C.Ready() then
-		tally:SetText("reading your path")
+		-- how far the reader is (the player, 2026-12-04: a wait with no feedback hurts)
+		local d, t = C.ReadProgress()
+		tally:SetText(("reading your path, %d%%"):format(t > 0 and math.floor(d / t * 100) or 0))
 	elseif grid then
 		local words, reading = walkedWords(view)
 		tally:SetText(reading and words .. "\nreading the database" or words)
@@ -1440,6 +1442,8 @@ local function wirePage(p)
 			drawHeading()
 			if seek then nearest() end
 			drawQuestions()
+		elseif not C.Ready() then
+			drawHeading()
 		end
 		drawDetail()
 	end)

@@ -157,6 +157,8 @@ GetServerTime = function() return NOW end
 -- third round: a stand-in that solved every place at once hid a queue that stalled the list)
 CLOCK = 0
 debugprofilestop = function() CLOCK = CLOCK + 1.5 return CLOCK end
+-- the game's seconds: the clock's (book_replay makes CLOCK the wall's own, a function)
+GetTime = function() if type(CLOCK) == "number" then return CLOCK / 1000 end return CLOCK() end
 InCombatLockdown = function() return false end
 GetPhysicalScreenSize = function() return 1920, 1080 end
 GetCursorPosition = function() return 0, 0 end

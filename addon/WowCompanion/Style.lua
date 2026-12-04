@@ -487,6 +487,33 @@ local function nine(frame, piece, l, t, r, b)
 end
 -- the bark rim round the box l, t, r, b in from frame's sides
 function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
+-- A progress bar: a bronze fill in the bark rim over a dark ground, its words centred over it (the
+-- Prices tab's scan, the Compendium's and Explore's wait for the journal). Style.Progress(parent)
+-- -> bar (a frame 20 high, placed by its maker); bar:Set(done, total, words).
+function Style.Progress(parent)
+	local bar = CreateFrame("Frame", nil, parent)
+	bar:SetHeight(20)
+	local fill = CreateFrame("StatusBar", nil, bar)
+	fill:SetAllPoints()
+	fill:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
+	fill:SetStatusBarColor(unpack(Style.BRONZE))
+	local back = fill:CreateTexture(nil, "BACKGROUND")
+	back:SetAllPoints()
+	back:SetColorTexture(0, 0, 0, 0.45)
+	local rim = CreateFrame("Frame", nil, bar)
+	rim:SetAllPoints()
+	rim:SetFrameLevel(fill:GetFrameLevel() + 2)
+	Style.BarkRim(rim, -1, -1, -1, -1)
+	local text = Style.Font(rim, "GameFontHighlightSmall")
+	text:SetPoint("CENTER")
+	text:SetJustifyH("CENTER")
+	function bar:Set(done, total, words)
+		fill:SetMinMaxValues(0, math.max(1, total))
+		fill:SetValue(math.min(done, total))
+		text:SetText(words or "")
+	end
+	return bar
+end
 local function shown(parts, on) for _, p in ipairs(parts) do p:SetShown(on) end end
 local ROW_CAST = 6
 local function makeRow(row)

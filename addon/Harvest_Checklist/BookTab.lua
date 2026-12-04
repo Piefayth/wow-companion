@@ -381,6 +381,40 @@ local function solve()
 	end)
 end
 C.BookSolves = 0 -- places solved in all (the window test counts them while records churn)
+-- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"): what a list
+-- waits on, said with a bar of how far it is, never a sentence alone: the journal (its bytes read
+-- of the whole, Checklist's reader), Find's index (entries indexed of those queued), or the places
+-- of a fresh look's things (L.W.awaited: each place it waits on, found and current or not). A wait's
+-- reason, start and length go to C.LoadLog.waits (the last 20), for a look through the strip.
+L.W = { awaited = {} }
+function L.W.state()
+	if not C.Ready() then
+		local d, t = C.ReadProgress()
+		return "Reading your journal", d, t, ("%d%%"):format(t > 0 and math.floor(d / t * 100) or 0)
+	end
+	if listKey() == "find" and not FX.built then
+		return "Building the search", FX.qh - 1, FX.qt, ("%d of %d"):format(FX.qh - 1, FX.qt)
+	end
+	local n, d = 0, 0
+	for k in pairs(L.W.awaited) do
+		n = n + 1
+		if places[k] ~= nil and not stale[k] then d = d + 1 end
+	end
+	return "Finding where things stand", d, n, ("%d of %d"):format(d, n)
+end
+C.BookWait = L.W.state
+C.LoadLog.waits = C.LoadLog.waits or {}
+function L.W.log(on)
+	if on and not L.W.began then
+		L.W.began = { reason = (L.W.state()), list = listKey(), began = GetTime() }
+	elseif not on and L.W.began then
+		local w = L.W.began
+		w.ended, L.W.began, L.W.awaited = GetTime(), nil, {}
+		local log = C.LoadLog.waits
+		log[#log + 1] = w
+		if #log > 20 then table.remove(log, 1) end
+	end
+end
 -- whether a place asked for is still unknown: the journal still being read, the job in hand on
 -- one never solved, or a queued one unsolved
 function C.BookFinding()
@@ -1319,6 +1353,15 @@ local function entries()
 	local retake = new or not held() or (moved and not inDetails)
 	local behind = pending or (retake and old)
 	local waiting = new and behind
+	if waiting then
+		-- what the wait is for, counted by its bar (W): every place of the list not found or not current
+		for _, e in ipairs(cands) do
+			if e.npc then
+				local k = e.npc .. ":" .. map
+				if places[k] == nil or stale[k] then L.W.awaited[k] = true end
+			end
+		end
+	end
 	local taken = false
 	if retake and not behind then
 		table.sort(rows0, byDistance)
@@ -2047,6 +2090,15 @@ redrawDetails = function()
 end
 
 local waiting -- the list is finding where its things stand (no order yet)
+-- the wait said: its words in the list's head, how far on its bar (L.W.bar, Style.Progress, at the
+-- list's top while it waits), each frame while waiting
+function L.W.paint()
+	if not waiting then return L.W.bar:Hide() end
+	local words, d, t, said = L.W.state()
+	list.header:SetText(S.GREY .. words .. "|r")
+	L.W.bar:Set(d, t, said)
+	L.W.bar:Show()
+end
 drawChosen = function(r)
 	if not (found and r and found.key == r.key) then showZone = nil end
 	found = r
@@ -2106,7 +2158,7 @@ drawChosen = function(r)
 	local lk = listKey()
 	local top = lev:Top()
 	local zone = top and (top.none and "no recorded place" or zoneName(top.zone)) or zoneName(player())
-	local words = waiting and "Reading your journal" or ("%s %s"):format(L.none(lk, zone), L.fill[lk])
+	local words = waiting and "" or ("%s %s"):format(L.none(lk, zone), L.fill[lk])
 	empty:SetText(S.GREY .. words .. "|r")
 	empty:Show()
 end
@@ -2135,14 +2187,25 @@ do
 		local map = player()
 		if map and map ~= warmedMap then
 			warmedMap = map
+			local n = 0
 			for _, e in pairs(book.npcs) do
-				if e.maps[map] then placeOf(e, map) end
+				if e.maps[map] then
+					local _, pend = placeOf(e, map)
+					if pend then n = n + 1 end
+				end
 			end
+			-- what a map's places cost to find in the background (C.LoadLog, for a look through the strip)
+			C.LoadLog.warm = { map = map, began = GetTime(), places = n, frames = 0 }
 		end
 		frameNo = frameNo + 1
 		solve()
 		FX.work()
-		if not job and qHead > qTail and FX.qh > FX.qt then self:Hide() end
+		local log = C.LoadLog.warm
+		if log and not log.ended then log.frames = log.frames + 1 end
+		if not job and qHead > qTail and FX.qh > FX.qt then
+			if log and not log.ended then log.ended = GetTime() end
+			self:Hide()
+		end
 	end)
 	warm:RegisterEvent("PLAYER_ENTERING_WORLD")
 	warm:RegisterEvent("ZONE_CHANGED_NEW_AREA")
@@ -2169,7 +2232,9 @@ draw = function()
 	local lk, top = listKey(), lev:Top()
 	local head = lk == "find" and lev:Head(FX.header()) or lk == "zones" and L.name()
 		or (top and top.none and ("%s, place not recorded"):format(L.name())) or ("%s in %s"):format(L.name(), zone)
-	list.header:SetText(waiting and S.GREY .. "Reading your journal|r" or head)
+	L.W.log(waiting)
+	L.W.paint()
+	if not waiting then list.header:SetText(head) end
 	-- the lit row: the chosen, else the first (none when the list is empty: the details then say so)
 	local r0 = chosenOf() or shownRows[1]
 	local was = chosenRow
@@ -2366,6 +2431,10 @@ local function build(p)
 	list, content, detail = parts.list, parts.content, parts.detail
 	ledger = S.Ledger(detail)
 	rows = S.List(content, hover, press)
+	L.W.bar = S.Progress(content)
+	L.W.bar:SetPoint("TOPLEFT", 8, -10)
+	L.W.bar:SetPoint("TOPRIGHT", -8, -10)
+	L.W.bar:Hide()
 	-- a hidden line in a row's second line's font (Style.List's GameFontHighlightSmall), to measure by
 	measure = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	measure:SetWordWrap(false)
@@ -2580,7 +2649,11 @@ WC.Companion.AddTab("Compendium", function(p)
 		frameNo = frameNo + 1
 		drawArrow()
 		solved = solve() or solved
+		-- while a fresh look waits on places solved before an answer came again, they are solved
+		-- each frame (a slice), not each tick's: in a crowd records keep making places stale
+		if waiting then solved = resolve() or solved end
 		FX.work()
+		if waiting then L.W.paint() end
 		since = since + elapsed
 		-- a list finding where its things stand is drawn in the frame the last of them is found (the
 		-- critique's fifth round: rows came at the next half second, 31 frames after)
