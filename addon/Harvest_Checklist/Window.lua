@@ -49,7 +49,8 @@ local RIGHT, PAD, LINE2, EDGE = 230, 8, 32, 10
 local LINE = 16 -- a small line's height in the right column
 local ROW, SUB, ROWS = 20, 14, 5 -- a question's row, the short line under one, how many rows the band shows
 local ICON = 16 -- a row's icon
-local FOG = { 0.02, 0.03, 0.06, 0.45 } -- over unwalked ground: dimmed, its art read through it
+local LOOK = HarvestChecklist.MapArt.LOOK -- the maps' colours and sizes, one palette with the Compendium's
+local FOG = LOOK.fog -- over unwalked ground: dimmed, its art read through it
 local FOG_VERSION = 1 -- tools/make_fog_art.py's VERSION
 local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
 local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
@@ -61,12 +62,12 @@ local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Rou
 -- houses) and never moves as others join it; no two pins stand closer than a pin's width; and
 -- the pins depend on the zoom alone, never on where the view is, so panning moves none.
 local PIN = 16
-local ARROW = 18
-local AREA = { 0.95, 0.8, 0.45, 0.22 } -- where a creature may stand (its row lit): its disc's colour
-local ROAM = { 0.55, 0.75, 1, 0.16 } -- where a creature roams: its patches' shade
-local ROAM_EDGE = { 0.7, 0.85, 1, 0.8 } -- and their dashed edge
+local ARROW = LOOK.arrow
+local AREA = LOOK.area -- where a creature may stand (its row lit): its disc's colour
+local ROAM = LOOK.roam -- where a creature roams: its patches' shade
+local ROAM_EDGE = LOOK.roamEdge -- and their dashed edge
 local DASH = 6 -- a dash of that edge, and the gap after it, in pixels about
-local DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]] -- a white disc (Blizzard's portrait mask)
+local DISC = HarvestChecklist.MapArt.DISC
 local CELL_PX = 80 -- a cell's side at the deepest zoom, in the screen's own pixels
 local WHEEL = 2 ^ (1 / 3) -- the zoom's factor a notch of the mouse's wheel
 local ZOOM_RATE, PAN_RATE = 2, 1 -- the sticks pushed full: doublings of the zoom, and views panned, a second
@@ -121,7 +122,7 @@ local atCell            -- the cursor's cell on a grid, { map, cell, col, row }:
 local aimed             -- { map, cell, col, row } aimed at, its question aimed.question
 local seek              -- the cursor still to go to the nearest unwalked once the journal is read (the tab's opening)
 local dirty             -- the fog and pins to draw again: what is known changed
-local fogs, pins, counts, discs = {}, {}, {}, {}
+local fogs, pins, counts, discs, halos = {}, {}, {}, {}, {}
 local areas, edges = {}, {} -- the lit row's creature's areas (discs); the roaming patches' dashes (lines)
 local stands, standsAt -- the pins at the zoom standsAt: { x, y (the canvas's pixels), n, q (its icon's question) },
                        -- and .roams, the roaming creatures': { patches = { { x, y, r (pixels) } }, dashes, q }
@@ -457,6 +458,7 @@ local function drawPins()
 						icon(t, atlasOf(ro.q))
 						t:SetSize(PIN, PIN)
 						t:SetPoint("CENTER", pinned, "TOPLEFT", p.x, -(p.y - p.r))
+						HarvestChecklist.MapArt.Halo(halos, n, pinned, p.x, p.y - p.r, PIN)
 						badge(n, t, "")
 					end
 				end
@@ -485,6 +487,7 @@ local function drawPins()
 				icon(t, atlasOf(p.q))
 				t:SetSize(PIN, PIN)
 				t:SetPoint("CENTER", pinned, "TOPLEFT", p.x, -p.y)
+				HarvestChecklist.MapArt.Halo(halos, n, pinned, p.x, p.y, PIN)
 				badge(n, t, p.n > 1 and p.n or "")
 			end
 		end
@@ -492,6 +495,7 @@ local function drawPins()
 	hideFrom(discs, d)
 	hideFrom(edges, k)
 	hideFrom(pins, n)
+	hideFrom(halos, n)
 	hideFrom(counts, n)
 	drawFocus(focus)
 end
@@ -552,11 +556,15 @@ end
 local function drawArrow()
 	local pos = view and C_Map.GetPlayerMapPosition(view, "player")
 	local facing = GetPlayerFacing()
-	if not pos or hidden(pos.x) or hidden(pos.y) or pos.x < 0 or pos.x > 1 or pos.y < 0 or pos.y > 1 then return arrow:Hide() end
+	if not pos or hidden(pos.x) or hidden(pos.y) or pos.x < 0 or pos.x > 1 or pos.y < 0 or pos.y > 1 then
+		arrow.halo:Hide()
+		return arrow:Hide()
+	end
 	arrow:ClearAllPoints()
 	arrow:SetPoint("CENTER", canvas, "TOPLEFT", pos.x * CW, -pos.y * CH)
 	arrow:SetRotation(facing and not hidden(facing) and facing or 0)
 	arrow:Show()
+	arrow.halo:Show()
 end
 
 -- how much of map is walked, and whether the database is still being read
@@ -1305,6 +1313,13 @@ local function buildMap()
 	arrow = marks:CreateTexture(nil, "OVERLAY", nil, 1)
 	if C_Texture.GetAtlasInfo("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	arrow:SetSize(ARROW, ARROW)
+	-- a dark disc under it (LOOK.halo), so the arrow reads on any art
+	arrow.halo = marks:CreateTexture(nil, "OVERLAY", nil, 0)
+	arrow.halo:SetTexture(DISC)
+	arrow.halo:SetVertexColor(unpack(LOOK.halo))
+	arrow.halo:SetSize(ARROW * LOOK.haloScale, ARROW * LOOK.haloScale)
+	arrow.halo:SetPoint("CENTER", arrow)
+	arrow.halo:Hide()
 	local rim = CreateFrame("Frame", nil, holder)
 	rim:SetAllPoints(map)
 	rim:SetFrameLevel(map:GetFrameLevel() + 10)

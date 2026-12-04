@@ -144,7 +144,7 @@ say("%s: the first draw %.1f ms", TAG, (CLOCK() - t0) * 1000)
 -- next half second, 31 frames after), at a player's pace of frames (60 a second)
 local function finding()
 	for _, f in ipairs(FRAMES) do
-		if f.shown and type(f.text) == "string" and f.text:find("Finding where things stand", 1, true) and inBook(f) then return true end
+		if f.shown and type(f.text) == "string" and f.text:find("Reading your journal", 1, true) and inBook(f) then return true end
 	end
 end
 -- the journal read at the first open of a session, at that pace (the checklist's reader, shared
