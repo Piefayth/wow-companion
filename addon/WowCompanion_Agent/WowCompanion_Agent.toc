@@ -3,7 +3,7 @@
 ## Notes: The agents' half: the Companion window, conversations, the export, agent code and modules.
 ## Dependencies: WowCompanion_Link
 ## OptionalDeps: WowCompanion_Buffs, WowCompanion_Pins, SimpleController_Keyboard
-## SavedVariables: WowCompanionAgentDB
+## SavedVariables: WowCompanionAgentDB, WowCompanionModulesDB
 ## Group: WowCompanion
 
 Agent.lua
@@ -25,4 +25,5 @@ Chords.lua
 Export.lua
 ItemView.lua
 LinkCatcher.lua
+ModuleSaves.lua
 Modules.lua

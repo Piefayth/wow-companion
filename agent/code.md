@@ -55,7 +55,8 @@ Write every module on the engine, `WC` (addon Engine.lua): it opens with
 `local M = WC.Module('Name', { after = {'Other'}, combat = 'wait' })` and puts its work
 in `function M:Enable()` (and `M:Disable()` to undo it). Listen with
 `M:Event('GAME_EVENT', fn)` and `M:On('MESSAGE', fn)`, both dropped on replace; announce
-with `WC.Send('MESSAGE', ...)`; keep settings in `WC.Settings('Name', defaults)`; defer
+with `WC.Send('MESSAGE', ...)`; keep settings in `WC.Settings('Name', defaults)` (the module's own table, in a save of its
+own); defer
 protected work with `WC.AfterCombat(fn)`. Call our helpers through `WC.Board.Post`,
 `WC.Chat.Line`, `WC.Pins`, `WC.Strip`, `WC.Style`. Messages sent today: BAGS_FULL,
 MARKET_SCAN, AUCTION_POSTED, AH_BOUGHT (`agent/auction.md`). Reuse frames by global name
@@ -63,7 +64,11 @@ in Enable (frames cannot be destroyed). `WC.List()` lists modules.
 **A recorder is a module, never temporary**: anything that waits
 for something the player will do in game (a hand-in, a window opened, a price seen) is a
 `module` that saves what it sees in a saved table, kept through reloads, and is read
-whenever it is needed. Never a timer, ticker or one-off watcher in a `lua` step, and never
+whenever it is needed. A save file loads back as one Lua 5.1 chunk, which holds at most
+262,143 distinct strings and numbers (keys and values; an array's positions are free): past
+it the game loads none of the file (2026-12-04: an item census saved its queue of item IDs, 2 MB).
+Large data goes in a string (one constant however long); at logout a module whose data would
+make the save unloadable has it dropped, with a problem naming it. Never a timer, ticker or one-off watcher in a `lua` step, and never
 a strip read left waiting for it: a reload ends them and the measurement is lost. Remove a recorder (`remove: true` and its file) once
 its job is over.
 

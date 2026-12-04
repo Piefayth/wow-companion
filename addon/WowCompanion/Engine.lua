@@ -12,7 +12,8 @@
 --   function M:Disable() ... end     -- optional: undo what Enable did
 --   M:On("BAGS_CHANGED", fn)         -- bus message; dropped on Disable
 --   M:Event("BAG_UPDATE_DELAYED", fn)-- game event via one shared frame; dropped on Disable
---   M.db = WC.Settings("Name", { defaults })   -- WowCompanionDB.mods.Name, defaults filled
+--   M.db = WC.Settings("Name", { defaults })   -- the module's own saved table, defaults filled
+--                                    (WowCompanion_Agent's ModuleSaves.lua: modules run there)
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
 --   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default)
 --   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
@@ -341,18 +342,6 @@ do
 		end
 	end
 
-	-- per-module saved settings, defaults filled in without overwriting
-	function WC.Settings(name, defaults)
-		WowCompanionDB = WowCompanionDB or {}
-		WowCompanionDB.mods = WowCompanionDB.mods or {}
-		local db = WowCompanionDB.mods[name] or {}
-		WowCompanionDB.mods[name] = db
-		for k, v in pairs(defaults or {}) do
-			if db[k] == nil then db[k] = type(v) == "table" and CopyTable(v) or v end
-		end
-		return db
-	end
-
 	local proto = {}
 	proto.__index = proto
 	function proto:On(msg, fn)
@@ -492,7 +481,7 @@ do
 	--   price.auction(link)              -- the first provider with an answer, best first
 	--   WC.Has("price", "auction")       -- does any loaded provider do this one?
 	--   WC.Capabilities()                -- { { name, using = { provider names, best first } } }
-	-- Best first: WC.Settings("Capabilities")[cap] when it names a loaded
+	-- Best first: WowCompanionDB.capabilities[cap] when it names a loaded
 	-- provider, then rank (higher first). Built-ins rank 0.
 	local providers = {}            -- capability -> { { name, impl, addon, rank } }
 	-- what to tell the player when a module wants a capability nothing provides
@@ -552,7 +541,7 @@ do
 			if live(p) then out[#out + 1] = p end
 		end
 		-- read, never created here: this may run before the save file is loaded
-		local saved = WowCompanionDB and WowCompanionDB.mods and WowCompanionDB.mods.Capabilities
+		local saved = WowCompanionDB and WowCompanionDB.capabilities
 		local chosen = saved and saved[cap]
 		table.sort(out, function(a, b)
 			if (a.name == chosen) ~= (b.name == chosen) then return a.name == chosen end
@@ -600,7 +589,90 @@ do
 
 	-- An addon's own saved table: WC.Saved("WowCompanion_Pins", "WowCompanionPinsDB")
 	-- makes _G.WowCompanionPinsDB at that addon's ADDON_LOADED (its saved
-	-- variables are read just before), before the addon's own handlers run.
+	-- variables are read just before), before the addon's own handlers run. An addon
+	-- with several saved tables names each (they share its one save file);
+	-- WC.Saved(addon, global, shrink) also gives the guard below a way to make that
+	-- file smaller (shrink(count): drop what it can, telling the player with WC.Problem).
+	--
+	-- The guard: the game reads a save file back as one Lua chunk, and Lua 5.1 refuses a
+	-- chunk of more than 262,143 distinct constants (measured with Lua 5.1's loadstring: every
+	-- string and number a saved table writes, keys and values, once each; an array's
+	-- positions are not constants): past it the game loads none of the file
+	-- ("constant table overflow"), every setting in it lost for that session (a module's
+	-- saved queue did it to Core's save, 2026-12-04). At every logout or reload each of
+	-- our save files is counted (about 45 ms for all of them, measured on the player's,
+	-- 2026-12-04): past half the limit a problem says so; past SAFE the file's shrink is
+	-- asked, and the count again; still past it, a problem says the file will not load.
+	local LIMIT = 262143
+	local SAFE = math.floor(LIMIT * 0.75)
+	local files = { WowCompanion = { globals = { "WowCompanionDB" } } } -- addon -> { globals, shrink }
+	-- the distinct constants a save of these would write: a string names a saved global (the
+	-- name a constant too, its table walked), a table is walked as it is
+	function WC.SaveConstants(...)
+		local seen, n = {}, 0
+		local function walk(t)
+			local size = #t
+			for k, v in pairs(t) do
+				local tk = type(k)
+				if (tk == "string" or tk == "number") and not seen[k]
+					and not (tk == "number" and k >= 1 and k <= size and k % 1 == 0) then
+					seen[k] = true
+					n = n + 1
+				end
+				local tv = type(v)
+				if tv == "table" then
+					walk(v)
+				elseif (tv == "string" or tv == "number") and not seen[v] then
+					seen[v] = true
+					n = n + 1
+				end
+			end
+		end
+		for i = 1, select("#", ...) do
+			local what = select(i, ...)
+			if type(what) == "table" then
+				walk(what)
+			else
+				if not seen[what] then
+					seen[what] = true
+					n = n + 1
+				end
+				if type(_G[what]) == "table" then walk(_G[what]) end
+			end
+		end
+		return n
+	end
+	WC.SAVE_LIMIT, WC.SAVE_SAFE = LIMIT, SAFE
+	local function guard()
+		for addon, f in pairs(files) do
+			local n = WC.SaveConstants(unpack(f.globals))
+			if n > SAFE and f.shrink then
+				pcall(f.shrink, n)
+				n = WC.SaveConstants(unpack(f.globals))
+			end
+			if n > SAFE then
+				WC.Problem(("%s's save holds %d of the %d values a save file can hold: past that the game loads none of it"):format(addon, n, LIMIT))
+			elseif n > LIMIT / 2 then
+				WC.Problem(("%s's save holds %d of the %d values a save file can hold"):format(addon, n, LIMIT))
+			end
+		end
+	end
+	-- run after every other logout handler that writes a saved table (a module packing its
+	-- data at PLAYER_LOGOUT): registered anew at each PLAYER_ENTERING_WORLD, after the
+	-- modules' own registrations at login (which handler runs first between frames
+	-- registered in that order is unmeasured here)
+	local guardFrame = CreateFrame("Frame")
+	guardFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+	guardFrame:SetScript("OnEvent", function(self, event)
+		if event == "PLAYER_ENTERING_WORLD" then
+			self:UnregisterEvent("PLAYER_LOGOUT")
+			self:RegisterEvent("PLAYER_LOGOUT")
+			return
+		end
+		local ok, err = pcall(guard)
+		if not ok then geterrorhandler()(err) end
+	end)
+
 	local saved = {}
 	local loader = CreateFrame("Frame")
 	loader:RegisterEvent("ADDON_LOADED")
@@ -618,13 +690,17 @@ do
 			return
 		end
 		if name:find("^WowCompanion") and not name:find("^WowCompanion_S%d+$") then loaded[#loaded + 1] = name end
-		local s = saved[name]
-		if not s then return end
+		local list = saved[name]
+		if not list then return end
 		saved[name] = nil
-		_G[s] = _G[s] or {}
+		for _, s in ipairs(list) do _G[s] = _G[s] or {} end
 	end)
-	function WC.Saved(addon, global)
-		saved[addon] = global
+	function WC.Saved(addon, global, shrink)
+		saved[addon] = saved[addon] or {}
+		table.insert(saved[addon], global)
+		files[addon] = files[addon] or { globals = {} }
+		table.insert(files[addon].globals, global)
+		files[addon].shrink = shrink or files[addon].shrink
 	end
 end
 

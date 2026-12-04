@@ -56,6 +56,12 @@ on one file is how replies got lost.
   journaled before Units.lua and Kills.lua skipped player-controlled creatures (3c531b3),
   and Loot's tallies of them.
 
+- **Delete the one-time move of modules' data out of Core's save** once a release has carried
+  it to the friend and their game has loaded it (the player's ran it at the first load of
+  2026-12-04's build: `WowCompanionDB.mods` is gone where it ran): ModuleSaves.lua's
+  `WowCompanionDB.mods` block, Board.lua's `mods.Problems` take-over and its ADDON_LOADED frame,
+  PriceChart.lua's `mods.PriceChart` take-over and its frame, and test_saveguard.py's check 2.
+
 - **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
 
 ## Later

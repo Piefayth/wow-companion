@@ -210,10 +210,29 @@ function WC.Problem(text)
 	told[text] = true
 	chat(text, 1, 0.47, 0.47)
 end
--- { { at, text } }, newest first, kept through reloads
+-- { { at, text } }, newest first, kept through reloads (WowCompanionDB.problems; the list a
+-- module's settings held before modules had a save of their own is taken over once, its
+-- WowCompanionDB.mods.Problems, until docs/PLAN.md's removal)
 function WC.Problems()
-	return WC.Settings("Problems", { list = {} }).list
+	WowCompanionDB = WowCompanionDB or {}
+	local db = WowCompanionDB
+	local old = db.mods and db.mods.Problems
+	if old then
+		db.problems = db.problems or old.list
+		db.mods.Problems = nil
+		if next(db.mods) == nil then db.mods = nil end
+	end
+	db.problems = db.problems or {}
+	return db.problems
 end
+-- taken over as Core's save is read, so the old place empties whether or not a problem comes
+local taker = CreateFrame("Frame")
+taker:RegisterEvent("ADDON_LOADED")
+taker:SetScript("OnEvent", function(self, _, addon)
+	if addon ~= "WowCompanion" then return end
+	self:UnregisterEvent("ADDON_LOADED")
+	WC.Problems()
+end)
 -- poster(slot, text, opts): set by WowCompanion_Agent (its conversation rows)
 function WC.Board.Post(slot, text, opts)
 	if WC.Board.poster then return WC.Board.poster(slot, text, opts) end

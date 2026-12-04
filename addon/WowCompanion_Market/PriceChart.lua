@@ -3,13 +3,39 @@
 -- to the next, a dot marks each scan that saw it, and the line breaks at a scan
 -- that found none listed. The right edge is now, so a stale price looks stale.
 -- A column of buttons beside it switches the tools; their state is kept in
--- WC.Settings("PriceChart"). WC.PriceChart(parent) makes one; chart:Plot(itemID)
+-- WowCompanionMarketDB.chart. WC.PriceChart(parent) makes one; chart:Plot(itemID)
 -- draws that item.
 local S = WC.Style
 local TOOLS_W, VOLUME = 112, 26 -- the buttons' column; the height of the sold strip
 local HOME, NEUTRAL = { 0.82, 0.38, 0.30 }, { 0.55, 0.74, 0.86 }
 local RANGES = { { "All" }, { "7 days", 168 }, { "3 days", 72 }, { "1 day", 24 } }
 local DEFAULTS = { log = false, home = true, neutral = true, normal = false, sold = false, volume = true, range = 1 }
+
+-- the tools' state, defaults filled; Core's save held it as WowCompanionDB.mods.PriceChart
+-- before modules had a save of their own: taken over once, until docs/PLAN.md's removal
+local function chartSettings()
+	local m = WowCompanionMarketDB
+	local core = WowCompanionDB
+	local old = core and core.mods and core.mods.PriceChart
+	if old then
+		m.chart = m.chart or old
+		core.mods.PriceChart = nil
+		if next(core.mods) == nil then core.mods = nil end
+	end
+	m.chart = m.chart or {}
+	for k, v in pairs(DEFAULTS) do
+		if m.chart[k] == nil then m.chart[k] = v end
+	end
+	return m.chart
+end
+-- taken over as Market's save is read (WC.Saved makes the table just before)
+local taker = CreateFrame("Frame")
+taker:RegisterEvent("ADDON_LOADED")
+taker:SetScript("OnEvent", function(self, _, addon)
+	if addon ~= "WowCompanion_Market" then return end
+	self:UnregisterEvent("ADDON_LOADED")
+	chartSettings()
+end)
 
 local function short(c)
 	if c >= 10000 then return ("%.1fg"):format(c / 10000) end
@@ -21,7 +47,7 @@ local function hex(rgb)
 end
 
 function WC.PriceChart(parent)
-	local db = WC.Settings("PriceChart", DEFAULTS)
+	local db = chartSettings()
 	local c = CreateFrame("Frame", nil, parent)
 	local frame = CreateFrame("Frame", nil, c)
 	frame:SetPoint("TOPLEFT")

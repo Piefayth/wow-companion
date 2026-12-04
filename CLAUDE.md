@@ -160,7 +160,13 @@ extras a player may use, never required (the player, 2026-11-11).
     and Settings' Status), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins), `Aim.lua` (`WC.Aim`, the one aim: what the nav arrow and the "aim" pins point at
     and which page set it, its one pair of words; Explore, the Compendium and Loot share it, so one's aim
-    lets another's go). Saved: `WowCompanionDB` (module settings).
+    lets another's go). Saved: `WowCompanionDB` (Core's own: problems, perf spikes, the load list).
+    **Every save file of ours stays loadable** (`WC.Saved`'s guard, Engine.lua): the game reads a
+    save file back as one Lua 5.1 chunk of at most 262,143 distinct constants, and past it loads
+    none of the file (a module's saved queue cost Core's whole save, 2026-12-04); at each logout
+    every addon's save is counted (`WC.SaveConstants`), past half the limit a problem says so,
+    past three quarters the addon's shrink is asked (`WC.Saved(addon, global, shrink)`), then a
+    problem if it still won't fit; `python -I tools/test_saveguard.py`.
   - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC keys them,
     and their names: the player's, kept in the companion's settings as `name_<key>` and
     read from its status, else Main, Two, Three, Four, Five, Quick; `WC.Conversations`, `.Rename`). `Link.lua` the channel
@@ -207,8 +213,10 @@ extras a player may use, never required (the player, 2026-11-11).
     (name lookups; each gamepad bar's chord, fixed by the game, the in-form page's from
     `GamepadStanceBarOverride`), `Export.lua` (the context
     export, bag contents too; an addon needing the Agent adds a section with `WC.Export.Section`), `ItemView.lua`, `LinkCatcher.lua`
-    (recent chat; with the keyboard, the agents' ways into its chat links), `Modules.lua` (generated). Saved:
-    `WowCompanionAgentDB`.
+    (recent chat; with the keyboard, the agents' ways into its chat links), `ModuleSaves.lua` (`WC.Settings`: each
+    module's saved table, in this addon's save, never Core's; past what a save can hold, the largest modules' data
+    is dropped at logout, each said by a problem), `Modules.lua` (generated). Saved:
+    `WowCompanionAgentDB`, `WowCompanionModulesDB`.
   - `SimpleController_Bars`, a standalone addon of the Simple Controller suite (needs nothing of ours, outside the WowCompanion
     group; settings on its own page in Options > AddOns): up to six chord bars (the core's own
     buttons in Blizzard's look), a shoulder with L2, R2 or both; four of the player's own
