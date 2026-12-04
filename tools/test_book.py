@@ -292,6 +292,28 @@ def nested(v):
     return {q: asdict(by) for q, by in asdict(v).items()}
 
 
+def shape_near(shape, x, y):
+    """The nearest and farthest yards from x, y to a shape (Grid.lua's G.Shape), stated again."""
+    S, near, far = shape["step"], None, None
+    rows = shape["rows"]
+    # plain() makes a list of a table keyed 1..n
+    for j, row in (rows.items() if isinstance(rows, dict) else enumerate(rows, 1)):
+        row = list(row.values()) if isinstance(row, dict) else row
+        ya, yb = j * S, (j + 1) * S
+        cy = max(ya, min(y, yb))
+        fy = max(abs(y - ya), abs(y - yb))
+        for k in range(0, len(row), 2):
+            xa, xb = row[k] * S, (row[k + 1] + 1) * S
+            cx = max(xa, min(x, xb))
+            d = math.hypot(cx - x, cy - y)
+            if near is None or d < near:
+                near = d
+            f = math.hypot(max(abs(x - xa), abs(x - xb)), fy)
+            if far is None or f > far:
+                far = f
+    return near, far
+
+
 def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
@@ -300,8 +322,17 @@ def main():
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
+    G = lua.execute(open(os.path.join(ADDON, "Grid.lua"), encoding="utf-8").read())
     B = lua.execute(open(os.path.join(ADDON, "Book.lua"), encoding="utf-8").read())
     plain = tc.plain
+
+    def shaped(p, lo=0):
+        # an area or a patch as T.Places hands it over: its true shape (G.Shape) beside its circle;
+        # here the shape of one bound, a disc (or a ring, lo > 0)
+        cons = tc.to_lua(lua, [{"x": p["x"], "y": p["y"], "lo": lo, "hi": p["r"]}])
+        p["shape"] = plain(G.Shape(cons, p["x"], p["y"], p["r"] + G.SHAPE))
+        p["lo"] = lo
+        return p
     problems = []
     # 0: the generators make only what Harvest writes (the critique's third round: a generator that
     # invented trainer dialogs hid a gap that could never fire): every field of every record is one
@@ -432,20 +463,48 @@ def main():
         # 5
         px, py = rnd.uniform(0, 500), rnd.uniform(0, 500)
         placed = {"spots": [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.choice([0, 5])} for _ in range(rnd.randint(0, 2))],
-                  "areas": [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(12, 60)} for _ in range(rnd.randint(0, 2))]}
+                  "areas": [shaped({"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(12, 60)}) for _ in range(rnd.randint(0, 2))]}
         if rnd.random() < 0.3:
-            placed["patches"] = [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(5, 40)}]
+            placed["patches"] = []
+            for _ in range(rnd.randint(1, 3)):
+                r = rnd.uniform(5, 40)
+                placed["patches"].append(shaped({"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": r}, rnd.choice([0, r / 2])))
+            # where it roams, as T.Places hands it over: the patches' union
+            placed["roams"] = plain(G.Union(tc.to_lua(lua, [p["shape"] for p in placed["patches"]])))
         # the distance the list is ordered by is the one its words say: the nearest of all its places,
-        # an area that holds a spot being none of its own
+        # an area whose shape reaches a spot being none of its own; one clear of every spot is
         if rnd.random() < 0.3 and placed["spots"]:
             s0 = placed["spots"][0]
-            placed["areas"].append({"x": s0["x"] + 3, "y": s0["y"], "r": 20})
+            placed["areas"].append(shaped({"x": s0["x"] + 3, "y": s0["y"], "r": 20}))
+        if rnd.random() < 0.3 and placed["spots"]:
+            # a ring round a spot, clear of it: its own
+            s0 = placed["spots"][0]
+            placed["areas"].append(shaped({"x": s0["x"], "y": s0["y"], "r": 40}, 20))
 
         def apart(a):
-            return not any(math.hypot(s["x"] - a["x"], s["y"] - a["y"]) <= a["r"] + s["r"] for s in placed["spots"])
+            return not any(shape_near(a["shape"], s["x"], s["y"])[0] <= s["r"] for s in placed["spots"])
         own = [a for a in placed["areas"] if apart(a)]
-        every = [("spot", p) for p in placed["spots"]] + [("roams", p) for p in placed.get("patches", [])] + [("area", p) for p in own]
-        ds = [max(0, math.hypot(p["x"] - px, p["y"] - py) - p["r"]) for _, p in every]
+        every = [("spot", p) for p in placed["spots"]] + [("roams", {"shape": placed["roams"]}) for _ in placed.get("patches", [])[:1]] \
+            + [("area", p) for p in own]
+
+        def near_far(kind, p):
+            if kind == "spot":
+                d = math.hypot(p["x"] - px, p["y"] - py)
+                return max(0, d - p["r"]), d + p["r"]
+            n, f = shape_near(p["shape"], px, py)
+            # the shape holds the bound's disc, and lies within a square's diagonal of it
+            if "r" in p:
+                # its bound's own distance: past its most, or short of its least (a ring's hole)
+                d = math.hypot(p["x"] - px, p["y"] - py)
+                ring = max(0, d - p["r"], p.get("lo", 0) - d)
+                check(n <= ring + 1e-9 and n >= ring - p["shape"]["step"] * 1.5 - 1e-9,
+                      "run %d: a shape's near %s against its bound's %s" % (run, n, ring))
+            else:
+                # the union: as near as the nearest patch's shape
+                want = min(shape_near(q["shape"], px, py)[0] for q in placed["patches"])
+                check(abs(n - want) < 1e-6, "run %d: where it roams %s, its nearest patch %s" % (run, n, want))
+            return n, f
+        ds = [near_far(k, p)[0] for k, p in every]
         got_d = B.Distance(tc.to_lua(lua, placed), px, py)
         check((got_d is None and not ds) or (ds and abs(got_d - min(ds)) < 1e-6), "run %d: distance %s, want %s" % (run, got_d, ds))
         check(B.Distance(None, px, py) is None, "run %d: a distance with no place" % run)
@@ -474,8 +533,10 @@ def main():
             shape = rnd.choice(["none", "spot", "area", "roams"])
             pl = None if shape == "none" else {
                 "spots": [{"x": 1, "y": 1, "r": 0}] if shape == "spot" else [],
-                "areas": [{"x": 5, "y": 5, "r": 20}] if shape in ("area", "spot") else [],
-                **({"patches": [{"x": 9, "y": 9, "r": 10}]} if shape == "roams" else {})}
+                "areas": [shaped({"x": 5, "y": 5, "r": 20})] if shape in ("area", "spot") else [],
+                **({"patches": [shaped({"x": 9, "y": 9, "r": 10})]} if shape == "roams" else {})}
+            if pl and pl.get("patches"):
+                pl["roams"] = pl["patches"][0]["shape"]
             todo = [(t["key"], t.get("gap")) for t in plain(B.Todo(e, title, tc.to_lua(lua, pl) if pl else None,
                                                                     tc.to_lua(lua, q) if q else None)) or []]
             should_t = []
@@ -491,7 +552,7 @@ def main():
             check(todo == should_t, "run %d: %s's to do %s, want %s" % (run, key, todo, should_t))
         # 7
         RANK = {"spot": 1, "roams": 2, "area": 3}
-        best = min(every, key=lambda kp: (max(0, math.hypot(kp[1]["x"] - px, kp[1]["y"] - py) - kp[1]["r"]), RANK[kp[0]])) if every else None
+        best = min(every, key=lambda kp: (near_far(*kp)[0], RANK[kp[0]])) if every else None
         kind_want = best[0] if best else None
         got_k = B.Place(tc.to_lua(lua, placed), px, py)
         got_k = tuple(got_k) if isinstance(got_k, tuple) else (got_k,)
@@ -502,11 +563,10 @@ def main():
         check(bare == ("spot" if placed["spots"] else "roams" if placed.get("patches") else "area" if own else None),
               "run %d: place without the player's %s" % (run, bare))
         if kind_want:
-            near = best[1]
-            d = math.hypot(near["x"] - px, near["y"] - py)
-            check(abs(got_near - max(0, d - near["r"])) < 1e-6, "run %d: place's near %s" % (run, got_near))
+            n, f = near_far(*best)
+            check(abs(got_near - n) < 1e-6, "run %d: place's near %s, want %s" % (run, got_near, n))
             if kind_want == "area":
-                check(abs(got_far - (d + near["r"])) < 1e-6, "run %d: area's far %s, want %s" % (run, got_far, d + near["r"]))
+                check(abs(got_far - f) < 1e-6, "run %d: area's far %s, want %s" % (run, got_far, f))
 
         # 8: an object's points whose reaches overlap are one object: as many spots as the points'
         # groups (points joined within two reaches, by chains), each spot one of its group's points

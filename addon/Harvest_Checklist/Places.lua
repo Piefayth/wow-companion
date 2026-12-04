@@ -196,12 +196,61 @@ local function solved(bounds, m, yards, pace)
 		else
 			p = HarvestChecklist.Grid.Region(cons, pace)
 		end
-		-- the rounding the spot test allows (T.SPOT): the tightest bound's, which the place lies in
-		if p then p.e = tight.e or 0 end
+		-- the rounding the spot test allows (T.SPOT): the tightest bound's, which the place lies in;
+		-- and its bounds, which its true shape is drawn from (T.Shape)
+		if p then p.e, p.cons = tight.e or 0, cons end
 	end
 	c = { n = #bounds, m = m, cons = cons, tight = tight, p = p }
 	regions[bounds] = c
 	return c
+end
+
+-- The place of one list of bounds on map m (yards: its size): solved (above), and when they share
+-- no point (it moved) its patches: where it was at each record, its bounds then (one moment's, all
+-- round the one place the player stood: the ring between the farthest least and the nearest most,
+-- none when they share no point). A bound in yards: a place in whole thousandths (as Harvest wrote
+-- every one before schema 14) was rounded up to half of one each way, which widens it by that much.
+local function placeOf(bounds, m, pace)
+	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
+	local s = solved(bounds, m, function(b)
+		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
+		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e }
+	end, pace)
+	if not s.p and not s.patches and s.tight and s.tight.hi < math.huge then
+		local by, order = {}, {}
+		for _, c in ipairs(s.cons) do
+			local k = c.x .. " " .. c.y
+			local a = by[k]
+			if not a then
+				a = { x = c.x, y = c.y, lo = 0, r = math.huge }
+				by[k], order[#order + 1] = a, a
+			end
+			a.lo, a.r = math.max(a.lo, c.lo), math.min(a.r, c.hi)
+		end
+		s.patches = {}
+		for _, a in ipairs(order) do
+			if a.r < math.huge and a.lo <= a.r then
+				s.patches[#s.patches + 1] = { x = a.x, y = a.y, lo = a.lo, r = a.r, cons = { { x = a.x, y = a.y, lo = a.lo, hi = a.r } } }
+			end
+		end
+	end
+	return s
+end
+
+-- A place's true shape (Grid.lua's G.Shape: every point its bounds allow), made when first asked
+-- and kept with it: the circle round a place only says how wide it is (a spot or an area); where
+-- it may stand, whether a point is in it and how far one is from it are its shape's
+function T.Shape(p, pace)
+	if p.shape == nil then
+		local G = HarvestChecklist.Grid
+		p.shape = G.Shape(p.cons, p.x, p.y, p.r + G.SHAPE, pace) or false
+	end
+	return p.shape or nil
+end
+-- whether shape a lies wholly in b (none never does)
+local function within(a, b, pace)
+	local sa, sb = T.Shape(a, pace), T.Shape(b, pace)
+	return sa and sb and HarvestChecklist.Grid.ShapeWithin(sa, sb) or false
 end
 
 -- Where creature id stands on map (m: its size in yards, { w, h }), from Harvest's records alone:
@@ -213,11 +262,12 @@ end
 --   spots    places no wider than T.SPOT ({ x, y, r } yards): where it stands; the spots of one ID
 --            that overlap are one spot (the tightest of them), as many as the distinct spots it
 --            stands on
---   areas    the wider places: where it may stand
+--   areas    the wider places: where it may stand, each with its true shape (T.Shape)
 --   patches  the lives whose bounds share no point moved while watched (proven): where each was at
 --            each moment Harvest read it (the bounds one record set, from one place of the
---            player's), all of them where it roams, a patch inside another left out; nil when
---            none did. moved is whether one did, and atOnce then how many of it were seen at once
+--            player's: a ring round it, { x, y, lo, r }, with its shape), all of them where it
+--            roams, a patch inside another left out; nil when none did. roams is their shapes'
+--            union (Grid.lua's G.Union): where it roams, as one place drawn, measured and walked moved is whether one did, and atOnce then how many of it were seen at once
 --            at most: lives of it seen over times that overlap, which only lives on one layer can
 --            (each layer's copy has its own GUID)
 local function before(a, b)
@@ -248,41 +298,16 @@ local function atOnce(lives)
 	return most
 end
 function T.Places(f, map, m, id, pace)
-	-- a bound in yards; a place in whole thousandths (as Harvest wrote every one before schema
-	-- 14) was rounded up to half of one each way, which widens it by that much
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	local function yards(b)
-		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
-		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e }
-	end
 	local places, patches = {}, {}
 	local function placed(bounds)
-		local s = solved(bounds, m, yards, pace)
-		local cons, tight, p = s.cons, s.tight, s.p
-		if not tight or tight.hi == math.huge then return end -- no bound on how far: no place
-		if not p then
-			-- moved: where it was at each record, its bounds then (one moment's, all round the one
-			-- place the player stood: the circle of the nearest, none when they share no point)
-			if not s.patches then
-				local by, order = {}, {}
-				for _, c in ipairs(cons) do
-					local k = c.x .. " " .. c.y
-					local a = by[k]
-					if not a then
-						a = { x = c.x, y = c.y, lo = 0, r = math.huge }
-						by[k], order[#order + 1] = a, a
-					end
-					a.lo, a.r = math.max(a.lo, c.lo), math.min(a.r, c.hi)
-				end
-				s.patches = {}
-				for _, a in ipairs(order) do
-					if a.r < math.huge and a.lo <= a.r then s.patches[#s.patches + 1] = { x = a.x, y = a.y, r = a.r } end
-				end
-			end
+		local s = placeOf(bounds, m, pace)
+		if not s.tight or s.tight.hi == math.huge then return end -- no bound on how far: no place
+		if not s.p then
 			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
 			return true
 		end
-		places[#places + 1] = p
+		places[#places + 1] = s.p
 	end
 	local moved = false
 	local mine = {}
@@ -300,10 +325,12 @@ function T.Places(f, map, m, id, pace)
 		placed(one)
 		if pace then pace() end
 	end
-	-- smallest first, each kept unless one kept already lies inside it (the same circle again
-	-- among them). Each looks only at the places near it (BUCKET yards squares): a place inside
-	-- another has its middle within the other's radius, and spots that overlap are within two
-	-- spots' widths (all against all took 100 ms for the guards' 665 places, 2026-12-04)
+	-- smallest first, each kept unless one kept already lies inside its shape (the same place again
+	-- among them; a vendor's crescent beside its window's spot holds no spot, so it stays: the
+	-- player, 2026-12-04, its pin and its outlying ground both). Each looks only at the places near
+	-- it (BUCKET yards squares): a place inside another has its circle inside the other's, and spots
+	-- that overlap are within two spots' widths (all against all took 100 ms for the guards' 665
+	-- places, 2026-12-04)
 	table.sort(places, before)
 	local kept, near = {}, {}
 	local function bucket(x, y) return math.floor(x / BUCKET) .. " " .. math.floor(y / BUCKET) end
@@ -318,7 +345,7 @@ function T.Places(f, map, m, id, pace)
 		return false
 	end
 	for _, a in ipairs(places) do
-		if not around(a, a.r, function(b) return b.r <= a.r and apart(a, b) + b.r <= a.r end) then
+		if not around(a, a.r, function(b) return b.r <= a.r and apart(a, b) + b.r <= a.r and within(b, a, pace) end) then
 			kept[#kept + 1] = a
 			local k = bucket(a.x, a.y)
 			near[k] = near[k] or {}
@@ -361,7 +388,7 @@ function T.Places(f, map, m, id, pace)
 	local whole
 	if #patches > 0 then
 		-- a patch inside another adds nothing to where it roams: widest first, each kept unless
-		-- a kept one holds it
+		-- a kept one's shape holds its shape
 		table.sort(patches, function(a, b)
 			if a.r ~= b.r then return a.r > b.r end
 			if a.x ~= b.x then return a.x < b.x end
@@ -371,12 +398,49 @@ function T.Places(f, map, m, id, pace)
 		for _, a in ipairs(patches) do
 			local inside = false
 			for _, b in ipairs(whole) do
-				if apart(a, b) + a.r <= b.r then inside = true break end
+				if apart(a, b) + a.r <= b.r and within(a, b, pace) then inside = true break end
 			end
 			if not inside then whole[#whole + 1] = a end
 		end
 	end
-	return { spots = spots, areas = areas, patches = whole, moved = moved, atOnce = moved and atOnce(mine) or nil }
+	-- every area and patch with its shape made now, the solve's pace still at hand
+	for _, a in ipairs(areas) do T.Shape(a, pace) end
+	local roams
+	if whole then
+		local shapes = {}
+		for _, a in ipairs(whole) do shapes[#shapes + 1] = T.Shape(a, pace) end
+		roams = HarvestChecklist.Grid.Union(shapes)
+	end
+	return { spots = spots, areas = areas, patches = whole, roams = roams, moved = moved, atOnce = moved and atOnce(mine) or nil }
+end
+
+-- How many of creature id's places on map hold each point (Grid.lua's G.Heat): every life's place
+-- and every moment a roaming life was read, and every sighting no life names, before any is left
+-- out as T.Places leaves them: where more of its records put it is hotter. Never where the player
+-- stood. nil with none. pace as T.Places'.
+function T.Heat(f, map, m, id, pace)
+	local G = HarvestChecklist.Grid
+	local shapes = {}
+	local function take(bounds)
+		local s = placeOf(bounds, m, pace)
+		local function add(p) shapes[#shapes + 1] = T.Shape(p, pace) end
+		if s.p then
+			add(s.p)
+		elseif s.patches then
+			for _, a in ipairs(s.patches) do add(a) end
+		end
+		if pace then pace() end
+	end
+	for _, l in ipairs(f.livesOf[id] or {}) do
+		if l.map == map then take(l.bounds) end
+	end
+	local maps = f.sights[id]
+	for _, b in ipairs(maps and maps[map] or {}) do
+		local one = singles[b] or { b }
+		singles[b] = one
+		take(one)
+	end
+	return G.Heat(shapes)
 end
 
 return T

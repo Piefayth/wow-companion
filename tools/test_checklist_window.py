@@ -77,7 +77,7 @@ local methods = {
 	SetClipsChildren = function(s, on) s.clips = on end,
 	SetDesaturated = function(s, on) s.desat = on and true or false end,
 	SetAtlas = function(s, name) s.atlas = name end,
-	SetColorTexture = function(s) s.atlas, s.texture = nil, nil end,
+	SetColorTexture = function(s, r, g, b, a) s.atlas, s.texture, s.colour = nil, nil, { r, g, b, a } end,
 	SetTexture = function(s, file) s.atlas, s.texture = nil, file end,
 	SetPoint = function(s, point, rel, _, x, y)
 		if type(rel) == "table" then s.anchor = rel end
@@ -895,8 +895,9 @@ if aimedOne then
 elseif WEST then
 	problem("no spot to aim at")
 end
--- The guide at a thing known only by an area (planted creature 4, seen by its plate alone): outside
--- it the arrow points at the area's nearest edge; inside it the arrow gives way (the aim held, no
+-- The guide at a thing known only by an area (planted creature 4, seen by its plate alone): its
+-- area is its true shape (never the circle round it); outside it the arrow points at the shape's
+-- nearest point; inside it the arrow gives way (the aim held, no
 -- point) and a line says so once, with the area's width; its nameplate appearing says it is in view
 -- and, its one place reached, lets go. At a thing of several spots (planted creature 13, spoken to at
 -- two places far apart): the nearest first, then the other once the first is reached, then let go.
@@ -911,16 +912,26 @@ do
 		for _, t in ipairs(SAID) do if t:find(pat) then return t end end
 	end
 	-- the places as the guide takes them, and the nearest not reached from x, y by the edge (the rule
-	-- stated again)
+	-- stated again): an area by its shape's nearest point, a spot by its circle
+	local Gr = C.Grid
+	local function apartOf(pl, x, y)
+		if pl.kind == "area" then return (Gr.ShapeNear(pl.shape, x, y)) end
+		return math.max(0, math.sqrt((x - pl.x) ^ 2 + (y - pl.y) ^ 2) - pl.r)
+	end
 	local function nearestOf(places, reached, x, y)
 		local best, bd
 		for i, pl in ipairs(places) do
 			if not reached[i] then
-				local d = math.max(0, math.sqrt((x - pl.x) ^ 2 + (y - pl.y) ^ 2) - (pl.kind == "area" and pl.r or 0))
+				local d = apartOf(pl, x, y)
 				if not bd or d < bd then best, bd = i, d end
 			end
 		end
 		return best
+	end
+	-- a point inside a shape: its top row's first square's middle
+	local function inPoint(s)
+		local row = s.rows[s.j0]
+		return (row[1] + 0.5) * s.step, (s.j0 + 0.5) * s.step
 	end
 	local e4 = C.BookFacts().npcs[4]
 	local p4 = e4 and C.Places.Places(C.Facts(), MAP, m, 4)
@@ -933,7 +944,7 @@ do
 			local ang = k * math.pi / 8
 			local x, y = a.x + (a.r + 20) * math.cos(ang), a.y + (a.r + 20) * math.sin(ang)
 			local out = x > 0 and y > 0 and x < m.w and y < m.h
-			for _, pl in ipairs(places) do if (x - pl.x) ^ 2 + (y - pl.y) ^ 2 <= pl.r ^ 2 then out = false end end
+			for _, pl in ipairs(places) do if apartOf(pl, x, y) == 0 then out = false end end
 			if out and not ox then ox, oy = x, y end
 		end
 		if ox then
@@ -946,11 +957,14 @@ do
 				local want = nearestOf(places, {}, ox, oy)
 				if GD.cur.target ~= want then problem("the guide went to place %s, the nearest is %s", tostring(GD.cur.target), tostring(want)) end
 				local t = places[want]
-				stand(t.x, t.y)
+				local tx, ty = t.x, t.y
+				if t.kind == "area" then tx, ty = inPoint(t.shape) end
+				stand(tx, ty)
 				if t.kind == "area" then
 					if GD.cur.inside ~= want then problem("the guide: standing in the area, not inside it")
 					else
-						local w = ("you're in its area, %d yd across"):format(math.floor(2 * t.r + 0.5))
+						local b = Gr.ShapeBox(t.shape)
+						local w = ("you're in its area, %d yd across"):format(math.floor(math.max(b[3] - b[1], b[4] - b[2]) + 0.5))
 						if not said(w) then problem("the guide inside an area did not say %q (said %s)", w, table.concat(SAID, " | ")) end
 						if not WC.Aim.Holds("compendium", "npc:4") then problem("the guide let go as the player stepped inside the area") end
 						GUIDED = (GUIDED or 0) + 1
@@ -963,7 +977,7 @@ do
 				if not said("Four in view") then problem("the guide: its plate appeared and nothing said it is in view") end
 				local beyond = false
 				for _, pl in ipairs(places) do
-					if math.sqrt((t.x - pl.x) ^ 2 + (t.y - pl.y) ^ 2) - (pl.kind == "area" and pl.r or 0) > 45 + C.Places.PLATE then beyond = true end
+					if apartOf(pl, tx, ty) > 45 + C.Places.PLATE then beyond = true end
 				end
 				if WC.Aim.Holds("compendium") ~= beyond then problem("the guide after its plate in view: held %s, a place beyond its reach %s", tostring(WC.Aim.Holds("compendium")), tostring(beyond)) end
 				UNITGUIDS = nil
@@ -1001,6 +1015,54 @@ do
 	if WEST and (GUIDED or 0) < 2 then problem("the guide's area and spots were not both walked through") end
 	C_Map.GetPlayerMapPosition = was
 	frames(1)
+end
+-- A place drawn as its true shape (the player, 2026-12-04: "a true shape with optional heat map and
+-- borders opaque but inner translucent"): the chosen creature known by an area alone (planted 4)
+-- shows its shape's inside (textures) and its edge (lines, opaque), never a disc; R3 puts its heat
+-- map over it (once made, in the solver's slice) and takes it off again
+do
+	local SH = C.BookShapes
+	local at
+	for i = 1, #C.BookModes do
+		C.BookMode(i)
+		frames(1)
+		settle("a shape")
+		for s, idx in ipairs(UI.stops) do
+			local r = UI.items[idx]
+			if r.e and r.e.npc == 4 and r.map == MAP and r.placed and #C.Book.Apart(r.placed) > 0 then at = s end
+		end
+		if at then break end
+	end
+	if at then
+		UI.choose(at)
+		frames(3)
+		local n = SH.counts or {}
+		if (n.fills or 0) == 0 then problem("the area of planted creature 4 drew no inside") end
+		if (n.lines or 0) == 0 then problem("the area of planted creature 4 drew no edge") end
+		for i = 1, n.lines or 0 do
+			local l = SH.lines[i]
+			local c = l.colour or {}
+			if l.shown == false or (c[4] and c[4] < 0.95) then problem("an area's edge is not opaque") break end
+		end
+		local stick = page.pad.stick
+		if not stick then problem("no R3 for the heat map")
+		else
+			stick()
+			for _ = 1, 200 do
+				frames(1)
+				if ((SH.counts or {}).heats or 0) > 0 then break end
+			end
+			if ((SH.counts or {}).heats or 0) == 0 then problem("R3 put no heat map over planted creature 4's area") end
+			local said = false
+			for _, pr in ipairs(page.pad.prompts() or {}) do if pr[1] == "PADRSTICK" and pr[2] == "Heat off" then said = true end end
+			if not WC.Mouse() and not said then problem("the foot does not offer R3 to take the heat map off") end
+			stick()
+			frames(1)
+			if ((SH.counts or {}).heats or 0) ~= 0 then problem("R3 again left the heat map on") end
+		end
+	elseif WEST then
+		problem("planted creature 4's area is not listed apart from a spot")
+	end
 end
 -- Find: typed through a stand-in of Simple Controller: Keyboard (its Edit opens on our box, the
 -- words written into it, its close calling finish); without the keyboard addon cross types nothing
@@ -1433,9 +1495,10 @@ end""")
 # The maps' palette (MapArt.LOOK) held to floors: the player could not read what the maps
 # expressed in Orgrimmar at the old values (2026-12-04: fog 0.45, areas 0.22, roaming patches 0.16,
 # their edge 0.8, the other things' areas 0.07, dim pins 0.55 at 10 px), so none may drift
-# faint again: each alpha (the colour's fourth) or size at least this
-FLOORS = {"fog": 0.55, "area": 0.33, "faint": 0.15, "roam": 0.28, "roamEdge": 0.95}
-SIZE_FLOORS = {"dimAlpha": 0.85, "dimSize": 12, "arrow": 20}
+# faint again: each alpha (the colour's fourth) or size at least this. A place is its true shape,
+# an opaque edge round a translucent inside (2026-12-04), so the edges are held near opaque
+FLOORS = {"fog": 0.55, "area": 0.33, "areaEdge": 0.95, "roam": 0.28, "roamEdge": 0.95}
+SIZE_FLOORS = {"dimAlpha": 0.85, "dimSize": 12, "arrow": 20, "edge": 1}
 
 
 def contrast(lua):

@@ -18,15 +18,22 @@ local R = HarvestChecklist.Game -- every read of the game's (Game.lua)
 -- rather had low contrast than circles around icons").
 A.LOOK = {
 	fog = { 0.02, 0.03, 0.06, 0.6 },       -- over unwalked ground
-	area = { 1, 0.82, 0.3, 0.38 },          -- where a creature may stand (its row lit)
-	faint = { 1, 0.82, 0.3, 0.18 },         -- the list's other things known only to an area
-	roam = { 0.45, 0.7, 1, 0.32 },          -- where a creature roams: its patches
-	roamEdge = { 0.75, 0.9, 1, 1 },         -- and their dashed edge
+	-- a place is its true shape, an opaque edge round a translucent inside (the player, 2026-12-04:
+	-- "a true shape with optional heat map and borders opaque but inner translucent"), in the
+	-- companion's bronze, never a bright yellow, and never the circle round it
+	area = { 0.8, 0.6, 0.32, 0.38 },        -- where a creature may stand (its row lit): inside
+	areaEdge = { 0.96, 0.78, 0.46, 1 },     -- and its edge
+	roam = { 0.45, 0.7, 1, 0.32 },          -- where a creature roams: its patches, inside
+	roamEdge = { 0.75, 0.9, 1, 1 },         -- and their edge
+	edge = 1.5,                             -- an edge's width, pixels
+	-- the heat map: how many of a creature's places hold a point (Places.lua's T.Heat), from the
+	-- least (one) to the most, blended between these
+	heatLow = { 0.55, 0.35, 0.2, 0.35 },
+	heatHigh = { 1, 0.45, 0.1, 0.75 },
 	dimAlpha = 0.9,                         -- a pin not chosen
 	dimSize = 13,                           -- its side (the chosen: the page's PIN)
 	arrow = 22,                             -- the player's arrow's side
 }
-A.DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]] -- a white disc (Blizzard's portrait mask)
 
 local Art = {}
 Art.__index = Art

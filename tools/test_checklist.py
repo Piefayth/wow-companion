@@ -34,7 +34,10 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
 For random records of what Harvest saw:
   13. a record bounds a creature's distance by what it read (the plates' reach, the interaction
      distances, the spell ranges): Region never loses a point every bound allows and is nil
-     only when no point is allowed; a creature standing still is one spot where it stood from its
+     only when no point is allowed; its true shape (Shape) holds every allowed point and no square
+     every bound rules out, InShape, ShapeNear and ShapeFar answer by its squares, its Outline runs along its
+     edge, Heat counts the shapes holding each square, ShapeWithin is containment of squares; a
+     creature standing still is one spot where it stood from its
      edges, one that moved is called moved and drawn where it roams, each patch holding where it
      stood at that record; a life one GUID names in two UI sessions is one life
   9. T.Add (Places.lua) says a change exactly when the facts changed, and the facts from the
@@ -640,6 +643,67 @@ def eased(cons):
     return [(x, y, max(0.0, lo - SLACK), hi + SLACK) for x, y, lo, hi in cons]
 
 
+def shapes(lua, G, lcons, cons, reg, allowed, inside, rnd, check, run):
+    """13: a place's true shape, against its bounds."""
+    s = G.Shape(lcons, reg.x, reg.y, reg.r + G.SHAPE)
+    if s is None:
+        check(not allowed, "13 run %d: no shape, yet %s is allowed" % (run, allowed[:1]))
+        return
+    S = s.step
+    for x, y in allowed:
+        check(G.InShape(s, x, y), "13 run %d: the shape loses the allowed point %s" % (run, (x, y)))
+    sq, half = [], S * math.sqrt(2) / 2
+    for j in range(s.j0, s.j1 + 1):
+        row = s.rows[j]
+        r = list(row.values()) if row else []
+        for k in range(0, len(r), 2):
+            for i in range(r[k], r[k + 1] + 1):
+                sq.append((i, j))
+                mx, my = (i + 0.5) * S, (j + 0.5) * S
+                ruled = any(math.hypot(mx - cx, my - cy) - half > hi or math.hypot(mx - cx, my - cy) + half < lo
+                            for cx, cy, lo, hi in cons)
+                check(not ruled, "13 run %d: the shape holds square %s, which a bound rules out" % (run, (i, j)))
+    check(len(sq) == s.n, "13 run %d: the shape counts %d squares, holds %d" % (run, s.n, len(sq)))
+    have = set(sq)
+    # InShape, ShapeNear and ShapeFar by its squares
+    for _ in range(50):
+        x, y = reg.x + rnd.uniform(-reg.r - 10, reg.r + 10), reg.y + rnd.uniform(-reg.r - 10, reg.r + 10)
+        sq_in = (math.floor(x / S), math.floor(y / S)) in have
+        check(bool(G.InShape(s, x, y)) == sq_in, "13 run %d: InShape %s at %s" % (run, not sq_in, (x, y)))
+        near, nx, ny = G.ShapeNear(s, x, y)
+        want = min(math.hypot(max(i * S - x, 0, x - (i + 1) * S), max(j * S - y, 0, y - (j + 1) * S)) for i, j in sq)
+        check(abs(near - want) < 1e-6, "13 run %d: ShapeNear %.3f, want %.3f" % (run, near, want))
+        far = G.ShapeFar(s, x, y)
+        want = max(math.hypot(max(abs(x - i * S), abs(x - (i + 1) * S)), max(abs(y - j * S), abs(y - (j + 1) * S))) for i, j in sq)
+        check(abs(far - want) < 1e-6, "13 run %d: ShapeFar %.3f, want %.3f" % (run, far, want))
+        check(abs(math.hypot(nx - x, ny - y) - near) < 1e-6, "13 run %d: ShapeNear's point is not at its distance" % run)
+    # the outline runs along the edge: each point within a square of a square in and of one out
+    for line in G.Outline(s).values():
+        pts = list(line.values())
+        check(len(pts) >= 6, "13 run %d: an outline of %d points" % (run, len(pts) // 2))
+        for q in range(0, len(pts), 2):
+            x, y = pts[q], pts[q + 1]
+            check(G.ShapeNear(s, x, y)[0] <= S, "13 run %d: an outline point %s off the shape" % (run, (x, y)))
+            around = [(math.floor(x / S) + di, math.floor(y / S) + dj) for di in (-1, 0, 1) for dj in (-1, 0, 1)]
+            check(any(c not in have for c in around), "13 run %d: an outline point %s deep inside" % (run, (x, y)))
+    # Heat: how many shapes hold a square; ShapeWithin: containment of squares
+    box = G.BoxShape(reg.x - reg.r / 2, reg.y - reg.r / 2, reg.x + reg.r / 2, reg.y + reg.r / 2)
+    heat = G.Heat(lua.table_from([s, box, s]))
+    hb = set()
+    for j in range(box.j0, box.j1 + 1):
+        r = list(box.rows[j].values())
+        for i in range(r[0], r[1] + 1):
+            hb.add((i, j))
+    for c in list(have | hb)[:400]:
+        want = 2 * (c in have) + (c in hb)
+        row = heat.rows[c[1]]
+        r = list(row.values()) if row else []
+        got = next((r[k + 2] for k in range(0, len(r), 3) if r[k] <= c[0] <= r[k + 1]), 0)
+        check(got == want, "13 run %d: heat %d at %s, want %d" % (run, got, c, want))
+    check(bool(G.ShapeWithin(s, s)), "13 run %d: a shape not within itself" % run)
+    check(bool(G.ShapeWithin(box, s)) == hb.issubset(have), "13 run %d: ShapeWithin wrong" % run)
+
+
 def regions(lua, G, T, rnd, check):
     """13: Region against bounds every point of a random set allows or none does, and a
     creature's place from its edges (Harvest's Edges.lua) as T.Add and T.Places make it."""
@@ -675,6 +739,7 @@ def regions(lua, G, T, rnd, check):
         for x, y in allowed:
             check(math.hypot(x - reg.x, y - reg.y) <= reg.r + 1e-6,
                   "13 run %d: Region (%.2f, %.2f, r %.2f) loses %s" % (run, reg.x, reg.y, reg.r, (x, y)))
+        shapes(lua, G, cons_lua(cons), cons, reg, allowed, inside, rnd, check, run)
         # and no wider than the place needs: against the smallest circle round a grid of the
         # allowed points (g apart, so that circle is short of the true one by under g)
         if reg.r <= 15:

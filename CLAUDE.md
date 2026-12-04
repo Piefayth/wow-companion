@@ -486,13 +486,19 @@ extras a player may use, never required (the player, 2026-11-11).
     the cursor's thing, else the page's thing, else the page's zone, framed with the player with a fifth of margin, a
     camera with a target and a current eased frame-rate independently (no frame at rest), another map's art fading in;
     no plate behind an icon: the art dimmer and greyer (`MapArt`'s `Shade`), each icon its own shadow, the chosen one
-    larger with Blizzard's gold ring pulsing once as the camera arrives; an area the creature may stand in a
-    translucent disc, never a pin at its middle. The page is one stop for Blizzard's cursor and walks its own: d-pad
+    larger with Blizzard's gold ring pulsing once as the camera arrives; where a creature may stand apart from its
+    spots, and where it roams, each its true shape (`Places.lua`'s `T.Shape`: Grid.lua's `G.Shape`, every 4 yd square
+    some point its bounds allow may lie in, never the circle round them; a roamer's patches one shape, `G.Union`) with
+    an opaque edge round a translucent inside (the player, 2026-12-04), laid in a frame scaled as the camera eases and
+    made in the solver's slice (`prepare`), never a pin at its middle; R3 (the mouse: the map's Heat button) lays the
+    chosen creature's heat map over it, how many of its places hold each point (`T.Heat`), never where the player
+    stood. Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
+    `G.ShapeFar`). The page is one stop for Blizzard's cursor and walks its own: d-pad
     up and down the rows (Home's tiles by line), left and right a List's chips (a tile on Home), cross in (or the
     row's one action: the search box types), circle out, square is the guide (one owner over `WC.Aim`): the cursor's thing's places (its spots, reached within a window's
     reach; the areas apart from them and where it roams, reached by walking out of one unseen; a cell of unwalked
     ground, reached once walked), the nearest not reached first and then the next; outside an area the arrow at its
-    nearest edge, inside it the arrow gives way (`WC.Aim.Hold`, never the middle) and one line says "you're in its
+    shape's nearest point, inside it the arrow gives way (`WC.Aim.Hold`, never the middle) and one line says "you're in its
     area, N yd across"; its nameplate appearing (`R.UnitNpc`) says "<name> in view" and reaches every place within the
     plates' reach; none left, it lets go; with the mouse rows are hovered (the preview follows) and clicked, the trail's "<" and
     crumbs pop. A push slides in from the right over 0.15 s, a pop from the left; a filter does not slide. Lists that

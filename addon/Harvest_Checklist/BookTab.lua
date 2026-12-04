@@ -61,9 +61,8 @@ local ART = {
 	mark = "communities-icon-notification", -- the game's own unread dot (the Communities list's): a visit would read more
 	lit = [[Interface\QuestFrame\UI-QuestTitleHighlight]], -- a detail row under the cursor, as a hovered row
 }
-local DISC = C.MapArt.DISC
-local AREA = C.MapArt.LOOK.area -- where a creature may stand (MapArt's palette)
-local ROAM = C.MapArt.LOOK.roam -- where it roams
+local LOOK = C.MapArt.LOOK -- the maps' one palette: a place's inside and edge, the heat map
+local G = C.Grid
 -- each kind's pin, the map's own icons (Blizzard's atlases)
 local ATLAS = { vendor = "crosshair_buy_32", trainer = "crosshair_trainer_32", giver = "questnormal",
 	service = "chatballon", creature = "vignettekill", object = "vignetteloot" }
@@ -100,6 +99,7 @@ local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = fals
 -- "finding" for the rest of the session, the critique's fourth round).
 local BUDGET = 4 -- milliseconds a frame
 local places, stale, placeKeys = {}, {}, {} -- npc:map -> T.Places' answer (false: none); -> true: stale; npc -> { key, ... }
+local heats = {} -- npc:map -> T.Heat's answer (false: none), made again when its place is
 -- The queue: two counters, head and tail (never a length asked of a table with holes: Lua 5.1's
 -- # of one emptied from its head can be 0, which dropped what was left, the critique's third
 -- round). queued[key] is cleared in the one place an entry leaves it.
@@ -186,9 +186,24 @@ local function store(q, p)
 		return false
 	end
 	places[q.key] = p
+	heats[q.key] = nil
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
 	return true
 end
+-- what a place is drawn as, made in the solver's slice with the place (never on the cursor's path:
+-- a roaming guard's edge took 9 ms at its first look): its areas apart from its spots as the one
+-- shape they make, and the edges of that and of where it roams
+local function prepare(p, paced)
+	if p.apart == nil then
+		local shapes = {}
+		for _, a in ipairs(B.Apart(p)) do shapes[#shapes + 1] = a.shape end
+		p.apart = G.Union(shapes) or false
+	end
+	if p.apart then G.Outline(p.apart, paced) end
+	if p.roams then G.Outline(p.roams, paced) end
+	return p
+end
+C.BookPrepare = prepare
 -- jobs from nextItem() (nil: none left) until the slice is spent; true when one finished new or
 -- different (the page is drawn again)
 local function work(nextItem)
@@ -201,7 +216,7 @@ local function work(nextItem)
 			local m = C.Map(q.map)
 			if m then
 				stale[q.key] = nil
-				job = { q = q, co = coroutine.create(function() return T.Places(C.Facts(), q.map, m, q.e.npc, pace) end) }
+				job = { q = q, co = coroutine.create(function() return prepare(T.Places(C.Facts(), q.map, m, q.e.npc, pace), pace) end) }
 			elseif places[q.key] == nil then
 				places[q.key] = false
 			end
@@ -220,6 +235,37 @@ local function work(nextItem)
 		end
 	end
 	return any
+end
+-- The heat map of a creature on a map (T.Heat: how many of its places hold each point), asked of
+-- the chosen thing while the heat map is on (UI.heat), made in the solver's slice a frame (a
+-- creature of many lives takes several): nil until made
+local heatJob -- { key, co }
+local function heatOf(hk)
+	local key = hk.npc .. ":" .. hk.map
+	local h = heats[key]
+	if h ~= nil then return h or nil end
+	if not (heatJob and heatJob.key == key) then
+		local m = C.Map(hk.map)
+		if not m then return nil end
+		heatJob = { key = key, co = coroutine.create(function() return T.Heat(C.Facts(), hk.map, m, hk.npc, pace) end) }
+	end
+	return nil
+end
+-- a slice of the heat map in hand; true when it finished
+local function heatWork()
+	if not heatJob then return false end
+	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
+	if debugprofilestop() - sliceStart >= BUDGET then return false end
+	local ok, h = coroutine.resume(heatJob.co)
+	if not ok then
+		heatJob = nil
+		geterrorhandler()(h)
+		return false
+	end
+	if coroutine.status(heatJob.co) ~= "dead" then return false end
+	heats[heatJob.key] = h or false
+	heatJob = nil
+	return true
 end
 -- the stale places rows of the list shown asked for (restale, above), the old place answering meanwhile
 -- an object's spots on a map, made again only when its points there grew
@@ -494,19 +540,19 @@ local function levels(e)
 end
 
 -- where it stands from the player, short (a row) or whole (the head); mapped: the head has the map
--- beside it, so its gold circle and blue patches may be named (a narrow pane has none)
+-- beside it, so its shaded area and blue patches may be named (a narrow pane has none)
 local function whereWords(placed, x, y, whole, mapped)
 	local k, near, far = B.Place(placed, x, y)
 	if k == "spot" then
 		if not near then return whole and "Its spot is known" or "spot known" end
 		return whole and ("%s away"):format(yards(near)) or yards(near)
 	elseif k == "area" then
-		if not near then return whole and (mapped and "Somewhere in the gold circle" or "Somewhere in an area seen") or "somewhere near" end
+		if not near then return whole and (mapped and "Somewhere in the shaded area" or "Somewhere in an area seen") or "somewhere near" end
 		if near < 0.5 then
-			return whole and ((mapped and "Inside the gold circle, within %d yd" or "Inside its area, within %d yd")):format(math.floor(far + 0.5))
+			return whole and ((mapped and "Inside the shaded area, within %d yd" or "Inside its area, within %d yd")):format(math.floor(far + 0.5))
 				or ("within %s"):format(yards(far))
 		end
-		return whole and ("%d-%d yd away%s"):format(math.floor(near + 0.5), math.floor(far + 0.5), mapped and ", in the gold circle" or "")
+		return whole and ("%d-%d yd away%s"):format(math.floor(near + 0.5), math.floor(far + 0.5), mapped and ", in the shaded area" or "")
 			or ("%d-%d yd"):format(math.floor(near + 0.5), math.floor(far + 0.5))
 	elseif k == "roams" then
 		if not near then return whole and (mapped and "Roams the blue patches" or "Roams") or "roams" end
@@ -1635,7 +1681,7 @@ end
 -- yards and the scale in its logarithm; a new selection only moves the target. Another map is shown
 -- at once, its art fading in (FADE). A framing: { map, m, layer, VW, VH, cx, cy, px }.
 local E = { EASE = 0.09, FADE = 0.15, frame = CreateFrame("Frame"), marks = {} }
-local pins, shadows, discs = {}, {}, {}
+local pins, shadows = {}, {}
 local function texture(pool, i, layer, sub)
 	local t = pool[i]
 	if not t then
@@ -1664,7 +1710,8 @@ local function noMap()
 	E.marks = {}
 	hideFrom(pins, 0)
 	hideFrom(shadows, 0)
-	hideFrom(discs, 0)
+	E.shapes = {}
+	UI.layShapes()
 	if UI.ring then UI.ring:Hide() end
 	UI.arrow:Hide()
 end
@@ -1764,25 +1811,16 @@ placeMarks = function()
 	local f = UI.shownOn
 	if not f then return end
 	local m = f.m
-	local np, nd = 0, 0
+	UI.scaleShapes(f.CW / m.w)
+	local np = 0
 	local ringed
 	-- only what lies in view (a pin's width round it) is placed: the Map holds every thing of its set
 	local x0, y0 = -(UI.ox or 0) - PIN, -(UI.oy or 0) - PIN
 	local x1, y1 = x0 + UI.mini:GetWidth() + 2 * PIN, y0 + UI.mini:GetHeight() + 2 * PIN
 	for _, k in ipairs(E.marks) do
 		local x, y = k.x / m.w * f.CW, k.y / m.h * f.CH
-		local r = k.colour and k.r / m.w * f.CW or 0
-		if x + r < x0 or x - r > x1 or y + r < y0 or y - r > y1 then
+		if x < x0 or x > x1 or y < y0 or y > y1 then
 			-- out of view
-		elseif k.colour then
-			nd = nd + 1
-			local d = texture(discs, nd, "BORDER")
-			d:SetTexture(DISC)
-			d:SetVertexColor(unpack(k.colour))
-			local r = math.max(k.r / m.w * f.CW, 2)
-			d:SetSize(2 * r, 2 * r)
-			d:ClearAllPoints()
-			d:SetPoint("CENTER", UI.canvas, "TOPLEFT", x, -y)
 		else
 		np = np + 1
 		local size = k.lit and PIN * 1.3 or DIM_PIN
@@ -1806,7 +1844,6 @@ placeMarks = function()
 	end
 	hideFrom(pins, np)
 	hideFrom(shadows, np)
-	hideFrom(discs, nd)
 	if ringed then
 		-- Blizzard's gold ring (MiniMap-TrackingBorder: its circle sits off its file's centre, as
 		-- Blizzard's HelpPlate places it)
@@ -1820,6 +1857,128 @@ placeMarks = function()
 	end
 end
 
+-- The chosen thing's true shapes (E.shapes: { shape, fill, edge }) and, while it is on, its heat
+-- map, on UI.shapes: a frame over the art and the fog and under the pins, laid in yards times laid.kb
+-- (the canvas's pixels a yard when laid) and scaled by the frame as the camera eases (a step of the
+-- ease sets one scale, never each texture), laid again when that scale strays past laid.SPAN either
+-- way. A fill is one texture a run of squares in a band of rows (rows thinner than a pixel joined,
+-- G.ShapeBands), an edge one line a side of its outline (G.Outline: the corners cut, never a
+-- staircase), the heat one texture a run of one count, blended from heatLow (held by one place) to
+-- heatHigh (by the most).
+local laid = { fills = {}, lines = {}, heats = {}, SPAN = 1.4 }
+local function shapeTexture(pool, i, layer, sub)
+	local t = pool[i]
+	if not t then
+		t = UI.shapes:CreateTexture(nil, layer, nil, sub)
+		pool[i] = t
+	end
+	t:Show()
+	return t
+end
+local function shapeLine(i)
+	local l = laid.lines[i]
+	if not l then
+		l = UI.shapes:CreateLine(nil, "OVERLAY")
+		laid.lines[i] = l
+	end
+	l:Show()
+	return l
+end
+local function blend(n, top)
+	local t = top > 1 and (n - 1) / (top - 1) or 1
+	local a, b = LOOK.heatLow, LOOK.heatHigh
+	return a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t
+end
+function UI.layShapes()
+	local f = UI.shownOn
+	local heat = UI.heat and E.heatKey and f and heatOf(E.heatKey)
+	-- the same shapes on the same canvas as laid last (the page drawn again as the player walks):
+	-- only scaled, nothing laid again
+	if f and laid.kb then
+		local same = laid.heat == (heat or false) and laid.on == f.map and #laid.shapes == #(E.shapes or {})
+		for i, sp in ipairs(same and E.shapes or {}) do
+			if laid.shapes[i] ~= sp.shape then same = false break end
+		end
+		if same then return UI.scaleShapes(f.CW / f.m.w, true) end
+	end
+	local nf, nl, nh = 0, 0, 0
+	laid.kb, laid.shapes, laid.heat, laid.on = nil, {}, heat or false, f and f.map
+	for i, sp in ipairs(E.shapes or {}) do laid.shapes[i] = sp.shape end
+	if f and E.shapes and (#E.shapes > 0 or heat) then
+		local kb = f.CW / f.m.w
+		laid.kb = kb
+		UI.shapes:SetScale(1)
+		for _, sp in ipairs(E.shapes) do
+			local s = sp.shape
+			local S = s.step
+			local band = math.max(1, math.ceil(1 / (S * kb)))
+			s.bands = s.bands or {}
+			local rows = s.bands[band] or G.ShapeBands(s, band)
+			s.bands[band] = rows
+			for b, row in pairs(rows) do
+				for q = 1, #row, 2 do
+					nf = nf + 1
+					local t = shapeTexture(laid.fills, nf, "BORDER", 1)
+					t:SetColorTexture(unpack(sp.fill))
+					t:ClearAllPoints()
+					t:SetPoint("TOPLEFT", UI.shapes, "TOPLEFT", row[q] * S * kb, -b * band * S * kb)
+					t:SetSize((row[q + 1] - row[q] + 1) * S * kb, band * S * kb)
+				end
+			end
+			for _, line in ipairs(G.Outline(s)) do
+				local n = #line / 2
+				for q = 1, n do
+					local r = q % n + 1
+					nl = nl + 1
+					local l = shapeLine(nl)
+					l:SetColorTexture(unpack(sp.edge))
+					l:SetThickness(LOOK.edge)
+					l:SetStartPoint("TOPLEFT", UI.shapes, line[2 * q - 1] * kb, -line[2 * q] * kb)
+					l:SetEndPoint("TOPLEFT", UI.shapes, line[2 * r - 1] * kb, -line[2 * r] * kb)
+				end
+			end
+		end
+		if heat then
+			local S = heat.step
+			for j, row in pairs(heat.rows) do
+				for q = 1, #row, 3 do
+					nh = nh + 1
+					local t = shapeTexture(laid.heats, nh, "ARTWORK", 1)
+					t:SetColorTexture(blend(row[q + 2], heat.top))
+					t:ClearAllPoints()
+					t:SetPoint("TOPLEFT", UI.shapes, "TOPLEFT", row[q] * S * kb, -j * S * kb)
+					t:SetSize((row[q + 1] - row[q] + 1) * S * kb, S * kb)
+				end
+			end
+		end
+	end
+	for i = nf + 1, #laid.fills do laid.fills[i]:Hide() end
+	for i = nl + 1, #laid.lines do laid.lines[i]:Hide() end
+	for i = nh + 1, #laid.heats do laid.heats[i]:Hide() end
+	laid.counts = { fills = nf, lines = nl, heats = nh }
+	if UI.heatButton then
+		UI.heatButton:SetShown(WC.Mouse() and E.heatKey ~= nil)
+		UI.heatButton:SetText(UI.heat and "Heat: on" or "Heat: off")
+	end
+end
+-- the canvas at k pixels a yard: the shapes scaled to it, or laid again past laid.SPAN (asked of
+-- layShapes itself, again only by placing them anew)
+function UI.scaleShapes(k, fromLay)
+	if not laid.kb then return end
+	local ratio = k / laid.kb
+	if ratio > laid.SPAN or ratio < 1 / laid.SPAN then
+		if fromLay then laid.kb = nil end
+		return UI.layShapes()
+	end
+	UI.shapes:SetScale(ratio)
+end
+-- the heat map on or off (R3, or the map's Heat button)
+function UI.toggleHeat()
+	UI.heat = not UI.heat
+	UI.layShapes()
+end
+C.BookShapes = laid -- the window test counts what is drawn
+
 -- the yards box round the player (when on map) and a place's spots, areas apart from its spots and
 -- roaming patches
 local function boxOf(map, placed)
@@ -1830,10 +1989,15 @@ local function boxOf(map, placed)
 		x1, y1 = math.max(x1 or x + r, x + r), math.max(y1 or y + r, y + r)
 	end
 	if pmap == map and px then take(px, py, 10) end
+	local function shaped(p)
+		local b = G.ShapeBox(p.shape)
+		take(b[1], b[2], 0)
+		take(b[3], b[4], 0)
+	end
 	if placed then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
-		for _, p in ipairs(B.Apart(placed)) do take(p.x, p.y, p.r) end
-		for _, p in ipairs(placed.patches or {}) do take(p.x, p.y, p.r) end
+		for _, p in ipairs(B.Apart(placed)) do shaped(p) end
+		if placed.roams then shaped({ shape = placed.roams }) end
 	end
 	if not x0 then return nil end
 	return { x0, y0, x1, y1 }
@@ -1858,19 +2022,29 @@ local function drawMap(sub)
 			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(it.e) } end
 		end
 	end
-	-- the chosen thing: its spots lit pins; where it may stand apart from them a translucent area,
-	-- where it roams its patches (never a pin at an area's middle, where nothing need stand), a
-	-- roaming one's icon on its first patch's top
+	-- the chosen thing: its spots lit pins; where it may stand apart from them its true shape, an
+	-- opaque edge round a translucent inside; where it roams its patches the same in blue (never a
+	-- pin at an area's middle, where nothing need stand), a roaming one's icon at its first patch's
+	-- top; the heat map over them when it is on (UI.heat)
+	-- (its areas apart from its spots drawn as the one place they make, as its patches are: a
+	-- creature of a hundred lives is one edge, not a hundred)
 	local placed = sub.placed
-	if placed and sub.e then
-		for _, p in ipairs(B.Apart(placed)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, r = p.r, colour = AREA } end
-		for _, p in ipairs(placed.patches or {}) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, r = p.r, colour = ROAM } end
-		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), lit = true } end
-		if #placed.spots == 0 and placed.patches then
-			local p = placed.patches[1]
-			E.marks[#E.marks + 1] = { x = p.x, y = p.y - p.r, atlas = atlasOfEntry(sub.e), lit = true }
-		end
+	E.shapes, E.heatKey = {}, nil
+	if placed then
+		if placed.apart == nil then prepare(placed) end -- one not from the solver (the Map's ground)
+		if placed.apart then E.shapes[#E.shapes + 1] = { shape = placed.apart, fill = LOOK.area, edge = LOOK.areaEdge } end
+		if placed.roams then E.shapes[#E.shapes + 1] = { shape = placed.roams, fill = LOOK.roam, edge = LOOK.roamEdge } end
 	end
+	if placed and sub.e then
+		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), lit = true } end
+		if #placed.spots == 0 and placed.roams then
+			local s = placed.roams
+			local row = s.rows[s.j0]
+			E.marks[#E.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, atlas = atlasOfEntry(sub.e), lit = true }
+		end
+		if sub.e.npc and #E.shapes > 0 then E.heatKey = { npc = sub.e.npc, map = sub.map } end
+	end
+	UI.layShapes()
 	placeMarks()
 	drawArrow()
 end
@@ -1978,7 +2152,6 @@ end
 -- unwalked ground (its band says so, square aims there, let go once it is walked); the mouse's
 -- wheel zooms, its left button dragged pans, a click chooses the pin nearest it (and opens it when
 -- already chosen).
-local G = C.Grid
 local FOG_VERSION = 1 -- tools/make_fog_art.py's VERSION
 local FOG_ART = [[Interface\AddOns\Harvest_Checklist\Art\Fog-]]
 local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Round" }
@@ -2062,7 +2235,8 @@ function UI.drawMapPlace(ent)
 	UI.mapChosen, UI.mapGround = chosen, ground
 	UI.fogMap = C.Map(map) and map or nil
 	local sub = chosen and { e = chosen.e, map = map, placed = chosen.placed, set = stops }
-		or { map = map, set = stops, placed = ground and { spots = {}, areas = { { x = ground.x, y = ground.y, r = G.CELL / 2 } } } or nil }
+		or { map = map, set = stops, placed = ground and { spots = {}, areas = { { x = ground.x, y = ground.y,
+			shape = G.BoxShape(ground.x - G.CELL / 2, ground.y - G.CELL / 2, ground.x + G.CELL / 2, ground.y + G.CELL / 2) } } } or nil }
 	-- the player's own zoom and pan (the wheel, a drag) over the framing
 	UI.mapZoom, UI.mapPan = ent.zoom or 1, ent.pan
 	drawMap(sub)
@@ -2751,7 +2925,8 @@ end
 -- moves on to the next nearest when that one is reached or the thing's nameplate appears there;
 -- with none left it lets go (the player, 2026-12-04, via Dev: aiming at a creature known only by an
 -- area, or one that roams or has several spots, was "not useful": it pointed at an area's edge and
--- let go inside). Outside an area the arrow points at its nearest edge point (taken as the place is
+-- let go inside). An area is its true shape (T.Shape: every point its records allow, never the
+-- circle round it). Outside one the arrow points at its nearest point (taken as the place is
 -- chosen); inside it the arrow gives way (the aim held with no point, WC.Aim.Hold: never the area's
 -- middle, where nothing need stand), and a line says so once ("you're in its area, 60 yd across").
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
@@ -2763,23 +2938,40 @@ local function guidePlaces(placed)
 	local out = {}
 	if not placed then return out end
 	for _, p in ipairs(placed.spots) do out[#out + 1] = { kind = "spot", x = p.x, y = p.y, r = T.WINDOW } end
-	for _, p in ipairs(B.Apart(placed)) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, r = p.r } end
-	for _, p in ipairs(placed.patches or {}) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, r = p.r } end
+	for _, p in ipairs(B.Apart(placed)) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, shape = p.shape } end
+	-- where it roams, one place: the union of its patches (walked out of once, searched)
+	if placed.roams then out[#out + 1] = { kind = "area", shape = placed.roams } end
 	return out
 end
 GD.places = guidePlaces
 local function say(text) if WC.Say then WC.Say(text) end end
--- the arrow at place i of the guide (an area's nearest edge point from the player, a spot or a
--- cell's middle), or held with none while the player stands inside it
+-- how far the player at px, py is from guide place p: a spot's or a cell's circle's edge, an area's
+-- shape's nearest point (0 inside), and that point
+local function apart(p, px, py)
+	if p.kind == "area" then return G.ShapeNear(p.shape, px, py) end
+	return math.max(0, math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - p.r), p.x, p.y
+end
+local function within(p, px, py)
+	if p.kind == "area" then return G.InShape(p.shape, px, py) end
+	return (px - p.x) ^ 2 + (py - p.y) ^ 2 <= p.r ^ 2
+end
+-- the arrow at place i of the guide (an area's nearest point from the player, a spot or a cell's
+-- middle), or held with none while the player stands inside it
 local function point(g, i, px, py)
 	local p = g.places[i]
 	local m = C.Map(g.map)
 	if not (p and m) then return end
 	local x, y = p.x, p.y
-	if p.kind == "area" and px then
-		local d = math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2)
-		if d <= p.r then return WC.Aim.Hold("compendium", g.key) end
-		x, y = p.x + (px - p.x) * p.r / d, p.y + (py - p.y) * p.r / d
+	if p.kind == "area" then
+		if px and within(p, px, py) then return WC.Aim.Hold("compendium", g.key) end
+		if px then
+			local _, nx, ny = apart(p, px, py)
+			x, y = nx, ny
+		else
+			-- the player off its map: a square of it (its top row's first), never a middle
+			local row = p.shape.rows[p.shape.j0]
+			x, y = (row[1] + 0.5) * p.shape.step, (p.shape.j0 + 0.5) * p.shape.step
+		end
 	end
 	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name) or g.name
 	WC.Aim.Set("compendium", g.key, { { map = g.map, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
@@ -2791,7 +2983,7 @@ local function nearest(g, px, py)
 	local best, bd
 	for i, p in ipairs(g.places) do
 		if not g.reached[i] then
-			local d = px and math.max(0, math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - (p.kind == "area" and p.r or 0)) or i
+			local d = px and apart(p, px, py) or i
 			if not bd or d < bd or (d == bd and i == g.target) then best, bd = i, d end
 		end
 	end
@@ -2823,7 +3015,7 @@ function GD.step()
 			if p.kind == "ground" then
 				if C.Whole(g.map)[p.cell] then g.reached[i] = true end
 			elseif here then
-				local inside = (px - p.x) ^ 2 + (py - p.y) ^ 2 <= p.r ^ 2
+				local inside = within(p, px, py)
 				if p.kind == "spot" then
 					if inside then g.reached[i], g.last = true, i end
 				elseif inside then
@@ -2849,7 +3041,8 @@ function GD.step()
 	g.inside = g.insides[i] and i or nil
 	if g.inside and not g.said[i] then
 		g.said[i] = true
-		say(("%s: you're in its area, %d yd across"):format(g.name, math.floor(2 * g.places[i].r + 0.5)))
+		local box = G.ShapeBox(g.places[i].shape)
+		say(("%s: you're in its area, %d yd across"):format(g.name, math.floor(math.max(box[3] - box[1], box[4] - box[2]) + 0.5)))
 	end
 	local inside = g.inside == i
 	if i ~= g.target or inside ~= g.wasInside then
@@ -2867,7 +3060,7 @@ function GD.plate(unit)
 	local reach = (tonumber(R.CVar("nameplateMaxDistance") or "") or 45) + T.PLATE
 	if pmap == g.map and px then
 		for i, p in ipairs(g.places) do
-			if math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - (p.kind == "area" and p.r or 0) <= reach then g.reached[i] = true end
+			if apart(p, px, py) <= reach then g.reached[i] = true end
 		end
 	else
 		g.reached[g.target or 1] = true
@@ -3086,9 +3279,20 @@ local function build(p)
 	UI.fog = CreateFrame("Frame", nil, UI.canvas)
 	UI.fog:SetAllPoints()
 	UI.fog:SetFrameLevel(artFrame:GetFrameLevel() + 1)
+	UI.shapes = CreateFrame("Frame", nil, UI.canvas)
+	UI.shapes:SetPoint("TOPLEFT")
+	UI.shapes:SetSize(1, 1)
+	UI.shapes:SetFrameLevel(artFrame:GetFrameLevel() + 2)
 	UI.marks = CreateFrame("Frame", nil, UI.canvas)
 	UI.marks:SetAllPoints()
-	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 2)
+	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 3)
+	-- the heat map's switch for the mouse (R3 on the pad)
+	UI.heatButton = CreateFrame("Button", nil, UI.mini, "UIPanelButtonTemplate")
+	UI.heatButton:SetSize(72, 18)
+	UI.heatButton:SetPoint("TOPRIGHT", -4, -4)
+	UI.heatButton:SetFrameLevel(artFrame:GetFrameLevel() + 6)
+	UI.heatButton:SetScript("OnClick", function() UI.toggleHeat() end)
+	UI.heatButton:Hide()
 	UI.arrow = UI.marks:CreateTexture(nil, "OVERLAY", nil, 7)
 	if R.Atlas("UI-WorldMapArrow") then UI.arrow:SetAtlas("UI-WorldMapArrow") else UI.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	UI.arrow:SetSize(ARROW, ARROW)
@@ -3252,6 +3456,8 @@ WC.Companion.AddTab("Compendium", function(p)
 	p.pad = {
 		move = function(dx, dy) UI.move(dx, dy) end,
 		triangle = function() UI.triangle() end,
+		-- R3: the chosen creature's heat map on or off
+		stick = function() if E.heatKey then UI.toggleHeat() end end,
 		cross = function() UI.cross() end,
 		square = function()
 			local g = nav:Top().place.kind == "map" and UI.mapGround
@@ -3285,6 +3491,7 @@ WC.Companion.AddTab("Compendium", function(p)
 				if UI.mapChosen then out[1] = { "PAD1", nameOf(UI.mapChosen.e) } end
 				out[#out + 1] = { "PAD2", M.name(nav:Under().place) }
 				out[#out + 1] = { "PAD4", "Unwalked" }
+				if E.heatKey then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 				return out
 			end
 			local it = UI.items[UI.stops[UI.sel] or 0]
@@ -3295,6 +3502,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			out[#out + 1] = { "PAD2", under and M.name(under.place) or "Close" }
 			if UI.model and UI.model.chips then out[#out + 1] = { "PADDLEFT", "Kind" } end
 			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
+			if E.heatKey and UI.mini:IsShown() then out[#out + 1] = { "PADRSTICK", UI.heat and "Heat off" or "Heat" } end
 			return out
 		end,
 	}
@@ -3311,6 +3519,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		drawArrow()
 		solved = solve() or solved
 		if C.BookFinding() then solved = resolve() or solved end
+		if heatWork() then UI.layShapes() end
 		FX.work()
 		since = since + elapsed
 		-- what the page waited on has all arrived: drawn in this frame, never at the next tick

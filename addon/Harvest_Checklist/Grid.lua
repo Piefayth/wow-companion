@@ -267,6 +267,462 @@ function G.Region(cons, pace)
 	if r >= tight.hi then return { x = tight.x, y = tight.y, r = tight.hi } end
 	return { x = cx, y = cy, r = r }
 end
+-- A place's true shape: every point its bounds allow, as squares of SHAPE yards on one grid for
+-- the whole map (square i, j spans i * SHAPE to (i + 1) * SHAPE east and j * SHAPE to (j + 1) *
+-- SHAPE south). A circle round the allowed points claimed ground they rule out: one creature's ten
+-- circles about 110 yd across were one thin crescent (the player, 2026-12-04: "I doubt circle is
+-- even the right shape"). A square is in the shape unless some bound rules all of it out, so no
+-- allowed point is ever left outside, and a square in it lies at most its diagonal from one.
+-- { step, rows = { [j] = { c0, c1, c0, c1, ... } } (runs of squares, apart and in order), j0, j1, n
+-- (squares) }; nil when no square is left. A square's side: 4 yd (2 doubled what a list sorted by
+-- distance spends at every row as the player walks, 6-7 ms a redraw on Orgrimmar's journal against
+-- 4.5, book_replay, 2026-12-04; the edge drawn over it is rounded, so the squares never show).
+G.SHAPE = 4
+-- the runs of a row's spans { { a, b }, ... }, joined where they touch, in order
+local function runs(spans)
+	table.sort(spans, function(p, q) return p[1] < q[1] end)
+	local out = {}
+	for _, s in ipairs(spans) do
+		local n = #out
+		if n > 0 and s[1] <= out[n] + 1 then
+			if s[2] > out[n] then out[n] = s[2] end
+		else
+			out[n + 1], out[n + 2] = s[1], s[2]
+		end
+	end
+	return out
+end
+-- the shape of the points cons all allow (each { x, y, lo, hi }, as G.Region's), within the circle
+-- x, y, r that holds them (G.Region's answer); pace as G.Region's
+function G.Shape(cons, x, y, r, pace)
+	local S = G.SHAPE
+	local i0, j0 = math.floor((x - r) / S), math.floor((y - r) / S)
+	local need = math.max(math.floor((x + r) / S) - i0, math.floor((y + r) / S) - j0) + 1
+	local size = 1
+	while size < need do size = size * 2 end
+	local spans, n = {}, 0
+	local function add(j, a, b)
+		local row = spans[j]
+		if not row then
+			row = {}
+			spans[j] = row
+		end
+		row[#row + 1] = { a, b }
+	end
+	local function go(ci, cj, cs, part)
+		if pace then
+			n = n + #part
+			if n >= PACE then
+				n = 0
+				pace()
+			end
+		end
+		local t, inner = test(part, ci * S, cj * S, cs * S)
+		if t == "out" then return end
+		if t == "whole" or cs == 1 then
+			for j = cj, cj + cs - 1 do add(j, ci, ci + cs - 1) end
+			return
+		end
+		local h = cs / 2
+		go(ci, cj, h, inner)
+		go(ci + h, cj, h, inner)
+		go(ci, cj + h, h, inner)
+		go(ci + h, cj + h, h, inner)
+	end
+	go(i0, j0, size, cons)
+	local rows, lo, hi, count = {}, nil, nil, 0
+	for j, row in pairs(spans) do
+		local r = runs(row)
+		rows[j] = r
+		for k = 1, #r, 2 do count = count + r[k + 1] - r[k] + 1 end
+		if not lo or j < lo then lo = j end
+		if not hi or j > hi then hi = j end
+	end
+	if count == 0 then return nil end
+	return { step = S, rows = rows, j0 = lo, j1 = hi, n = count }
+end
+-- the shape of the box x0, y0 to x1, y1 (yards): its squares, each wholly or partly in it
+function G.BoxShape(x0, y0, x1, y1)
+	local S = G.SHAPE
+	local c0, c1 = math.floor(x0 / S), math.ceil(x1 / S) - 1
+	local j0, j1 = math.floor(y0 / S), math.ceil(y1 / S) - 1
+	local rows = {}
+	for j = j0, j1 do rows[j] = { c0, c1 } end
+	return { step = S, rows = rows, j0 = j0, j1 = j1, n = (c1 - c0 + 1) * (j1 - j0 + 1) }
+end
+-- whether the point x, y (yards) lies in shape s
+function G.InShape(s, x, y)
+	local S = s.step
+	local row = s.rows[math.floor(y / S)]
+	if not row then return false end
+	local i = math.floor(x / S)
+	for k = 1, #row, 2 do
+		if i < row[k] then return false end
+		if i <= row[k + 1] then return true end
+	end
+	return false
+end
+-- the rows of shape s in order, made once and kept with it
+local function order(s)
+	if s.order then return s.order end
+	local o = {}
+	for j in pairs(s.rows) do o[#o + 1] = j end
+	table.sort(o)
+	s.order = o
+	return o
+end
+-- how far the point x, y (yards) is from shape s: its nearest point's distance (0 inside) and that
+-- point. The rows are searched outward from the point's, stopping once no row left could be nearer
+-- (a list sorted by a creature's distance asks this of every row it holds)
+function G.ShapeNear(s, x, y)
+	local S, rows = s.step, s.rows
+	local o = order(s)
+	local n = #o
+	local best, nx, ny = math.huge, nil, nil -- the nearest's distance squared, and where
+	-- the first row at or below the point's
+	local lo, hi = 1, n
+	while lo <= hi do
+		local mid = math.floor((lo + hi) / 2)
+		if (o[mid] + 1) * S <= y then lo = mid + 1 else hi = mid - 1 end
+	end
+	local up, down = lo - 1, lo
+	while true do
+		local gu, gd = math.huge, math.huge
+		if up >= 1 then
+			gu = y - (o[up] + 1) * S
+			if gu < 0 then gu = 0 end
+		end
+		if down <= n then
+			gd = o[down] * S - y
+			if gd < 0 then gd = 0 end
+		end
+		local j, g
+		if gu <= gd then
+			if gu == math.huge then break end
+			j, g, up = o[up], gu, up - 1
+		else
+			j, g, down = o[down], gd, down + 1
+		end
+		if g * g >= best then break end
+		local cy = y
+		if cy < j * S then cy = j * S elseif cy > (j + 1) * S then cy = (j + 1) * S end
+		local dy2 = (cy - y) * (cy - y)
+		local r = rows[j]
+		for k = 1, #r, 2 do
+			local a, b = r[k] * S, (r[k + 1] + 1) * S
+			local cx = x
+			if cx < a then cx = a elseif cx > b then cx = b end
+			local d = (cx - x) * (cx - x) + dy2
+			if d < best then best, nx, ny = d, cx, cy end
+		end
+	end
+	return math.sqrt(best), nx, ny
+end
+-- how far the farthest point of shape s is from the point x, y (yards): the farthest point of a
+-- set of squares is a corner on its convex hull, made once and kept with the shape
+local function cross(ax, ay, bx, by, cx, cy) return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) end
+local function hull(s)
+	if s.hull then return s.hull end
+	local S, pts = s.step, {}
+	for j, r in pairs(s.rows) do
+		local a, b = r[1] * S, (r[#r] + 1) * S
+		for _, p in ipairs({ { a, j * S }, { a, (j + 1) * S }, { b, j * S }, { b, (j + 1) * S } }) do pts[#pts + 1] = p end
+	end
+	table.sort(pts, function(p, q) return p[1] < q[1] or (p[1] == q[1] and p[2] < q[2]) end)
+	local h = {}
+	for pass = 1, 2 do
+		local start = #h
+		for i = (pass == 1 and 1 or #pts), (pass == 1 and #pts or 1), (pass == 1 and 1 or -1) do
+			local p = pts[i]
+			while #h >= start + 2 and cross(h[#h - 1][1], h[#h - 1][2], h[#h][1], h[#h][2], p[1], p[2]) <= 0 do h[#h] = nil end
+			h[#h + 1] = p
+		end
+		h[#h] = nil
+	end
+	s.hull = h
+	return h
+end
+function G.ShapeFar(s, x, y)
+	local far = 0
+	for _, p in ipairs(hull(s)) do
+		local d = (p[1] - x) * (p[1] - x) + (p[2] - y) * (p[2] - y)
+		if d > far then far = d end
+	end
+	return math.sqrt(far)
+end
+-- the yards box { x0, y0, x1, y1 } round shape s
+function G.ShapeBox(s)
+	if s.box then return s.box end
+	local S, x0, x1 = s.step, nil, nil
+	for _, row in pairs(s.rows) do
+		if not x0 or row[1] < x0 then x0 = row[1] end
+		if not x1 or row[#row] > x1 then x1 = row[#row] end
+	end
+	s.box = { x0 * S, s.j0 * S, (x1 + 1) * S, (s.j1 + 1) * S }
+	return s.box
+end
+-- whether every square of shape a is one of shape b's
+function G.ShapeWithin(a, b)
+	for j, row in pairs(a.rows) do
+		local other = b.rows[j]
+		if not other then return false end
+		local k = 1
+		for q = 1, #row, 2 do
+			while k <= #other and other[k + 1] < row[q] do k = k + 2 end
+			if k > #other or other[k] > row[q] or other[k + 1] < row[q + 1] then return false end
+		end
+	end
+	return true
+end
+-- How many of the shapes hold each square (a heat map): { step, rows = { [j] = { c0, c1, n, ... } }
+-- (runs of one count, apart and in order), top (the most) }; nil with none
+function G.Heat(shapes)
+	local events, S = {}, nil
+	for _, s in ipairs(shapes) do
+		S = S or s.step
+		for j, row in pairs(s.rows) do
+			local e = events[j]
+			if not e then
+				e = {}
+				events[j] = e
+			end
+			for k = 1, #row, 2 do
+				e[#e + 1] = { row[k], 1 }
+				e[#e + 1] = { row[k + 1] + 1, -1 }
+			end
+		end
+	end
+	if not S then return nil end
+	local rows, top = {}, 0
+	for j, e in pairs(events) do
+		table.sort(e, function(p, q) return p[1] < q[1] end)
+		local out, count, k = {}, 0, 1
+		while k <= #e do
+			local at = e[k][1]
+			while k <= #e and e[k][1] == at do
+				count = count + e[k][2]
+				k = k + 1
+			end
+			local nextAt = e[k] and e[k][1]
+			if count > 0 and nextAt then
+				local n = #out
+				if n > 0 and out[n] == count and out[n - 1] == at - 1 then
+					out[n - 1] = nextAt - 1
+				else
+					out[n + 1], out[n + 2], out[n + 3] = at, nextAt - 1, count
+				end
+				if count > top then top = count end
+			end
+		end
+		rows[j] = out
+	end
+	return { step = S, rows = rows, top = top }
+end
+-- The squares any of the shapes holds, as one shape (nil with none): a roaming creature's hundreds
+-- of patches drawn, measured and walked as the one place they make
+function G.Union(shapes)
+	local heat = G.Heat(shapes)
+	if not heat then return nil end
+	local rows, lo, hi, count = {}, nil, nil, 0
+	for j, row in pairs(heat.rows) do
+		local out = {}
+		for q = 1, #row, 3 do
+			local n = #out
+			if n > 0 and row[q] <= out[n] + 1 then
+				out[n] = math.max(out[n], row[q + 1])
+			else
+				out[n + 1], out[n + 2] = row[q], row[q + 1]
+			end
+		end
+		if #out > 0 then
+			rows[j] = out
+			for k = 1, #out, 2 do count = count + out[k + 1] - out[k] + 1 end
+			if not lo or j < lo then lo = j end
+			if not hi or j > hi then hi = j end
+		end
+	end
+	if count == 0 then return nil end
+	return { step = heat.step, rows = rows, j0 = lo, j1 = hi, n = count }
+end
+-- The runs of shape s drawn in bands of k rows (rows thinner than a pixel are joined): band b
+-- holds the squares of any of rows b * k to b * k + k - 1, { [b] = { c0, c1, ... } }
+function G.ShapeBands(s, k)
+	if k <= 1 then return s.rows end
+	local spans = {}
+	for j, row in pairs(s.rows) do
+		local b = math.floor(j / k)
+		local list = spans[b] or {}
+		spans[b] = list
+		for q = 1, #row, 2 do list[#list + 1] = { row[q], row[q + 1] } end
+	end
+	local out = {}
+	for b, list in pairs(spans) do out[b] = runs(list) end
+	return out
+end
+-- The edge of shape s as closed lines { { x1, y1, x2, y2, ... }, ... } (yards): marching squares
+-- over the squares' middles (a corner cut on the diagonal, not a staircase), thinned to the points
+-- that bend it by more than SIMPLE of a square (Douglas-Peucker: a long curved edge of a thousand
+-- steps is a few dozen lines), then rounded once (Chaikin's corner cutting). Only squares beside a
+-- run's end can hold an edge, so the cost is the edge's length, not the shape's area.
+local SIMPLE = 0.75
+-- the points of pts (flat x, y) from i to j kept by Douglas-Peucker within tol, into keep
+local function thin(pts, i, j, tol, keep)
+	local ax, ay, bx, by = pts[2 * i - 1], pts[2 * i], pts[2 * j - 1], pts[2 * j]
+	local dx, dy = bx - ax, by - ay
+	local len = math.sqrt(dx * dx + dy * dy)
+	local far, at = 0, nil
+	for k = i + 1, j - 1 do
+		local px, py = pts[2 * k - 1], pts[2 * k]
+		local d = len > 0 and math.abs(dy * px - dx * py + bx * ay - by * ax) / len or math.sqrt((px - ax) ^ 2 + (py - ay) ^ 2)
+		if d > far then far, at = d, k end
+	end
+	if at and far > tol then
+		thin(pts, i, at, tol, keep)
+		keep[at] = true
+		thin(pts, at, j, tol, keep)
+	end
+end
+local CASES = { -- corners TL 8, TR 4, BR 2, BL 1; edges T, R, B, L
+	[1] = { "L", "B" }, [2] = { "B", "R" }, [3] = { "L", "R" }, [4] = { "T", "R" },
+	[5] = { "T", "R", "L", "B" }, [6] = { "T", "B" }, [7] = { "T", "L" }, [8] = { "L", "T" },
+	[9] = { "T", "B" }, [10] = { "L", "T", "B", "R" }, [11] = { "T", "R" }, [12] = { "L", "R" },
+	[13] = { "B", "R" }, [14] = { "L", "B" },
+}
+-- each edge's middle, in half squares from the square i, j's top left middle
+local EDGE = { T = { 2, 1 }, R = { 3, 2 }, B = { 2, 3 }, L = { 1, 2 } }
+local function inRow(row, i)
+	if not row then return false end
+	for k = 1, #row, 2 do
+		if i < row[k] then return false end
+		if i <= row[k + 1] then return true end
+	end
+	return false
+end
+-- a point's key: its half squares, both whole numbers well inside KEY of each other
+local KEY = 2 ^ 21
+function G.Outline(s, pace)
+	if s.outline then return s.outline end
+	local S = s.step
+	local segs, at = {}, {}
+	local function point(i, j, e)
+		local d = EDGE[e]
+		return 2 * i + d[1], 2 * j + d[2]
+	end
+	local function hold(k, n)
+		local l = at[k]
+		if not l then
+			at[k] = n
+		elseif type(l) == "number" then
+			at[k] = { l, n }
+		else
+			l[#l + 1] = n
+		end
+	end
+	local function link(ax, ay, bx, by)
+		local n = #segs + 1
+		segs[n] = { ax, ay, bx, by }
+		hold(ax * KEY + ay, n)
+		hold(bx * KEY + by, n)
+	end
+	for j = s.j0 - 1, s.j1 do
+		if pace and (j - s.j0) % 16 == 0 then pace() end
+		local top, bottom = s.rows[j], s.rows[j + 1]
+		-- the squares an edge can cross: beside a run's end (an edge across), and over a stretch
+		-- where one row is in and the other out (an edge along)
+		local cols, ev = {}, {}
+		for _, row in ipairs({ top or {}, bottom or {} }) do
+			for k = 1, #row, 2 do
+				cols[row[k] - 1], cols[row[k + 1]] = true, true
+				ev[#ev + 1], ev[#ev + 2] = row[k], row[k + 1] + 1
+			end
+		end
+		table.sort(ev)
+		-- the columns covered by exactly one of the two rows
+		local k = 1
+		while k <= #ev do
+			local x = ev[k]
+			while k <= #ev and ev[k] == x do k = k + 1 end
+			-- from x to the next end, the columns are covered alike: by how many rows, read at x
+			local depth = (inRow(top, x) and 1 or 0) + (inRow(bottom, x) and 1 or 0)
+			if depth == 1 then
+				for i = x - 1, (ev[k] or x + 1) - 1 do cols[i] = true end
+			end
+		end
+		for i in pairs(cols) do
+			local c = (inRow(top, i) and 8 or 0) + (inRow(top, i + 1) and 4 or 0)
+				+ (inRow(bottom, i + 1) and 2 or 0) + (inRow(bottom, i) and 1 or 0)
+			local e = CASES[c]
+			if e then
+				for q = 1, #e, 2 do
+					local ax, ay = point(i, j, e[q])
+					local bx, by = point(i, j, e[q + 1])
+					link(ax, ay, bx, by)
+				end
+			end
+		end
+	end
+	-- chain the segments into closed lines
+	local used, lines = {}, {}
+	for first = 1, #segs do
+		if not used[first] then
+			used[first] = true
+			local sg = segs[first]
+			local pts = { sg[1], sg[2], sg[3], sg[4] }
+			local cx, cy = sg[3], sg[4]
+			while true do
+				local nextSeg
+				local l = at[cx * KEY + cy]
+				if type(l) == "number" then
+					if not used[l] then nextSeg = l end
+				elseif l then
+					for _, n in ipairs(l) do
+						if not used[n] then nextSeg = n break end
+					end
+				end
+				if not nextSeg then break end
+				used[nextSeg] = true
+				local q = segs[nextSeg]
+				if q[1] == cx and q[2] == cy then cx, cy = q[3], q[4] else cx, cy = q[1], q[2] end
+				pts[#pts + 1], pts[#pts + 2] = cx, cy
+			end
+			-- the loop closes on its first point: it is split there and at the point farthest from
+			-- it, each half thinned
+			local m = #pts / 2
+			if m > 1 and pts[2 * m - 1] == pts[1] and pts[2 * m] == pts[2] then
+				pts[2 * m - 1], pts[2 * m] = nil, nil
+				m = m - 1
+			end
+			local half, far = 1, -1
+			for p = 2, m do
+				local d = (pts[2 * p - 1] - pts[1]) ^ 2 + (pts[2 * p] - pts[2]) ^ 2
+				if d > far then far, half = d, p end
+			end
+			local keep = { [1] = true, [half] = true }
+			pts[2 * m + 1], pts[2 * m + 2] = pts[1], pts[2]
+			thin(pts, 1, half, SIMPLE * 2, keep)
+			thin(pts, half, m + 1, SIMPLE * 2, keep)
+			local kept = {}
+			for p = 1, m do
+				if keep[p] then kept[#kept + 1], kept[#kept + 2] = pts[2 * p - 1] * S / 2, pts[2 * p] * S / 2 end
+			end
+			if #kept < 6 then
+				kept = {}
+				for p = 1, 2 * m do kept[p] = pts[p] * S / 2 end
+			end
+			-- rounded once: each corner cut at a quarter of each side
+			local round, k = {}, #kept / 2
+			for p = 1, k do
+				local ax, ay = kept[2 * p - 1], kept[2 * p]
+				local bx, by = kept[2 * (p % k) + 1], kept[2 * (p % k) + 2]
+				round[#round + 1], round[#round + 2] = 0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by
+				round[#round + 1], round[#round + 2] = 0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by
+			end
+			lines[#lines + 1] = round
+		end
+	end
+	s.outline = lines
+	return lines
+end
 -- fn(cell) for each cell of map m the circle of r yards round x, y (yards) overlaps
 function G.Under(m, x, y, r, fn)
 	local s = G.CELL

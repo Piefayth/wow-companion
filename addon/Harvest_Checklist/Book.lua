@@ -405,48 +405,71 @@ function B.Standing(e)
 	return "friendly"
 end
 
--- A place's areas that say something of their own: an area that holds one of its spots adds
--- nothing to where the thing stands (the same NPC bounded more loosely); one apart from every spot
--- is another place of it (the critique's sixth round: a mob's area 240 yd off while its nearest
--- pin was 1,328). The areas of a place with no spot are all its own.
+-- A place's areas that say something of their own: an area whose shape reaches one of its spots
+-- adds nothing to where the thing stands (it may be the one at that spot, bounded more loosely);
+-- one clear of every spot says where else it may stand (a vendor's crescent beside its window's
+-- spot, which the circle round it hid: its pin and that ground both, the player, 2026-12-04; a mob's
+-- area 240 yd off while its nearest pin was 1,328, the critique's sixth round). The areas of a
+-- place with no spot are all its own. An area's shape is T.Shape's (Places.lua): every point its
+-- bounds allow.
 function B.Apart(placed)
 	local spots, areas = placed and placed.spots or {}, placed and placed.areas or {}
 	if #spots == 0 then return areas end
+	-- a place is never changed once made (solved again, it is a new one): its answer kept with it
+	if placed.areasApart then return placed.areasApart end
+	local G = HarvestChecklist.Grid
 	local out = {}
 	for _, a in ipairs(areas) do
-		local holds = false
+		local reaches = false
 		for _, s in ipairs(spots) do
-			if (s.x - a.x) ^ 2 + (s.y - a.y) ^ 2 <= (a.r + (s.r or 0)) ^ 2 then holds = true break end
+			if G.ShapeNear(a.shape, s.x, s.y) <= (s.r or 0) then reaches = true break end
 		end
-		if not holds then out[#out + 1] = a end
+		if not reaches then out[#out + 1] = a end
 	end
+	placed.areasApart = out
 	return out
 end
 
 -- What a thing's place on a map is, for its words: the nearest of its places speaks, in the words
 -- of its kind: "spot" (where it stands; near: yards to the spot's edge), "roams" (it moves; near: to
--- the nearest patch's edge) or "area" (somewhere in a circle apart from its spots, B.Apart; near and
--- far: that circle's edges); nil with no place there. The yards are from x, y; without the
+-- the nearest patch's shape) or "area" (somewhere in a shape apart from its spots, B.Apart; near and
+-- far: that shape's nearest and farthest points, 0 near inside it); nil with no place there. The yards are from x, y; without the
 -- player's place (x nil) a spot speaks before a patch, a patch before an area. The list is ordered
 -- by this near (B.Distance), the number its rows say: one distance for both.
 local RANK = { spot = 1, roams = 2, area = 3 }
 function B.Place(placed, x, y)
 	if not placed then return nil end
-	local kind, near, far
+	-- asked of every row as a list is drawn and sorted: the last answer kept with the place, for the
+	-- one point it was asked from
+	local last = placed.placeAt
+	if last and last.x == x and last.y == y then
+		if last.kind == "area" then return last.kind, last.near, last.far end
+		return last.kind, last.near
+	end
+	local kind, near, far, best
+	local G = HarvestChecklist.Grid
 	local function take(list, k)
 		for _, p in ipairs(list or {}) do
 			if x then
-				local d = math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2)
-				local a = math.max(0, d - (p.r or 0))
-				if not near or a < near or (a == near and RANK[k] < RANK[kind]) then kind, near, far = k, a, d + (p.r or 0) end
+				-- a spot by its circle (a pin's place and how exactly it is known); an area or a
+				-- patch by its true shape (its farthest point asked only of the one that speaks)
+				local a
+				if k == "spot" then
+					a = math.max(0, math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2) - (p.r or 0))
+				else
+					a = G.ShapeNear(p.shape, x, y)
+				end
+				if not near or a < near or (a == near and RANK[k] < RANK[kind]) then kind, near, best = k, a, p end
 			elseif not kind or RANK[k] < RANK[kind] then
 				kind = k
 			end
 		end
 	end
 	take(placed.spots, "spot")
-	take(placed.patches, "roams")
+	take(placed.roams and { { shape = placed.roams } }, "roams") -- where it roams, its patches' union
 	take(B.Apart(placed), "area")
+	if kind == "area" and x then far = G.ShapeFar(best.shape, x, y) end
+	placed.placeAt = { x = x, y = y, kind = kind, near = near, far = far }
 	if kind == "area" then return kind, near, far end
 	return kind, near
 end
