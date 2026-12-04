@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Compendium: Efficient Games' data
+## Notes: What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.
+## Group: WowCompanion
+## Author: data: Efficient Games (CC BY 4.0); packed by WoW Companion
+
+Data.lua
+Data_npc1.lua
+Data_object1.lua
+Data_quest1.lua
+Data_vendor1.lua
+Data_trainer1.lua
+Data_loot1.lua
+Data_flight1.lua

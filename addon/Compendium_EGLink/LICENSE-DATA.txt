@@ -1,0 +1,20 @@
+Compendium: Efficient Games' data
+=================================
+
+Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+
+Source: EG Link output for World of Warcraft: Forever
+  https://github.com/JIVESCORP/eg-link-output-wowf
+  at commit a7aa4e03b3c371c0f7f3f099531f38fe0ce2f417, product "wowf", every build listed in
+  Data.lua's `builds`.
+
+Changes made: the data was reduced and reshaped for the Compendium by tools/data/eglink_pack.py
+in the WoW Companion repository: the datasets vendors, trainers, npcs, creatures, loot, flights,
+quest_scan, creature_details.enUS, object_details.enUS and quests.enUS of every build were
+combined (facts take the newest build's value, counts add up across builds, positions and sets
+are unions, as EG Link's own DATASETS.md combines contributions), quest and gossip text left out,
+positions kept to a thousandth of the map, and each record written as one line of fields.
+
+Names and other words of the game in this data are Blizzard Entertainment's (World of Warcraft
+(c) Blizzard Entertainment), not licensed by Efficient Games or by us.

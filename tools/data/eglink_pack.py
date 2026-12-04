@@ -1,0 +1,348 @@
+"""EG Link's Forever data reduced into the Compendium's data addon, addon/Compendium_EGLink.
+
+    python -I tools/data/eglink_pack.py          fetch (cached), reduce, write the addon's data files
+    python -I tools/data/eglink_pack.py stats    what the reduction holds, written nowhere
+
+Every build of the live product is read, oldest first (eglink.py, pinned commit), and combined as
+EG Link itself combines contributions (its DATASETS.md): facts take the newest build's value, counts
+add up across builds, sets and positions are unions. A record keeps the newest build it came from
+(an index into the addon's builds list) and how many players' files it came from in that build
+(`sources`; across builds the same player may count again, so it is a floor of "at least").
+
+Reduced to what the Compendium reads, never Blizzard's text (quest text, gossip): ids, names, levels,
+places (where the contributing player stood: at an NPC when its window opened, at a corpse when it
+was looted), services, quests given and taken, wares and prices, lessons, loot counts, flight nodes.
+
+The addon's files are Lua: each record one string of tab-separated fields (lists ';', parts ','),
+so a file holds two constants a record and stays far under Lua 5.1's limit of one chunk, and the
+game parses a record only when the Compendium first asks for it (Claims.lua in Harvest_Checklist).
+Licence: CC BY 4.0, credited in the addon's LICENSE-DATA.txt and its Credits page.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import eglink  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OUT = os.path.join(ROOT, "addon", "Compendium_EGLink")
+PER_FILE = 12000  # records a data file: two constants each, far under Lua 5.1's 262,143
+
+# EG Link's interaction names as Harvest names the same windows (Units.lua: Enum.PlayerInteractionType,
+# its first letter small; Harvest's own dialog names for the four it records itself)
+WINDOWS = {"Merchant": "merchant", "Trainer": "trainer", "QuestGiver": "quest", "Gossip": "gossip",
+           "TaxiNode": "taxiNode", "Binder": "binder", "Banker": "banker", "Auctioneer": "auctioneer",
+           "StableMaster": "stableMaster", "MailInfo": "mailInfo", "GuildBanker": "guildBanker",
+           "SpiritHealer": "spiritHealer", "BattleMaster": "battleMaster", "Registrar": "registrar",
+           "PetitionVendor": "petitionVendor", "TabardVendor": "tabardVendor", "Barber": "barber",
+           "Transmogrifier": "transmogrifier", "ItemText": "text"}
+
+
+def bkey(b):
+    return tuple(int(p) for p in b.split("."))
+
+
+def clean(s):
+    """A name or title as a field: no separators, no WoW escape bar."""
+    return (s or "").replace("\t", " ").replace(";", ",").replace("|", "/").replace("\n", " ")
+
+
+def pts_add(into, positions):
+    for p in positions or []:
+        m, x, y = p.get("uiMap"), p.get("mapX"), p.get("mapY")
+        if m and x is not None and y is not None:
+            into.add((int(m), int(round(x * 1000)), int(round(y * 1000))))
+
+
+def pts_str(s):
+    return ";".join("%d,%d,%d" % t for t in sorted(s))
+
+
+class Pack:
+    def __init__(self):
+        self.builds = []
+        self.npc = {}
+        self.obj = {}
+        self.quest = {}
+        self.loot = {}
+        self.vendor = {}
+        self.trainer = {}
+        self.flight = {}
+
+    def build_index(self, b):
+        if b not in self.builds:
+            self.builds.append(b)
+        return self.builds.index(b) + 1
+
+    def n(self, i):
+        return self.npc.setdefault(int(i), {"pts": set(), "died": set(), "offers": set(), "takes": set(),
+                                             "windows": set(), "levels": set(), "react": {}})
+
+    def o(self, i):
+        return self.obj.setdefault(int(i), {"pts": set(), "near": set(), "offers": set(), "takes": set(),
+                                             "windows": set()})
+
+    def stamp(self, r, bi, src):
+        r["build"] = bi
+        r["sources"] = max(r.get("sources", 0), src or 0)
+
+    def add(self, b):
+        bi = self.build_index(b)
+        d = eglink.dataset(b, "npcs")
+        if d:
+            for i, v in (d.get("npcs") or {}).items():
+                r = self.n(i)
+                if v.get("name"):
+                    r["name"] = v["name"]
+                if v.get("side"):
+                    r["side"] = v["side"]
+                r["levels"].update(v.get("levels") or [])
+                r["windows"].update(WINDOWS.get(w, w[:1].lower() + w[1:]) for w in v.get("interactions") or [])
+                r["offers"].update(int(q) for q in (v.get("offers") or {}))
+                r["takes"].update(int(q) for q in (v.get("takes") or {}))
+                pts_add(r["pts"], v.get("positions"))
+                self.stamp(r, bi, v.get("sources"))
+            for i, v in (d.get("objects") or {}).items():
+                r = self.o(i)
+                if v.get("name"):
+                    r["name"] = v["name"]
+                r["windows"].update(WINDOWS.get(w, w[:1].lower() + w[1:]) for w in v.get("interactions") or [])
+                r["offers"].update(int(q) for q in (v.get("offers") or {}))
+                r["takes"].update(int(q) for q in (v.get("takes") or {}))
+                pts_add(r["pts"], v.get("positions"))
+                self.stamp(r, bi, v.get("sources"))
+            for i, v in (d.get("approached") or {}).items():
+                r = self.o(i)
+                if v.get("name") and not r.get("name"):
+                    r["name"] = v["name"]
+                pts_add(r["near"], v.get("positions"))
+                self.stamp(r, bi, v.get("sources"))
+        d = eglink.dataset(b, "creatures")
+        if d:
+            for i, v in (d.get("creatures") or {}).items():
+                r = self.n(i)
+                if v.get("name") and not r.get("name"):
+                    r["name"] = v["name"]
+                r["levels"].update(int(l) for l in (v.get("levels") or {}))
+                if v.get("classifications"):
+                    r["class"] = v["classifications"][-1]
+                for f, rs in (v.get("reactions") or {}).items():
+                    if rs:
+                        r["react"][f[:1]] = rs[-1] if isinstance(rs, list) else rs
+                pts_add(r["died"], v.get("positions"))
+                self.stamp(r, bi, v.get("sources"))
+        d = eglink.dataset(b, "creature_details.enUS")
+        if d:
+            for i, v in (d.get("creatures") or {}).items():
+                if int(i) not in self.npc:
+                    continue  # what a creature is, kept only for one seen somewhere
+                r = self.npc[int(i)]
+                if v.get("name"):
+                    r["name"] = v["name"]
+                if v.get("title"):
+                    r["title"] = v["title"]
+                if v.get("classification") is not None:
+                    r["cls"] = v["classification"]
+                if v.get("type") is not None:
+                    r["ctype"] = v["type"]
+        d = eglink.dataset(b, "object_details.enUS")
+        if d:
+            for i, v in (d.get("objects") or {}).items():
+                if int(i) in self.obj:
+                    r = self.obj[int(i)]
+                    if v.get("name"):
+                        r["name"] = v["name"]
+                    if v.get("type") is not None:
+                        r["otype"] = v["type"]
+        d = eglink.dataset(b, "vendors")
+        if d:
+            for i, v in (d.get("vendors") or {}).items():
+                rows = []
+                for e in (v.get("entries") or {}).values():
+                    thing = ("i%d" % e["itemId"]) if "itemId" in e else ("c%d" % e["currencyId"]) if "currencyId" in e \
+                        else ("s%d" % e["spellId"]) if "spellId" in e else None
+                    if not thing:
+                        continue
+                    costs = e.get("costs") or {}
+                    extra = "+".join("%s%dx%d" % ("i" if "itemId" in c else "c", c.get("itemId") or c.get("currencyId"),
+                                                   c.get("amount", 1)) for c in e.get("costItems") or [])
+                    rows.append(",".join([thing, str(e.get("stack", 1)), "1" if e.get("limited") else "",
+                                          str(e.get("stockMax", "")),
+                                          "/".join(str(costs.get(str(s), "")) for s in range(4, 9)), extra]))
+                self.vendor[int(i)] = {"rows": ";".join(sorted(rows)), "build": bi, "sources": v.get("sources", 0)}
+                r = self.n(i)
+                if v.get("name"):
+                    r["name"] = v["name"]
+                if "repairs" in v:
+                    r["repairs"] = 1 if v["repairs"] else 0
+                r["windows"].add("merchant")
+                pts_add(r["pts"], v.get("positions"))
+                self.stamp(r, bi, v.get("sources"))
+        d = eglink.dataset(b, "trainers")
+        if d:
+            for i, v in (d.get("trainers") or {}).items():
+                t = self.trainer.setdefault(int(i), {"rows": {}})
+                for sid, s in (v.get("services") or {}).items():
+                    costs = s.get("costs") or {}
+                    t["rows"][int(sid)] = ",".join([str(sid), str(s.get("level", "")), str(s.get("skill", "")),
+                                                   str(s.get("skillRank", "")),
+                                                   "/".join(str(costs.get(str(st), "")) for st in range(4, 9))])
+                t["build"], t["sources"] = bi, max(t.get("sources", 0), v.get("sources", 0))
+                r = self.n(i)
+                if v.get("name"):
+                    r["name"] = v["name"]
+                if v.get("trainerType") is not None:
+                    r["ttype"] = v["trainerType"]
+                r["windows"].add("trainer")
+                pts_add(r["pts"], v.get("positions"))
+                self.stamp(r, bi, v.get("sources"))
+        d = eglink.dataset(b, "flights")
+        if d:
+            for i, v in (d.get("masters") or {}).items():
+                if v.get("node") is not None:
+                    self.flight[int(i)] = v["node"]
+                    self.n(i)["windows"].add("taxiNode")
+        d = eglink.dataset(b, "loot")
+        if d:
+            for key, v in (d.get("sources") or {}).items():
+                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0})
+                l["windows"] += v.get("windows", 0)
+                for it, iv in (v.get("items") or {}).items():
+                    got = l["items"].setdefault(int(it), [0, 0])
+                    got[0] += iv.get("drops", 0)
+                    got[1] += iv.get("quantity", 0)
+                l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
+            for key, v in (d.get("kills") or {}).items():
+                l = self.loot.setdefault(key, {"windows": 0, "items": {}, "deaths": 0, "empty": 0, "unknown": 0})
+                l["deaths"] += v.get("deaths", 0)
+                l["empty"] += v.get("empty", 0)
+                l["unknown"] += v.get("unknown", 0)
+                l["build"], l["sources"] = bi, max(l.get("sources", 0), v.get("sources", 0))
+        d = eglink.dataset(b, "quest_scan")
+        if d:
+            for i, v in (d.get("described") or {}).items():
+                q = self.quest.setdefault(int(i), {})
+                q["title"] = v.get("title") or q.get("title")
+                f = v.get("factions") or {}
+                q["side"] = "".join(s[:1] for s in ("Alliance", "Horde") if f.get(s))
+                q["build"] = bi
+        d = eglink.dataset(b, "quests.enUS")
+        if d:
+            for i, v in (d.get("quests") or {}).items():
+                q = self.quest.setdefault(int(i), {})
+                for k in ("title", "level", "minLevel", "zoneAreaId", "nextQuestId", "raceMask"):
+                    if v.get(k) is not None:
+                        q[k] = v[k]
+                q["obj"] = ";".join("%s,%s,%s" % (o.get("type", o.get("typeId", "")), o.get("objectId", ""),
+                                                  o.get("amount", "")) for o in v.get("objectives") or [])
+                rw = v.get("rewards") or {}
+                q["money"] = rw.get("money", "")
+                q["xp"] = rw.get("xpDifficulty", "")
+                q["items"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("items") or [])
+                q["choices"] = ";".join("%d,%d" % (it["itemId"], it.get("count", 1)) for it in rw.get("choices") or [])
+                q["build"] = bi
+
+    def records(self):
+        """kind -> [(id, string)]"""
+        out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "flight": []}
+        for i, r in sorted(self.npc.items()):
+            lv = sorted(r["levels"])
+            react = ",".join("%s%s" % (k, v) for k, v in sorted(r["react"].items()))
+            out["npc"].append((i, "\t".join([clean(r.get("name")), clean(r.get("title")), (r.get("side") or "")[:1],
+                                             str(lv[0]) if lv else "", str(lv[-1]) if lv else "",
+                                             str(r.get("cls", r.get("class", ""))), str(r.get("ctype", "")),
+                                             ";".join(sorted(r["windows"])), pts_str(r["pts"]),
+                                             ";".join(map(str, sorted(r["offers"]))), ";".join(map(str, sorted(r["takes"]))),
+                                             str(r.get("repairs", "")), str(r.get("ttype", "")),
+                                             str(r.get("build", "")), str(r.get("sources", "")), pts_str(r["died"]), react])))
+        for i, r in sorted(self.obj.items()):
+            out["object"].append((i, "\t".join([clean(r.get("name")), str(r.get("otype", "")), ";".join(sorted(r["windows"])),
+                                                pts_str(r["pts"]), ";".join(map(str, sorted(r["offers"]))),
+                                                ";".join(map(str, sorted(r["takes"]))), str(r.get("build", "")),
+                                                str(r.get("sources", "")), pts_str(r["near"])])))
+        for i, q in sorted(self.quest.items()):
+            out["quest"].append((i, "\t".join([clean(q.get("title")), str(q.get("level", "")), str(q.get("minLevel", "")),
+                                               str(q.get("zoneAreaId", "")), str(q.get("nextQuestId", "")),
+                                               str(q.get("raceMask", "")), q.get("obj", ""), str(q.get("money", "")),
+                                               str(q.get("xp", "")), q.get("items", ""), q.get("choices", ""),
+                                               q.get("side", ""), str(q.get("build", ""))])))
+        for i, v in sorted(self.vendor.items()):
+            out["vendor"].append((i, "%s\t%s\t%s" % (v["rows"], v["build"], v["sources"])))
+        for i, t in sorted(self.trainer.items()):
+            out["trainer"].append((i, "%s\t%s\t%s" % (";".join(t["rows"][s] for s in sorted(t["rows"])), t["build"], t["sources"])))
+        for key, l in sorted(self.loot.items()):
+            items = ";".join("%d,%d,%d" % (it, d, q) for it, (d, q) in sorted(l["items"].items()))
+            out["loot"].append((key, "%d,%d,%d,%d\t%s\t%s\t%s" % (l["deaths"], l["empty"], l["unknown"], l["windows"],
+                                                                  items, l.get("build", ""), l.get("sources", ""))))
+        for i, node in sorted(self.flight.items()):
+            out["flight"].append((i, str(node)))
+        return out
+
+
+def lua_str(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t").replace("\n", "\\n") + '"'
+
+
+def write(pack):
+    recs = pack.records()
+    os.makedirs(OUT, exist_ok=True)
+    for f in os.listdir(OUT):
+        if f.startswith("Data") and f.endswith(".lua"):
+            os.remove(os.path.join(OUT, f))
+    files, sizes = [], {}
+    for kind, rows in recs.items():
+        for n in range(0, max(1, len(rows)), PER_FILE):
+            part = rows[n:n + PER_FILE]
+            name = "Data_%s%d.lua" % (kind, n // PER_FILE + 1)
+            lines = ["-- generated by tools/data/eglink_pack.py: EG Link's Forever data, CC BY 4.0 (LICENSE-DATA.txt)",
+                     "local d = CompendiumEGLink.%s" % kind]
+            for key, s in part:
+                k = lua_str(key) if isinstance(key, str) else str(key)
+                lines.append("d[%s]=%s" % (k, lua_str(s)))
+            body = "\n".join(lines) + "\n"
+            with open(os.path.join(OUT, name), "w", encoding="utf-8", newline="\n") as f:
+                f.write(body)
+            files.append(name)
+            sizes[kind] = sizes.get(kind, 0) + len(body.encode("utf-8"))
+    builds = ", ".join(lua_str(b) for b in pack.builds)
+    head = "\n".join([
+        "-- generated by tools/data/eglink_pack.py: EG Link's Forever data, CC BY 4.0 (LICENSE-DATA.txt)",
+        "CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, flight = {},",
+        "\tbuilds = { %s }," % builds,
+        "\trepo = %s, commit = %s, product = %s," % (lua_str(eglink.REPO), lua_str(eglink.COMMIT), lua_str(eglink.PRODUCT)),
+        "\tcredit = %s }" % lua_str(eglink.CREDIT), ""])
+    with open(os.path.join(OUT, "Data.lua"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(head)
+    toc = "\n".join([
+        "## Interface: 16001",
+        "## Title: Compendium: Efficient Games' data",
+        "## Notes: What EG Link players recorded on World of Warcraft: Forever (vendors, trainers, quest givers, creatures, loot counts, flight masters), for the Compendium. Data from Efficient Games (https://efficient.games), CC BY 4.0.",
+        "## Group: WowCompanion",
+        "## Author: data: Efficient Games (CC BY 4.0); packed by WoW Companion",
+        "",
+        "Data.lua"] + files) + "\n"
+    with open(os.path.join(OUT, "Compendium_EGLink.toc"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(toc)
+    return recs, sizes
+
+
+def main(argv):
+    pack = Pack()
+    for b in eglink.builds():
+        pack.add(b)
+    if argv[:1] == ["stats"]:
+        recs = pack.records()
+        for k, rows in recs.items():
+            print(k, len(rows), sum(len(s) for _, s in rows))
+        return
+    recs, sizes = write(pack)
+    total = 0
+    for k, rows in recs.items():
+        print("%-8s %6d records %8.0f KB" % (k, len(rows), sizes.get(k, 0) / 1024))
+        total += sizes.get(k, 0)
+    print("total %.0f KB in %s" % (total / 1024, OUT))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
