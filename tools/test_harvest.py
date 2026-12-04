@@ -543,9 +543,10 @@ def fixed():
          "y": 420, "copper": 0, "items": {6291: 1}, "rank": None, "hid": None, "facing": 4.712, "odd": 1, "currencies": {3402: 2}, "taken": 1, "area": [1519, 5148], "age": None},
         {"kind": "encounter", "id": 1084, "difficulty": 1, "size": 5, "won": True, "creatures": [11502, 12118]},
         {"kind": "encounter", "id": 1085, "difficulty": None, "size": None, "won": False, "creatures": []},
-        {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01, "area": [1519, 5148], "art": 1453},
-        {"kind": "at", "map": 1411, "x": 3, "y": 998, "as": "taxi", "z": -40.5, "ze": 0, "area": [], "art": None},
-        {"kind": "at", "map": 1454, "x": None, "y": None, "as": "ghost", "z": None, "ze": None, "area": [], "art": None},
+        {"kind": "at", "map": 1454, "x": 500, "y": 420, "as": None, "z": 17.1, "ze": 0.01, "area": [1519, 5148], "art": 1453, "zby": None},
+        {"kind": "at", "map": 1411, "x": 3, "y": 998, "as": "taxi", "z": -40.5, "ze": 0, "area": [], "art": None, "zby": None},
+        {"kind": "at", "map": 1454, "x": None, "y": None, "as": "ghost", "z": None, "ze": None, "area": [], "art": None, "zby": None},
+        {"kind": "at", "map": 1454, "x": 501, "y": 421, "as": None, "z": 18.3, "ze": None, "area": [1519], "art": 1453, "zby": "ground"},
     ):
         # a list goes to the game's record as its numbers joined (Model.lua's Done, Quests.lua)
         def joined(v, sep=","):

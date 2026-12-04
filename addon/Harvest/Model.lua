@@ -355,7 +355,7 @@ M.FIELDS = {
 	empty = { "window", "map", "x", "y", "rank" },
 	variant = { "window", "source", "item", "suffix", "bonus" },
 	container = { "id", "copper", "items", "mixed", "busy" },
-	at = { "map", "x", "y", "as", "z", "ze", "area", "art" },
+	at = { "map", "x", "y", "as", "z", "ze", "area", "art", "zby" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
 		"pvp", "uclass", "behind", "drunk" },
 	dialog = { "what", "source", "map", "x", "y", "life" },
@@ -453,6 +453,12 @@ M.BEFORE[13].edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "
 for schema = 1, 15 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}
 	M.BEFORE[schema].vendor = M.BEFORE[schema].vendor or { "npc", "map", "x", "y", "hid", "rows", "reaction" }
+end
+-- schema 17 gave the at line zby (where its height came from: Height.lua's ground): every older
+-- schema with no entry of its own had schema 16's
+for schema = 1, 16 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	M.BEFORE[schema].at = M.BEFORE[schema].at or { "map", "x", "y", "as", "z", "ze", "area", "art" }
 end
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },

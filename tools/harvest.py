@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 16
+SCHEMA = 17
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -77,7 +77,7 @@ FIELDS = {
     "empty": ["window", "map", "x", "y", "rank"],
     "variant": ["window", "source", "item", "suffix", "bonus"],
     "container": ["id", "copper", "items", "mixed", "busy"],
-    "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
+    "at": ["map", "x", "y", "as", "z", "ze", "area", "art", "zby"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
              "pvp", "uclass", "behind", "drunk"],
     "dialog": ["what", "source", "map", "x", "y", "life"],
@@ -206,8 +206,12 @@ BEFORE.setdefault(13, {})["edge"] = ["edge", "npc", "life", "near", "dead", "loa
 # schema 16 gave the vendor line repair (CanMerchantRepair): every older schema had schema 15's
 for _schema in range(1, 16):
     BEFORE.setdefault(_schema, {}).setdefault("vendor", ["npc", "map", "x", "y", "hid", "rows", "reaction"])
+# schema 17 gave the at line zby (where its height came from: "ground", the walking map's single
+# surface; none, a fix of the super-track): every older schema had schema 16's
+for _schema in range(1, 17):
+    BEFORE.setdefault(_schema, {}).setdefault("at", ["map", "x", "y", "as", "z", "ze", "area", "art"])
 HEADERS = {"session", "count"}  # key=value lines
-WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
+WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid", "zby"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading"}
 TABLES = {"items", "currencies", "rewards", "choices", "range"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus"}  # numbers joined by "," (a row's by "+"), empty for "-"
