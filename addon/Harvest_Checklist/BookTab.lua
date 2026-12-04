@@ -118,6 +118,7 @@ local kind = 1               -- the view shown (B.KINDS')
 -- count kept beside them leaked when a place was solved outside the queue: five views said
 -- "finding" for the rest of the session, the critique's fourth round).
 local BUDGET = 4 -- milliseconds a frame
+local MOVED = 10             -- yards the player walks before the distances are drawn again (and the order retaken)
 local places, stale, placeKeys = {}, {}, {} -- npc:map -> T.Places' answer (false: none); -> true: stale; npc -> { key, ... }
 -- The queue: two counters, head and tail (never a length asked of a table with holes: Lua 5.1's
 -- # of one emptied from its head can be 0, which dropped what was left, the critique's third
@@ -130,6 +131,14 @@ local function enqueue(e, map, key)
 	queue[qTail] = { e = e, map = map, key = key }
 end
 
+-- A record redraws the list only when what a row of it would say changed (the critique's fifth
+-- round: 9,980 of 10,434 unit records of a listed creature changed nothing its row says, and each
+-- drew the whole list): rowSaid holds each entry's rows' words as last drawn, and a record of an
+-- entry is asked for its rows' words again (rowSaying, below the row rules); a place of it shown
+-- goes stale and is solved again at the next tick, and draws only when it came out different.
+local rowSaid = {}           -- entry key -> its rows' words as last drawn
+local rowSaying              -- fn(e): its rows' words now (set below the row rules)
+local restale = {}           -- npc:map key -> { e, map, key }: a stale place a row shown asks for
 C.OnRecord(function(rec, time, character)
 	local side, id = B.Add(book, rec, time, character)
 	if not side then return end
@@ -137,10 +146,12 @@ C.OnRecord(function(rec, time, character)
 	local key = side .. ":" .. id
 	changed[key] = true
 	local e = side == "npc" and book.npcs[id] or book.objects[id]
-	if e and B.KINDS[kind].of(e) then listDirty = true end
+	if e and B.KINDS[kind].of(e) and (rowSaid[key] == nil or rowSaid[key] ~= rowSaying(e)) then listDirty = true end
 	if side == "npc" then
-		-- solved again when a row of the view shown asks for it (placeOf), at most once a draw
-		for _, pk in ipairs(placeKeys[id] or {}) do stale[pk] = true end
+		for _, pk in ipairs(placeKeys[id] or {}) do
+			stale[pk] = true
+			if rowSaid[key] then restale[pk] = { e = e, map = tonumber(pk:match(":(%-?%d+)$")), key = pk } end
+		end
 	end
 	if REACHED[rec.kind] and WC.Aim.Holds("compendium", key) then WC.Aim.Release("compendium") end
 end)
@@ -158,16 +169,36 @@ local sliceStart, sliceFrame, frameNo = 0, -1, 0
 local function pace()
 	if debugprofilestop() - sliceStart >= BUDGET then coroutine.yield() end
 end
+-- two of T.Places' answers the same: the same spots, areas and patches, in order
+local function circles(a, b)
+	if (a == nil) ~= (b == nil) then return false end
+	if not a then return true end
+	if #a ~= #b then return false end
+	for i, p in ipairs(a) do
+		local o = b[i]
+		if p.x ~= o.x or p.y ~= o.y or p.r ~= o.r then return false end
+	end
+	return true
+end
+local function same(a, b)
+	if not a or not b then return a == b end
+	return circles(a.spots, b.spots) and circles(a.areas, b.areas) and circles(a.patches, b.patches) and a.moved == b.moved
+end
+-- a place solved: true when it is new or came out different (a row's words may change with it)
 local function store(q, p)
 	if #p.spots == 0 and #p.areas == 0 and not p.patches then p = false end
-	if places[q.key] == nil then
+	C.BookSolves = C.BookSolves + 1
+	local was = places[q.key]
+	if was == nil then
 		local ks = placeKeys[q.e.npc] or {}
 		placeKeys[q.e.npc] = ks
 		ks[#ks + 1] = q.key
+	elseif same(was, p) then
+		return false
 	end
 	places[q.key] = p
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
-	C.BookSolves = C.BookSolves + 1
+	return true
 end
 -- jobs from nextItem() (nil: none left) until the slice is spent; true when one finished
 local function work(nextItem)
@@ -191,16 +222,14 @@ local function work(nextItem)
 				job = nil
 				geterrorhandler()(p)
 			elseif coroutine.status(job.co) == "dead" then
-				store(job.q, p)
+				any = store(job.q, p) or any
 				job = nil
-				any = true
 			end
 		end
 	end
 	return any
 end
--- the stale places rows of the view shown asked for, the old place answering meanwhile
-local restale = {} -- key -> { e, map, key }
+-- the stale places rows of the view shown asked for (restale, above), the old place answering meanwhile
 -- an object's spots on a map, made again only when its points there grew
 local objectSpots = {} -- object:map -> { n, place }
 local function placeOf(e, map)
@@ -225,6 +254,7 @@ local function placeOf(e, map)
 		return nil, true
 	elseif stale[key] then
 		restale[key] = { e = e, map = map, key = key }
+		return p or nil, false, true
 	end
 	return p or nil
 end
@@ -260,6 +290,10 @@ function C.BookFinding()
 	if job and places[job.q.key] == nil then return true end
 	for i = qHead, qTail do
 		if places[queue[i].key] == nil then return true end
+	end
+	-- a place a row shown asked for again, its record newer than its answer
+	for key in pairs(restale) do
+		if stale[key] then return true end
 	end
 	return false
 end
@@ -493,15 +527,15 @@ end
 -- creature's section), mark, placed, pending, dist }, a heading { key, zone (its map) or section (a group's key),
 -- name, line, n }. A service is a row per service a thing gave.
 local function rowsOf(k, e, map, here, px, py)
-	local placed, pending
-	if here then placed, pending = placeOf(e, map) end
+	local placed, pending, old
+	if here then placed, pending, old = placeOf(e, map) end
 	local where = here and (pending and "" or whereWords(placed, px, py)) or nil
 	local mark = #B.Gaps(e) > 0
 	if k.key == "service" then
 		local out = {}
 		for _, what in ipairs(B.Services(e)) do
 			out[#out + 1] = { key = keyOf(e) .. ":" .. what, e = e, what = what, name = SERVICE[what] or what, map = map, mark = mark,
-				line = join({ e.npc and nameOf(e) or nil, where }), placed = placed, pending = pending }
+				line = join({ e.npc and nameOf(e) or nil, where }), placed = placed, pending = pending, old = old }
 		end
 		return out
 	end
@@ -516,7 +550,7 @@ local function rowsOf(k, e, map, here, px, py)
 	end
 	local line = join({ where, said })
 	return { { key = keyOf(e), e = e, name = nameOf(e), map = map, mark = mark, line = line, placed = placed,
-		pending = pending, offered = q and q.offered > 0, ready = q and q.ready > 0 } }
+		pending = pending, old = old, offered = q and q.offered > 0, ready = q and q.ready > 0 } }
 end
 
 local opened = {}            -- uiMapID -> true: another zone's heading opened
@@ -552,19 +586,42 @@ end
 
 -- The list: returns rows, the player's map, whether its places are being found (no order yet),
 -- and whether an order was taken anew for a fresh look (the cursor then goes to the nearest)
+local drawnMap, drawnX, drawnY, drawnW, drawnH -- what the list was drawn at: the player's map and place, the details' size
+-- what an entry's rows say, as one text (rowSaid's): its section, the zone it falls under, and
+-- each row's name, line and marks; rs nil for an entry under a closed zone's heading
+local function sig(e, rs)
+	local parts = { B.Standing(e) or "", tostring(lastMap(e)) }
+	for _, r in ipairs(rs or {}) do
+		parts[#parts + 1] = ("%s|%s|%s|%s|%s"):format(r.name or "", r.line or "", tostring(r.mark), tostring(r.offered), tostring(r.ready))
+	end
+	return table.concat(parts, "\n")
+end
+-- an entry's rows' words in the view shown, at the map and place the list was last drawn at, as
+-- entries() makes them
+rowSaying = function(e)
+	local k, map = B.KINDS[kind], drawnMap
+	if map and e.maps[map] then return sig(e, rowsOf(k, e, map, true, drawnX, drawnY)) end
+	local at = lastMap(e)
+	return sig(e, at and opened[at] and rowsOf(k, e, at, false) or nil)
+end
+
 local function entries()
 	local k = B.KINDS[kind]
 	local map, px, py = player()
 	local here, zones, unplaced = {}, {}, { list = {}, n = 0 }
-	local pending = not C.Ready()
+	local pending, old = not C.Ready(), false
 	for _, e in ipairs(B.List(book, k.key)) do
 		if map and e.maps[map] then
-			for _, r in ipairs(rowsOf(k, e, map, true, px, py)) do
+			local rs = rowsOf(k, e, map, true, px, py)
+			rowSaid[keyOf(e)] = sig(e, rs)
+			for _, r in ipairs(rs) do
 				r.dist = B.Distance(r.placed, px, py)
 				pending = pending or r.pending
+				old = old or r.old
 				here[#here + 1] = r
 			end
 		else
+			rowSaid[keyOf(e)] = sig(e, nil)
 			-- elsewhere: under its zone's heading; with no map on record (an older recorder's list), under
 			-- "Place not recorded", so every entry the journal holds is in its list
 			local at = lastMap(e)
@@ -574,18 +631,25 @@ local function entries()
 			z.n = z.n + (k.key == "service" and #B.Services(e) or 1)
 		end
 	end
-	-- the order: anew for a fresh look or another view or map, once the journal is read and the
-	-- places of the rows here are found (pending: asked of the places, the one truth), and at every
-	-- draw while no thumb is on the list; held otherwise, new things after it by name
+	-- the order, a function of where the player stands: taken anew for a fresh look or another view
+	-- or map, when the player has walked MOVED yards from where it was taken (never while the
+	-- cursor is in the details: the cursor stays on its entry as rows move, drawn below), and at
+	-- every draw while no thumb is on the list; records and places solved again never move rows
+	-- under a thumb (the critique's fifth round: held for a whole look, 43 of 95 rows out of the
+	-- order their words said after a 400 yd walk). Taken once the journal is read and the places of
+	-- the rows here are found and current (pending, old: asked of the places, the one truth)
 	local new = fresh or not order or order.kind ~= kind or order.map ~= map
-	local waiting = new and pending
+	local walked = order and px and order.x and math.sqrt((px - order.x) ^ 2 + (py - order.y) ^ 2) >= MOVED
+	local retake = new or not held() or (walked and not inDetails)
+	local behind = pending or (retake and old)
+	local waiting = new and behind
 	local taken = false
-	if (new or not held()) and not pending then
+	if retake and not behind then
 		table.sort(here, byDistance)
 		local rank = {}
 		for i, r in ipairs(here) do rank[r.key] = i end
 		taken = new and fresh
-		order = { kind = kind, map = map, rank = rank }
+		order = { kind = kind, map = map, rank = rank, x = px, y = py }
 		fresh = false
 	end
 	local out = {}
@@ -625,7 +689,9 @@ local function entries()
 		if opened[z.map] then
 			local rs = {}
 			for _, e in ipairs(z.list) do
-				for _, r in ipairs(rowsOf(k, e, z.map, false)) do rs[#rs + 1] = r end
+				local ers = rowsOf(k, e, z.map, false)
+				rowSaid[keyOf(e)] = sig(e, ers)
+				for _, r in ipairs(ers) do rs[#rs + 1] = r end
 			end
 			table.sort(rs, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.key < b.key end)
 			for _, r in ipairs(rs) do
@@ -658,10 +724,8 @@ local pins, discs = {}, {}
 local arrow
 local chosen, chosenRow      -- the chosen row's key and button
 local shownRows = {}         -- the rows as drawn
-local drawnMap, drawnX, drawnY, drawnW, drawnH -- what the list was drawn at: the player's map and place, the details' size
 local shownOn                -- the map as drawn: { map, m, CW, CH }
 local showZone               -- a zone cross on a "Seen in" row put on the map, until the entry changes
-local MOVED = 10             -- yards the player walks before the distances are drawn again
 local draw, drawChosen
 
 -- The head's map: the zone round the player and the list's things, held still; every row's spot a
@@ -1277,8 +1341,12 @@ local function paintViews()
 	views:Paint(kind, dim)
 end
 
+C.BookDraws = 0 -- the list's draws in all (book_replay counts them while records come)
 draw = function()
 	if not page:IsVisible() then return end
+	C.BookDraws = C.BookDraws + 1
+	-- the stale places rows asked for, before an order is taken of them (one slice a frame, shared
+	-- with the tick's)
 	resolve()
 	paintViews()
 	local map, taken
@@ -1568,6 +1636,9 @@ WC.Companion.AddTab("Compendium", function(p)
 		if since < 0.5 then return end
 		since = 0
 		letGo()
+		-- the stale places rows shown asked for: a slice of solving at each tick, drawn only when one
+		-- came out different
+		solved = resolve() or solved
 		local map, x, y = player()
 		local walked = x and drawnX and math.sqrt((x - drawnX) ^ 2 + (y - drawnY) ^ 2) >= MOVED
 		if listDirty or map ~= drawnMap or walked or solved or waiting or detail:GetWidth() ~= drawnW or detail:GetHeight() ~= drawnH then

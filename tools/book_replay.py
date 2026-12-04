@@ -243,6 +243,55 @@ if biggest then
 	say("  a zone heading of %d things crossed and stepped off at once: settled in %d frames", #biggest.entry.list, s)
 	if s < 0 then wrong("%s: still finding after a zone heading was crossed and stepped off at once", TAG) end
 end
+-- a record that changes nothing a row says draws nothing (the critique's fifth round: 96% of the
+-- list's draws in a town changed nothing): each listed creature here seen again as it was last
+-- read, the player still, two seconds of frames
+while B.KINDS[C.BookView()].key ~= "creature" do page.pad.step(1) end
+frames(2)
+settle()
+frames(40, 1 / 60)
+local again, n0 = 0, C.BookDraws
+for _, f in ipairs(rows()) do
+	local e = f.entry.e
+	if e and e.npc and again < 40 then
+		again = again + 1
+		HARVEST_ON({ kind = "unit", via = "mouse", npc = e.npc, level = e.level and e.level.hi, class = e.class, reaction = e.reaction,
+			them = e.them, attack = e.attack, map = MAP, x = PX * 1000, y = PY * 1000 })
+	end
+end
+frames(120, 1 / 60)
+local drawn = C.BookDraws - n0
+say("  %d listed creatures seen again as they were: %d draws of the list", again, drawn)
+if drawn > 0 then wrong("%s: %d draws of the list for records that change no row", TAG, drawn) end
+-- a walk of 400 yd with the window focused (a thumb on the list, the cursor on a row, not in the
+-- details): the order follows the player (the critique's fifth round: held for the whole look,
+-- 43 of 95 rows out of the order their words said)
+local m0 = C.Map(MAP)
+local sx, sy = PX, PY
+for i = 1, 80 do
+	PX = sx + i * 5 / m0.w
+	frames(4, 1 / 60)
+end
+frames(40, 1 / 60)
+local wx, wy = PX * m0.w, PY * m0.h
+local wrongly, last, unknown = 0, nil, false
+for _, f in ipairs(rows()) do
+	local r = f.entry
+	if r.zone or r.none then break end
+	if r.section then last, unknown = nil, false end
+	if r.e then
+		local _, near = B.Place(r.placed, wx, wy)
+		if near == nil then unknown = true
+		else
+			if unknown or (last and near < last - 1e-6) then wrongly = wrongly + 1 end
+			last = near
+		end
+	end
+end
+say("  after a 400 yd walk with the window focused: %d creature rows out of the order their words say", wrongly)
+if wrongly > 0 then wrong("%s: %d rows out of order after a walk", TAG, wrongly) end
+PX, PY = sx, sy
+frames(40, 1 / 60)
 -- whether a page has a map has one owner (the critique's fifth round): an empty view shows none,
 -- and the smallest window's entry page shows none, a record of the view arriving or not
 local mini
