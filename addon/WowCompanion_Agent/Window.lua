@@ -1,6 +1,19 @@
 -- What this file needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Window.
 
+-- The faded window (WindowKeys.lua fade) is one layer of stone: the stones stacked over the backing (WC.FadeStacked registers them), hidden while faded
+local stacked, flat = {}, false
+function WC.FadeStacked(tex)
+	stacked[#stacked + 1] = tex
+	tex:SetAlpha(flat and 0 or 1)
+	return tex
+end
+function WC.WindowFlat(on)
+	if on == flat then return end
+	flat = on
+	for _, tex in ipairs(stacked) do tex:SetAlpha(on and 0 or 1) end
+end
+
 local effectiveModules = WC.Companion.modules
 local function newTranscript(...) return WC.Transcript.newTranscript(...) end
 
@@ -270,6 +283,7 @@ local function chatInsides(chatWell, messages)
 	-- not reach: the darker slate, as the player's turns are
 	local floor = chatWell:CreateTexture(nil, "BACKGROUND", nil, 1)
 	WC.Style.Stone(floor, "you")
+	WC.FadeStacked(floor)
 	floor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
 	floor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
 	messages.scroll:ClearAllPoints()
@@ -364,6 +378,7 @@ local function buildTabs(frame, messages)
 	askWell:SetHeight(ASK_H)
 	local askFloor = askWell:CreateTexture(nil, "BACKGROUND", nil, 1)
 	WC.Style.Stone(askFloor, "you")
+	WC.FadeStacked(askFloor)
 	askFloor:SetPoint("TOPLEFT", FLOOR, -FLOOR)
 	askFloor:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
 	local box = CreateFrame("EditBox", "WowCompanionAskBox", askWell)
@@ -446,6 +461,7 @@ local function buildTabs(frame, messages)
 	-- well's own backing peeked out around a smaller card).
 	local stone = pageWell:CreateTexture(nil, "BACKGROUND", nil, 1)
 	WC.Style.Stone(stone, "claude")
+	WC.FadeStacked(stone)
 	stone:SetPoint("TOPLEFT", FLOOR, -FLOOR)
 	stone:SetPoint("BOTTOMRIGHT", -FLOOR, FLOOR)
 	-- the same shadow as the chat well's, on every other tab, from the wall's foot

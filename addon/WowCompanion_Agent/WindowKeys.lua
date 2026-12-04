@@ -41,6 +41,7 @@ local glyphs = {}
 local function glyphAlpha() return WC.Mouse() and 0 or bound and 1 or DIM end
 
 local function window() return WC.Companion.window() end
+local fade
 
 -- the conversation dir (1 or -1) on from the one in view, round the ends: the
 -- d-pad's, and Tab's in the request box (Window.lua)
@@ -291,7 +292,40 @@ local function bind(want)
 	end
 end
 
-keys:SetScript("OnUpdate", function(_, dt)
+-- The window sits back, partly see-through, while it does not have the controller's
+-- focus (2026-12-04, the player's ask), and comes up full when focused, typed
+-- into, its menu open, played by mouse and keyboard, or in a fight (where it is the Chat tab alone,
+-- shown and hidden by minus). SetAlpha is not one of the calls a fight refuses.
+local FADED, FADE_SPEED = 0.55, 4
+local function owns(w, f)
+	while f do
+		if f == w then return true end
+		f = f:GetParent()
+	end
+	return false
+end
+function fade(dt)
+	local w = window()
+	if not (w and w:IsShown()) then return end
+	-- not under the mouse: the pointer, hidden on the pad, still sits where it was left,
+	-- often on the window, so IsMouseOver held it full (2026-12-04). With the mouse and
+	-- keyboard it never fades: a mouse user may not want it (the player's word).
+	local full = WC.Mouse() or InCombatLockdown() or WC.IsFocused(w)
+		or owns(w, GetCurrentKeyBoardFocus()) or (WC.ConvMenu and WC.ConvMenu.Open())
+	local want, now = full and 1 or FADED, w:GetAlpha()
+	if now == want then return end
+	local step = FADE_SPEED * dt
+	local alpha = now < want and math.min(want, now + step) or math.max(want, now - step)
+	-- Faded, every stone stacked over the window's own backing (the wells' floors, the
+	-- turns' bands) is lifted, so the window is one layer of stone throughout and evenly
+	-- clear: where two stacked, faded it read near solid (2026-12-04, the player's word;
+	-- a second backing under the thin parts went the other way, and SetIsFrameBuffer,
+	-- the honest way, stripped the whole UI's textures).
+	WC.WindowFlat(alpha < 1)
+	w:SetAlpha(alpha)
+end
+
+keys:SetScript("OnUpdate", WC.Perf.Wrap("Window keys", function(_, dt)
 	if held and othersDown(held) then spoiled = true end
 	local pad = currentPad()
 	if scrolling and pad and pad.scroll then pad.scroll(scrolling * SCROLL_SPEED * dt) end
@@ -302,6 +336,7 @@ keys:SetScript("OnUpdate", function(_, dt)
 			pad.move(moving[1], moving[2])
 		end
 	end
+	fade(dt)
 	if InCombatLockdown() then return end
 	local w = window()
 	local focused = w and WC.IsFocused(w)
@@ -314,7 +349,7 @@ keys:SetScript("OnUpdate", function(_, dt)
 	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.move and "d" or "") .. (pad and pad.square and "q" or "")
 		.. (pad and (pad.menu or pad.triangle) and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. (pad and pad.cross and "x" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or "")
 		.. "|" .. (pad and pad.crossButton and pad.crossButton() or ""))
-end)
+end))
 
 -- In a fight the window is the Chat tab alone: minus shows and hides it
 -- (Link.lua's talk button, through the fightTap frame ref), the other tabs are
@@ -425,13 +460,13 @@ local function bindTab(on)
 		SetOverrideBindingClick(tabKeys, true, "SHIFT-TAB", "WCWindowViewPrev")
 	end
 end
-tabKeys:SetScript("OnUpdate", function(_, elapsed)
+tabKeys:SetScript("OnUpdate", WC.Perf.Wrap("Window tab keys", function(_, elapsed)
 	sinceCheck = sinceCheck + elapsed
 	if sinceCheck < 0.1 then return end
 	sinceCheck = 0
 	local w = window()
 	bindTab(WC.Mouse() and w and w:IsShown() and w:IsMouseOver() and true or false)
-end)
+end))
 tabKeys:RegisterEvent("PLAYER_REGEN_DISABLED")
 tabKeys:SetScript("OnEvent", function()
 	ClearOverrideBindings(tabKeys)

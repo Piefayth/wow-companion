@@ -32,7 +32,7 @@ local function ownBand(band, owner)
 	WC.Style.Stone(band, WC.Style.STONE[owner] and owner or "claude")
 end
 local function turnBand(content, owner)
-	local band = content:CreateTexture(nil, "BACKGROUND", nil, -1)
+	local band = WC.FadeStacked(content:CreateTexture(nil, "BACKGROUND", nil, -1))
 	ownBand(band, owner)
 	return band, WC.ScrollBar.Divider(content)
 end
@@ -56,7 +56,7 @@ local function fontString(t, font)
 	return fs
 end
 local function turnParts(t, owner)
-	local band = take(t.pool.turn, function() return t.content:CreateTexture(nil, "BACKGROUND", nil, -1) end)
+	local band = take(t.pool.turn, function() return WC.FadeStacked(t.content:CreateTexture(nil, "BACKGROUND", nil, -1)) end)
 	ownBand(band, owner)
 	return band, take(t.pool.divider, function() return WC.ScrollBar.Divider(t.content) end)
 end
@@ -463,7 +463,10 @@ function Transcript:Row(font, text, indent, gap, r, g, b, owner, flow)
 		if following then self:ToBottom() end
 		-- the progress lines after the last message move down at once, not
 		-- on the next tick, so none covers the agent's working line
-		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
+		-- (a reply's lines in one batch move them once, at its end: once a
+		-- row cost 1.2 ms a line, measured 2026-12-03)
+		if self.batching then self.refreshOwed = true
+		elseif self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
 	end
 	return row
 end
@@ -626,6 +629,15 @@ function Transcript:EndLive(live, text, answered)
 		self:Layout()
 	else
 		live.line.fs:SetText(text)
+	end
+end
+
+-- a message's lines added together: the waiting lines below move once, at the end
+function Transcript:Batch(on)
+	self.batching = on or nil
+	if not on and self.refreshOwed then
+		self.refreshOwed = nil
+		if self.jobsGhosts and WC.Jobs and WC.Jobs.Refresh then WC.Jobs.Refresh() end
 	end
 end
 
