@@ -417,7 +417,8 @@ end
 -- How many of creature id's places on map hold each point (Grid.lua's G.Heat): every life's place
 -- and every moment a roaming life was read, and every sighting no life names, before any is left
 -- out as T.Places leaves them: where more of its records put it is hotter. Never where the player
--- stood. nil with none. pace as T.Places'.
+-- stood. Drawn only where its place is drawn (Book.lua's B.Drawn, Grid.lua's G.Clip): a place left
+-- out still counts where it overlaps the ground drawn, never past it. nil with none. pace as T.Places'.
 function T.Heat(f, map, m, id, pace)
 	local G = HarvestChecklist.Grid
 	local shapes = {}

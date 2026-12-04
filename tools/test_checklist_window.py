@@ -1020,6 +1020,22 @@ end
 -- borders opaque but inner translucent"): the chosen creature known by an area alone (planted 4)
 -- shows its shape's inside (textures) and its edge (lines, opaque), never a disc; R3 puts its heat
 -- map over it (once made, in the solver's slice) and takes it off again
+-- every heat square laid lies in the ground drawn (the player, 2026-12-04: "sometimes the heat
+-- map is outside of the shape")
+local function heatInside(who)
+	local SH, G = C.BookShapes, HarvestChecklist.Grid
+	local heat, d = SH.heat, SH.drawn
+	if not heat then return end
+	for j, row in pairs(heat.rows) do
+		for q = 1, #row, 3 do
+			for i = row[q], row[q + 1] do
+				if not (d and G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step)) then
+					return problem(("%s's heat map lies past its drawn ground at square %d, %d"):format(who, i, j))
+				end
+			end
+		end
+	end
+end
 do
 	local SH = C.BookShapes
 	local at
@@ -1053,6 +1069,7 @@ do
 				if ((SH.counts or {}).heats or 0) > 0 then break end
 			end
 			if ((SH.counts or {}).heats or 0) == 0 then problem("R3 put no heat map over planted creature 4's area") end
+			heatInside("planted creature 4")
 			local said = false
 			for _, pr in ipairs(page.pad.prompts() or {}) do if pr[1] == "PADRSTICK" and pr[2] == "Heat off" then said = true end end
 			if not WC.Mouse() and not said then problem("the foot does not offer R3 to take the heat map off") end

@@ -700,6 +700,20 @@ def shapes(lua, G, lcons, cons, reg, allowed, inside, rnd, check, run):
         r = list(row.values()) if row else []
         got = next((r[k + 2] for k in range(0, len(r), 3) if r[k] <= c[0] <= r[k + 1]), 0)
         check(got == want, "13 run %d: heat %d at %s, want %d" % (run, got, c, want))
+    # Clip: the heat held to box keeps exactly the squares both hold, each with its count
+    clip = G.Clip(heat, box)
+    for c in list(have | hb)[:400]:
+        want = (2 * (c in have) + 1) if c in hb else 0
+        row = clip.rows[c[1]] if clip else None
+        r = list(row.values()) if row else []
+        got = next((r[k + 2] for k in range(0, len(r), 3) if r[k] <= c[0] <= r[k + 1]), 0)
+        check(got == want, "13 run %d: clipped heat %d at %s, want %d" % (run, got, c, want))
+    if clip:
+        for j, row in clip.rows.items():
+            r = list(row.values())
+            for k in range(0, len(r), 3):
+                for i in range(r[k], r[k + 1] + 1):
+                    check((i, j) in hb, "13 run %d: clipped heat at %s past the shape" % (run, (i, j)))
     check(bool(G.ShapeWithin(s, s)), "13 run %d: a shape not within itself" % run)
     check(bool(G.ShapeWithin(box, s)) == hb.issubset(have), "13 run %d: ShapeWithin wrong" % run)
 

@@ -465,6 +465,42 @@ if PREREAD then
 	say("  creatures a window of which was recorded, by map: %d; a spot: %d; moved while watched: %d", n, spot, moved)
 	if spot + moved < n then wrong("%s: %d creatures a window placed are no spot", TAG, n - spot - moved) end
 end
+-- the heat map lies in the ground drawn (the player, 2026-12-04: "sometimes the heat map is outside
+-- of the shape"): every creature's heat held to its drawn ground (B.Drawn, G.Clip) has no square
+-- past it; the heat as made (T.Heat, every record's place) is counted past it for the record
+if PREREAD then
+	local f, book = C.Facts(), C.BookFacts()
+	local G = HarvestChecklist.Grid
+	local things, raw, held = 0, 0, 0
+	local function past(heat, d)
+		local n = 0
+		for j, row in pairs(heat and heat.rows or {}) do
+			for q = 1, #row, 3 do
+				for i = row[q], row[q + 1] do
+					if not (d and G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step)) then n = n + 1 end
+				end
+			end
+		end
+		return n
+	end
+	for npc, e in pairs(book.npcs) do
+		for m in pairs(e.maps) do
+			local mm = C.Map(m)
+			if mm then
+				local p = T.Places(f, m, mm, npc)
+				local d = B.Drawn(p)
+				if d then
+					local heat = T.Heat(f, m, mm, npc)
+					things = things + 1
+					raw = raw + past(heat, d)
+					held = held + past(G.Clip(heat, d), d)
+				end
+			end
+		end
+	end
+	say("  heat maps of %d drawn things: %d squares past the ground drawn as made, %d once held to it", things, raw, held)
+	if held > 0 then wrong("%s: %d heat squares past the ground drawn", TAG, held) end
+end
 -- Thing pages: every entry here pushed (its page drawn), its sections in the design's order
 do
 	C.BookMode(modeOf["nearby:all"])

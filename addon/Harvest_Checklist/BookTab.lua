@@ -190,15 +190,11 @@ local function store(q, p)
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
 	return true
 end
--- what a place is drawn as, made in the solver's slice with the place (never on the cursor's path:
--- a roaming guard's edge took 9 ms at its first look): its areas apart from its spots as the one
--- shape they make, and the edges of that and of where it roams
+-- what a place is drawn as (B.Drawn), made in the solver's slice with the place (never on the
+-- cursor's path: a roaming guard's edge took 9 ms at its first look), and the edges of its areas
+-- and of where it roams
 local function prepare(p, paced)
-	if p.apart == nil then
-		local shapes = {}
-		for _, a in ipairs(B.Apart(p)) do shapes[#shapes + 1] = a.shape end
-		p.apart = G.Union(shapes) or false
-	end
+	B.Drawn(p)
 	if p.apart then G.Outline(p.apart, paced) end
 	if p.roams then G.Outline(p.roams, paced) end
 	return p
@@ -1891,7 +1887,14 @@ local function blend(n, top)
 end
 function UI.layShapes()
 	local f = UI.shownOn
+	-- the heat map held to the ground drawn (B.Drawn, G.Clip): never past the shapes' edges
 	local heat = UI.heat and E.heatKey and f and heatOf(E.heatKey)
+	if heat then
+		heat.clipped = heat.clipped or {}
+		local d = E.drawn or false
+		if heat.clipped[d] == nil then heat.clipped[d] = d and G.Clip(heat, d) or false end
+		heat = heat.clipped[d] or nil
+	end
 	-- the same shapes on the same canvas as laid last (the page drawn again as the player walks):
 	-- only scaled, nothing laid again
 	if f and laid.kb then
@@ -1902,7 +1905,7 @@ function UI.layShapes()
 		if same then return UI.scaleShapes(f.CW / f.m.w, true) end
 	end
 	local nf, nl, nh = 0, 0, 0
-	laid.kb, laid.shapes, laid.heat, laid.on = nil, {}, heat or false, f and f.map
+	laid.kb, laid.shapes, laid.heat, laid.on, laid.drawn = nil, {}, heat or false, f and f.map, E.drawn
 	for i, sp in ipairs(E.shapes or {}) do laid.shapes[i] = sp.shape end
 	if f and E.shapes and (#E.shapes > 0 or heat) then
 		local kb = f.CW / f.m.w
@@ -2029,9 +2032,10 @@ local function drawMap(sub)
 	-- (its areas apart from its spots drawn as the one place they make, as its patches are: a
 	-- creature of a hundred lives is one edge, not a hundred)
 	local placed = sub.placed
-	E.shapes, E.heatKey = {}, nil
+	E.shapes, E.heatKey, E.drawn = {}, nil, nil
 	if placed then
-		if placed.apart == nil then prepare(placed) end -- one not from the solver (the Map's ground)
+		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
+		E.drawn = B.Drawn(placed)
 		if placed.apart then E.shapes[#E.shapes + 1] = { shape = placed.apart, fill = LOOK.area, edge = LOOK.areaEdge } end
 		if placed.roams then E.shapes[#E.shapes + 1] = { shape = placed.roams, fill = LOOK.roam, edge = LOOK.roamEdge } end
 	end

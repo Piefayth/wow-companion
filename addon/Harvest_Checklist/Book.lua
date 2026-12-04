@@ -430,6 +430,28 @@ function B.Apart(placed)
 	return out
 end
 
+-- The ground a place is drawn as: its areas apart from its spots as the one shape they make
+-- (placed.apart: a creature of a hundred lives is one edge, not a hundred) and where it roams
+-- (placed.roams); B.Drawn their union, the one ground both the shapes and the heat map are drawn
+-- from (Grid.lua's G.Clip holds the heat map to it), nil with none. Kept with the place, which is
+-- never changed once made.
+function B.Drawn(placed)
+	if not placed then return nil end
+	local G = HarvestChecklist.Grid
+	if placed.apart == nil then
+		local shapes = {}
+		for _, a in ipairs(B.Apart(placed)) do shapes[#shapes + 1] = a.shape end
+		placed.apart = G.Union(shapes) or false
+	end
+	if placed.drawn == nil then
+		local shapes = {}
+		if placed.apart then shapes[#shapes + 1] = placed.apart end
+		if placed.roams then shapes[#shapes + 1] = placed.roams end
+		placed.drawn = G.Union(shapes) or false
+	end
+	return placed.drawn or nil
+end
+
 -- What a thing's place on a map is, for its words: the nearest of its places speaks, in the words
 -- of its kind: "spot" (where it stands; near: yards to the spot's edge), "roams" (it moves; near: to
 -- the nearest patch's shape) or "area" (somewhere in a shape apart from its spots, B.Apart; near and
