@@ -2273,7 +2273,7 @@ end
 
 local function noMap()
 	UI.mini:Hide()
-	UI.shownOn, E.cur, E.target, E.scale = nil, nil, nil, nil
+	UI.shownOn, E.cur, E.target, E.scale, E.easing = nil, nil, nil, nil, false
 	E.frame:SetScript("OnUpdate", nil)
 	E.marks = {}
 	hideFrom(pins, 0)
@@ -2326,6 +2326,8 @@ function E.step(_, dt)
 		E.cur.cx, E.cur.cy, E.cur.px = E.target.cx, E.target.cy, E.target.px
 		if not E.fading then E.frame:SetScript("OnUpdate", nil) end
 	end
+	-- mid-ease the fog and the shapes are only scaled, at any scale; laid again as it settles
+	E.easing = not settled
 	E.apply(E.cur)
 	if UI.fogMap then UI.drawFog() end
 	placeMarks()
@@ -2370,6 +2372,7 @@ local function frame(map, box)
 			E.frame:SetScript("OnUpdate", E.step)
 		end
 	end
+	E.easing = E.cur.cx ~= E.target.cx or E.cur.cy ~= E.target.cy or E.cur.px ~= E.target.px
 	E.apply(E.cur)
 	return UI.shownOn
 end
@@ -2563,7 +2566,9 @@ end
 function UI.scaleShapes(k, fromLay)
 	if not laid.kb then return end
 	local ratio = k / laid.kb
-	if ratio > laid.SPAN or ratio < 1 / laid.SPAN then
+	-- while the camera eases, only scaled whatever the ratio: laid again once it settles (laying
+	-- them again mid-ease took a frame of 15 ms, book_replay, 2026-12-04)
+	if (ratio > laid.SPAN or ratio < 1 / laid.SPAN) and not E.easing then
 		if fromLay then laid.kb = nil end
 		return UI.layShapes()
 	end
@@ -2865,7 +2870,7 @@ function UI.drawFog()
 		local L = UI.fogLaid
 		local kb = f.CW / m.w
 		local stamp = C.ClearStamp(map)
-		if L.map == map and L.stamp == stamp and L.kb and kb / L.kb < UI.FOG_SPAN and L.kb / kb < UI.FOG_SPAN
+		if L.map == map and L.stamp == stamp and L.kb and (E.easing or kb / L.kb < UI.FOG_SPAN and L.kb / kb < UI.FOG_SPAN)
 			and c0 >= L.c0 and c1 <= L.c1 and r0 >= L.r0 and r1 <= L.r1 then
 			UI.fog:SetScale(kb / L.kb)
 			return
@@ -4428,6 +4433,8 @@ end
 function C.BookHolds(e) return B.Holds(e, nav:Top().filter or "all") end
 function C.BookTodoFilter() return nav:Top().filter or "all" end
 C.BookLevel = function() return nav:Depth() - 1 end
+-- a row's words as painting makes them (a row out of view keeps stale words until painted)
+function C.BookWords(it) if it.wordsStale then UI.reword(it) end return it.right end
 
 -- Where the page's time goes, by part (WC.Perf spans: python -I tools/perf.py names them)
 do

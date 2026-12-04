@@ -389,7 +389,8 @@ local hx, hy = PX * m1.w, PY * m1.h
 for _, it in ipairs(stops()) do
 	if it.e and it.placed and not it.pending and it.map == MAP then
 		local k, near = B.Place(it.placed, hx, hy)
-		local said2 = tonumber((it.right or ""):match("^(%d+) yd"))
+		-- the words a row says as it is painted (rows out of view are worded when scrolled to)
+		local said2 = tonumber((C.BookWords(it) or ""):match("^(%d+) yd"))
 		if k == "spot" and near and said2 and said2 ~= math.floor(near + 0.5) then staleRows = staleRows + 1 end
 	end
 end
