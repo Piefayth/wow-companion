@@ -83,6 +83,8 @@ local function glow(frame, plaque)
 	end
 	tabGlow:ClearAllPoints()
 	tabGlow:SetPoint("TOPLEFT", plaque, "TOPLEFT", -TAB_LEFT, TAB_UP)
+	-- as wide as the plaque the tab has now (the tabs share the window's width, Window.lua)
+	tabGlow:SetWidth((plaque:GetWidth() or (TAB_W - 2 * TAB_LEFT)) + 2 * TAB_LEFT)
 end
 
 -- the pointer

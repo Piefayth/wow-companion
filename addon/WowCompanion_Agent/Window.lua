@@ -147,14 +147,14 @@ local FOOT_H = RIM + FOOT_DEPTH + 0.5 -- the art's height
 -- hanging from the rim between each two
 local FOOT_RIGHT, FOOT_MARGIN, FOOT_PAD, FOOT_GAP = 30, RIM + 5, 9, 10
 local FOOT_DIVIDER = { 4, 14 }
--- The tabs (tools/make_tab_art.py), each on one PLAQUE-sized piece, its top
--- PLAQUE_UP above the window's top; the tab itself spans the piece from x 3 to
--- 77. An idle tab is a plaque behind the rim, its head IDLE_HEAD down the
+-- The tabs (tools/make_tab_art.py), each on a plaque drawn PLAQUE_W wide and
+-- stretched to its tab's width and TAB_GAP, its top PLAQUE_UP above the window's
+-- top; the tab itself spans it but TAB_GAP / 2 at each side. An idle tab is a plaque behind the rim, its head IDLE_HEAD down the
 -- piece, its foot under the rim. The chosen tab is the rim itself rising RISE
 -- over the window's top round the title band (Tab-Chosen-*: its joins reach
 -- JOIN_SIDE outside its sides and JOIN_INNER inside them, its middle
 -- stretched; JOIN_H tall, down to the title rule's foot). The first piece is
--- TABS_X in; each next STEP on. The focus glow (FocusArt.lua) is drawn for
+-- TABS_X in; each next its width and TAB_GAP on. The focus glow (FocusArt.lua) is drawn for
 -- these numbers.
 local TAB_ART = [[Interface\AddOns\WowCompanion_Agent\Art\Tab-%s-4]]
 local PLAQUE_W, PLAQUE_H, PLAQUE_UP = 80, 34, 30
@@ -172,10 +172,25 @@ do
 		x = x + p[2]
 	end
 end
-local TABS_X, STEP = 32, 80
--- a tab button: the plaque's idle height over the rim, centred on it, as wide
--- as leaves PanelTemplates_AnchorTabs' 3 between two a STEP apart
-local TAB_W, TAB_H = STEP - 3, PLAQUE_UP - IDLE_HEAD
+local TABS_X = 32
+-- a tab button: the plaque's idle height over the rim, centred on it. The tabs share the window's
+-- width (the player, 2026-12-04: "Compendium" did not fit a fixed tab): each TAB_GAP from the next,
+-- as PanelTemplates_AnchorTabs leaves, the plaque TAB_GAP wider than its tab, none wider than
+-- TAB_MAX; a name still wider than its tab less TAB_PAD each side is drawn smaller until it fits,
+-- never cut off (Blizzard's tab text truncates). tabFit(windowW, textWs) -> { { w, scale } }, pure
+-- (tools/test_tabs.py): each tab's width and its name's scale, the names as measured at full size.
+local TAB_GAP, TAB_PAD, TAB_MAX = 3, 8, 140
+local TAB_H = PLAQUE_UP - IDLE_HEAD
+local function tabFit(windowW, textWs)
+	local n = #textWs
+	local w = math.max(1, math.min(TAB_MAX, math.floor((windowW - 2 * TABS_X - (n - 1) * TAB_GAP) / math.max(1, n))))
+	local out = {}
+	for i, tw in ipairs(textWs) do
+		local room = w - 2 * TAB_PAD
+		out[i] = { w = w, scale = (tw <= room or tw <= 0) and 1 or room / tw }
+	end
+	return out
+end
 local KEY_GAP = 3 -- L1's and R1's glyphs, outside the end tabs
 -- the names: washed bronze, brighter under the cursor, lit when chosen
 local NAME, NAME_HL, NAME_LIT = WC.Style.NAME, WC.Style.NAME_HL, WC.Style.NAME_LIT
@@ -484,7 +499,7 @@ local function buildTabs(frame, messages)
 		tab.plaque = tab:CreateTexture(nil, "BACKGROUND")
 		tab.plaque:SetTexture(TAB_ART:format("Idle"))
 		tab.plaque:SetSize(PLAQUE_W, PLAQUE_H)
-		tab.plaque:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", -(PLAQUE_W - TAB_W) / 2, PLAQUE_UP)
+		tab.plaque:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", -TAB_GAP / 2, PLAQUE_UP)
 		-- and its chosen art, placed once and shown when chosen (no anchor
 		-- changes then: SelectTab runs as a fight begins)
 		tab.joined = {}
@@ -500,13 +515,13 @@ local function buildTabs(frame, messages)
 		WC.Style.Hover(tab, tab.plaque, TAB_ART:format("Idle"), 0.4)
 		tab:SetNormalFontObject(TAB_FONT)
 		tab:SetHighlightFontObject(TAB_FONT_HL)
-		-- every tab is TAB_W wide: the template's resize on show and on a display
-		-- change goes, since sizing a protected tab is refused in a fight (the
-		-- window shown by secure code there, 2026-11-27)
+		-- every tab is sized by layTabs, out of a fight: the template's resize on show and on a
+		-- display change goes, since sizing a protected tab is refused in a fight (the window
+		-- shown by secure code there, 2026-11-27)
 		tab:SetScript("OnShow", nil)
 		tab:SetScript("OnEvent", nil)
 		tab:UnregisterAllEvents()
-		tab:SetSize(TAB_W, TAB_H)
+		tab:SetSize(PLAQUE_W - TAB_GAP, TAB_H)
 		names[i] = name
 		tab:SetID(i)
 		tab:SetText(name)
@@ -516,7 +531,7 @@ local function buildTabs(frame, messages)
 		tab.keyNext = WC.Window.KeyGlyph(tab, "PADRSHOULDER")
 		tab.keyNext:SetPoint("LEFT", tab, "RIGHT", KEY_GAP, 0)
 		-- the rest follow the first, put by PanelTemplates_AnchorTabs
-		if i == 1 then tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", TABS_X + (PLAQUE_W - TAB_W) / 2, 0) end
+		if i == 1 then tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", TABS_X + TAB_GAP / 2, 0) end
 		-- in a fight the window is the Chat tab alone
 		tab:SetScript("OnClick", function(self)
 			if not InCombatLockdown() then frame.SelectTab(self:GetID()) end
@@ -526,6 +541,30 @@ local function buildTabs(frame, messages)
 		PanelTemplates_SetNumTabs(frame, i)
 		return i
 	end
+	-- each tab's width and its plaque's and chosen art's (the run between the chosen joins
+	-- stretched), its name drawn smaller where it would not fit: out of a fight, at each tab added
+	-- and each change of the window's width
+	local function layTabs()
+		if InCombatLockdown() then return WC.AfterCombat(layTabs) end
+		local tabs = frame.Tabs or {}
+		local widths = {}
+		for i, tab in ipairs(tabs) do
+			if tab.Text.SetTextScale then tab.Text:SetTextScale(1) end
+			widths[i] = tab.Text:GetStringWidth() or 0
+		end
+		for i, fit in ipairs(tabFit(frame:GetWidth(), widths)) do
+			local tab = tabs[i]
+			tab:SetSize(fit.w, TAB_H)
+			tab.plaque:SetSize(fit.w + TAB_GAP, PLAQUE_H)
+			local run = fit.w + TAB_GAP - 6 - 2 * JOIN_INNER
+			tab.joined[2]:SetWidth(run)
+			tab.joined[3]:ClearAllPoints()
+			tab.joined[3]:SetPoint("TOPLEFT", tab.plaque, "TOPLEFT", CHOSEN[2][2] + run, -(PLAQUE_UP - RISE - 1))
+			if tab.Text.SetTextScale then tab.Text:SetTextScale(fit.scale) end
+		end
+	end
+	frame.LayTabs = layTabs
+	frame:HookScript("OnSizeChanged", function() layTabs() end)
 	for _, name in ipairs(TAB_NAMES) do makeTab(name) end
 	addTab = function(name, fill)
 		local i = makeTab(name)
@@ -534,6 +573,7 @@ local function buildTabs(frame, messages)
 		place(pages[i])
 		local ok, err = pcall(fill, pages[i])
 		if not ok then pages[i].failed = tostring(err) end
+		layTabs()
 		-- the new tab drawn as chosen or not
 		if frame.currentTab then frame.SelectTab(frame.currentTab) end
 	end
@@ -566,6 +606,7 @@ local function buildTabs(frame, messages)
 		frame.placeLip()
 	end
 	frame.pages = pages
+	layTabs()
 	showTab = function(name)
 		for i, n in ipairs(names) do
 			if n == name then
@@ -784,6 +825,7 @@ end
 
 
 WC.Window = WC.Window or {}
+WC.Window.TabFit = tabFit
 -- A button of the foot: its words struck into the band, as the close button's
 -- cross is (no plate of its own); under the mouse the window's focus glow
 -- behind them and the words lit; held down the band under them pressed in
