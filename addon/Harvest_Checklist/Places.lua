@@ -37,15 +37,14 @@ T.WINDOW = T.NEAR[2][2]
 -- A wider one is an area: where it may stand, not where it stands
 T.SPOT = T.WINDOW
 -- A creature's plate missing where the player stood says it stood beyond this many yards from
--- there: the nearest a plate was seen to come in, 25.6 yd (346 plates coming as reach, measured
--- against windows' spots on the real journal, `harvest.py edges`, 2026-12-04; mean 39.6, sd 6.8,
--- cities the looser). An absence is the weaker evidence (culling, height, a soft target can hide a
--- plate in reach): it is only read where it is trusted (T.Add's "at"), and never against presence
--- (placeOf: a cut that leaves no point a positive record allows is overruled, counted)
-T.ABSENT = 25.6
--- plate edges this close together are the client's culling, not distance (the measured bursts: 5 or
--- more within 150 ms, player/research/plate-triangulation-results.md)
-local BURST, BURST_MS = 5, 150
+-- there: Grid.lua's REACH, the nearest a plate was seen to come in (the same yards "walked" reads).
+-- An absence is the weaker evidence (culling, height, a soft target can hide a plate in reach): it
+-- is only read where it is trusted (T.Add's "at"), and never against presence (placeOf: a cut that
+-- leaves no point a positive record allows is overruled, counted)
+local Grid = HarvestChecklist.Grid
+T.ABSENT = Grid.REACH
+-- plate edges this close together are the client's culling, not distance (Grid.lua's BURST)
+local BURST, BURST_MS = Grid.BURST, Grid.BURST_MS
 -- the side of the squares the path's points are found by, thousandths of the map (a map's yards are
 -- known only when a place on it is solved)
 local PATH_BUCKET = 20
@@ -191,14 +190,8 @@ local function plate(sc, l, rec)
 end
 -- the header's nameplate settings under which a plate's showing and its absence were measured, and
 -- the only ones a nameplate's reading places a creature under (the player, 2026-12-04: old readings
--- under other settings blown away): every unit's plate, off the screen too (with it off a plate
--- follows the camera, not the distance), reaching at least G.RADIUS, from schema 13 (the first with
--- a plate's going, Edges.lua)
-local function trusted(rec)
-	return (tonumber(rec.schema) or 0) >= 13 and rec.nameplateShowFriendlyNpcs == "1" and rec.nameplateShowEnemies == "1" and rec.nameplateShowEnemyMinus == "1"
-		and rec.nameplateShowAll == "1" and rec.nameplateShowOffscreen == "1"
-		and (tonumber(rec.nameplateMaxDistance) or 0) >= HarvestChecklist.Grid.RADIUS
-end
+-- under other settings blown away): Grid.lua's G.Trusted, the same test "walked" reads
+local function trusted(rec) return Grid.Trusted(Grid.Plates(rec)) end
 -- a stretch ends (a layer move, an instance left or entered): the creatures in view then are gone
 -- from it, their runs closed with no distance read
 local function stretch(sc, scope)

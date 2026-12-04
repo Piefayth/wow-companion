@@ -3442,11 +3442,12 @@ end
 -- The fog is laid at one scale over the cells in view and a third of a view round them, and while its
 -- map's ground walked is as laid (C.ClearStamp), the camera within UI.FOG_SPAN of that scale and the
 -- view inside what was laid, it is only scaled (UI.fog:SetScale), never laid again (each frame of a
--- zoom, and each step on the Map, laid it anew, 2026-12-04). Laying it is spread: the cells in view
--- now, the margin round them a few milliseconds a frame after (UI.fogMore; the whole at once made
--- the Map's push 8 to 10 ms on the real journal, 5 of them the fog).
+-- zoom, and each step on the Map, laid it anew, 2026-12-04). Laying it is spread: the view's rows
+-- from its middle out, then the margin round them, a few milliseconds a frame (UI.fogMore; the whole
+-- at once made the Map's push 8 to 10 ms on the real journal, 5 of them the fog).
 UI.FOG_SPAN = 1.4
 UI.FOG_MS = 2 -- the margin's share of a frame
+UI.FOG_VIEW_MS = 3 -- the view's share of the frame that pushes the Map
 UI.fogLaid = {}
 -- one row's pieces from column c0 to c1, after the n laid (UI.fogCtx: the map and the scale laid at)
 function UI.fogRow(row, c0, c1)
@@ -3485,13 +3486,13 @@ function UI.fogRow(row, c0, c1)
 		t:SetPoint("BOTTOMRIGHT", UI.fog, "TOPLEFT", math.min((b + 1) * x.cw / 2, x.CW), -math.min(top + x.ch / 2, x.CH))
 	end)
 end
--- the margin's rows still to lay (UI.fogCtx.left: { row, c0, c1 } each), a slice of a frame; the
--- laid bounds grown to the whole once none is left
-function UI.fogMore()
+-- the rows still to lay (UI.fogCtx.left: { row, c0, c1 } each), a slice of a frame (ms, else
+-- UI.FOG_MS); the laid bounds grown to the whole once none is left
+function UI.fogMore(ms)
 	local x = UI.fogCtx
 	if not (x and x.left) then return end
 	local t0 = debugprofilestop()
-	while x.at <= #x.left and debugprofilestop() - t0 < UI.FOG_MS do
+	while x.at <= #x.left and debugprofilestop() - t0 < (ms or UI.FOG_MS) do
 		local seg = x.left[x.at]
 		x.at = x.at + 1
 		UI.fogRow(seg[1], seg[2], seg[3])
@@ -3527,7 +3528,14 @@ function UI.drawFog()
 		L.map, L.stamp, L.kb, L.c0, L.c1, L.r0, L.r1 = map, stamp, kb, C0, C1, R0, R1
 		local x = { m = m, clear = C.Clear(map), cw = cw, ch = ch, CW = f.CW, CH = f.CH, n = 0, left = {}, at = 1 }
 		UI.fogCtx = x
-		for row = r0, r1 do UI.fogRow(row, c0, c1) end
+		-- the view's rows first, from its middle out, then the margin: as many as UI.FOG_VIEW_MS of this
+		-- frame holds now, the rest UI.FOG_MS a frame after (cells of REACH / sqrt 2, three times the
+		-- old count, made laying the whole view 8 ms of the Map's push on the real journal)
+		local mid = math.floor((r0 + r1) / 2)
+		for k = 0, 2 * (r1 - r0) do
+			local row = k % 2 == 0 and mid + k / 2 or mid - (k + 1) / 2
+			if row >= r0 and row <= r1 then x.left[#x.left + 1] = { row, c0, c1 } end
+		end
 		for row = R0, R1 do
 			if row < r0 or row > r1 then x.left[#x.left + 1] = { row, C0, C1 }
 			else
@@ -3535,6 +3543,7 @@ function UI.drawFog()
 				if C1 > c1 then x.left[#x.left + 1] = { row, c1 + 1, C1 } end
 			end
 		end
+		UI.fogMore(UI.FOG_VIEW_MS)
 		n = x.n
 	else
 		UI.fogCtx = nil
@@ -3574,7 +3583,7 @@ function UI.drawMapPlace(ent)
 	if ground then
 		local _, px, py = player()
 		local d = px and math.sqrt((px - ground.x) ^ 2 + (py - ground.y) ^ 2)
-		lines = { "|cffffd100Ground never walked|r", d and ("%s from you; walk it with every nameplate on"):format(yards(d)) or "Walk it with every nameplate on" }
+		lines = { "|cffffd100Ground never walked|r", d and ("%s from you; walk it with Harvest mode on (every nameplate, off the screen too)"):format(yards(d)) or "Walk it with Harvest mode on (every nameplate, off the screen too)" }
 	elseif chosen then
 		local all = factLines(chosen)
 		lines = { join({ all[1], all[2] }, "  "), join({ all[3], all[#all] ~= all[3] and all[#all] or nil }, "  ") }
@@ -4636,7 +4645,7 @@ function GD.plate(unit)
 	say(("%s in view"):format(g.name))
 	g.seen = true
 	local pmap, px, py = player()
-	local reach = (tonumber(R.CVar("nameplateMaxDistance") or "") or 45) + T.PLATE
+	local reach = (tonumber(R.CVar("nameplateMaxDistance") or "") or G.SETTING) + T.PLATE
 	if pmap == g.map and px then
 		for i, p in ipairs(g.places) do
 			if apart(p, px, py) <= reach then g.reached[i] = true end

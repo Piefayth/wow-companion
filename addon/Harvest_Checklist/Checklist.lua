@@ -17,12 +17,12 @@ local visited = {}  -- uiMapID -> { [cell] = missing }: visited and never walked
 local off = {}      -- uiMapID -> { [cell] = "none" | "unreachable" | "elsewhere" }: no ground to ask about (C.Walk)
 local away = {}     -- uiMapID -> { [cell] = uiMapID or false }: an "elsewhere" cell's map (false: none)
 local swim = {}     -- uiMapID -> { [cell] = true }: water swum and no ground (C.Walk)
-local levels = {}   -- uiMapID -> { [cell] = true }: levels further apart than RADIUS (C.Walk)
+local levels = {}   -- uiMapID -> { [cell] = true }: levels further apart than G.REACH (C.Walk)
 local stacked = {}  -- uiMapID -> { [cell] = { total, unseen = { patch, ... }, when } }: those levels'
                     -- patches (G.Ground's floors) when the walking maps give their heights, and
                     -- the time the last was seen (G.Lifted)
 local lifted = {}   -- uiMapID -> { { x, y, z, ze, reach, time }, ... }: the path's points with a
-                    -- height, walked with every plate on (G.Every)
+                    -- height, walked under trusted plates (G.Trusted)
 local clear = {}    -- uiMapID -> the cells under no fog: walked, or off
 local stamps = {}   -- uiMapID -> a count grown at each change of its clear cells (C.ClearStamp)
 local points = {}   -- uiMapID -> { [cell] = { x, y } }: the first walked point in each cell (a reach's seeds)
@@ -123,8 +123,8 @@ local function see(map, x, y, plates, time, z, ze)
 			changed = changed or part[cell] ~= was
 		end
 	end)
-	if z and G.Every(plates) and plates.reach > 0 then
-		local p = { x = x, y = y, z = z, ze = ze, reach = math.min(plates.reach, G.RADIUS), time = time or GetServerTime() }
+	if z and G.Trusted(plates) then
+		local p = { x = x, y = y, z = z, ze = ze, reach = G.REACH, time = time or GetServerTime() }
 		lifted[map] = lifted[map] or {}
 		lifted[map][#lifted[map] + 1] = p
 		changed = lift(map, p) or changed
@@ -136,11 +136,33 @@ end
 -- below a flight the ground lies is unmeasured)
 local function walking(as) return as == nil or as == "ghost" end
 
+-- A stream of records (the journal's chunk being read, or the live session) feeds its path's
+-- points through G.Path, which holds each a second and drops those a burst of plate edges came
+-- near (the client's culling: those points saw less than their plates' reach), then sees the rest
+local function path()
+	return G.Path(function(p)
+		return see(p.map, p.x, p.y, p.plates, p.time, p.z, p.ze)
+	end)
+end
+-- one record of a stream at time under plates: its plate edge or path point to the stream's path,
+-- and the points now old enough seen; true when a cell changed
+local function walk(stream, rec, time, plates, inside)
+	if rec.kind == "edge" then
+		stream.edge(time, rec.ms)
+	elseif rec.kind == "at" and not inside and rec.x and walking(rec.as) then
+		stream.point(time, { map = rec.map, x = rec.x, y = rec.y, plates = plates, time = time, z = rec.z, ze = rec.ze })
+	end
+	local before = stream.seen
+	stream.flush(time)
+	return stream.seen ~= before
+end
+
 -- The nameplate settings of this session, from its header as Harvest tells it (at login,
 -- a reload, Record turned on, each new chunk): Harvest reads them only then, so a change
--- in between counts from the next header, as the journal's chunks have it.
+-- in between counts from the next header, as the journal's chunks have it. Until the first
+-- header the schema is unknown, so nothing walked counts as seen whole (G.Plates).
 local PLATES = { "nameplateShowFriendlyNpcs", "nameplateShowEnemies", "nameplateShowEnemyMinus", "nameplateShowAll",
-	"nameplateMaxDistance" }
+	"nameplateShowOffscreen", "nameplateMaxDistance" }
 local function settings(get)
 	local out = {}
 	for _, name in ipairs(PLATES) do out[name] = get(name) end
@@ -156,15 +178,23 @@ local inside -- the live session's
 local events -- the live session's holidays (nil: unknown)
 -- the holidays on now as Harvest last recorded them ({ [eventID] = icon }; nil: unknown)
 function C.EventsNow() return events end
+local live = path()
+-- the live path's held points seen once a second has passed, though no record came (the player
+-- standing still); the clock runs only while a point is held
+local clock = CreateFrame("Frame")
+local function tick()
+	local before = live.seen
+	live.flush(GetServerTime())
+	if live.seen ~= before then tell() end
+	if live.held() == 0 then clock:SetScript("OnUpdate", nil) end
+end
 Harvest.On(function(rec)
 	local now = within(rec)
 	if now ~= nil then inside = now end
 	if rec.kind == "session" or rec.kind == "events" then events = rec.events end
-	if rec.kind == "session" then
-		plates = G.Plates(rec)
-	elseif rec.kind == "at" and not inside and rec.x and walking(rec.as) and see(rec.map, rec.x, rec.y, plates, GetServerTime(), rec.z, rec.ze) then
-		tell()
-	end
+	if rec.kind == "session" then plates = G.Plates(rec) end
+	if walk(live, rec, GetServerTime(), plates, inside) then tell() end
+	if live.held() > 0 then clock:SetScript("OnUpdate", tick) end
 	take(rec, GetServerTime(), HarvestCharacterDB and HarvestCharacterDB.id, plates.reach, inside, "live", events)
 end)
 
@@ -200,6 +230,8 @@ function C.Read()
 	local read, chunk, whose, indoors -- the chunk being read, its session's nameplate settings and character, inside an instance
 	local scope -- the UI session being read: the time of the login or reload that began it (chunks run oldest first)
 	local held -- the holidays on as the chunk's header or its last events line gave them (nil: unknown)
+	local stream -- the chunk's path (path(), above)
+	log.dropped = 0 -- path points left out for a burst of plate edges near them
 	local function each(rec, time)
 		local now = within(rec)
 		if now ~= nil then indoors = now end
@@ -207,9 +239,8 @@ function C.Read()
 		if rec.kind == "session" then
 			chunk, whose = G.Plates(rec), rec.character
 			if rec.start == "login" or rec.start == "reload" or not scope then scope = rec.time end
-		elseif rec.kind == "at" and not indoors and rec.x and walking(rec.as) then
-			see(rec.map, rec.x, rec.y, chunk or G.Plates(), time, rec.z, rec.ze)
 		end
+		walk(stream, rec, time, chunk or G.Plates(), indoors)
 		take(rec, time, whose, (chunk or G.Plates()).reach, indoors, scope, held)
 	end
 	local size = 0 -- the chunk in hand's bytes
@@ -224,9 +255,11 @@ function C.Read()
 			if not read then
 				local text = HarvestDB.chunks[table.remove(queue)]
 				read, at = C.Records.Reader(text)
-				size, chunk, whose, indoors = #text, nil, nil, nil
+				size, chunk, whose, indoors, stream = #text, nil, nil, nil, path()
 			end
 			if read(each, spent) then
+				stream.flush()
+				log.dropped = log.dropped + stream.dropped
 				read, at, done = nil, nil, done + size
 			end
 		end
@@ -259,7 +292,7 @@ end)
 -- rectangle holds its parent's and neighbours' ground, where the player stands on those maps;
 -- measured on Orgrimmar 2026-12-04, 205 of its cells Durotar's, the Barrens', Ashenvale's and
 -- Azshara's), none of the last three asked about; and a cell of ground or water may have levels further apart
--- than RADIUS, each level's patches seen by the path's points with a height (lift) when the
+-- than G.REACH (a plate's reach counts height), each level's patches seen by the path's points with a height (lift) when the
 -- walking maps give the levels' heights. Where the walking maps
 -- cannot tell (not in memory, instances, other maps), cells stay as they are and the map is
 -- read again when next asked. Without walking maps, nothing is read and every cell is ground.
@@ -337,7 +370,7 @@ local function readTiles(self)
 				job.partial = true
 				tile.cells(function(cell) job.unknown[cell] = true end)
 			elseif s then
-				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, spread, G.RADIUS, job.found, floors, job.own)
+				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, spread, G.REACH, job.found, floors, job.own)
 			end
 		else
 			table.remove(jobs, 1)
@@ -378,7 +411,7 @@ function C.Off(map) return off[map] or {} end
 function C.Elsewhere(map) return away[map] or {} end
 -- map's cells of water swum with no ground, { [cell] = true }
 function C.Swim(map) return swim[map] or {} end
--- whether map's cell has levels further apart than RADIUS: nil when not; else { total, left,
+-- whether map's cell has levels further apart than G.REACH: nil when not; else { total, left,
 -- when }: its levels' patches, those no point with a height has seen, and the time the last was
 -- seen; total nil when the walking maps give no heights
 function C.Level(map, cell)

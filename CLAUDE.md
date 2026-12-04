@@ -459,12 +459,16 @@ extras a player may use, never required (the player, 2026-11-11).
     and `WowCompanion_LootText` are written from Harvest's records; a group's kills and corpses apart from lone ones (`party`).
     `Harvest_Checklist` (titled "Harvest: Compendium"; needs Harvest, Core and the Agent, reads Loot's tallies when loaded;
     in the WowCompanion group, so install and the release take it): the Companion window's Compendium tab, no key of its own,
-    all of it computed in game, no PC step. `Grid.lua` the ground's cells and RADIUS (pure, `python -I tools/test_checklist.py`),
+    all of it computed in game, no PC step. `Grid.lua` the ground's cells, REACH /√2 a side (pure, `python -I tools/test_checklist.py`;
+    REACH 25.6 yd, the nearest a plate was ever measured to come in: every creature within it of a path point got a plate,
+    the same yards Places.lua's absences read; `G.Trusted` the one test of the plate settings both use),
     `Checklist.lua` each map's grid from `C_Map.GetMapWorldSize` and what is seen (every chunk of HarvestDB, read 4 ms a
     frame out of a fight from the first entering of the world, `C.ReadProgress`, `C.LoadLog`; the path live through
-    `Harvest.On`; no saved table): a cell walked (`C.Whole`) when seen with friendly, enemy and minor enemies' nameplates on
-    and always shown, reaching it (each chunk's session header; a setting a header lacks counts as off; nothing recorded
-    inside an instance stands on a map's cells), else only visited (`C.Visited`); `C.Walk` reads Polestar's walking maps:
+    `Harvest.On`; no saved table): a cell walked (`C.Whole`) when wholly within REACH of a path point walked with friendly,
+    enemy and minor enemies' nameplates on, always shown, off the screen too, reaching 45, schema 13 or later (each chunk's
+    session header; a setting a header lacks counts as off; nothing recorded inside an instance stands on a map's cells;
+    a point within a second of a burst of plate edges, the client's culling, `G.Path`, sees nothing), else only visited
+    (`C.Visited`); `C.Walk` reads Polestar's walking maps:
     cells with no ground or water, cells no walk from Polestar's fixed places reaches ("unreachable"), cells whose ground
     the game puts on another map ("elsewhere", `C.Elsewhere`, `C_Map.GetMapInfoAtPosition`) are under no fog, and
     stacked levels are seen once a path point with a height came within reach of each (`G.Lifted`); `Records.lua` the

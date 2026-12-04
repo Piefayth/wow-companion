@@ -1,22 +1,27 @@
 -- The checklist's ground, with no game calls (property-tested: python -I tools/test_checklist.py).
 -- Each map is cut into square cells, counted row * cols + col from 0 at its top left. A
--- point of the player's path sees each cell lying wholly within RADIUS of it; which creatures
+-- point of the player's path sees each cell lying wholly within REACH of it; which creatures
 -- stand in a cell nothing has seen whole is an open question (player/research/data-harvest/plan.md 6.1).
 local G = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Grid = G
 
--- The yards round the player in which the server sends what stands there (plan.md m10).
--- Measured only as a lower bound: a lone creature's nameplate first showed 40 to 51 yd
--- from where its dialog later opened (npcs 2137, 4731, 4773, 10468, 10837, 10839, 11057,
--- 11184, 12740, 256222, 276793 among 40, 2026-11-30 to 12-02), never further, and this
--- player's nameplateMaxDistance is 45: a plate shows the creature was sent and cannot show
--- one sent from further. Unmeasured above 45; a bound below the radius makes cells smaller
--- than they need be, never one called seen that was not. The player's number to set once
--- measured (plates reaching further, or the cache files' new rows after a walk).
-G.RADIUS = 45
--- a cell's side: from anywhere in a cell, all of it lies within RADIUS
-G.CELL = G.RADIUS / math.sqrt(2)
+-- What a walk can honestly say it saw: every creature within REACH yards of a point of the
+-- path got a nameplate there (under the settings G.Trusted asks). Measured, not set: the nearest
+-- a plate was ever seen to come in, 25.6 yd, over 346 plates coming against windows' spots on the
+-- real journal (`harvest.py edges`, 2026-12-04; mean 39.6, sd 6.8). In the open plates came at
+-- 41.2 and went at 40.3; in Orgrimmar at 36.8 (sd 5.4) and 37.3 (sd 7.2)
+-- (player/research/plate-triangulation-results.md). The nearest is the bound: a plate first showing
+-- at 25.6 yd means a creature further than that may have had none, in a city and in the open alike,
+-- so one bound serves both (a looser one for the open would call city cells seen that were not).
+-- Places.lua's absences read the same yards: a plate missing at a point says its creature stood
+-- beyond REACH of it.
+G.REACH = 25.6
+-- the nameplateMaxDistance those plates were measured under (the player's, 45): a session
+-- reaching less is short of it (FAR), its walk proving nothing
+G.SETTING = 45
+-- a cell's side: from anywhere in a cell, all of it lies within REACH
+G.CELL = G.REACH / math.sqrt(2)
 
 -- a map of w by h yards: { w, h, cols, rows }, the last column and row cut at its edge
 function G.Map(w, h)
@@ -32,13 +37,13 @@ function G.Cell(m, east, south)
 end
 
 -- fn(cell) for each cell of map m the point x, y (thousandths of the map, as Harvest's
--- "at" records) sees: lying wholly within radius (default RADIUS). The point is the
+-- "at" records) sees: lying wholly within radius (default REACH). The point is the
 -- player's place rounded to a thousandth, so up to half a thousandth each way off: the
 -- reach is the radius less that.
 function G.Seen(m, x, y, fn, radius)
 	local s = G.CELL
 	local w, h = m.w, m.h
-	local reach = (radius or G.RADIUS) - math.sqrt(w * w + h * h) / 2000
+	local reach = (radius or G.REACH) - math.sqrt(w * w + h * h) / 2000
 	if reach <= 0 then return end
 	local px, py = x * w / 1000, y * h / 1000
 	for row = math.max(0, math.floor((py - reach) / s)), math.min(m.rows - 1, math.floor((py + reach) / s)) do
@@ -54,36 +59,85 @@ end
 -- header, the strings the game gives): which units get a plate is nameplateShowFriendlyNpcs
 -- (friendly NPCs), nameplateShowEnemies (enemies), nameplateShowEnemyMinus (the minor ones,
 -- critters: classification "minus", which ShowEnemies alone leaves out), nameplateShowAll
--- (plates out of a fight too: off, they show only in one), and how far, nameplateMaxDistance
--- (Blizzard's settings, Blizzard_SettingsDefinitions_Frame/Nameplates.lua). A cell is seen whole
--- once a point saw it under every one of them on and reaching all of it: every creature in it
--- got a plate. Otherwise the visit is missing what those settings lacked: FRIENDLY, ENEMIES,
--- MINOR, ALL (each such setting off, or not in the header: a session before Harvest recorded it
--- is never taken to have had it), FAR (the plates' distance short of it); added, 0 for none.
--- nameplateShowOffscreen is recorded beside them and required of nothing: whether a unit off
--- the screen gets a plate at all is what the unit line's `behind` measures (the Fable audit, 4).
-G.FRIENDLY, G.ENEMIES, G.FAR, G.MINOR, G.ALL = 1, 2, 4, 8, 16
-local PARTS = 5 -- the flags above
+-- (plates out of a fight too: off, they show only in one), nameplateShowOffscreen (off, a plate
+-- shows only while its unit is on the screen: plates followed the camera, not the distance, 87% of
+-- goings within an interaction distance, `harvest.py edges` 2026-12-03) and how far,
+-- nameplateMaxDistance (Blizzard's settings, Blizzard_SettingsDefinitions_Frame/Nameplates.lua);
+-- with the schema, 13 or later (the first that recorded a plate's going, which REACH was measured
+-- on). A cell is seen whole once a point saw it under every one of them, the measurements' own
+-- conditions (G.Trusted): every creature within REACH got a plate. Otherwise the visit is missing
+-- what they lacked: FRIENDLY, ENEMIES, MINOR, ALL, OFFSCREEN (each such setting off, or not in the
+-- header: a session before Harvest recorded it is never taken to have had it; OFFSCREEN too for a
+-- schema before 13), FAR (the plates' distance short of SETTING); added, 0 for none. A walk that
+-- lacked any of them proves nothing whole (the player, 2026-12-04: old readings under other
+-- settings blown away).
+G.FRIENDLY, G.ENEMIES, G.FAR, G.MINOR, G.ALL, G.OFFSCREEN = 1, 2, 4, 8, 16, 32
+local PARTS = 6 -- the flags above
 function G.Plates(header)
 	header = header or {}
 	return { friendly = header.nameplateShowFriendlyNpcs == "1", enemies = header.nameplateShowEnemies == "1",
 		minor = header.nameplateShowEnemyMinus == "1", all = header.nameplateShowAll == "1",
+		offscreen = header.nameplateShowOffscreen == "1" and (tonumber(header.schema) or 0) >= 13,
 		reach = tonumber(header.nameplateMaxDistance) or 0 }
 end
--- whether plates show every unit, near enough (FAR aside)
-function G.Every(plates) return plates.friendly and plates.enemies and plates.minor and plates.all end
+-- whether plates show every unit wherever it stands (FAR aside)
+function G.Every(plates) return plates.friendly and plates.enemies and plates.minor and plates.all and plates.offscreen end
+-- whether plates are the measurements' own: every unit's, off the screen too, reaching SETTING (the
+-- one test "walked" and Places.lua's readings of a plate's showing and absence both use)
+function G.Trusted(plates) return G.Every(plates) and plates.reach >= G.SETTING end
 -- fn(cell, missing) for each cell of map m the point x, y sees (G.Seen) under plates
 function G.Visit(m, x, y, plates, fn)
 	local flags = (plates.friendly and 0 or G.FRIENDLY) + (plates.enemies and 0 or G.ENEMIES)
-		+ (plates.minor and 0 or G.MINOR) + (plates.all and 0 or G.ALL)
-	local near
-	if plates.reach < G.RADIUS then
-		near = {}
-		G.Seen(m, x, y, function(cell) near[cell] = true end, plates.reach)
+		+ (plates.minor and 0 or G.MINOR) + (plates.all and 0 or G.ALL) + (plates.offscreen and 0 or G.OFFSCREEN)
+		+ (plates.reach >= G.SETTING and 0 or G.FAR)
+	G.Seen(m, x, y, function(cell) fn(cell, flags) end)
+end
+
+-- The client's culling: plates going and coming in bursts (BURST or more edges within BURST_MS,
+-- measured, player/research/plate-triangulation-results.md) while their creatures stayed in
+-- reach; a point of the path then saw less than its plates' reach, so it proves nothing whole.
+-- The path's points and the edges are stamped in the server's whole seconds, so a point within
+-- one second of a burst is left out (WINDOW); the edges' own clock (ms, GetTime's) finds the burst.
+-- G.Path(see): edge(time, ms) for each plate edge, point(time, p) for each point of the path,
+-- flush(now) hands see(p) every point older than now - WINDOW no burst came near (nil: all,
+-- the stream's end); dropped counts the points left out, seen those see said changed something.
+G.BURST, G.BURST_MS, G.WINDOW = 5, 150, 1
+function G.Path(see)
+	local P = { dropped = 0, seen = 0 }
+	local ring, bursts, held = {}, {}, {}
+	function P.edge(time, ms)
+		if not (time and ms) then return end
+		ring[#ring + 1] = ms
+		if #ring > G.BURST then table.remove(ring, 1) end
+		if #ring == G.BURST and ms - ring[1] <= G.BURST_MS then bursts[#bursts + 1] = time end
 	end
-	G.Seen(m, x, y, function(cell)
-		fn(cell, flags + ((not near or near[cell]) and 0 or G.FAR))
-	end)
+	local function near(time)
+		for _, b in ipairs(bursts) do
+			if math.abs(b - time) <= G.WINDOW then return true end
+		end
+		return false
+	end
+	function P.point(time, p)
+		held[#held + 1] = { time = time or 0, p = p }
+	end
+	function P.held() return #held end
+	function P.flush(now)
+		local keep = {}
+		for _, h in ipairs(held) do
+			if now and h.time >= now - G.WINDOW then
+				keep[#keep + 1] = h
+			elseif near(h.time) then
+				P.dropped = P.dropped + 1
+			elseif see(h.p) then
+				P.seen = P.seen + 1
+			end
+		end
+		held = keep
+		-- a burst can still matter to a held point, or to one yet to come (no older than now)
+		local floor = math.min(held[1] and held[1].time or math.huge, now or math.huge) - G.WINDOW
+		while #bursts > 0 and bursts[1] < floor do table.remove(bursts, 1) end
+	end
+	return P
 end
 -- what every one of two visits lacked: the parts of missing a and b both hold
 function G.Both(a, b)

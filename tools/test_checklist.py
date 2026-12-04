@@ -4,7 +4,7 @@ Harvest's journal (Records.lua) and where its creatures stand (Places.lua).
     python -I tools/test_checklist.py [runs] [seed]      (needs `pip install lupa`)
 
 They run under Lua 5.1 (as the game's). For random maps and path points:
-  1. a cell called seen lies wholly within RADIUS of wherever the player stood: anywhere
+  1. a cell called seen lies wholly within REACH of wherever the player stood: anywhere
      within the half thousandth the point was rounded by
   2. every cell lying wholly within the reach of the point is called seen
   3. Records reads back every line Harvest's Model.lua writes as the record it was, with its
@@ -16,8 +16,9 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
   5. Fog covers each quarter of each unseen cell of a row's columns in view once, and no seen
      one, each by the kind its three neighbours toward that corner give, only solid and edgeY
      pieces longer than a quarter, and no two such pieces of a kind touching
-  7. Visit calls a seen cell whole (missing nothing) exactly when every nameplate setting
-     showed and reached all of it, else names each lack
+  7. Visit calls a seen cell whole (missing nothing) exactly under the measurements' settings
+     (every plate kind, off the screen too, schema 13 on, reaching SETTING), else names each lack;
+     Path never sees a point within WINDOW seconds of a burst of plate edges, and sees every other
   6. Tiles covers every cell with the walking maps' tiles, and Ground puts a cell in ground,
      water or missed exactly when a tile cell of that value overlaps it, and in levels exactly
      when a ground or water one whose surfaces lie more than the level apart does; a tile cell
@@ -96,7 +97,7 @@ def main():
     G = lua.execute(open(GRID, encoding="utf-8").read())
     Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
     Rules = lua.execute(open(os.path.join(ADDON, "Places.lua"), encoding="utf-8").read())
-    R, S = G.RADIUS, G.CELL
+    R, S = G.REACH, G.CELL
     problems = []
 
     def check(cond, what):
@@ -218,26 +219,56 @@ def main():
             check(drawn == want, "run %d: row %d half %d's fog in %d..%d: %s, want %s" % (run, row, half, lo, hi, sorted(drawn.items()), sorted(want.items())))
             check(all(not (mine[i][2] + 1 == mine[i + 1][1] and mine[i][3] == mine[i + 1][3] and mine[i][3] in ("solid", "edgeY"))
                       for i in range(len(mine) - 1)), "run %d: fog pieces %s touch" % (run, mine))
-        # 7: a seen cell is whole (missing 0) exactly when friendly, enemy and minor enemies'
-        # plates showed, always, and reached all of it; else missing names each lack; Both keeps
-        # what two share; a header without a setting lacks it
+        # 7: a seen cell is whole (missing 0) exactly under the measurements' settings (G.Trusted):
+        # friendly, enemy and minor enemies' plates, always, off the screen too (schema 13 on),
+        # reaching SETTING; else missing names each lack; Both keeps what two share; a header
+        # without a setting lacks it
         header = {name: rnd.choice(["0", "1", "1", None]) for name in
-                  ("nameplateShowFriendlyNpcs", "nameplateShowEnemies", "nameplateShowEnemyMinus", "nameplateShowAll")}
+                  ("nameplateShowFriendlyNpcs", "nameplateShowEnemies", "nameplateShowEnemyMinus", "nameplateShowAll",
+                   "nameplateShowOffscreen")}
         header["nameplateMaxDistance"] = rnd.choice(["0", "20", "30", "40", "45", "60", None])
+        header["schema"] = rnd.choice(["8", "12", "13", "17", None])
         plates = G.Plates(lua.table_from({k: v for k, v in header.items() if v is not None}))
-        check(bool(G.Every(plates)) == all(header[n] == "1" for n in header if n != "nameplateMaxDistance"),
-              "run %d: Every(%s)" % (run, header))
-        near = []
-        G.Seen(m, x, y, lambda c: near.append(int(c)), min(R, plates.reach) if plates.reach else 0.001)
+        offscreen = header["nameplateShowOffscreen"] == "1" and int(header["schema"] or 0) >= 13
+        every = offscreen and all(header[n] == "1" for n in ("nameplateShowFriendlyNpcs", "nameplateShowEnemies",
+                                                              "nameplateShowEnemyMinus", "nameplateShowAll"))
+        far = int(header["nameplateMaxDistance"] or 0) < 45
+        check(bool(G.Every(plates)) == every, "run %d: Every(%s)" % (run, header))
+        check(bool(G.Trusted(plates)) == (every and not far), "run %d: Trusted(%s)" % (run, header))
         visits = {}
         G.Visit(m, x, y, plates, lambda c, miss: visits.__setitem__(int(c), int(miss)))
         check(sorted(visits) == sorted(got), "run %d: Visit's cells are not Seen's" % run)
         for c, miss in visits.items():
             want_miss = ((0 if header["nameplateShowFriendlyNpcs"] == "1" else 1) + (0 if header["nameplateShowEnemies"] == "1" else 2)
-                         + (0 if c in near else 4) + (0 if header["nameplateShowEnemyMinus"] == "1" else 8)
-                         + (0 if header["nameplateShowAll"] == "1" else 16))
+                         + (4 if far else 0) + (0 if header["nameplateShowEnemyMinus"] == "1" else 8)
+                         + (0 if header["nameplateShowAll"] == "1" else 16) + (0 if offscreen else 32))
             check(miss == want_miss, "run %d: cell %d missing %d, want %d (%s)" % (run, c, miss, want_miss, dict(plates)))
-        a, b = rnd.randrange(32), rnd.randrange(32)
+            check((miss == 0) == bool(G.Trusted(plates)), "run %d: whole without the measurements' settings" % run)
+        # 7b: the path through G.Path: a point within WINDOW seconds of a burst (BURST plate edges in
+        # BURST_MS) is never seen; every other point is, once a record WINDOW past it came (or at the end)
+        seen_pts, path = [], None
+        path = G.Path(lambda p: seen_pts.append(int(p.n)) or True)
+        t, ms, bursts, pts = 1000, 500000, [], []
+        for i in range(60):
+            t += rnd.choice([0, 0, 1, 1, 2, 4])
+            ms += rnd.randint(200, 400)
+            if rnd.random() < 0.15:
+                start = ms
+                for k in range(int(G.BURST)):
+                    path.edge(t, start + k * rnd.randint(1, int(G.BURST_MS) // int(G.BURST)))
+                ms = start + int(G.BURST_MS)
+                bursts.append(t)
+            elif rnd.random() < 0.3:
+                path.edge(t, ms)
+            else:
+                pts.append((i, t))
+                path.point(t, lua.table_from({"n": i}))
+            path.flush(t)
+        path.flush()
+        want_pts = [i for i, pt in pts if not any(abs(b - pt) <= int(G.WINDOW) for b in bursts)]
+        check(seen_pts == want_pts, "run %d: path points seen %s, want %s (bursts at %s)" % (run, seen_pts, want_pts, bursts))
+        check(int(path.dropped) == len(pts) - len(want_pts), "run %d: path dropped %d" % (run, int(path.dropped)))
+        a, b = rnd.randrange(64), rnd.randrange(64)
         check(G.Both(a, b) == (a & b), "run %d: Both(%d, %d)" % (run, a, b))
         # 6: the walking maps' tiles cover every cell, and a cell is in a value's set exactly when
         # a tile cell of that value overlaps it, in levels exactly when a ground or water one
@@ -408,19 +439,26 @@ def inside(check):
     Cl.Read()
     g.RUN()
     head = {"kind": "session", "time": 100, "schema": SCHEMA, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
-            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1", "instance": "party"}
+            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1", "nameplateShowOffscreen": "1",
+            "instance": "party"}
 
     def whole():
         return len(plain(Cl.Whole(7)) or {})
+
+    def walk(x, y):
+        # a live point is held a second (Grid.lua's G.Path: a burst may follow it); the clock lets it go
+        g.LIVE(to_lua(lua, {"kind": "at", "map": 7, "x": x, "y": y}))
+        g.NOW = g.NOW + 2
+        g.RUN()
     g.LIVE(to_lua(lua, head))
-    g.LIVE(to_lua(lua, {"kind": "at", "map": 7, "x": 300, "y": 300}))
+    walk(300, 300)
     check(whole() == 0, "14: a walk inside an instance saw %d cells" % whole())
     g.LIVE(to_lua(lua, {"kind": "instance", "type": "none", "id": 0}))
-    g.LIVE(to_lua(lua, {"kind": "at", "map": 7, "x": 300, "y": 300}))
+    walk(300, 300)
     check(whole() > 0, "14: a walk after leaving the instance saw nothing")
     g.LIVE(to_lua(lua, {"kind": "instance", "type": "pvp", "id": 30}))
     n = whole()
-    g.LIVE(to_lua(lua, {"kind": "at", "map": 7, "x": 700, "y": 700}))
+    walk(700, 700)
     check(whole() == n, "14: a walk in a battleground saw cells")
 
 
@@ -464,7 +502,7 @@ def stacked(rnd, run, check):
                        "z": round(z, 1), "ze": rnd.choice([0, 0.02, 2])})
     old, live = points[:len(points) // 2], points[len(points) // 2:]
     head = {"kind": "session", "time": 100, "schema": SCHEMA, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
-            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1"}
+            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1", "nameplateShowOffscreen": "1"}
     chunk = "\n".join([M.Line(to_lua(lua, head), 0)] + [M.Line(to_lua(lua, r), i + 1) for i, r in enumerate(old)])
     g.HarvestDB = lua.table_from({"seq": 1, "chunks": lua.table_from({1: chunk})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
@@ -476,12 +514,16 @@ def stacked(rnd, run, check):
     g.RUN()
     Cl.Walk(7)
     g.RUN()
+    # the live session's own header (as Harvest writes at login): until one, its schema is unknown
+    g.LIVE(to_lua(lua, head))
     for i, r in enumerate(live):
         g.NOW = 2000 + i
         g.LIVE(to_lua(lua, r))
+    g.NOW = 2000 + len(live) + 2
+    g.RUN()
     G, m = Cl.Grid, Cl.Map(7)
     cols = int(m.cols)
-    reach = 45
+    reach = G.REACH
     # each stacked cell's patches, and when each was first seen (by an independent statement of
     # Lifted: within reach of every place the point may stand for)
     cells = {}

@@ -16,7 +16,7 @@
 -- still fired. In a fight the settings wait for its end (H.Calm).
 local H = Harvest
 
--- the reach the checklist's cells are cut for (Harvest_Checklist's Grid.lua, G.RADIUS)
+-- the nameplateMaxDistance the checklist's "walked" was measured under (Harvest_Checklist's Grid.lua, G.SETTING)
 local REACH = 45
 local ON = { nameplateShowFriendlyNpcs = "1", nameplateShowEnemies = "1", nameplateShowEnemyMinus = "1",
 	nameplateShowAll = "1", nameplateShowOffscreen = "1" }

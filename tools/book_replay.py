@@ -211,6 +211,14 @@ if reading > 0 then
 	end
 	say("  then %d frames (%.2f s) until nothing was still arriving%s", after, after / 60, on and (", saying %q"):format(on) or "")
 end
+-- the ground walked (seen whole: C.Whole) on the map, in cells and square yards, and the path's
+-- points left out for a burst of plate edges near them
+do
+	local G, n = C.Grid, 0
+	for _ in pairs(C.Whole(MAP)) do n = n + 1 end
+	say("  walked on %d: %d cells of %.1f yd, %.0f square yd; %d path points left out for a burst",
+		MAP, n, G.CELL, n * G.CELL * G.CELL, C.LoadLog.read and C.LoadLog.read.dropped or 0)
+end
 -- each place a mode opens: its rows drawn within a frame of its places found
 local lag = 0
 for i = 1, #C.BookModes do
