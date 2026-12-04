@@ -14,6 +14,7 @@ QuestionRules.lua
 Questions.lua
 Book.lua
 Find.lua
+Nav.lua
 MapArt.lua
 Window.lua
 BookTab.lua
