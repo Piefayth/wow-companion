@@ -458,7 +458,10 @@ the view's rim, never cut; answered things none),
     instance stands on a map's cells), else only visited
     with what it lacked (`C.Visited`); `C.Walk` reads
     Polestar's walking maps: cells with no ground or water (fatigue sea included) and cells whose ground no
-    walk from Polestar's fixed places or the walked path reaches ("unreachable") have nothing to ask, and
+    walk from Polestar's fixed places or the walked path reaches ("unreachable") have nothing to ask, nor
+    do cells whose ground the game puts on another map ("elsewhere", `C.Elsewhere`: `C_Map.GetMapInfoAtPosition`
+    at each walking-map cell's middle; a child map's rectangle holds its neighbours' ground, where the player
+    stands on those maps: Orgrimmar's held 205 such cells, Durotar's, the Barrens', Ashenvale's, Azshara's), and
     water and stacked levels (more than RADIUS apart) are facts of a cell; a level is seen once a path
     point with a height came within reach of it in 3D, when the walking maps give the levels' heights,
     `G.Lifted`), `Records.lua` (the journal's

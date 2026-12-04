@@ -20,9 +20,10 @@ They run under Lua 5.1 (as the game's). For random maps and path points:
      showed and reached all of it, else names each lack
   6. Tiles covers every cell with the walking maps' tiles, and Ground puts a cell in ground,
      water or missed exactly when a tile cell of that value overlaps it, and in levels exactly
-     when a ground or water one whose surfaces lie more than the level apart does; Kind calls
-     a cell ground over water over unreachable over none; with the levels' heights, each
-     such surface is a patch of every cell it overlaps
+     when a ground or water one whose surfaces lie more than the level apart does; a tile cell
+     whose middle the game puts on another map (own) is none of those, only elsewhere, naming
+     that map; Kind calls a cell ground over water over unreachable over elsewhere over none;
+     with the levels' heights, each such surface is a patch of every cell it overlaps
   11. Lifted calls a level's patch seen from a path point only when all of the patch lies within
      the reach, in 3D, of anywhere the player stood (the point's rounding, the height's error),
      and does call it seen from a point standing on it; schema 8's at line reads with its height
@@ -259,11 +260,17 @@ def main():
         into = lua.table_from({k: lua.table() for k in sets})
         given = rnd.random() < 0.5
         floors = {p: [rnd.uniform(-50, 300) for _ in range(rnd.randint(1, 3))] for p in range(1, C * C + 1) if spreads[p - 1]}
-        G.Ground(m, top, left, bytes(values), x0, y0, cs, C, bytes(spreads), level, into, to_lua(lua, floors) if given else None)
+        # with own: the game puts the ground west of a line on another map (or on none), and a
+        # walking-map cell whose middle lies there is none of this map's, only "elsewhere"
+        other, line = rnd.choice([None, 77, False]), rnd.uniform(0, w)
+        own = (lambda east, south: other if east < line else None) if other is not None else None
+        G.Ground(m, top, left, bytes(values), x0, y0, cs, C, bytes(spreads), level, into, to_lua(lua, floors) if given else None, own)
         patches = {int(c): sorted((round(q["e"], 6), round(q["s"], 6), q["z"]) for q in plain(l)) for c, l in (into.floors or lua.table()).items()}
         want_patches = {}
         got = {k: {int(c) for c in into[k].keys()} for k in sets}
         want = {k: set() for k in sets}
+        got_away = {int(c): v for c, v in (into.elsewhere or lua.table()).items()}
+        want_away = {}
         for i in range(C):
             for j in range(C):
                 v = values[i * C + j]
@@ -271,11 +278,15 @@ def main():
                     continue
                 v0, v1 = top - x0 - (i + 1) * cs, top - x0 - i * cs
                 u0, u1 = left - y0 - (j + 1) * cs, left - y0 - j * cs
+                away = own is not None and (u0 + u1) / 2 < line
                 # every cell within a cell's side of the ground cell, each tested exactly
                 for row in range(max(0, int(v0 // S) - 1), min(rows, int(v1 // S) + 2)):
                     for col in range(max(0, int(u0 // S) - 1), min(cols, int(u1 // S) + 2)):
                         bx0, by0, bx1, by1 = box(row * cols + col)
                         if bx0 < u1 and u0 < bx1 and by0 < v1 and v0 < by1:
+                            if away:
+                                want_away[row * cols + col] = other
+                                continue
                             want[sets[v - 1]].add(row * cols + col)
                             if v != 3 and spreads[i * C + j] > level:
                                 want["levels"].add(row * cols + col)
@@ -284,6 +295,7 @@ def main():
                                         (round((u0 + u1) / 2, 6), round((v0 + v1) / 2, 6), z) for z in floors[i * C + j + 1])
         for k in sets:
             check(got[k] == want[k], "run %d: %s in %s, overlapped %s" % (run, k, sorted(got[k] - want[k])[:5], sorted(want[k] - got[k])[:5]))
+        check(got_away == want_away, "run %d: elsewhere %s, want %s" % (run, sorted(got_away.items())[:5], sorted(want_away.items())[:5]))
         check(patches == {c: sorted(l) for c, l in want_patches.items()},
               "run %d: the levels' patches %s, want %s" % (run, sorted(patches)[:5], sorted(want_patches)[:5]))
         # 11: a patch called seen lies within reach of every place the player could have stood
@@ -310,7 +322,7 @@ def main():
         for c in range(cols * rows):
             kind = G.Kind(into, c)
             want_kind = ("ground" if c in want["ground"] else "water" if c in want["water"]
-                         else "unreachable" if c in want["missed"] else "none")
+                         else "unreachable" if c in want["missed"] else "elsewhere" if c in want_away else "none")
             check(kind == want_kind, "run %d: cell %d is %s, want %s" % (run, c, kind, want_kind))
     for run in range(runs):
         if len(problems) > 10:
@@ -369,7 +381,8 @@ CreateVector2D = function(x, y) return { x = x, y = y } end
 Enum = { UIMapType = { Zone = 3 } }
 C_CVar = { GetCVar = function(k) return k == "nameplateMaxDistance" and "45" or "1" end }
 C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = function() return { mapType = 3 } end,
-	GetWorldPosFromMapPos = function() return 1, { x = 5000, y = 5000 } end }
+	GetWorldPosFromMapPos = function() return 1, { x = 5000, y = 5000 } end,
+	GetMapInfoAtPosition = function(map) return { mapID = map } end }
 local takers = {}
 Harvest.On = function(fn) takers[#takers + 1] = fn end
 function LIVE(rec) for _, fn in ipairs(takers) do fn(rec) end end

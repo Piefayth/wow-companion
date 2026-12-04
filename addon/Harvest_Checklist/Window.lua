@@ -14,7 +14,7 @@
 -- at its middle, where nothing need stand. Answered things
 -- get no pin: the map shows where to go, and a thing with nothing open needs no visit (the
 -- cell's list still names it). A cell is never finished: it has questions, open or answered,
--- and facts (walked, its ground seen whole, or not; no ground; unreachable). It opens on where the player stands, the
+-- and facts (walked, its ground seen whole, or not; no ground; unreachable; another map's ground). It opens on where the player stands, the
 -- cursor on the nearest unwalked. The map across the page's width; under it a band, always the
 -- cursor's cell (the cursor is the one cell looked at: the player, 2026-12-03, "the list just
 -- changes as i navigate"): its place and fact, its questions (a row each, an icon and a name, the
@@ -155,7 +155,13 @@ local function off(e) return C.Off(e.map)[e.cell] end
 -- what is true of a cell besides its questions, in a word or two
 local FACT_WORDS = { none = "no ground", unreachable = "unreachable" }
 local function fact(e)
-	return FACT_WORDS[off(e) or ""] or (walked(e) and "walked") or "not walked"
+	local kind = off(e)
+	if kind == "elsewhere" then
+		local id = C.Elsewhere(e.map)[e.cell]
+		local info = id and C_Map.GetMapInfo(id)
+		return info and info.name and info.name .. "'s ground" or "no map's ground"
+	end
+	return FACT_WORDS[kind or ""] or (walked(e) and "walked") or "not walked"
 end
 -- where thing t stands on the map shown, 0-1: a creature's place's middle (C.Things'), an
 -- object's cell's middle

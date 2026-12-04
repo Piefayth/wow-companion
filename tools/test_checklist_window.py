@@ -63,6 +63,9 @@ BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
 SHORT = 40  # a row's short line, at most
 MAP, W, H = 7, 380.0, 260.0
+# the planted world's walking maps: their cells' side (Grid's TILE over the stand-in's 64), and
+# the share of MAP's width, from its west edge, the game puts on a neighbouring map
+SAMPLE, WEST = 1600 / 3 / 64, 0.2
 
 GAME = r"""
 SHOWN, FRAMES, TIMERS, BUILT = {}, {}, {}, false
@@ -170,12 +173,17 @@ C_Map = {
 		if map == MAP then return { mapID = MAP, name = "Test Zone", mapType = 3, parentMapID = PARENT } end
 		if map == CHILD then return { mapID = CHILD, name = "Test Child", mapType = 3, parentMapID = MAP } end
 		if map == PARENT then return { mapID = PARENT, name = "Test Continent", mapType = 2, parentMapID = 0 } end
+		if map == NEIGHBOUR then return { mapID = NEIGHBOUR, name = "Test Neighbour", mapType = 3, parentMapID = PARENT } end
 	end,
 	GetMapArtLayers = function(map) if map == MAP or map == CHILD or map == PARENT then return LAYER end end,
 	GetMapArtLayerTextures = function() return {} end,
 	GetPlayerMapPosition = function(map) if map == MAP then return { x = 0.4, y = 0.6 } end end,
 	GetBestMapForUnit = function() return MAP end,
-	GetMapInfoAtPosition = function(map) if map == PARENT then return C_Map.GetMapInfo(MAP) end end,
+	-- with WEST set (the planted world), MAP's ground west of it the game puts on NEIGHBOUR
+	GetMapInfoAtPosition = function(map, x)
+		if map == PARENT then return C_Map.GetMapInfo(MAP) end
+		if map == MAP then return C_Map.GetMapInfo(WEST and x < WEST and NEIGHBOUR or MAP) end
+	end,
 	GetMapHighlightInfoAtPosition = function() return nil end,
 	GetMapChildrenInfo = function(map) if map == MAP then return { C_Map.GetMapInfo(CHILD) } end return {} end,
 	GetMapRectOnMap = function() return 0.2, 0.4, 0.2, 0.4 end,
@@ -719,7 +727,7 @@ def world(seed, plant=False):
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
-    g.MAP, g.CHILD, g.PARENT, g.MW, g.MH = MAP, 9, 1, W, H
+    g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = MAP, 9, 1, 77, W, H
     g.SEED = rnd.randrange(1 << 30)
     lua.execute(GAME)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
@@ -729,6 +737,14 @@ def world(seed, plant=False):
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     if plant:
         chunks, now, quests, roles, spawns = planted(lua, M)
+        # walking maps: ground everywhere, the game putting MAP's west on a neighbouring map
+        g.WEST = WEST
+        lua.execute(r"""Polestar_NavEngine = {
+            Ground = function(inst, x, y)
+                local C, T = 64, HarvestChecklist.Grid.TILE
+                return string.rep("\1", C * C), x - T / 2, y - T / 2, T / C, C, string.rep("\0", C * C)
+            end,
+            Reach = function() return { Step = function() return true end } end }""")
     else:
         chunks, now = journal(lua, M, rnd)
         quests, roles, spawns = None, None, {}
@@ -791,6 +807,24 @@ def world(seed, plant=False):
             problems.append("creature 7's two lives seen at once: its moves fact says %s" % [q.answer for q in moves])
         if not g.ROAMS:
             problems.append("creature 7's roaming patches were never drawn")
+        # a cell whose ground the game puts on the neighbouring map is that map's, asked nothing
+        if not any("Test Neighbour's ground" in str(t) for t in g.SHOWN.values()):
+            problems.append("no cell said its ground is Test Neighbour's")
+        away = lua.eval("HarvestChecklist.Elsewhere(MAP)")
+        cols = int(lua.eval("HarvestChecklist.Map(MAP).cols"))
+        cs = float(lua.eval("HarvestChecklist.Grid.CELL"))
+        # a cell is the neighbour's exactly when no walking-map cell whose middle is MAP's overlaps
+        # it: every cell a walking-map cell's side (SAMPLE) west of the edge, none past it
+        off = lua.eval("HarvestChecklist.Off(MAP)")
+        for cell in range(cols * int(lua.eval("HarvestChecklist.Map(MAP).rows"))):
+            east = ((cell % cols) + 1) * cs
+            kind = off[cell]
+            if east <= WEST * W - SAMPLE and (kind != "elsewhere" or away[cell] != 77):
+                problems.append("cell %d, west of the neighbour's edge, is %s (%s)" % (cell, kind, away[cell]))
+            if kind == "elsewhere" and east > WEST * W + SAMPLE:
+                problems.append("cell %d, east of the neighbour's edge, is the neighbour's" % cell)
+        if not any(k == "elsewhere" for k in lua.eval("HarvestChecklist.Off(MAP)").values()):
+            problems.append("no cell is the neighbour's")
     return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
             int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED))
 

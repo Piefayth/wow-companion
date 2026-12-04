@@ -13,7 +13,8 @@ local G = C.Grid
 
 local whole = {}    -- uiMapID -> { [cell] = time }: walked, first seen with every creature's plate showing (G.Visit)
 local visited = {}  -- uiMapID -> { [cell] = missing }: visited and never walked, with ground
-local off = {}      -- uiMapID -> { [cell] = "none" | "unreachable" }: no ground to ask about (C.Walk)
+local off = {}      -- uiMapID -> { [cell] = "none" | "unreachable" | "elsewhere" }: no ground to ask about (C.Walk)
+local away = {}     -- uiMapID -> { [cell] = uiMapID or false }: an "elsewhere" cell's map (false: none)
 local swim = {}     -- uiMapID -> { [cell] = true }: water swum and no ground (C.Walk)
 local levels = {}   -- uiMapID -> { [cell] = true }: levels further apart than RADIUS (C.Walk)
 local stacked = {}  -- uiMapID -> { [cell] = { total, unseen = { patch, ... }, when } }: those levels'
@@ -211,14 +212,17 @@ function C.Ready() return ready end
 -- the journal (its walked points seed the reach), tile by tile in slices, out of a fight. First,
 -- once a session for each instance map, where walks from where players are get to
 -- (Sources.Reach: the database's fixed places and every cell's first walked point). A cell is
--- then ground, water (swum), "none" (no ground or water) or "unreachable" (only what no walk
--- gets to), neither asked about; and a cell of ground or water may have levels further apart
+-- then ground, water (swum), "none" (no ground or water), "unreachable" (only what no walk
+-- gets to) or "elsewhere" (only ground the game puts on another map, C.Elsewhere: a child map's
+-- rectangle holds its parent's and neighbours' ground, where the player stands on those maps;
+-- measured on Orgrimmar 2026-12-04, 205 of its cells Durotar's, the Barrens', Ashenvale's and
+-- Azshara's), none of the last three asked about; and a cell of ground or water may have levels further apart
 -- than RADIUS, each level's patches seen by the path's points with a height (lift) when the
 -- walking maps give the levels' heights. Where the walking maps
 -- cannot tell (not in memory, instances, other maps), cells stay as they are and the map is
 -- read again when next asked. Without walking maps, nothing is read and every cell is ground.
 local reads = {}   -- uiMapID -> "reading", "read", or "partial" (some tiles unread)
-local jobs = {}    -- { map, m, inst, top, left, tiles, found, unknown, partial }, oldest first
+local jobs = {}    -- { map, m, inst, top, left, tiles, found, unknown, partial, own }, oldest first
 local reaches = {} -- instance map -> { handle (Sources.Reach's), done }
 local reader
 
@@ -238,7 +242,7 @@ local function seedsOn(inst)
 end
 
 local function finish(job)
-	local none, wet, high = {}, {}, {}
+	local none, wet, high, other = {}, {}, {}, {}
 	local shut, full, part, f = clear[job.map] or {}, whole[job.map] or {}, visited[job.map] or {}, job.found
 	for cell = 0, job.m.cols * job.m.rows - 1 do
 		local kind = not job.unknown[cell] and G.Kind(f, cell)
@@ -248,6 +252,7 @@ local function finish(job)
 				high[cell] = f.levels[cell] or nil
 			else
 				none[cell] = kind
+				if kind == "elsewhere" then other[cell] = f.elsewhere[cell] end
 				shut[cell], full[cell], part[cell] = true, nil, nil
 			end
 		end
@@ -257,6 +262,7 @@ local function finish(job)
 		if high[cell] then st[cell] = { total = #patches, unseen = { unpack(patches) } } end
 	end
 	off[job.map], swim[job.map], levels[job.map], clear[job.map], stacked[job.map] = none, wet, high, shut, st
+	away[job.map] = other
 	for _, p in ipairs(lifted[job.map] or {}) do lift(job.map, p) end
 	reads[job.map] = job.partial and "partial" or "read"
 	tell()
@@ -288,7 +294,7 @@ local function readTiles(self)
 				job.partial = true
 				tile.cells(function(cell) job.unknown[cell] = true end)
 			elseif s then
-				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, spread, G.RADIUS, job.found, floors)
+				G.Ground(job.m, job.top, job.left, s, x0, y0, cs, cells, spread, G.RADIUS, job.found, floors, job.own)
 			end
 		else
 			table.remove(jobs, 1)
@@ -302,7 +308,16 @@ function C.Walk(map)
 	-- the map's top left in the world (x north, y west) and the instance map it lies on
 	local inst, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
 	if not (inst and pos) or hidden(inst) or hidden(pos.x) or hidden(pos.y) then return end
-	local job = { map = map, m = C.Map(map), inst = inst, top = pos.x, left = pos.y, tiles = {}, unknown = {},
+	local m = C.Map(map)
+	-- the map the game puts a point on (H.Place's GetBestMapForUnit reads the same assignments):
+	-- nil when it is this one
+	local function own(east, south)
+		local at = C_Map.GetMapInfoAtPosition(map, math.min(1, math.max(0, east / m.w)), math.min(1, math.max(0, south / m.h)))
+		local id = at and at.mapID
+		if id == map then return nil end
+		return id or false
+	end
+	local job = { map = map, m = m, inst = inst, top = pos.x, left = pos.y, tiles = {}, unknown = {}, own = own,
 		found = { ground = {}, water = {}, missed = {}, levels = {} } }
 	G.Tiles(job.m, job.top, job.left, function(x, y, cells)
 		job.tiles[#job.tiles + 1] = { x = x, y = y, cells = cells }
@@ -314,8 +329,11 @@ function C.Walk(map)
 end
 
 -- map's cells with no ground to ask about, { [cell] = "none" (no ground or water) |
--- "unreachable" (only ground no walk from where players are gets to) }, as far as read
+-- "unreachable" (only ground no walk from where players are gets to) | "elsewhere" (only
+-- ground the game puts on another map) }, as far as read
 function C.Off(map) return off[map] or {} end
+-- map's "elsewhere" cells, { [cell] = the uiMapID the game puts their ground on, false for none }
+function C.Elsewhere(map) return away[map] or {} end
 -- map's cells of water swum with no ground, { [cell] = true }
 function C.Swim(map) return swim[map] or {} end
 -- whether map's cell has levels further apart than RADIUS: nil when not; else { total, left,

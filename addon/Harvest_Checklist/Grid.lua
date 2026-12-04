@@ -218,8 +218,12 @@ end
 -- { z, ... } }: those surfaces' heights, when the walking maps give them), each such surface is
 -- a level's patch in into.floors[cell] for each cell it overlaps: { e, s (its middle, yards east
 -- and south of m's top left), z, r (half its diagonal) }, one table shared by those cells.
+-- With own(east, south) (yards from m's top left; nil: the point is m's own ground, else the map
+-- the game puts it on, C_Map.GetMapInfoAtPosition's, false for none), a tile cell whose middle
+-- is another map's is none of m's: standing there the player is on that map, so m's path never
+-- walks it. It puts into.elsewhere[cell] = that map (or false) in each cell it overlaps instead.
 local VALUES = "[\1\2\3]"
-function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into, floors)
+function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into, floors, own)
 	local rows, cols = {}, {}
 	for k = 0, C - 1 do
 		local v1, u1 = top - x0 - k * cs, left - y0 - k * cs
@@ -231,7 +235,17 @@ function G.Ground(m, top, left, s, x0, y0, cs, C, spread, level, into, floors)
 		local i = math.floor((p - 1) / C)
 		local j = p - 1 - i * C
 		local r0, c0 = rows[2 * i + 1], cols[2 * j + 1]
-		if r0 and c0 then
+		local away
+		if r0 and c0 and own then away = own(left - y0 - (j + 0.5) * cs, top - x0 - (i + 0.5) * cs) end
+		if away ~= nil then
+			into.elsewhere = into.elsewhere or {}
+			for row = r0, rows[2 * i + 2] do
+				for col = c0, cols[2 * j + 2] do
+					local cell = row * m.cols + col
+					if into.elsewhere[cell] == nil then into.elsewhere[cell] = away end
+				end
+			end
+		elseif r0 and c0 then
 			local v = s:byte(p)
 			local set = v == 1 and into.ground or v == 2 and into.water or into.missed
 			local high = v ~= 3 and spread:byte(p) > level
@@ -267,11 +281,13 @@ function G.Lifted(m, x, y, z, ze, reach, patch)
 	return d + math.sqrt(w * w + h * h) / 2000 + patch.r + (ze or 0) + 0.05 <= reach
 end
 -- what cell is by what the tiles put in it (G.Ground's into): "ground" (any), else "water"
--- (swum), else "unreachable" (surfaces, none a walk gets to), else "none"
+-- (swum), else "unreachable" (surfaces, none a walk gets to), else "elsewhere" (surfaces only
+-- on another map), else "none"
 function G.Kind(into, cell)
 	if into.ground[cell] then return "ground" end
 	if into.water[cell] then return "water" end
 	if into.missed[cell] then return "unreachable" end
+	if into.elsewhere and into.elsewhere[cell] ~= nil then return "elsewhere" end
 	return "none"
 end
 
