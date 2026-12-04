@@ -489,7 +489,7 @@ extras a player may use, never required (the player, 2026-11-11).
     up and down the rows (Home's tiles by line), left and right a List's chips (a tile on Home), cross in (or the
     row's one action: the search box types), circle out, square aims the one aim (`WC.Aim`) at the cursor's thing
     and lets go on arrival; with the mouse rows are hovered (the preview follows) and clicked, the trail's "<" and
-    crumbs pop. Lists that
+    crumbs pop. A push slides in from the right over 0.15 s, a pop from the left; a filter does not slide. Lists that
     depend on where the player stands are ordered when entered and when popped back to, a thing new to the list after
     the rows held, put right once when what they waited on arrived (the cursor staying on its thing); a record draws
     the page again only when a row it shows would say something else (`rowSaying`, asked of that entry alone), a

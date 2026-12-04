@@ -2389,7 +2389,7 @@ end
 -- Drawing ---------------------------------------------------------------------------------------
 -- The page from the top entry: its model, the trail, the chips, the rows (or the bar while nothing
 -- has arrived), the cursor where the entry says (on its thing by identity, else its row), and the
--- preview.
+-- preview. A slide (UI.slide) when the depth changed.
 C.BookDraws = 0
 local function draw()
 	if not (page and page:IsVisible()) then return end
@@ -2555,6 +2555,30 @@ function UI.choose(i)
 end
 
 
+-- The slide (the design, section 3: going in moves): the body comes in from the right over 0.15 s,
+-- 24 units of travel with a fade, on a push; from the left on a pop. A change of filter, which is
+-- not depth, does not slide.
+local SLIDE, TRAVEL = 0.15, 24
+UI.slider = CreateFrame("Frame")
+local function slid(k)
+	local ease = 1 - (1 - k) * (1 - k)
+	UI.body:SetAlpha(ease)
+	UI.shift:ClearAllPoints()
+	UI.shift:SetPoint("TOPLEFT", UI.body, "TOPLEFT", UI.slideDir * TRAVEL * (1 - ease), 0)
+	UI.shift:SetPoint("BOTTOMRIGHT", UI.body, "BOTTOMRIGHT", UI.slideDir * TRAVEL * (1 - ease), 0)
+end
+function UI.slide(dir)
+	UI.slideT, UI.slideDir = 0, dir
+	slid(0)
+	UI.slider:SetScript("OnUpdate", function(self, dt)
+		UI.slideT = UI.slideT + math.max(dt, 0)
+		local k = math.min(1, UI.slideT / SLIDE)
+		slid(k)
+		if k >= 1 then self:SetScript("OnUpdate", nil) end
+	end)
+end
+C.BookSlide = UI.slider -- the window test steps it
+
 -- Moving through places -------------------------------------------------------------------------
 -- the top entry's memory kept (its scroll), then a push: the place cross names
 function UI.push(place)
@@ -2564,6 +2588,7 @@ function UI.push(place)
 	FX.done(true)
 	UI.restoreScroll = nav:Depth() <= depth and nav:Top().scroll or 0
 	if nav:Depth() <= depth then nav:Top().reorder = true end
+	UI.slide(nav:Depth() > depth and 1 or -1)
 	draw()
 end
 function UI.pop()
@@ -2572,6 +2597,7 @@ function UI.pop()
 	local ent = nav:Pop()
 	ent.reorder = true
 	UI.restoreScroll = ent.scroll
+	UI.slide(-1)
 	draw()
 end
 function UI.popTo(i)
@@ -2580,6 +2606,7 @@ function UI.popTo(i)
 	local ent = nav:PopTo(i)
 	ent.reorder = true
 	UI.restoreScroll = ent.scroll
+	UI.slide(-1)
 	draw()
 end
 -- a List's filter (its chips): the rows change at once, no slide; the order taken anew

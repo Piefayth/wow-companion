@@ -740,6 +740,33 @@ if a and b then
 	end
 end
 if WEST and not EASED then problem("an ease: no two things of the map with spots apart to ease between") end
+-- The slide: a push comes in from the right, a pop from the left, over a few frames, ending still;
+-- a change of filter does not slide
+do
+	C.BookMode(1)
+	frames(1)
+	local it
+	for i = 1, #UI.stops do
+		if UI.items[UI.stops[i]].go then UI.choose(i) it = true break end
+	end
+	if it then
+		page.pad.cross()
+		local s = C.BookSlide
+		local first = UI.shift.ox
+		if not (s.scripts.OnUpdate and first and first > 0) then problem("a push did not slide in from the right")
+		else
+			s.scripts.OnUpdate(s, 1)
+			if s.scripts.OnUpdate or UI.shift.ox ~= 0 then problem("the slide did not end still") end
+		end
+		page.pad.circle()
+		if not (C.BookSlide.scripts.OnUpdate) then problem("a pop did not slide") end
+		C.BookSlide.scripts.OnUpdate(C.BookSlide, 1)
+		if UI.model.chips then
+			page.pad.move(1, 0)
+			if C.BookSlide.scripts.OnUpdate then problem("a change of filter slid") end
+		end
+	end
+end
 -- A creature never seen before, recorded while the cursor is on a row: the cursor stays on it
 C.BookMode(1)
 frames(1)
