@@ -39,7 +39,9 @@ generator, with edges, object sightings and the game's other interaction windows
      being none of its own; without the player's place a spot, else roaming, else an area) and the
      yards to the nearest one's edges
   10. an offer to a character lapses when a later whole list of the giver (gossip or greeting,
-     nothing hidden) by that character lacks it; a vendor's repair is kept with its list
+     nothing hidden) by that character lacks it; a fact newer records carry (B.FACTS: whether a
+     vendor repairs, a trainer's kind) is the newest record's that carries it, in its three states
+     (known yes, known no or a kind, not known: B.Fact nil), whatever list that record's rows are in
   8. B.ObjectSpots makes one object of the points whose reaches overlap: as many spots as groups
   12. the search (Find.lua), for random entries' fields (words sharing prefixes, mixed case,
      apostrophes) changed and removed at random: the index kept by F.Set and F.Remove equals one
@@ -123,6 +125,9 @@ def record(rnd, npcs, objs):
 
 
 CHAR = "c1"
+# Book's B.FACTS: a fact newer records carry and older ones lack, said by the newest record that
+# carries it whatever list its rows are kept in; absent (not known) while none has
+FACTS = {"repair": ("vendor", "repair"), "trainerType": ("trainer", "type")}
 # gossip option icons: each service's art (Book.lua's GOSSIP, stated again) and the plain bubble
 GOSSIP = {132050: "banker", 132051: "battleMaster", 132052: "binder", 132054: "spiritHealer", 132057: "taxiNode",
           132058: "trainer", 132060: "merchant"}
@@ -158,8 +163,15 @@ def model(recs):
             return
         if was and t < was["time"] and (was["whole"] or not whole):
             return
-        e[kind] = {"n": len(r.get("rows") or []), "whole": whole, "time": t, "reaction": r.get("reaction"), "by": CHAR,
-                   "repair": r.get("repair"), "type": r.get("type")}
+        e[kind] = {"n": len(r.get("rows") or []), "whole": whole, "time": t, "reaction": r.get("reaction"), "by": CHAR}
+
+    def fact(e, r, t):
+        for name, (kind, field) in FACTS.items():
+            if r["kind"] == kind and r.get(field) is not None:
+                at = e.setdefault("factAt", {}).get(name)
+                if at is None or t >= at:
+                    e.setdefault("facts", {})[name] = r[field]
+                    e["factAt"][name] = t
 
     for r, t in recs:
         k = r["kind"]
@@ -192,6 +204,7 @@ def model(recs):
             e = ent(("npc", r["npc"]))
             seen(e, r, t)
             listed(e, k, r, t, r.get("hid") is None and (k == "vendor" or r.get("filtered") is False))
+            fact(e, r, t)
         elif k == "offer" and r["src"] in ("npc", "object"):
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
@@ -373,8 +386,12 @@ def main():
                     check((gl is None) == (wl is None), "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
                     if gl and wl:
                         check(len(gl.get("rows") or []) == wl["n"] and bool(gl.get("whole")) == wl["whole"] and gl.get("time") == wl["time"]
-                              and gl.get("by") == wl["by"] and gl.get("repair") == wl["repair"] and gl.get("type") == wl["type"],
+                              and gl.get("by") == wl["by"],
                               "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
+                # each fact in its three states: known yes, known no (or a kind's value), not known
+                for name in FACTS:
+                    fg, fw = B.Fact(b.npcs[key[1]], name), w.get("facts", {}).get(name)
+                    check(fg == fw, "run %d: %s's fact %s %s, want %s" % (run, key, name, fg, fw))
             else:
                 check(g["opened"] == w["opened"] and g.get("gather") == w.get("gather"), "run %d: %s's openings %s" % (run, key, g))
                 check(bool(g.get("fish")) == w["fish"], "run %d: %s's fishing %s" % (run, key, g.get("fish")))

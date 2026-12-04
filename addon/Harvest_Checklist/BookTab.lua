@@ -53,7 +53,7 @@ local NEAR = 100        -- Nearby's first heading: within this many yards
 local MARGIN = 0.2      -- the preview's map frames its thing and the player with a fifth of margin
 local PIN, DIM_PIN, ARROW = 16, C.MapArt.LOOK.dimSize, C.MapArt.LOOK.arrow -- the maps' one palette (MapArt.lua)
 local NO_ICON, COIN_ICON = 134400, 133784
--- a trainer's kind (Book's trainer.type: C_Trainer.GetTrainerType, Enum.TrainerType)
+-- a trainer's kind (Book's fact trainerType: C_Trainer.GetTrainerType, Enum.TrainerType)
 local TRAINER = { general = 0, profession = 2, pet = 3 }
 local ART = {
 	quest = [[Interface\GossipFrame\AvailableQuestIcon]], -- the game's yellow "!": a quest to take
@@ -593,7 +593,7 @@ end
 -- game's own word for what it is
 local function says(e, k)
 	local title = titleOf(e)
-	if k == "vendor" then return join({ title, e.vendor and e.vendor.repair and "repairs" or nil, wares(e) }, ", ") end
+	if k == "vendor" then return join({ title, B.Fact(e, "repair") and "repairs" or nil, wares(e) }, ", ") end
 	if k == "trainer" then return join({ title, e.trainer and plural(#e.trainer.rows, "lesson", "lessons") or "lessons not read" }, ", ") end
 	if k == "giver" then return join({ title, quests(e) }, ", ") end
 	if k == "creature" then
@@ -635,8 +635,8 @@ end
 -- controller, the keys with the mouse; without either, the quick picks alone, and the box says
 -- why); with no words, the quick picks, each a set cross enters (its list the things that answer
 -- a need, nearest first; circle back) (repair, mailbox, bank, flight master, innkeeper, auctioneer, stable
--- master, trainers by the kind the game gave: class and weapon, profession, pet, and those read
--- before a kind was recorded); with words, every thing they match (Find.lua's exact rule), ranked
+-- master, trainers by the kind the game gave: class and weapon, profession, pet; a need on a fact
+-- older records lack lists last, under "Not checked yet", the things none has checked); with words, every thing they match (Find.lua's exact rule), ranked
 -- (Find.lua's F.Before: best field, whole words, the exact text, then distance, then zone), each
 -- row saying why it matched ("sells Linen Cloth", "Stable Master", "drops Light Leather, 3 of 9
 -- kills"). What matches is asked when the words change, never because a record came (held); the
@@ -694,7 +694,7 @@ function FX.fields(e)
 	for kind, word in pairs(FX.KIND_WORDS) do
 		if B.Holds(e, kind) then f.service[#f.service + 1] = word end
 	end
-	if e.vendor and e.vendor.repair then f.service[#f.service + 1] = "Repairs" end
+	if B.Fact(e, "repair") then f.service[#f.service + 1] = "Repairs" end
 	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do item(w.item, f.ware) end
 	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
 		if w.item then item(w.item, f.lesson)
@@ -783,34 +783,41 @@ function FX.help()
 	return ("Searches what Harvest saw: names, titles, services, what is sold, taught or dropped, what an object gave, quests and zones, by the start of each word. %s"):format(how)
 end
 
--- The quick picks: a need, and what answers it (a service, a vendor that repairs, a trainer of a
--- kind the game gave: C_Trainer.GetTrainerType, 0 general (class trainers, weapon masters), 2 a
--- profession's, 3 a pet trainer's; riding unmeasured)
+-- The quick picks: a need, and what answers it: a service, or a fact of a kind of thing (Book's
+-- B.FACTS: a vendor that repairs; a trainer of a kind the game gave, C_Trainer.GetTrainerType, 0
+-- general (class trainers, weapon masters), 2 a profession's, 3 a pet trainer's; riding
+-- unmeasured). A need on a fact older records lack is never a dead end: a thing of that kind whose
+-- fact is not known is "unchecked", listed under its own heading with what would check it.
 FX.PICKS = {
-	{ key = "repair", name = "Repair", of = function(e) return e.vendor ~= nil and e.vendor.repair == true end },
+	{ key = "repair", name = "Repair", of = "vendor", fact = "repair", want = true },
 	{ key = "mailbox", name = "Mailbox", services = { mailInfo = true } },
 	{ key = "bank", name = "Bank", services = { banker = true, characterBanker = true, accountBanker = true } },
 	{ key = "flight", name = "Flight master", services = { taxiNode = true } },
 	{ key = "inn", name = "Innkeeper", services = { binder = true } },
 	{ key = "auction", name = "Auctioneer", services = { auctioneer = true } },
 	{ key = "stable", name = "Stable master", services = { stableMaster = true } },
-	{ key = "class", name = "Class and weapon trainers", trainer = TRAINER.general },
-	{ key = "profession", name = "Profession trainers", trainer = TRAINER.profession },
-	{ key = "pet", name = "Pet trainers", trainer = TRAINER.pet },
-	{ key = "unkind", name = "Trainers of no recorded kind", trainer = false },
+	{ key = "class", name = "Class and weapon trainers", of = "trainer", fact = "trainerType", want = TRAINER.general },
+	{ key = "profession", name = "Profession trainers", of = "trainer", fact = "trainerType", want = TRAINER.profession },
+	{ key = "pet", name = "Pet trainers", of = "trainer", fact = "trainerType", want = TRAINER.pet },
 }
+-- whether e answers need p: "yes", "no", or "unchecked" (a thing of the need's kind whose fact no
+-- record has said)
 function FX.answers(e, p)
-	if p.of then return p.of(e) end
 	if p.services then
 		for _, w in ipairs(B.Services(e)) do
-			if p.services[w] then return true end
+			if p.services[w] then return "yes" end
 		end
-		return false
+		return "no"
 	end
-	if not B.Holds(e, "trainer") then return false end
-	local t = e.trainer and e.trainer.type
-	if p.trainer == false then return t == nil end
-	return t == p.trainer
+	if not B.Holds(e, p.of) then return "no" end
+	local v = B.Fact(e, p.fact)
+	if v == nil then return "unchecked" end
+	return v == p.want and "yes" or "no"
+end
+-- what would check need p's fact on a thing ("Open its shop"); nil for a need on services
+function FX.check(p)
+	local f = p.fact and B.FACTS[p.fact]
+	return f and f.check
 end
 
 -- why a match matched, in a row's words: what it is for its name; its title or service as the
@@ -1133,51 +1140,84 @@ local function zonesList(ent)
 	return noting(M.grouped(items, o, groups), C.Ready()), not C.Ready()
 end
 
--- A need's answers (FX.PICKS): here nearest first, then in other zones by zone and name
+-- e's row in need p's list, nil when it neither answers nor is unchecked: an unchecked one's row
+-- leads with what would check it ("open its shop", its lead: kept before the distance as the
+-- player walks) and its preview says what that would tell
+function M.pickRow(e, p, pmap, px, py)
+	local a = FX.answers(e, p)
+	if a == "no" then return nil end
+	local here = pmap and e.maps[pmap]
+	local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+	it.elsewhere = not here
+	if a == "unchecked" then
+		local f = B.FACTS[p.fact]
+		it.unchecked, it.lead = true, f.check:lower()
+		it.right = M.led(it, it.right)
+		it.why = ("? %s to see %s"):format(f.check, f.ask)
+	end
+	return it
+end
+-- a row's words with its lead (M.pickRow's) before them
+function M.led(it, words)
+	if not it.lead then return words end
+	if it.tile then return it.lead .. " " .. words end
+	return (words and words ~= "") and (it.lead .. ", " .. words) or it.lead
+end
+
+-- A need's answers (FX.PICKS): here nearest first, then in other zones by zone and name; then, for
+-- a need on a fact older records lack, the things of its kind no record has checked, nearest
+-- first, each saying what would check it (never an empty list while some could answer)
+local PICK_GROUPS = { { key = "here", name = "Here" }, { key = "away", name = "In other zones" },
+	{ key = "unchecked", name = "Not checked yet" }, { key = "uncheckedAway", name = "Not checked yet, in other zones" } }
+local function pickGroup(it)
+	if it.unchecked then return it.elsewhere and "uncheckedAway" or "unchecked" end
+	return it.elsewhere and "away" or "here"
+end
+local PICK_RANK = { here = 1, away = 2, unchecked = 3, uncheckedAway = 4 }
 local function pickList(ent, p)
 	local pmap, px, py = player()
 	local items = {}
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do
-			if FX.answers(e, p) then
-				local here = pmap and e.maps[pmap]
-				local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
-				it.elsewhere = not here
-				items[#items + 1] = it
-			end
+			items[#items + 1] = M.pickRow(e, p, pmap, px, py)
 		end
 	end
 	local pending = not C.Ready()
 	for _, it in ipairs(items) do pending = pending or (not it.elsewhere and (it.pending or it.old)) end
 	awaiting(items)
 	local o = M.order(ent, items, function(a, b)
-		if a.elsewhere ~= b.elsewhere then return not a.elsewhere end
+		local ga, gb = PICK_RANK[pickGroup(a)], PICK_RANK[pickGroup(b)]
+		if ga ~= gb then return ga < gb end
 		if a.elsewhere and a.right ~= b.right then return a.right < b.right end
 		return byDistance(a, b)
-	end, function(it) return it.elsewhere and "away" or "here" end, not pending)
-	return noting(M.grouped(items, o, { { key = "here", name = "Here" }, { key = "away", name = "In other zones" } }), not pending), pending
+	end, pickGroup, not pending)
+	return noting(M.grouped(items, o, PICK_GROUPS), not pending), pending
 end
 
--- the nearest answer of a need here: { item } or nil, and how many answer it here and in all
+-- need p here: its nearest answer { e, dist, placed, map } or nil, how many answer it here and in
+-- all, its nearest unchecked thing here (the same shape) or nil, and how many are unchecked in all
 function M.nearest(p)
 	local pmap, px, py = player()
-	local best, here, all, unknown = nil, 0, 0, 0
+	local best, here, all, near, unchecked = nil, 0, 0, nil, 0
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do
-			if FX.answers(e, p) then
-				all = all + 1
+			local a = FX.answers(e, p)
+			if a ~= "no" then
+				if a == "yes" then all = all + 1 else unchecked = unchecked + 1 end
 				if pmap and e.maps[pmap] then
-					here = here + 1
+					if a == "yes" then here = here + 1 end
 					local placed = placeOf(e, pmap)
 					local d = B.Distance(placed, px, py)
-					if d and (not best or d < best.dist) then best = { e = e, dist = d, placed = placed, map = pmap } end
+					local was = a == "yes" and best or near
+					if d and (not was or d < was.dist) then
+						if a == "yes" then best = { e = e, dist = d, placed = placed, map = pmap }
+						else near = { e = e, dist = d, placed = placed, map = pmap } end
+					end
 				end
-			elseif p.key == "repair" and e.vendor and e.vendor.repair == nil then
-				unknown = unknown + 1
 			end
 		end
 	end
-	return best, here, all, unknown
+	return best, here, all, near, unchecked
 end
 
 -- The search: the box first (cross types), then what the words match ranked (Find.lua's exact
@@ -1191,11 +1231,10 @@ local function findList(ent)
 	if FX.query == "" then
 		local out = { box, { heading = "Needs", key = "head:needs" } }
 		for _, p in ipairs(FX.PICKS) do
-			local _, here, all = M.nearest(p)
-			if p.key ~= "unkind" or all > 0 then
-				out[#out + 1] = { key = "pick:" .. p.key, pick = p.key, name = p.name, right = all > 0 and ("%d here"):format(here) or "none yet",
-					go = P.list("pick", p.key, p.name), atlas = "common-search-magnifyingglass", dim = all == 0 }
-			end
+			local _, here, all, _, unchecked = M.nearest(p)
+			local right = (all > 0 and ("%d here"):format(here)) or (unchecked > 0 and ("%d unchecked"):format(unchecked)) or "none yet"
+			out[#out + 1] = { key = "pick:" .. p.key, pick = p.key, name = p.name, right = right,
+				go = P.list("pick", p.key, p.name), atlas = "common-search-magnifyingglass", dim = all == 0 and unchecked == 0 }
 		end
 		return out, false
 	end
@@ -1236,7 +1275,7 @@ function M.sections(e)
 	for _, what in ipairs(B.Services(e)) do
 		if SERVICE[what] then rows[#rows + 1] = { key = "svc:" .. what, name = SERVICE[what], right = e.windows[what] and ("used %s"):format(day(e.windows[what])) or "offered", atlas = "chatballon" } end
 	end
-	if e.vendor and e.vendor.repair then rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = "crosshair_buy_32" } end
+	if B.Fact(e, "repair") then rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = "crosshair_buy_32" } end
 	section("Services", nil, rows)
 	if e.vendor then
 		rows = {}
@@ -1256,7 +1295,7 @@ function M.sections(e)
 		end
 		for _, w in ipairs(e.trainer.rows) do
 			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
-			local cost = (w.cost or 0) > 0 and (e.trainer.type == TRAINER.pet and plural(w.cost, "point", "points") or money(w.cost)) or ""
+			local cost = (w.cost or 0) > 0 and (B.Fact(e, "trainerType") == TRAINER.pet and plural(w.cost, "point", "points") or money(w.cost)) or ""
 			if w.item then
 				rows[#rows + 1] = itemRow(w.item, join({ need, cost }, "  "))
 			elseif w.spell then
@@ -1460,13 +1499,17 @@ local function homeItems()
 	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), atlas = "questnormal", right = ("%d here%s"):format(todo, so) }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), atlas = "poi-town", right = "" }
 	out[#out + 1] = { heading = "Nearest", key = "head:nearest" }
+	-- a tile: the nearest answer here; else the nearest thing here that might answer but no record
+	-- has checked ("?" and its distance; the preview names it and what would check it)
 	for _, p in ipairs(FX.PICKS) do
-		local best, _, all, unknown = M.nearest(p)
-		if p.key ~= "unkind" or all > 0 then
-			local words = (not C.Ready() and "reading") or (best and yards(best.dist)) or (p.key == "repair" and unknown > 0 and all == 0 and "reopen shops") or (all > 0 and "elsewhere") or "--"
-			out[#out + 1] = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, right = words, go = P.list("pick", p.key, p.name),
-				e = best and best.e, map = best and best.map, placed = best and best.placed, dim = all == 0 }
-		end
+		local best, _, all, near, unchecked = M.nearest(p)
+		local sub = best or near
+		local tile = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, go = P.list("pick", p.key, p.name),
+			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed, dim = all == 0 and unchecked == 0 }
+		if not best and near then tile.unchecked, tile.lead = true, "?" end
+		tile.right = (not C.Ready() and "reading") or (sub and M.led(tile, yards(sub.dist)))
+			or (all > 0 and "elsewhere") or (unchecked > 0 and "unchecked") or "--"
+		out[#out + 1] = tile
 	end
 	return out, false
 end
@@ -1564,10 +1607,7 @@ rowSaying = function(e)
 		local map = place.set == "nearby" and pmap or place.arg
 		if map and e.maps[map] and B.Holds(e, filter) then row = M.thingRow(e, map, map == pmap, px, py) end
 	elseif place.set == "pick" then
-		if FX.answers(e, FX.pick(place.arg)) then
-			local here = pmap and e.maps[pmap]
-			row = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
-		end
+		row = M.pickRow(e, FX.pick(place.arg), pmap, px, py)
 	elseif place.set == "find" then
 		if FX.hits[key] then
 			local here = pmap and e.maps[pmap]
@@ -1842,8 +1882,16 @@ local function factLines(it)
 	local pmap, px, py = player()
 	if it and it.tile then
 		out[1] = ("|cffffd100%s|r"):format(it.pick.name)
-		if e then
+		local f = it.pick.fact and B.FACTS[it.pick.fact]
+		if e and it.unchecked then
+			local d = B.Distance(it.placed, px, py)
+			out[#out + 1] = ("Nearest unchecked: %s%s"):format(nameOf(e), d and (", " .. yards(d)) or "")
+			out[#out + 1] = ("? %s to see %s"):format(f.check, f.ask)
+		elseif e then
 			out[#out + 1] = ("Nearest: %s, %s"):format(nameOf(e), it.right)
+		elseif it.right == "unchecked" then
+			out[#out + 1] = "None checked here yet"
+			out[#out + 1] = ("? %s to see %s"):format(f.check, f.ask)
 		else
 			out[#out + 1] = it.right == "--" and "None seen yet" or it.right == "elsewhere" and "None seen here" or it.right
 		end
@@ -2512,8 +2560,8 @@ function UI.wordsMoved(map, x, y)
 		if it.placed and it.map == map and not it.pending then
 			if it.tile then
 				local d = B.Distance(it.placed, x, y)
-				if d and yards(d) ~= it.right then return true end
-			elseif it.e and whereWords(it.placed, x, y) ~= it.right and it.right ~= "" then
+				if d and M.led(it, yards(d)) ~= it.right then return true end
+			elseif it.e and M.led(it, whereWords(it.placed, x, y)) ~= it.right and it.right ~= "" then
 				return true
 			end
 		end
@@ -2531,9 +2579,9 @@ function UI.retext(map, x, y)
 		if it and it.placed and it.map == map and not it.pending then
 			if it.tile then
 				local d = B.Distance(it.placed, x, y)
-				if d then it.right = yards(d) end
+				if d then it.right = M.led(it, yards(d)) end
 			elseif it.e and it.right ~= "" then
-				it.right, it.dist = whereWords(it.placed, x, y), B.Distance(it.placed, x, y)
+				it.right, it.dist = M.led(it, whereWords(it.placed, x, y)), B.Distance(it.placed, x, y)
 			end
 			b.right:SetText(it.right or "")
 			if it.e then rowSaid[keyOf(it.e)] = nil end

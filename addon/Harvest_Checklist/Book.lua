@@ -21,11 +21,13 @@
 --             prices are for it), time, whole (nothing left out: no row hidden, for a trainer no
 --             filter on), by (the character whose read it was: a trainer's list with a filter on is
 --             what that character could learn then), filtered (a trainer's: true a filter was off,
---             nil not known: a read before schema 5, Records.lua), hid (rows the game hid), repair
---             (a vendor's: it repairs, from schema 16; nil not known), type (a trainer's kind,
---             C_Trainer.GetTrainerType: 0 general (class trainers, weapon masters), 2 a profession's,
---             3 a pet trainer's; from schema 17, nil not known) }; the last whole one, else the last
---             one while none was whole. A trainer's row teaches a spell, or an item (schema 17)
+--             nil not known: a read before schema 5, Records.lua), hid (rows the game hid) }; the
+--             last whole one, else the last one while none was whole. A trainer's row teaches a
+--             spell, or an item (schema 17)
+--   facts     name -> its value: a fact newer records carry and older ones lack (B.FACTS, B.Fact:
+--             whether a vendor repairs, schema 16; a trainer's kind, C_Trainer.GetTrainerType: 0
+--             general (class trainers, weapon masters), 2 a profession's, 3 a pet trainer's, schema
+--             17); absent while no record has said it
 --   windows   what -> the server's time it first opened: Harvest's dialog lines (gossip,
 --             merchant, quest, text, trainer (from schema 17), and the game's other interaction windows by name: banker,
 --             taxiNode, binder, mailInfo, auctioneer, stableMaster...)
@@ -198,8 +200,34 @@ local function list(e, kind, rec, time, whole, character)
 	if was and was.whole and not whole then return false end
 	if was and was.time and time and time < was.time and (was.whole or not whole) then return false end
 	e[kind] = { rows = rec.rows, reaction = rec.reaction, time = time, whole = whole, by = character,
-		filtered = rec.filtered, hid = rec.hid, repair = rec.repair, type = rec.type }
+		filtered = rec.filtered, hid = rec.hid }
 	return true
+end
+
+-- A fact of a thing some of its records carry and older ones lack (a field Harvest began to write
+-- at a schema): known (its value; false a known no) or not known (nil), never guessed from what
+-- lacks it. The newest record that carries it says it, whichever list that record's rows are kept
+-- in (a shop read with a row hidden still says whether its keeper repairs). Each fact: the record
+-- kind and field it comes from, what would check it where it is not known, and what that tells.
+B.FACTS = {
+	repair = { kind = "vendor", field = "repair", check = "Open its shop", ask = "whether it repairs" },       -- schema 16
+	trainerType = { kind = "trainer", field = "type", check = "Open its lessons", ask = "what it trains" }, -- schema 17
+}
+local function fact(e, rec, time)
+	for name, f in pairs(B.FACTS) do
+		local v = f.kind == rec.kind and rec[f.field]
+		if f.kind == rec.kind and v ~= nil then
+			e.facts, e.factAt = e.facts or {}, e.factAt or {}
+			local at = e.factAt[name]
+			if not at or not time or time >= at then
+				e.facts[name], e.factAt[name] = v, time or at or 0
+			end
+		end
+	end
+end
+-- fact name (B.FACTS) of e: its value, false a known no, nil not known
+function B.Fact(e, name)
+	return e.facts and e.facts[name]
 end
 
 -- a giver's quests read by character at time: an offer record whose rows are known, or a
@@ -271,6 +299,7 @@ function B.Add(b, rec, time, character)
 		seen(e, rec, time)
 		local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
 		list(e, kind, rec, time, whole, character)
+		fact(e, rec, time)
 		return "npc", rec.npc
 	elseif kind == "offer" then
 		local e, side = giverOf(b, rec)

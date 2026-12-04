@@ -602,6 +602,29 @@ if nav:Depth() ~= 1 then problem("home: depth %d", nav:Depth()) end
 local tiles = 0
 for _, b in ipairs(shown()) do if b.item.tile then tiles = tiles + 1 end end
 if tiles < 7 then problem("home: %d tiles", tiles) end
+-- a need with no answer here but things of its kind here unchecked: the tile names the nearest
+-- unchecked ("?" and its distance; the preview its name and what would check it), never a dead end
+for _, b in ipairs(shown()) do
+	local it = b.item
+	if it.tile and it.pick.fact then
+		local best, _, _, near = M.nearest(it.pick)
+		if not best and near then
+			if not (it.unchecked and it.e == near.e and (it.right or ""):find("^%?")) then
+				problem("home: the %s tile says %q with %s unchecked here", it.pick.key, tostring(it.right), tostring(near.e.npc or near.e.object))
+			end
+			UI.choose(b.stop)
+			frames(1)
+			local said = {}
+			for _, f in ipairs(UI.facts) do if f.shown and f.text then said[#said + 1] = f.text end end
+			said = table.concat(said, "|")
+			if not said:find("Nearest unchecked: ", 1, true) or not said:find(B.FACTS[it.pick.fact].check, 1, true) then
+				problem("home: the %s tile's preview says %q, not the nearest unchecked and what would check it", it.pick.key, said)
+			end
+			UNCHECKED_TILE = (UNCHECKED_TILE or 0) + 1
+		end
+	end
+end
+if WEST and not UNCHECKED_TILE then problem("home: no tile showed the nearest unchecked (the planted shop's repair is unknown)") end
 for _, b in ipairs(shown()) do
 	if b.item.tile then
 		UI.choose(b.stop)
@@ -1081,26 +1104,36 @@ do
 	for _, p in ipairs(FX.PICKS) do
 		local at
 		for s, idx in ipairs(UI.stops) do if UI.items[idx].pick == p.key then at = s end end
+		-- each thing answers a need yes, no, or is unchecked (a fact of it no record has said, Book's
+		-- B.FACTS): the need's list holds the yeses, then under "Not checked yet" the unchecked, each
+		-- saying what would check it; never an empty list while either is there
 		local n, want_ = 0, {}
 		for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
 			for _, e in pairs(t) do
-				if FX.answers(e, p) then want_[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true n = n + 1 end
+				local a = FX.answers(e, p)
+				if a ~= "no" then want_[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = a n = n + 1 end
 			end
 		end
 		if not at then
-			if p.key ~= "unkind" or n > 0 then problem("find: no %s need", p.key) end
+			problem("find: no %s need", p.key)
 		else
 			UI.choose(at)
 			local key = under().key
 			page.pad.cross()
 			frames(1)
 			settle("pick " .. p.key)
-			local got = 0
-			for _, idx in ipairs(UI.stops) do
-				local r = UI.items[idx]
+			local got, head = 0, nil
+			for _, r in ipairs(UI.items) do
+				if r.heading then head = r.heading end
 				if r.e then
 					got = got + 1
-					if not want_[keyOf and keyOf(r.e) or ((r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object)] then problem("find: %s under the %s need", r.key, p.key) end
+					local a = want_[(r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object]
+					if not a then problem("find: %s under the %s need", r.key, p.key)
+					elseif (a == "unchecked") ~= ((head or ""):find("^Not checked yet") ~= nil) then
+						problem("find: %s (%s) under %s in the %s need", r.key, a, tostring(head), p.key)
+					elseif a == "unchecked" and not (r.right or ""):find("^" .. B.FACTS[p.fact].check:lower()) then
+						problem("find: unchecked %s in the %s need says %q, not what would check it", r.key, p.key, tostring(r.right))
+					end
 				end
 			end
 			if got ~= n then problem("find: the %s need listed %d, %d answer it", p.key, got, n) end

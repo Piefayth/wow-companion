@@ -467,7 +467,9 @@ extras a player may use, never required (the player, 2026-11-11).
     more", never an ellipsis), circle's word in the foot names the place behind ("Close" at Home), each entry keeps its
     filter, the thing its cursor was on (by identity) and its scroll. Four kinds of place: Home (no trail: the search,
     Nearby, To do and Zones with their counts, tiles for the needs with the nearest's distance: repair, mailbox, bank,
-    flight master, innkeeper, auctioneer, stable master, trainers by `C_Trainer.GetTrainerType`'s kind); a List (Nearby:
+    flight master, innkeeper, auctioneer, stable master, trainers by `C_Trainer.GetTrainerType`'s kind; a need on a fact
+    older records lack, `B.FACTS` (repair, a trainer's kind: `B.Fact` known yes, known no, or not known), lists the
+    things none has checked under "Not checked yet", each saying what would check it, never an empty list); a List (Nearby:
     this map's things nearest first under "Within 100 yd", "Farther", "Spot not known", chips for a kind, `B.KINDS`; To do,
     `B.Todo`'s items under their sections, chips for a section; Zones under their continents; a zone's things, under the
     part of the zone the game names at each, "Not placed" last; a need's answers, here then elsewhere; Find, the box then

@@ -120,12 +120,16 @@ deliver them (the Compendium already listens).
 ### Quick picks
 
 Under the box, rows that run a fixed query of the index, listed nearest first:
-repair (vendors whose record says they repair, schema 16: no vendor line of schema 16 exists yet,
-the research pass of 2026-12-04, so the pick says it fills as shops are reopened, never an empty
-answer passed off as none), mailbox, bank, flight master, innkeeper, auctioneer, stable master,
-and trainers by the kind the game gives (`C_Trainer.GetTrainerType`, recorded from Harvest's schema
-17: class and weapon trainers (the game's "general"; riding unmeasured), profession trainers, pet
-trainers, and a pick of those read before a kind was recorded while there are some). Services come
+repair (vendors whose record says they repair, schema 16), mailbox, bank, flight master,
+innkeeper, auctioneer, stable master, and trainers by the kind the game gives
+(`C_Trainer.GetTrainerType`, recorded from Harvest's schema 17: class and weapon trainers (the
+game's "general"; riding unmeasured), profession trainers, pet trainers). A need on a fact older
+records lack (`B.FACTS`: whether a vendor repairs, a trainer's kind) is never a dead end: each thing
+is known yes, known no or not known (`B.Fact`); after the answers, "Not checked yet" lists the things
+of that kind no record has checked, nearest first, each saying what would check it ("open its
+shop"), and the Home tile with no answer here shows the nearest unchecked ("? 40 yd"; its preview
+names it and what would check it). The player, 2026-12-04: the repair tile said "reopen shops"
+and its list was empty. Services come
 from the windows opened and from the gossip options' icons (`B.GOSSIP`, the icon the game sets in an
 option's place, schema 17, before its own: an innkeeper whose options offer binder and merchant is
 found before either window opened). Which class a general trainer teaches is not recorded: "my class
