@@ -346,7 +346,7 @@ end
 
 -- What a record T.Add folded can change of the questions: "npc", its creature's ID (only that
 -- creature's questions: T.Creature); "objects" (the objects' questions: T.Objects); "chars" (a
--- character's recorded state: the quest givers' questions, read by it); nil for nothing
+-- character's recorded state: the questions of the creatures a context's reads(id) names); nil for nothing
 local NPC_ID = { unit = "npc", edge = "npc", vendor = "npc", trainer = "npc", kill = "npc",
 	dialog = "id", offer = "id", handin = "id", vignette = "id" }
 local CHARS = { session = true, skill = true, done = true, level = true, log = true }
@@ -958,10 +958,11 @@ function T.Context(f, map, m, known, who)
 		return out
 	end
 
-	-- whether creature id's questions read a character's state (a quest giver's: T.Touched's "chars")
+	-- whether creature id's questions read a character's state (T.Touched's "chars"): a quest
+	-- giver's, and a vendor's that sells only after a quest (who.flagged)
 	function ctx.reads(id)
 		local info = npcOf(id)
-		return (info and info.quest) or f.quest[id] or false
+		return (info and (info.quest or info.after)) or f.quest[id] or false
 	end
 	return ctx
 end

@@ -20,8 +20,9 @@
 --       gridded map
 -- A map's lists are made when first asked, and after a record changing a fact (T.Add) only what
 -- it touched is made again, when next asked (T.Touched: its creature's, the objects', the quest
--- givers' after a character's state; everything after a change of the database or a quest
--- handed in); a cell's questions and the things are read from them. The first ask starts the journal's read (C.Read) and the database's
+-- givers' and the vendors' that sell after a quest after a character's state or a quest handed
+-- in; everything after a change of the database); a cell's questions and the things are read
+-- from them. The first ask starts the journal's read (C.Read) and the database's
 -- (Sources.Read).
 local C = HarvestChecklist
 local G, T, S = C.Grid, C.QuestionRules, C.Sources
@@ -68,7 +69,7 @@ S.OnReady(function() changed() end)
 -- a quest handed in may open a vendor (T4: Sources.Npc's after)
 local events = CreateFrame("Frame")
 events:RegisterEvent("QUEST_TURNED_IN")
-events:SetScript("OnEvent", function() changed() end)
+events:SetScript("OnEvent", function() changed("chars") end)
 
 -- the character, for T4, and its quests as Harvest recorded them (its ID, and now)
 local SIDE = { Alliance = "A", Horde = "H" }
