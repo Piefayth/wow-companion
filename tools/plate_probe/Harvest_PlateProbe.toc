@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Harvest: plate probe
+## Notes: The developers': records nameplates, positions and range checks while a run is active, for the nameplate triangulation analysis (tools/plates.py). Put here by tools/plates.py install, taken out by its remove.
+## OptionalDeps: Harvest_Checklist
+## SavedVariables: HarvestPlateProbeDB
+
+Probe.lua

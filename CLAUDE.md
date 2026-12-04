@@ -405,6 +405,12 @@ extras a player may use, never required (the player, 2026-11-11).
     (`creature`, `status`: each creature's health and the spells it casts; `read`, which the watcher
     runs every 5 minutes while the game runs, `src/combatlog.rs`; kept compact in
     `%LOCALAPPDATA%\wow-companion\combatlog\`, the game's files only read; built from retail's documented layout, unverified on Forever; `tools/test_combatlog.py`).
+    The nameplate triangulation analysis (2026-12-03): the developers' probe addon `tools/plate_probe`
+    (`Harvest_PlateProbe`, put in the AddOns folder by `python -I tools/plates.py install`, driven through
+    the strip: `HarvestPlateProbe.Start/Status/Note/Stop/Discover`; the player's protocol is
+    `player/research/plate-triangulation.md`) and `python -I tools/plates.py` (a creature's truth from its
+    28-yard ring, the plates' reach coming and going, latency, why plates went, the camera from plates'
+    screen places, walk-by fixes scored; `tools/test_plates.py` on a simulated save).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records; a group's kills and corpses apart from lone ones (`party`).
     `Harvest_Checklist` (needs Harvest, Core and the Agent; in the WowCompanion group, so install and the release take it):
