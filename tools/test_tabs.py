@@ -41,6 +41,45 @@ def titles(window):
     return out
 
 
+STAND_IN = r"""
+local hooks = {}
+local function obj()
+  local o = { scripts = {}, v = 0, h = 100 }
+  return setmetatable(o, { __index = function(t, k)
+    if k == "HookScript" or k == "SetScript" then
+      return function(self, ev, fn) self.scripts[ev] = self.scripts[ev] or {} table.insert(self.scripts[ev], fn) end
+    elseif k == "GetVerticalScroll" then return function(self) return self.v end
+    elseif k == "SetVerticalScroll" then return function(self, v) self.v = v end
+    elseif k == "GetHeight" then return function(self) return self.h end
+    elseif k == "GetVerticalScrollRange" then return function(self) return self.range or 0 end
+    end
+    return function() return obj() end
+  end })
+end
+CreateFrame = function() return obj() end
+WC = { Style = setmetatable({}, { __index = function() return function() return obj() end end }) }
+SCROLL = obj()
+"""
+
+
+def scrolls():
+    """A list that shrinks under its scroll: the scroll comes back to the new end (Errands went blank
+    after reopening, 2026-12-04: 718 down a plan of 11 rows, then a shorter list, the view past its
+    end). Every scroll of ours with a bar is ScrollBar.Build's, so the rule lives there; the window's
+    other scroll, the Compendium's, keeps its own offset in range (UI.setScroll)."""
+    lua = lua51.LuaRuntime()
+    lua.execute(STAND_IN)
+    lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion", "ScrollBar.lua"), encoding="utf-8").read())
+    lua.execute("WC.ScrollBar.Build(CreateFrame(), SCROLL, 0, 1)")
+    out = []
+    for start, yrange, want in ((718, 40, 40), (718, -1, 0), (20, 300, 20)):
+        lua.execute("SCROLL.v = %d SCROLL.range = %d for _, f in ipairs(SCROLL.scripts.OnScrollRangeChanged or {}) do f(SCROLL, 0, %d) end" % (start, max(0, yrange), yrange))
+        got = lua.eval("SCROLL.v")
+        if got != want:
+            out.append("a scroll at %d whose range became %d is at %s, not %d" % (start, yrange, got, want))
+    return out
+
+
 def main():
     text = open(SRC, encoding="utf-8").read()
     consts = re.search(r"(?m)^local TABS_X = .*$", text).group(0)
@@ -69,6 +108,7 @@ def main():
                 if names is sets[0] and o.scale < 0.6:
                     problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
     problems += titles(text)
+    problems += scrolls()
     for p in problems:
         print("FAIL", p)
     print("tabs: %s" % ("%d problems" % len(problems) if problems else "ok"))

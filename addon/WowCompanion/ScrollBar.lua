@@ -123,7 +123,15 @@ function WC.ScrollBar.Build(well, scroll, edge, level)
 		thumb:SetPoint("TOP", column, "TOP", 0, -(INSET + (room - size) * at))
 	end
 	scroll:HookScript("OnVerticalScroll", paint)
-	scroll:HookScript("OnScrollRangeChanged", paint)
+	-- a range that shrank under the scroll (a list of fewer rows than the one
+	-- scrolled through) pulls it back: the game keeps the old offset, and past
+	-- the end the view is empty until a reload (Errands, 2026-12-04: 718 down a
+	-- plan of 11 rows, then the front of 2, a blank list)
+	scroll:HookScript("OnScrollRangeChanged", function(_, _, yrange)
+		yrange = math.max(0, yrange or 0)
+		if scroll:GetVerticalScroll() > yrange then scroll:SetVerticalScroll(yrange) end
+		paint()
+	end)
 	scroll:HookScript("OnSizeChanged", paint)
 	column:SetScript("OnShow", paint)
 	return column, caps.Up, caps.Down
