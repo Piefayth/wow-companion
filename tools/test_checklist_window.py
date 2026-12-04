@@ -1412,7 +1412,8 @@ def planted(lua, M):
     seen over overlapping times that moved (where it roams, at least 2 at once), 9 a trainer seen
     only on the neighbouring map, its lessons read with a filter on."""
     head = {"kind": "session", "time": 1000, "schema": tc.SCHEMA, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
-            "level": 10, "events": {}, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1"}
+            "level": 10, "events": {}, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
+            "nameplateShowOffscreen": "1"}
     def sighted(n, x, y, reaction=5, attack=False):
         return {"kind": "unit", "via": "plate", "npc": n, "level": 5, "class": "normal", "reaction": reaction, "map": MAP, "x": x, "y": y,
                 "attack": attack}
@@ -1421,6 +1422,10 @@ def planted(lua, M):
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         {"kind": "dialog", "what": "banker", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         sighted(3, 300, 700), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2, attack=True),
+        # creature 4's plate came (its life's "in" edge, past every interaction distance): it is
+        # known by an area alone
+        {"kind": "edge", "edge": "in", "npc": 4, "life": 40, "near": 0, "dead": False, "loading": False, "map": MAP,
+         "x": 700, "y": 700, "ms": 0},
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},
         {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},

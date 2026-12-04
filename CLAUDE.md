@@ -467,7 +467,10 @@ extras a player may use, never required (the player, 2026-11-11).
     come in) round each such path point from its place, read only between two runs of its plate the first of which ended
     at a distance, or all the stretch for a creature the player can never attack, under trusted plate settings, never
     in a burst, never a window's spot or a roamer; a cut that would leave nothing is overruled, presence winning (counted
-    in `f.stats`; the player, 2026-12-04); a plate's sighting from schema 13 is its life's "in" edge, never a place of its own;
+    in `f.stats`; the player, 2026-12-04); a nameplate's readings (unit lines, edges) place a creature only under trusted
+    plate settings (every plate kind, offscreen ones on, schema 13 on: older readings were blown away, the player,
+    2026-12-04), a plate's sighting being its life's "in" edge, never a place of its own; which places were written in
+    whole thousandths (before schema 14, widened by their rounding) is their session's schema;
     `T.Places`: a spot (no wider than `T.SPOT`; the spots of one ID that overlap one), an area, or where it roams when one
     life's bounds share no point, with how many were seen at once; never a database's spawn: its spawns are claims about
     a world that changes by season, quest state and phase, the player, 2026-12-03), `Creatures.lua` (the facts folded,

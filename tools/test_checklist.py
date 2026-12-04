@@ -327,21 +327,24 @@ def main():
         if len(problems) > 10:
             break
         facts(lua, M, Rec, Rules, random.Random(rnd.randrange(1 << 30)), run, check)
-    # 13: a sighting bounds its creature by the interaction distances (Harvest's `near` bits:
-    # within each set, past each not) and a nameplate's by the plates' reach (and T.PLATE); one
-    # with no bound on how far is no place
-    n1, n2, plate = Rules.NEAR[1], Rules.NEAR[2], Rules.PLATE
-    for via, near, reach, want in (("target", 9, None, (n2[1], n1[2])), ("plate", None, 45, (0, 45 + plate)),
-                                   ("plate", 9, 45, (n2[1], n1[2])), ("mouse", 0, None, None), ("plate", 15, 45, (0, n2[2])),
-                                   ("plate", 0, 45, (n1[1], 45 + plate))):
+    # 13: a sighting not by its plate bounds its creature by the interaction distances (Harvest's
+    # `near` bits: within each set, past each not), only under trusted settings (an untrusted
+    # session's readings place nothing, the player, 2026-12-04); a plate's sighting is its life's
+    # "in" edge, which places it (no sighting of its own); one with no bound on how far is no place
+    n1, n2 = Rules.NEAR[1], Rules.NEAR[2]
+    for via, near, trusted, want in (("target", 9, True, (n2[1], n1[2])), ("target", 9, False, None),
+                                     ("plate", None, True, None), ("plate", 9, True, None), ("mouse", 0, True, None),
+                                     ("soft", 15, True, (0, n2[2])), ("mouse", 15, False, None)):
         f = Rules.Facts()
+        head = dict(TRUSTED) if trusted else dict(TRUSTED, nameplateShowOffscreen="0")
+        Rules.Add(f, lua.table_from(head), 1, "s", 45)
         rec = {"kind": "unit", "via": via, "npc": 9, "map": 7, "x": 1, "y": 2}
         if near is not None:
             rec["near"] = near
-        Rules.Add(f, lua.table_from(rec), 100, None, reach)
+        Rules.Add(f, lua.table_from(rec), 100, "s", 45)
         got = lua.eval("function(f) local l = f.sights[9] and f.sights[9][7] and f.sights[9][7][1] return l and l.lo, l and l.hi end")(f)
         got = None if got[0] is None else tuple(got)
-        check(got == want, "13: %s seen with near %s and plates' reach %s bounds %s, want %s" % (via, near, reach, got, want))
+        check(got == want, "13: %s seen with near %s, trusted %s, bounds %s, want %s" % (via, near, trusted, got, want))
     regions(lua, G, Rules, rnd, check)
     absences(lua, G, Rules, rnd, check)
     inside(check)
@@ -759,6 +762,13 @@ def shapes(lua, G, lcons, cons, reg, allowed, inside, rnd, check, run):
     check(bool(G.ShapeWithin(box, s)) == hb.issubset(have), "13 run %d: ShapeWithin wrong" % run)
 
 
+# a session header under which Places.lua places a creature by its plates and edges (its trusted:
+# every plate kind, offscreen ones too, reaching 45 yd, schema 13 or later)
+TRUSTED = {"kind": "session", "schema": 17, "time": 1, "start": "login", "nameplateShowFriendlyNpcs": "1",
+           "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
+           "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"}
+
+
 def regions(lua, G, T, rnd, check):
     """13: Region against bounds every point of a random set allows or none does, and a
     creature's place from its edges (Harvest's Edges.lua) as T.Add and T.Places make it."""
@@ -814,6 +824,7 @@ def regions(lua, G, T, rnd, check):
     for run in range(20):
         moves = run % 4 == 3
         f = T.Facts()
+        T.Add(f, lua.table_from(TRUSTED), 1, "s", 45)
         T.Add(f, lua.table_from({"kind": "rungs", "rows": lua.table_from([lua.table_from({"spell": 339, "min": 0, "max": 30}),
                                                                          lua.table_from({"spell": 5185, "min": 8, "max": 25})])}),
               1, "s", 45)
@@ -868,6 +879,7 @@ def regions(lua, G, T, rnd, check):
         for named in (True, False):
             f = T.Facts()
             for s, scope in enumerate(("a", "b")):
+                T.Add(f, lua.table_from(TRUSTED), 10 * s, scope, 45)
                 if named:
                     T.Add(f, lua.table_from({"kind": "life", "life": 1, "npc": 9, "guid": "Creature-0-1-1-1-9-00000000AA"}),
                           10 * s, scope, 45)
@@ -903,7 +915,7 @@ def absences(lua, G, T, rnd, check):
     def holds(p, x, y):
         return any(T.Shape(a) and G.InShape(T.Shape(a), x, y) for a in things(p))
 
-    def world(seed, tx, ty, kind, trusted=True, burst=False, window=False, peace=None, roam=False, pinned=False, holiday=None):
+    def world(seed, tx, ty, kind, foot=True, burst=False, window=False, peace=None, roam=False, pinned=False, holiday=None):
         r = random.Random(seed)
         f = T.Facts()
         ms = [0]
@@ -922,13 +934,17 @@ def absences(lua, G, T, rnd, check):
                  "map": 7, "x": x, "y": y, "ms": ms[0]})
 
         def at(x, y):
-            add({"kind": "at", "map": 7, "x": x, "y": y})
+            # not on foot (foot False: flying), the path reads no absence: the world uncut
+            rec = {"kind": "at", "map": 7, "x": x, "y": y}
+            if not foot:
+                rec["as"] = "fly"
+            add(rec)
 
         def ring(lo, hi):
             a, d = r.uniform(0, 2 * math.pi), r.uniform(lo, hi)
             return tx + d * math.cos(a), ty + d * math.sin(a)
         head = {"kind": "session", "schema": 17, "time": 1, "start": "login"}
-        head.update(plates if trusted else dict(plates, nameplateShowOffscreen="0"))
+        head.update(plates)
         add(head)
         if peace is not None:
             add({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty + 5, "attack": not peace})
@@ -974,7 +990,7 @@ def absences(lua, G, T, rnd, check):
                                  ("after its last, attackable", dict(kind="after", peace=False), "same"),
                                  ("a window", dict(kind="gap", window=True), "same")):
             p, f = world(seed, tx, ty, **args)
-            q, _ = world(seed, tx, ty, trusted=False, **args)
+            q, _ = world(seed, tx, ty, foot=False, **args)
             check(holds(p, tx, ty), "15 run %d (%s): the ground it stood on was cut" % (run, name))
             if want == "cut":
                 check(squares(p) < squares(q), "15 run %d (%s): nothing cut (%d of %d squares)" % (run, name, squares(p), squares(q)))
@@ -988,7 +1004,7 @@ def absences(lua, G, T, rnd, check):
         for kind, args in (("gap", {}), ("after", {"peace": True})):
             on, f = world(seed, tx, ty, kind=kind, holiday="on", **args)
             off, f_off = world(seed, tx, ty, kind=kind, holiday="off", **args)
-            bare, _ = world(seed, tx, ty, kind=kind, trusted=False, holiday="off", **args)
+            bare, _ = world(seed, tx, ty, kind=kind, foot=False, holiday="off", **args)
             when = T.When(f, "npc:9")
             check(when is not None and dict(when.items()) == {141: True}, "15 run %d (%s): a holiday's creature not known as one (%s)"
                   % (run, kind, when and dict(when.items())))
