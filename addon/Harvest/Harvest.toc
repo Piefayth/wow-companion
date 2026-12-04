@@ -10,6 +10,7 @@ Summons.lua
 Anchors.lua
 Journal.lua
 Company.lua
+Holidays.lua
 Skills.lua
 Quests.lua
 Character.lua

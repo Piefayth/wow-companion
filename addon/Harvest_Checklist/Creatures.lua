@@ -7,7 +7,7 @@ local R = C.Game -- every read of the game's (Game.lua)
 local facts = T.Facts()
 -- what Harvest's records say of where creatures stood: the Compendium's places (T.Places) read them
 function C.Facts() return facts end
-C.OnRecord(function(rec, time, _, reach, scope) T.Add(facts, rec, time, scope, reach) end)
+C.OnRecord(function(rec, time, _, reach, scope, events) T.Add(facts, rec, time, scope, reach, events) end)
 
 -- A creature's name as the game's own cache has it (the tooltip of its unit link), else the
 -- item source provider's, else its ID; a name found is kept, and one not found is not looked up

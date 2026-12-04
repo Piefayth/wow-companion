@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 17
+SCHEMA = 18
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -115,6 +115,7 @@ FIELDS = {
     "poi": ["map", "rows"],
     "graveyard": ["map", "rows"],
     "entrance": ["map", "rows"],
+    "events": ["events"],
     "recipes": ["line", "rank", "filtered", "rows"],
 }
 # a list's row values, as Model.lua's ROWS
@@ -172,6 +173,8 @@ ROWS = {
 # vendor rows purchasable and queststart; handin spells and skill; offer rows trivial, frequency and
 # repeatable; gossip rows override; craft its place; the flight, graveyard and entrance lines; and
 # wrote an empty window whose corpse the game's answer named as that corpse's kill window, nothing in it.
+# Schema 18 added the header's events and the events line (Holidays.lua: the holidays on, by the game's
+# calendar, {event ID: icon file ID}; unknown until the calendar answers) and changed no older line.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -234,7 +237,7 @@ HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",
          "purchasable", "queststart", "related", "trivial", "repeatable", "selectable"}
-TABLES = {"items", "currencies", "rewards", "choices", "range"}  # {id: n}, empty for "-"
+TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "quests", "spells"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
@@ -276,6 +279,9 @@ def parse_line(line, schema=SCHEMA):
     if kind in HEADERS:
         for word in words:
             key, _, v = word.partition("=")
+            if key in TABLES:
+                rec[key] = value(key, v)  # only schema 18 on writes one
+                continue
             rec[key] = None if v == "-" else int(v) if v.lstrip("-").isdigit() else v
         return rec
     fields = BEFORE.get(schema, {}).get(kind) or FIELDS.get(kind, [])

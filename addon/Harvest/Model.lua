@@ -438,6 +438,7 @@ M.FIELDS = {
 	poi = { "map", "rows" },
 	graveyard = { "map", "rows" },
 	entrance = { "map", "rows" },
+	events = { "events" },
 	recipes = { "line", "rank", "filtered", "rows" },
 }
 -- An older schema's fields where they differ from FIELDS (Journal.lua's SCHEMA says what

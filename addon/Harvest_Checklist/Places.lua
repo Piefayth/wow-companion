@@ -71,6 +71,9 @@ function T.Facts()
 		               -- frames), by = { [bucket] = { index, ... } } }; a stretch is one layer and instance
 		               -- between moves
 		peace = {},    -- npc -> true: seen only as the player could not attack it, never killed
+		when = {},     -- "npc:id" | "object:id" | "ware:npc:item" -> the holidays on at every sighting of it
+		               -- whose holidays are known (their intersection, { [eventID] = true }), false when
+		               -- some known sighting had none of them in common (T.When)
 		stats = { cut = 0, overruled = 0, lives = 0 }, -- absences applied, overruled by presence, lives cut
 	}
 end
@@ -222,7 +225,87 @@ end
 -- reads it back) into facts f: time the server's when it was written, scope the UI session its
 -- lives are numbered in (a login or reload begins one), reach the nameplates' distance then
 -- (yards; its session header's nameplateMaxDistance). True when the facts changed.
-function T.Add(f, rec, time, scope, reach)
+-- When a thing was seen (the player, 2026-12-04: "we should carry when"): the holidays on at a
+-- sighting (Harvest's Holidays.lua, the session header and its events lines: { [eventID] = icon },
+-- nil when unknown) narrow its set to those on at every known sighting. A thing whose set is not
+-- empty was only ever seen while those were on: a holiday's (Children's Week's orphans), never one
+-- standing there all year. Sightings with the holidays unknown (before schema 18) neither prove nor
+-- disprove it.
+local function keysOf(rec)
+	local kind = rec.kind
+	if kind == "unit" or kind == "kill" or (kind == "edge" and not rec.loading) or kind == "trainer" then
+		return rec.npc and { "npc:" .. rec.npc }
+	elseif kind == "vendor" then
+		if not rec.npc then return nil end
+		local out = { "npc:" .. rec.npc }
+		for _, row in ipairs(rec.rows or {}) do
+			if row.item then out[#out + 1] = ("ware:%s:%s"):format(rec.npc, row.item) end
+		end
+		return out
+	elseif kind == "dialog" or kind == "vignette" or kind == "object" or kind == "loot" then
+		if rec.src == "npc" and rec.id then return { "npc:" .. rec.id } end
+		if rec.src == "object" and rec.id then return { "object:" .. rec.id } end
+	end
+end
+local function seenWhen(f, rec, events)
+	if not events then return false end
+	local keys = keysOf(rec)
+	if not keys then return false end
+	local changed = false
+	for _, key in ipairs(keys) do
+		local was = f.when[key]
+		if was == nil then
+			local set
+			for id in pairs(events) do
+				set = set or {}
+				set[id] = true
+			end
+			f.when[key], changed = set or false, true
+		elseif was then
+			local left
+			for id in pairs(was) do
+				if events[id] then
+					left = left or {}
+					left[id] = true
+				end
+			end
+			if not left then f.when[key], changed = false, true
+			else
+				for id in pairs(was) do
+					if not left[id] then
+						f.when[key], changed = left, true
+						break
+					end
+				end
+			end
+		end
+	end
+	return changed
+end
+-- the holidays a thing ("npc:id", "object:id", "ware:npc:item") was only ever seen during, {
+-- [eventID] = true }; nil when it was seen outside them all or its times are unknown
+function T.When(f, key)
+	return f.when[key] or nil
+end
+-- whether any of the holidays in set were on in events ({ [eventID] = icon }; nil: unknown, never on)
+function T.During(set, events)
+	if not events then return false end
+	for id in pairs(set) do
+		if events[id] then return true end
+	end
+	return false
+end
+
+local heldEvents -- the holidays T.Add's record was written under (its caller's), for the path's points
+local add
+function T.Add(f, rec, time, scope, reach, events)
+	local when = seenWhen(f, rec, events)
+	heldEvents = events
+	local changed = add(f, rec, time, scope, reach)
+	heldEvents = nil
+	return changed or when
+end
+function add(f, rec, time, scope, reach)
 	local kind = rec.kind
 	if kind == "unit" then
 		-- whether the player could attack it (T.Places' absences round a life's runs ask it)
@@ -337,12 +420,13 @@ function T.Add(f, rec, time, scope, reach)
 		sc.k = sc.k + 1
 		local P = f.paths[rec.map]
 		if not P then
-			P = { x = {}, y = {}, sk = {}, k = {}, ok = {}, by = {} }
+			P = { x = {}, y = {}, sk = {}, k = {}, ok = {}, ev = {}, by = {} }
 			f.paths[rec.map] = P
 		end
 		local i = #P.x + 1
 		P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
 		P.ok[i] = sc.trust and not rec.as and not sc.pending or false
+		P.ev[i] = heldEvents or false -- the holidays on as it was walked (false: unknown)
 		sc.pending = false
 		sc.last, sc.lastI = P, i
 		local key = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
@@ -429,12 +513,14 @@ local function cut(f, l, s, m, pace)
 	local cx, cy = p.x / m.w * 1000, p.y / m.h * 1000
 	local rx, ry = reach / m.w * 1000, reach / m.h * 1000
 	local peace = f.peace[l.npc] == true
+	-- a creature only seen during a holiday was away outside it: only a point walked while it was on cuts
+	local during = T.When(f, "npc:" .. l.npc)
 	local cuts, over = {}, 0
 	for i = math.floor((cx - rx) / PATH_BUCKET), math.floor((cx + rx) / PATH_BUCKET) do
 		for j = math.floor((cy - ry) / PATH_BUCKET), math.floor((cy + ry) / PATH_BUCKET) do
 			for _, n in ipairs(P.by[i .. " " .. j] or {}) do
 				local sk = P.sk[n]
-				if P.ok[n] and l.sk[sk] then
+				if P.ok[n] and l.sk[sk] and (not during or T.During(during, P.ev[n] or nil)) then
 					local px, py = P.x[n], P.y[n]
 					local x, y = px / 1000 * m.w, py / 1000 * m.h
 					local lo = T.ABSENT - ((px % 1 == 0 and py % 1 == 0) and rounded or 0)

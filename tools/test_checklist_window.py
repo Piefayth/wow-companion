@@ -162,6 +162,10 @@ UnitClass = function() return "Warrior", "WARRIOR", 1 end
 UnitFactionGroup = function() return "Horde" end
 WowCompanion_Glyph = function(name) return "[" .. name .. "]" end
 C_CVar = { GetCVar = function(name) return name == "nameplateMaxDistance" and "45" or "1" end }
+-- the calendar: one holiday (event 141) on the 5th of the month it is set to, as the game names it
+C_Calendar = { GetMonthInfo = function() return { month = 5, year = 2026, numDays = 31 } end,
+	GetNumDayEvents = function(offset, day) return (offset == 0 and day == 5) and 1 or 0 end,
+	GetDayEvent = function() return { eventID = 141, calendarType = "HOLIDAY", title = "Children's Week" } end }
 C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetTitleForQuestID = function() return nil end,
 	ReadyForTurnIn = function(q) return q % 3 == 0 end, IsOnQuest = function(q) return q % 3 == 1 end, RequestLoadQuestByID = function() end }
 -- a creature's tooltip: its name, then (every fourth) its title, or (the next) the level line the
@@ -674,6 +678,19 @@ for _, b in ipairs(shown()) do
 	end
 end
 if WEST and not UNCHECKED_TILE then problem("home: no tile showed the nearest unchecked (the planted shop's repair is unknown)") end
+-- the planted holiday creature (60, only seen while event 141 was on, none on since): known as the
+-- holiday's, said so on its row and preview, and the guide never sent there while it is not on
+if WEST then
+	local e = C.BookFacts().npcs[60]
+	local when, on = e and C.BookDuring(e)
+	if not (when == "Children's Week" and not on) then problem("holiday: creature 60 reads %s, on %s", tostring(when), tostring(on)) end
+	if e then
+		C.BookGuide.start({ e = e, map = MAP, key = "npc:60", name = "Holiday creature" })
+		if C.BookGuide.cur then problem("holiday: the guide went to a holiday's creature while its holiday is not on") end
+		local seen = C.BookFacts().npcs[3]
+		if seen and C.BookDuring(seen) then problem("holiday: creature 3, seen with no holiday on, reads as a holiday's") end
+	end
+end
 for _, b in ipairs(shown()) do
 	if b.item.tile then
 		UI.choose(b.stop)
@@ -1395,7 +1412,7 @@ def planted(lua, M):
     seen over overlapping times that moved (where it roams, at least 2 at once), 9 a trainer seen
     only on the neighbouring map, its lessons read with a filter on."""
     head = {"kind": "session", "time": 1000, "schema": tc.SCHEMA, "character": "c1", "class": 1, "race": 2, "faction": "Horde",
-            "level": 10, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1"}
+            "level": 10, "events": {}, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1"}
     def sighted(n, x, y, reaction=5, attack=False):
         return {"kind": "unit", "via": "plate", "npc": n, "level": 5, "class": "normal", "reaction": reaction, "map": MAP, "x": x, "y": y,
                 "attack": attack}
@@ -1413,6 +1430,10 @@ def planted(lua, M):
         {"kind": "handin", "src": "npc", "id": 2, "quest": 1},
         {"kind": "offer", "src": "npc", "id": 2, "window": "quest", "rows": [{"quest": 3, "state": "ready"}]},
         {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
+        # creature 60, only seen while a holiday (event 141) was on: the calendar's answers around it
+        {"kind": "events", "events": {141: 235469}},
+        {"kind": "dialog", "what": "gossip", "src": "npc", "id": 60, "map": MAP, "x": 560, "y": 440},
+        {"kind": "events", "events": {}},
         {"kind": "at", "map": MAP, "x": 500, "y": 500},
         # a vein mined: an object Loot has a tally of (its page: what it gave, a rate an opening)
         {"kind": "loot", "window": "mine", "src": "object", "id": 31, "map": MAP, "x": 480, "y": 460, "items": {104: 2}},

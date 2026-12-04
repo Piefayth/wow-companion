@@ -43,7 +43,8 @@ For random records of what Harvest saw:
   15. a standing creature's plate missing where the player walked cuts T.ABSENT round each such
      point from its place, only where an absence is read (between two runs of its plate, or all
      the stretch for one the player can never attack; trusted settings, no burst, no window's
-     spot, no roamer), never where it stood, and a cut that would leave nothing is overruled
+     spot, no roamer), never where it stood, and a cut that would leave nothing is overruled; a
+     creature only ever seen during a holiday (T.When) is cut only by points walked while it was on
   9. T.Add (Places.lua) says a change exactly when the facts changed, and the facts from the
      records as Harvest hands them over equal those from the same records written and read back;
      Sources.lua with no Polestar answers nothing (no ground, no reach)
@@ -902,13 +903,18 @@ def absences(lua, G, T, rnd, check):
     def holds(p, x, y):
         return any(T.Shape(a) and G.InShape(T.Shape(a), x, y) for a in things(p))
 
-    def world(seed, tx, ty, kind, trusted=True, burst=False, window=False, peace=None, roam=False, pinned=False):
+    def world(seed, tx, ty, kind, trusted=True, burst=False, window=False, peace=None, roam=False, pinned=False, holiday=None):
         r = random.Random(seed)
         f = T.Facts()
         ms = [0]
+        # holiday: its sightings all while event 141 was on; "on" walked round it then too, "off"
+        # walked round it after it ended (holidays known, none on)
+        seen_ev = lua.table_from({141: 235469}) if holiday else None
+        walk_ev = None if not holiday else lua.table_from({141: 235469}) if holiday == "on" else lua.table_from({})
+        cur = [seen_ev]
 
         def add(rec):
-            T.Add(f, lua.table_from(rec), 1, "s", 45)
+            T.Add(f, lua.table_from(rec), 1, "s", 45, cur[0])
 
         def edge(e, x, y, near=0, life=1, npc=9, at_ms=None):
             ms[0] = at_ms if at_ms is not None else ms[0] + 1000
@@ -939,8 +945,10 @@ def absences(lua, G, T, rnd, check):
         at(ox, oy)
         edge("out", ox, oy)
         # walked round it past the plates' reach: no plate (pinned: one point right by it, a wrong absence)
+        cur[0] = walk_ev
         for _ in range(12):
             at(*ring(42, 70))
+        cur[0] = seen_ev
         if pinned:
             at(tx + 1, ty + 1)
         if kind == "gap":
@@ -975,6 +983,27 @@ def absences(lua, G, T, rnd, check):
                       % (run, name, squares(p), squares(q)))
         p, f = world(seed, tx, ty, kind="gap", roam=True)
         check(p.moved and f.stats.cut == 0, "15 run %d: a roamer was cut" % run)
+        # a holiday's creature: away once its holiday ended, so a walk then cuts nothing; a walk while
+        # it was on cuts as any; it is known as only seen during it
+        for kind, args in (("gap", {}), ("after", {"peace": True})):
+            on, f = world(seed, tx, ty, kind=kind, holiday="on", **args)
+            off, f_off = world(seed, tx, ty, kind=kind, holiday="off", **args)
+            bare, _ = world(seed, tx, ty, kind=kind, trusted=False, holiday="off", **args)
+            when = T.When(f, "npc:9")
+            check(when is not None and dict(when.items()) == {141: True}, "15 run %d (%s): a holiday's creature not known as one (%s)"
+                  % (run, kind, when and dict(when.items())))
+            check(squares(on) < squares(bare), "15 run %d (%s): a walk during its holiday cut nothing" % (run, kind))
+            check(squares(off) == squares(bare), "15 run %d (%s): a walk after its holiday cut a holiday creature's ground (%d of %d)"
+                  % (run, kind, squares(off), squares(bare)))
+        # seen once outside the holiday: no longer a holiday's (the intersection empties)
+        f = T.Facts()
+        T.Add(f, lua.table_from({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty}), 1, "s", 45,
+              lua.table_from({141: 1}))
+        T.Add(f, lua.table_from({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty}), 2, "s", 45, None)
+        check(T.When(f, "npc:9") is not None, "15 run %d: a sighting with its holidays unknown unmade a holiday's creature" % run)
+        T.Add(f, lua.table_from({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty}), 3, "s", 45,
+              lua.table_from({}))
+        check(T.When(f, "npc:9") is None, "15 run %d: seen with no holiday on, still a holiday's creature" % run)
         # a wrong absence right by where its plate's interaction distances pinned it: presence wins
         p, f = world(seed, tx, ty, kind="gap", pinned=True)
         check(holds(p, tx, ty) and f.stats.overruled >= 1,

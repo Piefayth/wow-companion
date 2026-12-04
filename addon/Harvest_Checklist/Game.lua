@@ -190,6 +190,36 @@ function R.QuestDone(q) return bool((ask(C_QuestLog.IsQuestFlaggedCompleted, q))
 function R.QuestReady(q) return bool((ask(C_QuestLog.ReadyForTurnIn, q))) end
 function R.OnQuest(q) return bool((ask(C_QuestLog.IsOnQuest, q))) end
 
+-- Holidays ------------------------------------------------------------------------------------
+
+-- a holiday's name (eventID as Harvest's Holidays.lua records it) as the game's calendar gives it:
+-- found among the days of the months the calendar holds (the one it is set to and those round it,
+-- as Blizzard's calendar reads a day), kept once found; nil while the calendar holds it on no day
+-- it has (a holiday months away), asked again after RETRY seconds
+local holidayNames, holidayMissed = {}, {}
+local RETRY = 60
+function R.HolidayName(id)
+	if holidayNames[id] then return holidayNames[id] end
+	local now = GetTime()
+	if holidayMissed[id] and now - holidayMissed[id] < RETRY then return nil end
+	holidayMissed[id] = now
+	for offset = -1, 1 do
+		local cal = C_Calendar or {}
+		local month = tab((ask(cal.GetMonthInfo, offset)))
+		local days = month and num(month.numDays) or 0
+		for day = 1, days do
+			for i = 1, num((ask(cal.GetNumDayEvents, offset, day))) or 0 do
+				local e = tab((ask(cal.GetDayEvent, offset, day, i)))
+				if e and known(e.calendarType) == "HOLIDAY" then
+					local eid, title = num(e.eventID), str(e.title)
+					if eid and title then holidayNames[eid] = title end
+				end
+			end
+		end
+	end
+	return holidayNames[id]
+end
+
 -- The player and the game's settings -----------------------------------------------------------
 
 -- the player's class token ("WARRIOR") and faction ("Horde", "Alliance"), nil when hidden

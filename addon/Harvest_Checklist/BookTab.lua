@@ -760,8 +760,26 @@ end
 
 -- what the row's second line says of the thing itself, by the list: a creature's title first, the
 -- game's own word for what it is
+-- When a thing was seen (Places' T.When: the player, 2026-12-04, "we should carry when"): the names
+-- of the holidays it was only ever seen during ("Children's Week"; "a holiday" while the calendar
+-- holds no day of it), and whether one of them is on now (as Harvest last recorded the holidays on);
+-- nil for a thing seen outside them, or whose times are unknown
+function FX.during(e)
+	local set = T.When(C.Facts(), keyOf(e))
+	if not set then return nil end
+	local names, on, now = {}, false, C.EventsNow()
+	for id in pairs(set) do
+		names[#names + 1] = R.HolidayName(id) or "a holiday"
+		if now and now[id] then on = true end
+	end
+	table.sort(names)
+	return table.concat(names, " or "), on
+end
+
 local function says(e, k)
 	local title = titleOf(e)
+	local when = FX.during(e)
+	if when then title = join({ title, "during " .. when }, ", ") end
 	if k == "vendor" then return join({ title, B.Fact(e, "repair") and "repairs" or nil, wares(e) }, ", ") end
 	if k == "trainer" then return join({ title, e.trainer and plural(#e.trainer.rows, "lesson", "lessons") or "lessons not read" }, ", ") end
 	if k == "giver" then return join({ title, quests(e) }, ", ") end
@@ -1543,10 +1561,16 @@ local function todoList(ent)
 						table.insert(by[td.key], td)
 					end
 				end
+				-- a thing only seen during a holiday not on now: its items say so (and the guide waits)
+				local when, on = FX.during(e)
 				for _, sec in ipairs(secs) do
 					if filter == "all" or filter == sec then
 						local it = M.thingRow(e, pmap, true, px, py, ":" .. sec)
 						it.todo, it.todoWords = sec, by[sec]
+						if when and not on then
+							it.right = "only during " .. when
+							it.away = true
+						end
 						items[#items + 1] = it
 					end
 				end
@@ -1875,9 +1899,19 @@ function M.sections(e)
 	if e.vendor then
 		rows = {}
 		if not e.vendor.whole then rows[1] = { key = "vendor:unread", name = "Some wares went unread", right = "", dim = true } end
+		-- a ware only ever seen on sale during a holiday says so (the vendor's own times aside)
+		local facts, mine = C.Facts(), e.npc and T.When(C.Facts(), "npc:" .. e.npc)
 		for _, w in ipairs(e.vendor.rows) do
 			local stock = (w.stock and w.stock >= 0) and ("%d left"):format(w.stock) or nil
-			rows[#rows + 1] = itemRow(w.item, join({ price(w), stock }, "  "))
+			local only = e.npc and w.item and not mine and T.When(facts, ("ware:%s:%s"):format(e.npc, w.item))
+			local when
+			if only then
+				local names = {}
+				for id in pairs(only) do names[#names + 1] = R.HolidayName(id) or "a holiday" end
+				table.sort(names)
+				when = "during " .. table.concat(names, " or ")
+			end
+			rows[#rows + 1] = itemRow(w.item, join({ price(w), stock, when }, "  "))
 		end
 		if #e.vendor.rows == 0 then rows[#rows + 1] = { key = "vendor:none", name = e.vendor.whole and "Sells nothing" or "Its wares went unread", right = "", dim = true } end
 		section("Sells", tostring(#e.vendor.rows), rows)
@@ -2920,6 +2954,8 @@ local function factLines(it)
 	if e.unseen then out[#out + 1] = "|cff9d9d9dNot seen by you: Efficient Games' players saw it|r" end
 	local about = says(e, B.KindOf(e) or "creature")
 	if about ~= "" then out[#out + 1] = about end
+	local when, on = FX.during(e)
+	if when then out[#out + 1] = ("Seen only during %s, %s"):format(when, on and "on now" or "not on now") end
 	if it.why then out[#out + 1] = it.why end
 	if it.map and it.map == pmap then
 		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
@@ -4263,6 +4299,13 @@ end
 GD.frame:SetScript("OnEvent", function(_, _, unit) GD.plate(unit) end)
 -- a guide to sub ({ e, map, placed, name }) or to ground ({ key, map, cell, x, y, name })
 function GD.start(sub)
+	-- a thing only seen during a holiday is not sent to while none of them is on: it is away
+	local when, on
+	if sub.e then when, on = FX.during(sub.e) end
+	if when and not on then
+		if WC.Say then WC.Say(("%s: only during %s, not on now"):format(sub.name or nameOf(sub.e), when)) end
+		return
+	end
 	local places
 	if sub.cell then
 		places = { { kind = "ground", x = sub.x, y = sub.y, r = 0, cell = sub.cell } }
@@ -4278,6 +4321,7 @@ function GD.start(sub)
 	GD.step()
 end
 C.BookGuide = GD -- the window test walks the player through a guide
+C.BookDuring = FX.during -- and reads what a holiday's creature says
 -- Ready before the first look (the player, 2026-12-04): once the journal is read, the places of
 -- the creatures seen on the player's map are solved while the page is hidden, the page's own slice
 -- a frame (BUDGET), out of a fight, and again for a map the player comes to; shown, the page's
