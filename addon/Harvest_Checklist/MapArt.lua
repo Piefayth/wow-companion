@@ -7,6 +7,7 @@
 local A = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.MapArt = A
+local R = HarvestChecklist.Game -- every read of the game's (Game.lua)
 
 -- What the maps draw over the art, one palette for Explore's map and the Compendium's (the player,
 -- 2026-12-04: "the contrast of most iconography and area highlighting ... is so low that it's often
@@ -44,14 +45,14 @@ local function texture(pool, i, parent, sub)
 end
 
 function Art:Draw(map)
-	local layers = C_Map.GetMapArtLayers(map)
+	local layers = R.ArtLayers(map)
 	local layer = layers and layers[1]
 	self.layer = layer
 	local n, k = 0, 0
 	if layer then
 		local tw, th = layer.tileWidth, layer.tileHeight
 		local cols, rows = math.ceil(layer.layerWidth / tw), math.ceil(layer.layerHeight / th)
-		local files = C_Map.GetMapArtLayerTextures(map, 1) or {}
+		local files = R.ArtTiles(map, 1)
 		for row = 0, rows - 1 do
 			for col = 0, cols - 1 do
 				n = n + 1
@@ -60,23 +61,21 @@ function Art:Draw(map)
 				t.rect = { col * tw, row * th, tw, th }
 			end
 		end
-		for _, o in ipairs(C_MapExplorationInfo.GetExploredMapTextures(map) or {}) do
-			if not o.isShownByMouseOver then
-				local wide, tall = math.ceil(o.textureWidth / tw), math.ceil(o.textureHeight / th)
-				for j = 1, tall do
-					for i = 1, wide do
-						-- a last piece is narrower than a tile, in a file the next power of two up
-						local pw = i < wide and tw or (o.textureWidth % tw == 0 and tw or o.textureWidth % tw)
-						local ph = j < tall and th or (o.textureHeight % th == 0 and th or o.textureHeight % th)
-						local fw, fh = tw, th
-						if i == wide then fw = 16 while fw < pw do fw = fw * 2 end end
-						if j == tall then fh = 16 while fh < ph do fh = fh * 2 end end
-						k = k + 1
-						local t = texture(self.overlays, k, self.parent, o.isDrawOnTopLayer and -6 or -7)
-						t:SetTexture(o.fileDataIDs[(j - 1) * wide + i], nil, nil, "TRILINEAR")
-						t:SetTexCoord(0, pw / fw, 0, ph / fh)
-						t.rect = { o.offsetX + tw * (i - 1), o.offsetY + th * (j - 1), pw, ph }
-					end
+		for _, o in ipairs(R.Explored(map)) do
+			local wide, tall = math.ceil(o.textureWidth / tw), math.ceil(o.textureHeight / th)
+			for j = 1, tall do
+				for i = 1, wide do
+					-- a last piece is narrower than a tile, in a file the next power of two up
+					local pw = i < wide and tw or (o.textureWidth % tw == 0 and tw or o.textureWidth % tw)
+					local ph = j < tall and th or (o.textureHeight % th == 0 and th or o.textureHeight % th)
+					local fw, fh = tw, th
+					if i == wide then fw = 16 while fw < pw do fw = fw * 2 end end
+					if j == tall then fh = 16 while fh < ph do fh = fh * 2 end end
+					k = k + 1
+					local t = texture(self.overlays, k, self.parent, o.onTop and -6 or -7)
+					t:SetTexture(o.files[(j - 1) * wide + i], nil, nil, "TRILINEAR")
+					t:SetTexCoord(0, pw / fw, 0, ph / fh)
+					t.rect = { o.offsetX + tw * (i - 1), o.offsetY + th * (j - 1), pw, ph }
 				end
 			end
 		end

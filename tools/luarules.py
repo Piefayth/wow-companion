@@ -34,6 +34,13 @@ files (it never runs in the game) and reports each place a rule is broken:
                          the server refused it ("internal auction error" on
                          ConfirmCommoditiesPurchase, 2026-11-25); read the
                          game's events instead
+  error  game-read      a read of the game's API in Harvest_Checklist outside its
+                         Game.lua (a C_ namespace but C_Timer, a Unit function,
+                         GetPlayerFacing, issecretvalue): the game answers with
+                         secret values in a battleground, an instance or a fight,
+                         and comparing one throws (a creature's tooltip text,
+                         2026-12-04); Game.lua turns them, and answers missing a
+                         part, into unknown (nil) in one place
 
 A line (or the line above it) holding `rules: ok <why>` in a comment is
 accepted: say why the rule does not apply there.
@@ -74,6 +81,9 @@ OPEN_BLIZZARD = ("ChatFrame_OpenChat|ChatFrameUtil%.OpenChat|ChatFrameUtil%.Acti
                  "ToggleGameMenu|ToggleWorldMap|ToggleQuestLog|ToggleCollectionsJournal").replace("%.", r"\.")
 ENGINE = "addon/WowCompanion/Engine.lua"
 # WC.Problem's file: the one place our code writes Blizzard's chat frame
+# the addons whose every read of the game passes one file, and that file
+READS_THROUGH = {"addon/Harvest_Checklist/": "addon/Harvest_Checklist/Game.lua"}
+GAME_READ = re.compile(r"(?<![\w.:])(C_(?!Timer\b)\w+\s*\.\s*\w+|Unit[A-Z]\w*|GetPlayerFacing|issecretvalue)\b")
 CHAT_WRITERS = {"addon/WowCompanion/Board.lua", "addon/SimpleController/Core.lua"}
 UI_SOURCE = os.path.join(ROOT, "docs", "wow-ui-source", "Interface", "AddOns")
 
@@ -134,7 +144,7 @@ def accepted(raw_lines, index):
     return False
 
 
-def check(path, ours, locked):
+def check(path, ours, locked, reads=None):
     raw = open(path, encoding="utf-8", errors="replace").read()
     code, _ = strip(raw)
     raw_lines, lines = raw.split("\n"), code.split("\n")
@@ -142,6 +152,8 @@ def check(path, ours, locked):
         rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
     except ValueError:  # another drive
         rel = path.replace(os.sep, "/")
+    if reads is None:
+        reads = any(rel.startswith(d) and rel != f for d, f in READS_THROUGH.items())
     in_module = os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(os.path.join(game.DATA, "modules"))
     found = []
 
@@ -184,6 +196,9 @@ def check(path, ours, locked):
         m = re.search(r"\bhooksecurefunc\s*\(\s*(C_\w+)\s*,", line)
         if m:
             report(index, "error", "api-hook", f"hooks a function of {m.group(1)}: an addon's call then goes through our wrapper (blocked or refused); read the game's events")
+        m = reads and GAME_READ.search(line)
+        if m:
+            report(index, "error", "game-read", f"{m.group(1)}: a read of the game outside the addon's Game.lua, which turns hidden (secret) answers into unknown")
         m = locked.search(line)
         if m and rel != ENGINE and "hooksecurefunc" not in line:
             report(index, "error", "engine-only", f"{m.group(1) or m.group(2)}() is refused to addons in a fight; outside Engine.lua: use its helpers")
@@ -195,13 +210,14 @@ def self_test(ours, locked):
     and nothing else."""
     control = os.path.join(ROOT, "tools", "luarules_control.lua")
     rules = {"open-blizzard", "blizzard-write", "blizzard-call", "custom-nav", "panel-event",
-             "click-edge", "chat-print", "module-window", "engine-only", "api-hook"}
+             "click-edge", "chat-print", "module-window", "engine-only", "api-hook", "game-read"}
     want = set()
     for number, line in enumerate(open(control, encoding="utf-8").read().split("\n"), 1):
         m = re.search(r"--\s*([a-z-]+)", line)
         if m and m.group(1) in rules:
             want.add((number, m.group(1)))
-    got = {(line, rule) for _, line, _, rule, _ in check(control, ours | ours_globals([control]), locked)}
+    # the control is read as a file of an addon whose reads pass one file (game-read)
+    got = {(line, rule) for _, line, _, rule, _ in check(control, ours | ours_globals([control]), locked, reads=True)}
     for line, rule in sorted(want - got):
         print(f"MISSED  line {line}: {rule}")
     for line, rule in sorted(got - want):

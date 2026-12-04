@@ -355,6 +355,7 @@ def main():
     check(states == {"open", "answered", "unknown"}, "12: the stacked cells drawn were only %s" % sorted(states))
     # 8: the adapter with no Polestar answers nothing
     lua.execute("issecretvalue = nil Polestar = nil Polestar_NavEngine = nil")
+    lua.execute(open(os.path.join(ADDON, "Game.lua"), encoding="utf-8").read())
     S = lua.execute(open(os.path.join(ADDON, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
     check(S.State() == "absent" and S.Npc(1) is None and S.Object(1) is None
           and not S.HasGround() and S.Ground(1, 0, 0) is None and S.Reach(1, lua.table()) is None
@@ -384,7 +385,7 @@ geterrorhandler = function() return error end
 CreateVector2D = function(x, y) return { x = x, y = y } end
 Enum = { UIMapType = { Zone = 3 } }
 C_CVar = { GetCVar = function(k) return k == "nameplateMaxDistance" and "45" or "1" end }
-C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = function() return { mapType = 3 } end,
+C_Map = { GetMapWorldSize = function() return 600, 600 end, GetMapInfo = function(map) return { mapID = map, mapType = 3 } end,
 	GetWorldPosFromMapPos = function() return 1, { x = 5000, y = 5000 } end,
 	GetMapInfoAtPosition = function(map) return { mapID = map } end }
 local takers = {}
@@ -404,7 +405,7 @@ def inside(check):
     g.HarvestDB = lua.table_from({"seq": 0, "chunks": lua.table()})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     g.NOW = 1000
-    for name in ("Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
+    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     Cl = g.HarvestChecklist
     Cl.Read()
@@ -471,7 +472,7 @@ def stacked(rnd, run, check):
     g.HarvestDB = lua.table_from({"seq": 1, "chunks": lua.table_from({1: chunk})})
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     g.NOW = 1000
-    for name in ("Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
+    for name in ("Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua"):
         lua.execute(open(os.path.join(ADDON, name), encoding="utf-8").read())
     Cl = g.HarvestChecklist
     Cl.Read()

@@ -59,7 +59,7 @@ import test_checklist as tc  # noqa: E402 (the journal and database generators)
 ROOT = os.path.join(HERE, "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 ADDON = os.path.join(ROOT, "addon", "Harvest_Checklist")
-FILES = ["Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRules.lua", "Questions.lua", "Book.lua", "Find.lua", "MapArt.lua",
+FILES = ["Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRules.lua", "Questions.lua", "Book.lua", "Find.lua", "MapArt.lua",
          "Window.lua", "BookTab.lua"]
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
@@ -133,7 +133,23 @@ local methods = {
 		end
 	end,
 }
-Region.__index = function(_, k) return methods[k] or function() end end
+-- a secret value handed to a frame (text, texture, rotation...) is one the addon never turned
+-- into unknown (Game.lua's job): kept, and failed by the test (LEAKS)
+LEAKS = {}
+local function leak(k, ...)
+	for i = 1, select("#", ...) do
+		if issecretvalue and issecretvalue((select(i, ...))) then LEAKS[#LEAKS + 1] = k end
+	end
+end
+for k, fn in pairs(methods) do
+	if k:match("^Set") or k == "AddLine" then
+		methods[k] = function(s, ...)
+			leak(k, ...)
+			return fn(s, ...)
+		end
+	end
+end
+Region.__index = function(_, k) return methods[k] or function(_, ...) leak(k, ...) end end
 function CreateFrame(kind, name, parent)
 	assert(not (BUILT and parent), "a frame made with a parent once the tab is built")
 	local f = region(parent)
@@ -182,6 +198,11 @@ TOOLTIP_UNIT_LEVEL = "Level %s"
 C_TooltipInfo = { GetHyperlink = function(link)
 	local id = tonumber(tostring(link):match("^unit:Creature%-0%-0%-0%-0%-(%d+)"))
 	if not id or id % 4 > 1 then return nil end
+	-- TIPS, a world's: the shapes the game's answers take besides the whole one (no second line,
+	-- no lines, no lines table)
+	if TIPS == "one" then return { lines = { { leftText = "Creature " .. id, type = 2 } } } end
+	if TIPS == "empty" then return { lines = {} } end
+	if TIPS == "bare" then return {} end
 	return { lines = { { leftText = "Creature " .. id, type = 2 }, { leftText = id % 4 == 0 and ("Title " .. id) or "Level 5", type = 0 } } }
 end }
 C_Texture = { GetAtlasInfo = function() return nil end }
@@ -258,6 +279,65 @@ function SELECT(b)
 	if b and b.scripts.OnEnter then b.scripts.OnEnter(b) end
 end
 """
+
+# The game's secret values, as it gives them in a battleground, an instance or a fight: one only
+# issecretvalue may look at; any other use (compare, join, index, arithmetic, length, call, a
+# string of it) throws, as the game's do (a creature's tooltip text compared in a battleground,
+# 2026-12-04). HIDE, a world's, names the calls whose every answer is secret (each leaf of a
+# table answer); every call of the game's namespaces passes the wrapper.
+SECRETS = r"""
+local SECRET = {}
+local function throw() error("a secret value used", 2) end
+for _, k in ipairs({ "__index", "__newindex", "__call", "__concat", "__eq", "__lt", "__le", "__len", "__unm",
+	"__add", "__sub", "__mul", "__div", "__mod", "__pow", "__tostring" }) do SECRET[k] = throw end
+-- a secret's type is the type of what it hides, as the game's are ("string" for a hidden text):
+-- a check of the type alone lets it through, as in the game
+local KIND = setmetatable({}, { __mode = "k" })
+local rawtype = type
+issecretvalue = function(v) return rawtype(v) == "table" and getmetatable(v) == SECRET end
+type = function(v)
+	if issecretvalue(v) then return KIND[v] end
+	return rawtype(v)
+end
+local function hide(v)
+	if rawtype(v) == "table" then
+		local t = {}
+		for k, x in pairs(v) do t[k] = hide(x) end
+		return t
+	end
+	if v == nil then return nil end
+	local s = setmetatable({}, SECRET)
+	KIND[s] = rawtype(v)
+	return s
+end
+local function wrap(name, fn)
+	return function(...)
+		if not HIDE[name] then return fn(...) end
+		local r = { fn(...) }
+		local n = table.maxn(r)
+		for i = 1, n do r[i] = hide(r[i]) end
+		return unpack(r, 1, n)
+	end
+end
+for _, ns in ipairs({ "C_Map", "C_Item", "C_QuestLog", "C_Spell", "C_CurrencyInfo", "C_TooltipInfo", "C_MapExplorationInfo",
+	"C_CVar", "C_Texture", "C_GamePad" }) do
+	for k, fn in pairs(_G[ns]) do
+		if type(fn) == "function" then _G[ns][k] = wrap(ns .. "." .. k, fn) end
+	end
+end
+for _, k in ipairs({ "UnitClass", "UnitFactionGroup", "GetPlayerFacing" }) do _G[k] = wrap(k, _G[k]) end
+"""
+# the calls a world may hide (HIDE), all of the game's answers this addon reads but those that make
+# a map a map (its size, type, art and the player's map: hidden, there is no map to draw)
+HIDEABLE = ["C_TooltipInfo.GetHyperlink", "C_Item.GetItemNameByID", "C_Item.GetItemQualityByID", "C_Item.GetItemIconByID",
+            "C_Item.GetItemInfoInstant", "C_QuestLog.GetTitleForQuestID", "C_QuestLog.IsQuestFlaggedCompleted",
+            "C_QuestLog.ReadyForTurnIn", "C_QuestLog.IsOnQuest", "C_Spell.GetSpellName", "C_Spell.GetSpellTexture",
+            "C_CurrencyInfo.GetCoinTextureString", "C_Map.GetPlayerMapPosition", "C_Map.GetMapInfoAtPosition",
+            "C_Map.GetMapRectOnMap", "C_Map.GetWorldPosFromMapPos", "C_Map.GetMapChildrenInfo",
+            "C_Map.GetMapHighlightInfoAtPosition", "C_Map.GetMapArtLayerTextures", "C_MapExplorationInfo.GetExploredMapTextures",
+            "C_CVar.GetCVar", "C_Texture.GetAtlasInfo", "C_GamePad.GetDeviceMappedState", "UnitClass", "UnitFactionGroup",
+            "GetPlayerFacing"]
+TIP_SHAPES = ["whole", "one", "empty", "bare"]
 
 DRAW = r"""
 local C = HarvestChecklist
@@ -898,7 +978,10 @@ local function check(where)
 			local width = #plain(r.line):gsub("[\128-\191]", "") * 6
 			if width > C.BookRowRoom() then problem("%s: %s's line %q (%d px) wider than a row's %d", where, r.key, r.line, width, C.BookRowRoom()) end
 			-- the game's own title says what it is, first (the critique's sixth round)
-			local title = r.e.npc and r.e.npc % 4 == 0 and ("Title " .. r.e.npc)
+			-- (a title the game gave: a whole tooltip, not hidden)
+			local told = TIPS == "whole" and not HIDE["C_TooltipInfo.GetHyperlink"]
+			local title = told and r.e.npc and r.e.npc % 4 == 0 and ("Title " .. r.e.npc)
+			if r.e.npc and r.line:find("Level 5", 1, true) then problem("%s: %s's line names the level line as a title", where, r.key) end
 			if title and r.line:find("Level 5", 1, true) then problem("%s: %s's line names the level line as a title", where, r.key) end
 			if title and not r.what and lk ~= "service" then TITLED = (TITLED or 0) + 1 end
 			-- (a To do row says what to do, its title on its page)
@@ -1667,6 +1750,14 @@ def world(seed, plant=False, first=False):
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = MAP, 9, 1, 77, W, H
     g.SEED = rnd.randrange(1 << 30)
     lua.execute(GAME)
+    # a random world: half of them with some of the game's answers secret (a battleground's,
+    # an instance's), and a creature's tooltip in any of the shapes the game gives
+    hidden = []
+    if not plant and rnd.random() < 0.5:
+        hidden = HIDEABLE if rnd.random() < 0.25 else [n for n in HIDEABLE if rnd.random() < 0.4]
+    g.HIDE = lua.table_from({n: True for n in hidden})
+    g.TIPS = "whole" if plant else rnd.choice(TIP_SHAPES)
+    lua.execute(SECRETS)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     lua.execute(child.group(0))
@@ -1791,6 +1882,9 @@ end""")
         lua.execute(LOOT_DATA)
         lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Loot", "LootTab.lua"), encoding="utf-8").read())
         problems.extend("loot: " + p for p in lua.execute(LOOT).values())
+    leaks = sorted(set(lua.eval("LEAKS").values()))
+    if leaks:
+        problems.append("a secret value of the game's handed to a frame (%s), hiding %s" % (", ".join(leaks), ", ".join(hidden) or "nothing"))
     # every text shown, each once (a world shows the same words hundreds of thousands of times; read
     # back and scanned whole they took most of the test's time), and how many were shown
     uniq, count = lua.eval("""function()

@@ -27,6 +27,7 @@
 -- (Sources.Read).
 local C = HarvestChecklist
 local G, T, S = C.Grid, C.QuestionRules, C.Sources
+local R = C.Game -- every read of the game's (Game.lua)
 
 local facts = T.Facts()
 -- what Harvest's records say, as the rules fold them (QuestionRules' T.Facts): the Compendium's
@@ -45,33 +46,26 @@ local names, titles = {}, {}
 local missed = {} -- id -> the server's time a lookup last found no name: asked again after RETRY
 local RETRY = 5
 local LEVEL = type(TOOLTIP_UNIT_LEVEL) == "string" and TOOLTIP_UNIT_LEVEL:match("^(.-)%%") or "Level"
--- a tooltip's text the game hides (secret, in an instance or a battleground's restrictions) is
--- not known yet: never compared, asked again after RETRY
-local secret = issecretvalue or function() return false end
+-- a line of the creature's tooltip (Game.lua's: its text nil when hidden or empty) as a title: a
+-- plain line (type 0 or none), never the level line
 local function plainLine(line)
-	if not line then return nil end
-	local text = line.leftText
-	if secret(text) or secret(line.type) or type(text) ~= "string" or text == "" then return nil end
-	if line.type and line.type ~= 0 then return nil end
+	local text = line and line.text
+	if not text or (line.type and line.type ~= 0) then return nil end
 	if LEVEL ~= "" and text:sub(1, #LEVEL) == LEVEL then return nil end
 	return text
 end
+-- a name the game hides (in a battleground or an instance) is not known yet: asked again after RETRY
 local function look(id)
 	if names[id] then return true end
 	if missed[id] and GetServerTime() - missed[id] < RETRY then return false end
-	local ok, data = pcall(C_TooltipInfo.GetHyperlink, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))
-	local lines = ok and data and data.lines
-	local name = lines and lines[1] and lines[1].leftText
-	if secret(name) then
-		missed[id] = GetServerTime()
-		return false
-	end
-	if type(name) == "string" and name ~= "" then
+	local lines = R.CreatureTooltip(id)
+	local name = lines[1] and lines[1].text
+	if name then
 		names[id], titles[id] = name, plainLine(lines[2]) or false
 		return true
 	end
-	if WC.Has("itemSource", "npcName") then name = WC.Use("itemSource").npcName(id) end
-	if not secret(name) and type(name) == "string" and name ~= "" then
+	if WC.Has("itemSource", "npcName") then name = R.Text(WC.Use("itemSource").npcName(id)) end
+	if name then
 		names[id] = name
 		return true
 	end
@@ -133,15 +127,14 @@ events:SetScript("OnEvent", function() changed("chars") end)
 -- the character, for T4, and its quests as Harvest recorded them (its ID, and now)
 local SIDE = { Alliance = "A", Horde = "H" }
 local function who()
-	local _, class = UnitClass("player")
-	return { faction = SIDE[UnitFactionGroup("player")], class = class,
-		flagged = function(quest) return C_QuestLog.IsQuestFlaggedCompleted(quest) end,
+	return { faction = SIDE[R.PlayerFaction() or ""], class = R.PlayerClass(),
+		flagged = function(quest) return R.QuestDone(quest) end,
 		character = HarvestCharacterDB and HarvestCharacterDB.id, now = GetServerTime() }
 end
 
 -- what the database says (Sources.lua), its quests only once they are read (without them every
 -- quest would read as one it lacks); a quest's title, else the game's when it has it
-local function title(quest) return C_QuestLog.GetTitleForQuestID(quest) end
+local function title(quest) return R.QuestTitle(quest) end
 local function known()
 	local quests = S.State() == "ready"
 	return { npc = S.Npc, object = S.Object, title = title,

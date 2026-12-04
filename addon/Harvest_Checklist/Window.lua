@@ -72,7 +72,7 @@ local DISC = HarvestChecklist.MapArt.DISC
 local CELL_PX = 80 -- a cell's side at the deepest zoom, in the screen's own pixels
 local WHEEL = 2 ^ (1 / 3) -- the zoom's factor a notch of the mouse's wheel
 local ZOOM_RATE, PAN_RATE = 2, 1 -- the sticks pushed full: doublings of the zoom, and views panned, a second
-local hidden = issecretvalue or function() return false end
+local R = C.Game -- every read of the game's (Game.lua)
 
 -- The map's own icons for what a question is about (Blizzard's minimap and map objects, and the
 -- cursor the game shows over a merchant or trainer), by the question's kind; a thing's pin is
@@ -157,7 +157,7 @@ local function fact(e)
 	local kind = off(e)
 	if kind == "elsewhere" then
 		local id = C.Elsewhere(e.map)[e.cell]
-		local info = id and C_Map.GetMapInfo(id)
+		local info = id and R.MapInfo(id)
 		return info and info.name and info.name .. "'s ground" or "no map's ground"
 	end
 	return FACT_WORDS[kind or ""] or (walked(e) and "walked") or "not walked"
@@ -178,15 +178,15 @@ local function cellAt(x, y)
 end
 -- the child map at the point x, y of the map shown, when it has art of its own
 local function childAt(x, y)
-	local info = C_Map.GetMapInfoAtPosition(view, x, y)
-	if info and info.mapID ~= view and C_Map.GetMapArtLayers(info.mapID) then return info end
+	local info = R.MapAt(view, x, y)
+	if info and info.mapID ~= view and R.ArtLayers(info.mapID) then return info end
 end
 -- the name of the place cell e lies in: the map the game puts at its middle (a town's, a
 -- child zone's), else the map's own
 local function placeName(e)
 	local m = C.Map(e.map)
-	local info = C_Map.GetMapInfoAtPosition(e.map, (e.col + 0.5) * G.CELL / m.w, (e.row + 0.5) * G.CELL / m.h)
-	if not (info and info.name and info.name ~= "") then info = C_Map.GetMapInfo(e.map) end
+	local info = R.MapAt(e.map, (e.col + 0.5) * G.CELL / m.w, (e.row + 0.5) * G.CELL / m.h)
+	if not (info and info.name) then info = R.MapInfo(e.map) end
 	return info and info.name or ""
 end
 
@@ -510,13 +510,14 @@ end
 local function drawGlow()
 	glow:Hide()
 	if grid or not cursor then return end
-	local file, atlas, px, py, tx, ty, cx, cy = C_Map.GetMapHighlightInfoAtPosition(view, cursor.x, cursor.y)
+	local file, atlas, px, py, tx, ty, cx, cy = R.Highlight(view, cursor.x, cursor.y)
+	if not px then return end
 	local W, H = CW, CH
 	if atlas then
-		local info = C_Texture.GetAtlasInfo(atlas)
-		if not info then return end
+		local aw, ah = R.Atlas(atlas)
+		if not aw then return end
 		glow:SetAtlas(atlas)
-		glow:SetSize(info.width * W / layer.layerWidth, info.height * H / layer.layerHeight)
+		glow:SetSize(aw * W / layer.layerWidth, ah * H / layer.layerHeight)
 		glow:ClearAllPoints()
 		glow:SetPoint("CENTER", canvas, "TOPLEFT", (cx + 0.5 * tx) * W, -(cy + 0.5 * ty) * H)
 		glow:Show()
@@ -552,14 +553,15 @@ end
 
 -- the player's arrow, where the game puts them on the map shown
 local function drawArrow()
-	local pos = view and C_Map.GetPlayerMapPosition(view, "player")
-	local facing = GetPlayerFacing()
-	if not pos or hidden(pos.x) or hidden(pos.y) or pos.x < 0 or pos.x > 1 or pos.y < 0 or pos.y > 1 then
+	local px, py
+	if view then px, py = R.PlayerPlace(view) end
+	local facing = R.Facing()
+	if not px or px < 0 or px > 1 or py < 0 or py > 1 then
 		return arrow:Hide()
 	end
 	arrow:ClearAllPoints()
-	arrow:SetPoint("CENTER", canvas, "TOPLEFT", pos.x * CW, -pos.y * CH)
-	arrow:SetRotation(facing and not hidden(facing) and facing or 0)
+	arrow:SetPoint("CENTER", canvas, "TOPLEFT", px * CW, -py * CH)
+	arrow:SetRotation(facing or 0)
 	arrow:Show()
 end
 
@@ -572,7 +574,7 @@ local function walkedWords(map)
 end
 
 local function drawHeading()
-	local info = C_Map.GetMapInfo(view)
+	local info = R.MapInfo(view)
 	heading:SetText(info and info.name or "")
 	if not C.Ready() then
 		-- how far the reader is (the player, 2026-12-04: a wait with no feedback hurts)
@@ -1049,33 +1051,33 @@ local function go(mapID, x, y)
 	things = grid and C.Things(view) or {}
 	standsAt = nil
 	drawArt()
-	local pos = C_Map.GetPlayerMapPosition(view, "player")
-	if not x and pos and not hidden(pos.x) and not hidden(pos.y) then x, y = pos.x, pos.y end
+	local px, py = R.PlayerPlace(view)
+	if not x and px then x, y = px, py end
 	place()
 	drawHeading()
 	moveTo(x or 0.5, y or 0.5)
 	centreOn(cursor.x, cursor.y)
-	seek = grid and pos and true or nil
+	seek = grid and px and true or nil
 	if seek then nearest() end
 	drawQuestions()
 	drawDetail()
 end
 
 local function here()
-	local map = C_Map.GetBestMapForUnit("player")
-	if map and not hidden(map) and C_Map.GetMapArtLayers(map) then return map end
+	local map = R.PlayerMap()
+	if map and R.ArtLayers(map) then return map end
 end
 
 -- out to the map holding this one, the cursor on where this one lies in it
 local function parentOf(mapID)
-	local info = C_Map.GetMapInfo(mapID)
+	local info = R.MapInfo(mapID)
 	local parent = info and info.parentMapID
-	if parent and parent > 0 and C_Map.GetMapArtLayers(parent) then return parent end
+	if parent and parent > 0 and R.ArtLayers(parent) then return parent end
 end
 local function out()
 	local parent = parentOf(view)
 	if not parent then return end
-	local x0, x1, y0, y1 = C_Map.GetMapRectOnMap(view, parent)
+	local x0, x1, y0, y1 = R.MapRect(view, parent)
 	if x0 then go(parent, (x0 + x1) / 2, (y0 + y1) / 2) else go(parent) end
 end
 
@@ -1092,12 +1094,12 @@ local function menu()
 	if anyOpen() then list[#list + 1] = { "Nearest open question", nearestOpen } end
 	local parent = parentOf(view)
 	if parent then
-		local info = C_Map.GetMapInfo(parent)
+		local info = R.MapInfo(parent)
 		list[#list + 1] = { "Out to " .. (info and info.name or "the map round it"), out }
 	end
 	if grid then
-		for _, child in ipairs(C_Map.GetMapChildrenInfo(view) or {}) do
-			if C_Map.GetMapArtLayers(child.mapID) then
+		for _, child in ipairs(R.MapChildren(view)) do
+			if child.name and R.ArtLayers(child.mapID) then
 				list[#list + 1] = { "Into " .. child.name, function() go(child.mapID) end }
 			end
 		end
@@ -1150,17 +1152,7 @@ if sticks.EnableGamePadStick then
 	sticks:SetScript("OnGamePadStick", function() end)
 end
 -- the left (walking) stick's x, y and the right (camera) stick's, 0 when centred
-local function stickAxes()
-	local ok, state = pcall(C_GamePad.GetDeviceMappedState, C_GamePad.GetActiveDeviceID())
-	local lx, ly, rx, ry = 0, 0, 0, 0
-	if not (ok and state and state.sticks) then return lx, ly, rx, ry end
-	for i, stick in ipairs(state.sticks) do
-		local name = C_GamePad.StickIndexToConfigName(i - 1)
-		if name == "Movement" then lx, ly = stick.x, stick.y
-		elseif name == "Camera" then rx, ry = stick.x, stick.y end
-	end
-	return lx, ly, rx, ry
-end
+local stickAxes = R.Sticks
 -- the mode on or off
 zoomTo = function(on)
 	if on and (zoomMode or deepest <= 1 or InCombatLockdown()) then return end
@@ -1300,7 +1292,7 @@ local function buildMap()
 	hover = outline(marks, { 1, 1, 1, 0.4 }, 1, 5, 3)
 	box = outline(marks, { 1, 1, 1, 0.95 }, 2, 5, 5)
 	arrow = marks:CreateTexture(nil, "OVERLAY", nil, 1)
-	if C_Texture.GetAtlasInfo("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
+	if R.Atlas("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	arrow:SetSize(ARROW, ARROW)
 	local rim = CreateFrame("Frame", nil, holder)
 	rim:SetAllPoints(map)

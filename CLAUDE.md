@@ -582,7 +582,12 @@ the view's rim, never cut; answered things none),
     **Every read of another addon is `Sources.lua`'s** (Polestar's database: roles, sides and its quests'
     conditions as plain fields, and a creature's spawn points, which only place one Harvest saw; gathering nodes and walking maps behind an interface of ours;
     without it, nothing expected of a giver, and no cell groundless;
-    the test holds every other file to it).
+    the test holds every other file to it). **Every read of the game is `Game.lua`'s** (`HarvestChecklist.Game`, as
+    Harvest's `H.Read`): what the game hides (a secret value, in a battleground, an instance or a fight) and an answer
+    missing a part (a tooltip with no second line) are unknown (nil), never compared, joined or indexed (a creature's
+    tooltip text compared in a battleground, 2026-12-04); `tools/luarules.py`'s game-read rule fails a read of the
+    game's anywhere else in the addon, and the window test's and `book_replay.py`'s stand-ins answer with secret
+    values (throwing at any use but `issecretvalue`) and tooltips of every shape.
 - `player/modules/`: the agent's modules, one `<Name>.lua` each, in the player's data. A `module` step
   writes the file (`src/modules.rs`), which regenerates the addon's `Modules.lua`
   (gitignored, reread at every /reload) and also runs it at once. The file is the only copy: deleting it removes the

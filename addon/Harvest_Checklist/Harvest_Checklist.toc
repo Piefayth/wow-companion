@@ -5,6 +5,7 @@
 ## OptionalDeps: WowCompanion_Loot
 ## Group: WowCompanion
 
+Game.lua
 Grid.lua
 Records.lua
 Sources.lua

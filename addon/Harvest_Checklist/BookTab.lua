@@ -135,7 +135,7 @@ local L = { door = 2, filter = "all", todo = "all",
 for _, k in ipairs(B.KINDS) do L.filters[#L.filters + 1] = { key = k.key, name = k.name } end
 -- the records that say the player reached a thing: the aim at it lets go
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
-local hidden = issecretvalue or function() return false end
+local R = C.Game -- every read of the game's (Game.lua)
 
 local book = B.Facts()
 local changed = {}          -- entry key -> true: changed since the details were drawn
@@ -198,16 +198,16 @@ local restale = {}           -- npc:map key -> { e, map, key }: a stale place a 
 local WIDE = { [Enum.UIMapType.Cosmic] = true, [Enum.UIMapType.World] = true, [Enum.UIMapType.Continent] = true }
 local zoneAt = {} -- continent -> { "x y" -> { map, x, y } or false }
 local function onZone(rec)
-	local info = rec.map and rec.map > 0 and rec.x and C_Map.GetMapInfo(rec.map)
+	local info = rec.map and rec.map > 0 and rec.x and R.MapInfo(rec.map)
 	if not (info and WIDE[info.mapType]) then return rec end
 	local key = math.floor(rec.x) .. " " .. math.floor(rec.y)
 	local at = zoneAt[rec.map] or {}
 	zoneAt[rec.map] = at
 	if at[key] == nil then
 		at[key] = false
-		local z = C_Map.GetMapInfoAtPosition(rec.map, rec.x / 1000, rec.y / 1000)
-		if z and z.mapID ~= rec.map and not WIDE[z.mapType] then
-			local x0, x1, y0, y1 = C_Map.GetMapRectOnMap(z.mapID, rec.map)
+		local z = R.MapAt(rec.map, rec.x / 1000, rec.y / 1000)
+		if z and z.mapID ~= rec.map and z.mapType and not WIDE[z.mapType] then
+			local x0, x1, y0, y1 = R.MapRect(z.mapID, rec.map)
 			if x0 and x1 > x0 and y1 > y0 then at[key] = { map = z.mapID, x0 = x0, x1 = x1, y0 = y0, y1 = y1 } end
 		end
 	end
@@ -441,23 +441,23 @@ function C.BookHolds(e) return B.Holds(e, L.holds()) end
 local askedItems, askedQuests = {}, {}
 -- an item's name in its quality's colour; nil while the game has not sent it (asked for, once)
 local function itemName(id)
-	local name = C_Item.GetItemNameByID(id)
+	local name = R.ItemName(id)
 	if not name then
 		if not askedItems[id] then
 			askedItems[id] = true
-			C_Item.RequestLoadItemDataByID(id)
+			R.LoadItem(id)
 		end
 		return nil
 	end
-	local colour = ITEM_QUALITY_COLORS[C_Item.GetItemQualityByID(id) or 1]
+	local colour = ITEM_QUALITY_COLORS[R.ItemQuality(id) or 1]
 	return colour and (colour.hex .. name .. "|r") or name
 end
 local function questTitle(q)
-	local title = C_QuestLog.GetTitleForQuestID(q)
+	local title = R.QuestTitle(q)
 	if title then return title end
 	if not askedQuests[q] then
 		askedQuests[q] = true
-		if C_QuestLog.RequestLoadQuestByID then C_QuestLog.RequestLoadQuestByID(q) end
+		R.LoadQuest(q)
 	end
 	return nil
 end
@@ -499,7 +499,7 @@ local function nameOf(e, what)
 	end
 	if e.gather or next(e.gave) then
 		local item = best(e)
-		local name = item and C_Item.GetItemNameByID(item)
+		local name = item and R.ItemName(item)
 		if not name and item then itemName(item) end
 		local what = e.gather and NODE_WORDS[e.gather] or "Container"
 		return name and ("%s (%s)"):format(name, what:lower()) or what
@@ -509,7 +509,7 @@ local function nameOf(e, what)
 end
 
 local function zoneName(map)
-	local info = map and C_Map.GetMapInfo(map)
+	local info = map and R.MapInfo(map)
 	return info and info.name or "Unknown place"
 end
 -- the list's name (its header's: a door's, a filter's), and what an empty one says of zone
@@ -534,8 +534,8 @@ end
 
 -- whether map is a continent, the world or the cosmos (no zone a thing is seen in: onZone)
 local function isWide(map)
-	local info = C_Map.GetMapInfo(map)
-	return info ~= nil and WIDE[info.mapType] == true
+	local info = R.MapInfo(map)
+	return info ~= nil and info.mapType ~= nil and WIDE[info.mapType] == true
 end
 -- the map the entry was last recorded on: a zone before a continent (onZone's leftovers)
 local function lastMap(e)
@@ -550,12 +550,13 @@ local headWhere, headMapped -- the head's words of where its thing stands, and w
 
 -- the player's map and place on it in yards (nil while the game hides it)
 local function player()
-	local map = C_Map.GetBestMapForUnit("player")
-	if not map or hidden(map) then return nil end
+	local map = R.PlayerMap()
+	if not map then return nil end
 	local m = C.Map(map)
-	local pos = m and C_Map.GetPlayerMapPosition(map, "player")
-	if not pos or hidden(pos.x) or hidden(pos.y) then return map end
-	return map, pos.x * m.w, pos.y * m.h
+	local x, y
+	if m then x, y = R.PlayerPlace(map) end
+	if not x then return map end
+	return map, x * m.w, y * m.h
 end
 
 local function yards(d) return ("%d yd"):format(math.floor(d + 0.5)) end
@@ -563,7 +564,7 @@ local function day(t)
 	if not (t and t > 0) then return "" end
 	return date("%b ", t) .. tonumber(date("%d", t))
 end
-local function money(copper) return C_CurrencyInfo.GetCoinTextureString(math.floor(copper + 0.5)) end
+local function money(copper) return R.Coins(math.floor(copper + 0.5)) or "" end
 local function pct(x) return x >= 0.1 and ("%.0f%%"):format(100 * x) or ("%.1f%%"):format(100 * x) end
 local function join(parts, sep)
 	local out = {}
@@ -606,7 +607,7 @@ local function wares(e)
 	local n, kinds, order2 = #e.vendor.rows, {}, {}
 	if n == 0 then return e.vendor.whole and "sells nothing" or "wares not read" end
 	for _, r in ipairs(e.vendor.rows) do
-		local _, class = C_Item.GetItemInfoInstant(r.item)
+		local class = R.ItemType(r.item)
 		if class then
 			if not kinds[class] then order2[#order2 + 1] = class end
 			kinds[class] = (kinds[class] or 0) + 1
@@ -628,9 +629,9 @@ local function gapsOf(e) return B.Gaps(e, titleOf(e)) end
 -- or complete but for another giver); "offered" (this character's own list of e offered it);
 -- "theirs" (another of the player's characters' list did); "takes" (e takes it, nothing else known)
 local function questState(e, q)
-	if C_QuestLog.IsQuestFlaggedCompleted(q) then return "done" end
-	if C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(q) then return B.Takes(e, q) and "ready" or "log" end
-	if C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(q) then return "log" end
+	if R.QuestDone(q) then return "done" end
+	if R.QuestReady(q) then return B.Takes(e, q) and "ready" or "log" end
+	if R.OnQuest(q) then return "log" end
 	if B.OfferedTo(e, q, me()) then return "offered" end
 	for _, state in pairs(e.offers[q] or {}) do
 		if state == "offer" then return "theirs" end
@@ -908,13 +909,13 @@ function FX.fields(e)
 	local key = keyOf(e)
 	local f = { name = {}, title = {}, service = {}, ware = {}, lesson = {}, drop = {}, gave = {}, quest = {}, zone = {} }
 	local function item(id, into)
-		local name = C_Item.GetItemNameByID(id)
+		local name = R.ItemName(id)
 		if name then into[#into + 1] = name return end
 		FX.waitItem[id] = FX.waitItem[id] or {}
 		FX.waitItem[id][key] = e
 		if not askedItems[id] then
 			askedItems[id] = true
-			C_Item.RequestLoadItemDataByID(id)
+			R.LoadItem(id)
 		end
 	end
 	if e.npc then
@@ -932,7 +933,7 @@ function FX.fields(e)
 	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
 		if w.item then item(w.item, f.lesson)
 		elseif w.spell then
-			local name = C_Spell.GetSpellName(w.spell)
+			local name = R.SpellName(w.spell)
 			if name then f.lesson[#f.lesson + 1] = name end
 		end
 	end
@@ -942,14 +943,14 @@ function FX.fields(e)
 	for _, d in ipairs(s and s.drops or {}) do item(d.id, f.drop) end
 	for id in pairs(e.gave or {}) do item(id, f.gave) end
 	for _, q in ipairs(questsOf(e)) do
-		local title = C_QuestLog.GetTitleForQuestID(q)
+		local title = R.QuestTitle(q)
 		if title then f.quest[#f.quest + 1] = title
 		else
 			FX.waitQuest[q] = FX.waitQuest[q] or {}
 			FX.waitQuest[q][key] = e
 			if not askedQuests[q] then
 				askedQuests[q] = true
-				if C_QuestLog.RequestLoadQuestByID then C_QuestLog.RequestLoadQuestByID(q) end
+				R.LoadQuest(q)
 			end
 		end
 	end
@@ -1062,7 +1063,7 @@ function FX.why(e, hit)
 		local mob = D and D.Mob and D.Mob(e.npc)
 		local s = mob and mob.sections and mob.sections[1]
 		for _, d in ipairs(s and s.drops or {}) do
-			if C_Item.GetItemNameByID(d.id) == hit.why then return ("%s, %d of %d kills"):format(words, d.n, s.times) end
+			if R.ItemName(d.id) == hit.why then return ("%s, %d of %d kills"):format(words, d.n, s.times) end
 		end
 	end
 	return words
@@ -1420,8 +1421,7 @@ local function drawArrow()
 	end
 	arrow:ClearAllPoints()
 	arrow:SetPoint("CENTER", canvas, "TOPLEFT", ppx / on.m.w * on.CW, -ppy / on.m.h * on.CH)
-	local facing = GetPlayerFacing()
-	arrow:SetRotation(facing and not hidden(facing) and facing or 0)
+	arrow:SetRotation(R.Facing() or 0)
 	arrow:Show()
 end
 
@@ -1827,11 +1827,10 @@ local function price(w)
 	local parts = {}
 	if (w.price or 0) > 0 then parts[1] = money(w.price) end
 	for _, c in ipairs(costsOf(w.currencies)) do
-		local info = C_CurrencyInfo.GetCurrencyInfo and C_CurrencyInfo.GetCurrencyInfo(c[1])
-		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], info and info.iconFileID or NO_ICON)
+		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.CurrencyIcon(c[1]) or NO_ICON)
 	end
 	for _, c in ipairs(costsOf(w.items)) do
-		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], C_Item.GetItemIconByID(c[1]) or NO_ICON)
+		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.ItemIcon(c[1]) or NO_ICON)
 	end
 	return table.concat(parts, " ")
 end
@@ -1851,7 +1850,7 @@ local function docOf(r)
 			-- stock is what was left at the read: said with its day
 			local count = join({ w.stack and w.stack > 1 and ("x%d"):format(w.stack) or nil,
 				(w.stock and w.stock >= 0) and ("%d left %s"):format(w.stock, day(e.vendor.time)) or nil }, ", ")
-			out[#out + 1] = { texture = C_Item.GetItemIconByID(w.item) or NO_ICON, quality = C_Item.GetItemQualityByID(w.item),
+			out[#out + 1] = { texture = R.ItemIcon(w.item) or NO_ICON, quality = R.ItemQuality(w.item),
 				name = itemName(w.item) or "An item the game has not sent yet", count = count, worth = price(w), link = { item = w.item } }
 		end
 		if #out == 0 then
@@ -1870,10 +1869,10 @@ local function docOf(r)
 			local cost = (w.cost or 0) > 0 and (e.trainer.type == TRAINER.pet and plural(w.cost, "training point", "training points") or money(w.cost)) or ""
 			if w.item then
 				-- a lesson that is an item (schema 17: the service's tooltip an item's)
-				out[#out + 1] = { texture = C_Item.GetItemIconByID(w.item) or NO_ICON, quality = C_Item.GetItemQualityByID(w.item),
+				out[#out + 1] = { texture = R.ItemIcon(w.item) or NO_ICON, quality = R.ItemQuality(w.item),
 					name = itemName(w.item) or "An item the game has not sent yet", count = need, worth = cost, link = { item = w.item } }
 			else
-				out[#out + 1] = { texture = C_Spell.GetSpellTexture(w.spell) or NO_ICON, name = C_Spell.GetSpellName(w.spell) or "A spell the game has not sent yet",
+				out[#out + 1] = { texture = R.SpellIcon(w.spell) or NO_ICON, name = R.SpellName(w.spell) or "A spell the game has not sent yet",
 					count = need, worth = cost, link = { spell = w.spell } }
 			end
 		end
@@ -1932,7 +1931,7 @@ local function docOf(r)
 			out = {}
 			if s.coin and s.coin > 0 then out[1] = { texture = COIN_ICON, name = "Coin", count = "", worth = money(s.coin) } end
 			for _, d in ipairs(s.drops or {}) do
-				out[#out + 1] = { texture = C_Item.GetItemIconByID(d.id) or NO_ICON, quality = C_Item.GetItemQualityByID(d.id),
+				out[#out + 1] = { texture = R.ItemIcon(d.id) or NO_ICON, quality = R.ItemQuality(d.id),
 					name = itemName(d.id) or "An item the game has not sent yet",
 					count = ("%s, %d of %d"):format(pct(d.n / math.max(1, s.times)), d.n, s.times), worth = "", link = { item = d.id } }
 			end
@@ -1944,7 +1943,7 @@ local function docOf(r)
 		for item in pairs(e.gave) do gave[#gave + 1] = item end
 		table.sort(gave, function(a, b) return e.gave[a] > e.gave[b] or (e.gave[a] == e.gave[b] and a < b) end)
 		for _, item in ipairs(gave) do
-			out[#out + 1] = { texture = C_Item.GetItemIconByID(item) or NO_ICON, quality = C_Item.GetItemQualityByID(item),
+			out[#out + 1] = { texture = R.ItemIcon(item) or NO_ICON, quality = R.ItemQuality(item),
 				name = itemName(item) or "An item the game has not sent yet", count = ("%d in all"):format(e.gave[item]), worth = "",
 				link = { item = item } }
 		end
@@ -2473,7 +2472,7 @@ local function build(p)
 	marks:SetAllPoints()
 	marks:SetFrameLevel(artFrame:GetFrameLevel() + 1)
 	arrow = marks:CreateTexture(nil, "OVERLAY")
-	if C_Texture.GetAtlasInfo("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
+	if R.Atlas("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
 	arrow:SetSize(ARROW, ARROW)
 	local rim = CreateFrame("Frame", nil, mini)
 	rim:SetAllPoints()

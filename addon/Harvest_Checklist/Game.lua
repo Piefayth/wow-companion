@@ -1,0 +1,220 @@
+-- The game as this addon reads it: every value from the game's API passes here, and only here
+-- (tools/luarules.py's game-read rule holds every other file of the addon to it). What the game
+-- hides is unknown (nil), never compared, joined or indexed: in a battleground, an instance or a
+-- fight it answers with secret values (issecretvalue), and comparing one throws ("attempt to
+-- compare a secret value", a creature's tooltip text in a battleground, 2026-12-04). An answer
+-- missing a part (a tooltip with no second line, a map with no info) is unknown in that part
+-- alone (the nil tooltip line a hasty fix indexed, the same day). A call the game refuses
+-- (an error) is unknown too. As Harvest's H.Read, one boundary for the whole addon.
+HarvestChecklist = HarvestChecklist or {}
+local R = {}
+HarvestChecklist.Game = R
+
+local secret = issecretvalue or function() return false end
+
+-- v itself when the game shows it, else nil
+local function known(v)
+	if v == nil or secret(v) then return nil end
+	return v
+end
+local function num(v)
+	v = known(v)
+	return type(v) == "number" and v or nil
+end
+local function str(v)
+	v = known(v)
+	if type(v) ~= "string" or v == "" then return nil end
+	return v
+end
+local function bool(v)
+	v = known(v)
+	if v == nil then return nil end
+	return v and true or false
+end
+-- fn's answers, each as the game gave it (or nothing when fn is absent or refused); no table
+-- made, as the walking maps' read asks some calls tens of thousands of times
+local function answers(ok, ...)
+	if ok then return ... end
+end
+local function ask(fn, ...)
+	if type(fn) ~= "function" then return end
+	return answers(pcall(fn, ...))
+end
+-- a table the game gave, read field by field: t when it is a plain table, else nil
+local function tab(t)
+	t = known(t)
+	return type(t) == "table" and t or nil
+end
+
+-- a text another addon handed over that may be the game's (a provider reading a tooltip): itself
+-- when a plain, shown, non-empty string, else nil
+R.Text = str
+
+-- Maps --------------------------------------------------------------------------------------
+
+-- a map's info: { mapID, name, mapType, parentMapID }, each nil when hidden; nil with no ID
+local function mapInfo(info)
+	info = tab(info)
+	local id = info and num(info.mapID)
+	if not id then return nil end
+	return { mapID = id, name = str(info.name), mapType = num(info.mapType), parentMapID = num(info.parentMapID) }
+end
+function R.MapInfo(map) return mapInfo((ask(C_Map.GetMapInfo, map))) end
+-- the map the game puts at x, y (0-1) of map
+function R.MapAt(map, x, y) return mapInfo((ask(C_Map.GetMapInfoAtPosition, map, x, y))) end
+-- the same map's ID alone, no table made (the walking maps' read asks it of every cell)
+function R.MapIDAt(map, x, y)
+	local info = tab((ask(C_Map.GetMapInfoAtPosition, map, x, y)))
+	return info and num(info.mapID)
+end
+-- the maps inside map
+function R.MapChildren(map)
+	local out = {}
+	for _, c in ipairs(tab((ask(C_Map.GetMapChildrenInfo, map))) or {}) do out[#out + 1] = mapInfo(c) end
+	return out
+end
+-- map's size in yards: w, h (nil, nil for none)
+function R.MapSize(map)
+	local w, h = ask(C_Map.GetMapWorldSize, map)
+	return num(w), num(h)
+end
+-- where map lies on onMap: x0, x1, y0, y1 (0-1), or nil
+function R.MapRect(map, onMap)
+	local x0, x1, y0, y1 = ask(C_Map.GetMapRectOnMap, map, onMap)
+	x0, x1, y0, y1 = num(x0), num(x1), num(y0), num(y1)
+	if not (x0 and x1 and y0 and y1) then return nil end
+	return x0, x1, y0, y1
+end
+-- map's top left in the world: the instance map it lies on, and x (north), y (west); or nil
+function R.MapOrigin(map)
+	local inst, pos = ask(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(0, 0))
+	pos = tab(pos)
+	local x, y = pos and num(pos.x), pos and num(pos.y)
+	inst = num(inst)
+	if not (inst and x and y) then return nil end
+	return inst, x, y
+end
+-- the map the game puts the player on
+function R.PlayerMap() return num((ask(C_Map.GetBestMapForUnit, "player"))) end
+-- the player's place on map: x, y (0-1), or nil
+function R.PlayerPlace(map)
+	local pos = tab((ask(C_Map.GetPlayerMapPosition, map, "player")))
+	local x, y = pos and num(pos.x), pos and num(pos.y)
+	if not (x and y) then return nil end
+	return x, y
+end
+-- the way the player faces, radians; nil when hidden
+function R.Facing() return num((ask(GetPlayerFacing))) end
+
+-- a map's art layers: { { layerWidth, layerHeight, tileWidth, tileHeight, minScale, maxScale } },
+-- nil for a map with none (or one the game hides a size of)
+function R.ArtLayers(map)
+	local layers = tab((ask(C_Map.GetMapArtLayers, map)))
+	if not (layers and layers[1]) then return nil end
+	local out = {}
+	for i, l in ipairs(layers) do
+		l = tab(l)
+		local w, h, tw, th = l and num(l.layerWidth), l and num(l.layerHeight), l and num(l.tileWidth), l and num(l.tileHeight)
+		if not (w and h and tw and th and tw > 0 and th > 0) then return nil end
+		out[i] = { layerWidth = w, layerHeight = h, tileWidth = tw, tileHeight = th,
+			minScale = num(l.minScale) or 1, maxScale = num(l.maxScale) or 1 }
+	end
+	return out
+end
+-- a layer's tiles, row by row: file IDs (a hidden one nil, its tile left bare)
+function R.ArtTiles(map, layer)
+	local out = {}
+	local files = tab((ask(C_Map.GetMapArtLayerTextures, map, layer))) or {}
+	for i = 1, #files do out[i] = known(files[i]) end
+	return out
+end
+-- the explored overlays of map: { textureWidth, textureHeight, offsetX, offsetY, onTop, files }
+-- (those shown only by the mouse left out)
+function R.Explored(map)
+	local out = {}
+	for _, o in ipairs(tab((ask(C_MapExplorationInfo.GetExploredMapTextures, map))) or {}) do
+		o = tab(o)
+		local w, h, x, y = o and num(o.textureWidth), o and num(o.textureHeight), o and num(o.offsetX), o and num(o.offsetY)
+		if w and h and x and y and not bool(o.isShownByMouseOver) then
+			local files = {}
+			for i, f in ipairs(tab(o.fileDataIDs) or {}) do files[i] = known(f) end
+			out[#out + 1] = { textureWidth = w, textureHeight = h, offsetX = x, offsetY = y, onTop = bool(o.isDrawOnTopLayer), files = files }
+		end
+	end
+	return out
+end
+-- Blizzard's highlight art of the zone at x, y of map: file, atlas, px, py, tx, ty, cx, cy
+-- (nil when none or any part hidden)
+function R.Highlight(map, x, y)
+	local file, atlas, px, py, tx, ty, cx, cy = ask(C_Map.GetMapHighlightInfoAtPosition, map, x, y)
+	file, atlas = known(file), str(atlas)
+	px, py, tx, ty, cx, cy = num(px), num(py), num(tx), num(ty), num(cx), num(cy)
+	if not (px and py and tx and ty and cx and cy) then return nil end
+	return file, atlas, px, py, tx, ty, cx, cy
+end
+-- an atlas's size: width, height, or nil when the game has no such atlas
+function R.Atlas(name)
+	local info = tab((ask(C_Texture.GetAtlasInfo, name)))
+	local w, h = info and num(info.width), info and num(info.height)
+	if not (w and h) then return nil end
+	return w, h
+end
+
+-- Items, spells, currencies, quests -------------------------------------------------------------
+
+function R.ItemName(id) return str((ask(C_Item.GetItemNameByID, id))) end
+function R.ItemQuality(id) return num((ask(C_Item.GetItemQualityByID, id))) end
+function R.ItemIcon(id) return known((ask(C_Item.GetItemIconByID, id))) end
+-- the item's type, as GetItemInfoInstant's second answer ("Consumable", "Trade Goods"...)
+function R.ItemType(id) return str((select(2, ask(C_Item.GetItemInfoInstant, id)))) end
+-- the game asked for the item's data (ITEM_DATA_LOAD_RESULT tells when it comes)
+function R.LoadItem(id) ask(C_Item.RequestLoadItemDataByID, id) end
+function R.SpellName(id) return str((ask(C_Spell.GetSpellName, id))) end
+function R.SpellIcon(id) return known((ask(C_Spell.GetSpellTexture, id))) end
+-- a currency's icon file
+function R.CurrencyIcon(id)
+	local info = tab((ask(C_CurrencyInfo.GetCurrencyInfo, id)))
+	return info and known(info.iconFileID)
+end
+-- copper as the game's coin text ("1|TInterface...|t 2..."); nil when refused
+function R.Coins(copper) return str((ask(C_CurrencyInfo.GetCoinTextureString, copper))) end
+function R.QuestTitle(q) return str((ask(C_QuestLog.GetTitleForQuestID, q))) end
+-- the game asked for the quest's data (QUEST_DATA_LOAD_RESULT tells when it comes)
+function R.LoadQuest(q) ask(C_QuestLog.RequestLoadQuestByID, q) end
+-- this character's state of quest q: true, false, or nil when hidden
+function R.QuestDone(q) return bool((ask(C_QuestLog.IsQuestFlaggedCompleted, q))) end
+function R.QuestReady(q) return bool((ask(C_QuestLog.ReadyForTurnIn, q))) end
+function R.OnQuest(q) return bool((ask(C_QuestLog.IsOnQuest, q))) end
+
+-- The player and the game's settings -----------------------------------------------------------
+
+-- the player's class token ("WARRIOR") and faction ("Horde", "Alliance"), nil when hidden
+function R.PlayerClass() return str((select(2, ask(UnitClass, "player")))) end
+function R.PlayerFaction() return str((ask(UnitFactionGroup, "player"))) end
+function R.CVar(name) return known((ask(C_CVar.GetCVar, name))) end
+
+-- a creature's tooltip from the game's cache, its lines in order: { text, type } (text a plain
+-- string or nil when hidden or empty, type the line's kind or nil); {} when the game has none
+function R.CreatureTooltip(id)
+	local out = {}
+	local data = tab((ask(C_TooltipInfo.GetHyperlink, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))))
+	for i, line in ipairs(data and tab(data.lines) or {}) do
+		line = tab(line)
+		out[i] = { text = line and str(line.leftText), type = line and num(line.type) }
+	end
+	return out
+end
+
+-- The pad's sticks: the left (walking) stick's x, y and the right (camera) stick's, 0 when centred
+function R.Sticks()
+	local state = tab((ask(C_GamePad.GetDeviceMappedState, (ask(C_GamePad.GetActiveDeviceID)))))
+	local lx, ly, rx, ry = 0, 0, 0, 0
+	for i, stick in ipairs(state and tab(state.sticks) or {}) do
+		stick = tab(stick)
+		local name = str((ask(C_GamePad.StickIndexToConfigName, i - 1)))
+		local x, y = stick and num(stick.x) or 0, stick and num(stick.y) or 0
+		if name == "Movement" then lx, ly = x, y
+		elseif name == "Camera" then rx, ry = x, y end
+	end
+	return lx, ly, rx, ry
+end

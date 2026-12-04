@@ -50,7 +50,7 @@ HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Sources = S
 
 local BUDGET = 4 -- milliseconds a frame
-local hidden = issecretvalue or function() return false end
+local R = HarvestChecklist.Game -- every read of the game's (Game.lua)
 
 local state = "absent"
 local npcs, objects = {}, {}
@@ -208,8 +208,8 @@ function S.Spawns(id, map, w, h)
 	for _, s in ipairs(spawns[id]) do
 		if s.map == map and s.x and s.y then
 			if s.f and not top then
-				local _, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
-				if pos and not hidden(pos.x) and not hidden(pos.y) then top, left = pos.x, pos.y end
+				local inst, x, y = R.MapOrigin(map)
+				if inst then top, left = x, y end
 			end
 			local ex, sy = yards(map, s.x, s.y, s.f or nil, w, h, top, left)
 			if ex and ex >= 0 and sy >= 0 and ex <= w and sy <= h then out[#out + 1] = { x = ex, y = sy } end

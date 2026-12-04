@@ -10,6 +10,7 @@
 -- keeps no table of its own.
 local C = HarvestChecklist
 local G = C.Grid
+local R = C.Game -- every read of the game's (Game.lua)
 
 local whole = {}    -- uiMapID -> { [cell] = time }: walked, first seen with every creature's plate showing (G.Visit)
 local visited = {}  -- uiMapID -> { [cell] = missing }: visited and never walked, with ground
@@ -59,15 +60,13 @@ end
 -- A map's grid (Grid.lua's G.Map), from its size in yards as the game gives it (the
 -- hybrid minimap's C_Map.GetMapWorldSize); false for a map with no size (an instance)
 -- and for a continent or the world, whose ground is their zones'.
-local hidden = issecretvalue or function() return false end
 local maps = {}
 function C.Map(map)
 	if maps[map] ~= nil then return maps[map] end
-	local w, h = C_Map.GetMapWorldSize(map)
-	local info = C_Map.GetMapInfo(map)
+	local w, h = R.MapSize(map)
+	local info = R.MapInfo(map)
 	local m = false
-	if w and h and not hidden(w) and not hidden(h) and w > 0 and h > 0
-		and info and info.mapType and info.mapType >= Enum.UIMapType.Zone then
+	if w and h and w > 0 and h > 0 and info and info.mapType and info.mapType >= Enum.UIMapType.Zone then
 		m = G.Map(w, h)
 	end
 	maps[map] = m
@@ -145,7 +144,7 @@ local function settings(get)
 	for _, name in ipairs(PLATES) do out[name] = get(name) end
 	return out
 end
-local plates = G.Plates(settings(C_CVar.GetCVar))
+local plates = G.Plates(settings(R.CVar))
 -- whether a record of this kind says the player is now inside an instance (nil: it says nothing)
 local function within(rec)
 	if rec.kind == "session" then return rec.instance ~= nil and rec.instance ~= "none" end
@@ -266,10 +265,10 @@ local function seedsOn(inst)
 	local out = {}
 	for map, cells in pairs(points) do
 		local m = C.Map(map)
-		local i, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
-		if m and i == inst and pos and not hidden(i) and not hidden(pos.x) and not hidden(pos.y) then
+		local i, top, left = R.MapOrigin(map)
+		if m and i == inst then
 			for _, p in pairs(cells) do
-				out[#out + 1] = { x = pos.x - p.y * m.h / 1000, y = pos.y - p.x * m.w / 1000 }
+				out[#out + 1] = { x = top - p.y * m.h / 1000, y = left - p.x * m.w / 1000 }
 			end
 		end
 	end
@@ -341,18 +340,17 @@ end
 function C.Walk(map)
 	if reads[map] == "reading" or reads[map] == "read" or not C.Map(map) or not C.Sources.HasGround() then return end
 	-- the map's top left in the world (x north, y west) and the instance map it lies on
-	local inst, pos = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
-	if not (inst and pos) or hidden(inst) or hidden(pos.x) or hidden(pos.y) then return end
+	local inst, top, left = R.MapOrigin(map)
+	if not inst then return end
 	local m = C.Map(map)
 	-- the map the game puts a point on (H.Place's GetBestMapForUnit reads the same assignments):
 	-- nil when it is this one
 	local function own(east, south)
-		local at = C_Map.GetMapInfoAtPosition(map, math.min(1, math.max(0, east / m.w)), math.min(1, math.max(0, south / m.h)))
-		local id = at and at.mapID
+		local id = R.MapIDAt(map, math.min(1, math.max(0, east / m.w)), math.min(1, math.max(0, south / m.h)))
 		if id == map then return nil end
 		return id or false
 	end
-	local job = { map = map, m = m, inst = inst, top = pos.x, left = pos.y, tiles = {}, unknown = {}, own = own,
+	local job = { map = map, m = m, inst = inst, top = top, left = left, tiles = {}, unknown = {}, own = own,
 		found = { ground = {}, water = {}, missed = {}, levels = {} } }
 	G.Tiles(job.m, job.top, job.left, function(x, y, cells)
 		job.tiles[#job.tiles + 1] = { x = x, y = y, cells = cells }
@@ -389,10 +387,10 @@ function C.Visited(map) return visited[map] or {} end
 -- Where the player stands: uiMapID, and x, y in yards from the map's top left, on a
 -- gridded map; the map alone elsewhere or when the game gives no place.
 function C.Here()
-	local map = C_Map.GetBestMapForUnit("player")
-	if not map or hidden(map) or not C.Map(map) then return map end
-	local pos = C_Map.GetPlayerMapPosition(map, "player")
-	if not pos or hidden(pos.x) or hidden(pos.y) then return map end
+	local map = R.PlayerMap()
+	if not map or not C.Map(map) then return map end
+	local x, y = R.PlayerPlace(map)
+	if not x then return map end
 	local m = C.Map(map)
-	return map, pos.x * m.w, pos.y * m.h
+	return map, x * m.w, y * m.h
 end

@@ -30,6 +30,7 @@ is the one with the most sessions in the journal unless named. Map sizes are the
 """
 import collections
 import glob
+import multiprocessing
 import os
 import re
 import sys
@@ -684,12 +685,21 @@ def chunks():
     return [open(p, encoding="utf-8").read() for p in files]
 
 
-def run(texts, character, map_, x, y, preread):
+# what the replay's last pass hides (tcw.SECRETS): the game's answers a battleground or an instance
+# keeps secret that leave the map a map (names, titles, quest states, a creature's tooltip, the
+# player's class and side), with a creature's tooltip missing its second line besides
+HIDDEN = [n for n in tcw.HIDEABLE if not n.startswith(("C_Map.", "C_MapExplorationInfo.", "C_CVar.", "C_Texture.", "C_GamePad.", "GetPlayerFacing"))]
+
+
+def run(texts, character, map_, x, y, preread, hide=()):
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = map_, -9, -1, -77, 1400.0, 933.0
     g.SEED = 1
     lua.execute(tcw.GAME)
+    g.HIDE = lua.table_from({n: True for n in hide})
+    g.TIPS = "one" if hide else "whole"
+    lua.execute(tcw.SECRETS)
     g.CLOCK = time.perf_counter
     g.PX, g.PY = x, y
     lua.execute(SETUP)
@@ -707,9 +717,13 @@ def run(texts, character, map_, x, y, preread):
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(open(os.path.join(tcw.ADDON, name), encoding="utf-8").read())
     g.PREREAD = preread
-    g.TAG = "%d, journal %s" % (map_, "read first" if preread else "unread at the open")
+    g.TAG = "%d, journal %s%s" % (map_, "read first" if preread else "unread at the open", ", the game's names hidden" if hide else "")
     out, bad = lua.execute(DRIVE)
-    return list(out.values()), list(bad.values())
+    bad = list(bad.values())
+    leaks = sorted(set(lua.eval("LEAKS").values()))
+    if leaks:
+        bad.append("%s: a secret value of the game's handed to a frame (%s)" % (g.TAG, ", ".join(leaks)))
+    return list(out.values()), bad
 
 
 def main():
@@ -729,16 +743,19 @@ def main():
         character = sessions.most_common(1)[0][0] if sessions else "?"
     print("%d chunks" % len(texts))
     failed = 0
-    for map_, x, y in spots:
-        for preread in (False, True):
-            t = time.perf_counter()
-            out, bad = run(texts, character, map_, x, y, preread)
-            for line in out:
-                print(line)
-            print("  (%.0f s)" % (time.perf_counter() - t))
-            for line in bad:
-                print("FAIL", line)
-            failed += len(bad)
+    # each pass its own Lua state, so they run side by side (one after another they were 36 s)
+    jobs = [(texts, character, map_, x, y, preread, hide) for map_, x, y in spots
+            for preread, hide in ((False, ()), (True, ()), (True, HIDDEN))]
+    t = time.perf_counter()
+    with multiprocessing.Pool(max(1, min(len(jobs), (os.cpu_count() or 2) - 1))) as pool:
+        results = pool.starmap(run, jobs)
+    for out, bad in results:
+        for line in out:
+            print(line)
+        for line in bad:
+            print("FAIL", line)
+        failed += len(bad)
+    print("  (%.0f s)" % (time.perf_counter() - t))
     return 1 if failed else 0
 
 

@@ -24,4 +24,8 @@ local function fine()
 	SlashCmdList.WCCONTROL = function() end              -- sanctioned: not reported
 end
 hooksecurefunc(C_AuctionHouse, "ConfirmCommoditiesPurchase", function() end) -- api-hook
+local name = C_Item.GetItemNameByID(25)                 -- game-read
+local hidden = issecretvalue                             -- game-read
+local _, class = UnitClass("player")                     -- game-read
+C_Timer.After(1, fine)                                   -- a timer reads nothing: not reported
 CloseAllBags() -- rules: ok (the control's accepted line: not reported)
