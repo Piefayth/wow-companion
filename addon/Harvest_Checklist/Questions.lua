@@ -45,9 +45,12 @@ local names, titles = {}, {}
 local missed = {} -- id -> the server's time a lookup last found no name: asked again after RETRY
 local RETRY = 5
 local LEVEL = type(TOOLTIP_UNIT_LEVEL) == "string" and TOOLTIP_UNIT_LEVEL:match("^(.-)%%") or "Level"
+-- a tooltip's text the game hides (secret, in an instance or a battleground's restrictions) is
+-- not known yet: never compared, asked again after RETRY
+local secret = issecretvalue or function() return false end
 local function plainLine(line)
 	local text = line and line.leftText
-	if type(text) ~= "string" or text == "" then return nil end
+	if secret(text) or secret(line.type) or type(text) ~= "string" or text == "" then return nil end
 	if line.type and line.type ~= 0 then return nil end
 	if LEVEL ~= "" and text:sub(1, #LEVEL) == LEVEL then return nil end
 	return text
@@ -58,12 +61,16 @@ local function look(id)
 	local ok, data = pcall(C_TooltipInfo.GetHyperlink, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))
 	local lines = ok and data and data.lines
 	local name = lines and lines[1] and lines[1].leftText
+	if secret(name) then
+		missed[id] = GetServerTime()
+		return false
+	end
 	if type(name) == "string" and name ~= "" then
 		names[id], titles[id] = name, plainLine(lines[2]) or false
 		return true
 	end
 	if WC.Has("itemSource", "npcName") then name = WC.Use("itemSource").npcName(id) end
-	if type(name) == "string" and name ~= "" then
+	if not secret(name) and type(name) == "string" and name ~= "" then
 		names[id] = name
 		return true
 	end
