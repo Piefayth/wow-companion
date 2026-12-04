@@ -15,6 +15,7 @@ world is planted (planted()) so every kind of thing is there whatever the seed; 
 with a parent once the tab is built (WC.ChildFrame); no secret value of the game's reaches a frame;
 the maps' palette is held to floors (contrast()).
 """
+import itertools
 import multiprocessing
 import os
 import random
@@ -363,12 +364,35 @@ local function inBook(f)
 		up = rawget(up, "parent")
 	end
 end
--- the rows shown, in their order: the buttons standing for the page's stops
+-- the rows a list lays out, in their order: each stop's painted button, else (out of view, no frame:
+-- a list's frames are what its view holds) its row as laid out
 local function shown()
 	local out = {}
-	for _, b in ipairs(UI.rowPool) do if b.shown and b.stop then out[#out + 1] = b end end
-	table.sort(out, function(a, b) return a.stop < b.stop end)
+	for i = 1, #UI.stops do
+		local s = UI.slotOf[i]
+		out[i] = UI.painted[i] or { stop = i, item = UI.items[UI.stops[i]], line = s.line, col = s.col, lit = { shown = false }, unpainted = true }
+	end
 	return out
+end
+-- the painted rows held to the layout: every stop in view painted where its slot says, no frame
+-- for a stop out of the view's reach, and never more row frames than the view's height holds
+-- three times over (the view and a view either side; tiles a line of them a row's height)
+local function painted(where)
+	local h = UI.viewH()
+	for i = 1, #UI.stops do
+		local s, b = UI.slotOf[i], UI.painted[i]
+		local inView = s.top + s.h > UI.vscroll and s.top < UI.vscroll + h
+		if inView and not b then problem("%s: stop %d in view and not painted", where, i) end
+		if b then
+			if not b.shown then problem("%s: stop %d painted hidden", where, i) end
+			local y = rawget(b, "oy")
+			if y and math.abs(y + (s.top - UI.vscroll)) > 0.01 then problem("%s: stop %d painted at %s, its slot at %s", where, i, tostring(y), tostring(-(s.top - UI.vscroll))) end
+		end
+		if s.top > UI.vscroll + 2 * h + 1 and b then problem("%s: stop %d painted beyond the view's reach", where, i) end
+	end
+	local frames, perLine = 0, math.max(1, math.floor((UI.content:GetWidth() - 8) / 76))
+	for _, b in ipairs(UI.rowPool) do if b.shown then frames = frames + 1 end end
+	if frames > math.ceil(3 * h / 20 + 2) * perLine then problem("%s: %d row frames shown for a view %d high", where, frames, h) end
 end
 local function keys()
 	local t = {}
@@ -480,6 +504,7 @@ local depthSeen = 0
 local function check(where, press)
 	settle(where)
 	trail(where)
+	painted(where)
 	local p = nav:Top().place
 	-- headings and notes are never stops
 	for _, b in ipairs(shown()) do
@@ -537,8 +562,10 @@ local function check(where, press)
 		if item and item.act then
 			-- a row's one action (the search box's typing) is no place: Find's own test types
 		elseif MOUSE then
-			local b = shown()[i]
-			if not b then break end
+			-- (a row out of view is scrolled to, as the wheel would, and clicked)
+			if not UI.painted[i] then UI.setScroll(UI.slotOf[i].top) end
+			local b = UI.painted[i]
+			if not b then problem("%s: stop %d not painted once scrolled to", where, i) break end
 			b.scripts.OnClick(b, "LeftButton")
 		else
 			UI.choose(i)
@@ -1443,7 +1470,8 @@ if C_Item then C_Item.GetItemCount = function(id) return id == 101 and 12 or 0 e
 
 
 
-def world(seed, plant=False):
+def setup(seed, plant=False):
+    """A world's game, journal and the Compendium built hidden: the Lua state, the calls it hides."""
     rnd = random.Random(seed)
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
@@ -1489,6 +1517,11 @@ def world(seed, plant=False):
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(text)
     lua.execute(BUILD)
+    return lua, hidden
+
+
+def world(seed, plant=False):
+    lua, hidden = setup(seed, plant)
     problems = contrast(lua)
     book_problems, book_views = lua.execute(BOOK)
     problems.extend("compendium: " + p for p in book_problems.values())
@@ -1539,6 +1572,127 @@ def world(seed, plant=False):
     return uniq, problems, set(book_views.keys()), int(count)
 
 
+# What is still arriving, said once (the player, 2026-12-04: "why is there both 'reading the
+# marketplace' and 'finding where things stand'? also as soon as the former loads, the entire list
+# of results disappears"). In a fresh world the page's readers (the journal, the search's index, the
+# places, the market: C.BookReaders) are held back and let go one at a time, in every order, while
+# the page turns between Find, the Market's Most sold (more items than a view holds) and Nearby each
+# frame: never more than one status on the page (the bar, Home's bar or a list's "Still" line), a
+# list with nothing yet waiting shows it, nothing arriving shows none, and a place that once showed
+# rows never shows none again.
+LOADING = r"""
+local C = HarvestChecklist
+local UI, nav = C.BookUI, C.BookNav
+-- the market: more items than a view holds, each sold a day, so its read takes frames
+local ids = {}
+for i = 1, 240 do ids[i] = 5000 + i end
+WC.Market.Items = function() return ids end
+WC.Market.Evidence = function(h, id) return { perDay = id % 7 + 1 } end
+local function frames(n)
+	for _ = 1, n do
+		for _, f in ipairs(FRAMES) do
+			local u = f.scripts.OnUpdate
+			if u then u(f, 0.02) end
+		end
+		local due = TIMERS
+		TIMERS = {}
+		for _, fn in ipairs(due) do fn() end
+	end
+end
+local problems = {}
+local function problem(...) problems[#problems + 1] = string.format(...) end
+-- the readers held back: the journal by a fight (it reads out of one), the rest by their slices
+local held = { journal = true, search = true, places = true, market = true }
+local fight = InCombatLockdown
+InCombatLockdown = function() return held.journal end
+local NAMES = { ["Building the search"] = "search", ["Finding where things stand"] = "places", ["Reading the market"] = "market" }
+for _, r in ipairs(C.BookReaders) do
+	local name, work = NAMES[r.words], r.work
+	if name and work then r.work = function() if held[name] then return false end return work() end end
+end
+local MK = C.BookM.market
+local done = {
+	journal = function() return C.Ready() end,
+	-- (the search's index and the places are made from the journal: let go before it is read, each
+	-- waits on it, and finishes once it is)
+	search = function() return C.BookFind.built or not C.Ready() end,
+	places = function() return not C.BookReaders[3].pending(nav:Top()) end,
+	market = function() return MK.queue ~= nil and MK.qi > #MK.queue end,
+}
+-- the places turned through: Find, the Market's Most sold, Nearby
+local turn = {}
+for i, m in ipairs(C.BookModes) do
+	if (m.set == "find") or (m.set == "market" and m.filter == "sold") or (m.set == "nearby" and m.filter == "all") then turn[#turn + 1] = i end
+end
+local everRows, at = {}, 0
+local function look(where)
+	local model, words = UI.model, C.BookWait()
+	local said = 0
+	if UI.bar.shown then said = said + 1 end
+	if UI.homeBar.shown then said = said + 1 end
+	for _, it in ipairs(UI.items) do
+		if it.note and (it.note:find("^Still") or it.note:find("[Rr]eading") or it.note:find("[Ff]inding") or it.note:find("[Bb]uilding")) then said = said + 1 end
+	end
+	if said > 1 then
+		local notes = {}
+		for _, it in ipairs(UI.items) do if it.note then notes[#notes + 1] = it.note end end
+		problem("%s: %d statuses on the page at once (%s; bar %s, home %s, notes %s)", where, said, tostring(words),
+			tostring(UI.bar.shown), tostring(UI.homeBar.shown), table.concat(notes, " | "))
+	end
+	if model.waiting and words and not UI.bar.shown then problem("%s: a list with nothing yet, waiting on %s, shows no bar", where, words) end
+	if not words and said > 0 then problem("%s: a status shown with nothing arriving", where) end
+	local key = nav:Top().place.set .. ":" .. tostring(nav:Top().filter)
+	local stops = #UI.stops
+	if everRows[key] and stops == 0 then problem("%s: %s showed rows, now none", where, key) end
+	if stops > 0 then everRows[key] = true end
+	-- a list's frames are what its view holds, never one a row (the Market's 7,597 made 7,597)
+	local shownRows = 0
+	for _, b in ipairs(UI.rowPool) do if b.shown then shownRows = shownRows + 1 end end
+	local bound = math.ceil(3 * UI.viewH() / 20 + 2) * math.max(1, math.floor((UI.content:GetWidth() - 8) / 76))
+	if shownRows > bound then problem("%s: %d row frames for %d rows, a view %d high", where, shownRows, stops, UI.viewH()) end
+end
+WINDOW = CreateFrame("Frame")
+BOOKPAGE.shown = true
+BOOKPAGE.scripts.OnShow(BOOKPAGE)
+local function step(where)
+	at = at % #turn + 1
+	C.BookMode(turn[at])
+	frames(1)
+	look(where)
+end
+for k, name in ipairs(ORDER) do
+	held[name] = false
+	local n = 0
+	while not done[name]() and n < 4000 do
+		step(("%s let go (%d of %d)"):format(name, k, #ORDER))
+		n = n + 1
+	end
+	if not done[name]() then problem("%s let go: not done in 4000 frames", name) end
+end
+-- everything let go: each place settles with rows and no status
+for _, i in ipairs(turn) do
+	C.BookMode(i)
+	for _ = 1, 400 do
+		if not C.BookFinding() then break end
+		frames(1)
+	end
+	frames(1)
+	look("all let go")
+	if #UI.stops == 0 then problem("all let go: %s shows no rows", nav:Top().place.set) end
+	if C.BookWait() then problem("all let go: %s still says %s", nav:Top().place.set, C.BookWait()) end
+end
+InCombatLockdown = fight
+return problems
+"""
+
+
+def loading(order):
+    """One order of the readers let go (LOADING), in a planted world: its problems."""
+    lua, _ = setup(20261204, True)
+    lua.globals().ORDER = lua.table_from({i + 1: n for i, n in enumerate(order)})
+    out = lua.execute(LOADING)
+    return ["loading %s: %s" % (" > ".join(order), p) for p in out.values()]
+
 # The maps' palette (MapArt.LOOK) held to floors: the player could not read what the maps
 # expressed in Orgrimmar at the old values (2026-12-04: fog 0.45, areas 0.22, roaming patches 0.16,
 # their edge 0.8, the other things' areas 0.07, dim pins 0.55 at 10 px), so none may drift
@@ -1584,8 +1738,13 @@ def main():
     # of the area gone to, inside a nearer-listed one too (the area gone to wins the tie)
     jobs += [(601491366, False), (775365019, False), (661718012, False), (258380279, False),
              (1045363872, False), (788754710, False)]
+    # and the page's readers let go in every order (LOADING)
+    orders = list(itertools.permutations(["journal", "search", "places", "market"]))
     with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
+        waits = pool.map_async(loading, orders)
         results = pool.starmap(world, jobs)
+        for found in waits.get():
+            problems.extend(found)
     for i, (shown, world_problems, views, count) in enumerate(results):
         listed |= views
         texts += count

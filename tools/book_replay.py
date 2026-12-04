@@ -160,7 +160,7 @@ page.scripts.OnShow(page)
 say("%s: the first draw %.1f ms", TAG, (CLOCK() - t0) * 1000)
 -- what still arrives, said on the page: the journal, the search, the places (the bar's words, a
 -- list's last line, Home's bar)
-local WAITS = { "reading your journal", "building the search", "finding where things stand" }
+local WAITS = { "reading your journal", "building the search", "finding where things stand", "reading the market" }
 local function finding()
 	for _, f in ipairs(FRAMES) do
 		if f.shown and type(f.text) == "string" and inBook(f) then
@@ -182,7 +182,7 @@ while not C.Ready() and reading < 20000 do
 	frames(1, 1 / 60)
 	reading = reading + 1
 	local words, d = C.BookWait()
-	if words == "Reading your journal" then
+	if words and words:find("^Reading your journal") then
 		if d < lastDone then backwards = backwards + 1 end
 		lastDone = d
 	end
@@ -662,6 +662,58 @@ do
 end
 say("  the tab's work in all %d frames (the harness's: every zone pushed, every frame a tick): %d over 8 ms, the longest %.1f ms",
 	ticks, slow, longest)
+-- the house's real reads (the player, 2026-12-04: "why is there both 'reading the marketplace' and
+-- 'finding where things stand'? also as soon as the former loads, the entire list of results
+-- disappears"): the Market's lists other than Yours read every item's facts a few milliseconds a
+-- frame, saying so once, then list them with frames for what the view holds
+if MARKET then
+	local MK = M.market
+	-- what of the wait the page shows: each status text on it (the bar's, Home's, a list's last line)
+	local function statuses()
+		local n = 0
+		for _, f in ipairs(FRAMES) do
+			if f.shown and type(f.text) == "string" and inBook(f) then
+				local low = f.text:lower()
+				for _, w in ipairs(WAITS) do
+					if low:find(w, 1, true) then n = n + 1 break end
+				end
+			end
+		end
+		return n
+	end
+	for i, m in ipairs(C.BookModes) do
+		if m.set == "market" and m.filter ~= "all" then
+			local readFrames, worst, two = 0, 0, 0
+			-- the house read anew (the walk above read it already)
+			MK.at = nil
+			C.BookMode(i)
+			while MK.queue and MK.qi <= #MK.queue and readFrames < 20000 do
+				local t = CLOCK()
+				frames(1, 1 / 60)
+				worst = math.max(worst, (CLOCK() - t) * 1000)
+				readFrames = readFrames + 1
+				if statuses() > 1 then two = two + 1 end
+			end
+			-- the frame the list is made in, once
+			local made = CLOCK()
+			frames(1, 1 / 60)
+			made = (CLOCK() - made) * 1000
+			frames(1, 1 / 60)
+			local rows = 0
+			for _, b in ipairs(UI.rowPool) do if b.shown then rows = rows + 1 end end
+			local t = CLOCK()
+			C.BookRedraw()
+			local draw = (CLOCK() - t) * 1000
+			say("  the market (%s): %d items read in %d frames (%.1f s at 60 a second), the longest of them %.1f ms; the list made in a frame of %.1f ms, %d rows, %d row frames; drawn again %.1f ms",
+				m.filter, MK.queue and #MK.queue or 0, readFrames, readFrames / 60, worst, made, #UI.stops, rows, draw)
+			if two > 0 then wrong("%s: the market's read showed two statuses at once in %d frames", TAG, two) end
+			if #UI.stops == 0 and readFrames > 0 then wrong("%s: the market's %s list holds no rows once read", TAG, m.filter) end
+			local bound = math.ceil(3 * UI.viewH() / 20 + 2)
+			if rows > bound then wrong("%s: the market's %s list shows %d row frames, a view holds %d", TAG, m.filter, rows, bound) end
+			if draw > 8 then wrong("%s: the market's %s list drawn again in %.1f ms", TAG, m.filter, draw) end
+		end
+	end
+end
 return out, bad
 """
 
@@ -678,7 +730,36 @@ def chunks():
 HIDDEN = [n for n in tcw.HIDEABLE if not n.startswith(("C_Map.", "C_MapExplorationInfo.", "C_CVar.", "C_Texture.", "C_GamePad.", "GetPlayerFacing"))]
 
 
-def run(texts, character, map_, x, y, preread, hide=()):
+# what Market.lua needs of Core and the game to read its history (none of its trading)
+MARKET_STUBS = r"""
+WC.Saved, WC.Say, WC.Send = function() end, function() end, function() end
+WC.House = WC.House or { Cut = function() return 0.05 end }
+hooksecurefunc = hooksecurefunc or function() end
+C_AuctionHouse = C_AuctionHouse or {}
+UnitFactionGroup = function() return FACTION end
+time = time or os.time
+"""
+
+
+def market_files():
+    """The house's reads on this PC: Market's newest saved file, Blizzard's snapshots beside the
+    addon (Sales.lua), the faction played last; None without them."""
+    try:
+        import game
+    except ImportError:
+        return None
+    folder = game.addons()
+    if not folder:
+        return None
+    saved = sorted(glob.glob(os.path.join(game.client(), "WTF", "Account", "*", "SavedVariables", "WowCompanion_Market.lua")),
+                   key=os.path.getmtime)
+    if not saved:
+        return None
+    sales = os.path.join(folder, "WowCompanion_Market", "Sales.lua")
+    return saved[-1], sales if os.path.exists(sales) else None, game.faction() or "Horde"
+
+
+def run(texts, character, map_, x, y, preread, hide=(), market=None):
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = map_, -9, -1, -77, 1400.0, 933.0
@@ -703,6 +784,17 @@ def run(texts, character, map_, x, y, preread, hide=()):
         if name == "Grid.lua":
             lua.execute("HarvestChecklist = HarvestChecklist or {}")
         lua.execute(open(os.path.join(tcw.ADDON, name), encoding="utf-8").read())
+    if market:
+        # the house's real reads: Market's saved scans and Blizzard's snapshots, read by Market.lua
+        saved, sales, faction = market
+        lua.execute(open(saved, encoding="utf-8", errors="replace").read())
+        if sales:
+            lua.execute(open(sales, encoding="utf-8", errors="replace").read())
+        g.FACTION = faction
+        lua.execute(MARKET_STUBS)
+        for name in ("Market.lua", "Stats.lua"):
+            lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", name), encoding="utf-8").read())
+        g.MARKET = True
     g.PREREAD = preread
     g.TAG = "%d, journal %s%s" % (map_, "read first" if preread else "unread at the open", ", the game's names hidden" if hide else "")
     out, bad = lua.execute(DRIVE)
@@ -731,7 +823,9 @@ def main():
     print("%d chunks" % len(texts))
     failed = 0
     # each pass its own Lua state, so they run side by side (one after another they were 36 s)
-    jobs = [(texts, character, map_, x, y, preread, hide) for map_, x, y in spots
+    market = market_files()
+    jobs = [(texts, character, map_, x, y, preread, hide, market if (preread and not hide and k == 0) else None)
+            for k, (map_, x, y) in enumerate(spots)
             for preread, hide in ((False, ()), (True, ()), (True, HIDDEN))]
     t = time.perf_counter()
     with multiprocessing.Pool(max(1, min(len(jobs), (os.cpu_count() or 2) - 1))) as pool:

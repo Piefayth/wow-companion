@@ -370,29 +370,72 @@ C.OnRecord(function(rec, time, character)
 	if REACHED[rec.kind] and C.BookGuide and C.BookGuide.cur and C.BookGuide.cur.key == key then C.BookGuide.step() end
 end)
 
--- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"): what is
--- still arriving, said with a bar of how far it is, never a sentence alone, and never blocking: the
--- journal (its bytes read of the whole, Checklist's reader), the search's index (entries indexed of
--- those queued), the places of the list shown (found of asked: L.W.awaited). C.LoadLog.waits keeps
--- the last 20 waits (what, when, how long), for a look through the strip.
-local L = { W = { awaited = {} } }
+-- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"; then "why
+-- is there both 'reading the marketplace' and 'finding where things stand'?"): one owner of what is
+-- still arriving. Every background reader the page can wait on is registered here once (L.reader:
+-- its words, whether the place shown waits on it, how far it is), and the page says ONE status from
+-- them: the words of every reader it waits on, in this order, over one bar of how far they are
+-- together (each reader's share, averaged; never going back within a wait). Never blocking: a list
+-- shows what has arrived, the status its last line; a list with nothing yet, the bar alone. The
+-- readers: the journal (its bytes read of the whole, Checklist's reader), the search's index
+-- (entries indexed of those queued, while the search is shown), the places (found of those the
+-- list shown asked for: L.W.awaited), the market (MK's, below). C.LoadLog.waits keeps the last 20
+-- waits (what, when, how long), for a look through the strip.
+local L = { W = { awaited = {} }, R = {} }
+function L.reader(r) L.R[#L.R + 1] = r end
+L.reader({ words = "Reading your journal", pending = function() return not C.Ready() end,
+	progress = function() return C.ReadProgress() end })
+L.reader({ words = "Building the search", pending = function(ent) return C.Ready() and ent.place.set == "find" and not FX.built end,
+	progress = function() return FX.qh - 1, FX.qt end, work = function() FX.work() end })
+L.reader({ words = "Finding where things stand",
+	-- a place being solved, first or again: one asked for and never found, or asked for again and
+	-- not yet current
+	pending = function()
+		if not C.Ready() then return false end
+		if job then return true end
+		for i = qHead, qTail do
+			if places[queue[i].key] == nil then return true end
+		end
+		for key in pairs(restale) do
+			if stale[key] then return true end
+		end
+		return false
+	end,
+	progress = function()
+		local n, d = 0, 0
+		for k in pairs(L.W.awaited) do
+			n = n + 1
+			if places[k] ~= nil and not stale[k] then d = d + 1 end
+		end
+		return d, n
+	end,
+	work = function()
+		local got = solve()
+		if C.BookFinding() then got = resolve() or got end
+		return got
+	end })
+-- the status: its words, how far (0 to 1000 of 1000), and that as words; nil with nothing arriving
 function L.W.state()
-	if not C.Ready() then
-		local d, t = C.ReadProgress()
-		return "Reading your journal", d, t, ("%d%%"):format(t > 0 and math.floor(d / t * 100) or 0)
+	local ent = nav:Top()
+	local words, sum, n = {}, 0, 0
+	for _, r in ipairs(L.R) do
+		if r.pending(ent) then
+			words[#words + 1] = #words == 0 and r.words or (r.words:sub(1, 1):lower() .. r.words:sub(2))
+			local d, t = r.progress()
+			if d and t and t > 0 then sum, n = sum + math.max(0, math.min(1, d / t)), n + 1 end
+		end
 	end
-	local top = nav:Top().place
-	if top.set == "find" and not FX.built then
-		return "Building the search", FX.qh - 1, FX.qt, ("%d of %d"):format(FX.qh - 1, FX.qt)
+	if #words == 0 then
+		L.W.shown = nil
+		return nil
 	end
-	local n, d = 0, 0
-	for k in pairs(L.W.awaited) do
-		n = n + 1
-		if places[k] ~= nil and not stale[k] then d = d + 1 end
-	end
-	return "Finding where things stand", d, n, ("%d of %d"):format(d, n)
+	-- never back within a wait (a reader joining the wait starts at none of its share)
+	local f = math.max(n > 0 and sum / n or 0, L.W.shown or 0)
+	L.W.shown = f
+	return table.concat(words, ", "), math.floor(f * 1000), 1000, ("%d%%"):format(math.floor(f * 100))
 end
 C.BookWait = L.W.state
+C.BookReaders = L.R -- the window test holds readers back to finish them in every order
 C.LoadLog.waits = C.LoadLog.waits or {}
 function L.W.log(on)
 	if on and not L.W.began then
@@ -405,18 +448,11 @@ function L.W.log(on)
 		if #log > 20 then table.remove(log, 1) end
 	end
 end
--- whether something the page shows is still arriving: the journal, the search's index while the
--- search is shown, a place asked for and never found, or one asked for again and not yet current
+-- whether something the page shows is still arriving: any reader the place shown waits on
 function C.BookFinding()
-	if not C.Ready() then return true end
-	if nav:Top().place.set == "find" and not FX.built then return true end
-	-- a place being solved, first or again
-	if job then return true end
-	for i = qHead, qTail do
-		if places[queue[i].key] == nil then return true end
-	end
-	for key in pairs(restale) do
-		if stale[key] then return true end
+	local ent = nav:Top()
+	for _, r in ipairs(L.R) do
+		if r.pending(ent) then return true end
 	end
 	return false
 end
@@ -1024,13 +1060,6 @@ function M.grouped(items, o, groups)
 	return out
 end
 
--- what is still arriving for a list: a note, its last line (never a stop)
-local function noting(items, settled)
-	if settled then return items end
-	local words, _, _, said = L.W.state()
-	items[#items + 1] = { note = ("Still %s (%s)"):format(words:sub(1, 1):lower() .. words:sub(2), said), key = "note" }
-	return items
-end
 
 -- the places a list's rows wait on (L.W.awaited: the bar's count)
 local function awaiting(items)
@@ -1059,8 +1088,8 @@ local function onMap(ent, map, filter)
 			if it.dist == nil then return "none" end
 			return it.dist <= NEAR and "near" or "far"
 		end, not pending)
-		return noting(M.grouped(items, o, { { key = "near", name = ("Within %d yd"):format(NEAR) }, { key = "far", name = "Farther" },
-			{ key = "none", name = "Spot not known" } }), not pending), pending
+		return M.grouped(items, o, { { key = "near", name = ("Within %d yd"):format(NEAR) }, { key = "far", name = "Farther" },
+			{ key = "none", name = "Spot not known" } }), pending
 	end
 	-- another map: a part of it the game names at the thing's place, else the zone's own
 	local o = M.order(ent, items, byName, function(it)
@@ -1079,7 +1108,7 @@ local function onMap(ent, map, filter)
 		end
 	end
 	groups[#groups + 1] = { key = "none", name = "Not placed" }
-	return noting(M.grouped(items, o, groups), not pending), pending
+	return M.grouped(items, o, groups), pending
 end
 
 -- The Haul (the window design, 2.5): what play gave, this session or all time (Loot's tallies,
@@ -1154,7 +1183,7 @@ end
 -- (Market's estimate), the reads for the chart. The Market list: Yours (what the bags hold, the
 -- player's auctions up, the fund's positions), then the house's every item ordered by a stated
 -- measure; every item's facts made a few milliseconds a frame (MK.work) once asked.
-local MK = { summary = {}, qi = 1 }
+local MK = { summary = {}, qi = 1, made = {} }
 M.market = MK
 MK.USUAL_DAYS = 14
 MK.CHIPS = { { key = "all", name = "Yours" }, { key = "sold", name = "Most sold" }, { key = "under", name = "Under usual" },
@@ -1227,16 +1256,31 @@ function MK.work()
 	end
 	return MK.qi > #MK.queue
 end
+-- the market's reader (the page's one status, L): a Market list other than Yours waits on every
+-- item's facts
+L.reader({ words = "Reading the market",
+	pending = function(ent)
+		return ent.place.set == "market" and (ent.filter or "all") ~= "all" and WC.Market ~= nil and MK.queue ~= nil and MK.qi <= #MK.queue
+	end,
+	progress = function() return MK.qi - 1, MK.queue and #MK.queue or 0 end, work = function() return MK.work() end })
 -- the reads changed (a new scan or snapshot): every item's facts made again when next asked
 function MK.fresh()
 	local latest = WC.Market and WC.Market.Latest(MK.house())
 	local at = latest and latest.taken
-	if MK.at ~= at then MK.at, MK.summary, MK.queue, MK.qi = at, {}, nil, 1 end
+	if MK.at ~= at then MK.at, MK.summary, MK.queue, MK.qi, MK.made = at, {}, nil, 1, {} end
 	return latest
 end
+-- an item's row, its words made when it is first painted (MK.fill): the house reads thousands of
+-- items, and a row's name, icon and price words for each of them at every draw cost a frame and
+-- asked the server for every unnamed item at once (2026-12-04, 7,597 items)
 function MK.row(id, f)
-	local lines = MK.priceLines(f)
-	return M.itemRow(id, f.cheapest and money(f.cheapest) or "none up", { whyLines = lines, item = id })
+	return { key = "item:" .. id, item = id, name = "", right = "", link = { item = id }, go = P.thing("item:" .. id),
+		facts = f, fill = MK.fill }
+end
+function MK.fill(it)
+	local f = it.facts
+	local full = M.itemRow(it.item, f.cheapest and money(f.cheapest) or "none up", { whyLines = MK.priceLines(f), item = it.item })
+	it.name, it.icon, it.right, it.whyLines = full.name, full.icon, full.right, full.whyLines
 end
 -- the player's own: what the bags hold of items the house has read, their auctions up, the fund's
 function MK.yours()
@@ -1282,6 +1326,8 @@ function MK.list(ent)
 			out[#out + 1] = { heading = "In your bags", right = tostring(#y.bags), key = "head:bags" }
 			for _, b in ipairs(y.bags) do
 				local r = MK.row(b.id, factsOf(b.id))
+				MK.fill(r)
+				r.fill = nil
 				r.key, r.name = "bags:" .. r.key, ("%s x%d"):format(r.name, b.n)
 				out[#out + 1] = r
 			end
@@ -1293,6 +1339,8 @@ function MK.list(ent)
 			out[#out + 1] = { heading = "On the house", right = tostring(#up), key = "head:up" }
 			for _, a in ipairs(up) do
 				local r = MK.row(a.id, factsOf(a.id))
+				MK.fill(r)
+				r.fill = nil
 				r.key, r.name = "up:" .. r.key, ("%s x%d"):format(r.name, a.n)
 				out[#out + 1] = r
 			end
@@ -1308,9 +1356,11 @@ function MK.list(ent)
 		if #out == 0 then out[1] = { note = "Nothing of yours the house has read: what you carry, post or the fund holds shows here.", key = "note" } end
 		return out, false, ("%s, read %s"):format(MK.house(), MK.ago(latest.taken))
 	end
-	if MK.qi <= #MK.queue then
-		return { { note = ("Reading the market, %d of %d items"):format(MK.qi - 1, #MK.queue), key = "note", progress = (MK.qi - 1) / math.max(1, #MK.queue) } }, true
-	end
+	-- every item's facts not made yet: nothing shown but the page's one status (the market's reader)
+	if MK.qi <= #MK.queue then return {}, true end
+	-- made once for this read of the house and this filter: a draw shows the same rows again
+	local right = ("%s, read %s"):format(MK.house(), MK.ago(latest.taken))
+	if MK.made[filter] then return MK.made[filter].rows, false, right end
 	local ids = {}
 	for id, f in pairs(MK.summary) do
 		local keep = filter == "every"
@@ -1331,15 +1381,31 @@ function MK.list(ent)
 	elseif filter == "over" then
 		table.sort(ids, function(a, b) return by(a, b, S_[a].cheapest / S_[a].usualHi, S_[b].cheapest / S_[b].usualHi) end)
 	else
+		-- by name: the names the game has, each asked once (a row asks for its own as it is
+		-- painted), those it has not sent after, by ID
+		local named = {}
+		for _, id in ipairs(ids) do named[id] = R.ItemName(id) or "\255" end
 		table.sort(ids, function(a, b)
-			local na, nb = itemName(a) or "", itemName(b) or ""
+			local na, nb = named[a], named[b]
 			if na ~= nb then return na < nb end
 			return a < b
 		end)
 	end
-	for _, id in ipairs(ids) do out[#out + 1] = MK.row(id, S_[id]) end
+	local byId = {}
+	for _, id in ipairs(ids) do
+		out[#out + 1] = MK.row(id, S_[id])
+		byId[id] = out[#out]
+	end
 	if #out == 0 then out[1] = { note = "None at the newest read.", key = "note" } end
-	return out, false, ("%s, read %s"):format(MK.house(), MK.ago(latest.taken))
+	MK.made[filter] = { rows = out, byId = byId }
+	return out, false, right
+end
+-- the game sent an item's data: its rows in the lists made say it when next painted
+function MK.arrived(id)
+	for _, made in pairs(MK.made) do
+		local r = made.byId[id]
+		if r then r.fill = MK.fill end
+	end
 end
 
 -- the chips of Nearby and a zone (B.KINDS), To do's (B.TODO)
@@ -1383,7 +1449,7 @@ local function todoList(ent)
 	local o = M.order(ent, items, byDistance, function(it) return it.todo end, not pending)
 	local groups = {}
 	for _, t in ipairs(B.TODO) do groups[#groups + 1] = { key = t.key, name = filter == "all" and t.name or nil } end
-	return noting(M.grouped(items, o, groups), not pending), pending
+	return M.grouped(items, o, groups), pending
 end
 
 -- the continent a map is on (the first map up its parents that is one), for the Zones list's headings
@@ -1446,7 +1512,7 @@ local function zonesList(ent)
 			groups[#groups + 1] = { key = g, name = g }
 		end
 	end
-	return noting(M.grouped(items, o, groups), C.Ready()), not C.Ready()
+	return M.grouped(items, o, groups), not C.Ready()
 end
 
 -- e's row in need p's list, nil when it neither answers nor is unchecked: an unchecked one's row
@@ -1500,7 +1566,7 @@ local function pickList(ent, p)
 		if a.elsewhere and a.right ~= b.right then return a.right < b.right end
 		return byDistance(a, b)
 	end, pickGroup, not pending)
-	return noting(M.grouped(items, o, PICK_GROUPS), not pending), pending
+	return M.grouped(items, o, PICK_GROUPS), pending
 end
 
 -- need p here: its nearest answer { e, dist, placed, map } or nil, how many answer it here and in
@@ -1536,7 +1602,7 @@ local function findList(ent)
 	-- the box: cross types where typing is possible (its words in the preview say how, or why not)
 	local box = { key = "find:box", box = true, name = FX.query ~= "" and FX.query or "Find anything", right = "", why = FX.help(),
 		act = function(b) FX.type(b) end, actWords = "Type", atlas = "common-search-magnifyingglass" }
-	if not (C.Ready() and FX.built) then return noting({ box }, false), true end
+	if not (C.Ready() and FX.built) then return { box }, true end
 	if FX.query == "" then
 		local out = { box, { heading = "Needs", key = "head:needs" } }
 		for _, p in ipairs(FX.PICKS) do
@@ -2019,9 +2085,16 @@ function M.of(ent)
 			end
 		end
 	end
+	items = items or {}
 	local stops = 0
-	for _, it in ipairs(items or {}) do if not (it.heading or it.note) then stops = stops + 1 end end
-	return { items = items or {}, chips = chips, chip = ent.filter or "all", waiting = waiting and stops == 0, count = stops, right = right }
+	for _, it in ipairs(items) do if not (it.heading or it.note) then stops = stops + 1 end end
+	-- the one status (L): a list still waiting with rows says it on its last line (never a stop);
+	-- with none, the page's bar says it (draw)
+	if waiting and stops > 0 then
+		local words, _, _, said = L.W.state()
+		if words then items[#items + 1] = { note = ("Still %s (%s)"):format(words:sub(1, 1):lower() .. words:sub(2), said), key = "note" } end
+	end
+	return { items = items, chips = chips, chip = ent.filter or "all", waiting = waiting and stops == 0, count = stops, right = right }
 end
 
 -- a place's name, for the trail and the back prompt
@@ -3022,113 +3095,178 @@ local function drawChips(model)
 	end
 end
 
--- the cursor's row kept in view of the scroll
-local function inView(b)
-	if not b then return end
-	local top = -(b.y or 0)
-	local h = UI.scroll:GetHeight()
-	local at = UI.scroll:GetVerticalScroll()
-	if top < at then UI.scroll:SetVerticalScroll(top)
-	elseif top + ROW_H > at + h then UI.scroll:SetVerticalScroll(top + ROW_H - h) end
+-- The rows column, Home's tiles. A list is laid out as numbers first (UI.slots: each item's top,
+-- height and place, its stop, line and column), and frames are given only to the items in view
+-- and a view's height either side (UI.paint): a list's frames are as many as its view holds, never
+-- as many as its rows (the Market's 7,597 items once made 7,597 buttons, kept for the session and
+-- walked at every draw, 2026-12-04). The scroll is the page's own (UI.vscroll): the content frame
+-- is the view's size and the rows are placed at their top less the scroll, so no frame grows with
+-- a list's length.
+UI.slots, UI.slotOf, UI.lines, UI.painted, UI.vscroll, UI.total = {}, {}, {}, {}, 0, 0
+
+-- the view's height and the farthest the scroll goes
+function UI.viewH() return math.max(1, UI.scroll:GetHeight() or 1) end
+function UI.most() return math.max(0, UI.total - UI.viewH()) end
+
+-- the row button of stop i, while it is painted
+local function rowOf(i) return UI.painted[i] end
+
+-- one item given its frame: a heading or a note, else a row or a tile
+function UI.paintItem(it, s, nh, nr)
+	local y = -(s.top - UI.vscroll)
+	if it.heading or it.note then
+		local h = UI.headPool[nh] or makeHead(nh)
+		h.text:SetText(it.note and it.note or it.heading:upper())
+		h.text:SetFontObject(it.note and "GameFontDisableSmall" or "GameFontNormalSmall")
+		if not it.note then h.text:SetTextColor(unpack(S.HEAD)) end
+		h.right:SetText(it.right or "")
+		h.line:SetShown(not it.note)
+		h:ClearAllPoints()
+		h:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
+		h:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
+		h:Show()
+		return
+	end
+	if it.fill then
+		local fill = it.fill
+		it.fill = nil
+		fill(it)
+	end
+	local b = UI.rowPool[nr] or makeRow(nr)
+	b.item, b.stop, b.y = it, s.stop, -s.top
+	b.line, b.col = s.line, s.col
+	b:ClearAllPoints()
+	if it.tile then
+		b:SetSize(TILE_W, TILE_H)
+		b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", s.x, y)
+		b.icon:Hide()
+		b.chev:Hide()
+		b.name:ClearAllPoints()
+		b.name:SetPoint("TOP", 0, -6)
+		b.name:SetWidth(TILE_W - 6)
+		b.name:SetJustifyH("CENTER")
+		b.right:ClearAllPoints()
+		b.right:SetPoint("BOTTOM", 0, 6)
+		b.right:SetWidth(TILE_W - 6)
+		b.right:SetJustifyH("CENTER")
+	else
+		b:SetHeight(ROW_H)
+		b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
+		b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
+		b.icon:Show()
+		b.name:ClearAllPoints()
+		b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
+		b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
+		b.name:SetJustifyH("LEFT")
+		b.right:ClearAllPoints()
+		b.right:SetPoint("RIGHT", -16, 0)
+		b.right:SetJustifyH("RIGHT")
+		b.chev:SetShown(it.go ~= nil)
+	end
+	if it.atlas and WC.HasAtlas(it.atlas) then b.icon:SetAtlas(it.atlas) elseif it.icon then b.icon:SetTexture(it.icon) else b.icon:SetTexture(nil) end
+	local colour = it.dim and { 0.55, 0.53, 0.5 } or S.NAME
+	b.name:SetText(it.name or "")
+	b.name:SetTextColor(unpack(colour))
+	b.right:SetText(it.right or "")
+	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
+	b.lit:SetShown(s.stop == UI.sel)
+	b:Show()
+	UI.painted[s.stop] = b
 end
 
--- the rows column, Home's tiles, the bar while nothing has arrived
-local function layRows()
-	local items = UI.items
-	local y = 0
+-- frames for the items in view and a view's height either side; the rest none
+function UI.paint()
+	local h = UI.viewH()
+	local lo, hi = UI.vscroll - h, UI.vscroll + 2 * h
+	local slots, items = UI.slots, UI.items
+	wipe(UI.painted)
+	-- the first slot that may reach the window (slots are in order of their top)
+	local a, z = 1, #slots
+	while a < z do
+		local m = math.floor((a + z) / 2)
+		if slots[m].top + slots[m].h < lo then a = m + 1 else z = m end
+	end
 	local nr, nh = 0, 0
-	UI.stops = {}
-	local W = UI.content:GetWidth()
-	local tileCol, tileLine = 0, 0
-	local perLine = math.max(1, math.floor((W - 8) / (TILE_W + 4)))
-	local line = 0
-	for i, it in ipairs(items) do
-		if it.heading or it.note then
-			nh = nh + 1
-			local h = UI.headPool[nh] or makeHead(nh)
-			h.text:SetText(it.note and it.note or it.heading:upper())
-			h.text:SetFontObject(it.note and "GameFontDisableSmall" or "GameFontNormalSmall")
-			if not it.note then h.text:SetTextColor(unpack(S.HEAD)) end
-			h.right:SetText(it.right or "")
-			h.line:SetShown(not it.note)
-			if tileCol > 0 then y = y - TILE_H - 4 tileCol = 0 end
-			h:ClearAllPoints()
-			h:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
-			h:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
-			h:Show()
-			y = y - HEAD_H
-		else
-			nr = nr + 1
-			local b = UI.rowPool[nr] or makeRow(nr)
-			b.item = it
-			UI.stops[#UI.stops + 1] = i
-			b.stop = #UI.stops
-			b:ClearAllPoints()
-			if it.tile then
-				if tileCol == 0 then line = line + 1 tileLine = line end
-				b:SetSize(TILE_W, TILE_H)
-				b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 6 + tileCol * (TILE_W + 4), y)
-				b.y = y
-				b.icon:Hide()
-				b.chev:Hide()
-				b.name:ClearAllPoints()
-				b.name:SetPoint("TOP", 0, -6)
-				b.name:SetWidth(TILE_W - 6)
-				b.name:SetJustifyH("CENTER")
-				b.right:ClearAllPoints()
-				b.right:SetPoint("BOTTOM", 0, 6)
-				b.right:SetWidth(TILE_W - 6)
-				b.right:SetJustifyH("CENTER")
-				b.line, b.col = tileLine, tileCol + 1
-				tileCol = tileCol + 1
-				if tileCol >= perLine then y = y - TILE_H - 4 tileCol = 0 end
-			else
-				if tileCol > 0 then y = y - TILE_H - 4 tileCol = 0 end
-				line = line + 1
-				b:SetHeight(ROW_H)
-				b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
-				b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
-				b.y = y
-				b.icon:Show()
-				b.name:ClearAllPoints()
-				b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
-				b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
-				b.name:SetJustifyH("LEFT")
-				b.right:ClearAllPoints()
-				b.right:SetPoint("RIGHT", -16, 0)
-				b.right:SetJustifyH("RIGHT")
-				b.chev:SetShown(it.go ~= nil)
-				b.line, b.col = line, 1
-				y = y - ROW_H
-			end
-			if it.atlas and WC.HasAtlas(it.atlas) then b.icon:SetAtlas(it.atlas) elseif it.icon then b.icon:SetTexture(it.icon) else b.icon:SetTexture(nil) end
-			local colour = it.dim and { 0.55, 0.53, 0.5 } or S.NAME
-			b.name:SetText(it.name or "")
-			b.name:SetTextColor(unpack(colour))
-			b.right:SetText(it.right or "")
-			b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
-			b.lit:SetShown(b.stop == UI.sel)
-			b:Show()
+	for i = a, #slots do
+		local s = slots[i]
+		if s.top > hi then break end
+		if s.top + s.h >= lo then
+			local it = items[s.item]
+			if it.heading or it.note then nh = nh + 1 else nr = nr + 1 end
+			UI.paintItem(it, s, nh, nr)
 		end
 	end
-	if tileCol > 0 then y = y - TILE_H - 4 end
 	for i = nr + 1, #UI.rowPool do
 		UI.rowPool[i]:Hide()
 		UI.rowPool[i].stop, UI.rowPool[i].item = nil, nil
 	end
 	for i = nh + 1, #UI.headPool do UI.headPool[i]:Hide() end
-	UI.content:SetHeight(math.max(1, -y))
+	UI.content:SetHeight(h)
 	if UI.added then
 		UI.added = nil
 		WC.RereadCursor(UI.content)
 	end
 end
 
--- the row button of stop i
-local function rowOf(i)
-	for _, b in ipairs(UI.rowPool) do
-		if b:IsShown() and b.stop == i then return b end
+-- the scroll set (kept within the list) and the rows painted for it
+function UI.setScroll(v)
+	v = math.min(UI.most(), math.max(0, v or 0))
+	if v == UI.vscroll and next(UI.painted) then return end
+	UI.vscroll = v
+	UI.paint()
+end
+function UI.getScroll() return UI.vscroll end
+
+-- the cursor's row (stop i) kept in view of the scroll
+local function inView(i)
+	local s = i and UI.slotOf[i]
+	if not s then return end
+	local h, at = UI.viewH(), UI.vscroll
+	if s.top < at then UI.setScroll(s.top)
+	elseif s.top + s.h > at + h then UI.setScroll(s.top + s.h - h) end
+end
+
+-- the layout as numbers: each item's top, height and place (a heading's, a row's, a tile's on its
+-- line), the stops in order, each line's stops (the d-pad's up and down)
+local function layRows()
+	local items = UI.items
+	local y = 0
+	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}
+	local W = UI.content:GetWidth()
+	local tileCol, tileLine = 0, 0
+	local perLine = math.max(1, math.floor((W - 8) / (TILE_W + 4)))
+	local line = 0
+	for i, it in ipairs(items) do
+		local s = { item = i }
+		if it.heading or it.note then
+			if tileCol > 0 then y = y + TILE_H + 4 tileCol = 0 end
+			s.top, s.h = y, HEAD_H
+			y = y + HEAD_H
+		else
+			UI.stops[#UI.stops + 1] = i
+			s.stop = #UI.stops
+			if it.tile then
+				if tileCol == 0 then line = line + 1 tileLine = line end
+				s.top, s.h, s.x = y, TILE_H, 6 + tileCol * (TILE_W + 4)
+				s.line, s.col = tileLine, tileCol + 1
+				tileCol = tileCol + 1
+				if tileCol >= perLine then y = y + TILE_H + 4 tileCol = 0 end
+			else
+				if tileCol > 0 then y = y + TILE_H + 4 tileCol = 0 end
+				line = line + 1
+				s.top, s.h, s.line, s.col = y, ROW_H, line, 1
+				y = y + ROW_H
+			end
+			UI.slotOf[s.stop] = s
+			UI.lines[s.line] = UI.lines[s.line] or {}
+			table.insert(UI.lines[s.line], s)
+		end
+		UI.slots[#UI.slots + 1] = s
 	end
+	if tileCol > 0 then y = y + TILE_H + 4 end
+	UI.total = y
+	UI.vscroll = math.min(UI.vscroll, UI.most())
+	UI.paint()
 end
 
 -- Drawing ---------------------------------------------------------------------------------------
@@ -3148,8 +3286,9 @@ local function draw()
 	-- at each tick until it has
 	UI.arriving = model.waiting or false
 	for _, it in ipairs(model.items) do if it.note and it.key == "note" and it.note:find("^Still") then UI.arriving = true end end
-	if nav:Top().place.kind == "home" and not C.Ready() then UI.arriving = true end
+	if nav:Top().place.kind == "home" and C.BookFinding() then UI.arriving = true end
 	listDirty = false
+	UI.relay = model.items ~= UI.laid or UI.content:GetWidth() ~= UI.laidW
 	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
 	-- a record makes them say with this)
 	-- Home looks like no inner page (the design, section 3): its top line is the search, no trail;
@@ -3164,17 +3303,17 @@ local function draw()
 	UI.body:SetPoint("TOPLEFT", 0, -((home and 0 or TRAIL_H) + (model.chips and CHIP_H or 0) + 2))
 	UI.body:SetPoint("BOTTOMRIGHT")
 	L.W.log(C.BookFinding())
-	if model.waiting then
-		local words, d, t, said = L.W.state()
+	-- the one status (L): a list with nothing yet, the bar; Home, its bar under the search; a list
+	-- with rows says it on its last line (M.of)
+	local words, d, t, said = L.W.state()
+	if words and model.waiting then
 		UI.bar:Set(d, t, ("%s  %s"):format(words, said))
 		UI.bar:Show()
 	else
 		UI.bar:Hide()
 	end
-	-- Home's bar under the search while the journal is read
-	if ent.place.kind == "home" and not C.Ready() then
-		local _, d, t, said = L.W.state()
-		UI.homeBar:Set(d, t, ("Reading your journal  %s"):format(said))
+	if words and ent.place.kind == "home" then
+		UI.homeBar:Set(d, t, ("%s  %s"):format(words, said))
 		UI.homeBar:Show()
 	else
 		UI.homeBar:Hide()
@@ -3195,6 +3334,7 @@ local function draw()
 		UI.stops, UI.sel = {}, 0
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
 		for _, h in ipairs(UI.headPool) do h:Hide() end
+		wipe(UI.painted)
 		drawPreview()
 		changed = {}
 		UI.drawnMap, UI.drawnX, UI.drawnY = player()
@@ -3205,13 +3345,21 @@ local function draw()
 		UI.stops, UI.sel = {}, 0
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
 		for _, h in ipairs(UI.headPool) do h:Hide() end
+		wipe(UI.painted)
 		UI.drawMapPlace(ent)
 		changed = {}
 		UI.drawnMap, UI.drawnX, UI.drawnY = player()
 		UI.drawnW, UI.drawnH = page:GetWidth(), page:GetHeight()
 		return
 	end
-	layRows()
+	-- laid out again for other rows or another width; the same rows (a list made once, the market's)
+	-- only painted again
+	if UI.relay then
+		layRows()
+		UI.laid, UI.laidW = model.items, UI.content:GetWidth()
+	else
+		UI.paint()
+	end
 	-- the cursor: on the entry's thing by identity, else its row (clamped), else the first stop
 	local want
 	if ent.cursor then
@@ -3226,10 +3374,10 @@ local function draw()
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	ent.cursor, ent.row = it and it.key or nil, UI.sel
 	if UI.restoreScroll then
-		UI.scroll:SetVerticalScroll(math.min(UI.restoreScroll, math.max(0, UI.content:GetHeight() - UI.scroll:GetHeight())))
+		UI.setScroll(UI.restoreScroll)
 		UI.restoreScroll = nil
 	end
-	inView(rowOf(UI.sel))
+	inView(UI.sel)
 	drawPreview()
 	changed = {}
 	UI.drawnMap, UI.drawnX, UI.drawnY = player()
@@ -3278,19 +3426,20 @@ end
 -- the player moved and nothing else changed: each row's distance said again in place, and the
 -- preview (never the whole page made again: the walk's frames)
 function UI.retext(map, x, y)
-	for _, b in ipairs(UI.rowPool) do
-		local it = b:IsShown() and b.item
-		if it and it.placed and it.map == map and not it.pending then
+	-- every row's words (a row out of view is painted with them when scrolled to), and the painted
+	-- rows' text
+	for _, it in ipairs(UI.items) do
+		if it.placed and it.map == map and not it.pending then
 			if it.tile then
 				local d = B.Distance(it.placed, x, y)
 				if d then it.right = M.led(it, yards(d)) end
 			elseif it.e and it.right ~= "" then
 				it.right, it.dist = M.led(it, whereWords(it.placed, x, y)), B.Distance(it.placed, x, y)
 			end
-			b.right:SetText(it.right or "")
 			if it.e then rowSaid[keyOf(it.e)] = nil end
 		end
 	end
+	for _, b in pairs(UI.painted) do b.right:SetText(b.item and b.item.right or "") end
 	if nav:Top().place.kind == "map" then UI.drawMapPlace(nav:Top()) else drawPreview() end
 	UI.drawnX, UI.drawnY = x, y
 end
@@ -3301,12 +3450,12 @@ function UI.choose(i)
 	local was = rowOf(UI.sel)
 	if was then was.lit:Hide() end
 	UI.sel = i
+	inView(i)
 	local b = rowOf(i)
 	if b then b.lit:Show() end
 	local it = UI.items[UI.stops[i]]
 	local ent = nav:Top()
 	ent.cursor, ent.row = it and it.key or nil, i
-	inView(b)
 	drawPreview()
 end
 
@@ -3338,7 +3487,7 @@ C.BookSlide = UI.slider -- the window test steps it
 -- Moving through places -------------------------------------------------------------------------
 -- the top entry's memory kept (its scroll), then a push: the place cross names
 function UI.push(place)
-	nav:Top().scroll = UI.scroll:GetVerticalScroll()
+	nav:Top().scroll = UI.vscroll
 	local depth = nav:Depth()
 	nav:Push(place)
 	FX.done(true)
@@ -3381,7 +3530,7 @@ function UI.setFilter(key)
 	local ent = nav:Top()
 	if ent.filter == key or (not ent.filter and key == "all") then return end
 	ent.filter, ent.order, ent.cursor, ent.row = key, nil, nil, 1
-	UI.scroll:SetVerticalScroll(0)
+	UI.vscroll = 0
 	draw()
 end
 -- cross: in (the row's place), or its one action
@@ -3422,22 +3571,19 @@ function UI.move(dx, dy)
 		if dx ~= 0 and UI.model and UI.model.chips then UI.turnChip(dx) end
 		return
 	end
-	local cur = rowOf(UI.sel)
+	local cur = UI.slotOf[UI.sel]
 	if not cur then return UI.choose(1) end
 	if dy ~= 0 then
-		local line, col = cur.line + dy, cur.col
 		local best, bd
-		for _, b in ipairs(UI.rowPool) do
-			if b:IsShown() and b.stop and b.line == line then
-				local d = math.abs(b.col - col)
-				if not bd or d < bd then best, bd = b, d end
-			end
+		for _, s in ipairs(UI.lines[cur.line + dy] or {}) do
+			local d = math.abs(s.col - cur.col)
+			if not bd or d < bd then best, bd = s, d end
 		end
 		if best then return UI.choose(best.stop) end
 		return
 	end
-	for _, b in ipairs(UI.rowPool) do
-		if b:IsShown() and b.stop and b.line == cur.line and b.col == cur.col + dx then return UI.choose(b.stop) end
+	for _, s in ipairs(UI.lines[cur.line] or {}) do
+		if s.col == cur.col + dx then return UI.choose(s.stop) end
 	end
 	if UI.model and UI.model.chips then return UI.turnChip(dx) end
 	if UI.previewChartable then
@@ -3809,9 +3955,8 @@ local function build(p)
 	UI.content:SetSize(1, 1)
 	UI.scroll:SetScrollChild(UI.content)
 	UI.scroll:EnableMouseWheel(true)
-	UI.scroll:SetScript("OnMouseWheel", function(self, delta)
-		local most = math.max(0, UI.content:GetHeight() - self:GetHeight())
-		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
+	UI.scroll:SetScript("OnMouseWheel", function(_, delta)
+		UI.setScroll(UI.vscroll - delta * 30)
 	end)
 	UI.preview = CreateFrame("Frame", nil, UI.shift)
 	for i = 1, 8 do
@@ -3984,6 +4129,7 @@ do
 	names:SetScript("OnEvent", function(_, event, id)
 		if event == "ITEM_DATA_LOAD_RESULT" then
 			FX.arrived(FX.waitItem, id)
+			MK.arrived(id)
 			if askedItems[id] then soon() end
 		elseif event == "QUEST_DATA_LOAD_RESULT" then
 			FX.arrived(FX.waitQuest, id)
@@ -4136,11 +4282,12 @@ WC.Companion.AddTab("Compendium", function(p)
 		frameNo = frameNo + 1
 		setCircle()
 		drawArrow()
-		if MK.work() then listDirty = true end
-		solved = solve() or solved
-		if C.BookFinding() then solved = resolve() or solved end
+		-- each reader's slice (L: the one owner of what is arriving); one that brought something the
+		-- page shows draws it
+		for _, r in ipairs(L.R) do
+			if r.work and r.work() then solved = true end
+		end
 		if heatWork() then UI.layShapes() end
-		FX.work()
 		since = since + elapsed
 		-- what the page waited on has all arrived: drawn in this frame, never at the next tick
 		if UI.arriving and not C.BookFinding() then since = 0.5 end

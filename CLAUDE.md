@@ -515,9 +515,15 @@ extras a player may use, never required (the player, 2026-11-11).
     depend on where the player stands are ordered when entered and when popped back to, a thing new to the list after
     the rows held, put right once when what they waited on arrived (the cursor staying on its thing); a record draws
     the page again only when a row it shows would say something else (`rowSaying`, asked of that entry alone), a
-    move only when a distance shown would read differently. Loading never blocks: what still arrives (the journal,
-    the search's index, the places) a bar or a list's last line, "Still reading your journal (62%)", drawn in the
-    frame it has all arrived. Find: `Find.lua`'s inverted index (exact prefix matching and ranking), built in the
+    move only when a distance shown would read differently. Loading never blocks, and has one owner (`L` in BookTab:
+    every background reader registered once, `C.BookReaders`, each its words, whether the place shown waits on it, how
+    far it is and its slice of work, the page's frame loop running each): the journal, the search's index, the places,
+    the Market's every item's facts; the page says ONE status from them, every reader it waits on by name over one bar
+    (their shares averaged, never going back within a wait), the bar while a list has nothing yet, else its last line
+    ("Still reading your journal (62%)"), drawn in the frame it has all arrived (two at once, the Market's own line
+    and the bar, 2026-12-04). A list is laid out as numbers and given frames only for what its view holds and a view
+    either side, on a scroll of the page's own (`UI.slots`, `UI.paint`; the Market's 7,597 items once made 7,597
+    buttons); a Market row's name and words are made when first painted. Find: `Find.lua`'s inverted index (exact prefix matching and ranking), built in the
     background from login; the box typed through Simple Controller: Keyboard's `Edit` (`WowCompanionFindBox`) or the
     keys. `Book.lua`'s pure fold, `python -I tools/test_book.py`; the real journal `python -I tools/book_real.py` and
     through the real tab `python -I tools/book_replay.py` (counts only: what arrives said and bounded, every list in the
