@@ -664,12 +664,12 @@ def smallest(points):
     return c
 
 
-# Region's circle is the smallest round its extent in 16 directions. Each side stops at a square
+# Region's circle is the smallest round its extent in 8 directions. Each side stops at a square
 # of STEP or less that no bound rules out alone, so each lies within SLACK (a STEP square's
 # diagonal) of meeting every bound singly: the circle is no wider than the smallest round the
-# points meeting the bounds each eased by SLACK, by the 16 sides' 1 / cos(pi / 16)
+# points meeting the bounds each eased by SLACK, by the 8 sides' 1 / cos(pi / 8)
 SLACK = 0.5 * math.sqrt(2)
-WIDER = 1 / math.cos(math.pi / 16)
+WIDER = 1 / math.cos(math.pi / 8)
 
 
 def eased(cons):

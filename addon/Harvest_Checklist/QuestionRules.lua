@@ -504,7 +504,7 @@ end
 -- again at each of its records
 local regions = setmetatable({}, { __mode = "k" })
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
-local function solved(bounds, m, yards)
+local function solved(bounds, m, yards, pace)
 	local c = regions[bounds]
 	if c and c.n == #bounds and c.m == m then return c end
 	local cons, tight, p = {}, nil, nil
@@ -516,7 +516,7 @@ local function solved(bounds, m, yards)
 		if #cons == 1 then
 			p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
 		else
-			p = HarvestChecklist.Grid.Region(cons)
+			p = HarvestChecklist.Grid.Region(cons, pace)
 		end
 		-- the rounding the spot test allows (T.SPOT): the tightest bound's, which the place lies in
 		if p then p.e = tight.e or 0 end
@@ -588,7 +588,7 @@ function T.Places(f, map, m, id, spawnsOf, pace)
 	end
 	local places, patches = {}, {}
 	local function placed(bounds)
-		local s = solved(bounds, m, yards)
+		local s = solved(bounds, m, yards, pace)
 		local cons, tight, p = s.cons, s.tight, s.p
 		if not tight or tight.hi == math.huge then return end -- no bound on how far: no place
 		if not p then

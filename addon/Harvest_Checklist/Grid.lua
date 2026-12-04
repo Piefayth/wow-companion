@@ -104,8 +104,10 @@ end
 -- from the tightest bound's, nearest that side first: a square some bound rules out wholly is
 -- dropped, as is one that cannot reach past the side found so far; one every bound allows wholly,
 -- or STEP yards a side, sets the side. So no point that meets them is ever left outside, and each
--- side is at most a STEP square too far out.
+-- side is at most a STEP square too far out. pace, when given, is called every PACE bounds asked (the
+-- Compendium yields there: one solve can take several milliseconds, more than a frame's slice).
 G.STEP = 0.5
+local PACE = 256
 function G.Inside(cons, x, y)
 	for _, c in ipairs(cons) do
 		local d = math.sqrt((x - c.x) ^ 2 + (y - c.y) ^ 2)
@@ -130,10 +132,17 @@ local function test(cons, x, y, s)
 	return #part == 0 and "whole" or "part", part
 end
 -- the least key(x, y, s) of a square allowed, from the square of side s at x, y; nil when none is
-local function least(cons, x, y, s, key)
-	local best
+local function least(cons, x, y, s, key, pace)
+	local best, n = nil, 0
 	local function go(sx, sy, ss, cs)
 		if best and key(sx, sy, ss) >= best then return end
+		if pace then
+			n = n + #cs
+			if n >= PACE then
+				n = 0
+				pace()
+			end
+		end
 		local t, part = test(cs, sx, sy, ss)
 		if t == "out" then return end
 		if t == "whole" or ss <= G.STEP then
@@ -150,7 +159,7 @@ local function least(cons, x, y, s, key)
 end
 -- DIRS directions round the circle, each a key for least: the least of u . p over a square's
 -- points (u the direction), so least gives how far along u the allowed points begin
-local DIRS = 16
+local DIRS = 8
 local KEYS = {}
 for i = 1, DIRS do
 	local a = 2 * math.pi * (i - 1) / DIRS
@@ -215,7 +224,7 @@ local function enclose(p)
 	end
 	return x, y, r
 end
-function G.Region(cons)
+function G.Region(cons, pace)
 	local tight
 	for _, c in ipairs(cons) do
 		if not tight or c.hi < tight.hi then tight = c end
@@ -228,16 +237,30 @@ function G.Region(cons)
 	if t == "out" then return nil end
 	-- only the tightest binds there: the place is its own circle, exactly
 	if #cons == 1 and cons[1] == tight then return { x = tight.x, y = tight.y, r = tight.hi } end
-	-- the allowed points lie on the far side of a line in each of DIRS directions (each found as
-	-- the sides were, at most STEP's square too far out): within the polygon those lines cut from
-	-- the tightest bound's square, and so within the smallest circle round its corners (a box's
-	-- circle was up to half again as wide: its corners lie outside a round place, seed 957793308)
-	local poly = { x, y, x + s, y, x + s, y + s, x, y + s }
-	for _, k in ipairs(KEYS) do
-		local h = least(cons, x, y, s, k.key)
-		if not h then return nil end
-		poly = clip(poly, k.c, k.s, h)
-		if #poly == 0 then return nil end
+	-- the allowed points lie on the far side of a line in each of DIRS directions (each found by
+	-- least, at most a STEP square too far out): within the polygon those lines cut, and so within
+	-- the smallest circle round its corners (the circle round the extent's box was up to half again
+	-- as wide: a box's corners lie outside a round place, seed 957793308). The four sides first,
+	-- from the tightest bound's square; the others from that box, which holds every allowed point
+	-- and is far smaller, with only the bounds binding in it (16 directions from the square cost
+	-- four times the four; 8 from the box hold within 1 / cos(pi / 8) of the place at twice the
+	-- four's cost, Orgrimmar's journal, 2026-12-04)
+	local x0 = least(cons, x, y, s, KEYS[1].key, pace)
+	if not x0 then return nil end
+	local q = DIRS / 4
+	local y0, x1, y1 = least(cons, x, y, s, KEYS[1 + q].key, pace), -least(cons, x, y, s, KEYS[1 + 2 * q].key, pace),
+		-least(cons, x, y, s, KEYS[1 + 3 * q].key, pace)
+	local poly = { x0, y0, x1, y0, x1, y1, x0, y1 }
+	local bs = math.max(x1 - x0, y1 - y0, G.STEP)
+	t, cons = test(cons, x0, y0, bs)
+	if t == "out" then return nil end
+	for i, k in ipairs(KEYS) do
+		if (i - 1) % q ~= 0 then
+			local h = least(cons, x0, y0, bs, k.key, pace)
+			if not h then return nil end
+			poly = clip(poly, k.c, k.s, h)
+			if #poly == 0 then return nil end
+		end
 	end
 	local cx, cy, r = enclose(poly)
 	-- or the tightest bound's own circle when that is the smaller: both hold every allowed point
