@@ -1247,8 +1247,8 @@ function MK.yours()
 	end
 	local T = WC.Trade
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
-		local id = type(a) == "table" and (a.id or a.itemID)
-		if id and not out.up[id] then out.up[id] = (out.up[id] or 0) + (a.units or a.quantity or 1) end
+		local id = type(a) == "table" and a.status == "active" and a.id
+		if id then out.up[id] = (out.up[id] or 0) + (a.units or 1) end
 	end
 	local L = WC.TradeLedger
 	local who = T and T.Fund and T.Fund()
@@ -1757,7 +1757,7 @@ function M.itemSections(id)
 	local T = WC.Trade
 	local up = 0
 	for _, a in pairs(T and T.Listings and T.Listings() or {}) do
-		if type(a) == "table" and (a.id or a.itemID) == id then up = up + (a.units or a.quantity or 1) end
+		if type(a) == "table" and a.status == "active" and a.id == id then up = up + (a.units or 1) end
 	end
 	if up > 0 then yoursRows[#yoursRows + 1] = { key = "yours:up", name = ("%d up at the house"):format(up), right = "", atlas = "Auctioneer" } end
 	if #yoursRows > 0 then out[#out + 1] = { label = "Yours", right = "", rows = yoursRows } end
