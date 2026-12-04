@@ -135,10 +135,10 @@ def levels(map_id, sub=surfaces.SUB, fresh=False):
     out, whole = {}, {}
     with np.load(path) as z:
         for name in z.files:
-            tx, ty, k = name.split("_")
-            if tx == "map":
-                whole[k] = z[name]
+            if name.startswith("map_"):
+                whole[name[4:]] = z[name]
             else:
+                tx, ty, k = name.split("_")
                 out.setdefault((int(tx), int(ty)), {})[k] = z[name]
     return out, whole
 

@@ -69,6 +69,8 @@ def polestar(map_id, box, sub, examples, need):
     levels = {}
     dz = []
     worst = []
+    why = {"ours has a surface there that no walk from a fixed place reaches": 0, "ours has none: the terrain is steeper than the game walks": 0,
+           "ours has none: something else": 0}
     for tx in range(min(ta, tc), max(ta, tc) + 1):
         for ty in range(min(tb, td), max(tb, td) + 1):
             cx, cy = corner(tx, ty)
@@ -94,7 +96,17 @@ def polestar(map_id, box, sub, examples, need):
                     best = np.minimum(best, d)
                 ok = inside.ravel()[tcell] & np.isfinite(best)
                 dz.append(best[ok])
-            for name, mask in (("theirs only", inside & (tk == 1) & (kind == 0)), ("ours only", inside & (tk == 0) & (kind == 1))):
+            only = inside & (tk == 1) & (kind == 0)
+            if only.any():
+                any_kind = ours(lv, tx, ty, 0)[0]
+                why["ours has a surface there that no walk from a fixed place reaches"] += int((only & (any_kind > 0)).sum())
+                import build
+                tile = build.tile(map_id, tx, ty)
+                walk = surfaces.terrain(tile.quads, sub)[1] if tile else np.ones((128 * sub, 128 * sub), bool)
+                steep = walk.reshape(128, sub, 128, sub).mean((1, 3)) < 0.5
+                why["ours has none: the terrain is steeper than the game walks"] += int((only & (any_kind == 0) & steep).sum())
+                why["ours has none: something else"] += int((only & (any_kind == 0) & ~steep).sum())
+            for name, mask in (("theirs only", only), ("ours only", inside & (tk == 0) & (kind == 1))):
                 for i, j in zip(*np.nonzero(mask)):
                     worst.append((name, float(wx[i, j]), float(wy[i, j])))
     total = int(agree.sum())
@@ -115,6 +127,7 @@ def polestar(map_id, box, sub, examples, need):
         d = np.concatenate(dz)
         print("heights: their %d surfaces to our nearest in the cell: median %.2f yd, 90%% %.2f, 99%% %.2f; within 2 yd %.2f%%" % (
             len(d), np.median(d), np.percentile(d, 90), np.percentile(d, 99), 100.0 * (d <= 2).mean()))
+    print("their ground that is not ours: " + "; ".join("%s %d" % e for e in why.items()))
     rng = np.random.default_rng(1)
     for name in ("theirs only", "ours only"):
         pts = [w for w in worst if w[0] == name]

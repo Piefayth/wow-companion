@@ -1,6 +1,6 @@
 """Tests for our walking maps' rules (tools/nav/surfaces.py, reach.py) on tiles made here.
 
-    python tools/test_walkmaps.py        (needs numpy and scipy: the developers' Python, not -I)
+    python tools/test_walkmaps.py        (needs numpy, scipy and lupa: the developers' Python, not -I)
 
 Each case builds a tile by hand (flat or sloped terrain, a hole, water, model triangles) and holds:
   1. flat ground: every cell one level at the ground's height, the whole tile one component
@@ -13,10 +13,10 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
      the game tires you in is nothing
   7. a sample's place: a tile's cell (I, J) is the ground at x0 + I cells, y0 + J cells (the corner
      Sources.lua's Ground counts from), with the tile's rows read from the north-west
-  9. the packed files (tools/nav/pack.py) read back by tools/nav/reader.lua under Lua 5.1 (needs lupa)
   8. two tiles side by side are one walk (the samples they share are the same nodes in both); reach
      from a fixed place gets everything joined to it (walked to), and what a drop leads to, over a
      tile's edge too (by a drop only), and nothing behind a wall or up a cliff
+  9. the packed files (tools/nav/pack.py) read back by tools/nav/reader.lua under Lua 5.1 (needs lupa)
 """
 import math
 import os
