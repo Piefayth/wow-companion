@@ -52,6 +52,7 @@ function T.Facts()
 		lives = {},    -- scope:life:map -> { npc, map, bounds = { bound, ... }, has = { [bound's text] = true } }:
 		               -- one creature's life (Harvest's Edges.lua; scope names the UI session its numbers
 		               -- count in), the bounds its edges and windows set on one map
+		livesOf = {},  -- npc -> { life, ... }: the same lives, by creature
 		sights = {},   -- npc -> map -> { bound, ... }: a sighting no life names, each a creature of its own
 		               -- (a unit line, a vendor's or trainer's list, a window before schema 13; a vignette
 		               -- the creature's own place, lo and hi 0)
@@ -159,8 +160,20 @@ local function life(f, scope, n, npc, rec)
 	if not l then
 		l = { npc = npc, map = rec.map, bounds = {}, has = {} }
 		f.lives[key] = l
+		local of = f.livesOf[npc] or {}
+		f.livesOf[npc] = of
+		of[#of + 1] = l
 	end
 	return l
+end
+-- an edge's bounds go on the life being folded (T.Add's edge), without a closure an edge
+local edgeLife, edgeRec, edgeChanged
+local function addEdge(lo, hi)
+	edgeChanged = bound(edgeLife.bounds, edgeLife.has, edgeRec, lo, hi) or edgeChanged
+end
+-- the cell of the record's own place (cellOf: T.Add's)
+local function cellOfRec(cellOf, rec)
+	return rec.map and rec.x and cellOf(rec.map, rec.x, rec.y)
 end
 -- the interaction distances' bounds of near (Harvest's bits): within each one set, past each one not
 local function nearBounds(near, add)
@@ -184,7 +197,6 @@ end
 -- True when anything the rules read changed.
 function T.Add(f, rec, cellOf, time, who, reach, scope)
 	local kind = rec.kind
-	local function cell(x, y) return rec.map and x and cellOf(rec.map, x, y) end
 	if kind == "session" then
 		local ch = character(f, rec.character or who)
 		if not (ch and time) then return false end
@@ -248,30 +260,33 @@ function T.Add(f, rec, cellOf, time, who, reach, scope)
 		if rec.loading then return false end
 		local l = life(f, scope, rec.life, rec.npc, rec)
 		if not l then return false end
-		local changed = false
-		local function add(lo, hi) changed = bound(l.bounds, l.has, rec, lo, hi) or changed end
-		if rec.edge ~= "out" and reach and reach > 0 then add(0, reach + T.PLATE) end
-		if rec.near then nearBounds(rec.near, add) end
-		local rungs = f.rungs[scope] or {}
-		for spell, n in pairs(ranges(rec.range)) do
-			local r = rungs[spell]
-			if r and n == 1 then
-				add(r.min > 0 and r.min + T.RANGE[1] or 0, r.max + T.RANGE[2])
-			elseif r and n == 0 and r.min == 0 then
-				add(r.max + T.RANGE[1], math.huge)
+		edgeLife, edgeRec, edgeChanged = l, rec, false
+		if rec.edge ~= "out" and reach and reach > 0 then addEdge(0, reach + T.PLATE) end
+		if rec.near then nearBounds(rec.near, addEdge) end
+		local rungs = f.rungs[scope]
+		if rungs then
+			for spell, n in pairs(ranges(rec.range)) do
+				local r = rungs[spell]
+				if r and n == 1 then
+					addEdge(r.min > 0 and r.min + T.RANGE[1] or 0, r.max + T.RANGE[2])
+				elseif r and n == 0 and r.min == 0 then
+					addEdge(r.max + T.RANGE[1], math.huge)
+				end
 			end
 		end
-		return changed
+		edgeLife, edgeRec = nil, nil
+		return edgeChanged
 	elseif kind == "rungs" then
+		-- read only as later edges are folded: no question changes with it
 		if not scope then return false end
 		local rungs = {}
 		for _, row in ipairs(rec.rows or {}) do
 			if row.spell and row.min and row.max then rungs[row.spell] = { min = row.min, max = row.max } end
 		end
 		f.rungs[scope] = rungs
-		return true
+		return false
 	elseif kind == "dialog" then
-		if rec.src == "object" then return mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y), time) end
+		if rec.src == "object" then return mark(f.objects, rec.id, rec.map, cellOfRec(cellOf, rec), time) end
 		if rec.src ~= "npc" then return false end
 		-- within a window's reach (T.WINDOW): of its life when the line names one, else a sighting
 		local l = life(f, scope, rec.life, rec.id, rec)
@@ -312,11 +327,11 @@ function T.Add(f, rec, cellOf, time, who, reach, scope)
 		return set(f.quest, rec.id, true) or a or c
 	elseif kind == "loot" then
 		if rec.src ~= "object" then return false end
-		local a = mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y), time)
+		local a = mark(f.objects, rec.id, rec.map, cellOfRec(cellOf, rec), time)
 		local line = GATHER[rec.window]
 		return line and set(f.gathered, rec.id, line) or a
 	elseif kind == "vignette" then
-		if rec.src == "object" then return mark(f.objects, rec.id, rec.map, cell(rec.x, rec.y), time) end
+		if rec.src == "object" then return mark(f.objects, rec.id, rec.map, cellOfRec(cellOf, rec), time) end
 		return rec.src == "npc" and sight(f, rec.id, rec, 0, 0) or false
 	elseif kind == "kill" then
 		-- a kill says nothing of where its creature stood (a spell reaches it from afar)
@@ -327,6 +342,25 @@ function T.Add(f, rec, cellOf, time, who, reach, scope)
 		return set(f.result, rec.k, rec.result)
 	end
 	return false
+end
+
+-- What a record T.Add folded can change of the questions: "npc", its creature's ID (only that
+-- creature's questions: T.Creature); "objects" (the objects' questions: T.Objects); "chars" (a
+-- character's recorded state: the quest givers' questions, read by it); nil for nothing
+local NPC_ID = { unit = "npc", edge = "npc", vendor = "npc", trainer = "npc", kill = "npc",
+	dialog = "id", offer = "id", handin = "id", vignette = "id" }
+local CHARS = { session = true, skill = true, done = true, level = true, log = true }
+function T.Touched(f, rec)
+	local kind = rec.kind
+	if CHARS[kind] then return "chars" end
+	if kind == "corpse" then
+		local kill = f.kills[rec.k]
+		return kill and "npc", kill and kill.npc
+	end
+	if kind == "loot" or rec.src == "object" then return "objects" end
+	local field = NPC_ID[kind]
+	if field and rec[field] then return "npc", rec[field] end
+	return nil
 end
 
 -- npc -> its solo kills whose corpse is resolved, lootable or empty (T1's trials: plan.md 3.2,
@@ -439,20 +473,30 @@ function T.Before(a, b)
 	return a.key < b.key
 end
 
--- A place where every bound holds (G.Region), kept for each list of bounds while it grows no
--- longer: a life's bounds only grow, and a map's lists are made again at every record
+-- A list of bounds in yards on map m (yards(b) each: cons), the tightest, and the place where
+-- every one holds (p: G.Region; nil when none does or none bounds how far), kept for each list
+-- while it grows no longer: a life's bounds only grow, and its creature's questions are made
+-- again at each of its records
 local regions = setmetatable({}, { __mode = "k" })
-local function solved(bounds, cons)
+local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
+local function solved(bounds, m, yards)
 	local c = regions[bounds]
-	if c and c.n == #bounds then return c.p end
-	local p
-	if #cons == 1 then
-		p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
-	else
-		p = HarvestChecklist.Grid.Region(cons)
+	if c and c.n == #bounds and c.m == m then return c end
+	local cons, tight, p = {}, nil, nil
+	for i, b in ipairs(bounds) do
+		cons[i] = yards(b)
+		if not tight or cons[i].hi < tight.hi then tight = cons[i] end
 	end
-	regions[bounds] = { n = #bounds, p = p }
-	return p
+	if tight and tight.hi < math.huge then
+		if #cons == 1 then
+			p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
+		else
+			p = HarvestChecklist.Grid.Region(cons)
+		end
+	end
+	c = { n = #bounds, m = m, cons = cons, tight = tight, p = p }
+	regions[bounds] = c
+	return c
 end
 
 local function count(t)
@@ -484,8 +528,12 @@ end
 -- would), answer and when (answered: what the record said, and the server's time it was
 -- written, when known), have and want (drops: resolved corpses), gather (node: its skill line),
 -- visits (offers: the giver's lists read, see giver below) }.
-function T.Map(f, map, m, known, who)
-	local out = {}
+-- T.Map makes them all at once; a context (T.Context, what every creature's questions read,
+-- made once) makes them one creature's at a time (T.Creature) and the objects' (T.Objects), so a
+-- record changes only what it touches (T.Touched): those lists merged are T.Map's.
+function T.Context(f, map, m, known, who)
+	local ctx = {}
+	local out -- the questions being made, by cell: one creature's, or the objects'
 	local none = function() return nil end
 	local npcOf = known and known.npc or none
 	local objectOf = known and known.object or none
@@ -731,14 +779,16 @@ function T.Map(f, map, m, known, who)
 		return g
 	end
 
-	-- creature id in cell, at its place p ({ x, y, r, moved, key, home }: below)
-	local function npc(cell, id, p)
+	-- creature id's questions at its place p ({ x, y, r, moved, key, home }: below), the same in
+	-- every cell the place overlaps
+	local function npc(id, p)
 		local info = npcOf(id)
+		local qs = {}
 		local function ask(q)
 			q.npc, q.x, q.y, q.r, q.place, q.home = id, p.x, p.y, p.r, p.key, p.home
-			add(cell, q)
+			qs[#qs + 1] = q
 		end
-		if info and info.faction and not (who.faction and info.faction:find(who.faction, 1, true)) then return end -- not this side's (T4)
+		if info and info.faction and not (who.faction and info.faction:find(who.faction, 1, true)) then return qs end -- not this side's (T4)
 		if p.moved then
 			ask({ kind = "moves", key = "moves:" .. id .. ":" .. p.key, ask = "whether it stands still",
 				why = "one life's bounds from its edges share no point", answer = "it moved while watched: no one spot fits" })
@@ -797,6 +847,7 @@ function T.Map(f, map, m, known, who)
 			end
 			ask(q)
 		end
+		return qs
 	end
 
 	-- Creatures: each life's place, where all its bounds hold (G.Region); a life whose bounds
@@ -813,15 +864,11 @@ function T.Map(f, map, m, known, who)
 		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
 		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e }
 	end
-	local places = {} -- npc -> { { x, y, r, moved }, ... }
+	local places -- the creature's, { { x, y, r, moved }, ... }
 	local function placed(id, bounds)
-		local cons, tight = {}, nil
-		for i, b in ipairs(bounds) do
-			cons[i] = yards(b)
-			if not tight or cons[i].hi < tight.hi then tight = cons[i] end
-		end
+		local s = solved(bounds, m, yards)
+		local cons, tight, p = s.cons, s.tight, s.p
 		if not tight or tight.hi == math.huge then return end -- no bound on how far: no place
-		local p = solved(bounds, cons)
 		if not p then
 			p = { x = tight.x, y = tight.y, r = tight.hi, moved = true }
 		elseif p.r > 0 then
@@ -834,14 +881,7 @@ function T.Map(f, map, m, known, who)
 			end
 			if one then p = { x = one.x, y = one.y, r = 0 } end
 		end
-		places[id] = places[id] or {}
-		table.insert(places[id], p)
-	end
-	for _, l in pairs(f.lives) do
-		if l.map == map then placed(l.npc, l.bounds) end
-	end
-	for id, maps in pairs(f.sights) do
-		for _, b in ipairs(maps[map] or {}) do placed(id, { b }) end
+		places[#places + 1] = p
 	end
 	-- smallest first, each kept unless one kept already lies inside it (the same circle again
 	-- among them); a place that moved is a fact, always kept
@@ -850,10 +890,22 @@ function T.Map(f, map, m, known, who)
 		if a.x ~= b.x then return a.x < b.x end
 		return a.y < b.y
 	end
-	for id, l in pairs(places) do
-		table.sort(l, before)
+
+	-- creature id's questions on the map, by cell
+	function ctx.creature(id)
+		out, places = {}, {}
+		for _, l in ipairs(f.livesOf[id] or {}) do
+			if l.map == map then placed(id, l.bounds) end
+		end
+		local maps = f.sights[id]
+		for _, b in ipairs(maps and maps[map] or {}) do
+			local one = singles[b] or { b }
+			singles[b] = one
+			placed(id, one)
+		end
+		table.sort(places, before)
 		local kept, still = {}, {}
-		for _, a in ipairs(l) do
+		for _, a in ipairs(places) do
 			local wider = false
 			if not a.moved then
 				for _, b in ipairs(still) do
@@ -869,31 +921,80 @@ function T.Map(f, map, m, known, who)
 		for _, p in ipairs(kept) do
 			p.key = ("%.1f,%.1f,%.1f"):format(p.x, p.y, p.r)
 			p.home = G.Cell(m, math.min(p.x, m.w), math.min(p.y, m.h))
-			if p.r > 0 then
-				G.Under(m, p.x, p.y, p.r, function(cell) npc(cell, id, p) end)
-			elseif p.home then
-				npc(p.home, id, p)
+			local qs = npc(id, p)
+			if #qs > 0 then
+				if p.r > 0 then
+					G.Under(m, p.x, p.y, p.r, function(cell)
+						for _, q in ipairs(qs) do add(cell, q) end
+					end)
+				elseif p.home then
+					for _, q in ipairs(qs) do add(p.home, q) end
+				end
 			end
 		end
+		for _, l in pairs(out) do table.sort(l, T.Before) end
+		return out
 	end
 
 	-- objects: every one Harvest opened here, a fact of the cell (a gathering node by its kind)
-	for id, maps in pairs(f.objects) do
-		for cell, when in pairs(maps[map] or {}) do
-			local info = objectOf(id)
-			local line = (info and info.gather) or f.gathered[id]
-			local q = { object = id, gather = line, why = "opened from this cell", answer = "opened from this cell",
-				when = when ~= true and when or nil }
-			if line then
-				q.kind, q.key = "node", "node:" .. id .. ":" .. cell
-				q.ask = ("whether it spawns here (a gathering node, %s)"):format(PROFESSION[line] or "skill line " .. line)
-			else
-				q.kind, q.key, q.ask = "object", "object:" .. id .. ":" .. cell, "whether it stands here"
+	function ctx.objects()
+		out = {}
+		for id, maps in pairs(f.objects) do
+			for cell, when in pairs(maps[map] or {}) do
+				local info = objectOf(id)
+				local line = (info and info.gather) or f.gathered[id]
+				local q = { object = id, gather = line, why = "opened from this cell", answer = "opened from this cell",
+					when = when ~= true and when or nil }
+				if line then
+					q.kind, q.key = "node", "node:" .. id .. ":" .. cell
+					q.ask = ("whether it spawns here (a gathering node, %s)"):format(PROFESSION[line] or "skill line " .. line)
+				else
+					q.kind, q.key, q.ask = "object", "object:" .. id .. ":" .. cell, "whether it stands here"
+				end
+				add(cell, q)
 			end
-			add(cell, q)
 		end
+		for _, l in pairs(out) do table.sort(l, T.Before) end
+		return out
 	end
 
+	-- whether creature id's questions read a character's state (a quest giver's: T.Touched's "chars")
+	function ctx.reads(id)
+		local info = npcOf(id)
+		return (info and info.quest) or f.quest[id] or false
+	end
+	return ctx
+end
+
+function T.Creature(ctx, id) return ctx.creature(id) end
+function T.Objects(ctx) return ctx.objects() end
+
+-- the creatures with a place on map: a life or a sighting there
+function T.Creatures(f, map)
+	local out = {}
+	for id, ls in pairs(f.livesOf) do
+		for _, l in ipairs(ls) do
+			if l.map == map then out[id] = true break end
+		end
+	end
+	for id, maps in pairs(f.sights) do
+		if maps[map] then out[id] = true end
+	end
+	return out
+end
+
+function T.Map(f, map, m, known, who)
+	local ctx = T.Context(f, map, m, known, who)
+	local out = {}
+	local function merge(cells)
+		for cell, l in pairs(cells) do
+			local into = out[cell] or {}
+			out[cell] = into
+			for _, q in ipairs(l) do into[#into + 1] = q end
+		end
+	end
+	for id in pairs(T.Creatures(f, map)) do merge(ctx.creature(id)) end
+	merge(ctx.objects())
 	for _, l in pairs(out) do table.sort(l, T.Before) end
 	return out
 end

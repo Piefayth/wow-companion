@@ -18,16 +18,21 @@
 --   C.Counts(map) -> { walked (seen whole), total (cells with ground or water), sources
 --       (Sources.State(): "ready" when the database's facts are in the questions) }; nil off a
 --       gridded map
--- A map's lists are made when first asked and again after a change of what Harvest knows
--- (any record changing a fact: T.Add) or of the database; a cell's questions and the things
--- are read from them. The first ask starts the journal's read (C.Read) and the database's
+-- A map's lists are made when first asked, and after a record changing a fact (T.Add) only what
+-- it touched is made again, when next asked (T.Touched: its creature's, the objects', the quest
+-- givers' after a character's state; everything after a change of the database or a quest
+-- handed in); a cell's questions and the things are read from them. The first ask starts the journal's read (C.Read) and the database's
 -- (Sources.Read).
 local C = HarvestChecklist
 local G, T, S = C.Grid, C.QuestionRules, C.Sources
 
 local facts = T.Facts()
-local version = 0 -- counts every change the lists depend on
-local cache = {}  -- uiMapID -> { version, cells, things (C.Things', once asked) }
+-- uiMapID -> its lists, made in parts: { all (made again whole when next asked), dirty = { [key]
+-- = true } (made again when next asked), chars (the quest givers' too), parts = { [key] = { [cell]
+-- = { question, ... } } } (key: a creature's ID, or "objects": T.Creature's and T.Objects'),
+-- keys = { [cell] = { [key] = true } }, cells = { [cell] = { question, ... } } (the parts merged),
+-- thingsOf = { [key] = { thing, ... } }, things (C.Things', once asked) }
+local cache = {}
 
 -- Harvest's points are thousandths of the map (divided first: 1000 of them is then exactly the
 -- map's edge, never a rounding past it)
@@ -36,10 +41,16 @@ local function cellOf(map, x, y)
 	return m and G.Cell(m, x / 1000 * m.w, y / 1000 * m.h)
 end
 
--- a change: the lists are made again when next asked, and the window told within half a second
+-- a change: what it touched (T.Touched: "npc" and its ID, "objects", "chars"; nil: everything)
+-- is made again when next asked, and the window told within half a second
 local telling
-local function changed()
-	version = version + 1
+local function changed(what, id)
+	for _, c in pairs(cache) do
+		if what == "npc" then c.dirty[id] = true
+		elseif what == "objects" then c.dirty.objects = true
+		elseif what == "chars" then c.chars = true
+		else c.all = true end
+	end
 	if telling then return end
 	telling = true
 	C_Timer.After(0.5, function()
@@ -48,13 +59,16 @@ local function changed()
 	end)
 end
 C.OnRecord(function(rec, time, character, reach, scope)
-	if T.Add(facts, rec, cellOf, time, character, reach, scope) then changed() end
+	if T.Add(facts, rec, cellOf, time, character, reach, scope) then
+		local what, id = T.Touched(facts, rec)
+		if what then changed(what, id) end
+	end
 end)
-S.OnReady(changed)
+S.OnReady(function() changed() end)
 -- a quest handed in may open a vendor (T4: Sources.Npc's after)
 local events = CreateFrame("Frame")
 events:RegisterEvent("QUEST_TURNED_IN")
-events:SetScript("OnEvent", changed)
+events:SetScript("OnEvent", function() changed() end)
 
 -- the character, for T4, and its quests as Harvest recorded them (its ID, and now)
 local SIDE = { Alliance = "A", Horde = "H" }
@@ -74,18 +88,61 @@ local function known()
 		quest = quests and S.Quest or nil, starts = quests and S.Starts or nil, ends = quests and S.Ends or nil }
 end
 
+-- key's part made again: the cells it was in and is in now merged again (each in T.Before's order)
+local function remake(c, ctx, key, cells)
+	local part = key == "objects" and T.Objects(ctx) or T.Creature(ctx, key)
+	for cell in pairs(c.parts[key] or {}) do
+		c.keys[cell][key] = nil
+		cells[cell] = true
+	end
+	for cell in pairs(part) do
+		local k = c.keys[cell] or {}
+		c.keys[cell] = k
+		k[key] = true
+		cells[cell] = true
+	end
+	c.parts[key] = next(part) and part or nil
+	c.thingsOf[key], c.things = nil, nil
+end
+
 local function lists(map)
 	local m = C.Map(map)
 	if not m then return nil end
 	C.Read()
 	S.Read()
 	local c = cache[map]
-	if c and c.version == version then return c.cells end
+	if not c then
+		c = { all = true, dirty = {} }
+		cache[map] = c
+	end
+	if not (c.all or c.chars or next(c.dirty)) then return c.cells end
 	local k = known()
 	k.spawns = function(id) return S.Spawns(id, map, m.w, m.h) end
-	local cells = T.Map(facts, map, m, k, who())
-	cache[map] = { version = version, cells = cells }
-	return cells
+	local ctx = T.Context(facts, map, m, k, who())
+	local keys = c.dirty
+	if c.all then
+		c.parts, c.keys, c.cells, c.thingsOf, c.things = {}, {}, {}, {}, nil
+		keys = T.Creatures(facts, map)
+		keys.objects = true
+	elseif c.chars then
+		for key in pairs(c.parts) do
+			if key ~= "objects" and ctx.reads(key) then keys[key] = true end
+		end
+	end
+	c.all, c.chars, c.dirty = false, false, {}
+	local cells = {}
+	for key in pairs(keys) do remake(c, ctx, key, cells) end
+	for cell in pairs(cells) do
+		local l
+		for key in pairs(c.keys[cell] or {}) do
+			l = l or {}
+			for _, q in ipairs(c.parts[key][cell]) do l[#l + 1] = q end
+		end
+		if l then table.sort(l, T.Before) end
+		c.cells[cell] = l
+		if not l then c.keys[cell] = nil end
+	end
+	return c.cells
 end
 
 local LACKS = { { G.FRIENDLY, "friendly nameplates" }, { G.ENEMIES, "enemy nameplates" },
@@ -141,21 +198,30 @@ function C.Things(map)
 	if not cells then return nil end
 	local c = cache[map]
 	if c.things then return c.things end
-	local out, by = {}, {}
-	for cell, l in pairs(cells) do
-		for _, q in ipairs(l) do
-			-- a creature's place is one thing in every cell it overlaps; an object one in each cell
-			local key = q.npc and ("npc:%d:%s"):format(q.npc, q.place) or ("object:%d:%d"):format(q.object, cell)
-			local t = by[key]
-			if not t then
-				t = { key = key, cell = q.home or cell, npc = q.npc, object = q.object, x = q.x, y = q.y, r = q.r, questions = {}, open = 0 }
-				by[key], out[#out + 1] = t, t
+	local out = {}
+	for key, part in pairs(c.parts) do
+		local ts = c.thingsOf[key]
+		if not ts then
+			ts = {}
+			local by = {}
+			for cell, l in pairs(part) do
+				for _, q in ipairs(l) do
+					-- a creature's place is one thing in every cell it overlaps; an object one in each cell
+					local k = q.npc and ("npc:%d:%s"):format(q.npc, q.place) or ("object:%d:%d"):format(q.object, cell)
+					local t = by[k]
+					if not t then
+						t = { key = k, cell = q.home or cell, npc = q.npc, object = q.object, x = q.x, y = q.y, r = q.r, questions = {}, open = 0 }
+						by[k], ts[#ts + 1] = t, t
+					end
+					if t.cell == cell then
+						t.questions[#t.questions + 1] = q
+						if q.open then t.open = t.open + 1 end
+					end
+				end
 			end
-			if t.cell == cell then
-				t.questions[#t.questions + 1] = q
-				if q.open then t.open = t.open + 1 end
-			end
+			c.thingsOf[key] = ts
 		end
+		for _, t in ipairs(ts) do out[#out + 1] = t end
 	end
 	table.sort(out, function(a, b) return a.key < b.key end)
 	c.things = out

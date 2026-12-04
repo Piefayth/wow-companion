@@ -1211,6 +1211,56 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
     if not db:
         check(not any(t[1] in ("now", "quest") for ts in have.values() for t in ts),
               "run %d: with no database something is expected" % run)
+
+    # 14: a record changes only what T.Touched says it touched (Questions.lua makes only that
+    # again): each creature's part (T.Creature) and the objects' (T.Objects), before and after
+    # a record, differ only in the touched one (a character's state: the quest givers')
+    lua_who = lua.table_from({"faction": who["faction"], "class": who["class"],
+                              "flagged": lambda q: q in who["flagged"], "character": "c1", "now": now})
+    known = lua.table_from({"npc": lambda n: to_lua(lua, npc_info.get(n)), "object": lambda o: to_lua(lua, obj_info.get(o)),
+                            "quest": lambda q: to_lua(lua, quest_info.get(q)), "starts": lambda n: to_lua(lua, starts.get(n)),
+                            "ends": lambda n: to_lua(lua, ends.get(n)),
+                            "spawns": lambda n: spawns_lua.get(n)}) if db else None
+
+    def parts(facts):
+        ctx = T.Context(facts, MAP, m, known, lua_who)
+        out = {}
+        for key in list(T.Creatures(facts, MAP).keys()) + ["objects"]:
+            part = T.Objects(ctx) if key == "objects" else T.Creature(ctx, key)
+            got = frozenset((int(c), q.key, q.kind, bool(q.open), q.answer, q.when, q.x, q.y, q.r, extra({k: plain(v) for k, v in q.items()}))
+                            for c, l in part.items() for q in l.values())
+            if got:
+                out[key] = got
+        return out
+    g = T.Facts()
+    flat = []
+    for head, rs in sessions:
+        flat.append((head, head["time"], head["character"]))
+        flat.extend((r, head["time"] + 1 + i, head["character"]) for i, r in enumerate(rs))
+    probes = set(rnd.sample(range(len(flat)), min(4, len(flat))))
+    for i, (r, t, ch) in enumerate(flat):
+        if i not in probes:
+            T.Add(g, to_lua(lua, r), cell_lua, t, ch, reach)
+            continue
+        before = parts(g)
+        rec = to_lua(lua, r)
+        if not T.Add(g, rec, cell_lua, t, ch, reach):
+            check(parts(g) == before, "run %d: T.Add said nothing changed, yet the questions did, for %s" % (run, r))
+            continue
+        told = T.Touched(g, rec)
+        what, ident = told if isinstance(told, tuple) else (told, None)
+        after = parts(g)
+        moved = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+        if what == "npc":
+            allowed = {ident}
+        elif what == "objects":
+            allowed = {"objects"}
+        elif what == "chars":
+            ctx = T.Context(g, MAP, m, known, lua_who)
+            allowed = {k for k in moved if k != "objects" and ctx.reads(k)}
+        else:
+            allowed = set()
+        check(moved <= allowed, "run %d: %s touched %s %s, yet %s changed" % (run, r, what, ident, sorted(map(str, moved - allowed))))
     # 11: one whole list of a giver read now closes every quest question of it, whatever it
     # shows (T2: one sitting, nothing accepted, turned in or spent)
     givers = {t[2] for ts in have.values() for t in ts if t[1] == "offers"}

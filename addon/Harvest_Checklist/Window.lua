@@ -1165,7 +1165,8 @@ end
 -- what is known changed (a cell walked, a question answered): the fog and pins again; an aim
 -- let go once its question is answered (a cell's ground: walked)
 C.OnSeen(function()
-	if view and grid then things = C.Things(view) or {} end
+	-- the things are read again only while the page shows (its showing reads them: go)
+	if view and grid and page and page:IsVisible() then things = C.Things(view) or {} end
 	dirty, standsAt = true, nil
 	if not aimed then return end
 	for _, q in ipairs(C.CellQuestions(aimed.map, aimed.cell) or {}) do
