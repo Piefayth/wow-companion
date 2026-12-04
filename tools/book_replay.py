@@ -332,7 +332,8 @@ frames(40, 1 / 60)
 local again, n0 = 0, C.BookDraws
 for _, it in ipairs(stops()) do
 	local e = it.e
-	if e and e.npc and again < 40 then
+	-- (one only other players saw is no such creature: a record of ours makes it seen, a new row)
+	if e and e.npc and not e.unseen and again < 40 then
 		again = again + 1
 		HARVEST_ON({ kind = "unit", via = "mouse", npc = e.npc, level = e.level and e.level.hi, class = e.class, reaction = e.reaction,
 			them = e.them, attack = e.attack, map = MAP, x = PX * 1000, y = PY * 1000 })
@@ -636,7 +637,17 @@ do
 	collectgarbage("restart")
 	say("  the search's index: %d entries, %d words; built whole in %.0f ms of work, %.0f KB", nEntries, nWords, ms, grew)
 	local names, missed, before = 0, 0, 0
-	for key, ent in pairs(FX.ix.entries) do
+	-- every name of a thing Harvest saw; of the things only other players' records know (thousands
+	-- world-wide), the first 300 by key: each search is a query of the whole index
+	local keys, unseen = {}, {}
+	for key in pairs(FX.ix.entries) do
+		local e = FX.entryOf(key)
+		if e and e.unseen then unseen[#unseen + 1] = key else keys[#keys + 1] = key end
+	end
+	table.sort(unseen)
+	for i = 1, math.min(300, #unseen) do keys[#keys + 1] = unseen[i] end
+	for _, key in ipairs(keys) do
+		local ent = FX.ix.entries[key]
 		local name
 		for _, tx in ipairs(ent.texts) do if tx.field == "name" and not name then name = tx end end
 		if name then

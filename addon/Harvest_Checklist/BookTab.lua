@@ -279,6 +279,26 @@ local objectSpots = {} -- object:map -> { n, place }
 -- player/research/plate-triangulation-results.md). Never a place of ours: a record of Harvest's
 -- makes it seen and T.Places' answers take over.
 FX.DIED = 42.3
+-- A claim's places on a continent (where its players stood while the game gave the continent as
+-- their map) put on the zone the game puts at each point, as Harvest's own records are (onZone):
+-- no continent is a zone something was seen in. Once a claim.
+function FX.claimZones(c)
+	if c.zoned then return c end
+	c.zoned = true
+	for _, field in ipairs({ "points", "died", "near" }) do
+		local was, now = c[field], {}
+		for map, pts in pairs(was or {}) do
+			for _, p in ipairs(pts) do
+				local r = onZone({ map = map, x = p.x, y = p.y })
+				local l = now[r.map] or {}
+				now[r.map] = l
+				l[#l + 1] = { x = r.x, y = r.y }
+			end
+		end
+		if was then c[field] = now end
+	end
+	return c
+end
 FX.claimPlaces = {}
 function FX.claimPlace(e, map, m)
 	local key = keyOf(e) .. ":" .. map
@@ -879,7 +899,7 @@ function FX.work()
 			local k = ids[FX.claimAt]
 			FX.claimAt = FX.claimAt + 1
 			local c = k[1] == "npc" and C.Claims.Npc(k[2]) or C.Claims.Object(k[2])
-			if c then B.Claim(book, k[1], k[2], c) end
+			if c then B.Claim(book, k[1], k[2], FX.claimZones(c)) end
 		end
 		if FX.claimAt <= #ids then return end
 		FX.claimsDone, FX.claimIds = true, nil
@@ -908,7 +928,11 @@ function FX.work()
 		local e = FX.dirty[key]
 		FX.dirty[key] = nil
 		-- only what some list holds (an object never opened, a fishing bobber: none)
-		if e and B.KindOf(e) then C.Find.Set(FX.ix, key, FX.fields(e)) elseif e then C.Find.Remove(FX.ix, key) end
+		-- (a creature or an object only other players saw is no hit: thousands of them, each letter's
+		-- list 52 ms on the real journal; found by its zone's list instead)
+		local kind = e and B.KindOf(e)
+		if kind and not (e.unseen and (kind == "creature" or kind == "object")) then C.Find.Set(FX.ix, key, FX.fields(e))
+		elseif e then C.Find.Remove(FX.ix, key) end
 	end
 	if FX.qh > FX.qt then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
