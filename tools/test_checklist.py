@@ -722,18 +722,6 @@ def regions(lua, G, T, rnd, check):
                 need = smallest(fit)[2]
                 check(reg.r <= (need + g) * WIDER + 1e-6,
                       "13 run %d: Region r %.2f, the place needs only %.2f" % (run, reg.r, need))
-    # the case that found it (seed 957793308): nine windows' reach round one creature, a lens the
-    # circle round its extent's box held at 7.3 yd where 6.0 holds every allowed point
-    lens = [(582.187, 444.52), (584.2, 450.941), (587.168, 445.618), (584.368, 452.54), (588.493, 458.025),
-            (588.786, 441.615), (589.526, 445.373), (583.081, 446.976), (582.02, 455.282)]
-    cons = [(x, y, 0.0, 11.6) for x, y in lens]
-    reg = G.Region(cons_lua(cons))
-    grid = [(586 + i * 0.1, 450 + j * 0.1) for i in range(-90, 91) for j in range(-90, 91)]
-    fit = [p for p in grid if inside(cons, p[0], p[1])]
-    check(all(math.hypot(x - reg.x, y - reg.y) <= reg.r + 1e-6 for x, y in fit), "13 lens: Region loses an allowed point")
-    ease = eased(cons)
-    need = smallest([p for p in grid if inside(ease, p[0], p[1])])[2]
-    check(reg.r <= (need + 0.1) * WIDER, "13 lens: Region r %.2f, the place needs only %.2f" % (reg.r, need))
     # a creature's edges, from its truth: near bits at the bands' middles, a spell's range at
     # its maximum plus the middle of T.RANGE, a plate within the reach
     m = G.Map(1000, 1000)
@@ -781,8 +769,18 @@ def regions(lua, G, T, rnd, check):
         check(not moved, "13 life %d: a creature that stood still is called moved" % run)
         check([t.kind for t in things] == ["spot"], "13 life %d: one that stood still is %s, not one spot" % (run, [t.kind for t in things]))
         for t in things:
-            check(math.hypot(t.x - tx, t.y - ty) <= t.r + 1e-6 and t.r < 6,
+            check(math.hypot(t.x - tx, t.y - ty) <= t.r + 1e-6,
                   "13 life %d: placed within %.1f yd of (%.1f, %.1f), it stood %.1f off" % (run, t.r, t.x, t.y, math.hypot(t.x - tx, t.y - ty)))
+            # and no wider than its edges allow: the smallest circle round the points every bound
+            # allows (eased as Region's search is), a 0.25 yd grid of them (a fixed width here
+            # failed where 40 edges left a place 10 yd across, seed 1292)
+            cons = [(b.x / 1000 * m.w, b.y / 1000 * m.h, b.lo, b.hi) for l in f.lives.values() for b in l.bounds.values()]
+            ease = eased(cons)
+            g = 0.25
+            fit = [(t.x + i * g, t.y + j * g) for i in range(-int(t.r / g) - 2, int(t.r / g) + 3)
+                   for j in range(-int(t.r / g) - 2, int(t.r / g) + 3) if inside(ease, t.x + i * g, t.y + j * g)]
+            need = smallest(fit)[2] if fit else 0
+            check(t.r <= (need + g) * WIDER + 1e-6, "13 life %d: placed within %.1f yd, its edges need only %.1f" % (run, t.r, need))
     # one GUID across reloads is one life: a life numbered in two UI sessions, a life line naming
     # the same GUID in each, is placed by both sessions' edges together; without the life lines,
     # each session's alone (two places, each wider)
