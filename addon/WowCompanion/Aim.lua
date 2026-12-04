@@ -1,0 +1,58 @@
+-- The one aim: what the nav provider's arrow and the pins provider's "aim" layer point at, and
+-- which page set it (the Compendium's critique, 2026-12-04: Explore, the Compendium and Loot each
+-- kept their own "I hold the arrow" over the one arrow, so aiming in one left another's button
+-- saying "Stop aiming" and its let-go dropped the other's aim; three pairs of words for one act).
+--   WC.Aim.Set(owner, key, points, label)   points { { map, x, y, label?, color?, f? }, ... } (x, y
+--       0-100; f "e" for a point in Polestar's Era frame, which only a pin takes): the arrow at the
+--       first in the live frame (the caller puts the nearest first), every point pinned
+--   WC.Aim.Holds(owner, key)                whether owner's key is aimed at now (key nil: anything of owner's)
+--   WC.Aim.Release(owner)                   lets go when owner holds the aim (nil: whoever does)
+--   WC.Aim.OnChange(fn)                     fn(owner, key) whenever the aim changes (nil, nil: none)
+--   WC.Aim.Can()                            whether an arrow or pins addon can aim at all
+--   WC.Aim.Words(holds)                     the one pair of words for the button, by what aims
+local LAYER = "aim"
+local held -- { owner, key }
+local told = {}
+
+WC.Aim = {}
+
+local function tell()
+	for _, fn in ipairs(told) do WC.Safely("aim changed", fn, held and held.owner, held and held.key) end
+end
+
+function WC.Aim.Can() return WC.Has("nav", "aim") or WC.Has("pins", "set") end
+
+function WC.Aim.Words(holds)
+	if WC.Has("nav", "aim") then return holds and "Stop aiming" or "Aim here" end
+	return holds and "Clear the pin" or "Pin on the map"
+end
+
+function WC.Aim.Holds(owner, key)
+	return held ~= nil and held.owner == owner and (key == nil or held.key == key)
+end
+
+function WC.Aim.Set(owner, key, points, label)
+	if not (points and points[1]) then return end
+	local first
+	for _, p in ipairs(points) do
+		if not p.f then first = p break end
+	end
+	if first and WC.Has("nav", "aim") then WC.Use("nav").aim(first.map, first.x, first.y, first.label or label) end
+	if WC.Has("pins", "set") then
+		local pins = {}
+		for i, p in ipairs(points) do pins[i] = { map = p.map, x = p.x, y = p.y, f = p.f, color = p.color, label = p.label or label } end
+		WC.Use("pins").set(LAYER, pins)
+	end
+	held = { owner = owner, key = key }
+	tell()
+end
+
+function WC.Aim.Release(owner)
+	if not held or (owner and held.owner ~= owner) then return end
+	held = nil
+	if WC.Has("nav", "release") then WC.Use("nav").release() end
+	if WC.Has("pins", "clear") then WC.Use("pins").clear(LAYER) end
+	tell()
+end
+
+function WC.Aim.OnChange(fn) told[#told + 1] = fn end

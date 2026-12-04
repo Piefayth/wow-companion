@@ -158,7 +158,9 @@ extras a player may use, never required (the player, 2026-11-11).
     board; `WC.Board.Post`; `WC.Say`, our addons' notices, each a chat line, never a notice window;
     `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
     and Settings' Status), `Providers/` (price, nav, gear, itemSource,
-    guide, Polestar's pins). Saved: `WowCompanionDB` (module settings).
+    guide, Polestar's pins), `Aim.lua` (`WC.Aim`, the one aim: what the nav arrow and the "aim" pins point at
+    and which page set it, its one pair of words; Explore, the Compendium and Loot share it, so one's aim
+    lets another's go). Saved: `WowCompanionDB` (module settings).
   - `WowCompanion_Link` (needs Core): the PC bridge. `Conversations.lua` (the conversations as the PC keys them,
     and their names: the player's, kept in the companion's settings as `name_<key>` and
     read from its status, else Main, Two, Three, Four, Five, Quick; `WC.Conversations`, `.Rename`). `Link.lua` the channel
@@ -483,12 +485,22 @@ the view's rim, never cut; answered things none),
     and the Compendium's). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
     Wowhead that discovers by itself and guides to its gaps, browsed as lists, never the map grid): what Harvest saw
     and nothing of a database (the player: "leave db out in first pass"), by list (Vendors, Trainers, Quest givers,
-    Services, Creatures, Objects: `Book.lua`'s pure fold of the records, `python -I tools/test_book.py`), near you (on
-    the player's map, nearest first: from the edge of where `T.Places` puts it with no database spawn, an object where it
-    was opened from) or everywhere (triangle), the d-pad's left and right the lists; the chosen entry's ledger (its
-    level and standing, its gaps (`B.Gaps`: wares or lessons unread, drops short of `T.TRIALS`, not placed), what it
-    sells at the standing read, teaches, offers and takes, its services, Loot's drops, where it was seen) with its map
-    under the head, centred on where it stands and following the cursor; square aims at it and lets go.
+    Services, Creatures and Objects (those no other list holds): `Book.lua`'s pure fold of the records, `python -I
+    tools/test_book.py`; a view with nothing dimmed), the d-pad's left and right the lists. One list: what was seen on
+    the player's map, nearest first (from the edge of where `T.Places` puts it with no database spawn, an object where
+    it was opened from), the order taken as the tab shows, the view or map changes, and once the places are found (never
+    a passing order; distances update under a still order), then each other zone a heading that opens and closes. A
+    row says what the thing is: a vendor's wares by item class, lessons, a giver's quests new or ready for this
+    character (the game's quest log, never another character's list), the service (a mailbox too), a creature's levels
+    and kills, a node by what it gave; a mark when a visit would tell more (`B.Gaps`: wares or lessons unread or read
+    in part, a spot unknown; drops are a count of kills on its page, never a gap). The chosen entry's ledger scrolls and
+    is walked by Blizzard's cursor (cross on an entry goes in, each row a stop with its item's, spell's or quest's
+    tooltip, cross on a row back to the entry; no key of the page's own): what it is and where (a spot's yards, an
+    area's edges, where it roams), its wares at the standing read, lessons, quests, services, Loot's drops, what a node
+    gave, where it was seen, and last "Still to learn"; a map at the head's right holding still while the cursor walks
+    the list (the zone round the player and the list's things, never enlarged past the art; their spots dim, the
+    chosen lit with its area or roaming patches, the player's arrow); square aims the one aim (`WC.Aim`) at its
+    nearest spot, never an area's middle, let go when the player reaches it (a window of it, a kill, a loot).
     **Every read of another addon is `Sources.lua`'s** (Polestar's database: roles, sides and its quests'
     conditions as plain fields, and a creature's spawn points, which only place one Harvest saw; gathering nodes and walking maps behind an interface of ours;
     without it, nothing expected of a giver, and no cell groundless;

@@ -90,6 +90,9 @@ local methods = {
 		if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end
 	end,
 	GetTextColor = function() return 1, 1, 1 end,
+	SetWordWrap = function(s, on) s.nowrap = not on end,
+	SetFontObject = function(s, font) s.font = font end,
+	SetAlpha = function(s, a) s.alpha = a end,
 	GetTop = function() return 300 end, GetBottom = function() return 0 end, GetLeft = function() return 0 end,
 	IsVisible = function(s) return s.shown end, IsShown = function(s) return s.shown end,
 	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
@@ -159,7 +162,8 @@ UnitClass = function() return "Warrior", "WARRIOR", 1 end
 UnitFactionGroup = function() return "Horde" end
 WowCompanion_Glyph = function(name) return "[" .. name .. "]" end
 C_CVar = { GetCVar = function(name) return name == "nameplateMaxDistance" and "45" or "1" end }
-C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetTitleForQuestID = function() return nil end }
+C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetTitleForQuestID = function() return nil end,
+	ReadyForTurnIn = function(q) return q % 3 == 0 end, IsOnQuest = function(q) return q % 3 == 1 end, RequestLoadQuestByID = function() end }
 C_TooltipInfo = { GetHyperlink = function() return nil end }
 C_Texture = { GetAtlasInfo = function() return nil end }
 -- STICKS, while set: { { x, y } left, { x, y } right }
@@ -194,6 +198,7 @@ MOUSE = false
 WC = {
 	Mouse = function() return MOUSE end,
 	Has = function() return false end, Use = function() return {} end,
+	Safely = function(_, fn, ...) return fn(...) end,
 	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end, IsFocused = function() return true end,
@@ -207,13 +212,14 @@ TABS = {}
 -- the Agent's row of views (WindowKeys.lua): its body under it, the chosen one lit
 function WC.Window.Views(p, names, pick)
 	local views = { body = CreateFrame("Frame", nil, p), names = names, pick = pick }
-	function views:Paint(i) self.lit = i end
+	function views:Paint(i, dim) self.lit, self.dim = i, dim end
 	return views
 end
 WC.Window.AimPage = function() end
 ITEM_QUALITY_COLORS = {}
 C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id) or nil end, RequestLoadItemDataByID = function() end,
-	GetItemQualityByID = function() return 1 end, GetItemIconByID = function() return 1 end }
+	GetItemQualityByID = function() return 1 end, GetItemIconByID = function() return 1 end,
+	GetItemInfoInstant = function(id) return id, ({ "Consumable", "Trade Goods", "Weapon" })[id % 3 + 1] end }
 C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellTexture = function() return 1 end }
 C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. "c" end }
 Harvest = { On = function(fn) HARVEST_ON = fn end }
@@ -677,11 +683,19 @@ frames(2)
 return kinds, subs, prompts
 """
 
-# The Compendium after Explore (its marks and Explore's share the stand-in's one list of frames):
-# every view, near you and everywhere, with the controller and the mouse, every row chosen.
+# The Compendium after Explore (its marks and Explore's share the stand-in's one list of frames),
+# its details at the default window's size (the critique, 2026-12-04: a 300-high pane drew no
+# section, so what the page says of a vendor was never read): every view, with the controller and
+# the mouse. The list holds what was seen on the player's map, in the order of its distances, then
+# every other zone's heading; every entry is chosen; its details hold its sections (a vendor's
+# wares under "Sells"), each row a stop the cursor walks down to the last (the ledger moving a row
+# as it reaches the edge) and cross on a row takes the cursor back to the entry; the map shows the
+# list's things dim and the chosen one's spots lit; and no text of the page is wider than its box.
 BOOK = r"""
 local C = HarvestChecklist
 local page = BOOKPAGE
+local detail = page.pad.spot
+detail.w, detail.h = 470, 398
 local function frames(n)
 	for _ = 1, n do
 		for _, f in ipairs(FRAMES) do
@@ -714,50 +728,109 @@ local function rows()
 	local out = {}
 	for _, f in ipairs(FRAMES) do
 		local e = rawget(f, "entry")
-		if f.shown and type(e) == "table" and e.e and inBook(f) then out[#out + 1] = f end
+		if f.shown and type(e) == "table" and (e.e or e.zone) and inBook(f) then out[#out + 1] = f end
 	end
 	return out
 end
--- the pins drawn on the details' map: shown textures with an icon placed on its canvas
-local function pins()
-	local n = 0
+-- the details' stops shown, by the row index they hold
+local function stops()
+	local out, n = {}, 0
 	for _, f in ipairs(FRAMES) do
-		if f.shown and rawget(f, "atlas") and rawget(f, "cx") and rawget(f, "anchor") ~= f.parent and inBook(f) then n = n + 1 end
+		if f.shown and rawget(f, "index") and rawget(f, "row") and inBook(f) then out[f.index] = f n = n + 1 end
 	end
-	return n
+	return out, n
+end
+-- the pins on the map: lit (a pin's full width) and dim
+local function pins()
+	local lit, dim = 0, 0
+	for _, f in ipairs(FRAMES) do
+		if f.shown and rawget(f, "atlas") and rawget(f, "cx") and rawget(f, "anchor") ~= f.parent and inBook(f) then
+			if f.w == 16 then lit = lit + 1 else dim = dim + 1 end
+		end
+	end
+	return lit, dim
+end
+-- no text of the page wider than its box: a line that does not wrap, at the font's width a letter
+local WIDE = { GameFontNormalLarge = 9, GameFontNormalHuge = 12, GameFontNormal = 6.5 }
+local function plain(t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "00")) end
+local function fits(where)
+	for _, f in ipairs(FRAMES) do
+		if f.shown and rawget(f, "nowrap") and type(f.text) == "string" and f.text ~= "" and inBook(f) and rawget(f, "w") then
+			local each = WIDE[type(f.font) == "string" and f.font or ""] or (f.font == GameFontNormalLarge and 9) or
+				(f.font == GameFontNormal and 6.5) or 6
+			if #plain(f.text) * each > f.w + 1 then problem("%s: %q cut: %d letters in %d", where, plain(f.text), #plain(f.text), f.w) end
+		end
+	end
 end
 local m = C.Map(MAP)
 local function check(where)
 	local rs = rows()
-	local last
-	for i, f in ipairs(rs) do
+	local last, headed
+	for _, f in ipairs(rs) do
 		local r = f.entry
-		if not saw[r.key] then problem("%s: row %s for a thing no record names", where, r.key) end
-		if HERE then
-			if not r.e.maps[MAP] then problem("%s: near you lists %s, never seen on the player's map", where, r.key) end
-			if last and last.dist == nil and r.dist ~= nil then problem("%s: %s placed after one not placed", where, r.key) end
-			if last and last.dist and r.dist and r.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it", where, r.key) end
+		if r.zone then headed = true
+		else
+			if not saw[r.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, r.key) end
+			if not headed then
+				if not r.e.maps[MAP] then problem("%s: %s listed here, never seen on the player's map", where, r.key) end
+				if last and last.dist == nil and r.dist ~= nil then problem("%s: %s placed after one not placed", where, r.key) end
+				if last and last.dist and r.dist and r.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it", where, r.key) end
+				last = r
+			end
+			if #r.line:gsub("[\128-\191]", "") > 36 then problem("%s: %s's line %q longer than a row holds", where, r.key, r.line) end
 		end
-		last = r
-		-- chosen: its details, and its map's pins where it stands
-		if MOUSE then f.scripts.OnClick(f, "LeftButton") else SELECT(f) end
-		local onMap = HERE and MAP or nil
-		if not HERE then
-			local at
-			for mp, t in pairs(r.e.maps) do if not at or t > r.e.maps[at] then at = mp end end
-			onMap = at
-		end
-		local want = 0
-		if onMap == MAP then
-			if r.e.npc then
-				local placed = C.QuestionRules.Places(C.Facts(), MAP, m, r.e.npc, nil)
-				want = #placed.spots + (placed.patches and 1 or 0)
-			else
-				want = #(r.e.points[MAP] or {})
+	end
+	for _, f in ipairs(rs) do
+		local r = f.entry
+		if r.e then
+			if MOUSE then f.scripts.OnClick(f, "LeftButton") else SELECT(f) end
+			fits(where .. ", " .. r.key)
+			-- its lit pins: its spots (and a roaming one's patch), on the player's map
+			local want = 0
+			if r.map == MAP then
+				if r.e.npc then
+					local placed = C.QuestionRules.Places(C.Facts(), MAP, m, r.e.npc, nil)
+					want = #placed.spots + (placed.patches and 1 or 0)
+				else
+					want = #(r.e.points[MAP] or {})
+				end
+			end
+			local lit = pins()
+			if lit ~= want then problem("%s: %s chosen, %d lit pins on its map, it stands at %d", where, r.key, lit, want) end
+			-- a vendor's wares are on its page
+			if r.e.vendor and #r.e.vendor.rows > 0 then
+				local said
+				for _, g in ipairs(FRAMES) do if g.shown and g.text == "Sells" and inBook(g) then said = true end end
+				if not said then problem("%s: %s's wares not shown", where, r.key) end
+			end
+			if not MOUSE then
+				-- cross: the cursor into the details, walked down to the last row, then cross back
+				f.scripts.OnClick(f, "LeftButton")
+				local at, n = stops()
+				if n > 0 then
+					if not (CURSOR and rawget(CURSOR, "index")) then problem("%s: cross on %s left the cursor off the details", where, r.key) end
+					local i, total = CURSOR and CURSOR.index or 1, 0
+					for _ = 1, 200 do
+						at = stops()
+						local nxt = at[i + 1]
+						if not nxt then break end
+						SELECT(nxt)
+						i = CURSOR.index
+						total = i
+					end
+					local _, all = stops()
+					if all > 0 and C.Book and total > 0 then
+						local s2 = stops()
+						if s2[i + 1] then problem("%s: %s's details stop short of row %d", where, r.key, i + 1) end
+					end
+					CURSOR.scripts.OnClick(CURSOR, "LeftButton")
+					if CURSOR ~= f then problem("%s: cross on a row of %s's details did not go back to it", where, r.key) end
+				end
 			end
 		end
-		if pins() ~= want then problem("%s: %s chosen, %d pins on its map, it stands at %d", where, r.key, pins(), want) end
 	end
+	local _, dim = pins()
+	if #rs > 0 and dim < 0 then problem("%s: dim pins %d", where, dim) end
 	return #rs
 end
 page.shown = true
@@ -765,18 +838,11 @@ page.scripts.OnShow(page)
 frames(3)
 for _, mouse in ipairs({ false, true }) do
 	MOUSE = mouse
-	for _, here in ipairs({ true, false }) do
-		for i = 1, #C.Book.KINDS do
-			HERE = here
-			frames(1)
-			local n = check(("%s, %s, view %d"):format(mouse and "mouse" or "controller", here and "near you" or "everywhere", i))
-			if n > 0 then views[C.Book.KINDS[i].key] = true end
-			page.pad.step(1)
-			frames(1)
-		end
-		local items = page.pad.menu()
-		SHOWN[#SHOWN + 1] = items[1][1]
-		items[1][2]()
+	for i = 1, #C.Book.KINDS do
+		frames(1)
+		local n = check(("%s, view %d"):format(mouse and "mouse" or "controller", i))
+		if n > 0 then views[C.Book.KINDS[i].key] = true end
+		page.pad.step(1)
 		frames(1)
 	end
 end
@@ -862,6 +928,7 @@ def world(seed, plant=False):
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     lua.execute(child.group(0))
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
+    lua.execute(open(os.path.join(CORE, "Aim.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     if plant:
         chunks, now, quests, roles, spawns = planted(lua, M)

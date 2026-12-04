@@ -10,14 +10,13 @@ local D = WC.LootData
 local M = WC.Module("LootTab")
 local LIST, HEAD = 250, 30
 local COIN_ICON, NO_ICON = 133784, 134400
-local PIN_LAYER = "loot"
 local OWN, DATABASE = { 1, 0.82, 0 }, { 0.45, 0.7, 1 }
 local page, list, content, detail, rows, ledger
 local views -- the row of views (WC.Window.Views)
 local view, picked = 1, {}
-local chosen, chosenRow, pinned, mapWord, mapAct
+local chosen, chosenRow, mapWord, mapAct
 local open = {}
-local draw, drawChosen
+local draw, drawChosen, nearestFirst
 
 local function itemName(id)
 	local name = C_Item.GetItemNameByID(id)
@@ -435,6 +434,21 @@ draw = function()
 	drawChosen(found)
 end
 
+-- points with those on the player's map first, nearest first: the arrow takes the first
+nearestFirst = function(points)
+	local map = C_Map.GetBestMapForUnit("player")
+	local pos = map and C_Map.GetPlayerMapPosition(map, "player")
+	local hidden = issecretvalue or function() return false end
+	local px, py
+	if pos and not hidden(pos.x) and not hidden(pos.y) then px, py = pos.x * 100, pos.y * 100 end
+	local function key(p)
+		if p.map ~= map or p.f or not px then return math.huge end
+		return (p.x - px) ^ 2 + (p.y - py) ^ 2
+	end
+	table.sort(points, function(a, b) return key(a) < key(b) end)
+	return points
+end
+
 drawChosen = function(found)
 	ledger:Clear()
 	if detail:GetWidth() < 10 or detail:GetHeight() < 10 then return end
@@ -446,18 +460,17 @@ drawChosen = function(found)
 		ledger:Draw(doc)
 		if doc.session then
 			setMap("New session", function() D.NewSession() draw() end)
-		elseif pinned == found.key then
-			setMap("Clear map", function()
-				WC.Use("pins").clear(PIN_LAYER)
-				pinned = nil
+		elseif WC.Aim.Holds("loot", found.key) then
+			-- the one aim (WC.Aim, Core's Aim.lua), shared with Explore and the Compendium
+			setMap(WC.Aim.Words(true), function()
+				WC.Aim.Release("loot")
 				draw()
 			end)
 		else
-			local points = WC.Use("pins") and found.pins and found.pins()
+			local points = WC.Aim.Can() and found.pins and nearestFirst(found.pins())
 			local any = points and #points > 0 or false
-			setMap(any and "Show on map" or nil, function()
-				WC.Use("pins").set(PIN_LAYER, points)
-				pinned = found.key
+			setMap(any and WC.Aim.Words(false) or nil, function()
+				WC.Aim.Set("loot", found.key, points, found.name)
 				draw()
 			end)
 		end
@@ -476,6 +489,7 @@ local function soon()
 end
 
 function M:Enable()
+	WC.Aim.OnChange(function() if page and page:IsVisible() and chosen then draw() end end)
 	self:Event("ITEM_DATA_LOAD_RESULT", soon)
 	self:Event("LOOT_CLOSED", soon)
 	self:On("MARKET_SCAN", function()

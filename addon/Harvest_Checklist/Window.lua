@@ -67,7 +67,6 @@ local ROAM = { 0.55, 0.75, 1, 0.16 } -- where a creature roams: its patches' sha
 local ROAM_EDGE = { 0.7, 0.85, 1, 0.8 } -- and their dashed edge
 local DASH = 6 -- a dash of that edge, and the gap after it, in pixels about
 local DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]] -- a white disc (Blizzard's portrait mask)
-local PIN_LAYER = "checklist"
 local CELL_PX = 80 -- a cell's side at the deepest zoom, in the screen's own pixels
 local WHEEL = 2 ^ (1 / 3) -- the zoom's factor a notch of the mouse's wheel
 local ZOOM_RATE, PAN_RATE = 2, 1 -- the sticks pushed full: doublings of the zoom, and views panned, a second
@@ -200,11 +199,12 @@ local function minimapPin(p)
 	WCPins.Set(keep)
 end
 
+-- The arrow and the map's pin are the one aim's (WC.Aim, Core's Aim.lua), shared with the
+-- Compendium and Loot: an aim of theirs lets this one go (WC.Aim.OnChange, below)
 local function letGo()
 	if not aimed then return end
 	aimed = nil
-	if WC.Has("nav", "release") then WC.Use("nav").release() end
-	if WC.Has("pins", "clear") then WC.Use("pins").clear(PIN_LAYER) end
+	WC.Aim.Release("explore")
 	minimapPin(nil)
 end
 
@@ -212,15 +212,21 @@ end
 local function aim(e, x, y, label)
 	if not x then x, y = spot(e) end
 	aimed = { map = e.map, cell = e.cell, col = e.col, row = e.row }
-	if WC.Has("nav", "aim") then WC.Use("nav").aim(e.map, x, y, label) end
-	if WC.Has("pins", "set") then WC.Use("pins").set(PIN_LAYER, { { map = e.map, x = x, y = y, label = label } }) end
+	WC.Aim.Set("explore", e.map .. ":" .. e.cell, { { map = e.map, x = x, y = y } }, label)
 	minimapPin({ map = e.map, x = x, y = y, r = G.CELL / 2, label = label, checklist = true })
 end
+WC.Aim.OnChange(function(owner)
+	if owner ~= "explore" and aimed then
+		aimed = nil
+		minimapPin(nil)
+	end
+end)
 
--- the aim's button's words, by what aims (an arrow addon's arrow, else a pin); nil with neither
+-- the aim's button's words (WC.Aim's one pair, by what aims; WoW Companion: Pins' minimap pin
+-- alone is a pin too); nil with nothing to aim
 local function aimLabel()
-	if WC.Has("nav", "aim") then return "Aim the arrow here" end
-	if WC.Has("pins", "set") or WCPins then return "Pin it on the map" end
+	if WC.Aim.Can() then return WC.Aim.Words(false) end
+	if WCPins then return "Pin on the map" end
 end
 
 -- a ring in parent, width wide, gap outside l, t, r, b (pixels from its top left), edged

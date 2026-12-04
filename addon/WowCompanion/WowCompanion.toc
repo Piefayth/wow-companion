@@ -22,3 +22,4 @@ Providers\ItemSource.lua
 Providers\Guide.lua
 Providers\Pins.lua
 Providers\DungeonNav.lua
+Aim.lua

@@ -689,15 +689,20 @@ end
 -- than the plates ("a coherent background").
 -- Style.Ledger(detail) -> ledger: ledger:Draw(doc), ledger:Clear(), and ledger:Text(x, y, value,
 -- object, width, justify, colour) for a line of its own. doc: { title, sub (the grey line), big
--- (at the right), inset (a band that high kept clear under the head, its top and height told to
--- doc.place(top, height): the Compendium's map), sections = { { label, right, rows = { { texture,
--- quality, name, count, worth } } } } }. Every row the same height on every page; what does not fit
--- is "and N more" (the player, 2026-12-02: rows squeezed to fit a long page read cramped beside a
--- short one's).
+-- (at the right), sections = { { label, right, rows = { { texture, quality, name, count, worth } } } } },
+-- and for a page whose details scroll (the Compendium's): head (the head's height, HEAD_H unless
+-- given), aside (a width kept clear at the head's right, its box told to doc.place(x, top, width,
+-- height): the Compendium's map), start (the first row drawn, counting every section's rows from
+-- 1: its section's plate drawn over it), and onRow(i, y, height, row) told of each row drawn (the
+-- page lays a cursor stop on it); Draw then gives the last row drawn and the number of rows.
+-- Every row the same height on every page; on a page that does not scroll, what does not fit is
+-- "and N more" (the player, 2026-12-02: rows squeezed to fit a long page read cramped beside a
+-- short one's), and on one that does, the foot says how many are below.
 local HEAD_H, PLATE_H, PLATE_SHADE, BAND_SHADE = 56, 24, 0.62, 0.8
 local FOOT, ROW_H = 34, 26
 local SECTION_GAP = 14 -- every section plate after the first stands this much taller
 local COUNT_W, WORTH_W = 136, 96 -- the count holds "100%  (12 of 471)" (2026-12-02)
+local RIGHT_AT = 0.5 -- a section plate's words on its right start this share across (none: the label has it all)
 function Style.Ledger(detail)
 	local S = Style
 	-- the ledger's parts, reused at each draw
@@ -801,7 +806,10 @@ function Style.Ledger(detail)
 			icon(x0, y - math.floor((h - size) / 2), size, r.texture, r.quality)
 			x = x0 + size + 6
 		end
-		text(x, mid, r.name, "GameFontHighlightSmall", x1 - x - COUNT_W - WORTH_W)
+		-- a row of words alone (no count, no worth) has the row's whole width
+		local alone = (r.count or "") == "" and (r.worth or "") == ""
+		text(x, mid, r.name, "GameFontHighlightSmall", alone and x1 - x or x1 - x - COUNT_W - WORTH_W)
+		if alone then return end
 		text(x1 - COUNT_W - WORTH_W, mid, S.GREY .. (r.count or "") .. "|r", "GameFontHighlightSmall", COUNT_W, "RIGHT")
 		text(x1 - WORTH_W, mid, r.worth or "", "GameFontHighlightSmall", WORTH_W, "RIGHT")
 	end
@@ -809,61 +817,98 @@ function Style.Ledger(detail)
 	local function drawDoc(doc)
 		local w, h = detail:GetWidth(), detail:GetHeight()
 		local top, bottom = 7, -(h + 7)
+		local headH = doc.head or HEAD_H
+		local aside = doc.aside or 0
 		-- the head: the name over the grey line as one block centred on the plate,
-		-- the total centred on the block
-		plate(top, -HEAD_H, w, bottom)
-		local cy = math.floor((top - HEAD_H) / 2)
-		text(2, cy + 16, doc.title, "GameFontNormalLarge", w * 0.62, "LEFT", S.NAME_LIT)
-		if doc.sub then text(2, cy - 6, S.GREY .. doc.sub .. "|r", "GameFontHighlightSmall", w * 0.62) end
-		if doc.big then text(w * 0.4, cy + 10, doc.big, "GameFontNormalHuge", w * 0.6 - 2, "RIGHT") end
-		if doc.inset and doc.place then doc.place(-HEAD_H, doc.inset) end
+		-- the total centred on the block, left of what is set aside at its right
+		plate(top, -headH, w, bottom)
+		local cy = math.floor((top - headH) / 2)
+		local tw = aside > 0 and w - aside - 10 or w * 0.62
+		text(2, cy + 16, doc.title, "GameFontNormalLarge", tw, "LEFT", S.NAME_LIT)
+		if doc.sub then text(2, cy - 6, S.GREY .. doc.sub .. "|r", "GameFontHighlightSmall", tw) end
+		if doc.place then doc.place(w - aside, -2, aside, headH - 4) end
+		if doc.big then
+			if aside > 0 then
+				text(2, cy - 26, doc.big, "GameFontNormal", tw)
+			else
+				text(w * 0.4, cy + 10, doc.big, "GameFontNormalHuge", w * 0.6 - 2, "RIGHT")
+			end
+		end
 		local footTop = -(h - FOOT - 10)
 		local sections = doc.sections or {}
 		local lines = 0
 		for _, s in ipairs(sections) do
 			lines = lines + #s.rows
 		end
+		local scrolls = doc.onRow ~= nil
+		local start = scrolls and math.max(1, math.min(doc.start or 1, lines)) or 1
 		local rowH = ROW_H
-		local y, drawn, n = -HEAD_H - (doc.inset or 0), 0, 0
+		local y, drawn, n, index, last = -headH, 0, 0, 0, 0
 		local function band()
 			n = n + 1
 			if n % 2 == 0 then stone(y, y - rowH, w, BAND_SHADE) end
 		end
 		for i, s in ipairs(sections) do
-			if s.label then
-				-- after the first, the plate stands SECTION_GAP taller above its label
-				local gap = (i > 1 or y < -HEAD_H - (doc.inset or 0)) and SECTION_GAP or 0
-				if y - gap - PLATE_H - rowH < footTop then break end
-				plate(y, y - gap - PLATE_H, w, bottom)
-				y = y - gap
-				text(2, y - 6, s.label, "GameFontNormal", w - WORTH_W, "LEFT", S.HEAD)
-				text(w - WORTH_W, y - 6, s.right or "", "GameFontNormal", WORTH_W - 2, "RIGHT", S.HEAD)
-				y = y - PLATE_H
-				n = 0
-			end
-			for _, r in ipairs(s.rows) do
-				if y - 2 * rowH < footTop and drawn + 1 < lines then
-					band()
-					text(2, y - math.floor((rowH - 12) / 2), ("%sand %d more|r"):format(S.GREY, lines - drawn), "GameFontHighlightSmall", w)
-					y = y - rowH
-					drawn = lines
-					break
+			-- a section wholly above the start is passed over, its rows counted
+			if index + #s.rows < start then
+				index = index + #s.rows
+				drawn = drawn + #s.rows
+			else
+				if s.label then
+					-- after the first drawn, the plate stands SECTION_GAP taller above its label
+					local gap = (y < -headH) and SECTION_GAP or 0
+					if y - gap - PLATE_H - rowH < footTop then break end
+					plate(y, y - gap - PLATE_H, w, bottom)
+					y = y - gap
+					-- the label at the left, what is said of the section across the rest
+					local right = s.right or ""
+					text(2, y - 6, s.label, "GameFontNormal", right == "" and w - 4 or RIGHT_AT * w - 4, "LEFT", S.HEAD)
+					if right ~= "" then text(RIGHT_AT * w, y - 6, right, "GameFontNormal", (1 - RIGHT_AT) * w - 2, "RIGHT", S.HEAD) end
+					y = y - PLATE_H
+					n = 0
 				end
-				band()
-				ledgerRow(y, w, rowH, r)
-				y = y - rowH
-				drawn = drawn + 1
+				local full = false
+				for _, r in ipairs(s.rows) do
+					index = index + 1
+					if index >= start then
+						if not scrolls and y - 2 * rowH < footTop and drawn + 1 < lines then
+							band()
+							text(2, y - math.floor((rowH - 12) / 2), ("%sand %d more|r"):format(S.GREY, lines - drawn), "GameFontHighlightSmall", w)
+							y = y - rowH
+							drawn = lines
+							full = true
+							break
+						end
+						if scrolls and y - rowH < footTop then
+							full = true
+							break
+						end
+						band()
+						ledgerRow(y, w, rowH, r)
+						if scrolls then doc.onRow(index, y, rowH, r) end
+						last = index
+						y = y - rowH
+					end
+					drawn = drawn + 1
+				end
+				if full or drawn >= lines then break end
 			end
-			if drawn >= lines then break end
 		end
 		while y - rowH >= footTop do
 			band()
 			y = y - rowH
 		end
 		plate(footTop, bottom, w, bottom)
+		if scrolls and last < lines then
+			text(2, footTop - 8, ("%s%d more below|r"):format(S.GREY, lines - last), "GameFontHighlightSmall", w * 0.3)
+		end
+		if scrolls and start > 1 then
+			text(w * 0.7, footTop - 8, ("%s%d above|r"):format(S.GREY, start - 1), "GameFontHighlightSmall", w * 0.3 - 2, "RIGHT")
+		end
+		return last, lines
 	end
 	function ledger:Text(...) return text(...) end
-	function ledger:Draw(doc) drawDoc(doc) end
+	function ledger:Draw(doc) return drawDoc(doc) end
 	return ledger
 end
 

@@ -20,33 +20,44 @@
 --   windows   what -> the server's time it first opened: Harvest's dialog lines (gossip,
 --             merchant, quest, text, and the game's other interaction windows by name: banker,
 --             taxiNode, binder, mailInfo, auctioneer, stableMaster...)
---   offers    quest -> its state in the giver's last list that showed it ("offer", "active", "ready")
+--   offers    quest -> its state in the giver's last list that showed it ("offer", "active", "ready"):
+--             which character's list is not kept, so the window asks the game for this one's
 --   handins   quest -> the server's time its reward window was first opened
 --   opened, gather   an object's: times opened (a loot or dialog window), and the gathering cast's
 --             skill line that opened it (182 Herbalism, 186 Mining)
+--   gave      an object's: item -> how many its loot windows gave (what names a node: its herb)
+--   windows   an object's too: the game's interaction windows it opened (a mailbox's mailInfo)
 --   points    an object's: uiMapID -> { { x, y }, ... }, where the player stood as it was opened
 --             or stood at (thousandths of the map, one per whole thousandth): within reach of it
 local B = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Book = B
 
--- the lists, in the order the window shows them: { key, name, of(entry) }
+-- the lists, in the order the window shows them: { key, name, of(entry) }. Creatures and
+-- objects are the ones no other list holds: a vendor is found under Vendors, never twice.
 local SERVICE_SKIP = { gossip = true, merchant = true, quest = true, text = true, trainer = true }
-local function services(e)
+-- the services entry e gave (the game's interaction windows by Harvest's name), sorted
+function B.Services(e)
+	local out = {}
 	for what in pairs(e.windows or {}) do
-		if not SERVICE_SKIP[what] then return true end
+		if not SERVICE_SKIP[what] then out[#out + 1] = what end
 	end
-	return false
+	table.sort(out)
+	return out
 end
+local function vendor(e) return e.npc and (e.vendor or e.windows.merchant) and true or false end
+local function trainer(e) return e.npc and (e.trainer or e.windows.trainer) and true or false end
+local function giver(e) return e.npc and (next(e.offers) or next(e.handins) or e.windows.quest) and true or false end
+local function service(e) return #B.Services(e) > 0 end
 B.KINDS = {
-	{ key = "vendor", name = "Vendors", of = function(e) return e.npc and (e.vendor or (e.windows and e.windows.merchant)) and true or false end },
-	{ key = "trainer", name = "Trainers", of = function(e) return e.npc and (e.trainer or (e.windows and e.windows.trainer)) and true or false end },
-	{ key = "giver", name = "Quest givers", of = function(e)
-		return e.npc and (next(e.offers or {}) or next(e.handins or {}) or (e.windows and e.windows.quest)) and true or false
+	{ key = "vendor", name = "Vendors", of = vendor },
+	{ key = "trainer", name = "Trainers", of = trainer },
+	{ key = "giver", name = "Quest givers", of = giver },
+	{ key = "service", name = "Services", of = service },
+	{ key = "creature", name = "Creatures", of = function(e)
+		return e.npc ~= nil and not (vendor(e) or trainer(e) or giver(e) or service(e))
 	end },
-	{ key = "service", name = "Services", of = function(e) return e.npc and services(e) or false end },
-	{ key = "creature", name = "Creatures", of = function(e) return e.npc ~= nil end },
-	{ key = "object", name = "Objects", of = function(e) return e.object ~= nil end },
+	{ key = "object", name = "Objects", of = function(e) return e.object ~= nil and not service(e) end },
 }
 
 function B.Facts()
@@ -60,7 +71,7 @@ local function entry(b, npc, object)
 	local e = t[id]
 	if not e then
 		e = npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0 }
-			or { object = object, maps = {}, opened = 0, points = {} }
+			or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {} }
 		t[id] = e
 	end
 	return e
@@ -128,6 +139,7 @@ function B.Add(b, rec, time)
 			seen(e, rec, time)
 			point(e, rec)
 			e.opened = e.opened + 1
+			if rec.what and not e.windows[rec.what] then e.windows[rec.what] = time or 0 end
 			return "object", rec.id
 		end
 		if rec.src ~= "npc" then return nil end
@@ -171,6 +183,17 @@ function B.Add(b, rec, time)
 		if kind == "loot" then
 			e.opened = e.opened + 1
 			if GATHER[rec.window] then e.gather = GATHER[rec.window] end
+			-- live, a table; read back, Harvest's "id:n,id:n" text
+			if type(rec.items) == "table" then
+				for item, n in pairs(rec.items) do
+					if type(item) == "number" and type(n) == "number" then e.gave[item] = (e.gave[item] or 0) + n end
+				end
+			elseif type(rec.items) == "string" then
+				for item, n in rec.items:gmatch("(%d+):(%d+)") do
+					item = tonumber(item)
+					e.gave[item] = (e.gave[item] or 0) + tonumber(n)
+				end
+			end
 		end
 		return "object", rec.id
 	end
@@ -209,26 +232,47 @@ function B.Distance(placed, x, y)
 	return best
 end
 
--- What an entry's records leave open, each a gap the guide can send the player to: { key, words }.
--- resolved: its solo kills whose corpse is resolved (T.Resolved's count; T.TRIALS of them tell
--- its drops); placed: where it stands on the map shown (T.Places'), nil off it.
-function B.Gaps(e, resolved, trials, placed)
+-- What a thing's place on a map is, for its words: "spot" (where it stands; near: yards to the
+-- edge of its nearest spot), "roams" (it moves; near: to the nearest patch's edge) or "area"
+-- (somewhere in a circle; near and far: the nearest circle's edges); nil with no place there.
+-- The yards are from x, y (nil without the player's place).
+function B.Place(placed, x, y)
+	if not placed then return nil end
+	local function edges(list)
+		local near, far
+		for _, p in ipairs(list or {}) do
+			if x then
+				local d = math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2)
+				local a = math.max(0, d - (p.r or 0))
+				if not near or a < near then near, far = a, d + (p.r or 0) end
+			end
+		end
+		return near, far
+	end
+	if placed.spots and #placed.spots > 0 then return "spot", (edges(placed.spots)) end
+	if placed.patches and #placed.patches > 0 then return "roams", (edges(placed.patches)) end
+	if placed.areas and #placed.areas > 0 then return "area", edges(placed.areas) end
+	return nil
+end
+
+-- What an entry's records leave open that a visit would answer, each { key, words }, in the
+-- words of what to do: its wares or lessons unread or read in part, and, for a creature known
+-- only to an area, its spot. placed: where it stands on the map shown (T.Places'), nil off it.
+-- Its drops are a count of kills, a fact of its page, never a gap (the critique, 2026-12-04: a
+-- hundred kills is no visit).
+function B.Gaps(e, placed)
 	local out = {}
 	if e.npc then
 		if e.windows.merchant and not (e.vendor and e.vendor.whole) then
-			out[#out + 1] = { key = "sells", words = e.vendor and "wares read with rows hidden" or "wares not read" }
+			out[#out + 1] = { key = "sells", words = e.vendor and "Some wares went unread: reopen its shop"
+				or "Open its shop to see what it sells" }
 		end
 		if e.windows.trainer and not (e.trainer and e.trainer.whole) then
-			out[#out + 1] = { key = "teaches", words = e.trainer and "lessons read with a filter on" or "lessons not read" }
-		end
-		if e.attack or e.kills > 0 then
-			local have = resolved or 0
-			if have < trials then
-				out[#out + 1] = { key = "drops", words = ("drops: %d of %d corpses"):format(have, trials), have = have, want = trials }
-			end
+			out[#out + 1] = { key = "teaches", words = e.trainer and "Read with a filter on: reopen it showing everything"
+				or "Open its training to see what it teaches" }
 		end
 		if placed and #placed.spots == 0 and not placed.patches then
-			out[#out + 1] = { key = "place", words = "not placed yet" }
+			out[#out + 1] = { key = "place", words = "Walk up to it to mark its spot" }
 		end
 	end
 	return out

@@ -178,8 +178,9 @@ end
 
 -- A row of views along a page's top, stepped by the d-pad's left and right
 -- (the page's pad.step), never by the cursor. WC.Window.Views(page, names, pick)
--- -> views: views.body, the page below the row; views:Paint(i) lights view i;
--- a press on one calls pick(i).
+-- -> views: views.body, the page below the row; views:Paint(i, dim) lights view i
+-- (dim[j] true: view j dimmed, nothing in it, so a step there is not spent finding
+-- that out); a press on one calls pick(i).
 local VIEW_STRIP, VIEW_KEY_ROOM = 36, 28 -- the d-pad's glyph, outside each end
 function WC.Window.Views(p, names, pick)
 	local views = { tabs = {} }
@@ -203,13 +204,14 @@ function WC.Window.Views(p, names, pick)
 	WC.Window.KeyGlyph(strip, "PADDLEFT"):SetPoint("CENTER", strip, "LEFT", VIEW_KEY_ROOM / 2, 0)
 	WC.Window.KeyGlyph(strip, "PADDRIGHT"):SetPoint("CENTER", strip, "RIGHT", -VIEW_KEY_ROOM / 2, 0)
 	WC.MarkIgnored(strip)
-	function views:Paint(chosen)
+	function views:Paint(chosen, dim)
 		local w = (strip:GetWidth() - 2 * VIEW_KEY_ROOM) / #self.tabs
 		for i, b in ipairs(self.tabs) do
 			b:ClearAllPoints()
 			b:SetPoint("TOPLEFT", VIEW_KEY_ROOM + (i - 1) * w, 0)
 			b:SetSize(w, VIEW_STRIP - 4)
 			b:SetChosen(i == chosen)
+			b:SetAlpha(dim and dim[i] and i ~= chosen and 0.45 or 1)
 		end
 	end
 	return views

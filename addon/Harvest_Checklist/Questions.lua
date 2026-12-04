@@ -30,14 +30,18 @@ local G, T, S = C.Grid, C.QuestionRules, C.Sources
 
 local facts = T.Facts()
 -- what Harvest's records say, as the rules fold them (QuestionRules' T.Facts): the Compendium's
--- places (T.Places) and resolved corpses (T.Resolved) read them too
+-- places (T.Places) read them too
 function C.Facts() return facts end
 
 -- A creature's name as the game's own cache has it (the tooltip of its unit link), else the
--- item source provider's, else its ID; a name found is kept
+-- item source provider's, else its ID; a name found is kept, and one not found is not looked up
+-- again for RETRY seconds (a list drawn twice a second asked the tooltip for every unnamed row)
 local names = {}
+local missed = {} -- id -> the server's time a lookup last found no name: asked again after RETRY
+local RETRY = 5
 function C.NpcName(id)
 	if names[id] then return names[id] end
+	if missed[id] and GetServerTime() - missed[id] < RETRY then return "Creature " .. id end
 	local ok, data = pcall(C_TooltipInfo.GetHyperlink, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))
 	local line = ok and data and data.lines and data.lines[1]
 	local name = line and line.leftText
@@ -48,6 +52,7 @@ function C.NpcName(id)
 		names[id] = name
 		return name
 	end
+	missed[id] = GetServerTime()
 	return "Creature " .. id
 end
 -- uiMapID -> its lists, made in parts: { all (made again whole when next asked), dirty = { [key]
