@@ -373,7 +373,8 @@ extras a player may use, never required (the player, 2026-11-11).
     line with their yards; items not held answer no range), out of a fight, asked every 0.2 s as Blizzard's own range checks
     are, with the player's place, the client's clock in ms, the plate's alpha (0.4 times out of sight) and what the game told
     of a plate's going (dead, a loading screen, within an interaction distance); a creature's life
-    a number within the UI session, never any part of its GUID, which its dialog lines carry too: for a creature standing
+    a number within the UI session, which its dialog lines carry too, its GUID written once by a "life" line (a GUID
+    survives logins on one layer, each layer's copy its own: one GUID across reloads is one life): for a creature standing
     still, edges from several sides fix its place (measured, player/research/plate-triangulation-results.md: the distances
     and ranges sharp to 0.2 yd, a range about 1.5 yd past the spell's, the plate's a coarse ring near 41 yd with bursts
     inside it); `harvest.py edges` measures them against dialog spots, m10), `Quests` (also each objective's tick with
@@ -426,13 +427,16 @@ extras a player may use, never required (the player, 2026-11-11).
     answered), each thing Harvest saw with open questions where it stands: a creature only where its records prove
     (each bounds its distance from where the player stood: a plate within the reach, the interaction distances and
     the spell ranges within or past their measured yards, a window within interaction distance 2, `T.NEAR`, `T.RANGE`,
-    `T.PLATE`, `T.WINDOW`; one life's bounds together, `G.Region`, a sighting no life names alone; inside that place
-    its one database spawn when there is exactly one; a life whose bounds share no point moved, a fact; a place
-    holding a smaller one of the creature left out; listed in every cell it overlaps), an object in the cell it was
+    `T.PLATE`, `T.WINDOW`; one life's bounds together, `G.Region`, a life its GUID's across reloads (Harvest's life
+    line), a sighting no life names alone; inside that place its one database spawn when there is exactly one; a place
+    holding a smaller one of the creature left out), an object in the cell it was
     opened from; the database never puts an unseen thing on the map: its spawns are claims about a
-    world that changes by season, quest state and phase, the player, 2026-12-03; a place no wider than a pin at the
-    zoom is a pin in the map's own icons (Blizzard's atlases), a wider one a translucent disc, its icon on its rim;
-    pins within a pin's width of a pin already standing join it, in
+    world that changes by season, quest state and phase, the player, 2026-12-03. A creature is one ID: one row in each
+    cell it is in, and three kinds of place (`ctx.creature`): a spot (no wider than `T.SPOT`, a window's reach; the
+    spots of one ID that overlap one) a pin in the map's own icons (Blizzard's atlases); where it roams (a life whose
+    bounds share no point moved, proven: each of its records' bounds a patch, shaded with a dashed edge, its row
+    "wanders" with how many of it were seen at once at most); an area (wider, not yet a spot) drawn only while its
+    row is lit; pins within a pin's width of a pin already standing join it, in
 `C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
 the view's rim, never cut; answered things none),
     across the page with a band of details under it, always the cursor's cell, following it as it moves (its place, its open questions a row each, an icon and a

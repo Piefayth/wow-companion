@@ -9,12 +9,13 @@
 --       (answered once the path, with its heights, came within reach of every level:
 --       Checklist.lua's C.Level). In T.Before's order, open first; nil off a
 --       gridded map.
---   C.Things(map) -> { thing, ... }: what the map's questions are about, one a creature's place
---       (in every cell it overlaps) or an object Harvest saw in a cell, for the map's pins: { key,
---       cell (a creature's: the one its place's middle lies in), npc | object, x, y, r (a
---       creature's place: within r yards of x, y east and south of the map's top left, as T.Map's
---       questions say), questions (its, in T.Before's order), open (how many of them are) }, by key;
---       the ground's own questions are no thing's (the fog says them); nil off a gridded map
+--   C.Things(map) -> { thing, ... }: what the map's questions are about and where, for the map's
+--       pins: { key, kind, cell (the one its middle lies in), npc | object, questions (its, in
+--       T.Before's order), open (how many of them are) }, by key; a creature's kind "spot" (a pin:
+--       x, y, r, yards east and south of the map's top left), "area" (where it may stand, within r
+--       of x, y) or "roams" (where it moved, patches = { { x, y, r }, ... }), QuestionRules'
+--       ctx.creature; an object's "object", one in each cell it was opened from. The ground's own
+--       questions are no thing's (the fog says them); nil off a gridded map
 --   C.Counts(map) -> { walked (seen whole), total (cells with ground or water), sources
 --       (Sources.State(): "ready" when the database's facts are in the questions) }; nil off a
 --       gridded map
@@ -91,7 +92,8 @@ end
 
 -- key's part made again: the cells it was in and is in now merged again (each in T.Before's order)
 local function remake(c, ctx, key, cells)
-	local part = key == "objects" and T.Objects(ctx) or T.Creature(ctx, key)
+	local part, things
+	if key == "objects" then part = T.Objects(ctx) else part, things = T.Creature(ctx, key) end
 	for cell in pairs(c.parts[key] or {}) do
 		c.keys[cell][key] = nil
 		cells[cell] = true
@@ -103,7 +105,8 @@ local function remake(c, ctx, key, cells)
 		cells[cell] = true
 	end
 	c.parts[key] = next(part) and part or nil
-	c.thingsOf[key], c.things = nil, nil
+	-- a creature's things as T.Creature gives them; the objects' made from their part when asked
+	c.thingsOf[key], c.things = things and next(things) and things or nil, nil
 end
 
 local function lists(map)
@@ -200,28 +203,25 @@ function C.Things(map)
 	local c = cache[map]
 	if c.things then return c.things end
 	local out = {}
-	for key, part in pairs(c.parts) do
-		local ts = c.thingsOf[key]
-		if not ts then
-			ts = {}
-			local by = {}
-			for cell, l in pairs(part) do
-				for _, q in ipairs(l) do
-					-- a creature's place is one thing in every cell it overlaps; an object one in each cell
-					local k = q.npc and ("npc:%d:%s"):format(q.npc, q.place) or ("object:%d:%d"):format(q.object, cell)
-					local t = by[k]
-					if not t then
-						t = { key = k, cell = q.home or cell, npc = q.npc, object = q.object, x = q.x, y = q.y, r = q.r, questions = {}, open = 0 }
-						by[k], ts[#ts + 1] = t, t
-					end
-					if t.cell == cell then
-						t.questions[#t.questions + 1] = q
-						if q.open then t.open = t.open + 1 end
-					end
+	local part = c.parts.objects
+	if part and not c.thingsOf.objects then
+		-- an object is one thing in each cell it was opened from
+		local ts, by = {}, {}
+		for cell, l in pairs(part) do
+			for _, q in ipairs(l) do
+				local k = ("object:%d:%d"):format(q.object, cell)
+				local t = by[k]
+				if not t then
+					t = { key = k, kind = "object", cell = cell, object = q.object, questions = {}, open = 0 }
+					by[k], ts[#ts + 1] = t, t
 				end
+				t.questions[#t.questions + 1] = q
+				if q.open then t.open = t.open + 1 end
 			end
-			c.thingsOf[key] = ts
 		end
+		c.thingsOf.objects = ts
+	end
+	for _, ts in pairs(c.thingsOf) do
 		for _, t in ipairs(ts) do out[#out + 1] = t end
 	end
 	table.sort(out, function(a, b) return a.key < b.key end)

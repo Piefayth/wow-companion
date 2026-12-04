@@ -6,10 +6,12 @@
 -- unwalked ground under a translucent fog that fades out over the half cell next to walked
 -- ground (G.Fog, tools/make_fog_art.py), and each thing Harvest saw with open questions where it
 -- stands (C.Things: a creature where its records prove, QuestionRules.lua; an object in the cell
--- it was opened from; the database never puts an unseen thing on the map): a place no wider than
--- a pin is a pin, in the map's own icons (PINS), those near another sharing one (PIN); a wider one
--- a translucent disc of all of it (AREA), its icon on its rim, never a pin at its middle, where
--- nothing need stand. Answered things
+-- it was opened from; the database never puts an unseen thing on the map): a creature's spot (a
+-- place known to a window's reach) or an object is a pin, in the map's own icons (PINS), those
+-- near another sharing one (PIN); where a creature roams (it moved while watched) its patches
+-- shaded with a dashed edge (ROAM), its icon on the first one's top; where one may stand, not yet
+-- known to a spot (an area), is drawn only while its row of the list is lit (AREA), never a pin
+-- at its middle, where nothing need stand. Answered things
 -- get no pin: the map shows where to go, and a thing with nothing open needs no visit (the
 -- cell's list still names it). A cell is never finished: it has questions, open or answered,
 -- and facts (walked, its ground seen whole, or not; no ground; unreachable). It opens on where the player stands, the
@@ -62,7 +64,10 @@ local FOG_FILE = { edgeX = "Edge", edgeY = "Edge", mitre = "Mitre", round = "Rou
 -- the pins depend on the zoom alone, never on where the view is, so panning moves none.
 local PIN = 16
 local ARROW = 18
-local AREA = { 0.95, 0.8, 0.45, 0.22 } -- a place wider than a pin: its disc's colour
+local AREA = { 0.95, 0.8, 0.45, 0.22 } -- where a creature may stand (its row lit): its disc's colour
+local ROAM = { 0.55, 0.75, 1, 0.16 } -- where a creature roams: its patches' shade
+local ROAM_EDGE = { 0.7, 0.85, 1, 0.8 } -- and their dashed edge
+local DASH = 6 -- a dash of that edge, and the gap after it, in pixels about
 local DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]] -- a white disc (Blizzard's portrait mask)
 local PIN_LAYER = "checklist"
 local CELL_PX = 80 -- a cell's side at the deepest zoom, in the screen's own pixels
@@ -120,8 +125,9 @@ local aimed             -- { map, cell, col, row } aimed at, its question aimed.
 local seek              -- the cursor still to go to the nearest unwalked once the journal is read (the tab's opening)
 local dirty             -- the fog and pins to draw again: what is known changed
 local tiles, overlays, fogs, pins, counts, discs = {}, {}, {}, {}, {}, {}
+local areas, edges = {}, {} -- the lit row's creature's areas (discs); the roaming patches' dashes (lines)
 local stands, standsAt -- the pins at the zoom standsAt: { x, y (the canvas's pixels), n, q (its icon's question) },
-                       -- and .areas, the places wider than a pin: { x, y, r (pixels), q }
+                       -- and .roams, the roaming creatures': { patches = { { x, y, r (pixels) } }, dashes, q }
 local shown = { [tiles] = 0, [overlays] = 0 } -- how many of each pool the map's art uses
 local box, hover, glow, arrow
 -- The zoom: the map frame is the view, the canvas (art, fog and marks) the whole map at
@@ -356,17 +362,42 @@ local function drawFog()
 end
 drawFog = WC.Perf.Wrap("Explore fog", drawFog)
 
--- the pins at this zoom (above): each thing with open questions, in C.Things' order, joins the
--- first pin within a pin's width, found among the pins standing in the squares of a pin's side
--- round it; a place wider than a pin at this zoom is an area instead
+-- the dashes round one patch of a roaming creature's (pixels): every other one of the arcs of
+-- about DASH pixels round its rim, those whose middle lies inside another of its patches left
+-- out, so the dashes trace the whole patch's edge; each { x0, y0, x1, y1 }
+local function dashes(p, all, into)
+	local n = math.max(8, math.min(64, math.floor(2 * math.pi * p.r / DASH)))
+	n = n + n % 2
+	for i = 0, n - 1, 2 do
+		local a0, a1 = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+		local am = (a0 + a1) / 2
+		local mx, my = p.x + p.r * math.cos(am), p.y + p.r * math.sin(am)
+		local inner = false
+		for _, o in ipairs(all) do
+			if o ~= p and (mx - o.x) ^ 2 + (my - o.y) ^ 2 < (o.r - 0.5) ^ 2 then inner = true break end
+		end
+		if not inner then
+			into[#into + 1] = { p.x + p.r * math.cos(a0), p.y + p.r * math.sin(a0), p.x + p.r * math.cos(a1), p.y + p.r * math.sin(a1) }
+		end
+	end
+end
+
+-- the pins at this zoom (above): each spot and object with open questions, in C.Things' order,
+-- joins the first pin within a pin's width, found among the pins standing in the squares of a
+-- pin's side round it; a roaming creature's patches (pixels) and their dashes in .roams, its
+-- icon on its first patch's top; an area is no pin (drawFocus shows it)
 local function stand()
-	local out, near = { areas = {} }, {}
+	local out, near = { roams = {} }, {}
 	for _, t in ipairs(things) do
-		local r = (t.r or 0) / grid.w * CW
-		if t.open > 0 and 2 * r > PIN then
-			local u, v = where(t)
-			table.insert(out.areas, { x = u * CW, y = v * CH, r = r, q = lead(t) })
-		elseif t.open > 0 then
+		if t.open > 0 and t.kind == "roams" then
+			local ps = {}
+			for i, p in ipairs(t.patches) do
+				ps[i] = { x = p.x / grid.w * CW, y = p.y / grid.h * CH, r = math.max(p.r / grid.w * CW, 1) }
+			end
+			local d = {}
+			for _, p in ipairs(ps) do dashes(p, ps, d) end
+			table.insert(out.roams, { patches = ps, dashes = d, q = lead(t) })
+		elseif t.open > 0 and t.kind ~= "area" then
 			local u, v = where(t)
 			local x, y = u * CW, v * CH
 			local gx, gy = math.floor(x / PIN), math.floor(y / PIN)
@@ -409,36 +440,80 @@ local function badge(n, t, text)
 	c:Show()
 end
 
+-- a disc of pool's i-th on the canvas (clipped to the view as the art is), r pixels round x, y
+local function disc(pool, i, x, y, r, colour)
+	local d = texture(pool, i, marks, "ARTWORK")
+	d:SetTexture(DISC)
+	d:SetVertexColor(unpack(colour))
+	d:SetSize(2 * r, 2 * r)
+	d:SetPoint("CENTER", marks, "TOPLEFT", x, -y)
+	return d
+end
+
+-- The areas of the creature the lit row of the list asks about (focus: its question), in the
+-- cursor's cell: where it may stand, shown only while its row is lit (a disc each, AREA)
+local focus
+local function drawFocus(q)
+	focus = q
+	local n = 0
+	if q and q.npc and grid and layer and atCell then
+		local m = C.Map(atCell.map)
+		local col, row = atCell.cell % m.cols, math.floor(atCell.cell / m.cols)
+		local cx, cy = (col + 0.5) * G.CELL, (row + 0.5) * G.CELL
+		local half = G.CELL / 2 * math.sqrt(2)
+		for _, t in ipairs(things) do
+			if t.npc == q.npc and t.kind == "area" and (t.x - cx) ^ 2 + (t.y - cy) ^ 2 <= (t.r + half) ^ 2 then
+				n = n + 1
+				disc(areas, n, t.x / grid.w * CW, t.y / grid.h * CH, t.r / grid.w * CW, AREA)
+			end
+		end
+	end
+	hideFrom(areas, n)
+end
+
 -- the pins whose spot is in the view, drawn whole: their layer follows the canvas but is not
 -- clipped to the view, so a pin by its edge reaches over the rim rather than being cut
 local function drawPins()
 	local n = 0
+	local d, k = 0, 0
 	if grid and layer then
 		local z = zoom()
 		if standsAt ~= z then stands, standsAt = stand(), z end
 		local x0, x1, y0, y1 = vx * CW, (vx + 1 / z) * CW, vy * CH, (vy + 1 / z) * CH
-		-- the areas: their discs on the canvas, clipped to the view as the art is, their icons
-		-- on their rims' tops with the pins
-		local d = 0
-		for _, a in ipairs(stands.areas) do
-			if a.x + a.r >= x0 and a.x - a.r <= x1 and a.y + a.r >= y0 and a.y - a.r <= y1 then
-				d = d + 1
-				local disc = texture(discs, d, marks, "ARTWORK")
-				disc:SetTexture(DISC)
-				disc:SetVertexColor(unpack(AREA))
-				disc:SetSize(2 * a.r, 2 * a.r)
-				disc:SetPoint("CENTER", marks, "TOPLEFT", a.x, -a.y)
-				if a.y - a.r >= y0 and a.x >= x0 and a.x <= x1 then
-					n = n + 1
-					local t = texture(pins, n, pinned, "ARTWORK")
-					icon(t, atlasOf(a.q))
-					t:SetSize(PIN, PIN)
-					t:SetPoint("CENTER", pinned, "TOPLEFT", a.x, -(a.y - a.r))
-					badge(n, t, "")
+		-- where a creature roams: its patches shaded and their dashed edge on the canvas, clipped
+		-- to the view as the art is; its icon on its first patch's top with the pins
+		for _, ro in ipairs(stands.roams) do
+			for i, p in ipairs(ro.patches) do
+				if p.x + p.r >= x0 and p.x - p.r <= x1 and p.y + p.r >= y0 and p.y - p.r <= y1 then
+					d = d + 1
+					disc(discs, d, p.x, p.y, p.r, ROAM)
+					if i == 1 and p.y - p.r >= y0 and p.x >= x0 and p.x <= x1 then
+						n = n + 1
+						local t = texture(pins, n, pinned, "ARTWORK")
+						icon(t, atlasOf(ro.q))
+						t:SetSize(PIN, PIN)
+						t:SetPoint("CENTER", pinned, "TOPLEFT", p.x, -(p.y - p.r))
+						badge(n, t, "")
+					end
+				end
+			end
+			for _, e in ipairs(ro.dashes) do
+				local mx, my = (e[1] + e[3]) / 2, (e[2] + e[4]) / 2
+				if mx >= x0 and mx <= x1 and my >= y0 and my <= y1 then
+					k = k + 1
+					local l = edges[k]
+					if not l then
+						l = marks:CreateLine(nil, "ARTWORK", nil, 1)
+						l:SetThickness(2)
+						edges[k] = l
+					end
+					l:SetColorTexture(unpack(ROAM_EDGE))
+					l:SetStartPoint("TOPLEFT", marks, e[1], -e[2])
+					l:SetEndPoint("TOPLEFT", marks, e[3], -e[4])
+					l:Show()
 				end
 			end
 		end
-		hideFrom(discs, d)
 		for _, p in ipairs(stands) do
 			if p.x >= x0 and p.x <= x1 and p.y >= y0 and p.y <= y1 then
 				n = n + 1
@@ -450,9 +525,11 @@ local function drawPins()
 			end
 		end
 	end
-	if not (grid and layer) then hideFrom(discs, 0) end
+	hideFrom(discs, d)
+	hideFrom(edges, k)
 	hideFrom(pins, n)
 	hideFrom(counts, n)
+	drawFocus(focus)
 end
 drawPins = WC.Perf.Wrap("Explore pins", drawPins)
 
@@ -590,7 +667,8 @@ local SHORT_OPEN = {
 local SHORT_ANSWERED = {
 	ground = "seen with every nameplate", now = "read since", handin = "hand-in read",
 	quest = "list and database differ", window = "has a window", object = "opened here",
-	node = "gathered here", drops = "drops known", moves = "moved while watched",
+	node = "gathered here", drops = "drops known",
+	moves = function(q) return ("wanders, at least %d seen at once"):format(q.atLeast) end,
 }
 local function short(q)
 	local w = (q.open and SHORT_OPEN or SHORT_ANSWERED)[q.kind]
@@ -623,10 +701,21 @@ local function explain(owner, q)
 	GameTooltip:Show()
 end
 
--- aim at question q of cell e: where its thing stands, the ground's at the cell's middle
+-- aim at question q of cell e: the spot of its creature overlapping the cell nearest its middle
+-- (C.Things'), else the cell's middle (an area or a roaming creature has no spot: the cell is
+-- what is known)
 local function aimQuestion(e, q)
 	local x, y
-	if q.x and grid then x, y = q.x / grid.w * 100, q.y / grid.h * 100 end
+	if q.npc and grid then
+		local cx, cy = (e.col + 0.5) * G.CELL, (e.row + 0.5) * G.CELL
+		local reach, best = G.CELL / 2 * math.sqrt(2), nil
+		for _, t in ipairs(things) do
+			if t.npc == q.npc and t.kind == "spot" then
+				local d = math.sqrt((t.x - cx) ^ 2 + (t.y - cy) ^ 2)
+				if d <= t.r + reach and (not best or d < best) then best, x, y = d, t.x / grid.w * 100, t.y / grid.h * 100 end
+			end
+		end
+	end
 	aim(e, x, y, q.kind == "ground" and "Walk here (checklist)" or about(q) .. " (checklist)")
 	aimed.question = q
 end
@@ -770,6 +859,7 @@ drawList = function()
 	list.content:SetHeight(math.max(1, y))
 	list:SetVerticalScroll(math.min(list:GetVerticalScroll(), math.max(0, y - list:GetHeight())))
 	if sel > 0 then inView(rows[sel]) end
+	drawFocus(lit and lit.question or nil)
 end
 
 -- the page's cursor onto row i of the list (0: the map), its tooltip with it

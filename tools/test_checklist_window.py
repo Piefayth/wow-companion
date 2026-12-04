@@ -19,9 +19,10 @@ text shown may hold those words, and every kind of question must have been drawn
 worlds: the first world is planted (planted()) to hold each kind, a creature new to the database,
 pins and a pan, so that holds by construction for every seed; the rest are random. The map's pins are drawn, with the whole zone in view and then zoomed in with the right
 stick and panned with the left: every pin stands exactly on the spot of a thing with open
-questions (C.Things: a creature's place's middle, an object's cell's), or on the top of the rim of
-one whose place is wider than a pin (an area, its disc drawn whole round its middle), its spot in
-the view, no frame round it clipping it (never cut by the view's edge); no two pins nearer than a
+questions (C.Things: a creature's spot, an object's cell's middle), or on the top of the first
+patch of one that roams (its patches each a shaded disc, their edge dashed), its spot in the view,
+no frame round it clipping it (never cut by the view's edge); an area (where a creature may stand)
+is drawn only while a row of its creature is lit, exactly those overlapping the cell; no two pins nearer than a
 pin's width (PIN), and every thing with open questions a pin's width inside the view within a pin's
 width of one; the
 pins over the part two views share the same in both (a pan moves none). No frame is made with a parent once the tab is
@@ -103,6 +104,8 @@ local methods = {
 	AddLine = function(_, t) if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
 	CreateTexture = function(s) return region(s) end, CreateFontString = function(s) return region(s) end,
+	CreateLine = function(s) local l = region(s) l.line = true return l end,
+	SetVertexColor = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
 	CreateAnimationGroup = function(s) return region(s) end, CreateAnimation = function(s) return region(s) end,
 	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
 	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
@@ -225,6 +228,15 @@ local kinds, subs, prompts = {}, {}, {}
 PIN = 16 -- Window.lua's
 PINPROBLEMS = {}
 local function problem(...) PINPROBLEMS[#PINPROBLEMS + 1] = string.format(...) end
+-- a disc's shade by its colour's alpha (Window.lua's ROAM, AREA)
+local DISC = [[Interface\CharacterFrame\TempPortraitAlphaMask]]
+local function shade(f, a)
+	local c = rawget(f, "colour")
+	return rawget(f, "texture") == DISC and c and c[4] and math.abs(c[4] - a) < 1e-6
+end
+function ROAMING(f) return shade(f, 0.16) end
+function AREAOF(f) return shade(f, 0.22) end
+ROAMS = 0
 -- The pins drawn now, checked against the things: each { x, y } on the canvas, and the view
 -- (x0, x1, y0, y1 in the canvas's pixels, from the pins' layer's place on the map)
 local function pinsNow(label)
@@ -245,37 +257,43 @@ local function pinsNow(label)
 	if not layer then
 		-- none drawn: only a view of the whole zone must show one when there are things
 		for _, t in ipairs(label == "whole zone" and C.Things(MAP) or {}) do
-			if t.open > 0 then problem("%s: things with open questions and no pin", label) break end
+			if t.open > 0 and t.kind ~= "area" then problem("%s: things with open questions and no pin", label) break end
 		end
 		return out
 	end
 	local view = rawget(layer, "anchor")
 	local x0, y0 = -(rawget(layer, "ox") or 0), rawget(layer, "oy") or 0
 	local x1, y1 = x0 + view.w, y0 + view.h
-	local rims, discs = {}, 0 -- the areas' icons' spots in view; the areas a disc must show
+	-- a roaming creature's patches in view each a disc, its icon on its first patch's top; a spot
+	-- or an object a pin; an area nothing (only its row lit shows it: focusIs)
+	local rims, discs = {}, 0
 	for _, t in ipairs(C.Things(MAP)) do
-		if t.open > 0 then
+		if t.open > 0 and t.kind == "roams" then
+			for i, p in ipairs(t.patches) do
+				local x, y, r = p.x / m.w * layer.w, p.y / m.h * layer.h, math.max(p.r / m.w * layer.w, 1)
+				if x + r >= x0 and x - r <= x1 and y + r >= y0 and y - r <= y1 then
+					discs = discs + 1
+					if i == 1 and y - r >= y0 and x >= x0 and x <= x1 then rims[#rims + 1] = { x, y - r } end
+				end
+			end
+		elseif t.open > 0 and t.kind ~= "area" then
 			local u, v
 			if t.x then u, v = t.x / m.w, t.y / m.h else
 				u, v = (t.cell % m.cols + 0.5) * C.Grid.CELL / m.w, (math.floor(t.cell / m.cols) + 0.5) * C.Grid.CELL / m.h
 			end
-			local r = (t.r or 0) / m.w * layer.w
-			if 2 * r > PIN then
-				local x, y = u * layer.w, v * layer.h
-				if x + r >= x0 and x - r <= x1 and y + r >= y0 and y - r <= y1 then
-					discs = discs + 1
-					if y - r >= y0 and x >= x0 and x <= x1 then rims[#rims + 1] = { x, y - r } end
-				end
-			else
-				spots[#spots + 1] = { u * layer.w, v * layer.h }
-			end
+			spots[#spots + 1] = { u * layer.w, v * layer.h }
 		end
 	end
-	local drawn = 0
+	local drawn, dashes = 0, 0
 	for _, f in ipairs(FRAMES) do
-		if f.shown and rawget(f, "texture") == [[Interface\CharacterFrame\TempPortraitAlphaMask]] then drawn = drawn + 1 end
+		if f.shown and rawget(f, "texture") == [[Interface\CharacterFrame\TempPortraitAlphaMask]] and ROAMING(f) then drawn = drawn + 1 end
+		if f.shown and rawget(f, "line") then dashes = dashes + 1 end
 	end
-	if drawn ~= discs then problem("%s: %d areas' discs drawn, %d areas in view", label, drawn, discs) end
+	if drawn ~= discs then problem("%s: %d roaming patches drawn, %d in view", label, drawn, discs) end
+	if dashes > 0 and discs == 0 or label == "whole zone" and discs > 0 and dashes == 0 then
+		problem("%s: %d roaming patches in view, %d dashes of their edge", label, discs, dashes)
+	end
+	if discs > 0 then ROAMS = ROAMS + 1 end
 	local function near(a, b, d) return (a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 < d * d end
 	local pins = {}
 	for _, p in ipairs(out) do
@@ -357,7 +375,29 @@ local function rowsShown()
 	table.sort(out, function(a, b) return a.top < b.top end)
 	return out
 end
-NEWS = 0
+NEWS, FOCUSED = 0, 0
+-- the areas drawn are exactly those of the creature the lit row (its short line shown) asks
+-- about that overlap the band's cell: where it may stand, shown only while its row is lit
+local function focusIs(cell, where)
+	local q
+	for _, f in ipairs(rowsShown()) do
+		if f.sub.shown and rawget(f, "question") then q = f.question end
+	end
+	local m, want = C.Map(MAP), 0
+	if q and q.npc then
+		local cx, cy = (cell % m.cols + 0.5) * C.Grid.CELL, (math.floor(cell / m.cols) + 0.5) * C.Grid.CELL
+		local half = C.Grid.CELL / 2 * math.sqrt(2)
+		for _, t in ipairs(C.Things(MAP)) do
+			if t.npc == q.npc and t.kind == "area" and (t.x - cx) ^ 2 + (t.y - cy) ^ 2 <= (t.r + half) ^ 2 then want = want + 1 end
+		end
+	end
+	local got = 0
+	for _, f in ipairs(FRAMES) do
+		if f.shown and AREAOF(f) then got = got + 1 end
+	end
+	if got ~= want then problem("cell %d, %s: %d areas drawn, the lit row's creature has %d here", cell, where, got, want) end
+	if got > 0 then FOCUSED = FOCUSED + 1 end
+end
 function style(f, q, cell)
 	local isNew = C.Sources.State() == "ready"
 		and (q.npc and not C.Sources.Npc(q.npc) or (not q.npc and q.object and not C.Sources.Object(q.object))) or false
@@ -466,6 +506,7 @@ function walk(cell, map, visit)
 	lit(rowsShown()[1], "cross again")
 	page.pad.circle()
 	if not onMap() then problem("cell %d: circle from the list is not the map", cell) end
+	focusIs(cell, "on the map")
 	if not bandIs(cell) then problem("cell %d: circle back to the map changed the cell", cell) end
 	if CURSOR ~= map then problem("cell %d: Blizzard's cursor left the map", cell) end
 end
@@ -491,6 +532,7 @@ local function every()
 			kinds[q.kind] = true
 			subs[#subs + 1] = f.sub.text
 			style(f, q, cell)
+			focusIs(cell, "a row lit")
 		end
 		if MOUSE then
 			-- the answered row opened, then every row hovered (its short line and tooltip) and clicked
@@ -656,7 +698,13 @@ def planted(lua, M):
         {"kind": "offer", "src": "npc", "id": 2, "window": "gossip", "rows": [{"quest": 5, "state": "offer"}]},
         {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
         {"kind": "at", "map": MAP, "x": 500, "y": 500},
-    ]
+        # creature 7, two lives seen over times that overlap, each within every interaction
+        # distance of two places 38 yd apart: it moved (where it roams), at least 2 seen at once
+        {"kind": "life", "life": 1, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000A"},
+        {"kind": "life", "life": 2, "npc": 7, "guid": "Creature-0-1-1-1-7-000000000B"},
+        sighted(7, 250, 300, reaction=2, attack=True),
+    ] + [{"kind": "edge", "edge": "near", "npc": 7, "life": life, "near": 15, "dead": False, "loading": False, "map": MAP,
+          "x": x, "y": y, "ms": 0} for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400))]
     lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]
     quests = {1: {"title": "Q1", "start": {"npc": [1]}, "end": {"npc": [1]}},
               2: {"title": "Q2", "all": [1], "start": {"npc": [1]}, "end": {"npc": [1]}},
@@ -729,14 +777,22 @@ def world(seed, plant=False):
             problems.append("creature 6, which the player could attack, is not asked what it drops: %s" % sorted(asks(6)))
         if "drops" in asks(3):
             problems.append("creature 3, which the player could not attack, is asked what it drops")
-        at3 = [(t.x, t.y) for t in things.get(3, [])]
-        if at3 != [(0.31 * W, 0.71 * H)]:
+        at3 = [(t.kind, t.x, t.y) for t in things.get(3, [])]
+        if at3 != [("spot", 0.31 * W, 0.71 * H)]:
             problems.append("creature 3 stands at %s, not on its one spawn in the plates' reach" % at3)
-        at4 = [t.r for t in things.get(4, [])]
-        if not at4 or any(r == 0 for r in at4):
-            problems.append("creature 4, with two spawns in the plates' reach, is placed on a spot: radii %s" % at4)
+        at4 = [t.kind for t in things.get(4, [])]
+        if at4 != ["area"]:
+            problems.append("creature 4, with two spawns in the plates' reach, is not one area: %s" % at4)
+        at7 = sorted(t.kind for t in things.get(7, []))
+        if at7 != ["area", "roams"]:
+            problems.append("creature 7, which moved, is %s, not where it roams and its sighting's area" % at7)
+        moves = [q for q in things[7][0].questions.values() if q.kind == "moves"] if 7 in things else []
+        if len(moves) != 1 or moves[0].atLeast != 2:
+            problems.append("creature 7's two lives seen at once: its moves fact says %s" % [q.answer for q in moves])
+        if not g.ROAMS:
+            problems.append("creature 7's roaming patches were never drawn")
     return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
-            int(g.PINS), problems, bool(g.PANNED), int(g.NEWS))
+            int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED))
 
 
 def main():
@@ -750,11 +806,12 @@ def main():
         m = BANNED.search(line)
         if m:
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
-    drawn, panned, news = 0, 0, 0
+    drawn, panned, news, focused = 0, 0, 0, 0
     for i in range(worlds):
         # the first world is planted with every required kind; the rest are random
-        shown, k, subs, prompts, pins, pin_problems, moved, n = world(rnd.randrange(1 << 30), plant=i == 0)
+        shown, k, subs, prompts, pins, pin_problems, moved, n, fo = world(rnd.randrange(1 << 30), plant=i == 0)
         news += n
+        focused += fo
         kinds |= k
         texts += len(shown)
         drawn += pins
@@ -775,7 +832,9 @@ def main():
         problems.append("no creature new to the database was drawn in %d worlds" % worlds)
     if not panned:
         problems.append("the view never panned in %d worlds" % worlds)
-    for want in ("offers", "now", "handin", "quest", "ground", "sells", "drops"):
+    if not focused:
+        problems.append("no lit row showed its creature's areas in %d worlds" % worlds)
+    for want in ("offers", "now", "handin", "quest", "ground", "sells", "drops", "moves"):
         if want not in kinds:
             problems.append("no %s question was drawn in %d worlds" % (want, worlds))
     for p in problems[:15]:

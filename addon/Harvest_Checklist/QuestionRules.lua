@@ -8,8 +8,8 @@
 -- thing seen (Sources.lua: its roles, the quests it gives and takes, their conditions, and the
 -- one spawn point inside where a creature's records allow it to stand). A creature stands only
 -- where its records prove: each bounds its distance from where the player stood (T.Add), and
--- its place is where every bound of one life holds (Grid.lua's G.Region), listed in every cell
--- that place overlaps. The
+-- its place is where every bound of one life holds (Grid.lua's G.Region); a creature is one ID,
+-- its questions listed once in every cell one of its places overlaps (ctx.creature). The
 -- answers come from Harvest's records alone, folded in one at a time (T.Add). A giver's
 -- questions follow the character's quest state as Harvest recorded it (T.State, T.Possible:
 -- docs/proposals/checklist-quest-states.md 5). The ground's own questions (which creatures
@@ -37,6 +37,10 @@ T.PLATE = 15
 -- a window of a creature (gossip, merchant, quest, trainer) opens within interaction distance 2:
 -- the edges round each window recorded so far had all four distances within (near 15)
 T.WINDOW = T.NEAR[2][2]
+-- a place no wider than this (its radius, yards) is a spot, a pin on the map: known at least as
+-- exactly as a window opened by the creature places it (T.WINDOW). A wider one is an area: where
+-- it may stand, not where it stands
+T.SPOT = T.WINDOW
 -- the reaction (UnitReaction) from which a creature is friendly to the player
 local FRIENDLY = 5
 -- Harvest's gathering windows (Windows.lua: the cast that opened it) by skill line
@@ -49,9 +53,11 @@ local PROFESSION = { [182] = "Herbalism", [186] = "Mining", [356] = "Fishing" }
 -- from there; times are the server's when the record was written.
 function T.Facts()
 	return {
-		lives = {},    -- scope:life:map -> { npc, map, bounds = { bound, ... }, has = { [bound's text] = true } }:
-		               -- one creature's life (Harvest's Edges.lua; scope names the UI session its numbers
-		               -- count in), the bounds its edges and windows set on one map
+		lives = {},    -- life:map -> { npc, map, bounds = { bound, ... }, has = { [bound's text] = true }, first,
+		               -- last }: one creature's life (Harvest's Edges.lua), the bounds its edges and windows
+		               -- set on one map and the server's times of its first and last; life its GUID where a
+		               -- life line named one, else scope:number (scope the UI session its numbers count in)
+		guids = {},    -- scope:number -> the GUID Harvest's life line gave that life
 		livesOf = {},  -- npc -> { life, ... }: the same lives, by creature
 		sights = {},   -- npc -> map -> { bound, ... }: a sighting no life names, each a creature of its own
 		               -- (a unit line, a vendor's or trainer's list, a window before schema 13; a vignette
@@ -152,10 +158,13 @@ local function sight(f, npc, rec, lo, hi)
 	maps[rec.map] = s
 	return bound(s, s.has, rec, lo, hi)
 end
--- the life of one creature on the record's map, as scope (the UI session) numbers it
-local function life(f, scope, n, npc, rec)
-	if not (scope and n and npc and rec.map and rec.x and rec.y) then return nil end
-	local key = ("%s:%s:%s"):format(scope, n, rec.map)
+-- the life of one creature on the record's map, as scope (the UI session) numbers it: its GUID's
+-- where a life line named one (one GUID across reloads is one life), seen at time t; and whether
+-- that widened its times
+local function life(f, scope, n, npc, rec, t)
+	if not (scope and n and npc and rec.map and rec.x and rec.y) then return nil, false end
+	local id = ("%s:%s"):format(scope, n)
+	local key = ("%s:%s"):format(f.guids[id] or id, rec.map)
 	local l = f.lives[key]
 	if not l then
 		l = { npc = npc, map = rec.map, bounds = {}, has = {} }
@@ -164,7 +173,12 @@ local function life(f, scope, n, npc, rec)
 		f.livesOf[npc] = of
 		of[#of + 1] = l
 	end
-	return l
+	local wider = false
+	if t then
+		if not l.first or t < l.first then l.first, wider = t, true end
+		if not l.last or t > l.last then l.last, wider = t, true end
+	end
+	return l, wider
 end
 -- an edge's bounds go on the life being folded (T.Add's edge), without a closure an edge
 local edgeLife, edgeRec, edgeChanged
@@ -258,9 +272,9 @@ function T.Add(f, rec, cellOf, time, who, reach, scope)
 		-- distances' and the spell ranges' bounds as read (T.NEAR, T.RANGE: a range with a minimum
 		-- bounds only from within, being beyond it two places at once)
 		if rec.loading then return false end
-		local l = life(f, scope, rec.life, rec.npc, rec)
+		local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
 		if not l then return false end
-		edgeLife, edgeRec, edgeChanged = l, rec, false
+		edgeLife, edgeRec, edgeChanged = l, rec, wider
 		if rec.edge ~= "out" and reach and reach > 0 then addEdge(0, reach + T.PLATE) end
 		if rec.near then nearBounds(rec.near, addEdge) end
 		local rungs = f.rungs[scope]
@@ -276,6 +290,12 @@ function T.Add(f, rec, cellOf, time, who, reach, scope)
 		end
 		edgeLife, edgeRec = nil, nil
 		return edgeChanged
+	elseif kind == "life" then
+		-- the GUID of a life Harvest numbered in this UI session: its edges and windows from here
+		-- on go on the GUID's life (Edges.lua writes it before the life's first edge)
+		if not (scope and rec.life and rec.guid) then return false end
+		f.guids[("%s:%s"):format(scope, rec.life)] = rec.guid
+		return false
 	elseif kind == "rungs" then
 		-- read only as later edges are folded: no question changes with it
 		if not scope then return false end
@@ -289,9 +309,9 @@ function T.Add(f, rec, cellOf, time, who, reach, scope)
 		if rec.src == "object" then return mark(f.objects, rec.id, rec.map, cellOfRec(cellOf, rec), time) end
 		if rec.src ~= "npc" then return false end
 		-- within a window's reach (T.WINDOW): of its life when the line names one, else a sighting
-		local l = life(f, scope, rec.life, rec.id, rec)
+		local l, wider = life(f, scope, rec.life, rec.id, rec, time)
 		local a
-		if l then a = bound(l.bounds, l.has, rec, 0, T.WINDOW) else a = sight(f, rec.id, rec, 0, T.WINDOW) end
+		if l then a = bound(l.bounds, l.has, rec, 0, T.WINDOW) or wider else a = sight(f, rec.id, rec, 0, T.WINDOW) end
 		local b = not f.opened[rec.id] and set(f.opened, rec.id, time)
 		local c = rec.what == "quest" and set(f.quest, rec.id, true)
 		return a or b or c or false
@@ -521,16 +541,16 @@ end
 -- class = "DRUID", flagged = fn(quest) (the quest completed), character (its ID, f.chars'),
 -- now (the server's time) }.
 -- A question: { kind (T.ORDER's), key (the same question in every cell it is listed in has the
--- same key), npc | object, x, y and r (a creature's place: it stands within r yards of x, y,
--- yards east and south of the map's top left; r 0 on its one spot), place (a key naming the
--- place), home (the cell its middle lies in), ask (the question, in words), why
+-- same key; a creature's is one table in each), npc | object, ask (the question, in words), why
 -- (where it comes from), open (true while no record answers it), how (open: the record that
 -- would), answer and when (answered: what the record said, and the server's time it was
 -- written, when known), have and want (drops: resolved corpses), gather (node: its skill line),
--- visits (offers: the giver's lists read, see giver below) }.
--- T.Map makes them all at once; a context (T.Context, what every creature's questions read,
--- made once) makes them one creature's at a time (T.Creature) and the objects' (T.Objects), so a
--- record changes only what it touches (T.Touched): those lists merged are T.Map's.
+-- visits (offers: the giver's lists read, see giver below), atLeast (moves: lives of it seen at
+-- once) }. Where a creature stands is its things' (ctx.creature, below), never its questions'.
+-- T.Map makes them all at once, and the creatures' things (by key); a context (T.Context, what
+-- every creature's questions read, made once) makes them one creature's at a time (T.Creature:
+-- its questions by cell, and its things) and the objects' (T.Objects), so a record changes only
+-- what it touches (T.Touched): those lists merged are T.Map's.
 function T.Context(f, map, m, known, who)
 	local ctx = {}
 	local out -- the questions being made, by cell: one creature's, or the objects'
@@ -779,19 +799,21 @@ function T.Context(f, map, m, known, who)
 		return g
 	end
 
-	-- creature id's questions at its place p ({ x, y, r, moved, key, home }: below), the same in
-	-- every cell the place overlaps
-	local function npc(id, p)
+	-- creature id's questions, the same ones in every cell it is listed in (its questions are of
+	-- the creature, not of a place); at least, when some life of it moved while watched, how many
+	-- of it were seen at once
+	local function npc(id, atLeast)
 		local info = npcOf(id)
 		local qs = {}
 		local function ask(q)
-			q.npc, q.x, q.y, q.r, q.place, q.home = id, p.x, p.y, p.r, p.key, p.home
+			q.npc = id
 			qs[#qs + 1] = q
 		end
 		if info and info.faction and not (who.faction and info.faction:find(who.faction, 1, true)) then return qs end -- not this side's (T4)
-		if p.moved then
-			ask({ kind = "moves", key = "moves:" .. id .. ":" .. p.key, ask = "whether it stands still",
-				why = "one life's bounds from its edges share no point", answer = "it moved while watched: no one spot fits" })
+		if atLeast then
+			ask({ kind = "moves", key = "moves:" .. id, ask = "whether it stands still", atLeast = atLeast,
+				why = "a life's bounds from its edges share no point: it moved while watched, so where it roams is drawn, never a spot",
+				answer = ("it wanders; at least %d seen at once"):format(atLeast) })
 		end
 		local vendor = (info and info.vendor) or f.vendor[id]
 		local trainer = (info and info.trainer) or f.trainer[id]
@@ -850,11 +872,20 @@ function T.Context(f, map, m, known, who)
 		return qs
 	end
 
-	-- Creatures: each life's place, where all its bounds hold (G.Region); a life whose bounds
-	-- share no point moved while watched, and stands nowhere, its tightest bound where it was
-	-- then; each sighting no life names its own place. Inside a place, the one database spawn
-	-- there is where it stands (Sources.lua); a place holding a smaller one of the same creature
-	-- says nothing that one does not, and is left out. Each is listed in every cell it overlaps.
+	-- Creatures, one ID at a time (its questions are the creature's, listed once in each cell it is
+	-- in): each life's place, where all its bounds hold (G.Region), and each sighting no life names
+	-- its own. Inside a place, the one database spawn there is where it stands (Sources.lua); a
+	-- place holding a smaller one of the same creature says nothing that one does not, and is left
+	-- out. What is left is of three kinds, its things:
+	--   spot   a place no wider than T.SPOT: where it stands, a pin; the spots of one ID that
+	--          overlap are one spot (the tightest of them), as many as the distinct spots it stands on
+	--   area   a wider place: where it may stand, drawn only while its row has the cursor
+	--   roams  the lives whose bounds share no point moved while watched (proven): where each was at
+	--          each moment Harvest read it (the bounds one record set, from one place of the
+	--          player's), all of them one patch of where it roams; never a spot. Its "moves" fact
+	--          says how many of it were seen at once at most: lives of it seen over times that
+	--          overlap, which only lives on one layer can (each layer's copy has its own GUID)
+	-- Its questions are listed in every cell one of its things overlaps.
 	local G = HarvestChecklist.Grid
 	local spawnsOf = known and known.spawns or none
 	-- a bound in yards; a place in whole thousandths (as Harvest wrote every one before schema
@@ -864,14 +895,34 @@ function T.Context(f, map, m, known, who)
 		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
 		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e }
 	end
-	local places -- the creature's, { { x, y, r, moved }, ... }
+	local places, patches -- the creature's: { { x, y, r }, ... } where it stood still; where it roamed
 	local function placed(id, bounds)
 		local s = solved(bounds, m, yards)
 		local cons, tight, p = s.cons, s.tight, s.p
 		if not tight or tight.hi == math.huge then return end -- no bound on how far: no place
 		if not p then
-			p = { x = tight.x, y = tight.y, r = tight.hi, moved = true }
-		elseif p.r > 0 then
+			-- moved: where it was at each record, its bounds then (one moment's, all round the one
+			-- place the player stood: the circle of the nearest, none when they share no point)
+			if not s.patches then
+				local by, order = {}, {}
+				for _, c in ipairs(cons) do
+					local k = c.x .. " " .. c.y
+					local a = by[k]
+					if not a then
+						a = { x = c.x, y = c.y, lo = 0, r = math.huge }
+						by[k], order[#order + 1] = a, a
+					end
+					a.lo, a.r = math.max(a.lo, c.lo), math.min(a.r, c.hi)
+				end
+				s.patches = {}
+				for _, a in ipairs(order) do
+					if a.r < math.huge and a.lo <= a.r then s.patches[#s.patches + 1] = { x = a.x, y = a.y, r = a.r } end
+				end
+			end
+			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
+			return true
+		end
+		if p.r > 0 then
 			local one
 			for _, sp in ipairs(spawnsOf(id) or {}) do
 				if G.Inside(cons, sp.x, sp.y) then
@@ -884,18 +935,47 @@ function T.Context(f, map, m, known, who)
 		places[#places + 1] = p
 	end
 	-- smallest first, each kept unless one kept already lies inside it (the same circle again
-	-- among them); a place that moved is a fact, always kept
+	-- among them)
 	local function before(a, b)
 		if a.r ~= b.r then return a.r < b.r end
 		if a.x ~= b.x then return a.x < b.x end
 		return a.y < b.y
 	end
+	local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+	-- the most lives of a list seen over times that overlap: a sweep of their first and last
+	local function atOnce(lives)
+		local ends = {}
+		for _, l in ipairs(lives) do
+			if l.first then
+				ends[#ends + 1] = { t = l.first, d = 1 }
+				ends[#ends + 1] = { t = l.last, d = -1 }
+			end
+		end
+		table.sort(ends, function(a, b)
+			if a.t ~= b.t then return a.t < b.t end
+			return a.d > b.d -- one life's start before another's end at the same second: both seen then
+		end)
+		local n, most = 0, 1
+		for _, e in ipairs(ends) do
+			n = n + e.d
+			if n > most then most = n end
+		end
+		return most
+	end
+	local function home(x, y) return G.Cell(m, math.max(0, math.min(x, m.w)), math.max(0, math.min(y, m.h))) end
 
-	-- creature id's questions on the map, by cell
+	-- creature id's questions on the map, by cell, and its things ({ key, kind, npc, x, y, r (spot,
+	-- area), patches (roams: { { x, y, r }, ... }), cell (the one its middle, or its first patch's,
+	-- lies in), questions (its, T.Before's order), open (how many of them are) })
 	function ctx.creature(id)
-		out, places = {}, {}
+		out, places, patches = {}, {}, {}
+		local moved = false
+		local mine = {}
 		for _, l in ipairs(f.livesOf[id] or {}) do
-			if l.map == map then placed(id, l.bounds) end
+			if l.map == map then
+				mine[#mine + 1] = l
+				moved = placed(id, l.bounds) or moved
+			end
 		end
 		local maps = f.sights[id]
 		for _, b in ipairs(maps and maps[map] or {}) do
@@ -904,36 +984,92 @@ function T.Context(f, map, m, known, who)
 			placed(id, one)
 		end
 		table.sort(places, before)
-		local kept, still = {}, {}
+		local kept = {}
 		for _, a in ipairs(places) do
 			local wider = false
-			if not a.moved then
-				for _, b in ipairs(still) do
-					if b.r > a.r then break end
-					if math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) + b.r <= a.r then wider = true break end
-				end
+			for _, b in ipairs(kept) do
+				if b.r > a.r then break end
+				if apart(a, b) + b.r <= a.r then wider = true break end
 			end
-			if not wider then
-				kept[#kept + 1] = a
-				if not a.moved then still[#still + 1] = a end
+			if not wider then kept[#kept + 1] = a end
+		end
+		local qs = npc(id, moved and atOnce(mine) or nil)
+		local things = {}
+		if #qs == 0 then return out, things end
+		table.sort(qs, T.Before)
+		local open = 0
+		for _, q in ipairs(qs) do
+			if q.open then open = open + 1 end
+		end
+		local cells = {}
+		local function over(x, y, r)
+			if r > 0 then
+				G.Under(m, x, y, r, function(cell) cells[cell] = true end)
+			else
+				local c = home(x, y)
+				if c and x >= 0 and y >= 0 and x <= m.w and y <= m.h then cells[c] = true end
 			end
 		end
-		for _, p in ipairs(kept) do
-			p.key = ("%.1f,%.1f,%.1f"):format(p.x, p.y, p.r)
-			p.home = G.Cell(m, math.min(p.x, m.w), math.min(p.y, m.h))
-			local qs = npc(id, p)
-			if #qs > 0 then
-				if p.r > 0 then
-					G.Under(m, p.x, p.y, p.r, function(cell)
-						for _, q in ipairs(qs) do add(cell, q) end
-					end)
-				elseif p.home then
-					for _, q in ipairs(qs) do add(p.home, q) end
+		local function thing(kind, key, x, y, r)
+			local t = { key = ("npc:%d:%s"):format(id, key), kind = kind, npc = id, x = x, y = y, r = r, cell = home(x, y),
+				questions = qs, open = open }
+			things[#things + 1] = t
+			return t
+		end
+		-- the spots that overlap one another: one spot, the tightest of them (kept is smallest first)
+		local spots, joined = {}, {}
+		for i, a in ipairs(kept) do
+			if a.r <= T.SPOT and not joined[i] then
+				joined[i] = true
+				local group, n = { a }, 1
+				while n <= #group do
+					local g = group[n]
+					for j, b in ipairs(kept) do
+						if not joined[j] and b.r <= T.SPOT and apart(g, b) <= g.r + b.r then
+							joined[j] = true
+							group[#group + 1] = b
+						end
+					end
+					n = n + 1
 				end
+				spots[#spots + 1] = a
 			end
 		end
-		for _, l in pairs(out) do table.sort(l, T.Before) end
-		return out
+		for _, a in ipairs(spots) do
+			thing("spot", ("spot:%.1f,%.1f"):format(a.x, a.y), a.x, a.y, a.r)
+			over(a.x, a.y, a.r)
+		end
+		for _, a in ipairs(kept) do
+			if a.r > T.SPOT then
+				thing("area", ("area:%.1f,%.1f,%.1f"):format(a.x, a.y, a.r), a.x, a.y, a.r)
+				over(a.x, a.y, a.r)
+			end
+		end
+		if #patches > 0 then
+			-- a patch inside another adds nothing to where it roams: widest first, each kept unless
+			-- a kept one holds it
+			table.sort(patches, function(a, b)
+				if a.r ~= b.r then return a.r > b.r end
+				if a.x ~= b.x then return a.x < b.x end
+				return a.y < b.y
+			end)
+			local whole = {}
+			for _, a in ipairs(patches) do
+				local inside = false
+				for _, b in ipairs(whole) do
+					if apart(a, b) + a.r <= b.r then inside = true break end
+				end
+				if not inside then whole[#whole + 1] = a end
+			end
+			local p = whole[1]
+			local t = thing("roams", "roams", p.x, p.y, nil)
+			t.patches = whole
+			for _, q in ipairs(whole) do over(q.x, q.y, q.r) end
+		end
+		for cell in pairs(cells) do
+			for _, q in ipairs(qs) do add(cell, q) end
+		end
+		return out, things
 	end
 
 	-- objects: every one Harvest opened here, a fact of the cell (a gathering node by its kind)
@@ -994,10 +1130,16 @@ function T.Map(f, map, m, known, who)
 			for _, q in ipairs(l) do into[#into + 1] = q end
 		end
 	end
-	for id in pairs(T.Creatures(f, map)) do merge(ctx.creature(id)) end
+	local things = {}
+	for id in pairs(T.Creatures(f, map)) do
+		local cells, ts = ctx.creature(id)
+		merge(cells)
+		for _, t in ipairs(ts) do things[#things + 1] = t end
+	end
 	merge(ctx.objects())
 	for _, l in pairs(out) do table.sort(l, T.Before) end
-	return out
+	table.sort(things, function(a, b) return a.key < b.key end)
+	return out, things
 end
 
 return T

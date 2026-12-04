@@ -705,6 +705,18 @@ def fixed():
     want = {(339, 0, 36): [(36.5, None)], (5185, 0, 40): [(41.25, None)]}
     if dict(st["rung"]) != want:
         p.append(f"spell ranges crossed {dict(st['rung'])}, want {want}")
+    # schema 15: a life line names a life's GUID, so the same GUID numbered again after a reload
+    # is the same life (its dialog before the reload pairs with its edges after)
+    g9 = "Creature-0-1-1-1-3242-00000000AA"
+    chunks = ["0 session start=login schema=15 time=1000 nameplateMaxDistance=45\n"
+              f"1 life 1 3242 {g9}\n"
+              "2 dialog gossip n3242 1413 500 500 1",
+              "0 session start=reload schema=15 time=2000 nameplateMaxDistance=45\n"
+              f"1 life 4 3242 {g9}\n"
+              "2 edge in 3242 4 0 0 0 1413 545 500 100 - -"]
+    found = harvest.edges(harvest.records(chunks))
+    if list(found) != [g9]:
+        p.append(f"a GUID's life across a reload read as {sorted(map(str, found))}, want [{g9}]")
     lo, hi = harvest.wilson(5, 10)
     if harvest.wilson(0, 0) is not None or abs(lo - 0.2366) > 1e-3 or abs(hi - 0.7634) > 1e-3:
         p.append("the Wilson interval of 5 in 10 is not 23.7-76.3%")

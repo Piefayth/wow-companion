@@ -360,6 +360,7 @@ M.FIELDS = {
 		"pvp", "uclass", "behind", "drunk" },
 	dialog = { "what", "source", "map", "x", "y", "life" },
 	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range" },
+	life = { "life", "npc", "guid" },
 	rungs = { "rows" },
 	gossip = { "source", "rows" },
 	object = { "source", "map", "x", "y" },

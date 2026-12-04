@@ -38,15 +38,17 @@ For random records of what Harvest saw and a random database of roles and quests
      attack or killed drops (never asked of one recorded neither); T4 the
      character's side, class and unlocked vendors), each answered exactly when Harvest's
      records answer it, with what they said and when, in T.Before's order (open first), a
-     creature listed in every cell its place overlaps: the circle its record's bound allows
-     round where the player stood (a vignette its own spot), the one database spawn inside it
-     when there is one, a place holding a smaller one of the creature left out; a question
+     creature listed once in every cell one of its places overlaps: the circle its record's bound
+     allows round where the player stood (a vignette its own spot), the one database spawn inside
+     it when there is one, a place holding a smaller one of the creature left out; its things a
+     spot for each group of overlapping places no wider than T.SPOT, an area for each wider; a question
      carries no completion of any kind; and Sources.lua with no Polestar answers nothing (no
      ground, no reach)
   13. a record bounds a creature's distance by what it read (the plates' reach, the interaction
      distances, the spell ranges): Region never loses a point every bound allows and is nil
-     only when no point is allowed; a creature standing still is placed where it stood from its
-     edges, one that moved is called moved
+     only when no point is allowed; a creature standing still is one spot where it stood from its
+     edges, one that moved is called moved and drawn where it roams, each patch holding where it
+     stood at that record; a life one GUID names in two UI sessions is one life
   9. T.Add says a change exactly when the facts changed, and the facts from the records as
      Harvest hands them over equal those from the same records written and read back
   10. no file of the addon but Sources.lua names Polestar (what the tab shows, never "complete",
@@ -665,17 +667,51 @@ def regions(lua, G, T, rnd, check):
             rec = {"kind": "edge", "edge": rnd.choice(["in", "near", "range"]), "npc": 9, "life": 1, "near": near, "dead": False,
                    "loading": False, "map": 7, "x": px / m.w * 1000, "y": py / m.h * 1000, "ms": i, "range": lua.table_from(rng)}
             T.Add(f, lua.table_from(rec), cell_lua, 2 + i, "c1", 45, "s")
-        got = T.Map(f, 7, m, None, who)
+        got, things = T.Map(f, 7, m, None, who)
+        things = list(things.values())
         drops = [q for l in got.values() for q in l.values() if q.kind == "drops"]
         moved = [q for l in got.values() for q in l.values() if q.kind == "moves"]
         check(drops, "13 life %d: the creature is listed nowhere" % run)
+        for l in got.values():
+            keys = [q.key for q in l.values()]
+            check(len(keys) == len(set(keys)), "13 life %d: a cell lists one question twice: %s" % (run, keys))
         if moves:
             check(moved, "13 life %d: a creature that moved is not called moved" % run)
+            check([t.kind for t in things] == ["roams"], "13 life %d: one that moved is %s, not where it roams" % (run, [t.kind for t in things]))
+            # each patch is where it was at one record: the truth then (before the move or after) inside it
+            for t in things:
+                for p in (t.patches or {}).values():
+                    check(any(math.hypot(p.x - x, p.y - ty) <= p.r + 1e-6 for x in (tx - 80, tx)),
+                          "13 life %d: a patch (%.1f, %.1f, r %.1f) where it never stood" % (run, p.x, p.y, p.r))
             continue
         check(not moved, "13 life %d: a creature that stood still is called moved" % run)
-        for q in drops:
-            check(math.hypot(q.x - tx, q.y - ty) <= q.r + 1e-6 and q.r < 6,
-                  "13 life %d: placed within %.1f yd of (%.1f, %.1f), it stood %.1f off" % (run, q.r, q.x, q.y, math.hypot(q.x - tx, q.y - ty)))
+        check([t.kind for t in things] == ["spot"], "13 life %d: one that stood still is %s, not one spot" % (run, [t.kind for t in things]))
+        for t in things:
+            check(math.hypot(t.x - tx, t.y - ty) <= t.r + 1e-6 and t.r < 6,
+                  "13 life %d: placed within %.1f yd of (%.1f, %.1f), it stood %.1f off" % (run, t.r, t.x, t.y, math.hypot(t.x - tx, t.y - ty)))
+    # one GUID across reloads is one life: a life numbered in two UI sessions, a life line naming
+    # the same GUID in each, is placed by both sessions' edges together; without the life lines,
+    # each session's alone (two places, each wider)
+    for run in range(10):
+        tx, ty = rnd.uniform(400, 600), rnd.uniform(400, 600)
+        out = []
+        for named in (True, False):
+            f = T.Facts()
+            for s, scope in enumerate(("a", "b")):
+                if named:
+                    T.Add(f, lua.table_from({"kind": "life", "life": 1, "npc": 9, "guid": "Creature-0-1-1-1-9-00000000AA"}),
+                          cell_lua, 10 * s, "c1", 45, scope)
+                for i in range(6):
+                    a = rnd.uniform(0, 2 * math.pi) if s == 0 else rnd.uniform(math.pi, 2 * math.pi)
+                    d = rnd.uniform(3, 25)
+                    px, py = tx + d * math.cos(a), ty + d * math.sin(a)
+                    near = sum(1 << j for j in range(4) if d <= mid[j])
+                    rec = {"kind": "edge", "edge": "near", "npc": 9, "life": 1, "near": near, "dead": False, "loading": False,
+                           "map": 7, "x": px / m.w * 1000, "y": py / m.h * 1000, "ms": i}
+                    T.Add(f, lua.table_from(rec), cell_lua, 10 * s + 1 + i, "c1", 45, scope)
+            T.Add(f, lua.table_from({"kind": "kill", "k": 1, "npc": 9, "group": 0, "map": 7, "x": 500, "y": 500}), cell_lua, 30, "c1", 45, "b")
+            out.append(len(f.livesOf[9]))
+        check(out == [1, 2], "13 GUID %d: lives of one GUID in two UI sessions: %s (named, unnamed), not 1 and 2" % (run, out))
 
 
 def questions(lua, M, G, Rec, T, rnd, run, check):
@@ -1154,12 +1190,30 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
             have = resolved.get(n, 0)
             add(cell, "drops:%d" % n, "drops", n, "known from %d resolved corpses" % have if have >= 3 else None, None, have)
 
-    stands_at = {}  # (creature, cell) -> the places listed there
     for n, ps in places.items():
         for p in ps:
             for c in under(*p):
-                stands_at.setdefault((n, c), []).append(p)
                 npc(c, n)
+    # the creatures asked anything, and where each stands: a place no wider than a window's reach
+    # (T.SPOT) a spot, the spots that overlap one spot (the tightest: least radius, then x, then
+    # y), a wider place an area
+    asking = {t[2] for ts in want.values() for t in ts if t[1] not in ("object", "node")}
+    things_want = set()
+    for n, ps in places.items():
+        ps = sorted(ps, key=lambda p: (p[2], p[0], p[1]))
+        joined = set()
+        for i, a in enumerate(ps):
+            if a[2] <= T.SPOT and i not in joined:
+                joined.add(i)
+                group = [a]
+                for g in group:
+                    for j, b in enumerate(ps):
+                        if j not in joined and b[2] <= T.SPOT and math.hypot(g[0] - b[0], g[1] - b[1]) <= g[2] + b[2]:
+                            joined.add(j)
+                            group.append(b)
+                things_want.add((n, "spot", round(a[0], 6), round(a[1], 6), round(a[2], 6)))
+            elif a[2] > T.SPOT:
+                things_want.add((n, "area", round(a[0], 6), round(a[1], 6), round(a[2], 6)))
     for o, cs in opened_obj.items():
         for c, when in cs.items():
             node = obj_info.get(o, {}).get("gather") or gathered.get(o)
@@ -1174,12 +1228,14 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                                 "quest": lambda q: to_lua(lua, quest_info.get(q)), "starts": lambda n: to_lua(lua, starts.get(n)),
                                 "ends": lambda n: to_lua(lua, ends.get(n)),
                                 "spawns": lambda n: spawns_lua.get(n)}) if db else None
-        got = T.Map(facts, MAP, m, known, lua_who)
+        got, things = T.Map(facts, MAP, m, known, lua_who)
         have = {}
         for c, l in got.items():
             lst = [{k: plain(v) for k, v in q.items()} for q in l.values()]
             order = [(not q.get("open"), T.ORDER[q["kind"]], q.get("npc") or q.get("object"), q["key"]) for q in lst]
             check(order == sorted(order), "run %d: cell %d's questions out of order %s" % (run, c, order))
+            keys = [q["key"] for q in lst]
+            check(len(keys) == len(set(keys)), "run %d: cell %d lists a question twice (one row per creature): %s" % (run, c, keys))
             have[int(c)] = {(q["key"], q["kind"], q.get("npc") or q.get("object"), bool(q.get("open")), q.get("answer"), q.get("when"),
                              extra(q)) for q in lst}
             for q in lst:
@@ -1187,12 +1243,11 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
                       not (q.get("open") and q.get("answer")),
                       "run %d: a question says not what it asks, why, or what would answer it or what did: %s" % (run, q))
                 check(not {"done", "complete", "blocks", "finish"} & set(q), "run %d: a question carries a completion: %s" % (run, q))
-                # where it stands: one of the places of it the rules list in this cell
-                if q.get("npc"):
-                    spots = stands_at.get((q["npc"], int(c)), [])
-                    got_at = (q.get("x"), q.get("y"), q.get("r"))
-                    check(any(None not in got_at and all(abs(a - b) < 1e-6 for a, b in zip(got_at, s)) for s in spots),
-                          "run %d: %s stands at %s, the rules say one of %s" % (run, q["key"], got_at, spots))
+        # where each creature stands: its things, as the rules say
+        got_things = {(int(t.npc), t.kind, round(t.x, 6), round(t.y, 6), round(t.r, 6)) for t in things.values()}
+        want_things = {k for k in things_want if k[0] in asking}
+        check(got_things == want_things, "run %d: things %s, the rules say %s" % (
+            run, sorted(got_things - want_things), sorted(want_things - got_things)))
         return have
 
     def extra(q):
@@ -1226,9 +1281,10 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         ctx = T.Context(facts, MAP, m, known, lua_who)
         out = {}
         for key in list(T.Creatures(facts, MAP).keys()) + ["objects"]:
-            part = T.Objects(ctx) if key == "objects" else T.Creature(ctx, key)
-            got = frozenset((int(c), q.key, q.kind, bool(q.open), q.answer, q.when, q.x, q.y, q.r, extra({k: plain(v) for k, v in q.items()}))
+            part, ts = (T.Objects(ctx), None) if key == "objects" else T.Creature(ctx, key)
+            got = frozenset((int(c), q.key, q.kind, bool(q.open), q.answer, q.when, extra({k: plain(v) for k, v in q.items()}))
                             for c, l in part.items() for q in l.values())
+            got |= frozenset((t.key, t.kind, t.x, t.y, t.r) for t in (ts.values() if ts else ()))
             if got:
                 out[key] = got
         return out

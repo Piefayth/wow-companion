@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 14
+SCHEMA = 15
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -82,6 +82,7 @@ FIELDS = {
              "pvp", "uclass", "behind", "drunk"],
     "dialog": ["what", "source", "map", "x", "y", "life"],
     "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range"],
+    "life": ["life", "npc", "guid"],
     "rungs": ["rows"],
     "gossip": ["source", "rows"],
     "object": ["source", "map", "x", "y"],
@@ -202,7 +203,7 @@ for _schema in range(1, 13):
 # schema 14 changed the edge line (schema 13 wrote it first)
 BEFORE.setdefault(13, {})["edge"] = ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms"]
 HEADERS = {"session", "count"}  # key=value lines
-WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge"}  # kept as text
+WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading"}
 TABLES = {"items", "currencies", "rewards", "choices", "range"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus"}  # numbers joined by "," (a row's by "+"), empty for "-"
@@ -645,31 +646,37 @@ def map_yards():
 
 
 def edges(recs):
-    """Each creature's life with both a dialog spot and edges (Edges.lua): {(UI session, life): {"npc",
-    "spots": [(map, x, y, z)], "edges": [edge record with "z" and "reach"]}}. A life is numbered within a
-    UI session (a login or reload begins one; a chunk or Record turned on continues it); a dialog's
-    spot is where the player stood as the creature's window opened. z is the height of the path's
+    """Each creature's life with both a dialog spot and edges (Edges.lua): {life: {"npc", "spots": [(map,
+    x, y, z)], "edges": [edge record with "z" and "reach"]}}, life its GUID where a life line named one
+    (schema 15: one GUID across reloads is one life), else (UI session, number): a life is numbered
+    within a UI session (a login or reload begins one; a chunk or Record turned on continues it). A
+    dialog's spot is where the player stood as the creature's window opened. z is the height of the path's
     last point on that map in the UI session (the path writes one at most 5 thousandths of the map
     apart, so it is the player's height up to there), None where the path had none; reach the
     session header's nameplateMaxDistance; each edge's "rungs" the spells' ranges as the last rungs
     record before it gave them, {spell: (min, max)}."""
-    session, z, reach, rungs = 0, {}, None, {}
+    session, z, reach, rungs, guids = 0, {}, None, {}, {}
     spots, lines, npcs = defaultdict(list), defaultdict(list), {}
+
+    def life(n):
+        return guids.get((session, n), (session, n))
     for rec in recs:
         kind = rec["kind"]
         if kind == "session":
             if rec.get("start") in ("login", "reload"):
                 session, z = session + 1, {}
             reach = rec.get("nameplateMaxDistance")
+        elif kind == "life" and rec["life"] is not None and rec["guid"] is not None:
+            guids[(session, rec["life"])] = rec["guid"]
         elif kind == "at" and rec.get("z") is not None:
             z[rec["map"]] = rec["z"]
         elif kind == "rungs" and rec["rows"] is not None:
             rungs = {r["spell"]: (r["min"], r["max"]) for r in rec["rows"]}
         elif kind == "dialog" and rec.get("life") is not None and rec["src"] == "npc" and rec["x"] is not None:
-            spots[(session, rec["life"])].append((rec["map"], rec["x"], rec["y"], z.get(rec["map"])))
+            spots[life(rec["life"])].append((rec["map"], rec["x"], rec["y"], z.get(rec["map"])))
         elif kind == "edge" and rec["life"] is not None:
-            lines[(session, rec["life"])].append(dict(rec, z=z.get(rec["map"]), reach=reach, rungs=rungs))
-            npcs[(session, rec["life"])] = rec["npc"]
+            lines[life(rec["life"])].append(dict(rec, z=z.get(rec["map"]), reach=reach, rungs=rungs))
+            npcs[life(rec["life"])] = rec["npc"]
     return {key: {"npc": npcs[key], "spots": spots[key], "edges": lines[key]} for key in spots if key in lines}
 
 
@@ -752,10 +759,11 @@ def print_edges(recs, only=None):
     print("each creature's edges (Edges.lua), against where the player stood as its dialog opened: in or out (its plate),")
     print("near (an interaction distance crossed: the bits after), its yards off in 2D (and 3D by the path's height),")
     print("and what the game told: dead, loading, the interaction distances it was within (near bits)")
-    for (session, life), c in sorted(found.items()):
+    for life, c in sorted(found.items(), key=lambda kv: str(kv[0])):
         m, x, y, _ = c["spots"][0]
         w, h = size.get(m, (None, None))
-        print("npc %d (UI session %d, life %d): dialog on map %d at %s, %d dialogs" % (c["npc"], session, life, m, spot(x, y), len(c["spots"])))
+        named = life if isinstance(life, str) else "UI session %d, life %d" % life
+        print("npc %d (%s): dialog on map %d at %s, %d dialogs" % (c["npc"], named, m, spot(x, y), len(c["spots"])))
         for e in c["edges"]:
             if e["map"] == m and w and e["x"] is not None:
                 flat = math.hypot((e["x"] - x) * w / 1000, (e["y"] - y) * h / 1000)

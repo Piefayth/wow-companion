@@ -14,8 +14,11 @@
 -- character's own spells.
 --
 -- life names one creature's life within the UI session (a login or reload begins a new count): a
--- number this file gives each GUID as its plate first comes, never any part of the GUID; the
--- dialog line carries it too (Units.lua), so a dialog's spot pairs with the very creature's edges.
+-- number this file gives each GUID as its plate first comes, written once with the GUID as a "life"
+-- line, so the edges stay short and one GUID across reloads is one life (measured 2026-12-04 in the
+-- combat log: a creature keeps its GUID across logins on one layer, Thrall one over 4 logins in 2
+-- days; each layer's copy has its own, 258 of Thrall's; a respawn takes a new one). The dialog line
+-- carries the number too (Units.lua), so a dialog's spot pairs with the very creature's edges.
 -- What of a plate's going the game tells is written with the "out": dead (UnitIsDead), near,
 -- loading (between a loading screen's start and its end, LOADING_SCREEN_ENABLED or
 -- PLAYER_LEAVING_WORLD to LOADING_SCREEN_DISABLED; the addon loads inside one); a unit the game
@@ -117,6 +120,7 @@ H.Events({
 		if not lives[guid] then
 			count = count + 1
 			lives[guid] = count
+			H.Write({ kind = "life", life = count, npc = npc, guid = guid })
 		end
 		local p = { guid = guid, npc = npc, life = lives[guid], near = H.Near(unit, "edge.near"), range = ranges(unit) }
 		plates[unit] = p
