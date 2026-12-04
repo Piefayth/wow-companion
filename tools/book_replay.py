@@ -1,26 +1,23 @@
 """The real journal through the real Compendium tab, on this PC only (the developers'; never run
 by the agents, never committed data): the PC's copies of Harvest's closed chunks
-(%LOCALAPPDATA%\\wow-companion\\harvest\\<install>\\<n>.txt, src/harvest.rs) read by the real
+(%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt, src/harvest.rs) read by the real
 Harvest_Checklist on tools/test_checklist_window.py's stand-in of the game's frames, the tab
 opened and walked as a player would, standing on each map named. Prints counts only, and fails
-on what the critique's fourth round found by this replay (2026-12-04), which the planted and
-random worlds could not show:
-  - the tab opened before the journal is read (the Compendium opened before Explore in a
-    session), and again with it read: every view lists, none says "finding" for good
-  - cross on the biggest zone of the Zones door (Creatures) and down at once: the same
-  - each view's rows here in the order of the distance each row says (one distance for both),
-    inside each labelled run
-  - every entry the journal holds reachable: here, or in a zone of the Zones door under the same
-    filter (each zone entered; "Place not recorded" holds those with no map); To do's under
-    Everything
-  - the tab's work in a frame (its solving and drawing, on the stand-in's frames): the longest,
-    and how many frames passed 8 ms
-  - (the fifth round) every creature a window of which was recorded is a spot on that map, unless
-    it moved while watched
-  - (the sixth round) no entry is on a continent where the game names a zone at its point (the
-    stand-in names one for every point of Kalimdor and the Eastern Kingdoms); after a walk of a
-    few yards, every row here says the distance of where the player now stands; the tab's work at
-    a player's pace (a walk, 60 frames a second) apart from the harness's own
+on what the critiques found by this replay, which the planted and random worlds could not show:
+  - the tab opened before the journal is read, and again with it read: the page says what still
+    arrives (its bar never going back, a fight holding the read), and every place opened stops
+    saying so within a frame of its things arriving
+  - the biggest zone pushed and stepped down at once settles
+  - each list's rows here, under each heading, in the order of the distance each row says
+  - every entry the journal holds reachable: in Nearby, or in a zone's list under the same filter
+    (each zone pushed); To do's under All
+  - records that change no row draw nothing; a fresh look after a crowd seen while hidden
+  - after a walk of a few yards every row says the player's distance; the tab's work at a player's
+    pace (60 frames a second) under 8 ms a frame, its map's ease too
+  - every creature a window of which was recorded is a spot on that map, unless it moved
+  - no entry on a continent where the game names a zone at its point
+  - the preview's map frames its thing and the player (a fifth of margin), never wider
+  - a thing's page opens in under 8 ms; Find finds each entry by its name, typing timed
 
     python -I tools/book_replay.py [uiMapID x y ...] [--character ID]   (needs `pip install lupa`)
 
@@ -75,8 +72,15 @@ TAB.build(page0)
 local page = CreateFrame("Frame")
 page.shown = false
 TABS[2].build(page)
-C.BookScroll.w = 226
 BUILT = true
+local UI, nav, M = C.BookUI, C.BookNav, C.BookM
+-- the page at the default window's size
+local function size(w, h)
+	page.w, page.h = w, h
+	UI.trail.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
+	UI.lay()
+end
+size(740, 400)
 -- the tab's own work in each frame (its solving and drawing, on the stand-in's frames), timed
 local ticks, slow, longest = 0, 0, 0
 local tick = page.scripts.OnUpdate
@@ -88,62 +92,67 @@ page.scripts.OnUpdate = function(...)
 	if ms > 8 then slow = slow + 1 end
 	if ms > longest then longest = ms end
 end
-local detail = page.pad.spot
-detail.w, detail.h = 470, 398
 -- a frame: every OnUpdate, then the timers due. The frames with an OnUpdate are found again only
--- when frames were made (the stand-in keeps thousands, a pin or row each: walking them all every
--- frame made a replay minutes long)
+-- when frames were made (the stand-in keeps thousands: walking them all every frame made a replay
+-- minutes long)
 local updaters, scanned = {}, -1
+local EASE = C.BookEase.frame
 local function frames(n, dt)
 	for _ = 1, n do
 		if #FRAMES ~= scanned then
 			updaters, scanned = {}, #FRAMES
 			for _, f in ipairs(FRAMES) do
-				if f.scripts.OnUpdate then updaters[#updaters + 1] = f end
+				if f.scripts.OnUpdate and f ~= EASE and f ~= C.BookSlide then updaters[#updaters + 1] = f end
 			end
-			-- the map's ease sets its OnUpdate only while it moves
-			local ease = HarvestChecklist.BookEase and HarvestChecklist.BookEase.frame
-			if ease and not ease.scripts.OnUpdate then updaters[#updaters + 1] = ease end
 		end
 		for _, f in ipairs(updaters) do
 			local u = f.scripts.OnUpdate
-			if u and f == (HarvestChecklist.BookEase and HarvestChecklist.BookEase.frame) then
-				-- the map's ease, timed apart (its frames are the page's too)
+			if u then u(f, dt or 0.6) end
+		end
+		-- the map's ease and the slide, which set their OnUpdate only while they move, timed apart
+		for _, f in ipairs({ EASE, C.BookSlide }) do
+			local u = f.scripts.OnUpdate
+			if u then
 				local t = CLOCK()
 				u(f, dt or 0.6)
 				local ms = (CLOCK() - t) * 1000
-				EASES, EASE_MS = (EASES or 0) + 1, math.max(EASE_MS or 0, ms)
-			elseif u then u(f, dt or 0.6) end
+				if f == EASE then EASES, EASE_MS = (EASES or 0) + 1, math.max(EASE_MS or 0, ms) end
+			end
 		end
 		local due = TIMERS
 		TIMERS = {}
 		for _, fn in ipairs(due) do fn() end
 	end
 end
+-- on the page and shown: itself and every frame it lies in (the stand-in keeps a hidden frame's
+-- children shown)
 local function inBook(f)
 	local up = f
 	while up do
+		if not up.shown and up ~= page then return false end
 		if up == page then return true end
 		up = rawget(up, "parent")
 	end
 end
-local function rows()
+-- the page's stops' items, in order
+local function stops()
 	local o = {}
-	for _, f in ipairs(FRAMES) do
-		local e = rawget(f, "entry")
-		if f.shown and type(e) == "table" and (e.e or e.zone or e.section or e.none) and inBook(f) then o[#o + 1] = f end
-	end
+	for _, idx in ipairs(UI.stops) do o[#o + 1] = UI.items[idx] end
 	return o
 end
+local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
 -- frames until the list is no longer finding (and the journal read): how many, -1 for never
 local function settle(limit)
 	for i = 1, limit or 4000 do
-		if C.Ready() and not C.BookFinding() then return i end
+		if C.Ready() and not C.BookFinding() then
+			frames(1)
+			return i
+		end
 		frames(1)
 	end
 	return -1
 end
-WINDOW = {}
+WINDOW = CreateFrame("Frame")
 page.shown = true
 if PREREAD then
 	C.Read()
@@ -152,25 +161,23 @@ end
 local t0 = CLOCK()
 page.scripts.OnShow(page)
 say("%s: the first draw %.1f ms", TAG, (CLOCK() - t0) * 1000)
--- a view's rows drawn in the frame its places are all found (the critique's fifth round: at the
--- next half second, 31 frames after), at a player's pace of frames (60 a second). A wait is said
--- in the list's head (BookTab's L.W: the journal, the search, the places) over its bar
-local WAITS = { "Reading your journal", "Building the search", "Finding where things stand" }
+-- what still arrives, said on the page: the journal, the search, the places (the bar's words, a
+-- list's last line, Home's bar)
+local WAITS = { "reading your journal", "building the search", "finding where things stand" }
 local function finding()
 	for _, f in ipairs(FRAMES) do
 		if f.shown and type(f.text) == "string" and inBook(f) then
+			local low = f.text:lower()
 			for _, w in ipairs(WAITS) do
-				if f.text:find(w, 1, true) then return w end
+				if low:find(w, 1, true) then return w end
 			end
 		end
 	end
 end
--- the journal read at the first open of a session, at that pace (the checklist's reader, shared
--- with Explore: a slice of each frame)
--- (the player, 2026-12-04: "the loading process providing no feedback hurts"): the wait says what
--- it waits on and how far it is, its bar never going back; a fight of half a second at the 50th
--- frame holds the read (never in a fight), and the read's cost is its own load log's
-local reading, readAt, backwards, said, lastDone = 0, CLOCK(), 0, {}, -1
+-- the journal read at the first open of a session (the player, 2026-12-04: "the loading process
+-- providing no feedback hurts"): the wait says what it waits on and how far it is, its bar never
+-- going back; a fight of half a second at the 50th frame holds the read (never in a fight)
+local reading, backwards, said, lastDone = 0, 0, {}, -1
 local fighting = InCombatLockdown
 while not C.Ready() and reading < 20000 do
 	if reading == 50 then InCombatLockdown = function() return true end end
@@ -190,15 +197,14 @@ if reading > 0 then
 	local log = C.LoadLog.read
 	say("  the journal read in %d frames (%.1f s at 60 a second), %d of them held by a fight; %d chunks, %.0f KB, %.0f ms of its own work in %d frames",
 		reading, reading / 60, log.fight, log.chunks, log.bytes / 1024, log.work, log.frames)
-	say("  while it read, the head said: %s", (function()
+	say("  while it read, the page said: %s", (function()
 		local o = {}
 		for w, n in pairs(said) do o[#o + 1] = ("%q %d frames"):format(w, n) end
 		return #o > 0 and table.concat(o, ", ") or "nothing of a wait"
 	end)())
 	if backwards > 0 then wrong("%s: the journal's bar went back %d times", TAG, backwards) end
 	if log.fight ~= 30 then wrong("%s: a fight of 30 frames held the read %d frames", TAG, log.fight) end
-	if not said["Reading your journal"] then wrong("%s: the tab, open as the journal was read, never said so", TAG) end
-	-- then the places of the list open (Nearby, the first door): frames until it lists
+	if not said["reading your journal"] then wrong("%s: the tab, open as the journal was read, never said so", TAG) end
 	local after, on = 0, nil
 	for _ = 1, 4000 do
 		local w = finding()
@@ -206,8 +212,9 @@ if reading > 0 then
 		on, after = w, after + 1
 		frames(1, 1 / 60)
 	end
-	say("  then %d frames (%.2f s) until the open list listed%s", after, after / 60, on and (", saying %q"):format(on) or "")
+	say("  then %d frames (%.2f s) until nothing was still arriving%s", after, after / 60, on and (", saying %q"):format(on) or "")
 end
+-- each place a mode opens: its rows drawn within a frame of its places found
 local lag = 0
 for i = 1, #C.BookModes do
 	C.BookMode(i)
@@ -222,136 +229,102 @@ for i = 1, #C.BookModes do
 	end
 	if n > lag then lag = n end
 end
-say("  frames from a view's places found to its rows drawn: at most %d", lag)
-if lag > 1 then wrong("%s: a view's rows came %d frames after its places were found", TAG, lag) end
-local n = settle(8000)
-if n < 0 then wrong("%s: still finding after 8000 frames", TAG) end
+say("  frames from a place's things found to nothing said arriving: at most %d", lag)
+if lag > 1 then wrong("%s: a place's rows came %d frames after its things were found", TAG, lag) end
+if settle(8000) < 0 then wrong("%s: still finding after 8000 frames", TAG) end
 frames(3)
 local map, px, py = MAP, PX * C.Map(MAP).w, PY * C.Map(MAP).h
-local creatureMode, zonesMode
-for v = 1, #C.BookModes do
-	if C.BookModes[v].filter == "creature" and C.BookModes[v].door == 2 then creatureMode = v end
-	if C.BookModes[v].door == 4 then zonesMode = v end
-end
--- every entry key a zone of the Zones door holds under filter f: each zone entered, circle back
+local modeOf = {}
+for v, m in ipairs(C.BookModes) do modeOf[(m.set or "home") .. ":" .. tostring(m.filter)] = v end
+local creatureMode, zonesMode, todoMode, findMode = modeOf["nearby:creature"], modeOf["zones:nil"], modeOf["todo:all"], modeOf["find:nil"]
+-- every entry key the zones' lists hold under filter f: each zone pushed (its filter f), popped
 local function zonesReach(f)
-	C.BookModes[zonesMode].filter = f
 	C.BookMode(zonesMode)
 	frames(1)
 	settle()
-	local zoneRows, got = {}, {}
-	for _, z in ipairs(rows()) do zoneRows[#zoneRows + 1] = z.entry.key end
-	for _, key in ipairs(zoneRows) do
-		for _, z in ipairs(rows()) do
-			if z.entry.key == key then
-				SELECT(z)
-				z.scripts.OnClick(z, "LeftButton")
-				frames(1)
-				settle()
-				for _, g in ipairs(rows()) do
-					local e = g.entry.e
-					if e then got[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true end
-				end
-				if page.pad.circle then page.pad.circle() end
-				frames(1)
-				break
-			end
-		end
+	local got = {}
+	for i = 1, #UI.stops do
+		UI.choose(i)
+		page.pad.cross()
+		nav:Top().filter, nav:Top().order = f, nil
+		C.BookRedraw()
+		settle()
+		for _, it in ipairs(stops()) do if it.e then got[keyOf(it.e)] = true end end
+		page.pad.circle()
+		frames(1)
 	end
-	C.BookModes[zonesMode].filter = "all"
 	return got
 end
 local elsewhere = {}
-for v = 1, #C.BookModes do
+for v, mode in ipairs(C.BookModes) do
 	C.BookMode(v)
-	local k = { key = C.BookList() }
+	local k = mode.set or "home"
 	frames(1)
-	if settle() < 0 then wrong("%s, %s: still finding", TAG, k.key) end
+	if settle() < 0 then wrong("%s, %s: still finding", TAG, k) end
 	frames(2)
-	-- the rows here: in the order of the distance each says (B.Place's), each labelled run (a To
-	-- do section, a giver's state) restarting it
-	local here, disorder, last, unknown, run = 0, 0, nil, false, nil
-	for _, f in ipairs(rows()) do
-		local r = f.entry
-		if r.zone or r.none then break end
-		local k2 = r.todo or (k.key == "giver" and r.e and ((r.ready and 1) or (r.offered and 2) or (r.e.read and 3) or 4)) or 0
-		if k2 ~= run then last, unknown, run = nil, false, k2 end
-		if r.e then
-			here = here + 1
-			local _, near = B.Place(r.placed, px, py)
-			if near == nil then
-				unknown = true
-			else
-				if unknown or (last and near < last - 1e-6) then disorder = disorder + 1 end
-				last = near
+	-- the rows here: under each heading, in the order of the distance each says
+	local here, disorder, last, unknown = 0, 0, nil, false
+	if k == "nearby" or k == "todo" then
+		for _, it in ipairs(UI.items) do
+			if it.heading then last, unknown = nil, false end
+			if it.e and it.map == map then
+				here = here + 1
+				local _, near = B.Place(it.placed, px, py)
+				if near == nil then unknown = true
+				else
+					if unknown or (last and near < last - 1e-6) then disorder = disorder + 1 end
+					last = near
+				end
 			end
 		end
 	end
-	-- every entry reachable: here, or in a zone of the Zones door under the same filter (To do's:
-	-- those with an item the journal alone decides, under Everything)
-	local want = {}
-	local todoFilter = C.BookModes[v].todo
-	for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
-		for _, e in pairs(t) do
-			local todo = false
-			for _, t2 in ipairs(k.key == "todo" and B.Todo(e, nil, nil, nil) or {}) do
-				if todoFilter == "all" or t2.key == todoFilter then todo = true end
-			end
-			if C.BookHolds(e) and (k.key ~= "todo" or todo) then
-				want[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true
+	-- every entry reachable: here, or in a zone's list under the same filter (To do's: those with
+	-- an item the journal alone decides, under All)
+	if k == "nearby" or k == "todo" then
+		local want = {}
+		for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+			for _, e in pairs(t) do
+				local todo = false
+				for _, t2 in ipairs(k == "todo" and B.Todo(e, nil, nil, nil) or {}) do
+					if mode.filter == "all" or t2.key == mode.filter then todo = true end
+				end
+				if B.Holds(e, k == "todo" and "all" or mode.filter) and (k ~= "todo" or todo) then want[keyOf(e)] = true end
 			end
 		end
-	end
-	local reached, nwant, missing = {}, 0, 0
-	for _, f in ipairs(rows()) do
-		local e = f.entry.e
-		if e then reached[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true end
-	end
-	if k.key ~= "find" and k.key ~= "zones" then
-		local filter = k.key == "todo" and "all" or k.key
+		local reached, nwant, missing = {}, 0, 0
+		for _, it in ipairs(stops()) do if it.e then reached[keyOf(it.e)] = true end end
+		local filter = k == "todo" and "all" or mode.filter
 		elsewhere[filter] = elsewhere[filter] or zonesReach(filter)
 		for key in pairs(elsewhere[filter]) do reached[key] = true end
-		C.BookMode(v)
-		frames(1)
-		settle()
+		for key in pairs(want) do
+			nwant = nwant + 1
+			if not reached[key] then missing = missing + 1 end
+		end
+		say("  %-8s %-9s %4d here, %4d in all, %d out of the order their words say, %d unreachable", k, tostring(mode.filter), here, nwant, disorder, missing)
+		if missing > 0 then wrong("%s, %s %s: %d of %d entries reachable nowhere", TAG, k, tostring(mode.filter), missing, nwant) end
+	elseif k == "zones" then
+		say("  zones    %4d zones", #UI.stops)
 	end
-	for key in pairs(want) do
-		nwant = nwant + 1
-		if not reached[key] then missing = missing + 1 end
-	end
-	if k.key == "find" then
-		say("  find     (its words match: each entry's name searched for, below)")
-	elseif k.key == "zones" then
-		say("  zones    %4d zones (each entered for the reach of the lists above)", #rows())
-	else
-		say("  %-8s %4d here, %4d in all, %d out of the order their words say, %d unreachable", k.key, here, nwant, disorder, missing)
-	end
-	if disorder > 0 then wrong("%s, %s: %d rows out of the order of the distance they say", TAG, k.key, disorder) end
-	-- (Find reaches each by its name: below)
-	if missing > 0 and k.key ~= "find" and k.key ~= "zones" then wrong("%s, %s: %d of %d entries reachable nowhere", TAG, k.key, missing, nwant) end
+	if disorder > 0 then wrong("%s, %s: %d rows out of the order of the distance they say", TAG, k, disorder) end
 end
--- the Zones door under Creatures: the biggest zone entered, and down at once
-C.BookModes[zonesMode].filter = "creature"
+-- the biggest zone pushed and stepped down at once: it settles
 C.BookMode(zonesMode)
 frames(1)
 settle()
-local biggest
-for _, f in ipairs(rows()) do
-	local r = f.entry
-	if r.zone and r.list and (not biggest or #r.list > #biggest.entry.list) then biggest = f end
+local biggest, bn = nil, -1
+for i, it in ipairs(stops()) do
+	local n = tonumber(it.right) or 0
+	if n > bn then biggest, bn = i, n end
 end
 if biggest then
-	local n = #biggest.entry.list
-	SELECT(biggest)
-	biggest.scripts.OnClick(biggest, "LeftButton")
-	local rs = rows()
-	if rs[2] then SELECT(rs[2]) end
+	UI.choose(biggest)
+	page.pad.cross()
+	page.pad.move(0, 1)
 	local s = settle()
-	say("  a zone of %d things entered and stepped down at once: settled in %d frames", n, s)
-	if s < 0 then wrong("%s: still finding after a zone was entered and stepped down at once", TAG) end
-	if page.pad.circle then page.pad.circle() end
+	say("  a zone of %d things pushed and stepped down at once: settled in %d frames", bn, s)
+	if s < 0 then wrong("%s: still finding after a zone was pushed and stepped down at once", TAG) end
+	page.pad.circle()
 end
-C.BookModes[zonesMode].filter = "all"
 -- a record that changes nothing a row says draws nothing (the critique's fifth round: 96% of the
 -- list's draws in a town changed nothing): each listed creature here seen again as it was last
 -- read, the player still, two seconds of frames
@@ -360,8 +333,8 @@ frames(2)
 settle()
 frames(40, 1 / 60)
 local again, n0 = 0, C.BookDraws
-for _, f in ipairs(rows()) do
-	local e = f.entry.e
+for _, it in ipairs(stops()) do
+	local e = it.e
 	if e and e.npc and again < 40 then
 		again = again + 1
 		HARVEST_ON({ kind = "unit", via = "mouse", npc = e.npc, level = e.level and e.level.hi, class = e.class, reaction = e.reaction,
@@ -370,17 +343,11 @@ for _, f in ipairs(rows()) do
 end
 frames(120, 1 / 60)
 local drawn = C.BookDraws - n0
-say("  %d listed creatures seen again as they were: %d draws of the list", again, drawn)
-if drawn > 0 then wrong("%s: %d draws of the list for records that change no row", TAG, drawn) end
--- a crowd while the tab is hidden (the player, 2026-12-04: "sometimes a screen will say reading
--- journal when I kinda expected it to be loaded already"): every listed creature here seen again,
--- each record making its place stale, then the tab opened on a fresh look: how long it waits, and
--- on what (once its places were solved again only a slice each half-second tick)
+say("  %d listed creatures seen again as they were: %d draws", again, drawn)
+if drawn > 0 then wrong("%s: %d draws for records that change no row", TAG, drawn) end
+-- a crowd while the tab is hidden, then a fresh look: how long until nothing is said arriving
 local crowd = {}
-for _, f in ipairs(rows()) do
-	local e = f.entry.e
-	if e and e.npc then crowd[#crowd + 1] = e end
-end
+for _, it in ipairs(stops()) do if it.e and it.e.npc then crowd[#crowd + 1] = it.e end end
 page.shown = false
 page.scripts.OnHide(page)
 for _, e in ipairs(crowd) do
@@ -390,32 +357,29 @@ end
 frames(10, 1 / 60)
 page.shown = true
 page.scripts.OnShow(page)
-local todoMode
-for v = 1, #C.BookModes do if C.BookModes[v].door == 3 and C.BookModes[v].todo == "all" then todoMode = v end end
 C.BookMode(todoMode or creatureMode)
-local waited, on, barBack, last = 0, nil, 0, -1
+local waited, on, barBack, lastD = 0, nil, 0, -1
 for _ = 1, 4000 do
 	frames(1, 1 / 60)
 	local w = finding()
 	if not w then break end
 	on, waited = w, waited + 1
 	local _, d = C.BookWait()
-	if d < last then barBack = barBack + 1 end
-	last = d
+	if d < lastD then barBack = barBack + 1 end
+	lastD = d
 end
-say("  %d creatures here seen again while the tab was hidden, then a fresh look: %d frames waiting (%.2f s at 60 a second)%s",
-	#crowd, waited, waited / 60, on and (", on %q"):format(on) or "")
+say("  %d creatures here seen again while the tab was hidden, then a fresh look: %d frames still arriving (%.2f s)%s",
+	#crowd, waited, waited / 60, on and (", %q"):format(on) or "")
 if waited > 120 then wrong("%s: a fresh look after a crowd waited %d frames", TAG, waited) end
 if barBack > 0 then wrong("%s: the places' bar went back %d times", TAG, barBack) end
 C.BookMode(creatureMode)
 frames(2)
 settle()
 -- a walk of a few yards, at a player's pace: every row here then says the distance from where the
--- player stands (the critique's sixth round: a 10 yd step was waited for, a row said "7 yd" beside
--- a head saying "0 yd away"), and the tab's work in those frames
+-- player stands, and the tab's work in those frames
 local m1 = C.Map(MAP)
 frames(40, 1 / 60)
-local t0, s0, l0 = ticks, slow, longest
+local t1, s0, l0 = ticks, slow, longest
 slow, longest = 0, 0
 local x1 = PX
 for i = 1, 9 do
@@ -423,22 +387,21 @@ for i = 1, 9 do
 	frames(10, 1 / 60)
 end
 frames(40, 1 / 60)
-local stale = 0
+local staleRows = 0
 local hx, hy = PX * m1.w, PY * m1.h
-for _, f in ipairs(rows()) do
-	local r = f.entry
-	if r.zone or r.none then break end
-	if r.e and r.placed and not r.pending then
-		local k, near = B.Place(r.placed, hx, hy)
-		local said = tonumber((r.line or ""):match("^(%d+) yd"))
-		if k == "spot" and near and said and said ~= math.floor(near + 0.5) then stale = stale + 1 end
+for _, it in ipairs(stops()) do
+	if it.e and it.placed and not it.pending and it.map == MAP then
+		local k, near = B.Place(it.placed, hx, hy)
+		local said2 = tonumber((it.right or ""):match("^(%d+) yd"))
+		if k == "spot" and near and said2 and said2 ~= math.floor(near + 0.5) then staleRows = staleRows + 1 end
 	end
 end
-say("  after a 9 yd walk: %d rows here saying another distance than the player's place gives", stale)
-if stale > 0 then wrong("%s: %d rows' distances stale after a 9 yd walk", TAG, stale) end
-say("  the tab's work at a player's pace (%d frames walking): %d over 8 ms, the longest %.1f ms", ticks - t0, slow, longest)
+say("  after a 9 yd walk: %d rows here saying another distance than the player's place gives", staleRows)
+if staleRows > 0 then wrong("%s: %d rows' distances stale after a 9 yd walk", TAG, staleRows) end
+say("  the tab's work at a player's pace (%d frames walking): %d over 8 ms, the longest %.1f ms", ticks - t1, slow, longest)
 say("  the map's ease: %d frames of it in all, the longest %.2f ms", EASES or 0, EASE_MS or 0)
 if (EASE_MS or 0) > 8 then wrong("%s: a frame of the map's ease took %.1f ms", TAG, EASE_MS) end
+if slow > 0 then wrong("%s: %d frames over 8 ms at a player's pace", TAG, slow) end
 slow, longest = s0 + slow, math.max(l0, longest)
 PX = x1
 frames(40, 1 / 60)
@@ -451,141 +414,52 @@ for _, t in pairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
 end
 say("  entries on a continent where a zone was named: %d", onContinent)
 if onContinent > 0 then wrong("%s: %d entries on a continent", TAG, onContinent) end
--- a walk of 400 yd with the window focused (a thumb on the list, the cursor on a row, not in the
--- details): the order follows the player (the critique's fifth round: held for the whole look,
--- 43 of 95 rows out of the order their words said)
-local m0 = C.Map(MAP)
-local sx, sy = PX, PY
-for i = 1, 80 do
-	PX = sx + i * 5 / m0.w
-	frames(4, 1 / 60)
-end
-frames(40, 1 / 60)
-local wx, wy = PX * m0.w, PY * m0.h
-local wrongly, last, unknown = 0, nil, false
-for _, f in ipairs(rows()) do
-	local r = f.entry
-	if r.zone or r.none then break end
-	if r.e then
-		local _, near = B.Place(r.placed, wx, wy)
-		if near == nil then unknown = true
-		else
-			if unknown or (last and near < last - 1e-6) then wrongly = wrongly + 1 end
-			last = near
-		end
-	end
-end
-say("  after a 400 yd walk with the window focused: %d creature rows out of the order their words say", wrongly)
-if wrongly > 0 then wrong("%s: %d rows out of order after a walk", TAG, wrongly) end
-PX, PY = sx, sy
-frames(40, 1 / 60)
--- whether a page has a map has one owner (the critique's fifth round): an empty view shows none,
--- and the smallest window's entry page shows none, a record of the view arriving or not
-local mini
-for _, f in ipairs(FRAMES) do if rawget(f, "parent") == detail and f.scripts.OnSizeChanged then mini = f end end
-local leftover = 0
-for i = 1, #C.BookModes do
-	C.BookMode(i)
-	frames(1)
-	settle()
-	frames(2)
-	local any = #rows() > 0
-	if not any and mini.shown then
-		leftover = leftover + 1
-		wrong("%s, %s: an empty view shows a map", TAG, C.BookList())
-	end
-end
--- the smallest window and the head's map, on Creatures (the walk above ended on the last door)
-C.BookMode(creatureMode)
-frames(2)
-settle()
-detail.w, detail.h = 270, 230
-frames(2)
-local entry, other
-for _, f in ipairs(rows()) do
-	if f.entry.e and not entry then entry = f elseif f.entry.e and not other then other = f end
-end
-if entry then
-	if other then SELECT(other) end
-	frames(1)
-	SELECT(entry)
-	frames(1)
-	if other then HARVEST_ON({ kind = "unit", via = "plate", npc = other.entry.e.npc or 0, map = MAP, x = 500, y = 600 }) end
-	for _ = 1, 3 do
-		frames(1)
-		if mini.shown then
-			leftover = leftover + 1
-			wrong("%s: the smallest window's entry page shows a map", TAG)
-			break
-		end
-	end
-end
-detail.w, detail.h = 470, 398
-frames(2)
-say("  a map left over on a page that has none: %d", leftover)
--- the head's map goes to the chosen thing (the critique's fifth round: every row's box, 2,700 to
--- 4,300 yd across, a place 6 to 9 px): for each creature row here with a spot, the yards the view
--- spans are no more than its spot and the player need (each with MARGIN yards round), or the
--- art's own pixels
--- the canvas the art is laid on: the widest frame inside the map's clipped view
-local inMap = {}
-for _, f in ipairs(FRAMES) do
-	local p = rawget(f, "parent")
-	if p and rawget(p, "parent") == mini then inMap[#inMap + 1] = f end
-end
-local function canvasNow()
-	local best
-	for _, f in ipairs(inMap) do if f.w and (not best or f.w > best.w) then best = f end end
-	return best
-end
+-- The preview's map goes to the thing under the cursor: for each creature row here with a spot,
+-- the yards the view spans are no more than its place and the player need (a fifth of margin
+-- round), or the art's own pixels, or the whole zone
+local mini = UI.mini
 local wide, spans, sum = 0, 0, 0
-for _, f in ipairs(rows()) do
-	local r = f.entry
-	if r.zone or r.none then break end
-	if r.e and r.placed and #r.placed.spots > 0 and spans < 60 then
-		SELECT(f)
-		frames(1, 1 / 60)
-		-- the map eases to it: measured once at rest
+for i, it in ipairs(stops()) do
+	if it.e and it.placed and it.map == MAP and #it.placed.spots > 0 and spans < 60 then
+		UI.choose(i)
 		for _ = 1, 120 do
-			if not C.BookEase.frame.scripts.OnUpdate then break end
+			if not EASE.scripts.OnUpdate then break end
 			frames(1, 1 / 60)
 		end
-		local canvas = canvasNow()
-		if mini.shown and canvas and canvas.w > 0 then
-			local span = mini.w * m0.w / canvas.w
-			-- the box of the player and the chosen's whole place, as drawMap's boxOf
-			local x0, y0, x1, y1 = px - 40, py - 40, px + 40, py + 40
-			local function take(x, y, rr) x0, y0, x1, y1 = math.min(x0, x - rr), math.min(y0, y - rr), math.max(x1, x + rr), math.max(y1, y + rr) end
-			for _, q in ipairs(r.placed.spots) do take(q.x, q.y, 40) end
-			for _, q in ipairs(r.placed.areas) do take(q.x, q.y, q.r) end
-			for _, q in ipairs(r.placed.patches or {}) do take(q.x, q.y, q.r) end
-			local need = math.max(x1 - x0, (y1 - y0) * mini.w / mini.h)
-			local least = mini.w * m0.w / 1002
+		local canvas = UI.canvas
+		if mini.shown and canvas.w and canvas.w > 0 then
+			local span = mini.w * m1.w / canvas.w
+			local x0, y0, x1b, y1 = px - 10, py - 10, px + 10, py + 10
+			local function take(x, y, rr) x0, y0, x1b, y1 = math.min(x0, x - rr), math.min(y0, y - rr), math.max(x1b, x + rr), math.max(y1, y + rr) end
+			for _, q in ipairs(it.placed.spots) do take(q.x, q.y, 10) end
+			for _, q in ipairs(B.Apart(it.placed)) do take(q.x, q.y, q.r) end
+			for _, q in ipairs(it.placed.patches or {}) do take(q.x, q.y, q.r) end
+			local need = math.max((x1b - x0) * 1.4, (y1 - y0) * 1.4 * mini.w / mini.h)
+			local least = mini.w * m1.w / 1002
+			local whole = math.max(m1.w, m1.h * mini.w / mini.h)
 			spans, sum = spans + 1, sum + span
-			if span > math.max(need, least) * 1.05 + 1 then wide = wide + 1 end
+			if span > math.min(whole, math.max(need, least)) * 1.05 + 1 then wide = wide + 1 end
 		end
 	end
 end
-say("  the head's map on %d spots: %.0f yd across on average, %d wider than the spot and the player need", spans, spans > 0 and sum / spans or 0, wide)
-if wide > 0 then wrong("%s: %d heads' maps wider than their spot and the player need", TAG, wide) end
--- a creature a window of which was recorded with its place is a spot there (the critique's fifth
--- round: the rounding of records in whole thousandths filed two thirds of them as areas), unless
--- it moved while watched
+say("  the preview's map on %d spots: %.0f yd across on average, %d wider than the thing and the player need", spans, spans > 0 and sum / spans or 0, wide)
+if wide > 0 then wrong("%s: %d previews' maps wider than their thing and the player need", TAG, wide) end
+-- a creature a window of which was recorded with its place is a spot there, unless it moved while watched
 if PREREAD then
 	local f, book = C.Facts(), C.BookFacts()
-	local function windowed(npc, map)
+	local function windowed(npc, m)
 		local function is(b) return b.lo == 0 and b.hi == T.WINDOW end
-		for _, b in ipairs(f.sights[npc] and f.sights[npc][map] or {}) do if is(b) then return true end end
+		for _, b in ipairs(f.sights[npc] and f.sights[npc][m] or {}) do if is(b) then return true end end
 		for _, l in ipairs(f.livesOf[npc] or {}) do
-			if l.map == map then for _, b in ipairs(l.bounds) do if is(b) then return true end end end
+			if l.map == m then for _, b in ipairs(l.bounds) do if is(b) then return true end end end
 		end
 	end
 	local n, spot, moved = 0, 0, 0
 	for npc, e in pairs(book.npcs) do
-		for map in pairs(e.maps) do
-			local m = C.Map(map)
-			if m and windowed(npc, map) then
-				local p = T.Places(f, map, m, npc)
+		for m in pairs(e.maps) do
+			local mm = C.Map(m)
+			if mm and windowed(npc, m) then
+				local p = T.Places(f, m, mm, npc)
 				n = n + 1
 				if #p.spots > 0 then spot = spot + 1 elseif p.moved then moved = moved + 1 end
 			end
@@ -594,24 +468,41 @@ if PREREAD then
 	say("  creatures a window of which was recorded, by map: %d; a spot: %d; moved while watched: %d", n, spot, moved)
 	if spot + moved < n then wrong("%s: %d creatures a window placed are no spot", TAG, n - spot - moved) end
 end
--- Find (stage 2): the index's size and the time and memory of building it whole; a search for each
--- entry's name finds it, every match ranked before it of that name; typing at a player's pace
+-- Thing pages: every entry here pushed (its page drawn), its sections in the design's order
+do
+	C.BookMode(modeOf["nearby:all"])
+	frames(1)
+	settle()
+	local pages, worst = 0, 0
+	for i = 1, math.min(#UI.stops, 60) do
+		UI.choose(i)
+		local t = CLOCK()
+		page.pad.cross()
+		local ms = (CLOCK() - t) * 1000
+		if ms > worst then worst = ms end
+		pages = pages + 1
+		page.pad.circle()
+	end
+	say("  %d things' pages opened: the longest push %.1f ms", pages, worst)
+	if worst > 8 then wrong("%s: a thing's page took %.1f ms to open", TAG, worst) end
+end
+-- Find: the index's size; a search for each entry's name finds it, every match ranked before it of
+-- that name; typing at a player's pace
 do
 	local FX, F = C.BookFind, C.Find
 	local nWords, nEntries = F.Size(FX.ix)
 	collectgarbage("collect")
 	collectgarbage("stop")
 	local kb, t = collectgarbage("count"), CLOCK()
-	local again = F.New()
+	local again2 = F.New()
 	for _, tt in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
 		for _, e in pairs(tt) do
-			if B.KindOf(e) then F.Set(again, (e.npc and "npc:" .. e.npc) or "object:" .. e.object, FX.fields(e)) end
+			if B.KindOf(e) then F.Set(again2, keyOf(e), FX.fields(e)) end
 		end
 	end
 	local ms, grew = (CLOCK() - t) * 1000, collectgarbage("count") - kb
 	collectgarbage("restart")
-	say("  the search's index: %d entries, %d words; built whole in %.0f ms of work, %.0f KB (made, garbage included)", nEntries, nWords, ms, grew)
-	-- each entry's name: found, and only those of that name ranked before it
+	say("  the search's index: %d entries, %d words; built whole in %.0f ms of work, %.0f KB", nEntries, nWords, ms, grew)
 	local names, missed, before = 0, 0, 0
 	for key, ent in pairs(FX.ix.entries) do
 		local name
@@ -642,38 +533,27 @@ do
 	say("  a search for each of %d names: %d not found, %d with another name ranked first", names, missed, before)
 	if missed > 0 then wrong("%s: %d entries not found by their names", TAG, missed) end
 	if before > 0 then wrong("%s: %d names' searches ranked another name first", TAG, before) end
-	-- typing, a letter a frame: the work of each (its search and its draw)
-	local findMode
-	for i = 1, #C.BookModes do if C.BookModes[i].door == 1 then findMode = i end end
 	C.BookMode(findMode)
 	frames(3)
 	SimpleControllerKeyboard = { Edit = function() end }
-	WINDOW = CreateFrame("Frame") -- a frame: the box takes its scale and strata
-	local box
-	for _, f in ipairs(FRAMES) do
-		local e = rawget(f, "entry")
-		if f.shown and type(e) == "table" and e.box and inBook(f) then box = f end
-	end
 	local worst, word = 0, ""
-	if box then
-		SELECT(box)
-		box.scripts.OnClick(box, "LeftButton")
-		frames(1)
-		for _, q in ipairs({ "g", "gr", "gru", "grun", "grunt", "s", "si", "sil", "silk", "l", "li", "lin", "line", "linen", "o", "or" }) do
-			local t0 = CLOCK()
-			FX.box:SetText(q)
-			FX.box.scripts.OnTextChanged(FX.box)
-			local w = (CLOCK() - t0) * 1000
-			if w > worst then worst, word = w, ("%q (%d matches)"):format(q, FX.n) end
-			frames(1, 1 / 60)
-		end
-		FX.box.scripts.OnEscapePressed(FX.box)
-		frames(2)
+	UI.choose(1)
+	page.pad.cross()
+	frames(1)
+	for _, q in ipairs({ "g", "gr", "gru", "grun", "grunt", "s", "si", "sil", "silk", "l", "li", "lin", "line", "linen", "o", "or" }) do
+		local t2 = CLOCK()
+		FX.box:SetText(q)
+		FX.box.scripts.OnTextChanged(FX.box)
+		local w = (CLOCK() - t2) * 1000
+		if w > worst then worst, word = w, ("%q (%d matches)"):format(q, FX.n) end
+		frames(1, 1 / 60)
 	end
+	FX.box.scripts.OnEscapePressed(FX.box)
+	frames(2)
 	SimpleControllerKeyboard = nil
 	say("  typing a letter: the longest search and draw %.1f ms, at %s", worst, word)
 end
-say("  the tab's work in all %d frames (the harness's: every zone entered, every frame a tick): %d over 8 ms, the longest %.1f ms",
+say("  the tab's work in all %d frames (the harness's: every zone pushed, every frame a tick): %d over 8 ms, the longest %.1f ms",
 	ticks, slow, longest)
 return out, bad
 """

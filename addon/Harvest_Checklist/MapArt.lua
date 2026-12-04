@@ -3,7 +3,8 @@
 -- under the mouse), on a frame of ours: Explore's map (Window.lua) and the Compendium's
 -- (BookTab.lua). A.New(parent) -> art; art:Draw(uiMapID) lays the map's pieces (its art layer,
 -- or nil when it has none), art:Layout(scale) sizes and places them at scale (the frame's units
--- an art pixel), art:Cull(x0, y0, x1, y1) shows only those overlapping that part of the map (0-1).
+-- an art pixel), art:Cull(x0, y0, x1, y1) shows only those overlapping that part of the map (0-1),
+-- art:Shade() draws them dimmer and greyer, the ground pins stand out against (the Compendium's).
 local A = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.MapArt = A
@@ -92,6 +93,18 @@ function Art:Layout(scale)
 			local t, r = pool[i], pool[i].rect
 			t:SetSize(r[3] * scale, r[4] * scale)
 			t:SetPoint("TOPLEFT", self.parent, "TOPLEFT", r[1] * scale, -r[2] * scale)
+		end
+	end
+end
+
+-- the art under the pins drawn dimmer and a little greyer (the design, section 7: contrast comes
+-- from the ground, never a plate behind each icon)
+local SHADE, GREY = 0.8, 0.25
+function Art:Shade()
+	for p, pool in ipairs({ self.tiles, self.overlays }) do
+		for i = 1, self.shown[p] do
+			pool[i]:SetVertexColor(SHADE, SHADE, SHADE)
+			pool[i]:SetDesaturation(GREY)
 		end
 	end
 end

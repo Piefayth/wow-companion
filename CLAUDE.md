@@ -145,7 +145,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
     what of ours ran in them, timed spans; every module event and message is one;
     read live with `python -I tools/perf.py`),
-    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; `List`, its rows, with `list:Label(i, text)` over a run of them; `Levels`, a list of sets entered with cross and left with circle; `Ledger`, those details as bands and plates (the Loot and Compendium tabs'); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`. **Every stop in a list is one of the list's things, and a press never changes the list in place** (the player, 2026-12-04: "forcing it into the existing list box because it's a list"; player/research/grouped-lists-review-2026-12-04.md): a group is never a row, no heading the cursor lands on, nothing that opens or closes. Ask what the group is to the player: a set they pick one of is a level (cross in, circle back, `WC.Style.Levels`) or, few and fixed, a view (`WC.Window.Views`, the menu's filter); a property of rows they read through is their order and a label between runs (`list:Label`, never a stop); a part of one thing is a section of its details (`WC.Style.Ledger`). A tree only where the game's own screen for that data is one, built as Blizzard's is. A new shape is a new part in Style.lua first, agreed, never an improvisation inside a tab (the Loot tab's folds spread to the Compendium by citation); `tools/test_checklist_window.py` presses every row of the Compendium's, Explore's and the Loot tab's lists and fails a press that changes the rows under the same head),
+    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; `List`, its rows, with `list:Label(i, text)` over a run of them; `Levels`, a list of sets entered with cross and left with circle; `Ledger`, those details as bands and plates (the Loot tab's); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`. **Every stop in a list is one of the list's things, and a press never changes the list in place** (the player, 2026-12-04: "forcing it into the existing list box because it's a list"; player/research/grouped-lists-review-2026-12-04.md): a group is never a row, no heading the cursor lands on, nothing that opens or closes. Ask what the group is to the player: a set they pick one of is a level (cross in, circle back, `WC.Style.Levels`) or, few and fixed, a view (`WC.Window.Views`, the menu's filter); a property of rows they read through is their order and a label between runs (`list:Label`, never a stop); a part of one thing is a section of its details (`WC.Style.Ledger`). A tree only where the game's own screen for that data is one, built as Blizzard's is. A new shape is a new part in Style.lua first, agreed, never an improvisation inside a tab (the Loot tab's folds spread to the Compendium by citation); `tools/test_checklist_window.py` presses every row of the Compendium's, Explore's and the Loot tab's lists and fails a press that changes the rows under the same head),
     `ScrollBar.lua` (our windows' scroll bar and the chat's dividers, `WC.ScrollBar`),
     `Rows.lua` (settings rows as controller stops, `WC.RowStop`, `WC.SliderStop`),
     `SettingsPage.lua` (the one settings page, `WC.SettingsPage.Add` for each
@@ -503,90 +503,45 @@ the view's rim, never cut; answered things none),
     cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`; `C.Facts()` the folded
     records, `C.NpcName`, `C.NpcNamed`), `Window.lua`, `MapArt.lua` (a map's art and explored overlays on a frame of ours, Explore's
     and the Compendium's). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
-    Wowhead that discovers by itself and guides to its gaps, browsed as lists, never the map grid): what Harvest saw
-    and nothing of a database (the player: "leave db out in first pass"), by what a player comes with
-    (`docs/proposals/compendium.md`, stages 1 and 2; the player: "organized like a database not organized around how a user
-    would actually use it"): doors along the top, Find, Nearby (the door opened first) (everything seen here in one list, each row saying what it
-    is, filtered by kind from triangle's menu: Everything, Vendors, Trainers, Quest givers, Services, Creatures,
-    Objects, `B.KINDS`, `B.Holds`, `B.KindOf`: creatures and objects those no other kind holds; an object once opened,
-    never a fishing bobber; an object that gave or took a quest a giver; a trainer one whose lessons were read or
-    whose gossip offers lessons; services and a vendor from the windows opened and the gossip options' icons too,
-    `B.GOSSIP`), To do (every item a visit, a kill or a walk would answer, `B.Todo`, in labelled runs: to hand in, to
-    take, to visit (`B.Gaps`), never killed (a creature some character could attack: one kill shows its drops),
-    spot not known (a creature placed only in areas); a row per thing and section, filtered by section from
-    triangle's menu; drops are never a to-do), Zones (a row a zone, the player's first, then by name, and last
-    "Place not recorded" (an older recorder's lists, no map): its count under Nearby's filter and the marks of what
-    is there; cross goes into a zone, `WC.Style.Levels`: the list its things by name, the head naming it, circle
-    back to the zone it left; a zone's page its map at the head's right with every thing a pin, and the names of
-    what it holds), Find
-    (the search: `Find.lua`, an inverted index of each listed entry's fields as the game names them (name, title,
-    services and what it is, wares, lessons, drops from Loot's tallies, what an object gave, quests, zones), built
-    in the background from login in the places' shared 4 ms slice and kept per record (a name the game sends late
-    indexes its holders again); matching exact (every query word a prefix of some word: no typo forgiveness, the
-    player's answer), ranking exact (best field, whole words, the exact text, distance, zone, name); the box first,
-    typed through Simple Controller: Keyboard's `Edit` with the pad (a UIParent box of ours, `WowCompanionFindBox`,
-    named safe in its Boxes.lua) or the keys, each change of the words searching again, the matches held until they
-    change, each row saying why it matched; with no words, quick picks that open on what answers a need: repair
-    (vendors whose record says so, schema 16: it fills as shops are reopened), mailbox, bank, flight master,
-    innkeeper, auctioneer, stable master, and trainers by the kind the game gave (`C_Trainer.GetTrainerType`, schema
-    17: class and weapon, profession, pet, and those read before a kind was recorded)):
-    `Book.lua`'s pure fold of the records, by the character whose session it is, `python -I tools/test_book.py` (its
-    generators held to Model.lua's fields and the dialogs Units.lua writes), and against the PC's copies of the real
-    journal `python -I tools/book_real.py` (counts only; the search's rules property-tested in test_book.py too) and through the real tab on the window test's stand-in,
-    walked as a player would, `python -I tools/book_replay.py` (counts only: every list (each door and filter) lists, opened before the
-    journal is read too, in the order its words say, every entry reachable, rows drawn the frame their places are
-    found, no draw for a record that changes no row, the order after a walk, every row's distance current after a few
-    yards, no map left over, every creature a window placed a spot, no entry on a continent where a zone is named,
-    each entry's name found by a search with only that name ranked before it, the index's size and build, a
-    letter typed's work)),
-    the d-pad's left and right the doors from the list. One list: what was seen on the player's map, nearest first by the distance its row says (`B.Distance`, the
-    near edge `B.Place` speaks of: of where `T.Places` puts it with no database spawn, an object where its openings'
-    reaches overlap, `B.ObjectSpots`; the nearest of its places: an area holding a spot is none of its own,
-    `B.Apart`); Quest givers in labelled runs (`list:Label`, never a stop) by what there is to do: to hand in, to
-    take, none now, not read; To do's everything by its sections; nothing here, the details say so;
-    every entry the journal holds is in Nearby or a zone of the Zones door. The order is taken as the tab shows, the list
-    (a door, a filter) or map changes, once the journal is read and the rows' places are found (asked of the places, the one truth: a
-    count kept beside them leaked, the critique's fourth round; a place is never solved on the cursor's path, only by
-    the queue, `T.Places` in a coroutine yielding between lives so no first solve passes a 4 ms slice a frame), and at
-    every draw while no thumb is on the list, and at a draw after the player moved unless the cursor is in the
-    details (a draw comes whenever a row's words, or the head's, would change with the player's place; the order a
-    function of where the player stands, taken once the rows' places are current); never
-    because a record came: a record redraws the list only when a row's words changed (each entry's as drawn kept), and
-    one of a listed creature marks its solved place stale, solved again at the next tick, the old one answering
-    meanwhile, drawn only when it came out different, so the list, the lit row and the cursor stay (the critique's
-    second and fifth rounds); rows moving under the cursor (a new thing above it), the cursor follows its entry.
-    A row says what the thing is: a creature's title as the game gives it first (its tooltip's second line,
-    `C.NpcTitle`; unconfirmed in game), a vendor's wares (the kind most are, when more than half) and whether it
-    repairs, lessons, a giver's quests by the game's
-    own "!" (offered to this character by its own list) and "?" (complete in the live log, and the giver takes it: a
-    list showed it active or ready, or its reward window opened), "quests not read" exactly when its gap says so, else
-    how many to take and to hand in, or "none to take" with the day this character's list was read (a reward
-    window, either line that wrote it, is a read of the giver), the service (a mailbox too), a
-    creature's class, levels and kills, a node or a container named by what it gave most (the game names no object
-    by ID), clause by clause while it fits the row's width (measured in its font); the game's own unread dot when a visit would read what its records
-    leave unread (`B.Gaps`: wares unread, lessons read with a filter on or, read before schema 5, not known whole,
-    quests never read, a place never recorded, a friendly titled NPC never spoken to); a heading carries its count and
-    how many to hand in, to take and to visit, with their marks. An offer lapses when a later whole list of the giver
-    (gossip or greeting, nothing hidden) by that character lacks it; a record on a continent goes on the zone the game
-    names at its point (`C_Map.GetMapInfoAtPosition`).
-    The chosen entry's ledger leads with the list's own section (Nearby's everything: the thing's own kind's), then
-    "Still to learn" (opened from To do: "To do", its every item first), scrolls and is walked by Blizzard's cursor (cross on an entry
-    goes in, each row a stop with its item's, spell's or quest's tooltip; circle or left back to the entry, `pad.circle`
-    while in; "Seen in" only for a thing seen in more than one zone, cross on its row shows that zone; on a gap aims;
-    the foot names cross and circle where the cursor
-    is, "Details" only where the page drew a row): what it is and where (a spot's yards, an area's edges, where it roams), its wares at the standing read (coin,
-    currencies and items; stock as left on the day read), lessons (the rank or level each needs; a filtered list said
-    as whose read it was when the session named a character), quests (what to do first: to hand in, to take, in the
-    log, then turned in, newest first; the game's "!" and "?" only where they mean what the game means; turned in said
-    once, with its day), services (a service row's page is its NPC's), Loot's drops, what an object gave, what the journal holds of a creature (levels, kills, where it is known,
-    first and last seen); a map at the head's right that goes to the chosen thing (its place and the player, never enlarged past the
-    art; the other rows' spots dim, areas faint, the chosen lit with its area or roaming patches, the player's arrow; from one
-    framing to the next on a map it eases, frame-rate independent, about a quarter second, no frame running at rest: the player, "jerks");
-    whether a page has a map is laid by that page as it draws, one owner: on a narrow pane (the Small window's) and an
-    empty list or a thing with no place on record no map, rows on two lines (`Style.Ledger`'s twoLine), on a low one a two-line head so two rows fit; square aims the
-    one aim (`WC.Aim`) at its nearest place as its row says: its spots, else the nearest point of an area's edge
-    (never an area's middle), let go when the player reaches it (a window of it, a kill, a loot, within a window's
-    reach of a spot, inside the area) or it gets a spot.
+    Wowhead that discovers by itself and guides to its gaps; its navigation designed without reading this code,
+    player/research/compendium-navigation-design-2026-12-04.md, the player: "go ahead w the design as long as we can
+    revert if big miss": the tag `pre-compendium-nav` is the state before it): what Harvest saw and what the game says
+    of a thing, nothing of a database. **Places one at a time, a stack** (`Nav.lua`, pure, `python -I tools/test_nav.py`):
+    Home at the bottom, cross on a row pushes the place it names, circle pops one, nothing else changes depth; a place
+    already on the stack pops back to it; the trail along the top is the stack's names (the middle folded into "N
+    more", never an ellipsis), circle's word in the foot names the place behind ("Close" at Home), each entry keeps its
+    filter, the thing its cursor was on (by identity) and its scroll. Four kinds of place: Home (no trail: the search,
+    Nearby, To do and Zones with their counts, tiles for the needs with the nearest's distance: repair, mailbox, bank,
+    flight master, innkeeper, auctioneer, stable master, trainers by `C_Trainer.GetTrainerType`'s kind); a List (Nearby:
+    this map's things nearest first under "Within 100 yd", "Farther", "Spot not known", chips for a kind, `B.KINDS`; To do,
+    `B.Todo`'s items under their sections, chips for a section; Zones under their continents; a zone's things, under the
+    part of the zone the game names at each, "Not placed" last; a need's answers, here then elsewhere; Find, the box then
+    the matches; all of a thing's section); a Thing (an NPC or object, an item: who sells, drops, gave or teaches it; a
+    quest: who gives and takes it), its sections as headings in one order (services, what it gives, what it takes,
+    "To fill in", where it was seen), a section past five rows cut to five and an "All n" door; the Map. **A list holds
+    headings (never a stop) and rows** (one thing each, its icon, its words at the right, a chevron when it goes
+    deeper); a press never changes the list it is in. Two columns at every size: rows (clamp(width x 0.55, 240, 340))
+    and the preview of the row under the cursor (a map over what it is, where it stands, what is unknown, "?"); its map
+    the cursor's thing, else the page's thing, else the page's zone, framed with the player with a fifth of margin, a
+    camera with a target and a current eased frame-rate independently (no frame at rest), another map's art fading in;
+    no plate behind an icon: the art dimmer and greyer (`MapArt`'s `Shade`), each icon its own shadow, the chosen one
+    larger with Blizzard's gold ring pulsing once as the camera arrives; an area the creature may stand in a
+    translucent disc, never a pin at its middle. The page is one stop for Blizzard's cursor and walks its own: d-pad
+    up and down the rows (Home's tiles by line), left and right a List's chips (a tile on Home), cross in (or the
+    row's one action: the search box types), circle out, square aims the one aim (`WC.Aim`) at the cursor's thing
+    and lets go on arrival; with the mouse rows are hovered (the preview follows) and clicked, the trail's "<" and
+    crumbs pop. Lists that
+    depend on where the player stands are ordered when entered and when popped back to, a thing new to the list after
+    the rows held, put right once when what they waited on arrived (the cursor staying on its thing); a record draws
+    the page again only when a row it shows would say something else (`rowSaying`, asked of that entry alone), a
+    move only when a distance shown would read differently. Loading never blocks: what still arrives (the journal,
+    the search's index, the places) a bar or a list's last line, "Still reading your journal (62%)", drawn in the
+    frame it has all arrived. Find: `Find.lua`'s inverted index (exact prefix matching and ranking), built in the
+    background from login; the box typed through Simple Controller: Keyboard's `Edit` (`WowCompanionFindBox`) or the
+    keys. `Book.lua`'s pure fold, `python -I tools/test_book.py`; the real journal `python -I tools/book_real.py` and
+    through the real tab `python -I tools/book_replay.py` (counts only: what arrives said and bounded, every list in the
+    order its words say, every entry reachable, no draw for a record that changes no row, frames under 8 ms at a
+    player's pace, the preview framing its thing, every creature a window placed a spot, a thing's page under 8 ms).
     **Every read of another addon is `Sources.lua`'s** (Polestar's database: roles, sides and its quests'
     conditions as plain fields, and a creature's spawn points, which only place one Harvest saw; gathering nodes and walking maps behind an interface of ours;
     without it, nothing expected of a giver, and no cell groundless;

@@ -1,91 +1,56 @@
--- The Compendium tab in the Companion window: what Harvest saw, browsed by what a player comes
--- with (Book.lua's rules; docs/proposals/compendium.md, stages 1 and 2; the player, 2026-12-04: "nearby
--- vendors, their ranges, what they sell, etc", "just needs to be nice and browsable", "the map
--- should go to what you're looking at", "organized like a database not organized around how a user
--- would actually use it"). Doors along the top (the d-pad's left and right from the list, a click):
--- Find, the search (FX, below its row rules: the box, its matches, quick picks for needs); Nearby
--- (the door opened first), everything seen here in one list, each row saying what it is, filtered by kind from
--- triangle's menu (Everything, or Vendors, Trainers, Quest givers, Services, Creatures, Objects:
--- B.KINDS, the old views as a filter); To do, every item a visit, a kill or a walk would answer
--- (Book's B.Todo: quests to hand in and to take, what a visit would read, creatures never killed,
--- creatures known only to an area), a row per thing and section, filtered by section from
--- triangle's menu; Zones, a row a zone (the player's first, then by name, and last "Place not
--- recorded": what an older recorder read with no map), each saying how many of Nearby's filter
--- were seen there and how many to hand in, to take, to visit, with their marks: cross goes into a
--- zone (Style.Levels: the list its things, by name, Nearby's filter still on, the head naming the
--- zone) and circle comes back to it (the player, 2026-12-04: a group is never a row that opens in
--- place). One list down the left (WC.Style.ListPage): Nearby and To do hold what was seen on the
--- player's map, nearest first; Quest givers and To do's everything in labelled runs (list:Label,
--- never a stop) by what there is to do: to hand in, to take, none now, not read; To do's sections
--- in B.TODO's order. With nothing here, the details say so. A row says what the thing is, not only its name, clause by clause while
--- it fits the row's width (measured in its font): a creature's title as the game gives it first
--- ("Stable Master": Questions.lua's C.NpcTitle), a vendor's wares and whether it repairs, a
--- trainer's lessons, a giver's quests as they stand for this character (the game's own yellow "!"
--- for one it offers this character, "?" for one ready to hand in there; "quests not read" exactly
--- when its dot says so), the service an NPC or a mailbox gives, a creature's levels and kills, a
--- node or a container named by what it gave most; the game's own unread dot when a visit would read
--- something its records leave unread (Book's gaps: an unread or partly read shop, lessons read
--- with a filter on, quests never read, a place never recorded, a friendly titled NPC never spoken to).
--- The order is taken when the tab shows, the list (a door, a filter) or the player's map changes, once the journal is
--- read and the places of the rows here are found (asked of the places, never of a count kept
--- beside them), and, while nobody's thumb is on the list (the window without the controller's
--- focus, the pointer off it), at every draw; never because a record came or a place was solved
--- again. A record of a listed creature marks its place stale; a row of the list shown solves it
--- again in the background, at most once a draw: the old place answers until the new one replaces
--- it, so a live record never blanks the list or moves its rows (the critique's second round,
--- 2026-12-04). A thing new to the list goes after the held order; when rows move under the cursor
--- (a new one above it), the cursor follows its entry. The rows' words follow the player: the list
--- is drawn again whenever a row's words (or the head's) would change with the player's place.
--- The chosen entry's details beside it as a ledger (Style.Ledger): its name, what it is and where
--- (a spot's yards, an area's near and far edges, where it roams), a map at the head's right, then
--- what it sells (its prices in coin, currencies and items), teaches, offers and takes, the
--- services it gave, its drops (WoW Companion: Loot's tallies, when loaded), what an object gave,
--- what the journal holds of a creature (levels, kills, where it is known, first and last seen),
--- the zones it was seen in; the list's own section first (Nearby's everything: the thing's own
--- kind's), then what a visit would still tell ("Still to learn": what the row's dot means); opened
--- from To do, its every item to do first ("To do"). The ledger
--- scrolls, and the controller's cursor goes into it: cross on an entry puts Blizzard's cursor on
--- its first row, each row a stop with its item's, spell's or quest's tooltip, the ledger scrolling
--- a row at a time as the cursor reaches its edge; circle or the d-pad's left is back to the entry
--- (pad.circle while the cursor is in the details, as Explore's circle is back to its map); cross
--- on a row does that row's job where it has one ("Seen in" a zone: that zone on the map; a gap:
--- aim at the thing); the foot says what cross and circle do where the cursor is (pad.prompts:
--- "Details" only where the page drew a row).
--- Left and right change doors only from the list.
--- The map goes to what the cursor is on: the chosen thing's place and the player (never enlarged
--- past the art's own pixels), the other rows' spots dim pins and those known only to an area faint
--- discs where they fall, the chosen one lit with where it may stand (an area apart from its spots
--- a gold disc, where it roams in blue), and the player's arrow; a thing of another zone shows that
--- zone whole; from one framing to the next on the same map it eases (E, below: about a quarter of
--- a second, nothing running at rest), the arrow drawn each frame where the player stands. Whether
--- a page has a map is laid by the page as it draws (lay), none on a narrow pane, an empty list or a
--- thing with no place on record.
--- A zone's page is its overview: its map at the head's right, every thing there a pin, and the
--- names of what it holds. A quick pick's page is its answers on the player's map.
--- Square (the page's button) aims the one aim (WC.Aim, shared with Explore and Loot) at the chosen
--- thing's nearest place as its words say: its spots, or an area's (or a roaming patch's) nearest
--- edge point (a place it may stand, never an area's middle); the aim lets go when the player
--- reaches it (a window of it, a kill, a loot; within a window's reach of an aimed spot; inside an
--- aimed area) or the area becomes a spot. Only Harvest's records and what the game says of a
--- creature (its title): nothing of a database (the player: "leave db out in first pass"); a
--- creature stands where T.Places puts it with no database spawn, an object where its openings'
--- reaches overlap (B.ObjectSpots: one mailbox opened from 22 points is one pin). The order and the
--- words say one distance (B.Distance, B.Place's: the nearest of its places). Drawn only while
--- shown; a record redraws the list only when a row of the list shown says something else for it.
+-- The Compendium tab in the Companion window: what Harvest saw, browsed as places one at a time
+-- (player/research/compendium-navigation-design-2026-12-04.md, made without reading this code on
+-- purpose; the player, 2026-12-04: "there is no notion of depth in these nested menus", "organized
+-- like a database not organized around how a user would actually use it", "the map should go to
+-- what you're looking at", "nice and browsable"; the player chose it to be built, "as long as we can
+-- revert if big miss": the tag pre-compendium-nav is the state before it).
+-- One place fills the page at a time, and the places are a stack (Nav.lua): Home at the bottom;
+-- cross on a row pushes the place it names, circle pops one; nothing else changes depth. Four kinds
+-- of place: Home (the search, the doors to Nearby, To do and Zones with their counts, and tiles for
+-- the commonest needs with the nearest one's distance); a List (a set of things, one a row:
+-- Nearby, this map's things nearest first; To do; Zones; a zone's things; a need's answers; the
+-- search's matches; all of one section of a thing, "All 23 wares"); a Thing (one thing's page: what
+-- it does for you, what it gives, what it takes, what is still unknown; an NPC or object Harvest saw,
+-- an item, a quest); and the Map. The stack is the one truth: the trail along the top is its names
+-- (the middle folded into "..." when it does not fit), the foot names where circle goes ("Nearby",
+-- never "Back"), and each entry keeps its filter, the thing its cursor was on (by identity, never a
+-- row number) and its scroll, so a pop puts the page back as it was left.
+-- A list holds two things only: headings (small gold capitals over a line, never a stop, never
+-- pressed, always open) and rows (one thing each, its icon first, a chevron when it goes deeper);
+-- pressing a row never changes the list it is in. A section too long to show whole shows its first
+-- rows and a last row, "All 23 wares", a door to a List of them.
+-- Two columns at every size: the rows on the left (clamp(width x 0.55, 240, 340)), and beside them
+-- the preview of the row under the cursor: a map over a few lines of what it is, where it stands and
+-- what is still unknown about it ("?"), so walking a list shows each thing without going in. The
+-- preview's map shows the nearest thing with a place reading outward from the cursor: the row's
+-- thing, else the page's thing, else the page's zone; it eases from one framing to the next (a
+-- target and a current, the current moved only by the easing, frame-rate independent), each new
+-- selection only moving the target. Pins have no plate behind them: the art is drawn dimmer and a
+-- little greyer under them, each icon its own soft shadow, and only the chosen one is larger with a
+-- gold ring.
+-- The controller: the page is one stop for Blizzard's cursor and walks its own, one meaning an
+-- axis: up and down along the page's rows, left and right sideways (a List's filter chips, Home's
+-- tiles), cross in (or the row's one action), circle out a level (at Home the window's own), square
+-- Guide me (the one aim, WC.Aim, at the thing under the cursor), triangle the Map of what the page
+-- holds. With the mouse a row is hovered (the preview follows) and clicked (in); the trail's "<"
+-- and every crumb pop to their place.
+-- Lists that depend on where the player stands are sorted when entered and when popped back to;
+-- while looked at, distances tick in place and rows never move under the cursor: a thing new to
+-- the list goes after the rows held. Loading never blocks: Home's bar says how far the journal is
+-- read, a list shows what has arrived with a last line saying how far, and its order is put right
+-- once when everything has arrived, the cursor staying on its thing.
+-- Only Harvest's records and what the game says of a thing (a creature's title, an item's name):
+-- nothing of a database (the player: "leave db out in first pass").
 if not (WC.Companion and WC.Companion.AddTab) then return end
 
 local C = HarvestChecklist
 local B, T = C.Book, C.QuestionRules
 local S = WC.Style
-local LIST, HEAD = 250, 30
-local HEAD_H, HEAD_TALL, HEAD_LOW = 118, 72, 46 -- the details' head: name, what, where, the map beside; with
-                        -- no map, the three lines alone; on a low pane, the name over where it stands
-local LOW = 300         -- a details pane lower than this is low: its head is HEAD_LOW, so two rows fit under it
-local NARROW = 400      -- a details pane narrower than this has no map in its head: its words take the width
-local MAP_W = 230       -- the head's map at most this wide (and at most ASIDE of the details')
-local ASIDE = 0.45
-local MARGIN = 40       -- yards round the player and the list's things that the map shows
-local ROW_ROOM = 36     -- a row's second line: the list's width less its inset (14), its right pad (8) and the dot's room
+local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 20, 22, 26, 22 -- a row, a heading, the trail's band, the chips' strip
+local TILE_W, TILE_H = 76, 40 -- Home's tiles
+local SHOW = 5          -- a thing's section shows this many rows, then "All n"
+local NEAR = 100        -- Nearby's first heading: within this many yards
+local MARGIN = 0.2      -- the preview's map frames its thing and the player with a fifth of margin
 local PIN, DIM_PIN, ARROW = 16, C.MapArt.LOOK.dimSize, C.MapArt.LOOK.arrow -- the maps' one palette (MapArt.lua)
 local NO_ICON, COIN_ICON = 134400, 133784
 -- a trainer's kind (Book's trainer.type: C_Trainer.GetTrainerType, Enum.TrainerType)
@@ -99,7 +64,6 @@ local ART = {
 local DISC = C.MapArt.DISC
 local AREA = C.MapArt.LOOK.area -- where a creature may stand: Explore's colours
 local ROAM = C.MapArt.LOOK.roam -- where it roams
-local FAINT = C.MapArt.LOOK.faint -- the list's other things known only to an area
 -- each list's pin, the map's own icons (Explore's PINS)
 local ATLAS = { vendor = "crosshair_buy_32", trainer = "crosshair_trainer_32", giver = "questnormal",
 	service = "chatballon", creature = "vignettekill", object = "vignetteloot" }
@@ -113,26 +77,6 @@ local SERVICE = { banker = "Banker", taxiNode = "Flight master", binder = "Innke
 	registrar = "Guild registrar", petitionVendor = "Charters", guildTabardVendor = "Guild tabards",
 	talentMaster = "Talents", spiritHealer = "Spirit healer", areaSpiritHealer = "Spirit healer",
 	transmogrifier = "Transmogrifier", characterBanker = "Banker", accountBanker = "Warband bank" }
--- The lists. The doors along the top (L.doors): what a player comes with (docs/proposals/compendium.md;
--- the player, 2026-12-04: "organized like a database not organized around how a user would actually
--- use it"): Find (the search, FX below), Nearby (the player's map's things), To do, Zones (a list of
--- zones: cross goes into one, its things, circle back; the player, 2026-12-04: a group is never a
--- row that opens in place). Nearby's filter (L.filters, triangle's menu; the Zones door's too):
--- everything, or one kind (B.KINDS: the old views as a filter); To do's (L.todo: everything, or one
--- of B.TODO). What fills an empty list (L.fill). The door open and the filters, kept for the
--- session; Nearby first.
-local L = { door = 2, filter = "all", todo = "all",
-	doors = { { key = "find", name = "Find" }, { key = "nearby", name = "Nearby" }, { key = "todo", name = "To do" },
-		{ key = "zones", name = "Zones" } },
-	filters = { { key = "all", name = "Everything" } },
-	fill = { all = "What you see, talk to or open appears here.", vendor = "Open a vendor's shop and it appears here.",
-		trainer = "Open a trainer's lessons and it appears here.", giver = "Talk to a quest giver and it appears here.",
-		service = "Use a banker, flight master, innkeeper or mailbox and it appears here.",
-		creature = "Creatures you see appear here.", object = "Herbs, ore and containers you open appear here.",
-		todo = "Every thing seen here is read whole: nothing a visit would add.",
-		zones = "Each zone you see something in appears here.",
-		find = "What you see, talk to or open appears here." } }
-for _, k in ipairs(B.KINDS) do L.filters[#L.filters + 1] = { key = k.key, name = k.name } end
 -- the records that say the player reached a thing: the aim at it lets go
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
 local R = C.Game -- every read of the game's (Game.lua)
@@ -141,25 +85,10 @@ local book = B.Facts()
 local changed = {}          -- entry key -> true: changed since the details were drawn
 local listDirty = true      -- a record of the list shown came since it was drawn
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
--- the list's levels (Style.Levels): the Zones door's zone entered, Find's quick pick
-local lev = S.Levels()
--- the list shown: "find", "todo", "zones" (the zones), or Nearby's filter ("all" or a kind's key),
--- which a zone entered shows too
-local function listKey()
-	local d = L.doors[L.door].key
-	if d == "zones" then return lev:Top() and L.filter or "zones" end
-	return (d == "find" or d == "todo") and d or L.filter
-end
--- the kind the list shown may hold (B.Holds'): Find's and To do's any entry
-function L.holds()
-	local lk = listKey()
-	return (lk == "find" or lk == "todo") and "all" or lk == "zones" and L.filter or lk
-end
 -- Find: the search's index (Find.lua), kept in the background from login, and the door's state
 -- (its functions are below the row rules)
 local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = false, waitItem = {}, waitQuest = {}, unnamed = {},
 	query = "", hits = {}, n = 0 }
-
 -- Where entry e stands on map: T.Places' answer for a creature, its spots (B.ObjectSpots) for an
 -- object; nil when it has none there. A creature's is solved once, kept, and solved again when a
 -- record of it comes and a row asks, a few milliseconds a draw (stale until then: the old place
@@ -216,37 +145,6 @@ local function onZone(rec)
 	return setmetatable({ map = z.map, x = (rec.x / 1000 - z.x0) / (z.x1 - z.x0) * 1000, y = (rec.y / 1000 - z.y0) / (z.y1 - z.y0) * 1000 },
 		{ __index = rec })
 end
-C.OnRecord(function(rec, time, character)
-	rec = onZone(rec)
-	local side, id = B.Add(book, rec, time, character)
-	if not side then return end
-	local key = side .. ":" .. id
-	changed[key] = true
-	local e = side == "npc" and book.npcs[id] or book.objects[id]
-	if e then
-		-- the search's index again for it, in the background
-		FX.mark(e)
-		if C.BookWarm and C.Ready() then C.BookWarm:Show() end
-	end
-	-- a record redraws the list when a row shown says something else for it; Find's results are
-	-- held (what matches is asked when the query changes), so a thing not among them draws nothing
-	if e and B.Holds(e, L.holds()) then
-		local said = rowSaid[key]
-		if listKey() == "find" then
-			if said ~= nil and said ~= rowSaying(e) then listDirty = true end
-		elseif said == nil or said ~= rowSaying(e) then
-			listDirty = true
-		end
-	end
-	if side == "npc" then
-		for _, pk in ipairs(placeKeys[id] or {}) do
-			stale[pk] = true
-			if rowSaid[key] then restale[pk] = { e = e, map = tonumber(pk:match(":(%-?%d+)$")), key = pk } end
-		end
-	end
-	if REACHED[rec.kind] and WC.Aim.Holds("compendium", key) then WC.Aim.Release("compendium") end
-end)
-
 -- The solver: one creature's place at a time (a job), T.Places run in a coroutine that yields
 -- after any life or sighting once the slice's BUDGET is spent, so no first solve takes more than
 -- a slice of a frame however much of a creature the journal holds (the guards' took 100 ms at once
@@ -291,12 +189,8 @@ local function store(q, p)
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
 	return true
 end
--- jobs from nextItem() (nil: none left) until the slice is spent; true when one of the player's
--- map finished new or different (the list's: drawn again); one of another map sets mapStale (a
--- zone's overview: its map alone drawn again, never the list, the critique's sixth round: the
--- cursor passing 27 zones drew the list 7 times)
-local drawnMap -- the player's map the list was last drawn at
-local mapStale = false
+-- jobs from nextItem() (nil: none left) until the slice is spent; true when one finished new or
+-- different (the page is drawn again)
 local function work(nextItem)
 	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 	local any = false
@@ -319,7 +213,7 @@ local function work(nextItem)
 				geterrorhandler()(p)
 			elseif coroutine.status(job.co) == "dead" then
 				if store(job.q, p) then
-					if job.q.map == drawnMap then any = true else mapStale = true end
+					any = true
 				end
 				job = nil
 			end
@@ -381,18 +275,62 @@ local function solve()
 	end)
 end
 C.BookSolves = 0 -- places solved in all (the window test counts them while records churn)
--- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"): what a list
--- waits on, said with a bar of how far it is, never a sentence alone: the journal (its bytes read
--- of the whole, Checklist's reader), Find's index (entries indexed of those queued), or the places
--- of a fresh look's things (L.W.awaited: each place it waits on, found and current or not). A wait's
--- reason, start and length go to C.LoadLog.waits (the last 20), for a look through the strip.
-L.W = { awaited = {} }
+
+-- The places (Nav.lua's stack holds them): { id, kind = "home" | "list" | "thing" | "map", ... }. A
+-- list's set: "nearby" (the player's map's things), "todo", "zones", "zone" (arg: its map, or
+-- "none": what the journal holds with no map on record), "pick" (arg: a need's key, FX.PICKS),
+-- "find" (the search), "section" (arg: a thing's key and a section's label, "npc:7|Sells"). A
+-- thing's key: "npc:ID", "object:ID" (an entry of Book's), "item:ID", "quest:ID". The Map: the set
+-- of the place it was opened from (from: that entry).
+local P = {}
+function P.home() return { id = "home", kind = "home" } end
+function P.list(set, arg, name) return { id = "list:" .. set .. ":" .. tostring(arg or ""), kind = "list", set = set, arg = arg, name = name } end
+function P.thing(key) return { id = "thing:" .. key, kind = "thing", key = key } end
+function P.map(from) return { id = "map:" .. from.place.id, kind = "map", from = from } end
+local nav = C.Nav.New(P.home())
+C.BookNav = nav -- the window test walks the stack
+
+
+-- A record of a thing: its rows say something else, or a list shown may hold it anew, or its page is
+-- shown: the page drawn again (at the next tick); its place stale (solved again when a row asks);
+-- the search's index again for it; an aim at it let go when the record says the player reached it
+C.OnRecord(function(rec, time, character)
+	rec = onZone(rec)
+	local side, id = B.Add(book, rec, time, character)
+	if not side then return end
+	local key = side .. ":" .. id
+	changed[key] = true
+	local e = side == "npc" and book.npcs[id] or book.objects[id]
+	if e then
+		FX.mark(e)
+		if C.BookWarm and C.Ready() then C.BookWarm:Show() end
+		-- a row shown says something else for it, or a list shown may hold it now (rowSaying: what its
+		-- row would say in the place shown, nil where that place holds no row of it)
+		local said, saying = rowSaid[key], rowSaying(e)
+		if said ~= saying then listDirty = true end
+	end
+	if side == "npc" then
+		for _, pk in ipairs(placeKeys[id] or {}) do
+			stale[pk] = true
+			if rowSaid[key] then restale[pk] = { e = e, map = tonumber(pk:match(":(%-?%d+)$")), key = pk } end
+		end
+	end
+	if REACHED[rec.kind] and WC.Aim.Holds("compendium", key) then WC.Aim.Release("compendium") end
+end)
+
+-- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"): what is
+-- still arriving, said with a bar of how far it is, never a sentence alone, and never blocking: the
+-- journal (its bytes read of the whole, Checklist's reader), the search's index (entries indexed of
+-- those queued), the places of the list shown (found of asked: L.W.awaited). C.LoadLog.waits keeps
+-- the last 20 waits (what, when, how long), for a look through the strip.
+local L = { W = { awaited = {} } }
 function L.W.state()
 	if not C.Ready() then
 		local d, t = C.ReadProgress()
 		return "Reading your journal", d, t, ("%d%%"):format(t > 0 and math.floor(d / t * 100) or 0)
 	end
-	if listKey() == "find" and not FX.built then
+	local top = nav:Top().place
+	if top.set == "find" and not FX.built then
 		return "Building the search", FX.qh - 1, FX.qt, ("%d of %d"):format(FX.qh - 1, FX.qt)
 	end
 	local n, d = 0, 0
@@ -406,7 +344,7 @@ C.BookWait = L.W.state
 C.LoadLog.waits = C.LoadLog.waits or {}
 function L.W.log(on)
 	if on and not L.W.began then
-		L.W.began = { reason = (L.W.state()), list = listKey(), began = GetTime() }
+		L.W.began = { reason = (L.W.state()), list = nav:Top().place.id, began = GetTime() }
 	elseif not on and L.W.began then
 		local w = L.W.began
 		w.ended, L.W.began, L.W.awaited = GetTime(), nil, {}
@@ -415,28 +353,21 @@ function L.W.log(on)
 		if #log > 20 then table.remove(log, 1) end
 	end
 end
--- whether a place asked for is still unknown: the journal still being read, the job in hand on
--- one never solved, or a queued one unsolved
+-- whether something the page shows is still arriving: the journal, the search's index while the
+-- search is shown, a place asked for and never found, or one asked for again and not yet current
 function C.BookFinding()
 	if not C.Ready() then return true end
-	-- Find waits on its index too
-	if listKey() == "find" and not FX.built then return true end
+	if nav:Top().place.set == "find" and not FX.built then return true end
 	if job and places[job.q.key] == nil then return true end
 	for i = qHead, qTail do
 		if places[queue[i].key] == nil then return true end
 	end
-	-- a place a row shown asked for again, its record newer than its answer
 	for key in pairs(restale) do
 		if stale[key] then return true end
 	end
 	return false
 end
 function C.BookFacts() return book end
--- the list shown ("todo", or Nearby's filter), and whether it may hold entry e: the tests walk
--- every list (C.BookModes, each { door, filter }; C.BookMode(i) opens one, as a step and the menu do)
-function C.BookList() return listKey() end
-function C.BookHolds(e) return B.Holds(e, L.holds()) end
-
 -- the names the page asked the game for: an answer for one of them redraws the page
 local askedItems, askedQuests = {}, {}
 -- an item's name in its quality's colour; nil while the game has not sent it (asked for, once)
@@ -512,26 +443,6 @@ local function zoneName(map)
 	local info = map and R.MapInfo(map)
 	return info and info.name or "Unknown place"
 end
--- the list's name (its header's: a door's, a filter's), and what an empty one says of zone
-function L.name()
-	local lk = listKey()
-	if lk == "todo" or lk == "find" or lk == "zones" or (lk == "all" and not lev:Top()) then return L.doors[L.door].name end
-	if lk == "all" then return "Everything" end
-	for _, f in ipairs(L.filters) do
-		if f.key == lk then return f.name end
-	end
-end
-function L.none(lk, zone)
-	if lk == "zones" then return "Nothing seen yet." end
-	if lk == "find" then
-		local top = lev:Top()
-		return top and ("No %s seen yet."):format(top.head:lower()) or "Nothing matches."
-	end
-	if lk == "todo" then return ("Nothing to do in %s."):format(zone) end
-	if lk == "all" then return ("Nothing seen in %s yet."):format(zone) end
-	return ("No %s seen in %s yet."):format(L.name():lower(), zone)
-end
-
 -- whether map is a continent, the world or the cosmos (no zone a thing is seen in: onZone)
 local function isWide(map)
 	local info = R.MapInfo(map)
@@ -703,159 +614,10 @@ end
 -- The rows of the list. Each { key, e?, name, line, map, what? (a service row's), todo? (a To do
 -- row's section), mark, placed, pending, dist }; the Zones door's rows { key, zone (its map) or none,
 -- name, line, list }. A service is a row per service a thing gave.
--- Whether text fits a row's second line: measured in the line's own font against the room the row
--- gives it (the list's width less the inset, the right pad and the dot's room), never a count of
--- letters (the critique's sixth round: 36 letters stood in for a width in a proportional font)
-local measure, rowRoom
-local function fits(text, room)
-	if not measure then return true end
-	measure:SetText(text)
-	local w = measure.GetUnboundedStringWidth and measure:GetUnboundedStringWidth() or measure:GetStringWidth()
-	return w <= (room or rowRoom())
-end
--- what a line holds (a row's, else room's: the head's grey line, the same font): first, then the
--- clauses each only while it fits ("30 wares, most Consumable" keeps "30 wares"), never one cut;
--- the first said whatever its length
-local function fitted(first, clauses, room)
-	local said = ""
-	for clause in (clauses .. ", "):gmatch("(.-), ") do
-		local try = said == "" and clause or (said .. ", " .. clause)
-		if clause ~= "" and (fits(join({ first, try }), room) or join({ first, said }) == "") then said = try end
-	end
-	return join({ first, said })
-end
 -- To do's items of e (Book's B.Todo), with this character's quests at it and its place here
 local function todosOf(e, placed)
 	return B.Todo(e, titleOf(e), placed, B.QuestsAt(e) and questCounts(e) or nil)
 end
--- the rows of entry e in list lk (listKey's: "todo", "all" or a kind's key) on map, here: the
--- player's map (its place asked, and where it stands from the player at px, py)
-local function rowsOf(lk, e, map, here, px, py)
-	local placed, pending, old
-	if here then placed, pending, old = placeOf(e, map) end
-	local where = here and (pending and "" or whereWords(placed, px, py)) or nil
-	local mark = #gapsOf(e) > 0
-	if lk == "service" then
-		local out = {}
-		for _, what in ipairs(B.Services(e)) do
-			out[#out + 1] = { key = keyOf(e) .. ":" .. what, e = e, what = what, name = SERVICE[what] or what, map = map, mark = mark,
-				line = fitted(where, e.npc and nameOf(e) or ""), where = where, placed = placed, pending = pending, old = old }
-		end
-		return out
-	end
-	if lk == "todo" then
-		-- a row for each section the entry has items in: its first item's few words (the section's
-		-- label says what to do), and how many more
-		local by, order2 = {}, {}
-		for _, t in ipairs(todosOf(e, placed)) do
-			if not by[t.key] then
-				by[t.key] = { t }
-				order2[#order2 + 1] = t.key
-			else
-				table.insert(by[t.key], t)
-			end
-		end
-		local out = {}
-		for _, sec in ipairs(order2) do
-			local items = by[sec]
-			local more = #items > 1 and ("%d more"):format(#items - 1) or nil
-			out[#out + 1] = { key = keyOf(e) .. ":" .. sec, e = e, todo = sec, name = nameOf(e), map = map, mark = mark,
-				line = fitted(where, join({ items[1].short, more }, ", ")), where = where, placed = placed, pending = pending, old = old,
-				ready = sec == "handin", offered = sec == "take" }
-		end
-		return out
-	end
-	local q = B.QuestsAt(e) and questCounts(e) or nil
-	return { { key = keyOf(e), e = e, name = nameOf(e), map = map, mark = mark, line = fitted(where, says(e, lk == "all" and B.KindOf(e) or lk)),
-		where = where, placed = placed, pending = pending, old = old, offered = q and q.offered > 0, ready = q and q.ready > 0 } }
-end
-
--- A zone's row (and a quick pick's) says what is in it in its things' own terms and carries their
--- marks (the critique's sixth round: 5 of 101 dots and 8 of 25 "!" were visible, the rest out of
--- sight): its count, how many a visit would read more of (the dot), and for quest givers how many
--- have a quest to hand in or to take (the "?" and "!"). items: rows (a pick's) or entries (a zone's).
-local function headed(h, count, items)
-	local visit, take, ready = 0, 0, 0
-	for _, it in ipairs(items) do
-		local m, o, r
-		if it.e or it.line then m, o, r = it.mark, it.offered, it.ready
-		else
-			m = #gapsOf(it) > 0
-			if B.QuestsAt(it) then
-				local n = questCounts(it)
-				o, r = n.offered > 0, n.ready > 0
-			end
-		end
-		if m then visit = visit + 1 end
-		if o then take = take + 1 end
-		if r then ready = ready + 1 end
-	end
-	h.mark, h.offered, h.ready = visit > 0, take > 0, ready > 0
-	h.line = fitted(count, join({ ready > 0 and ("%d to hand in"):format(ready) or nil, take > 0 and ("%d to take"):format(take) or nil,
-		visit > 0 and ("%d to visit"):format(visit) or nil }, ", "))
-	return h
-end
-
-local order                  -- { list, map, rank = { key -> n } }: the order held
-local fresh = true           -- the order is to be taken anew: the tab shown, the list changed
-local inDetails = false      -- the controller's cursor is in the details
-
-local function window() return WC.Companion.window and WC.Companion.window() end
--- whether a thumb is on the list: the window has the controller's focus, or the pointer is over it
-local function held()
-	local w = window()
-	if not w then return false end
-	if WC.Mouse() then return w.IsMouseOver ~= nil and w:IsMouseOver() end
-	return WC.IsFocused(w)
-end
-
-local function byRank(rank)
-	return function(a, b)
-		local ra, rb = rank[a.key], rank[b.key]
-		if (ra ~= nil) ~= (rb ~= nil) then return ra ~= nil end
-		if ra and ra ~= rb then return ra < rb end
-		if a.name ~= b.name then return a.name < b.name end
-		return a.key < b.key
-	end
-end
-local function byDistance(a, b)
-	if (a.dist ~= nil) ~= (b.dist ~= nil) then return a.dist ~= nil end
-	if a.dist and a.dist ~= b.dist then return a.dist < b.dist end
-	if a.name ~= b.name then return a.name < b.name end
-	return a.key < b.key
-end
-
--- The list: returns rows, the player's map, whether its places are being found (no order yet),
--- and whether an order was taken anew for a fresh look (the cursor then goes to the nearest)
-local drawnX, drawnY, drawnW, drawnH -- what the list was drawn at (drawnMap, above): the player's place, the details' size
--- what an entry's rows say, as one text (rowSaid's): the zones it was seen in, its mark, and each
--- row's name, line and marks; rs nil where the list shows no row of it (the Zones door's zones)
-local function sig(e, rs)
-	local maps = {}
-	for map in pairs(e.maps) do maps[#maps + 1] = map end
-	table.sort(maps)
-	-- its mark too: a zone's row carries it (headed, above)
-	local parts = { table.concat(maps, ","), tostring(#gapsOf(e) > 0) }
-	for _, r in ipairs(rs or {}) do
-		parts[#parts + 1] = ("%s|%s|%s|%s|%s"):format(r.name or "", r.line or "", tostring(r.mark), tostring(r.offered), tostring(r.ready))
-	end
-	return table.concat(parts, "\n")
-end
--- an entry's rows' words in the list shown, at the map and place the list was last drawn at, as
--- entries() makes them
-rowSaying = function(e)
-	local lk, map = listKey(), lev:Top() and lev:Top().zone or drawnMap
-	if lk == "find" then return sig(e, FX.rowsFor(e)) end
-	if lk == "zones" then return sig(e, nil) end
-	local top = lev:Top()
-	if top and top.none then return sig(e, next(e.maps) == nil and rowsOf(lk, e, nil, false) or nil) end
-	if map and e.maps[map] then
-		if map == player() then return sig(e, rowsOf(lk, e, map, true, drawnX, drawnY)) end
-		return sig(e, rowsOf(lk, e, map, false))
-	end
-	return sig(e, nil)
-end
-
 -- Find (docs/proposals/compendium.md, section 3). The index (Find.lua) holds every entry by the
 -- words of its fields: its name, its title, the services it gave or offers (and what it is: vendor,
 -- trainer, quest giver, whether it repairs), the wares it sells, the lessons it teaches, what it
@@ -1016,10 +778,6 @@ function FX.help()
 		or "Typing needs Simple Controller: Keyboard; the needs below need none."
 	return ("Searches what Harvest saw: names, titles, services, what is sold, taught or dropped, what an object gave, quests and zones, by the start of each word. %s"):format(how)
 end
-function FX.header()
-	if FX.query == "" then return "Find" end
-	return ("Find: %s"):format(plural(FX.n, "match", "matches"))
-end
 
 -- The quick picks: a need, and what answers it (a service, a vendor that repairs, a trainer of a
 -- kind the game gave: C_Trainer.GetTrainerType, 0 general (class trainers, weapon masters), 2 a
@@ -1069,168 +827,265 @@ function FX.why(e, hit)
 	return words
 end
 
--- entry e's row in Find's list: a match's (hit) or a pick's (pick, its key); here: on the player's
--- map, its place asked and where it stands from the player at px, py; elsewhere its zone
-function FX.row(e, map, px, py, hit, pick)
-	local r = { key = keyOf(e) .. (pick and (":" .. pick) or ""), e = e, name = nameOf(e), mark = #gapsOf(e) > 0 }
-	if B.QuestsAt(e) then
-		local q = questCounts(e)
-		r.offered, r.ready = q.offered > 0, q.ready > 0
-	end
-	local why = hit and FX.why(e, hit) or says(e, B.KindOf(e) or "creature")
-	if map and e.maps[map] then
-		r.map = map
-		r.placed, r.pending, r.old = placeOf(e, map)
-		r.where = r.pending and "" or whereWords(r.placed, px, py)
-		r.dist = B.Distance(r.placed, px, py)
-		-- one whose place is still being found ranks after those placed here, among this zone's
-		if r.dist == nil then r.away = zoneName(map) end
-		r.line = fitted(r.where, why)
-	else
-		local at = lastMap(e)
-		r.map, r.away = at, at and zoneName(at) or nil
-		r.line = fitted(at and ("in " .. zoneName(at)) or "place not recorded", why)
-	end
-	r.best, r.whole, r.exact = hit and hit.best or 0, hit and hit.whole or 0, hit and hit.exact or false
-	return r
-end
 -- the quick pick of key k (FX.PICKS')
 function FX.pick(k)
 	for _, p in ipairs(FX.PICKS) do
 		if p.key == k then return p end
 	end
 end
--- the rows of entry e in Find's list as drawn: its match's, or its row among a pick's answers
--- entered; with no words at the first level, the picks it answers (their rows count it)
-function FX.rowsFor(e)
-	local top = lev:Top()
-	if top and top.pick then
-		return FX.answers(e, FX.pick(top.pick)) and { FX.row(e, drawnMap, drawnX, drawnY, nil, top.pick) } or {}
-	end
-	if FX.query ~= "" then
-		local hit = FX.hits[keyOf(e)]
-		return hit and { FX.row(e, drawnMap, drawnX, drawnY, hit) } or {}
-	end
+-- what a ware costs: coin, then each currency and item it takes (live, a table of ID -> count;
+-- read back, Harvest's "id*n+id*n" text)
+local function costsOf(v)
 	local out = {}
-	for _, p in ipairs(FX.PICKS) do
-		if FX.answers(e, p) then out[#out + 1] = { name = p.key } end
+	if type(v) == "table" then
+		for id, n in pairs(v) do out[#out + 1] = { id, n } end
+	elseif type(v) == "string" then
+		for id, n in v:gmatch("(%d+)%*(%d+)") do out[#out + 1] = { tonumber(id), tonumber(n) } end
+	end
+	table.sort(out, function(a, b) return a[1] < b[1] end)
+	return out
+end
+local function price(w)
+	local parts = {}
+	if (w.price or 0) > 0 then parts[1] = money(w.price) end
+	for _, c in ipairs(costsOf(w.currencies)) do
+		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.CurrencyIcon(c[1]) or NO_ICON)
+	end
+	for _, c in ipairs(costsOf(w.items)) do
+		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.ItemIcon(c[1]) or NO_ICON)
+	end
+	return table.concat(parts, " ")
+end
+
+-- Places' models: what each place holds, as items. A row: { key (its identity: the cursor is kept
+-- on it by this), name, right (its words at the right: a distance, a price), icon (a file or
+-- texture ID) or atlas, colour (the name's), go (the place cross pushes) or act (cross's one
+-- action, actWords its words), e (an entry: the preview shows it), map, placed, pending, link (an
+-- item, spell or quest: its tooltip), mark (a visit would read more of it: the game's unread dot),
+-- dim }. A heading: { heading = words, right = words }. A note: { note = words } (no stop: what is
+-- still arriving). M.of(entry) -> { items, chips (a List's filter: { { key, name } }), chip (the
+-- one on), waiting (nothing to show yet: the bar alone), count }.
+local M = {}
+
+local KIND_ATLAS = ATLAS
+-- an entry's icon on a row and a pin: the game's "?" or "!" for a giver with a quest to hand in or to
+-- take, else its kind's map icon
+local function rowIcon(e, item)
+	if item.ready then return nil, ART.ready end
+	if item.offered then return nil, ART.quest end
+	return (e.gather and NODES[e.gather]) or KIND_ATLAS[B.KindOf(e) or "creature"]
+end
+
+-- a thing seen on map as a row (here: on the player's map, its place asked and the distance said)
+function M.thingRow(e, map, here, px, py, keySuffix)
+	local item = { key = keyOf(e) .. (keySuffix or ""), e = e, name = nameOf(e), go = P.thing(keyOf(e)), map = map,
+		mark = #gapsOf(e) > 0 }
+	if B.QuestsAt(e) then
+		local q = questCounts(e)
+		item.offered, item.ready = q.offered > 0, q.ready > 0
+	end
+	local atlas, file = rowIcon(e, item)
+	item.atlas, item.icon = atlas, file
+	if map and e.maps[map] then
+		local placed, pending, old = placeOf(e, map)
+		item.placed, item.pending, item.old = placed, pending, old
+		if here then
+			item.dist = not pending and B.Distance(placed, px, py) or nil
+			item.right = pending and "finding" or whereWords(placed, px, py)
+		else
+			item.right = pending and "finding" or (placed and "" or "spot ?")
+		end
+	else
+		local at = lastMap(e)
+		item.map = at
+		item.right = at and zoneName(at) or "no place"
+	end
+	return item
+end
+
+-- The held order of a list (the design, section 5: sorted when entered and when popped back to;
+-- while looked at, rows never move under the cursor; a thing new to the list goes after those
+-- held; put right once when what it waits on has arrived, the cursor staying on its thing): ent's
+-- order, taken anew when it has none, when it was popped back to (ent.reorder), or when it was taken
+-- before everything arrived and now it has (settled). groupOf(item) -> the item's heading's key,
+-- fixed when the order is taken. Returns the items in order, each under its group.
+function M.order(ent, items, before, groupOf, settled)
+	local o = ent.order
+	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
+		table.sort(items, before)
+		o = { rank = {}, group = {}, n = #items, settled = settled, sig = ent.filter }
+		for i, it in ipairs(items) do
+			o.rank[it.key] = i
+			o.group[it.key] = groupOf(it)
+		end
+		ent.order, ent.reorder = o, nil
+		ent.taken = true -- the cursor goes to the thing it was on (or the first)
+	else
+		local fresh = {}
+		for _, it in ipairs(items) do
+			if not o.rank[it.key] then fresh[#fresh + 1] = it end
+		end
+		table.sort(fresh, before)
+		for _, it in ipairs(fresh) do
+			o.n = o.n + 1
+			o.rank[it.key] = o.n
+			o.group[it.key] = groupOf(it)
+		end
+		table.sort(items, function(a, b) return o.rank[a.key] < o.rank[b.key] end)
+	end
+	return o
+end
+local function byDistance(a, b)
+	if (a.dist ~= nil) ~= (b.dist ~= nil) then return a.dist ~= nil end
+	if a.dist and a.dist ~= b.dist then return a.dist < b.dist end
+	if a.name ~= b.name then return a.name < b.name end
+	return a.key < b.key
+end
+local function byName(a, b)
+	if a.name ~= b.name then return a.name < b.name end
+	return a.key < b.key
+end
+M.byDistance, M.byName = byDistance, byName
+
+-- items under their headings: groups { { key, name } } in order (a group none holds: no heading;
+-- a group's name nil: its rows with no heading)
+function M.grouped(items, o, groups)
+	local out = {}
+	for _, g in ipairs(groups) do
+		local start = #out
+		for _, it in ipairs(items) do
+			if o.group[it.key] == g.key then
+				if #out == start and g.name then out[#out + 1] = { heading = g.name, key = "head:" .. g.key } end
+				out[#out + 1] = it
+			end
+		end
+		if g.name and #out > start then out[start + 1].right = tostring(#out - start - 1) end
 	end
 	return out
 end
 
--- Find's list: returns rows, the player's map, whether it waits (no rows: the journal being read,
--- the index being built, or a fresh look's places being found), and whether an order was taken
--- anew for a fresh look. With no words, its first level is the box and the quick picks, each a set
--- entered with cross (Style.Levels: the list its answers, nearest first, the head naming it,
--- circle back; the player, 2026-12-04: no group is a row that opens in place); with words, the box
--- and the matches.
-function FX.entries()
-	local map, px, py = player()
-	if not (C.Ready() and FX.built) then return {}, map, true, false end
-	local top = lev:Top()
-	local pick = top and top.pick
-	local box = { key = "find:box", box = true, name = FX.query ~= "" and ("Search: " .. FX.query) or "Search",
-		line = FX.canType() and (FX.query ~= "" and "cross to change the words" or "a name, a ware, a quest, a zone")
-			or "typing needs Simple Controller: Keyboard" }
-	if FX.query == "" and not pick then
-		-- the picks: each says how many answer it here and in all (a pick none answers says why)
-		local out = { box }
-		local heads = {}
-		for _, p in ipairs(FX.PICKS) do heads[p.key] = { key = "pick:" .. p.key, pick = p.key, name = p.name, map = map, list = {}, here = 0, n = 0, unknown = 0 } end
-		for _, t in ipairs({ book.npcs, book.objects }) do
-			for _, e in pairs(t) do
-				rowSaid[keyOf(e)] = sig(e, FX.rowsFor(e))
-				for _, p in ipairs(FX.PICKS) do
-					local h = heads[p.key]
-					if FX.answers(e, p) then
-						h.n = h.n + 1
-						if map and e.maps[map] then
-							h.here = h.here + 1
-							h.list[#h.list + 1] = e
-						end
-					elseif p.key == "repair" and e.vendor and e.vendor.repair == nil then
-						h.unknown = h.unknown + 1
+-- what is still arriving for a list: a note, its last line (never a stop)
+local function noting(items, settled)
+	if settled then return items end
+	local words, _, _, said = L.W.state()
+	items[#items + 1] = { note = ("Still %s (%s)"):format(words:sub(1, 1):lower() .. words:sub(2), said), key = "note" }
+	return items
+end
+
+-- the places a list's rows wait on (L.W.awaited: the bar's count)
+local function awaiting(items)
+	for _, it in ipairs(items) do
+		if it.e and it.e.npc and it.map and (it.pending or it.old) then L.W.awaited[it.e.npc .. ":" .. it.map] = true end
+	end
+end
+
+-- A list of the things of one map: the player's (Nearby: nearest first, under "Within 100 yd",
+-- "Farther", "Spot not known") or another's (by name, a heading a part of the zone the game names
+-- at each thing's place, "Not placed" last); filter: a kind (Book's B.KINDS) or "all"
+local function onMap(ent, map, filter)
+	local pmap, px, py = player()
+	local here = map ~= nil and map == pmap
+	local items = {}
+	for _, t in ipairs({ book.npcs, book.objects }) do
+		for _, e in pairs(t) do
+			if e.maps[map] and B.Holds(e, filter) then items[#items + 1] = M.thingRow(e, map, here, px, py) end
+		end
+	end
+	local pending = not C.Ready()
+	for _, it in ipairs(items) do pending = pending or it.pending or it.old end
+	awaiting(items)
+	if here then
+		local o = M.order(ent, items, byDistance, function(it)
+			if it.dist == nil then return "none" end
+			return it.dist <= NEAR and "near" or "far"
+		end, not pending)
+		return noting(M.grouped(items, o, { { key = "near", name = ("Within %d yd"):format(NEAR) }, { key = "far", name = "Farther" },
+			{ key = "none", name = "Spot not known" } }), not pending), pending
+	end
+	-- another map: a part of it the game names at the thing's place, else the zone's own
+	local o = M.order(ent, items, byName, function(it)
+		local p = it.placed and (it.placed.spots[1] or it.placed.areas[1] or (it.placed.patches or {})[1])
+		local m = C.Map(map)
+		if not (p and m) then return "none" end
+		local at = R.MapAt(map, p.x / m.w, p.y / m.h)
+		return at and at.mapID ~= map and at.name or zoneName(map)
+	end, not pending)
+	local seen, groups = {}, {}
+	for _, it in ipairs(items) do
+		local g = o.group[it.key]
+		if g ~= "none" and not seen[g] then
+			seen[g] = true
+			groups[#groups + 1] = { key = g, name = g }
+		end
+	end
+	groups[#groups + 1] = { key = "none", name = "Not placed" }
+	return noting(M.grouped(items, o, groups), not pending), pending
+end
+
+-- the chips of Nearby and a zone (B.KINDS), To do's (B.TODO)
+local KIND_CHIPS = { { key = "all", name = "All" } }
+for _, k in ipairs(B.KINDS) do KIND_CHIPS[#KIND_CHIPS + 1] = { key = k.key, name = k.name } end
+local TODO_CHIPS = { { key = "all", name = "All" } }
+for _, t in ipairs(B.TODO) do TODO_CHIPS[#TODO_CHIPS + 1] = { key = t.key, name = t.name } end
+
+-- To do: every item a visit, a kill or a walk would answer on the player's map, a row a thing and
+-- section, under its section's heading, nearest first in each
+local function todoList(ent)
+	local pmap, px, py = player()
+	local filter = ent.filter or "all"
+	local items = {}
+	for _, t in ipairs({ book.npcs, book.objects }) do
+		for _, e in pairs(t) do
+			if pmap and e.maps[pmap] and B.Holds(e, "all") then
+				local base = M.thingRow(e, pmap, true, px, py)
+				local by, secs = {}, {}
+				for _, td in ipairs(todosOf(e, base.placed)) do
+					if not by[td.key] then
+						by[td.key] = { td }
+						secs[#secs + 1] = td.key
+					else
+						table.insert(by[td.key], td)
+					end
+				end
+				for _, sec in ipairs(secs) do
+					if filter == "all" or filter == sec then
+						local it = M.thingRow(e, pmap, true, px, py, ":" .. sec)
+						it.todo, it.todoWords = sec, by[sec]
+						items[#items + 1] = it
 					end
 				end
 			end
 		end
-		for _, p in ipairs(FX.PICKS) do
-			local h = heads[p.key]
-			if h.n > 0 then
-				h.line = join({ ("%d here"):format(h.here), h.n > h.here and ("%d elsewhere"):format(h.n - h.here) or nil }, ", ")
-			elseif p.key == "repair" and h.unknown > 0 then
-				h.line = "fills as shops are reopened"
-			else
-				h.line = "none seen yet"
-			end
-			-- the trainers read before a kind was recorded: a pick only while there are some
-			if p.key ~= "unkind" or h.n > 0 then out[#out + 1] = headed(h, h.line, h.list) end
-		end
-		local taken = fresh
-		fresh = false
-		return out, map, false, taken
 	end
-	-- the rows to rank: the matches', or the pick's answers
-	local all = {}
-	if pick then
-		local p = FX.pick(pick)
-		for _, t in ipairs({ book.npcs, book.objects }) do
-			for _, e in pairs(t) do
-				if FX.answers(e, p) then all[#all + 1] = FX.row(e, map, px, py, nil, pick) end
-			end
-		end
-	else
-		for key, hit in pairs(FX.hits) do
-			local e = FX.entryOf(key)
-			if e then all[#all + 1] = FX.row(e, map, px, py, hit) end
-		end
-	end
-	-- the order: taken anew for a fresh look, other words, another pick, another map, and as
-	-- Nearby's when the player moved with no thumb on the list; a fresh look waits for its places, a
-	-- query never (its rows still being placed rank after the placed, until the next order)
-	local new = fresh or not order or order.list ~= "find" or order.map ~= map or order.query ~= FX.query or order.pick ~= pick
-	local moved = order and px and (px ~= order.x or py ~= order.y)
-	local retake = new or not held() or (moved and not inDetails)
-	local pending, old = false, false
-	for _, r in ipairs(all) do
-		pending = pending or r.pending
-		old = old or r.old
-	end
-	local behind = pending or (retake and old)
-	local taken = false
-	if fresh and behind then return {}, map, true, false end
-	if retake and (new or not behind) then
-		table.sort(all, C.Find.Before)
-		local rank = {}
-		for i, r in ipairs(all) do rank[r.key] = i end
-		taken = new and fresh
-		order = { list = "find", map = map, rank = rank, x = px, y = py, query = FX.query, pick = pick }
-		fresh = false
-	end
-	table.sort(all, byRank(order.rank))
-	local out = pick and {} or { box }
-	for _, r in ipairs(all) do
-		out[#out + 1] = r
-		rowSaid[keyOf(r.e)] = sig(r.e, { r })
-	end
-	return out, map, false, taken
+	local pending = not C.Ready()
+	for _, it in ipairs(items) do pending = pending or it.pending or it.old end
+	awaiting(items)
+	local o = M.order(ent, items, byDistance, function(it) return it.todo end, not pending)
+	local groups = {}
+	for _, t in ipairs(B.TODO) do groups[#groups + 1] = { key = t.key, name = filter == "all" and t.name or nil } end
+	return noting(M.grouped(items, o, groups), not pending), pending
 end
 
--- The Zones door's first level: a row a zone (the player, 2026-12-04: a group is never a row that
--- opens in place; cross goes into a zone, circle comes back): how many of Nearby's filter were seen
--- there, and the marks of what is there. Every zone a
--- thing was seen in holds it (a continent only for one seen on nothing narrower); what the journal
--- holds with no map on record is the last row, "Place not recorded". The player's zone first, then
--- by name.
-local function zonesList(pmap)
-	if not C.Ready() then return {}, pmap, true, false end
-	local fk = L.filter
-	local zones, none = {}, { list = {}, n = 0 }
+-- the continent a map is on (the first map up its parents that is one), for the Zones list's headings
+local function continentOf(map)
+	for _ = 1, 8 do
+		local info = R.MapInfo(map)
+		if not info then return nil end
+		if info.mapType == Enum.UIMapType.Continent then return info.mapID, info.name end
+		if not info.parentMapID or info.parentMapID == 0 then return nil end
+		map = info.parentMapID
+	end
+end
+
+-- Zones: a row a zone a thing was seen in (a continent only for a thing seen on nothing narrower),
+-- under its continent's heading, the player's zone first; what the journal holds with no map on
+-- record last, under "Not recorded"
+local function zonesList(ent)
+	local pmap = player()
+	local zones, none = {}, 0
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do
-			if B.Holds(e, fk) then
-				rowSaid[keyOf(e)] = sig(e, nil)
-				local count = fk == "service" and #B.Services(e) or 1
+			if B.Holds(e, "all") then
 				local narrow, any = false, false
 				for map in pairs(e.maps) do
 					any = true
@@ -1238,174 +1093,503 @@ local function zonesList(pmap)
 				end
 				for map in pairs(e.maps) do
 					if not narrow or not isWide(map) then
-						local z = zones[map] or { map = map, list = {}, n = 0 }
+						local z = zones[map] or { map = map, n = 0, marks = 0 }
 						zones[map] = z
-						z.list[#z.list + 1] = e
-						z.n = z.n + count
+						z.n = z.n + 1
+						if #gapsOf(e) > 0 then z.marks = z.marks + 1 end
 					end
 				end
-				if not any then
-					none.list[#none.list + 1] = e
-					none.n = none.n + count
+				if not any then none = none + 1 end
+			end
+		end
+	end
+	local items = {}
+	for map, z in pairs(zones) do
+		local cid, cname = continentOf(map)
+		items[#items + 1] = { key = "zone:" .. map, zone = map, name = zoneName(map), right = tostring(z.n), go = P.list("zone", map, zoneName(map)),
+			map = map, mark = z.marks > 0, continent = cname or "Elsewhere", cid = cid or 0, n = z.n, here = map == pmap, atlas = "poi-town" }
+	end
+	if none > 0 then
+		items[#items + 1] = { key = "zone:none", none = true, name = "Place not recorded", right = tostring(none), go = P.list("zone", "none", "Place not recorded"),
+			continent = "Not recorded", cid = -1, n = none }
+	end
+	local o = M.order(ent, items, function(a, b)
+		if a.here ~= b.here then return a.here == true end
+		if a.cid ~= b.cid then return a.cid > b.cid end
+		return byName(a, b)
+	end, function(it) return it.here and "here" or it.continent end, C.Ready())
+	local groups, seen = { { key = "here", name = "You are here" } }, {}
+	for _, it in ipairs(items) do
+		local g = o.group[it.key]
+		if g ~= "here" and not seen[g] then
+			seen[g] = true
+			groups[#groups + 1] = { key = g, name = g }
+		end
+	end
+	return noting(M.grouped(items, o, groups), C.Ready()), not C.Ready()
+end
+
+-- A need's answers (FX.PICKS): here nearest first, then in other zones by zone and name
+local function pickList(ent, p)
+	local pmap, px, py = player()
+	local items = {}
+	for _, t in ipairs({ book.npcs, book.objects }) do
+		for _, e in pairs(t) do
+			if FX.answers(e, p) then
+				local here = pmap and e.maps[pmap]
+				local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+				it.elsewhere = not here
+				items[#items + 1] = it
+			end
+		end
+	end
+	local pending = not C.Ready()
+	for _, it in ipairs(items) do pending = pending or (not it.elsewhere and (it.pending or it.old)) end
+	awaiting(items)
+	local o = M.order(ent, items, function(a, b)
+		if a.elsewhere ~= b.elsewhere then return not a.elsewhere end
+		if a.elsewhere and a.right ~= b.right then return a.right < b.right end
+		return byDistance(a, b)
+	end, function(it) return it.elsewhere and "away" or "here" end, not pending)
+	return noting(M.grouped(items, o, { { key = "here", name = "Here" }, { key = "away", name = "In other zones" } }), not pending), pending
+end
+
+-- the nearest answer of a need here: { item } or nil, and how many answer it here and in all
+function M.nearest(p)
+	local pmap, px, py = player()
+	local best, here, all, unknown = nil, 0, 0, 0
+	for _, t in ipairs({ book.npcs, book.objects }) do
+		for _, e in pairs(t) do
+			if FX.answers(e, p) then
+				all = all + 1
+				if pmap and e.maps[pmap] then
+					here = here + 1
+					local placed = placeOf(e, pmap)
+					local d = B.Distance(placed, px, py)
+					if d and (not best or d < best.dist) then best = { e = e, dist = d, placed = placed, map = pmap } end
+				end
+			elseif p.key == "repair" and e.vendor and e.vendor.repair == nil then
+				unknown = unknown + 1
+			end
+		end
+	end
+	return best, here, all, unknown
+end
+
+-- The search: the box first (cross types), then what the words match ranked (Find.lua's exact
+-- rule and order), each row saying why at its right; with no words, the needs as rows
+local function findList(ent)
+	local pmap, px, py = player()
+	-- the box: cross types where typing is possible (its words in the preview say how, or why not)
+	local box = { key = "find:box", box = true, name = FX.query ~= "" and FX.query or "Find anything", right = "", why = FX.help(),
+		act = function(b) FX.type(b) end, actWords = "Type", atlas = "common-search-magnifyingglass" }
+	if not (C.Ready() and FX.built) then return noting({ box }, false), true end
+	if FX.query == "" then
+		local out = { box, { heading = "Needs", key = "head:needs" } }
+		for _, p in ipairs(FX.PICKS) do
+			local _, here, all = M.nearest(p)
+			if p.key ~= "unkind" or all > 0 then
+				out[#out + 1] = { key = "pick:" .. p.key, pick = p.key, name = p.name, right = all > 0 and ("%d here"):format(here) or "none yet",
+					go = P.list("pick", p.key, p.name), atlas = "common-search-magnifyingglass", dim = all == 0 }
+			end
+		end
+		return out, false
+	end
+	local items = {}
+	for key, hit in pairs(FX.hits) do
+		local e = FX.entryOf(key)
+		if e then
+			local here = pmap and e.maps[pmap]
+			local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+			it.why, it.best, it.whole, it.exact, it.away = FX.why(e, hit), hit.best or 0, hit.whole or 0, hit.exact or false, (not here) and it.right or nil
+			items[#items + 1] = it
+		end
+	end
+	if ent.query ~= FX.query then
+		ent.query, ent.order = FX.query, nil
+	end
+	local o = M.order(ent, items, C.Find.Before, function() return "hits" end, true)
+	local out = { box }
+	for _, it in ipairs(M.grouped(items, o, { { key = "hits", name = plural(FX.n, "match", "matches") } })) do out[#out + 1] = it end
+	if FX.n == 0 then out[#out + 1] = { note = "0 matches", key = "note" } end
+	return out, false
+end
+
+-- A thing's page: its sections as headings over rows (the design, 9.3: what it does for you now,
+-- what it gives, what it takes, what is still unknown; empty sections not drawn), a section longer
+-- than SHOW its first rows and "All n", and the facts the preview says
+local function itemRow(id, right, extra)
+	local it = { key = "item:" .. id, name = itemName(id) or "An item the game has not sent yet", icon = R.ItemIcon(id) or NO_ICON,
+		right = right or "", link = { item = id }, go = P.thing("item:" .. id) }
+	for k, v in pairs(extra or {}) do it[k] = v end
+	return it
+end
+-- an entry's sections: { { label, right, rows } }
+function M.sections(e)
+	local out = {}
+	local function section(label, right, rows) if #rows > 0 then out[#out + 1] = { label = label, right = right or "", rows = rows } end end
+	local rows = {}
+	for _, what in ipairs(B.Services(e)) do
+		if SERVICE[what] then rows[#rows + 1] = { key = "svc:" .. what, name = SERVICE[what], right = e.windows[what] and ("used %s"):format(day(e.windows[what])) or "offered", atlas = "chatballon" } end
+	end
+	if e.vendor and e.vendor.repair then rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = "crosshair_buy_32" } end
+	section("Services", nil, rows)
+	if e.vendor then
+		rows = {}
+		if not e.vendor.whole then rows[1] = { key = "vendor:unread", name = "Some wares went unread", right = "", dim = true } end
+		for _, w in ipairs(e.vendor.rows) do
+			local stock = (w.stock and w.stock >= 0) and ("%d left"):format(w.stock) or nil
+			rows[#rows + 1] = itemRow(w.item, join({ price(w), stock }, "  "))
+		end
+		if #e.vendor.rows == 0 then rows[#rows + 1] = { key = "vendor:none", name = e.vendor.whole and "Sells nothing" or "Its wares went unread", right = "", dim = true } end
+		section("Sells", tostring(#e.vendor.rows), rows)
+	end
+	if e.trainer then
+		rows = {}
+		if not e.trainer.whole then
+			local why = (e.trainer.filtered and "A filter hid some lessons") or (e.trainer.hid and "Some lessons were hidden") or "Whether a filter hid some is not known"
+			rows[1] = { key = "trainer:partial", name = why, right = "", dim = true }
+		end
+		for _, w in ipairs(e.trainer.rows) do
+			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
+			local cost = (w.cost or 0) > 0 and (e.trainer.type == TRAINER.pet and plural(w.cost, "point", "points") or money(w.cost)) or ""
+			if w.item then
+				rows[#rows + 1] = itemRow(w.item, join({ need, cost }, "  "))
+			elseif w.spell then
+				rows[#rows + 1] = { key = "spell:" .. w.spell, name = R.SpellName(w.spell) or "A spell the game has not sent yet",
+					icon = R.SpellIcon(w.spell) or NO_ICON, right = join({ need, cost }, "  "), link = { spell = w.spell } }
+			end
+		end
+		section("Teaches", tostring(#e.trainer.rows), rows)
+	end
+	local qs, state = questsOf(e), {}
+	for _, q in ipairs(qs) do state[q] = questState(e, q) end
+	table.sort(qs, function(a, b)
+		local sa, sb = QUEST_ORDER[state[a]], QUEST_ORDER[state[b]]
+		if sa ~= sb then return sa < sb end
+		return a < b
+	end)
+	rows = {}
+	for _, q in ipairs(qs) do
+		local s = state[q]
+		local by = e.handins[q]
+		local done = s == "done" and by and by[me()]
+		rows[#rows + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", icon = ICONS[s] or [[Interface\GossipFrame\IncompleteQuestIcon]],
+			right = done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], link = { quest = q }, go = P.thing("quest:" .. q) }
+	end
+	section("Quests", nil, rows)
+	if e.npc then
+		local D = WC.LootData
+		local mob = D and D.Mob and D.Mob(e.npc)
+		local s = mob and mob.sections and mob.sections[1]
+		if s then
+			rows = {}
+			if s.coin and s.coin > 0 then rows[1] = { key = "coin", name = "Coin", icon = COIN_ICON, right = money(s.coin) } end
+			for _, d in ipairs(s.drops or {}) do rows[#rows + 1] = itemRow(d.id, ("%s  %d of %d"):format(pct(d.n / math.max(1, s.times)), d.n, s.times)) end
+			section("Drops", s.times == 1 and "from 1 kill" or ("from %d kills"):format(s.times), rows)
+		end
+	elseif next(e.gave) then
+		rows = {}
+		local gave = {}
+		for id in pairs(e.gave) do gave[#gave + 1] = id end
+		table.sort(gave, function(a, b) return e.gave[a] > e.gave[b] or (e.gave[a] == e.gave[b] and a < b) end)
+		for _, id in ipairs(gave) do rows[#rows + 1] = itemRow(id, ("%d in all"):format(e.gave[id])) end
+		section("Gave", e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened), rows)
+	end
+	rows = {}
+	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
+	section("To fill in", nil, rows)
+	-- the zones it was seen in: each a door to that zone's list
+	rows = {}
+	local zs = {}
+	for m, t in pairs(e.maps) do if not isWide(m) then zs[#zs + 1] = { m = m, t = t } end end
+	table.sort(zs, function(a, b) return a.t > b.t end)
+	for _, z in ipairs(zs) do
+		rows[#rows + 1] = { key = "zone:" .. z.m, name = zoneName(z.m), right = day(z.t), go = P.list("zone", z.m, zoneName(z.m)), atlas = "poi-town", map = z.m }
+	end
+	section(#rows == 1 and "In" or "Seen in", nil, rows)
+	return out
+end
+
+-- an item's page: who sells it, who drops it, what gave it, who teaches it (all of Harvest's
+-- records: the book's entries and Loot's tallies)
+function M.itemSections(id)
+	local out = {}
+	local pmap, px, py = player()
+	local function section(label, rows, before)
+		if #rows == 0 then return end
+		table.sort(rows, before or byDistance)
+		out[#out + 1] = { label = label, right = tostring(#rows), rows = rows }
+	end
+	local sells, drops, gave, teaches = {}, {}, {}, {}
+	local D = WC.LootData
+	for _, t in ipairs({ book.npcs, book.objects }) do
+		for _, e in pairs(t) do
+			local here = pmap and e.maps[pmap]
+			local function row(right)
+				local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+				it.right = join({ right, it.right }, "  ")
+				return it
+			end
+			for _, w in ipairs(e.vendor and e.vendor.rows or {}) do
+				if w.item == id then sells[#sells + 1] = row(price(w)) break end
+			end
+			for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
+				if w.item == id then teaches[#teaches + 1] = row(nil) break end
+			end
+			if e.gave and e.gave[id] then gave[#gave + 1] = row(("%d in all"):format(e.gave[id])) end
+			if e.npc and D and D.Mob then
+				local mob = D.Mob(e.npc)
+				local s = mob and mob.sections and mob.sections[1]
+				for _, d in ipairs(s and s.drops or {}) do
+					if d.id == id then drops[#drops + 1] = row(("%s of %d"):format(pct(d.n / math.max(1, s.times)), s.times)) break end
 				end
 			end
 		end
 	end
-	local zs = {}
-	for _, z in pairs(zones) do
-		z.name = zoneName(z.map)
-		zs[#zs + 1] = z
-	end
-	table.sort(zs, function(a, b)
-		if (a.map == pmap) ~= (b.map == pmap) then return a.map == pmap end
-		if a.name ~= b.name then return a.name < b.name end
-		return a.map < b.map
-	end)
-	local out = {}
-	for _, z in ipairs(zs) do
-		out[#out + 1] = headed({ key = "zone:" .. z.map, zone = z.map, name = z.name, list = z.list, map = z.map },
-			plural(z.n, "seen there", "seen there"), z.list)
-	end
-	if none.n > 0 then
-		out[#out + 1] = headed({ key = "none", none = true, name = "Place not recorded", list = none.list },
-			plural(none.n, "listed", "listed"), none.list)
-	end
-	local taken = fresh
-	fresh = false
-	return out, pmap, false, taken
+	section("Sold by", sells)
+	section("Dropped by", drops)
+	section("Comes from", gave)
+	section("Taught by", teaches)
+	return out
 end
 
--- The labelled runs of a list here: quest givers by what there is to do there (the critique's
--- sixth round: to hand in, to take, none to take now, quests not read), To do's everything by
--- what to do (B.TODO); each label is no stop (list:Label) and counts its run. nil: no runs.
-local RUNS = {
-	giver = { groups = { { key = "handin", name = "To hand in" }, { key = "take", name = "To take" },
-		{ key = "nothing", name = "None to take now" }, { key = "notread", name = "Quests not read" } },
-		of = function(r) return (r.ready and "handin") or (r.offered and "take") or (r.e.read and "nothing") or "notread" end },
-	todo = { groups = B.TODO, of = function(r) return r.todo end },
-}
-local runLabels = {} -- row index -> its label, as the last list made them
-
--- The list: returns rows, its map, whether its places are being found (no order yet), and whether
--- an order was taken anew for a fresh look (the cursor then goes to the first). A list of things is
--- the player's map's (Nearby, To do), or a zone's (the Zones door's second level: the player's own
--- zone is a list here); here, the order is by distance, elsewhere by name.
-local function entries()
-	local lk = listKey()
-	runLabels = {}
-	if lk == "find" then return FX.entries() end
+-- a quest's page: who gives it and who takes it
+function M.questSections(q)
+	local out = {}
 	local pmap, px, py = player()
-	if lk == "zones" then return zonesList(pmap) end
-	local top = lev:Top()
-	local map = top and top.zone or (not top and pmap) or nil
-	local here = map ~= nil and map == pmap
-	local id = lk .. (top and (":" .. tostring(top.zone or "none")) or "")
-	-- the entries the list may hold: To do's are every listed one's (each asked for its items)
-	local cands = {}
+	local gives, takes = {}, {}
 	for _, t in ipairs({ book.npcs, book.objects }) do
 		for _, e in pairs(t) do
-			local at = (map and e.maps[map]) or (top and top.none and next(e.maps) == nil)
-			if at and B.Holds(e, lk == "todo" and "all" or lk) then cands[#cands + 1] = e end
+			local here = pmap and e.maps[pmap]
+			if e.offers[q] then gives[#gives + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
+			if e.handins[q] or B.Takes(e, q) then takes[#takes + 1] = M.thingRow(e, here and pmap or nil, here and true or false, px, py) end
 		end
 	end
-	if not here then
-		-- another zone's things, or those with no place on record: by name, nothing to wait for but
-		-- the journal
-		if not C.Ready() then return {}, map, true, false end
-		local out = {}
-		for _, e in ipairs(cands) do
-			local rs = rowsOf(lk, e, map, false)
-			rowSaid[keyOf(e)] = sig(e, rs)
-			for _, r in ipairs(rs) do out[#out + 1] = r end
-		end
-		table.sort(out, function(a, b) if a.name ~= b.name then return a.name < b.name end return a.key < b.key end)
-		local taken = fresh
-		fresh = false
-		return out, map, false, taken
-	end
-	local rows0 = {}
-	local pending, old = not C.Ready(), false
-	for _, e in ipairs(cands) do
-		-- its place asked before its rows: a To do row may wait on it (a creature known only to an
-		-- area), and the list waits for it rather than grow a row when it comes
-		local _, pend = placeOf(e, map)
-		pending = pending or pend
-		local rs = rowsOf(lk, e, map, true, px, py)
-		rowSaid[keyOf(e)] = sig(e, rs)
-		for _, r in ipairs(rs) do
-			if lk ~= "todo" or L.todo == "all" or r.todo == L.todo then
-				r.dist = B.Distance(r.placed, px, py)
-				pending = pending or r.pending
-				old = old or r.old
-				rows0[#rows0 + 1] = r
-			end
-		end
-	end
-	-- the order, a function of where the player stands: taken anew for a fresh look or another list
-	-- or map, at a draw after the player moved (never while the cursor is in the details: the
-	-- cursor stays on its entry as rows move, drawn below; a draw comes when a row's words would
-	-- change, the tick's), and at every draw while no thumb is on the list; records and places
-	-- solved again never move rows under a thumb (the critique's fifth round: held for a whole
-	-- look, 43 of 95 rows out of the order their words said after a 400 yd walk). Taken once the
-	-- journal is read and the places of the rows here are found and current (pending, old: asked
-	-- of the places, the one truth)
-	local new = fresh or not order or order.list ~= id or order.map ~= map
-	local moved = order and px and (px ~= order.x or py ~= order.y)
-	local retake = new or not held() or (moved and not inDetails)
-	local behind = pending or (retake and old)
-	local waiting = new and behind
-	if waiting then
-		-- what the wait is for, counted by its bar (W): every place of the list not found or not current
-		for _, e in ipairs(cands) do
-			if e.npc then
-				local k = e.npc .. ":" .. map
-				if places[k] == nil or stale[k] then L.W.awaited[k] = true end
-			end
-		end
-	end
-	local taken = false
-	if retake and not behind then
-		table.sort(rows0, byDistance)
-		local rank = {}
-		for i, r in ipairs(rows0) do rank[r.key] = i end
-		taken = new and fresh
-		order = { list = id, map = map, rank = rank, x = px, y = py }
-		fresh = false
-	end
-	-- while waiting, no rows at all: one calm state replaced once by the whole list (the player,
-	-- 2026-12-04: "like you weren't even looking at the same screen")
-	if waiting or not order then return {}, map, waiting, false end
-	table.sort(rows0, byRank(order.rank))
-	local runs = RUNS[lk]
-	if lk == "todo" and L.todo ~= "all" then runs = nil end
-	if not runs then return rows0, map, false, taken end
-	local out = {}
-	for _, g in ipairs(runs.groups) do
-		local start = #out + 1
-		for _, r in ipairs(rows0) do
-			if runs.of(r) == g.key then out[#out + 1] = r end
-		end
-		if #out >= start then runLabels[start] = ("%s  %s%d|r"):format(g.name, S.GREY, #out - start + 1) end
-	end
-	return out, map, false, taken
+	table.sort(gives, byDistance)
+	table.sort(takes, byDistance)
+	if #gives > 0 then out[#out + 1] = { label = "Given by", right = tostring(#gives), rows = gives } end
+	if #takes > 0 then out[#out + 1] = { label = "Handed in at", right = tostring(#takes), rows = takes } end
+	return out
 end
 
-local page, list, content, detail, rows, ledger, views, empty
-local mini, view, canvas, art, marks, mapNote -- the head's map: its frame, the view clipped, the canvas moved under it
-local pins, discs = {}, {}
-local arrow
-local chosen, chosenRow      -- the chosen row's key and button
-local shownRows = {}         -- the rows as drawn
-local shownOn                -- the map as drawn: { map, m, CW, CH }
-local showZone               -- a zone cross on a "Seen in" row put on the map, until the entry changes
-local draw, drawChosen
+-- a thing's key -> its entry (an NPC's or object's), item ID or quest ID
+function M.thingOf(key)
+	local side, id = key:match("^(%a+):(%d+)$")
+	id = tonumber(id)
+	if side == "npc" or side == "object" then return FX.entryOf(key), side, id end
+	return nil, side, id
+end
+function M.thingName(key)
+	local e, side, id = M.thingOf(key)
+	if e then return nameOf(e) end
+	if side == "item" then return R.ItemName(id) or "An item" end
+	if side == "quest" then return questTitle(id) or "A quest" end
+	return "?"
+end
+function M.sectionsOf(key)
+	local e, side, id = M.thingOf(key)
+	if e then return M.sections(e) end
+	if side == "item" then return M.itemSections(id) end
+	if side == "quest" then return M.questSections(id) end
+	return {}
+end
 
--- The head's map: the zone round the player and the list's things, held still; every row's spot a
--- dim pin, every row known only to an area a faint disc, the chosen one lit
-local function texture(pool, i, layer)
+-- a thing's page's items: each section's heading over its first SHOW rows and "All n" (a door to a
+-- List of the section), what it is and where in the preview
+local function thingList(ent)
+	local key = ent.place.key
+	local out = {}
+	for _, s in ipairs(M.sectionsOf(key)) do
+		out[#out + 1] = { heading = s.label, right = s.right, key = "head:" .. s.label }
+		for i, r in ipairs(s.rows) do
+			if i > SHOW and #s.rows > SHOW + 1 then
+				out[#out + 1] = { key = "all:" .. s.label, name = ("All %d %s"):format(#s.rows, s.label:lower()), right = "",
+					go = P.list("section", key .. "|" .. s.label, ("%s: %s"):format(M.thingName(key), s.label)) }
+				break
+			end
+			out[#out + 1] = r
+		end
+	end
+	if #out == 0 then out[1] = { note = "Nothing more is known of it yet.", key = "note" } end
+	return out, false
+end
+
+-- all of one section of a thing
+local function sectionList(ent)
+	local key, label = ent.place.arg:match("^(.-)|(.*)$")
+	for _, s in ipairs(M.sectionsOf(key)) do
+		if s.label == label then
+			local out = { { heading = s.label, right = s.right, key = "head:" .. s.label } }
+			for _, r in ipairs(s.rows) do out[#out + 1] = r end
+			return out, false
+		end
+	end
+	return { { note = "Nothing here any more.", key = "note" } }, false
+end
+
+-- Home: the search, the doors here (with their counts), the needs as tiles (the nearest's distance)
+local function homeItems()
+	local pmap = player()
+	local out = {}
+	out[1] = { key = "home:find", name = FX.query ~= "" and FX.query or "Find anything", go = P.list("find", nil, "Find"), atlas = "common-search-magnifyingglass", box = true }
+	local nHere, nearest, nd = 0, nil, nil
+	local _, px, py = player()
+	local todo = 0
+	if C.Ready() and pmap then
+		for _, t in ipairs({ book.npcs, book.objects }) do
+			for _, e in pairs(t) do
+				if e.maps[pmap] and B.Holds(e, "all") then
+					nHere = nHere + 1
+					local placed = placeOf(e, pmap)
+					local d = B.Distance(placed, px, py)
+					if d and (not nd or d < nd) then nearest, nd = e, d end
+					todo = todo + #todosOf(e, placed)
+				end
+			end
+		end
+	end
+	local so = C.Ready() and "" or " so far"
+	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
+	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), atlas = "crosshair_buy_32",
+		right = nearest and ("%d, nearest %s"):format(nHere, yards(nd)) or ("%d things%s"):format(nHere, so) }
+	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), atlas = "questnormal", right = ("%d here%s"):format(todo, so) }
+	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), atlas = "poi-town", right = "" }
+	out[#out + 1] = { heading = "Nearest", key = "head:nearest" }
+	for _, p in ipairs(FX.PICKS) do
+		local best, _, all, unknown = M.nearest(p)
+		if p.key ~= "unkind" or all > 0 then
+			local words = (not C.Ready() and "reading") or (best and yards(best.dist)) or (p.key == "repair" and unknown > 0 and all == 0 and "reopen shops") or (all > 0 and "elsewhere") or "--"
+			out[#out + 1] = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, right = words, go = P.list("pick", p.key, p.name),
+				e = best and best.e, map = best and best.map, placed = best and best.placed, dim = all == 0 }
+		end
+	end
+	return out, false
+end
+
+-- the place's items (each list's, the thing's, Home's)
+function M.of(ent)
+	local place = ent.place
+	if place.kind == "home" then return { items = homeItems() } end
+	if place.kind == "thing" then return { items = thingList(ent) } end
+	local set = place.set
+	local items, waiting
+	local chips
+	if set == "nearby" or set == "zone" then
+		chips = KIND_CHIPS
+		local map = set == "nearby" and player() or place.arg
+		if map == "none" then
+			items = {}
+			for _, t in ipairs({ book.npcs, book.objects }) do
+				for _, e in pairs(t) do
+					if next(e.maps) == nil and B.Holds(e, ent.filter or "all") then items[#items + 1] = M.thingRow(e, nil, false) end
+				end
+			end
+			table.sort(items, byName)
+		else
+			items, waiting = onMap(ent, map, ent.filter or "all")
+		end
+	elseif set == "todo" then
+		chips = TODO_CHIPS
+		items, waiting = todoList(ent)
+	elseif set == "zones" then
+		items, waiting = zonesList(ent)
+	elseif set == "pick" then
+		items, waiting = pickList(ent, FX.pick(place.arg))
+	elseif set == "find" then
+		items, waiting = findList(ent)
+	elseif set == "section" then
+		items, waiting = sectionList(ent)
+	end
+	local stops = 0
+	for _, it in ipairs(items or {}) do if not (it.heading or it.note) then stops = stops + 1 end end
+	return { items = items or {}, chips = chips, chip = ent.filter or "all", waiting = waiting and stops == 0, count = stops }
+end
+
+-- a place's name, for the trail and the back prompt
+function M.name(place)
+	if place.kind == "home" then return "Compendium" end
+	if place.kind == "thing" then return M.thingName(place.key) end
+	if place.kind == "map" then return "Map" end
+	return place.name or "List"
+end
+
+-- The page ----------------------------------------------------------------------------------
+-- UI: the page's frames and state (one table: the functions below would close over more than Lua
+-- 5.1's 60 upvalues each otherwise). The rows column's items as drawn (UI.items), the stops among
+-- them (UI.stops: index into UI.items, in order), the page's own cursor (UI.sel: a stop's index).
+local UI = { rowPool = {}, headPool = {}, crumbs = {}, chips = {}, facts = {}, items = {}, stops = {}, sel = 1 }
+local page
+
+local function window() return WC.Companion.window and WC.Companion.window() end
+
+-- the rows column's width at the page's width (the design, section 6: one rule at every size)
+local function split(w) return math.floor(math.max(240, math.min(340, w * 0.55))) end
+
+-- what a row says, as one text: its name, its words at the right, its marks (a record draws the
+-- page again only when this changed for a row of the place shown)
+local function sig(it)
+	return ("%s|%s|%s|%s|%s"):format(it.name or "", it.right or "", tostring(it.mark), tostring(it.offered), tostring(it.ready))
+end
+-- rowSaying(e): what e's rows in the place shown say now, nil where that place holds none: asked of
+-- that one entry, never of the whole place (a record of each creature in a crowd would rebuild
+-- every row for each); a thing's own page says something new for any record of it
+rowSaying = function(e)
+	local ent = nav:Top()
+	local place = ent.place
+	local key = keyOf(e)
+	-- (Home's and Zones' counts are of everything: they are taken as the page is drawn, never
+	-- again for each record, which in a crowd would count everything for each)
+	if place.kind == "home" or place.set == "zones" then return rowSaid[key] end
+	if place.kind == "thing" or place.set == "section" then
+		local owner = place.key or (place.arg or ""):match("^(.-)|")
+		if owner == key then return tostring(GetTime()) end
+		return rowSaid[key]
+	end
+	local pmap = UI.drawnMap
+	local px, py = UI.drawnX, UI.drawnY
+	local filter = ent.filter or "all"
+	local row
+	if place.set == "nearby" or place.set == "zone" then
+		local map = place.set == "nearby" and pmap or place.arg
+		if map and e.maps[map] and B.Holds(e, filter) then row = M.thingRow(e, map, map == pmap, px, py) end
+	elseif place.set == "pick" then
+		if FX.answers(e, FX.pick(place.arg)) then
+			local here = pmap and e.maps[pmap]
+			row = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+		end
+	elseif place.set == "find" then
+		if FX.hits[key] then
+			local here = pmap and e.maps[pmap]
+			row = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+		end
+	elseif place.set == "todo" then
+		if pmap and e.maps[pmap] and B.Holds(e, "all") then
+			local base = M.thingRow(e, pmap, true, px, py)
+			local secs = {}
+			for _, td in ipairs(todosOf(e, base.placed)) do
+				if (filter == "all" or filter == td.key) and not secs[td.key] then secs[td.key] = true end
+			end
+			local words = {}
+			for _, t in ipairs(B.TODO) do if secs[t.key] then words[#words + 1] = t.key .. "|" .. sig(base) end end
+			return #words > 0 and table.concat(words, ";") or nil
+		end
+	end
+	return row and sig(row) or nil
+end
+
+-- Preview ------------------------------------------------------------------------------------
+-- The preview's map: the art, the pins and the player's arrow; the camera eases (E): cur, the
+-- framing shown, approaches target, the one laid last, each frame by 1 - e^(-dt / EASE) of the way
+-- (frame-rate independent; within half a pixel it snaps and its frame stops running), the centre in
+-- yards and the scale in its logarithm; a new selection only moves the target. Another map is shown
+-- at once, its art fading in (FADE). A framing: { map, m, layer, VW, VH, cx, cy, px }.
+local E = { EASE = 0.09, FADE = 0.15, frame = CreateFrame("Frame"), marks = {} }
+local pins, shadows, discs = {}, {}, {}
+local function texture(pool, i, layer, sub)
 	local t = pool[i]
 	if not t then
-		t = marks:CreateTexture(nil, layer or "ARTWORK")
+		t = UI.marks:CreateTexture(nil, layer or "ARTWORK", nil, sub)
 		pool[i] = t
 	end
 	t:Show()
@@ -1414,53 +1598,28 @@ end
 local function hideFrom(pool, n) for i = n + 1, #pool do pool[i]:Hide() end end
 
 local function drawArrow()
-	local on = shownOn
+	local on = UI.shownOn
 	local pmap, ppx, ppy = player()
-	if not (on and pmap == on.map and ppx) then
-		return arrow:Hide()
-	end
-	arrow:ClearAllPoints()
-	arrow:SetPoint("CENTER", canvas, "TOPLEFT", ppx / on.m.w * on.CW, -ppy / on.m.h * on.CH)
-	arrow:SetRotation(R.Facing() or 0)
-	arrow:Show()
+	if not (on and pmap == on.map and ppx) then return UI.arrow:Hide() end
+	UI.arrow:ClearAllPoints()
+	UI.arrow:SetPoint("CENTER", UI.canvas, "TOPLEFT", ppx / on.m.w * on.CW, -ppy / on.m.h * on.CH)
+	UI.arrow:SetRotation(R.Facing() or 0)
+	UI.arrow:Show()
 end
 
-local framed -- { map, box, VW, VH } as last laid (one state with shownOn: cleared together)
--- The framing eases (the player, 2026-12-04: the map "jerks / steps discretely"): cur, the framing
--- shown, approaches target, the one laid last, each frame by 1 - e^(-dt / EASE) of the way (frame
--- rate independent; 0.5 px is reached in about 0.25 s), the centre in yards and the scale in its
--- logarithm, so each approaches its own target without overshoot; a new target mid-move
--- continues from where cur is. Another map, or another size, is shown at once. Only while it
--- moves does a frame run (the ease's frame's OnUpdate, removed at rest); the art, the marks and the
--- arrow are placed at cur each frame of it. A framing: { map, m, layer, VW, VH, cx, cy, px } (px: the
--- view's units a yard).
--- E: EASE, cur, target, frame (the ease's), marks (those drawMap laid, in yards: { x, y, r?,
--- colour? (a disc), atlas?, lit? (a pin) }), apply, step
-local E = { EASE = 0.04, frame = CreateFrame("Frame"), marks = {} }
 local function noMap()
-	mini:Hide()
-	shownOn, framed, E.cur, E.target, E.scale = nil, nil, nil, nil, nil
+	UI.mini:Hide()
+	UI.shownOn, E.cur, E.target, E.scale = nil, nil, nil, nil
 	E.frame:SetScript("OnUpdate", nil)
 	E.marks = {}
-	hideFrom(discs, 0)
 	hideFrom(pins, 0)
-	arrow:Hide()
-end
--- Whether the page shown has a map, and where: { x, top, w, h } in the details, or nil for none.
--- One owner (the critique's fifth round: an empty view and the smallest window showed the last
--- page's map, as each caller decided again): each page lays it as it draws, and drawMap draws only
--- into what is laid
-local laid
-local function lay(box)
-	laid = box
-	if not box then return noMap() end
-	mini:ClearAllPoints()
-	mini:SetPoint("TOPLEFT", detail, "TOPLEFT", box.x, box.top)
-	mini:SetSize(math.max(1, box.w), math.max(1, box.h))
+	hideFrom(shadows, 0)
+	hideFrom(discs, 0)
+	if UI.ring then UI.ring:Hide() end
+	UI.arrow:Hide()
 end
 
--- the canvas, the art and shownOn at framing s; true when its scale changed (the marks, laid on
--- the canvas at its scale, are then placed again; a move alone carries them with it)
+-- the canvas and the art at framing s; true when its scale changed (the marks are then placed again)
 function E.apply(s)
 	local m, layer, VW, VH = s.m, s.layer, s.VW, s.VH
 	local scale = s.px * m.w / layer.layerWidth
@@ -1468,196 +1627,764 @@ function E.apply(s)
 	local rescaled = scale ~= E.scale
 	if rescaled then
 		E.scale = scale
-		canvas:SetSize(CW, CH)
-		art:Layout(scale)
+		UI.canvas:SetSize(CW, CH)
+		UI.art:Layout(scale)
 	end
 	local ox, oy = VW / 2 - s.cx / m.w * CW, VH / 2 - s.cy / m.h * CH
 	ox = CW <= VW and (VW - CW) / 2 or math.max(VW - CW, math.min(0, ox))
 	oy = CH <= VH and (VH - CH) / 2 or math.max(VH - CH, math.min(0, oy))
-	canvas:ClearAllPoints()
-	canvas:SetPoint("TOPLEFT", view, "TOPLEFT", ox, -oy)
-	art:Cull(-ox / CW, -oy / CH, (VW - ox) / CW, (VH - oy) / CH)
-	shownOn = { map = s.map, m = m, CW = CW, CH = CH }
+	UI.canvas:ClearAllPoints()
+	UI.canvas:SetPoint("TOPLEFT", UI.view, "TOPLEFT", ox, -oy)
+	UI.art:Cull(-ox / CW, -oy / CH, (VW - ox) / CW, (VH - oy) / CH)
+	UI.shownOn = { map = s.map, m = m, CW = CW, CH = CH }
 	return rescaled
 end
 local placeMarks
--- one frame of the ease: cur a step toward target, the map drawn at it; at rest the frame stops
 function E.step(_, dt)
-	if not (E.cur and E.target) then return E.frame:SetScript("OnUpdate", nil) end
+	if E.fading then
+		E.fading = E.fading + math.max(dt, 0)
+		UI.canvas:SetAlpha(math.min(1, E.fading / E.FADE))
+		if E.fading >= E.FADE then E.fading = nil end
+	end
+	if not (E.cur and E.target) then
+		if not E.fading then E.frame:SetScript("OnUpdate", nil) end
+		return
+	end
 	local k = 1 - math.exp(-math.max(dt, 0) / E.EASE)
 	E.cur.cx = E.cur.cx + (E.target.cx - E.cur.cx) * k
 	E.cur.cy = E.cur.cy + (E.target.cy - E.cur.cy) * k
 	E.cur.px = E.cur.px * (E.target.px / E.cur.px) ^ k
-	if math.abs(E.target.cx - E.cur.cx) * E.cur.px < 0.5 and math.abs(E.target.cy - E.cur.cy) * E.cur.px < 0.5
-		and math.abs(E.target.px / E.cur.px - 1) * math.max(E.cur.VW, E.cur.VH) < 0.5 then
+	local settled = math.abs(E.target.cx - E.cur.cx) * E.cur.px < 0.5 and math.abs(E.target.cy - E.cur.cy) * E.cur.px < 0.5
+		and math.abs(E.target.px / E.cur.px - 1) * math.max(E.cur.VW, E.cur.VH) < 0.5
+	if settled then
 		E.cur.cx, E.cur.cy, E.cur.px = E.target.cx, E.target.cy, E.target.px
-		E.frame:SetScript("OnUpdate", nil)
+		if not E.fading then E.frame:SetScript("OnUpdate", nil) end
 	end
-	if E.apply(E.cur) then
-		placeMarks()
-		drawArrow()
-	end
+	E.apply(E.cur)
+	placeMarks()
+	drawArrow()
+	-- the chosen pin's ring pulses once as the camera arrives
+	if settled and UI.ring and UI.ring:IsShown() and UI.ring.pulse then UI.ring.pulse:Play() end
 end
 C.BookEase = { frame = E.frame, framing = function() return E.cur, E.target end } -- the window test steps it
 
--- the view of map that holds box (yards: x0, y0, x1, y1, or nil for the whole map), laid once:
--- eased to from the framing shown on the same map and size, else shown at once
+-- the view of map framing box (yards: x0, y0, x1, y1, or nil for the whole map): the box with a
+-- fifth of margin, never closer than the art's own pixels, never wider than the whole map; eased to
+-- from the framing shown on the same map and size, else shown at once (the art fading in)
 local function frame(map, box)
 	local m = C.Map(map)
-	local VW, VH = mini:GetWidth(), mini:GetHeight()
+	local VW, VH = UI.mini:GetWidth(), UI.mini:GetHeight()
 	if not m or VW < 10 or VH < 10 then return nil end
-	local f = framed
-	if f and f.map == map and f.VW == VW and f.VH == VH and ((not box and not f.box) or (box and f.box and box[1] == f.box[1]
-		and box[2] == f.box[2] and box[3] == f.box[3] and box[4] == f.box[4])) then
-		return shownOn
-	end
-	local layer = (not f or f.map ~= map) and art:Draw(map) or art.layer
+	local sameMap = E.cur and E.cur.map == map
+	local layer = sameMap and UI.art.layer or UI.art:Draw(map)
 	if not layer then return nil end
-	-- art drawn anew is laid at no scale yet
-	if not f or f.map ~= map then E.scale = nil end
-	local cx, cy, span
-	-- never enlarged past the art's own pixels: at least the span the view shows at one art pixel a pixel
+	if not sameMap then
+		E.scale = nil
+		UI.art:Shade()
+	end
 	local least = VW * m.w / layer.layerWidth
+	local whole = math.min(VW / m.w, VH / m.h)
+	local cx, cy, span
 	if box then
+		local bw, bh = box[3] - box[1], box[4] - box[2]
 		cx, cy = (box[1] + box[3]) / 2, (box[2] + box[4]) / 2
-		span = math.max(least, box[3] - box[1], (box[4] - box[2]) * VW / VH)
+		span = math.max(least, bw * (1 + 2 * MARGIN), bh * (1 + 2 * MARGIN) * VW / VH)
 	else
 		cx, cy, span = m.w / 2, m.h / 2, m.w
 	end
-	local whole = math.min(VW / m.w, VH / m.h)
 	E.target = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = math.max(whole, VW / span) }
-	framed = { map = map, box = box, VW = VW, VH = VH }
-	if E.cur and E.cur.map == map and E.cur.VW == VW and E.cur.VH == VH and E.cur.layer == layer then
-		-- a change of scale under a pixel at the view's edge is taken at once: only the centre eases
-		-- (a walk changes the box a little at every draw; each step of scale lays every mark again)
-		if math.abs(E.target.px / E.cur.px - 1) * math.max(VW, VH) < 1 then E.cur.px = E.target.px end
+	if E.cur and sameMap and E.cur.VW == VW and E.cur.VH == VH and E.cur.layer == layer then
 		E.frame:SetScript("OnUpdate", E.step)
 	else
 		E.cur = { map = map, m = m, layer = layer, VW = VW, VH = VH, cx = cx, cy = cy, px = E.target.px }
-		E.frame:SetScript("OnUpdate", nil)
+		if not sameMap then
+			E.fading = 0
+			UI.canvas:SetAlpha(0)
+			E.frame:SetScript("OnUpdate", E.step)
+		end
 	end
 	E.apply(E.cur)
-	return shownOn
+	return UI.shownOn
 end
 
--- the marks drawMap laid, at the framing shown
+-- the marks at the framing shown: each pin its icon over its own soft shadow (no plate behind it,
+-- the player, 2026-12-04); the chosen one larger with a gold ring
 placeMarks = function()
-	local f = shownOn
+	local f = UI.shownOn
 	if not f then return end
 	local m = f.m
-	local nd, np = 0, 0
+	local np, nd = 0, 0
+	local ringed
 	for _, k in ipairs(E.marks) do
 		local x, y = k.x / m.w * f.CW, k.y / m.h * f.CH
 		if k.colour then
 			nd = nd + 1
-			local t = texture(discs, nd, "BORDER")
-			t:SetTexture(DISC)
-			t:SetVertexColor(unpack(k.colour))
+			local d = texture(discs, nd, "BORDER")
+			d:SetTexture(DISC)
+			d:SetVertexColor(unpack(k.colour))
 			local r = math.max(k.r / m.w * f.CW, 2)
-			t:SetSize(2 * r, 2 * r)
-			t:ClearAllPoints()
-			t:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+			d:SetSize(2 * r, 2 * r)
+			d:ClearAllPoints()
+			d:SetPoint("CENTER", UI.canvas, "TOPLEFT", x, -y)
 		else
-			np = np + 1
-			local t = texture(pins, np, k.lit and "OVERLAY" or "ARTWORK")
-			if WC.HasAtlas(k.atlas) then t:SetAtlas(k.atlas) else t:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
-			local size = k.lit and PIN or DIM_PIN
-			t:SetSize(size, size)
-			t:SetAlpha(k.lit and 1 or C.MapArt.LOOK.dimAlpha)
-			t:ClearAllPoints()
-			t:SetPoint("CENTER", canvas, "TOPLEFT", x, -y)
+		np = np + 1
+		local size = k.lit and PIN * 1.3 or DIM_PIN
+		local sh = texture(shadows, np, "ARTWORK", 1)
+		local t = texture(pins, np, k.lit and "OVERLAY" or "ARTWORK", 2)
+		for _, tex in ipairs({ sh, t }) do
+			if k.atlas and WC.HasAtlas(k.atlas) then tex:SetAtlas(k.atlas)
+			elseif k.file then tex:SetTexture(k.file)
+			else tex:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
+			tex:SetSize(size, size)
+			tex:ClearAllPoints()
+		end
+		t:SetVertexColor(1, 1, 1)
+		t:SetAlpha(k.other and 0.5 or 1)
+		t:SetPoint("CENTER", UI.canvas, "TOPLEFT", x, -y)
+		sh:SetVertexColor(0, 0, 0)
+		sh:SetAlpha(0.6)
+		sh:SetPoint("CENTER", UI.canvas, "TOPLEFT", x + 1, -y - 1)
+		if k.lit and not ringed then ringed = { x = x, y = y, size = size } end
 		end
 	end
-	hideFrom(discs, nd)
 	hideFrom(pins, np)
+	hideFrom(shadows, np)
+	hideFrom(discs, nd)
+	if ringed then
+		-- Blizzard's gold ring (MiniMap-TrackingBorder: its circle sits off its file's centre, as
+		-- Blizzard's HelpPlate places it)
+		local s = ringed.size * 2.1
+		UI.ring:SetSize(s, s)
+		UI.ring:ClearAllPoints()
+		UI.ring:SetPoint("CENTER", UI.canvas, "TOPLEFT", ringed.x + s * 12 / 64, -ringed.y - s * 13 / 64)
+		UI.ring:Show()
+	else
+		UI.ring:Hide()
+	end
 end
 
--- the box of the player and the whole places of items on map (their spots and areas), whole
--- yards: for an entry, itself (the map goes to what the player looks at, the critique's fifth
--- round: the box of every row spanned 2,700 to 4,300 yd, a place 6 to 9 px across); for a
--- section's overview, all of its rows
-local function boxOf(map, items)
+-- the yards box round the player (when on map) and a place's spots, areas apart from its spots and
+-- roaming patches
+local function boxOf(map, placed)
 	local pmap, px, py = player()
 	local x0, y0, x1, y1
 	local function take(x, y, r)
 		x0, y0 = math.min(x0 or x - r, x - r), math.min(y0 or y - r, y - r)
 		x1, y1 = math.max(x1 or x + r, x + r), math.max(y1 or y + r, y + r)
 	end
-	if pmap == map and px then take(px, py, MARGIN) end
-	for _, r in ipairs(items) do
-		if r.e and r.map == map and r.placed then
-			for _, p in ipairs(r.placed.spots) do take(p.x, p.y, MARGIN) end
-			-- an area holding a spot adds nothing to where it stands (B.Apart)
-			for _, p in ipairs(B.Apart(r.placed)) do take(p.x, p.y, p.r) end
-			for _, p in ipairs(r.placed.patches or {}) do take(p.x, p.y, p.r) end
-		end
+	if pmap == map and px then take(px, py, 10) end
+	if placed then
+		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
+		for _, p in ipairs(B.Apart(placed)) do take(p.x, p.y, p.r) end
+		for _, p in ipairs(placed.patches or {}) do take(p.x, p.y, p.r) end
 	end
 	if not x0 then return nil end
-	return { math.floor(x0), math.floor(y0), math.ceil(x1), math.ceil(y1) }
+	return { x0, y0, x1, y1 }
 end
 
--- a heading's things on its map: { e, map, placed } (a zone's solved in the background, as rows)
-local function headingItems(h)
-	if h.rows then return h.rows end
-	local out = {}
-	-- a zone's things on it, a quick pick's answers on the player's map
-	local map = h.zone or (h.pick and h.map)
-	for _, e in ipairs(h.list or {}) do out[#out + 1] = { e = e, map = map, placed = map and placeOf(e, map) or nil } end
-	return out
-end
--- the map for the rows drawn and the chosen one: the player's zone round them, else the chosen's
--- zone; for a zone's row, its overview: the zone whole, its things dim; for a quick pick's, the
--- player's zone round its answers
-local function drawMap(found)
-	if not laid then return noMap() end
-	local pmap = player()
-	local heading = found and (found.zone or found.none or found.pick)
-	local items = heading and headingItems(found) or shownRows
-	local map = showZone or (found and found.map) or pmap
-	local box
-	if heading then box = found.pick and boxOf(map, items) or nil
-	elseif map == pmap and not showZone then box = boxOf(map, found and found.e and { found } or {}) end
-	local f = map and frame(map, box)
-	if not f then return noMap() end
-	mini:Show()
-	-- the marks in yards, placed at the framing shown (placeMarks, again each frame of an ease)
+-- the preview's map for a subject { map, placed, e?, set = { items }, whole = bool }: the subject's
+-- place framed with the player, the set's other things as pins (full colour), the subject lit
+local function atlasOfEntry(e) return (e.gather and NODES[e.gather]) or ATLAS[B.KindOf(e) or "creature"] end
+local function drawMap(sub)
+	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
+	local box = not sub.whole and boxOf(sub.map, sub.placed) or nil
+	if not frame(sub.map, box) then return noMap() end
+	UI.mini:Show()
 	E.marks = {}
-	local function at(x, y) return x, y end
-	local function disc(p, colour) E.marks[#E.marks + 1] = { x = p.x, y = p.y, r = p.r, colour = colour } end
-	local function pin(x, y, atlas, lit) E.marks[#E.marks + 1] = { x = x, y = y, atlas = atlas, lit = lit } end
-	local function atlasOf(r) return (r.e.gather and NODES[r.e.gather]) or ATLAS[B.KindOf(r.e) or "creature"] end
-	-- the list's things on this map, dim, the chosen one apart
-	for _, r in ipairs(items) do
-		if r.e and r.map == map and r.placed and not (found and r.e == found.e) then
-			for _, p in ipairs(r.placed.spots) do
-				local x, y = at(p.x, p.y)
-				pin(x, y, atlasOf(r), false)
-			end
-			if #r.placed.spots == 0 then
-				for _, p in ipairs(r.placed.areas) do disc(p, FAINT) end
-			end
+	for _, it in ipairs(sub.set or {}) do
+		if it.e and it.map == sub.map and it.placed and it.e ~= sub.e then
+			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(it.e) } end
 		end
 	end
-	local placed = found and found.e and map and (found.map == map) and (found.placed or placeOf(found.e, map))
-	if placed then
-		for _, p in ipairs(B.Apart(placed)) do disc(p, AREA) end
-		for _, p in ipairs(placed.patches or {}) do disc(p, ROAM) end
-		for _, p in ipairs(placed.spots) do
-			local x, y = at(p.x, p.y)
-			pin(x, y, atlasOf(found), true)
-		end
-		if placed.patches then
+	-- the chosen thing: its spots lit pins; where it may stand apart from them a translucent area,
+	-- where it roams its patches (never a pin at an area's middle, where nothing need stand), a
+	-- roaming one's icon on its first patch's top
+	local placed = sub.placed
+	if placed and sub.e then
+		for _, p in ipairs(B.Apart(placed)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, r = p.r, colour = AREA } end
+		for _, p in ipairs(placed.patches or {}) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, r = p.r, colour = ROAM } end
+		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), lit = true } end
+		if #placed.spots == 0 and placed.patches then
 			local p = placed.patches[1]
-			local x, y = at(p.x, p.y - p.r)
-			pin(x, y, atlasOf(found), true)
+			E.marks[#E.marks + 1] = { x = p.x, y = p.y - p.r, atlas = atlasOfEntry(sub.e), lit = true }
 		end
 	end
 	placeMarks()
-	mapNote:SetText(showZone and S.GREY .. zoneName(showZone) .. "|r" or found and found.e and not placed and found.map == map and S.GREY .. "Its spot is not known yet|r"
-		or heading and S.GREY .. zoneName(map) .. "|r" or "")
 	drawArrow()
 end
 
+-- the preview's lines: what the subject is, where it stands, what is still unknown ("?")
+local function factLines(it)
+	local out = {}
+	local e = it and it.e
+	local pmap, px, py = player()
+	if it and it.tile then
+		out[1] = ("|cffffd100%s|r"):format(it.pick.name)
+		if e then
+			out[#out + 1] = ("Nearest: %s, %s"):format(nameOf(e), it.right)
+		else
+			out[#out + 1] = it.right == "--" and "None seen yet" or it.right == "elsewhere" and "None seen here" or it.right
+		end
+		return out
+	end
+	if it and it.zone then
+		out[1] = ("|cffffd100%s|r"):format(it.name)
+		out[2] = ("%s seen there"):format(it.right)
+		if it.mark then out[3] = "? Some things there would tell more" end
+		return out
+	end
+	if not e then
+		if it and it.name then out[1] = ("|cffffd100%s|r"):format(it.name) end
+		if it and it.why then out[#out + 1] = it.why end
+		return out
+	end
+	out[1] = ("|cffffd100%s|r"):format(nameOf(e))
+	local about = says(e, B.KindOf(e) or "creature")
+	if about ~= "" then out[#out + 1] = about end
+	if it.why then out[#out + 1] = it.why end
+	if it.map and it.map == pmap then
+		UI.previewWhere = not it.pending and whereWords(it.placed, px, py, true, true) or nil
+		out[#out + 1] = it.pending and "Finding where it stands" or UI.previewWhere
+	elseif it.map then
+		out[#out + 1] = ("In %s"):format(zoneName(it.map))
+	else
+		out[#out + 1] = "Its place was never recorded"
+	end
+	if e.npc then
+		local reaction = REACTION[e.reaction or 0]
+		out[#out + 1] = join({ reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e) }, ", ")
+		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(plural(e.kills, "time", "times")) end
+	end
+	for _, td in ipairs(it.todoWords or {}) do out[#out + 1] = ("? %s"):format(td.words) end
+	if not it.todoWords then
+		for _, g in ipairs(gapsOf(e)) do out[#out + 1] = ("? %s"):format(g.words) end
+	end
+	return out
+end
+
+-- the preview for the cursor's item: the nearest thing with a place reading outward from the
+-- cursor (the design, section 6): the row's thing, else the page's thing, else the page's zone
+local function drawPreview()
+	local it = UI.items[UI.stops[UI.sel] or 0]
+	local top = nav:Top()
+	local sub
+	if it and it.e and it.map then
+		sub = { e = it.e, map = it.map, placed = it.placed or placeOf(it.e, it.map), set = UI.items }
+	elseif it and it.zone then
+		sub = { map = it.zone, whole = true }
+	elseif top.place.kind == "thing" then
+		local e = M.thingOf(top.place.key)
+		local at = e and (e.maps[player() or 0] and player() or lastMap(e))
+		if e and at then sub = { e = e, map = at, placed = placeOf(e, at) } end
+	end
+	if not sub and top.place.kind == "list" and top.place.set == "zone" and type(top.place.arg) == "number" then
+		sub = { map = top.place.arg, whole = true, set = UI.items }
+	end
+	if not sub then sub = { map = player(), set = UI.items } end
+	drawMap(sub)
+	local lines = factLines(it or (top.place.kind == "thing" and { e = M.thingOf(top.place.key), map = sub and sub.map, placed = sub and sub.placed }) or nil)
+	local y = -(UI.mini:IsShown() and UI.mini:GetHeight() + 8 or 4)
+	for i = 1, 8 do
+		local f = UI.facts[i]
+		local line = lines[i]
+		if line then
+			f:SetText(line)
+			f:ClearAllPoints()
+			f:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y)
+			f:SetWidth(UI.preview:GetWidth() - 8)
+			f:Show()
+			y = y - math.floor(f:GetStringHeight() + 4)
+		else
+			f:Hide()
+		end
+	end
+end
+
+-- Rows ----------------------------------------------------------------------------------------
+-- A row: its icon, its name, its words at the right, a chevron when it goes deeper; lit while the
+-- cursor is on it. Made when first needed (WC.ChildFrame: no frame is made with a parent once the
+-- window is built).
+local function makeRow(i)
+	local b = WC.ChildFrame("Button", UI.content, true)
+	b:SetHeight(ROW_H)
+	b.lit = b:CreateTexture(nil, "BACKGROUND")
+	b.lit:SetAllPoints()
+	b.lit:SetTexture([[Interface\QuestFrame\UI-QuestTitleHighlight]])
+	b.lit:SetBlendMode("ADD")
+	b.lit:SetAlpha(0.6)
+	b.lit:Hide()
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetSize(14, 14)
+	b.icon:SetPoint("LEFT", 10, 0)
+	b.chev = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	b.chev:SetPoint("RIGHT", -4, 0)
+	b.chev:SetText(">")
+	b.right = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	b.right:SetPoint("RIGHT", -16, 0)
+	b.right:SetJustifyH("RIGHT")
+	b.right:SetWordWrap(false)
+	b.name = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
+	b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
+	b.name:SetJustifyH("LEFT")
+	b.name:SetWordWrap(false)
+	b.dot = b:CreateTexture(nil, "OVERLAY")
+	b.dot:SetSize(9, 9)
+	b.dot:SetPoint("LEFT", b.icon, "TOPRIGHT", -3, -1)
+	if WC.HasAtlas(ART.mark) then b.dot:SetAtlas(ART.mark) end
+	S.Hover(b)
+	b:RegisterForClicks("LeftButtonUp")
+	b:SetScript("OnEnter", function(self)
+		if not WC.Mouse() or not self.stop then return end
+		UI.choose(self.stop)
+		if self.item and self.item.link then
+			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+			local l = self.item.link
+			if l.item then GameTooltip:SetItemByID(l.item) elseif l.spell then GameTooltip:SetSpellByID(l.spell)
+			elseif l.quest then GameTooltip:SetHyperlink(("quest:%d"):format(l.quest)) end
+			GameTooltip:Show()
+		end
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	b:SetScript("OnClick", function(self)
+		if not self.stop then return end
+		UI.choose(self.stop)
+		UI.cross()
+	end)
+	UI.rowPool[i] = b
+	return b
+end
+local function makeHead(i)
+	local f = WC.ChildFrame("Frame", UI.content, true)
+	f:SetHeight(HEAD_H)
+	f.text = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	f.text:SetPoint("BOTTOMLEFT", 8, 4)
+	f.text:SetTextColor(unpack(S.HEAD))
+	f.right = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	f.right:SetPoint("BOTTOMRIGHT", -6, 4)
+	f.line = f:CreateTexture(nil, "ARTWORK")
+	f.line:SetHeight(1)
+	f.line:SetPoint("BOTTOMLEFT", 6, 1)
+	f.line:SetPoint("BOTTOMRIGHT", -6, 1)
+	f.line:SetColorTexture(S.HEAD[1], S.HEAD[2], S.HEAD[3], 0.45)
+	UI.headPool[i] = f
+	return f
+end
+
+-- the trail's crumbs as the stack says, folded when they do not fit (Nav.Fold)
+local function drawTrail()
+	local names = {}
+	for i = 1, nav:Depth() do names[i] = M.name(nav:Entry(i).place) end
+	local room = UI.trail:GetWidth() - 40
+	local measure = UI.measure
+	local crumbs = C.Nav.Fold(names, function(texts)
+		local w = 0
+		for i, t in ipairs(texts) do
+			measure:SetFontObject(i == #texts and "GameFontNormal" or "GameFontHighlightSmall")
+			measure:SetText(t)
+			w = w + measure:GetStringWidth() + 18
+		end
+		return w <= room
+	end)
+	local x = UI.back:IsShown() and 24 or 6
+	for i = 1, math.max(#crumbs, #UI.crumbs) do
+		local b = UI.crumbs[i]
+		local c = crumbs[i]
+		if c then
+			if not b then
+				b = WC.ChildFrame("Button", UI.trail, true)
+				b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				b.text:SetPoint("LEFT")
+				b.sep = UI.trail:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+				b:SetScript("OnClick", function(self) if self.at then UI.popTo(self.at) end end)
+				S.Hover(b)
+				UI.crumbs[i] = b
+			end
+			local last = i == #crumbs
+			b.text:SetFontObject(last and "GameFontNormal" or "GameFontHighlightSmall")
+			b.text:SetText(last and c.text:upper() or c.text)
+			b.text:SetTextColor(unpack(last and S.HEAD or { 0.62, 0.6, 0.56 }))
+			b.at = (not last) and c.at or nil
+			b:SetSize(math.max(8, b.text:GetStringWidth()), TRAIL_H)
+			b:ClearAllPoints()
+			b:SetPoint("LEFT", UI.trail, "LEFT", x, 0)
+			b:Show()
+			x = x + b:GetWidth()
+			if not last then
+				b.sep:SetText(">")
+				b.sep:ClearAllPoints()
+				b.sep:SetPoint("LEFT", UI.trail, "LEFT", x + 5, 0)
+				b.sep:Show()
+				x = x + 18
+			else
+				b.sep:Hide()
+			end
+		elseif b then
+			b:Hide()
+			b.sep:Hide()
+		end
+	end
+	UI.count:SetText(UI.model and UI.model.count and nav:Top().place.kind == "list" and tostring(UI.model.count) or "")
+end
+
+-- the chips (a List's filter), the one on gold
+local function drawChips(model)
+	local chips = model.chips
+	UI.chipBar:SetShown(chips ~= nil)
+	if not chips then return end
+	local x = 6
+	for i = 1, math.max(#chips, #UI.chips) do
+		local b = UI.chips[i]
+		local c = chips[i]
+		if c then
+			if not b then
+				b = WC.ChildFrame("Button", UI.chipBar, true)
+				b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				b.text:SetPoint("CENTER")
+				b:SetScript("OnClick", function(self) UI.setFilter(self.key) end)
+				S.Hover(b)
+				UI.chips[i] = b
+			end
+			b.key = c.key
+			b.text:SetText(c.name)
+			local on = c.key == model.chip
+			b.text:SetTextColor(unpack(on and S.HEAD or { 0.7, 0.68, 0.62 }))
+			b:SetSize(b.text:GetStringWidth() + 12, CHIP_H)
+			b:ClearAllPoints()
+			b:SetPoint("LEFT", UI.chipBar, "LEFT", x, 0)
+			b:SetShown(x + b:GetWidth() < UI.chipBar:GetWidth())
+			x = x + b:GetWidth() + 2
+		elseif b then
+			b:Hide()
+		end
+	end
+end
+
+-- the cursor's row kept in view of the scroll
+local function inView(b)
+	if not b then return end
+	local top = -(b.y or 0)
+	local h = UI.scroll:GetHeight()
+	local at = UI.scroll:GetVerticalScroll()
+	if top < at then UI.scroll:SetVerticalScroll(top)
+	elseif top + ROW_H > at + h then UI.scroll:SetVerticalScroll(top + ROW_H - h) end
+end
+
+-- the rows column, Home's tiles, the bar while nothing has arrived
+local function layRows()
+	local items = UI.items
+	local y = 0
+	local nr, nh = 0, 0
+	UI.stops = {}
+	local W = UI.content:GetWidth()
+	local tileCol, tileLine = 0, 0
+	local perLine = math.max(1, math.floor((W - 8) / (TILE_W + 4)))
+	local line = 0
+	for i, it in ipairs(items) do
+		if it.heading or it.note then
+			nh = nh + 1
+			local h = UI.headPool[nh] or makeHead(nh)
+			h.text:SetText(it.note and it.note or it.heading:upper())
+			h.text:SetFontObject(it.note and "GameFontDisableSmall" or "GameFontNormalSmall")
+			if not it.note then h.text:SetTextColor(unpack(S.HEAD)) end
+			h.right:SetText(it.right or "")
+			h.line:SetShown(not it.note)
+			if tileCol > 0 then y = y - TILE_H - 4 tileCol = 0 end
+			h:ClearAllPoints()
+			h:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
+			h:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
+			h:Show()
+			y = y - HEAD_H
+		else
+			nr = nr + 1
+			local b = UI.rowPool[nr] or makeRow(nr)
+			b.item = it
+			UI.stops[#UI.stops + 1] = i
+			b.stop = #UI.stops
+			b:ClearAllPoints()
+			if it.tile then
+				if tileCol == 0 then line = line + 1 tileLine = line end
+				b:SetSize(TILE_W, TILE_H)
+				b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 6 + tileCol * (TILE_W + 4), y)
+				b.y = y
+				b.icon:Hide()
+				b.chev:Hide()
+				b.name:ClearAllPoints()
+				b.name:SetPoint("TOP", 0, -6)
+				b.name:SetWidth(TILE_W - 6)
+				b.name:SetJustifyH("CENTER")
+				b.right:ClearAllPoints()
+				b.right:SetPoint("BOTTOM", 0, 6)
+				b.right:SetWidth(TILE_W - 6)
+				b.right:SetJustifyH("CENTER")
+				b.line, b.col = tileLine, tileCol + 1
+				tileCol = tileCol + 1
+				if tileCol >= perLine then y = y - TILE_H - 4 tileCol = 0 end
+			else
+				if tileCol > 0 then y = y - TILE_H - 4 tileCol = 0 end
+				line = line + 1
+				b:SetHeight(ROW_H)
+				b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
+				b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
+				b.y = y
+				b.icon:Show()
+				b.name:ClearAllPoints()
+				b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
+				b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
+				b.name:SetJustifyH("LEFT")
+				b.right:ClearAllPoints()
+				b.right:SetPoint("RIGHT", -16, 0)
+				b.right:SetJustifyH("RIGHT")
+				b.chev:SetShown(it.go ~= nil)
+				b.line, b.col = line, 1
+				y = y - ROW_H
+			end
+			if it.atlas and WC.HasAtlas(it.atlas) then b.icon:SetAtlas(it.atlas) elseif it.icon then b.icon:SetTexture(it.icon) else b.icon:SetTexture(nil) end
+			local colour = it.dim and { 0.55, 0.53, 0.5 } or S.NAME
+			b.name:SetText(it.name or "")
+			b.name:SetTextColor(unpack(colour))
+			b.right:SetText(it.right or "")
+			b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
+			b.lit:SetShown(b.stop == UI.sel)
+			b:Show()
+		end
+	end
+	if tileCol > 0 then y = y - TILE_H - 4 end
+	for i = nr + 1, #UI.rowPool do
+		UI.rowPool[i]:Hide()
+		UI.rowPool[i].stop, UI.rowPool[i].item = nil, nil
+	end
+	for i = nh + 1, #UI.headPool do UI.headPool[i]:Hide() end
+	UI.content:SetHeight(math.max(1, -y))
+	if UI.added then
+		UI.added = nil
+		WC.RereadCursor(UI.content)
+	end
+end
+
+-- the row button of stop i
+local function rowOf(i)
+	for _, b in ipairs(UI.rowPool) do
+		if b:IsShown() and b.stop == i then return b end
+	end
+end
+
+-- Drawing ---------------------------------------------------------------------------------------
+-- The page from the top entry: its model, the trail, the chips, the rows (or the bar while nothing
+-- has arrived), the cursor where the entry says (on its thing by identity, else its row), and the
+-- preview.
+C.BookDraws = 0
+local function draw()
+	if not (page and page:IsVisible()) then return end
+	C.BookDraws = C.BookDraws + 1
+	resolve()
+	local ent = nav:Top()
+	local model = M.of(ent)
+	UI.model = model
+	UI.items = model.items
+	-- what the page shows is still arriving (its bar, or a list's last line saying so): drawn again
+	-- at each tick until it has
+	UI.arriving = model.waiting or false
+	for _, it in ipairs(model.items) do if it.note and it.key == "note" and it.note:find("^Still") then UI.arriving = true end end
+	if nav:Top().place.kind == "home" and not C.Ready() then UI.arriving = true end
+	listDirty = false
+	-- rowSaid: what each entry's rows say now in the place shown (the record handler compares what
+	-- a record makes them say with this)
+	-- Home looks like no inner page (the design, section 3): its top line is the search, no trail;
+	-- every place inside has the trail's band
+	local home = nav:Depth() == 1
+	UI.back:SetShown(not home)
+	UI.trail:SetShown(not home)
+	drawTrail()
+	drawChips(model)
+	-- the body under the trail and the chips
+	UI.body:ClearAllPoints()
+	UI.body:SetPoint("TOPLEFT", 0, -((home and 0 or TRAIL_H) + (model.chips and CHIP_H or 0) + 2))
+	UI.body:SetPoint("BOTTOMRIGHT")
+	L.W.log(C.BookFinding())
+	if model.waiting then
+		local words, d, t, said = L.W.state()
+		UI.bar:Set(d, t, ("%s  %s"):format(words, said))
+		UI.bar:Show()
+	else
+		UI.bar:Hide()
+	end
+	-- Home's bar under the search while the journal is read
+	if ent.place.kind == "home" and not C.Ready() then
+		local _, d, t, said = L.W.state()
+		UI.homeBar:Set(d, t, ("Reading your journal  %s"):format(said))
+		UI.homeBar:Show()
+	else
+		UI.homeBar:Hide()
+	end
+	layRows()
+	-- the cursor: on the entry's thing by identity, else its row (clamped), else the first stop
+	local want
+	if ent.cursor then
+		for i, idx in ipairs(UI.stops) do
+			if model.items[idx].key == ent.cursor then want = i break end
+		end
+	end
+	if not want then want = math.max(1, math.min(ent.row or 1, #UI.stops)) end
+	UI.sel = #UI.stops > 0 and want or 0
+	ent.taken = nil
+	for _, b in ipairs(UI.rowPool) do if b:IsShown() then b.lit:SetShown(b.stop == UI.sel) end end
+	local it = UI.items[UI.stops[UI.sel] or 0]
+	ent.cursor, ent.row = it and it.key or nil, UI.sel
+	if UI.restoreScroll then
+		UI.scroll:SetVerticalScroll(math.min(UI.restoreScroll, math.max(0, UI.content:GetHeight() - UI.scroll:GetHeight())))
+		UI.restoreScroll = nil
+	end
+	inView(rowOf(UI.sel))
+	drawPreview()
+	changed = {}
+	UI.drawnMap, UI.drawnX, UI.drawnY = player()
+	UI.drawnW, UI.drawnH = page:GetWidth(), page:GetHeight()
+	-- (each entry's rows' words as rowSaying says them, from the rows just made: To do's a section
+	-- each, in B.TODO's order; a thing's page's are its own)
+	wipe(rowSaid)
+	local secs = {}
+	for _, it in ipairs(model.items) do
+		local k = it.e and keyOf(it.e)
+		if k and it.todo then
+			secs[k] = secs[k] or {}
+			secs[k][it.todo] = sig(it)
+		elseif k and rowSaid[k] == nil then
+			rowSaid[k] = sig(it)
+		end
+	end
+	for k, by in pairs(secs) do
+		local words = {}
+		for _, t in ipairs(B.TODO) do if by[t.key] then words[#words + 1] = t.key .. "|" .. by[t.key] end end
+		rowSaid[k] = table.concat(words, ";")
+	end
+end
+draw = WC.Perf.Wrap("Compendium", draw)
+C.BookRedraw = function() draw() end -- the window test draws after sizing the trail
+
+-- whether a row's words (or the preview's) would read differently with the player at x, y: the
+-- page is drawn again for a move only then (a step that changes no distance shown draws nothing)
+function UI.wordsMoved(map, x, y)
+	if map ~= UI.drawnMap then return true end
+	for _, it in ipairs(UI.items) do
+		if it.placed and it.map == map and not it.pending then
+			if it.tile then
+				local d = B.Distance(it.placed, x, y)
+				if d and yards(d) ~= it.right then return true end
+			elseif it.e and whereWords(it.placed, x, y) ~= it.right and it.right ~= "" then
+				return true
+			end
+		end
+	end
+	local cur = UI.items[UI.stops[UI.sel] or 0]
+	if cur and cur.e and cur.map == map and cur.placed and UI.previewWhere and whereWords(cur.placed, x, y, true, true) ~= UI.previewWhere then return true end
+	return false
+end
+
+-- the cursor onto stop i (its row lit, the preview following)
+function UI.choose(i)
+	if i < 1 or i > #UI.stops then return end
+	local was = rowOf(UI.sel)
+	if was then was.lit:Hide() end
+	UI.sel = i
+	local b = rowOf(i)
+	if b then b.lit:Show() end
+	local it = UI.items[UI.stops[i]]
+	local ent = nav:Top()
+	ent.cursor, ent.row = it and it.key or nil, i
+	inView(b)
+	drawPreview()
+end
+
+
+-- Moving through places -------------------------------------------------------------------------
+-- the top entry's memory kept (its scroll), then a push: the place cross names
+function UI.push(place)
+	nav:Top().scroll = UI.scroll:GetVerticalScroll()
+	local depth = nav:Depth()
+	nav:Push(place)
+	FX.done(true)
+	UI.restoreScroll = nav:Depth() <= depth and nav:Top().scroll or 0
+	if nav:Depth() <= depth then nav:Top().reorder = true end
+	draw()
+end
+function UI.pop()
+	if nav:Depth() <= 1 then return end
+	FX.done(true)
+	local ent = nav:Pop()
+	ent.reorder = true
+	UI.restoreScroll = ent.scroll
+	draw()
+end
+function UI.popTo(i)
+	if i >= nav:Depth() then return end
+	FX.done(true)
+	local ent = nav:PopTo(i)
+	ent.reorder = true
+	UI.restoreScroll = ent.scroll
+	draw()
+end
+-- a List's filter (its chips): the rows change at once, no slide; the order taken anew
+function UI.setFilter(key)
+	local ent = nav:Top()
+	if ent.filter == key or (not ent.filter and key == "all") then return end
+	ent.filter, ent.order, ent.cursor, ent.row = key, nil, nil, 1
+	UI.scroll:SetVerticalScroll(0)
+	draw()
+end
+-- cross: in (the row's place), or its one action
+function UI.cross()
+	local it = UI.items[UI.stops[UI.sel] or 0]
+	if not it then return end
+	if it.act then return it.act(rowOf(UI.sel)) end
+	if it.go then UI.push(it.go) end
+end
+
+-- the d-pad: up and down along the stops (Home's tiles by line), left and right sideways: a tile on
+-- the same line, else the List's filter
+function UI.move(dx, dy)
+	if #UI.stops == 0 then
+		if dx ~= 0 and UI.model and UI.model.chips then UI.turnChip(dx) end
+		return
+	end
+	local cur = rowOf(UI.sel)
+	if not cur then return UI.choose(1) end
+	if dy ~= 0 then
+		local line, col = cur.line + dy, cur.col
+		local best, bd
+		for _, b in ipairs(UI.rowPool) do
+			if b:IsShown() and b.stop and b.line == line then
+				local d = math.abs(b.col - col)
+				if not bd or d < bd then best, bd = b, d end
+			end
+		end
+		if best then return UI.choose(best.stop) end
+		return
+	end
+	for _, b in ipairs(UI.rowPool) do
+		if b:IsShown() and b.stop and b.line == cur.line and b.col == cur.col + dx then return UI.choose(b.stop) end
+	end
+	if UI.model and UI.model.chips then UI.turnChip(dx) end
+end
+function UI.turnChip(dx)
+	local chips = UI.model.chips
+	local at = 1
+	for i, c in ipairs(chips) do if c.key == UI.model.chip then at = i end end
+	UI.setFilter(chips[(at - 1 + dx) % #chips + 1].key)
+end
+
+-- Guide me: the one aim (WC.Aim) at the thing under the cursor (a tile's: the nearest answer), else
+-- the page's thing
+local function subjectRow()
+	local it = UI.items[UI.stops[UI.sel] or 0]
+	if it and it.e and it.map then return { e = it.e, map = it.map, placed = it.placed, name = nameOf(it.e) } end
+	local top = nav:Top().place
+	if top.kind == "thing" then
+		local e = M.thingOf(top.key)
+		local at = e and (e.maps[player() or 0] and player() or lastMap(e))
+		if e and at then return { e = e, map = at, name = nameOf(e) } end
+	end
+end
 -- Where square aims for row r: the nearest of its places, as its words say (B.Place): its spots,
 -- nearest first, with the spots to let go at; else (an area apart from its spots nearer, or none
 -- but areas, or where it roams) the nearest point of the nearest one's edge from the player, a
@@ -1704,474 +2431,6 @@ local function aimAt(r)
 	WC.Aim.Set("compendium", keyOf(r.e), pts, (r.name:gsub("^%s+", "")))
 	aimed = { key = keyOf(r.e), e = r.e, map = r.map, area = area, spots = spots }
 end
-
--- The details: a ledger whose rows are the cursor's stops
-local stops = {}   -- the buttons over the ledger's rows, reused
-local nStops = 0
-local detailStart = 1
-local detailRows -- the rows drawn: index -> { stop, row }
-local detailLast, detailTotal = 0, 0
-local found      -- the chosen row as drawn (the lit one: the cursor's, else the first)
-local cursorRow  -- the detail row under the controller's cursor
-
-local function tooltip(stop)
-	local r = stop.row
-	if not (r and r.link) then return GameTooltip:Hide() end
-	GameTooltip:SetOwner(stop, "ANCHOR_RIGHT")
-	local l = r.link
-	if l.item then GameTooltip:SetItemByID(l.item)
-	elseif l.spell then GameTooltip:SetSpellByID(l.spell)
-	elseif l.quest then GameTooltip:SetHyperlink(("quest:%d"):format(l.quest)) end
-	GameTooltip:Show()
-end
-
--- the stop holding row index i, after a draw
-local function stopOf(i)
-	local d = detailRows and detailRows[i]
-	return d and d.stop
-end
-
--- the cursor in the details or out: circle is back to the entry while it is in, else back out of a
--- level (Style.Levels: a zone entered), else the window's own
-local back, popLevel
-local function setInDetails(on)
-	inDetails = on
-	if page and page.pad then page.pad.circle = on and back or lev:Circle(popLevel) end
-	if not on then cursorRow = nil end
-end
-back = function()
-	if not chosenRow then return end
-	setInDetails(false)
-	WC.AimCursor(window(), chosenRow)
-end
-
-local redrawDetails
-local moving -- the page moving the cursor itself: no scroll is asked of that
--- the cursor on row index i of the details: the ledger moved a row when i is at its edge
-local function onStop(stop)
-	local i = stop.index
-	stop.lit:Show()
-	if not WC.Mouse() then
-		setInDetails(true)
-		cursorRow = stop.row
-		-- at the edge, the ledger moves a row at a time until row i is off it (a section's plate
-		-- coming into view takes a row's room, so one row's move may not bring the next row in)
-		local was = detailStart
-		if not moving then
-			while i >= detailLast and detailLast < detailTotal and detailStart < detailTotal do
-				detailStart = detailStart + 1
-				redrawDetails()
-			end
-			while i <= detailStart and detailStart > 1 and was == detailStart do
-				detailStart = detailStart - 1
-				redrawDetails()
-			end
-		end
-		if detailStart ~= was then
-			local s = stopOf(i) or stopOf(i > detailStart and detailLast or detailStart)
-			if s and s ~= stop then
-				stop.lit:Hide()
-				moving = true
-				WC.AimCursor(window(), s)
-				moving = false
-			end
-			return
-		end
-	end
-	tooltip(stop)
-end
-
-local function makeStop(n)
-	local b = WC.ChildFrame("Button", detail, true)
-	b.lit = b:CreateTexture(nil, "BACKGROUND")
-	b.lit:SetAllPoints()
-	b.lit:SetTexture(ART.lit)
-	b.lit:SetBlendMode("ADD")
-	b.lit:SetAlpha(0.5)
-	b.lit:Hide()
-	b:RegisterForClicks("LeftButtonUp")
-	b:SetScript("OnEnter", onStop)
-	b:SetScript("OnLeave", function(s)
-		s.lit:Hide()
-		GameTooltip:Hide()
-	end)
-	-- cross (or a click) on a row: its job, where it has one
-	b:SetScript("OnClick", function(s)
-		local j = s.row and s.row.job
-		if not j then return end
-		if j.zone then
-			showZone = j.zone ~= (found and found.map) and j.zone or nil
-			drawMap(found)
-		elseif j.aim then
-			aimAt(found)
-		end
-	end)
-	WC.MarkFocusable(b)
-	stops[n] = b
-	return b
-end
-
--- what a ware costs: coin, then each currency and item it takes (live, a table of ID -> count;
--- read back, Harvest's "id*n+id*n" text)
-local function costsOf(v)
-	local out = {}
-	if type(v) == "table" then
-		for id, n in pairs(v) do out[#out + 1] = { id, n } end
-	elseif type(v) == "string" then
-		for id, n in v:gmatch("(%d+)%*(%d+)") do out[#out + 1] = { tonumber(id), tonumber(n) } end
-	end
-	table.sort(out, function(a, b) return a[1] < b[1] end)
-	return out
-end
-local function price(w)
-	local parts = {}
-	if (w.price or 0) > 0 then parts[1] = money(w.price) end
-	for _, c in ipairs(costsOf(w.currencies)) do
-		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.CurrencyIcon(c[1]) or NO_ICON)
-	end
-	for _, c in ipairs(costsOf(w.items)) do
-		parts[#parts + 1] = ("%d |T%s:0|t"):format(c[2], R.ItemIcon(c[1]) or NO_ICON)
-	end
-	return table.concat(parts, " ")
-end
-
--- the entry's details as a ledger's doc
-local function docOf(r)
-	local e = r.e
-	local sections = {}
-	local function section(label, right, out)
-		if #out > 0 then sections[#sections + 1] = { label = label, right = right or "", rows = out } end
-	end
-	local wide = detail:GetWidth() >= NARROW
-	local function priced(l) return join({ REACTION[l.reaction or 0] and ("%s prices"):format(REACTION[l.reaction]) or nil, wide and day(l.time) or nil }) end
-	if e.vendor then
-		local out = {}
-		for _, w in ipairs(e.vendor.rows) do
-			-- stock is what was left at the read: said with its day
-			local count = join({ w.stack and w.stack > 1 and ("x%d"):format(w.stack) or nil,
-				(w.stock and w.stock >= 0) and ("%d left %s"):format(w.stock, day(e.vendor.time)) or nil }, ", ")
-			out[#out + 1] = { texture = R.ItemIcon(w.item) or NO_ICON, quality = R.ItemQuality(w.item),
-				name = itemName(w.item) or "An item the game has not sent yet", count = count, worth = price(w), link = { item = w.item } }
-		end
-		if #out == 0 then
-			out[1] = { name = S.GREY .. (e.vendor.whole and "Sells nothing|r" or "Its wares went unread|r"), count = "", worth = "" }
-		elseif not e.vendor.whole then
-			table.insert(out, 1, { name = S.GREY .. "Some wares went unread|r", count = "", worth = "" })
-		end
-		section("Sells", priced(e.vendor), out)
-	end
-	if e.trainer then
-		local out = {}
-		for _, w in ipairs(e.trainer.rows) do
-			-- what a lesson needs: the skill rank (a profession's), else the level
-			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
-			-- a pet trainer's cost is training points, every other's copper (Trainers.lua)
-			local cost = (w.cost or 0) > 0 and (e.trainer.type == TRAINER.pet and plural(w.cost, "training point", "training points") or money(w.cost)) or ""
-			if w.item then
-				-- a lesson that is an item (schema 17: the service's tooltip an item's)
-				out[#out + 1] = { texture = R.ItemIcon(w.item) or NO_ICON, quality = R.ItemQuality(w.item),
-					name = itemName(w.item) or "An item the game has not sent yet", count = need, worth = cost, link = { item = w.item } }
-			else
-				out[#out + 1] = { texture = R.SpellIcon(w.spell) or NO_ICON, name = R.SpellName(w.spell) or "A spell the game has not sent yet",
-					count = need, worth = cost, link = { spell = w.spell } }
-			end
-		end
-		if #out == 0 then out[1] = { name = S.GREY .. "Teaches nothing|r", count = "", worth = "" } end
-		if not e.trainer.whole then
-			-- what the read says: a filter off, lessons the game hid, or (a read before schema 5,
-			-- whose filter word counted the used filter too) not known; a list read with a filter on
-			-- is what its reader could learn then: whose it was, on a row of its own (the plate's right
-			-- holds only its prices: there it was cut)
-			local why = (e.trainer.filtered and "A filter hid some lessons") or (e.trainer.hid and "Some lessons were hidden")
-				or "Whether a filter hid some is not known"
-			local whose = (e.trainer.by == me() and "Read by you") or (e.trainer.by and e.trainer.by ~= "?" and "Read by an alt") or nil
-			if whose then table.insert(out, 1, { name = S.GREY .. whose .. "|r", count = "", worth = "" }) end
-			table.insert(out, 1, { name = S.GREY .. why .. "|r", count = "", worth = "" })
-		end
-		section("Teaches", priced(e.trainer), out)
-	end
-	do
-		local out, mine = {}, me()
-		local qs, state = questsOf(e), {}
-		for _, q in ipairs(qs) do state[q] = questState(e, q) end
-		local function turned(q) local by = e.handins[q] return by and by[mine] or 0 end
-		table.sort(qs, function(a, b)
-			local sa, sb = QUEST_ORDER[state[a]], QUEST_ORDER[state[b]]
-			if sa ~= sb then return sa < sb end
-			if state[a] == "done" and turned(a) ~= turned(b) then return turned(a) > turned(b) end
-			return a < b
-		end)
-		local n = { ready = 0, offered = 0, done = 0 }
-		for _, q in ipairs(qs) do
-			local s = state[q]
-			if n[s] then n[s] = n[s] + 1 end
-			local by = e.handins[q]
-			-- the game's icons only where they mean what the game means: "!" to take, "?" to hand in, a
-			-- grey "?" in the log; none for the rest. Turned in is said once, with its day
-			local done = s == "done" and by and by[mine]
-			out[#out + 1] = { texture = ICONS[s], name = questTitle(q) or "A quest the game has not sent yet",
-				count = done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s],
-				worth = not done and by and by[mine] and ("handed in %s"):format(day(by[mine])) or "", link = { quest = q } }
-		end
-		-- the counts beside the heading where the pane is wide enough for them (the rows say it too)
-		section("Quests", wide and join({ n.ready > 0 and ("%d to hand in"):format(n.ready) or nil,
-			n.offered > 0 and ("%d to take"):format(n.offered) or nil, n.done > 0 and ("%d turned in"):format(n.done) or nil }, ", ") or nil, out)
-	end
-	local out = {}
-	for _, what in ipairs(B.Services(e)) do
-		-- a window opened: since when; else what its gossip options offer
-		if SERVICE[what] then out[#out + 1] = { name = SERVICE[what], count = e.windows[what] and "used since" or "offered", worth = day(e.windows[what]) } end
-	end
-	section("Services", nil, out)
-	if e.npc then
-		local D = WC.LootData
-		local mob = D and D.Mob and D.Mob(e.npc)
-		local s = mob and mob.sections and mob.sections[1]
-		if s then
-			out = {}
-			if s.coin and s.coin > 0 then out[1] = { texture = COIN_ICON, name = "Coin", count = "", worth = money(s.coin) } end
-			for _, d in ipairs(s.drops or {}) do
-				out[#out + 1] = { texture = R.ItemIcon(d.id) or NO_ICON, quality = R.ItemQuality(d.id),
-					name = itemName(d.id) or "An item the game has not sent yet",
-					count = ("%s, %d of %d"):format(pct(d.n / math.max(1, s.times)), d.n, s.times), worth = "", link = { item = d.id } }
-			end
-			section("Drops", s.times == 1 and "from 1 kill" or ("from %d kills"):format(s.times), out)
-		end
-	elseif next(e.gave) then
-		out = {}
-		local gave = {}
-		for item in pairs(e.gave) do gave[#gave + 1] = item end
-		table.sort(gave, function(a, b) return e.gave[a] > e.gave[b] or (e.gave[a] == e.gave[b] and a < b) end)
-		for _, item in ipairs(gave) do
-			out[#out + 1] = { texture = R.ItemIcon(item) or NO_ICON, quality = R.ItemQuality(item),
-				name = itemName(item) or "An item the game has not sent yet", count = ("%d in all"):format(e.gave[item]), worth = "",
-				link = { item = item } }
-		end
-		section("Gave", e.opened == 1 and "opened once" or ("opened %d times"):format(e.opened), out)
-	end
-	-- the zones it was seen in, only where there is more than one: each row's cross shows that
-	-- zone on the map (one zone is the head's own, a row cross would do nothing on: the critique's
-	-- fifth round, 996 of 1,058 pages); the day it was last seen is the head's
-	out = {}
-	for m, t in pairs(e.maps) do
-		if not isWide(m) then out[#out + 1] = { name = zoneName(m), count = "", worth = day(t), t = t, job = { zone = m } } end
-	end
-	table.sort(out, function(a, b) return a.t > b.t end)
-	if #out > 1 then section("Seen in", nil, out) end
-	-- where it stands: never solved here (a place not known yet is queued; the page says so and
-	-- is drawn again when it comes)
-	local placed, finding = r.placed, r.pending
-	if r.map and not placed then placed, finding = placeOf(e, r.map) end
-	-- what the journal holds of a creature besides (the critique's sixth round: 782 of 869 creature
-	-- pages were a head over empty stone): its levels, kills, when first and last seen, how many
-	-- places it is known at here, whether it could be fought
-	if e.npc then
-		out = {}
-		if levels(e) then out[#out + 1] = { name = "Levels read", count = "", worth = levels(e):gsub("^level ", "") } end
-		if e.kills > 0 then out[#out + 1] = { name = "Killed", count = "", worth = plural(e.kills, "time", "times") } end
-		-- its corpses' loot windows, and how many held nothing (an empty window tied to its corpse)
-		if e.corpses > 0 then
-			out[#out + 1] = { name = "Corpses opened", count = "", worth = join({ tostring(e.corpses), e.empty > 0 and ("%d empty"):format(e.empty) or nil }, ", ") }
-		end
-		if placed then
-			local spots, areas = #placed.spots, #B.Apart(placed)
-			if placed.patches then out[#out + 1] = { name = "Roams", count = "", worth = plural(#placed.patches, "patch seen", "patches seen") }
-			elseif spots + areas > 0 then
-				out[#out + 1] = { name = "Known at", count = "", worth = join({ spots > 0 and plural(spots, "spot", "spots") or nil,
-					areas > 0 and plural(areas, "area", "areas") or nil }, ", ") }
-			end
-		end
-		if e.attack then out[#out + 1] = { name = "Could be fought", count = "", worth = "" } end
-		if e.first then out[#out + 1] = { name = "First seen", count = "", worth = day(e.first) } end
-		if e.last and day(e.last) ~= day(e.first) then out[#out + 1] = { name = "Last seen", count = "", worth = day(e.last) } end
-		section("Seen", nil, out)
-	end
-	-- what a visit would still tell (Nearby's: what the row's dot means), or, opened from To do,
-	-- everything to do about it (B.Todo: its quests, its gaps, a first kill, its spot), each aiming at it
-	out = {}
-	local lk = listKey()
-	local aims = aimOf(r) and { aim = true } or nil
-	if lk == "todo" then
-		for _, t in ipairs(todosOf(e, r.map and r.map == player() and placed or nil)) do
-			out[#out + 1] = { name = t.words, count = "", worth = "", job = aims }
-		end
-		section("To do", nil, out)
-	else
-		for _, g in ipairs(gapsOf(e)) do out[#out + 1] = { name = g.words, count = "", worth = "", job = aims } end
-		section("Still to learn", nil, out)
-	end
-
-	-- the page leads with why it was opened: To do's items, else the list's own section (for
-	-- Nearby's every kind, the thing's own kind's), then what a visit would still tell, then the rest
-	local FIRST = { vendor = "Sells", trainer = "Teaches", giver = "Quests", service = "Services" }
-	local lead = lk == "todo" and "To do" or FIRST[(lk == "all" or lk == "find") and B.KindOf(e) or lk]
-	for _, label in ipairs({ "Still to learn", lead }) do
-		for i, s in ipairs(sections) do
-			if s.label == label and i > 1 then
-				table.remove(sections, i)
-				table.insert(sections, 1, s)
-				break
-			end
-		end
-	end
-	local W0 = detail:GetWidth()
-	local pmap, px, py = player()
-	local where
-	if not r.map then where = "Its place was never recorded"
-	elseif r.map ~= pmap then where = ("Last seen in %s, %s"):format(zoneName(r.map), day(e.maps[r.map]))
-	elseif finding then where = "Finding where it stands"
-	else where = whereWords(placed, px, py, true, W0 >= NARROW) end
-	-- the head's words of where it stands, as the tick compares them (wordsMoved)
-	headWhere, headMapped = (r.map == pmap and not finding) and where or nil, W0 >= NARROW
-	local about
-	if e.npc then
-		-- the game's own title first: what it is
-		local reaction = REACTION[e.reaction or 0]
-		about = join({ titleOf(e), e.vendor and e.vendor.repair and "repairs" or nil, levels(e), CLASS[e.class or ""], reaction,
-			e.attack and reaction ~= "hostile" and reaction ~= "hated" and "can be fought" or nil }, ", ")
-	else
-		about = says(e, "object")
-	end
-	-- the day it was last seen here (another zone's is in where it stands)
-	if r.map and r.map == pmap and e.maps[r.map] then about = join({ about, ("seen %s"):format(day(e.maps[r.map])) }, ", ") end
-	-- a service row's page is the NPC's: its name the title, the service in the grey line
-	local title = r.name:gsub("^%s+", "")
-	if r.what and e.npc then
-		title = nameOf(e)
-		about = join({ SERVICE[r.what], about }, ", ")
-	end
-	-- the pane's shape: a narrow one has no map in its head and its rows on two lines; a low one's
-	-- head is the name over where it stands, its section plates no taller than a row's, so two rows
-	-- always fit under it (the cursor needs a next row to move to)
-	local W, H = detail:GetWidth(), detail:GetHeight()
-	local low, narrow = H < LOW, W < NARROW
-	-- a thing with no place on record has no map (the critique's sixth round: it showed the
-	-- player's surroundings, implying it was near): its words take the width
-	local aside = (narrow or not r.map) and 0 or math.min(MAP_W, math.floor(W * ASIDE))
-	if aside == 0 then lay(nil) end
-	-- the grey line holds what fits its width (Style.Ledger's: left of the map, else the pane's), the
-	-- title first, never cut
-	about = fitted(nil, about, aside > 0 and W - aside - 10 or W - 4)
-	local sub, big = about ~= "" and about or nil, where
-	if low then sub, big = where, nil end
-	return { title = title, sub = sub, big = big, bigLine = true, twoLine = narrow, gap = low and 0 or nil,
-		head = low and HEAD_LOW or aside > 0 and HEAD_H or HEAD_TALL, aside = aside,
-		place = aside > 0 and function(x, top, w, h) lay({ x = x, top = top, w = w, h = h }) end or nil,
-		sections = sections, start = detailStart,
-		onRow = function(i, y, h, row)
-			nStops = nStops + 1
-			local b = stops[nStops] or makeStop(nStops)
-			b.index, b.row = i, row
-			b:ClearAllPoints()
-			b:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, y)
-			b:SetSize(W, h)
-			b:Show()
-			detailRows[i] = { stop = b, row = row }
-		end }
-end
-
-redrawDetails = function()
-	ledger:Clear()
-	empty:Hide()
-	nStops = 0
-	detailRows = {}
-	local made = #stops
-	if found and found.e then
-		local doc = docOf(found)
-		detailLast, detailTotal = ledger:Draw(doc)
-		if doc.aside > 0 then drawMap(found) end
-	end
-	for i = nStops + 1, #stops do
-		stops[i]:Hide()
-		stops[i].row = nil
-	end
-	if #stops > made then WC.RereadCursor(detail) end
-end
-
-local waiting -- the list is finding where its things stand (no order yet)
--- the wait said: its words in the list's head, how far on its bar (L.W.bar, Style.Progress, at the
--- list's top while it waits), each frame while waiting
-function L.W.paint()
-	if not waiting then return L.W.bar:Hide() end
-	local words, d, t, said = L.W.state()
-	list.header:SetText(S.GREY .. words .. "|r")
-	L.W.bar:Set(d, t, said)
-	L.W.bar:Show()
-end
-drawChosen = function(r)
-	if not (found and r and found.key == r.key) then showZone = nil end
-	found = r
-	detailStart = 1
-	if detail:GetWidth() < 10 or detail:GetHeight() < 10 then return end
-	if r and r.e then return redrawDetails() end
-	ledger:Clear()
-	for i = 1, #stops do stops[i]:Hide() end
-	empty:SetWidth(detail:GetWidth() - 4)
-	if r and (r.zone or r.none) then
-		-- a zone's page (the Zones door's rows): its map, every thing there a pin, and the names of
-		-- what it holds, read without a press (the grouped-lists review, 2026-12-04); what the journal
-		-- holds with no map on record has no map, the why first
-		local W, H = detail:GetWidth(), detail:GetHeight()
-		local names = {}
-		if r.none then names[1] = { name = S.GREY .. "Read before places were recorded|r", count = "", worth = "" } end
-		local sorted = {}
-		for _, e in ipairs(r.list) do sorted[#sorted + 1] = { name = nameOf(e), count = says(e, B.KindOf(e) or "creature"), worth = "" } end
-		table.sort(sorted, function(a, b) return a.name < b.name end)
-		for _, n in ipairs(sorted) do names[#names + 1] = n end
-		local aside = (W < NARROW or r.none) and 0 or math.min(MAP_W, math.floor(W * ASIDE))
-		if aside == 0 then lay(nil) end
-		framed = nil
-		ledger:Draw({ title = r.name, sub = r.line, head = H < LOW and HEAD_LOW or aside > 0 and HEAD_H or HEAD_TALL, aside = aside,
-			twoLine = W < NARROW, gap = H < LOW and 0 or nil,
-			place = aside > 0 and function(x, top, w, h) lay({ x = x, top = top, w = w, h = h }) end or nil,
-			sections = { { label = r.none and "Listed" or "Seen there", right = "", rows = names } } })
-		if aside > 0 then drawMap(r) end
-		return
-	end
-	empty:ClearAllPoints()
-	empty:SetPoint("TOPLEFT", 2, -4)
-	if r and r.box then
-		-- the search box's page: what a search reads, and how to type
-		lay(nil)
-		ledger:Draw({ title = "Search", sub = FX.query ~= "" and FX.query or nil, head = HEAD_LOW, sections = {} })
-		empty:SetText(S.GREY .. FX.help() .. "|r")
-		empty:SetWidth(detail:GetWidth() - 4)
-		empty:ClearAllPoints()
-		empty:SetPoint("TOPLEFT", 2, -(HEAD_LOW + 6))
-		empty:Show()
-		return
-	end
-	if r and r.pick then
-		-- a quick pick's page: its overview, the map across the pane under its name and count
-		local W, H = detail:GetWidth(), detail:GetHeight()
-		local name = r.name:gsub("^[-+] ", "")
-		empty:Hide()
-		ledger:Draw({ title = name, sub = r.line, head = HEAD_LOW, sections = {} })
-		lay({ x = 4, top = -(HEAD_LOW + 6), w = W - 8, h = H - HEAD_LOW - 50 })
-		framed = nil
-		drawMap(r)
-		return
-	end
-	-- an empty view: its words, no map
-	lay(nil)
-	local lk = listKey()
-	local top = lev:Top()
-	local zone = top and (top.none and "no recorded place" or zoneName(top.zone)) or zoneName(player())
-	local words = waiting and "" or ("%s %s"):format(L.none(lk, zone), L.fill[lk])
-	empty:SetText(S.GREY .. words .. "|r")
-	empty:Show()
-end
-
-local rowMarks = {} -- row button -> its mark
-local function chosenOf()
-	for _, r in ipairs(shownRows) do
-		if r.key == chosen then return r end
-	end
-end
-
--- the doors' row, the open one lit
-local function paintViews() views:Paint(L.door) end
-
 -- Ready before the first look (the player, 2026-12-04): once the journal is read, the places of
 -- the creatures seen on the player's map are solved while the page is hidden, the page's own slice
 -- a frame (BUDGET), out of a fight, and again for a map the player comes to; shown, the page's
@@ -2213,91 +2472,6 @@ do
 	warm:SetScript("OnEvent", function(self) self:Show() end)
 	C.OnSeen(function() if C.Ready() then warm:Show() end end)
 end
-
-C.BookDraws = 0 -- the list's draws in all (book_replay counts them while records come)
-draw = function()
-	if not page:IsVisible() then return end
-	C.BookDraws = C.BookDraws + 1
-	-- the stale places rows asked for, before an order is taken of them (one slice a frame, shared
-	-- with the tick's)
-	resolve()
-	paintViews()
-	local map, taken
-	shownRows, map, waiting, taken = entries()
-	listDirty = false
-	-- an order taken for a fresh look: the nearest is the one lit, and the cursor goes to it
-	if taken and not inDetails then chosen = nil end
-	local zone = map and zoneName(map) or "this place"
-	local lk, top = listKey(), lev:Top()
-	local head = lk == "find" and lev:Head(FX.header()) or lk == "zones" and L.name()
-		or (top and top.none and ("%s, place not recorded"):format(L.name())) or ("%s in %s"):format(L.name(), zone)
-	L.W.log(waiting)
-	L.W.paint()
-	if not waiting then list.header:SetText(head) end
-	-- the lit row: the chosen, else the first (none when the list is empty: the details then say so)
-	local r0 = chosenOf() or shownRows[1]
-	local was = chosenRow
-	chosenRow = nil
-	for i, r in ipairs(shownRows) do
-		local b = rows:Row(i)
-		b.entry = r
-		b:SetLines(r.name, S.GREY .. (r.line ~= "" and r.line or " ") .. "|r")
-		b:SetChosen(r0 ~= nil and r.key == r0.key)
-		-- the row's marks: the game's own unread dot at the right of its second line when a visit
-		-- would read more (what it would read: its page's "Still to learn", next after the list's
-		-- own section), the game's "!" and "?" for a giver's quests
-		local mark = rowMarks[b]
-		if not mark then
-			mark = { dot = b.face:CreateTexture(nil, "OVERLAY"), take = b.face:CreateTexture(nil, "OVERLAY"),
-				ready = b.face:CreateTexture(nil, "OVERLAY") }
-			if WC.HasAtlas(ART.mark) then mark.dot:SetAtlas(ART.mark) end
-			mark.dot:SetSize(11, 11)
-			mark.dot:SetPoint("BOTTOMRIGHT", -8, 6)
-			mark.take:SetTexture(ART.quest)
-			mark.take:SetSize(14, 14)
-			mark.ready:SetTexture(ART.ready)
-			mark.ready:SetSize(14, 14)
-			rowMarks[b] = mark
-		end
-		mark.dot:SetShown(r.mark and WC.HasAtlas(ART.mark) and true or false)
-		mark.ready:ClearAllPoints()
-		mark.ready:SetPoint("TOPRIGHT", -8, -6)
-		mark.ready:SetShown(r.ready and true or false)
-		mark.take:ClearAllPoints()
-		mark.take:SetPoint("TOPRIGHT", r.ready and mark.ready or b.face, r.ready and "TOPLEFT" or "TOPRIGHT", r.ready and -2 or -8, r.ready and 0 or -6)
-		mark.take:SetShown(r.offered and true or false)
-		if r0 and r.key == r0.key then chosenRow = b end
-		if runLabels[i] then rows:Label(i, runLabels[i]) end
-	end
-	content:SetHeight(math.max(1, -rows:Lay(#shownRows, 0, 2)))
-	-- the details again only when what they show changed: another entry, its records, the player's place
-	local px = select(2, player())
-	local W, H = detail:GetWidth(), detail:GetHeight()
-	local pmap = player()
-	local again = not found or not r0 or found.key ~= r0.key or (r0.e and changed[keyOf(r0.e)]) or drawnMap ~= pmap or drawnX ~= px
-		or drawnW ~= W or drawnH ~= H
-	if again then
-		local keep = found and r0 and found.key == r0.key and detailStart or 1
-		drawChosen(r0)
-		if keep > 1 and r0 and r0.e then
-			detailStart = keep
-			redrawDetails()
-		end
-	elseif found then
-		found = r0
-		drawMap(found)
-	end
-	changed = {}
-	drawnMap, drawnW, drawnH = pmap, W, H
-	drawnX, drawnY = select(2, player())
-	if taken and not inDetails then WC.Window.AimPage()
-	elseif was and chosenRow and was ~= chosenRow and not inDetails and not WC.Mouse() and held() then
-		-- rows moved under the cursor (a thing new to the list above it): the cursor follows its entry
-		WC.AimCursor(window(), chosenRow)
-	end
-end
-draw = WC.Perf.Wrap("Compendium list", draw)
-
 -- Find's box: a box of ours over the search row (as Rename.lua's over a tab: UIParent's, made at
 -- load and anchored to the protected window, so the controller's keyboard writes into no box inside
 -- a protected frame; Simple Controller: Keyboard names it safe). With the controller the keyboard
@@ -2351,182 +2525,6 @@ function FX.type(b)
 		end)
 	end
 end
-
--- on the cursor only the lit row, the details and the map's lit pin change
-local function hover(r, b)
-	if not WC.Mouse() then setInDetails(false) end
-	if chosen == r.key and found and found.key == r.key then return end
-	if chosenRow and chosenRow ~= b then chosenRow:SetChosen(false) end
-	chosen, chosenRow = r.key, b
-	b:SetChosen(true)
-	drawChosen(r)
-end
--- into a set (the Zones door's zone, Find's quick pick: row r): the list its things, its head
--- naming it, circle back to it
-local function enter(r)
-	lev:Push({ zone = r.zone, none = r.none, pick = r.pick, head = r.name }, r.key)
-	chosen, found, fresh = nil, nil, true
-	setInDetails(false)
-	draw()
-	if page:IsVisible() then WC.Window.AimPage() end
-end
--- back out of a level: the cursor on the row it was entered from
-popLevel = function(from)
-	chosen, found = from, nil
-	setInDetails(false)
-	draw()
-	if page:IsVisible() then WC.Window.AimPage() end
-end
--- a press: a set is entered; with the controller, an entry's details take the cursor
-local function press(r, b)
-	if r.box then
-		-- the cursor is on it: it stays lit while the words change the rows under it
-		chosen = r.key
-		return FX.type(b)
-	end
-	if r.zone or r.none or r.pick then return enter(r) end
-	if WC.Mouse() then return end
-	hover(r, b)
-	local first = detailRows and detailRows[detailStart]
-	if first then WC.AimCursor(window(), first.stop) end
-end
-
--- the door i open (one step past the last comes round, its levels left), or a filter: Nearby's
--- (and the Zones door's) f, To do's t
-local function setView(i, f, t)
-	FX.done(true)
-	wipe(rowSaid)
-	local door = (i - 1) % #L.doors + 1
-	if door ~= L.door then lev:Reset() end
-	L.door = door
-	L.filter = f or L.filter
-	L.todo = t or L.todo
-	chosen, found, fresh = nil, nil, true
-	setInDetails(false)
-	draw()
-	if page:IsVisible() then WC.Window.AimPage() end
-end
-
-C.BookModes = {}
-for _, f in ipairs(L.filters) do C.BookModes[#C.BookModes + 1] = { door = 2, filter = f.key } end
-C.BookModes[#C.BookModes + 1] = { door = 3, todo = "all" }
-for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { door = 3, todo = t.key } end
-C.BookModes[#C.BookModes + 1] = { door = 4, filter = "all" }
-C.BookModes[#C.BookModes + 1] = { door = 1 }
-C.BookFind = FX -- the tests type into the search
-C.BookLevel = function() return lev:Depth() end
-C.BookTodoFilter = function() return L.todo end
-function C.BookMode(i)
-	local m = C.BookModes[i]
-	setView(m.door, m.filter, m.todo)
-end
-
-local function build(p)
-	page = p
-	local names = {}
-	for i, d in ipairs(L.doors) do names[i] = d.name end
-	views = WC.Window.Views(p, names, setView)
-	local parts = S.ListPage(views.body, LIST, HEAD, function() listDirty = true draw() end)
-	list, content, detail = parts.list, parts.content, parts.detail
-	ledger = S.Ledger(detail)
-	rows = S.List(content, hover, press)
-	L.W.bar = S.Progress(content)
-	L.W.bar:SetPoint("TOPLEFT", 8, -10)
-	L.W.bar:SetPoint("TOPRIGHT", -8, -10)
-	L.W.bar:Hide()
-	-- a hidden line in a row's second line's font (Style.List's GameFontHighlightSmall), to measure by
-	measure = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	measure:SetWordWrap(false)
-	measure:Hide()
-	-- the rows' width is the scroll's (content takes it at its size change, after the first layout)
-	rowRoom = function() return math.max(40, parts.scroll:GetWidth() - ROW_ROOM) end
-	C.BookRowRoom, C.BookScroll = rowRoom, parts.scroll -- the window test sizes the scroll as the game lays it
-	-- what the details say when no entry is chosen, wrapped to their width
-	empty = detail:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	empty:SetPoint("TOPLEFT", 2, -4)
-	empty:SetJustifyH("LEFT")
-	empty:SetJustifyV("TOP")
-	empty:SetWordWrap(true)
-	empty:Hide()
-	-- the details scroll with the mouse's wheel
-	detail:EnableMouseWheel(true)
-	detail:SetScript("OnMouseWheel", function(_, delta)
-		if not (found and found.e) then return end
-		local was = detailStart
-		detailStart = math.max(1, math.min(math.max(1, detailTotal - 2), detailStart - delta * 3))
-		if detailStart ~= was then redrawDetails() end
-	end)
-	-- the head's map, in a bark rim as Explore's
-	mini = CreateFrame("Frame", nil, detail)
-	mini:SetFrameLevel(detail:GetFrameLevel() + 5)
-	mini:Hide()
-	view = CreateFrame("Frame", nil, mini)
-	view:SetAllPoints()
-	view:SetClipsChildren(true)
-	canvas = CreateFrame("Frame", nil, view)
-	canvas:SetSize(1, 1)
-	local artFrame = CreateFrame("Frame", nil, canvas)
-	artFrame:SetAllPoints()
-	art = C.MapArt.New(artFrame)
-	marks = CreateFrame("Frame", nil, canvas)
-	marks:SetAllPoints()
-	marks:SetFrameLevel(artFrame:GetFrameLevel() + 1)
-	arrow = marks:CreateTexture(nil, "OVERLAY")
-	if R.Atlas("UI-WorldMapArrow") then arrow:SetAtlas("UI-WorldMapArrow") else arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
-	arrow:SetSize(ARROW, ARROW)
-	local rim = CreateFrame("Frame", nil, mini)
-	rim:SetAllPoints()
-	rim:SetFrameLevel(mini:GetFrameLevel() + 10)
-	S.BarkRim(rim, -3, -3, -3, -3)
-	mapNote = rim:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	mapNote:SetPoint("BOTTOM", 0, 6)
-	WC.MarkIgnored(mini)
-	mini:SetScript("OnSizeChanged", function() if found and found.e then drawMap(found) end end)
-end
-
--- the game sent a name the page asked for: the page again, soon. The quest log changed while quests
--- are shown (several a second in a fight): the list again only when a row's words changed with it,
--- as a record's (the critique's sixth round: every QUEST_LOG_UPDATE drew Quest givers), the
--- details when they show a giver's quests
-do
-	local soonWaiting, soonNames
-	local function soon(names)
-		if not (page and page:IsVisible()) then return end
-		soonNames = soonNames or names
-		if soonWaiting then return end
-		soonWaiting = true
-		C_Timer.After(0.2, function()
-			soonWaiting = false
-			if found and found.e then changed[keyOf(found.e)] = true end
-			if soonNames then
-				listDirty = true
-			else
-				for _, r in ipairs(shownRows) do
-					if r.e and rowSaid[keyOf(r.e)] ~= rowSaying(r.e) then listDirty = true break end
-				end
-			end
-			soonNames = false
-			draw()
-		end)
-	end
-	local names = CreateFrame("Frame")
-	names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-	names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
-	names:RegisterEvent("QUEST_LOG_UPDATE")
-	names:SetScript("OnEvent", function(_, event, id)
-		if event == "ITEM_DATA_LOAD_RESULT" then
-			FX.arrived(FX.waitItem, id)
-			if askedItems[id] then soon(true) end
-		elseif event == "QUEST_DATA_LOAD_RESULT" then
-			FX.arrived(FX.waitQuest, id)
-			if askedQuests[id] then soon(true) end
-		elseif listKey() ~= "creature" and listKey() ~= "object" or (found and found.e and B.QuestsAt(found.e)) then
-			soon()
-		end
-	end)
-end
-WC.Aim.OnChange(function() if page and page:IsVisible() and not inDetails then WC.Window.AimPage() end end)
-
 -- an aim let go on arrival: at an area once the player is inside it, or once its thing has a spot;
 -- at a spot once the player stands within a window's reach of it (the critique's sixth round: a
 -- pin's aim held on its spot until square was pressed again)
@@ -2552,40 +2550,227 @@ local function letGo()
 end
 C.BookLetGo = letGo -- the window test stands the player on an aimed spot and lets the tick run
 
+-- the page's frames: the trail's band along the top ("<" and the crumbs, the count at the right),
+-- the chips' strip under it on a List with a filter, and the body: the rows column on the dark
+-- stone, the preview beside it on the light
+local function build(p)
+	page = p
+	S.PageRock(p)
+	UI.trail = CreateFrame("Frame", nil, p)
+	UI.trail:SetPoint("TOPLEFT")
+	UI.trail:SetPoint("TOPRIGHT")
+	UI.trail:SetHeight(TRAIL_H)
+	local band = UI.trail:CreateTexture(nil, "BACKGROUND")
+	band:SetAllPoints()
+	band:SetColorTexture(0, 0, 0, 0.45)
+	UI.back = CreateFrame("Button", nil, UI.trail)
+	UI.back:SetSize(20, TRAIL_H)
+	UI.back:SetPoint("LEFT", 2, 0)
+	local lt = UI.back:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	lt:SetPoint("CENTER")
+	lt:SetText("<")
+	S.Hover(UI.back)
+	UI.back:SetScript("OnClick", function() UI.pop() end)
+	UI.back:SetScript("OnEnter", function(self)
+		local under = nav:Under()
+		if not under then return end
+		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+		GameTooltip:SetText(M.name(under.place))
+		GameTooltip:Show()
+	end)
+	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	UI.count:SetPoint("RIGHT", -8, 0)
+	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	UI.measure:Hide()
+	UI.chipBar = CreateFrame("Frame", nil, p)
+	UI.chipBar:SetPoint("TOPLEFT", 0, -TRAIL_H)
+	UI.chipBar:SetPoint("TOPRIGHT", 0, -TRAIL_H)
+	UI.chipBar:SetHeight(CHIP_H)
+	local cb = UI.chipBar:CreateTexture(nil, "BACKGROUND")
+	cb:SetAllPoints()
+	cb:SetColorTexture(0, 0, 0, 0.25)
+	UI.body = CreateFrame("Frame", nil, p)
+	UI.body:SetPoint("TOPLEFT", 0, -TRAIL_H)
+	UI.body:SetPoint("BOTTOMRIGHT")
+	-- the slide moves this, inside the body
+	UI.shift = CreateFrame("Frame", nil, UI.body)
+	UI.shift:SetPoint("TOPLEFT")
+	UI.shift:SetPoint("BOTTOMRIGHT")
+	UI.dark = S.Well(UI.shift, "you", S.DEEPER, true)
+	UI.light = S.Well(UI.shift, "claude", nil, false, { "Top" })
+	UI.scroll = CreateFrame("ScrollFrame", nil, UI.shift)
+	UI.content = CreateFrame("Frame", nil, UI.scroll)
+	UI.content:SetSize(1, 1)
+	UI.scroll:SetScrollChild(UI.content)
+	UI.scroll:EnableMouseWheel(true)
+	UI.scroll:SetScript("OnMouseWheel", function(self, delta)
+		local most = math.max(0, UI.content:GetHeight() - self:GetHeight())
+		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
+	end)
+	UI.preview = CreateFrame("Frame", nil, UI.shift)
+	for i = 1, 8 do
+		local f = UI.preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		f:SetJustifyH("LEFT")
+		f:SetWordWrap(true)
+		f:Hide()
+		UI.facts[i] = f
+	end
+	-- the bar while a list has nothing to show yet, and Home's under its search
+	UI.bar = S.Progress(UI.shift)
+	UI.bar:SetPoint("TOPLEFT", UI.scroll, "TOPLEFT", 10, -60)
+	UI.bar:SetPoint("TOPRIGHT", UI.scroll, "TOPRIGHT", -10, -60)
+	UI.bar:Hide()
+	UI.homeBar = S.Progress(UI.content)
+	UI.homeBar:SetPoint("TOPLEFT", 8, -(ROW_H + 2))
+	UI.homeBar:SetPoint("TOPRIGHT", -8, -(ROW_H + 2))
+	UI.homeBar:SetHeight(14)
+	UI.homeBar:Hide()
+	-- the preview's map, in a bark rim
+	UI.mini = CreateFrame("Frame", nil, UI.preview)
+	UI.mini:SetPoint("TOPLEFT", 2, -2)
+	UI.mini:Hide()
+	UI.view = CreateFrame("Frame", nil, UI.mini)
+	UI.view:SetAllPoints()
+	UI.view:SetClipsChildren(true)
+	UI.canvas = CreateFrame("Frame", nil, UI.view)
+	UI.canvas:SetSize(1, 1)
+	local artFrame = CreateFrame("Frame", nil, UI.canvas)
+	artFrame:SetAllPoints()
+	UI.art = C.MapArt.New(artFrame)
+	UI.marks = CreateFrame("Frame", nil, UI.canvas)
+	UI.marks:SetAllPoints()
+	UI.marks:SetFrameLevel(artFrame:GetFrameLevel() + 1)
+	UI.arrow = UI.marks:CreateTexture(nil, "OVERLAY", nil, 7)
+	if R.Atlas("UI-WorldMapArrow") then UI.arrow:SetAtlas("UI-WorldMapArrow") else UI.arrow:SetTexture([[Interface\Minimap\MinimapArrow]]) end
+	UI.arrow:SetSize(ARROW, ARROW)
+	UI.ring = UI.marks:CreateTexture(nil, "OVERLAY", nil, 3)
+	UI.ring:SetTexture([[Interface\Minimap\MiniMap-TrackingBorder]])
+	UI.ring:Hide()
+	local pulse = UI.ring:CreateAnimationGroup()
+	local a1 = pulse:CreateAnimation("Alpha")
+	a1:SetFromAlpha(1)
+	a1:SetToAlpha(0.35)
+	a1:SetDuration(0.12)
+	a1:SetOrder(1)
+	local a2 = pulse:CreateAnimation("Alpha")
+	a2:SetFromAlpha(0.35)
+	a2:SetToAlpha(1)
+	a2:SetDuration(0.18)
+	a2:SetOrder(2)
+	UI.ring.pulse = pulse
+	local rim = CreateFrame("Frame", nil, UI.mini)
+	rim:SetAllPoints()
+	rim:SetFrameLevel(UI.mini:GetFrameLevel() + 10)
+	S.BarkRim(rim, -3, -3, -3, -3)
+	WC.MarkIgnored(UI.mini)
+	-- the page is one stop for Blizzard's cursor: the rows column, walked by the page's own cursor
+	WC.MarkFocusable(UI.scroll)
+	-- the layout at every size (the design, section 6: rows = clamp(width x 0.55, 240, 340), the
+	-- preview the rest, its map the preview's width and three fifths of it high, at most half the height)
+	local function lay()
+		local W, H = UI.shift:GetWidth(), UI.shift:GetHeight()
+		if W < 10 or H < 10 then return end
+		local LW = split(W)
+		UI.dark:ClearAllPoints()
+		UI.dark:SetPoint("TOPLEFT", -S.BLEED_X, 0)
+		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW, -S.BLEED_Y)
+		UI.light:ClearAllPoints()
+		UI.light:SetPoint("TOPLEFT", LW + S.SEAM, 0)
+		UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+		UI.scroll:ClearAllPoints()
+		UI.scroll:SetPoint("TOPLEFT", 4, -4)
+		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW - 4, 4)
+		UI.content:SetWidth(LW - 8)
+		UI.preview:ClearAllPoints()
+		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + 8, -6)
+		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
+		local PW = W - LW - S.SEAM - 12
+		UI.mini:SetSize(math.max(1, PW - 4), math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2))))
+		E.cur = nil
+	end
+	UI.shift:SetScript("OnSizeChanged", function()
+		lay()
+		listDirty = true
+	end)
+	UI.lay = lay
+end
+
+-- the game sent a name the page asked for, or the quest log changed: the page again, soon
+do
+	local soonWaiting
+	local function soon()
+		if not (page and page:IsVisible()) or soonWaiting then return end
+		soonWaiting = true
+		C_Timer.After(0.2, function()
+			soonWaiting = false
+			listDirty = true
+			draw()
+		end)
+	end
+	local names = CreateFrame("Frame")
+	names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+	names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
+	names:RegisterEvent("QUEST_LOG_UPDATE")
+	names:SetScript("OnEvent", function(_, event, id)
+		if event == "ITEM_DATA_LOAD_RESULT" then
+			FX.arrived(FX.waitItem, id)
+			if askedItems[id] then soon() end
+		elseif event == "QUEST_DATA_LOAD_RESULT" then
+			FX.arrived(FX.waitQuest, id)
+			if askedQuests[id] then soon() end
+		else
+			-- the quest log: what a giver's row or a quest's page says may change
+			for _, it in ipairs(UI.items) do
+				if (it.e and B.QuestsAt(it.e)) or (it.key and it.key:find("^quest:")) then return soon() end
+			end
+			if nav:Top().place.kind == "thing" then soon() end
+		end
+	end)
+end
+WC.Aim.OnChange(function() if page and page:IsVisible() then listDirty = true end end)
+
+-- the tests open a place as a step does: Home, then the List of a door or a filter
+C.BookModes = {}
+C.BookModes[1] = { set = "nearby", filter = "all" }
+for _, k in ipairs(B.KINDS) do C.BookModes[#C.BookModes + 1] = { set = "nearby", filter = k.key } end
+C.BookModes[#C.BookModes + 1] = { set = "todo", filter = "all" }
+for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { set = "todo", filter = t.key } end
+C.BookModes[#C.BookModes + 1] = { set = "zones" }
+C.BookModes[#C.BookModes + 1] = { set = "find" }
+C.BookModes[#C.BookModes + 1] = { home = true }
+C.BookFind = FX
+C.BookUI = UI
+C.BookM = M
+function C.BookMode(i)
+	local m = C.BookModes[i]
+	nav:Reset()
+	if not m.home then
+		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", find = "Find" }
+		nav:Push(P.list(m.set, nil, names[m.set]))
+		nav:Top().filter = m.filter
+		nav:Top().order = nil
+	end
+	UI.restoreScroll = 0
+	draw()
+end
+-- the place shown: a List's set ("nearby" ...), "thing", "home"
+function C.BookList()
+	local p = nav:Top().place
+	return p.set or p.kind
+end
+function C.BookHolds(e) return B.Holds(e, nav:Top().filter or "all") end
+function C.BookTodoFilter() return nav:Top().filter or "all" end
+C.BookLevel = function() return nav:Depth() - 1 end
+
 WC.Companion.AddTab("Compendium", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
-		-- left and right the doors from the list; in the details, left is back to the entry
-		step = function(dir)
-			if inDetails then
-				if dir < 0 then back() end
-				return
-			end
-			setView(L.door + dir)
-		end,
-		-- triangle (a right click): Nearby's filter, the one shown lit
-		menu = function()
-			if L.doors[L.door].key == "find" then
-				if FX.query == "" then return {} end
-				return { { "Clear the search", function() FX.search("") draw() end } }
-			end
-			local out = {}
-			local function lit(on, name) return on and ("|cffffd100%s|r"):format(name) or name end
-			if L.doors[L.door].key == "todo" then
-				out[1] = { lit(L.todo == "all", "Everything"), function() setView(L.door, nil, "all") end }
-				for _, t in ipairs(B.TODO) do out[#out + 1] = { lit(L.todo == t.key, t.name), function() setView(L.door, nil, t.key) end } end
-				return out
-			end
-			for _, f in ipairs(L.filters) do
-				out[#out + 1] = { lit(f.key == L.filter, f.name), function() setView(L.door, f.key) end }
-			end
-			return out
-		end,
-		spot = detail,
-		spotCentre = true, -- the button centred on the foot plate
+		move = function(dx, dy) UI.move(dx, dy) end,
+		cross = function() UI.cross() end,
 		square = function()
-			local r = found
-			if not (r and r.e) then return end
+			local r = subjectRow()
+			if not r then return end
 			if WC.Aim.Holds("compendium", keyOf(r.e)) then
 				WC.Aim.Release("compendium")
 				aimed = nil
@@ -2594,84 +2779,52 @@ WC.Companion.AddTab("Compendium", function(p)
 			end
 		end,
 		squareLabel = function()
-			local r = found
-			if not (r and r.e and WC.Aim.Can()) then return nil end
+			local r = subjectRow()
+			if not (r and WC.Aim.Can()) then return nil end
 			if WC.Aim.Holds("compendium", keyOf(r.e)) then return WC.Aim.Words(true) end
 			return aimOf(r) and WC.Aim.Words(false) or nil
 		end,
-		-- the chosen row, never a hidden one (an empty list's first button still holds the last
-		-- list's entry): with none, the window aims at the tab
-		first = function() return chosenRow end,
-		-- the foot's words for cross and circle where the cursor is
+		first = function() return UI.scroll end,
+		-- the foot's words: cross names the row it goes into (or its action), circle the place behind
 		prompts = function()
 			if WC.Mouse() then return {} end
-			if inDetails then
-				local out = {}
-				local j = cursorRow and cursorRow.job
-				if j then out[1] = { "PAD1", j.zone and "Show on the map" or WC.Aim.Words(false) } end
-				out[#out + 1] = { "PAD2", "Back" }
-				return out
-			end
-			local r = found
-			if r and r.box then return FX.canType() and { { "PAD1", "Type" } } or {} end
 			local out = {}
-			if r and (r.zone or r.none) then out[1] = { "PAD1", "Open" }
-			elseif r and r.pick then out[1] = { "PAD1", "Open" }
-			-- "Details" only where the page drew a row for cross to go to (the critique's sixth round:
-			-- 99 of 111 creature rows offered it and cross did nothing)
-			elseif r and r.e and detailTotal > 0 then out[1] = { "PAD1", "Details" } end
-			if lev:Depth() > 0 then out[#out + 1] = { "PAD2", "Back" } end
+			local it = UI.items[UI.stops[UI.sel] or 0]
+			if it and it.act then
+				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
+			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
+			local under = nav:Under()
+			out[#out + 1] = { "PAD2", under and M.name(under.place) or "Close" }
+			if UI.model and UI.model.chips then out[#out + 1] = { "PADDLEFT", "Kind" } end
 			return out
 		end,
 	}
-	-- a row's words would change with the player's place (only what B.Place says, at the place the
-	-- list was drawn at): the tick draws then, and only then, for a move (the critique's sixth round:
-	-- a 10 yd step left a row saying "7 yd" beside a head saying "0 yd away")
-	local function wordsMoved(map, x, y)
-		if not x or (x == drawnX and y == drawnY) then return false end
-		if found and found.e and found.map == map and headWhere ~= nil and headWhere ~= whereWords(found.placed, x, y, true, headMapped) then
-			return true
-		end
-		for _, r in ipairs(shownRows) do
-			if r.e and r.where and r.map == map and not r.pending and r.where ~= whereWords(r.placed, x, y) then return true end
-		end
-		return false
-	end
-	-- while shown: the arrow as the player moves and turns; the list again when a record of its list
-	-- came, the player's map changed, a row's words would change with the player's place, places of
-	-- the player's map were found, or the window was sized (a place of another zone found, for a
-	-- zone's overview: its map alone); and each frame its slice of solving (shared with a draw's
-	-- stale places, never two slices in one frame)
+	-- circle pops while there is a place under the top; at Home it is the window's own
+	local function setCircle() p.pad.circle = nav:Depth() > 1 and UI.pop or nil end
+	-- while shown: the arrow as the player moves and turns; the page again when a record of what it
+	-- shows came, the player's map changed, a row's distance would read differently, places it waits
+	-- on were found, or the page was sized; each frame a slice of solving
 	local since = 0
 	local solved = false
 	p:SetScript("OnUpdate", function(_, elapsed)
 		frameNo = frameNo + 1
+		setCircle()
 		drawArrow()
 		solved = solve() or solved
-		-- while a fresh look waits on places solved before an answer came again, they are solved
-		-- each frame (a slice), not each tick's: in a crowd records keep making places stale
-		if waiting then solved = resolve() or solved end
+		if C.BookFinding() then solved = resolve() or solved end
 		FX.work()
-		if waiting then L.W.paint() end
 		since = since + elapsed
-		-- a list finding where its things stand is drawn in the frame the last of them is found (the
-		-- critique's fifth round: rows came at the next half second, 31 frames after)
-		if waiting and not C.BookFinding() then since = 0.5 end
+		-- what the page waited on has all arrived: drawn in this frame, never at the next tick
+		if UI.arriving and not C.BookFinding() then since = 0.5 end
 		if since < 0.5 then return end
 		since = 0
 		letGo()
-		-- the stale places rows shown asked for: a slice of solving at each tick, drawn only when one
-		-- came out different
 		solved = resolve() or solved
 		local map, x, y = player()
-		if listDirty or map ~= drawnMap or solved or waiting or detail:GetWidth() ~= drawnW or detail:GetHeight() ~= drawnH
-			or wordsMoved(map, x, y) then
+		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
+		if listDirty or map ~= UI.drawnMap or solved or (UI.arriving and C.BookFinding()) or moved or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
 			solved = false
-			mapStale = false
 			draw()
-		elseif mapStale then
-			mapStale = false
-			if found and not found.e then drawMap(found) end
 		end
 	end)
 	p:HookScript("OnHide", function()
@@ -2680,10 +2833,11 @@ WC.Companion.AddTab("Compendium", function(p)
 	end)
 	p:HookScript("OnShow", function()
 		C.Read()
-		-- a fresh look: the order taken again, the nearest first
-		chosen, found, fresh = nil, nil, true
-		setInDetails(false)
+		-- a place that depends on where the player stands is sorted again as it is looked at anew
+		nav:Top().reorder = true
+		UI.lay()
 		listDirty = true
 		draw()
+		setCircle()
 	end)
 end)

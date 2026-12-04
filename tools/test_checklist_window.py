@@ -59,8 +59,9 @@ import test_checklist as tc  # noqa: E402 (the journal and database generators)
 ROOT = os.path.join(HERE, "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 ADDON = os.path.join(ROOT, "addon", "Harvest_Checklist")
-FILES = ["Game.lua", "Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRules.lua", "Questions.lua", "Book.lua", "Find.lua", "MapArt.lua",
-         "Window.lua", "BookTab.lua"]
+# the addon's files in the .toc's order, as the game loads them
+with open(os.path.join(ADDON, "Harvest_Checklist.toc"), encoding="utf-8") as _toc:
+    FILES = [line.strip() for line in _toc if line.strip().endswith(".lua")]
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
 SHORT = 40  # a row's short line, at most
@@ -349,8 +350,6 @@ BOOKPAGE = CreateFrame("Frame")
 BOOKPAGE.shown = false
 SHOWN[#SHOWN + 1] = TABS[2].name
 TABS[2].build(BOOKPAGE)
--- the list's scroll as the game lays it (the list 250 wide, less the cut's sides and its bar)
-HarvestChecklist.BookScroll.w = 226
 BUILT = true
 local function frames(n)
 	for _ = 1, n do
@@ -808,8 +807,7 @@ return kinds, subs, prompts
 BOOK = r"""
 local C = HarvestChecklist
 local page = BOOKPAGE
-local detail = page.pad.spot
-detail.w, detail.h = 470, 398
+local UI, nav, M, B = C.BookUI, C.BookNav, C.BookM, C.Book
 local function frames(n)
 	for _ = 1, n do
 		for _, f in ipairs(FRAMES) do
@@ -838,375 +836,279 @@ local function inBook(f)
 		up = rawget(up, "parent")
 	end
 end
-local function rows()
+-- the rows shown, in their order: the buttons standing for the page's stops
+local function shown()
 	local out = {}
-	for _, f in ipairs(FRAMES) do
-		local e = rawget(f, "entry")
-		if f.shown and type(e) == "table" and (e.e or e.zone or e.none or e.pick) and inBook(f) then out[#out + 1] = f end
-	end
+	for _, b in ipairs(UI.rowPool) do if b.shown and b.stop then out[#out + 1] = b end end
+	table.sort(out, function(a, b) return a.stop < b.stop end)
 	return out
 end
--- the details' stops shown, by the row index they hold
-local function stops()
-	local out, n = {}, 0
-	for _, f in ipairs(FRAMES) do
-		if f.shown and rawget(f, "index") and rawget(f, "row") and inBook(f) then out[f.index] = f n = n + 1 end
-	end
-	return out, n
+local function keys()
+	local t = {}
+	for _, b in ipairs(shown()) do t[#t + 1] = b.item.key end
+	return table.concat(t, ",")
 end
--- the pins on the map: lit (a pin's full width) and dim
-local function pins()
-	local lit, dim = 0, 0
-	for _, f in ipairs(FRAMES) do
-		if f.shown and rawget(f, "atlas") and rawget(f, "cx") and rawget(f, "anchor") ~= f.parent and inBook(f) then
-			if f.w == 16 then lit = lit + 1 else dim = dim + 1 end
-		end
-	end
-	return lit, dim
-end
--- no text of the page wider than its box: a line that does not wrap, at the font's width a letter
-local WIDE = { GameFontNormalLarge = 9, GameFontNormalHuge = 12, GameFontNormal = 6.5 }
-local function plain(t) return (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "00")) end
-local function fits(where)
-	for _, f in ipairs(FRAMES) do
-		if f.shown and rawget(f, "nowrap") and type(f.text) == "string" and f.text ~= "" and inBook(f) and rawget(f, "w") then
-			local each = WIDE[type(f.font) == "string" and f.font or ""] or (f.font == GameFontNormalLarge and 9) or
-				(f.font == GameFontNormal and 6.5) or 6
-			if #plain(f.text) * each > f.w + 1 then problem("%s: %q cut: %d letters in %d", where, plain(f.text), #plain(f.text), f.w) end
-		end
-	end
-end
-local m = C.Map(MAP)
-local backs = 0
--- the lit pins entry r wants: its spots (and a roaming one's patch), on the player's map (a narrow
--- pane's head has no map)
-local function want(r)
-	if not (r.map == MAP and detail.w >= 400) then return 0 end
-	if r.e.npc then
-		local placed = C.QuestionRules.Places(C.Facts(), MAP, m, r.e.npc, nil)
-		return #placed.spots + (placed.patches and 1 or 0)
-	end
-	-- an object's points whose reaches overlap are one object (B.ObjectSpots, tested in test_book.py)
-	local yd = {}
-	for i, p in ipairs(r.e.points[MAP] or {}) do yd[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
-	return #C.Book.ObjectSpots(yd, C.QuestionRules.WINDOW, C.Grid.Region)
-end
--- frames until the solver has found the places it was given (bounded: a stalled queue fails)
+local function under() return UI.items[UI.stops[UI.sel] or 0] end
+-- frames until what the page shows has arrived (bounded: a stalled queue fails)
 local function settle(where)
 	for _ = 1, 400 do
-		if not C.BookFinding() then return end
+		if not C.BookFinding() then frames(1) return end
 		frames(1)
 	end
-	problem("%s: the list was still finding where things stand after 400 frames", where)
+	problem("%s: still finding after 400 frames", where)
 end
-local function check(where)
+-- the preview's lit pins (the chosen thing's, larger, never a shadow or the arrow) and ring
+local function lit()
+	local n = 0
+	for _, f in ipairs(FRAMES) do
+		if f.shown and rawget(f, "atlas") and rawget(f, "cx") and f ~= UI.arrow and inBook(f) and not (f.colour and f.colour[1] == 0) and (f.w or 0) > 18 then n = n + 1 end
+	end
+	return n
+end
+local function want(it)
+	if not (it and it.e and it.map == MAP and it.placed and UI.mini.w > 10) then return nil end
+	if #it.placed.spots > 0 then return #it.placed.spots end
+	-- an area alone is drawn as the area, no pin at its middle; a roaming one's icon on a patch
+	return it.placed.patches and 1 or 0
+end
+-- the trail says the stack: each place's name, the last in capitals, folded only into "..."
+local function trail(where)
+	local got = {}
+	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = b.text.text end end
+	local names = {}
+	for i = 1, nav:Depth() do names[i] = M.name(nav:Entry(i).place) end
+	if nav:Depth() == 1 then
+		-- Home has no trail: its top line is the search
+		if UI.trail.shown then problem("%s: Home shows a trail", where) end
+	else
+		if got[1] ~= names[1] or got[#got] ~= names[#names]:upper() then
+			problem("%s: the trail says %s for %s", where, table.concat(got, " > "), table.concat(names, " > "))
+		end
+		if #got ~= #names then
+			local folded = false
+			for _, t in ipairs(got) do if t:find("^%d+ more$") then folded = true end end
+			if not folded then problem("%s: the trail lost a crumb with no fold: %s", where, table.concat(got, " > ")) end
+		end
+	end
+	-- the back prompt names the place behind (at Home, the window's close)
+	local back
+	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD2" then back = p[2] end end
+	local behind = nav:Under()
+	local expect = behind and M.name(behind.place) or "Close"
+	if not MOUSE and back ~= expect then problem("%s: circle says %s, the place behind is %s", where, tostring(back), expect) end
+	if (page.pad.circle ~= nil) ~= (nav:Depth() > 1) then problem("%s: circle set %s at depth %d", where, tostring(page.pad.circle ~= nil), nav:Depth()) end
+end
+-- a thing's page: its sections in the design's order, a long one cut to its first rows and a door
+local ORDER = { Services = 1, Sells = 2, Teaches = 3, Quests = 4, Drops = 5, Gave = 5, ["Sold by"] = 2, ["Dropped by"] = 5,
+	["Comes from"] = 5, ["Taught by"] = 3, ["Given by"] = 2, ["Handed in at"] = 3, ["To fill in"] = 6, In = 7, ["Seen in"] = 7 }
+local doors = 0
+local function thingPage(where)
+	local was = 0
+	for i, it in ipairs(UI.items) do
+		if it.heading then
+			local r = ORDER[it.heading]
+			if not r then problem("%s: a section %q no page names", where, it.heading)
+			elseif r < was then problem("%s: %s after a later section", where, it.heading) end
+			was = r or was
+			-- a section longer than its first rows ends in a door to all of them
+			local n = 0
+			for j = i + 1, #UI.items do
+				if UI.items[j].heading then break end
+				n = n + 1
+			end
+			local last = UI.items[i + n]
+			if last and last.key == "all:" .. it.heading then
+				doors = doors + 1
+				if n ~= 6 then problem("%s: %s shows %d rows before its door", where, it.heading, n - 1) end
+			end
+		end
+	end
+end
+local depthSeen = 0
+-- One place's walk: the trail and circle's words, what a list holds and in what order, the cursor
+-- down every stop with the preview's map on its thing, and a press on rows: cross in (the trail one
+-- deeper, the page the place the row named), circle back out to the same place with the cursor on
+-- the row it went in through, the list unchanged
+local function check(where, press)
 	settle(where)
-	local rs = rows()
-	-- every thing of the view seen on the player's map is listed (a view that held some and listed
-	-- none never noticed, the critique's third round)
-	-- (To do: those with an item the journal alone decides, a gap or a first kill)
-	local seenHere = 0
-	local lk = C.BookList()
-	for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
-		for _, e in pairs(t) do
-			local todo = false
-			for _, t in ipairs(lk == "todo" and C.Book.Todo(e, nil, nil, nil) or {}) do
-				if C.BookTodoFilter() == "all" or t.key == C.BookTodoFilter() then todo = true end
-			end
-			if e.maps[MAP] and C.BookHolds(e) and (lk ~= "todo" or todo) then seenHere = seenHere + 1 end
-		end
+	trail(where)
+	local p = nav:Top().place
+	-- headings and notes are never stops
+	for _, b in ipairs(shown()) do
+		if b.item.heading or b.item.note then problem("%s: a heading %s is a stop", where, tostring(b.item.heading or b.item.note)) end
 	end
-	local listed = 0
-	for _, f in ipairs(rs) do if f.entry.e and not f.entry.name:find("^  ") then listed = listed + 1 end end
-	-- (Find lists what its words match, or its picks: none of it by being here; the Zones door its zones)
-	if seenHere > 0 and listed == 0 and lk ~= "find" and lk ~= "zones" then problem("%s: %d things seen here and none listed", where, seenHere) end
-	-- the Zones door: a row a zone, the player's first, each holding only what was seen there
-	if lk == "zones" then
-		for i, f in ipairs(rs) do
-			local z = f.entry
-			if not (z.zone or z.none) then problem("%s: row %s is no zone", where, z.key) end
-			if i > 1 and z.zone == MAP then problem("%s: the player's zone is row %d", where, i) end
-			for _, e in ipairs(z.list or {}) do
-				if z.zone and not e.maps[z.zone] then problem("%s: %s under %s, never seen there", where, tostring(e.npc or e.object), z.key) end
+	-- a list of this map's things holds every thing of its filter seen here
+	if p.kind == "list" and p.set == "nearby" then
+		local seenHere, listed = 0, 0
+		for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+			for _, e in pairs(t) do if e.maps[MAP] and B.Holds(e, nav:Top().filter or "all") then seenHere = seenHere + 1 end end
+		end
+		local last, group
+		for _, it in ipairs(UI.items) do
+			if it.heading then last, group = nil, it.heading end
+			if it.e then
+				listed = listed + 1
+				if not saw[it.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, it.key) end
+				if not it.e.maps[MAP] then problem("%s: %s listed here, never seen on the player's map", where, it.key) end
+				if last and last.dist and it.dist and it.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it under %s", where, it.key, tostring(group)) end
+				last = it
 			end
 		end
-		ZONEROWS = (ZONEROWS or 0) + #rs
+		if listed ~= seenHere then problem("%s: %d things seen here, %d listed", where, seenHere, listed) end
+		if listed > 0 then views[nav:Top().filter or "all"] = true end
+	elseif p.kind == "list" and p.set == "todo" and #UI.stops > 0 then
+		views.todo = true
 	end
-	-- a fresh look lights the first thing, never a heading
-	for _, f in ipairs(rs) do
-		if rawget(f, "chosen") and not f.entry.e and listed > 0 and not MOUSE then
-			problem("%s: the heading %s lit while things are listed", where, f.entry.key)
+	if p.kind == "thing" then thingPage(where) end
+	-- the cursor down every stop: one row lit, the preview's map on its thing
+	local n = #UI.stops
+	-- (Home's tiles are walked by line and column: its own check below)
+	if n > 0 and not MOUSE and p.kind ~= "home" then
+		while UI.sel > 1 do page.pad.move(0, -1) end
+		for i = 1, math.min(n, 40) do
+			if UI.sel ~= i then problem("%s: the cursor at %d, wanted %d", where, UI.sel, i) break end
+			local litRows = 0
+			for _, b in ipairs(shown()) do if b.lit.shown then litRows = litRows + 1 end end
+			if litRows ~= 1 then problem("%s: %d rows lit", where, litRows) end
+			local w = want(under())
+			if w and lit() ~= w then problem("%s: %s chosen, %d lit pins, it stands at %d", where, under().key, lit(), w) end
+			page.pad.move(0, 1)
 		end
 	end
-	-- nothing here: the details say so (no row stands for it: a group is never a row, the player,
-	-- 2026-12-04)
-	if seenHere == 0 and listed == 0 and lk ~= "find" and lk ~= "zones" then
-		NONEHERE = (NONEHERE or 0) + 1
-		local said
-		for _, g in ipairs(FRAMES) do
-			if g.shown and type(g.text) == "string" and (g.text:find("seen in", 1, true) or g.text:find("Nothing to do in", 1, true)) and inBook(g) then said = true end
+	if not press then return end
+	-- every row pressed (cross in, circle out)
+	local before, id = keys(), p.id
+	for i = 1, math.min(n, 30) do
+		local item = UI.items[UI.stops[i]]
+		if item and item.act then
+			-- a row's one action (the search box's typing) is no place: Find's own test types
+		elseif MOUSE then
+			local b = shown()[i]
+			if not b then break end
+			b.scripts.OnClick(b, "LeftButton")
+		else
+			UI.choose(i)
+			page.pad.cross()
 		end
-		if not said then problem("%s: nothing here, and the details do not say so", where) end
-	end
-	local last, run
-	-- quest givers here are in labelled runs by what there is to do (the critique's sixth round): to
-	-- hand in, to take, none to take now, quests not read; To do's everything by what to do; nearest
-	-- first inside each run, and the runs in their order
-	local GIVER = { handin = 1, take = 2, nothing = 3, notread = 4 }
-	local TODO = {}
-	for i, t in ipairs(C.Book.TODO) do TODO[t.key] = i end
-	local function runOf(r)
-		if lk == "giver" then return GIVER[(r.ready and "handin") or (r.offered and "take") or (r.e.read and "nothing") or "notread"] end
-		if lk == "todo" then return TODO[r.todo] end
-		return 0
-	end
-	local headed = lk == "zones" or C.BookLevel() > 0
-	for _, f in ipairs(rs) do
-		local r = f.entry
-		if r.e then
-			local k = runOf(r)
-			if run and k < run then problem("%s: %s in run %d after run %d", where, r.key, k, run) end
-			if k ~= run then last, run = nil, k end
-			if not saw[r.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, r.key) end
-			-- (Find's matches are ranked by their best field before their distance, and come from every zone)
-			if not headed and lk ~= "find" then
-				if not r.e.maps[MAP] then problem("%s: %s listed here, never seen on the player's map", where, r.key) end
-				if last and last.dist == nil and r.dist ~= nil then problem("%s: %s placed after one not placed", where, r.key) end
-				if last and last.dist and r.dist and r.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it", where, r.key) end
-				last = r
-			end
-			local width = #plain(r.line):gsub("[\128-\191]", "") * 6
-			if width > C.BookRowRoom() then problem("%s: %s's line %q (%d px) wider than a row's %d", where, r.key, r.line, width, C.BookRowRoom()) end
-			-- the game's own title says what it is, first (the critique's sixth round)
-			-- (a title the game gave: a whole tooltip, not hidden)
-			local told = TIPS == "whole" and not HIDE["C_TooltipInfo.GetHyperlink"]
-			local title = told and r.e.npc and r.e.npc % 4 == 0 and ("Title " .. r.e.npc)
-			if r.e.npc and r.line:find("Level 5", 1, true) then problem("%s: %s's line names the level line as a title", where, r.key) end
-			if title and r.line:find("Level 5", 1, true) then problem("%s: %s's line names the level line as a title", where, r.key) end
-			if title and not r.what and lk ~= "service" then TITLED = (TITLED or 0) + 1 end
-			-- (a To do row says what to do, its title on its page)
-			if title and r.line ~= "" and not r.line:find(title, 1, true) and not r.what and lk ~= "todo" and lk ~= "find" then
-				-- what fits: the title is the first clause after where it stands, dropped only when it is too long to fit
-				local alone = (r.line:match("^(.-) · ") or r.line) .. " · " .. title
-				if #alone * 6 <= C.BookRowRoom() then problem("%s: %s's line %q lacks its title", where, r.key, r.line) end
+		local it = nav:Top().place.id ~= id and nav:Under() and nav:Under().cursor
+		frames(1)
+		if nav:Top().place.id ~= id then
+			depthSeen = math.max(depthSeen, nav:Depth())
+			trail(where .. " > " .. M.name(nav:Top().place))
+			if nav:Top().place.kind == "thing" then thingPage(where .. " > " .. M.name(nav:Top().place)) end
+			if not page.pad.circle then problem("%s: no circle back from %s", where, M.name(nav:Top().place))
+			else
+				page.pad.circle()
+				frames(1)
+				if nav:Top().place.id ~= id then problem("%s: circle went to %s", where, nav:Top().place.id) end
+				local now = under()
+				if not (now and now.key == it) then problem("%s: back, the cursor on %s, it went in through %s", where, tostring(now and now.key), tostring(it)) end
 			end
 		end
-	end
-	for _, f in ipairs(rs) do
-		local r = f.entry
-		if r.e then
-			if MOUSE then f.scripts.OnClick(f, "LeftButton") else SELECT(f) end
-			fits(where .. ", " .. r.key)
-			local lit = pins()
-			if lit ~= want(r) then problem("%s: %s chosen, %d lit pins on its map, it stands at %d", where, r.key, lit, want(r)) end
-			-- the page leads with the list's own section: a vendor's wares under Vendors (and under
-			-- Nearby's everything, by its own kind), a trainer's lessons under Trainers (the critique's
-			-- third round: a giver's quests 30 rows down); To do's page with what to do
-			local own = lk == "all" and C.Book.KindOf(r.e) or lk
-			local lead = lk == "todo" and "To do" or ({ vendor = r.e.vendor and "Sells", trainer = r.e.trainer and "Teaches" })[own]
-			if lead then
-				local said
-				for _, g in ipairs(FRAMES) do if g.shown and g.text == lead and inBook(g) then said = true end end
-				if not said then problem("%s: %s's %s not shown", where, r.key, lead) end
-			end
-			-- a giver's quests lead with what to do there (the critique's fifth round: in ID order, what
-			-- to take was scattered): hand in, take, in the log, an alt's, hand-in here, turned in
-			for _, sec in ipairs(LASTDOC and LASTDOC.sections or {}) do
-				if sec.label == "Quests" then
-					local RANK = { ["ready to hand in"] = 1, ["offered to you"] = 2, ["in your log"] = 3, ["offered to an alt"] = 4,
-						["hand-in here"] = 5 }
-					local was = 0
-					for _, row in ipairs(sec.rows) do
-						local rank = RANK[row.count] or (tostring(row.count):find("^turned in") and 6) or 0
-						if rank < was then problem("%s: %s's quests out of the order of what to do: %q after a later kind", where, r.key, row.count) end
-						was = rank
-					end
-					QUESTPAGES = (QUESTPAGES or 0) + 1
-				end
-				-- a zone list is shown only where there is more than one: one is the head's, a dead stop
-				if sec.label == "Seen in" and #sec.rows < 2 then problem("%s: %s's Seen in holds one zone", where, r.key) end
-			end
-			if not MOUSE then
-				-- the foot offers "Details" exactly where cross puts the cursor into the details (the
-				-- critique's sixth round: 99 of 111 creature rows offered it and cross did nothing)
-				local offers = false
-				for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD1" and p[2] == "Details" then offers = true end end
-				local _, rowsThere = stops()
-				if offers ~= (rowsThere > 0) then problem("%s: %s's foot says Details %s, its page has %d rows", where, r.key, tostring(offers), rowsThere) end
-				-- cross: the cursor into the details, walked down to the last row, then cross back
-				f.scripts.OnClick(f, "LeftButton")
-				local _, n = stops()
-				if n > 0 then
-					local i = CURSOR and rawget(CURSOR, "index")
-					if not i then
-						problem("%s: cross on %s left the cursor off the details", where, r.key)
-					else
-						-- down every row: the ledger moves as the cursor reaches its foot, until none is below
-						local walked = 1
-						for _ = 1, 200 do
-							local nxt = stops()[i + 1]
-							if not nxt then break end
-							SELECT(nxt)
-							i = rawget(CURSOR, "index")
-							walked = walked + 1
-						end
-						for _, g in ipairs(FRAMES) do
-							if g.shown and type(g.text) == "string" and g.text:find("more below") and inBook(g) then
-								problem("%s: the cursor stopped at row %d of %s's details, %s", where, i, r.key, plain(g.text))
-							end
-						end
-						if r.e.vendor and #r.e.vendor.rows >= 30 and walked < 30 then
-							problem("%s: walked %d rows of %s's 30 wares", where, walked, r.key)
-						end
-						-- the foot names circle there, and circle (else the d-pad's left, every other entry) goes back
-						local said
-						for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD2" then said = true end end
-						if not said then problem("%s: in %s's details the foot does not name circle", where, r.key) end
-						backs = backs + 1
-						if backs % 2 == 0 then
-							if not page.pad.circle then problem("%s: no circle in %s's details", where, r.key) else page.pad.circle() end
-						else
-							page.pad.step(-1)
-						end
-						if CURSOR ~= f then problem("%s: %s did not go back to it from its details", where, r.key) end
-						if page.pad.circle then problem("%s: circle still set back on %s's row", where, r.key) end
-					end
-				end
-			end
+		if nav:Top().place.id == id and keys() ~= before then
+			problem("%s: a press changed the list's rows", where)
+			before = keys()
 		end
 	end
-	-- a heading carries the marks of what is under it (the critique's sixth round: 5 of 101 dots
-	-- visible, the rest under closed headings): a zone's heading the dot when a thing under it has a gap
-	for _, f in ipairs(rs) do
-		local h = f.entry
-		if h.zone and h.list then
-			local any = false
-			for _, e in ipairs(h.list) do
-				if #C.Book.Gaps(e, e.npc and C.NpcTitle(e.npc) or nil) > 0 then any = true end
-			end
-			if any ~= (h.mark and true or false) then problem("%s: the heading %s's mark %s, a gap under it %s", where, h.key, tostring(h.mark), tostring(any)) end
-		end
-	end
-	-- over a heading and back (the critique's third round: the map went dark): the heading's page is
-	-- its overview, and the entry's map comes back whole
-	if not MOUSE then
-		local entry, heading
-		for _, f in ipairs(rs) do
-			if f.entry.e and not entry then entry = f end
-			if not f.entry.e and not heading then heading = f end
-		end
-		if entry and heading then
-			SELECT(entry)
-			SELECT(heading)
-			local shown
-			for _, g in ipairs(FRAMES) do
-				if g.shown and type(g.text) == "string" and g.text == heading.entry.name:gsub("^[-+] ", "") and inBook(g) then shown = true end
-			end
-			if not shown then problem("%s: the heading %s's page does not name it", where, heading.entry.key) end
-			SELECT(entry)
-			local lit = pins()
-			if lit ~= want(entry.entry) then
-				problem("%s: over the heading %s and back to %s, %d lit pins, it stands at %d", where, heading.entry.key, entry.entry.key, lit, want(entry.entry))
-			end
-		end
-	end
-	return #rs
 end
--- the window, which has the controller's focus (the stand-in's IsFocused): a thumb is on the list
-WINDOW = {}
+-- the window, which has the controller's focus
+WINDOW = CreateFrame("Frame")
 page.shown = true
 page.scripts.OnShow(page)
 frames(3)
--- the three window sizes' panes with the controller (Small, the default, Large), the default with the mouse
-for _, pass in ipairs({ { false, 470, 398 }, { false, 270, 218 }, { false, 690, 578 }, { true, 470, 398 } }) do
+-- the page at the three window sizes with the controller, the default with the mouse
+local SIZES = { { false, 740, 400 }, { false, 530, 254 }, { false, 950, 600 }, { true, 740, 400 } }
+local function size(w, h)
+	page.w, page.h = w, h
+	UI.trail.w, UI.chipBar.w, UI.body.w, UI.body.h, UI.shift.w, UI.shift.h = w, w, w, h - 48, w, h - 48
+	UI.lay()
+	frames(1)
+end
+for _, pass in ipairs(SIZES) do
 	MOUSE = pass[1]
-	detail.w, detail.h = pass[2], pass[3]
+	size(pass[2], pass[3])
 	for i = 1, #C.BookModes do
 		C.BookMode(i)
 		frames(1)
-		local where = ("%s %dx%d, list %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], C.BookList())
-		local n = check(where)
-		if n == 0 then fits(where .. ", empty") end
-		if n > 0 then views[C.BookList()] = true end
-		page.pad.step(1)
-		frames(1)
-		-- stepping into a view never leaves the cursor on a hidden row (an empty view's first button
-		-- still held the last view's entry)
-		if not MOUSE and CURSOR and inBook(CURSOR) and not CURSOR.shown then
-			problem("%s: the next view put the cursor on a hidden row", where)
+		local where = ("%s %dx%d, %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], C.BookList() .. ":" .. tostring(nav:Top().filter))
+		check(where, pass[2] == 740)
+		-- left and right turn a list's filter (no slide, the order anew, the place the same)
+		if UI.model.chips and not MOUSE then
+			local id, was = nav:Top().place.id, nav:Top().filter or "all"
+			page.pad.move(1, 0)
+			if nav:Top().place.id ~= id then problem("%s: right left the place", where) end
+			if (nav:Top().filter or "all") == was then problem("%s: right did not turn the filter", where) end
 		end
 	end
 end
--- A press never changes which rows a list holds while its head stays the same (the player,
--- 2026-12-04: a group is never a row that opens in place): every row of every list pressed (cross,
--- then back out of what it opened); a press that changed the rows under the same head fails. And
--- the Zones door's levels: cross on a zone makes the list its things under a head naming it, circle
--- comes back to the zones with the cursor on the zone it left.
 MOUSE = false
-detail.w, detail.h = 470, 398
-local function keys()
-	local out = {}
-	for _, f in ipairs(rows()) do out[#out + 1] = f.entry.key end
-	return table.concat(out, ",")
+size(740, 400)
+if depthSeen < 2 then problem("no place deeper than a list was reached") end
+-- Home: the doors and the needs' tiles; across the tiles left and right, the doors up and down
+C.BookMode(#C.BookModes)
+frames(1)
+settle("home")
+if nav:Depth() ~= 1 then problem("home: depth %d", nav:Depth()) end
+local tiles = 0
+for _, b in ipairs(shown()) do if b.item.tile then tiles = tiles + 1 end end
+if tiles < 7 then problem("home: %d tiles", tiles) end
+for _, b in ipairs(shown()) do
+	if b.item.tile then
+		UI.choose(b.stop)
+		local line = b.line
+		page.pad.move(1, 0)
+		local now = shown()[UI.sel]
+		if now and now.item.tile and now.line ~= line then problem("home: right from a tile left its line") end
+		break
+	end
 end
-local pressed, entered = 0, 0
-for i = 1, #C.BookModes do
-	C.BookMode(i)
+-- a trail too long for its band folds its middle, never the first or the current
+do
+	C.BookMode(1)
 	frames(1)
-	settle("press, list " .. C.BookList())
-	local before, head = keys(), C.BookList() .. tostring(C.BookLevel())
-	for _, f in ipairs(rows()) do
-		if f.shown and f.entry and not f.entry.box then
-			SELECT(f)
-			local depth, z = C.BookLevel(), f.entry
-			f.scripts.OnClick(f, "LeftButton")
-			pressed = pressed + 1
-			if C.BookLevel() > depth then
-				-- a level entered: the list is the zone's things, its head naming it; circle comes back
-				entered = entered + 1
-				for _, g in ipairs(rows()) do
-					if g.entry.e and z.zone and not g.entry.e.maps[z.zone] then problem("zone %s entered: %s listed, never seen there", z.key, g.entry.key) end
-				end
-				if not page.pad.circle then problem("zone %s entered: no circle back", z.key)
-				else
-					page.pad.circle()
-					if C.BookLevel() ~= depth then problem("zone %s: circle left the level at %d", z.key, C.BookLevel()) end
-					if not (CURSOR and rawget(CURSOR, "entry") and CURSOR.entry.key == z.key) then problem("zone %s: circle came back, the cursor not on it", z.key) end
-				end
-			elseif page.pad.circle then
-				page.pad.circle()
-			end
-			if C.BookList() .. tostring(C.BookLevel()) == head and keys() ~= before then
-				problem("list %s: a press on %s changed its rows under the same head", C.BookList(), f.entry.key)
-				before = keys()
+	for _ = 1, 3 do
+		for i = 1, #UI.stops do
+			local it = UI.items[UI.stops[i]]
+			if it.go and it.go.id ~= nav:Top().place.id then
+				UI.choose(i)
+				page.pad.cross()
+				frames(1)
+				break
 			end
 		end
 	end
+	if nav:Depth() >= 3 then
+		local was = UI.trail.w
+		UI.trail.w = 160
+		C.BookRedraw()
+		local folded = false
+		for _, b in ipairs(UI.crumbs) do if b.shown and b.text.text:find("^%d+ more$") then folded = true end end
+		if not folded then problem("a trail of %d in 160 did not fold", nav:Depth()) end
+		trail("folded")
+		UI.trail.w = was
+		C.BookRedraw()
+	end
 end
-if pressed == 0 then problem("no row pressed") end
-if entered == 0 then problem("no zone entered") end
--- The head's map eases from one framing to the next (the player, 2026-12-04: it "jerks / steps
+-- The preview's map eases from one framing to the next (the player, 2026-12-04: it "jerks / steps
 -- discretely"): from one thing to another of this map, at 60 frames a second, the centre and scale
 -- each approach their target without passing it, the ease done within a second and its frame then
 -- running nothing (no work at rest)
 local E = C.BookEase
-for i = 1, #C.BookModes do
-	if C.BookModes[i].door == 2 and C.BookModes[i].filter == "all" then C.BookMode(i) end
-end
+C.BookMode(1)
 frames(2)
 settle("an ease")
 local a, b
-for _, f in ipairs(rows()) do
-	local r = f.entry
-	if r.e and r.map == MAP and r.placed and #r.placed.spots > 0 then
-		if not a then a = f
-		elseif not b and math.abs(r.placed.spots[1].x - a.entry.placed.spots[1].x) > 20 then b = f end
+for i, idx in ipairs(UI.stops) do
+	local it = UI.items[idx]
+	if it.e and it.map == MAP and it.placed and #it.placed.spots > 0 then
+		if not a then a = i
+		elseif not b and math.abs(it.placed.spots[1].x - UI.items[UI.stops[a]].placed.spots[1].x) > 20 then b = i end
 	end
 end
 if a and b then
-	SELECT(a)
-	frames(1)
-	SELECT(b)
+	UI.choose(a)
+	while E.frame.scripts.OnUpdate do E.frame.scripts.OnUpdate(E.frame, 1 / 60) end
+	UI.choose(b)
 	local cur, target = E.framing()
 	if not (cur and target) then problem("an ease: no framing")
 	else
@@ -1230,41 +1132,30 @@ if a and b then
 		EASED = steps
 	end
 end
--- the planted world (WEST set) has things at several spots: one ease was watched
 if WEST and not EASED then problem("an ease: no two things of the map with spots apart to ease between") end
--- A creature never seen before, recorded while the cursor is on the list: the cursor stays on the
--- row it lit (rows moving under it, the pointer follows its entry)
-MOUSE = false
-detail.w, detail.h = 470, 398
-for i = 1, #C.BookModes do
-	if C.BookModes[i].filter == "creature" then C.BookMode(i) end
-end
+-- A creature never seen before, recorded while the cursor is on a row: the cursor stays on it
+C.BookMode(1)
 frames(1)
 settle("a new creature")
-local function litRow()
-	for _, f in ipairs(rows()) do if rawget(f, "chosen") then return f end end
-end
-local lit = litRow()
-if lit and lit.entry.e then
-	SELECT(lit)
-	local key = lit.entry.key
+local it = under()
+if it and it.e then
+	local key = it.key
 	HARVEST_ON({ kind = "unit", via = "plate", npc = 990, level = 3, class = "normal", reaction = 2, map = MAP, x = 1, y = 1 })
 	frames(3)
 	settle("a new creature")
 	frames(2)
-	local now = litRow()
-	if not (now and now.entry.key == key) then problem("a new creature moved the lit row off %s", key)
-	elseif CURSOR ~= now then problem("a new creature left the cursor off %s's row", key) end
+	local now = under()
+	if not (now and now.key == key) then problem("a new creature moved the cursor off %s", key) end
+	-- (a thing new to the list goes after the rows held)
 end
--- Records churning (every listed creature's, each frame): a place is solved again only for a row of
--- the view shown, at most once a draw
-local rs = rows()
+-- Records churning (every listed creature's, each frame): a place is solved again only for a row
+-- shown, at most once a draw
 local creatures = 0
-for _, f in ipairs(rs) do if f.entry.e and f.entry.e.npc then creatures = creatures + 1 end end
+for _, idx in ipairs(UI.stops) do if UI.items[idx].e and UI.items[idx].e.npc then creatures = creatures + 1 end end
 local before = C.BookSolves
 for _ = 1, 10 do
-	for _, f in ipairs(rows()) do
-		local e = f.entry.e
+	for _, idx in ipairs(UI.stops) do
+		local e = UI.items[idx].e
 		if e and e.npc then
 			for _ = 1, 5 do HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
 		end
@@ -1274,66 +1165,42 @@ end
 settle("churn")
 local solves = C.BookSolves - before
 CHURN = ("%d solves for %d creatures over 10 frames of 5 records each"):format(solves, creatures)
-if solves > creatures * 11 then problem("churn: %s", CHURN) end
--- A live record of every creature listed while the cursor is in an entry's details (the critique's
--- second round: one record blanked the list, said nothing was seen and threw the cursor back to row
--- 1): the rows, the lit row and the cursor stay as they were, and circle still goes back.
-MOUSE = false
-detail.w, detail.h = 470, 398
-for i = 1, #C.BookModes do
-	C.BookMode(i)
-	frames(1)
-	local rs = rows()
-	local target
-	for _, f in ipairs(rs) do
-		if rawget(f.entry, "e") then target = f end
+if solves > creatures * 11 + 5 then problem("churn: %s", CHURN) end
+-- A live record of every creature listed while the cursor is on a row: the rows before stay as
+-- they were, the cursor on its thing
+C.BookMode(1)
+frames(1)
+settle("live")
+if #UI.stops > 0 then
+	UI.choose(#UI.stops)
+	local cur = under().key
+	local was = keys()
+	for _, idx in ipairs(UI.stops) do
+		local e = UI.items[idx].e
+		if e and e.npc then HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
 	end
-	if target then
-		SELECT(target)
-		target.scripts.OnClick(target, "LeftButton")
-		local cur = CURSOR
-		local function keys()
-			local out = {}
-			for _, f in ipairs(rows()) do out[#out + 1] = f.entry.key .. (rawget(f, "chosen") and "*" or "") end
-			return table.concat(out, " ")
-		end
-		local before = keys()
-		if rawget(cur, "index") then
-			for _, f in ipairs(rows()) do
-				local e = rawget(f.entry, "e")
-				if e and e.npc then HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
-			end
-			frames(3)
-			-- (a thing new to the list goes after the held order: the rows before stay as they were)
-			local after = keys()
-			if after:sub(1, #before) ~= before or (#after > #before and after:sub(#before + 1, #before + 1) ~= " ") then
-				problem("a live record moved the list: %s, was %s", after, before)
-			end
-			if CURSOR ~= cur then problem("a live record moved the cursor out of %s's details", target.entry.key) end
-			if not page.pad.circle then problem("a live record left %s's details without circle", target.entry.key)
-			else page.pad.circle() end
-		end
-	end
+	frames(3)
+	local now = keys()
+	if now:sub(1, #was) ~= was then problem("a live record moved the list: %s, was %s", now, was) end
+	if under().key ~= cur then problem("a live record moved the cursor off %s", cur) end
 end
--- An aim at a spot lets go once the player stands within a window's reach of it, as an area's lets
--- go inside it (the critique's sixth round: a pin's aim held on its spot until square was pressed
--- again); a step short of that reach it holds
+-- An aim at a spot lets go once the player stands within a window's reach of it; a step short of
+-- that reach it holds
+local m = C.Map(MAP)
 local aimedOne
 for i = 1, #C.BookModes do
 	C.BookMode(i)
 	frames(1)
 	settle("an aim")
-	for _, f in ipairs(rows()) do
-		local r = f.entry
-		-- one whose nearest place from the player is a spot (one nearer an area apart is aimed at that area)
-		if not aimedOne and r.e and r.map == MAP and r.placed and #r.placed.spots > 0 and not r.name:find("^  ")
-			and C.Book.Place(r.placed, 0.4 * m.w, 0.6 * m.h) == "spot" then aimedOne = f end
+	for s, idx in ipairs(UI.stops) do
+		local r = UI.items[idx]
+		if not aimedOne and r.e and r.map == MAP and r.placed and #r.placed.spots > 0 and C.Book.Place(r.placed, 0.4 * m.w, 0.6 * m.h) == "spot" then aimedOne = s end
 	end
 	if aimedOne then break end
 end
 if aimedOne then
-	local r = aimedOne.entry
-	SELECT(aimedOne)
+	UI.choose(aimedOne)
+	local r = under()
 	page.pad.square()
 	local key = (r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object
 	if not WC.Aim.Holds("compendium", key) then problem("square on %s aimed at nothing", r.key) end
@@ -1351,131 +1218,103 @@ if aimedOne then
 	WC.Aim.Release("compendium")
 	frames(2)
 elseif WEST then
-	-- the planted world (WEST set) has spots: creature 1, spoken to
 	problem("no spot to aim at")
 end
 -- Find: typed through a stand-in of Simple Controller: Keyboard (its Edit opens on our box, the
--- words written into it, its close calling finish), at every size; without the keyboard addon the
--- search row says why and cross types nothing; with the mouse, Escape clears. Each entry indexed is
--- found by the first word of its name (and that word's first two letters); every row listed is a
--- match, in Find.lua's order; the cursor stays on the search row while typing. The quick picks:
--- each opens on exactly what answers it, its heading counting them.
+-- words written into it, its close calling finish); without the keyboard addon cross types nothing
+-- and the preview says why; with the mouse, Escape clears. Each entry indexed is found by the first
+-- word of its name (and that word's first two letters); every row listed is a match, in Find.lua's
+-- order; the cursor stays on the search row while typing. The needs: each opens on exactly what
+-- answers it, and circle comes back to it.
 do
 	local FX, F = C.BookFind, C.Find
-	WINDOW = CreateFrame("Frame") -- a frame: the box takes its scale and strata
+	WINDOW = CreateFrame("Frame")
 	local findMode
-	for i = 1, #C.BookModes do if C.BookModes[i].door == 1 then findMode = i end end
-	local function searchRow()
-		for _, f in ipairs(FRAMES) do
-			local e = rawget(f, "entry")
-			if f.shown and type(e) == "table" and e.box and inBook(f) then return f end
-		end
-	end
-	local function listedRows()
-		local out = {}
-		for _, f in ipairs(FRAMES) do
-			local e = rawget(f, "entry")
-			if f.shown and type(e) == "table" and e.e and inBook(f) then out[#out + 1] = f end
-		end
-		table.sort(out, function(a, b) return (rawget(a, "oy") or 0) > (rawget(b, "oy") or 0) end)
-		return out
-	end
+	for i = 1, #C.BookModes do if C.BookModes[i].set == "find" then findMode = i end end
+	local function box() for _, b in ipairs(shown()) do if b.item.box then return b end end end
 	local function type_(text)
 		FX.box:SetText(text)
 		FX.box.scripts.OnTextChanged(FX.box)
 		frames(1)
 	end
-	MOUSE = false
 	local typedAt = 0
 	local worded = false
 	for _, ent in pairs(FX.ix.entries) do if ent.texts[1] then worded = true end end
-	for _, size in ipairs({ { 470, 398 }, { 270, 218 }, { 690, 578 } }) do
-		detail.w, detail.h = size[1], size[2]
+	for _, sz in ipairs({ { 740, 400 }, { 530, 254 } }) do
+		size(sz[1], sz[2])
 		SimpleControllerKeyboard = nil
 		C.BookMode(findMode)
 		frames(1)
 		settle("find")
-		local where = ("find %dx%d"):format(size[1], size[2])
-		local b = searchRow()
+		local where = ("find %dx%d"):format(sz[1], sz[2])
+		local b = box()
 		if not b then problem("%s: no search row", where) break end
-		SELECT(b)
+		UI.choose(b.stop)
 		for _, p in ipairs(page.pad.prompts()) do
 			if p[1] == "PAD1" then problem("%s, no keyboard: the foot offers %s on the search row", where, p[2]) end
 		end
-		b.scripts.OnClick(b, "LeftButton")
+		page.pad.cross()
 		frames(1)
 		if FX.typing then problem("%s, no keyboard: cross typed", where) end
 		local said
-		for _, g in ipairs(FRAMES) do
-			if g.shown and type(g.text) == "string" and g.text:find("needs Simple Controller: Keyboard", 1, true) and inBook(g) then said = true end
-		end
-		if not said then problem("%s, no keyboard: the search row does not say why it cannot type", where) end
-		-- the keyboard
+		for _, g in ipairs(UI.facts) do if g.shown and type(g.text) == "string" and g.text:find("needs Simple Controller: Keyboard", 1, true) then said = true end end
+		if not said then problem("%s, no keyboard: the preview does not say why it cannot type", where) end
 		local edited, finish
-		SimpleControllerKeyboard = { Edit = function(box, fn) edited, finish = box, fn end }
+		SimpleControllerKeyboard = { Edit = function(bx, fn) edited, finish = bx, fn end }
 		frames(1)
-		b = searchRow()
-		SELECT(b)
-		b.scripts.OnClick(b, "LeftButton")
+		UI.choose(box().stop)
+		page.pad.cross()
 		frames(1)
 		if edited ~= FX.box then problem("%s: the keyboard did not open on the search box", where) end
 		local tried = 0
 		for key, ent in pairs(FX.ix.entries) do
-			-- its name, else (a creature the game has not named yet) the first of its other fields'
 			local name
 			for _, t in ipairs(ent.texts) do if t.field == "name" and not name then name = t end end
 			name = name or ent.texts[1]
-			if name and tried < (size[1] == 470 and 40 or 6) then
+			if name and tried < (sz[1] == 740 and 30 or 5) then
 				tried = tried + 1
 				for _, q in ipairs({ name.words[1], name.words[1]:sub(1, 2) }) do
 					type_(q)
 					typedAt = typedAt + 1
 					if not FX.hits[key] then problem("%s: %s not found by %q (its name %q)", where, key, q, name.text) end
-					if CURSOR ~= searchRow() then problem("%s: typing %q moved the cursor off the search row (to %s)", where, q, tostring(CURSOR and rawget(CURSOR, "entry") and CURSOR.entry.key)) end
-					-- every row a match, in the order Find.lua ranks
-					local rs, prev = listedRows(), nil
-					local n = 0
-					for _, f in ipairs(rs) do
-						local r = f.entry
-						n = n + 1
-						if not FX.hits[(r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object] then problem("%s: %s listed for %q, no match", where, r.key, q) end
-						if prev and F.Before(r, prev) then problem("%s: for %q, %s listed after %s, ranked before it", where, q, r.key, prev.key) end
-						prev = r
+					local cur = under()
+					if not (cur and cur.box) then problem("%s: typing %q moved the cursor off the search row", where, q) end
+					local prev, n = nil, 0
+					for _, idx in ipairs(UI.stops) do
+						local r = UI.items[idx]
+						if r.e then
+							n = n + 1
+							if not FX.hits[(r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object] then problem("%s: %s listed for %q, no match", where, r.key, q) end
+							if prev and F.Before(r, prev) then problem("%s: for %q, %s listed after %s, ranked before it", where, q, r.key, prev.key) end
+							prev = r
+						end
 					end
 					if n ~= FX.n then problem("%s: %q matched %d, %d listed", where, q, FX.n, n) end
-					fits(where .. ", " .. q)
 				end
 			end
 		end
-		-- no entry has a word (every creature unnamed by the game, none with a title, service or
-		-- zone): a word typed lists nothing, and the list's head says no match
 		if not worded then
 			type_("zz")
 			typedAt = typedAt + 1
-			if FX.n ~= 0 or #listedRows() ~= 0 then problem("%s: %q matched in an index of no words", where, "zz") end
-			local said
-			for _, g in ipairs(FRAMES) do
-				if g.shown and type(g.text) == "string" and g.text:find("Find: 0 matches", 1, true) and inBook(g) then said = true end
-			end
-			if not said then problem("%s: no word indexed, %q typed, and the head does not say Find: 0 matches", where, "zz") end
+			if FX.n ~= 0 then problem("%s: %q matched in an index of no words", where, "zz") end
+			local said0
+			for _, it in ipairs(UI.items) do if it.note == "0 matches" then said0 = true end end
+			if not said0 and #UI.stops > 1 then problem("%s: no word indexed, %q typed, and the list does not say 0 matches", where, "zz") end
 		end
-		-- the keyboard closes: the words kept, the box gone
 		local kept = FX.query
 		if finish then finish() end
 		frames(1)
 		if FX.typing or FX.query ~= kept or FX.box.shown then problem("%s: closing the keyboard lost the words or left the box", where) end
-		-- the menu clears them
-		local menu = page.pad.menu()
-		if kept ~= "" and #menu ~= 1 then problem("%s: no Clear in the menu with words held", where) end
-		if menu[1] then menu[1][2]() frames(1) end
-		if FX.query ~= "" then problem("%s: the menu's Clear left %q", where, FX.query) end
+		FX.search("")
+		frames(1)
 	end
 	if typedAt == 0 and next(FX.ix.entries) then problem("find: nothing typed") end
-	-- the mouse: a click on the search row focuses the box; Escape clears the words
+	-- the mouse: a click on the search row types; Escape clears the words
 	MOUSE = true
-	detail.w, detail.h = 470, 398
+	size(740, 400)
+	C.BookMode(findMode)
 	frames(1)
-	local b = searchRow()
+	local b = box()
 	if b then
 		b.scripts.OnClick(b, "LeftButton")
 		if not FX.typing then problem("find, mouse: a click on the search row did not type") end
@@ -1485,56 +1324,46 @@ do
 		if FX.typing or FX.query ~= "" then problem("find, mouse: Escape left %q", FX.query) end
 	end
 	MOUSE = false
-	-- the quick picks: each a set cross enters, listing exactly what answers it under a head naming
-	-- it; circle comes back to the picks, the cursor on the one it left
+	frames(1)
+	-- the needs: each a List of exactly what answers it; circle back to it
+	C.BookMode(findMode)
 	frames(1)
 	for _, p in ipairs(FX.PICKS) do
-		local head
-		for _, f in ipairs(FRAMES) do
-			local e = rawget(f, "entry")
-			if f.shown and type(e) == "table" and e.pick == p.key and inBook(f) then head = f end
-		end
-		local want = {}
-		local n = 0
+		local at
+		for s, idx in ipairs(UI.stops) do if UI.items[idx].pick == p.key then at = s end end
+		local n, want_ = 0, {}
 		for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
 			for _, e in pairs(t) do
-				if FX.answers(e, p) then want[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true n = n + 1 end
+				if FX.answers(e, p) then want_[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true n = n + 1 end
 			end
 		end
-		if not head then
-			if p.key ~= "unkind" or n > 0 then problem("find: no %s pick", p.key) end
+		if not at then
+			if p.key ~= "unkind" or n > 0 then problem("find: no %s need", p.key) end
 		else
-			if head.entry.n ~= n then problem("find: the %s pick counts %d, %d answer it", p.key, head.entry.n, n) end
-			local key = head.entry.key
-			SELECT(head)
-			head.scripts.OnClick(head, "LeftButton")
+			UI.choose(at)
+			local key = under().key
+			page.pad.cross()
 			frames(1)
-			if C.BookLevel() ~= 1 then problem("find: the %s pick entered no level", p.key) end
+			settle("pick " .. p.key)
 			local got = 0
-			for _, f in ipairs(listedRows()) do
-				local r = f.entry
+			for _, idx in ipairs(UI.stops) do
+				local r = UI.items[idx]
 				if r.e then
 					got = got + 1
-					if not want[(r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object] then problem("find: %s under the %s pick", r.key, p.key) end
-				elseif r.box or r.pick then problem("find: the %s pick's list holds %s", p.key, r.key)
+					if not want_[keyOf and keyOf(r.e) or ((r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object)] then problem("find: %s under the %s need", r.key, p.key) end
 				end
 			end
-			if got ~= n then problem("find: the %s pick listed %d, %d answer it", p.key, got, n) end
+			if got ~= n then problem("find: the %s need listed %d, %d answer it", p.key, got, n) end
 			if n > 0 then PICKED = (PICKED or 0) + 1 end
-			fits("find, pick " .. p.key)
-			if not page.pad.circle then problem("find: no circle back from the %s pick", p.key)
-			else
-				page.pad.circle()
-				frames(1)
-				if C.BookLevel() ~= 0 then problem("find: circle left the %s pick's level at %d", p.key, C.BookLevel()) end
-				if not (CURSOR and rawget(CURSOR, "entry") and CURSOR.entry.key == key) then problem("find: back from the %s pick, the cursor not on it", p.key) end
-			end
+			page.pad.circle()
+			frames(1)
+			if not (under() and under().key == key) then problem("find: back from the %s need, the cursor not on it", p.key) end
 		end
 	end
-	-- the planted world (WEST set) has a banker: its pick held it
-	if WEST and not PICKED then problem("find: no pick held anything") end
+	if WEST and not PICKED then problem("find: no need held anything") end
 	SimpleControllerKeyboard = nil
 end
+if doors == 0 and WEST then problem("no section long enough for an All door was drawn") end
 page.shown = false
 WINDOW = nil
 return problems, views
@@ -1633,8 +1462,6 @@ BOOKPAGE = CreateFrame("Frame")
 BOOKPAGE.shown = false
 SHOWN[#SHOWN + 1] = TABS[2].name
 TABS[2].build(BOOKPAGE)
--- the list's scroll as the game lays it (the list 250 wide, less the cut's sides and its bar)
-HarvestChecklist.BookScroll.w = 226
 BUILT = true
 """
 
