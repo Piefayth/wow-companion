@@ -837,9 +837,13 @@ local function check(where)
 	local rs = rows()
 	-- every thing of the view seen on the player's map is listed (a view that held some and listed
 	-- none never noticed, the critique's third round)
+	-- (To do: those with an item the journal alone decides, a gap or a first kill)
 	local seenHere = 0
-	for _, e in ipairs(C.Book.List(C.BookFacts(), C.Book.KINDS[C.BookView()].key)) do
-		if e.maps[MAP] then seenHere = seenHere + 1 end
+	local lk = C.BookList()
+	for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+		for _, e in pairs(t) do
+			if e.maps[MAP] and C.BookHolds(e) and (lk ~= "todo" or #C.Book.Todo(e, nil, nil, nil) > 0) then seenHere = seenHere + 1 end
+		end
 	end
 	local listed = 0
 	for _, f in ipairs(rs) do if f.entry.e and not f.entry.name:find("^  ") then listed = listed + 1 end end
@@ -861,7 +865,7 @@ local function check(where)
 		end
 		local said
 		for _, g in ipairs(FRAMES) do
-			if g.shown and type(g.text) == "string" and g.text:find("None seen in", 1, true) and inBook(g) then said = true end
+			if g.shown and type(g.text) == "string" and (g.text:find("seen in", 1, true) or g.text:find("Nothing to do in", 1, true)) and inBook(g) then said = true end
 		end
 		if not said then problem("%s: nothing here, and the list does not say so", where) end
 	end
@@ -874,7 +878,7 @@ local function check(where)
 		if r.zone then headed = true
 		elseif r.section then last, section = nil, r.section
 		else
-			if C.Book.KINDS[C.BookView()].key == "giver" and not headed and section ~= todo(r) then
+			if lk == "giver" and not headed and section ~= todo(r) then
 				problem("%s: giver %s under %s, its state %s", where, r.key, tostring(section), todo(r))
 			end
 			if not saw[r.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, r.key) end
@@ -889,8 +893,9 @@ local function check(where)
 			-- the game's own title says what it is, first (the critique's sixth round)
 			local title = r.e.npc and r.e.npc % 4 == 0 and ("Title " .. r.e.npc)
 			if title and r.line:find("Level 5", 1, true) then problem("%s: %s's line names the level line as a title", where, r.key) end
-			if title and not r.what and C.Book.KINDS[C.BookView()].key ~= "service" then TITLED = (TITLED or 0) + 1 end
-			if title and r.line ~= "" and not r.line:find(title, 1, true) and not r.what then
+			if title and not r.what and lk ~= "service" then TITLED = (TITLED or 0) + 1 end
+			-- (a To do row says what to do, its title on its page)
+			if title and r.line ~= "" and not r.line:find(title, 1, true) and not r.what and lk ~= "todo" then
 				-- what fits: the title is the first clause after where it stands, dropped only when it is too long to fit
 				local alone = (r.line:match("^(.-) · ") or r.line) .. " · " .. title
 				if #alone * 6 <= C.BookRowRoom() then problem("%s: %s's line %q lacks its title", where, r.key, r.line) end
@@ -904,9 +909,11 @@ local function check(where)
 			fits(where .. ", " .. r.key)
 			local lit = pins()
 			if lit ~= want(r) then problem("%s: %s chosen, %d lit pins on its map, it stands at %d", where, r.key, lit, want(r)) end
-			-- the page leads with the view's own section: a vendor's wares under Vendors, a trainer's
-			-- lessons under Trainers (the critique's third round: a giver's quests 30 rows down)
-			local lead = ({ vendor = r.e.vendor and "Sells", trainer = r.e.trainer and "Teaches" })[C.Book.KINDS[C.BookView()].key]
+			-- the page leads with the list's own section: a vendor's wares under Vendors (and under
+			-- Nearby's everything, by its own kind), a trainer's lessons under Trainers (the critique's
+			-- third round: a giver's quests 30 rows down); To do's page with what to do
+			local own = lk == "all" and C.Book.KindOf(r.e) or lk
+			local lead = lk == "todo" and "To do" or ({ vendor = r.e.vendor and "Sells", trainer = r.e.trainer and "Teaches" })[own]
 			if lead then
 				local said
 				for _, g in ipairs(FRAMES) do if g.shown and g.text == lead and inBook(g) then said = true end end
@@ -1024,12 +1031,13 @@ frames(3)
 for _, pass in ipairs({ { false, 470, 398 }, { false, 270, 218 }, { false, 690, 578 }, { true, 470, 398 } }) do
 	MOUSE = pass[1]
 	detail.w, detail.h = pass[2], pass[3]
-	for i = 1, #C.Book.KINDS do
+	for i = 1, #C.BookModes do
+		C.BookMode(i)
 		frames(1)
-		local where = ("%s %dx%d, view %d"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], i)
+		local where = ("%s %dx%d, list %s"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], C.BookList())
 		local n = check(where)
 		if n == 0 then fits(where .. ", empty") end
-		if n > 0 then views[C.Book.KINDS[i].key] = true end
+		if n > 0 then views[C.BookList()] = true end
 		page.pad.step(1)
 		frames(1)
 		-- stepping into a view never leaves the cursor on a hidden row (an empty view's first button
@@ -1043,11 +1051,10 @@ end
 -- row it lit (rows moving under it, the pointer follows its entry)
 MOUSE = false
 detail.w, detail.h = 470, 398
-for i = 1, #C.Book.KINDS do
-	if C.Book.KINDS[C.BookView()].key == "creature" then break end
-	page.pad.step(1)
-	frames(1)
+for i = 1, #C.BookModes do
+	if C.BookModes[i].filter == "creature" then C.BookMode(i) end
 end
+frames(1)
 settle("a new creature")
 local function litRow()
 	for _, f in ipairs(rows()) do if rawget(f, "chosen") then return f end end
@@ -1088,7 +1095,8 @@ if solves > creatures * 11 then problem("churn: %s", CHURN) end
 -- 1): the rows, the lit row and the cursor stay as they were, and circle still goes back.
 MOUSE = false
 detail.w, detail.h = 470, 398
-for _ = 1, #C.Book.KINDS do
+for i = 1, #C.BookModes do
+	C.BookMode(i)
 	frames(1)
 	local rs = rows()
 	local target
@@ -1117,13 +1125,13 @@ for _ = 1, #C.Book.KINDS do
 			else page.pad.circle() end
 		end
 	end
-	page.pad.step(1)
 end
 -- An aim at a spot lets go once the player stands within a window's reach of it, as an area's lets
 -- go inside it (the critique's sixth round: a pin's aim held on its spot until square was pressed
 -- again); a step short of that reach it holds
 local aimedOne
-for _ = 1, #C.Book.KINDS do
+for i = 1, #C.BookModes do
+	C.BookMode(i)
 	frames(1)
 	settle("an aim")
 	for _, f in ipairs(rows()) do
@@ -1133,7 +1141,6 @@ for _ = 1, #C.Book.KINDS do
 			and C.Book.Place(r.placed, 0.4 * m.w, 0.6 * m.h) == "spot" then aimedOne = f end
 	end
 	if aimedOne then break end
-	page.pad.step(1)
 end
 if aimedOne then
 	local r = aimedOne.entry
@@ -1475,7 +1482,7 @@ def main():
         problems.append("the view never panned in %d worlds" % worlds)
     if not focused:
         problems.append("no lit row showed its creature's areas in %d worlds" % worlds)
-    for want in ("vendor", "trainer", "giver", "service", "creature", "object"):
+    for want in ("all", "vendor", "trainer", "giver", "service", "creature", "object", "todo"):
         if want not in listed:
             problems.append("the Compendium's %s list never held a row in %d worlds" % (want, worlds))
     for want in ("offers", "now", "handin", "quest", "ground", "sells", "drops", "moves"):

@@ -156,8 +156,8 @@ while not C.Ready() and reading < 20000 do
 end
 if reading > 0 then say("  the journal read in %d frames (%.1f s at 60 a second, %.0f ms of work here)", reading, reading / 60, (CLOCK() - readAt) * 1000) end
 local lag = 0
-for _ = 1, #B.KINDS do
-	page.pad.step(1)
+for i = 1, #C.BookModes do
+	C.BookMode(i)
 	local n = 0
 	for _ = 1, 4000 do
 		frames(1, 1 / 60)
@@ -175,8 +175,11 @@ local n = settle(8000)
 if n < 0 then wrong("%s: still finding after 8000 frames", TAG) end
 frames(3)
 local map, px, py = MAP, PX * C.Map(MAP).w, PY * C.Map(MAP).h
-for v = 1, #B.KINDS do
-	local k = B.KINDS[C.BookView()]
+local creatureMode
+for v = 1, #C.BookModes do
+	C.BookMode(v)
+	if C.BookModes[v].filter == "creature" and C.BookModes[v].door == 1 then creatureMode = v end
+	local k = { key = C.BookList() }
 	frames(1)
 	if settle() < 0 then wrong("%s, %s: still finding", TAG, k.key) end
 	frames(2)
@@ -198,8 +201,15 @@ for v = 1, #B.KINDS do
 		end
 	end
 	-- every entry reachable: each heading opened, the keys drawn against the list's
+	-- (To do's: those with an item the journal alone decides, a gap or a first kill)
 	local want = {}
-	for _, e in ipairs(B.List(C.BookFacts(), k.key)) do want[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true end
+	for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+		for _, e in pairs(t) do
+			if C.BookHolds(e) and (k.key ~= "todo" or #B.Todo(e, nil, nil, nil) > 0) then
+				want[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true
+			end
+		end
+	end
 	for _ = 1, 60 do
 		local closedOne
 		for _, f in ipairs(rows()) do
@@ -223,10 +233,9 @@ for v = 1, #B.KINDS do
 	say("  %-8s %4d here, %4d in all, %d out of the order their words say, %d unreachable", k.key, here, nwant, disorder, missing)
 	if disorder > 0 then wrong("%s, %s: %d rows out of the order of the distance they say", TAG, k.key, disorder) end
 	if missing > 0 then wrong("%s, %s: %d of %d entries reachable nowhere", TAG, k.key, missing, nwant) end
-	page.pad.step(1)
 end
 -- Creatures: the biggest zone heading crossed, and down at once
-while B.KINDS[C.BookView()].key ~= "creature" do page.pad.step(1) end
+C.BookMode(creatureMode)
 frames(1)
 settle()
 -- close what the reach check opened: a heading's cross opens it again
@@ -256,7 +265,7 @@ end
 -- a record that changes nothing a row says draws nothing (the critique's fifth round: 96% of the
 -- list's draws in a town changed nothing): each listed creature here seen again as it was last
 -- read, the player still, two seconds of frames
-while B.KINDS[C.BookView()].key ~= "creature" do page.pad.step(1) end
+C.BookMode(creatureMode)
 frames(2)
 settle()
 frames(40, 1 / 60)
@@ -358,7 +367,8 @@ frames(40, 1 / 60)
 local mini
 for _, f in ipairs(FRAMES) do if rawget(f, "parent") == detail and f.scripts.OnSizeChanged then mini = f end end
 local leftover = 0
-for _ = 1, #B.KINDS do
+for i = 1, #C.BookModes do
+	C.BookMode(i)
 	frames(1)
 	settle()
 	frames(2)
@@ -366,9 +376,8 @@ for _ = 1, #B.KINDS do
 	for _, f in ipairs(rows()) do if f.entry.e then any = true end end
 	if not any and mini.shown then
 		leftover = leftover + 1
-		wrong("%s, %s: an empty view shows a map", TAG, B.KINDS[C.BookView()].key)
+		wrong("%s, %s: an empty view shows a map", TAG, C.BookList())
 	end
-	page.pad.step(1)
 end
 detail.w, detail.h = 270, 230
 frames(2)

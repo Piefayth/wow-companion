@@ -487,26 +487,35 @@ the view's rim, never cut; answered things none),
     records, `C.NpcName`), `Window.lua`, `MapArt.lua` (a map's art and explored overlays on a frame of ours, Explore's
     and the Compendium's). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
     Wowhead that discovers by itself and guides to its gaps, browsed as lists, never the map grid): what Harvest saw
-    and nothing of a database (the player: "leave db out in first pass"), by list (Vendors, Trainers, Quest givers,
-    Services, Creatures and Objects (those no other list holds; an object once opened, never a fishing bobber; an
-    object that gave or took a quest a giver; a trainer one whose lessons were read: Harvest writes no trainer dialog):
+    and nothing of a database (the player: "leave db out in first pass"), by what a player comes with
+    (`docs/proposals/compendium.md`, stage 1; the player: "organized like a database not organized around how a user
+    would actually use it"): doors along the top, Nearby (everything seen here in one list, each row saying what it
+    is, filtered by kind from triangle's menu: Everything, Vendors, Trainers, Quest givers, Services, Creatures,
+    Objects, `B.KINDS`, `B.Holds`, `B.KindOf`: creatures and objects those no other kind holds; an object once opened,
+    never a fishing bobber; an object that gave or took a quest a giver; a trainer one whose lessons were read or
+    whose gossip offers lessons; services and a vendor from the windows opened and the gossip options' icons too,
+    `B.GOSSIP`) and To do (every item a visit, a kill or a walk would answer, `B.Todo`, in sections: to hand in, to
+    take, to visit (`B.Gaps`), never killed (a creature some character could attack: one kill shows its drops),
+    spot not known (a creature placed only in areas); a row per thing and section; drops are never a to-do); Find
+    (the search) is stage 2:
     `Book.lua`'s pure fold of the records, by the character whose session it is, `python -I tools/test_book.py` (its
     generators held to Model.lua's fields and the dialogs Units.lua writes), and against the PC's copies of the real
     journal `python -I tools/book_real.py` (counts only) and through the real tab on the window test's stand-in,
-    walked as a player would, `python -I tools/book_replay.py` (counts only: every view lists, opened before the
+    walked as a player would, `python -I tools/book_replay.py` (counts only: every list (each door and filter) lists, opened before the
     journal is read too, in the order its words say, every entry reachable, rows drawn the frame their places are
     found, no draw for a record that changes no row, the order after a walk, every row's distance current after a few
-    yards, no map left over, every creature a window placed a spot, no entry on a continent where a zone is named); a view with nothing dimmed), the d-pad's left and right the lists from the
-    list. One list: what was seen on the player's map, nearest first by the distance its row says (`B.Distance`, the
+    yards, no map left over, every creature a window placed a spot, no entry on a continent where a zone is named)),
+    the d-pad's left and right the doors from the list. One list: what was seen on the player's map, nearest first by the distance its row says (`B.Distance`, the
     near edge `B.Place` speaks of: of where `T.Places` puts it with no database spawn, an object where its openings'
     reaches overlap, `B.ObjectSpots`; the nearest of its places: an area holding a spot is none of its own,
     `B.Apart`); Creatures in sections that close by the reaction last read, `B.Standing`: hostile, neutral, friendly in
-    the game's colours, and none read; Quest givers by what there is to do: to hand in, to take, none now, not read),
+    the game's colours, and none read; Quest givers by what there is to do: to hand in, to take, none now, not read;
+    To do by its sections),
     then (with nothing here, the list saying so and no heading lit), under "Other zones", each
     other zone a heading that opens and closes, and last "Place not recorded" (an older recorder's lists, no map:
     every entry is in its list); a heading's page is its overview (its zone's map across the pane, its
-    things as pins, how many), and a fresh look lights the first thing. The order is taken as the tab shows, the view
-    or map changes, once the journal is read and the rows' places are found (asked of the places, the one truth: a
+    things as pins, how many), and a fresh look lights the first thing. The order is taken as the tab shows, the list
+    (a door, a filter) or map changes, once the journal is read and the rows' places are found (asked of the places, the one truth: a
     count kept beside them leaked, the critique's fourth round; a place is never solved on the cursor's path, only by
     the queue, `T.Places` in a coroutine yielding between lives so no first solve passes a 4 ms slice a frame), and at
     every draw while no thumb is on the list, and at a draw after the player moved unless the cursor is in the
@@ -530,7 +539,8 @@ the view's rim, never cut; answered things none),
     how many to hand in, to take and to visit, with their marks. An offer lapses when a later whole list of the giver
     (gossip or greeting, nothing hidden) by that character lacks it; a record on a continent goes on the zone the game
     names at its point (`C_Map.GetMapInfoAtPosition`).
-    The chosen entry's ledger leads with the view's own section, then "Still to learn", scrolls and is walked by Blizzard's cursor (cross on an entry
+    The chosen entry's ledger leads with the list's own section (Nearby's everything: the thing's own kind's), then
+    "Still to learn" (opened from To do: "To do", its every item first), scrolls and is walked by Blizzard's cursor (cross on an entry
     goes in, each row a stop with its item's, spell's or quest's tooltip; circle or left back to the entry, `pad.circle`
     while in; "Seen in" only for a thing seen in more than one zone, cross on its row shows that zone; on a gap aims;
     the foot names cross and circle where the cursor
@@ -542,7 +552,7 @@ the view's rim, never cut; answered things none),
     first and last seen); a map at the head's right that goes to the chosen thing (its place and the player, never enlarged past the
     art; the other rows' spots dim, areas faint, the chosen lit with its area or roaming patches, the player's arrow);
     whether a page has a map is laid by that page as it draws, one owner: on a narrow pane (the Small window's) and an
-    empty view or a thing with no place on record no map, rows on two lines (`Style.Ledger`'s twoLine), on a low one a two-line head so two rows fit; square aims the
+    empty list or a thing with no place on record no map, rows on two lines (`Style.Ledger`'s twoLine), on a low one a two-line head so two rows fit; square aims the
     one aim (`WC.Aim`) at its nearest place as its row says: its spots, else the nearest point of an area's edge
     (never an area's middle), let go when the player reaches it (a window of it, a kill, a loot, within a window's
     reach of a spot, inside the area) or it gets a spot.

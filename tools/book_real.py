@@ -70,8 +70,16 @@ function(texts)
 		for _, g in ipairs(B.Gaps(e)) do if g.key == key then return true end end
 		return false
 	end
+	-- the entries Nearby's filter key holds (B.Holds)
+	local function list(key)
+		local l = {}
+		for _, t in ipairs({ b.npcs, b.objects }) do
+			for _, e in pairs(t) do if B.Holds(e, key) then l[#l + 1] = e end end
+		end
+		return l
+	end
 	for _, k in ipairs(B.KINDS) do
-		local l = B.List(b, k.key)
+		local l = list(k.key)
 		local per, gaps, most = {}, 0, 0
 		for _, e in ipairs(l) do
 			for map in pairs(e.maps) do
@@ -84,7 +92,7 @@ function(texts)
 	end
 	local unread, filtered, sections = 0, 0, {}
 	local handedUnread, unknownFilter = 0, 0
-	for _, e in ipairs(B.List(b, "giver")) do
+	for _, e in ipairs(list("giver")) do
 		if not e.read then
 			unread = unread + 1
 			if not gapped(e, "quests") then wrong("giver %s: no quest list read, and no gap", tostring(e.npc or e.object)) end
@@ -93,8 +101,8 @@ function(texts)
 	end
 	-- a reward window read is a read of the giver, whichever line wrote it (the fifth round)
 	if handedUnread > 0 then wrong("%d givers with a reward window on record still marked unread", handedUnread) end
-	for _, e in ipairs(B.List(b, "trainer")) do
-		if not e.trainer then wrong("trainer %d listed with no lessons read", e.npc) end
+	for _, e in ipairs(list("trainer")) do
+		if not e.trainer and not (e.gossip and e.gossip.trainer) then wrong("trainer %d listed with no lessons read nor a gossip option to them", e.npc) end
 		if e.trainer and not e.trainer.whole then
 			filtered = filtered + 1
 			if e.trainer.filtered == nil and not e.trainer.hid then unknownFilter = unknownFilter + 1 end
@@ -102,7 +110,7 @@ function(texts)
 		end
 	end
 	local killedUnread = 0
-	for _, e in ipairs(B.List(b, "creature")) do
+	for _, e in ipairs(list("creature")) do
 		local s = B.Standing(e) or "unread"
 		sections[s] = (sections[s] or 0) + 1
 		if e.kills > 0 and s == "unread" then killedUnread = killedUnread + 1 end
@@ -122,6 +130,18 @@ function(texts)
 		end
 	end
 	say("lessons: %d, with a rank or level to show: %d", lessons, ranked)
+	-- To do's items the journal alone decides (quests to hand in and take need the live log, a spot
+	-- the places solved): every listed entry's gaps and first kills, by section
+	local todo = {}
+	for _, e in ipairs(list("all")) do
+		for _, t in ipairs(B.Todo(e, nil, nil, nil)) do todo[t.key] = (todo[t.key] or 0) + 1 end
+		if e.npc and e.kills > 0 then
+			for _, t in ipairs(B.Todo(e, nil, nil, nil)) do
+				if t.key == "kill" then wrong("creature %d killed %d times, and a first kill to do", e.npc, e.kills) end
+			end
+		end
+	end
+	say("to do (from the journal alone): to visit %d, never killed %d", todo.visit or 0, todo.kill or 0)
 	local standing, lapsed = 0, 0
 	for _, t in pairs({ npc = b.npcs, object = b.objects }) do
 		for id, e in pairs(t) do

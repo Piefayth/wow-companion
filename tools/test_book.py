@@ -14,9 +14,10 @@ generator, with edges, object sightings and the game's other interaction windows
      last whole one, else the last while none was; a list of unknown rows is no read), an object's
      openings, the gathering that opened it, a fishing catch from it (the bobber), the places it was
      opened from (one per whole thousandth), what its loot windows gave and the interaction
-     windows it opened (a mailbox)
-  2. each list (B.KINDS) holds exactly the entries its statement names: creatures and objects
-     only those no other list holds, objects only once opened, never a fishing bobber; B.Takes
+     windows it opened (a mailbox), the services its last gossip list's option icons offer
+  2. each kind (B.KINDS, Nearby's filters: B.Holds) holds exactly the entries its statement names:
+     creatures and objects only those no other kind holds, objects only once opened, never a fishing
+     bobber; "all" every entry some kind holds; B.KindOf the first kind in B.KINDS' order; B.Takes
      and B.OfferedTo say what the lists and hand-ins said
   3. B.Add says which entry it changed exactly when it folded a record of one
   4. the fold of the records as Harvest hands them over equals the fold of the same records
@@ -28,8 +29,10 @@ generator, with edges, object sightings and the game's other interaction windows
      read with a filter on or a lesson hidden, a giver none of whose quest lists was read, a place
      never recorded (no map), a friendly creature with a title never spoken to (no window, list,
      offer or hand-in); never how well a place is known (its row says it) nor its drops (a count of
-     kills, no visit).
-     B.Has says whether a list holds any entry, B.Standing the game's three reactions
+     kills, no visit). B.Standing the game's three reactions
+  11. B.Todo names exactly what there is to do (To do's items, in B.TODO's sections): quests to hand
+     in and to take as counted, every gap (B.Gaps), a creature some character could attack none ever
+     killed, a creature placed only in areas (no spot, no roaming); nothing else, drops never
   0. the generators make only records Harvest writes: Model.lua's fields and rows, and no dialog
      of a window Units.lua leaves to its own reader (a trainer's)
   7. B.Place says what a place is (the kind of the nearest of its places, an area holding a spot
@@ -75,6 +78,11 @@ def record(rnd, npcs, objs):
         src = rnd.choice(["npc", "npc", "object"])
         return {"kind": "dialog", "what": rnd.choice(WHAT), "src": src, "id": npc if src == "npc" else obj,
                 "map": mp, "x": round(x, 3), "y": round(y, 3)}
+    if r < 0.28:
+        # a gossip list: option IDs and icons (the game's service art, Book's GOSSIP, or the plain bubble)
+        src = rnd.choice(["npc", "npc", "object"])
+        rows = [{"option": rnd.randint(1, 99999), "icon": rnd.choice(ICONS)} for _ in range(rnd.randint(0, 3))]
+        return {"kind": "gossip", "src": src, "id": npc if src == "npc" else obj, "rows": None if rnd.random() < 0.1 else rows}
     if r < 0.30:
         return {"kind": "loot", "window": rnd.choice(["herb", "mine", "chest", "fish"]), "src": "object", "id": obj, "map": mp,
                 "x": round(x, 3), "y": round(y, 3), "items": {rnd.choice([2447, 765, 2770]): rnd.randint(1, 3)}}
@@ -89,6 +97,10 @@ def record(rnd, npcs, objs):
 
 
 CHAR = "c1"
+# gossip option icons: each service's art (Book.lua's GOSSIP, stated again) and the plain bubble
+GOSSIP = {132050: "banker", 132051: "battleMaster", 132052: "binder", 132054: "spiritHealer", 132057: "taxiNode",
+          132058: "trainer", 132060: "merchant"}
+ICONS = list(GOSSIP) + [132053]
 
 
 def model(recs):
@@ -177,6 +189,10 @@ def model(recs):
             rd[CHAR] = max(rd.get(CHAR, t), t)
             by = e["handins"].setdefault(r["quest"], {})
             by[CHAR] = min(by.get(CHAR, t), t)
+        elif k == "gossip" and r.get("rows") is not None:
+            e = ent((r["src"], r["id"]))
+            seen(e, r, t)
+            e["gossip"] = {GOSSIP[row["icon"]] for row in r["rows"] if row["icon"] in GOSSIP}
         elif k == "kill":
             e = ent(("npc", r["npc"]))
             seen(e, r, t)
@@ -205,7 +221,7 @@ def asdict(v):
 
 def kinds_of(key, e):
     is_npc = key[0] == "npc"
-    w = e["windows"]
+    w = set(e["windows"]) | e.get("gossip", set())
     out = set()
     service = any(x not in ("gossip", "merchant", "quest", "text", "trainer") for x in w)
     giver = bool(e["offers"] or e["handins"] or "quest" in w)
@@ -216,9 +232,9 @@ def kinds_of(key, e):
     if is_npc:
         if e.get("vendor") or "merchant" in w:
             out.add("vendor")
-        if e.get("trainer"):
+        if e.get("trainer") or "trainer" in w:
             out.add("trainer")
-        if not (service or giver or e.get("vendor") or "merchant" in w or e.get("trainer")):
+        if not (service or giver or e.get("vendor") or "merchant" in w or e.get("trainer") or "trainer" in w):
             out.add("creature")
     elif not service and not giver and not e["fish"] and e["opened"] > 0:
         out.add("object")
@@ -333,14 +349,16 @@ def main():
                        for m, l in asdict(g.get("points")).items()}
                 check(pts == {m: sorted(v.values()) for m, v in w["points"].items()}, "run %d: %s's points %s, want %s" % (run, key, pts, w["points"]))
         # 2
-        for k in plain(B.KINDS):
-            listed = set()
-            check(bool(B.Has(b, k["key"])) == bool(len(B.List(b, k["key"]))), "run %d: B.Has(%s) says %s" % (run, k["key"], B.Has(b, k["key"])))
-            for e in B.List(b, k["key"]).values():
-                e = plain(e)
-                listed.add(("npc", e["npc"]) if e.get("npc") else ("object", e["object"]))
-            should = {key for key, e in want.items() if k["key"] in kinds_of(key, e)}
-            check(listed == should, "run %d: list %s holds %s, want %s" % (run, k["key"], sorted(listed), sorted(should)))
+        order = [k["key"] for k in plain(B.KINDS)]
+        for k in order + ["all"]:
+            listed = {key for key in want if B.Holds((b.npcs if key[0] == "npc" else b.objects)[key[1]], k)}
+            should = {key for key, e in want.items() if (kinds_of(key, e) if k == "all" else k in kinds_of(key, e))}
+            check(listed == should, "run %d: list %s holds %s, want %s" % (run, k, sorted(listed), sorted(should)))
+        for key, w in want.items():
+            ks = kinds_of(key, w)
+            first = next((k for k in order if k in ks), None)
+            got_kind = B.KindOf((b.npcs if key[0] == "npc" else b.objects)[key[1]])
+            check(got_kind == first, "run %d: %s is a %s, want %s" % (run, key, got_kind, first))
         for key, w in want.items():
             e = (b.npcs if key[0] == "npc" else b.objects)[key[1]]
             for q in set(w["offers"]) | set(w["handins"]):
@@ -387,15 +405,36 @@ def main():
             if (key[0] == "npc" and title and w.get("reaction") is not None and w["reaction"] >= 5 and not w["windows"]
                     and not w.get("vendor") and not w.get("trainer") and not w["offers"] and not w["handins"]):
                 should.append("talk")
-            if key[0] == "npc" and "merchant" in w["windows"] and not (w.get("vendor") and w["vendor"]["whole"]):
+            offered = set(w["windows"]) | w.get("gossip", set())
+            if key[0] == "npc" and "merchant" in offered and not (w.get("vendor") and w["vendor"]["whole"]):
                 should.append("sells")
-            if key[0] == "npc" and w.get("trainer") and not w["trainer"]["whole"]:
+            if key[0] == "npc" and (w.get("trainer") and not w["trainer"]["whole"] or not w.get("trainer") and "trainer" in offered):
                 should.append("teaches")
             if not w["fish"] and (w["offers"] or w["handins"] or "quest" in w["windows"]) and not w.get("read"):
                 should.append("quests")
             if not w["maps"]:
                 should.append("place")
             check(gaps == should, "run %d: %s's gaps %s, want %s" % (run, key, gaps, should))
+            # 11: To do's items: the gaps, and quests, a first kill and a spot
+            q = {"ready": rnd.randint(0, 2), "offered": rnd.randint(0, 2)} if rnd.random() < 0.5 else None
+            shape = rnd.choice(["none", "spot", "area", "roams"])
+            pl = None if shape == "none" else {
+                "spots": [{"x": 1, "y": 1, "r": 0}] if shape == "spot" else [],
+                "areas": [{"x": 5, "y": 5, "r": 20}] if shape in ("area", "spot") else [],
+                **({"patches": [{"x": 9, "y": 9, "r": 10}]} if shape == "roams" else {})}
+            todo = [(t["key"], t.get("gap")) for t in plain(B.Todo(e, title, tc.to_lua(lua, pl) if pl else None,
+                                                                    tc.to_lua(lua, q) if q else None)) or []]
+            should_t = []
+            if q and q["ready"]:
+                should_t.append(("handin", None))
+            if q and q["offered"]:
+                should_t.append(("take", None))
+            should_t += [("visit", g) for g in should]
+            if key[0] == "npc" and w.get("attack") and w["kills"] == 0:
+                should_t.append(("kill", None))
+            if key[0] == "npc" and shape == "area":
+                should_t.append(("pin", None))
+            check(todo == should_t, "run %d: %s's to do %s, want %s" % (run, key, todo, should_t))
         # 7
         RANK = {"spot": 1, "roams": 2, "area": 3}
         best = min(every, key=lambda kp: (max(0, math.hypot(kp[1]["x"] - px, kp[1]["y"] - py) - kp[1]["r"]), RANK[kp[0]])) if every else None

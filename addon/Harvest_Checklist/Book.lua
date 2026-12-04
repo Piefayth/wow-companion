@@ -44,6 +44,11 @@
 --             is the bobber, never the school), so it is no thing of the world's and no list holds it
 --   gave      an object's: item -> how many its loot windows gave (what names a node: its herb)
 --   windows   an object's too: the game's interaction windows it opened (a mailbox's mailInfo)
+--   gossip    what -> true: the services its gossip window's options offer as its last list showed
+--             them (Harvest's gossip line: each option's icon, the game's fixed art of a service,
+--             GOSSIP below), by the name Harvest gives that service's own window: an innkeeper whose
+--             options offer binder and merchant is an innkeeper and a vendor before either opened
+--             (the research pass, 2026-12-04: 71 gossip lines named services no window had)
 --   points    an object's: uiMapID -> { { x, y }, ... }, where the player stood as it was opened
 --             or stood at (thousandths of the map, one per whole thousandth): within reach of it
 local B = {}
@@ -53,23 +58,38 @@ HarvestChecklist.Book = B
 -- the lists, in the order the window shows them: { key, name, of(entry) }. Creatures and
 -- objects are the ones no other list holds: a vendor is found under Vendors, never twice.
 local SERVICE_SKIP = { gossip = true, merchant = true, quest = true, text = true, trainer = true }
--- the services entry e gave (the game's interaction windows by Harvest's name), sorted
+-- A gossip option's icon (GossipInfo's icon: the game's fixed art, Interface/GossipFrame/*GossipIcon,
+-- by file ID, as the journal holds them) as the service it offers, by the name Harvest gives that
+-- service's window; the plain chat bubble (132053) offers none
+B.GOSSIP = { [132050] = "banker", [132051] = "battleMaster", [132052] = "binder", [132054] = "spiritHealer",
+	[132057] = "taxiNode", [132058] = "trainer", [132060] = "merchant" }
+-- the services entry e gave or offers (its windows, its gossip options: Harvest's names), sorted
 function B.Services(e)
-	local out = {}
-	for what in pairs(e.windows or {}) do
-		if not SERVICE_SKIP[what] then out[#out + 1] = what end
+	local out, has = {}, {}
+	for _, t in ipairs({ e.windows or {}, e.gossip or {} }) do
+		for what in pairs(t) do
+			if not SERVICE_SKIP[what] and not has[what] then
+				has[what] = true
+				out[#out + 1] = what
+			end
+		end
 	end
 	table.sort(out)
 	return out
 end
+-- whether e gave or offers a service (B.Services' first, with no table made: every list asks it)
 local function service(e)
 	for what in pairs(e.windows) do
 		if not SERVICE_SKIP[what] then return true end
 	end
+	for what in pairs(e.gossip or {}) do
+		if not SERVICE_SKIP[what] then return true end
+	end
 	return false
 end
-local function vendor(e) return e.npc and (e.vendor or e.windows.merchant) and true or false end
-local function trainer(e) return e.npc ~= nil and e.trainer ~= nil end
+local function offers(e, what) return (e.windows[what] or (e.gossip and e.gossip[what])) and true or false end
+local function vendor(e) return e.npc and (e.vendor or offers(e, "merchant")) and true or false end
+local function trainer(e) return e.npc ~= nil and (e.trainer ~= nil or offers(e, "trainer")) end
 local function giver(e) return (next(e.offers) or next(e.handins) or e.windows.quest) and true or false end
 -- An object is listed once opened (a loot or a dialog window: one the player only stood at, a door
 -- or a chair at the soft target, is no find), never a fishing bobber; one that gave or took a
@@ -86,6 +106,27 @@ B.KINDS = {
 		return e.object ~= nil and not e.fish and e.opened > 0 and not (service(e) or giver(e))
 	end },
 }
+
+-- what entry e is, in one word: the first kind (B.KINDS' order) that holds it; nil for one no
+-- list holds (an object never opened, a fishing bobber). Nearby's one list says it of every row.
+function B.KindOf(e)
+	for _, k in ipairs(B.KINDS) do
+		if k.of(e) then return k.key end
+	end
+	return nil
+end
+-- whether Nearby's filter holds entry e: "all" every entry some kind holds, else that kind's
+function B.Holds(e, filter)
+	if filter == "all" then return B.KindOf(e) ~= nil end
+	for _, k in ipairs(B.KINDS) do
+		if k.key == filter then return k.of(e) end
+	end
+	return false
+end
+
+-- whether e gives or takes quests: its records name one (what it holds for a character the
+-- window asks of the game's live log)
+function B.QuestsAt(e) return (next(e.offers) or next(e.handins)) and true or false end
 
 -- whether giver e takes quest q: a list of it showed the quest active or ready, or its reward
 -- window opened (a quest taken from one NPC may be handed in to another: only these say which)
@@ -258,6 +299,19 @@ function B.Add(b, rec, time, character)
 		local was = by[character]
 		if not was or (time and time < was) then by[character] = time or was or 0 end
 		return side, rec.id
+	elseif kind == "gossip" then
+		-- the services its options offer, as its last list showed them (a list of unknown rows: none)
+		if rec.rows == nil then return nil end
+		local e, side = giverOf(b, rec)
+		if not e then return nil end
+		seen(e, rec, time)
+		local now = {}
+		for _, row in ipairs(rec.rows) do
+			local what = row.icon and B.GOSSIP[row.icon]
+			if what then now[what] = true end
+		end
+		e.gossip = now
+		return side, rec.id
 	elseif kind == "kill" then
 		if not rec.npc then return nil end
 		local e = entry(b, rec.npc)
@@ -291,21 +345,6 @@ function B.Add(b, rec, time, character)
 	return nil
 end
 
--- whether list kind holds any entry (a view filled once is never empty again: no list is built)
-function B.Has(b, kind)
-	local of
-	for _, k in ipairs(B.KINDS) do
-		if k.key == kind then of = k.of end
-	end
-	if not of then return false end
-	for _, t in ipairs({ b.npcs, b.objects }) do
-		for _, e in pairs(t) do
-			if of(e) then return true end
-		end
-	end
-	return false
-end
-
 -- A creature's standing by the reaction last read, the game's own three (UnitReaction: 1 hated,
 -- 2 hostile and 3 unfriendly are red and orange, 4 neutral yellow, 5 friendly and above green);
 -- nil while none was read
@@ -315,22 +354,6 @@ function B.Standing(e)
 	if r <= 3 then return "hostile" end
 	if r == 4 then return "neutral" end
 	return "friendly"
-end
-
--- the entries of list kind (B.KINDS' key), in no order
-function B.List(b, kind)
-	local of
-	for _, k in ipairs(B.KINDS) do
-		if k.key == kind then of = k.of end
-	end
-	local out = {}
-	if not of then return out end
-	for _, t in ipairs({ b.npcs, b.objects }) do
-		for _, e in pairs(t) do
-			if of(e) then out[#out + 1] = e end
-		end
-	end
-	return out
 end
 
 -- A place's areas that say something of their own: an area that holds one of its spots adds
@@ -438,7 +461,7 @@ function B.Gaps(e, title)
 		out[#out + 1] = { key = "talk", words = "Talk to it: never spoken to" }
 	end
 	if e.npc then
-		if e.windows.merchant and not (e.vendor and e.vendor.whole) then
+		if offers(e, "merchant") and not (e.vendor and e.vendor.whole) then
 			out[#out + 1] = { key = "sells", words = e.vendor and "Open its shop: some wares went unread"
 				or "Open its shop to see what it sells" }
 		end
@@ -446,6 +469,8 @@ function B.Gaps(e, title)
 			-- a filter seen off: the two a whole list needs on; not known (an old read): again
 			out[#out + 1] = { key = "teaches", words = e.trainer.filtered
 				and "Open its lessons with the default filters" or "Open its lessons to read them whole" }
+		elseif not e.trainer and offers(e, "trainer") then
+			out[#out + 1] = { key = "teaches", words = "Open its lessons to see what it teaches" }
 		end
 	end
 	if not e.fish and giver(e) and not e.read then
@@ -453,6 +478,45 @@ function B.Gaps(e, title)
 	end
 	if not next(e.maps) then
 		out[#out + 1] = { key = "place", words = "See it once to record its place" }
+	end
+	return out
+end
+
+-- a gap in a row's few words (B.Gaps' keys)
+local GAP_SHORT = { talk = "never spoken to", sells = "shop not read", teaches = "lessons not read", quests = "quests not read",
+	place = "place not recorded" }
+-- To do's sections, in the order it shows them: what a visit, a kill or a walk would answer
+B.TODO = {
+	{ key = "handin", name = "To hand in" },
+	{ key = "take", name = "To take" },
+	{ key = "visit", name = "To visit" },
+	{ key = "kill", name = "Never killed" },
+	{ key = "pin", name = "Spot not known" },
+}
+-- What there is to do about entry e, each { key (its B.TODO section), words (its page's), short (a
+-- row's: what the section's name leaves unsaid, a few words) }: quests to hand in
+-- and to take there (q: { ready, offered }, this character's, from the game's live log: the window's),
+-- every gap a visit answers (B.Gaps), a creature some character could attack and none ever killed
+-- (one kill shows its drops and level: the player, 2026-12-04, "kills are perhaps"; drops themselves
+-- are a page's facts, never a to-do), and a creature known only to an area (placed: its place on the
+-- player's map, T.Places'; nil when not solved or elsewhere: no claim made), which walking near
+-- it pins. Nothing ranked: To do orders by distance.
+function B.Todo(e, title, placed, q)
+	local out = {}
+	if q and q.ready > 0 then
+		out[#out + 1] = { key = "handin", words = q.ready == 1 and "1 quest to hand in" or ("%d quests to hand in"):format(q.ready),
+			short = q.ready == 1 and "1 quest" or ("%d quests"):format(q.ready) }
+	end
+	if q and q.offered > 0 then
+		out[#out + 1] = { key = "take", words = q.offered == 1 and "1 quest to take" or ("%d quests to take"):format(q.offered),
+			short = q.offered == 1 and "1 quest" or ("%d quests"):format(q.offered) }
+	end
+	for _, g in ipairs(B.Gaps(e, title)) do out[#out + 1] = { key = "visit", words = g.words, short = GAP_SHORT[g.key], gap = g.key } end
+	if e.npc and e.attack and e.kills == 0 then
+		out[#out + 1] = { key = "kill", words = "Never killed: one kill shows its drops", short = "drops not known" }
+	end
+	if e.npc and placed and #placed.spots == 0 and not placed.patches and #placed.areas > 0 then
+		out[#out + 1] = { key = "pin", words = "Walk near it to pin its spot", short = "walk near it" }
 	end
 	return out
 end
