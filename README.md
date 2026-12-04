@@ -83,3 +83,8 @@ Settings window (wow-companion-setup.exe), Uninstall.
 
 Agentic features run Claude Code with every tool and no permission prompts: it
 can change files on your PC. Transcription is local.
+
+## Licence
+
+The code is GPL-3.0-or-later; data the companion records or publishes is CC BY-SA 4.0. Data
+from other sources keeps its own licence and credit. See [LICENSE](LICENSE).
