@@ -1,6 +1,8 @@
 -- Harvest mode (the player's, 2026-12-03): one switch that turns on every nameplate setting a
 -- walk needs for Harvest_Checklist to call a cell seen whole (its Grid.lua: friendly NPCs,
--- enemies, the minor ones, plates out of a fight, and the reach), and a second that draws those
+-- enemies, the minor ones, plates out of a fight, and the reach), and plates for creatures off
+-- the screen (measured 2026-12-03, `harvest.py edges`: with them off, plates came and went with
+-- the camera, 87% of goings within an interaction distance of the creature), and a second that draws those
 -- plates at no alpha while the mode is on. The player's own values are kept (HarvestDB.modeKept)
 -- and put back when the switch goes off, and at every logout: the game keeps these settings in
 -- its own config, so an addon removed while they stood changed would leave them changed. At each
@@ -17,7 +19,7 @@ local H = Harvest
 -- the reach the checklist's cells are cut for (Harvest_Checklist's Grid.lua, G.RADIUS)
 local REACH = 45
 local ON = { nameplateShowFriendlyNpcs = "1", nameplateShowEnemies = "1", nameplateShowEnemyMinus = "1",
-	nameplateShowAll = "1" }
+	nameplateShowAll = "1", nameplateShowOffscreen = "1" }
 local HIDDEN = { nameplateMinAlpha = "0", nameplateMaxAlpha = "0", nameplateSelectedAlpha = "0",
 	nameplateOccludedAlphaMult = "0" }
 
