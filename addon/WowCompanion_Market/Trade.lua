@@ -545,12 +545,29 @@ local function freeSlots()
 	return n
 end
 
+-- the house's own returns ("Auction expired: %s", "Auction cancelled: %s"): taken whether
+-- or not the record saw the post end (an expiry while logged out is never noted, so the
+-- record owes nothing for it: 394 Tangy were left in the mail, 2026-12-04)
+local returnSubjects = {}
+for _, fmt in ipairs({ AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_REMOVED_MAIL_SUBJECT }) do
+	if type(fmt) == "string" then
+		local pat = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+		returnSubjects[#returnSubjects + 1] = "^" .. (pat:gsub("%%s", ".+"))
+	end
+end
+local function isReturn(subject)
+	if type(subject) ~= "string" then return false end
+	for _, p in ipairs(returnSubjects) do if subject:find(p) then return true end end
+	return false
+end
+
 -- the next thing to take, and takes it: true when it did
 local function takeNext(c)
 	local due = not c.want and owed()
 	local shown = GetInboxNumItems()
 	for i = 1, shown do
-		local _, _, _, _, cash, _, _, items = GetInboxHeaderInfo(i)
+		local _, _, _, subject, cash, _, _, items = GetInboxHeaderInfo(i)
+		local returned = not c.want and isReturn(subject)
 		-- as Blizzard's mail window reads an invoice: its text first
 		local kind, itemName, count
 		if not c.want and select(5, GetInboxText(i)) then
@@ -567,7 +584,7 @@ local function takeNext(c)
 			local _, id, _, n = GetInboxItem(i, a)
 			local take
 			if c.want then take = id and c.want(id)
-			else take = id and (kind == "buyer" or (due[id] or 0) > 0) end
+			else take = id and (kind == "buyer" or returned or (due[id] or 0) > 0) end
 			if take then
 				if freeSlots() == 0 then return finish("Your bags are full.") end
 				note("collected", { kind = kind or (c.want and "taken" or "returned"), id = id, count = n })
