@@ -81,7 +81,7 @@ detail.w, detail.h = 470, 398
 -- when frames were made (the stand-in keeps thousands, a pin or row each: walking them all every
 -- frame made a replay minutes long)
 local updaters, scanned = {}, -1
-local function frames(n)
+local function frames(n, dt)
 	for _ = 1, n do
 		if #FRAMES ~= scanned then
 			updaters, scanned = {}, #FRAMES
@@ -91,7 +91,7 @@ local function frames(n)
 		end
 		for _, f in ipairs(updaters) do
 			local u = f.scripts.OnUpdate
-			if u then u(f, 0.6) end
+			if u then u(f, dt or 0.6) end
 		end
 		local due = TIMERS
 		TIMERS = {}
@@ -130,6 +130,37 @@ end
 local t0 = CLOCK()
 page.scripts.OnShow(page)
 say("%s: the first draw %.1f ms", TAG, (CLOCK() - t0) * 1000)
+-- a view's rows drawn in the frame its places are all found (the critique's fifth round: at the
+-- next half second, 31 frames after), at a player's pace of frames (60 a second)
+local function finding()
+	for _, f in ipairs(FRAMES) do
+		if f.shown and type(f.text) == "string" and f.text:find("Finding where things stand", 1, true) and inBook(f) then return true end
+	end
+end
+-- the journal read at the first open of a session, at that pace (the checklist's reader, shared
+-- with Explore: a slice of each frame)
+local reading, readAt = 0, CLOCK()
+while not C.Ready() and reading < 20000 do
+	frames(1, 1 / 60)
+	reading = reading + 1
+end
+if reading > 0 then say("  the journal read in %d frames (%.1f s at 60 a second, %.0f ms of work here)", reading, reading / 60, (CLOCK() - readAt) * 1000) end
+local lag = 0
+for _ = 1, #B.KINDS do
+	page.pad.step(1)
+	local n = 0
+	for _ = 1, 4000 do
+		frames(1, 1 / 60)
+		if not C.BookFinding() then break end
+	end
+	while finding() and n < 60 do
+		frames(1, 1 / 60)
+		n = n + 1
+	end
+	if n > lag then lag = n end
+end
+say("  frames from a view's places found to its rows drawn: at most %d", lag)
+if lag > 1 then wrong("%s: a view's rows came %d frames after its places were found", TAG, lag) end
 local n = settle(8000)
 if n < 0 then wrong("%s: still finding after 8000 frames", TAG) end
 frames(3)

@@ -1562,6 +1562,9 @@ WC.Companion.AddTab("Compendium", function(p)
 		drawArrow()
 		solved = solve() or solved
 		since = since + elapsed
+		-- a list finding where its things stand is drawn in the frame the last of them is found (the
+		-- critique's fifth round: rows came at the next half second, 31 frames after)
+		if waiting and not C.BookFinding() then since = 0.5 end
 		if since < 0.5 then return end
 		since = 0
 		letGo()
