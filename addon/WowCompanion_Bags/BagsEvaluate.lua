@@ -193,12 +193,14 @@ function verdict(bag, slot)
 		local v, why = gearVerdict(bag, slot, info, loc)
 		if v == "equip" then return v, why end
 		if v == nil and SLOT[loc] then v, why = "sell", "no better than what you wear" end
-		if v == "sell" and worthAuction(info) then return "auction", "sells better at auction" end
+		if v == "sell" and worthAuction(info) then return "auction" end
 		if v then return v, why end
 	end
-	if worthAuction(info) then return "auction", "sells better at auction" end
-	-- the game's own Quest type: kept for a quest not in the log yet (the Lost Pages)
+	-- the game's own Quest type, before any price: kept for a quest not in the log
+	-- yet (the Lost Pages), and one a quest uses without naming it as an item
+	-- objective (the Eggscilloscope Prototype, "Test the ...") is never posted
 	if class == 12 then return "quest", "a quest item" end
+	if worthAuction(info) then return "auction" end
 	if class == 0 then return "use", "usable" end
 	if class == 7 or class == 9 then return "mats", "a profession good" end
 	return "other", "nothing sorts it"

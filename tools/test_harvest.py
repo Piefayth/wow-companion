@@ -959,7 +959,7 @@ def mode(rng):
         truth, touched, steps = dict(first), set(), []
         on = hidden = False
         for _ in range(rng.randint(1, 12)):
-            act = rng.choice(("mode", "hidden", "player", "logout"))
+            act = rng.choice(("mode", "hidden", "theirs", "logout"))
             steps.append(act)
             if act == "mode":
                 on = not on
@@ -971,7 +971,7 @@ def mode(rng):
                 hidden = not hidden
                 g.HarvestDB.modeHidden = hidden
                 g.Harvest.ModeApply()
-            elif act == "player":
+            elif act == "theirs":
                 name = rng.choice(sorted(first))
                 value = rng.choice(("0", "1", "0.5", "30", "45"))
                 g.C_CVar.SetCVar(name, value)

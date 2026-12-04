@@ -53,7 +53,7 @@ and their DLLs, and the empty folders player/ and models/.
 - docs/taint-model.md
 - docs/third-party/ImprovedForever-notes.md
 
-## Tools (20)
+## Tools (21)
 
 - tools/auctions.py
 - tools/audit.py
@@ -64,6 +64,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/game.py
 - tools/gamedata.py
 - tools/harvest.py
+- tools/items.py
 - tools/journal.py
 - tools/luacheck.py
 - tools/luaglobals.py

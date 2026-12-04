@@ -24,7 +24,12 @@
 --   default = n on a wheel: the slot its button shows and uses until one is picked
 --       (else the first; the slot of the form you are in comes before either)
 --   icon = fileID on a wheel: its bar macro's icon while it has nothing to show
---   names = true on a wheel: its slots show their names (else icons alone)
+--   names = true on a wheel: its slots show their names (else icons alone), in the look
+--       picked for every wheel (Settings.lua; SimpleControllerRing.look); names = "hub" (a
+--       look's name, Ring.lua's LOOKS) on a wheel: in that look, whatever the others wear
+--   zone = { pvp = { macrotext = ... } } on a slot: what it is inside that kind of instance
+--   fixedPage = n on a wheel: it always opens on page n, never the one used last
+--   scale = n on a wheel: its size (else Ring.SCALE, 0.8); Blizzard's own radial is 1
 --   show = "[swimming] Aquatic Form; Travel Form" on a macrotext slot: the spell it
 --       stands for, in macro conditions
 --   WCWheel.Remove("travel")   WCWheel.List()
@@ -76,6 +81,9 @@ local ring = CreateFrame("Frame", "WCWheelRing", UIParent, "SecureHandlerBaseTem
 ring:Hide()
 -- the look, the aim, the stick capture and the camera hold (Ring.lua)
 local look = SimpleControllerRing.Build(ring, { prompts = { { "PADRSTICKAXIS", "Choose" }, { "PAD2", "Close" } } })
+ring:SetAttribute("wc-scale", SimpleControllerRing.SCALE)
+ring:SetAttribute("wc-x", SimpleControllerRing.X)
+ring:SetAttribute("wc-y", SimpleControllerRing.Y)
 
 local function SecureButton(name)
     local button = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
@@ -162,7 +170,13 @@ ring:SetAttribute("wc-show", [[
     self:SetAttribute("wc-sticky", nil)
     self:RunAttribute("wc-forget")
     self:SetAttribute("wc-active", key)
-    self:SetAttribute("wc-page", not self:GetAttribute("wc-forget-page") and self:GetAttribute(key .. "-page") or 1)
+    self:SetAttribute("wc-page", self:GetAttribute(key .. "-fixed")
+        or not self:GetAttribute("wc-forget-page") and self:GetAttribute(key .. "-page") or 1)
+    -- its size, kept centred where the native radial sits (an offset is in the frame's own scale)
+    local scale = self:GetAttribute(key .. "-scale") or self:GetAttribute("wc-scale")
+    self:SetScale(scale)
+    self:ClearAllPoints()
+    self:SetPoint("CENTER", "$parent", "CENTER", self:GetAttribute("wc-x") / scale, self:GetAttribute("wc-y") / scale)
     self:Show()
 ]])
 
@@ -375,7 +389,8 @@ local function ShowPage()
     for index = 1, per do shown.entries[index] = entries[shown.first + index] end
     local note = placing and ((placing.take and "Take from " or "Place ") .. placing.label)
         or (#entries == 0 and "Nothing on this wheel yet")
-    look:Open(note, shown.entries, wheel and wheel.four, placing or (wheel and wheel.names))
+    look:Open(note, shown.entries, wheel and wheel.four, placing and "placing" or (wheel and wheel.names),
+        wheel and wheel.label)
     look:Pages(page, ring:GetAttribute(key .. "-pages") or 1)
 end
 
@@ -443,6 +458,12 @@ end)
 -- A slot as the secure button needs it: type, the attribute holding its
 -- value, the value, and what is drawn. nil (and why) when it cannot be used.
 local function Resolve(slot)
+    -- A slot may be another slot inside one kind of instance: zone = { pvp = { ... } }, keyed by
+    -- IsInInstance's type (pvp, arena, party, raid, scenario). The saved slot is never
+    -- rewritten; the wheel is rebuilt on arriving anywhere (PLAYER_ENTERING_WORLD).
+    local _, kind = IsInInstance()
+    local there = slot.zone and slot.zone[kind]
+    if there then slot = there end
     if slot.spell then
         local info = C_Spell.GetSpellInfo(slot.spell)
         if not info then return nil, "no spell " .. tostring(slot.spell) end
@@ -623,6 +644,8 @@ function W.Rebuild(quiet)
         local pages = math.max(1, math.ceil(#entries / per))
         ring:SetAttribute(key .. "-per", per)
         ring:SetAttribute(key .. "-pages", pages)
+        ring:SetAttribute(key .. "-scale", tonumber(wheel.scale))
+        ring:SetAttribute(key .. "-fixed", tonumber(wheel.fixedPage))
         ring:SetAttribute(key .. "-page", math.min(wheel.paged and wheel.page or 1, pages))
         for index, entry in ipairs(entries) do
             entry.dx, entry.dy, entry.angle = SimpleControllerRing.Direction((index - 1) % per + 1, wheel.four)
@@ -832,6 +855,7 @@ end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_ENTERING_WORLD") -- a slot's zone form (Resolve)
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("PLAYER_REGEN_DISABLED")
 events:RegisterEvent("SPELLS_CHANGED")

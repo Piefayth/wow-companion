@@ -106,5 +106,8 @@ addon (`cargo run -- install <AddOns>`, which needs a /reload, or a restart for 
 folders). It runs from a copy, so `cargo build` works while it runs; to move it onto the
 new build, run `target/debug/wow-companion.exe restart`. It moves within seconds, even
 while you work: you keep running, the new copy delivers your answer, and the
-conversation carries over. When you build something other agents should call, add it to
+conversation carries over. A player's own PC-side program goes in `player/extensions/<name>/main.py`: the watcher
+starts each with `pythonw` beside the companion and restarts it if it exits; it must exit
+when the process `WOW_COMPANION_PARENT` names is gone (src/extensions.rs). New ones start
+at the watcher's next start. When you build something other agents should call, add it to
 `agent/rules.md` (or the topic file it belongs in) so every conversation learns it.

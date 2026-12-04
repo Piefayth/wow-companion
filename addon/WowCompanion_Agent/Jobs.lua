@@ -98,7 +98,11 @@ local function transcriptNow()
 	return frame and frame.messages
 end
 local function rowOf(job)
-	if job.row and job.row.fs:IsShown() then return job.row end
+	-- a cached row is trusted only while it is live and still this job's: a released row's
+	-- font string is reused by another line (the buttons landed on Claude's text, 2026-12-04)
+	local cached = job.row
+	if cached and not cached.released and cached.job == job.id and cached.fs:IsShown() then return cached end
+	job.row = nil
 	local transcript = transcriptNow()
 	if not transcript then return end
 	-- each message line carries its job's id (Transcript.lua), saved with it
@@ -156,7 +160,7 @@ ticker:SetScript("OnUpdate", function(_, dt)
 	tickAt = tickAt + dt
 	if tickAt < 0.2 then return end
 	tickAt = 0
-	if getModel() then WC.Safely("jobs Tick", model.Tick, model) end
+	if getModel() then WC.Perf.Call("Jobs tick", WC.Safely, "jobs Tick", model.Tick, model) end
 end)
 
 -- the waiting line (hearing you / working) gets an X at its end; each queued
@@ -176,7 +180,7 @@ refresh = function()
 	for _, row in ipairs(frame.messages.rows or {}) do
 		local job = row.job and jobs[row.job]
 		if job and row.fs:IsShown() then
-			if not job.row then job.row = row end
+			if not job.row or job.row.released then job.row = row end
 			paint(job)
 		end
 	end
@@ -431,6 +435,8 @@ local keyOwner = CreateFrame("Frame", "WCJobsKeys", UIParent)
 local bound = nil
 local elapsed = 0
 local lastTab
+local keysUpdate
+local keysTimed = WC.Perf.Wrap("Jobs keys", function() keysUpdate() end)
 keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
 	-- a tab change redraws at once, in step with the tab; otherwise five times
@@ -441,6 +447,9 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 	lastTab = tab
 	elapsed = 0
 	if InCombatLockdown() then return end
+	keysTimed()
+end)
+keysUpdate = function()
 	local window = WC.Companion.window()
 	-- the Chat tab has the square and triangle; every tab has the window keys and
 	-- L3, the offer's press. With the keyboard and mouse they are buttons hanging
@@ -523,7 +532,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		end
 		bound = want
 	end
-end)
+end
 -- the bindings go before the lockdown takes them out of reach: in a fight L3 is
 -- the player's own again
 keyOwner:RegisterEvent("PLAYER_REGEN_DISABLED")

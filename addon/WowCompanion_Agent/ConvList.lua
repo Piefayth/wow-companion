@@ -113,9 +113,13 @@ function WC.Companion.ConvList(frame, well)
 		b:SetScript("OnMouseDown", function() held = true layout() end)
 		b:SetScript("OnMouseUp", function() held = false layout() end)
 		-- Agent.lua: the name, and the state ("12s", "new", the mic)
+		-- repainted only on a change: the board paints every tab five times a second
 		function b.Paint(label, word)
+			word = word or ""
+			if b.painted and label == b.label and word == b.word then return end
+			b.painted, b.label = true, label
 			b.name:SetText(label)
-			b.word = word or ""
+			b.word = word
 			if b.cell then paintRow(b) end
 		end
 		-- the one in view is the open row (Agent.lua shows it with SetShown)

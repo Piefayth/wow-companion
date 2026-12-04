@@ -59,7 +59,19 @@ do
 	-- it is matched with are the previous frame's (assumed, not measured)
 	local M = Enum.AddOnProfilerMetric
 	local watcher = CreateFrame("Frame")
+	-- the Lua heap each frame: a spike where it fell is the collector's work, which
+	-- the profiler charges to whichever addon was running when it stepped
+	local kbWas = collectgarbage("count")
+	local seen = {}
 	watcher:SetScript("OnUpdate", function()
+		local kb = collectgarbage("count")
+		local dkb = kb - kbWas
+		kbWas = kb
+		-- the spans run since the watcher last ran: which frame the profiler's
+		-- LastTime covers was never measured, so the spike names both sides of it
+		wipe(seen)
+		for label, ms in pairs(last) do seen[label] = ms end
+		for label, ms in pairs(frame) do seen[label] = (seen[label] or 0) + ms end
 		last, frame = frame, last
 		wipe(frame)
 		if not (C_AddOnProfiler.IsEnabled() and M) then return end
@@ -67,13 +79,14 @@ do
 		local worst = top and top[1]
 		if not (worst and worst.metricValue >= SPIKE_MS) then return end
 		local ran, addons = {}, {}
-		for label, ms in pairs(last) do
+		for label, ms in pairs(seen) do
 			if ms >= 0.5 then ran[#ran + 1] = ("%s %.1f"):format(label, ms) end
 		end
 		for _, r in ipairs(top) do
 			if r.metricValue >= 1 then addons[#addons + 1] = ("%s %.1f"):format(r.addOnName, r.metricValue) end
 		end
 		local list = db().spikes
+		if dkb < -256 then ran[#ran + 1] = ("heap %+.0f MB"):format(dkb / 1024) end
 		list[#list + 1] = { t = time(), ms = worst.metricValue, addons = table.concat(addons, ", "),
 			spans = table.concat(ran, ", "), where = (GetRealZoneText() or "") .. (context() ~= "" and " [" .. context() .. "]" or "") }
 		while #list > KEEP do table.remove(list, 1) end

@@ -622,7 +622,12 @@ def tick():
         for house, faction in houses(cfg):
             if house in due:
                 try:
-                    print(f"{faction} " + fetch_house(cfg, house))
+                    said = fetch_house(cfg, house)
+                    print(f"{faction} " + said)
+                    # new content of the faction played's house: the watcher wakes the
+                    # scan_watch conversation with it while the game runs (src/auctions.rs)
+                    if "unchanged" not in said and faction == game.faction():
+                        print(f"WAKE api:{house}@{snaps(house)[-1][0]}")
                 except Exception as e:
                     print(f"{faction} {house}: {type(e).__name__}: {e}")
                     failed += 1

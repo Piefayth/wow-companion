@@ -221,11 +221,17 @@ function M:Ordered()
 	return list
 end
 -- the clips being heard in a conversation, oldest first
+-- (the day of jobs kept is never sorted here: the board asks this of every
+-- conversation five times a second, and sorting them all cost 4-9 ms a paint,
+-- measured 2026-12-03)
+local function byId(a, b) return a.id < b.id end
 function M:Hearing(slot)
 	local list = {}
-	for _, job in ipairs(self:Ordered()) do
-		if job.slot == (slot or "") and job.state == "hearing" then list[#list + 1] = job end
+	slot = slot or ""
+	for _, job in pairs(self.jobs) do
+		if job.slot == slot and job.state == "hearing" then list[#list + 1] = job end
 	end
+	if #list > 1 then table.sort(list, byId) end
 	return list
 end
 
@@ -235,16 +241,20 @@ end
 function M:Work(slot)
 	slot = slot or ""
 	local hearing = self:Hearing(slot)[1]
-	local work
-	for _, job in ipairs(self:Ordered()) do
+	local work, textId
+	for _, job in pairs(self.jobs) do
 		if job.slot == slot and job.state == "running" then
 			work = work or { ids = {} }
 			work.ids[#work.ids + 1] = job.id
 			if not work.since or (job.since or 0) < work.since then work.since = job.since end
-			if job.text then work.text = job.text end
+			-- the newest job's words
+			if job.text and (not textId or job.id > textId) then work.text, textId = job.text, job.id end
 		end
 	end
-	if work then work.text = work.text or "thinking" end
+	if work then
+		table.sort(work.ids)
+		work.text = work.text or "thinking"
+	end
 	return hearing, work
 end
 

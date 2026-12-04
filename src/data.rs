@@ -210,8 +210,9 @@ mod tests {
             names.push(account.file_name().unwrap().to_string_lossy().into_owned());
             for character in folders(&account).iter().flat_map(|realm| folders(realm)) {
                 let name = character.file_name().unwrap().to_string_lossy().into_owned();
+                // the whole name only: a part alone is a common word or a public NPC's name
+                // ("Bank", "Penny"), and the whole name is what identifies the player
                 names.push(name.replace('-', " "));
-                names.extend(name.split('-').map(str::to_string));
             }
         }
         names.sort();

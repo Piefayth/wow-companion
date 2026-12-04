@@ -257,16 +257,16 @@ local function build()
 	end
 	-- the template's own overlays, shown by Blizzard's ContainerFrame updates we
 	-- do not run: the store highlight (BattlepayItemTexture, a soft blue outline,
-	-- shown by default, on every slot), the new-item glow, the flash,
-	-- the quest, upgrade and junk marks. Hidden through the regions' own methods;
-	-- paint shows the quest mark and the verdict's coin again.
-	local OVERLAYS = { "BattlepayItemTexture", "NewItemTexture", "flash", "IconQuestTexture", "UpgradeIcon", "JunkIcon", "SearchOverlay" }
+	-- shown by default, on every slot), the quest, upgrade and junk marks.
+	-- Hidden through the regions' own methods; paint shows the quest mark and
+	-- the verdict's coin again. The new-item glow is the template's own
+	-- (UpdateNewItem), left to it.
+	local OVERLAYS = { "BattlepayItemTexture", "IconQuestTexture", "UpgradeIcon", "JunkIcon", "SearchOverlay" }
 	local function plain(b)
 		for _, key in ipairs(OVERLAYS) do
 			local r = b[key] or _G[b:GetName() .. key]
 			if r and r.Hide then r:Hide() end
 		end
-		if b.newitemglowAnim and b.newitemglowAnim:IsPlaying() then b.newitemglowAnim:Stop() end
 	end
 	-- a locked item's padlock (Lock.lua), on the slot's corner
 	local padlocks = {}
@@ -286,6 +286,8 @@ local function build()
 		local m = meta[b]
 		padlock(b, B.Lock.At(m.bag, m.slot))
 		local info = C_Container.GetContainerItemInfo(m.bag, m.slot)
+		-- new since the bags last closed: Blizzard's glow, in the item's quality
+		b:UpdateNewItem(info and info.quality)
 		-- the section's mark, if it has one: the template's junk coin, recoloured
 		local coin = b.JunkIcon or _G[b:GetName() .. "JunkIcon"]
 		local tint = info and B.sections.coin
@@ -538,6 +540,12 @@ local function build()
 	end)
 	f:HookScript("OnShow", function(self)
 		if InCombatLockdown() then self:Paint() else self:Layout() end
+	end)
+	-- new things glow for one opening, as Blizzard's bags do (UpdateNewItemList)
+	f:HookScript("OnHide", function()
+		for bag = 0, NUM_BAG_SLOTS do
+			for slot = 1, C_Container.GetContainerNumSlots(bag) do C_NewItems.RemoveNewItem(bag, slot) end
+		end
 	end)
 
 	SmartNavigation_MarkFrameFocusable(f) -- rules: ok built out of a fight

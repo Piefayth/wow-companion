@@ -64,7 +64,24 @@ on one file is how replies got lost.
 
 - **Redesign the offered button** (the player, 2026-11-15: "we really need to redesign the whole button offerings thing"). One button per answer made a change that needs a /reload and the button that uses it two turns: the buy button came before its Reload, raised a Lua error, and had to be asked for again. And a two-press button (WCAHBuy: price, then buy) showed its price only as a toast the player never saw: the first press looked like it did nothing. The button itself should show what the next press will do.
 
+- **Fix a few of Blizzard's controller UI bugs in Simple Controller's core** (the
+  player, 2026-11-29: "we're just gonna fix a couple UI things"). Census and
+  complaints in docs/research/controller-census.md and controller-complaints.md.
+  Done: the gear set list (GearSets.lua). Next: the icon picker
+  (IconSelectorPopupFrameTemplate: with the controller, no OK/Cancel and the icon
+  grid unreachable; the macro form, which the player cares about, the gear set
+  form, the bank and guild bank tab forms): a picker of ours beside theirs, saving
+  through the game's own calls, looks drawn side by side first. Pets, totems and
+  the rest of the list: not wanted for now. Designed: docs/proposals/icon-picker.md
+  (four things to measure with the player at the form, then looks).
+
 ## Later
+
+- **Ground targeting** (the player, 2026-11-29: "eventually"): the campfire and
+  sleeping bag (24 reports, "you just have to aim weird"), then ground spells in
+  general; the druid's Hurricane once trained gives a character to test on.
+- **A proper release of the controller keyboard**, once the player has used it
+  enough to like it (2026-11-29).
 
 - **The chat wheel configurable** (the player, 2026-11-11: "eventually"): which
   channels and in what order, on the settings page, and/or paged like other

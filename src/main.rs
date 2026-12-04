@@ -37,6 +37,7 @@ mod market;
 mod harvest;
 mod auctions;
 mod combatlog;
+mod extensions;
 mod settings_page;
 mod runs;
 mod hook;

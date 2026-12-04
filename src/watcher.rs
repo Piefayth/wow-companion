@@ -79,6 +79,7 @@ pub(crate) fn start() -> io::Result<()> {
     crate::auctions::start();
     crate::combatlog::start();
     crate::data::start();
+    crate::extensions::start();
     let (choose, choices) = mpsc::channel();
     let worker = thread::spawn(move || watch(choices));
     match tray::run(choose) {

@@ -48,6 +48,9 @@ answered by their tool below.
   auction IDs prove, the reagents' cost through the book or a vendor, margin per craft and
   per day of cooldown), filtered and sorted on any column: `crafts.py [--skill] [--rank]
   [--min-demand] [--known] [--sort]`.
+- Is an item really in Forever? `items.py <item>` (live, refused, silent, shipped-unasked): the
+  client's shipped tables miss server hotfixes and include withheld items, so check it before
+  naming any item to the player; only `live` is in the game.
 - What is this item for, and what makes it? `gamedata.py uses <item>`, `gamedata.py makes
   <item>`; a recipe or item from the game's own tables (skill, reagents, how many it makes,
   its cooldown, what teaches it, bind, vendor price): `gamedata.py recipe <name>`,

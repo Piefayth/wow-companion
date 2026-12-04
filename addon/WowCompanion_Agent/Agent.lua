@@ -63,6 +63,7 @@ local function slotLabel(slot)
 	return slot == "chat" and "Chat" or WC.Conversations.Label(slot)
 end
 local renderPending
+local pendingTimed = WC.Perf.Wrap("Agent pending", function() renderPending() end)
 -- the Companion key held (TALK_DOWN to TALK_UP): `slot` the conversation the
 -- chord names now, `at` when it was pressed, `on` once it is a hold (TALK_HOLD)
 local talking = _G["WCTalkingWatch"] or CreateFrame("Frame", "WCTalkingWatch")
@@ -143,7 +144,7 @@ renderPending = function()
 		else
 			toastBoard(nil)
 		end
-		if not pendingTicker then pendingTicker = C_Timer.NewTicker(0.4, function() renderPending() end) end
+		if not pendingTicker then pendingTicker = C_Timer.NewTicker(0.4, pendingTimed) end
 	else
 		if pendingTicker then pendingTicker:Cancel() pendingTicker = nil end
 		toastBoard(nil)
@@ -278,7 +279,8 @@ local function remember(who, text, continued, slot, job, quiet)
 	end
 end
 
-local function replayLog()
+local replayLog
+replayLog = WC.Perf.Wrap("Agent replay", function()
 	local messages = logFrame().messages
 	messages:Hold(true)
 	for _, entry in ipairs(WowCompanionAgentDB.log or {}) do
@@ -287,7 +289,7 @@ local function replayLog()
 		end
 	end
 	messages:Hold(false)
-end
+end)
 
 function WowCompanion_ViewSlot() return viewSlot end
 
@@ -324,10 +326,13 @@ function handlers.log(inbox)
 	local quiet = who == "error" and was ~= "running"
 	-- a reply arrives as one message but reads as many lines, and AddMessage takes
 	-- one line at a time; blank lines are kept because they carry the paragraphs
+	local messages = logWindow and logWindow.messages
+	if messages and messages.Batch then messages:Batch(true) end
 	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
 		remember(who, line, lines > 0, islot, lines == 0 and who == "you" and inbox.job or nil, quiet)
 		lines = lines + 1
 	end
+	if messages and messages.Batch then messages:Batch(false) end
 	if lines == 0 then
 		remember(who, text, nil, islot, who == "you" and inbox.job or nil, quiet)
 	end
@@ -491,13 +496,13 @@ end)
 -- a hold is talking: the board's talking row and, with the window open, the
 -- conversation's tab (renderPending) follow the pick each frame (the
 -- companion's rule, Pad.lua's latch), and go when the key is let go
-talking:SetScript("OnUpdate", function(self)
+talking:SetScript("OnUpdate", WC.Perf.Wrap("Agent talking", function(self)
 	local slot = self.latch:Update()
 	if slot ~= self.slot then
 		self.slot = slot
 		renderPending()
 	end
-end)
+end))
 bus:On("TALK_DOWN", function()
 	talking.latch = WC.Pad.Latch()
 	talking.at, talking.slot = GetTime(), talking.latch.slot

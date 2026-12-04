@@ -85,6 +85,9 @@ local function releaseFlow(t, row)
 end
 local function release(t, row)
 	local pool = t.pool
+	-- its font string goes back to the pool and will carry another line: a holder
+	-- of this row (Jobs.lua's job.row) must see it is gone, not IsShown on the reused string
+	row.released = true
 	releaseFlow(t, row)
 	for _, part in ipairs({ { row.fs, pool.text }, { row.marker, pool.text }, { row.band, pool.band },
 		{ row.turn, pool.turn }, { row.divider, pool.divider }, { row.quoteBar, pool.quote },

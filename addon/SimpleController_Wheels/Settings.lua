@@ -44,6 +44,25 @@ function SW.Settings()
 		"Paged wheels open where you left them", true,
 		function() return not SimpleControllerWheelsDB.forgetPage end, setRemember)
 	Settings.CreateCheckbox(category, remember, "On: a paged wheel opens on the page it closed on. Off: it always opens on its first page.")
+	-- Trial (2026-12-04): how a wheel with names shows them (Ring.lua's LOOKS), for every
+	-- wheel that has no look of its own. Goes when one is picked.
+	local LOOKS = { { "blizzard", "As now (Blizzard's places)" }, { "crown", "1 Crown: name by the icon" },
+		{ "engraved", "2 Engraved: small capitals" }, { "hub", "3 Hub: the name in the middle" },
+		{ "hubcap", "4 Hub and small capitals" }, { "lit", "5 Only the one aimed at" },
+		{ "under", "6 Large under the wheel" } }
+	SimpleControllerRing.look = SimpleControllerWheelsDB.nameLook or "blizzard"
+	local nameLook = Settings.RegisterProxySetting(category, "SCWHEELS_NAME_LOOK", Settings.VarType.String,
+		"Slot names (trial)", "blizzard",
+		function() return SimpleControllerWheelsDB.nameLook or "blizzard" end,
+		function(value)
+			SimpleControllerWheelsDB.nameLook = value
+			SimpleControllerRing.look = value
+		end)
+	Settings.CreateDropdown(category, nameLook, function()
+		local options = Settings.CreateControlTextContainer()
+		for _, each in ipairs(LOOKS) do options:Add(each[1], each[2]) end
+		return options:GetData()
+	end, "How a wheel that shows its slots' names writes them. Open a wheel after choosing: it takes the look at once.")
 	if #keys == 0 then
 		page:AddInitializer(CreateSettingsListSectionHeaderInitializer("No wheels yet: Add Wheel in Edit Action Bars."))
 	end

@@ -359,23 +359,30 @@ local function held()
 		end
 	end
 end
-local function whenFree(fn)
-	WC.AfterCombat(fn, held)
+local function whenFree(fn, until_)
+	WC.AfterCombat(fn, until_ or held)
 end
 
 -- a chunk from an agent: run in its conversation, never while held (one sent then
 -- waits)
-local function runMeasured(label, code)
+-- A `lua` step (`reads`) is held only by a fight: under a game restriction alone it runs
+-- at once, in its pcall, a secret value failing it as a caught error the agent reads,
+-- never Blizzard's error window (2026-12-04, the player's yes). Modules still wait.
+local function runMeasured(label, code, reads)
 	local slot = WC.Link.Current()
+	local function blocked()
+		if reads then return InCombatLockdown() and "the player is in a fight" or nil end
+		return held()
+	end
 	enqueue(function(done)
 		local function go()
-			if held() then return whenFree(go) end
+			if blocked() then return whenFree(go, blocked) end
 			WC.Link.As(slot, runCode, label, code)
 			done()
 		end
 		go()
 	end)
-	local why = held()
+	local why = blocked()
 	if why then
 		tellRead(code, "WAITING: " .. why .. "; this runs when it ends (read again then)")
 		return "waits, " .. why
@@ -384,7 +391,7 @@ local function runMeasured(label, code)
 end
 
 function handlers.lua(inbox)
-	return runMeasured("code", inbox.code or "")
+	return runMeasured("code", inbox.code or "", true)
 end
 
 function handlers.module(inbox)

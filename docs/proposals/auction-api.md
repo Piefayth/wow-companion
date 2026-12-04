@@ -147,3 +147,16 @@ commodities' `unit_price` is the price our scans' buyouts show.
   lists the minutes between new content as they come.
 - The trading conversation wakes on the game's scans only (`scan_watch`): a player who
   never scans gets no wakes from the snapshots.
+
+**In the game too (2026-12-02).** The Prices tab read only the game's scans, so its
+Neutral side was days old while the snapshots were minutes old (the player: "last
+scanned four days ago"). Now each tick that fetches writes, after the tooltip's table in
+`Sales.lua`, `WowCompanionMarketAPI` (`auctions.api_lua`): per house played (Neutral,
+the faction played last, any the game scanned within a week; about 6 MB for Horde and
+Neutral), the newest snapshot as a scan of Market's shape and the history records
+(`api/hist/<house>/<first>.tsv`, one per snapshot pair, the departures ID-proven; kept
+30 days) after the game's own newest history time in its saved variables, within
+HIST_DAYS (2). Market.lua reads them with its own (`historyOf`, `Latest`, `Scans`,
+`History`), never saving them: Blizzard's data stays out of WowCompanionMarketDB. A scan
+errand still asks for a scan taken in the game (`Latest(house, true)`). The game reads
+the file at a reload.

@@ -12,9 +12,13 @@
 --
 --   local r = SimpleControllerRing.Build(frame, { prompts = { { key, text }, ... } })   frame: the
 --                             owner's; prompts are the controller's own glyphs, under the wheel
---   r:Open(note, entries, four, names)  note: shown under the wheel while nothing is aimed
---                             at (nil: nothing); names: slots show their labels, else icons
---                             alone; entries: up to SimpleControllerRing.PAGE of { label, icon,
+--   r:Open(note, entries, four, names, title)  note: shown under the wheel while nothing is
+--                             aimed at (nil: nothing); names: slots show their labels (true: in
+--                             the look SimpleControllerRing.look names; a look's name: in that
+--                             one; "placing": every slot's name, in a look that has them), else
+--                             icons alone;
+--                             title: the wheel's own name, for a look that shows it at rest;
+--                             entries: up to SimpleControllerRing.PAGE of { label, icon,
 --                             count, spellID, itemID }, or with `four` up to four
 --                             (up, right, down, left) on the four-way art; each gets
 --                             dx, dy, angle (its segment); count (text) shows on the icon as
@@ -37,6 +41,8 @@ Ring.built = {} -- every ring built, for the cooldown events
 
 local WIDTH, HEIGHT = 540, 541 -- Forever's GamepadRadial, measured by Improved Forever
 local SCALE = 0.8 -- the wheel's body; the words under it stay full size
+-- a wheel's own `scale` (Wheel.lua) replaces SCALE for it, everything on it growing together
+Ring.SCALE, Ring.X, Ring.Y = SCALE, 312, 10
 local UNDER_GAP = 10
 -- Where the wheel's painted edge ends below its centre; the art has clear margin.
 local EDGE = 221
@@ -55,7 +61,37 @@ end
 -- one, turned into place for each direction.
 local ART = "Interface\\AddOns\\SimpleController_Wheels\\Art\\"
 local ART_SIZE, REACH, LABEL = 460, 147, 36
+local NAMED_IN = 20
+local HUB_SIZE = 128 -- Art\Hub.tga spans this much of the wheel (tools/make_ring_art.py, hub)
 local GREYED = 0.3 -- a direction with nothing to choose
+
+-- How a wheel with names shows them: R:Open's `names` picks one (true: Ring.look).
+--   slice   where a slot's name sits: "blizzard" (Blizzard's radial's own anchors, the icon
+--           drawn in towards the hub), "stack" (the icon and its name one group centred in
+--           the slice: the name above the icon in the upper slices, under it in the rest),
+--           nil (no names in the slices: the icons alone, at their usual reach)
+--   font, tall, upper, rest, lit   a name's font, the height of its two lines, capitals,
+--           its colour at rest and aimed at
+--   only    only the slot aimed at shows its name
+--   icon    the icons' size (else ICON_SIZE)
+--   hub     a plate closes the hub and the name aimed at is written on it, large (the
+--           wheel's own name at rest)
+--   under   the name aimed at, under the wheel: "line" (below the prompts, as it was),
+--           "first" (large, straight under the wheel, the prompts below it), nil (not there:
+--           the line under the prompts shows only a note)
+-- The colours are the Companion window's bronze (SimpleController_Keyboard/Style.lua).
+local BRONZE, HEAD, WARM, FADED = { 0.78, 0.66, 0.45 }, { 0.93, 0.85, 0.68 }, { 1, 0.96, 0.86 }, { 0.59, 0.50, 0.36 }
+local PLAIN = {} -- a wheel without names
+Ring.LOOKS = {
+	blizzard = { slice = "blizzard", font = "GameFontNormal", tall = 40, rest = { 1, 0.82, 0 }, lit = { 1, 1, 1 }, under = "line" },
+	crown = { slice = "stack", font = "GameFontNormal", tall = 30, rest = BRONZE, lit = WARM },
+	engraved = { slice = "stack", font = "GameFontNormalSmall", tall = 26, upper = true, rest = BRONZE, lit = WARM },
+	hub = { icon = 52, hub = true },
+	hubcap = { slice = "stack", font = "GameFontNormalSmall", tall = 26, upper = true, rest = FADED, lit = WARM, hub = true },
+	lit = { slice = "stack", font = "GameFontNormal", tall = 30, rest = BRONZE, lit = WARM, only = true },
+	under = { icon = 52, under = "first" },
+}
+Ring.look = "blizzard"
 local function art(four, state)
 	return ART .. (four and "Ring4-" or "Ring8-") .. state .. ".tga"
 end
@@ -141,7 +177,7 @@ function Ring.Build(frame, opts)
 	end)
 	frame:SetSize(WIDTH, HEIGHT)
 	frame:SetScale(SCALE)
-	frame:SetPoint("CENTER", UIParent, "CENTER", 312 / SCALE, 10 / SCALE) -- where the native radial sits
+	frame:SetPoint("CENTER", UIParent, "CENTER", Ring.X / SCALE, Ring.Y / SCALE) -- where the native radial sits
 	frame:SetFrameStrata("DIALOG")
 
 	-- While the ring is up, and a moment after it closes if the right stick is
@@ -183,6 +219,20 @@ function Ring.Build(frame, opts)
 	r.litPiece:SetPoint("CENTER")
 	r.litPiece:SetSize(ART_SIZE, ART_SIZE)
 	r.litPiece:Hide()
+	-- the hub's plate and the name on it (a look with `hub`)
+	r.hub = frame:CreateTexture(nil, "OVERLAY", nil, -3)
+	r.hub:SetTexture(ART .. "Hub.tga")
+	r.hub:SetPoint("CENTER")
+	r.hub:SetSize(HUB_SIZE, HUB_SIZE)
+	r.hub:Hide()
+	r.hubText = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+	r.hubText:SetPoint("CENTER")
+	r.hubText:SetSize(92, 58) -- inside the plate's rim
+	r.hubText:SetWordWrap(true)
+	r.hubText:SetMaxLines(3)
+	r.hubText:SetJustifyH("CENTER")
+	r.hubText:SetJustifyV("MIDDLE")
+	r.hubText:Hide()
 	local under = CreateFrame("Frame", nil, frame)
 	under:SetScale(1 / SCALE)
 	under:SetSize(1, 1)
@@ -194,6 +244,11 @@ function Ring.Build(frame, opts)
 	r.pageText:SetPoint("TOP", r.prompts, "BOTTOM", 0, -6)
 	r.selected = under:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 	r.selected:SetPoint("TOP", r.prompts, "BOTTOM", 0, -6)
+	-- the name aimed at, large and first under the wheel (a look with under = "first")
+	r.big = under:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+	r.big:SetPoint("TOP")
+	r.big:SetHeight(24)
+	r.big:Hide()
 	r.promptDefs = opts.prompts or {}
 
 	for index = 1, Ring.PAGE do
@@ -227,7 +282,7 @@ function Ring.Build(frame, opts)
 		slot.count:SetDrawLayer("OVERLAY", 3) -- over the round border
 		slot.count:SetJustifyH("RIGHT")
 		slot.count:SetPoint("BOTTOMRIGHT", slot.icon, "BOTTOMRIGHT", 2, -2)
-		slot.label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		slot.label = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal") -- Blizzard's radial's font
 		slot.label:SetSize(80, 40)
 		slot.label:SetWordWrap(true)
 		-- two lines at most, ending in "..." past that, inside its triangle
@@ -246,11 +301,89 @@ local function promptText(defs)
 	return table.concat(parts, "     ")
 end
 
+-- A slot's icon and name where the look puts them (frame units from the wheel's centre).
+local function place(frame, slot, entry, look, four)
+	local dx, dy = entry.dx, entry.dy
+	local size = look.icon or ICON_SIZE
+	slot.icon:SetSize(size, size)
+	slot.icon:ClearAllPoints()
+	slot.label:ClearAllPoints()
+	if look.slice == "stack" then
+		-- the slice is deep at the top and bottom, tall at the sides: the pair is stacked
+		-- in each, the name on the icon's outer side (under it at the sides), so no name
+		-- runs along a side slice into the rim or its icon
+		local x, y, width
+		if math.abs(dx) < 0.1 then
+			x, y, width = 0, dy * (four and 120 or 124), four and 150 or 104
+		elseif math.abs(dy) < 0.1 then
+			x, y, width = dx * (four and 147 or 150), 12, four and 112 or 86
+		else
+			x, y, width = dx > 0 and 110 or -110, dy > 0 and 98 or -98, 84
+		end
+		slot.icon:SetPoint("CENTER", frame, "CENTER", x, y)
+		slot.label:SetSize(width, look.tall)
+		if dy > 0.1 then
+			slot.label:SetJustifyV("BOTTOM")
+			slot.label:SetPoint("BOTTOM", slot.icon, "TOP", 0, 4)
+		else
+			slot.label:SetJustifyV("TOP")
+			slot.label:SetPoint("TOP", slot.icon, "BOTTOM", 0, -4)
+		end
+	elseif look.slice == "blizzard" then
+		-- Blizzard's radial's layout (GamepadRadial.lua GetIconOffset and textAnchorData):
+		-- the icon drawn 20 in towards the centre, its name 60 out beyond it along its
+		-- direction (30 across, 45 up on a diagonal)
+		local function out(d, other)
+			if d > 0.1 then return math.abs(other) > 0.1 and 1 or 2 end
+			if d < -0.1 then return math.abs(other) > 0.1 and -1 or -2 end
+			return 0
+		end
+		local reach = REACH - NAMED_IN
+		local lx, ly = out(dx, dy) * 30, out(dy, dx)
+		ly = (math.abs(ly) == 1 and 45 or 30) * ly
+		slot.icon:SetPoint("CENTER", frame, "CENTER", dx * reach, dy * reach)
+		slot.label:SetSize(80, look.tall)
+		slot.label:SetJustifyV("MIDDLE")
+		slot.label:SetPoint("CENTER", slot.icon, "CENTER", lx, ly)
+	else
+		slot.icon:SetPoint("CENTER", frame, "CENTER", dx * REACH, dy * REACH)
+		slot.label:SetPoint("CENTER", slot.icon, "CENTER", 0, dy > 0.1 and LABEL or -LABEL)
+	end
+	if look.slice then
+		slot.label:SetFontObject(_G[look.font])
+		local label = entry.label or ""
+		-- capitals, but never through an escape (|T...|t, |c...|r)
+		slot.label:SetText(look.upper and not label:find("|", 1, true) and label:upper() or label)
+	end
+end
+
+-- The words under the wheel: the prompts, the page, then a line (the name aimed at in
+-- Blizzard's look, else a note); a look with the name large puts that first.
+function R:Under()
+	local first = self.look ~= nil and self.look.under == "first"
+	self.big:SetShown(first)
+	self.prompts:ClearAllPoints()
+	if first then self.prompts:SetPoint("TOP", self.big, "BOTTOM", 0, -6) else self.prompts:SetPoint("TOP") end
+	self.selected:SetPoint("TOP", self.paged and self.pageText or self.prompts, "BOTTOM", 0, -6)
+end
+
 -- entries get their segment; the slots are laid out and the words under the art set
-function R:Open(note, entries, four, names)
+function R:Open(note, entries, four, names, title)
 	self.note = note
 	self.four = four
-	self.names = names
+	self.title = title
+	local look = PLAIN
+	if names == "placing" then
+		-- a wheel being filled shows every name: the chosen look when it names every slot
+		look = Ring.LOOKS[Ring.look]
+		if not (look and look.slice) or look.only then look = Ring.LOOKS.crown end
+	elseif names then
+		look = Ring.LOOKS[names] or Ring.LOOKS[Ring.look] or Ring.LOOKS.blizzard
+	end
+	self.look = look
+	self:Under()
+	self.hub:SetShown(look.hub == true)
+	self.hubText:SetShown(look.hub == true)
 	-- the controller's glyphs; with the keyboard and mouse the pointer aims, unprompted
 	self.prompts:SetText(InputUtil.IsGamepadUIEnabled() and promptText(self.promptDefs) or "")
 	self.under:ClearAllPoints()
@@ -273,16 +406,12 @@ function R:Open(note, entries, four, names)
 		local entry = entries[index]
 		if entry then
 			entry.dx, entry.dy, entry.angle = Ring.Direction(index, four)
-			slot.icon:SetPoint("CENTER", self.frame, "CENTER", entry.dx * REACH, entry.dy * REACH)
-			-- its label inside its piece, on the icon's outer side (under a side's)
-			local lx, ly = 0, entry.dy > 0.1 and LABEL or -LABEL
-			slot.label:ClearAllPoints()
-			slot.label:SetPoint("CENTER", slot.icon, "CENTER", lx, ly)
-			slot.label:SetText(entry.label)
+			place(self.frame, slot, entry, look, four)
 			slot.count:SetText(entry.count or "")
 		end
 		for _, part in ipairs({ slot.icon, slot.shadow, slot.border, slot.count }) do part:SetShown(entry ~= nil and not entry.empty) end
-		slot.label:SetShown(names and entry ~= nil and not entry.empty)
+		-- a look that names only the slot aimed at shows it in Light
+		slot.label:SetShown(look.slice ~= nil and not look.only and entry ~= nil and not entry.empty)
 		slot.cooldown:Clear()
 	end
 	self.entries = entries
@@ -295,7 +424,8 @@ end
 
 function R:Pages(page, pages)
 	self.pageText:SetShown(pages > 1)
-	self.selected:SetPoint("TOP", pages > 1 and self.pageText or self.prompts, "BOTTOM", 0, -6)
+	self.paged = pages > 1
+	self:Under()
 	self.pageText:SetText(("%s  Page %d of %d  %s"):format(SW.Glyph("PADLSHOULDER"), page, pages, SW.Glyph("PADRSHOULDER")))
 end
 
@@ -382,9 +512,24 @@ function R:Light(pick, entries)
 	local entry = pick and entries[pick]
 	self.litPiece:SetShown(entry ~= nil)
 	if entry then self.litPiece:SetRotation(entry.angle - math.pi / 2) end -- the art's lit piece is the top one
-	self.selected:SetText(entry and self.names and entry.label or self.note or "")
+	local look = self.look or PLAIN
+	-- the name aimed at (a gap has none)
+	local name = entry and not entry.empty and entry.label ~= "" and entry.label or nil
+	if look.hub then
+		self.hubText:SetFontObject(name and GameFontNormalLarge or GameFontNormalMed3)
+		self.hubText:SetTextColor(unpack(name and HEAD or BRONZE))
+		self.hubText:SetText(name or self.title or "")
+	end
+	if look.under == "first" then
+		self.big:SetTextColor(unpack(name and HEAD or BRONZE))
+		self.big:SetText(name or self.title or "")
+	end
+	self.selected:SetText(look.under == "line" and name or self.note or "")
 	for index, slot in ipairs(self.slots) do
-		if index == pick then slot.label:SetTextColor(1, 1, 1) else slot.label:SetTextColor(1, 0.82, 0) end
+		if look.slice then
+			slot.label:SetTextColor(unpack(index == pick and look.lit or look.rest))
+			if look.only then slot.label:SetShown(index == pick and name ~= nil) end
+		end
 		-- the picked one wears the bar's "selected" frame, as a focused button does
 		atlas(slot.border, index == pick and "gamepad-actionbar-circleslot-border-selected"
 			or "gamepad-actionbar-circleslot-border-normal")

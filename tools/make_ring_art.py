@@ -7,6 +7,8 @@ Each wheel is one piece drawn twice, at rest and lit, both the top piece: the ri
 turns a copy into place for each direction (SetRotation), so each piece can be
 greyed on its own (a direction with nothing to choose). Four-way: Ring4-{Rest,Lit}
 (the picked Shield). Eight-way: Ring8-{Rest,Lit} (the picked Slim, round 1).
+Hub.tga is the plate a look with the name in the middle closes the hub with (Ring.lua's
+LOOKS), one for both wheels.
 The piece is one signed-distance function on the top wedge (positive inside).
 """
 import os
@@ -31,6 +33,8 @@ COPPER_HUB, COPPER_OUT = np.array([.74, .53, .33]), np.array([.30, .24, .17])
 FOUR = dict(n=4, gap=.035, corner=.05, inner=.30, outer=.96)
 # the Slim eight-way, as picked (round 1, 38662fc): the Shield in eighths, thinner gaps
 EIGHT = dict(n=8, gap=.022, corner=.035, inner=.30, outer=.96)
+# the hub's plate: its texture spans this much of a wheel's (Ring.lua HUB_SIZE / ART_SIZE)
+HUB_SPAN, HUB_PX = 128 / 460, 256
 
 
 def rmin(a, b, r):
@@ -93,8 +97,31 @@ def draw(look, rest_name, lit_name):
     save(paint(d, r, aa, True, look), lit_name)
 
 
+def hub(name):
+    """A disc closing the hub, the pieces' own stone, rim, fine line and shadow; it keeps
+    from the pieces the gap two of them keep from each other."""
+    n = HUB_PX * SS
+    axis = ((np.arange(n) + .5) / n * 2 - 1) * HUB_SPAN
+    x, y = np.meshgrid(axis, -axis)
+    r = np.hypot(x, y)
+    outer = EIGHT["inner"] - 2 * EIGHT["gap"]
+    d = outer - r
+    aa = 2 * HUB_SPAN / n * 1.5
+    # a calm disc, a little darker towards its rim
+    fill = STONE * (.185 - .05 * (r / outer).clip(0, 1)[..., None] ** 2)
+    mix = ((RIM - d) / aa + .5).clip(0, 1)[..., None]
+    rgb = fill * (1 - mix) + band(d, BRONZE_DARK, BRONZE) * mix
+    line = np.exp(-(((d - RIM - .012) / .004) ** 2))[..., None] * .32
+    rgb = rgb + (BRONZE - rgb) * line
+    plate = np.dstack([rgb, (d / aa + .5).clip(0, 1) * .95])
+    shadow = np.dstack([np.zeros(x.shape + (3,)), .6 * np.exp(d.clip(max=0) / .03) * (d < 0)])
+    img = Image.fromarray((over(shadow, plate).clip(0, 1) * 255).round().astype("uint8"), "RGBA")
+    M.write_tga(os.path.join(OUT, name), np.asarray(img.resize((HUB_PX, HUB_PX), Image.LANCZOS)))
+
+
 def main():
-    artout.clear(OUT, "Ring4-*.tga", "Ring8-*.tga")
+    artout.clear(OUT, "Ring4-*.tga", "Ring8-*.tga", "Hub.tga")
+    hub("Hub.tga")
     draw(FOUR, "Ring4-Rest.tga", "Ring4-Lit.tga")
     draw(EIGHT, "Ring8-Rest.tga", "Ring8-Lit.tga")
 
