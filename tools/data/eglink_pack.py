@@ -69,6 +69,7 @@ class Pack:
         self.vendor = {}
         self.trainer = {}
         self.flight = {}
+        self.route = {}
 
     def build_index(self, b):
         if b not in self.builds:
@@ -203,6 +204,18 @@ class Pack:
                 if v.get("node") is not None:
                     self.flight[int(i)] = v["node"]
                     self.n(i)["windows"].add("taxiNode")
+            for key, v in (d.get("routes") or {}).items():
+                a, _, b2 = key.partition(">")
+                if not (a.isdigit() and b2.isdigit()):
+                    continue
+                r = self.route.setdefault(int(a), {}).setdefault(int(b2), {"costs": {}, "seconds": {}, "hops": []})
+                for st, c in (v.get("costs") or {}).items():
+                    r["costs"][int(st)] = c
+                for sec, n in (v.get("seconds") or {}).items():
+                    r["seconds"][int(sec)] = r["seconds"].get(int(sec), 0) + n
+                if v.get("hops"):
+                    r["hops"] = [int(h) for h in v["hops"]]
+                r["build"], r["sources"] = bi, max(r.get("sources", 0), v.get("sources", 0))
         d = eglink.dataset(b, "loot")
         if d:
             for key, v in (d.get("sources") or {}).items():
@@ -245,7 +258,20 @@ class Pack:
 
     def records(self):
         """kind -> [(id, string)]"""
-        out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "flight": []}
+        out = {"npc": [], "object": [], "quest": [], "vendor": [], "trainer": [], "loot": [], "flight": [], "route": [], "item": []}
+        # who gives and takes each quest, and what comes before it: the reverse of the NPCs' and
+        # objects' own lists and of each quest's next
+        givers, enders, prev = {}, {}, {}
+        for side, recs in (("n", self.npc), ("o", self.obj)):
+            for i, r in recs.items():
+                for q in r["offers"]:
+                    givers.setdefault(q, []).append("%s%d" % (side, i))
+                for q in r["takes"]:
+                    enders.setdefault(q, []).append("%s%d" % (side, i))
+        for i, q in self.quest.items():
+            nx = q.get("nextQuestId")
+            if nx:
+                prev.setdefault(int(nx), []).append(str(i))
         for i, r in sorted(self.npc.items()):
             lv = sorted(r["levels"])
             react = ",".join("%s%s" % (k, v) for k, v in sorted(r["react"].items()))
@@ -266,7 +292,9 @@ class Pack:
                                                str(q.get("zoneAreaId", "")), str(q.get("nextQuestId", "")),
                                                str(q.get("raceMask", "")), q.get("obj", ""), str(q.get("money", "")),
                                                str(q.get("xp", "")), q.get("items", ""), q.get("choices", ""),
-                                               q.get("side", ""), str(q.get("build", ""))])))
+                                               q.get("side", ""), str(q.get("build", "")),
+                                               ";".join(sorted(givers.get(i, []))), ";".join(sorted(enders.get(i, []))),
+                                               ";".join(sorted(prev.get(i, []), key=int))])))
         for i, v in sorted(self.vendor.items()):
             out["vendor"].append((i, "%s\t%s\t%s" % (v["rows"], v["build"], v["sources"])))
         for i, t in sorted(self.trainer.items()):
@@ -277,6 +305,25 @@ class Pack:
                                                                   items, l.get("build", ""), l.get("sources", ""))))
         for i, node in sorted(self.flight.items()):
             out["flight"].append((i, str(node)))
+        # a node's routes: to, costs by standing, the most often timed seconds, hops, build, sources
+        for a, tos in sorted(self.route.items()):
+            parts = []
+            for b2, r in sorted(tos.items()):
+                secs = max(r["seconds"].items(), key=lambda kv: (kv[1], -kv[0]))[0] if r["seconds"] else ""
+                parts.append(",".join([str(b2), "/".join(str(r["costs"].get(st, "")) for st in range(4, 9)), str(secs),
+                                       "-".join(map(str, r["hops"])), str(r.get("build", "")), str(r.get("sources", ""))]))
+            out["route"].append((a, ";".join(parts)))
+        # an item's sources the other records hold: the vendors selling it, the loot sources it came from
+        sold, dropped = {}, {}
+        for i, v in self.vendor.items():
+            for row in v["rows"].split(";"):
+                if row.startswith("i"):
+                    sold.setdefault(int(row[1:].split(",")[0]), []).append(str(i))
+        for key, l in self.loot.items():
+            for it in l["items"]:
+                dropped.setdefault(it, []).append(key)
+        for it in sorted(set(sold) | set(dropped)):
+            out["item"].append((it, "%s	%s" % (";".join(sorted(sold.get(it, []), key=int)), ";".join(sorted(dropped.get(it, []))))))
         return out
 
 
@@ -308,7 +355,7 @@ def write(pack):
     builds = ", ".join(lua_str(b) for b in pack.builds)
     head = "\n".join([
         "-- generated by tools/data/eglink_pack.py: EG Link's Forever data, CC BY 4.0 (LICENSE-DATA.txt)",
-        "CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, flight = {},",
+        "CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, flight = {}, route = {}, item = {},",
         "\tbuilds = { %s }," % builds,
         "\trepo = %s, commit = %s, product = %s," % (lua_str(eglink.REPO), lua_str(eglink.COMMIT), lua_str(eglink.PRODUCT)),
         "\tcredit = %s }" % lua_str(eglink.CREDIT), ""])

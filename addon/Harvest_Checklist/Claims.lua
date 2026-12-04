@@ -13,6 +13,10 @@
 --
 --   Cl.Has()            whether any source is loaded
 --   Cl.Npc(id), Cl.Object(id), Cl.Quest(id), Cl.Vendor(id), Cl.Trainer(id), Cl.Loot(key), Cl.Flight(id)
+--   Cl.Item(id)         who the records say sells it and what gave it: { vendors = { npc }, loot = { key } }
+--   Cl.Routes(node)     the flights recorded from a node: { { to, cost = { [standing] = copper }, seconds,
+--                       hops = { node, ... }, build, sources } }, by destination
+--   Cl.Master(node)     the flight master recorded at a node (an NPC ID), nil when none was
 --   Cl.Ids(kind)        every ID a kind holds ("npc", "object"), unsorted
 --   Cl.Source(build, dataset)   { name, build, link } for a claim's build index
 --   Cl.CREDITS()        the credit lines of every source loaded: { { name, line, link, licence } }
@@ -51,7 +55,7 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
-local cache = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {} }
+local cache = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {} }
 local function cached(kind, id, parse)
 	local c = cache[kind][id]
 	if c ~= nil then return c or nil end
@@ -82,11 +86,75 @@ function Cl.Object(id)
 	end)
 end
 
+-- "n12;o34" as { { npc = 12 }, { object = 34 } }
+local function things(f)
+	local out = {}
+	for side, n in (f or ""):gmatch("(%a)(%d+)") do
+		out[#out + 1] = side == "n" and { npc = tonumber(n) } or { object = tonumber(n) }
+	end
+	return out
+end
+-- "id,count;..." as { { item, count } }
+local function counted(f)
+	local out = {}
+	for it, n in (f or ""):gmatch("(%d+),(%d+)") do out[#out + 1] = { item = tonumber(it), count = tonumber(n) } end
+	return out
+end
+
+-- a quest: its title, levels, zone, the quest after it and those before it, its objectives ({ kind
+-- ("monster", "item", "object", ...), id, amount }), rewards (money, items, choices), who gives and
+-- who takes it (the records' NPCs and objects), the sides it is for
 function Cl.Quest(id)
 	return cached("quest", id, function(f)
+		local obj = {}
+		for kind, oid, amount in (f[7] or ""):gmatch("([^,;]*),([^,;]*),([^,;]*)") do
+			obj[#obj + 1] = { kind = kind, id = tonumber(oid), amount = tonumber(amount) }
+		end
+		local prev = {}
+		for q in (f[16] or ""):gmatch("%d+") do prev[#prev + 1] = tonumber(q) end
 		return { title = f[1] ~= "" and f[1] or nil, level = num(f[2]), minLevel = num(f[3]), zone = num(f[4]),
-			next = num(f[5]), money = num(f[8]), side = f[12], build = num(f[13]) }
+			next = num(f[5]), objectives = obj, money = num(f[8]), items = counted(f[10]), choices = counted(f[11]),
+			side = f[12], build = num(f[13]), givers = things(f[14]), enders = things(f[15]), prev = prev }
 	end)
+end
+
+function Cl.Item(id)
+	return cached("item", id, function(f)
+		local vendors, loot = {}, {}
+		for n in (f[1] or ""):gmatch("%d+") do vendors[#vendors + 1] = tonumber(n) end
+		for key in (f[2] or ""):gmatch("[^;]+") do loot[#loot + 1] = key end
+		return { vendors = vendors, loot = loot }
+	end)
+end
+
+function Cl.Routes(node)
+	return cached("route", node, function(f)
+		local out = {}
+		for r in f[1]:gmatch("[^;]+") do
+			local p = {}
+			for v in (r .. ","):gmatch("([^,]*),") do p[#p + 1] = v end
+			local cost, st = {}, 4
+			for c in ((p[2] or "") .. "/"):gmatch("([^/]*)/") do
+				cost[st] = num(c)
+				st = st + 1
+			end
+			local hops = {}
+			for h in (p[4] or ""):gmatch("%d+") do hops[#hops + 1] = tonumber(h) end
+			out[#out + 1] = { to = tonumber(p[1]), cost = cost, seconds = num(p[3] or ""), hops = hops,
+				build = num(p[5] or ""), sources = num(p[6] or "") }
+		end
+		return out
+	end)
+end
+
+local masters -- node -> NPC, made once from the masters recorded
+function Cl.Master(node)
+	if not masters then
+		masters = {}
+		local d = data()
+		for npc, n in pairs(d and d.flight or {}) do masters[tonumber(n)] = npc end
+	end
+	return masters[node]
 end
 
 -- a ware: { item | currency | spell, stack, limited, stockMax, cost = { [standing 4..8] = copper }, extra }

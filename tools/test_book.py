@@ -738,6 +738,49 @@ def main():
             check(all(get(k) is not None for k in ks), "claims: a %s record parses to nothing" % kind)
         lk = list(plain(d.loot).keys())
         check(all(Cl.Loot(k) is not None for k in lk), "claims: a loot record parses to nothing")
+        # the indexes the pack derives, each against the records it was derived from: an item's
+        # vendors and loot sources hold it, a quest's givers and takers name it, a node's routes
+        # start there and their masters stand at their nodes
+        vend, loots = plain(d.vendor), plain(d.loot)
+        wrong_items = 0
+        for it in list(plain(d.item).keys())[:400]:
+            ci = Cl.Item(it)
+            for npc in lua_list(ci.vendors):
+                rows = lua_list(Cl.Vendor(npc).rows)
+                if not any(r.get("item") == it for r in rows):
+                    wrong_items += 1
+            for key in lua_list(ci.loot):
+                if not any(x.get("item") == it for x in lua_list(Cl.Loot(key)["items"])):
+                    wrong_items += 1
+        check(wrong_items == 0, "claims: %d item index entries name a source that lacks the item" % wrong_items)
+        wrong_q = 0
+        for q in list(plain(d.quest).keys())[:600]:
+            c = Cl.Quest(q)
+            for t in lua_list(c.givers):
+                n = Cl.Npc(t["npc"]) if t.get("npc") else Cl.Object(t["object"])
+                if n is None or q not in plain(n.offers):
+                    wrong_q += 1
+            for t in lua_list(c.enders):
+                n = Cl.Npc(t["npc"]) if t.get("npc") else Cl.Object(t["object"])
+                if n is None or q not in plain(n.takes):
+                    wrong_q += 1
+            for o in lua_list(c.objectives):
+                if o.get("kind") in ("monster", "item") and not o.get("id"):
+                    wrong_q += 1
+        check(wrong_q == 0, "claims: %d quests' givers, takers or objectives disagree with their records" % wrong_q)
+        flights = plain(d.flight)
+        wrong_r, routes = 0, 0
+        for node in list(plain(d.route).keys()):
+            for r in lua_list(Cl.Routes(node)):
+                routes += 1
+                hops = r.get("hops") or {}
+                hops = list(hops.values()) if isinstance(hops, dict) else list(hops)
+                if hops and (hops[0] != node or hops[-1] != r.get("to")):
+                    wrong_r += 1
+        for npc, node in flights.items():
+            if Cl.Master(int(node)) is None:
+                wrong_r += 1
+        check(routes > 0 and wrong_r == 0, "claims: %d routes, %d disagree with their nodes or masters" % (routes, wrong_r))
         src = Cl.Source(1, "vendors")
         check(src is not None and src.link.startswith("https://github.com/JIVESCORP/eg-link-output-wowf/blob/"), "claims: a source's link %s" % (src and src.link))
         check(len(lua_list(Cl.CREDITS())) == 1, "claims: one credit")
