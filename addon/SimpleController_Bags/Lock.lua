@@ -1,7 +1,8 @@
 -- Locked items (SimpleControllerBags.Lock): single items the player never wants sold, by
 -- the item's own GUID (one copy, never every copy of its kind), kept in
 -- SimpleControllerBagsDB.locked through reloads. Locked and unlocked from the item
--- menu (Menu.lua). An addon that sells or posts (WoW Companion) leaves
+-- menu (Menu.lua). An item in one of Blizzard's gear sets (the Equipment Manager) is
+-- locked while it is in one, by the game's own word, with no Unlock (L.InSet). An addon that sells or posts (WoW Companion) leaves
 -- a locked item out; while a vendor is open the game's own item lock
 -- (C_Item.LockItem, measured holding 2026-11-27) is on each one, as Blizzard
 -- does to an item in the auction sell slot, and taken off when the vendor closes.
@@ -21,7 +22,12 @@ local function guid(bag, slot)
 	return loc:IsValid() and C_Item.GetItemGUID(loc) or nil
 end
 
+function L.InSet(bag, slot)
+	return (C_Container.GetContainerItemEquipmentSetInfo(bag, slot))
+end
+
 function L.At(bag, slot)
+	if L.InSet(bag, slot) then return true end
 	local g = SimpleControllerBagsDB and SimpleControllerBagsDB.locked and guid(bag, slot)
 	return g and SimpleControllerBagsDB.locked[g] or false
 end
@@ -66,7 +72,7 @@ local before = {}
 
 function L.Toggle(bag, slot)
 	local g = guid(bag, slot)
-	if not g then return end
+	if not g or L.InSet(bag, slot) then return end
 	store()[g] = not L.At(bag, slot) or nil
 	if atVendor then hold() before = present() end
 	if B.frame and B.frame:IsShown() then B.frame:Paint() end

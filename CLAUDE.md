@@ -261,6 +261,10 @@ extras a player may use, never required (the player, 2026-11-11).
     tested with the Bars model; `Buttons.lua` the suite's action buttons and bars
     (`ActionButton`, `ActionBar`): shown, pressing nothing, on the base `ActionButtonTemplate`
     with Blizzard's gamepad art and our own updates (docs/proposals/own-bar-buttons.md).
+    `ChatSend.lua`: a send closes the chat box (IM style keeps it open with a controller;
+    Classic hides the box from the cursor): while the box has focus, confirm is bound to a
+    secure macro clicking Blizzard's own Send then Back buttons, out of a fight only (a
+    protected frame inside Blizzard's chat frame, to bind it securely, broke the chat's layout).
     `GearSets.lua`: the character sheet's gear set list anchored in its pane (Blizzard's
     controller layout pins it to `CharacterFrame.InsetRight`, which Forever lacks: 0 wide).
   - `SimpleController_Interact`, an addon of the suite (needs the core, for its notices and
@@ -283,12 +287,7 @@ extras a player may use, never required (the player, 2026-11-11).
     uses now (its last, else its default), set on each button's icon texture and count and
     kept by post-hooks; the macro (`/click` only) is never edited for it. Saved:
     `SimpleControllerWheelsDB`, per character.
-  - `SimpleController_Keyboard`, an addon of the suite (needs the core, for its notices). Its
-    `ChatSend.lua`: a send closes the chat box (IM style keeps it open with a controller;
-    Classic hides the box from the cursor): while the box has focus, confirm is bound to a
-    secure macro clicking Blizzard's own Send then Back buttons, out of a fight only (a
-    protected frame inside Blizzard's chat frame, to bind it securely, broke the chat's layout).
-    The controller
+  - `SimpleController_Keyboard`, an addon of the suite (needs the core, for its notices): the controller
     keyboard over any focused text box, chat and fights included, opened by its key
     in Keybindings (read from the pad's state: a focused box swallows the binding; with the controller's cursor on a box, the key focuses it; with no box focused and the cursor out of every menu, the key is Blizzard's Open Chat, a non-priority override following the cursor out of a fight, and the chat box then opens the keyboard).
     The box keeps its focus; a plain catcher frame takes the pad's buttons while it
@@ -297,13 +296,16 @@ extras a player may use, never required (the player, 2026-11-11).
     job of, the words on a strip of its own: the search (straight to
     `C_AuctionHouse.SendBrowseQuery`) and a commodity's buy quantity (Done prices that
     many, Done again buys). Each trigger held shows its shortcuts as the pad's two diamonds
-    (a panel under the keys says so; L3 is Shift, R3 Symbols), each a flyout (`Links.lua`; the word being written narrows it, the most
-    picked first, `SimpleControllerKeyboardDB.picks`): links seen in chat (`ChatLinks.lua`,
+    (a panel under the keys says so; L3 is Shift, R3 Symbols), each opening (`Links.lua`) a page or a search. A page
+    (channels, commands, emotes, phrases, professions) takes the keys' place: eight on the d-pad and face
+    buttons, L1/R1 to turn, always opening on page 1, fixed places (what is out of reach dims, never moves).
+    A search (names, chat links, items, quests, recent) is a list over the keys narrowed live by the line's
+    last words, d-pad up into it, the most picked first (`SimpleControllerKeyboardDB.picks`): links seen in chat (`ChatLinks.lua`,
     kept through reloads; `SimpleControllerKeyboard.Links(kind)`, which the agents read
     when it is loaded),
     what is worn and carried, quests, professions, who is online (`People.lua`,
     `SimpleControllerKeyboard.People()`, which Link's whispers read), the player's
-    phrases and recent lines (`Phrases.lua`; a pick of one, or of an emote, closes the keyboard so cross sends it), and for chat its channels, commands and emotes (L2: channels, emotes, recent; a pick goes
+    phrases and recent lines (`Phrases.lua`; a pick of one, of an emote or of a command taking nothing after it, closes the keyboard so cross sends it), and for chat its channels, commands and emotes (L2: channels, emotes, recent; a pick goes
     at the line's start, which the box takes as its channel); over the keys, two
     suggestions for the word being written, on L1 and R1 (`Words.lua`: names online, then
     words counted from chat, the player's own weighed more). `SimpleControllerKeyboard.Toggle`

@@ -613,6 +613,7 @@ do
 		local function walk(t)
 			local size = #t
 			for k, v in pairs(t) do
+				if issecretvalue and (issecretvalue(k) or issecretvalue(v)) then k, v = nil, nil end
 				local tk = type(k)
 				if (tk == "string" or tk == "number") and not seen[k]
 					and not (tk == "number" and k >= 1 and k <= size and k % 1 == 0) then
@@ -621,7 +622,7 @@ do
 				end
 				local tv = type(v)
 				if tv == "table" then
-					walk(v)
+					pcall(walk, v) -- a table holding secret keys cannot be walked (2026-12-04)
 				elseif (tv == "string" or tv == "number") and not seen[v] then
 					seen[v] = true
 					n = n + 1

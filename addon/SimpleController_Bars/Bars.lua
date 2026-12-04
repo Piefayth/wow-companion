@@ -94,9 +94,12 @@ end
 -- player's choice: no Keybindings entry); non-priority, as the extra buttons are, to win
 -- over the gamepad's own hold on a button (L3's auto run).
 local function buildKeeper(all, order, bars, owner)
-	local blizzard = {}
+	local blizzard, friendly = {}, nil
 	for _, bar in pairs(bars) do
-		if bar.actionButtons and bar.actionButtons[8] then blizzard[#blizzard + 1] = bar end
+		if bar.actionButtons and bar.actionButtons[8] then
+			blizzard[#blizzard + 1] = bar
+			if bar == bars.friendlyTargetingBar then friendly = #blizzard end
+		end
 	end
 	local keeper = CreateFrame("Frame", "SimpleControllerBarsKeeper", UIParent, "SecureHandlerBaseTemplate")
 	for name, value in pairs(order.attrs) do keeper:SetAttribute(name, value) end
@@ -119,6 +122,9 @@ local function buildKeeper(all, order, bars, owner)
 		fire:SetAttribute("useOnKeyDown", true)
 		fire:SetAttribute("type", "macro")
 		fire:SetFrameRef("keys", keeper)
+		-- L1's friendly bar and the line that spends its tab-target, for a group cursor
+		fire:SetAttribute("cb-friendly", friendly)
+		fire:SetAttribute("cb-consume", "/click " .. CONSUME .. " LeftButton")
 		for b, bar in ipairs(blizzard) do
 			fire:SetFrameRef("bar" .. b, bar)
 			fire:SetFrameRef("pass" .. b, bar.actionButtons[i])
@@ -491,6 +497,7 @@ CB.AtLogin(function()
 	end
 	local order = SimpleController.Order(all)
 	local keeper, fires = buildKeeper(all, order, bars, CreateFrame("Frame"))
+	CB.ApplyGroupCursor() -- a group cursor set before the keeper existed
 	local sides = bySide(all)
 	local function ours(chord) return chord.face end
 	place(bars, sides, ours)

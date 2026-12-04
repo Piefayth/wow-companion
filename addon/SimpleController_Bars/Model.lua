@@ -289,6 +289,17 @@ function CB.FireSnippet(i, bars)
 			for b = 1, %d do
 				local bar = self:GetFrameRef("bar" .. b)
 				if bar:IsVisible() and bar:GetFrameLevel() == %d then
+					-- a group cursor (API.lua SetGroupCursor) takes the d-pad on L1's friendly
+					-- bar: its line, after spending L1's tab-target; nothing passed, so the up
+					-- edge does nothing
+					if %d <= 4 and b == self:GetAttribute("cb-friendly") then
+						local group = keys:GetFrameRef("group")
+						local line = group and group:RunAttribute("sc-move", %d)
+						if line then
+							text = self:GetAttribute("cb-consume") .. "\n" .. line
+							break
+						end
+					end
 					local pass = self:GetFrameRef("pass" .. b)
 					local slot = pass:GetID()
 					text = "/click " .. pass:GetName() .. " LeftButton 1"
@@ -299,5 +310,5 @@ function CB.FireSnippet(i, bars)
 			end
 		end
 		self:SetAttribute("macrotext", text)
-	]]):format(i, i, bars, CB.ACTIVE_LEVEL)
+	]]):format(i, i, bars, CB.ACTIVE_LEVEL, i, i)
 end

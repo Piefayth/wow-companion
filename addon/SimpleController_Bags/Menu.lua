@@ -6,7 +6,7 @@
 -- player's. D-pad up and down choose, cross presses, circle or triangle closes.
 --
 -- Entries: Blizzard's, done with the same calls (ContainerFrame.lua), less Share in
--- chat (the keyboard's Items shortcut links what is carried), then Lock / Unlock, then other
+-- chat (the keyboard's Items shortcut links what is carried), then Lock / Unlock (none on a gear set's item: locked while in it), then other
 -- addons' (SimpleControllerBags.MenuEntry{ label, when(bag, slot), run(bag, slot) };
 -- `label` may be a function of bag and slot). In a fight an addon may not put an item
 -- down or delete one, so the entries that would wait for its end; a split there only
@@ -61,7 +61,7 @@ B.MenuEntry{ label = CONTEXT_ACTION_LABEL_BIND_TO_GAMEPAD_ACTION_BAR or "Bind to
 	when = function(bag, slot) return not InCombatLockdown() and C_Item.IsUsableItem(itemID(bag, slot)) end,
 	run = function(bag, slot) SC.EditHolding({ func = C_Item.PickupItem, params = { itemID(bag, slot) } }) end }
 B.MenuEntry{ label = CONTEXT_ACTION_LABEL_DESTROY_ITEM or "Destroy",
-	when = function() return not InCombatLockdown() end,
+	when = function(bag, slot) return not B.Lock.At(bag, slot) end, -- a locked item is kept (2026-11-30)
 	run = function(bag, slot) B.ConfirmDestroy(bag, slot) end }
 B.MenuEntry{ label = CONTEXT_ACTION_LABEL_SPLIT_ITEM_STACK or "Split stack",
 	when = function(bag, slot)
@@ -70,6 +70,7 @@ B.MenuEntry{ label = CONTEXT_ACTION_LABEL_SPLIT_ITEM_STACK or "Split stack",
 	end,
 	run = function(bag, slot) split(bag, slot) return true end }
 B.MenuEntry{ label = function(bag, slot) return B.Lock.At(bag, slot) and "Unlock" or "Lock" end,
+	when = function(bag, slot) return not B.Lock.InSet(bag, slot) end,
 	run = function(bag, slot) B.Lock.Toggle(bag, slot) end }
 
 -- the bags' own look (the dialog border and dark stone, picked 2026-11-28): the item's

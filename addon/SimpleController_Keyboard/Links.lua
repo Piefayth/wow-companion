@@ -1,40 +1,45 @@
--- The keyboard's shortcuts (R2 held, then a d-pad or face button): each opens a flyout
--- beside the keyboard holding everything of its kind at once (no paging): Chat (links
--- seen in chat, newest first, with who posted them), Items (what is worn, then the
--- bags), Quests (the quest log), Professions, Names (People.lua), Phrases (Phrases.lua),
--- Channel (where the chat line goes) and Commands. The word being written narrows it,
--- and what is picked most comes first. The d-pad moves over it, cross puts it in the
--- line, circle closes it; the keyboard stays open either way.
+-- What the keyboard's shortcuts offer (R2 or L2 held, then a d-pad or face button), in
+-- two ways (the player, 2026-11-30):
+--
+-- Pages (PAGED): Channel, Commands, Emotes, Phrases, Professions. Eight to a page, one on
+-- each face button and d-pad direction (SLOTS), L1 and R1 to turn; every open starts on
+-- page 1 and nothing ever moves, so a hand learns them: what is out of reach now (Party
+-- out of a group, an addon's command without the addon) stays in its place, dimmed.
+-- Page 1 of each is set here, by hand ("fixed for now"), not by what is picked most.
+--
+-- Search: Names, Chat (links seen in chat, with who posted them), Items (worn, then the
+-- bags), Quests, Recent (lines sent). A list over the keys, narrowed as the player types;
+-- what is picked most comes first (Recent: newest first).
 --
 -- A link is text with escape codes; written into the chat box it is sent as a link
 -- (measured 2026-11-27). A profession's link is built from the character, the
 -- profession's spell and its skill line, as Blizzard's own reads
 -- (trade:<guid>:<spell>:<line>): C_TradeSkillUI.GetTradeSkillListLink gives one only
 -- with the profession's window open. Built, it opened the recipe list (2026-11-27).
+--
+-- An entry: put (what goes in the line), label (a page's short word), name (a search
+-- row's), prefix (goes at the line's start), whole (makes the line whole: the pick
+-- closes the keyboard, so the next cross is the chat's send), off (dimmed on a page).
 local _, KB = ...
 
-local CELL, ROW_W, ROW_H, COLS_ICON, COLS_TEXT = 40, 230, 30, 10, 2
-
-local panel, title, cells, grid, row, col, lit, pick = nil, nil, {}, {}, 1, 1, nil, nil
+-- a page's places, in the order its entries fill them: the face buttons' first, the right
+-- hand's alone, so a page's first four are what a fight needs (the player, 2026-11-30);
+-- then the d-pad's, for out of a fight
+KB.SLOTS = { "PAD1", "PAD2", "PAD3", "PAD4", "PADDUP", "PADDLEFT", "PADDRIGHT", "PADDDOWN" }
+KB.PAGE = #KB.SLOTS
 
 local function items()
 	local list, seen = {}, {}
-	local function add(link, icon, quality, rowStart)
+	local function add(link, icon)
 		if not link or seen[link] then return end
 		seen[link] = true
-		list[#list + 1] = { put = link, icon = icon, quality = quality, newRow = rowStart }
+		list[#list + 1] = { put = link, icon = icon }
 	end
-	for slot = 1, 19 do
-		add(GetInventoryItemLink("player", slot), GetInventoryItemTexture("player", slot), GetInventoryItemQuality("player", slot))
-	end
-	local first = true
+	for slot = 1, 19 do add(GetInventoryItemLink("player", slot), GetInventoryItemTexture("player", slot)) end
 	for bag = 0, NUM_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
-			if info and info.hyperlink and not seen[info.hyperlink] then
-				add(info.hyperlink, info.iconFileID, info.quality, first)
-				first = false
-			end
+			if info then add(info.hyperlink, info.iconFileID) end
 		end
 	end
 	return list
@@ -60,7 +65,7 @@ local function professions()
 		if spell and spell.spellID and line then
 			list[#list + 1] = {
 				put = ("|cffffd000|Htrade:%s:%d:%d|h[%s]|h|r"):format(guid, spell.spellID, line, name),
-				name = name, icon = icon,
+				label = name, icon = icon,
 			}
 		end
 	end
@@ -70,7 +75,8 @@ end
 local function chat()
 	local list = {}
 	for _, e in ipairs(KB.ChatLinks()) do
-		list[#list + 1] = { put = e.link, name = ("%s  %s"):format(e.label, (e.from:match("^[^%-]+") or e.from)) }
+		list[#list + 1] = { put = e.link, name = ("%s  |cff9d9d9d%s|r"):format(e.label, (e.from:match("^[^%-]+") or e.from)),
+			match = e.label .. " " .. e.from }
 	end
 	return list
 end
@@ -83,70 +89,115 @@ local function names()
 	return list
 end
 
+local function recent()
+	local list = {}
+	for _, text in ipairs(KB.Recent()) do list[#list + 1] = { put = text, name = text, whole = true } end
+	return list
+end
+
 local function phrases()
 	local list = {}
-	for _, text in ipairs(KB.Phrases()) do list[#list + 1] = { put = text, name = text } end
+	for _, text in ipairs(KB.Phrases()) do list[#list + 1] = { put = text, label = text, whole = true } end
 	return list
 end
 
--- where the line goes: what the chat box can send to now; a pick puts its command at
--- the line's start, which the chat box takes out as it switches (Keyboard.lua's edit)
+-- where the line goes; a pick puts its command at the line's start, which the chat box
+-- takes out as it switches (Keyboard.lua's edit). Page 1 the same eight always; then
+-- the instance and the numbered channels past Trade, then whispers to whoever was
+-- whispered with.
 local function channels()
 	local list = {}
-	local function add(name, prefix) list[#list + 1] = { put = prefix, prefix = prefix, name = name } end
-	add("Say", "/s ")
-	add("Yell", "/y ")
-	if IsInGroup(LE_PARTY_CATEGORY_HOME) then add("Party", "/p ") end
-	if IsInRaid(LE_PARTY_CATEGORY_HOME) then add("Raid", "/raid ") end
-	if IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then add("Instance", "/i ") end
-	if IsInGuild() then add("Guild", "/g ") end
-	for i = 1, Constants.ChatFrameConstants.MaxChatChannels do
-		local id, name = GetChannelName(i)
-		if id and id > 0 and name then add(("%d. %s"):format(id, (name:gsub("%s*%-.*$", ""))), ("/%d "):format(id)) end
+	local function add(label, prefix, on) list[#list + 1] = { put = prefix, prefix = prefix, label = label, off = not on } end
+	local function numbered(n, fallback)
+		local id, name = GetChannelName(n)
+		local on = id and id > 0 and name
+		add(on and (name:gsub("%s*%-.*$", "")) or fallback, ("/%d "):format(n), on)
 	end
-	if ChatFrameUtil and ChatFrameUtil.GetLastTellTarget and ChatFrameUtil.GetLastTellTarget() then add("Reply", "/r ") end
+	local reply = ChatFrameUtil and ChatFrameUtil.GetLastTellTarget and ChatFrameUtil.GetLastTellTarget()
+	-- cross, circle, square, triangle (a fight's); up, left, right, down
+	add("Party", "/p ", IsInGroup(LE_PARTY_CATEGORY_HOME))
+	add("Raid", "/raid ", IsInRaid(LE_PARTY_CATEGORY_HOME))
+	add("Instance", "/i ", IsInGroup(LE_PARTY_CATEGORY_INSTANCE))
+	add("Say", "/s ", true)
+	add("Guild", "/g ", IsInGuild())
+	add("Reply", "/r ", reply)
+	add("Yell", "/y ", true)
+	numbered(2, "Trade")
+	numbered(1, "General")
+	for n = 3, 5 do numbered(n, "Channel " .. n) end
 	for _, p in ipairs(KB.People()) do
-		if p.from == "whispers" then add("Whisper " .. p.name, "/w " .. p.name .. " ") end
+		if p.from == "whispers" then add(p.name, "/w " .. p.name .. " ", true) end
 	end
 	return list
 end
 
--- commands a line can start with, the player sending it; none of the game's secure
--- ones (/cast, /target...), which our text in the box must never reach
-local COMMANDS = { "/roll", "/who", "/invite", "/afk", "/dnd", "/played", "/wave", "/hello", "/bye", "/thank",
-	"/bow", "/cheer", "/laugh", "/dance", "/salute", "/sit" }
+-- Commands worth having to hand: its line, its word on the page, and an addon's only
+-- while that addon is loaded (its SlashCmdList key third). /target is the one secure
+-- command here (the player asked, 2026-12-02). MEASURED 2026-12-02: the player's send
+-- of it was blocked (TargetUnit, blamed on us, from ChatFrame1EditBox); why is not
+-- known yet, though Blizzard's ParseText reads only the box's text. One taking nothing after it is whole; `arg` ones wait for the
+-- rest. The first eight are page 1, face buttons first (fight things there).
+local COMMANDS = {
+	{ "/reload", "Reload" }, { "/target", "Target...", arg = true }, { "/roll", "Roll" }, { "/ls swap", "Layer swap", "LAYERSWAP" },
+	{ "/who", "Who...", arg = true }, { "/invite", "Invite...", arg = true }, { "/afk", "Away" }, { "/readycheck", "Ready check" },
+
+	{ "/played", "Played" },
+
+	{ "/polestar next", "Step next", "POLESTAR" }, { "/polestar prev", "Step back", "POLESTAR" },
+	{ "/polestar skip", "Step skip", "POLESTAR" }, { "/dnd", "Busy" },
+	{ "/camp", "Log out" }, { "/wc log", "Companion" },
+	{ "/polestar guides", "Guides", "POLESTAR" }, { "/way", "Waypoint...", "POLESTARWAY", arg = true },
+
+	{ "/polestar questlog", "Quest log", "POLESTAR" }, { "/polestar alts", "Alts", "POLESTAR" },
+	{ "/polestar report", "Report step", "POLESTAR" }, { "/ls", "LayerSwap", "LAYERSWAP" },
+	{ "/dnav", "DungeonNav", "DUNGEONNAV" }, { "/gq", "GearQuest", "GEARQUEST" },
+	{ "/atr p", "Atr post", "Auctionator" }, { "/atr cu", "Atr undercut", "Auctionator" },
+}
 local function commands()
 	local list = {}
-	for _, c in ipairs(COMMANDS) do list[#list + 1] = { put = c .. " ", prefix = c .. " ", name = c } end
+	for _, c in ipairs(COMMANDS) do
+		local put = c.arg and c[1] .. " " or c[1] -- "/reload " does nothing: only "/reload" runs
+		list[#list + 1] = { put = put, prefix = put, label = c[2], whole = not c.arg,
+			off = c[3] and not SlashCmdList[c[3]] or nil }
+	end
+	return list
+end
+
+-- emotes the controller's emote wheel lacks (it has dance, point, wave, kneel, train,
+-- chicken, angry and cheer); each at the line's start, at the target if there is one.
+-- The first eight are page 1.
+local EMOTES = { "hello", "bow", "thank", "bye", "lol", "sorry", "yes", "no",
+	"laugh", "salute", "hug", "clap", "applaud", "cry", "flex", "roar",
+	"kiss", "shrug", "nod", "beg", "flirt", "joke", "silly", "rude",
+	"facepalm", "sigh", "sit", "sleep", "ready", "oom", "wait", "followme",
+	"charge", "incoming", "healme" }
+local function emotes()
+	local list = {}
+	for _, e in ipairs(EMOTES) do
+		list[#list + 1] = { put = "/" .. e .. " ", prefix = "/" .. e .. " ", label = e:sub(1, 1):upper() .. e:sub(2), whole = true }
+	end
 	return list
 end
 
 local KINDS = { Chat = chat, Items = items, Quests = quests, Professions = professions, Names = names,
-	Phrases = phrases, Channel = channels, Commands = commands }
-local EMPTY = { Chat = "No links seen in chat yet.", Names = "Nobody: no alt, and nobody online." }
+	Phrases = phrases, Recent = recent, Channel = channels, Commands = commands, Emotes = emotes }
+KB.PAGED = { Channel = true, Commands = true, Emotes = true, Phrases = true, Professions = true }
+local EMPTY = { Chat = "No links seen in chat yet.", Recent = "Nothing sent yet.", Names = "Nobody: no alt, and nobody online.",
+	Professions = "No professions learned." }
+
+-- a kind's entries, or nil and why there are none
+function KB.Entries(kind)
+	local list = KINDS[kind]()
+	if #list == 0 then return nil, EMPTY[kind] or ("No %s to link."):format(kind:lower()) end
+	return list
+end
 
 -- the words an entry is found by: its name, else a link's [Name]
 local function words(entry)
 	return (entry.match or entry.name or entry.put:match("|h%[(.-)%]|h") or entry.put):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 end
 
--- only the entries with a word starting with `typed`
-local function narrow(list, typed)
-	if typed == "" then return list end
-	local low, out = typed:lower(), {}
-	for _, entry in ipairs(list) do
-		for part in words(entry):gmatch("[^%s%-/%.%[%]]+") do
-			if part:lower():sub(1, #low) == low then
-				out[#out + 1] = entry
-				break
-			end
-		end
-	end
-	return out
-end
-
--- what the player picked in each kind, counted through reloads: the most picked first,
--- on a row of their own; the rest in the list's own order
+-- what the player picked in each kind, counted through reloads
 local function picks(kind)
 	SimpleControllerKeyboardDB = SimpleControllerKeyboardDB or {}
 	local db = SimpleControllerKeyboardDB
@@ -154,152 +205,32 @@ local function picks(kind)
 	db.picks[kind] = db.picks[kind] or {}
 	return db.picks[kind]
 end
-local function favouritesFirst(kind, list)
+function KB.Picked(kind, entry)
+	local counts = picks(kind)
+	counts[entry.put] = (counts[entry.put] or 0) + 1
+end
+
+-- A search's entries for `typed`: those with a word starting with it (spaces in it
+-- run on over the words, "aren v" finds Aren Valecrest), the most picked first, the
+-- rest in the list's own order; Recent newest first.
+function KB.Find(kind, list, typed)
+	local low, out = typed:lower(), {}
+	for _, entry in ipairs(list) do
+		local plain = " " .. words(entry):lower():gsub("[%s%-/%.%[%]]+", " ")
+		if low == "" or plain:find(" " .. low, 1, true) then out[#out + 1] = entry end
+	end
+	if kind == "Recent" then return out end
 	local counts, top, rest = picks(kind), {}, {}
-	for i, entry in ipairs(list) do
+	for i, entry in ipairs(out) do
 		local n = counts[entry.put]
 		if n then top[#top + 1] = { entry = entry, n = n, i = i } else rest[#rest + 1] = entry end
 	end
-	if #top == 0 then return list end
 	table.sort(top, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.i < b.i end)
-	local out = {}
-	for _, t in ipairs(top) do out[#out + 1] = t.entry end
-	for i, entry in ipairs(rest) do
-		if i == 1 then entry.newRow = true end
-		out[#out + 1] = entry
-	end
-	return out
+	local sorted = {}
+	for _, t in ipairs(top) do sorted[#sorted + 1] = t.entry end
+	for _, entry in ipairs(rest) do sorted[#sorted + 1] = entry end
+	return sorted
 end
 
-local function light()
-	local cell = grid[row] and grid[row][col]
-	if cell == lit then return end
-	if lit then lit:SetLit(false) end
-	if cell then
-		cell:SetLit(true)
-		title:SetText(cell.entry.put)
-	end
-	lit = cell
-end
-
--- an item's square: its icon in Blizzard's item frame, tinted by its quality
-local function iconCell()
-	local b = CreateFrame("Button", nil, panel)
-	b:SetSize(CELL - 4, CELL - 4)
-	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetAllPoints()
-	b.border = b:CreateTexture(nil, "OVERLAY")
-	b.border:SetTexture([[Interface\Common\WhiteIconFrame]])
-	b.border:SetAllPoints()
-	b.glow = b:CreateTexture(nil, "HIGHLIGHT")
-	b.glow:SetTexture([[Interface\Buttons\ButtonHilight-Square]])
-	b.glow:SetBlendMode("ADD")
-	b.glow:SetAllPoints()
-	function b:SetLit(on) if on then self:LockHighlight() else self:UnlockHighlight() end end
-	function b:Fill(entry)
-		self.icon:SetTexture(entry.icon)
-		local r, g, bl = C_Item.GetItemQualityColor(entry.quality or 1)
-		self.border:SetVertexColor(r, g, bl)
-	end
-	return b
-end
-
-local function textCell()
-	local b = KB.Button(panel)
-	b:SetSize(ROW_W - 8, ROW_H - 6)
-	b:GetFontString():SetPoint("LEFT", 10, 0)
-	b:GetFontString():SetPoint("RIGHT", -10, 0)
-	b:GetFontString():SetWordWrap(false)
-	function b:Fill(entry) self:SetText(entry.name) end
-	return b
-end
-
-local function build()
-	panel = CreateFrame("Frame", "SimpleControllerKeyboardLinks", UIParent)
-	panel:SetFrameStrata("FULLSCREEN_DIALOG")
-	panel:SetClampedToScreen(true)
-	panel:Hide()
-	KB.Dialog(panel)
-	title = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	title:SetPoint("TOPLEFT", 24, -20)
-	title:SetPoint("TOPRIGHT", -24, -20)
-	title:SetJustifyH("LEFT")
-	title:SetWordWrap(false)
-	cells.icon, cells.text = {}, {}
-end
-
-local function close()
-	if panel then panel:Hide() end
-	pick = nil
-end
-
--- `kind` a key of KINDS, by the keyboard `beside`; `onPick(entry, replaces)` on cross;
--- `typed` the word being written: the list narrows to it, and a pick takes its place
-function KB.OpenLinks(kind, beside, onPick, typed)
-	if not panel then build() end
-	typed = typed or ""
-	local list = narrow(KINDS[kind](), typed)
-	if #list == 0 then
-		SimpleController.Say(typed ~= "" and ("Nothing in %s starts with \"%s\"."):format(kind, typed)
-			or EMPTY[kind] or ("No %s to link."):format(kind:lower()), "Keyboard")
-		return
-	end
-	list = favouritesFirst(kind, list)
-	for _, pool in pairs(cells) do for _, c in ipairs(pool) do c:Hide() end end
-	if lit then lit:SetLit(false) end
-	lit, grid, row, col, pick = nil, {}, 1, 1, onPick
-	local icons = kind == "Items"
-	local pool, cols = icons and cells.icon or cells.text, icons and COLS_ICON or COLS_TEXT
-	local w, h = icons and CELL or ROW_W, icons and CELL or ROW_H
-	local r, c = 1, 0
-	for i, entry in ipairs(list) do
-		if c == cols or (entry.newRow and c > 0) then r, c = r + 1, 0 end
-		c = c + 1
-		local cell = pool[i] or (icons and iconCell() or textCell())
-		pool[i] = cell
-		cell.entry = entry
-		cell:Fill(entry)
-		cell:ClearAllPoints()
-		cell:SetPoint("TOPLEFT", 22 + (c - 1) * w, -44 - (r - 1) * h)
-		cell:SetScript("OnClick", function()
-			if not pick then return end
-			local counts = picks(kind)
-			counts[entry.put] = (counts[entry.put] or 0) + 1
-			pick(entry, #typed)
-		end)
-		cell:Show()
-		grid[r] = grid[r] or {}
-		grid[r][c] = cell
-	end
-	local wide = 0
-	for _, cellsInRow in ipairs(grid) do wide = math.max(wide, #cellsInRow) end
-	panel:SetSize(math.max(wide * w, 240) + 44, #grid * h + 64)
-	panel:ClearAllPoints()
-	-- beside the keyboard, never over it: to its right, else its left
-	local right = (UIParent:GetRight() or 0) - (beside:GetRight() or 0)
-	if right >= panel:GetWidth() then
-		panel:SetPoint("BOTTOMLEFT", beside, "BOTTOMRIGHT", 4, 0)
-	else
-		panel:SetPoint("BOTTOMRIGHT", beside, "BOTTOMLEFT", -4, 0)
-	end
-	panel:Show()
-	light()
-end
-
-function KB.LinksOpen() return panel ~= nil and panel:IsShown() end
-KB.CloseLinks = close
-
--- a pad button while the flyout is open; rows may be short, so a column past a
--- row's end lands on its last cell
-function KB.LinksKey(key, step)
-	if key == "PAD1" then
-		if lit then lit:Click() end
-	elseif key == "PAD2" then
-		close()
-	elseif step then
-		row = (row + step[1] - 1) % #grid + 1
-		local n = #grid[row]
-		col = step[2] ~= 0 and (col + step[2] - 1) % n + 1 or math.min(col, n)
-		light()
-	end
-end
+-- a search row's words: its name, else the link itself (it draws as its [Name])
+function KB.RowText(entry) return entry.name or entry.put end

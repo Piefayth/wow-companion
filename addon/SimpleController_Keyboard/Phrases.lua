@@ -1,40 +1,29 @@
--- Lines the player says again and again, for the keyboard's Phrases shortcut: every line
--- they send (no links in it) is counted, the most said first, kept through reloads in
--- SimpleControllerKeyboardDB.phrases. A few common ones start the list, at no uses,
--- so the player's own pass them as soon as said.
+-- The keyboard's Phrases and Recent shortcuts: a few common lines, and every line the
+-- player sent (no links in it), newest first, kept through reloads in
+-- SimpleControllerKeyboardDB.recent.
 local _, KB = ...
 
 local KEEP = 40
-local START = { "thanks!", "ty", "np", "hi", "gg", "omw", "brb", "one sec", "inv please", "lol" }
+local PHRASES = { "thanks!", "ty", "np", "hi", "gg", "omw", "brb", "one sec", "inv please", "lol" }
 local EVENTS = { "CHAT_MSG_GUILD", "CHAT_MSG_OFFICER", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID",
 	"CHAT_MSG_RAID_LEADER", "CHAT_MSG_INSTANCE_CHAT", "CHAT_MSG_SAY", "CHAT_MSG_YELL", "CHAT_MSG_WHISPER_INFORM",
 	"CHAT_MSG_BN_WHISPER_INFORM", "CHAT_MSG_CHANNEL" }
 
-local function list()
+local function recent()
 	SimpleControllerKeyboardDB = SimpleControllerKeyboardDB or {}
 	local db = SimpleControllerKeyboardDB
-	if not db.phrases then
-		db.phrases = {}
-		for _, text in ipairs(START) do db.phrases[#db.phrases + 1] = { text = text, uses = 0 } end
-	end
-	return db.phrases
+	db.phrases = nil -- the old counted list, which mixed the two
+	db.recent = db.recent or {}
+	return db.recent
 end
 
--- most said first, newest first among equals
 local function said(text)
-	local phrases = list()
-	local entry
-	for i = #phrases, 1, -1 do
-		if phrases[i].text == text then entry = table.remove(phrases, i) end
+	local lines = recent()
+	for i = #lines, 1, -1 do
+		if lines[i] == text then table.remove(lines, i) end
 	end
-	entry = entry or { text = text, uses = 0 }
-	entry.uses, entry.at = entry.uses + 1, time()
-	local at = #phrases + 1
-	for i, other in ipairs(phrases) do
-		if other.uses <= entry.uses then at = i break end
-	end
-	table.insert(phrases, at, entry)
-	while #phrases > KEEP do table.remove(phrases) end
+	table.insert(lines, 1, text)
+	while #lines > KEEP do table.remove(lines) end
 end
 
 local events = CreateFrame("Frame")
@@ -49,8 +38,5 @@ events:SetScript("OnEvent", function(_, event, text, ...)
 	if mine then said(text) end
 end)
 
-function KB.Phrases()
-	local out = {}
-	for i, entry in ipairs(list()) do out[i] = entry.text end
-	return out
-end
+function KB.Phrases() return PHRASES end
+function KB.Recent() return recent() end

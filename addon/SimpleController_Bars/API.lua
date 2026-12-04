@@ -46,6 +46,24 @@ end
 
 function CB.SetSlots(list) slots = list end
 
+-- A group cursor: a secure frame whose `sc-move` snippet (run with 1-4: d-pad left, up,
+-- right, down) returns a macro line, or nil to let the press reach Blizzard. While L1's
+-- friendly targeting bar is the active bar, the d-pad goes to it first. nil clears it.
+-- Applied out of a fight.
+local cursor
+function API.SetGroupCursor(frame)
+	cursor = frame
+	if CB.ApplyGroupCursor then CB.ApplyGroupCursor() end
+end
+function CB.ApplyGroupCursor()
+	local keeper = _G.SimpleControllerBarsKeeper
+	if not keeper then return end
+	CB.AfterCombat(function()
+		if cursor then keeper:SetFrameRef("group", cursor)
+		else keeper:SetAttribute("frameref-group", nil) end
+	end)
+end
+
 -- The press set on slot, if any: of the first owner by name, so a clash always resolves
 -- the same way.
 function CB.PressFor(slot)

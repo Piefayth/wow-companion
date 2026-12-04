@@ -40,10 +40,20 @@ local function typing()
 	return box ~= nil and box:HasFocus() and _G[SEND_BUTTON] ~= nil and _G[BACK_BUTTON] ~= nil
 end
 
+-- Chat messaging lockdown (a battleground, 2026-12-04): a chat send from a macro is
+-- refused (SendChatMessage is RestrictedForMacroChatMessages), and our press is a
+-- macro. There Blizzard's own confirm sends; the box only stays open after it.
+local function locked()
+	local lock = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+	if lock and lock() then return true end
+	local _, kind = IsInInstance()
+	return kind == "pvp" or kind == "arena"
+end
+
 local watcher = CreateFrame("Frame")
 watcher:SetScript("OnUpdate", function()
 	if InCombatLockdown() then return end
-	if not typing() then return disarm() end
+	if locked() or not typing() then return disarm() end
 	if armed and GetBindingAction(SEND, true) == BOUND then return end
 	ClearOverrideBindings(owner)
 	SetOverrideBindingClick(owner, true, SEND, "SimpleControllerChatSend", "LeftButton")
