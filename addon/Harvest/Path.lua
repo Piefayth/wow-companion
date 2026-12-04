@@ -2,12 +2,11 @@
 -- the player has moved more than 0.5% of the map from the last one, and at every change of map;
 -- "as" says when it was on a taxi or as a ghost; area the game's area IDs at the place (H.Areas);
 -- art the map's art ID (C_Map.GetMapArtID: a phased version of a map draws other
--- art); z the height: the ground's under the player where its walking map gives one (zby
--- "ground", no ze), else a fix's with its error ze when one could be taken (Height.lua: the record
--- waits the fix's few frames; zby none). So a height is
+-- art); z and ze the height and its error when a fix
+-- could be taken for it (Height.lua: the record waits the fix's few frames). So a height is
 -- read only on the move, and as often as the place is: at most 0.5% of a map (about 25 yd on
 -- the largest zones) apart, under a nameplate's 45 yd reach. Each record counts in the chunk's
--- counts as "path.ground" (the ground's height), "path.free" (a fix started) or "path.<why not>" (H.Height's why: "path.fight",
+-- counts as "path.free" (a fix started) or "path.<why not>" (H.Height's why: "path.fight",
 -- "path.dungeonnav"...), so the journal says how much of the path could have a height. What a cell of the map is, the
 -- pipeline decides from the path.
 local H = Harvest
@@ -25,14 +24,6 @@ local function look()
 	map, x, y = m, px, py
 	local rec = { kind = "at", map = m, x = px, y = py, as = UnitOnTaxi("player") and "taxi" or UnitIsGhost("player") and "ghost" or nil,
 		area = H.Areas(m, px, py), art = H.Read("path.art", C_Map.GetMapArtID(m)) }
-	local gz, need = H.GroundHeight()
-	if gz then
-		rec.z, rec.zby = math.floor(gz * 10 + 0.5) / 10, "ground"
-		H.Count("height.ground")
-		H.Count("path.ground")
-		return H.Write(rec)
-	end
-	H.Count("height.borrow." .. need)
 	local why
 	fixing, why = H.Height(function(z, ze)
 		fixing = nil

@@ -9,19 +9,6 @@
 -- whether that happens (height.same: the distance changed inside the call; .agree or .differ: it
 -- matched the next frame's reading to 0.05 yd or not), and reads only the next frame's.
 --
--- A fix is taken only where the ground does not already say the height (H.GroundHeight): on
--- ground whose walking map (Polestar's, read when it is installed: Polestar_NavEngine.SurfacesAt,
--- the surfaces of the 4.17 yd cell under a point, each with its height) holds one walkable
--- surface there, not water, the player stands on it, so its height is the player's, recorded as
--- the ground's (the at line's zby "ground", no ze: the walking map's own accuracy, unmeasured)
--- and no fix is taken. Blizzard's arrow goes transparent for 0.2 s at every change of what is
--- tracked (Blizzard_QuestNavigation's SuperTrackedFrame, SUPER_TRACKING_CHANGED), so every fix
--- blinks it; on single-level ground none is needed. A fix is taken where the cell holds several
--- surfaces (stacked ground: which one is the player's, only a fix tells), water, no walking map
--- (Polestar absent, or a place outside its maps), a cell not yet decoded (the read queues it, never
--- decodes), or the player is not on ground (swimming, flying, a taxi). Counted: height.ground
--- (none needed), height.borrow.<why> ("stacked", "water", "nomap", "pending", "air").
---
 -- The slot is borrowed (the player's yes, 2026-12-04: DungeonNav borrows it the same way): out of
 -- a fight, a fix keeps what the player tracks (quest, waypoint, content, vignette, a map pin not
 -- ours), tracks its pins for COUNT + 1 frames, then clears its pin and sets again whatever of the
@@ -29,13 +16,11 @@
 -- the player sets during a fix ends it at once, and is set again after the rest, so it stays on
 -- top. The give-back is read back: a kind of the player's not set again, or another on top, is
 -- counted (height.restore_fail) and no fix is tried again this session ("broken"). Blizzard's
--- arrow blinks once a fix (a fix comes with an "at" record of Path.lua where the ground does not
--- give the height, one per 0.5% of the map moved). Never while
+-- arrow goes transparent for 0.2 s at every change of what is tracked, so it blinks once a fix
+-- (a fix comes with each "at" record of Path.lua, one per 0.5% of the map moved). Never while
 -- DungeonNav's locator runs (it holds the slot in a dungeon; the game gives no position there).
 -- The cost of the game's own work on each change (its quest tracker redraws) is summed in
 -- height.set_us, microseconds.
---   H.GroundHeight()  the height of the ground the player stands on, from the walking map, or nil
---                   and why a fix is needed (above)
 --   H.Height(done)  starts a fix; done(z, ze) once it is over, z the height in yards and ze its
 --                   standard error, both nil when none was taken. false and why when none can start
 --                   now: "fight", "dungeonnav", "tracked.<kind>" (what is on top is a kind a
@@ -196,22 +181,6 @@ frame:RegisterEvent("PLAYER_REGEN_DISABLED")
 frame:SetScript("OnEvent", function()
 	if job then finish() end
 end)
-
-local surfaces = {} -- Polestar_NavEngine.SurfacesAt's out, reused (it allocates nothing)
-function H.GroundHeight()
-	if IsSwimming() or IsFlying() or UnitOnTaxi("player") then return nil, "air" end
-	local E = Polestar_NavEngine
-	if type(E) ~= "table" or type(E.SurfacesAt) ~= "function" then return nil, "nomap" end
-	local x, y, _, inst = UnitPosition("player")
-	x, y = H.Read("height.x", x), H.Read("height.y", y)
-	if not (x and y and inst) then return nil, "nomap" end
-	local ok, n = pcall(E.SurfacesAt, inst, x, y, surfaces)
-	if not ok or n == 0 then return nil, "nomap" end
-	if n == nil then return nil, "pending" end
-	if n > 1 then return nil, "stacked" end
-	if (surfaces[-1] or 0) % 2 == 1 then return nil, "water" end
-	return surfaces[1]
-end
 
 function H.Height(done)
 	if broken or job then return false, "broken" end

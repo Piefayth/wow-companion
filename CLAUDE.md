@@ -385,12 +385,10 @@ extras a player may use, never required (the player, 2026-11-11).
     completed set where the journal holds quests is never written), `Character` (also experience and reputation
     gains, each experience gain with the rested pool before and after, written unpaired: nothing ties one to a kill;
     the drunkenness the game's own messages tell), `Handins` (also rewards, choices, coin, experience; once a reward window), `Recipes` (also crafts: colour, rank, what
-    was made), `Path` (area IDs and map art too; with the height: the ground's where Polestar's walking map holds one walkable surface
-    under the player, not water (`Polestar_NavEngine.SurfacesAt`; the at line's `zby` "ground", schema 17),
-    else `Height.lua` (stacked ground, water, no walking map, swimming, flying, a taxi: `height.borrow.<why>`)
-    super-tracks the four flight masters' pins nearest, one a frame, out of a fight, borrowing the slot as DungeonNav does (what
+    was made), `Path` (area IDs and map art too; with the height: `Height.lua` super-tracks the four
+    flight masters' pins nearest, one a frame, out of a fight, borrowing the slot as DungeonNav does (what
     the player tracks kept and set again, its top kind last, the give-back read back: a failure counted,
-    `height.restore_fail`, and no fix tried again that session; Blizzard's arrow blinks once a fix, so only where the ground does not say the height; never
+    `height.restore_fail`, and no fix tried again that session; Blizzard's arrow blinks once a fix; never
     while DungeonNav's locator runs), and solves the height from `C_Navigation.GetDistance`; `Anchors.lua` written by `tools/make_anchors.py`
     from the client's TaxiNodes), `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
     sells (a list with rows unread read again as the items' data arrives; whether it repairs, schema 16), a trainer teaches (both with the NPC's
