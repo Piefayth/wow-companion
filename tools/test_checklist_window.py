@@ -1302,6 +1302,8 @@ do
 	end
 	MOUSE = false
 	local typedAt = 0
+	local worded = false
+	for _, ent in pairs(FX.ix.entries) do if ent.texts[1] then worded = true end end
 	for _, size in ipairs({ { 470, 398 }, { 270, 218 }, { 690, 578 } }) do
 		detail.w, detail.h = size[1], size[2]
 		SimpleControllerKeyboard = nil
@@ -1334,8 +1336,10 @@ do
 		if edited ~= FX.box then problem("%s: the keyboard did not open on the search box", where) end
 		local tried = 0
 		for key, ent in pairs(FX.ix.entries) do
+			-- its name, else (a creature the game has not named yet) the first of its other fields'
 			local name
 			for _, t in ipairs(ent.texts) do if t.field == "name" and not name then name = t end end
+			name = name or ent.texts[1]
 			if name and tried < (size[1] == 470 and 40 or 6) then
 				tried = tried + 1
 				for _, q in ipairs({ name.words[1], name.words[1]:sub(1, 2) }) do
@@ -1357,6 +1361,18 @@ do
 					fits(where .. ", " .. q)
 				end
 			end
+		end
+		-- no entry has a word (every creature unnamed by the game, none with a title, service or
+		-- zone): a word typed lists nothing, and the list's head says no match
+		if not worded then
+			type_("zz")
+			typedAt = typedAt + 1
+			if FX.n ~= 0 or #listedRows() ~= 0 then problem("%s: %q matched in an index of no words", where, "zz") end
+			local said
+			for _, g in ipairs(FRAMES) do
+				if g.shown and type(g.text) == "string" and g.text:find("Find: 0 matches", 1, true) and inBook(g) then said = true end
+			end
+			if not said then problem("%s: no word indexed, %q typed, and the head does not say Find: 0 matches", where, "zz") end
 		end
 		-- the keyboard closes: the words kept, the box gone
 		local kept = FX.query
@@ -1830,6 +1846,9 @@ def main():
     jobs = [(rnd.randrange(1 << 30), i == 0) for i in range(worlds)]
     # and the planted world again, the Compendium opened before Explore read its journal
     jobs.append((jobs[0][0], True, True))
+    # and worlds that once failed, kept: 601491366 (seed 197766751's world 25) names none of its
+    # creatures, so its index holds no name to type
+    jobs.append((601491366, False))
     with multiprocessing.Pool(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
         results = pool.starmap(world, jobs)
     for i, result in enumerate(results):
