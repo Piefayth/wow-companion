@@ -19,6 +19,8 @@ REACH_IN, REACH_OUT, LATENCY = 45.0, 46.5, 0.12
 RING1, RING2 = 28.0, 9.0
 CAM = (960.0, 8.0, 0.25, 0.0, 1.5)
 SCREEN = (1920.0, 1080.0)
+LADDER = [(1251, 15.0), (835, 30.0)]  # item range rungs: id, yards
+UI = 0.7111  # UIParent's effective scale
 
 
 def walk(legs, speed_of):
@@ -40,7 +42,7 @@ def lines_of(path, who):
     """The probe's lines for the path: P each poll, A/R at the reach crossing plus the latency,
     N while the plate is up, S each poll while it is on the screen."""
     out = []
-    up, bits = False, None
+    up, bits, ranges, look = False, None, None, None
     pending = None  # (time, kind)
     prev_d = None
     for i, (t, e, s, z, f) in enumerate(path):
@@ -70,6 +72,15 @@ def lines_of(path, who):
             if b != bits:
                 bits = b
                 out.append("N %d %s %d" % (ms, GUID, b))
+            k = "".join("1" if d < y else "0" for _, y in LADDER)
+            if k != ranges:
+                ranges = k
+                out.append("K %d %s %s" % (ms, GUID, k))
+            alpha = max(0.6, min(1.0, 0.6 + 0.4 * (40 - d) / 30))
+            v = "%.3f 1.0000 5 0 0 - %.4f %.4f" % (alpha, UI, UI)
+            if v != look:
+                look = v
+                out.append("V %d %s %s" % (ms, GUID, v))
             q = plates.project(CAM, (e, s, z, f), SPOT, None)
             if q and abs(q[0]) < SCREEN[0] / 2 and abs(q[1]) < SCREEN[1] / 2:
                 out.append("S %d %s %.1f %.1f 0" % (ms, GUID, q[0] + SCREEN[0] / 2, q[1] + SCREEN[1] / 2))
@@ -81,7 +92,7 @@ def lines_of(path, who):
 def raw(step, who, path):
     return {"step": step, "who": who, "map": 1454, "w": 1403.0, "h": 935.0,
             "screen": {"w": SCREEN[0], "h": SCREEN[1]}, "cvars": {"nameplateMaxDistance": "45"},
-            "checks": [], "lines": lines_of(path, who)}
+            "checks": [{"kind": "item", "id": i, "max": y} for i, y in LADDER], "lines": lines_of(path, who)}
 
 
 def spokes(speeds):
@@ -146,6 +157,10 @@ def main():
     ds = [plates.dist(truth[g], p) for g, p in ring.get("interaction 2", [])]
     check("interaction 2's ring near 9", ds and abs(sum(ds) / len(ds) - RING2) < 0.5, ds[:3])
 
+    for i, y in LADDER:
+        ds = [plates.dist(truth[g], p) for g, p in ring.get("item %d (%d yd said)" % (i, y), [])]
+        check("ladder rung %d crosses near %d yd" % (i, y), ds and abs(sum(ds) / len(ds) - y) < 0.5, ds[:3])
+
     es = plates.edges(measured, truth)
     fit = plates.reach_fit(es)
     check("a reach fit", fit is not None)
@@ -172,6 +187,7 @@ def main():
     p = plates.precision(runs)
     check("thousandths lose under 1 yd on this map", p and p[2] < 1.0, p)
     text = plates.report(runs)
+    check("the report gives the effective scale by distance", "effective scale by true distance" in text and "%.4f" % UI in text)
     check("the report says every part", all(k in text for k in ("TRUTH", "REACH", "WHY PLATES WENT", "BEARINGS", "FIXES", "PRECISION")))
     print("%d failed" % len(FAILS) if FAILS else "all passed")
     return 1 if FAILS else 0

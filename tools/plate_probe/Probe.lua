@@ -15,11 +15,12 @@
 --                                    2, 4, 8) a plated creature is within, on each change, out of a fight
 --   K ms guid results                the watched creature's range checks (run.checks, in order: 1, 0
 --                                    or - for no answer), on each change, out of a fight
---   V ms guid alpha scale level behind target soft
+--   V ms guid alpha scale level behind target soft escale uiscale
 --                                    a plate's look: its frame's alpha and scale (Blizzard's engine sets
 --                                    both from distance and sight; nothing in its Lua does), frame level,
 --                                    behind the camera, whether it is the target, the soft target (e
---                                    enemy, f friend, i interact, - none); the watched creature's every
+--                                    enemy, f friend, i interact, - none), the plate's effective scale and
+--                                    UIParent's (scale alone hides the parents'); the watched creature's every
 --                                    sample, every plate's every 5th, written on a change
 --   Z ms zoom                        the camera's zoom (GetCameraZoom), on a change over 0.05 yd
 --   H ms z ze | H ms - why           the player's height from Harvest.Height (yards, its standard error),
@@ -135,7 +136,8 @@ local function look(unit)
 		if plain(UnitIsUnit(unit, s[1])) then soft = s[2] break end
 	end
 	return plain(plate:GetAlpha()), plain(plate:GetScale()), plate:GetFrameLevel(),
-		plain(C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)), plain(UnitIsUnit(unit, "target")), soft
+		plain(C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)), plain(UnitIsUnit(unit, "target")), soft,
+		plain(plate:GetEffectiveScale()), plain(UIParent:GetEffectiveScale())
 end
 
 -- the player: yards east and south of the run's map's top left, height, UnitPosition's own values, facing
@@ -248,12 +250,13 @@ local function sample()
 		end
 		-- the watched creature's look every sample, every plate's every 5th
 		if watched(guid) or tick % 5 == 0 then
-			local al, sc, lv, behind, tg, soft = look(unit)
+			local al, sc, lv, behind, tg, soft, es, us = look(unit)
 			local w = lookOf[guid]
 			if al and (not w or math.abs(w[1] - al) > 0.005 or math.abs(w[2] - (sc or 0)) > 0.001 or w[3] ~= lv
-				or w[4] ~= behind or w[5] ~= tg or w[6] ~= soft) then
-				lookOf[guid] = { al, sc or 0, lv, behind, tg, soft }
-				put(("V %d %s %.3f %s %d %s %s %s"):format(ms(), guid, al, num(sc, "%.4f"), lv, flag(behind), flag(tg), soft))
+				or w[4] ~= behind or w[5] ~= tg or w[6] ~= soft or math.abs(w[7] - (es or 0)) > 0.0005 or w[8] ~= us) then
+				lookOf[guid] = { al, sc or 0, lv, behind, tg, soft, es or 0, us }
+				put(("V %d %s %.3f %s %d %s %s %s %s %s"):format(ms(), guid, al, num(sc, "%.4f"), lv, flag(behind), flag(tg), soft,
+					num(es, "%.4f"), num(us, "%.4f")))
 			end
 		end
 	end
@@ -401,11 +404,18 @@ end
 function P.Status() return summary() end
 
 -- step 0: which of the character's spells and bag items answer a range check on the target,
--- each tried once (one spell per distinct range); kept as the checks every later run samples
+-- each tried once (one spell per distinct range); added to the checks every later run samples,
+-- those an earlier target answered kept (a friendly and a hostile one answer differently)
 function P.Discover()
 	if InCombatLockdown() then return "out of a fight only" end
 	if not plain(UnitExists("target")) then return "target a creature first" end
-	local checks, seen, out = {}, {}, {}
+	local checks, seen, out, have = db.checks or {}, {}, {}, {}
+	for _, c in ipairs(checks) do have[c.kind .. c.id] = true end
+	local function keep(c)
+		if have[c.kind .. c.id] then return end
+		have[c.kind .. c.id] = true
+		checks[#checks + 1] = c
+	end
 	local bank = Enum.SpellBookSpellBank.Player
 	for tab = 1, C_SpellBook.GetNumSpellBookSkillLines() do
 		local info = C_SpellBook.GetSpellBookSkillLineInfo(tab)
@@ -420,7 +430,7 @@ function P.Discover()
 						local r = plain(C_Spell.IsSpellInRange(spell, "target"))
 						if r ~= nil then
 							seen[key] = true
-							checks[#checks + 1] = { kind = "spell", id = spell, min = si.minRange, max = si.maxRange }
+							keep({ kind = "spell", id = spell, min = si.minRange, max = si.maxRange })
 							out[#out + 1] = ("spell %d %s: %s-%s yd, now %s"):format(spell, tostring(si.name), tostring(si.minRange), tostring(si.maxRange), r and "in" or "out")
 						end
 					end
@@ -437,7 +447,7 @@ function P.Discover()
 				if C_Item.GetItemSpell(it.itemID) then
 					local r = plain(C_Item.IsItemInRange(it.itemID, "target"))
 					if r ~= nil then
-						checks[#checks + 1] = { kind = "item", id = it.itemID }
+						keep({ kind = "item", id = it.itemID })
 						out[#out + 1] = ("item %d %s: now %s"):format(it.itemID, tostring(it.itemName), r and "in" or "out")
 					end
 				end
@@ -452,7 +462,7 @@ function P.Discover()
 			local spell = select(2, C_Item.GetItemSpell(id))
 			local si = spell and C_Spell.GetSpellInfo(spell)
 			if r ~= nil then
-				checks[#checks + 1] = { kind = "item", id = id, max = si and si.maxRange }
+				keep({ kind = "item", id = id, max = si and si.maxRange })
 			end
 			out[#out + 1] = ("ladder %d (%s yd): %s"):format(id, tostring(si and si.maxRange), r == nil and "no answer" or r and "in" or "out")
 		end
@@ -468,7 +478,8 @@ function P.Discover()
 	db.checks = checks
 	local _, _, z = UnitPosition("player")
 	out[#out + 1] = ("%d checks kept; UnitPosition height: %s; facing: %s"):format(#checks, tostring(plain(z)), tostring(plain(GetPlayerFacing())))
-	db.discovered = out
+	db.discovered = db.discovered or {}
+	for _, line in ipairs(out) do db.discovered[#db.discovered + 1] = line end
 	return table.concat(out, "\n")
 end
 

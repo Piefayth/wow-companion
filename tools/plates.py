@@ -179,6 +179,7 @@ class Run:
         self.existing = set()
         self.unit = []  # (ms, ux, uy)
         self.looks = {}  # guid -> [(ms, alpha, scale, level, behind, target, soft)]
+        self.scales = {}  # guid -> [(ms, the plate's effective scale, UIParent's)], not the target
         self.zooms = []  # (ms, zoom)
         self.heights = []  # (ms, z, ze) or (ms, None, why)
         self.screen_why = raw.get("screenWhy")
@@ -218,6 +219,8 @@ class Run:
                 self.fights.append((int(p[1]), int(p[2])))
             elif k == "V":
                 self.looks.setdefault(p[2], []).append((int(p[1]), num(p[3]), num(p[4]), int(p[5]), p[6] == "1", p[7] == "1", p[8]))
+                if len(p) > 10 and p[7] != "1":
+                    self.scales.setdefault(p[2], []).append((int(p[1]), num(p[9]), num(p[10])))
             elif k == "Z":
                 self.zooms.append((int(p[1]), num(p[2])))
             elif k == "H":
@@ -395,8 +398,10 @@ def rings(runs, truth):
             if not t or t["map"] != run.map:
                 continue
             for i, c in enumerate(run.checks):
-                name = "%s %s%s" % (c.get("kind"), c.get("id"),
-                                    " (%s-%s yd said)" % (c.get("min"), c.get("max")) if c.get("max") else "")
+                said = ""
+                if c.get("max"):
+                    said = " (%s yd said)" % (("%g-%g" % (c["min"], c["max"])) if c.get("min") is not None else "%g" % c["max"])
+                name = "%s %s%s" % (c.get("kind"), c.get("id"), said)
                 pts = crossings(run, series, lambda s, i=i: None if i >= len(s) or s[i] == "-" else s[i] == "1")
                 out.setdefault(name, []).extend((guid, p) for p in pts)
     return out
@@ -887,6 +892,21 @@ def report(runs):
                 best = min(fits, key=lambda f: f[1])
                 say("  %s eased? residual of a line against distance by lag: %s; best at %d ms"
                     % (name, ", ".join("%d ms %.4f" % (lag, res) for lag, res, _ in fits), best[0]))
+        eff = []
+        for run in runs:
+            for guid, rows in run.scales.items():
+                t = truth.get(guid)
+                if not t or t["map"] != run.map:
+                    continue
+                for ms, es, us in rows:
+                    p = run.at(ms)
+                    if p and es is not None:
+                        eff.append((run, guid, ms, dist(t, p), es, us))
+        if eff:
+            say("  effective scale by true distance (the plate's; UIParent's %s):"
+                % ", ".join(sorted({"%.4f" % r[5] for r in eff if r[5] is not None})))
+            for b, n, mean, sd in binned(eff, lambda r: r[4]):
+                say("    %3d-%-3d yd: %5d  %.4f  %.4f" % (b, b + 5, n, mean, sd))
         soft = {}
         for r in lk:
             soft.setdefault(r[6], []).append(r[3])
