@@ -1,14 +1,14 @@
 -- The Compendium tab in the Companion window: what Harvest saw, browsed by what a player comes
--- with (Book.lua's rules; docs/proposals/compendium.md, stage 1; the player, 2026-12-04: "nearby
+-- with (Book.lua's rules; docs/proposals/compendium.md, stages 1 and 2; the player, 2026-12-04: "nearby
 -- vendors, their ranges, what they sell, etc", "just needs to be nice and browsable", "the map
 -- should go to what you're looking at", "organized like a database not organized around how a user
 -- would actually use it"). Doors along the top (the d-pad's left and right from the list, a click):
--- Nearby, everything seen here in one list, each row saying what it is, filtered by kind from
+-- Find, the search (FX, below its row rules: the box, its matches, quick picks for needs); Nearby
+-- (the door opened first), everything seen here in one list, each row saying what it is, filtered by kind from
 -- triangle's menu (Everything, or Vendors, Trainers, Quest givers, Services, Creatures, Objects:
 -- B.KINDS, the old views as a filter); To do, every item a visit, a kill or a walk would answer
 -- (Book's B.Todo: quests to hand in and to take, what a visit would read, creatures never killed,
--- creatures known only to an area), in its sections, a row per thing and section. Find (the search)
--- is stage 2. One list down the left (WC.Style.ListPage): what was seen on the player's map,
+-- creatures known only to an area), in its sections, a row per thing and section. One list down the left (WC.Style.ListPage): what was seen on the player's map,
 -- nearest first (in sections that open and close: To do's; Creatures by the reaction last read, the
 -- game's own three in its colours and those none was read of; Quest givers by what there is to do,
 -- to hand in, to take, none now, not read), then,

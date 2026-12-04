@@ -489,27 +489,39 @@ the view's rim, never cut; answered things none),
     or killed; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
     questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
     cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`; `C.Facts()` the folded
-    records, `C.NpcName`), `Window.lua`, `MapArt.lua` (a map's art and explored overlays on a frame of ours, Explore's
+    records, `C.NpcName`, `C.NpcNamed`), `Window.lua`, `MapArt.lua` (a map's art and explored overlays on a frame of ours, Explore's
     and the Compendium's). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
     Wowhead that discovers by itself and guides to its gaps, browsed as lists, never the map grid): what Harvest saw
     and nothing of a database (the player: "leave db out in first pass"), by what a player comes with
-    (`docs/proposals/compendium.md`, stage 1; the player: "organized like a database not organized around how a user
-    would actually use it"): doors along the top, Nearby (everything seen here in one list, each row saying what it
+    (`docs/proposals/compendium.md`, stages 1 and 2; the player: "organized like a database not organized around how a user
+    would actually use it"): doors along the top, Find, Nearby (the door opened first) (everything seen here in one list, each row saying what it
     is, filtered by kind from triangle's menu: Everything, Vendors, Trainers, Quest givers, Services, Creatures,
     Objects, `B.KINDS`, `B.Holds`, `B.KindOf`: creatures and objects those no other kind holds; an object once opened,
     never a fishing bobber; an object that gave or took a quest a giver; a trainer one whose lessons were read or
     whose gossip offers lessons; services and a vendor from the windows opened and the gossip options' icons too,
     `B.GOSSIP`) and To do (every item a visit, a kill or a walk would answer, `B.Todo`, in sections: to hand in, to
     take, to visit (`B.Gaps`), never killed (a creature some character could attack: one kill shows its drops),
-    spot not known (a creature placed only in areas); a row per thing and section; drops are never a to-do); Find
-    (the search) is stage 2:
+    spot not known (a creature placed only in areas); a row per thing and section; drops are never a to-do), Find
+    (the search: `Find.lua`, an inverted index of each listed entry's fields as the game names them (name, title,
+    services and what it is, wares, lessons, drops from Loot's tallies, what an object gave, quests, zones), built
+    in the background from login in the places' shared 4 ms slice and kept per record (a name the game sends late
+    indexes its holders again); matching exact (every query word a prefix of some word: no typo forgiveness, the
+    player's answer), ranking exact (best field, whole words, the exact text, distance, zone, name); the box first,
+    typed through Simple Controller: Keyboard's `Edit` with the pad (a UIParent box of ours, `WowCompanionFindBox`,
+    named safe in its Boxes.lua) or the keys, each change of the words searching again, the matches held until they
+    change, each row saying why it matched; with no words, quick picks that open on what answers a need: repair
+    (vendors whose record says so, schema 16: it fills as shops are reopened), mailbox, bank, flight master,
+    innkeeper, auctioneer, stable master, and trainers by the kind the game gave (`C_Trainer.GetTrainerType`, schema
+    17: class and weapon, profession, pet, and those read before a kind was recorded)):
     `Book.lua`'s pure fold of the records, by the character whose session it is, `python -I tools/test_book.py` (its
     generators held to Model.lua's fields and the dialogs Units.lua writes), and against the PC's copies of the real
-    journal `python -I tools/book_real.py` (counts only) and through the real tab on the window test's stand-in,
+    journal `python -I tools/book_real.py` (counts only; the search's rules property-tested in test_book.py too) and through the real tab on the window test's stand-in,
     walked as a player would, `python -I tools/book_replay.py` (counts only: every list (each door and filter) lists, opened before the
     journal is read too, in the order its words say, every entry reachable, rows drawn the frame their places are
     found, no draw for a record that changes no row, the order after a walk, every row's distance current after a few
-    yards, no map left over, every creature a window placed a spot, no entry on a continent where a zone is named)),
+    yards, no map left over, every creature a window placed a spot, no entry on a continent where a zone is named,
+    each entry's name found by a search with only that name ranked before it, the index's size and build, a
+    letter typed's work)),
     the d-pad's left and right the doors from the list. One list: what was seen on the player's map, nearest first by the distance its row says (`B.Distance`, the
     near edge `B.Place` speaks of: of where `T.Places` puts it with no database spawn, an object where its openings'
     reaches overlap, `B.ObjectSpots`; the nearest of its places: an area holding a spot is none of its own,

@@ -1,7 +1,8 @@
 # The Compendium: three ways in, one page, no Explore tab
 
-Status: stage 1 built (2026-12-04: the doors Nearby and To do, the shared page, the kind views a filter);
-the player's answers to section 10 are folded in below.
+Status: stages 1 and 2 built (2026-12-04: the doors Nearby and To do, the shared page, the kind views a
+filter; then Find: the index, the box, matching and ranking, quick picks); the player's answers to
+section 10 are folded in below.
 Was: proposal (2026-12-04). The player, on the first Compendium: "organized like a database not
 organized around how a user would actually use it"; on the reframe below: "maybe not exactly what i
 need but waaay closer, we should move that way"; "deprecate the explore tab and integrate its features
@@ -105,21 +106,26 @@ deliver them (the Compendium already listens).
 1. The best field any query word matched in, in this order: name, title, service, ware/lesson/drop/
    gave, quest, zone (a name match beats a ware match).
 2. Whole-word matches before prefix matches (the count of query words equal to a whole word).
-3. Distance, B.Distance (the one distance the row shows); things with no place on this map after,
+3. The text that says why it matched being exactly the query's words, nothing left over (built in
+   stage 2: without it "grunt" ranked a nearer "Grunt Commander" before a "Grunt", and a search for
+   a thing's name would not find those of that name first, as section 9's replay asks).
+4. Distance, B.Distance (the one distance the row shows); things with no place on this map after,
    by their zone; no place on record last.
-4. Name, then ID (so equal rows never swap).
+5. Name, then ID (so equal rows never swap).
 
 ### Quick picks
 
 Under the box, rows that run a fixed query of the index, listed nearest first:
 repair (vendors whose record says they repair, schema 16: no vendor line of schema 16 exists yet,
-the research pass of 2026-12-04, so the pick says it fills as shops are opened again, never an empty
+the research pass of 2026-12-04, so the pick says it fills as shops are reopened, never an empty
 answer passed off as none), mailbox, bank, flight master, innkeeper, auctioneer, stable master,
-trainers (every trainer, its lessons' profession or class in the row). Services come from the
-windows opened and from the gossip options' icons (`B.GOSSIP`, built in stage 1: an innkeeper whose
-options offer binder and merchant is found before either window opened). "My class trainer" waits on
-Harvest recording a trainer's kind (`C_Trainer.GetTrainerType`, being added to the recording by the
-research pass's fixes, 2026-12-04); not in stage 1.
+and trainers by the kind the game gives (`C_Trainer.GetTrainerType`, recorded from Harvest's schema
+17: class and weapon trainers (the game's "general"; riding unmeasured), profession trainers, pet
+trainers, and a pick of those read before a kind was recorded while there are some). Services come
+from the windows opened and from the gossip options' icons (`B.GOSSIP`, the icon the game sets in an
+option's place, schema 17, before its own: an innkeeper whose options offer binder and merchant is
+found before either window opened). Which class a general trainer teaches is not recorded: "my class
+trainer" is the class and weapon pick.
 
 ### The index
 
@@ -235,7 +241,7 @@ G.Nearest), `MapArt.lua`, `Records.lua`, `Sources.lua` (walking maps and ground 
 1. **Doors and the shared page** (built). Nearby (mixed list, kind filter), To do without Ground
    (with Never killed), the detail page shared; the kind views removed. Explore stays as it is.
    Find joins the doors in stage 2, with its index: no door without what is behind it.
-2. **Find.** The index (background, incremental), the box through Simple Controller: Keyboard or the
+2. **Find** (built). The index (background, incremental), the box through Simple Controller: Keyboard or the
    keys, matching and ranking, quick picks.
 3. **The map inside.** `MapView.lua` from Explore's drawing; Nearby's map face and Large's steady map;
    To do's Ground; **the Explore tab and everything in section 6 removed in this stage**.

@@ -178,7 +178,7 @@ local map, px, py = MAP, PX * C.Map(MAP).w, PY * C.Map(MAP).h
 local creatureMode
 for v = 1, #C.BookModes do
 	C.BookMode(v)
-	if C.BookModes[v].filter == "creature" and C.BookModes[v].door == 1 then creatureMode = v end
+	if C.BookModes[v].filter == "creature" then creatureMode = v end
 	local k = { key = C.BookList() }
 	frames(1)
 	if settle() < 0 then wrong("%s, %s: still finding", TAG, k.key) end
@@ -230,9 +230,14 @@ for v = 1, #C.BookModes do
 		nwant = nwant + 1
 		if not reached[key] then missing = missing + 1 end
 	end
-	say("  %-8s %4d here, %4d in all, %d out of the order their words say, %d unreachable", k.key, here, nwant, disorder, missing)
+	if k.key == "find" then
+		say("  find     (its words match: each entry's name searched for, below)")
+	else
+		say("  %-8s %4d here, %4d in all, %d out of the order their words say, %d unreachable", k.key, here, nwant, disorder, missing)
+	end
 	if disorder > 0 then wrong("%s, %s: %d rows out of the order of the distance they say", TAG, k.key, disorder) end
-	if missing > 0 then wrong("%s, %s: %d of %d entries reachable nowhere", TAG, k.key, missing, nwant) end
+	-- (Find reaches each by its name: below)
+	if missing > 0 and k.key ~= "find" then wrong("%s, %s: %d of %d entries reachable nowhere", TAG, k.key, missing, nwant) end
 end
 -- Creatures: the biggest zone heading crossed, and down at once
 C.BookMode(creatureMode)
@@ -379,6 +384,10 @@ for i = 1, #C.BookModes do
 		wrong("%s, %s: an empty view shows a map", TAG, C.BookList())
 	end
 end
+-- the smallest window and the head's map, on Creatures (the walk above ended on the last door)
+C.BookMode(creatureMode)
+frames(2)
+settle()
 detail.w, detail.h = 270, 230
 frames(2)
 local heading, entry, other
@@ -469,6 +478,85 @@ if PREREAD then
 	end
 	say("  creatures a window of which was recorded, by map: %d; a spot: %d; moved while watched: %d", n, spot, moved)
 	if spot + moved < n then wrong("%s: %d creatures a window placed are no spot", TAG, n - spot - moved) end
+end
+-- Find (stage 2): the index's size and the time and memory of building it whole; a search for each
+-- entry's name finds it, every match ranked before it of that name; typing at a player's pace
+do
+	local FX, F = C.BookFind, C.Find
+	local nWords, nEntries = F.Size(FX.ix)
+	collectgarbage("collect")
+	collectgarbage("stop")
+	local kb, t = collectgarbage("count"), CLOCK()
+	local again = F.New()
+	for _, tt in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+		for _, e in pairs(tt) do
+			if B.KindOf(e) then F.Set(again, (e.npc and "npc:" .. e.npc) or "object:" .. e.object, FX.fields(e)) end
+		end
+	end
+	local ms, grew = (CLOCK() - t) * 1000, collectgarbage("count") - kb
+	collectgarbage("restart")
+	say("  the search's index: %d entries, %d words; built whole in %.0f ms of work, %.0f KB (made, garbage included)", nEntries, nWords, ms, grew)
+	-- each entry's name: found, and only those of that name ranked before it
+	local names, missed, before = 0, 0, 0
+	for key, ent in pairs(FX.ix.entries) do
+		local name
+		for _, tx in ipairs(ent.texts) do if tx.field == "name" and not name then name = tx end end
+		if name then
+			names = names + 1
+			local hits, mine = F.Query(FX.ix, name.text), nil
+			for _, h in ipairs(hits) do
+				local e = FX.entryOf(h.key)
+				h.name = e and (e.npc and C.NpcName(e.npc) or "") or ""
+				if h.key == key then mine = h end
+			end
+			if not mine then missed = missed + 1
+			else
+				table.sort(hits, F.Before)
+				for _, h in ipairs(hits) do
+					if h == mine then break end
+					local other = FX.ix.entries[h.key]
+					local same = false
+					for _, tx in ipairs(other.texts) do
+						if tx.field == "name" and table.concat(tx.words, " ") == table.concat(name.words, " ") then same = true end
+					end
+					if not same then before = before + 1 break end
+				end
+			end
+		end
+	end
+	say("  a search for each of %d names: %d not found, %d with another name ranked first", names, missed, before)
+	if missed > 0 then wrong("%s: %d entries not found by their names", TAG, missed) end
+	if before > 0 then wrong("%s: %d names' searches ranked another name first", TAG, before) end
+	-- typing, a letter a frame: the work of each (its search and its draw)
+	local findMode
+	for i = 1, #C.BookModes do if C.BookModes[i].door == 1 then findMode = i end end
+	C.BookMode(findMode)
+	frames(3)
+	SimpleControllerKeyboard = { Edit = function() end }
+	WINDOW = CreateFrame("Frame") -- a frame: the box takes its scale and strata
+	local box
+	for _, f in ipairs(FRAMES) do
+		local e = rawget(f, "entry")
+		if f.shown and type(e) == "table" and e.box and inBook(f) then box = f end
+	end
+	local worst, word = 0, ""
+	if box then
+		SELECT(box)
+		box.scripts.OnClick(box, "LeftButton")
+		frames(1)
+		for _, q in ipairs({ "g", "gr", "gru", "grun", "grunt", "s", "si", "sil", "silk", "l", "li", "lin", "line", "linen", "o", "or" }) do
+			local t0 = CLOCK()
+			FX.box:SetText(q)
+			FX.box.scripts.OnTextChanged(FX.box)
+			local w = (CLOCK() - t0) * 1000
+			if w > worst then worst, word = w, ("%q (%d matches)"):format(q, FX.n) end
+			frames(1, 1 / 60)
+		end
+		FX.box.scripts.OnEscapePressed(FX.box)
+		frames(2)
+	end
+	SimpleControllerKeyboard = nil
+	say("  typing a letter: the longest search and draw %.1f ms, at %s", worst, word)
 end
 say("  the tab's work in all %d frames (the harness's: every heading opened, every frame a tick): %d over 8 ms, the longest %.1f ms",
 	ticks, slow, longest)
