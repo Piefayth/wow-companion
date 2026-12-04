@@ -1,0 +1,237 @@
+-- The Compendium's rules (no game calls; property-tested: python -I tools/test_book.py): what
+-- Harvest saw, by thing, browsed as lists (the player, 2026-12-04: "an in-game wowhead that
+-- self discovers and guides you to fill in gaps"; "browsing from the map grid is just not a
+-- particularly useful interface"). Only Harvest's records, folded one at a time (B.Add); nothing
+-- of a database (the player: "leave db out in first pass"): an entry exists because Harvest saw
+-- it, and says only what its records say. Where a creature stands is QuestionRules' T.Places
+-- with no database spawn; the window (BookTab.lua) asks it and the names.
+--
+-- An entry, by creature ID ({ npc }) or object ID ({ object }):
+--   maps      uiMapID -> the server's time it was last recorded there (any record of it there)
+--   first, last   the server's times it was first and last recorded
+--   level     { lo, hi } of the levels its units read (none while hidden or never read)
+--   class     its classification as last read ("normal", "elite", "rare", "rareelite", ...)
+--   reaction, them   its reaction to the player and the player's to it, as last read
+--   attack    some character could attack it (a unit read with UnitCanAttack's yes)
+--   kills     kills of it by the player or the pet (Harvest's kill lines)
+--   vendor, trainer   the list read: { rows, reaction (its reaction to whoever read it: the
+--             prices are for it), time, whole (nothing left out: no row hidden, for a trainer no
+--             filter on) }; the last whole one, else the last one while none was whole
+--   windows   what -> the server's time it first opened: Harvest's dialog lines (gossip,
+--             merchant, quest, text, and the game's other interaction windows by name: banker,
+--             taxiNode, binder, mailInfo, auctioneer, stableMaster...)
+--   offers    quest -> its state in the giver's last list that showed it ("offer", "active", "ready")
+--   handins   quest -> the server's time its reward window was first opened
+--   opened, gather   an object's: times opened (a loot or dialog window), and the gathering cast's
+--             skill line that opened it (182 Herbalism, 186 Mining)
+--   points    an object's: uiMapID -> { { x, y }, ... }, where the player stood as it was opened
+--             or stood at (thousandths of the map, one per whole thousandth): within reach of it
+local B = {}
+HarvestChecklist = HarvestChecklist or {}
+HarvestChecklist.Book = B
+
+-- the lists, in the order the window shows them: { key, name, of(entry) }
+local SERVICE_SKIP = { gossip = true, merchant = true, quest = true, text = true, trainer = true }
+local function services(e)
+	for what in pairs(e.windows or {}) do
+		if not SERVICE_SKIP[what] then return true end
+	end
+	return false
+end
+B.KINDS = {
+	{ key = "vendor", name = "Vendors", of = function(e) return e.npc and (e.vendor or (e.windows and e.windows.merchant)) and true or false end },
+	{ key = "trainer", name = "Trainers", of = function(e) return e.npc and (e.trainer or (e.windows and e.windows.trainer)) and true or false end },
+	{ key = "giver", name = "Quest givers", of = function(e)
+		return e.npc and (next(e.offers or {}) or next(e.handins or {}) or (e.windows and e.windows.quest)) and true or false
+	end },
+	{ key = "service", name = "Services", of = function(e) return e.npc and services(e) or false end },
+	{ key = "creature", name = "Creatures", of = function(e) return e.npc ~= nil end },
+	{ key = "object", name = "Objects", of = function(e) return e.object ~= nil end },
+}
+
+function B.Facts()
+	return { npcs = {}, objects = {} }
+end
+
+local GATHER = { herb = 182, mine = 186 }
+
+local function entry(b, npc, object)
+	local t, id = npc and b.npcs or b.objects, npc or object
+	local e = t[id]
+	if not e then
+		e = npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0 }
+			or { object = object, maps = {}, opened = 0, points = {} }
+		t[id] = e
+	end
+	return e
+end
+
+-- the record seen at time on its map: the entry's times and maps
+local function seen(e, rec, time)
+	if time then
+		if not e.first or time < e.first then e.first = time end
+		if not e.last or time > e.last then e.last = time end
+	end
+	if rec.map and rec.map > 0 then
+		local was = e.maps[rec.map]
+		if not was or (time and time > was) then e.maps[rec.map] = time or was or 0 end
+	end
+end
+
+-- where the player stood at an object: one point per whole thousandth of the map
+local function point(e, rec)
+	if not (rec.map and rec.map > 0 and rec.x and rec.y) then return end
+	local l = e.points[rec.map] or { has = {} }
+	e.points[rec.map] = l
+	local k = math.floor(rec.x) .. " " .. math.floor(rec.y)
+	if l.has[k] then return end
+	l.has[k] = true
+	l[#l + 1] = { x = rec.x, y = rec.y }
+end
+
+-- a list read (vendor, trainer): the last whole one, else the last while none was
+local function list(e, kind, rec, time, whole)
+	local was = e[kind]
+	if was and was.whole and not whole then return false end
+	if was and was.time and time and time < was.time and (was.whole or not whole) then return false end
+	e[kind] = { rows = rec.rows or {}, reaction = rec.reaction, time = time, whole = whole }
+	return true
+end
+
+-- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
+-- time into b. Returns the entry it changed: "npc" or "object" and its ID; nil for none.
+function B.Add(b, rec, time)
+	local kind = rec.kind
+	if kind == "unit" then
+		if not rec.npc then return nil end
+		local e = entry(b, rec.npc)
+		seen(e, rec, time)
+		if type(rec.level) == "number" and rec.level > 0 then
+			local l = e.level
+			if not l then e.level = { lo = rec.level, hi = rec.level }
+			else l.lo, l.hi = math.min(l.lo, rec.level), math.max(l.hi, rec.level) end
+		end
+		if rec.class then e.class = rec.class end
+		if rec.reaction then e.reaction = rec.reaction end
+		if rec.them then e.them = rec.them end
+		if rec.attack then e.attack = true end
+		return "npc", rec.npc
+	elseif kind == "edge" or kind == "vignette" and rec.src == "npc" then
+		local id = rec.npc or rec.id
+		if not id then return nil end
+		seen(entry(b, id), rec, time)
+		return "npc", id
+	elseif kind == "dialog" then
+		if not rec.id then return nil end
+		if rec.src == "object" then
+			local e = entry(b, nil, rec.id)
+			seen(e, rec, time)
+			point(e, rec)
+			e.opened = e.opened + 1
+			return "object", rec.id
+		end
+		if rec.src ~= "npc" then return nil end
+		local e = entry(b, rec.id)
+		seen(e, rec, time)
+		if rec.what and not e.windows[rec.what] then e.windows[rec.what] = time or 0 end
+		return "npc", rec.id
+	elseif kind == "vendor" or kind == "trainer" then
+		if not rec.npc then return nil end
+		local e = entry(b, rec.npc)
+		seen(e, rec, time)
+		local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
+		list(e, kind, rec, time, whole)
+		return "npc", rec.npc
+	elseif kind == "offer" then
+		if rec.src ~= "npc" or not rec.id then return nil end
+		local e = entry(b, rec.id)
+		seen(e, rec, time)
+		for _, row in ipairs(rec.rows or {}) do
+			if row.quest then e.offers[row.quest] = row.state or "offer" end
+		end
+		return "npc", rec.id
+	elseif kind == "handin" then
+		if rec.src ~= "npc" or not rec.id or not rec.quest then return nil end
+		local e = entry(b, rec.id)
+		seen(e, rec, time)
+		local was = e.handins[rec.quest]
+		if not was or (time and time < was) then e.handins[rec.quest] = time or was or 0 end
+		return "npc", rec.id
+	elseif kind == "kill" then
+		if not rec.npc then return nil end
+		local e = entry(b, rec.npc)
+		seen(e, rec, time)
+		e.kills = e.kills + 1
+		return "npc", rec.npc
+	elseif kind == "loot" or kind == "object" then
+		if rec.src ~= "object" or not rec.id then return nil end
+		local e = entry(b, nil, rec.id)
+		seen(e, rec, time)
+		point(e, rec)
+		if kind == "loot" then
+			e.opened = e.opened + 1
+			if GATHER[rec.window] then e.gather = GATHER[rec.window] end
+		end
+		return "object", rec.id
+	end
+	return nil
+end
+
+-- the entries of list kind (B.KINDS' key), in no order
+function B.List(b, kind)
+	local of
+	for _, k in ipairs(B.KINDS) do
+		if k.key == kind then of = k.of end
+	end
+	local out = {}
+	if not of then return out end
+	for _, t in ipairs({ b.npcs, b.objects }) do
+		for _, e in pairs(t) do
+			if of(e) then out[#out + 1] = e end
+		end
+	end
+	return out
+end
+
+-- How far the player at x, y (yards on the map) is from where a creature stands (T.Places'
+-- answer for that map): from the edge of its nearest spot, area or patch (0 inside one); nil
+-- when it has no place there.
+function B.Distance(placed, x, y)
+	if not placed then return nil end
+	local best
+	local function try(p)
+		local d = math.max(0, math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2) - (p.r or 0))
+		if not best or d < best then best = d end
+	end
+	for _, p in ipairs(placed.spots or {}) do try(p) end
+	for _, p in ipairs(placed.areas or {}) do try(p) end
+	for _, p in ipairs(placed.patches or {}) do try(p) end
+	return best
+end
+
+-- What an entry's records leave open, each a gap the guide can send the player to: { key, words }.
+-- resolved: its solo kills whose corpse is resolved (T.Resolved's count; T.TRIALS of them tell
+-- its drops); placed: where it stands on the map shown (T.Places'), nil off it.
+function B.Gaps(e, resolved, trials, placed)
+	local out = {}
+	if e.npc then
+		if e.windows.merchant and not (e.vendor and e.vendor.whole) then
+			out[#out + 1] = { key = "sells", words = e.vendor and "wares read with rows hidden" or "wares not read" }
+		end
+		if e.windows.trainer and not (e.trainer and e.trainer.whole) then
+			out[#out + 1] = { key = "teaches", words = e.trainer and "lessons read with a filter on" or "lessons not read" }
+		end
+		if e.attack or e.kills > 0 then
+			local have = resolved or 0
+			if have < trials then
+				out[#out + 1] = { key = "drops", words = ("drops: %d of %d corpses"):format(have, trials), have = have, want = trials }
+			end
+		end
+		if placed and #placed.spots == 0 and not placed.patches then
+			out[#out + 1] = { key = "place", words = "not placed yet" }
+		end
+	end
+	return out
+end
+
+return B

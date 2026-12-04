@@ -29,6 +29,27 @@ local C = HarvestChecklist
 local G, T, S = C.Grid, C.QuestionRules, C.Sources
 
 local facts = T.Facts()
+-- what Harvest's records say, as the rules fold them (QuestionRules' T.Facts): the Compendium's
+-- places (T.Places) and resolved corpses (T.Resolved) read them too
+function C.Facts() return facts end
+
+-- A creature's name as the game's own cache has it (the tooltip of its unit link), else the
+-- item source provider's, else its ID; a name found is kept
+local names = {}
+function C.NpcName(id)
+	if names[id] then return names[id] end
+	local ok, data = pcall(C_TooltipInfo.GetHyperlink, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))
+	local line = ok and data and data.lines and data.lines[1]
+	local name = line and line.leftText
+	if not (type(name) == "string" and name ~= "") and WC.Has("itemSource", "npcName") then
+		name = WC.Use("itemSource").npcName(id)
+	end
+	if type(name) == "string" and name ~= "" then
+		names[id] = name
+		return name
+	end
+	return "Creature " .. id
+end
 -- uiMapID -> its lists, made in parts: { all (made again whole when next asked), dirty = { [key]
 -- = true } (made again when next asked), chars (the quest givers' too), parts = { [key] = { [cell]
 -- = { question, ... } } } (key: a creature's ID, or "objects": T.Creature's and T.Objects'),

@@ -10,13 +10,9 @@ local D = WC.LootData
 local M = WC.Module("LootTab")
 local LIST, HEAD = 250, 30
 local COIN_ICON, NO_ICON = 133784, 134400
-local FOOT, ROW_H = 34, 26 -- every row the same height on every page; what does not fit is "and N more"
--- (the player, 2026-12-02: rows squeezed to fit a long page read cramped beside a short one's)
-local SECTION_GAP = 14 -- every section plate after the first stands this much taller
-local COUNT_W, WORTH_W = 136, 96 -- the count holds "100%  (12 of 471)" (2026-12-02)
 local PIN_LAYER = "loot"
 local OWN, DATABASE = { 1, 0.82, 0 }, { 0.45, 0.7, 1 }
-local page, list, content, detail, rows
+local page, list, content, detail, rows, ledger
 local views -- the row of views (WC.Window.Views)
 local view, picked = 1, {}
 local chosen, chosenRow, pinned, mapWord, mapAct
@@ -95,7 +91,7 @@ local function spawnPoints(out, spawns, label)
 	return out
 end
 
--- docs: { title, big, sub, sections = { { label, right, rows } } }
+-- docs: Style.Ledger's (Core's Style.lua)
 
 local function mobNode(e, key)
 	return { key = key .. e.id, name = e.name, line = ("%s  %d kills%s"):format(D.Money(e.worth), e.kills, e.last and ("  " .. D.Day(e.last)) or ""),
@@ -358,181 +354,6 @@ local function flatten(nodes, depth, out)
 	return out
 end
 
--- The details: Bands and plates (the player's pick, 2026-12-02, docs/looks.md).
--- The head on a plate of the dark stone, the name over the grey line at the
--- left and the total at the right; each section's name on a narrow plate; the
--- rows between, the dark stone every other row (light under a plate), carried
--- on, empty, to the foot plate with the page's button centred on it; a medium
--- vine along every plate's edge. The stone bleeds to the well: from the seam
--- (x -12) to its floor (x w + 9), y 7 to -(h + 7).
--- Between sections the heading plate stands taller above its label, so a gap
--- is the plate's own stone (the window's grey rock there read as empty space,
--- the player, 2026-12-02) and never a taller row; the dark bands are lighter
--- than the plates ("a coherent background").
-local HEAD_H, PLATE_H, PLATE_SHADE, BAND_SHADE = 56, 24, 0.62, 0.8
-
--- the ledger's parts, reused at each draw
-local texts, icons, vines, stones = {}, {}, {}, {}
-local nText, nIcon, nVine, nStone = 0, 0, 0, 0
-
-local function begin()
-	nText, nIcon, nVine, nStone = 0, 0, 0, 0
-	for _, t in ipairs(texts) do t:Hide() end
-	for _, i in ipairs(icons) do i:Hide() end
-	for _, v in ipairs(vines) do v:Hide() end
-	for _, t in ipairs(stones) do t:Hide() end
-end
-
-local function text(x, y, value, object, width, justify, colour)
-	nText = nText + 1
-	local t = texts[nText]
-	if not t then
-		t = S.Font(detail)
-		t:SetWordWrap(false)
-		texts[nText] = t
-	end
-	t:SetFontObject(object)
-	t:SetTextColor(unpack(colour or { 1, 1, 1 }))
-	t:SetJustifyH(justify or "LEFT")
-	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", x, y)
-	t:SetWidth(width)
-	t:SetText(value)
-	t:Show()
-	return t
-end
-
-local function icon(x, y, size, texture, quality)
-	nIcon = nIcon + 1
-	local i = icons[nIcon]
-	if not i then
-		i = WC.ChildFrame("Frame", detail, true)
-		i.tex = i:CreateTexture(nil, "ARTWORK")
-		i.tex:SetAllPoints()
-		i.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-		i.border = i:CreateTexture(nil, "OVERLAY")
-		i.border:SetTexture([[Interface\Common\WhiteIconFrame]])
-		i.border:SetAllPoints()
-		icons[nIcon] = i
-	end
-	i:ClearAllPoints()
-	i:SetPoint("TOPLEFT", x, y)
-	i:SetSize(size, size)
-	i.tex:SetTexture(texture)
-	local colour = quality and ITEM_QUALITY_COLORS[quality]
-	i.border:SetShown(colour ~= nil)
-	if colour then i.border:SetVertexColor(colour.r, colour.g, colour.b) end
-	i:Show()
-end
-
--- a medium vine across the details along y (its line's centre), capped at the right
-local function vine(y, w)
-	nVine = nVine + 1
-	local v = vines[nVine]
-	if not v then
-		v = WC.ChildFrame("Frame", detail, true)
-		v:SetHeight(16)
-		S.VineLine(v, "", false, false, true)
-		vines[nVine] = v
-	end
-	v:ClearAllPoints()
-	v:SetPoint("TOPLEFT", -10, y + 8)
-	v:SetWidth(w + 17)
-	v:Show()
-end
-
--- the dark stone from y1 down to y2, the details' full bleed across
-local function stone(y1, y2, w, shade)
-	nStone = nStone + 1
-	local t = stones[nStone]
-	if not t then
-		t = detail:CreateTexture(nil, "BACKGROUND")
-		stones[nStone] = t
-	end
-	S.Stone(t, "you", shade or PLATE_SHADE)
-	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", -14, y1)
-	t:SetPoint("BOTTOMRIGHT", detail, "TOPLEFT", w + 9, y2)
-	t:Show()
-end
-
--- a plate: the dark stone with a vine on each edge inside the details
-local function plate(y1, y2, w, bottom)
-	stone(y1, y2, w)
-	if y1 < 0 then vine(y1, w) end
-	if y2 > bottom then vine(y2, w) end
-end
-
-local function ledgerRow(y, w, h, r)
-	local x0, x1 = 2, w - 2
-	local mid = y - math.floor((h - 12) / 2)
-	local x = x0
-	if r.texture then
-		local size = math.max(12, h - 4)
-		icon(x0, y - math.floor((h - size) / 2), size, r.texture, r.quality)
-		x = x0 + size + 6
-	end
-	text(x, mid, r.name, "GameFontHighlightSmall", x1 - x - COUNT_W - WORTH_W)
-	text(x1 - COUNT_W - WORTH_W, mid, S.GREY .. (r.count or "") .. "|r", "GameFontHighlightSmall", COUNT_W, "RIGHT")
-	text(x1 - WORTH_W, mid, r.worth or "", "GameFontHighlightSmall", WORTH_W, "RIGHT")
-end
-
-local function drawDoc(doc)
-	local w, h = detail:GetWidth(), detail:GetHeight()
-	local top, bottom = 7, -(h + 7)
-	-- the head: the name over the grey line as one block centred on the plate,
-	-- the total centred on the block
-	plate(top, -HEAD_H, w, bottom)
-	local cy = math.floor((top - HEAD_H) / 2)
-	text(2, cy + 16, doc.title, "GameFontNormalLarge", w * 0.62, "LEFT", S.NAME_LIT)
-	if doc.sub then text(2, cy - 6, S.GREY .. doc.sub .. "|r", "GameFontHighlightSmall", w * 0.62) end
-	if doc.big then text(w * 0.4, cy + 10, doc.big, "GameFontNormalHuge", w * 0.6 - 2, "RIGHT") end
-	local footTop = -(h - FOOT - 10)
-	local sections = doc.sections or {}
-	local lines = 0
-	for _, s in ipairs(sections) do
-		lines = lines + #s.rows
-	end
-	local rowH = ROW_H
-	local y, drawn, n = -HEAD_H, 0, 0
-	local function band()
-		n = n + 1
-		if n % 2 == 0 then stone(y, y - rowH, w, BAND_SHADE) end
-	end
-	for i, s in ipairs(sections) do
-		if s.label then
-			-- after the first, the plate stands SECTION_GAP taller above its label
-			local gap = (i > 1 or y < -HEAD_H) and SECTION_GAP or 0
-			if y - gap - PLATE_H - rowH < footTop then break end
-			plate(y, y - gap - PLATE_H, w, bottom)
-			y = y - gap
-			text(2, y - 6, s.label, "GameFontNormal", w - WORTH_W, "LEFT", S.HEAD)
-			text(w - WORTH_W, y - 6, s.right or "", "GameFontNormal", WORTH_W - 2, "RIGHT", S.HEAD)
-			y = y - PLATE_H
-			n = 0
-		end
-		for _, r in ipairs(s.rows) do
-			if y - 2 * rowH < footTop and drawn + 1 < lines then
-				band()
-				text(2, y - math.floor((rowH - 12) / 2), ("%sand %d more|r"):format(S.GREY, lines - drawn), "GameFontHighlightSmall", w)
-				y = y - rowH
-				drawn = lines
-				break
-			end
-			band()
-			ledgerRow(y, w, rowH, r)
-			y = y - rowH
-			drawn = drawn + 1
-		end
-		if drawn >= lines then break end
-	end
-	while y - rowH >= footTop do
-		band()
-		y = y - rowH
-	end
-	plate(footTop, bottom, w, bottom)
-end
-
 -- on the cursor only the lit row and the ledger change
 local function hover(node, row)
 	if chosen == node.key then return end
@@ -583,6 +404,7 @@ local function build(p)
 	views = WC.Window.Views(p, names, setView)
 	local parts = S.ListPage(views.body, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
+	ledger = S.Ledger(detail)
 	rows = S.List(content, hover, press)
 end
 
@@ -614,14 +436,14 @@ draw = function()
 end
 
 drawChosen = function(found)
-	begin()
+	ledger:Clear()
 	if detail:GetWidth() < 10 or detail:GetHeight() < 10 then return end
 	if not found then
-		text(0, -2, S.GREY .. "Nothing here yet.|r", "GameFontNormalLarge", detail:GetWidth())
+		ledger:Text(0, -2, S.GREY .. "Nothing here yet.|r", "GameFontNormalLarge", detail:GetWidth())
 		setMap(nil)
 	elseif found.doc then
 		local doc = found.doc()
-		drawDoc(doc)
+		ledger:Draw(doc)
 		if doc.session then
 			setMap("New session", function() D.NewSession() draw() end)
 		elseif pinned == found.key then
@@ -640,8 +462,8 @@ drawChosen = function(found)
 			end)
 		end
 	else
-		text(0, -2, found.name, "GameFontNormalLarge", detail:GetWidth()):SetTextColor(unpack(S.NAME_LIT))
-		text(0, -30, S.GREY .. "Press to open or close this list.|r", "GameFontHighlightSmall", detail:GetWidth())
+		ledger:Text(0, -2, found.name, "GameFontNormalLarge", detail:GetWidth()):SetTextColor(unpack(S.NAME_LIT))
+		ledger:Text(0, -30, S.GREY .. "Press to open or close this list.|r", "GameFontHighlightSmall", detail:GetWidth())
 		setMap(nil)
 	end
 end

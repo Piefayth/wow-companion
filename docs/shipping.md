@@ -8,7 +8,7 @@ and their DLLs, and the empty folders player/ and models/.
 ## Addons (11)
 
 - `Harvest` (30 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters, points of interest), as IDs and numbers only. Options > AddOns > Harvest.
-- `Harvest_Checklist` (11 files): The ground nobody has walked yet and each place's open questions (what a record of Harvest's could still fill in), on a map of its own, from Harvest's record of where you went and what you saw. Its tab is Explore in the Companion window.
+- `Harvest_Checklist` (14 files): The ground nobody has walked yet and each place's open questions (what a record of Harvest's could still fill in), on a map of its own, from Harvest's record of where you went and what you saw. Its tabs are Explore and Compendium in the Companion window.
 - `WowCompanion` (86 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
 - `WowCompanion_Agent` (72 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
 - `WowCompanion_Bags` (7 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room.

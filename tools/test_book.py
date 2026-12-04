@@ -1,0 +1,293 @@
+"""Property tests for the Compendium's rules (addon/Harvest_Checklist/Book.lua).
+
+    python -I tools/test_book.py [runs] [seed]      (needs `pip install lupa`)
+
+They run under Lua 5.1 (as the game's). For random journals of Harvest's records (test_checklist.py's
+generator, with edges, object sightings and the game's other interaction windows besides):
+  1. an entry exists exactly for each creature and object a record of Harvest's named (the
+     Compendium shows only what Harvest saw: nothing of a database), and each says exactly what an
+     independent statement of the fold gives: the times it was first and last recorded and on each
+     map, its levels' range, its classification and reactions as last read, whether it could be
+     attacked, its kills, the windows it opened (the first time of each), the quests its lists
+     showed (the last state of each), its hand-ins (the first time of each), its vendor and trainer
+     list (the last whole one, else the last while none was), an object's openings, the gathering
+     that opened it and the places it was opened from (one per whole thousandth)
+  2. each list (B.KINDS) holds exactly the entries its statement names
+  3. B.Add says which entry it changed exactly when it folded a record of one
+  4. the fold of the records as Harvest hands them over equals the fold of the same records
+     written and read back (Model.lua's lines, Records.lua)
+  5. B.Distance is the distance from the nearest spot's, area's or patch's edge (0 inside one),
+     nil with no place
+  6. B.Gaps names exactly the open gaps: wares unread while a merchant window opened, lessons
+     unread while a trainer window did, drops short of the trials for one that could be attacked
+     or was killed, and no spot nor roaming for one with a place's records on the map shown
+"""
+import math
+import os
+import random
+import sys
+
+from lupa import lua51
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import test_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
+
+ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
+MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
+MAPS = [1411, 1454]
+WHAT = ["merchant", "gossip", "quest", "trainer", "banker", "taxiNode", "binder", "text"]
+GATHER = {"herb": 182, "mine": 186}
+
+
+def record(rnd, npcs, objs):
+    mp, npc, obj = rnd.choice(MAPS), rnd.choice(npcs), rnd.choice(objs)
+    x, y = rnd.uniform(0, 1000), rnd.uniform(0, 1000)
+    r = rnd.random()
+    if r < 0.12:
+        return {"kind": "edge", "edge": rnd.choice(["in", "out", "near"]), "npc": npc, "life": rnd.randint(1, 4),
+                "map": mp, "x": round(x, 3), "y": round(y, 3), "ms": 5}
+    if r < 0.18:
+        return {"kind": "object", "src": "object", "id": obj, "map": mp, "x": round(x, 3), "y": round(y, 3)}
+    if r < 0.26:
+        src = rnd.choice(["npc", "npc", "object"])
+        return {"kind": "dialog", "what": rnd.choice(WHAT), "src": src, "id": npc if src == "npc" else obj,
+                "map": mp, "x": round(x, 3), "y": round(y, 3)}
+    if r < 0.34:
+        return {"kind": "unit", "via": rnd.choice(["plate", "soft"]), "npc": npc, "level": rnd.choice([None, 5, 9, 12]),
+                "class": rnd.choice(["normal", "elite", "rare"]), "reaction": rnd.randint(1, 8), "them": rnd.randint(1, 8),
+                "map": mp, "x": round(x, 3), "y": round(y, 3), "attack": rnd.random() < 0.4}
+    rec = tc.record(rnd, mp, npc, obj)
+    return rec
+
+
+def model(recs):
+    """The fold, stated again: { ("npc", id) or ("object", id): entry }."""
+    out = {}
+
+    def ent(key):
+        if key not in out:
+            out[key] = {"maps": {}, "windows": {}, "offers": {}, "handins": {}, "kills": 0, "opened": 0, "points": {},
+                        "first": None, "last": None}
+        return out[key]
+
+    def seen(e, r, t):
+        e["first"] = t if e["first"] is None else min(e["first"], t)
+        e["last"] = t if e["last"] is None else max(e["last"], t)
+        if r.get("map"):
+            e["maps"][r["map"]] = max(e["maps"].get(r["map"], t), t)
+
+    def point(e, r):
+        if r.get("map") and r.get("x") is not None:
+            pts = e["points"].setdefault(r["map"], {})
+            pts.setdefault((math.floor(r["x"]), math.floor(r["y"])), (r["x"], r["y"]))
+
+    def listed(e, kind, r, t, whole):
+        was = e.get(kind)
+        if was and was["whole"] and not whole:
+            return
+        if was and t < was["time"] and (was["whole"] or not whole):
+            return
+        e[kind] = {"n": len(r.get("rows") or []), "whole": whole, "time": t, "reaction": r.get("reaction")}
+
+    for r, t in recs:
+        k = r["kind"]
+        if k == "unit":
+            e = ent(("npc", r["npc"]))
+            seen(e, r, t)
+            if r.get("level"):
+                lv = e.get("level")
+                e["level"] = (r["level"], r["level"]) if not lv else (min(lv[0], r["level"]), max(lv[1], r["level"]))
+            for f in ("class", "reaction", "them"):
+                if r.get(f) is not None:
+                    e[f] = r[f]
+            if r.get("attack"):
+                e["attack"] = True
+        elif k == "edge" or (k == "vignette" and r.get("src") == "npc"):
+            seen(ent(("npc", r.get("npc") or r.get("id"))), r, t)
+        elif k == "dialog":
+            if r["src"] == "object":
+                e = ent(("object", r["id"]))
+                seen(e, r, t)
+                point(e, r)
+                e["opened"] += 1
+            elif r["src"] == "npc":
+                e = ent(("npc", r["id"]))
+                seen(e, r, t)
+                e["windows"].setdefault(r["what"], t)
+        elif k in ("vendor", "trainer"):
+            e = ent(("npc", r["npc"]))
+            seen(e, r, t)
+            listed(e, k, r, t, r.get("hid") is None and (k == "vendor" or r.get("filtered") is False))
+        elif k == "offer" and r["src"] == "npc":
+            e = ent(("npc", r["id"]))
+            seen(e, r, t)
+            for row in r.get("rows") or []:
+                e["offers"][row["quest"]] = row.get("state") or "offer"
+        elif k == "handin" and r["src"] == "npc":
+            e = ent(("npc", r["id"]))
+            seen(e, r, t)
+            e["handins"][r["quest"]] = min(e["handins"].get(r["quest"], t), t)
+        elif k == "kill":
+            e = ent(("npc", r["npc"]))
+            seen(e, r, t)
+            e["kills"] += 1
+        elif k in ("loot", "object") and r.get("src") == "object":
+            e = ent(("object", r["id"]))
+            seen(e, r, t)
+            point(e, r)
+            if k == "loot":
+                e["opened"] += 1
+                if r.get("window") in GATHER:
+                    e["gather"] = GATHER[r["window"]]
+    return out
+
+
+def asdict(v):
+    """A Lua table plain() made a list (its keys 1..n) as the dict it was."""
+    if isinstance(v, list):
+        return {i + 1: x for i, x in enumerate(v)}
+    return {int(k) if not isinstance(k, str) else k: x for k, x in (v or {}).items()}
+
+
+def kinds_of(key, e):
+    is_npc = key[0] == "npc"
+    w = e["windows"]
+    out = set()
+    if is_npc:
+        out.add("creature")
+        if e.get("vendor") or "merchant" in w:
+            out.add("vendor")
+        if e.get("trainer") or "trainer" in w:
+            out.add("trainer")
+        if e["offers"] or e["handins"] or "quest" in w:
+            out.add("giver")
+        if any(x not in ("gossip", "merchant", "quest", "text", "trainer") for x in w):
+            out.add("service")
+    else:
+        out.add("object")
+    return out
+
+
+def main():
+    runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+    seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
+    rnd = random.Random(seed)
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute("Harvest = {}")
+    M = lua.execute(open(MODEL, encoding="utf-8").read())
+    Rec = lua.execute(open(os.path.join(ADDON, "Records.lua"), encoding="utf-8").read())
+    B = lua.execute(open(os.path.join(ADDON, "Book.lua"), encoding="utf-8").read())
+    plain = tc.plain
+    problems = []
+
+    def check(cond, what):
+        if not cond:
+            problems.append(what[:1500])
+
+    def entries(b):
+        out = {}
+        for side, t in (("npc", b.npcs), ("object", b.objects)):
+            for k, e in t.items():
+                out[(side, k)] = plain(e)
+        return out
+
+    for run in range(runs):
+        if len(problems) > 10:
+            break
+        npcs, objs = rnd.sample(range(100, 140), rnd.randint(1, 6)), rnd.sample(range(500, 520), rnd.randint(1, 4))
+        recs, t = [], 1000
+        for _ in range(rnd.randint(0, 60)):
+            t += rnd.randint(1, 50)
+            recs.append((record(rnd, npcs, objs), t))
+        b = B.Facts()
+        for r, tt in recs:
+            said = B.Add(b, tc.to_lua(lua, r), tt)
+            kind, ident = said if isinstance(said, tuple) else (said, None)
+            # 3: an entry named exactly when a record of one was folded
+            names = model([(r, tt)])
+            want = next(iter(names)) if names else None
+            check((kind, ident) == (want or (None, None)), "run %d: B.Add said %s %s for %s" % (run, kind, ident, r))
+        got = entries(b)
+        want = model(recs)
+        # 1
+        check(set(got) == set(want), "run %d: entries %s, want %s" % (run, sorted(got), sorted(want)))
+        for key, w in want.items():
+            g = got.get(key)
+            if g is None:
+                continue
+            check(g.get("first") == w["first"] and g.get("last") == w["last"], "run %d: %s's times %s" % (run, key, g))
+            check(asdict(g.get("maps")) == w["maps"], "run %d: %s's maps %s, want %s" % (run, key, g.get("maps"), w["maps"]))
+            if key[0] == "npc":
+                lv = g.get("level")
+                check((lv and (lv["lo"], lv["hi"])) == w.get("level") or (not lv and not w.get("level")), "run %d: %s's levels %s" % (run, key, lv))
+                for f in ("class", "reaction", "them"):
+                    check(g.get(f) == w.get(f), "run %d: %s's %s %s, want %s" % (run, key, f, g.get(f), w.get(f)))
+                check(bool(g.get("attack")) == bool(w.get("attack")), "run %d: %s's attack" % (run, key))
+                check(g["kills"] == w["kills"], "run %d: %s's kills" % (run, key))
+                check(asdict(g.get("windows")) == w["windows"], "run %d: %s's windows %s, want %s" % (run, key, g.get("windows"), w["windows"]))
+                check(asdict(g.get("offers")) == w["offers"], "run %d: %s's offers" % (run, key))
+                check(asdict(g.get("handins")) == w["handins"], "run %d: %s's hand-ins" % (run, key))
+                for lk in ("vendor", "trainer"):
+                    gl, wl = g.get(lk), w.get(lk)
+                    check((gl is None) == (wl is None), "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
+                    if gl and wl:
+                        check(len(gl.get("rows") or []) == wl["n"] and bool(gl.get("whole")) == wl["whole"] and gl.get("time") == wl["time"],
+                              "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
+            else:
+                check(g["opened"] == w["opened"] and g.get("gather") == w.get("gather"), "run %d: %s's openings %s" % (run, key, g))
+                pts = {int(m): sorted((p["x"], p["y"]) for p in (l if isinstance(l, list) else [v for k2, v in l.items() if k2 != "has"]))
+                       for m, l in asdict(g.get("points")).items()}
+                check(pts == {m: sorted(v.values()) for m, v in w["points"].items()}, "run %d: %s's points %s, want %s" % (run, key, pts, w["points"]))
+        # 2
+        for k in plain(B.KINDS):
+            listed = set()
+            for e in B.List(b, k["key"]).values():
+                e = plain(e)
+                listed.add(("npc", e["npc"]) if e.get("npc") else ("object", e["object"]))
+            should = {key for key, e in want.items() if k["key"] in kinds_of(key, e)}
+            check(listed == should, "run %d: list %s holds %s, want %s" % (run, k["key"], sorted(listed), sorted(should)))
+        # 4: written and read back
+        head = {"kind": "session", "time": 1000, "schema": tc.SCHEMA, "character": "c1"}
+        text = "\n".join([M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), tt - 1000) for r, tt in recs])
+        back = B.Facts()
+        Rec.Read(text, lambda r, tt: B.Add(back, r, tt))
+        check(entries(back) == got, "run %d: the fold read back differs" % run)
+        # 5
+        px, py = rnd.uniform(0, 500), rnd.uniform(0, 500)
+        placed = {"spots": [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.choice([0, 5])} for _ in range(rnd.randint(0, 2))],
+                  "areas": [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(12, 60)} for _ in range(rnd.randint(0, 2))]}
+        if rnd.random() < 0.3:
+            placed["patches"] = [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(5, 40)}]
+        ds = [max(0, math.hypot(p["x"] - px, p["y"] - py) - p["r"]) for p in placed["spots"] + placed["areas"] + placed.get("patches", [])]
+        got_d = B.Distance(tc.to_lua(lua, placed), px, py)
+        check((got_d is None and not ds) or (ds and abs(got_d - min(ds)) < 1e-6), "run %d: distance %s, want %s" % (run, got_d, ds))
+        check(B.Distance(None, px, py) is None, "run %d: a distance with no place" % run)
+        # 6
+        for key, w in want.items():
+            if key[0] != "npc":
+                continue
+            e = b.npcs[key[1]]
+            have = rnd.randint(0, 120)
+            spots = rnd.choice([[], [{"x": 1, "y": 1, "r": 2}]])
+            pl = rnd.choice([None, {"spots": spots, "areas": [{"x": 1, "y": 1, "r": 30}]}, {"spots": [], "areas": [], "patches": [{"x": 1, "y": 1, "r": 9}]}])
+            gaps = [g["key"] for g in plain(B.Gaps(e, have, 100, tc.to_lua(lua, pl) if pl else None)) or []]
+            should = []
+            if "merchant" in w["windows"] and not (w.get("vendor") and w["vendor"]["whole"]):
+                should.append("sells")
+            if "trainer" in w["windows"] and not (w.get("trainer") and w["trainer"]["whole"]):
+                should.append("teaches")
+            if (w.get("attack") or w["kills"] > 0) and have < 100:
+                should.append("drops")
+            if pl and not pl["spots"] and not pl.get("patches"):
+                should.append("place")
+            check(gaps == should, "run %d: %s's gaps %s, want %s" % (run, key, gaps, should))
+
+    print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
+    for p in problems:
+        print(" ", p)
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

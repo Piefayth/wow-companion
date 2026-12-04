@@ -1,8 +1,6 @@
 -- The checklist's tab in the Companion window (plan.md 6.2): a map of its own, never drawn
 -- on Blizzard's world map or minimap (the player, 2026-12-02: "a dedicated duplicate map
--- that drills into the checklist"). The map's art as Blizzard's map canvas tiles it
--- (Blizzard_MapCanvasDetailLayer.lua, with the explored overlays of
--- MapExplorationDataProvider.lua), the player's arrow on it, and over a map with a grid the
+-- that drills into the checklist"). The map's art (MapArt.lua), the player's arrow on it, and over a map with a grid the
 -- unwalked ground under a translucent fog that fades out over the half cell next to walked
 -- ground (G.Fog, tools/make_fog_art.py), and each thing Harvest saw with open questions where it
 -- stands (C.Things: a creature where its records prove, QuestionRules.lua; an object in the cell
@@ -124,11 +122,11 @@ local atCell            -- the cursor's cell on a grid, { map, cell, col, row }:
 local aimed             -- { map, cell, col, row } aimed at, its question aimed.question
 local seek              -- the cursor still to go to the nearest unwalked once the journal is read (the tab's opening)
 local dirty             -- the fog and pins to draw again: what is known changed
-local tiles, overlays, fogs, pins, counts, discs = {}, {}, {}, {}, {}, {}
+local fogs, pins, counts, discs = {}, {}, {}, {}
 local areas, edges = {}, {} -- the lit row's creature's areas (discs); the roaming patches' dashes (lines)
 local stands, standsAt -- the pins at the zoom standsAt: { x, y (the canvas's pixels), n, q (its icon's question) },
                        -- and .roams, the roaming creatures': { patches = { { x, y, r (pixels) } }, dashes, q }
-local shown = { [tiles] = 0, [overlays] = 0 } -- how many of each pool the map's art uses
+local mapArt -- the map's art (MapArt.lua)
 local box, hover, glow, arrow
 -- The zoom: the map frame is the view, the canvas (art, fog and marks) the whole map at
 -- zoomed times the frame's size, moved under it and clipped to it; zoomed runs from the
@@ -262,62 +260,16 @@ local function texture(pool, i, parent, layerName, sub)
 end
 local function hideFrom(pool, n) for i = n + 1, #pool do pool[i]:Hide() end end
 
--- the map's art in art pixels (tiles), and its explored overlays as the world map shows
--- them (not the ones shown only under the mouse)
+-- the map's art (MapArt.lua)
 local function drawArt()
-	local layers = C_Map.GetMapArtLayers(view)
-	layer = layers and layers[1]
-	local n, k = 0, 0
-	if layer then
-		local tw, th = layer.tileWidth, layer.tileHeight
-		local cols, rows = math.ceil(layer.layerWidth / tw), math.ceil(layer.layerHeight / th)
-		local files = C_Map.GetMapArtLayerTextures(view, 1) or {}
-		for row = 0, rows - 1 do
-			for col = 0, cols - 1 do
-				n = n + 1
-				local t = texture(tiles, n, art, "BACKGROUND", -8)
-				t:SetTexture(files[row * cols + col + 1], nil, nil, "TRILINEAR")
-				t.rect = { col * tw, row * th, tw, th }
-			end
-		end
-		for _, o in ipairs(C_MapExplorationInfo.GetExploredMapTextures(view) or {}) do
-			if not o.isShownByMouseOver then
-				local wide, tall = math.ceil(o.textureWidth / tw), math.ceil(o.textureHeight / th)
-				for j = 1, tall do
-					for i = 1, wide do
-						-- a last piece is narrower than a tile, in a file the next power of two up
-						local pw = i < wide and tw or (o.textureWidth % tw == 0 and tw or o.textureWidth % tw)
-						local ph = j < tall and th or (o.textureHeight % th == 0 and th or o.textureHeight % th)
-						local fw, fh = tw, th
-						if i == wide then fw = 16 while fw < pw do fw = fw * 2 end end
-						if j == tall then fh = 16 while fh < ph do fh = fh * 2 end end
-						k = k + 1
-						local t = texture(overlays, k, art, "BACKGROUND", o.isDrawOnTopLayer and -6 or -7)
-						t:SetTexture(o.fileDataIDs[(j - 1) * wide + i], nil, nil, "TRILINEAR")
-						t:SetTexCoord(0, pw / fw, 0, ph / fh)
-						t.rect = { o.offsetX + tw * (i - 1), o.offsetY + th * (j - 1), pw, ph }
-					end
-				end
-			end
-		end
-	end
-	hideFrom(tiles, n)
-	hideFrom(overlays, k)
-	shown[tiles], shown[overlays] = n, k
+	layer = mapArt:Draw(view)
 end
 drawArt = WC.Perf.Wrap("Explore art", drawArt)
 
 -- the art's pieces shown where they lie in the view, hidden where they do not
 local function cull()
 	local z = zoom()
-	for _, pool in ipairs({ tiles, overlays }) do
-		for i = 1, shown[pool] do
-			local r = pool[i].rect
-			local x0, y0 = r[1] / layer.layerWidth, r[2] / layer.layerHeight
-			local x1, y1 = (r[1] + r[3]) / layer.layerWidth, (r[2] + r[4]) / layer.layerHeight
-			pool[i]:SetShown(x0 < vx + 1 / z and x1 > vx and y0 < vy + 1 / z and y1 > vy)
-		end
-	end
+	mapArt:Cull(vx, vy, vx + 1 / z, vy + 1 / z)
 end
 
 -- a fog piece of G.Fog's: a solid run, or a fade (its art mirrored to the quarter's corner)
@@ -636,23 +588,7 @@ local function placeBand()
 	fit()
 end
 
--- A creature's name as the game's own cache has it (the tooltip of its unit link), else the
--- item source provider's, else its ID; a name found is kept
-local names = {}
-local function npcName(id)
-	if names[id] then return names[id] end
-	local ok, data = pcall(C_TooltipInfo.GetHyperlink, ("unit:Creature-0-0-0-0-%d-0000000000"):format(id))
-	local line = ok and data and data.lines and data.lines[1]
-	local name = line and line.leftText
-	if not (type(name) == "string" and name ~= "") and WC.Has("itemSource", "npcName") then
-		name = WC.Use("itemSource").npcName(id)
-	end
-	if type(name) == "string" and name ~= "" then
-		names[id] = name
-		return name
-	end
-	return "Creature " .. id
-end
+local npcName = C.NpcName
 local NODE_WORDS = { [182] = "Herb", [186] = "Ore", [356] = "Fishing pool" }
 -- what a question is about: its creature's name, else its object's kind, else the ground
 local function about(q)
@@ -948,14 +884,7 @@ local function layout()
 	canvas:SetSize(CW, CH)
 	pinned:SetSize(CW, CH)
 	standsAt = nil
-	local scale = CW / layer.layerWidth
-	for _, pool in ipairs({ tiles, overlays }) do
-		for i = 1, shown[pool] do
-			local t, r = pool[i], pool[i].rect
-			t:SetSize(r[3] * scale, r[4] * scale)
-			t:SetPoint("TOPLEFT", art, "TOPLEFT", r[1] * scale, -r[2] * scale)
-		end
-	end
+	mapArt:Layout(CW / layer.layerWidth)
 	drawn = nil
 end
 
@@ -1344,6 +1273,7 @@ local function buildMap()
 	canvas:SetPoint("TOPLEFT")
 	art = CreateFrame("Frame", nil, canvas)
 	art:SetAllPoints()
+	mapArt = C.MapArt.New(art)
 	fog = CreateFrame("Frame", nil, canvas)
 	fog:SetAllPoints()
 	fog:SetFrameLevel(art:GetFrameLevel() + 1)

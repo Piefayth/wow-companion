@@ -145,7 +145,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `Perf.lua` (`WC.Perf`: the game's per-addon profiler, spikes over 5 ms saved with
     what of ours ran in them, timed spans; every module event and message is one;
     read live with `python -I tools/perf.py`),
-    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
+    `Style.lua` (Blizzard look, glyphs, the vine dividers `WC.Style.Vine`/`VineLine`; `ListPage`, a list beside its chosen item's details; `Ledger`, those details as bands and plates (the Loot and Compendium tabs'); every page's parts, which a page builds from rather than copies: the palette, `Stone`, `Well`, `Spine`, `Heading`, `ChoiceRow`, `Button`),
     `ScrollBar.lua` (our windows' scroll bar and the chat's dividers, `WC.ScrollBar`),
     `Rows.lua` (settings rows as controller stops, `WC.RowStop`, `WC.SliderStop`),
     `SettingsPage.lua` (the one settings page, `WC.SettingsPage.Add` for each
@@ -421,7 +421,7 @@ extras a player may use, never required (the player, 2026-11-11).
     screen places, walk-by fixes scored; `tools/test_plates.py` on a simulated save).
     `WowCompanion_Loot` (needs Core and Harvest) reads no event: its tallies, Loot tab, tooltips
     and `WowCompanion_LootText` are written from Harvest's records; a group's kills and corpses apart from lone ones (`party`).
-    `Harvest_Checklist` (needs Harvest, Core and the Agent; in the WowCompanion group, so install and the release take it):
+    `Harvest_Checklist` (needs Harvest, Core and the Agent, reads Loot's tallies when loaded; in the WowCompanion group, so install and the release take it):
     the ground never walked and each cell's open questions (plan.md 6.1), the Companion window's Explore tab, no key
     of its own: a map of its own (never Blizzard's world map or minimap), the map's art and the
     player's arrow, the unwalked under a translucent fog feathered over the half cell by walked ground (`G.Fog`'s
@@ -434,7 +434,7 @@ extras a player may use, never required (the player, 2026-11-11).
     holding a smaller one of the creature left out), an object in the cell it was
     opened from; the database never puts an unseen thing on the map: its spawns are claims about a
     world that changes by season, quest state and phase, the player, 2026-12-03. A creature is one ID: one row in each
-    cell it is in, and three kinds of place (`ctx.creature`): a spot (no wider than `T.SPOT`, a window's reach; the
+    cell it is in, and three kinds of place (`T.Places`, its things `ctx.creature`'s): a spot (no wider than `T.SPOT`, a window's reach; the
     spots of one ID that overlap one) a pin in the map's own icons (Blizzard's atlases); where it roams (a life whose
     bounds share no point moved, proven: each of its records' bounds a patch, shaded with a dashed edge, its row
     "wanders" with how many of it were seen at once at most); an area (wider, not yet a spot) drawn only while its
@@ -478,7 +478,17 @@ the view's rim, never cut; answered things none),
     answered facts; what a creature drops, asked only of one recorded as the player could attack it,
     or killed; docs/proposals/checklist-quest-states.md) and `Questions.lua` (the ground's own
     questions with them: which creatures stand here, what stands on stacked levels; `C.CellQuestions(map,
-    cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`), `Window.lua`.
+    cell)`, `C.Things(map)` (what the questions are about, where each stands), `C.Counts(map)`; `C.Facts()` the folded
+    records, `C.NpcName`), `Window.lua`, `MapArt.lua` (a map's art and explored overlays on a frame of ours, Explore's
+    and the Compendium's). **The Compendium tab** (`BookTab.lua`; the player, 2026-12-04: the endgame is an in-game
+    Wowhead that discovers by itself and guides to its gaps, browsed as lists, never the map grid): what Harvest saw
+    and nothing of a database (the player: "leave db out in first pass"), by list (Vendors, Trainers, Quest givers,
+    Services, Creatures, Objects: `Book.lua`'s pure fold of the records, `python -I tools/test_book.py`), near you (on
+    the player's map, nearest first: from the edge of where `T.Places` puts it with no database spawn, an object where it
+    was opened from) or everywhere (triangle), the d-pad's left and right the lists; the chosen entry's ledger (its
+    level and standing, its gaps (`B.Gaps`: wares or lessons unread, drops short of `T.TRIALS`, not placed), what it
+    sells at the standing read, teaches, offers and takes, its services, Loot's drops, where it was seen) with its map
+    under the head, centred on where it stands and following the cursor; square aims at it and lets go.
     **Every read of another addon is `Sources.lua`'s** (Polestar's database: roles, sides and its quests'
     conditions as plain fields, and a creature's spawn points, which only place one Harvest saw; gathering nodes and walking maps behind an interface of ours;
     without it, nothing expected of a giver, and no cell groundless;

@@ -525,6 +525,165 @@ local function count(t)
 	return n
 end
 
+-- Where creature id stands on map (m: its size in yards, { w, h }), from Harvest's records alone:
+-- each life's place, where all its bounds hold (G.Region), and each sighting no life names its
+-- own. Inside a place, the one spawn spawnsOf(id) gives there is where it stands (Sources.lua's
+-- database for the map; nil for none: the Compendium's, which shows only what Harvest saw); a
+-- place holding a smaller one of the same creature says nothing that one does not, and is left
+-- out. What is left, { spots, areas, patches, moved, atOnce }:
+--   spots    places no wider than T.SPOT ({ x, y, r } yards): where it stands; the spots of one ID
+--            that overlap are one spot (the tightest of them), as many as the distinct spots it
+--            stands on
+--   areas    the wider places: where it may stand
+--   patches  the lives whose bounds share no point moved while watched (proven): where each was at
+--            each moment Harvest read it (the bounds one record set, from one place of the
+--            player's), all of them where it roams, a patch inside another left out; nil when
+--            none did. moved is whether one did, and atOnce then how many of it were seen at once
+--            at most: lives of it seen over times that overlap, which only lives on one layer can
+--            (each layer's copy has its own GUID)
+local function before(a, b)
+	if a.r ~= b.r then return a.r < b.r end
+	if a.x ~= b.x then return a.x < b.x end
+	return a.y < b.y
+end
+local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+-- the most lives of a list seen over times that overlap: a sweep of their first and last
+local function atOnce(lives)
+	local ends = {}
+	for _, l in ipairs(lives) do
+		if l.first then
+			ends[#ends + 1] = { t = l.first, d = 1 }
+			ends[#ends + 1] = { t = l.last, d = -1 }
+		end
+	end
+	table.sort(ends, function(a, b)
+		if a.t ~= b.t then return a.t < b.t end
+		return a.d > b.d -- one life's start before another's end at the same second: both seen then
+	end)
+	local n, most = 0, 1
+	for _, e in ipairs(ends) do
+		n = n + e.d
+		if n > most then most = n end
+	end
+	return most
+end
+function T.Places(f, map, m, id, spawnsOf)
+	local G = HarvestChecklist.Grid
+	-- a bound in yards; a place in whole thousandths (as Harvest wrote every one before schema
+	-- 14) was rounded up to half of one each way, which widens it by that much
+	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
+	local function yards(b)
+		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
+		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e }
+	end
+	local places, patches = {}, {}
+	local function placed(bounds)
+		local s = solved(bounds, m, yards)
+		local cons, tight, p = s.cons, s.tight, s.p
+		if not tight or tight.hi == math.huge then return end -- no bound on how far: no place
+		if not p then
+			-- moved: where it was at each record, its bounds then (one moment's, all round the one
+			-- place the player stood: the circle of the nearest, none when they share no point)
+			if not s.patches then
+				local by, order = {}, {}
+				for _, c in ipairs(cons) do
+					local k = c.x .. " " .. c.y
+					local a = by[k]
+					if not a then
+						a = { x = c.x, y = c.y, lo = 0, r = math.huge }
+						by[k], order[#order + 1] = a, a
+					end
+					a.lo, a.r = math.max(a.lo, c.lo), math.min(a.r, c.hi)
+				end
+				s.patches = {}
+				for _, a in ipairs(order) do
+					if a.r < math.huge and a.lo <= a.r then s.patches[#s.patches + 1] = { x = a.x, y = a.y, r = a.r } end
+				end
+			end
+			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
+			return true
+		end
+		if p.r > 0 and spawnsOf then
+			local one
+			for _, sp in ipairs(spawnsOf(id) or {}) do
+				if G.Inside(cons, sp.x, sp.y) then
+					if one then one = nil break end
+					one = sp
+				end
+			end
+			if one then p = { x = one.x, y = one.y, r = 0 } end
+		end
+		places[#places + 1] = p
+	end
+	local moved = false
+	local mine = {}
+	for _, l in ipairs(f.livesOf[id] or {}) do
+		if l.map == map then
+			mine[#mine + 1] = l
+			moved = placed(l.bounds) or moved
+		end
+	end
+	local maps = f.sights[id]
+	for _, b in ipairs(maps and maps[map] or {}) do
+		local one = singles[b] or { b }
+		singles[b] = one
+		placed(one)
+	end
+	-- smallest first, each kept unless one kept already lies inside it (the same circle again
+	-- among them)
+	table.sort(places, before)
+	local kept = {}
+	for _, a in ipairs(places) do
+		local wider = false
+		for _, b in ipairs(kept) do
+			if b.r > a.r then break end
+			if apart(a, b) + b.r <= a.r then wider = true break end
+		end
+		if not wider then kept[#kept + 1] = a end
+	end
+	-- the spots that overlap one another: one spot, the tightest of them (kept is smallest first)
+	local spots, areas, joined = {}, {}, {}
+	for i, a in ipairs(kept) do
+		if a.r <= T.SPOT and not joined[i] then
+			joined[i] = true
+			local group, n = { a }, 1
+			while n <= #group do
+				local g = group[n]
+				for j, b in ipairs(kept) do
+					if not joined[j] and b.r <= T.SPOT and apart(g, b) <= g.r + b.r then
+						joined[j] = true
+						group[#group + 1] = b
+					end
+				end
+				n = n + 1
+			end
+			spots[#spots + 1] = a
+		end
+	end
+	for _, a in ipairs(kept) do
+		if a.r > T.SPOT then areas[#areas + 1] = a end
+	end
+	local whole
+	if #patches > 0 then
+		-- a patch inside another adds nothing to where it roams: widest first, each kept unless
+		-- a kept one holds it
+		table.sort(patches, function(a, b)
+			if a.r ~= b.r then return a.r > b.r end
+			if a.x ~= b.x then return a.x < b.x end
+			return a.y < b.y
+		end)
+		whole = {}
+		for _, a in ipairs(patches) do
+			local inside = false
+			for _, b in ipairs(whole) do
+				if apart(a, b) + a.r <= b.r then inside = true break end
+			end
+			if not inside then whole[#whole + 1] = a end
+		end
+	end
+	return { spots = spots, areas = areas, patches = whole, moved = moved, atOnce = moved and atOnce(mine) or nil }
+end
+
 -- Every question of map's cells but the ground's own: { [cell] = { question, ... } }, each
 -- list in T.Before's order, about the things Harvest saw there. m: the map's size in yards,
 -- { w, h }; known: the database's facts by ID, { npc = fn(id), object = fn(id), quest =
@@ -872,128 +1031,24 @@ function T.Context(f, map, m, known, who)
 		return qs
 	end
 
-	-- Creatures, one ID at a time (its questions are the creature's, listed once in each cell it is
-	-- in): each life's place, where all its bounds hold (G.Region), and each sighting no life names
-	-- its own. Inside a place, the one database spawn there is where it stands (Sources.lua); a
-	-- place holding a smaller one of the same creature says nothing that one does not, and is left
-	-- out. What is left is of three kinds, its things:
-	--   spot   a place no wider than T.SPOT: where it stands, a pin; the spots of one ID that
-	--          overlap are one spot (the tightest of them), as many as the distinct spots it stands on
+	-- Creatures, one ID at a time: its questions are the creature's, listed once in every cell one
+	-- of its things overlaps; its things are where it stands (T.Places, with the database's one
+	-- spawn inside a place):
+	--   spot   a place no wider than T.SPOT: where it stands, a pin
 	--   area   a wider place: where it may stand, drawn only while its row has the cursor
-	--   roams  the lives whose bounds share no point moved while watched (proven): where each was at
-	--          each moment Harvest read it (the bounds one record set, from one place of the
-	--          player's), all of them one patch of where it roams; never a spot. Its "moves" fact
-	--          says how many of it were seen at once at most: lives of it seen over times that
-	--          overlap, which only lives on one layer can (each layer's copy has its own GUID)
-	-- Its questions are listed in every cell one of its things overlaps.
+	--   roams  where it roams (it moved while watched): one patch of every place it was; never a
+	--          spot. Its "moves" fact says how many of it were seen at once at most
 	local G = HarvestChecklist.Grid
 	local spawnsOf = known and known.spawns or none
-	-- a bound in yards; a place in whole thousandths (as Harvest wrote every one before schema
-	-- 14) was rounded up to half of one each way, which widens it by that much
-	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	local function yards(b)
-		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
-		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e }
-	end
-	local places, patches -- the creature's: { { x, y, r }, ... } where it stood still; where it roamed
-	local function placed(id, bounds)
-		local s = solved(bounds, m, yards)
-		local cons, tight, p = s.cons, s.tight, s.p
-		if not tight or tight.hi == math.huge then return end -- no bound on how far: no place
-		if not p then
-			-- moved: where it was at each record, its bounds then (one moment's, all round the one
-			-- place the player stood: the circle of the nearest, none when they share no point)
-			if not s.patches then
-				local by, order = {}, {}
-				for _, c in ipairs(cons) do
-					local k = c.x .. " " .. c.y
-					local a = by[k]
-					if not a then
-						a = { x = c.x, y = c.y, lo = 0, r = math.huge }
-						by[k], order[#order + 1] = a, a
-					end
-					a.lo, a.r = math.max(a.lo, c.lo), math.min(a.r, c.hi)
-				end
-				s.patches = {}
-				for _, a in ipairs(order) do
-					if a.r < math.huge and a.lo <= a.r then s.patches[#s.patches + 1] = { x = a.x, y = a.y, r = a.r } end
-				end
-			end
-			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
-			return true
-		end
-		if p.r > 0 then
-			local one
-			for _, sp in ipairs(spawnsOf(id) or {}) do
-				if G.Inside(cons, sp.x, sp.y) then
-					if one then one = nil break end
-					one = sp
-				end
-			end
-			if one then p = { x = one.x, y = one.y, r = 0 } end
-		end
-		places[#places + 1] = p
-	end
-	-- smallest first, each kept unless one kept already lies inside it (the same circle again
-	-- among them)
-	local function before(a, b)
-		if a.r ~= b.r then return a.r < b.r end
-		if a.x ~= b.x then return a.x < b.x end
-		return a.y < b.y
-	end
-	local function apart(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
-	-- the most lives of a list seen over times that overlap: a sweep of their first and last
-	local function atOnce(lives)
-		local ends = {}
-		for _, l in ipairs(lives) do
-			if l.first then
-				ends[#ends + 1] = { t = l.first, d = 1 }
-				ends[#ends + 1] = { t = l.last, d = -1 }
-			end
-		end
-		table.sort(ends, function(a, b)
-			if a.t ~= b.t then return a.t < b.t end
-			return a.d > b.d -- one life's start before another's end at the same second: both seen then
-		end)
-		local n, most = 0, 1
-		for _, e in ipairs(ends) do
-			n = n + e.d
-			if n > most then most = n end
-		end
-		return most
-	end
 	local function home(x, y) return G.Cell(m, math.max(0, math.min(x, m.w)), math.max(0, math.min(y, m.h))) end
 
 	-- creature id's questions on the map, by cell, and its things ({ key, kind, npc, x, y, r (spot,
 	-- area), patches (roams: { { x, y, r }, ... }), cell (the one its middle, or its first patch's,
 	-- lies in), questions (its, T.Before's order), open (how many of them are) })
 	function ctx.creature(id)
-		out, places, patches = {}, {}, {}
-		local moved = false
-		local mine = {}
-		for _, l in ipairs(f.livesOf[id] or {}) do
-			if l.map == map then
-				mine[#mine + 1] = l
-				moved = placed(id, l.bounds) or moved
-			end
-		end
-		local maps = f.sights[id]
-		for _, b in ipairs(maps and maps[map] or {}) do
-			local one = singles[b] or { b }
-			singles[b] = one
-			placed(id, one)
-		end
-		table.sort(places, before)
-		local kept = {}
-		for _, a in ipairs(places) do
-			local wider = false
-			for _, b in ipairs(kept) do
-				if b.r > a.r then break end
-				if apart(a, b) + b.r <= a.r then wider = true break end
-			end
-			if not wider then kept[#kept + 1] = a end
-		end
-		local qs = npc(id, moved and atOnce(mine) or nil)
+		out = {}
+		local placed = T.Places(f, map, m, id, spawnsOf)
+		local qs = npc(id, placed.atOnce)
 		local things = {}
 		if #qs == 0 then return out, things end
 		table.sort(qs, T.Before)
@@ -1016,55 +1071,19 @@ function T.Context(f, map, m, known, who)
 			things[#things + 1] = t
 			return t
 		end
-		-- the spots that overlap one another: one spot, the tightest of them (kept is smallest first)
-		local spots, joined = {}, {}
-		for i, a in ipairs(kept) do
-			if a.r <= T.SPOT and not joined[i] then
-				joined[i] = true
-				local group, n = { a }, 1
-				while n <= #group do
-					local g = group[n]
-					for j, b in ipairs(kept) do
-						if not joined[j] and b.r <= T.SPOT and apart(g, b) <= g.r + b.r then
-							joined[j] = true
-							group[#group + 1] = b
-						end
-					end
-					n = n + 1
-				end
-				spots[#spots + 1] = a
-			end
-		end
-		for _, a in ipairs(spots) do
+		for _, a in ipairs(placed.spots) do
 			thing("spot", ("spot:%.1f,%.1f"):format(a.x, a.y), a.x, a.y, a.r)
 			over(a.x, a.y, a.r)
 		end
-		for _, a in ipairs(kept) do
-			if a.r > T.SPOT then
-				thing("area", ("area:%.1f,%.1f,%.1f"):format(a.x, a.y, a.r), a.x, a.y, a.r)
-				over(a.x, a.y, a.r)
-			end
+		for _, a in ipairs(placed.areas) do
+			thing("area", ("area:%.1f,%.1f,%.1f"):format(a.x, a.y, a.r), a.x, a.y, a.r)
+			over(a.x, a.y, a.r)
 		end
-		if #patches > 0 then
-			-- a patch inside another adds nothing to where it roams: widest first, each kept unless
-			-- a kept one holds it
-			table.sort(patches, function(a, b)
-				if a.r ~= b.r then return a.r > b.r end
-				if a.x ~= b.x then return a.x < b.x end
-				return a.y < b.y
-			end)
-			local whole = {}
-			for _, a in ipairs(patches) do
-				local inside = false
-				for _, b in ipairs(whole) do
-					if apart(a, b) + a.r <= b.r then inside = true break end
-				end
-				if not inside then whole[#whole + 1] = a end
-			end
-			local p = whole[1]
+		if placed.patches then
+			local p = placed.patches[1]
 			local t = thing("roams", "roams", p.x, p.y, nil)
-			t.patches = whole
-			for _, q in ipairs(whole) do over(q.x, q.y, q.r) end
+			t.patches = placed.patches
+			for _, q in ipairs(placed.patches) do over(q.x, q.y, q.r) end
 		end
 		for cell in pairs(cells) do
 			for _, q in ipairs(qs) do add(cell, q) end

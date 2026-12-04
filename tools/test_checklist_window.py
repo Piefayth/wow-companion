@@ -58,7 +58,8 @@ import test_checklist as tc  # noqa: E402 (the journal and database generators)
 ROOT = os.path.join(HERE, "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
 ADDON = os.path.join(ROOT, "addon", "Harvest_Checklist")
-FILES = ["Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRules.lua", "Questions.lua", "Window.lua"]
+FILES = ["Grid.lua", "Records.lua", "Sources.lua", "Checklist.lua", "QuestionRules.lua", "Questions.lua", "Book.lua", "MapArt.lua",
+         "Window.lua", "BookTab.lua"]
 BANNED = re.compile(r"\b(complete|completed|done|finished)\b", re.I)
 WORDY = re.compile(r"not on this map|\bagain\b|\.\.\.|\u2026|questions in this zone|\d+ open, \d+ answered", re.I)
 SHORT = 40  # a row's short line, at most
@@ -199,8 +200,22 @@ WC = {
 	Perf = { Wrap = function(_, fn) return fn end },
 	Window = { Menu = function() end },
 	Companion = { LOG_KEEP = 300, window = function() return WINDOW end,
-		AddTab = function(name, build) TAB = { name = name, build = build } end },
+		AddTab = function(name, build) TABS[#TABS + 1] = { name = name, build = build } TAB = TAB or TABS[1] end },
+	ScrollBar = { ROOM = 20, Build = function(parent) return CreateFrame("Frame", nil, parent) end },
 }
+TABS = {}
+-- the Agent's row of views (WindowKeys.lua): its body under it, the chosen one lit
+function WC.Window.Views(p, names, pick)
+	local views = { body = CreateFrame("Frame", nil, p), names = names, pick = pick }
+	function views:Paint(i) self.lit = i end
+	return views
+end
+WC.Window.AimPage = function() end
+ITEM_QUALITY_COLORS = {}
+C_Item = { GetItemNameByID = function(id) return id % 2 == 0 and ("Ware " .. id) or nil end, RequestLoadItemDataByID = function() end,
+	GetItemQualityByID = function() return 1 end, GetItemIconByID = function() return 1 end }
+C_Spell = { GetSpellName = function(id) return "Lesson " .. id end, GetSpellTexture = function() return 1 end }
+C_CurrencyInfo = { GetCoinTextureString = function(c) return c .. "c" end }
 Harvest = { On = function(fn) HARVEST_ON = fn end }
 CURSOR = nil
 -- Blizzard's cursor: the button it is on, left and entered as it moves (SelectButton)
@@ -218,6 +233,11 @@ local C = HarvestChecklist
 local page = CreateFrame("Frame")
 SHOWN[#SHOWN + 1] = TAB.name
 TAB.build(page)
+-- the Compendium, built hidden with the window as the game builds every tab
+BOOKPAGE = CreateFrame("Frame")
+BOOKPAGE.shown = false
+SHOWN[#SHOWN + 1] = TABS[2].name
+TABS[2].build(BOOKPAGE)
 BUILT = true
 local function frames(n)
 	for _ = 1, n do
@@ -657,6 +677,113 @@ frames(2)
 return kinds, subs, prompts
 """
 
+# The Compendium after Explore (its marks and Explore's share the stand-in's one list of frames):
+# every view, near you and everywhere, with the controller and the mouse, every row chosen.
+BOOK = r"""
+local C = HarvestChecklist
+local page = BOOKPAGE
+local function frames(n)
+	for _ = 1, n do
+		for _, f in ipairs(FRAMES) do
+			local u = f.scripts.OnUpdate
+			if u then u(f, 0.6) end
+		end
+		local due = TIMERS
+		TIMERS = {}
+		for _, fn in ipairs(due) do fn() end
+	end
+end
+local problems, views = {}, {}
+local function problem(...) problems[#problems + 1] = string.format(...) end
+-- every creature and object a record of the journal names: all the Compendium may show
+local saw = {}
+for _, text in ipairs(HarvestDB.chunks) do
+	C.Records.Read(text, function(rec)
+		local id = rec.npc or rec.id
+		if id then saw[(rec.src == "object" and "object:" or "npc:") .. id] = true end
+	end)
+end
+local function inBook(f)
+	local up = f
+	while up do
+		if up == page then return true end
+		up = rawget(up, "parent")
+	end
+end
+local function rows()
+	local out = {}
+	for _, f in ipairs(FRAMES) do
+		local e = rawget(f, "entry")
+		if f.shown and type(e) == "table" and e.e and inBook(f) then out[#out + 1] = f end
+	end
+	return out
+end
+-- the pins drawn on the details' map: shown textures with an icon placed on its canvas
+local function pins()
+	local n = 0
+	for _, f in ipairs(FRAMES) do
+		if f.shown and rawget(f, "atlas") and rawget(f, "cx") and rawget(f, "anchor") ~= f.parent and inBook(f) then n = n + 1 end
+	end
+	return n
+end
+local m = C.Map(MAP)
+local function check(where)
+	local rs = rows()
+	local last
+	for i, f in ipairs(rs) do
+		local r = f.entry
+		if not saw[r.key] then problem("%s: row %s for a thing no record names", where, r.key) end
+		if HERE then
+			if not r.e.maps[MAP] then problem("%s: near you lists %s, never seen on the player's map", where, r.key) end
+			if last and last.dist == nil and r.dist ~= nil then problem("%s: %s placed after one not placed", where, r.key) end
+			if last and last.dist and r.dist and r.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it", where, r.key) end
+		end
+		last = r
+		-- chosen: its details, and its map's pins where it stands
+		if MOUSE then f.scripts.OnClick(f, "LeftButton") else SELECT(f) end
+		local onMap = HERE and MAP or nil
+		if not HERE then
+			local at
+			for mp, t in pairs(r.e.maps) do if not at or t > r.e.maps[at] then at = mp end end
+			onMap = at
+		end
+		local want = 0
+		if onMap == MAP then
+			if r.e.npc then
+				local placed = C.QuestionRules.Places(C.Facts(), MAP, m, r.e.npc, nil)
+				want = #placed.spots + (placed.patches and 1 or 0)
+			else
+				want = #(r.e.points[MAP] or {})
+			end
+		end
+		if pins() ~= want then problem("%s: %s chosen, %d pins on its map, it stands at %d", where, r.key, pins(), want) end
+	end
+	return #rs
+end
+page.shown = true
+page.scripts.OnShow(page)
+frames(3)
+for _, mouse in ipairs({ false, true }) do
+	MOUSE = mouse
+	for _, here in ipairs({ true, false }) do
+		for i = 1, #C.Book.KINDS do
+			HERE = here
+			frames(1)
+			local n = check(("%s, %s, view %d"):format(mouse and "mouse" or "controller", here and "near you" or "everywhere", i))
+			if n > 0 then views[C.Book.KINDS[i].key] = true end
+			page.pad.step(1)
+			frames(1)
+		end
+		local items = page.pad.menu()
+		SHOWN[#SHOWN + 1] = items[1][1]
+		items[1][2]()
+		frames(1)
+	end
+end
+page.shown = false
+return problems, views
+"""
+
 
 def journal(lua, M, rnd):
     """A random journal (test_checklist's sessions) as HarvestDB's chunks, and the database."""
@@ -687,7 +814,7 @@ def planted(lua, M):
     log and creature 3 takes it ("handin"; creature 3 never read: "offers"); creature 2's list
     showed quest 5, which the database lacks ("quest"); creature 4 sells ("sells"); creature 6
     could be attacked ("drops"; 3, friendly, could not: none of it); creature 50 was seen and is in
-    no database (new). Each was seen on the map (the database puts nothing there): 1 and 2 spoken
+    no database (new); creature 2 is a banker too (the Compendium's services). Each was seen on the map (the database puts nothing there): 1 and 2 spoken
     to, the others sighted. The database's spawns (0-100 of the map): 3 has one within the plates'
     reach of where its plate showed (it stands there) and one far off; 4 has two within it (it
     stands nowhere said)."""
@@ -699,6 +826,7 @@ def planted(lua, M):
     recs = [
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 1, "map": MAP, "x": 300, "y": 300},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
+        {"kind": "dialog", "what": "banker", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         sighted(3, 300, 700), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2, attack=True),
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},
@@ -783,6 +911,8 @@ def world(seed, plant=False):
         lua.execute(text)
     kinds, subs, prompts = lua.execute(DRAW)
     problems = list(g.PINPROBLEMS.values())
+    book_problems, book_views = lua.execute(BOOK)
+    problems.extend("compendium: " + p for p in book_problems.values())
     if plant:
         # what drops is asked of a creature the player could attack, and where a sighted one stands
         things = {}
@@ -826,7 +956,7 @@ def world(seed, plant=False):
         if not any(k == "elsewhere" for k in lua.eval("HarvestChecklist.Off(MAP)").values()):
             problems.append("no cell is the neighbour's")
     return (list(g.SHOWN.values()), {k for k in kinds.keys()}, list(subs.values()), set(prompts.keys()),
-            int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED))
+            int(g.PINS), problems, bool(g.PANNED), int(g.NEWS), int(g.FOCUSED), set(book_views.keys()))
 
 
 def main():
@@ -840,10 +970,11 @@ def main():
         m = BANNED.search(line)
         if m:
             problems.append("the AddOns list shows %r: %s" % (m.group(0), line))
-    drawn, panned, news, focused = 0, 0, 0, 0
+    drawn, panned, news, focused, listed = 0, 0, 0, 0, set()
     for i in range(worlds):
         # the first world is planted with every required kind; the rest are random
-        shown, k, subs, prompts, pins, pin_problems, moved, n, fo = world(rnd.randrange(1 << 30), plant=i == 0)
+        shown, k, subs, prompts, pins, pin_problems, moved, n, fo, bv = world(rnd.randrange(1 << 30), plant=i == 0)
+        listed |= bv
         news += n
         focused += fo
         kinds |= k
@@ -868,6 +999,9 @@ def main():
         problems.append("the view never panned in %d worlds" % worlds)
     if not focused:
         problems.append("no lit row showed its creature's areas in %d worlds" % worlds)
+    for want in ("vendor", "trainer", "giver", "service", "creature", "object"):
+        if want not in listed:
+            problems.append("the Compendium's %s list never held a row in %d worlds" % (want, worlds))
     for want in ("offers", "now", "handin", "quest", "ground", "sells", "drops", "moves"):
         if want not in kinds:
             problems.append("no %s question was drawn in %d worlds" % (want, worlds))
