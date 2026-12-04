@@ -10,11 +10,11 @@ and their DLLs, and the empty folders player/ and models/.
 - `Harvest` (30 files): Keeps a journal of what your play shows about the game: kills, loot, the creatures you see, the ground you walk and its height, what vendors sell, trainers teach, quest givers offer and hand-ins ask and reward, the other windows NPCs and objects open, the recipes each character knows, their cooldowns and what crafting makes, each character's quests and their progress, level, experience, professions' ranks and standings, the layer, instance and group changes, the boss encounters, and what the map marks beyond sight (rares, treasures, quest givers, flight masters and their routes, points of interest, graveyards, dungeon entrances), as IDs and numbers only. Options > AddOns > Harvest.
 - `Harvest_Checklist` (16 files): What Harvest saw, browsed in the Companion window's Compendium tab: what is near, what there is to do, every zone, a search, each thing's page, and the map with the ground never walked under its fog.
 - `WowCompanion` (87 files): The shared engine of the WoW Companion addons: modules, settings, the Blizzard look, the controller's focus helpers, capabilities, the board.
-- `WowCompanion_Agent` (72 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
+- `WowCompanion_Agent` (73 files): The agents' half: the Companion window, conversations, the export, agent code and modules.
 - `WowCompanion_Bags` (7 files): A verdict for every item (Simple Controller: Bags' sections, when it is loaded); auctioning the bags, bag swap and making room.
 - `WowCompanion_Errands` (7 files): Your to-do list, added by the agents, ticked off by the game.
 - `WowCompanion_Link` (9 files): The bridge to the companion on your PC: its messages, dictation into the chat box, the data strip, the minimap status.
-- `WowCompanion_Loot` (5 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Loot tab and the agents.
+- `WowCompanion_Loot` (4 files): What your kills, skinning, gathering and fishing give, per creature, node and zone, from Harvest's records, for the Compendium, the tooltips and the agents.
 - `WowCompanion_Mailbox` (1 file): Messages from the companion, and conversation lines the game has not saved yet. Read at every load.
 - `WowCompanion_Market` (11 files): Every auction house listing at each full scan, so what sells can be worked out between scans; trading there, with a record of every buy, post and sale; and the Prices tab.
 - `WowCompanion_Pins` (3 files): Pins on the minimap and the world map.

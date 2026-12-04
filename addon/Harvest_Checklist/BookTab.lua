@@ -1075,6 +1075,71 @@ local function onMap(ent, map, filter)
 	return noting(M.grouped(items, o, groups), not pending), pending
 end
 
+-- The Haul (the window design, 2.5): what play gave, this session or all time (Loot's tallies,
+-- WC.LootData.Haul), a run a way it came (kills, gathering, fishing, containers), an item a row,
+-- what each line was worth first; the trail's right the whole's worth, a row's facts its share and
+-- the hour's rate. A zone's page ends with what kills and fishing gave there (D.HaulHere).
+local HAUL_CHIPS = { { key = "all", name = "This session" }, { key = "ever", name = "All time" } }
+local RUN_NAME = { kill = "From kills", gather = "Gathered", fish = "Fished", open = "Opened" }
+local RUN_COUNT = { kill = { "corpse", "corpses" }, gather = { "node", "nodes" }, fish = { "catch", "catches" }, open = { "container", "containers" } }
+local function haulRows(t, scope, hours)
+	local D = WC.LootData
+	local rows, worth = {}, (t.c or 0)
+	local ids = {}
+	for id, r in pairs(t.i) do ids[#ids + 1] = { id = id, q = r.q, worth = r.q * D.Price(id) } end
+	table.sort(ids, function(a, b)
+		if a.worth ~= b.worth then return a.worth > b.worth end
+		return a.id < b.id
+	end)
+	for _, x in ipairs(ids) do
+		worth = worth + x.worth
+		rows[#rows + 1] = M.itemRow(x.id, join({ ("x%d"):format(x.q), x.worth > 0 and money(x.worth) or nil }, "  "), { whyLines = {
+			("%d %s"):format(x.q, scope == "session" and "this session" or "in all"),
+			D.Price(x.id) > 0 and ("Each %s now"):format(money(D.Price(x.id))) or "No price known",
+			hours and x.worth > 0 and ("%s an hour"):format(money(x.worth / hours)) or nil } })
+	end
+	if (t.c or 0) > 0 then table.insert(rows, 1, { key = "coin", name = "Coin", icon = COIN_ICON, right = money(t.c) }) end
+	return rows, worth
+end
+local function haulList(ent)
+	local D = WC.LootData
+	if not (D and D.Haul) then return { { note = "Loot's tallies are not loaded.", key = "note" } }, false, "" end
+	local scope = (ent.filter or "all") == "all" and "session" or "all"
+	local h = D.Haul(scope)
+	local hours = scope == "session" and h.at and math.max(1 / 60, (time() - h.at) / 3600) or nil
+	local out, total = {}, 0
+	for _, r in ipairs(h.runs) do
+		local rows, worth = haulRows(r, scope, hours)
+		if #rows > 0 then
+			total = total + worth
+			local n = RUN_COUNT[r.key]
+			out[#out + 1] = { heading = RUN_NAME[r.key], right = plural(r.n, n[1], n[2]), key = "head:" .. r.key }
+			for _, row in ipairs(rows) do
+				row.key = r.key .. ":" .. row.key
+				out[#out + 1] = row
+			end
+		end
+	end
+	if #out == 0 then out[1] = { note = scope == "session" and "Nothing yet this session." or "Nothing on record yet.", key = "note" } end
+	return out, false, money(total)
+end
+M.haulList = haulList
+-- what kills and fishing gave on map: { heading, rows } or nil with nothing
+local function haulHere(map)
+	local D = WC.LootData
+	local t = D and D.HaulHere and D.HaulHere(map)
+	if not t or not next(t.i) then return nil end
+	local rows, worth = haulRows(t, "all", nil)
+	return { heading = "Your haul here", right = money(worth), key = "head:haul" }, rows
+end
+local function haulHereList(ent)
+	local head, rows = haulHere(ent.place.arg)
+	if not head then return { { note = "Nothing here any more.", key = "note" } }, false end
+	local out = { head }
+	for _, r in ipairs(rows) do out[#out + 1] = r end
+	return out, false
+end
+
 -- the chips of Nearby and a zone (B.KINDS), To do's (B.TODO)
 local KIND_CHIPS = { { key = "all", name = "All" } }
 for _, k in ipairs(B.KINDS) do KIND_CHIPS[#KIND_CHIPS + 1] = { key = k.key, name = k.name } end
@@ -1309,6 +1374,7 @@ local function itemRow(id, right, extra)
 	for k, v in pairs(extra or {}) do it[k] = v end
 	return it
 end
+M.itemRow = itemRow
 -- A creature's loot (Loot's tallies, when loaded; the window design 2.4): each way it gives, a
 -- section whose heading carries the count its rates are over (a rate without its count misleads at
 -- small counts), a row an item and its rate; the preview's facts for a row the rate's 95% interval
@@ -1332,6 +1398,7 @@ local function interval(n, of)
 	return math.max(0, mid - half), math.min(1, mid + half)
 end
 M.interval = interval
+local NODE_VERB = { herb = "Herbs gathered", mine = "Mined", chest = "Opened", object = "Opened" }
 local function mobRows(s)
 	local rows = {}
 	local of = s.times or 0
@@ -1437,6 +1504,10 @@ function M.sections(e)
 	section("Quests", nil, rows)
 	if e.npc then
 		for _, ms in ipairs(M.mobSections(e.npc)) do section(ms.label, ms.right, ms.rows) end
+	elseif e.object and WC.LootData and WC.LootData.Node and WC.LootData.Node(e.object) then
+		local o = WC.LootData.Node(e.object)
+		local drops = WC.LootData.Drops(o.i, o.n)
+		section(NODE_VERB[o.kind] or "Gave", ("of %d"):format(o.n), mobRows({ times = o.n, coin = (o.c or 0) / o.n, drops = drops }))
 	elseif next(e.gave) then
 		rows = {}
 		local gave = {}
@@ -1608,7 +1679,15 @@ local function homeItems()
 	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), atlas = "crosshair_buy_32",
 		right = nearest and ("%d, nearest %s"):format(nHere, yards(nd)) or ("%d things%s"):format(nHere, so) }
 	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), atlas = "questnormal", right = ("%d here%s"):format(todo, so) }
+	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), atlas = "poi-town", right = "" }
+	local D = WC.LootData
+	if D and D.Haul then
+		local _, _, worth = haulList({ filter = "all" })
+		local k = D.Haul("session").k or 0
+		out[#out + 1] = { key = "home:haul", name = "Haul", go = P.list("haul", nil, "Haul"), atlas = "VignetteLoot",
+			right = ("%s, %s this session"):format(worth ~= "" and worth or money(0), plural(k, "kill", "kills")) }
+	end
 	out[#out + 1] = { heading = "Nearest", key = "head:nearest" }
 	-- a tile: the nearest answer here; else the nearest thing here that might answer but no record
 	-- has checked ("?" and its distance; the preview names it and what would check it)
@@ -1637,7 +1716,7 @@ function M.of(ent)
 	end
 	if place.kind == "thing" then return { items = thingList(ent) } end
 	local set = place.set
-	local items, waiting
+	local items, waiting, right
 	local chips
 	if set == "nearby" or set == "zone" then
 		chips = KIND_CHIPS
@@ -1664,10 +1743,29 @@ function M.of(ent)
 		items, waiting = findList(ent)
 	elseif set == "section" then
 		items, waiting = sectionList(ent)
+	elseif set == "haul" then
+		chips = HAUL_CHIPS
+		items, waiting, right = haulList(ent)
+	elseif set == "haulhere" then
+		items, waiting = haulHereList(ent)
+	end
+	if set == "zone" and type(place.arg) == "number" and (ent.filter or "all") == "all" and not waiting then
+		local head, rows = haulHere(place.arg)
+		if head then
+			items[#items + 1] = head
+			for i, r in ipairs(rows) do
+				if i > SHOW and #rows > SHOW + 1 then
+					items[#items + 1] = { key = "all:haul", name = ("All %d"):format(#rows), right = "",
+						go = P.list("haulhere", place.arg, ("%s: your haul"):format(zoneName(place.arg))) }
+					break
+				end
+				items[#items + 1] = r
+			end
+		end
 	end
 	local stops = 0
 	for _, it in ipairs(items or {}) do if not (it.heading or it.note) then stops = stops + 1 end end
-	return { items = items or {}, chips = chips, chip = ent.filter or "all", waiting = waiting and stops == 0, count = stops }
+	return { items = items or {}, chips = chips, chip = ent.filter or "all", waiting = waiting and stops == 0, count = stops, right = right }
 end
 
 -- a place's name, for the trail and the back prompt
@@ -1705,6 +1803,10 @@ rowSaying = function(e)
 	-- (Home's and Zones' counts are of everything: they are taken as the page is drawn, never
 	-- again for each record, which in a crowd would count everything for each)
 	if place.kind == "home" or place.set == "zones" then return rowSaid[key] end
+	if place.set == "haul" or place.set == "haulhere" then
+		local D = WC.LootData
+		return D and D.Haul and tostring(D.Haul("session")) or rowSaid[key]
+	end
 	if place.kind == "thing" or place.set == "section" then
 		local owner = place.key or (place.arg or ""):match("^(.-)|")
 		if owner == key then return tostring(GetTime()) end
@@ -2547,7 +2649,7 @@ local function drawTrail()
 			b.sep:Hide()
 		end
 	end
-	UI.count:SetText(UI.model and UI.model.count and nav:Top().place.kind == "list" and tostring(UI.model.count) or "")
+	UI.count:SetText(UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or "")
 end
 
 -- the chips (a List's filter), the one on gold
@@ -3506,6 +3608,8 @@ C.BookModes[#C.BookModes + 1] = { set = "todo", filter = "all" }
 for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { set = "todo", filter = t.key } end
 C.BookModes[#C.BookModes + 1] = { set = "zones" }
 C.BookModes[#C.BookModes + 1] = { set = "find" }
+C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "all" }
+C.BookModes[#C.BookModes + 1] = { set = "haul", filter = "ever" }
 C.BookModes[#C.BookModes + 1] = { home = true }
 C.BookFind = FX
 C.BookUI = UI
@@ -3514,7 +3618,7 @@ function C.BookMode(i)
 	local m = C.BookModes[i]
 	nav:Reset()
 	if not m.home then
-		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", find = "Find" }
+		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", find = "Find", haul = "Haul" }
 		nav:Push(P.list(m.set, nil, names[m.set]))
 		nav:Top().filter = m.filter
 		nav:Top().order = nil

@@ -10,7 +10,7 @@ of Harvest's records (tools/test_checklist.py's generator) on one zone; half of 
 game's answers (a battleground's secret values) and give a creature's tooltip in any shape. The
 Compendium is walked as a player would (BOOK below: every place on the stack, the cursor down every
 row, every row pressed in and back out, the Map, the search, at the three window sizes, with the
-controller and the mouse), then the Loot tab (LOOT). No text shown may hold those words; the first
+controller and the mouse). No text shown may hold those words; the first
 world is planted (planted()) so every kind of thing is there whatever the seed; no frame is made
 with a parent once the tab is built (WC.ChildFrame); no secret value of the game's reaches a frame;
 the maps' palette is held to floors (contrast()).
@@ -1295,6 +1295,8 @@ def planted(lua, M):
         {"kind": "offer", "src": "npc", "id": 2, "window": "quest", "rows": [{"quest": 3, "state": "ready"}]},
         {"kind": "unit", "via": "plate", "npc": 50, "level": 5, "class": "normal", "reaction": 5, "map": MAP, "x": 500, "y": 500},
         {"kind": "at", "map": MAP, "x": 500, "y": 500},
+        # a vein mined: an object Loot has a tally of (its page: what it gave, a rate an opening)
+        {"kind": "loot", "window": "mine", "src": "object", "id": 31, "map": MAP, "x": 480, "y": 460, "items": {104: 2}},
         {"kind": "dialog", "what": "merchant", "src": "npc", "id": 8, "map": MAP, "x": 520, "y": 520},
         {"kind": "vendor", "npc": 8, "map": MAP, "x": 520, "y": 520, "reaction": 5,
          "rows": [{"item": 200 + i, "price": 5 + i, "stack": 1, "stock": -1, "usable": True} for i in range(30)]},
@@ -1325,113 +1327,31 @@ local function model(id, times)
 			{ id = 101, n = math.floor(times * 0.44), each = 12 }, { id = 102, n = 1, each = 0 } } },
 		{ label = "Skinning", times = times - 1, coin = 0, worth = 62, drops = { { id = 103, n = times - 2, each = 3 } } } } }
 end
+-- what play gave (the Haul): kills, gathering and fishing this session and all time, a zone's
+-- kills and fishing, an object's openings
+time = time or function() return NOW or 0 end
+local function run(key, n, c, items) return { key = key, n = n, c = c, i = items } end
+local haul = {
+	session = { at = (NOW or 0) - 3600, k = 12, runs = { run("kill", 12, 380, { [101] = { n = 9, q = 31 }, [103] = { n = 4, q = 40 } }),
+		run("gather", 3, 0, { [104] = { n = 3, q = 6 } }), run("fish", 0, 0, {}), run("open", 0, 0, {}) } },
+	all = { k = 90, runs = { run("kill", 90, 2400, { [101] = { n = 40, q = 120 }, [102] = { n = 1, q = 1 } }),
+		run("gather", 14, 0, { [104] = { n = 14, q = 30 } }), run("fish", 5, 0, { [105] = { n = 5, q = 5 } }), run("open", 1, 40, {}) } } }
 WC.LootData = { Mob = function(id) return model(id, 87) end,
-	GroupMob = function(id) if id % 2 == 0 then return model(id, 12) end end }
+	GroupMob = function(id) if id % 2 == 0 then return model(id, 12) end end,
+	Price = function(id) return id == 102 and 0 or 7 * id end,
+	Drops = function(items, per)
+		local out = {}
+		for id, r in pairs(items) do out[#out + 1] = { id = id, n = r.n, q = r.q, each = 3 } end
+		table.sort(out, function(a, b) return a.id < b.id end)
+		return out, 0
+	end,
+	Haul = function(scope) return haul[scope] end,
+	HaulHere = function(map) return run("here", 7, 20, { [101] = { n = 4, q = 9 }, [102] = { n = 1, q = 1 }, [103] = { n = 2, q = 2 },
+		[104] = { n = 1, q = 1 }, [105] = { n = 1, q = 1 }, [106] = { n = 1, q = 1 }, [107] = { n = 1, q = 3 } }) end,
+	Node = function(id) return { kind = "mine", n = 6, c = 0, i = { [104] = { n = 5, q = 9 } } } end }
 """
 
 
-# The Loot tab on a stand-in of its data (WowCompanion_Loot's LootData), every view walked: a
-# press on a row never changes which rows its list holds under the same head (the player,
-# 2026-12-04: no group is a row that opens in place); Zones and Materials are levels (cross in,
-# the head naming the set, circle back with the cursor on it); Gather and Fishing one list with
-# labels over their runs, every row a thing.
-LOOT_DATA = r"""
-local function mob(id, name, maps)
-	return { id = id, name = name, worth = id, kills = 3, corpses = 3, last = nil,
-		sections = { { coin = 5, drops = {}, times = 3, worth = 5, label = "Corpses" } }, m = { m = maps, p = {} } }
-end
-local mobs = { mob(1, "Boar", { [MAP] = 2, [NEIGHBOUR] = 1 }), mob(2, "Wolf", { [MAP] = 1 }), mob(3, "Crab", { [NEIGHBOUR] = 4 }) }
-WowCompanionLootDB = { nodes = { [11] = { kind = "herb", n = 2, c = 0 }, [12] = { kind = "herb", n = 1 }, [13] = { kind = "mine", n = 4 } },
-	fish = { [MAP] = { [0] = { n = 3 }, [21] = { n = 1 } }, [NEIGHBOUR] = { [0] = { n = 2 } } } }
-UnitLevel = UnitLevel or function() return 20 end
-time = time or os.time
-WC.LootData = { Mobs = function() return mobs end, Money = function(c) return tostring(math.floor(c)) .. "c" end,
-	Day = function() return "Dec 3" end, ZoneName = function(map) return "Zone " .. map end, Codex = function() return nil end,
-	Sources = function() return { [101] = { { mob = mobs[1], n = 1, of = 3 } } } end, Price = function() return 7 end,
-	Drops = function() return {}, 0 end, Grind = function() return {} end,
-	MaterialIDs = function() return { cloth = { 101, 102 }, leather = { 103 } } end,
-	MATERIALS = { { "cloth", "Cloth" }, { "leather", "Leather" } }, Changed = function() end, NewSession = function() end }
-"""
-LOOT = r"""
-local problems = {}
-local function problem(...) problems[#problems + 1] = string.format(...) end
-local tab
-for _, t in ipairs(TABS) do if t.name == "Loot" then tab = t end end
-if not tab then return { "no Loot tab" } end
--- built as the game builds every tab, with the window
-BUILT = false
-local page = CreateFrame("Frame")
-tab.build(page)
-BUILT = true
-page.pad.spot.w, page.pad.spot.h = 470, 398
-page.shown = true
-BOOKPAGE = page -- the stand-in's AimPage aims at the shown page's first
-local function frames(n)
-	for _ = 1, n do
-		local due = TIMERS
-		TIMERS = {}
-		for _, fn in ipairs(due) do fn() end
-	end
-end
-page.scripts.OnShow(page)
-frames(2)
-local function inPage(f)
-	local up = f
-	while up do
-		if up == page then return true end
-		up = rawget(up, "parent")
-	end
-end
-local function rows()
-	local out = {}
-	for _, f in ipairs(FRAMES) do
-		if f.shown and type(rawget(f, "entry")) == "table" and rawget(f.entry, "key") and inPage(f) then out[#out + 1] = f end
-	end
-	return out
-end
-local function keys()
-	local out = {}
-	for _, f in ipairs(rows()) do out[#out + 1] = f.entry.key end
-	return table.concat(out, ",")
-end
-local function shownText(text)
-	for _, g in ipairs(FRAMES) do
-		if g.shown and g.text == text and inPage(g) then return true end
-	end
-end
-local entered, labels = 0, 0
-for v = 1, 8 do
-	frames(2)
-	local before = keys()
-	for _, f in ipairs(rows()) do
-		local node = f.entry
-		if f.shown and node.name:find("^[-+ ]") then problem("view %d: %s's name %q marks it as a fold", v, node.key, node.name) end
-		if node.label then labels = labels + 1 end
-		SELECT(f)
-		f.scripts.OnClick(f, "LeftButton")
-		frames(2)
-		if node.kids then
-			entered = entered + 1
-			if not shownText(node.name) then problem("view %d: %s entered, the head does not name it", v, node.key) end
-			for _, g in ipairs(rows()) do
-				if g.entry.kids then problem("view %d: %s entered, its list holds the set %s", v, node.key, g.entry.key) end
-			end
-			if not page.pad.circle then problem("view %d: %s entered, no circle back", v, node.key)
-			else
-				page.pad.circle()
-				frames(2)
-				if not (CURSOR and rawget(CURSOR, "entry") and CURSOR.entry.key == node.key) then problem("view %d: back from %s, the cursor not on it", v, node.key) end
-				if page.pad.circle then problem("view %d: back from %s, circle still set", v, node.key) end
-			end
-		end
-		if keys() ~= before then problem("view %d: a press on %s changed the rows under the same head", v, node.key) before = keys() end
-	end
-	page.pad.step(1)
-end
-if entered < 4 then problem("only %d sets entered (Zones' two, Materials' two)", entered) end
-if labels < 4 then problem("only %d labelled runs (Gather's two kinds, Fishing's two zones)", labels) end
-return problems
-"""
 
 
 def world(seed, plant=False):
@@ -1453,14 +1373,6 @@ def world(seed, plant=False):
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     lua.execute(child.group(0))
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
-    # the last doc a ledger drew, for the checks of what a page says in what order
-    lua.execute("""local made = WC.Style.Ledger
-WC.Style.Ledger = function(...)
-	local l = made(...)
-	local draw = l.Draw
-	l.Draw = function(self, doc, ...) LASTDOC = doc return draw(self, doc, ...) end
-	return l
-end""")
     lua.execute(open(os.path.join(CORE, "Aim.lua"), encoding="utf-8").read())
     M = lua.execute(open(os.path.join(ROOT, "addon", "Harvest", "Model.lua"), encoding="utf-8").read())
     if plant:
@@ -1510,9 +1422,6 @@ end""")
                 problems.append("cell %d, west of the neighbour's edge, is %s (%s)" % (cell, kind, away[cell]))
             if kind == "elsewhere" and east > WEST * W + SAMPLE:
                 problems.append("cell %d, east of the neighbour's edge, is the neighbour's" % cell)
-        lua.execute(LOOT_DATA)
-        lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Loot", "LootTab.lua"), encoding="utf-8").read())
-        problems.extend("loot: " + p for p in lua.execute(LOOT).values())
     leaks = sorted(set(lua.eval("LEAKS").values()))
     if leaks:
         problems.append("a secret value of the game's handed to a frame (%s), hiding %s" % (", ".join(leaks), ", ".join(hidden) or "nothing"))
@@ -1530,7 +1439,9 @@ end""")
         # a creature's page carries its loot (the window design, 2.4): the count in the heading, the
         # skinning apart, a group's kills apart, the interval and a kill's worth in the preview, the
         # rare drop's line in To fill in
-        for want in ("of 87 looted", "SKINNED", "IN A GROUP", "between", "A kill is worth", "may not have shown yet"):
+        for want in ("of 87 looted", "SKINNED", "IN A GROUP", "between", "A kill is worth", "may not have shown yet",
+                     # the Haul (the window design, 2.5): Home's row, its runs, a zone's haul, an object's openings
+                     "Haul", "FROM KILLS", "GATHERED", "This session", "All time", "an hour", "YOUR HAUL HERE", "MINED"):
             if not any(isinstance(t, str) and want in t for t in uniq):
                 problems.append("no creature page said %r" % want)
     return uniq, problems, set(book_views.keys()), int(count)

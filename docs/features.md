@@ -56,7 +56,7 @@ NOT SHIPPED: this PC only. DEV ONLY: for the developers.
 
 ## Loot and farming
 
-- **Loot tab and tooltips** (SHIPS, `WowCompanion_Loot`). What your kills, skinning, gathering and fishing gave, per creature, node and zone, beside Polestar's database.
+- **Loot tallies and tooltips** (SHIPS, `WowCompanion_Loot`). What your kills, skinning, gathering and fishing gave, read on the Compendium's pages (a creature's drops, an object's, a zone's, the Haul of a session or all time).
 - **Farm ranking** (SHIPS, Python, network). `tools/farm.py` ranks farms from your kills plus the cmangos Classic database, downloaded once.
 - **Game data tables** (SHIPS, Python, network). `tools/gamedata.py` fetches the client's DB2s from wago.tools once per build.
 

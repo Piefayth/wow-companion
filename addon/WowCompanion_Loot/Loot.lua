@@ -1,6 +1,7 @@
 -- The loot record: what kills, skinning, gathering and fishing give, from the
--- player's own play, kept account wide in WowCompanionLootDB for the Loot tab, the
--- tooltips and the agents (WowCompanion_LootText). It reads no event of the game:
+-- player's own play, kept account wide in WowCompanionLootDB for the Compendium's
+-- pages (a creature's drops, an object's, the Haul), the tooltips and the agents
+-- (WowCompanion_LootText). It reads no event of the game:
 -- Harvest watches the game and hands each of its records here (Harvest.On), a kill,
 -- a corpse's result, a loot window's source, a container opened, at the moment it
 -- journals them. A window the game hid part of is not counted, nor a container opened while a
@@ -38,8 +39,9 @@
 --                                            with p spots
 --   spots: { [uiMapID] = { [x * 100 + y] = times } }, where the player stood,
 --          on a 1% grid of the map
---   session = tally + { at start time, k kills }: since the last login, or
---          since the Loot tab's New session
+--   session = tally + { at start time, k kills, g = { [run] = tally } }: since the
+--          last login; its runs by what gave it: kill (a creature's corpse,
+--          skinned, pickpocketed), gather (a world object), fish, open (a container)
 --   items: [itemID] = { n windows it was in, q total, h = { [stack] = times } }
 --   log: every kill, "time npcID uiMapID"
 --   grouped: [Harvest's number of a kill] = time: a kill in a group, for its corpse's line
@@ -75,7 +77,8 @@ local function db()
 	d.found = d.found or {}
 	d.party = d.party or {}
 	d.grouped = d.grouped or {}
-	d.session = d.session or { at = time(), k = 0, n = 0, c = 0, i = {} }
+	d.session = d.session or { at = time(), k = 0, n = 0, c = 0, i = {}, g = {} }
+	d.session.g = d.session.g or {}
 	if not d.unsummoned then unsummon(d) end
 	return d
 end
@@ -187,7 +190,7 @@ local on = {}
 -- a login begins a session; the corpses Harvest can no longer speak of are let go
 function on.session(rec)
 	local d = db()
-	if rec.start == "login" then d.session = { at = time(), k = 0, n = 0, c = 0, i = {} } end
+	if rec.start == "login" then d.session = { at = time(), k = 0, n = 0, c = 0, i = {}, g = {} } end
 	for k, found in pairs(d.found) do
 		if time() - found.t >= Harvest.Model.KEEP then d.found[k] = nil end
 	end
@@ -233,7 +236,9 @@ function on.loot(rec)
 	if rec.hid then return end
 	local d, map = db(), rec.map or 0
 	local e = { items = rec.items, copper = rec.copper }
+	local run
 	if rec.window == "fish" then
+		run = "fish"
 		d.fish[map] = d.fish[map] or {}
 		local source = sub(d.fish[map], rec.src == "object" and rec.id or 0)
 		tally(source, e)
@@ -241,6 +246,7 @@ function on.loot(rec)
 	elseif rec.src == "npc" then
 		local kind = CORPSE[rec.window]
 		if not kind then return end
+		run = "kill"
 		local m = mob(rec.id, rec.group)
 		if kind == "loot" then
 			local need = wanted()
@@ -252,6 +258,7 @@ function on.loot(rec)
 		gathered(sub(m.z[map], kind), e, rec.rank)
 		if kind == "loot" then tally(m, e) else gathered(sub(m.g, kind), e, rec.rank) end
 	elseif rec.src == "object" then
+		run = "gather"
 		local o = d.nodes[rec.id]
 		if not o then
 			o = { n = 0, c = 0, i = {}, kind = rec.window == "open" and "object" or rec.window }
@@ -260,11 +267,13 @@ function on.loot(rec)
 		gathered(o, e, rec.rank)
 		spot(o, rec)
 	elseif rec.window == "item" then
+		run = "open"
 		tally(sub(d.containers, rec.id), e)
 	else
 		return
 	end
 	tally(d.session, e)
+	tally(sub(d.session.g, run), e)
 end
 
 function on.container(rec)
@@ -275,6 +284,7 @@ function on.container(rec)
 	tally(opened, rec)
 	if rec.mixed then opened.mixed = (opened.mixed or 0) + 1 end
 	tally(d.session, rec)
+	tally(sub(d.session.g, "open"), rec)
 end
 
 Harvest.On(function(rec)

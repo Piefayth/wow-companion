@@ -1,6 +1,6 @@
--- The loot record read for showing (WC.LootData, for the Loot tab and the
--- tooltips): what a creature, node or session is worth, and what Polestar's
--- database says about things the player has not looted (called, never copied).
+-- The loot record read for showing (WC.LootData, for the Compendium's pages and the
+-- tooltips): what a creature, node or session is worth (D.Haul: what the session or
+-- all time gave, by what gave it).
 -- A kill's loot is over its corpses with a known result; skinning, herbs,
 -- ore and pickpocketing each over its own windows, since any corpse of a
 -- creature gives them (another player's kill too, which has no loot result);
@@ -77,19 +77,6 @@ function D.Price(id)
 		local sell = select(11, C_Item.GetItemInfo(id))
 		return math.max(auction and auction * (1 - HOME_CUT) or 0, sell or 0, (D.Opening(id)) or 0)
 	end)
-end
-
--- when a time was: "today", "yesterday", else "Nov 26"
-function D.Day(t)
-	local day = function(x) return date("%Y%m%d", x) end
-	if day(t) == day(time()) then return "today" end
-	if day(t) == day(time() - 86400) then return "yesterday" end
-	return (date("%b %d", t):gsub(" 0", " "))
-end
-
-function D.ZoneName(map)
-	local info = map and map > 0 and C_Map.GetMapInfo(map)
-	return info and info.name or "Unknown place"
 end
 
 -- { id, n, q, worth, each } best first: worth is the drops' share over `per` (what they add to
@@ -207,105 +194,72 @@ function D.GroupMob(id)
 	end)[id]
 end
 
--- itemID -> { { mob = e, n, of }, ... } most often first
-function D.Sources()
-	return cached("sources", function()
-		local by = {}
-		local function add(id, e, n, of)
-			by[id] = by[id] or {}
-			table.insert(by[id], { mob = e, n = n, of = of })
-		end
-		for _, e in ipairs(D.Mobs()) do
-			for _, s in ipairs(e.sections) do
-				for _, d in ipairs(s.drops) do add(d.id, e, d.n, d.of or s.times) end
-			end
-		end
-		for _, list in pairs(by) do
-			table.sort(list, function(a, b) return a.n / a.of > b.n / b.of end)
-		end
-		return by
-	end)
-end
-
 -- Polestar's database, nil without it
 function D.Codex()
 	local C = Polestar and Polestar.Codex
 	if C and C.Load() then return C end
 end
 
--- the kinds of material (trade goods' subclasses) and their items
-D.MATERIALS = { { 5, "Cloth" }, { 6, "Leather" }, { 7, "Metal & Stone" }, { 9, "Herbs" },
-	{ 8, "Cooking" }, { 10, "Elemental" }, { 12, "Enchanting" } }
-function D.MaterialIDs()
-	return cached("materials", function()
-		local by = {}
-		local C = D.Codex()
-		if C then
-			C.Each("item", function(id, _, _, status)
-				if status then return end
-				local _, _, _, _, _, class, sub = C_Item.GetItemInfoInstant(id)
-				if class == 7 then
-					by[sub] = by[sub] or {}
-					table.insert(by[sub], id)
-				end
-			end)
-		end
-		return by
-	end)
+-- What play gave, by what gave it (the Compendium's Haul): scope "session" (since the login,
+-- Loot.lua's session runs) or "all" (every tally kept: creatures' corpses and gatherings, a group's
+-- too, objects, fishing, containers). { runs = { { key, n windows, c copper, i = items } }, at
+-- (the session's start), k kills }. Items as Loot.lua keeps them: [id] = { n, q }.
+D.RUNS = { "kill", "gather", "fish", "open" }
+local function merge(into, tally)
+	into.n, into.c = into.n + (tally.n or 0), into.c + (tally.c or 0)
+	for id, r in pairs(tally.i or {}) do
+		local to = into.i[id]
+		if not to then to = { n = 0, q = 0 } into.i[id] = to end
+		to.n, to.q = to.n + r.n, to.q + r.q
+	end
 end
-
--- npcID -> { { id, chance }, ... }: the materials each creature drops
-local function materialDrops()
-	return cached("npcMaterials", function()
+local function run(key) return { key = key, n = 0, c = 0, i = {} } end
+function D.Haul(scope)
+	return cached("haul" .. scope, function()
+		local d = WowCompanionLootDB or {}
+		local out = { runs = {}, k = 0 }
 		local by = {}
-		local C = D.Codex()
-		if not C then return by end
-		for _, ids in pairs(D.MaterialIDs()) do
-			for _, id in ipairs(ids) do
-				local item = C.Item(id)
-				for _, s in ipairs(item and item.sources or {}) do
-					if s.type == "drop" and s.npc and s.chance and not s.instance then
-						by[s.npc] = by[s.npc] or {}
-						table.insert(by[s.npc], { id = id, chance = s.chance })
-					end
-				end
+		for _, key in ipairs(D.RUNS) do by[key] = run(key) out.runs[#out.runs + 1] = by[key] end
+		if scope == "session" then
+			local s = d.session or {}
+			out.at, out.k = s.at, s.k or 0
+			for key, t in pairs(s.g or {}) do if by[key] then merge(by[key], t) end end
+			return out
+		end
+		for _, of in ipairs({ d.mobs or {}, d.party or {} }) do
+			for _, m in pairs(of) do
+				out.k = out.k + (m.k or 0)
+				merge(by.kill, m)
+				for _, g in pairs(m.g or {}) do merge(by.kill, g) end
 			end
 		end
-		return by
-	end)
-end
-
--- Creatures around a level by what their materials should bring a kill, from
--- the database's drop chances: open world, not elite, not of the player's side.
-D.GRIND_BAND = 3
-D.GRIND_SHOWN = 50
-function D.Grind(level)
-	return cached("grind" .. level, function()
-		local out = {}
-		local C = D.Codex()
-		if not C then return out end
-		local side = (UnitFactionGroup("player") or ""):sub(1, 1)
-		for npc, drops in pairs(materialDrops()) do
-			local r = C.Npc(npc)
-			if r and r.level and r.spawns and #r.spawns > 0 and not r.instance
-				and not (r.elite or r.boss or r.rare)
-				and not (r.faction and r.faction:find(side, 1, true))
-				and (r.levelMax or r.level) >= level - D.GRIND_BAND and r.level <= level + D.GRIND_BAND then
-				local worth = 0
-				for _, d in ipairs(drops) do worth = worth + d.chance / 100 * D.Price(d.id) end
-				out[#out + 1] = { id = npc, npc = r, drops = drops, worth = worth }
-			end
+		for _, o in pairs(d.nodes or {}) do merge(by.gather, o) end
+		for _, sources in pairs(d.fish or {}) do
+			for _, t in pairs(sources) do merge(by.fish, t) end
 		end
-		table.sort(out, function(a, b)
-			if a.worth ~= b.worth then return a.worth > b.worth end
-			return a.id < b.id
-		end)
-		for i = #out, D.GRIND_SHOWN + 1, -1 do out[i] = nil end
+		for _, t in pairs(d.containers or {}) do merge(by.open, t) end
 		return out
 	end)
 end
 
-function D.NewSession()
-	WowCompanionLootDB.session = { at = time(), k = 0, n = 0, c = 0, i = {} }
-	D.Changed()
+-- What kills and fishing gave on one map (creatures' tallies by zone, a group's too, and the
+-- fishing there): a run as D.Haul's; objects keep no tally by map, so they are not in it
+function D.HaulHere(map)
+	return cached("here" .. map, function()
+		local d = WowCompanionLootDB or {}
+		local out = run("here")
+		for _, of in ipairs({ d.mobs or {}, d.party or {} }) do
+			for _, m in pairs(of) do
+				for _, t in pairs(m.z and m.z[map] or {}) do merge(out, t) end
+			end
+		end
+		for _, t in pairs(d.fish and d.fish[map] or {}) do merge(out, t) end
+		return out
+	end)
+end
+
+-- an object's tally (a node, a chest), nil with none: { kind, n openings, c, i }
+function D.Node(id)
+	local o = WowCompanionLootDB and WowCompanionLootDB.nodes and WowCompanionLootDB.nodes[id]
+	if o and (o.n or 0) > 0 then return o end
 end
