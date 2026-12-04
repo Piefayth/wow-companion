@@ -38,10 +38,11 @@
 -- on a row does that row's job where it has one ("Seen in" a zone: that zone on the map; a gap:
 -- aim at the thing); the foot says what cross and circle do where the cursor is (pad.prompts).
 -- Left and right change views only from the list.
--- The map holds still while the cursor walks the list: the zone round the player and every row's
--- place (never enlarged past the art's own pixels), each row's spot a dim pin and each row known
--- only to an area a faint disc, the chosen one lit with where it may stand (an area's gold disc,
--- where it roams in blue), and the player's arrow; a thing of another zone shows that zone whole.
+-- The map goes to what the cursor is on: the chosen thing's place and the player (never enlarged
+-- past the art's own pixels), the other rows' spots dim pins and those known only to an area faint
+-- discs where they fall, the chosen one lit with where it may stand (an area's gold disc, where it
+-- roams in blue), and the player's arrow; a thing of another zone shows that zone whole. Whether
+-- a page has a map is laid by the page as it draws (lay), none on a narrow pane or an empty view.
 -- A heading's page is its overview: its zone (or, for a section, the player's) across the pane,
 -- every thing under it a pin, and how many. A fresh look lights the first thing, never a heading.
 -- Square (the page's button) aims the one aim (WC.Aim, shared with Explore and Loot) at the chosen
@@ -812,8 +813,10 @@ local function frame(map, box)
 	return shownOn
 end
 
--- the box of the player and every row's whole place on map (its spots and its areas), whole yards:
--- the same for every row chosen, so the map holds still while the cursor walks the list
+-- the box of the player and the whole places of items on map (their spots and areas), whole
+-- yards: for an entry, itself (the map goes to what the player looks at, the critique's fifth
+-- round: the box of every row spanned 2,700 to 4,300 yd, a place 6 to 9 px across); for a
+-- section's overview, all of its rows
 local function boxOf(map, items)
 	local pmap, px, py = player()
 	local x0, y0, x1, y1
@@ -851,7 +854,7 @@ local function drawMap(found)
 	local map = showZone or (found and found.map) or pmap
 	local box
 	if heading then box = found.section and boxOf(map, items) or nil
-	elseif map == pmap and not showZone then box = boxOf(map, items) end
+	elseif map == pmap and not showZone then box = boxOf(map, found and found.e and { found } or {}) end
 	local f = map and frame(map, box)
 	if not f then return noMap() end
 	mini:Show()

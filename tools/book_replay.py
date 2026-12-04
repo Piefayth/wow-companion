@@ -334,6 +334,46 @@ end
 detail.w, detail.h = 470, 398
 frames(2)
 say("  a map left over on a page that has none: %d", leftover)
+-- the head's map goes to the chosen thing (the critique's fifth round: every row's box, 2,700 to
+-- 4,300 yd across, a place 6 to 9 px): for each creature row here with a spot, the yards the view
+-- spans are no more than its spot and the player need (each with MARGIN yards round), or the
+-- art's own pixels
+-- the canvas the art is laid on: the widest frame inside the map's clipped view
+local inMap = {}
+for _, f in ipairs(FRAMES) do
+	local p = rawget(f, "parent")
+	if p and rawget(p, "parent") == mini then inMap[#inMap + 1] = f end
+end
+local function canvasNow()
+	local best
+	for _, f in ipairs(inMap) do if f.w and (not best or f.w > best.w) then best = f end end
+	return best
+end
+local wide, spans, sum = 0, 0, 0
+for _, f in ipairs(rows()) do
+	local r = f.entry
+	if r.zone or r.none then break end
+	if r.e and r.placed and #r.placed.spots > 0 and spans < 60 then
+		SELECT(f)
+		frames(1, 1 / 60)
+		local canvas = canvasNow()
+		if mini.shown and canvas and canvas.w > 0 then
+			local span = mini.w * m0.w / canvas.w
+			-- the box of the player and the chosen's whole place, as drawMap's boxOf
+			local x0, y0, x1, y1 = px - 40, py - 40, px + 40, py + 40
+			local function take(x, y, rr) x0, y0, x1, y1 = math.min(x0, x - rr), math.min(y0, y - rr), math.max(x1, x + rr), math.max(y1, y + rr) end
+			for _, q in ipairs(r.placed.spots) do take(q.x, q.y, 40) end
+			for _, q in ipairs(r.placed.areas) do take(q.x, q.y, q.r) end
+			for _, q in ipairs(r.placed.patches or {}) do take(q.x, q.y, q.r) end
+			local need = math.max(x1 - x0, (y1 - y0) * mini.w / mini.h)
+			local least = mini.w * m0.w / 1002
+			spans, sum = spans + 1, sum + span
+			if span > math.max(need, least) * 1.05 + 1 then wide = wide + 1 end
+		end
+	end
+end
+say("  the head's map on %d spots: %.0f yd across on average, %d wider than the spot and the player need", spans, spans > 0 and sum / spans or 0, wide)
+if wide > 0 then wrong("%s: %d heads' maps wider than their spot and the player need", TAG, wide) end
 -- a creature a window of which was recorded with its place is a spot there (the critique's fifth
 -- round: the rounding of records in whole thousandths filed two thirds of them as areas), unless
 -- it moved while watched

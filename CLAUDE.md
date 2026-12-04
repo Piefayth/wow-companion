@@ -436,7 +436,7 @@ extras a player may use, never required (the player, 2026-11-11).
     holding a smaller one of the creature left out), an object in the cell it was
     opened from; the database never puts an unseen thing on the map: its spawns are claims about a
     world that changes by season, quest state and phase, the player, 2026-12-03. A creature is one ID: one row in each
-    cell it is in, and three kinds of place (`T.Places`, its things `ctx.creature`'s): a spot (no wider than `T.SPOT`, a window's reach; the
+    cell it is in, and three kinds of place (`T.Places`, its things `ctx.creature`'s): a spot (no wider than `T.SPOT`, a window's reach, plus the rounding of a record in whole thousandths; the
     spots of one ID that overlap one) a pin in the map's own icons (Blizzard's atlases); where it roams (a life whose
     bounds share no point moved, proven: each of its records' bounds a patch, shaded with a dashed edge, its row
     "wanders" with how many of it were seen at once at most); an area (wider, not yet a spot) drawn only while its
@@ -491,7 +491,9 @@ the view's rim, never cut; answered things none),
     generators held to Model.lua's fields and the dialogs Units.lua writes), and against the PC's copies of the real
     journal `python -I tools/book_real.py` (counts only) and through the real tab on the window test's stand-in,
     walked as a player would, `python -I tools/book_replay.py` (counts only: every view lists, opened before the
-    journal is read too, in the order its words say, every entry reachable); a view with nothing dimmed), the d-pad's left and right the lists from the
+    journal is read too, in the order its words say, every entry reachable, rows drawn the frame their places are
+    found, no draw for a record that changes no row, the order after a walk, no map left over, every creature a window
+    placed a spot); a view with nothing dimmed), the d-pad's left and right the lists from the
     list. One list: what was seen on the player's map, nearest first by the distance its row says (`B.Distance`, the
     near edge `B.Place` speaks of: of where `T.Places` puts it with no database spawn, an object where its openings'
     reaches overlap, `B.ObjectSpots`); Creatures in sections that close by the reaction last read,
@@ -502,28 +504,34 @@ the view's rim, never cut; answered things none),
     or map changes, once the journal is read and the rows' places are found (asked of the places, the one truth: a
     count kept beside them leaked, the critique's fourth round; a place is never solved on the cursor's path, only by
     the queue, `T.Places` in a coroutine yielding between lives so no first solve passes a 4 ms slice a frame), and at
-    every draw while no thumb is on the list; never
-    because a record came: a record of a listed creature marks its solved place stale, solved again when a row of the
-    view shown asks, at most once a draw, the old one answering meanwhile, so the list, the lit row and the cursor stay
-    (the critique's second round); rows moving under the cursor (a new thing above it), the cursor follows its entry.
+    every draw while no thumb is on the list, and each `MOVED` yards the player walks unless the cursor is in the
+    details (the order a function of where the player stands, taken once the rows' places are current); never
+    because a record came: a record redraws the list only when a row's words changed (each entry's as drawn kept), and
+    one of a listed creature marks its solved place stale, solved again at the next tick, the old one answering
+    meanwhile, drawn only when it came out different, so the list, the lit row and the cursor stay (the critique's
+    second and fifth rounds); rows moving under the cursor (a new thing above it), the cursor follows its entry.
     A row says what the thing is: a vendor's wares and their commonest kind, lessons, a giver's quests by the game's
     own "!" (offered to this character by its own list) and "?" (complete in the live log, and the giver takes it: a
     list showed it active or ready, or its reward window opened), "quests not read" exactly when its gap says so, else
-    "nothing new" with the day this character's list was read, the service (a mailbox too), a
+    how many to take and to hand in, or "none to take" with the day this character's list was read (a reward
+    window, either line that wrote it, is a read of the giver), the service (a mailbox too), a
     creature's class, levels and kills, a node or a container named by what it gave most (the game names no object
     by ID), clause by clause while it fits a row; the game's own unread dot when a visit would read what its records
-    leave unread (`B.Gaps`: wares unread, lessons read with a filter on, quests never read, a place never recorded).
+    leave unread (`B.Gaps`: wares unread, lessons read with a filter on or, read before schema 5, not known whole,
+    quests never read, a place never recorded).
     The chosen entry's ledger leads with the view's own section, then "Still to learn", scrolls and is walked by Blizzard's cursor (cross on an entry
     goes in, each row a stop with its item's, spell's or quest's tooltip; circle or left back to the entry, `pad.circle`
-    while in; cross on a "Seen in" row shows that zone, on a gap aims; the foot names cross and circle where the cursor
+    while in; "Seen in" only for a thing seen in more than one zone, cross on its row shows that zone; on a gap aims;
+    the foot names cross and circle where the cursor
     is): what it is and where (a spot's yards, an area's edges, where it roams), its wares at the standing read (coin,
     currencies and items; stock as left on the day read), lessons (the rank or level each needs; a filtered list said
-    as whose read it was when the session named a character), quests (the game's "!" and "?" only where they mean
-    what the game means; turned in said once, with its day), services (a service row's page is its NPC's), Loot's drops, what an object
-    gave, where it was seen; a map at the head's right holding still while the cursor walks
-    the list (the zone round the player and every row's whole place, never enlarged past the art; spots dim, areas
-    faint, the chosen lit with its area or roaming patches, the player's arrow); on a narrow pane (the Small window's)
-    no map, rows on two lines (`Style.Ledger`'s twoLine), on a low one a two-line head so two rows fit; square aims the
+    as whose read it was when the session named a character), quests (what to do first: to hand in, to take, in the
+    log, then turned in, newest first; the game's "!" and "?" only where they mean what the game means; turned in said
+    once, with its day), services (a service row's page is its NPC's), Loot's drops, what an object gave, the day last
+    seen; a map at the head's right that goes to the chosen thing (its place and the player, never enlarged past the
+    art; the other rows' spots dim, areas faint, the chosen lit with its area or roaming patches, the player's arrow);
+    whether a page has a map is laid by that page as it draws, one owner: on a narrow pane (the Small window's) and an
+    empty view no map, rows on two lines (`Style.Ledger`'s twoLine), on a low one a two-line head so two rows fit; square aims the
     one aim (`WC.Aim`) at its nearest spot, else at the nearest point of its area's edge (never an area's middle), let
     go when the player reaches it (a window of it, a kill, a loot, inside the area) or it gets a spot.
     **Every read of another addon is `Sources.lua`'s** (Polestar's database: roles, sides and its quests'
