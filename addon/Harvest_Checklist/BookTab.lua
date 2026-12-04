@@ -4393,6 +4393,10 @@ do
 	M.of = W("Compendium model", M.of)
 	MK.work, MK.list = W("Compendium market read", MK.work), W("Compendium market list", MK.list)
 	FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
+	-- the index's parts: an entry's words read from the game, and their place in the index (the
+	-- index's work took 89 ms in one frame in the game, 2026-12-04)
+	FX.fields = W("Compendium find fields", FX.fields)
+	C.Find.Set = W("Compendium find set", C.Find.Set)
 	solve, resolve, heatWork = W("Compendium solve", solve), W("Compendium resolve", resolve), W("Compendium heat", heatWork)
 	layRows, drawPreview, drawMap = W("Compendium rows", layRows), W("Compendium preview", drawPreview), W("Compendium preview map", drawMap)
 	frame, drawTrail, drawChips = W("Compendium frame", frame), W("Compendium trail", drawTrail), W("Compendium chips", drawChips)
