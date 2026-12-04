@@ -135,13 +135,12 @@ local function prefixed(ix, p)
 	return out
 end
 
--- What the query matches: { { key, best (F.RANK's), field, why (the text that says why), whole (query
--- words equal to a whole word), exact (why's words are the query's) }, ... } in no order; none for
--- a query of no words.
-function F.Query(ix, query)
+-- What a query asks: { qs (its words), keys (every entry holding a word with each of them as a prefix,
+-- in no order), joined }; nil for a query of no words. Its scoring is F.Score, a key at a time, so a
+-- caller can spread a long list over frames (the Compendium: a first letter matched 1,232 things).
+function F.Match(ix, query)
 	local qs = F.Words(query)
-	local out = {}
-	if #qs == 0 then return out end
+	if #qs == 0 then return nil end
 	local keys
 	for _, q in ipairs(qs) do
 		local these = prefixed(ix, q)
@@ -152,33 +151,45 @@ function F.Query(ix, query)
 			end
 		end
 	end
-	local joined = table.concat(qs, " ")
-	for key in pairs(keys) do
-		local e = ix.entries[key]
-		local best, whole, why, field, most = nil, 0, nil, nil, -1
-		local wholes = {}
-		for _, t in ipairs(e.texts) do
-			local n = 0
-			for qi, q in ipairs(qs) do
-				local hit = false
-				for _, w in ipairs(t.words) do
-					if w:sub(1, #q) == q then
-						hit = true
-						if w == q then wholes[qi] = true end
-					end
+	local list = {}
+	for key in pairs(keys) do list[#list + 1] = key end
+	return { qs = qs, keys = list, joined = table.concat(qs, " ") }
+end
+
+-- key's hit for match m (F.Match's): { key, best (F.RANK's), field, why (the text that says why),
+-- whole (query words equal to a whole word), exact (why's words are the query's) }
+function F.Score(ix, m, key)
+	local qs, e = m.qs, ix.entries[key]
+	local best, whole, why, field, most = nil, 0, nil, nil, -1
+	local wholes = {}
+	for _, t in ipairs(e.texts) do
+		local n = 0
+		for qi, q in ipairs(qs) do
+			local hit = false
+			for _, w in ipairs(t.words) do
+				if w:sub(1, #q) == q then
+					hit = true
+					if w == q then wholes[qi] = true end
 				end
-				if hit then n = n + 1 end
 			end
-			if n > 0 then
-				local r = F.RANK[t.field]
-				-- the best field's text that matched the most query words, the first of those
-				if not best or r < best or (r == best and n > most) then best, why, field, most = r, t, t.field, n end
-			end
+			if hit then n = n + 1 end
 		end
-		for _ in pairs(wholes) do whole = whole + 1 end
-		out[#out + 1] = { key = key, best = best, field = field, why = why.text, whole = whole,
-			exact = table.concat(why.words, " ") == joined }
+		if n > 0 then
+			local r = F.RANK[t.field]
+			-- the best field's text that matched the most query words, the first of those
+			if not best or r < best or (r == best and n > most) then best, why, field, most = r, t, t.field, n end
+		end
 	end
+	for _ in pairs(wholes) do whole = whole + 1 end
+	return { key = key, best = best, field = field, why = why.text, whole = whole,
+		exact = table.concat(why.words, " ") == m.joined }
+end
+
+-- What the query matches: every F.Score hit of F.Match's keys, in no order; none for a query of no words.
+function F.Query(ix, query)
+	local m = F.Match(ix, query)
+	local out = {}
+	for _, key in ipairs(m and m.keys or {}) do out[#out + 1] = F.Score(ix, m, key) end
 	return out
 end
 

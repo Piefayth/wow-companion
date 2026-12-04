@@ -1180,9 +1180,20 @@ do
 	local findMode
 	for i = 1, #C.BookModes do if C.BookModes[i].set == "find" then findMode = i end end
 	local function box() for _, b in ipairs(shown()) do if b.item.box then return b end end end
+	-- the words typed, then the frames their scoring takes (a slice a frame, FX.searchWork): the rows
+	-- shown meanwhile are the last search's whole, never emptied (a list scored in parts)
 	local function type_(text)
+		local before = #UI.stops
 		FX.box:SetText(text)
 		FX.box.scripts.OnTextChanged(FX.box)
+		frames(1)
+		local n = 0
+		while FX.job and n < 400 do
+			if before > 1 and #UI.stops < 1 then problem("find: typing %q emptied the list while it was scored", text) end
+			frames(1)
+			n = n + 1
+		end
+		if FX.job then problem("find: %q never finished scoring", text) end
 		frames(1)
 	end
 	local typedAt = 0
@@ -1573,7 +1584,7 @@ def setup(seed, plant=False, claims=False):
 # (where they stood as it died), never seen by us; 8 the planted journal's vendor (seen, its shop
 # read whole by us), their read of it holding one ware ours lacks and one ours holds
 CLAIMS = r"""
-CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, flight = {},
+CompendiumEGLink = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, flight = {}, route = {}, item = {},
 	builds = { "1.60.1.71139" }, repo = "JIVESCORP/eg-link-output-wowf", commit = "c0ffee", product = "wowf",
 	credit = "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)." }
 local m = MAP
@@ -1582,6 +1593,17 @@ CompendiumEGLink.vendor[900] = "i159,5,,,25/25/25//,\t1\t3"
 CompendiumEGLink.npc[901] = "Claimed Wolf\t\t\t10\t12\t0\t1\t\t\t\t\t\t\t1\t2\t" .. m .. ",400,400;" .. m .. ",420,410\tH2"
 CompendiumEGLink.npc[8] = "Seen Vendor\t\tH\t30\t30\t0\t7\tmerchant;binder\t" .. m .. ",520,520\t\t\t1\t\t1\t4\t\tH5"
 CompendiumEGLink.vendor[8] = "WARES\t1\t4"
+-- a quest of theirs: given at the claimed vendor, handed in at the seen one, asking three of the
+-- wolf and two of an item, giving an item, before quest 778
+CompendiumEGLink.quest[777] = "Claimed Errand\t12\t9\t\t778\t\tmonster,901,3;item,159,2\t250\t5\t2589,1\t\tH\t1\tn900\tn8\t"
+CompendiumEGLink.quest[778] = "Claimed Errand Two\t13\t9\t\t\t\t\t\t\t\t\tH\t1\t\t\t777"
+-- item 159: sold by the claimed vendor, dropped by the wolf (2 of 5 looted)
+CompendiumEGLink.item[159] = "900\tnpc:901"
+CompendiumEGLink.loot["npc:901"] = "5,0,0,5\t159,2,2\t1\t2"
+-- flight masters: the claimed vendor at node 5, the seen vendor at node 6; one route between them
+CompendiumEGLink.flight[900] = "5"
+CompendiumEGLink.flight[8] = "6"
+CompendiumEGLink.route[5] = "6,100////,95,5-6,1,2"
 """
 
 CLAIMS_CHECK = r"""
@@ -1671,6 +1693,36 @@ local it = M.thingRow(w, MAP, true, 500, 500)
 if not (it.placed and it.placed.claimed and #it.placed.areas == 1 and #it.placed.spots == 0) then problem("the claimed wolf's place: %s", tostring(it.placed)) end
 local vit = M.thingRow(v, MAP, true, 500, 500)
 if not (vit.placed and vit.placed.claimed and #vit.placed.spots == 1) then problem("the claimed vendor's place: %s", tostring(vit.placed)) end
+-- a quest of theirs: its own page, what it asks, gives, who gives and takes it, the quest after it
+local function rowsOf(key, label)
+	local sec = section(key, label)
+	local out = {}
+	for _, r in ipairs(sec and sec.rows or {}) do out[#out + 1] = (r.key or "?") .. "=" .. (r.right or "") end
+	return sec, table.concat(out, ",")
+end
+local asks, asked = rowsOf("quest:777", "Asks (others)")
+if not (asks and #asks.rows == 2 and asked:find("Kill x3", 1, true) and asked:find("Bring x2", 1, true)) then problem("quest 777's Asks (others): %s", asked) end
+local gives, given = rowsOf("quest:777", "Gives (others)")
+if not (gives and given:find("item:2589", 1, true) and given:find("cq:money", 1, true)) then problem("quest 777's Gives (others): %s", given) end
+local by, byWords = rowsOf("quest:777", "Given by (others)")
+if not (by and byWords:find("npc:900", 1, true)) then problem("quest 777's Given by (others): %s", byWords) end
+local at, atWords = rowsOf("quest:777", "Handed in at (others)")
+if not (at and atWords:find("npc:8", 1, true)) then problem("quest 777's Handed in at (others): %s", atWords) end
+local chain, chained = rowsOf("quest:777", "Quest (others)")
+if not (chain and chained:find("cq:next=after it", 1, true)) then problem("quest 777's Quest (others): %s", chained) end
+local _, before = rowsOf("quest:778", "Quest (others)")
+if not before:find("cq:prev:777=before it", 1, true) then problem("quest 778's Quest (others): %s", before) end
+if not section("quest:777", "Source") then problem("quest 777's page has no Source") end
+-- an item: who sells it and what dropped it, theirs, each with its sample
+local sold, soldWords = rowsOf("item:159", "Sold by (others)")
+if not (sold and soldWords:find("npc:900", 1, true)) then problem("item 159's Sold by (others): %s", soldWords) end
+local dropped, dropWords = rowsOf("item:159", "Dropped by (others)")
+if not (dropped and dropWords:find("2 of 5 looted", 1, true)) then problem("item 159's Dropped by (others): %s", dropWords) end
+-- a flight master: where they flew from its node, the master at the other end named
+local flies, flown = rowsOf("npc:900", "Flies to (others)")
+if not (flies and #flies.rows == 1 and flown:find("cflight:6", 1, true) and flown:find("1:35", 1, true)) then problem("the claimed vendor's Flies to (others): %s", flown) end
+-- a seen thing: where other players saw it, hints beside its own places
+if #C.BookFind.othersAt(s8, MAP) ~= 1 then problem("the seen vendor's others' places: %d, want 1", #C.BookFind.othersAt(s8, MAP)) end
 return problems
 """
 
@@ -1787,7 +1839,11 @@ local done = {
 	-- (the search's index and the places are made from the journal: let go before it is read, each
 	-- waits on it, and finishes once it is)
 	search = function() return C.BookFind.built or not C.Ready() end,
-	places = function() return not C.BookReaders[3].pending(nav:Top()) end,
+	places = function()
+		for _, r in ipairs(C.BookReaders) do
+			if r.words == "Finding where things stand" then return not r.pending(nav:Top()) end
+		end
+	end,
 	market = function() return MK.queue ~= nil and MK.qi > #MK.queue end,
 }
 -- the places turned through: Find, the Market's Most sold, Nearby

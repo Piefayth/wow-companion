@@ -91,7 +91,7 @@ local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.obj
 -- Find: the search's index (Find.lua), kept in the background from login, and the door's state
 -- (its functions are below the row rules)
 local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = false, waitItem = {}, waitQuest = {}, unnamed = {},
-	query = "", hits = {}, n = 0 }
+	query = "", hits = {}, n = 0, want = "", top = {} }
 -- Where entry e stands on map: T.Places' answer for a creature, its spots (B.ObjectSpots) for an
 -- object; nil when it has none there. A creature's is solved once, kept, and solved again when a
 -- record of it comes and a row asks, a few milliseconds a draw (stale until then: the old place
@@ -306,6 +306,34 @@ function FX.claimZones(c)
 		if was then c[field] = now end
 	end
 	return c
+end
+-- where other players' records put entry e on map (where they stood at it, walked up to it, or saw
+-- it die), in yards, one a square of FX.OTHERS_YD (their points are thousandths of the map, 1 to 4
+-- yd; a guard's hundreds of kills in one street one mark each made every frame of the map's ease
+-- lay them all); made once an entry and map. For a thing we saw: hints beside its places, faint
+FX.others = {}
+FX.OTHERS_YD = 4
+function FX.othersAt(e, map)
+	local key = keyOf(e) .. ":" .. map
+	local was = FX.others[key]
+	if was then return was end
+	local out, seen = {}, {}
+	local c, m = e.claims, C.Map(map)
+	if c and m then
+		FX.claimZones(c)
+		for _, field in ipairs({ "points", "near", "died" }) do
+			for _, p in ipairs(c[field] and c[field][map] or {}) do
+				local x, y = p.x / 1000 * m.w, p.y / 1000 * m.h
+				local sq = math.floor(x / FX.OTHERS_YD) .. ":" .. math.floor(y / FX.OTHERS_YD)
+				if not seen[sq] then
+					seen[sq] = true
+					out[#out + 1] = { x = x, y = y }
+				end
+			end
+		end
+	end
+	FX.others[key] = out
+	return out
 end
 FX.claimPlaces = {}
 function FX.claimPlace(e, map, m)
@@ -837,8 +865,9 @@ function FX.entryOf(key)
 	if side == "object" then return book.objects[id] end
 end
 
--- entry e to be indexed again, in the background
+-- entry e to be indexed again, in the background (and its answers to the needs asked again)
 function FX.mark(e)
+	FX.ans[e] = nil
 	local key = keyOf(e)
 	if FX.dirty[key] then return end
 	FX.dirty[key] = e
@@ -966,6 +995,7 @@ function FX.work()
 		local kind = e and B.KindOf(e)
 		if kind and not (e.unseen and (kind == "creature" or kind == "object")) then C.Find.Set(FX.ix, key, FX.fields(e))
 		elseif e then C.Find.Remove(FX.ix, key) end
+		if e then FX.answersOf(e) end
 	end
 	if FX.qh > FX.qt then
 		FX.q, FX.qh, FX.qt = {}, 1, 0
@@ -973,20 +1003,60 @@ function FX.work()
 	end
 end
 
--- the words the search holds: what matches them asked of the index now (held until they change)
+-- The words typed: what matches them scored a slice a frame (FX.job; the reader "Finding matches"
+-- names it), the words and rows shown until then the last ones whole (a list never empties or
+-- reshuffles while it is scored: a first letter matched 1,232 things on the real journal, 41 ms in
+-- one frame); then the hits, their count, and the first FX.SHOWN in the search's order (F.Before),
+-- kept in a bounded heap as they are scored so no sort of them all is ever made. Asked again only
+-- when the words change, or the order is taken anew (FX.rerank: the player moved, the page shown).
 function FX.search(text)
 	text = (text or ""):match("^%s*(.-)%s*$")
-	if text == FX.query then return end
-	FX.query, FX.hits, FX.n = text, {}, 0
-	for _, h in ipairs(C.Find.Query(FX.ix, text)) do
-		if FX.entryOf(h.key) then
-			FX.hits[h.key] = h
-			FX.n = FX.n + 1
-		end
+	if text == FX.want then return end
+	FX.want = text
+	if #C.Find.Words(text) == 0 then
+		FX.job, FX.query, FX.hits, FX.n, FX.top = nil, text, {}, 0, {}
+	else
+		-- what the words match is asked in the job's first slice, never in the keypress
+		FX.job = { text = text, i = 1, hits = {}, n = 0, heap = {} }
 	end
 	listDirty = true
 end
-
+function FX.rerank()
+	if FX.query == "" or FX.job then return end
+	FX.want = nil
+	FX.search(FX.query)
+	FX.job.rerank = true
+end
+-- the bounded heap: its root the worst kept (F.Before's last), at most FX.SHOWN
+function FX.heapUp(h, i)
+	local before = C.Find.Before
+	while i > 1 do
+		local p = math.floor(i / 2)
+		if not before(h[p], h[i]) then break end
+		h[p], h[i] = h[i], h[p]
+		i = p
+	end
+end
+function FX.heapDown(h, i)
+	local before, n = C.Find.Before, #h
+	while true do
+		local l, r, w = 2 * i, 2 * i + 1, i
+		if l <= n and before(h[w], h[l]) then w = l end
+		if r <= n and before(h[w], h[r]) then w = r end
+		if w == i then return end
+		h[w], h[i] = h[i], h[w]
+		i = w
+	end
+end
+function FX.keep(h, it)
+	if #h < FX.SHOWN then
+		h[#h + 1] = it
+		FX.heapUp(h, #h)
+	elseif C.Find.Before(it, h[1]) then
+		h[1] = it
+		FX.heapDown(h, 1)
+	end
+end
 -- whether typing is possible now: the keys with the mouse, the controller's keyboard addon with the pad
 function FX.canType() return WC.Mouse() or SimpleControllerKeyboard ~= nil end
 function FX.help()
@@ -1026,6 +1096,22 @@ function FX.answers(e, p)
 	if v == nil then v = B.Claimed(e, p.fact) end -- other players' word, its row said as theirs
 	if v == nil then return "unchecked" end
 	return v == p.want and "yes" or "no"
+end
+-- entry e's answers to the needs that are not "no" ({ [need's key] = "yes" | "unchecked" }), kept
+-- until a record of it (FX.mark) and made as the search's index reaches it: the needs' counts and
+-- nearest walk only these (every entry's answer to every need at each draw was 90 ms once the book
+-- held other players' 8,000 things, on the real journal)
+FX.ans = setmetatable({}, { __mode = "k" })
+function FX.answersOf(e)
+	local a = FX.ans[e]
+	if a then return a end
+	a = {}
+	for _, p in ipairs(FX.PICKS) do
+		local r = FX.answers(e, p)
+		if r ~= "no" then a[p.key] = r end
+	end
+	FX.ans[e] = a
+	return a
 end
 -- what would check need p's fact on a thing ("Open its shop"); nil for a need on services
 function FX.check(p)
@@ -1719,23 +1805,20 @@ function M.nearestAll()
 		for _, e in pairs(t) do
 			local here = pmap and e.maps[pmap]
 			local placed, d, solved
-			for _, p in ipairs(FX.PICKS) do
-				local a = FX.answers(e, p)
-				if a ~= "no" then
-					local r = by[p.key]
-					if a == "yes" then r.all = r.all + 1 else r.unchecked = r.unchecked + 1 end
-					if here then
-						if a == "yes" then r.here = r.here + 1 end
-						if not solved then
-							solved = true
-							placed = placeOf(e, pmap)
-							d = B.Distance(placed, px, py)
-						end
-						local was = a == "yes" and r.best or r.near
-						if d and (not was or d < was.dist) then
-							local it = { e = e, dist = d, placed = placed, map = pmap }
-							if a == "yes" then r.best = it else r.near = it end
-						end
+			for key, a in pairs(FX.ans[e] or FX.answersOf(e)) do
+				local r = by[key]
+				if a == "yes" then r.all = r.all + 1 else r.unchecked = r.unchecked + 1 end
+				if here then
+					if a == "yes" then r.here = r.here + 1 end
+					if not solved then
+						solved = true
+						placed = placeOf(e, pmap)
+						d = B.Distance(placed, px, py)
+					end
+					local was = a == "yes" and r.best or r.near
+					if d and (not was or d < was.dist) then
+						local it = { e = e, dist = d, placed = placed, map = pmap }
+						if a == "yes" then r.best = it else r.near = it end
 					end
 				end
 			end
@@ -1750,12 +1833,56 @@ function M.nearest(p)
 	return r.best, r.here, r.all, r.near, r.unchecked
 end
 
+-- The search's scoring, a slice a frame (FX.search's job): each key scored (Find.lua's F.Score),
+-- its distance here or its zone elsewhere, kept if among the first FX.SHOWN; done, the hits shown.
+-- Its share of the frame's slice comes after the places' (L's reader below).
+function FX.searchWork()
+	local job = FX.job
+	if not job then return false end
+	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
+	local F = C.Find
+	if not job.m then
+		job.m = F.Match(FX.ix, job.text)
+		return false
+	end
+	local pmap, px, py = player()
+	local keys = job.m.keys
+	while job.i <= #keys and debugprofilestop() - sliceStart < BUDGET do
+		local key = keys[job.i]
+		job.i = job.i + 1
+		local e = FX.entryOf(key)
+		if e and FX.ix.entries[key] then
+			local hit = F.Score(FX.ix, job.m, key)
+			job.hits[key], job.n = hit, job.n + 1
+			local here = pmap and e.maps[pmap]
+			local placed = here and placeOf(e, pmap)
+			local at = not here and lastMap(e)
+			FX.keep(job.heap, { key = key, e = e, hit = hit, here = here, best = hit.best or 0, whole = hit.whole or 0,
+				exact = hit.exact or false, dist = placed and B.Distance(placed, px, py) or nil,
+				away = (not here) and (at and zoneName(at) or "no place") or nil, name = FX.nameIn(key) or nameOf(e) })
+		end
+	end
+	if job.i <= #keys then return false end
+	local top = job.heap
+	table.sort(top, F.Before)
+	FX.job, FX.query, FX.hits, FX.n, FX.top = nil, job.text, job.hits, job.n, top
+	-- asked again for a new order: taken anew from these (the cursor kept on its thing), never
+	-- by the reorder flag, which would ask again
+	if job.rerank and nav:Top().place.set == "find" then nav:Top().order = nil end
+	return true
+end
+-- first of the readers: the words the player typed are what the page waits on most, and the places'
+-- share would otherwise take the whole slice while a list's places are solved
+table.insert(L.R, 1, { words = "Finding matches", pending = function(ent) return FX.job ~= nil and ent.place.set == "find" end,
+	progress = function() return FX.job and FX.job.i - 1 or 0, FX.job and FX.job.m and #FX.job.m.keys or 0 end, work = function() return FX.searchWork() end })
+
 -- The search: the box first (cross types), then what the words match ranked (Find.lua's exact
 -- rule and order), each row saying why at its right; with no words, the needs as rows
 local function findList(ent)
 	local pmap, px, py = player()
 	-- the box: cross types where typing is possible (its words in the preview say how, or why not)
-	local box = { key = "find:box", box = true, name = FX.query ~= "" and FX.query or "Find anything", right = "", why = FX.help(),
+	local typed = FX.want or FX.query
+	local box = { key = "find:box", box = true, name = typed ~= "" and typed or "Find anything", right = "", why = FX.help(),
 		act = function(b) FX.type(b) end, actWords = "Type", atlas = "common-search-magnifyingglass" }
 	if not (C.Ready() and FX.built) then return { box }, true end
 	if FX.query == "" then
@@ -1768,26 +1895,12 @@ local function findList(ent)
 		end
 		return out, false
 	end
-	-- The hits in the search's order (Find.lua's F.Before: its fields alone, from the hit, the name,
-	-- the distance here and the zone elsewhere), then a row made for the first FX.SHOWN only: a
-	-- first letter matched 1,232 things on the real journal and made a row of each, 55 ms a letter;
-	-- the rest are said in a line, more letters narrowing them
-	local light = {}
-	for key, hit in pairs(FX.hits) do
-		local e = FX.entryOf(key)
-		if e then
-			local here = pmap and e.maps[pmap]
-			local placed = here and placeOf(e, pmap)
-			local at = not here and lastMap(e)
-			light[#light + 1] = { key = keyOf(e), e = e, hit = hit, here = here, best = hit.best or 0, whole = hit.whole or 0,
-				exact = hit.exact or false, dist = placed and B.Distance(placed, px, py) or nil,
-				away = (not here) and (at and zoneName(at) or "no place") or nil, name = FX.nameIn(key) or nameOf(e) }
-		end
-	end
-	table.sort(light, C.Find.Before)
+	-- the first FX.SHOWN hits in the search's order (FX.searchWork kept them as they were scored),
+	-- each a row: a first letter matched 1,232 things on the real journal; the rest are said in a
+	-- line, more letters narrowing them. The order taken anew asks the search again (FX.rerank).
+	if ent.reorder and ent.order and ent.query == FX.query then FX.rerank() end
 	local items = {}
-	for i = 1, math.min(FX.SHOWN, #light) do
-		local l = light[i]
+	for _, l in ipairs(FX.top) do
 		local it = M.thingRow(l.e, l.here and pmap or nil, l.here and true or false, px, py)
 		it.why, it.best, it.whole, it.exact, it.away = FX.why(l.e, l.hit), l.best, l.whole, l.exact, l.away
 		items[#items + 1] = it
@@ -1799,7 +1912,7 @@ local function findList(ent)
 	local out = { box }
 	for _, it in ipairs(M.grouped(items, o, { { key = "hits", name = plural(FX.n, "match", "matches") } })) do out[#out + 1] = it end
 	if FX.n == 0 then out[#out + 1] = { note = "0 matches", key = "note" } end
-	if #light > FX.SHOWN then out[#out + 1] = { note = ("%d more: more letters narrow them"):format(#light - FX.SHOWN), key = "note:more" } end
+	if FX.n > #FX.top then out[#out + 1] = { note = ("%d more: more letters narrow them"):format(FX.n - #FX.top), key = "note:more" } end
 	return out, false
 end
 
@@ -1819,7 +1932,7 @@ M.itemRow = itemRow
 -- (Wilson's), how many of how many, and what one is worth now. A group's kills apart (what a
 -- group's corpse holds for us is not what a lone kill's holds), never mixed in.
 local VERB = { { "^Corpses", "Drops" }, { "^Skinning", "Skinned" }, { "^Herbalism", "Herbs gathered" }, { "^Mining", "Mined" },
-	{ "^Pickpocket", "Pickpocketed" } }
+	{ "^Pickpocket", "Pickpocketed" }, { "^Herb Gathering", "Herbs gathered" }, { "^Opening", "Opened" } }
 local function verb(label)
 	for _, v in ipairs(VERB) do
 		local out, n = label:gsub(v[1], v[2])
@@ -2058,6 +2171,23 @@ function M.claimSections(e)
 		end
 		section("Drops" .. CLAIM, ("of %d looted"):format(l.windows), rows)
 	end
+	local node = e.npc and CL.Flight(e.npc)
+	if node then
+		rows = {}
+		for _, r in ipairs(CL.Routes(node) or {}) do
+			local master = CL.Master(r.to)
+			local cost
+			for st = 4, 8 do if r.cost[st] then cost = r.cost[st] break end end
+			local time = r.seconds and ("%d:%02d"):format(math.floor(r.seconds / 60), r.seconds % 60) or nil
+			local words = join({ cost and money(cost) or nil, time, #r.hops > 2 and plural(#r.hops - 2, "stop", "stops") or nil }, "  ")
+			local row = master and M.claimThingRow({ npc = master }, words)
+				or { key = "cflight:" .. r.to, name = ("Flight point %d"):format(r.to), right = words, dim = true, unseen = true }
+			row.key = "cflight:" .. r.to
+			rows[#rows + 1] = row
+		end
+		table.sort(rows, function(a, b) return (a.name or "") < (b.name or "") or (a.name == b.name and a.key < b.key) end)
+		section("Flies to" .. CLAIM, tostring(#rows), rows)
+	end
 	local src = CL.Source(c.build, "npcs")
 	if src and #out > 0 or (src and e.unseen) then
 		out[#out + 1] = { label = "Source", right = "", rows = {
@@ -2165,8 +2295,71 @@ function M.itemSections(id)
 	for _, label in ipairs(wayNames) do section(label .. " from", ways[label]) end
 	section("Comes from", gave)
 	section("Taught by", teaches)
+	for _, s2 in ipairs(M.claimItemSections(id)) do out[#out + 1] = s2 end
 	if MK.gaps and #MK.gaps > 0 then out[#out + 1] = { label = "To fill in", right = "", rows = MK.gaps } end
 	MK.gaps = nil
+	return out
+end
+
+-- What other players recorded of item id (Claims.lua's item index): who sells it (at the price
+-- they read, the first standing they recorded), and each way it came (a corpse, skinning or
+-- gathering, an object, a container), each with its sample beside it (how many of how many, never
+-- a rate made of it alone); under labels saying whose, the source last
+function M.claimItemSections(id)
+	local out = {}
+	local ci = C.Claims.Item(id)
+	if not ci then return out end
+	local CLAIM = " (others)"
+	local function section(label, rows)
+		if #rows == 0 then return end
+		table.sort(rows, byDistance)
+		out[#out + 1] = { label = label .. CLAIM, right = tostring(#rows), rows = rows }
+	end
+	local sells = {}
+	for _, npc in ipairs(ci.vendors) do
+		local v = C.Claims.Vendor(npc)
+		local cost
+		for _, w in ipairs(v and v.rows or {}) do
+			if w.item == id then
+				for st = 4, 8 do if w.cost[st] then cost = w.cost[st] break end end
+			end
+		end
+		sells[#sells + 1] = M.claimThingRow({ npc = npc }, join({ cost and cost > 0 and money(cost) or nil, v and v.sources and ("%d+ players"):format(v.sources) or nil }, "  "))
+	end
+	section("Sold by", sells)
+	local ways, order, build = {}, {}, nil
+	for _, key in ipairs(ci.loot) do
+		local side, n, rest = key:match("^(%a+):(%d+)(.*)$")
+		local l = C.Claims.Loot(key)
+		if side and l and l.windows > 0 then
+			local got
+			for _, it in ipairs(l.items) do if it.item == id then got = it end end
+			if got then
+				build = build or l.build
+				-- the way: a corpse, an object, a container; a spell's (skinning, gathering, opening) by
+				-- the game's own name of the spell; a quest's drops and a group's corpses apart
+				local spell = tonumber(rest:match("|spell:(%d+)") or "")
+				local label = spell and (verb(R.SpellName(spell) or "Gathered") .. " from")
+					or (side == "npc" and "Dropped by" or side == "object" and "Comes from" or "Contained in")
+				if rest:find("|quest") then label = label .. ", on its quest" end
+				if rest:find("|group") then label = label .. ", in groups" end
+				if not ways[label] then ways[label], order[#order + 1] = {}, label end
+				local words = ("%d of %d looted"):format(got.drops, l.windows)
+				local row
+				if side == "item" then
+					row = itemRow(tonumber(n), words, { dim = true, key = "ci:" .. key })
+				else
+					row = M.claimThingRow(side == "npc" and { npc = tonumber(n) } or { object = tonumber(n) }, words)
+					row.key = "ci:" .. key
+				end
+				local w = ways[label]
+				w[#w + 1] = row
+			end
+		end
+	end
+	table.sort(order)
+	for _, label in ipairs(order) do section(label, ways[label]) end
+	if #out > 0 then out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(build, nil, "loot", "ci") } end
 	return out
 end
 
@@ -2186,6 +2379,88 @@ function M.questSections(q)
 	table.sort(takes, byDistance)
 	if #gives > 0 then out[#out + 1] = { label = "Given by", right = tostring(#gives), rows = gives } end
 	if #takes > 0 then out[#out + 1] = { label = "Handed in at", right = tostring(#takes), rows = takes } end
+	for _, s2 in ipairs(M.claimQuestSections(q, gives, takes)) do out[#out + 1] = s2 end
+	return out
+end
+
+-- a row for a thing other players' records name (an NPC's or object's ID): its page when the book
+-- holds it (an unseen entry for one only they saw), else its name alone
+function M.claimThingRow(t, right)
+	local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
+	local e = FX.entryOf(key)
+	local pmap, px, py = player()
+	if e then
+		local here = pmap and e.maps[pmap]
+		local it = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
+		if right then it.right = join({ right, it.right }, "  ") end
+		return it
+	end
+	local c = t.npc and C.Claims.Npc(t.npc) or (t.object and C.Claims.Object(t.object))
+	local name = (t.npc and C.NpcNamed(t.npc) and C.NpcName(t.npc)) or (c and c.name) or (t.npc and ("Creature %d"):format(t.npc) or ("Object %d"):format(t.object))
+	return { key = "c" .. key, name = name, right = right or "", dim = true, unseen = true, icon = NO_ICON }
+end
+-- the source row of a claim: whose, which build, how many players' files, and the file
+function M.sourceRows(build, sources, dataset, prefix)
+	local src = C.Claims.Source(build, dataset)
+	if not src then return {} end
+	return { { key = prefix .. ":src", name = ("%s, build %s"):format(src.name, src.build or "?"), right = sources and ("%s+ players"):format(sources) or "", dim = true },
+		{ key = prefix .. ":link", name = src.link, right = "", dim = true },
+		{ key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } }
+end
+-- What other players recorded of quest q (Claims.lua), under labels saying whose: its levels and
+-- the quests before and after it, what it asks (each objective's thing and count), what it gives,
+-- who gives and takes it where ours lack them; the source last
+M.OBJ = { monster = "Kill", item = "Bring", object = "Use", gameobject = "Use", event = "Do", reputation = "Reach", money = "Pay" }
+function M.claimQuestSections(q, gives, takes)
+	local out = {}
+	local c = C.Claims.Quest(q)
+	if not c then return out end
+	local CLAIM = " (others)"
+	local rows = {}
+	if c.level then rows[#rows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level), dim = true } end
+	for _, pq in ipairs(c.prev) do
+		rows[#rows + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
+			icon = [[Interface\GossipFrame\IncompleteQuestIcon]], link = { quest = pq }, go = P.thing("quest:" .. pq), dim = true }
+	end
+	if c.next then
+		rows[#rows + 1] = { key = "cq:next", name = questTitle(c.next) or "A quest the game has not sent yet", right = "after it",
+			icon = [[Interface\GossipFrame\IncompleteQuestIcon]], link = { quest = c.next }, go = P.thing("quest:" .. c.next), dim = true }
+	end
+	if #rows > 0 then out[#out + 1] = { label = "Quest" .. CLAIM, right = "", rows = rows } end
+	rows = {}
+	for i, o in ipairs(c.objectives) do
+		local verb = M.OBJ[o.kind] or "Do"
+		local n = o.amount and o.amount > 1 and (" x%d"):format(o.amount) or ""
+		if o.kind == "item" and o.id then
+			rows[#rows + 1] = itemRow(o.id, verb .. n, { dim = true, key = "cq:obj:" .. i })
+		elseif (o.kind == "monster" or o.kind == "object" or o.kind == "gameobject") and o.id then
+			local r = M.claimThingRow(o.kind == "monster" and { npc = o.id } or { object = o.id }, verb .. n)
+			r.key, r.dim = "cq:obj:" .. i, true
+			rows[#rows + 1] = r
+		else
+			rows[#rows + 1] = { key = "cq:obj:" .. i, name = ("%s %s"):format(verb, o.kind ~= "" and o.kind or "something"), right = n, dim = true }
+		end
+	end
+	if #rows > 0 then out[#out + 1] = { label = "Asks" .. CLAIM, right = tostring(#rows), rows = rows } end
+	rows = {}
+	for _, it in ipairs(c.items) do rows[#rows + 1] = itemRow(it.item, it.count > 1 and ("x%d"):format(it.count) or "", { dim = true, key = "cq:item:" .. it.item }) end
+	for _, it in ipairs(c.choices) do rows[#rows + 1] = itemRow(it.item, join({ "a choice", it.count > 1 and ("x%d"):format(it.count) or nil }, "  "), { dim = true, key = "cq:choice:" .. it.item }) end
+	if c.money and c.money > 0 then rows[#rows + 1] = { key = "cq:money", name = "Coin", right = money(c.money), icon = COIN_ICON, dim = true } end
+	if #rows > 0 then out[#out + 1] = { label = "Gives" .. CLAIM, right = "", rows = rows } end
+	local function others(list, ours, label)
+		local have = {}
+		for _, r in ipairs(ours) do if r.e then have[keyOf(r.e)] = true end end
+		local rs = {}
+		for _, t in ipairs(list) do
+			local key = t.npc and ("npc:" .. t.npc) or ("object:" .. t.object)
+			if not have[key] then rs[#rs + 1] = M.claimThingRow(t) end
+		end
+		table.sort(rs, byDistance)
+		if #rs > 0 then out[#out + 1] = { label = label .. CLAIM, right = tostring(#rs), rows = rs } end
+	end
+	others(c.givers, gives, "Given by")
+	others(c.enders, takes, "Handed in at")
+	if #out > 0 then out[#out + 1] = { label = "Source", right = "", rows = M.sourceRows(c.build, nil, "quests.enUS", "cq") } end
 	return out
 end
 
@@ -2904,6 +3179,10 @@ local function drawMap(sub)
 	if placed and sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), lit = true, other = sub.e.unseen } end
 		for _, p in ipairs(placed.killed or {}) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), other = true } end
+		-- a thing seen by us: where other players saw it too, faint (their records, never its place)
+		if not sub.e.unseen then
+			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), other = true } end
+		end
 		if #placed.spots == 0 and placed.roams then
 			local s = placed.roams
 			local row = s.rows[s.j0]
@@ -2951,7 +3230,11 @@ local function factLines(it)
 		return out
 	end
 	out[1] = ("|cffffd100%s|r"):format(nameOf(e))
-	if e.unseen then out[#out + 1] = "|cff9d9d9dNot seen by you: Efficient Games' players saw it|r" end
+	if e.unseen then out[#out + 1] = "|cff9d9d9dNot seen by you: Efficient Games' players saw it|r"
+	elseif it.map then
+		local n = #FX.othersAt(e, it.map)
+		if n > 0 then out[#out + 1] = ("|cff9d9d9dEfficient Games' players saw it at %s here (faint)|r"):format(plural(n, "place", "places")) end
+	end
 	local about = says(e, B.KindOf(e) or "creature")
 	if about ~= "" then out[#out + 1] = about end
 	local when, on = FX.during(e)
@@ -3114,17 +3397,69 @@ function UI.mapStops(ent)
 	return out
 end
 -- the fog over the map's unwalked cells, at the framing shown (drawn again when its scale changed)
--- The fog is laid at one scale over the cells in view and a third of a view round them (half a
--- view made the Map's push 8 ms), and while its
+-- The fog is laid at one scale over the cells in view and a third of a view round them, and while its
 -- map's ground walked is as laid (C.ClearStamp), the camera within UI.FOG_SPAN of that scale and the
 -- view inside what was laid, it is only scaled (UI.fog:SetScale), never laid again (each frame of a
--- zoom, and each step on the Map, laid it anew, 2026-12-04)
+-- zoom, and each step on the Map, laid it anew, 2026-12-04). Laying it is spread: the cells in view
+-- now, the margin round them a few milliseconds a frame after (UI.fogMore; the whole at once made
+-- the Map's push 8 to 10 ms on the real journal, 5 of them the fog).
 UI.FOG_SPAN = 1.4
+UI.FOG_MS = 2 -- the margin's share of a frame
 UI.fogLaid = {}
+-- one row's pieces from column c0 to c1, after the n laid (UI.fogCtx: the map and the scale laid at)
+function UI.fogRow(row, c0, c1)
+	local x = UI.fogCtx
+	G.Fog(x.m, x.clear, row, c0, c1, function(half, a, b, kind, right)
+		local n = x.n + 1
+		x.n = n
+		local t = fogs[n]
+		if not t then
+			t = UI.fog:CreateTexture(nil, "ARTWORK")
+			fogs[n] = t
+		end
+		t:Show()
+		-- its art, corners and colour set only when they differ from what it holds (the fog is
+		-- laid again as the camera moves on: most pieces keep their look)
+		local look = kind .. (half == 1 and "1" or "0") .. (right and "r" or "l")
+		if t.look ~= look then
+			t.look = look
+			if kind == "solid" then
+				t:SetColorTexture(1, 1, 1, 1)
+				t:SetTexCoord(0, 1, 0, 1)
+			else
+				t:SetTexture(FOG_ART .. FOG_FILE[kind] .. "-" .. FOG_VERSION, "CLAMP", "CLAMP", "LINEAR")
+				local t0 = half == 1 and 1 or 0
+				if kind == "edgeY" then t:SetTexCoord(t0, 0, 1 - t0, 0, t0, 1, 1 - t0, 1)
+				else
+					local l = right and 1 or 0
+					t:SetTexCoord(l, 1 - l, t0, 1 - t0)
+				end
+			end
+			t:SetVertexColor(unpack(C.MapArt.LOOK.fog))
+		end
+		local top = row * x.ch + half * x.ch / 2
+		t:ClearAllPoints()
+		t:SetPoint("TOPLEFT", UI.fog, "TOPLEFT", a * x.cw / 2, -top)
+		t:SetPoint("BOTTOMRIGHT", UI.fog, "TOPLEFT", math.min((b + 1) * x.cw / 2, x.CW), -math.min(top + x.ch / 2, x.CH))
+	end)
+end
+-- the margin's rows still to lay (UI.fogCtx.left: { row, c0, c1 } each), a slice of a frame; the
+-- laid bounds grown to the whole once none is left
+function UI.fogMore()
+	local x = UI.fogCtx
+	if not (x and x.left) then return end
+	local t0 = debugprofilestop()
+	while x.at <= #x.left and debugprofilestop() - t0 < UI.FOG_MS do
+		local seg = x.left[x.at]
+		x.at = x.at + 1
+		UI.fogRow(seg[1], seg[2], seg[3])
+	end
+	if x.at > #x.left then x.left = nil end
+end
 function UI.drawFog()
 	local f, map = UI.shownOn, UI.fogMap
-	local n = 0
 	local m = map and C.Map(map)
+	local n = 0
 	if f and m and f.map == map then
 		local s = G.CELL
 		local cw, ch = s / m.w * f.CW, s / m.h * f.CH
@@ -3142,47 +3477,28 @@ function UI.drawFog()
 		end
 		UI.fog:SetScale(1)
 		local mc, mr = math.ceil(vw / cw / 3), math.ceil(vh / ch / 3)
-		c0, c1 = math.max(0, c0 - mc), math.min(m.cols - 1, c1 + mc)
-		r0, r1 = math.max(0, r0 - mr), math.min(m.rows - 1, r1 + mr)
-		L.map, L.stamp, L.kb, L.c0, L.c1, L.r0, L.r1 = map, stamp, kb, c0, c1, r0, r1
-		local clear = C.Clear(map)
-		for row = r0, r1 do
-			G.Fog(m, clear, row, c0, c1, function(half, a, b, kind, right)
-				n = n + 1
-				local t = fogs[n]
-				if not t then
-					t = UI.fog:CreateTexture(nil, "ARTWORK")
-					fogs[n] = t
-				end
-				t:Show()
-				-- its art, corners and colour set only when they differ from what it holds (the fog is
-				-- laid again as the camera moves on: most pieces keep their look)
-				local look = kind .. (half == 1 and "1" or "0") .. (right and "r" or "l")
-				if t.look ~= look then
-					t.look = look
-					if kind == "solid" then
-						t:SetColorTexture(1, 1, 1, 1)
-						t:SetTexCoord(0, 1, 0, 1)
-					else
-						t:SetTexture(FOG_ART .. FOG_FILE[kind] .. "-" .. FOG_VERSION, "CLAMP", "CLAMP", "LINEAR")
-						local t0 = half == 1 and 1 or 0
-						if kind == "edgeY" then t:SetTexCoord(t0, 0, 1 - t0, 0, t0, 1, 1 - t0, 1)
-						else
-							local l = right and 1 or 0
-							t:SetTexCoord(l, 1 - l, t0, 1 - t0)
-						end
-					end
-					t:SetVertexColor(unpack(C.MapArt.LOOK.fog))
-				end
-				local top = row * ch + half * ch / 2
-				t:ClearAllPoints()
-				t:SetPoint("TOPLEFT", UI.fog, "TOPLEFT", a * cw / 2, -top)
-				t:SetPoint("BOTTOMRIGHT", UI.fog, "TOPLEFT", math.min((b + 1) * cw / 2, f.CW), -math.min(top + ch / 2, f.CH))
-			end)
+		local C0, C1 = math.max(0, c0 - mc), math.min(m.cols - 1, c1 + mc)
+		local R0, R1 = math.max(0, r0 - mr), math.min(m.rows - 1, r1 + mr)
+		-- what is laid: the view's cells now, its margin in the frames after (UI.fogMore), counted laid
+		-- from now (the camera's first moves inside it only scale it: laying the whole again for a
+		-- margin a frame away made each frame of an ease cost the push again)
+		L.map, L.stamp, L.kb, L.c0, L.c1, L.r0, L.r1 = map, stamp, kb, C0, C1, R0, R1
+		local x = { m = m, clear = C.Clear(map), cw = cw, ch = ch, CW = f.CW, CH = f.CH, n = 0, left = {}, at = 1 }
+		UI.fogCtx = x
+		for row = r0, r1 do UI.fogRow(row, c0, c1) end
+		for row = R0, R1 do
+			if row < r0 or row > r1 then x.left[#x.left + 1] = { row, C0, C1 }
+			else
+				if C0 < c0 then x.left[#x.left + 1] = { row, C0, c0 - 1 } end
+				if C1 > c1 then x.left[#x.left + 1] = { row, c1 + 1, C1 } end
+			end
 		end
+		n = x.n
+	else
+		UI.fogCtx = nil
 	end
 	for i = n + 1, #fogs do fogs[i]:Hide() end
-	if n == 0 then UI.fogLaid.map = nil end
+	if n == 0 and not (UI.fogCtx and UI.fogCtx.left and #UI.fogCtx.left > 0) then UI.fogLaid.map = nil end
 end
 -- the Map drawn: the chosen thing (or ground) framed with the player, every thing of the set a pin,
 -- the chosen lit, the fog, the band
@@ -4405,10 +4721,10 @@ function FX.type(b)
 	box:SetPoint("RIGHT", b, "RIGHT", -10, 0)
 	box:SetHeight(22)
 	FX.typing = true
-	box:SetText(FX.query)
+	box:SetText(FX.want or FX.query)
 	box:Show()
 	box:SetFocus()
-	box:SetCursorPosition(#FX.query)
+	box:SetCursorPosition(#(FX.want or FX.query))
 	-- after the press has let the pad go
 	if not WC.Mouse() then
 		C_Timer.After(0, function()
@@ -4813,6 +5129,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			end
 		end
 		if heatWork() then UI.layShapes() end
+		UI.fogMore()
 		since = since + elapsed
 		-- what the page waited on has all arrived: drawn in this frame, never at the next tick
 		if UI.arriving and not C.BookFinding() then since = 0.5 end

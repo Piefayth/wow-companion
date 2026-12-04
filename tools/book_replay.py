@@ -683,18 +683,31 @@ do
 	UI.choose(1)
 	page.pad.cross()
 	frames(1)
+	-- a letter's cost: the keypress itself and every frame of its scoring (FX.searchWork, a slice a
+	-- frame), each frame timed alone; how many frames until the matches were shown
+	local slowest, slowestFrames = 0, ""
 	for _, q in ipairs({ "g", "gr", "gru", "grun", "grunt", "s", "si", "sil", "silk", "l", "li", "lin", "line", "linen", "o", "or" }) do
 		local t2 = CLOCK()
 		FX.box:SetText(q)
 		FX.box.scripts.OnTextChanged(FX.box)
 		local w = (CLOCK() - t2) * 1000
+		local n = 0
+		repeat
+			local t3 = CLOCK()
+			frames(1, 1 / 60)
+			local f = (CLOCK() - t3) * 1000
+			if f > w then w = f end
+			n = n + 1
+		until not FX.job or n > 600
 		if w > worst then worst, word = w, ("%q (%d matches)"):format(q, FX.n) end
-		frames(1, 1 / 60)
+		if n > tonumber(slowestFrames:match("^%d+") or "0") then slowestFrames = ("%d frames for %q"):format(n, q) end
 	end
+	say("  typing: the matches shown after at most %s", slowestFrames)
 	FX.box.scripts.OnEscapePressed(FX.box)
 	frames(2)
 	SimpleControllerKeyboard = nil
-	say("  typing a letter: the longest search and draw %.1f ms, at %s", worst, word)
+	say("  typing a letter: the longest frame of a search (its keypress or a frame of its scoring) %.1f ms, at %s", worst, word)
+	if worst > 8 then wrong("%s: a frame of typing over 8 ms", TAG) end
 end
 say("  the tab's work in all %d frames (the harness's: every zone pushed, every frame a tick): %d over 8 ms, the longest %.1f ms",
 	ticks, slow, longest)
