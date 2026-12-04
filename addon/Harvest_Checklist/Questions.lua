@@ -73,6 +73,8 @@ end
 function C.NpcName(id)
 	return look(id) and names[id] or "Creature " .. id
 end
+-- whether the game has named it (C.NpcName's words are then its name, not a stand-in)
+function C.NpcNamed(id) return look(id) end
 -- its title as the game gives it; nil with none (or none known yet)
 function C.NpcTitle(id)
 	return look(id) and titles[id] or nil

@@ -147,7 +147,8 @@ for _, font in ipairs({ "GameFontHighlight", "GameFontHighlightSmall", "GameFont
 	_G[font] = region()
 end
 GameTooltip = region()
-C_Timer = { After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
+UIParent = region()
+C_Timer ={ After = function(_, fn) TIMERS[#TIMERS + 1] = fn end }
 date = os.date
 NOW = 0
 GetServerTime = function() return NOW end
@@ -847,7 +848,8 @@ local function check(where)
 	end
 	local listed = 0
 	for _, f in ipairs(rs) do if f.entry.e and not f.entry.name:find("^  ") then listed = listed + 1 end end
-	if seenHere > 0 and listed == 0 then problem("%s: %d things seen here and none listed", where, seenHere) end
+	-- (Find lists what its words match, or its picks: none of it by being here)
+	if seenHere > 0 and listed == 0 and lk ~= "find" then problem("%s: %d things seen here and none listed", where, seenHere) end
 	-- a fresh look lights the first thing, never a heading
 	for _, f in ipairs(rs) do
 		if rawget(f, "chosen") and not f.entry.e and listed > 0 and not MOUSE then
@@ -882,7 +884,8 @@ local function check(where)
 				problem("%s: giver %s under %s, its state %s", where, r.key, tostring(section), todo(r))
 			end
 			if not saw[r.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, r.key) end
-			if not headed then
+			-- (Find's matches are ranked by their best field before their distance, and come from every zone)
+			if not headed and lk ~= "find" then
 				if not r.e.maps[MAP] then problem("%s: %s listed here, never seen on the player's map", where, r.key) end
 				if last and last.dist == nil and r.dist ~= nil then problem("%s: %s placed after one not placed", where, r.key) end
 				if last and last.dist and r.dist and r.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it", where, r.key) end
@@ -895,7 +898,7 @@ local function check(where)
 			if title and r.line:find("Level 5", 1, true) then problem("%s: %s's line names the level line as a title", where, r.key) end
 			if title and not r.what and lk ~= "service" then TITLED = (TITLED or 0) + 1 end
 			-- (a To do row says what to do, its title on its page)
-			if title and r.line ~= "" and not r.line:find(title, 1, true) and not r.what and lk ~= "todo" then
+			if title and r.line ~= "" and not r.line:find(title, 1, true) and not r.what and lk ~= "todo" and lk ~= "find" then
 				-- what fits: the title is the first clause after where it stands, dropped only when it is too long to fit
 				local alone = (r.line:match("^(.-) · ") or r.line) .. " · " .. title
 				if #alone * 6 <= C.BookRowRoom() then problem("%s: %s's line %q lacks its title", where, r.key, r.line) end
@@ -1164,6 +1167,166 @@ if aimedOne then
 elseif WEST then
 	-- the planted world (WEST set) has spots: creature 1, spoken to
 	problem("no spot to aim at")
+end
+-- Find: typed through a stand-in of Simple Controller: Keyboard (its Edit opens on our box, the
+-- words written into it, its close calling finish), at every size; without the keyboard addon the
+-- search row says why and cross types nothing; with the mouse, Escape clears. Each entry indexed is
+-- found by the first word of its name (and that word's first two letters); every row listed is a
+-- match, in Find.lua's order; the cursor stays on the search row while typing. The quick picks:
+-- each opens on exactly what answers it, its heading counting them.
+do
+	local FX, F = C.BookFind, C.Find
+	WINDOW = CreateFrame("Frame") -- a frame: the box takes its scale and strata
+	local findMode
+	for i = 1, #C.BookModes do if C.BookModes[i].door == 1 then findMode = i end end
+	local function searchRow()
+		for _, f in ipairs(FRAMES) do
+			local e = rawget(f, "entry")
+			if f.shown and type(e) == "table" and e.box and inBook(f) then return f end
+		end
+	end
+	local function listedRows()
+		local out = {}
+		for _, f in ipairs(FRAMES) do
+			local e = rawget(f, "entry")
+			if f.shown and type(e) == "table" and e.e and inBook(f) then out[#out + 1] = f end
+		end
+		table.sort(out, function(a, b) return (rawget(a, "oy") or 0) > (rawget(b, "oy") or 0) end)
+		return out
+	end
+	local function type_(text)
+		FX.box:SetText(text)
+		FX.box.scripts.OnTextChanged(FX.box)
+		frames(1)
+	end
+	MOUSE = false
+	local typedAt = 0
+	for _, size in ipairs({ { 470, 398 }, { 270, 218 }, { 690, 578 } }) do
+		detail.w, detail.h = size[1], size[2]
+		SimpleControllerKeyboard = nil
+		C.BookMode(findMode)
+		frames(1)
+		settle("find")
+		local where = ("find %dx%d"):format(size[1], size[2])
+		local b = searchRow()
+		if not b then problem("%s: no search row", where) break end
+		SELECT(b)
+		for _, p in ipairs(page.pad.prompts()) do
+			if p[1] == "PAD1" then problem("%s, no keyboard: the foot offers %s on the search row", where, p[2]) end
+		end
+		b.scripts.OnClick(b, "LeftButton")
+		frames(1)
+		if FX.typing then problem("%s, no keyboard: cross typed", where) end
+		local said
+		for _, g in ipairs(FRAMES) do
+			if g.shown and type(g.text) == "string" and g.text:find("needs Simple Controller: Keyboard", 1, true) and inBook(g) then said = true end
+		end
+		if not said then problem("%s, no keyboard: the search row does not say why it cannot type", where) end
+		-- the keyboard
+		local edited, finish
+		SimpleControllerKeyboard = { Edit = function(box, fn) edited, finish = box, fn end }
+		frames(1)
+		b = searchRow()
+		SELECT(b)
+		b.scripts.OnClick(b, "LeftButton")
+		frames(1)
+		if edited ~= FX.box then problem("%s: the keyboard did not open on the search box", where) end
+		local tried = 0
+		for key, ent in pairs(FX.ix.entries) do
+			local name
+			for _, t in ipairs(ent.texts) do if t.field == "name" and not name then name = t end end
+			if name and tried < (size[1] == 470 and 40 or 6) then
+				tried = tried + 1
+				for _, q in ipairs({ name.words[1], name.words[1]:sub(1, 2) }) do
+					type_(q)
+					typedAt = typedAt + 1
+					if not FX.hits[key] then problem("%s: %s not found by %q (its name %q)", where, key, q, name.text) end
+					if CURSOR ~= searchRow() then problem("%s: typing %q moved the cursor off the search row (to %s)", where, q, tostring(CURSOR and rawget(CURSOR, "entry") and CURSOR.entry.key)) end
+					-- every row a match, in the order Find.lua ranks
+					local rs, prev = listedRows(), nil
+					local n = 0
+					for _, f in ipairs(rs) do
+						local r = f.entry
+						n = n + 1
+						if not FX.hits[(r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object] then problem("%s: %s listed for %q, no match", where, r.key, q) end
+						if prev and F.Before(r, prev) then problem("%s: for %q, %s listed after %s, ranked before it", where, q, r.key, prev.key) end
+						prev = r
+					end
+					if n ~= FX.n then problem("%s: %q matched %d, %d listed", where, q, FX.n, n) end
+					fits(where .. ", " .. q)
+				end
+			end
+		end
+		-- the keyboard closes: the words kept, the box gone
+		local kept = FX.query
+		if finish then finish() end
+		frames(1)
+		if FX.typing or FX.query ~= kept or FX.box.shown then problem("%s: closing the keyboard lost the words or left the box", where) end
+		-- the menu clears them
+		local menu = page.pad.menu()
+		if kept ~= "" and #menu ~= 1 then problem("%s: no Clear in the menu with words held", where) end
+		if menu[1] then menu[1][2]() frames(1) end
+		if FX.query ~= "" then problem("%s: the menu's Clear left %q", where, FX.query) end
+	end
+	if typedAt == 0 and next(FX.ix.entries) then problem("find: nothing typed") end
+	-- the mouse: a click on the search row focuses the box; Escape clears the words
+	MOUSE = true
+	detail.w, detail.h = 470, 398
+	frames(1)
+	local b = searchRow()
+	if b then
+		b.scripts.OnClick(b, "LeftButton")
+		if not FX.typing then problem("find, mouse: a click on the search row did not type") end
+		type_("a")
+		FX.box.scripts.OnEscapePressed(FX.box)
+		frames(1)
+		if FX.typing or FX.query ~= "" then problem("find, mouse: Escape left %q", FX.query) end
+	end
+	MOUSE = false
+	-- the quick picks: each heading opened lists exactly what answers it
+	frames(1)
+	for _, p in ipairs(FX.PICKS) do
+		local head
+		for _, f in ipairs(FRAMES) do
+			local e = rawget(f, "entry")
+			if f.shown and type(e) == "table" and e.pick == p.key and inBook(f) then head = f end
+		end
+		local want = {}
+		local n = 0
+		for _, t in ipairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+			for _, e in pairs(t) do
+				if FX.answers(e, p) then want[(e.npc and "npc:" .. e.npc) or "object:" .. e.object] = true n = n + 1 end
+			end
+		end
+		if not head then
+			if p.key ~= "unkind" or n > 0 then problem("find: no %s pick", p.key) end
+		else
+			if head.entry.n ~= n then problem("find: the %s pick counts %d, %d answer it", p.key, head.entry.n, n) end
+			SELECT(head)
+			head.scripts.OnClick(head, "LeftButton")
+			frames(1)
+			local got = 0
+			for _, f in ipairs(listedRows()) do
+				local r = f.entry
+				if r.pick0 == p.key then
+					got = got + 1
+					if not want[(r.e.npc and "npc:" .. r.e.npc) or "object:" .. r.e.object] then problem("find: %s under the %s pick", r.key, p.key) end
+				end
+			end
+			if got ~= n then problem("find: the %s pick opened on %d, %d answer it", p.key, got, n) end
+			if n > 0 then PICKED = (PICKED or 0) + 1 end
+			fits("find, pick " .. p.key)
+			for _, f in ipairs(FRAMES) do
+				local e = rawget(f, "entry")
+				if f.shown and type(e) == "table" and e.pick == p.key and inBook(f) then head = f end
+			end
+			head.scripts.OnClick(head, "LeftButton")
+			frames(1)
+		end
+	end
+	-- the planted world (WEST set) has a banker: its pick held it
+	if WEST and not PICKED then problem("find: no pick held anything") end
+	SimpleControllerKeyboard = nil
 end
 page.shown = false
 WINDOW = nil

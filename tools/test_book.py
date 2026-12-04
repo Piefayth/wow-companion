@@ -621,7 +621,7 @@ def main():
             if where < 0.5:
                 h["dist"] = rnd.choice([0, 5.5, 40, 40])
             elif where < 0.8:
-                h["zone"] = rnd.choice(["Durotar", "Orgrimmar", "Barrens"])
+                h["away"] = rnd.choice(["Durotar", "Orgrimmar", "Barrens"])
             hits.append(h)
         lua_hits = lua.table_from([tc.to_lua(lua, h) for h in hits])
         lua.globals().FIND_SORTED = lua_hits
@@ -629,7 +629,7 @@ def main():
         order = [h["key"] for h in lua_list(lua.globals().FIND_SORTED)]
 
         def rank(h):
-            place = (0, h["dist"], "") if "dist" in h else (1, 0, h["zone"].encode()) if "zone" in h else (2, 0, b"")
+            place = (0, h["dist"], "") if "dist" in h else (1, 0, h["away"].encode()) if "away" in h else (2, 0, b"")
             return (h["best"], -h["whole"], 0 if h["exact"] else 1, place[0], place[1], place[2], h["name"].encode(), h["key"].encode())
         want_order = [h["key"] for h in sorted(hits, key=rank)]
         check(order == want_order, "find run %d: F.Before ordered %s, want %s" % (run, order, want_order))

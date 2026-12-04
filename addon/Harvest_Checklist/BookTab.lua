@@ -87,10 +87,12 @@ local PIN, DIM_PIN, ARROW = 16, C.MapArt.LOOK.dimSize, C.MapArt.LOOK.arrow -- th
 local NO_ICON, COIN_ICON = 134400, 133784
 -- a trainer's kind (Book's trainer.type: C_Trainer.GetTrainerType, Enum.TrainerType)
 local TRAINER = { general = 0, profession = 2, pet = 3 }
-local QUEST_ICON = [[Interface\GossipFrame\AvailableQuestIcon]] -- the game's yellow "!": a quest to take
-local READY_ICON = [[Interface\GossipFrame\ActiveQuestIcon]]    -- its yellow "?": one to hand in
-local MARK = "communities-icon-notification" -- the game's own unread dot (the Communities list's): a visit would read more
-local LIT_ROW = [[Interface\QuestFrame\UI-QuestTitleHighlight]] -- a detail row under the cursor, as a hovered row
+local ART = {
+	quest = [[Interface\GossipFrame\AvailableQuestIcon]], -- the game's yellow "!": a quest to take
+	ready = [[Interface\GossipFrame\ActiveQuestIcon]],    -- its yellow "?": one to hand in
+	mark = "communities-icon-notification", -- the game's own unread dot (the Communities list's): a visit would read more
+	lit = [[Interface\QuestFrame\UI-QuestTitleHighlight]], -- a detail row under the cursor, as a hovered row
+}
 local DISC = C.MapArt.DISC
 local AREA = C.MapArt.LOOK.area -- where a creature may stand: Explore's colours
 local ROAM = C.MapArt.LOOK.roam -- where it roams
@@ -110,11 +112,11 @@ local SERVICE = { banker = "Banker", taxiNode = "Flight master", binder = "Innke
 	transmogrifier = "Transmogrifier", characterBanker = "Banker", accountBanker = "Warband bank" }
 -- The lists. The doors along the top (L.doors): what a player comes with (docs/proposals/compendium.md;
 -- the player, 2026-12-04: "organized like a database not organized around how a user would actually
--- use it"); Find (the search, stage 2) joins them with its index. Nearby's filter (L.filters,
--- triangle's menu): everything, or one kind (B.KINDS: the old views as a filter). What fills an
--- empty list (L.fill). The door open and the filter (L.door, L.filter), kept for the session.
-local L = { door = 1, filter = "all",
-	doors = { { key = "nearby", name = "Nearby" }, { key = "todo", name = "To do" } },
+-- use it"): Find (the search, FX below), Nearby, To do. Nearby's filter (L.filters, triangle's
+-- menu): everything, or one kind (B.KINDS: the old views as a filter). What fills an empty list
+-- (L.fill). The door open and the filter (L.door, L.filter), kept for the session; Nearby first.
+local L = { door = 2, filter = "all",
+	doors = { { key = "find", name = "Find" }, { key = "nearby", name = "Nearby" }, { key = "todo", name = "To do" } },
 	filters = { { key = "all", name = "Everything" } },
 	fill = { all = "What you see, talk to or open appears here.", vendor = "Open a vendor's shop and it appears here.",
 		trainer = "Open a trainer's lessons and it appears here.", giver = "Talk to a quest giver and it appears here.",
@@ -144,8 +146,20 @@ local book = B.Facts()
 local changed = {}          -- entry key -> true: changed since the details were drawn
 local listDirty = true      -- a record of the list shown came since it was drawn
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
--- the list shown: "todo", or Nearby's filter ("all" or a kind's key)
-local function listKey() return L.doors[L.door].key == "todo" and "todo" or L.filter end
+-- the list shown: "find", "todo", or Nearby's filter ("all" or a kind's key)
+local function listKey()
+	local d = L.doors[L.door].key
+	return (d == "find" or d == "todo") and d or L.filter
+end
+-- the kind the list shown may hold (B.Holds'): Find's and To do's any entry
+function L.holds()
+	local lk = listKey()
+	return (lk == "find" or lk == "todo") and "all" or lk
+end
+-- Find: the search's index (Find.lua), kept in the background from login, and the door's state
+-- (its functions are below the row rules)
+local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = false, waitItem = {}, waitQuest = {}, unnamed = {},
+	query = "", hits = {}, n = 0, opened = {} }
 
 -- Where entry e stands on map: T.Places' answer for a creature, its spots (B.ObjectSpots) for an
 -- object; nil when it has none there. A creature's is solved once, kept, and solved again when a
@@ -210,7 +224,21 @@ C.OnRecord(function(rec, time, character)
 	local key = side .. ":" .. id
 	changed[key] = true
 	local e = side == "npc" and book.npcs[id] or book.objects[id]
-	if e and B.Holds(e, listKey() == "todo" and "all" or L.filter) and (rowSaid[key] == nil or rowSaid[key] ~= rowSaying(e)) then listDirty = true end
+	if e then
+		-- the search's index again for it, in the background
+		FX.mark(e)
+		if C.BookWarm and C.Ready() then C.BookWarm:Show() end
+	end
+	-- a record redraws the list when a row shown says something else for it; Find's results are
+	-- held (what matches is asked when the query changes), so a thing not among them draws nothing
+	if e and B.Holds(e, L.holds()) then
+		local said = rowSaid[key]
+		if listKey() == "find" then
+			if said ~= nil and said ~= rowSaying(e) then listDirty = true end
+		elseif said == nil or said ~= rowSaying(e) then
+			listDirty = true
+		end
+	end
 	if side == "npc" then
 		for _, pk in ipairs(placeKeys[id] or {}) do
 			stale[pk] = true
@@ -358,6 +386,8 @@ C.BookSolves = 0 -- places solved in all (the window test counts them while reco
 -- one never solved, or a queued one unsolved
 function C.BookFinding()
 	if not C.Ready() then return true end
+	-- Find waits on its index too
+	if listKey() == "find" and not FX.built then return true end
 	if job and places[job.q.key] == nil then return true end
 	for i = qHead, qTail do
 		if places[queue[i].key] == nil then return true end
@@ -372,7 +402,7 @@ function C.BookFacts() return book end
 -- the list shown ("todo", or Nearby's filter), and whether it may hold entry e: the tests walk
 -- every list (C.BookModes, each { door, filter }; C.BookMode(i) opens one, as a step and the menu do)
 function C.BookList() return listKey() end
-function C.BookHolds(e) return B.Holds(e, listKey() == "todo" and "all" or listKey()) end
+function C.BookHolds(e) return B.Holds(e, L.holds()) end
 
 -- the names the page asked the game for: an answer for one of them redraws the page
 local askedItems, askedQuests = {}, {}
@@ -452,7 +482,7 @@ end
 -- the list's name (its header's: a door's, a filter's), and what an empty one says of zone
 function L.name()
 	local lk = listKey()
-	if lk == "todo" or lk == "all" then return L.doors[L.door].name end
+	if lk == "todo" or lk == "all" or lk == "find" then return L.doors[L.door].name end
 	for _, f in ipairs(L.filters) do
 		if f.key == lk then return f.name end
 	end
@@ -568,7 +598,7 @@ local function questState(e, q)
 	end
 	return "takes"
 end
-local ICONS = { offered = QUEST_ICON, ready = READY_ICON } -- by a quest's state; none for the rest
+local ICONS = { offered = ART.quest, ready = ART.ready } -- by a quest's state; none for the rest
 local QUEST_WORDS = { done = "turned in", ready = "ready to hand in", log = "in your log", offered = "offered to you",
 	theirs = "offered to an alt", takes = "hand-in here" }
 -- a giver's page leads with what to do there: hand in, then take, then the rest; turned in last,
@@ -776,13 +806,374 @@ end
 -- entries() makes them
 rowSaying = function(e)
 	local lk, map = listKey(), drawnMap
+	if lk == "find" then return sig(e, FX.rowsFor(e)) end
 	if map and e.maps[map] then return sig(e, rowsOf(lk, e, map, true, drawnX, drawnY)) end
 	local at = lastMap(e)
 	return sig(e, at and opened[at] and rowsOf(lk, e, at, false) or nil)
 end
 
+-- Find (docs/proposals/compendium.md, section 3). The index (Find.lua) holds every entry by the
+-- words of its fields: its name, its title, the services it gave or offers (and what it is: vendor,
+-- trainer, quest giver, whether it repairs), the wares it sells, the lessons it teaches, what it
+-- drops (Loot's tallies, when loaded), what an object gave, the quests it gives or takes, the zones
+-- it was seen in, each as the game names them. It is built in the background once the journal is
+-- read (the places' slice of a frame, shared: FX.work, from the page's tick or the warm frame
+-- while hidden), and kept: a record indexes again only the entry it touched (FX.mark), a name the
+-- game sends late (an item's, a quest's: FX.arrived) the entries holding it, a creature the game
+-- had not named yet every few seconds. The door shows one "Reading your journal" state until it is
+-- built. Its list: the box first (cross types: through Simple Controller: Keyboard with the
+-- controller, the keys with the mouse; without either, the quick picks alone, and the box says
+-- why); with no words, the quick picks, each a heading that opens and closes on the things that
+-- answer a need, nearest first (repair, mailbox, bank, flight master, innkeeper, auctioneer, stable
+-- master, trainers by the kind the game gave: class and weapon, profession, pet, and those read
+-- before a kind was recorded); with words, every thing they match (Find.lua's exact rule), ranked
+-- (Find.lua's F.Before: best field, whole words, the exact text, then distance, then zone), each
+-- row saying why it matched ("sells Linen Cloth", "Stable Master", "drops Light Leather, 3 of 9
+-- kills"). What matches is asked when the words change, never because a record came (held); the
+-- order is taken then, and as Nearby's when the player moves with no thumb on the list.
+
+-- an entry by its key ("npc:ID", "object:ID")
+function FX.entryOf(key)
+	local side, id = key:match("^(%a+):(%d+)$")
+	id = tonumber(id)
+	if side == "npc" then return book.npcs[id] end
+	if side == "object" then return book.objects[id] end
+end
+
+-- entry e to be indexed again, in the background
+function FX.mark(e)
+	local key = keyOf(e)
+	if FX.dirty[key] then return end
+	FX.dirty[key] = e
+	FX.qt = FX.qt + 1
+	FX.q[FX.qt] = key
+end
+-- a name arrived (an item's or a quest's: t is FX.waitItem or FX.waitQuest): its holders again
+function FX.arrived(t, id)
+	local holders = t[id]
+	if not holders then return end
+	t[id] = nil
+	for _, e in pairs(holders) do FX.mark(e) end
+	if C.BookWarm and C.Ready() then C.BookWarm:Show() end
+end
+
+-- what a thing is, in words a player searches by (the service field's besides its services)
+FX.KIND_WORDS = { vendor = "Vendor", trainer = "Trainer", giver = "Quest giver" }
+-- entry e's fields as the game names them now; a name it has not sent is asked for, and the entry
+-- waits for it (FX.waitItem, FX.waitQuest), a creature it has not named tried again (FX.unnamed)
+function FX.fields(e)
+	local key = keyOf(e)
+	local f = { name = {}, title = {}, service = {}, ware = {}, lesson = {}, drop = {}, gave = {}, quest = {}, zone = {} }
+	local function item(id, into)
+		local name = C_Item.GetItemNameByID(id)
+		if name then into[#into + 1] = name return end
+		FX.waitItem[id] = FX.waitItem[id] or {}
+		FX.waitItem[id][key] = e
+		if not askedItems[id] then
+			askedItems[id] = true
+			C_Item.RequestLoadItemDataByID(id)
+		end
+	end
+	if e.npc then
+		if C.NpcNamed(e.npc) then f.name[1] = C.NpcName(e.npc) else FX.unnamed[key] = e end
+		f.title[1] = C.NpcTitle(e.npc)
+	else
+		f.name[1] = nameOf(e)
+	end
+	for _, what in ipairs(B.Services(e)) do f.service[#f.service + 1] = SERVICE[what] end
+	for kind, word in pairs(FX.KIND_WORDS) do
+		if B.Holds(e, kind) then f.service[#f.service + 1] = word end
+	end
+	if e.vendor and e.vendor.repair then f.service[#f.service + 1] = "Repairs" end
+	for _, w in ipairs(e.vendor and e.vendor.rows or {}) do item(w.item, f.ware) end
+	for _, w in ipairs(e.trainer and e.trainer.rows or {}) do
+		if w.item then item(w.item, f.lesson)
+		elseif w.spell then
+			local name = C_Spell.GetSpellName(w.spell)
+			if name then f.lesson[#f.lesson + 1] = name end
+		end
+	end
+	local D = e.npc and WC.LootData
+	local mob = D and D.Mob and D.Mob(e.npc)
+	local s = mob and mob.sections and mob.sections[1]
+	for _, d in ipairs(s and s.drops or {}) do item(d.id, f.drop) end
+	for id in pairs(e.gave or {}) do item(id, f.gave) end
+	for _, q in ipairs(questsOf(e)) do
+		local title = C_QuestLog.GetTitleForQuestID(q)
+		if title then f.quest[#f.quest + 1] = title
+		else
+			FX.waitQuest[q] = FX.waitQuest[q] or {}
+			FX.waitQuest[q][key] = e
+			if not askedQuests[q] then
+				askedQuests[q] = true
+				if C_QuestLog.RequestLoadQuestByID then C_QuestLog.RequestLoadQuestByID(q) end
+			end
+		end
+	end
+	for m in pairs(e.maps) do
+		if not isWide(m) then f.zone[#f.zone + 1] = zoneName(m) end
+	end
+	return f
+end
+
+-- The index's share of the frame's slice (after the places'): the entries marked, one at a time,
+-- until the slice is spent. Built once every entry was indexed after the journal was read.
+function FX.work()
+	if not C.Ready() then return end
+	if not FX.seeded then
+		FX.seeded = true
+		for _, t in ipairs({ book.npcs, book.objects }) do
+			for _, e in pairs(t) do FX.mark(e) end
+		end
+	end
+	-- creatures the game had not named: asked again at its own pace (C.NpcName's, a few seconds)
+	local now = GetServerTime()
+	if next(FX.unnamed) and now >= (FX.retry or 0) then
+		FX.retry = now + 5
+		for key, e in pairs(FX.unnamed) do
+			FX.unnamed[key] = nil
+			FX.mark(e)
+		end
+	end
+	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
+	while FX.qh <= FX.qt and debugprofilestop() - sliceStart < BUDGET do
+		local key = FX.q[FX.qh]
+		FX.q[FX.qh] = nil
+		FX.qh = FX.qh + 1
+		local e = FX.dirty[key]
+		FX.dirty[key] = nil
+		-- only what some list holds (an object never opened, a fishing bobber: none)
+		if e and B.KindOf(e) then C.Find.Set(FX.ix, key, FX.fields(e)) elseif e then C.Find.Remove(FX.ix, key) end
+	end
+	if FX.qh > FX.qt then
+		FX.q, FX.qh, FX.qt = {}, 1, 0
+		FX.built = true
+	end
+end
+
+-- the words the search holds: what matches them asked of the index now (held until they change)
+function FX.search(text)
+	text = (text or ""):match("^%s*(.-)%s*$")
+	if text == FX.query then return end
+	FX.query, FX.hits, FX.n = text, {}, 0
+	for _, h in ipairs(C.Find.Query(FX.ix, text)) do
+		if FX.entryOf(h.key) then
+			FX.hits[h.key] = h
+			FX.n = FX.n + 1
+		end
+	end
+	listDirty = true
+end
+
+-- whether typing is possible now: the keys with the mouse, the controller's keyboard addon with the pad
+function FX.canType() return WC.Mouse() or SimpleControllerKeyboard ~= nil end
+function FX.help()
+	local how = FX.canType() and "Cross types (with the mouse, a click and the keys)."
+		or "Typing needs Simple Controller: Keyboard; the needs below need none."
+	return ("Searches what Harvest saw: names, titles, services, what is sold, taught or dropped, what an object gave, quests and zones, by the start of each word. %s"):format(how)
+end
+function FX.header()
+	if FX.query == "" then return "Find" end
+	return ("Find: %s"):format(plural(FX.n, "match", "matches"))
+end
+
+-- The quick picks: a need, and what answers it (a service, a vendor that repairs, a trainer of a
+-- kind the game gave: C_Trainer.GetTrainerType, 0 general (class trainers, weapon masters), 2 a
+-- profession's, 3 a pet trainer's; riding unmeasured)
+FX.PICKS = {
+	{ key = "repair", name = "Repair", of = function(e) return e.vendor ~= nil and e.vendor.repair == true end },
+	{ key = "mailbox", name = "Mailbox", services = { mailInfo = true } },
+	{ key = "bank", name = "Bank", services = { banker = true, characterBanker = true, accountBanker = true } },
+	{ key = "flight", name = "Flight master", services = { taxiNode = true } },
+	{ key = "inn", name = "Innkeeper", services = { binder = true } },
+	{ key = "auction", name = "Auctioneer", services = { auctioneer = true } },
+	{ key = "stable", name = "Stable master", services = { stableMaster = true } },
+	{ key = "class", name = "Class and weapon trainers", trainer = TRAINER.general },
+	{ key = "profession", name = "Profession trainers", trainer = TRAINER.profession },
+	{ key = "pet", name = "Pet trainers", trainer = TRAINER.pet },
+	{ key = "unkind", name = "Trainers of no recorded kind", trainer = false },
+}
+function FX.answers(e, p)
+	if p.of then return p.of(e) end
+	if p.services then
+		for _, w in ipairs(B.Services(e)) do
+			if p.services[w] then return true end
+		end
+		return false
+	end
+	if not B.Holds(e, "trainer") then return false end
+	local t = e.trainer and e.trainer.type
+	if p.trainer == false then return t == nil end
+	return t == p.trainer
+end
+
+-- why a match matched, in a row's words: what it is for its name; its title or service as the
+-- game names it; else the field's verb and the text ("sells Linen Cloth"), a drop with its tally
+FX.WHY = { ware = "sells", lesson = "teaches", drop = "drops", gave = "gave", quest = "quest", zone = "seen in" }
+function FX.why(e, hit)
+	if hit.field == "name" then return says(e, B.KindOf(e) or "creature") end
+	if hit.field == "title" or hit.field == "service" then return hit.why end
+	local words = ("%s %s"):format(FX.WHY[hit.field], hit.why)
+	if hit.field == "drop" then
+		local D = WC.LootData
+		local mob = D and D.Mob and D.Mob(e.npc)
+		local s = mob and mob.sections and mob.sections[1]
+		for _, d in ipairs(s and s.drops or {}) do
+			if C_Item.GetItemNameByID(d.id) == hit.why then return ("%s, %d of %d kills"):format(words, d.n, s.times) end
+		end
+	end
+	return words
+end
+
+-- entry e's row in Find's list: a match's (hit) or a pick's (pick, its key); here: on the player's
+-- map, its place asked and where it stands from the player at px, py; elsewhere its zone
+function FX.row(e, map, px, py, hit, pick)
+	local r = { key = keyOf(e) .. (pick and (":" .. pick) or ""), e = e, name = nameOf(e), mark = #gapsOf(e) > 0, pick0 = pick }
+	if B.QuestsAt(e) then
+		local q = questCounts(e)
+		r.offered, r.ready = q.offered > 0, q.ready > 0
+	end
+	local why = hit and FX.why(e, hit) or says(e, B.KindOf(e) or "creature")
+	if map and e.maps[map] then
+		r.map = map
+		r.placed, r.pending, r.old = placeOf(e, map)
+		r.where = r.pending and "" or whereWords(r.placed, px, py)
+		r.dist = B.Distance(r.placed, px, py)
+		-- one whose place is still being found ranks after those placed here, among this zone's
+		if r.dist == nil then r.away = zoneName(map) end
+		r.line = fitted(r.where, why)
+	else
+		local at = lastMap(e)
+		r.map, r.away = at, at and zoneName(at) or nil
+		r.line = fitted(at and ("in " .. zoneName(at)) or "place not recorded", why)
+	end
+	r.best, r.whole, r.exact = hit and hit.best or 0, hit and hit.whole or 0, hit and hit.exact or false
+	return r
+end
+-- the rows of entry e in Find's list as drawn (its match's, and each open pick's it answers)
+function FX.rowsFor(e)
+	local out = {}
+	local hit = FX.query ~= "" and FX.hits[keyOf(e)]
+	if hit then out[1] = FX.row(e, drawnMap, drawnX, drawnY, hit) end
+	if FX.query == "" then
+		for _, p in ipairs(FX.PICKS) do
+			if FX.opened[p.key] and FX.answers(e, p) then out[#out + 1] = FX.row(e, drawnMap, drawnX, drawnY, nil, p.key) end
+		end
+	end
+	return out
+end
+-- which picks are open, as one text (an order is taken anew when it changes)
+function FX.openPicks()
+	local out = {}
+	for _, p in ipairs(FX.PICKS) do
+		if FX.opened[p.key] then out[#out + 1] = p.key end
+	end
+	return table.concat(out, ",")
+end
+
+-- Find's list: returns rows, the player's map, whether it waits (no rows: the journal being read,
+-- the index being built, or a fresh look's places being found), and whether an order was taken
+-- anew for a fresh look
+function FX.entries()
+	local map, px, py = player()
+	noneHere = false
+	if not (C.Ready() and FX.built) then return {}, map, true, false end
+	local box = { key = "find:box", box = true, name = FX.query ~= "" and ("Search: " .. FX.query) or "Search",
+		line = FX.canType() and (FX.query ~= "" and "cross to change the words" or "a name, a ware, a quest, a zone")
+			or "typing needs Simple Controller: Keyboard" }
+	-- the rows to rank: the matches', or each open pick's; each pick's heading counts its answers
+	local all, heads = {}, {}
+	local function take(r) all[#all + 1] = r end
+	if FX.query ~= "" then
+		for key, hit in pairs(FX.hits) do
+			local e = FX.entryOf(key)
+			if e then take(FX.row(e, map, px, py, hit)) end
+		end
+	else
+		for _, p in ipairs(FX.PICKS) do
+			local h = { key = "pick:" .. p.key, pick = p.key, rows = {}, map = map, here = 0, n = 0 }
+			local unknown = 0
+			for _, t in ipairs({ book.npcs, book.objects }) do
+				for _, e in pairs(t) do
+					if FX.answers(e, p) then
+						h.n = h.n + 1
+						if map and e.maps[map] then h.here = h.here + 1 end
+						if FX.opened[p.key] then take(FX.row(e, map, px, py, nil, p.key)) end
+					elseif p.key == "repair" and e.vendor and e.vendor.repair == nil then
+						unknown = unknown + 1
+					end
+				end
+			end
+			-- what the heading says: how many here and in all; a pick none answers says why
+			if h.n > 0 then
+				h.line = join({ ("%d here"):format(h.here), h.n > h.here and ("%d elsewhere"):format(h.n - h.here) or nil }, ", ")
+			elseif p.key == "repair" and unknown > 0 then
+				h.line = "fills as shops are reopened"
+			else
+				h.line = "none seen yet"
+			end
+			-- the trainers read before a kind was recorded: a pick only while there are some
+			if p.key ~= "unkind" or h.n > 0 then
+				h.name = (FX.opened[p.key] and "- " or "+ ") .. p.name
+				heads[#heads + 1] = h
+			end
+		end
+	end
+	-- the order: taken anew for a fresh look, other words, picks opened or closed, another map,
+	-- and as Nearby's when the player moved with no thumb on the list; a fresh look waits for its
+	-- places, a query never (its rows still being placed rank after the placed, until the next order)
+	local new = fresh or not order or order.list ~= "find" or order.map ~= map or order.query ~= FX.query or order.picks ~= FX.openPicks()
+	local moved = order and px and (px ~= order.x or py ~= order.y)
+	local retake = new or not held() or (moved and not inDetails)
+	local pending, old = false, false
+	for _, r in ipairs(all) do
+		pending = pending or r.pending
+		old = old or r.old
+	end
+	local behind = pending or (retake and old)
+	local taken = false
+	if fresh and behind then return {}, map, true, false end
+	if retake and (new or not behind) then
+		table.sort(all, C.Find.Before)
+		local rank = {}
+		for i, r in ipairs(all) do rank[r.key] = i end
+		taken = new and fresh
+		order = { list = "find", map = map, rank = rank, x = px, y = py, query = FX.query, picks = FX.openPicks() }
+		fresh = false
+	end
+	table.sort(all, byRank(order.rank))
+	-- each entry's rows as FX.rowsFor makes them (its match's; each open pick's, in the picks' order),
+	-- what a record is compared with
+	local out, mine = { box }, {}
+	local function said(r)
+		local key = keyOf(r.e)
+		mine[key] = mine[key] or {}
+		table.insert(mine[key], r)
+	end
+	if FX.query ~= "" then
+		for _, r in ipairs(all) do
+			out[#out + 1] = r
+			said(r)
+		end
+	else
+		for _, h in ipairs(heads) do
+			out[#out + 1] = h
+			for _, r in ipairs(all) do
+				if r.pick0 == h.pick then
+					out[#out + 1] = r
+					said(r)
+					if r.map == map then h.rows[#h.rows + 1] = r end
+				end
+			end
+		end
+	end
+	for key, rs in pairs(mine) do rowSaid[key] = sig(rs[1].e, rs) end
+	return out, map, false, taken
+end
+
 local function entries()
 	local lk = listKey()
+	if lk == "find" then return FX.entries() end
 	local map, px, py = player()
 	local here, zones, unplaced = {}, {}, { list = {}, n = 0 }
 	local pending, old = not C.Ready(), false
@@ -1050,11 +1441,11 @@ end
 local function drawMap(found)
 	if not laid then return noMap() end
 	local pmap = player()
-	local heading = found and (found.zone or found.section or found.none)
+	local heading = found and (found.zone or found.section or found.none or found.pick)
 	local items = heading and headingItems(found) or shownRows
 	local map = showZone or (found and found.map) or pmap
 	local box
-	if heading then box = found.section and boxOf(map, items) or nil
+	if heading then box = (found.section or found.pick) and boxOf(map, items) or nil
 	elseif map == pmap and not showZone then box = boxOf(map, found and found.e and { found } or {}) end
 	local f = map and frame(map, box)
 	if not f then return noMap() end
@@ -1245,7 +1636,7 @@ local function makeStop(n)
 	local b = WC.ChildFrame("Button", detail, true)
 	b.lit = b:CreateTexture(nil, "BACKGROUND")
 	b.lit:SetAllPoints()
-	b.lit:SetTexture(LIT_ROW)
+	b.lit:SetTexture(ART.lit)
 	b.lit:SetBlendMode("ADD")
 	b.lit:SetAlpha(0.5)
 	b.lit:Hide()
@@ -1463,7 +1854,7 @@ local function docOf(r)
 	-- the page leads with why it was opened: To do's items, else the list's own section (for
 	-- Nearby's every kind, the thing's own kind's), then what a visit would still tell, then the rest
 	local FIRST = { vendor = "Sells", trainer = "Teaches", giver = "Quests", service = "Services" }
-	local lead = lk == "todo" and "To do" or FIRST[lk == "all" and B.KindOf(e) or lk]
+	local lead = lk == "todo" and "To do" or FIRST[(lk == "all" or lk == "find") and B.KindOf(e) or lk]
 	for _, label in ipairs({ "Still to learn", lead }) do
 		for i, s in ipairs(sections) do
 			if s.label == label and i > 1 then
@@ -1569,7 +1960,18 @@ drawChosen = function(r)
 	end
 	empty:ClearAllPoints()
 	empty:SetPoint("TOPLEFT", 2, -4)
-	if r and (r.zone or r.section) then
+	if r and r.box then
+		-- the search box's page: what a search reads, and how to type
+		lay(nil)
+		ledger:Draw({ title = "Search", sub = FX.query ~= "" and FX.query or nil, head = HEAD_LOW, sections = {} })
+		empty:SetText(S.GREY .. FX.help() .. "|r")
+		empty:SetWidth(detail:GetWidth() - 4)
+		empty:ClearAllPoints()
+		empty:SetPoint("TOPLEFT", 2, -(HEAD_LOW + 6))
+		empty:Show()
+		return
+	end
+	if r and (r.zone or r.section or r.pick) then
 		-- a heading's page: its overview, the map across the pane under its name and count
 		local W, H = detail:GetWidth(), detail:GetHeight()
 		local name = r.name:gsub("^[-+] ", "")
@@ -1618,7 +2020,8 @@ do
 		end
 		frameNo = frameNo + 1
 		solve()
-		if not job and qHead > qTail then self:Hide() end
+		FX.work()
+		if not job and qHead > qTail and FX.qh > FX.qt then self:Hide() end
 	end)
 	warm:RegisterEvent("PLAYER_ENTERING_WORLD")
 	warm:RegisterEvent("ZONE_CHANGED_NEW_AREA")
@@ -1642,7 +2045,7 @@ draw = function()
 	-- an order taken for a fresh look: the nearest is the one lit, and the cursor goes to it
 	if taken and not inDetails then chosen = nil end
 	local zone = map and zoneName(map) or "this place"
-	list.header:SetText(waiting and S.GREY .. "Reading your journal|r" or ("%s in %s"):format(L.name(), zone))
+	list.header:SetText(waiting and S.GREY .. "Reading your journal|r" or listKey() == "find" and FX.header() or ("%s in %s"):format(L.name(), zone))
 	-- the lit row: the chosen, else the first thing here (a section's heading when every section is
 	-- closed); none when nothing is here: the details then say so, never another zone's heading
 	local r0 = chosenOf()
@@ -1667,16 +2070,16 @@ draw = function()
 		if not mark then
 			mark = { dot = b.face:CreateTexture(nil, "OVERLAY"), take = b.face:CreateTexture(nil, "OVERLAY"),
 				ready = b.face:CreateTexture(nil, "OVERLAY") }
-			if WC.HasAtlas(MARK) then mark.dot:SetAtlas(MARK) end
+			if WC.HasAtlas(ART.mark) then mark.dot:SetAtlas(ART.mark) end
 			mark.dot:SetSize(11, 11)
 			mark.dot:SetPoint("BOTTOMRIGHT", -8, 6)
-			mark.take:SetTexture(QUEST_ICON)
+			mark.take:SetTexture(ART.quest)
 			mark.take:SetSize(14, 14)
-			mark.ready:SetTexture(READY_ICON)
+			mark.ready:SetTexture(ART.ready)
 			mark.ready:SetSize(14, 14)
 			rowMarks[b] = mark
 		end
-		mark.dot:SetShown(r.mark and WC.HasAtlas(MARK) and true or false)
+		mark.dot:SetShown(r.mark and WC.HasAtlas(ART.mark) and true or false)
 		mark.ready:ClearAllPoints()
 		mark.ready:SetPoint("TOPRIGHT", -8, -6)
 		mark.ready:SetShown(r.ready and true or false)
@@ -1727,6 +2130,60 @@ draw = function()
 end
 draw = WC.Perf.Wrap("Compendium list", draw)
 
+-- Find's box: a box of ours over the search row (as Rename.lua's over a tab: UIParent's, made at
+-- load and anchored to the protected window, so the controller's keyboard writes into no box inside
+-- a protected frame; Simple Controller: Keyboard names it safe). With the controller the keyboard
+-- opens on it (SimpleControllerKeyboard.Edit), closing it keeps the words; with the keys, Enter
+-- keeps them, Escape clears them, a click elsewhere keeps them. Each change of the words searches
+-- again (FX.search) and draws the list, the cursor staying on the box.
+FX.box = CreateFrame("EditBox", "WowCompanionFindBox", UIParent, "InputBoxTemplate")
+FX.box:SetAutoFocus(false)
+FX.box:SetMaxLetters(60)
+FX.box:Hide()
+function FX.done(keep)
+	if not FX.typing then return end
+	FX.typing = false
+	local text = FX.box:GetText()
+	FX.box:ClearFocus()
+	FX.box:Hide()
+	FX.search(keep and text or "")
+	if page and page:IsVisible() then draw() end
+end
+FX.box:SetScript("OnTextChanged", function(self)
+	if not FX.typing then return end
+	FX.search(self:GetText())
+	draw()
+end)
+FX.box:SetScript("OnEnterPressed", function() FX.done(true) end)
+FX.box:SetScript("OnEscapePressed", function() FX.done(false) end)
+FX.box:HookScript("OnEditFocusLost", function() FX.done(true) end)
+-- cross (a click) on the search row b: the box over it, typing
+function FX.type(b)
+	if not FX.canType() or FX.typing then return end
+	local w = window()
+	local box = FX.box
+	if w then
+		box:SetScale(w:GetEffectiveScale() / UIParent:GetEffectiveScale())
+		box:SetFrameStrata(w:GetFrameStrata())
+		box:SetFrameLevel(w:GetFrameLevel() + 40)
+	end
+	box:ClearAllPoints()
+	box:SetPoint("LEFT", b, "LEFT", 10, 0)
+	box:SetPoint("RIGHT", b, "RIGHT", -10, 0)
+	box:SetHeight(22)
+	FX.typing = true
+	box:SetText(FX.query)
+	box:Show()
+	box:SetFocus()
+	box:SetCursorPosition(#FX.query)
+	-- after the press has let the pad go
+	if not WC.Mouse() then
+		C_Timer.After(0, function()
+			if FX.typing and SimpleControllerKeyboard then SimpleControllerKeyboard.Edit(box, function() FX.done(true) end) end
+		end)
+	end
+end
+
 -- on the cursor only the lit row, the details and the map's lit pin change
 local function hover(r, b)
 	if not WC.Mouse() then setInDetails(false) end
@@ -1738,6 +2195,17 @@ local function hover(r, b)
 end
 -- a press: a heading opens or closes; with the controller, an entry's details take the cursor
 local function press(r, b)
+	if r.box then
+		-- the cursor is on it: it stays lit while the words change the rows under it
+		chosen = r.key
+		return FX.type(b)
+	end
+	if r.pick then
+		FX.opened[r.pick] = not FX.opened[r.pick] or nil
+		chosen = r.key
+		draw()
+		return
+	end
 	if r.zone or r.section or r.none then
 		if r.zone then opened[r.zone] = not opened[r.zone] or nil
 		elseif r.none then opened.none = not opened.none or nil
@@ -1754,6 +2222,8 @@ end
 
 -- the door i open (one step past the last comes round), or Nearby's filter f
 local function setView(i, f)
+	FX.done(true)
+	wipe(rowSaid)
 	L.door = (i - 1) % #L.doors + 1
 	L.filter = f or L.filter
 	chosen, found, fresh = nil, nil, true
@@ -1763,8 +2233,10 @@ local function setView(i, f)
 end
 
 C.BookModes = {}
-for _, f in ipairs(L.filters) do C.BookModes[#C.BookModes + 1] = { door = 1, filter = f.key } end
-C.BookModes[#C.BookModes + 1] = { door = 2 }
+for _, f in ipairs(L.filters) do C.BookModes[#C.BookModes + 1] = { door = 2, filter = f.key } end
+C.BookModes[#C.BookModes + 1] = { door = 3 }
+C.BookModes[#C.BookModes + 1] = { door = 1 }
+C.BookFind = FX -- the tests type into the search
 function C.BookMode(i)
 	local m = C.BookModes[i]
 	setView(m.door, m.filter)
@@ -1844,39 +2316,43 @@ end
 -- are shown (several a second in a fight): the list again only when a row's words changed with it,
 -- as a record's (the critique's sixth round: every QUEST_LOG_UPDATE drew Quest givers), the
 -- details when they show a giver's quests
-local soonWaiting, soonNames
-local function soon(names)
-	if not (page and page:IsVisible()) then return end
-	soonNames = soonNames or names
-	if soonWaiting then return end
-	soonWaiting = true
-	C_Timer.After(0.2, function()
-		soonWaiting = false
-		if found and found.e then changed[keyOf(found.e)] = true end
-		if soonNames then
-			listDirty = true
-		else
-			for _, r in ipairs(shownRows) do
-				if r.e and rowSaid[keyOf(r.e)] ~= rowSaying(r.e) then listDirty = true break end
+do
+	local soonWaiting, soonNames
+	local function soon(names)
+		if not (page and page:IsVisible()) then return end
+		soonNames = soonNames or names
+		if soonWaiting then return end
+		soonWaiting = true
+		C_Timer.After(0.2, function()
+			soonWaiting = false
+			if found and found.e then changed[keyOf(found.e)] = true end
+			if soonNames then
+				listDirty = true
+			else
+				for _, r in ipairs(shownRows) do
+					if r.e and rowSaid[keyOf(r.e)] ~= rowSaying(r.e) then listDirty = true break end
+				end
 			end
+			soonNames = false
+			draw()
+		end)
+	end
+	local names = CreateFrame("Frame")
+	names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+	names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
+	names:RegisterEvent("QUEST_LOG_UPDATE")
+	names:SetScript("OnEvent", function(_, event, id)
+		if event == "ITEM_DATA_LOAD_RESULT" then
+			FX.arrived(FX.waitItem, id)
+			if askedItems[id] then soon(true) end
+		elseif event == "QUEST_DATA_LOAD_RESULT" then
+			FX.arrived(FX.waitQuest, id)
+			if askedQuests[id] then soon(true) end
+		elseif listKey() ~= "creature" and listKey() ~= "object" or (found and found.e and B.QuestsAt(found.e)) then
+			soon()
 		end
-		soonNames = false
-		draw()
 	end)
 end
-local names = CreateFrame("Frame")
-names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-names:RegisterEvent("QUEST_DATA_LOAD_RESULT")
-names:RegisterEvent("QUEST_LOG_UPDATE")
-names:SetScript("OnEvent", function(_, event, id)
-	if event == "ITEM_DATA_LOAD_RESULT" then
-		if askedItems[id] then soon(true) end
-	elseif event == "QUEST_DATA_LOAD_RESULT" then
-		if askedQuests[id] then soon(true) end
-	elseif listKey() ~= "creature" and listKey() ~= "object" or (found and found.e and B.QuestsAt(found.e)) then
-		soon()
-	end
-end)
 WC.Aim.OnChange(function() if page and page:IsVisible() and not inDetails then WC.Window.AimPage() end end)
 
 -- an aim let go on arrival: at an area once the player is inside it, or once its thing has a spot;
@@ -1917,6 +2393,10 @@ WC.Companion.AddTab("Compendium", function(p)
 		end,
 		-- triangle (a right click): Nearby's filter, the one shown lit
 		menu = function()
+			if L.doors[L.door].key == "find" then
+				if FX.query == "" then return {} end
+				return { { "Clear the search", function() FX.search("") draw() end } }
+			end
 			if L.doors[L.door].key ~= "nearby" then return {} end
 			local out = {}
 			for _, f in ipairs(L.filters) do
@@ -1956,8 +2436,9 @@ WC.Companion.AddTab("Compendium", function(p)
 				return out
 			end
 			local r = found
-			if r and (r.zone or r.section or r.none) then
-				local open = (r.zone and opened[r.zone]) or (r.none and opened.none) or (r.section and not closed[r.key])
+			if r and r.box then return FX.canType() and { { "PAD1", "Type" } } or {} end
+			if r and (r.zone or r.section or r.none or r.pick) then
+				local open = (r.zone and opened[r.zone]) or (r.none and opened.none) or (r.section and not closed[r.key]) or (r.pick and FX.opened[r.pick])
 				return { { "PAD1", open and "Close" or "Open" } }
 			end
 			-- "Details" only where the page drew a row for cross to go to (the critique's sixth round:
@@ -1990,6 +2471,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		frameNo = frameNo + 1
 		drawArrow()
 		solved = solve() or solved
+		FX.work()
 		since = since + elapsed
 		-- a list finding where its things stand is drawn in the frame the last of them is found (the
 		-- critique's fifth round: rows came at the next half second, 31 frames after)
@@ -2011,7 +2493,10 @@ WC.Companion.AddTab("Compendium", function(p)
 			if found and not found.e then drawMap(found) end
 		end
 	end)
-	p:HookScript("OnHide", function() C.BookWarm:Show() end)
+	p:HookScript("OnHide", function()
+		FX.done(true)
+		C.BookWarm:Show()
+	end)
 	p:HookScript("OnShow", function()
 		C.Read()
 		-- a fresh look: the order taken again, the nearest first

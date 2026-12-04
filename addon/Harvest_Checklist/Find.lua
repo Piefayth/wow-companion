@@ -183,17 +183,17 @@ function F.Query(ix, query)
 end
 
 -- a ranked before b (F.Query's hits with, from the caller: dist, the yards from the player, nil with
--- no place on the player's map; zone, the name of the zone it is in elsewhere, nil with no place on
+-- no place on the player's map; away, the name of the zone it is in elsewhere, nil with no place on
 -- record; name)
 function F.Before(a, b)
 	if a.best ~= b.best then return a.best < b.best end
 	if a.whole ~= b.whole then return a.whole > b.whole end
 	if a.exact ~= b.exact then return a.exact end
-	local ra = a.dist and 1 or a.zone and 2 or 3
-	local rb = b.dist and 1 or b.zone and 2 or 3
+	local ra = a.dist and 1 or a.away and 2 or 3
+	local rb = b.dist and 1 or b.away and 2 or 3
 	if ra ~= rb then return ra < rb end
 	if ra == 1 and a.dist ~= b.dist then return a.dist < b.dist end
-	if ra == 2 and a.zone ~= b.zone then return less(a.zone, b.zone) end
+	if ra == 2 and a.away ~= b.away then return less(a.away, b.away) end
 	if a.name ~= b.name then return less(a.name or "", b.name or "") end
 	return less(a.key, b.key)
 end

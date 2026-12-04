@@ -29,6 +29,7 @@ for _, name in ipairs({
 	"QuestScrollFrame.SearchBox", -- the map's quest log search (2026-11-24)
 	"SimpleControllerBagsSearch", -- Simple Controller: Bags' search, C_Container.SetItemSearch only
 	"WowCompanionRenameBox", -- WoW Companion's conversation name, sent to the companion only
+	"WowCompanionFindBox", -- WoW Companion's Compendium search, read by its own index only
 }) do NAMES[name] = true end
 -- measured unsafe, refused in testing mode too
 local UNSAFE = {
