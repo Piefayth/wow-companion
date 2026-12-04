@@ -49,7 +49,8 @@ local LEVEL = type(TOOLTIP_UNIT_LEVEL) == "string" and TOOLTIP_UNIT_LEVEL:match(
 -- not known yet: never compared, asked again after RETRY
 local secret = issecretvalue or function() return false end
 local function plainLine(line)
-	local text = line and line.leftText
+	if not line then return nil end
+	local text = line.leftText
 	if secret(text) or secret(line.type) or type(text) ~= "string" or text == "" then return nil end
 	if line.type and line.type ~= 0 then return nil end
 	if LEVEL ~= "" and text:sub(1, #LEVEL) == LEVEL then return nil end
