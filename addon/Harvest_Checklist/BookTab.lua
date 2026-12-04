@@ -85,6 +85,8 @@ local MARGIN = 40       -- yards round the player and the list's things that the
 local ROW_ROOM = 36     -- a row's second line: the list's width less its inset (14), its right pad (8) and the dot's room
 local PIN, DIM_PIN, ARROW = 16, C.MapArt.LOOK.dimSize, C.MapArt.LOOK.arrow -- the maps' one palette (MapArt.lua)
 local NO_ICON, COIN_ICON = 134400, 133784
+-- a trainer's kind (Book's trainer.type: C_Trainer.GetTrainerType, Enum.TrainerType)
+local TRAINER = { general = 0, profession = 2, pet = 3 }
 local QUEST_ICON = [[Interface\GossipFrame\AvailableQuestIcon]] -- the game's yellow "!": a quest to take
 local READY_ICON = [[Interface\GossipFrame\ActiveQuestIcon]]    -- its yellow "?": one to hand in
 local MARK = "communities-icon-notification" -- the game's own unread dot (the Communities list's): a visit would read more
@@ -1324,8 +1326,16 @@ local function docOf(r)
 		for _, w in ipairs(e.trainer.rows) do
 			-- what a lesson needs: the skill rank (a profession's), else the level
 			local need = (w.rank and w.rank > 0 and ("rank %d"):format(w.rank)) or (w.level and w.level > 0 and ("level %d"):format(w.level)) or ""
-			out[#out + 1] = { texture = C_Spell.GetSpellTexture(w.spell) or NO_ICON, name = C_Spell.GetSpellName(w.spell) or "A spell the game has not sent yet",
-				count = need, worth = (w.cost or 0) > 0 and money(w.cost) or "", link = { spell = w.spell } }
+			-- a pet trainer's cost is training points, every other's copper (Trainers.lua)
+			local cost = (w.cost or 0) > 0 and (e.trainer.type == TRAINER.pet and plural(w.cost, "training point", "training points") or money(w.cost)) or ""
+			if w.item then
+				-- a lesson that is an item (schema 17: the service's tooltip an item's)
+				out[#out + 1] = { texture = C_Item.GetItemIconByID(w.item) or NO_ICON, quality = C_Item.GetItemQualityByID(w.item),
+					name = itemName(w.item) or "An item the game has not sent yet", count = need, worth = cost, link = { item = w.item } }
+			else
+				out[#out + 1] = { texture = C_Spell.GetSpellTexture(w.spell) or NO_ICON, name = C_Spell.GetSpellName(w.spell) or "A spell the game has not sent yet",
+					count = need, worth = cost, link = { spell = w.spell } }
+			end
 		end
 		if #out == 0 then out[1] = { name = S.GREY .. "Teaches nothing|r", count = "", worth = "" } end
 		if not e.trainer.whole then
@@ -1418,6 +1428,10 @@ local function docOf(r)
 		out = {}
 		if levels(e) then out[#out + 1] = { name = "Levels read", count = "", worth = levels(e):gsub("^level ", "") } end
 		if e.kills > 0 then out[#out + 1] = { name = "Killed", count = "", worth = plural(e.kills, "time", "times") } end
+		-- its corpses' loot windows, and how many held nothing (an empty window tied to its corpse)
+		if e.corpses > 0 then
+			out[#out + 1] = { name = "Corpses opened", count = "", worth = join({ tostring(e.corpses), e.empty > 0 and ("%d empty"):format(e.empty) or nil }, ", ") }
+		end
 		if placed then
 			local spots, areas = #placed.spots, #B.Apart(placed)
 			if placed.patches then out[#out + 1] = { name = "Roams", count = "", worth = plural(#placed.patches, "patch seen", "patches seen") }

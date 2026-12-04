@@ -57,10 +57,10 @@ import test_checklist as tc  # noqa: E402 (the record generator, plain, to_lua)
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
 MODEL = os.path.join(HERE, "..", "addon", "Harvest", "Model.lua")
 MAPS = [1411, 1454]
-# the dialog lines Harvest writes (Units.lua): gossip, merchant, quest, text, and the game's other
-# interaction windows by name, never those its own events read (OWN there: a trainer window is
-# Trainers.lua's list, no dialog line); main() holds this to Units.lua's OWN
-WHAT = ["merchant", "gossip", "quest", "banker", "taxiNode", "binder", "text", "mailInfo"]
+# the dialog lines Harvest writes (Units.lua): gossip, merchant, quest, text, trainer (schema 17), and
+# the game's other interaction windows by name, never one its own events read without a line;
+# main() holds this to Units.lua (its OWN, and the windows its events write a line of)
+WHAT = ["merchant", "gossip", "quest", "banker", "taxiNode", "binder", "text", "mailInfo", "trainer"]
 UNITS = os.path.join(HERE, "..", "addon", "Harvest", "Units.lua")
 GATHER = {"herb": 182, "mine": 186}
 
@@ -81,16 +81,29 @@ def record(rnd, npcs, objs):
     if r < 0.28:
         # a gossip list: option IDs and icons (the game's service art, Book's GOSSIP, or the plain bubble)
         src = rnd.choice(["npc", "npc", "object"])
-        rows = [{"option": rnd.randint(1, 99999), "icon": rnd.choice(ICONS)} for _ in range(rnd.randint(0, 3))]
+        # (the icon the game sets in its place, override, schema 17, replaces it)
+        rows = [dict({"option": rnd.randint(1, 99999), "icon": rnd.choice(ICONS)},
+                     **({"override": rnd.choice(ICONS)} if rnd.random() < 0.3 else {})) for _ in range(rnd.randint(0, 3))]
         return {"kind": "gossip", "src": src, "id": npc if src == "npc" else obj, "rows": None if rnd.random() < 0.1 else rows}
     if r < 0.30:
         return {"kind": "loot", "window": rnd.choice(["herb", "mine", "chest", "fish"]), "src": "object", "id": obj, "map": mp,
                 "x": round(x, 3), "y": round(y, 3), "items": {rnd.choice([2447, 765, 2770]): rnd.randint(1, 3)}}
+    if r < 0.32:
+        # a corpse's loot window: what it gave, or nothing (an empty window tied to its corpse,
+        # schema 17), or items not known ("-": no claim it was empty)
+        items = rnd.choice([{2447: 1}, {}, {}, None])
+        rec = {"kind": "loot", "window": "kill", "src": "npc", "id": npc, "map": mp, "x": round(x, 3), "y": round(y, 3),
+               "copper": rnd.choice([0, 0, 12])}
+        if items is not None:
+            rec["items"] = items
+        return rec
     if r < 0.34:
         return {"kind": "unit", "via": rnd.choice(["plate", "soft"]), "npc": npc, "level": rnd.choice([None, 5, 9, 12]),
                 "class": rnd.choice(["normal", "elite", "rare"]), "reaction": rnd.randint(1, 8), "them": rnd.randint(1, 8),
                 "map": mp, "x": round(x, 3), "y": round(y, 3), "attack": rnd.random() < 0.4}
     rec = tc.record(rnd, mp, npc, obj)
+    if rec["kind"] == "trainer" and rnd.random() < 0.7:
+        rec["type"] = rnd.choice([0, 2, 3])  # C_Trainer.GetTrainerType, schema 17
     if rec["kind"] in ("vendor", "trainer", "offer") and rnd.random() < 0.15:
         rec["rows"] = None  # a list whose rows went unread: Model.lua writes "-"
     return rec
@@ -110,7 +123,7 @@ def model(recs):
     def ent(key):
         if key not in out:
             out[key] = {"maps": {}, "windows": {}, "offers": {}, "handins": {}, "kills": 0, "opened": 0, "points": {},
-                        "gave": {}, "first": None, "last": None, "fish": False}
+                        "gave": {}, "first": None, "last": None, "fish": False, "corpses": 0, "empty": 0}
         return out[key]
 
     def seen(e, r, t):
@@ -133,7 +146,7 @@ def model(recs):
         if was and t < was["time"] and (was["whole"] or not whole):
             return
         e[kind] = {"n": len(r.get("rows") or []), "whole": whole, "time": t, "reaction": r.get("reaction"), "by": CHAR,
-                   "repair": r.get("repair")}
+                   "repair": r.get("repair"), "type": r.get("type")}
 
     for r, t in recs:
         k = r["kind"]
@@ -192,11 +205,18 @@ def model(recs):
         elif k == "gossip" and r.get("rows") is not None:
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
-            e["gossip"] = {GOSSIP[row["icon"]] for row in r["rows"] if row["icon"] in GOSSIP}
+            e["gossip"] = {GOSSIP[row.get("override") or row["icon"]] for row in r["rows"]
+                           if (row.get("override") or row["icon"]) in GOSSIP}
         elif k == "kill":
             e = ent(("npc", r["npc"]))
             seen(e, r, t)
             e["kills"] += 1
+        elif k == "loot" and r.get("src") == "npc" and r.get("window") == "kill":
+            e = ent(("npc", r["id"]))
+            seen(e, r, t)
+            e["corpses"] += 1
+            if r.get("items") is not None and not r["items"] and not r.get("copper"):
+                e["empty"] += 1
         elif k in ("loot", "object") and r.get("src") == "object":
             e = ent(("object", r["id"]))
             seen(e, r, t)
@@ -261,9 +281,11 @@ def main():
     # invented trainer dialogs hid a gap that could never fire): every field of every record is one
     # Model.lua's FIELDS (and ROWS) names, and no dialog is of a window Units.lua leaves to its own
     # reader
-    own = set(re.findall(r"(\w+) = true", re.search(r"local OWN = \{(.*?)\}", open(UNITS, encoding="utf-8").read()).group(1)))
+    units = open(UNITS, encoding="utf-8").read()
+    own = set(re.findall(r"(\w+) = true", re.search(r"local OWN = \{(.*?)\}", units).group(1)))
+    lined = set(re.findall(r'(?:dialog|write)\("(\w+)"', units))
     for w in WHAT:
-        if w in own and w not in ("gossip", "merchant"):
+        if w in own and w not in lined:
             problems.append("the generator writes a %s dialog, which Harvest never writes" % w)
     shape_rnd = random.Random(seed)
     for _ in range(2000):
@@ -325,6 +347,8 @@ def main():
                     check(g.get(f) == w.get(f), "run %d: %s's %s %s, want %s" % (run, key, f, g.get(f), w.get(f)))
                 check(bool(g.get("attack")) == bool(w.get("attack")), "run %d: %s's attack" % (run, key))
                 check(g["kills"] == w["kills"], "run %d: %s's kills" % (run, key))
+                check(g["corpses"] == w["corpses"] and g["empty"] == w["empty"],
+                      "run %d: %s's corpses %s (%s empty), want %s (%s)" % (run, key, g["corpses"], g["empty"], w["corpses"], w["empty"]))
                 check(asdict(g.get("windows")) == w["windows"], "run %d: %s's windows %s, want %s" % (run, key, g.get("windows"), w["windows"]))
                 check(nested(g.get("offers")) == w["offers"], "run %d: %s's offers %s, want %s" % (run, key, g.get("offers"), w["offers"]))
                 check(nested(g.get("handins")) == w["handins"], "run %d: %s's hand-ins" % (run, key))
@@ -336,7 +360,7 @@ def main():
                     check((gl is None) == (wl is None), "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
                     if gl and wl:
                         check(len(gl.get("rows") or []) == wl["n"] and bool(gl.get("whole")) == wl["whole"] and gl.get("time") == wl["time"]
-                              and gl.get("by") == wl["by"] and gl.get("repair") == wl["repair"],
+                              and gl.get("by") == wl["by"] and gl.get("repair") == wl["repair"] and gl.get("type") == wl["type"],
                               "run %d: %s's %s %s, want %s" % (run, key, lk, gl, wl))
             else:
                 check(g["opened"] == w["opened"] and g.get("gather") == w.get("gather"), "run %d: %s's openings %s" % (run, key, g))

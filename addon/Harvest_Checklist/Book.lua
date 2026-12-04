@@ -14,17 +14,20 @@
 --   reaction, them   its reaction to the player and the player's to it, as last read
 --   attack    some character could attack it (a unit read with UnitCanAttack's yes)
 --   kills     kills of it by the player or the pet (Harvest's kill lines)
+--   corpses, empty   a creature's: its corpses' loot windows opened, and those that held nothing
+--             (an empty window Harvest tied to its corpse is a kill window with nothing in it,
+--             schema 17)
 --   vendor, trainer   the list read: { rows, reaction (its reaction to whoever read it: the
 --             prices are for it), time, whole (nothing left out: no row hidden, for a trainer no
 --             filter on), by (the character whose read it was: a trainer's list with a filter on is
 --             what that character could learn then), filtered (a trainer's: true a filter was off,
 --             nil not known: a read before schema 5, Records.lua), hid (rows the game hid), repair
---             (a vendor's: it repairs, from schema 16; nil not known) }; the
---             last whole one, else the last one while
---             none was whole. A trainer is one whose lessons were read: Harvest writes no dialog
---             line of a trainer window (Units.lua leaves it to Trainers.lua, which writes the list)
+--             (a vendor's: it repairs, from schema 16; nil not known), type (a trainer's kind,
+--             C_Trainer.GetTrainerType: 0 general (class trainers, weapon masters), 2 a profession's,
+--             3 a pet trainer's; from schema 17, nil not known) }; the last whole one, else the last
+--             one while none was whole. A trainer's row teaches a spell, or an item (schema 17)
 --   windows   what -> the server's time it first opened: Harvest's dialog lines (gossip,
---             merchant, quest, text, and the game's other interaction windows by name: banker,
+--             merchant, quest, text, trainer (from schema 17), and the game's other interaction windows by name: banker,
 --             taxiNode, binder, mailInfo, auctioneer, stableMaster...)
 --   offers    quest -> { [character] = its state in that character's last list of the giver that
 --             showed it ("offer", "active", "ready"); an offer lapses when a later whole list of
@@ -45,7 +48,8 @@
 --   gave      an object's: item -> how many its loot windows gave (what names a node: its herb)
 --   windows   an object's too: the game's interaction windows it opened (a mailbox's mailInfo)
 --   gossip    what -> true: the services its gossip window's options offer as its last list showed
---             them (Harvest's gossip line: each option's icon, the game's fixed art of a service,
+--             them (Harvest's gossip line: each option's icon, or the icon the game sets in its place
+--             (override, schema 17), the game's fixed art of a service,
 --             GOSSIP below), by the name Harvest gives that service's own window: an innkeeper whose
 --             options offer binder and merchant is an innkeeper and a vendor before either opened
 --             (the research pass, 2026-12-04: 71 gossip lines named services no window had)
@@ -156,7 +160,7 @@ local function entry(b, npc, object)
 	local t, id = npc and b.npcs or b.objects, npc or object
 	local e = t[id]
 	if not e then
-		e = npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0 }
+		e = npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0, corpses = 0, empty = 0 }
 			or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
 		t[id] = e
 	end
@@ -194,7 +198,7 @@ local function list(e, kind, rec, time, whole, character)
 	if was and was.whole and not whole then return false end
 	if was and was.time and time and time < was.time and (was.whole or not whole) then return false end
 	e[kind] = { rows = rec.rows, reaction = rec.reaction, time = time, whole = whole, by = character,
-		filtered = rec.filtered, hid = rec.hid, repair = rec.repair }
+		filtered = rec.filtered, hid = rec.hid, repair = rec.repair, type = rec.type }
 	return true
 end
 
@@ -212,6 +216,13 @@ local function giverOf(b, rec)
 	if not rec.id then return nil end
 	if rec.src == "npc" then return entry(b, rec.id), "npc" end
 	if rec.src == "object" then return entry(b, nil, rec.id), "object" end
+end
+
+-- whether a loot window's items (or currencies) hold anything: live, a table of ID -> count; read
+-- back, Harvest's "id:n,id:n" text ("" for "." known empty; nil unknown or none)
+local function held(v)
+	if type(v) == "table" then return next(v) ~= nil end
+	return type(v) == "string" and v:find("%d") ~= nil
 end
 
 -- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
@@ -307,7 +318,7 @@ function B.Add(b, rec, time, character)
 		seen(e, rec, time)
 		local now = {}
 		for _, row in ipairs(rec.rows) do
-			local what = row.icon and B.GOSSIP[row.icon]
+			local what = B.GOSSIP[row.override or row.icon or 0]
 			if what then now[what] = true end
 		end
 		e.gossip = now
@@ -318,6 +329,15 @@ function B.Add(b, rec, time, character)
 		seen(e, rec, time)
 		e.kills = e.kills + 1
 		return "npc", rec.npc
+	elseif kind == "loot" and rec.src == "npc" and rec.window == "kill" then
+		-- a corpse's loot window: opened, and whether it held nothing (no coin, no item, no currency)
+		if not rec.id then return nil end
+		local e = entry(b, rec.id)
+		seen(e, rec, time)
+		e.corpses = e.corpses + 1
+		-- empty: its items known to be none (an unknown list, "-", says nothing), and no coin or currency
+		if rec.items ~= nil and not held(rec.items) and not held(rec.currencies) and not ((rec.copper or 0) > 0) then e.empty = e.empty + 1 end
+		return "npc", rec.id
 	elseif kind == "loot" or kind == "object" then
 		if rec.src ~= "object" or not rec.id then return nil end
 		local e = entry(b, nil, rec.id)
