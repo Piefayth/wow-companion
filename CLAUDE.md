@@ -159,7 +159,7 @@ extras a player may use, never required (the player, 2026-11-11).
     `WC.Problem`, a problem as one line in Blizzard's chat frame, once per text a session,
     and Settings' Status), `Providers/` (price, nav, gear, itemSource,
     guide, Polestar's pins), `Aim.lua` (`WC.Aim`, the one aim: what the nav arrow and the "aim" pins point at
-    and which page set it, its one pair of words; the Compendium and Loot share it, so one's aim
+    and which page set it, its one pair of words, `WC.Aim.Hold` the aim kept with no point; the Compendium and Loot share it, so one's aim
     lets another's go). Saved: `WowCompanionDB` (Core's own: problems, perf spikes, the load list).
     **Every save file of ours stays loadable** (`WC.Saved`'s guard, Engine.lua): the game reads a
     save file back as one Lua 5.1 chunk of at most 262,143 distinct constants, and past it loads
@@ -487,8 +487,12 @@ extras a player may use, never required (the player, 2026-11-11).
     larger with Blizzard's gold ring pulsing once as the camera arrives; an area the creature may stand in a
     translucent disc, never a pin at its middle. The page is one stop for Blizzard's cursor and walks its own: d-pad
     up and down the rows (Home's tiles by line), left and right a List's chips (a tile on Home), cross in (or the
-    row's one action: the search box types), circle out, square aims the one aim (`WC.Aim`) at the cursor's thing
-    and lets go on arrival; with the mouse rows are hovered (the preview follows) and clicked, the trail's "<" and
+    row's one action: the search box types), circle out, square is the guide (one owner over `WC.Aim`): the cursor's thing's places (its spots, reached within a window's
+    reach; the areas apart from them and where it roams, reached by walking out of one unseen; a cell of unwalked
+    ground, reached once walked), the nearest not reached first and then the next; outside an area the arrow at its
+    nearest edge, inside it the arrow gives way (`WC.Aim.Hold`, never the middle) and one line says "you're in its
+    area, N yd across"; its nameplate appearing (`R.UnitNpc`) says "<name> in view" and reaches every place within the
+    plates' reach; none left, it lets go; with the mouse rows are hovered (the preview follows) and clicked, the trail's "<" and
     crumbs pop. A push slides in from the right over 0.15 s, a pop from the left; a filter does not slide. Lists that
     depend on where the player stands are ordered when entered and when popped back to, a thing new to the list after
     the rows held, put right once when what they waited on arrived (the cursor staying on its thing); a record draws

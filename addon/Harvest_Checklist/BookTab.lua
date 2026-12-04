@@ -247,6 +247,9 @@ local function placeOf(e, map)
 	elseif stale[key] then
 		restale[key] = { e = e, map = map, key = key }
 		return p or nil, false, true
+	elseif job and job.q.key == key then
+		-- being solved again (its staleness taken as the job began): the old place answers, not current
+		return p or nil, false, true
 	end
 	return p or nil
 end
@@ -315,7 +318,7 @@ C.OnRecord(function(rec, time, character)
 			if rowSaid[key] then restale[pk] = { e = e, map = tonumber(pk:match(":(%-?%d+)$")), key = pk } end
 		end
 	end
-	if REACHED[rec.kind] and WC.Aim.Holds("compendium", key) then WC.Aim.Release("compendium") end
+	if REACHED[rec.kind] and C.BookGuide and C.BookGuide.cur and C.BookGuide.cur.key == key then C.BookGuide.step() end
 end)
 
 -- The wait (the player, 2026-12-04: "the loading process providing no feedback hurts"): what is
@@ -358,7 +361,8 @@ end
 function C.BookFinding()
 	if not C.Ready() then return true end
 	if nav:Top().place.set == "find" and not FX.built then return true end
-	if job and places[job.q.key] == nil then return true end
+	-- a place being solved, first or again
+	if job then return true end
 	for i = qHead, qTail do
 		if places[queue[i].key] == nil then return true end
 	end
@@ -913,7 +917,7 @@ function M.order(ent, items, before, groupOf, settled)
 	local o = ent.order
 	if not o or ent.reorder or (not o.settled and settled) or o.sig ~= ent.filter then
 		table.sort(items, before)
-		o = { rank = {}, group = {}, n = #items, settled = settled, sig = ent.filter }
+		o = { rank = {}, group = {}, n = #items, held = #items, settled = settled, sig = ent.filter }
 		for i, it in ipairs(items) do
 			o.rank[it.key] = i
 			o.group[it.key] = groupOf(it)
@@ -2691,52 +2695,145 @@ local function subjectRow()
 		if e and at then return { e = e, map = at, name = nameOf(e) } end
 	end
 end
--- Where square aims for row r: the nearest of its places, as its words say (B.Place): its spots,
--- nearest first, with the spots to let go at; else (an area apart from its spots nearer, or none
--- but areas, or where it roams) the nearest point of the nearest one's edge from the player, a
--- place it may stand (never the middle), with the area to let go in; nil when there is nothing to
--- aim at (no place, the player off its map or already inside its area)
-local function aimOf(r)
-	local placed = r and r.e and r.map and (r.placed or placeOf(r.e, r.map))
-	local m = r and r.map and C.Map(r.map)
-	if not (placed and m) then return nil end
+-- The guide (square, "Guide me"): the one aim (WC.Aim) at a thing's places, one owner of where the
+-- arrow points for the Compendium. A thing's places are its spots (reached within a window's reach,
+-- T.WINDOW), the areas it may stand in apart from them and where it roams (each reached by walking
+-- out of it again without seeing it), or a cell of ground never walked (reached once walked). The
+-- guide goes to the nearest place not yet reached this session (by the distance to its edge), and
+-- moves on to the next nearest when that one is reached or the thing's nameplate appears there;
+-- with none left it lets go (the player, 2026-12-04, via Dev: aiming at a creature known only by an
+-- area, or one that roams or has several spots, was "not useful": it pointed at an area's edge and
+-- let go inside). Outside an area the arrow points at its nearest edge point (taken as the place is
+-- chosen); inside it the arrow gives way (the aim held with no point, WC.Aim.Hold: never the area's
+-- middle, where nothing need stand), and a line says so once ("you're in its area, 60 yd across").
+-- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
+-- Game.lua) a line says it is in view, the moment it is known to be near, and every place within
+-- the plates' reach of the player (and T.PLATE) is reached. Lines through WC.Say, once each.
+local GD = { frame = CreateFrame("Frame") }
+-- a thing's places on its map for the guide
+local function guidePlaces(placed)
+	local out = {}
+	if not placed then return out end
+	for _, p in ipairs(placed.spots) do out[#out + 1] = { kind = "spot", x = p.x, y = p.y, r = T.WINDOW } end
+	for _, p in ipairs(B.Apart(placed)) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, r = p.r } end
+	for _, p in ipairs(placed.patches or {}) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, r = p.r } end
+	return out
+end
+GD.places = guidePlaces
+local function say(text) if WC.Say then WC.Say(text) end end
+-- the arrow at place i of the guide (an area's nearest edge point from the player, a spot or a
+-- cell's middle), or held with none while the player stands inside it
+local function point(g, i, px, py)
+	local p = g.places[i]
+	local m = C.Map(g.map)
+	if not (p and m) then return end
+	local x, y = p.x, p.y
+	if p.kind == "area" and px then
+		local d = math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2)
+		if d <= p.r then return WC.Aim.Hold("compendium", g.key) end
+		x, y = p.x + (px - p.x) * p.r / d, p.y + (py - p.y) * p.r / d
+	end
+	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name) or g.name
+	WC.Aim.Set("compendium", g.key, { { map = g.map, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
+end
+-- the nearest place not reached from the player (by its edge; 0 inside), else the first not reached
+local function nearest(g, px, py)
+	local best, bd
+	for i, p in ipairs(g.places) do
+		if not g.reached[i] then
+			local d = px and math.max(0, math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - (p.kind == "area" and p.r or 0)) or i
+			if not bd or d < bd then best, bd = i, d end
+		end
+	end
+	return best
+end
+function GD.stop()
+	GD.cur = nil
+	GD.frame:SetScript("OnUpdate", nil)
+	GD.frame:UnregisterAllEvents()
+	if WC.Aim.Holds("compendium") then WC.Aim.Release("compendium") end
+end
+-- the guide's state again: what is reached, the place to go to, the arrow
+function GD.step()
+	local g = GD.cur
+	if not g then return end
+	if not WC.Aim.Holds("compendium", g.key) then
+		-- another page took the aim, or the player let go
+		GD.cur = nil
+		GD.frame:SetScript("OnUpdate", nil)
+		GD.frame:UnregisterAllEvents()
+		return
+	end
 	local pmap, px, py = player()
-	local name = (r.name:gsub("^%s+", ""))
-	local here = pmap == r.map and px
-	if #placed.spots > 0 and (not here or B.Place(placed, px, py) == "spot") then
-		local pts = {}
-		for _, p in ipairs(placed.spots) do
-			pts[#pts + 1] = { map = r.map, x = p.x / m.w * 100, y = p.y / m.h * 100,
-				d = here and (p.x - px) ^ 2 + (p.y - py) ^ 2 or 0 }
+	local here = pmap == g.map and px
+	for i, p in ipairs(g.places) do
+		if not g.reached[i] then
+			if p.kind == "ground" then
+				if C.Whole(g.map)[p.cell] then g.reached[i] = true end
+			elseif here then
+				local inside = (px - p.x) ^ 2 + (py - p.y) ^ 2 <= p.r ^ 2
+				if p.kind == "spot" then
+					if inside then g.reached[i] = true end
+				elseif inside and g.inside ~= i then
+					g.inside = i
+					say(("%s: you're in its area, %d yd across"):format(g.name, math.floor(2 * p.r + 0.5)))
+				elseif not inside and g.inside == i then
+					-- walked out of it without seeing it: searched
+					g.inside, g.reached[i] = nil, true
+				end
+			end
 		end
-		table.sort(pts, function(a, b) return a.d < b.d end)
-		return pts, nil, placed.spots
 	end
-	if not here then return nil end
-	local nearest, edge
-	for _, l in ipairs({ B.Apart(placed), placed.patches or {} }) do
-		for _, p in ipairs(l) do
-			local d = math.sqrt((p.x - px) ^ 2 + (p.y - py) ^ 2) - p.r
-			if not edge or d < edge then nearest, edge = p, d end
+	local i = nearest(g, here and px or nil, here and py or nil)
+	if not i then return GD.stop() end
+	local inside = g.inside == i
+	if i ~= g.target or inside ~= g.wasInside then
+		g.target, g.wasInside = i, inside
+		point(g, i, here and px or nil, here and py or nil)
+	end
+end
+-- the thing's nameplate appeared: it is in view; the places within the plates' reach are reached
+function GD.plate(unit)
+	local g = GD.cur
+	if not (g and g.npc and R.UnitNpc(unit) == g.npc) then return end
+	say(("%s in view"):format(g.name))
+	local pmap, px, py = player()
+	local reach = (tonumber(R.CVar("nameplateMaxDistance") or "") or 45) + T.PLATE
+	if pmap == g.map and px then
+		for i, p in ipairs(g.places) do
+			if math.sqrt((px - p.x) ^ 2 + (py - p.y) ^ 2) - (p.kind == "area" and p.r or 0) <= reach then g.reached[i] = true end
 		end
+	else
+		g.reached[g.target or 1] = true
 	end
-	if not nearest or edge <= 0 then return nil end
-	local d = edge + nearest.r
-	local x, y = nearest.x + (px - nearest.x) * nearest.r / d, nearest.y + (py - nearest.y) * nearest.r / d
-	return { { map = r.map, x = x / m.w * 100, y = y / m.h * 100, label = ("%s: the edge of where it may stand"):format(name) } },
-		{ map = r.map, x = nearest.x, y = nearest.y, r = nearest.r }
+	g.inside = nil
+	GD.step()
 end
--- what is aimed at, to let go on arrival: { key, e, map, area = { x, y, r } (let go once the player
--- is inside it, or its thing has a spot) or spots = { { x, y }, ... } (let go once the player stands
--- within a window's reach of one, T.WINDOW: the reach that made it a spot) }
-local aimed
-local function aimAt(r)
-	if not (r and r.e) then return end
-	local pts, area, spots = aimOf(r)
-	if not pts then return end
-	WC.Aim.Set("compendium", keyOf(r.e), pts, (r.name:gsub("^%s+", "")))
-	aimed = { key = keyOf(r.e), e = r.e, map = r.map, area = area, spots = spots }
+local since = 0
+local function tick(_, elapsed)
+	since = since + elapsed
+	if since < 0.5 then return end
+	since = 0
+	GD.step()
 end
+GD.frame:SetScript("OnEvent", function(_, _, unit) GD.plate(unit) end)
+-- a guide to sub ({ e, map, placed, name }) or to ground ({ key, map, cell, x, y, name })
+function GD.start(sub)
+	local places
+	if sub.cell then
+		places = { { kind = "ground", x = sub.x, y = sub.y, r = 0, cell = sub.cell } }
+	else
+		places = guidePlaces(sub.placed or placeOf(sub.e, sub.map))
+	end
+	if #places == 0 or not C.Map(sub.map) then return end
+	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, map = sub.map, name = sub.name, places = places, reached = {} }
+	-- held first, so the step that points the arrow finds the guide its own
+	WC.Aim.Hold("compendium", GD.cur.key)
+	GD.frame:SetScript("OnUpdate", tick)
+	if GD.cur.npc then GD.frame:RegisterEvent("NAME_PLATE_UNIT_ADDED") end
+	GD.step()
+end
+C.BookGuide = GD -- the window test walks the player through a guide
 -- Ready before the first look (the player, 2026-12-04): once the journal is read, the places of
 -- the creatures seen on the player's map are solved while the page is hidden, the page's own slice
 -- a frame (BUDGET), out of a fight, and again for a map the player comes to; shown, the page's
@@ -2831,32 +2928,6 @@ function FX.type(b)
 		end)
 	end
 end
--- an aim let go on arrival: at an area once the player is inside it, or once its thing has a spot;
--- at a spot once the player stands within a window's reach of it (the critique's sixth round: a
--- pin's aim held on its spot until square was pressed again)
-local function letGo()
-	local a = aimed
-	if not a then return end
-	if not WC.Aim.Holds("compendium", a.key) then aimed = nil return end
-	local pmap, px, py = player()
-	local there = pmap == a.map and px
-	local reached = false
-	if a.ground then
-		reached = C.Whole(a.map)[a.ground] ~= nil
-	elseif a.area then
-		local placed = placeOf(a.e, a.map)
-		reached = (placed and #placed.spots > 0) or (there and (px - a.area.x) ^ 2 + (py - a.area.y) ^ 2 <= a.area.r ^ 2)
-	elseif there then
-		for _, s in ipairs(a.spots or {}) do
-			if (px - s.x) ^ 2 + (py - s.y) ^ 2 <= T.WINDOW ^ 2 then reached = true end
-		end
-	end
-	if reached then
-		WC.Aim.Release("compendium")
-		aimed = nil
-	end
-end
-C.BookLetGo = letGo -- the window test stands the player on an aimed spot and lets the tick run
 
 -- the page's frames: the trail's band along the top ("<" and the crumbs, the count at the right),
 -- the chips' strip under it on a List with a filter, and the body: the rows column on the dark
@@ -3118,25 +3189,15 @@ WC.Companion.AddTab("Compendium", function(p)
 		cross = function() UI.cross() end,
 		square = function()
 			local g = nav:Top().place.kind == "map" and UI.mapGround
+			local key = g and ("ground:%d:%d"):format(nav:Top().place.map, g.cell)
+			local r = not g and subjectRow()
+			key = key or (r and keyOf(r.e))
+			if not key then return end
+			if WC.Aim.Holds("compendium", key) then return GD.stop() end
 			if g then
-				local map, m = nav:Top().place.map, C.Map(nav:Top().place.map)
-				local key = ("ground:%d:%d"):format(map, g.cell)
-				if WC.Aim.Holds("compendium", key) then
-					WC.Aim.Release("compendium")
-					aimed = nil
-				else
-					WC.Aim.Set("compendium", key, { { map = map, x = g.x / m.w * 100, y = g.y / m.h * 100 } }, "Ground never walked")
-					aimed = { key = key, map = map, ground = g.cell }
-				end
-				return
-			end
-			local r = subjectRow()
-			if not r then return end
-			if WC.Aim.Holds("compendium", keyOf(r.e)) then
-				WC.Aim.Release("compendium")
-				aimed = nil
+				GD.start({ key = key, map = nav:Top().place.map, cell = g.cell, x = g.x, y = g.y, name = "Ground never walked" })
 			else
-				aimAt(r)
+				GD.start(r)
 			end
 		end,
 		squareLabel = function()
@@ -3147,7 +3208,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			local r = subjectRow()
 			if not (r and WC.Aim.Can()) then return nil end
 			if WC.Aim.Holds("compendium", keyOf(r.e)) then return WC.Aim.Words(true) end
-			return aimOf(r) and WC.Aim.Words(false) or nil
+			return #GD.places(r.placed or placeOf(r.e, r.map)) > 0 and WC.Aim.Words(false) or nil
 		end,
 		first = function() return UI.scroll end,
 		-- the foot's words: cross names the row it goes into (or its action), circle the place behind
@@ -3190,7 +3251,6 @@ WC.Companion.AddTab("Compendium", function(p)
 		if UI.arriving and not C.BookFinding() then since = 0.5 end
 		if since < 0.5 then return end
 		since = 0
-		letGo()
 		solved = resolve() or solved
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)

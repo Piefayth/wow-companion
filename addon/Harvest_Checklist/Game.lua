@@ -192,6 +192,11 @@ function R.OnQuest(q) return bool((ask(C_QuestLog.IsOnQuest, q))) end
 function R.PlayerClass() return str((select(2, ask(UnitClass, "player")))) end
 function R.PlayerFaction() return str((ask(UnitFactionGroup, "player"))) end
 function R.CVar(name) return known((ask(C_CVar.GetCVar, name))) end
+-- the creature ID of a unit (its GUID's: Creature-0-server-instance-zone-ID-spawn), nil for none or hidden
+function R.UnitNpc(unit)
+	local guid = str((ask(UnitGUID, unit)))
+	return guid and tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")) or nil
+end
 
 -- a creature's tooltip from the game's cache, its lines in order: { text, type } (text a plain
 -- string or nil when hidden or empty, type the line's kind or nil); {} when the game has none

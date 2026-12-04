@@ -214,12 +214,15 @@ WC = {
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
 	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
+	Say = function(text) SAID[#SAID + 1] = text end,
 	Window = { Menu = function() end },
 	Companion = { LOG_KEEP = 300, window = function() return WINDOW end,
 		AddTab = function(name, build) TABS[#TABS + 1] = { name = name, build = build } TAB = TAB or TABS[1] end },
 	ScrollBar = { ROOM = 20, Build = function(parent) return CreateFrame("Frame", nil, parent) end },
 }
 TABS = {}
+SAID = {}
+UnitGUID = function(unit) return UNITGUIDS and UNITGUIDS[unit] end
 -- the Agent's row of views (WindowKeys.lua): its body under it, the chosen one lit
 function WC.Window.Views(p, names, pick)
 	local views = { body = CreateFrame("Frame", nil, p), names = names, pick = pick }
@@ -485,9 +488,15 @@ local function check(where, press)
 			for _, e in pairs(t) do if e.maps[MAP] and B.Holds(e, nav:Top().filter or "all") then seenHere = seenHere + 1 end end
 		end
 		local last, group
+		local o = nav:Top().order
 		for _, it in ipairs(UI.items) do
 			if it.heading then last, group = nil, it.heading end
-			if it.e then
+			-- (a thing new to the list since its order was taken goes after the rows held: the design's
+			-- section 5, rows never moving under the cursor)
+			local new = o and o.rank[it.key] and o.rank[it.key] > o.held
+			if it.e and new then
+				listed = listed + 1
+			elseif it.e then
 				listed = listed + 1
 				if not saw[it.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, it.key) end
 				if not it.e.maps[MAP] then problem("%s: %s listed here, never seen on the player's map", where, it.key) end
@@ -818,8 +827,8 @@ if #UI.stops > 0 then
 	if now:sub(1, #was) ~= was then problem("a live record moved the list: %s, was %s", now, was) end
 	if under().key ~= cur then problem("a live record moved the cursor off %s", cur) end
 end
--- An aim at a spot lets go once the player stands within a window's reach of it; a step short of
--- that reach it holds
+-- The guide (square): at a thing of one spot it lets go once the player stands within a window's
+-- reach of it, and a step short of that reach it holds
 local m = C.Map(MAP)
 local aimedOne
 for i = 1, #C.BookModes do
@@ -828,7 +837,7 @@ for i = 1, #C.BookModes do
 	settle("an aim")
 	for s, idx in ipairs(UI.stops) do
 		local r = UI.items[idx]
-		if not aimedOne and r.e and r.map == MAP and r.placed and #r.placed.spots > 0 and C.Book.Place(r.placed, 0.4 * m.w, 0.6 * m.h) == "spot" then aimedOne = s end
+		if not aimedOne and r.e and r.map == MAP and r.placed and #r.placed.spots == 1 and #C.Book.Apart(r.placed) == 0 and not r.placed.patches then aimedOne = s end
 	end
 	if aimedOne then break end
 end
@@ -853,6 +862,113 @@ if aimedOne then
 	frames(2)
 elseif WEST then
 	problem("no spot to aim at")
+end
+-- The guide at a thing known only by an area (planted creature 4, seen by its plate alone): outside
+-- it the arrow points at the area's nearest edge; inside it the arrow gives way (the aim held, no
+-- point) and a line says so once, with the area's width; its nameplate appearing says it is in view
+-- and, its one place reached, lets go. At a thing of several spots (planted creature 13, spoken to at
+-- two places far apart): the nearest first, then the other once the first is reached, then let go.
+do
+	local GD = C.BookGuide
+	local was = C_Map.GetPlayerMapPosition
+	local function stand(x, y)
+		C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = x / m.w, y = y / m.h } end end
+		frames(1)
+	end
+	local function said(pat)
+		for _, t in ipairs(SAID) do if t:find(pat) then return t end end
+	end
+	-- the places as the guide takes them, and the nearest not reached from x, y by the edge (the rule
+	-- stated again)
+	local function nearestOf(places, reached, x, y)
+		local best, bd
+		for i, pl in ipairs(places) do
+			if not reached[i] then
+				local d = math.max(0, math.sqrt((x - pl.x) ^ 2 + (y - pl.y) ^ 2) - (pl.kind == "area" and pl.r or 0))
+				if not bd or d < bd then best, bd = i, d end
+			end
+		end
+		return best
+	end
+	local e4 = C.BookFacts().npcs[4]
+	local p4 = e4 and C.Places.Places(C.Facts(), MAP, m, 4)
+	if p4 and #p4.spots == 0 and p4.areas[1] then
+		local places = GD.places(p4)
+		local a = p4.areas[1]
+		-- a point outside every place of it, on the map
+		local ox, oy
+		for k = 0, 15 do
+			local ang = k * math.pi / 8
+			local x, y = a.x + (a.r + 20) * math.cos(ang), a.y + (a.r + 20) * math.sin(ang)
+			local out = x > 0 and y > 0 and x < m.w and y < m.h
+			for _, pl in ipairs(places) do if (x - pl.x) ^ 2 + (y - pl.y) ^ 2 <= pl.r ^ 2 then out = false end end
+			if out and not ox then ox, oy = x, y end
+		end
+		if ox then
+			stand(ox, oy)
+			SAID = {}
+			GD.start({ e = e4, map = MAP, name = "Four" })
+			if not (GD.cur and WC.Aim.Holds("compendium", "npc:4")) then problem("the guide at an area alone started nothing")
+			else
+				if GD.cur.inside then problem("the guide called the player inside an area from outside it") end
+				local want = nearestOf(places, {}, ox, oy)
+				if GD.cur.target ~= want then problem("the guide went to place %s, the nearest is %s", tostring(GD.cur.target), tostring(want)) end
+				local t = places[want]
+				stand(t.x, t.y)
+				if t.kind == "area" then
+					if GD.cur.inside ~= want then problem("the guide: standing in the area, not inside it")
+					else
+						local w = ("you're in its area, %d yd across"):format(math.floor(2 * t.r + 0.5))
+						if not said(w) then problem("the guide inside an area did not say %q (said %s)", w, table.concat(SAID, " | ")) end
+						if not WC.Aim.Holds("compendium", "npc:4") then problem("the guide let go as the player stepped inside the area") end
+						GUIDED = (GUIDED or 0) + 1
+					end
+				end
+				-- its plate appears: in view; the places within the plates' reach reached, held only
+				-- while one lies beyond it
+				UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
+				GD.plate("nameplate1")
+				if not said("Four in view") then problem("the guide: its plate appeared and nothing said it is in view") end
+				local beyond = false
+				for _, pl in ipairs(places) do
+					if math.sqrt((t.x - pl.x) ^ 2 + (t.y - pl.y) ^ 2) - (pl.kind == "area" and pl.r or 0) > 45 + C.Places.PLATE then beyond = true end
+				end
+				if WC.Aim.Holds("compendium") ~= beyond then problem("the guide after its plate in view: held %s, a place beyond its reach %s", tostring(WC.Aim.Holds("compendium")), tostring(beyond)) end
+				UNITGUIDS = nil
+				GD.stop()
+			end
+		end
+	elseif WEST then
+		problem("planted creature 4 is not known by an area alone")
+	end
+	local e13 = C.BookFacts().npcs[13]
+	local p13 = e13 and C.Places.Places(C.Facts(), MAP, m, 13)
+	if p13 and #p13.spots == 2 then
+		local places = GD.places(p13)
+		local s1 = p13.spots[1]
+		stand(s1.x + 20, s1.y)
+		GD.start({ e = e13, map = MAP, name = "Thirteen" })
+		local want = nearestOf(places, {}, s1.x + 20, s1.y)
+		if not (GD.cur and GD.cur.target == want) then problem("the guide at several places did not go to the nearest first")
+		else
+			local t = places[want]
+			stand(t.x, t.y)
+			if t.kind == "spot" then
+				local reached = { [want] = true }
+				local nxt = nearestOf(places, reached, t.x, t.y)
+				if not GD.cur then
+					if nxt then problem("the guide let go with a place not reached") end
+				elseif GD.cur.target ~= nxt then problem("the guide moved on to place %s, the next nearest is %s", tostring(GD.cur.target), tostring(nxt))
+				else GUIDED = (GUIDED or 0) + 1 end
+			end
+		end
+		GD.stop()
+	elseif WEST then
+		problem("planted creature 13 is not two spots")
+	end
+	if WEST and (GUIDED or 0) < 2 then problem("the guide's area and spots were not both walked through") end
+	C_Map.GetPlayerMapPosition = was
+	frames(1)
 end
 -- Find: typed through a stand-in of Simple Controller: Keyboard (its Edit opens on our box, the
 -- words written into it, its close calling finish); without the keyboard addon cross types nothing
@@ -1065,6 +1181,8 @@ def planted(lua, M):
         {"kind": "trainer", "npc": 9, "map": 77, "x": 500, "y": 500, "filtered": True, "reaction": 5,
          "rows": [{"spell": 900, "cost": 10, "level": 5, "state": "available"}]},
         sighted(12, 450, 450),
+        {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 150, "y": 850},
+        {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 850, "y": 150},
     ] + [{"kind": "edge", "edge": "near", "npc": 7, "life": life, "near": 15, "dead": False, "loading": False, "map": MAP,
           "x": x, "y": y, "ms": 0} for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400))]
     lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]

@@ -6,6 +6,8 @@
 --       0-100; f "e" for a point in Polestar's Era frame, which only a pin takes): the arrow at the
 --       first in the live frame (the caller puts the nearest first), every point pinned
 --   WC.Aim.Holds(owner, key)                whether owner's key is aimed at now (key nil: anything of owner's)
+--   WC.Aim.Hold(owner, key)                 owner holds the aim with no point: the arrow and pins give way
+--                                           (a guide standing inside the area it led to)
 --   WC.Aim.Release(owner)                   lets go when owner holds the aim (nil: whoever does)
 --   WC.Aim.OnChange(fn)                     fn(owner, key) whenever the aim changes (nil, nil: none)
 --   WC.Aim.Can()                            whether an arrow or pins addon can aim at all
@@ -45,6 +47,14 @@ function WC.Aim.Set(owner, key, points, label)
 	end
 	held = { owner = owner, key = key }
 	tell()
+end
+
+function WC.Aim.Hold(owner, key)
+	if WC.Has("nav", "release") then WC.Use("nav").release() end
+	if WC.Has("pins", "clear") then WC.Use("pins").clear(LAYER) end
+	local was = held
+	held = { owner = owner, key = key }
+	if not (was and was.owner == owner and was.key == key) then tell() end
 end
 
 function WC.Aim.Release(owner)
