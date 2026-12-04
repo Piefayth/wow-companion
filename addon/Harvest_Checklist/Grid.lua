@@ -119,12 +119,14 @@ end
 -- allows all of it) or "part", with the bounds that allow only part of it (a bound that allows
 -- the whole square allows the whole of each square halved from it, so only these are asked
 -- again below it: a life's thousands of bounds cost the few that bind there; the guards' first
--- solve asked them all at every square, 120 ms on Orgrimmar's journal, 2026-12-04)
-local function test(cons, x, y, s)
+-- solve asked them all at every square, 120 ms on Orgrimmar's journal, 2026-12-04); pace, when
+-- given, every PACE bounds asked (a life of thousands of bounds asked at its first square took 5 ms)
+local function test(cons, x, y, s, pace)
 	local half = s / 2
 	local mx, my, reach = x + half, y + half, half * math.sqrt(2)
 	local part = {}
-	for _, c in ipairs(cons) do
+	for i, c in ipairs(cons) do
+		if pace and i % PACE == 0 then pace() end
 		local d = math.sqrt((mx - c.x) ^ 2 + (my - c.y) ^ 2)
 		if d - reach > c.hi or d + reach < c.lo then return "out" end
 		if d + reach > c.hi or d - reach < c.lo then part[#part + 1] = c end
@@ -143,7 +145,7 @@ local function least(cons, x, y, s, key, pace)
 				pace()
 			end
 		end
-		local t, part = test(cs, sx, sy, ss)
+		local t, part = test(cs, sx, sy, ss, pace)
 		if t == "out" then return end
 		if t == "whole" or ss <= G.STEP then
 			best = key(sx, sy, ss)
@@ -233,7 +235,7 @@ function G.Region(cons, pace)
 	local x, y, s = tight.x - tight.hi, tight.y - tight.hi, 2 * tight.hi
 	-- the bounds that bind in the tightest one's square: each side's search starts from them
 	local t
-	t, cons = test(cons, x, y, s)
+	t, cons = test(cons, x, y, s, pace)
 	if t == "out" then return nil end
 	-- only the tightest binds there: the place is its own circle, exactly
 	if #cons == 1 and cons[1] == tight then return { x = tight.x, y = tight.y, r = tight.hi } end
@@ -252,7 +254,7 @@ function G.Region(cons, pace)
 		-least(cons, x, y, s, KEYS[1 + 3 * q].key, pace)
 	local poly = { x0, y0, x1, y0, x1, y1, x0, y1 }
 	local bs = math.max(x1 - x0, y1 - y0, G.STEP)
-	t, cons = test(cons, x0, y0, bs)
+	t, cons = test(cons, x0, y0, bs, pace)
 	if t == "out" then return nil end
 	for i, k in ipairs(KEYS) do
 		if (i - 1) % q ~= 0 then
@@ -311,13 +313,15 @@ function G.Shape(cons, x, y, r, pace)
 	end
 	local function go(ci, cj, cs, part)
 		if pace then
-			n = n + #part
+			-- a quarter of PACE here: each square asked also splits and adds runs (a guard's shape
+			-- went 5 ms between two at PACE)
+			n = n + 4 * #part
 			if n >= PACE then
 				n = 0
 				pace()
 			end
 		end
-		local t, inner = test(part, ci * S, cj * S, cs * S)
+		local t, inner = test(part, ci * S, cj * S, cs * S, pace)
 		if t == "out" then return end
 		if t == "whole" or cs == 1 then
 			for j = cj, cj + cs - 1 do add(j, ci, ci + cs - 1) end
@@ -475,12 +479,24 @@ function G.ShapeWithin(a, b)
 	return true
 end
 -- How many of the shapes hold each square (a heat map): { step, rows = { [j] = { c0, c1, n, ... } }
--- (runs of one count, apart and in order), top (the most) }; nil with none
-function G.Heat(shapes)
+-- (runs of one count, apart and in order), top (the most) }; nil with none. pace, when given, is
+-- called every PACE runs counted or sorted (a roaming guard's hundreds of patches took 7 to 16 ms
+-- at once in the Compendium's solver slice, its rows of hundreds of runs sorted, 2026-12-04)
+function G.Heat(shapes, pace)
 	local events, S = {}, nil
+	local n = 0
+	local function paced(k)
+		n = n + k
+		if pace and n >= PACE then
+			n = 0
+			pace()
+		end
+	end
 	for _, s in ipairs(shapes) do
+		paced(1)
 		S = S or s.step
 		for j, row in pairs(s.rows) do
+			paced(#row)
 			local e = events[j]
 			if not e then
 				e = {}
@@ -495,6 +511,7 @@ function G.Heat(shapes)
 	if not S then return nil end
 	local rows, top = {}, 0
 	for j, e in pairs(events) do
+		paced(#e)
 		table.sort(e, function(p, q) return p[1] < q[1] end)
 		local out, count, k = {}, 0, 1
 		while k <= #e do
@@ -549,8 +566,8 @@ function G.Clip(heat, s)
 end
 -- The squares any of the shapes holds, as one shape (nil with none): a roaming creature's hundreds
 -- of patches drawn, measured and walked as the one place they make
-function G.Union(shapes)
-	local heat = G.Heat(shapes)
+function G.Union(shapes, pace)
+	local heat = G.Heat(shapes, pace)
 	if not heat then return nil end
 	local rows, lo, hi, count = {}, nil, nil, 0
 	for j, row in pairs(heat.rows) do

@@ -82,7 +82,11 @@ local R = C.Game -- every read of the game's (Game.lua)
 
 local book = B.Facts()
 local changed = {}          -- entry key -> true: changed since the details were drawn
-local listDirty = true      -- a record of the list shown came since it was drawn
+local listDirty = true      -- the list shown holds other things than drawn (a thing new to it, or gone)
+-- entry key -> true: a record or a place of it since the page was drawn, while the things it holds
+-- stayed: the rows of it are made again in place (UI.patch), never the whole page (a crowd's live
+-- records drew the whole list every half second, 40 ms a draw in the game, 2026-12-04)
+local touched = {}
 local function keyOf(e) return (e.npc and "npc:" .. e.npc) or "object:" .. e.object end
 -- Find: the search's index (Find.lua), kept in the background from login, and the door's state
 -- (its functions are below the row rules)
@@ -188,13 +192,14 @@ local function store(q, p)
 	places[q.key] = p
 	heats[q.key] = nil
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
+	touched[keyOf(q.e)] = true
 	return true
 end
 -- what a place is drawn as (B.Drawn), made in the solver's slice with the place (never on the
 -- cursor's path: a roaming guard's edge took 9 ms at its first look), and the edges of its areas
 -- and of where it roams
 local function prepare(p, paced)
-	B.Drawn(p)
+	B.Drawn(p, paced)
 	if p.apart then G.Outline(p.apart, paced) G.Fill(p.apart) end
 	if p.roams then G.Outline(p.roams, paced) G.Fill(p.roams) end
 	return p
@@ -359,7 +364,11 @@ C.OnRecord(function(rec, time, character)
 		-- a row shown says something else for it, or a list shown may hold it now (rowSaying: what its
 		-- row would say in the place shown, nil where that place holds no row of it)
 		local said, saying = rowSaid[key], rowSaying(e)
-		if said ~= saying then listDirty = true end
+		if said ~= saying then
+			-- a row of it says something else: that row made again in place; a thing new to the list
+			-- shown, or gone from it: the list made again
+			if said ~= nil and saying ~= nil then touched[key] = true else listDirty = true end
+		end
 	end
 	if side == "npc" then
 		for _, pk in ipairs(placeKeys[id] or {}) do
@@ -387,7 +396,7 @@ L.reader({ words = "Reading your journal", pending = function() return not C.Rea
 	progress = function() return C.ReadProgress() end })
 L.reader({ words = "Building the search", pending = function(ent) return C.Ready() and ent.place.set == "find" and not FX.built end,
 	progress = function() return FX.qh - 1, FX.qt end, work = function() FX.work() end })
-L.reader({ words = "Finding where things stand",
+L.reader({ words = "Finding where things stand", places = true,
 	-- a place being solved, first or again: one asked for and never found, or asked for again and
 	-- not yet current
 	pending = function()
@@ -2173,6 +2182,45 @@ rowSaying = function(e)
 	return row and sig(row) or nil
 end
 
+-- M.rowsOf(e): e's rows as the place shown makes them now, by key ({ [key] = item }), or nil where
+-- that place's rows are not made one entry at a time (Home, Zones, Find, a page, the Haul, the
+-- Market: those are drawn again whole)
+function M.rowsOf(e)
+	local ent = nav:Top()
+	local place = ent.place
+	local pmap, px, py = player()
+	local filter = ent.filter or "all"
+	local out = {}
+	if place.set == "nearby" or place.set == "zone" then
+		local map = place.set == "nearby" and pmap or place.arg
+		if map and e.maps[map] and B.Holds(e, filter) then
+			local it = M.thingRow(e, map, map == pmap, px, py)
+			out[it.key] = it
+		end
+	elseif place.set == "pick" then
+		local it = M.pickRow(e, FX.pick(place.arg), pmap, px, py)
+		if it then out[it.key] = it end
+	elseif place.set == "todo" then
+		if pmap and e.maps[pmap] and B.Holds(e, "all") then
+			local base = M.thingRow(e, pmap, true, px, py)
+			local by = {}
+			for _, td in ipairs(todosOf(e, base.placed)) do
+				by[td.key] = by[td.key] or {}
+				table.insert(by[td.key], td)
+			end
+			for sec, list in pairs(by) do
+				if filter == "all" or filter == sec then
+					local it = M.thingRow(e, pmap, true, px, py, ":" .. sec)
+					it.todo, it.todoWords = sec, list
+					out[it.key] = it
+				end
+			end
+		end
+	else
+		return nil
+	end
+	return out
+end
 -- Preview ------------------------------------------------------------------------------------
 -- The preview's map: the art, the pins and the player's arrow; the camera eases (E): cur, the
 -- framing shown, approaches target, the one laid last, each frame by 1 - e^(-dt / EASE) of the way
@@ -2257,7 +2305,8 @@ function E.step(_, dt)
 		E.cur.cx, E.cur.cy, E.cur.px = E.target.cx, E.target.cy, E.target.px
 		if not E.fading then E.frame:SetScript("OnUpdate", nil) end
 	end
-	if E.apply(E.cur) and UI.fogMap then UI.drawFog() end
+	E.apply(E.cur)
+	if UI.fogMap then UI.drawFog() end
 	placeMarks()
 	drawArrow()
 	-- the chosen pin's ring pulses once as the camera arrives
@@ -2305,44 +2354,63 @@ local function frame(map, box)
 end
 
 -- the marks at the framing shown: each pin its icon over its own soft shadow (no plate behind it,
--- the player, 2026-12-04); the chosen one larger with a gold ring
+-- the player, 2026-12-04); the chosen one larger with a gold ring. A set of marks is laid once (its
+-- icons, sizes, colours: E.laid) and each frame of the camera's ease only moves them (the Map's
+-- hundred pins were laid anew every frame of an ease, 2026-12-04); one out of view is hidden.
 placeMarks = function()
 	local f = UI.shownOn
 	if not f then return end
 	local m = f.m
 	UI.scaleShapes(f.CW / m.w)
-	local np = 0
+	local marks = E.marks
+	if E.laid ~= marks then
+		E.laid = marks
+		-- each pin set only where its look differs from the one laid at its place last (the cursor
+		-- moving down a list changes the lit pins at the end, never the set's)
+		for i, k in ipairs(marks) do
+			local size = k.lit and PIN * 1.3 or DIM_PIN
+			k.size = size
+			local look = ("%s|%s|%s|%s"):format(tostring(k.atlas), tostring(k.file), tostring(k.lit), tostring(k.other))
+			local sh = texture(shadows, i, "ARTWORK", 1)
+			local t = texture(pins, i, "ARTWORK", 2)
+			if t.look ~= look then
+				t.look = look
+				t:SetDrawLayer(k.lit and "OVERLAY" or "ARTWORK", 2)
+				for _, tex in ipairs({ sh, t }) do
+					if k.atlas and WC.HasAtlas(k.atlas) then tex:SetAtlas(k.atlas)
+					elseif k.file then tex:SetTexture(k.file)
+					else tex:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
+					tex:SetSize(size, size)
+				end
+				t:SetVertexColor(1, 1, 1)
+				t:SetAlpha(k.other and 0.5 or 1)
+				sh:SetVertexColor(0, 0, 0)
+				sh:SetAlpha(0.6)
+			end
+		end
+		hideFrom(pins, #marks)
+		hideFrom(shadows, #marks)
+	end
 	local ringed
-	-- only what lies in view (a pin's width round it) is placed: the Map holds every thing of its set
+	-- only what lies in view (a pin's width round it) is shown: the Map holds every thing of its set
 	local x0, y0 = -(UI.ox or 0) - PIN, -(UI.oy or 0) - PIN
 	local x1, y1 = x0 + UI.mini:GetWidth() + 2 * PIN, y0 + UI.mini:GetHeight() + 2 * PIN
-	for _, k in ipairs(E.marks) do
+	for i, k in ipairs(marks) do
 		local x, y = k.x / m.w * f.CW, k.y / m.h * f.CH
+		local t, sh = pins[i], shadows[i]
 		if x < x0 or x > x1 or y < y0 or y > y1 then
-			-- out of view
+			t:Hide()
+			sh:Hide()
 		else
-		np = np + 1
-		local size = k.lit and PIN * 1.3 or DIM_PIN
-		local sh = texture(shadows, np, "ARTWORK", 1)
-		local t = texture(pins, np, k.lit and "OVERLAY" or "ARTWORK", 2)
-		for _, tex in ipairs({ sh, t }) do
-			if k.atlas and WC.HasAtlas(k.atlas) then tex:SetAtlas(k.atlas)
-			elseif k.file then tex:SetTexture(k.file)
-			else tex:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.95) end
-			tex:SetSize(size, size)
-			tex:ClearAllPoints()
-		end
-		t:SetVertexColor(1, 1, 1)
-		t:SetAlpha(k.other and 0.5 or 1)
-		t:SetPoint("CENTER", UI.canvas, "TOPLEFT", x, -y)
-		sh:SetVertexColor(0, 0, 0)
-		sh:SetAlpha(0.6)
-		sh:SetPoint("CENTER", UI.canvas, "TOPLEFT", x + 1, -y - 1)
-		if k.lit and not ringed then ringed = { x = x, y = y, size = size } end
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", UI.canvas, "TOPLEFT", x, -y)
+			sh:ClearAllPoints()
+			sh:SetPoint("CENTER", UI.canvas, "TOPLEFT", x + 1, -y - 1)
+			t:Show()
+			sh:Show()
+			if k.lit and not ringed then ringed = { x = x, y = y, size = k.size } end
 		end
 	end
-	hideFrom(pins, np)
-	hideFrom(shadows, np)
 	if ringed then
 		-- Blizzard's gold ring (MiniMap-TrackingBorder: its circle sits off its file's centre, as
 		-- Blizzard's HelpPlate places it)
@@ -2524,9 +2592,11 @@ local function drawMap(sub)
 	if box and UI.mapPan then box = { box[1] + UI.mapPan.x, box[2] + UI.mapPan.y, box[3] + UI.mapPan.x, box[4] + UI.mapPan.y } end
 	if not frame(sub.map, box) then return noMap() end
 	UI.mini:Show()
+	-- the set's pins, the chosen thing's among them (its lit ones laid over them last): the set's
+	-- part the same whichever row is chosen, so a move down the list lays only the lit pins
 	E.marks = {}
 	for _, it in ipairs(sub.set or {}) do
-		if it.e and it.map == sub.map and it.placed and it.e ~= sub.e then
+		if it.e and it.map == sub.map and it.placed then
 			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(it.e) } end
 		end
 	end
@@ -2753,18 +2823,36 @@ function UI.mapStops(ent)
 	return out
 end
 -- the fog over the map's unwalked cells, at the framing shown (drawn again when its scale changed)
-function UI.drawFog()
+-- The fog is laid at one scale over the cells in view and half a view round them, and while the
+-- camera eases within UI.FOG_SPAN of that scale and the view stays inside what was laid it is only
+-- scaled (UI.fog:SetScale), never laid again (each frame of a zoom laid it anew, 2026-12-04); force:
+-- laid again (the ground walked changed, or another map)
+UI.FOG_SPAN = 1.4
+UI.fogLaid = {}
+function UI.drawFog(force)
 	local f, map = UI.shownOn, UI.fogMap
 	local n = 0
 	local m = map and C.Map(map)
 	if f and m and f.map == map then
 		local s = G.CELL
 		local cw, ch = s / m.w * f.CW, s / m.h * f.CH
+		-- the cells in view (the canvas's part the view shows)
+		local vx, vy, vw, vh = -(UI.ox or 0), -(UI.oy or 0), UI.mini:GetWidth(), UI.mini:GetHeight()
+		local c0, c1 = math.max(0, math.floor(vx / cw)), math.min(m.cols - 1, math.floor((vx + vw) / cw))
+		local r0, r1 = math.max(0, math.floor(vy / ch)), math.min(m.rows - 1, math.floor((vy + vh) / ch))
+		local L = UI.fogLaid
+		local kb = f.CW / m.w
+		if not force and L.map == map and L.kb and kb / L.kb < UI.FOG_SPAN and L.kb / kb < UI.FOG_SPAN
+			and c0 >= L.c0 and c1 <= L.c1 and r0 >= L.r0 and r1 <= L.r1 then
+			UI.fog:SetScale(kb / L.kb)
+			return
+		end
+		UI.fog:SetScale(1)
+		local mc, mr = math.ceil(vw / cw / 2), math.ceil(vh / ch / 2)
+		c0, c1 = math.max(0, c0 - mc), math.min(m.cols - 1, c1 + mc)
+		r0, r1 = math.max(0, r0 - mr), math.min(m.rows - 1, r1 + mr)
+		L.map, L.kb, L.c0, L.c1, L.r0, L.r1 = map, kb, c0, c1, r0, r1
 		local clear = C.Clear(map)
-		-- only the cells in view (the canvas's part the view shows)
-		local vx, vy = -(UI.ox or 0), -(UI.oy or 0)
-		local c0, c1 = math.max(0, math.floor(vx / cw)), math.min(m.cols - 1, math.floor((vx + UI.mini:GetWidth()) / cw))
-		local r0, r1 = math.max(0, math.floor(vy / ch)), math.min(m.rows - 1, math.floor((vy + UI.mini:GetHeight()) / ch))
 		for row = r0, r1 do
 			G.Fog(m, clear, row, c0, c1, function(half, a, b, kind, right)
 				n = n + 1
@@ -2795,10 +2883,11 @@ function UI.drawFog()
 		end
 	end
 	for i = n + 1, #fogs do fogs[i]:Hide() end
+	if n == 0 then UI.fogLaid.map = nil end
 end
 -- the Map drawn: the chosen thing (or ground) framed with the player, every thing of the set a pin,
--- the chosen lit, the fog, the band
-function UI.drawMapPlace(ent)
+-- the chosen lit, the fog (not when keepFog: a place of a thing changed, the ground did not), the band
+function UI.drawMapPlace(ent, keepFog)
 	local map = ent.place.map
 	C.Walk(map)
 	local stops = UI.mapStops(ent)
@@ -2823,7 +2912,7 @@ function UI.drawMapPlace(ent)
 	-- the player's own zoom and pan (the wheel, a drag) over the framing
 	UI.mapZoom, UI.mapPan = ent.zoom or 1, ent.pan
 	drawMap(sub)
-	UI.drawFog()
+	if not keepFog then UI.drawFog(true) end
 	local lines
 	if ground then
 		local _, px, py = player()
@@ -3111,6 +3200,22 @@ function UI.most() return math.max(0, UI.total - UI.viewH()) end
 -- the row button of stop i, while it is painted
 local function rowOf(i) return UI.painted[i] end
 
+-- a row's icon, words and mark as item it says (each set only when it differs from what the row
+-- shows: a page drawn again, or a row patched for a record, sets only what changed)
+UI.DIM = { 0.55, 0.53, 0.5 }
+function UI.paintRow(b, it)
+	local atlas = it.atlas and WC.HasAtlas(it.atlas) and it.atlas or nil
+	local icon = atlas or it.icon or false
+	if b.shownIcon ~= icon then
+		b.shownIcon = icon
+		if atlas then b.icon:SetAtlas(atlas) elseif it.icon then b.icon:SetTexture(it.icon) else b.icon:SetTexture(nil) end
+	end
+	local name, right, dim = it.name or "", it.right or "", it.dim and true or false
+	if b.shownName ~= name then b.shownName = name b.name:SetText(name) end
+	if b.shownDim ~= dim then b.shownDim = dim b.name:SetTextColor(unpack(dim and UI.DIM or S.NAME)) end
+	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
+	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
+end
 -- one item given its frame: a heading or a note, else a row or a tile
 function UI.paintItem(it, s, nh, nr)
 	local y = -(s.top - UI.vscroll)
@@ -3135,40 +3240,48 @@ function UI.paintItem(it, s, nh, nr)
 	local b = UI.rowPool[nr] or makeRow(nr)
 	b.item, b.stop, b.y = it, s.stop, -s.top
 	b.line, b.col = s.line, s.col
-	b:ClearAllPoints()
-	if it.tile then
-		b:SetSize(TILE_W, TILE_H)
-		b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", s.x, y)
-		b.icon:Hide()
-		b.chev:Hide()
-		b.name:ClearAllPoints()
-		b.name:SetPoint("TOP", 0, -6)
-		b.name:SetWidth(TILE_W - 6)
-		b.name:SetJustifyH("CENTER")
-		b.right:ClearAllPoints()
-		b.right:SetPoint("BOTTOM", 0, 6)
-		b.right:SetWidth(TILE_W - 6)
-		b.right:SetJustifyH("CENTER")
-	else
-		b:SetHeight(ROW_H)
-		b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
-		b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
-		b.icon:Show()
-		b.name:ClearAllPoints()
-		b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
-		b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
-		b.name:SetJustifyH("LEFT")
-		b.right:ClearAllPoints()
-		b.right:SetPoint("RIGHT", -16, 0)
-		b.right:SetJustifyH("RIGHT")
-		b.chev:SetShown(it.go ~= nil)
+	-- its form set only when it changes (a tile, or a row), its place only when it moved (a page
+	-- drawn again, or scrolled by a row, set every painted row's anchors and texts each time)
+	local form = it.tile and "tile" or "row"
+	if b.form ~= form then
+		b.form, b.at = form, nil
+		if it.tile then
+			b:SetSize(TILE_W, TILE_H)
+			b.icon:Hide()
+			b.chev:Hide()
+			b.name:ClearAllPoints()
+			b.name:SetPoint("TOP", 0, -6)
+			b.name:SetWidth(TILE_W - 6)
+			b.name:SetJustifyH("CENTER")
+			b.right:ClearAllPoints()
+			b.right:SetPoint("BOTTOM", 0, 6)
+			b.right:SetWidth(TILE_W - 6)
+			b.right:SetJustifyH("CENTER")
+		else
+			b:SetHeight(ROW_H)
+			b.icon:Show()
+			b.name:ClearAllPoints()
+			b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
+			b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
+			b.name:SetJustifyH("LEFT")
+			b.right:ClearAllPoints()
+			b.right:SetPoint("RIGHT", -16, 0)
+			b.right:SetJustifyH("RIGHT")
+		end
 	end
-	if it.atlas and WC.HasAtlas(it.atlas) then b.icon:SetAtlas(it.atlas) elseif it.icon then b.icon:SetTexture(it.icon) else b.icon:SetTexture(nil) end
-	local colour = it.dim and { 0.55, 0.53, 0.5 } or S.NAME
-	b.name:SetText(it.name or "")
-	b.name:SetTextColor(unpack(colour))
-	b.right:SetText(it.right or "")
-	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
+	local at = (it.tile and s.x or 0) .. " " .. y
+	if b.at ~= at then
+		b.at = at
+		b:ClearAllPoints()
+		if it.tile then
+			b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", s.x, y)
+		else
+			b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
+			b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
+		end
+	end
+	if not it.tile then b.chev:SetShown(it.go ~= nil) end
+	UI.paintRow(b, it)
 	b.lit:SetShown(s.stop == UI.sel)
 	b:Show()
 	UI.painted[s.stop] = b
@@ -3269,6 +3382,73 @@ local function layRows()
 	UI.paint()
 end
 
+-- The rows of the things in keys made again in place (a record or a place of each since the page
+-- was drawn): each row its words, icon and mark anew, the held order kept; the preview again when
+-- the cursor's thing is among them; on the Map its pins. false when the place shown cannot be made
+-- so (a thing's rows came or went, or the place is drawn only whole): the caller draws the page.
+function UI.patch(keys)
+	if not next(keys) then return true end
+	local ent = nav:Top()
+	local place = ent.place
+	if place.kind == "chart" then return true end
+	if place.kind == "map" then
+		for _, it in ipairs(UI.mapSet or {}) do
+			if it.e and keys[keyOf(it.e)] then
+				it.placed = placeOf(it.e, place.map)
+				UI.drawMapPlace(ent, true)
+				break
+			end
+		end
+		return true
+	end
+	if place.kind == "home" then
+		-- Home counts and measures the things of the player's map only
+		local pmap = player()
+		for key in pairs(keys) do
+			local e = FX.entryOf(key)
+			if e and pmap and e.maps[pmap] then return false end
+		end
+		return true
+	end
+	if place.kind ~= "list" then
+		-- a thing's page (or a section of one): drawn again when it is the thing's own
+		local owner = place.key or (place.arg or ""):match("^(.-)|")
+		return not keys[owner or ""]
+	end
+	local buttons = {}
+	for _, b in ipairs(UI.rowPool) do if b:IsShown() and b.item then buttons[b.item] = b end end
+	local byKey = {}
+	for _, it in ipairs(UI.items) do if it.key then byKey[it.key] = it end end
+	local cursor = UI.items[UI.stops[UI.sel] or 0]
+	local redraw = false
+	for key in pairs(keys) do
+		local e = FX.entryOf(key)
+		local rows = e and M.rowsOf(e)
+		if rows == nil and e then return false end
+		-- the rows it has shown and those it has now: the same keys, else the list is made again
+		local shown = {}
+		for _, it in ipairs(UI.items) do
+			if it.e and keyOf(it.e) == key then shown[it.key] = it end
+		end
+		for k in pairs(shown) do if not (rows and rows[k]) then return false end end
+		for k in pairs(rows or {}) do if not byKey[k] then return false end end
+		for k, new in pairs(rows or {}) do
+			local it = byKey[k]
+			for f in pairs(it) do if f ~= "key" then it[f] = nil end end
+			for f, v in pairs(new) do it[f] = v end
+			local b = buttons[it]
+			if b then UI.paintRow(b, it) end
+			if it == cursor then redraw = true end
+		end
+		if e then
+			local said = rowSaying(e)
+			if said ~= nil then rowSaid[key] = said end
+		end
+	end
+	if redraw then drawPreview() end
+	return true
+end
+
 -- Drawing ---------------------------------------------------------------------------------------
 -- The page from the top entry: its model, the trail, the chips, the rows (or the bar while nothing
 -- has arrived), the cursor where the entry says (on its thing by identity, else its row), and the
@@ -3337,6 +3517,7 @@ local function draw()
 		wipe(UI.painted)
 		drawPreview()
 		changed = {}
+		wipe(touched)
 		UI.drawnMap, UI.drawnX, UI.drawnY = player()
 		UI.drawnW, UI.drawnH = page:GetWidth(), page:GetHeight()
 		return
@@ -3348,6 +3529,7 @@ local function draw()
 		wipe(UI.painted)
 		UI.drawMapPlace(ent)
 		changed = {}
+		wipe(touched)
 		UI.drawnMap, UI.drawnX, UI.drawnY = player()
 		UI.drawnW, UI.drawnH = page:GetWidth(), page:GetHeight()
 		return
@@ -3380,6 +3562,7 @@ local function draw()
 	inView(UI.sel)
 	drawPreview()
 	changed = {}
+	wipe(touched)
 	UI.drawnMap, UI.drawnX, UI.drawnY = player()
 	UI.drawnW, UI.drawnH = page:GetWidth(), page:GetHeight()
 	-- (each entry's rows' words as rowSaying says them, from the rows just made: To do's a section
@@ -3439,7 +3622,7 @@ function UI.retext(map, x, y)
 			if it.e then rowSaid[keyOf(it.e)] = nil end
 		end
 	end
-	for _, b in pairs(UI.painted) do b.right:SetText(b.item and b.item.right or "") end
+	for _, b in pairs(UI.painted) do if b.item then UI.paintRow(b, b.item) end end
 	if nav:Top().place.kind == "map" then UI.drawMapPlace(nav:Top()) else drawPreview() end
 	UI.drawnX, UI.drawnY = x, y
 end
@@ -4284,9 +4467,11 @@ WC.Companion.AddTab("Compendium", function(p)
 		setCircle()
 		drawArrow()
 		-- each reader's slice (L: the one owner of what is arriving); one that brought something the
-		-- page shows draws it
+		-- page shows draws it: places found patch their rows (below), anything else the list anew
 		for _, r in ipairs(L.R) do
-			if r.work and r.work() then solved = true end
+			if r.work and r.work() then
+				if r.places then solved = true else listDirty = true end
+			end
 		end
 		if heatWork() then UI.layShapes() end
 		since = since + elapsed
@@ -4297,12 +4482,19 @@ WC.Companion.AddTab("Compendium", function(p)
 		solved = resolve() or solved
 		local map, x, y = player()
 		local moved = x and (x ~= UI.drawnX or y ~= UI.drawnY) and UI.wordsMoved(map, x, y)
-		if listDirty or map ~= UI.drawnMap or solved or UI.arriving or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
+		if listDirty or map ~= UI.drawnMap or UI.arriving or p:GetWidth() ~= UI.drawnW or p:GetHeight() ~= UI.drawnH then
 			solved = false
 			draw()
-		elseif moved then
-			UI.retext(map, x, y)
+			return
 		end
+		-- places solved and records of things shown, while the things listed stayed: their rows made
+		-- again in place (the whole page only when they cannot be)
+		if solved or next(touched) then
+			solved = false
+			if not UI.patch(touched) then return draw() end
+			wipe(touched)
+		end
+		if moved then UI.retext(map, x, y) end
 	end))
 	p:HookScript("OnHide", function()
 		FX.done(true)

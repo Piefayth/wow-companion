@@ -187,6 +187,7 @@ local function solved(bounds, m, yards, pace)
 	if c and c.n == #bounds and c.m == m then return c end
 	local cons, tight, p = {}, nil, nil
 	for i, b in ipairs(bounds) do
+		if pace and i % 256 == 0 then pace() end -- a life of thousands of bounds (a guard's)
 		cons[i] = yards(b)
 		if not tight or cons[i].hi < tight.hi then tight = cons[i] end
 	end
@@ -409,7 +410,7 @@ function T.Places(f, map, m, id, pace)
 	if whole then
 		local shapes = {}
 		for _, a in ipairs(whole) do shapes[#shapes + 1] = T.Shape(a, pace) end
-		roams = HarvestChecklist.Grid.Union(shapes)
+		roams = HarvestChecklist.Grid.Union(shapes, pace)
 	end
 	return { spots = spots, areas = areas, patches = whole, roams = roams, moved = moved, atOnce = moved and atOnce(mine) or nil }
 end
@@ -441,7 +442,7 @@ function T.Heat(f, map, m, id, pace)
 		singles[b] = one
 		take(one)
 	end
-	return G.Heat(shapes)
+	return G.Heat(shapes, pace)
 end
 
 return T

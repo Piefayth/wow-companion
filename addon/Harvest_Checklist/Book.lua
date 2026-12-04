@@ -412,7 +412,7 @@ end
 -- area 240 yd off while its nearest pin was 1,328, the critique's sixth round). The areas of a
 -- place with no spot are all its own. An area's shape is T.Shape's (Places.lua): every point its
 -- bounds allow.
-function B.Apart(placed)
+function B.Apart(placed, pace)
 	local spots, areas = placed and placed.spots or {}, placed and placed.areas or {}
 	if #spots == 0 then return areas end
 	-- a place is never changed once made (solved again, it is a new one): its answer kept with it
@@ -425,6 +425,7 @@ function B.Apart(placed)
 			if G.ShapeNear(a.shape, s.x, s.y) <= (s.r or 0) then reaches = true break end
 		end
 		if not reaches then out[#out + 1] = a end
+		if pace then pace() end
 	end
 	placed.areasApart = out
 	return out
@@ -434,20 +435,20 @@ end
 -- (placed.apart: a creature of a hundred lives is one edge, not a hundred) and where it roams
 -- (placed.roams); B.Drawn their union, the one ground both the shapes and the heat map are drawn
 -- from (Grid.lua's G.Clip holds the heat map to it), nil with none. Kept with the place, which is
--- never changed once made.
-function B.Drawn(placed)
+-- never changed once made. pace as Grid.lua's G.Union's (the solver's slice).
+function B.Drawn(placed, pace)
 	if not placed then return nil end
 	local G = HarvestChecklist.Grid
 	if placed.apart == nil then
 		local shapes = {}
-		for _, a in ipairs(B.Apart(placed)) do shapes[#shapes + 1] = a.shape end
-		placed.apart = G.Union(shapes) or false
+		for _, a in ipairs(B.Apart(placed, pace)) do shapes[#shapes + 1] = a.shape end
+		placed.apart = G.Union(shapes, pace) or false
 	end
 	if placed.drawn == nil then
 		local shapes = {}
 		if placed.apart then shapes[#shapes + 1] = placed.apart end
 		if placed.roams then shapes[#shapes + 1] = placed.roams end
-		placed.drawn = G.Union(shapes) or false
+		placed.drawn = G.Union(shapes, pace) or false
 	end
 	return placed.drawn or nil
 end
