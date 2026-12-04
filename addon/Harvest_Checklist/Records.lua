@@ -22,10 +22,12 @@ local function value(name, word)
 	return tonumber(word) or word
 end
 
--- a list's rows: { [name] = value } each, a table among them left as its text
+-- a list's rows: { [name] = value } each, a table among them left as its text; nil when the list
+-- is unknown ("-"), never the empty list one known to hold nothing (".") is
 local function rows(kind, word)
 	local out, names = {}, M.ROWS[kind]
-	if word == "-" or word == "." then return out end
+	if word == "-" then return nil end
+	if word == "." then return out end
 	for text in word:gmatch("[^,]+") do
 		local row, i = {}, 0
 		for cell in (text .. "/"):gmatch("([^/]*)/") do

@@ -20,11 +20,16 @@
 --   windows   what -> the server's time it first opened: Harvest's dialog lines (gossip,
 --             merchant, quest, text, and the game's other interaction windows by name: banker,
 --             taxiNode, binder, mailInfo, auctioneer, stableMaster...)
---   offers    quest -> its state in the giver's last list that showed it ("offer", "active", "ready"):
---             which character's list is not kept, so the window asks the game for this one's
---   handins   quest -> the server's time its reward window was first opened
+--   offers    quest -> { [character] = its state in that character's last list of the giver that
+--             showed it ("offer", "active", "ready") }: whose list it was is kept, so a quest is
+--             "new" only from this character's own list, and the giver takes a quest only where a
+--             list showed it active or ready, or its reward window opened (B.Takes)
+--   handins   quest -> { [character] = the server's time its reward window first opened for it }
+--   (an object that gave or took a quest has offers and handins too: a wanted board is a giver)
 --   opened, gather   an object's: times opened (a loot or dialog window), and the gathering cast's
 --             skill line that opened it (182 Herbalism, 186 Mining)
+--   fish      an object's: a fishing catch came from it (the bobber: Windows.lua's catch's source
+--             is the bobber, never the school), so it is no thing of the world's and no list holds it
 --   gave      an object's: item -> how many its loot windows gave (what names a node: its herb)
 --   windows   an object's too: the game's interaction windows it opened (a mailbox's mailInfo)
 --   points    an object's: uiMapID -> { { x, y }, ... }, where the player stood as it was opened
@@ -45,20 +50,45 @@ function B.Services(e)
 	table.sort(out)
 	return out
 end
+local function service(e)
+	for what in pairs(e.windows) do
+		if not SERVICE_SKIP[what] then return true end
+	end
+	return false
+end
 local function vendor(e) return e.npc and (e.vendor or e.windows.merchant) and true or false end
 local function trainer(e) return e.npc and (e.trainer or e.windows.trainer) and true or false end
-local function giver(e) return e.npc and (next(e.offers) or next(e.handins) or e.windows.quest) and true or false end
-local function service(e) return #B.Services(e) > 0 end
+local function giver(e) return (next(e.offers) or next(e.handins) or e.windows.quest) and true or false end
+-- An object is listed once opened (a loot or a dialog window: one the player only stood at, a door
+-- or a chair at the soft target, is no find), never a fishing bobber; one that gave or took a
+-- quest is a quest giver.
 B.KINDS = {
 	{ key = "vendor", name = "Vendors", of = vendor },
 	{ key = "trainer", name = "Trainers", of = trainer },
-	{ key = "giver", name = "Quest givers", of = giver },
-	{ key = "service", name = "Services", of = service },
+	{ key = "giver", name = "Quest givers", of = function(e) return not e.fish and giver(e) end },
+	{ key = "service", name = "Services", of = function(e) return not e.fish and service(e) end },
 	{ key = "creature", name = "Creatures", of = function(e)
 		return e.npc ~= nil and not (vendor(e) or trainer(e) or giver(e) or service(e))
 	end },
-	{ key = "object", name = "Objects", of = function(e) return e.object ~= nil and not service(e) end },
+	{ key = "object", name = "Objects", of = function(e)
+		return e.object ~= nil and not e.fish and e.opened > 0 and not (service(e) or giver(e))
+	end },
 }
+
+-- whether giver e takes quest q: a list of it showed the quest active or ready, or its reward
+-- window opened (a quest taken from one NPC may be handed in to another: only these say which)
+function B.Takes(e, q)
+	if e.handins[q] then return true end
+	for _, state in pairs(e.offers[q] or {}) do
+		if state == "active" or state == "ready" then return true end
+	end
+	return false
+end
+-- whether character's own list of giver e offered quest q
+function B.OfferedTo(e, q, character)
+	local by = e.offers[q]
+	return by ~= nil and by[character or "?"] == "offer"
+end
 
 function B.Facts()
 	return { npcs = {}, objects = {} }
@@ -71,7 +101,7 @@ local function entry(b, npc, object)
 	local e = t[id]
 	if not e then
 		e = npc and { npc = npc, maps = {}, windows = {}, offers = {}, handins = {}, kills = 0 }
-			or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {} }
+			or { object = object, maps = {}, opened = 0, points = {}, gave = {}, windows = {}, offers = {}, handins = {} }
 		t[id] = e
 	end
 	return e
@@ -100,18 +130,29 @@ local function point(e, rec)
 	l[#l + 1] = { x = rec.x, y = rec.y }
 end
 
--- a list read (vendor, trainer): the last whole one, else the last while none was
+-- a list read (vendor, trainer): the last whole one, else the last while none was; a list whose
+-- rows are unknown (a line's "-", read back as nil; never "." a list known empty) is no read
 local function list(e, kind, rec, time, whole)
+	if rec.rows == nil then return false end
 	local was = e[kind]
 	if was and was.whole and not whole then return false end
 	if was and was.time and time and time < was.time and (was.whole or not whole) then return false end
-	e[kind] = { rows = rec.rows or {}, reaction = rec.reaction, time = time, whole = whole }
+	e[kind] = { rows = rec.rows, reaction = rec.reaction, time = time, whole = whole }
 	return true
 end
 
+-- the giver of a quest record (an offer or a hand-in): an NPC's entry or an object's, and its side
+local function giverOf(b, rec)
+	if not rec.id then return nil end
+	if rec.src == "npc" then return entry(b, rec.id), "npc" end
+	if rec.src == "object" then return entry(b, nil, rec.id), "object" end
+end
+
 -- Fold one of Harvest's records (Model.lua's shape, live or read back) written at the server's
--- time into b. Returns the entry it changed: "npc" or "object" and its ID; nil for none.
-function B.Add(b, rec, time)
+-- time into b, by the character whose session it is (HarvestCharacterDB's ID; "?" when none).
+-- Returns the entry it changed: "npc" or "object" and its ID; nil for none.
+function B.Add(b, rec, time, character)
+	character = character or "?"
 	local kind = rec.kind
 	if kind == "unit" then
 		if not rec.npc then return nil end
@@ -155,20 +196,27 @@ function B.Add(b, rec, time)
 		list(e, kind, rec, time, whole)
 		return "npc", rec.npc
 	elseif kind == "offer" then
-		if rec.src ~= "npc" or not rec.id then return nil end
-		local e = entry(b, rec.id)
+		local e, side = giverOf(b, rec)
+		if not e then return nil end
 		seen(e, rec, time)
 		for _, row in ipairs(rec.rows or {}) do
-			if row.quest then e.offers[row.quest] = row.state or "offer" end
+			if row.quest then
+				local by = e.offers[row.quest] or {}
+				e.offers[row.quest] = by
+				by[character] = row.state or "offer"
+			end
 		end
-		return "npc", rec.id
+		return side, rec.id
 	elseif kind == "handin" then
-		if rec.src ~= "npc" or not rec.id or not rec.quest then return nil end
-		local e = entry(b, rec.id)
+		if not rec.quest then return nil end
+		local e, side = giverOf(b, rec)
+		if not e then return nil end
 		seen(e, rec, time)
-		local was = e.handins[rec.quest]
-		if not was or (time and time < was) then e.handins[rec.quest] = time or was or 0 end
-		return "npc", rec.id
+		local by = e.handins[rec.quest] or {}
+		e.handins[rec.quest] = by
+		local was = by[character]
+		if not was or (time and time < was) then by[character] = time or was or 0 end
+		return side, rec.id
 	elseif kind == "kill" then
 		if not rec.npc then return nil end
 		local e = entry(b, rec.npc)
@@ -180,7 +228,9 @@ function B.Add(b, rec, time)
 		local e = entry(b, nil, rec.id)
 		seen(e, rec, time)
 		point(e, rec)
-		if kind == "loot" then
+		if kind == "loot" and rec.window == "fish" then
+			e.fish = true
+		elseif kind == "loot" then
 			e.opened = e.opened + 1
 			if GATHER[rec.window] then e.gather = GATHER[rec.window] end
 			-- live, a table; read back, Harvest's "id:n,id:n" text
@@ -255,24 +305,20 @@ function B.Place(placed, x, y)
 	return nil
 end
 
--- What an entry's records leave open that a visit would answer, each { key, words }, in the
--- words of what to do: its wares or lessons unread or read in part, and, for a creature known
--- only to an area, its spot. placed: where it stands on the map shown (T.Places'), nil off it.
--- Its drops are a count of kills, a fact of its page, never a gap (the critique, 2026-12-04: a
--- hundred kills is no visit).
-function B.Gaps(e, placed)
+-- What an entry's records leave open that a visit would answer with content, each { key, words },
+-- in the words of what to do: its wares or lessons unread or read in part. Nothing else is a gap
+-- (the critique's second round, 2026-12-04: a mark on every row marks nothing): how well a place
+-- is known its row says itself ("38-62 yd"), and drops are a count of kills, a fact of its page.
+function B.Gaps(e)
 	local out = {}
 	if e.npc then
 		if e.windows.merchant and not (e.vendor and e.vendor.whole) then
-			out[#out + 1] = { key = "sells", words = e.vendor and "Some wares went unread: reopen its shop"
+			out[#out + 1] = { key = "sells", words = e.vendor and "Some wares went unread: open its shop to read them"
 				or "Open its shop to see what it sells" }
 		end
 		if e.windows.trainer and not (e.trainer and e.trainer.whole) then
-			out[#out + 1] = { key = "teaches", words = e.trainer and "Read with a filter on: reopen it showing everything"
-				or "Open its training to see what it teaches" }
-		end
-		if placed and #placed.spots == 0 and not placed.patches then
-			out[#out + 1] = { key = "place", words = "Walk up to it to mark its spot" }
+			out[#out + 1] = { key = "teaches", words = e.trainer and "Its lessons were read with a filter on: open them with every filter ticked"
+				or "Open its lessons to see what it teaches" }
 		end
 	end
 	return out

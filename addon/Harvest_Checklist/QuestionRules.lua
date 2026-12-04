@@ -318,8 +318,9 @@ function T.Add(f, rec, cellOf, time, who, reach, scope)
 	elseif kind == "vendor" or kind == "trainer" then
 		local a = sight(f, rec.npc, rec, 0, T.WINDOW)
 		local b = not f.opened[rec.npc] and set(f.opened, rec.npc, time)
+		-- rows unknown (a line's "-") are no list read; "." is one known empty
 		local whole = rec.hid == nil and (kind == "vendor" or rec.filtered == false)
-		local c = list(f[kind], rec.npc, whole, #(rec.rows or {}), time)
+		local c = rec.rows ~= nil and list(f[kind], rec.npc, whole, #rec.rows, time)
 		return a or b or c
 	elseif kind == "offer" then
 		if rec.src ~= "npc" then return false end

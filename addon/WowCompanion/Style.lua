@@ -692,7 +692,10 @@ end
 -- (at the right), sections = { { label, right, rows = { { texture, quality, name, count, worth } } } } },
 -- and for a page whose details scroll (the Compendium's): head (the head's height, HEAD_H unless
 -- given), aside (a width kept clear at the head's right, its box told to doc.place(x, top, width,
--- height): the Compendium's map), start (the first row drawn, counting every section's rows from
+-- height): the Compendium's map), bigLine (the total as a third line under the grey one, the head's
+-- width less the aside, not at the right), twoLine (each row on two lines, the name across it: a
+-- narrow pane's), gap (a section plate's extra height, SECTION_GAP unless given), start (the first
+-- row drawn, counting every section's rows from
 -- 1: its section's plate drawn over it), and onRow(i, y, height, row) told of each row drawn (the
 -- page lays a cursor stop on it); Draw then gives the last row drawn and the number of rows.
 -- Every row the same height on every page; on a page that does not scroll, what does not fit is
@@ -701,6 +704,7 @@ end
 local HEAD_H, PLATE_H, PLATE_SHADE, BAND_SHADE = 56, 24, 0.62, 0.8
 local FOOT, ROW_H = 34, 26
 local SECTION_GAP = 14 -- every section plate after the first stands this much taller
+local ROW_TWO = 36 -- a row on two lines (doc.twoLine: a narrow pane's)
 local COUNT_W, WORTH_W = 136, 96 -- the count holds "100%  (12 of 471)" (2026-12-02)
 local RIGHT_AT = 0.5 -- a section plate's words on its right start this share across (none: the label has it all)
 function Style.Ledger(detail)
@@ -797,17 +801,25 @@ function Style.Ledger(detail)
 		if y2 > bottom then vine(y2, w) end
 	end
 
-	local function ledgerRow(y, w, h, r)
+	-- a row: the name, its count and its worth in columns at the right; on two lines (two), the
+	-- name across the row over the count at the left and the worth at the right
+	local function ledgerRow(y, w, h, r, two)
 		local x0, x1 = 2, w - 2
 		local mid = y - math.floor((h - 12) / 2)
 		local x = x0
 		if r.texture then
-			local size = math.max(12, h - 4)
+			local size = two and 24 or math.max(12, h - 4)
 			icon(x0, y - math.floor((h - size) / 2), size, r.texture, r.quality)
 			x = x0 + size + 6
 		end
 		-- a row of words alone (no count, no worth) has the row's whole width
 		local alone = (r.count or "") == "" and (r.worth or "") == ""
+		if two and not alone then
+			text(x, y - 4, r.name, "GameFontHighlightSmall", x1 - x)
+			text(x, y - 20, S.GREY .. (r.count or "") .. "|r", "GameFontHighlightSmall", math.floor((x1 - x) * 0.55))
+			text(x + math.floor((x1 - x) * 0.55), y - 20, r.worth or "", "GameFontHighlightSmall", x1 - x - math.floor((x1 - x) * 0.55), "RIGHT")
+			return
+		end
 		text(x, mid, r.name, "GameFontHighlightSmall", alone and x1 - x or x1 - x - COUNT_W - WORTH_W)
 		if alone then return end
 		text(x1 - COUNT_W - WORTH_W, mid, S.GREY .. (r.count or "") .. "|r", "GameFontHighlightSmall", COUNT_W, "RIGHT")
@@ -823,12 +835,12 @@ function Style.Ledger(detail)
 		-- the total centred on the block, left of what is set aside at its right
 		plate(top, -headH, w, bottom)
 		local cy = math.floor((top - headH) / 2)
-		local tw = aside > 0 and w - aside - 10 or w * 0.62
+		local tw = aside > 0 and w - aside - 10 or doc.bigLine and w - 4 or w * 0.62
 		text(2, cy + 16, doc.title, "GameFontNormalLarge", tw, "LEFT", S.NAME_LIT)
 		if doc.sub then text(2, cy - 6, S.GREY .. doc.sub .. "|r", "GameFontHighlightSmall", tw) end
 		if doc.place then doc.place(w - aside, -2, aside, headH - 4) end
 		if doc.big then
-			if aside > 0 then
+			if aside > 0 or doc.bigLine then
 				text(2, cy - 26, doc.big, "GameFontNormal", tw)
 			else
 				text(w * 0.4, cy + 10, doc.big, "GameFontNormalHuge", w * 0.6 - 2, "RIGHT")
@@ -842,7 +854,7 @@ function Style.Ledger(detail)
 		end
 		local scrolls = doc.onRow ~= nil
 		local start = scrolls and math.max(1, math.min(doc.start or 1, lines)) or 1
-		local rowH = ROW_H
+		local rowH = doc.twoLine and ROW_TWO or ROW_H
 		local y, drawn, n, index, last = -headH, 0, 0, 0, 0
 		local function band()
 			n = n + 1
@@ -856,7 +868,7 @@ function Style.Ledger(detail)
 			else
 				if s.label then
 					-- after the first drawn, the plate stands SECTION_GAP taller above its label
-					local gap = (y < -headH) and SECTION_GAP or 0
+					local gap = (y < -headH) and (doc.gap or SECTION_GAP) or 0
 					if y - gap - PLATE_H - rowH < footTop then break end
 					plate(y, y - gap - PLATE_H, w, bottom)
 					y = y - gap
@@ -884,7 +896,7 @@ function Style.Ledger(detail)
 							break
 						end
 						band()
-						ledgerRow(y, w, rowH, r)
+						ledgerRow(y, w, rowH, r, doc.twoLine)
 						if scrolls then doc.onRow(index, y, rowH, r) end
 						last = index
 						y = y - rowH

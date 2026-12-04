@@ -763,6 +763,7 @@ local function fits(where)
 	end
 end
 local m = C.Map(MAP)
+local backs = 0
 local function check(where)
 	local rs = rows()
 	local last, headed
@@ -772,6 +773,8 @@ local function check(where)
 		else
 			if not saw[r.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, r.key) end
 			if not headed then
+				-- Creatures' sections: each in the order of its own distances
+				if last and last.group ~= r.group then last = nil end
 				if not r.e.maps[MAP] then problem("%s: %s listed here, never seen on the player's map", where, r.key) end
 				if last and last.dist == nil and r.dist ~= nil then problem("%s: %s placed after one not placed", where, r.key) end
 				if last and last.dist and r.dist and r.dist < last.dist - 1e-9 then problem("%s: %s nearer than the row above it", where, r.key) end
@@ -786,8 +789,9 @@ local function check(where)
 			if MOUSE then f.scripts.OnClick(f, "LeftButton") else SELECT(f) end
 			fits(where .. ", " .. r.key)
 			-- its lit pins: its spots (and a roaming one's patch), on the player's map
+			-- (a narrow pane's head has no map)
 			local want = 0
-			if r.map == MAP then
+			if r.map == MAP and detail.w >= 400 then
 				if r.e.npc then
 					local placed = C.QuestionRules.Places(C.Facts(), MAP, m, r.e.npc, nil)
 					want = #placed.spots + (placed.patches and 1 or 0)
@@ -829,8 +833,18 @@ local function check(where)
 						if r.e.vendor and #r.e.vendor.rows >= 30 and walked < 30 then
 							problem("%s: walked %d rows of %s's 30 wares", where, walked, r.key)
 						end
-						CURSOR.scripts.OnClick(CURSOR, "LeftButton")
-						if CURSOR ~= f then problem("%s: cross on a row of %s's details did not go back to it", where, r.key) end
+						-- the foot names circle there, and circle (else the d-pad's left, every other entry) goes back
+						local said
+						for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD2" then said = true end end
+						if not said then problem("%s: in %s's details the foot does not name circle", where, r.key) end
+						backs = backs + 1
+						if backs % 2 == 0 then
+							if not page.pad.circle then problem("%s: no circle in %s's details", where, r.key) else page.pad.circle() end
+						else
+							page.pad.step(-1)
+						end
+						if CURSOR ~= f then problem("%s: %s did not go back to it from its details", where, r.key) end
+						if page.pad.circle then problem("%s: circle still set back on %s's row", where, r.key) end
 					end
 				end
 			end
@@ -840,20 +854,63 @@ local function check(where)
 	if #rs > 0 and dim < 0 then problem("%s: dim pins %d", where, dim) end
 	return #rs
 end
+-- the window, which has the controller's focus (the stand-in's IsFocused): a thumb is on the list
+WINDOW = {}
 page.shown = true
 page.scripts.OnShow(page)
 frames(3)
-for _, mouse in ipairs({ false, true }) do
-	MOUSE = mouse
+-- the three window sizes' panes with the controller (Small, the default, Large), the default with the mouse
+for _, pass in ipairs({ { false, 470, 398 }, { false, 270, 218 }, { false, 690, 578 }, { true, 470, 398 } }) do
+	MOUSE = pass[1]
+	detail.w, detail.h = pass[2], pass[3]
 	for i = 1, #C.Book.KINDS do
 		frames(1)
-		local n = check(("%s, view %d"):format(mouse and "mouse" or "controller", i))
+		local where = ("%s %dx%d, view %d"):format(MOUSE and "mouse" or "controller", pass[2], pass[3], i)
+		local n = check(where)
+		if n == 0 then fits(where .. ", empty") end
 		if n > 0 then views[C.Book.KINDS[i].key] = true end
 		page.pad.step(1)
 		frames(1)
 	end
 end
+-- A live record of every creature listed while the cursor is in an entry's details (the critique's
+-- second round: one record blanked the list, said nothing was seen and threw the cursor back to row
+-- 1): the rows, the lit row and the cursor stay as they were, and circle still goes back.
+MOUSE = false
+detail.w, detail.h = 470, 398
+for _ = 1, #C.Book.KINDS do
+	frames(1)
+	local rs = rows()
+	local target
+	for _, f in ipairs(rs) do
+		if rawget(f.entry, "e") then target = f end
+	end
+	if target then
+		SELECT(target)
+		target.scripts.OnClick(target, "LeftButton")
+		local cur = CURSOR
+		local function keys()
+			local out = {}
+			for _, f in ipairs(rows()) do out[#out + 1] = f.entry.key .. (rawget(f, "chosen") and "*" or "") end
+			return table.concat(out, " ")
+		end
+		local before = keys()
+		if rawget(cur, "index") then
+			for _, f in ipairs(rows()) do
+				local e = rawget(f.entry, "e")
+				if e and e.npc then HARVEST_ON({ kind = "unit", via = "plate", npc = e.npc, map = MAP, x = 400, y = 600, reaction = 5 }) end
+			end
+			frames(3)
+			if keys() ~= before then problem("a live record moved the list: %s, was %s", keys(), before) end
+			if CURSOR ~= cur then problem("a live record moved the cursor out of %s's details", target.entry.key) end
+			if not page.pad.circle then problem("a live record left %s's details without circle", target.entry.key)
+			else page.pad.circle() end
+		end
+	end
+	page.pad.step(1)
+end
 page.shown = false
+WINDOW = nil
 return problems, views
 """
 
