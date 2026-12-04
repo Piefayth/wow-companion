@@ -98,12 +98,13 @@ end
 -- Where a creature can stand, from bounds on its distance from points: cons = { { x, y, lo, hi },
 -- ... }, each saying the creature stood between lo and hi yards from the point x, y (yards east
 -- and south of a map's top left). G.Inside says whether a point meets every bound; G.Region
--- gives { x, y, r }, a circle holding every point that does (the middle of their extent and half
--- its diagonal, or the tightest bound's own circle when that is smaller), nil when none does (it did not stand still). Each side of the extent is found by
--- halving squares from the tightest bound's, nearest that side first: a square some bound rules
--- out wholly is dropped, as is one that cannot reach past the side found so far; one every bound
--- allows wholly, or STEP yards a side, sets the side. So no point that meets them is ever left
--- outside, and each side is at most STEP too far out.
+-- gives { x, y, r }, a circle holding every point that does (the smallest round the polygon of
+-- their extent in DIRS directions, or the tightest bound's own circle when that is smaller), nil
+-- when none does (it did not stand still). Each direction's side is found by halving squares
+-- from the tightest bound's, nearest that side first: a square some bound rules out wholly is
+-- dropped, as is one that cannot reach past the side found so far; one every bound allows wholly,
+-- or STEP yards a side, sets the side. So no point that meets them is ever left outside, and each
+-- side is at most a STEP square too far out.
 G.STEP = 0.5
 function G.Inside(cons, x, y)
 	for _, c in ipairs(cons) do
@@ -147,10 +148,73 @@ local function least(cons, x, y, s, key)
 	go(x, y, s, cons)
 	return best
 end
-local SIDES = {
-	function(x) return x end, function(x, _, s) return -(x + s) end,
-	function(_, y) return y end, function(_, y, s) return -(y + s) end,
-}
+-- DIRS directions round the circle, each a key for least: the least of u . p over a square's
+-- points (u the direction), so least gives how far along u the allowed points begin
+local DIRS = 16
+local KEYS = {}
+for i = 1, DIRS do
+	local a = 2 * math.pi * (i - 1) / DIRS
+	local c, s = math.cos(a), math.sin(a)
+	local cs, ss = math.min(0, c), math.min(0, s)
+	KEYS[i] = { c = c, s = s, key = function(x, y, side) return c * x + s * y + (cs + ss) * side end }
+end
+-- the convex polygon { x1, y1, x2, y2, ... } cut from poly by the half-plane c x + s y >= h
+local function clip(poly, c, s, h)
+	local out, n = {}, #poly / 2
+	for i = 1, n do
+		local ax, ay = poly[2 * i - 1], poly[2 * i]
+		local j = i % n + 1
+		local bx, by = poly[2 * j - 1], poly[2 * j]
+		local da, db = c * ax + s * ay - h, c * bx + s * by - h
+		if da >= 0 then out[#out + 1], out[#out + 2] = ax, ay end
+		if (da >= 0) ~= (db >= 0) then
+			local t = da / (da - db)
+			out[#out + 1], out[#out + 2] = ax + t * (bx - ax), ay + t * (by - ay)
+		end
+	end
+	return out
+end
+-- the smallest circle holding the points { x1, y1, ... } (Welzl's, iterative)
+local function circle2(ax, ay, bx, by)
+	local x, y = (ax + bx) / 2, (ay + by) / 2
+	return x, y, math.sqrt((ax - x) ^ 2 + (ay - y) ^ 2)
+end
+local function circle3(ax, ay, bx, by, cx, cy)
+	local d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+	if d == 0 then
+		-- in a line: the two farthest apart
+		local x, y, r = circle2(ax, ay, bx, by)
+		local x2, y2, r2 = circle2(ax, ay, cx, cy)
+		if r2 > r then x, y, r = x2, y2, r2 end
+		x2, y2, r2 = circle2(bx, by, cx, cy)
+		if r2 > r then x, y, r = x2, y2, r2 end
+		return x, y, r
+	end
+	local a2, b2, c2 = ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy
+	local x = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d
+	local y = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d
+	return x, y, math.sqrt((ax - x) ^ 2 + (ay - y) ^ 2)
+end
+local EPS = 1e-9
+local function enclose(p)
+	local n = #p / 2
+	local x, y, r = p[1], p[2], 0
+	local function out(i) return (p[2 * i - 1] - x) ^ 2 + (p[2 * i] - y) ^ 2 > (r + EPS) ^ 2 end
+	for i = 2, n do
+		if out(i) then
+			x, y, r = p[2 * i - 1], p[2 * i], 0
+			for j = 1, i - 1 do
+				if out(j) then
+					x, y, r = circle2(p[2 * i - 1], p[2 * i], p[2 * j - 1], p[2 * j])
+					for k = 1, j - 1 do
+						if out(k) then x, y, r = circle3(p[2 * i - 1], p[2 * i], p[2 * j - 1], p[2 * j], p[2 * k - 1], p[2 * k]) end
+					end
+				end
+			end
+		end
+	end
+	return x, y, r
+end
 function G.Region(cons)
 	local tight
 	for _, c in ipairs(cons) do
@@ -164,14 +228,21 @@ function G.Region(cons)
 	if t == "out" then return nil end
 	-- only the tightest binds there: the place is its own circle, exactly
 	if #cons == 1 and cons[1] == tight then return { x = tight.x, y = tight.y, r = tight.hi } end
-	local x0 = least(cons, x, y, s, SIDES[1])
-	if not x0 then return nil end
-	local x1, y0, y1 = -least(cons, x, y, s, SIDES[2]), least(cons, x, y, s, SIDES[3]), -least(cons, x, y, s, SIDES[4])
-	-- the circle round the extent's box, or the tightest bound's own circle when that is the
-	-- smaller: both hold every point the bounds allow (a box's corners can lie outside a circle)
-	local r = math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2) / 2
+	-- the allowed points lie on the far side of a line in each of DIRS directions (each found as
+	-- the sides were, at most STEP's square too far out): within the polygon those lines cut from
+	-- the tightest bound's square, and so within the smallest circle round its corners (a box's
+	-- circle was up to half again as wide: its corners lie outside a round place, seed 957793308)
+	local poly = { x, y, x + s, y, x + s, y + s, x, y + s }
+	for _, k in ipairs(KEYS) do
+		local h = least(cons, x, y, s, k.key)
+		if not h then return nil end
+		poly = clip(poly, k.c, k.s, h)
+		if #poly == 0 then return nil end
+	end
+	local cx, cy, r = enclose(poly)
+	-- or the tightest bound's own circle when that is the smaller: both hold every allowed point
 	if r >= tight.hi then return { x = tight.x, y = tight.y, r = tight.hi } end
-	return { x = (x0 + x1) / 2, y = (y0 + y1) / 2, r = r }
+	return { x = cx, y = cy, r = r }
 end
 -- fn(cell) for each cell of map m the circle of r yards round x, y (yards) overlaps
 function G.Under(m, x, y, r, fn)

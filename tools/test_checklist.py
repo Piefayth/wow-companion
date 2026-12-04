@@ -621,6 +621,61 @@ def record(rnd, mp, npc, obj, quests=range(1, 10)):
     return {"kind": "at", "map": mp, "x": x, "y": y}
 
 
+def smallest(points):
+    """The smallest circle (x, y, r) holding the points (Welzl's, iterative)."""
+    def two(a, b):
+        x, y = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        return x, y, math.hypot(a[0] - x, a[1] - y)
+
+    def three(a, b, c):
+        d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+        if d == 0:
+            return max((two(a, b), two(a, c), two(b, c)), key=lambda t: t[2])
+        a2, b2, c2 = a[0] ** 2 + a[1] ** 2, b[0] ** 2 + b[1] ** 2, c[0] ** 2 + c[1] ** 2
+        x = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d
+        y = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d
+        return x, y, math.hypot(a[0] - x, a[1] - y)
+
+    def out(c, p):
+        return math.hypot(p[0] - c[0], p[1] - c[1]) > c[2] + 1e-9
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    # the circle round the points is the circle round their hull's corners (fewer, so fast)
+    pts, hull = sorted(set(points)), []
+    for seq in (pts, pts[::-1]):
+        part = []
+        for p in seq:
+            while len(part) >= 2 and cross(part[-2], part[-1], p) <= 0:
+                part.pop()
+            part.append(p)
+        hull += part[:-1]
+    points = hull or pts
+    c = (points[0][0], points[0][1], 0.0)
+    for i, p in enumerate(points):
+        if out(c, p):
+            c = (p[0], p[1], 0.0)
+            for j in range(i):
+                if out(c, points[j]):
+                    c = two(p, points[j])
+                    for k in range(j):
+                        if out(c, points[k]):
+                            c = three(p, points[j], points[k])
+    return c
+
+
+# Region's circle is the smallest round its extent in 16 directions. Each side stops at a square
+# of STEP or less that no bound rules out alone, so each lies within SLACK (a STEP square's
+# diagonal) of meeting every bound singly: the circle is no wider than the smallest round the
+# points meeting the bounds each eased by SLACK, by the 16 sides' 1 / cos(pi / 16)
+SLACK = 0.5 * math.sqrt(2)
+WIDER = 1 / math.cos(math.pi / 16)
+
+
+def eased(cons):
+    return [(x, y, max(0.0, lo - SLACK), hi + SLACK) for x, y, lo, hi in cons]
+
+
 def regions(lua, G, T, rnd, check):
     """13: Region against bounds every point of a random set allows or none does, and a
     creature's place from its edges (Harvest's Edges.lua) as T.Add and T.Map make it."""
@@ -656,6 +711,29 @@ def regions(lua, G, T, rnd, check):
         for x, y in allowed:
             check(math.hypot(x - reg.x, y - reg.y) <= reg.r + 1e-6,
                   "13 run %d: Region (%.2f, %.2f, r %.2f) loses %s" % (run, reg.x, reg.y, reg.r, (x, y)))
+        # and no wider than the place needs: against the smallest circle round a grid of the
+        # allowed points (g apart, so that circle is short of the true one by under g)
+        if reg.r <= 15:
+            g = reg.r / 25
+            grid = [(reg.x + i * g, reg.y + j * g) for i in range(-26, 27) for j in range(-26, 27)]
+            ease = eased(cons)
+            fit = [p for p in grid if inside(ease, p[0], p[1])]
+            if fit:
+                need = smallest(fit)[2]
+                check(reg.r <= (need + g) * WIDER + 1e-6,
+                      "13 run %d: Region r %.2f, the place needs only %.2f" % (run, reg.r, need))
+    # the case that found it (seed 957793308): nine windows' reach round one creature, a lens the
+    # circle round its extent's box held at 7.3 yd where 6.0 holds every allowed point
+    lens = [(582.187, 444.52), (584.2, 450.941), (587.168, 445.618), (584.368, 452.54), (588.493, 458.025),
+            (588.786, 441.615), (589.526, 445.373), (583.081, 446.976), (582.02, 455.282)]
+    cons = [(x, y, 0.0, 11.6) for x, y in lens]
+    reg = G.Region(cons_lua(cons))
+    grid = [(586 + i * 0.1, 450 + j * 0.1) for i in range(-90, 91) for j in range(-90, 91)]
+    fit = [p for p in grid if inside(cons, p[0], p[1])]
+    check(all(math.hypot(x - reg.x, y - reg.y) <= reg.r + 1e-6 for x, y in fit), "13 lens: Region loses an allowed point")
+    ease = eased(cons)
+    need = smallest([p for p in grid if inside(ease, p[0], p[1])])[2]
+    check(reg.r <= (need + 0.1) * WIDER, "13 lens: Region r %.2f, the place needs only %.2f" % (reg.r, need))
     # a creature's edges, from its truth: near bits at the bands' middles, a spell's range at
     # its maximum plus the middle of T.RANGE, a plate within the reach
     m = G.Map(1000, 1000)
