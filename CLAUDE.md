@@ -486,24 +486,32 @@ the view's rim, never cut; answered things none),
     Wowhead that discovers by itself and guides to its gaps, browsed as lists, never the map grid): what Harvest saw
     and nothing of a database (the player: "leave db out in first pass"), by list (Vendors, Trainers, Quest givers,
     Services, Creatures and Objects (those no other list holds; an object once opened, never a fishing bobber; an
-    object that gave or took a quest a giver): `Book.lua`'s pure fold of the records, by the character whose session
-    it is, `python -I tools/test_book.py`; a view with nothing dimmed), the d-pad's left and right the lists from the
+    object that gave or took a quest a giver; a trainer one whose lessons were read: Harvest writes no trainer dialog):
+    `Book.lua`'s pure fold of the records, by the character whose session it is, `python -I tools/test_book.py` (its
+    generators held to Model.lua's fields and the dialogs Units.lua writes), and against the PC's copies of the real
+    journal `python -I tools/book_real.py` (counts only); a view with nothing dimmed), the d-pad's left and right the lists from the
     list. One list: what was seen on the player's map, nearest first (from the edge of where `T.Places` puts it with no
-    database spawn, an object where it was opened from; Creatures in two sections that close, what some character could
-    attack and the rest), then, under "Other zones", each other zone a heading that opens and closes. The order is taken
-    as the tab shows, the view or map changes (once that map's places are found), and at every draw while the window
-    lacks the controller's focus; never because a record came: a record of a listed creature marks its solved place
-    stale and solves it again in the background, the old one answering meanwhile, so the list, the lit row and the
-    cursor stay (the critique's second round: one record blanked the list and threw the cursor to row 1). A row says
-    what the thing is: a vendor's wares by item class, lessons, a giver's quests new (this character's own list of it)
-    or ready (complete in the live log, and the giver takes it: a list showed it active or ready, or its reward window
-    opened), the service (a mailbox too), a creature's levels and kills, a node by what it gave, a container by what it
-    gave (the game names no object by ID); a mark when a visit would read what its records leave unread (`B.Gaps`: wares
-    or lessons, nothing else). The chosen entry's ledger scrolls and is walked by Blizzard's cursor (cross on an entry
+    database spawn, an object where it was opened from; Creatures in sections that close by the reaction last read,
+    `B.Standing`: hostile, neutral, friendly in the game's colours, and none read), then, under "Other zones", each
+    other zone a heading that opens and closes; a heading's page is its overview (its zone's map across the pane, its
+    things as pins, how many), and a fresh look lights the first thing. The order is taken as the tab shows, the view
+    or map changes (once the solver has found the places it was given: "finding" is the solver's state, a queue of two
+    counters, never a row's, so no row can hold the list), and at every draw while no thumb is on the list; never
+    because a record came: a record of a listed creature marks its solved place stale, solved again when a row of the
+    view shown asks, at most once a draw, the old one answering meanwhile, so the list, the lit row and the cursor stay
+    (the critique's second round); rows moving under the cursor (a new thing above it), the cursor follows its entry.
+    A row says what the thing is: a vendor's wares and their commonest kind, lessons, a giver's quests by the game's
+    own "!" (offered to this character by its own list) and "?" (complete in the live log, and the giver takes it: a
+    list showed it active or ready, or its reward window opened), "quests not read", the service (a mailbox too), a
+    creature's class, levels and kills, a node by what it gave, a container by what it gave (the game names no object
+    by ID); a bronze edge down its right side when a visit would read what its records leave unread (`B.Gaps`: wares
+    unread, lessons read with a filter on, quests never read). The chosen entry's ledger leads with the view's own
+    section, scrolls and is walked by Blizzard's cursor (cross on an entry
     goes in, each row a stop with its item's, spell's or quest's tooltip; circle or left back to the entry, `pad.circle`
     while in; cross on a "Seen in" row shows that zone, on a gap aims; the foot names cross and circle where the cursor
     is): what it is and where (a spot's yards, an area's edges, where it roams), its wares at the standing read (coin,
-    currencies and items), lessons, quests, services (a service row's page is its NPC's), Loot's drops, what an object
+    currencies and items; stock as left on the day read), lessons (the rank or level each needs; a filtered list said
+    as whose read it was), quests, services (a service row's page is its NPC's), Loot's drops, what an object
     gave, where it was seen, and last "Still to learn"; a map at the head's right holding still while the cursor walks
     the list (the zone round the player and every row's whole place, never enlarged past the art; spots dim, areas
     faint, the chosen lit with its area or roaming patches, the player's arrow); on a narrow pane (the Small window's)
