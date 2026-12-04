@@ -4050,6 +4050,18 @@ function C.BookHolds(e) return B.Holds(e, nav:Top().filter or "all") end
 function C.BookTodoFilter() return nav:Top().filter or "all" end
 C.BookLevel = function() return nav:Depth() - 1 end
 
+-- Where the page's time goes, by part (WC.Perf spans: python -I tools/perf.py names them)
+do
+	local W = WC.Perf.Wrap
+	M.of = W("Compendium model", M.of)
+	MK.work, MK.list = W("Compendium market read", MK.work), W("Compendium market list", MK.list)
+	FX.work, FX.search = W("Compendium find index", FX.work), W("Compendium find", FX.search)
+	solve, resolve, heatWork = W("Compendium solve", solve), W("Compendium resolve", resolve), W("Compendium heat", heatWork)
+	layRows, drawPreview, drawMap = W("Compendium rows", layRows), W("Compendium preview", drawPreview), W("Compendium preview map", drawMap)
+	frame, drawTrail, drawChips = W("Compendium frame", frame), W("Compendium trail", drawTrail), W("Compendium chips", drawChips)
+	UI.layShapes, UI.drawMapPlace, UI.drawFog = W("Compendium shapes", UI.layShapes), W("Compendium map place", UI.drawMapPlace), W("Compendium fog", UI.drawFog)
+	UI.retext, UI.wordsMoved, UI.choose = W("Compendium retext", UI.retext), W("Compendium words moved", UI.wordsMoved), W("Compendium choose", UI.choose)
+end
 WC.Companion.AddTab("Compendium", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
@@ -4120,7 +4132,7 @@ WC.Companion.AddTab("Compendium", function(p)
 	-- on were found, or the page was sized; each frame a slice of solving
 	local since = 0
 	local solved = false
-	p:SetScript("OnUpdate", function(_, elapsed)
+	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		frameNo = frameNo + 1
 		setCircle()
 		drawArrow()
@@ -4143,7 +4155,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		elseif moved then
 			UI.retext(map, x, y)
 		end
-	end)
+	end))
 	p:HookScript("OnHide", function()
 		FX.done(true)
 		C.BookWarm:Show()
