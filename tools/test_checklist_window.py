@@ -865,12 +865,18 @@ local function check(where)
 		end
 		if not said then problem("%s: nothing here, and the list does not say so", where) end
 	end
-	local last, headed
+	local last, headed, section
+	-- quest givers here are in sections by what there is to do (the critique's sixth round): to hand
+	-- in, to take, none to take now, quests not read
+	local function todo(r) return (r.ready and "handin") or (r.offered and "take") or (r.e.read and "nothing") or "notread" end
 	for _, f in ipairs(rs) do
 		local r = f.entry
 		if r.zone then headed = true
-		elseif r.section then last = nil
+		elseif r.section then last, section = nil, r.section
 		else
+			if C.Book.KINDS[C.BookView()].key == "giver" and not headed and section ~= todo(r) then
+				problem("%s: giver %s under %s, its state %s", where, r.key, tostring(section), todo(r))
+			end
 			if not saw[r.key:match("^%a+:%d+")] then problem("%s: row %s for a thing no record names", where, r.key) end
 			if not headed then
 				if not r.e.maps[MAP] then problem("%s: %s listed here, never seen on the player's map", where, r.key) end

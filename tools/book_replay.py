@@ -15,6 +15,10 @@ random worlds could not show:
     and how many frames passed 8 ms
   - (the fifth round) every creature a window of which was recorded is a spot on that map, unless
     it moved while watched
+  - (the sixth round) no entry is on a continent where the game names a zone at its point (the
+    stand-in names one for every point of Kalimdor and the Eastern Kingdoms); after a walk of a
+    few yards, every row here says the distance of where the player now stands; the tab's work at
+    a player's pace (a walk, 60 frames a second) apart from the harness's own
 
     python -I tools/book_replay.py [uiMapID x y ...] [--character ID]   (needs `pip install lupa`)
 
@@ -40,10 +44,15 @@ ROOT = os.path.join(HERE, "..")
 SETUP = r"""
 local SIZES = { [1454] = { 1402, 935 }, [1411] = { 5287, 3525 }, [1413] = { 10133, 6756 } }
 C_Map.GetMapWorldSize = function(map) local s = SIZES[map] if s then return s[1], s[2] end if map > 0 then return 5000, 3333 end return 0, 0 end
-C_Map.GetMapInfo = function(map) if map > 0 then return { mapID = map, name = "Zone" .. map, mapType = 3, parentMapID = -1 } end end
+local CONTINENT = { [1414] = 1411, [1415] = 1413 } -- Kalimdor, the Eastern Kingdoms: the zone the stand-in names at every point
+C_Map.GetMapInfo = function(map)
+	if CONTINENT[map] then return { mapID = map, name = "Continent" .. map, mapType = 2, parentMapID = 947 } end
+	if map > 0 then return { mapID = map, name = "Zone" .. map, mapType = 3, parentMapID = -1 } end
+end
 C_Map.GetMapArtLayers = function() return { { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256, minScale = 1, maxScale = 1 } } end
 C_Map.GetPlayerMapPosition = function(map) if map == MAP then return { x = PX, y = PY } end end
-C_Map.GetMapInfoAtPosition = function(map) return C_Map.GetMapInfo(map) end
+C_Map.GetMapInfoAtPosition = function(map) return C_Map.GetMapInfo(CONTINENT[map] or map) end
+C_Map.GetMapRectOnMap = function() return 0, 1, 0, 1 end
 C_Map.GetMapChildrenInfo = function() return {} end
 debugprofilestop = function() return CLOCK() * 1000 end
 C_QuestLog.GetTitleForQuestID = function(q) return "Quest " .. q end
@@ -264,6 +273,57 @@ frames(120, 1 / 60)
 local drawn = C.BookDraws - n0
 say("  %d listed creatures seen again as they were: %d draws of the list", again, drawn)
 if drawn > 0 then wrong("%s: %d draws of the list for records that change no row", TAG, drawn) end
+-- a walk of a few yards, at a player's pace: every row here then says the distance from where the
+-- player stands (the critique's sixth round: a 10 yd step was waited for, a row said "7 yd" beside
+-- a head saying "0 yd away"), and the tab's work in those frames
+local m1 = C.Map(MAP)
+-- as a player has it: the other zones' headings the reach check opened closed again
+for _ = 1, 60 do
+	local open
+	for _, f in ipairs(rows()) do
+		local r = f.entry
+		if (r.zone or r.none) and r.name:find("^%-") then open = f break end
+	end
+	if not open then break end
+	SELECT(open)
+	open.scripts.OnClick(open, "LeftButton")
+	frames(1)
+end
+frames(40, 1 / 60)
+local t0, s0, l0 = ticks, slow, longest
+slow, longest = 0, 0
+local x1 = PX
+for i = 1, 9 do
+	PX = x1 + i / m1.w
+	frames(10, 1 / 60)
+end
+frames(40, 1 / 60)
+local stale = 0
+local hx, hy = PX * m1.w, PY * m1.h
+for _, f in ipairs(rows()) do
+	local r = f.entry
+	if r.zone or r.none then break end
+	if r.e and r.placed and not r.pending then
+		local k, near = B.Place(r.placed, hx, hy)
+		local said = tonumber((r.line or ""):match("^(%d+) yd"))
+		if k == "spot" and near and said and said ~= math.floor(near + 0.5) then stale = stale + 1 end
+	end
+end
+say("  after a 9 yd walk: %d rows here saying another distance than the player's place gives", stale)
+if stale > 0 then wrong("%s: %d rows' distances stale after a 9 yd walk", TAG, stale) end
+say("  the tab's work at a player's pace (%d frames walking): %d over 8 ms, the longest %.1f ms", ticks - t0, slow, longest)
+slow, longest = s0 + slow, math.max(l0, longest)
+PX = x1
+frames(40, 1 / 60)
+-- no entry on a continent where the game names a zone at its point
+local onContinent = 0
+for _, t in pairs({ C.BookFacts().npcs, C.BookFacts().objects }) do
+	for _, e in pairs(t) do
+		if e.maps[1414] or e.maps[1415] then onContinent = onContinent + 1 end
+	end
+end
+say("  entries on a continent where a zone was named: %d", onContinent)
+if onContinent > 0 then wrong("%s: %d entries on a continent", TAG, onContinent) end
 -- a walk of 400 yd with the window focused (a thumb on the list, the cursor on a row, not in the
 -- details): the order follows the player (the critique's fifth round: held for the whole look,
 -- 43 of 95 rows out of the order their words said)
@@ -401,7 +461,8 @@ if PREREAD then
 	say("  creatures a window of which was recorded, by map: %d; a spot: %d; moved while watched: %d", n, spot, moved)
 	if spot + moved < n then wrong("%s: %d creatures a window placed are no spot", TAG, n - spot - moved) end
 end
-say("  the tab's work in %d frames: %d over 8 ms, the longest %.1f ms", ticks, slow, longest)
+say("  the tab's work in all %d frames (the harness's: every heading opened, every frame a tick): %d over 8 ms, the longest %.1f ms",
+	ticks, slow, longest)
 return out, bad
 """
 

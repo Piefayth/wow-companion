@@ -3,19 +3,22 @@
 -- needs to be nice and browsable", "the map should go to what you're looking at"). A row of
 -- views along the top, one per list (Vendors, Trainers, Quest givers, Services, Creatures,
 -- Objects: B.KINDS; a view with nothing in it dimmed), each one list down the left
--- (WC.Style.ListPage): what was seen on the player's map, nearest first (Creatures in sections
--- that open and close by the reaction last read: hostile, neutral, friendly, the game's own three
--- in its colours, and those none was read of), then, under
--- "Other zones", every other zone where some was seen as a heading that opens and closes (cross,
--- a click), as the Loot tab's zones do, and last "Place not recorded" (what an older recorder read
--- with no map: every entry the journal holds is in its list). A row says what the thing is, not
--- only its name, clause by clause while it fits a row: a vendor's wares by kind, a trainer's
--- lessons, a giver's quests as they stand for this character (the game's own yellow "!" for one it
--- offers this character, "?" for one ready to hand in there; "quests not read" exactly when its
--- dot says so), the service an NPC or a mailbox gives, a creature's levels and kills, a node or a
--- container named by what it gave most; the game's own unread dot when a visit would read
+-- (WC.Style.ListPage): what was seen on the player's map, nearest first (in sections that open and
+-- close: Creatures by the reaction last read, the game's own three in its colours and those none
+-- was read of; Quest givers by what there is to do, to hand in, to take, none now, not read), then,
+-- under "Other zones" (with nothing here, the list says so above it), every other zone where some
+-- was seen as a heading that opens and closes (cross, a click), as the Loot tab's zones do, and last
+-- "Place not recorded" (what an older recorder read with no map: every entry the journal holds is
+-- in its list). A heading says what is under it, its count and how many to hand in, to take, to
+-- visit, with their marks. A row says what the thing is, not only its name, clause by clause while
+-- it fits the row's width (measured in its font): a creature's title as the game gives it first
+-- ("Stable Master": Questions.lua's C.NpcTitle), a vendor's wares and whether it repairs, a
+-- trainer's lessons, a giver's quests as they stand for this character (the game's own yellow "!"
+-- for one it offers this character, "?" for one ready to hand in there; "quests not read" exactly
+-- when its dot says so), the service an NPC or a mailbox gives, a creature's levels and kills, a
+-- node or a container named by what it gave most; the game's own unread dot when a visit would read
 -- something its records leave unread (Book's gaps: an unread or partly read shop, lessons read
--- with a filter on, quests never read, a place never recorded).
+-- with a filter on, quests never read, a place never recorded, a friendly titled NPC never spoken to).
 -- The order is taken when the tab shows, the view or the player's map changes, once the journal is
 -- read and the places of the rows here are found (asked of the places, never of a count kept
 -- beside them), and, while nobody's thumb is on the list (the window without the controller's
@@ -24,11 +27,13 @@
 -- again in the background, at most once a draw: the old place answers until the new one replaces
 -- it, so a live record never blanks the list or moves its rows (the critique's second round,
 -- 2026-12-04). A thing new to the list goes after the held order; when rows move under the cursor
--- (a new one above it), the cursor follows its entry.
+-- (a new one above it), the cursor follows its entry. The rows' words follow the player: the list
+-- is drawn again whenever a row's words (or the head's) would change with the player's place.
 -- The chosen entry's details beside it as a ledger (Style.Ledger): its name, what it is and where
 -- (a spot's yards, an area's near and far edges, where it roams), a map at the head's right, then
 -- what it sells (its prices in coin, currencies and items), teaches, offers and takes, the
 -- services it gave, its drops (WoW Companion: Loot's tallies, when loaded), what an object gave,
+-- what the journal holds of a creature (levels, kills, where it is known, first and last seen),
 -- the zones it was seen in; the view's own section first, then what a visit would still tell
 -- ("Still to learn": what the row's dot means). The ledger
 -- scrolls, and the controller's cursor goes into it: cross on an entry puts Blizzard's cursor on
@@ -36,24 +41,27 @@
 -- a row at a time as the cursor reaches its edge; circle or the d-pad's left is back to the entry
 -- (pad.circle while the cursor is in the details, as Explore's circle is back to its map); cross
 -- on a row does that row's job where it has one ("Seen in" a zone: that zone on the map; a gap:
--- aim at the thing); the foot says what cross and circle do where the cursor is (pad.prompts).
+-- aim at the thing); the foot says what cross and circle do where the cursor is (pad.prompts:
+-- "Details" only where the page drew a row).
 -- Left and right change views only from the list.
 -- The map goes to what the cursor is on: the chosen thing's place and the player (never enlarged
 -- past the art's own pixels), the other rows' spots dim pins and those known only to an area faint
--- discs where they fall, the chosen one lit with where it may stand (an area's gold disc, where it
--- roams in blue), and the player's arrow; a thing of another zone shows that zone whole. Whether
--- a page has a map is laid by the page as it draws (lay), none on a narrow pane or an empty view.
+-- discs where they fall, the chosen one lit with where it may stand (an area apart from its spots
+-- a gold disc, where it roams in blue), and the player's arrow; a thing of another zone shows that
+-- zone whole. Whether a page has a map is laid by the page as it draws (lay), none on a narrow
+-- pane, an empty view or a thing with no place on record.
 -- A heading's page is its overview: its zone (or, for a section, the player's) across the pane,
 -- every thing under it a pin, and how many. A fresh look lights the first thing, never a heading.
 -- Square (the page's button) aims the one aim (WC.Aim, shared with Explore and Loot) at the chosen
--- thing's nearest spot, or, known only to an area, at the nearest point of the area's edge (a
--- place it may stand, never an area's middle); the aim lets go when the player reaches it (a window
--- of it, a kill, a loot; inside an aimed area) or the area becomes a spot. Only Harvest's records:
--- nothing of a database (the player: "leave db out in first pass"); a creature stands where
--- T.Places puts it with no database spawn, an object where its openings' reaches overlap
--- (B.ObjectSpots: one mailbox opened from 22 points is one pin). The order and the words say one
--- distance (B.Distance, B.Place's). Drawn only while shown; a record redraws the list only when it
--- is of the view shown.
+-- thing's nearest place as its words say: its spots, or an area's (or a roaming patch's) nearest
+-- edge point (a place it may stand, never an area's middle); the aim lets go when the player
+-- reaches it (a window of it, a kill, a loot; within a window's reach of an aimed spot; inside an
+-- aimed area) or the area becomes a spot. Only Harvest's records and what the game says of a
+-- creature (its title): nothing of a database (the player: "leave db out in first pass"); a
+-- creature stands where T.Places puts it with no database spawn, an object where its openings'
+-- reaches overlap (B.ObjectSpots: one mailbox opened from 22 points is one pin). The order and the
+-- words say one distance (B.Distance, B.Place's: the nearest of its places). Drawn only while
+-- shown; a record redraws the list only when it is of the view shown.
 if not (WC.Companion and WC.Companion.AddTab) then return end
 
 local C = HarvestChecklist
@@ -95,9 +103,18 @@ local SERVICE = { banker = "Banker", taxiNode = "Flight master", binder = "Innke
 local FILL = { vendor = "Open a vendor's shop and it appears here.", trainer = "Open a trainer's lessons and it appears here.",
 	giver = "Talk to a quest giver and it appears here.", service = "Use a banker, flight master, innkeeper or mailbox and it appears here.",
 	creature = "Creatures you see appear here.", object = "Herbs, ore and containers you open appear here." }
--- Creatures' sections, by the reaction last read (Book's B.Standing), named in the game's colours
-local GROUPS = { { key = "hostile", name = "|cffff2020Hostile|r" }, { key = "neutral", name = "|cffffff00Neutral|r" },
-	{ key = "friendly", name = "|cff20ff20Friendly|r" }, { key = "unread", name = "Reaction not read" } }
+-- A view's sections here, each { groups, of(row) -> its group's key }: Creatures by the reaction last
+-- read (Book's B.Standing), named in the game's colours; Quest givers by what there is to do there,
+-- as a giver's page is ordered (the critique's sixth round: 8 givers with something to take scattered
+-- among 44): to hand in, to take, none to take now, quests not read; nearest first inside each
+local SECTIONS = {
+	creature = { groups = { { key = "hostile", name = "|cffff2020Hostile|r" }, { key = "neutral", name = "|cffffff00Neutral|r" },
+		{ key = "friendly", name = "|cff20ff20Friendly|r" }, { key = "unread", name = "Reaction not read" } },
+		of = function(r) return B.Standing(r.e) or "unread" end },
+	giver = { groups = { { key = "handin", name = "To hand in" }, { key = "take", name = "To take" },
+		{ key = "nothing", name = "None to take now" }, { key = "notread", name = "Quests not read" } },
+		of = function(r) return (r.ready and "handin") or (r.offered and "take") or (r.e.read and "nothing") or "notread" end },
+}
 -- the records that say the player reached a thing: the aim at it lets go
 local REACHED = { dialog = true, vendor = true, trainer = true, offer = true, handin = true, kill = true, loot = true }
 local hidden = issecretvalue or function() return false end
@@ -387,9 +404,10 @@ local function nameOf(e, what)
 	local services = B.Services(e)
 	if services[1] then return SERVICE[services[1]] or "Service" end
 	if next(e.offers) or next(e.handins) then
+		-- named by its first quest, said to be a thing and not an NPC (as a herb says "(herb)")
 		for _, q in ipairs(questsOf(e)) do
 			local title = questTitle(q)
-			if title then return title end
+			if title then return ("%s (object)"):format(title) end
 		end
 		return "Something with a quest"
 	end
@@ -745,11 +763,12 @@ local function entries()
 	local out = {}
 	if not waiting and order then
 		table.sort(here, byRank(order.rank))
-		if k.key == "creature" then
-			for _, g in ipairs(GROUPS) do
+		local sections = SECTIONS[k.key]
+		if sections then
+			for _, g in ipairs(sections.groups) do
 				local rs = {}
 				for _, r in ipairs(here) do
-					if (B.Standing(r.e) or "unread") == g.key then rs[#rs + 1] = r end
+					if sections.of(r) == g.key then rs[#rs + 1] = r end
 				end
 				if #rs > 0 then
 					local key = "group:" .. g.key

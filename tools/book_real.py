@@ -43,9 +43,23 @@ function(texts)
 	local B, R = HarvestChecklist.Book, HarvestChecklist.Records
 	local b = B.Facts()
 	local who = "?"
+	-- each giver's quests by character as its last whole list (gossip or greeting, nothing hidden)
+	-- showed them, and the offers seen after it: an offer no later whole list showed lapses (the
+	-- critique's sixth round: 13 of 64 offers outlived a later whole list)
+	local whole, after = {}, {}
 	for _, text in ipairs(texts) do
 		R.Read(text, function(rec, time)
 			if rec.kind == "session" then who = rec.character or "?" end
+			if rec.kind == "offer" and rec.id and rec.rows then
+				local key = rec.src .. ":" .. rec.id .. ":" .. who
+				if (rec.window == "gossip" or rec.window == "greeting") and not rec.hid then
+					local shows = {}
+					for _, row in ipairs(rec.rows) do shows[row.quest] = true end
+					whole[key], after[key] = shows, {}
+				elseif whole[key] then
+					for _, row in ipairs(rec.rows) do after[key][row.quest] = true end
+				end
+			end
 			B.Add(b, rec, time, who)
 		end)
 	end
@@ -108,6 +122,24 @@ function(texts)
 		end
 	end
 	say("lessons: %d, with a rank or level to show: %d", lessons, ranked)
+	local standing, lapsed = 0, 0
+	for _, t in pairs({ npc = b.npcs, object = b.objects }) do
+		for id, e in pairs(t) do
+			for q, by in pairs(e.offers) do
+				for character, state in pairs(by) do
+					if state == "offer" then
+						standing = standing + 1
+						local key = (e.npc and "npc:" or "object:") .. id .. ":" .. character
+						if whole[key] and not whole[key][q] and not after[key][q] then
+							lapsed = lapsed + 1
+							wrong("quest %d still offered at %s, which a later whole list lacked", q, key)
+						end
+					end
+				end
+			end
+		end
+	end
+	say("offers standing: %d; standing though a later whole list lacked them: %d", standing, lapsed)
 	return out, bad
 end
 """)
