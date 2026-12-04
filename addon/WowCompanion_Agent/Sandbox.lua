@@ -90,6 +90,8 @@ local REFUSED = {
 	C_TradeInfo = true, C_Mail = true,
 	-- the auction presses: each acts only from the player's press (an offer's macro)
 	WCAHPost = true, WCAuctionPost = true, WCAHBuy = true, WCAHBuyEach = true, WCAHCancel = true,
+	-- a scan spends the server's one in 15 minutes across the account: the player's press too
+	WCMarketScan = true,
 }
 -- inside namespaces we otherwise allow
 local REFUSED_IN = {
@@ -98,6 +100,7 @@ local REFUSED_IN = {
 	C_AuctionHouse = { PostItem = true, PostCommodity = true, ConfirmPostItem = true, ConfirmPostCommodity = true,
 		PlaceBid = true, StartCommoditiesPurchase = true, ConfirmCommoditiesPurchase = true,
 		CancelCommoditiesPurchase = true, CancelAuction = true, CancelSell = true, CloseAuctionHouse = true,
+		ReplicateItems = true,
 		SetFavoriteItem = true },
 	C_ChatInfo = { SendAddonMessage = true, SendChatMessage = true },
 	C_Container = { UseContainerItem = true },

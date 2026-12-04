@@ -486,7 +486,7 @@ do
 	local providers = {}            -- capability -> { { name, impl, addon, rank } }
 	-- what to tell the player when a module wants a capability nothing provides
 	WC.CapabilityNeeds = {
-		price = "a price addon (such as Auctionator)",
+		price = "WowCompanion_Market (prices from the house's reads)",
 		nav = "a navigation addon (such as Polestar)",
 		gear = "a gear addon (such as GearQuest Forever)",
 		itemSource = "an item database addon (such as Polestar)",

@@ -106,6 +106,10 @@ another, whatever its gold.
     posts). A post is sent once and stays outstanding until the house answers or closes:
     presses meanwhile send nothing. A warning from the house (the coming maintenance)
     waits for the same press again.
+  - `/run WCAHCancel(auctionID)`: says the cost; the deposit is lost; the item comes
+    back by mail.
+  - `/run WCMailCollect()` at a mailbox: every auction invoice's gold and items, and
+    the returned posts, each recorded.
   - **The record of each post:** `post` lines with its number and `step` (sent, with
     the facts it was sent with; pressed; event: what the house, the throttle, UI errors
     and system lines said; confirmed; then created, failed or closed), and a `posted`
@@ -117,13 +121,6 @@ another, whatever its gold.
   WowCompanion_Strip.Send(t, 8) end)`, one strip, a line each (the reader prints only
   a read's first strip, so never one Send per Look in one read). Look before every post and buy; it is the fresh
   price, the scans are the history. Closed house: it says so.
-- **Quick scans:** Auctionator's Full Scan (when installed) without Replicate is kept too (QuickScan.lua;
-  archived with ids ending `/quick`, under `["quick"]`): each item's floor and units
-  listed, no listings, so never departures. Fine for floors between replicate scans.
-  - `/run WCAHCancel(auctionID)`: says the cost; the deposit is lost; the item comes
-    back by mail.
-  - `/run WCMailCollect()` at a mailbox: every auction invoice's gold and items, and
-    the returned posts, each recorded.
 - **Several presses are an errands plan** (one press per answer): each buy an errand
   with `press={label=, macro='/run WCAHBuy(...)'}` and `done={bought={item=,count=}}`,
   the collect (`done={have=...}`) and each post (`done={posted=...}`) after it (`needs=`), routed.

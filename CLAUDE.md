@@ -241,8 +241,7 @@ extras a player may use, never required (the player, 2026-11-11).
     ground spells and items on the chord bars (`GroundSpells.lua`, from `player/tools/ground_spells.py`)
     tap to cast at the aim point, hold for Blizzard's circle, through that API.
   - `player/addons/WowCompanion_Preferences`, this player's own, installed by hand, never released: their
-    changes to other addons' interfaces and the game's (`AuctionatorButtons.lua`: Replicate Scan and Quick
-    Scan buttons on Auctionator's tab in place of its Full Scan; `ChatDraft.lua`: a chat draft emptied when
+    changes to the game's interface (`ChatDraft.lua`: a chat draft emptied when
     the chat box loses focus).
   - `player/addons/WowCompanion_FocusLog`, the developers', installed by hand, never released: every
     step of the controller's window focus (post-hooks on the controls manager), its impossible states
@@ -328,7 +327,11 @@ extras a player may use, never required (the player, 2026-11-11).
     `python -I tools/test_auction_tab.py`),
     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
-    history, `WC.Market`, `Trade.lua` trading: the one buy, post, cancel
+    history, `WC.Market`; a scan is the player's press, Scan on the Auction tab's Counter
+    (`WCMarketScan`, `WC.Market.Scan`: one in 15 minutes across the account, the server's; Market
+    reads only the scans it asks for, never a hook on the game's API); `Price.lua` the one price
+    source of ours, the `price` capability from the house's newest read (the game's scans and
+    Blizzard's hourly data), held by `python -I tools/test_market_price.py`; `Trade.lua` trading: the one buy, post, cancel
     and mail collect, each in the trade record, `WC.Trade`; docs/proposals/ah-trading.md;
     `PostModel.lua` the one post path (`WCAHPost`, a press, its one way in: Blizzard's sell-frame
     checks, sent once and outstanding until the house answers or closes, every step recorded),

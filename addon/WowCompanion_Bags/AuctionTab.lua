@@ -1,8 +1,10 @@
 -- The Auction tab in the Companion window (with the Agent loaded): a counter, then a conveyor (the
 -- window design, section 3, player/research/window-information-design-2026-12-04.md). Its front is
 -- the Counter: a door for each job at the house in the order a visit goes, each with the count that
--- says whether it needs opening (Selling, Yours, Buying at the house, Collect at the mailbox), then
--- what happened since the player was last at the house, as lines. Yours: the player's auctions as
+-- says whether it needs opening (Scan, Selling, Yours, Buying at the house, Collect at the mailbox), then
+-- what happened since the player was last at the house, as lines. Scan: the house's newest read
+-- (the player's own scan, or Blizzard's hourly data the watcher fetches) and the server's wait;
+-- its press reads every listing of the house (WC.Market.Scan), the row counting as it goes. Yours: the player's auctions as
 -- the house last sent them (beaten, first in line, running out), the same ladder beside them, cross
 -- cancels (a secure button) and the panel says what that costs before it is pressed. Collect: what
 -- the mail holds of the house's (sold, came back, since the last collect), Take all first. Buying:
@@ -125,7 +127,9 @@ local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
 	rows = S.List(content, function(e) if chosen ~= e.key then chosen = e.key draw() end end, function(e)
-		if e.door then
+		if e.scan then
+			M.scan()
+		elseif e.door then
 			at = e.door
 			chosen = nil
 			draw()
@@ -175,6 +179,47 @@ local function since()
 	return sold, soldFor, expired, cancelled, t0
 end
 
+-- The Scan door: the house's newest read and the server's wait, one press scans the house open
+-- now (WC.Market.Scan: every listing, read a slice a frame, the counter redrawn as it goes)
+local function ago(t)
+	local m = math.max(0, time() - (t or time())) / 60
+	if m < 60 then return ("%d min ago"):format(math.floor(m + 0.5)) end
+	if m < 48 * 60 then return ("%d h ago"):format(math.floor(m / 60 + 0.5)) end
+	return ("%d days ago"):format(math.floor(m / 1440 + 0.5))
+end
+function M.scanLine()
+	local Mk = WC.Market
+	local n, total = Mk.Reading()
+	if n then return total and ("reading, %d of %d"):format(n, total) or "asked, waiting for the list" end
+	local latest = Mk.Latest(Mk.Open() or Mk.Home())
+	local read = latest and ("read %s"):format(ago(latest.taken)) or "never read"
+	if not Mk.Open() then return read .. "; scan at the house" end
+	local wait = Mk.ScanWait()
+	if wait > 0 then return ("%s; next in %d min"):format(read, math.ceil(wait / 60)) end
+	return read .. "; scan now"
+end
+function M.scanFacts()
+	local Mk = WC.Market
+	local h = Mk.Open() or Mk.Home()
+	local own, any = Mk.Latest(h, true), Mk.Latest(h)
+	local lines = { ("The %s house"):format(h) }
+	lines[#lines + 1] = own and ("Your newest scan %s, %d listings"):format(ago(own.taken), own.n or 0) or "No scan of yours kept"
+	if any and any ~= own then
+		lines[#lines + 1] = ("Blizzard's hourly read %s (the companion's watcher fetches it)"):format(ago(any.taken))
+	end
+	lines[#lines + 1] = "A scan reads every listing: prices now, and what sold since the last."
+	lines[#lines + 1] = "The server allows one in 15 minutes across your characters."
+	return lines
+end
+local function follow()
+	if not WC.Market.Reading() then return draw() end
+	draw()
+	C_Timer.After(0.5, follow)
+end
+function M.scan()
+	if WCMarketScan() then follow() end
+end
+
 local function drawCounter()
 	list.header:SetText("Auction")
 	local n, total = 0, 0
@@ -189,7 +234,7 @@ local function drawCounter()
 	local offers, spend = 0, 0
 	for _, o in ipairs(M.offers()) do offers, spend = offers + 1, spend + o.room * o.limit end
 	local mail, mailMoney = M.mail()
-	local doors = { { door = "selling", key = "door:selling", name = "Selling",
+	local doors = { { scan = true, key = "door:scan", name = "Scan", line = M.scanLine() }, { door = "selling", key = "door:selling", name = "Selling",
 		line = n > 0 and ("%d to post, about %s"):format(n, money(total)) or "nothing to post" },
 		{ door = "yours", key = "door:yours", name = "Yours",
 		line = up > 0 and ("%d up, %d beaten, %s asked"):format(up, beaten, money(asked)) or (WC.Market.Open() and "none up" or "read at the house") },
@@ -206,7 +251,7 @@ local function drawCounter()
 		if chosen == d.key or (not chosen and i == 1) then found = b end
 	end
 	rows:Label(1, "At the house")
-	rows:Label(4, "At the mailbox")
+	rows:Label(5, "At the mailbox")
 	content:SetHeight(math.max(1, -rows:Lay(#doors, 0, 2)))
 	chosenRow, chosenEntry = found, nil
 	detail.chart:Hide()
@@ -214,6 +259,7 @@ local function drawCounter()
 	local latest = WC.Market.Latest(WC.Market.Home())
 	detail.title:SetText(WC.Market.Open() and "You are at the house" or "Away from the house")
 	detail.state:SetText(S.GREY .. (latest and ("Prices read %s"):format(date("%b %d %H:%M", latest.taken) or "") or "No read of the house yet") .. "|r")
+	if (chosen or "door:scan") == "door:scan" then return say(M.scanFacts()) end
 	local sold, soldFor, expired, cancelled, t0 = since()
 	if t0 > 0 then
 		say({ "Since you were last here", ("Sold %d for %s    Ran out %d    Cancelled %d"):format(sold, money(soldFor), expired, cancelled),
@@ -411,13 +457,6 @@ function M.mail()
 	return out, total
 end
 
-local function ago(t)
-	local m = math.max(0, time() - (t or time())) / 60
-	if m < 60 then return ("%d min ago"):format(math.floor(m + 0.5)) end
-	if m < 48 * 60 then return ("%d h ago"):format(math.floor(m / 60 + 0.5)) end
-	return ("%d days ago"):format(math.floor(m / 1440 + 0.5))
-end
-
 local function drawYours()
 	local beaten, first, ending = {}, {}, {}
 	for _, a in ipairs(M.mine()) do
@@ -494,15 +533,13 @@ end
 
 draw = function()
 	if not (page and page:IsVisible()) then return end
-	local why
-	plan, why = WC.AuctionPlan()
+	plan = WC.AuctionPlan()
 	for _, r in ipairs(rows.rows) do r.entry = nil end
 	if at == "counter" then return drawCounter() end
 	if at == "yours" then return drawYours() end
 	if at == "collect" then return drawCollect() end
 	if at == "buying" then return drawBuying() end
 	drawSelling()
-	if why then say({ why }) end
 end
 
 -- the asking price along the ladder (left and right on Selling)
@@ -566,6 +603,7 @@ function M:Enable()
 		draw()
 	end)
 	self:On("AUCTION_PLAN_CHANGED", function() draw() end)
+	self:On("MARKET_SCAN", function() draw() end)
 end
 
 WC.Companion.AddTab("Auction", function(p)
@@ -602,6 +640,8 @@ WC.Companion.AddTab("Auction", function(p)
 			elseif at == "buying" then
 				if e then out[#out + 1] = { "PAD1", ("Buy for %s"):format(money(e.room * e.limit)) } end
 				out[#out + 1] = { "PAD2", "Auction" }
+			elseif at == "counter" then
+				if (chosen or "door:scan") == "door:scan" and WC.Market.Open() then out[#out + 1] = { "PAD1", "Scan" } end
 			elseif at == "collect" then
 				if e and e.take then out[#out + 1] = { "PAD1", "Take all" } end
 				out[#out + 1] = { "PAD2", "Auction" }

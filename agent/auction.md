@@ -4,10 +4,10 @@ Read before anything at the auction house: searching, prices, buying, posting, t
 scans. Any number that spends or values gold also passes `agent/money.md`'s gate;
 trading a fund for the player is `agent/trading.md`.
 
-**Never drive it from code.** Auctionator's window, when installed, is never driven from a `lua` step
-(MultiSearch, CreateShoppingList, a tab `:Click()`): it left the controller cursor
+**Never drive another addon's auction window from code.** Driving Auctionator's from a `lua` step
+(MultiSearch, CreateShoppingList, a tab `:Click()`) left the controller cursor
 failing on every move ("Interface action failed") until a reload (2026-11-15).
-Reading its prices there is fine; what changes its window is a `press`. Nothing of
+What changes a window is a `press`. Nothing of
 ours may type into Blizzard's search box: text our code puts in a box is tainted, the
 player's search then ran tainted and the cursor failed in the results (measured
 2026-11-15). Agent code
@@ -72,9 +72,9 @@ snapshot of each house (`WC.Market.Latest(WC.Market.Home())` / `(WC.Market.Neutr
 cancelled left out; per day; a day of listings covered at least), `WC.Market.Series(house, id)`
 and `Times(house)`. Point the player at an item's page for its history.
 
-**The scans** (WowCompanion_Market): every replicate scan
-(Auctionator's Full Scan, when Auctionator is installed, with its Advanced option Replicate Scan on; off, the button
-runs a summary scan with no listings, kept only as a quick scan: floors and counts, agent/trading.md) saves each listing per house
+**The scans** (WowCompanion_Market): the player's Scan press on the Auction tab's Counter, or
+one an agent offers (`/run WCMarketScan()`: at the house, one in 15 minutes across the account, the
+server's; `WC.Market.ScanWait()` the seconds left; it says why when it can't) saves each listing per house
 (count, buyout, time band 1 short..4 very long); the game keeps the last 2 per house, and
 the companion copies each new scan for good to %LOCALAPPDATA%\wow-companion\market\ (a
 save, so after a reload or logout; read offline with `python -I tools/market.py`). A

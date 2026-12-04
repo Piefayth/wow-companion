@@ -35,9 +35,8 @@ and their DLLs, and the empty folders player/ and models/.
 - agent/think.md
 - agent/trading.md
 
-## Integrations (5)
+## Integrations (4)
 
-- integrations/Auctionator.md
 - integrations/DungeonNav.md
 - integrations/GearQuestForever.md
 - integrations/LayerSwap.md

@@ -52,8 +52,8 @@ Quit the companion (its tray icon, Quit), unzip the new release, run its
   and your realm's type; the region is read from the game. Test fetches one snapshot
   of your house. While the companion's watcher runs (Start, or Start with Windows), game
   open or not, it fetches your realm's three houses as Blizzard updates them (about hourly), and the agents' price and market tools read them; nothing is kept past
-  Blizzard's 30 days. A full scan in the game (Auctionator's Full Scan with Replicate
-  on) is optional and adds the moments you are at the house
+  Blizzard's 30 days. A scan in the game (Scan on the Companion window's Auction tab)
+  is optional and adds the moments you are at the house
 * Start: Start now, or Start with Windows
 
 ## Controls

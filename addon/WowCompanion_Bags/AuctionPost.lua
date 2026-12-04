@@ -1,14 +1,14 @@
 -- Auctioning the bags. WC.AuctionPlan() is the one list: every unbound item
--- with a scanned price, one entry a kind, whether it posts and, when not, why.
+-- with a price from the house's reads (Market's price), one entry a kind, whether it posts and, when not, why.
 -- An item posts when the bags' verdict is auction (WC.BagsEval.Verdict: never
 -- junk, keep, an upgrade, or held for a quest in the log) and it passes
 -- WC.BagsEval.Worth; at the house, one whose deposit it will not name stays.
 -- WCAuctionPost(key) posts one kind (nil: the plan's first worth posting) at the asking price
--- Selling set for it (WC.AuctionAsking), else the scanned price, one
+-- Selling set for it (WC.AuctionAsking), else the house's price, one
 -- a press: PostItem/PostCommodity need a hardware press, so its callers are a
 -- /run macro the player presses and the Auction tab's secure Post button (the
 -- item the player is looking at, advised or not). Only what the house cannot
--- take (blocked) is refused. Posted at the scanned price (the price
+-- take (blocked) is refused. Posted at the house's price (the price
 -- capability), for the length WC.AuctionLength picks.
 --
 -- A kind is one exact version (price.kind: gear of another suffix is another
@@ -89,7 +89,6 @@ end
 -- worth (the rule passes) }
 function WC.AuctionPlan()
 	local price = WC.Use("price")
-	if not (price and WC.Has("price", "auction")) then return {}, "No auction prices: Auctionator is needed, with a scan." end
 	local up, byKey, plan = listed(price), {}, {}
 	for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS do
 		for slot = 1, C_Container.GetContainerNumSlots(bag) do
@@ -163,8 +162,7 @@ end
 
 function WCAuctionPost(key)
 	if not open then return WC.Say("Open the auction house first.") end
-	local plan, why = WC.AuctionPlan()
-	if why then return WC.Say(why) end
+	local plan = WC.AuctionPlan()
 	local e
 	for _, x in ipairs(plan) do
 		if key == nil and x.post or key ~= nil and x.key == key then e = x break end

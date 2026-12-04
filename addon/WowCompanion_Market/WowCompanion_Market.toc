@@ -7,10 +7,10 @@
 ## Group: WowCompanion
 
 Market.lua
+Price.lua
 Ledger.lua
 PostModel.lua
 Trade.lua
-QuickScan.lua
 Sales.lua
 Tips.lua
 AuctionSearch.lua

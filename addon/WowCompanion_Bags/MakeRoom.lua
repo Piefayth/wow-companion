@@ -5,7 +5,7 @@ local M = WC.Module('MakeRoom')
 -- never suggested: hearthstone and profession tools (BagsEvaluate.lua's list)
 local KEEP = WC.BagsEval.KEEP
 -- worth: the better of a vendor's pay and an auction after the house's cut, from the
--- price capability (Engine.lua; an auction addon's provider when one is loaded)
+-- price capability (Engine.lua; Market's, from the house's reads)
 local function each(item)
   local price = WC.Use('price')
   if not price then return select(11, C_Item.GetItemInfo(item)) or 0 end

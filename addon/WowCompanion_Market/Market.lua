@@ -1,9 +1,13 @@
 -- Every listing of a full auction house scan, saved per house, so what sold can
 -- be worked out between scans: a listing gone before it could expire was bought
--- or cancelled. Rides on whatever starts a replicate scan (Auctionator's Full
--- Scan with its Replicate Scan option on; its default summary scan hands over no
--- listings): it never asks the house for anything, it reads the list the game
--- hands over (C_AuctionHouse.GetReplicateItemInfo, as Auctionator reads it).
+-- or cancelled. A scan is the player's press (WC.Market.Scan, the Auction tab's Scan
+-- door): C_AuctionHouse.ReplicateItems, then the list the game hands over is read
+-- (C_AuctionHouse.GetReplicateItemInfo), a slice a frame. The server allows one such
+-- scan in 15 minutes across the account (measured 2026-11-23: a second one inside them,
+-- from another character at another house, got no list and no error, and sat until the
+-- house closed), so Scan refuses inside them (WowCompanionMarketDB.scanAsked, the last
+-- ask). Only the scans Market asks for are read: a list another addon asks for raises
+-- the same event as the item data of one being read, and nothing tells them apart.
 --
 -- WowCompanionMarketDB.scans: the last KEEP per house, oldest first, each
 --   { id = "<house>@<time>", house, taken, n listings, versions = 1 (its gear
@@ -51,9 +55,9 @@ local house       -- the house open now: the player's faction, or "Neutral"
 local reading     -- a scan being read or recorded
 -- a scan asked for and not read yet: the list-update event fires again as the
 -- list's item data loads, the same list each time, so only the first after
--- each ReplicateItems call is a scan
+-- each ask is a scan
 local asked
-hooksecurefunc(C_AuctionHouse, "ReplicateItems", function() asked = true end) -- rules: ok scans asked through it are still answered (archived today)
+local COOLDOWN = 15 * 60 -- the server's seconds between replicate scans, across the account
 
 -- One listing of a scan's items: count, buyout, band (its bonuses passed over).
 -- Every pattern here matches a field as "not a separator": one starting with %d+
@@ -277,18 +281,21 @@ end
 
 -- A gear version on Forever is its bonus IDs, the link's 14th field on
 -- (item:id:enchant:gem1-4:suffix:unique:level:spec:modifiers:context:count:bonus...;
--- Auctionator reads its "of the Bear" there too): kept as "bonus:bonus", none
--- when it has none.
-local function withBonuses(row, link)
+-- the random suffix, "of the Bear", is named there): "bonus:bonus", nil when it has none.
+local function bonusesOf(link)
 	local fields = {}
 	for field in ((link:match("item:([^|]+)") or "") .. ":"):gmatch("([^:]*):") do
 		fields[#fields + 1] = field
 	end
 	local n = tonumber(fields[13]) or 0
-	if n < 1 then return row end
+	if n < 1 then return nil end
 	local bonuses = {}
 	for k = 14, 13 + n do bonuses[#bonuses + 1] = fields[k] end
-	return row .. "," .. table.concat(bonuses, ":")
+	return table.concat(bonuses, ":")
+end
+local function withBonuses(row, link)
+	local b = bonusesOf(link)
+	return b and (row .. "," .. b) or row
 end
 
 -- The gear whose links waited on the game's item data: read again every half
@@ -371,7 +378,7 @@ f:SetScript("OnEvent", function(_, event, itemID, success)
 			WowCompanionMarketDB.where[house] = { map = map, x = pos.x * 100, y = pos.y * 100 }
 		end
 	elseif event == "AUCTION_HOUSE_CLOSED" then
-		house = nil
+		house, asked = nil, nil
 	elseif event == "REPLICATE_ITEM_LIST_UPDATE" and asked and house and not reading then
 		local total = C_AuctionHouse.GetNumReplicateItems()
 		if not total or total < 1 then return end
@@ -380,7 +387,7 @@ f:SetScript("OnEvent", function(_, event, itemID, success)
 		local bands = {}
 		for band = 0, 3 do bands[band] = (C_AuctionHouse.GetTimeLeftBandInfo(band)) end
 		reading = { id = house .. "@" .. taken, house = house, taken = taken, n = 0, bands = bands,
-			items = {}, waiting = {}, versions = 1 }
+			items = {}, waiting = {}, versions = 1, total = total }
 		read(reading, 0, total)
 	end
 end)
@@ -459,6 +466,28 @@ end
 WC.Market = {
 	MIN_DAYS = 1,
 	LISTING = LISTING,
+	Bonuses = bonusesOf,
+	-- a scan of the house open now, the player's press: true, or nil and why not
+	Scan = function()
+		if not house then return nil, "Open the auction house to scan it." end
+		if reading or asked then return nil, "A scan is being read." end
+		local wait = WC.Market.ScanWait()
+		if wait > 0 then return nil, ("The server allows the next scan in %d min."):format(math.ceil(wait / 60)) end
+		asked = true
+		WowCompanionMarketDB.scanAsked = time()
+		C_AuctionHouse.ReplicateItems()
+		return true
+	end,
+	-- seconds until the server allows the next scan (0: now)
+	ScanWait = function()
+		local last = WowCompanionMarketDB.scanAsked
+		return last and math.max(0, last + COOLDOWN - time()) or 0
+	end,
+	-- the scan being read: listings read and the list's whole, the house; nil when none
+	Reading = function()
+		if reading then return reading.n, reading.total, reading.house end
+		if asked then return 0, nil, house end
+	end,
 	Home = function() return UnitFactionGroup("player") end,
 	Neutral = function() return "Neutral" end,
 	Open = function() return house end,
@@ -533,3 +562,10 @@ WC.Market = {
 		return hist and series(hist, id) or {}
 	end,
 }
+
+-- the Scan press (the Auction tab's, an agent's offered `/run WCMarketScan()`): scans, or says why not
+function WCMarketScan()
+	local ok, why = WC.Market.Scan()
+	if not ok then WC.Say(why) end
+	return ok
+end
