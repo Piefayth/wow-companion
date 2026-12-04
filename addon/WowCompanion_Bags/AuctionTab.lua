@@ -7,10 +7,9 @@
 -- its press reads every listing of the house (WC.Market.Scan), the row counting as it goes. Yours: the player's auctions as
 -- the house last sent them (beaten, first in line, running out), the same ladder beside them, cross
 -- cancels (a secure button) and the panel says what that costs before it is pressed. Collect: what
--- the mail holds of the house's (sold, came back, since the last collect), Take all first. Buying:
--- the fund's open plans with room left (an agent's offers to buy: never a second house browser),
--- the chart with the plan's limit through it, the plan in the agent's own words, cross buys up to
--- the limit (a secure button; the sum in the prompt). Selling is the conveyor of WC.AuctionPlan
+-- the mail holds of the house's (sold, came back, since the last collect), Take all first. Buying
+-- is AuctionBuyTab.lua's (finding from the newest read, buying from the live one), drawn on this
+-- page's parts (WC.AuctionTabParts). Selling is the conveyor of WC.AuctionPlan
 -- (AuctionPost.lua): TO POST (what is advised), HELD BACK (what the player's terms or the facts hold
 -- back, each with its reason), POSTED THIS VISIT; beside the rows the reason for the price: the item's
 -- reads as a chart (Core's WC.Chart) with the asking price drawn through it, the ladder of what is up
@@ -38,15 +37,11 @@ local page, list, content, detail, rows
 local at = "counter" -- the place shown: "counter" or "selling"
 local from -- a link's place under Selling (the Compendium's page that opened it), circle back to it
 local plan, chosen, chosenRow, chosenEntry = {}, nil, nil, nil
-local CANCEL, BUY = "WCAuctionCancelButton", "WCAuctionBuyButton"
+local CANCEL = "WCAuctionCancelButton"
 local cancelButton = CreateFrame("Button", CANCEL, UIParent, "SecureActionButtonTemplate")
 cancelButton:SetAttribute("type", "macro")
 cancelButton:SetAttribute("macrotext", "/run WCAHCancel(WCAuctionTabAuction())")
 cancelButton:RegisterForClicks("AnyDown")
-local buyButton = CreateFrame("Button", BUY, UIParent, "SecureActionButtonTemplate")
-buyButton:SetAttribute("type", "macro")
-buyButton:SetAttribute("macrotext", "/run WCAHBuy(WCAuctionTabBuy())")
-buyButton:RegisterForClicks("AnyDown")
 local POST = "WCAuctionPostButton"
 local postButton = CreateFrame("Button", POST, UIParent, "SecureActionButtonTemplate")
 postButton:SetAttribute("type", "macro")
@@ -56,10 +51,6 @@ postButton:RegisterForClicks("AnyDown")
 local draw
 function WCAuctionTabChosen() return chosenEntry and chosenEntry.key end
 function WCAuctionTabAuction() return chosenEntry and chosenEntry.auction end
-function WCAuctionTabBuy()
-	local e = chosenEntry
-	if e and e.buy then return e.id, e.room, e.limit end
-end
 
 -- an item's facts at the player's faction's house: the ladder of what is up in the newest read
 -- ({ { each, count } } cheapest first), the usual band (the middle half of its cheapest prices over
@@ -132,12 +123,17 @@ end
 local function build(p)
 	local parts = S.ListPage(p, LIST, HEAD, function() draw() end)
 	list, content, detail = parts.list, parts.content, parts.detail
-	rows = S.List(content, function(e) if chosen ~= e.key then chosen = e.key draw() end end, function(e)
+	rows = S.List(content, function(e)
+		if at == "buying" then return WC.AuctionBuyTab.Enter(e) end
+		if chosen ~= e.key then chosen = e.key draw() end
+	end, function(e)
+		if at == "buying" then return WC.AuctionBuyTab.Press(e) end
 		if e.scan then
 			M.scan()
 		elseif e.door then
 			at = e.door
 			chosen = nil
+			if at == "buying" then WC.AuctionBuyTab.open() end
 			draw()
 		elseif e.take then
 			WCMailCollect()
@@ -324,6 +320,7 @@ local function drawCounter()
 	end
 	local offers, spend = 0, 0
 	for _, o in ipairs(M.offers()) do offers, spend = offers + 1, spend + o.room * o.limit end
+	local wanted = WC.AuctionBuyTab and #WC.AuctionBuyTab.wanted() or 0
 	local mail, mailMoney = M.mail()
 	local newest = WC.Market.Latest(WC.Market.Open() or WC.Market.Home())
 	local doors = { { scan = true, key = "door:scan", name = "Scan", icon = "scan", line = M.scanLine(),
@@ -332,8 +329,8 @@ local function drawCounter()
 		line = n > 0 and ("to post, about %s"):format(money(total)) or "nothing to post" },
 		{ door = "yours", key = "door:yours", name = "Yours", icon = "yours", count = up,
 		line = up > 0 and ("up, %d beaten, %s asked"):format(beaten, money(asked)) or (WC.Market.Open() and "none up" or "read at the house") },
-		{ door = "buying", key = "door:buying", name = "Buying", icon = "buying", count = offers,
-		line = offers > 0 and ("offered by the fund, up to %s"):format(money(spend)) or "no offer to buy" },
+		{ door = "buying", key = "door:buying", name = "Buying", icon = "buying", count = offers + wanted, work = offers + wanted == 0,
+		line = offers + wanted > 0 and ("%d offered by the fund, %d wanted"):format(offers, wanted) or "find and buy anything on the house" },
 		{ door = "collect", key = "door:collect", name = "Collect", icon = "collect", count = #mail,
 		line = #mail > 0 and ("to take, %s"):format(money(mailMoney)) or "nothing waiting" } }
 	local found
@@ -585,28 +582,6 @@ local function drawCollect()
 	end)
 end
 
-local function drawBuying()
-	local offers = M.offers()
-	for _, o in ipairs(offers) do o.line = S.GREY .. ("x%d up to %s each"):format(o.room, money(o.limit)) .. "|r" end
-	drawRuns("Counter  >  Buying", { { label = "Offered by the fund", rows = offers } }, "No offer to buy: the fund plans its buys, and they show here.",
-		function(o)
-			local f = facts(o.id)
-			detail.state:SetText(S.GREY .. (o.plan.why or "") .. "|r")
-			detail.chart:Show()
-			detail.chart:Plot(f.reads, o.limit, nil)
-			detail.chart:Range(USUAL_DAYS * 86400)
-			local cheapest = f.ladder[1]
-			local lines = {
-				cheapest and ("Cheapest up %s, x%d, read %s"):format(money(cheapest.each), cheapest.count, ago(f.read)) or "None up at the newest read",
-				o.plan.target and ("To post at %s"):format(money(o.plan.target)) or nil,
-				o.plan.expect,
-			}
-			local out = {}
-			for k = 1, 3 do if lines[k] then out[#out + 1] = lines[k] end end
-			say(out)
-		end)
-end
-
 draw = function()
 	if not (page and page:IsVisible()) then return end
 	plan = WC.AuctionPlan()
@@ -618,12 +593,13 @@ draw = function()
 	if at == "counter" then return drawCounter() end
 	if at == "yours" then return drawYours() end
 	if at == "collect" then return drawCollect() end
-	if at == "buying" then return drawBuying() end
+	if at == "buying" then return WC.AuctionBuyTab.Draw() end
 	drawSelling()
 end
 
 -- the asking price along the ladder (left and right on Selling)
 local function step(dir)
+	if at == "buying" then return WC.AuctionBuyTab.Step(dir) end
 	local e = chosenEntry
 	if at ~= "selling" or not e or e.posted then return end
 	WC.AuctionAsking(e.key, stepFrom(facts(e.id), WC.AuctionAsking(e.key) or e.p, dir))
@@ -632,6 +608,7 @@ end
 
 -- where a link came from is told, and circle goes back to it
 local function back()
+	if at == "buying" and WC.AuctionBuyTab.pop() then return draw() end
 	if at == "selling" and from then
 		local f = from
 		from, at = nil, "counter"
@@ -654,6 +631,7 @@ end
 
 -- Triangle: its page in the Compendium, its mark, Refresh
 local function menu()
+	if at == "buying" then return WC.AuctionBuyTab.Menu() end
 	local out = {}
 	local e = chosenEntry
 	if e and not e.posted and WC.Companion.CanOpen and WC.Companion.CanOpen("thing") then
@@ -668,6 +646,7 @@ end
 
 -- square: a row held back, or put back (the player's mark)
 local function hold()
+	if at == "buying" then return WC.AuctionBuyTab.Square() end
 	local e = chosenEntry
 	if at ~= "selling" or not e or e.posted then return end
 	if e.post then WC.BagsEval.Mark(e.id, "keep") elseif e.worth then WC.BagsEval.Mark(e.id, "auction") end
@@ -696,10 +675,11 @@ WC.Companion.AddTab("Auction", function(p)
 			local e = chosenEntry
 			if at == "selling" then return e and not e.posted and not e.blocked and POST or nil end
 			if at == "yours" then return e and e.auction and CANCEL or nil end
-			if at == "buying" then return e and e.buy and BUY or nil end
+			if at == "buying" then return WC.AuctionBuyTab.CrossButton() end
 		end,
 		square = hold,
 		squareLabel = function()
+			if at == "buying" then return WC.AuctionBuyTab.SquareLabel() end
 			local e = chosenEntry
 			if at ~= "selling" or not e or e.posted then return nil end
 			return e.post and "Hold back" or (e.worth and "Put back") or nil
@@ -718,8 +698,7 @@ WC.Companion.AddTab("Auction", function(p)
 				if e then out[#out + 1] = { "PAD1", "Cancel" } end
 				out[#out + 1] = { "PAD2", "Counter" }
 			elseif at == "buying" then
-				if e then out[#out + 1] = { "PAD1", ("Buy for %s"):format(money(e.room * e.limit)) } end
-				out[#out + 1] = { "PAD2", "Counter" }
+				return WC.AuctionBuyTab.Prompts()
 			elseif at == "counter" then
 				if (chosen or "door:scan") == "door:scan" and WC.Market.Open() then out[#out + 1] = { "PAD1", "Scan" } end
 			elseif at == "collect" then
@@ -733,3 +712,14 @@ WC.Companion.AddTab("Auction", function(p)
 	p:HookScript("OnShow", function() draw() end)
 	p:HookScript("OnUpdate", setCircle)
 end)
+
+-- the page's parts, for the Buying door's places (AuctionBuyTab.lua) drawn on them
+WC.AuctionTabParts = setmetatable({
+	say = function(lines) say(lines) end, ago = ago, facts = facts, offers = function() return M.offers() end,
+	draw = function() draw() end, at = function() return at end, setAt = function(v) at = v end,
+	chosen = function() return chosen end, choose = function(k) chosen = k end, entry = function() return chosenEntry end,
+	setChosen = function(e, b) chosenEntry, chosenRow = e, b if e then chosen = e.key end end,
+}, { __index = function(_, k)
+	if k == "rows" then return rows elseif k == "list" then return list elseif k == "content" then return content
+	elseif k == "detail" then return detail end
+end })

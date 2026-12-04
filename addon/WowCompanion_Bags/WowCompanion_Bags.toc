@@ -11,4 +11,6 @@ BagSwap.lua
 MakeRoom.lua
 AuctionLength.lua
 AuctionPost.lua
+AuctionBuy.lua
 AuctionTab.lua
+AuctionBuyTab.lua

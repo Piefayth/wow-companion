@@ -30,6 +30,7 @@ for _, name in ipairs({
 	"SimpleControllerBagsSearch", -- Simple Controller: Bags' search, C_Container.SetItemSearch only
 	"WowCompanionRenameBox", -- WoW Companion's conversation name, sent to the companion only
 	"WowCompanionFindBox", -- WoW Companion's Compendium search, read by its own index only
+	"WowCompanionAuctionFindBox", -- WoW Companion's Auction Find, read by its own catalogue only
 }) do NAMES[name] = true end
 -- measured unsafe, refused in testing mode too
 local UNSAFE = {

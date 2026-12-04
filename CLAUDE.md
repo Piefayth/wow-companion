@@ -323,10 +323,17 @@ extras a player may use, never required (the player, 2026-11-11).
   - Extras, standalone (need Core only): `WowCompanion_Bags` (needs Market:
     `BagsEvaluate.lua` a verdict per item, given as Simple Controller: Bags' sections when it is loaded,
     `BagSwap.lua`, `MakeRoom.lua`, `AuctionPost.lua` which of the bags to post (posted through
-    `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window: the Counter's doors (Selling, Yours: cancel; Buying: the fund's open plans; Collect),
+    `WC.Trade`), `AuctionLength.lua`, `AuctionTab.lua` its tab in the Companion window: the Counter's doors (Scan, Selling, Yours: cancel; Buying; Collect),
     then each page, Selling a conveyor where cross
-    posts (a secure button, WindowKeys' `pad.crossButton`) and left and right move the asking price along the sellers up now,
-    `python -I tools/test_auction_tab.py`),
+    posts (a secure button, WindowKeys' `pad.crossButton`) and left and right move the asking price along the sellers up now;
+    Buying `AuctionBuyTab.lua` on the page's parts (`WC.AuctionTabParts`), its rules `AuctionBuy.lua` (pure; the AH browse and buy
+    design, player/research/ah-browse-buy-design-2026-12-04.md): find from what was read (Find over the newest read, shelves by
+    item class, under usual, most sold, recent, wanted: the errands that are purchases, the fund's offers), buy from what is live
+    (a Buy page asks the house once for its item, `WC.Trade.Look`): a commodity's rows its ladder, up and down through a rung, left
+    and right a unit, cross `Price n` then `Buy n for <sum>` (`WCAHPrice`, the game's two steps); an item's rows its listings, its
+    versions left and right, cross takes one and cross again buys it (`WCAHBuyListing`), gear set against what is worn; away from
+    the house read only, triangle puts it on a shopping list (an errand); the Compendium's item page's Now row opens it
+    (`python -I tools/test_auction_tab.py`, `python -I tools/test_auction_buy.py`),
     `WowCompanion_Pins` (minimap and map pins; the builtin pins and nav),
     `WowCompanion_Market` (`Market.lua` every replicate scan and the price
     history, `WC.Market`; a scan is the player's press, Scan on the Auction tab's Counter
