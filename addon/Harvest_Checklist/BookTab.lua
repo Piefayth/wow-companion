@@ -1309,6 +1309,78 @@ local function itemRow(id, right, extra)
 	for k, v in pairs(extra or {}) do it[k] = v end
 	return it
 end
+-- A creature's loot (Loot's tallies, when loaded; the window design 2.4): each way it gives, a
+-- section whose heading carries the count its rates are over (a rate without its count misleads at
+-- small counts), a row an item and its rate; the preview's facts for a row the rate's 95% interval
+-- (Wilson's), how many of how many, and what one is worth now. A group's kills apart (what a
+-- group's corpse holds for us is not what a lone kill's holds), never mixed in.
+local VERB = { { "^Corpses", "Drops" }, { "^Skinning", "Skinned" }, { "^Herbalism", "Herbs gathered" }, { "^Mining", "Mined" },
+	{ "^Pickpocket", "Pickpocketed" } }
+local function verb(label)
+	for _, v in ipairs(VERB) do
+		local out, n = label:gsub(v[1], v[2])
+		if n > 0 then return out end
+	end
+	return label
+end
+local function interval(n, of)
+	if of <= 0 then return 0, 1 end
+	local z, p = 1.96, n / of
+	local d = 1 + z * z / of
+	local mid = (p + z * z / (2 * of)) / d
+	local half = z * math.sqrt(p * (1 - p) / of + z * z / (4 * of * of)) / d
+	return math.max(0, mid - half), math.min(1, mid + half)
+end
+M.interval = interval
+local function mobRows(s)
+	local rows = {}
+	local of = s.times or 0
+	if s.coin and s.coin > 0 then rows[1] = { key = "coin", name = "Coin", icon = COIN_ICON, right = ("%s a kill"):format(money(s.coin)) } end
+	for _, d in ipairs(s.drops or {}) do
+		local n, over = d.n, d.of or of
+		local lo, hi = interval(n, over)
+		rows[#rows + 1] = itemRow(d.id, pct(n / math.max(1, over)), { whyLines = {
+			("%s, between %s and %s"):format(pct(n / math.max(1, over)), pct(lo), pct(hi)),
+			("%d of %d"):format(n, over),
+			(d.each or 0) > 0 and ("Each %s now"):format(money(d.each)) or nil } })
+	end
+	return rows
+end
+function M.mobSections(npc)
+	local out = {}
+	local D = WC.LootData
+	local mob = D and D.Mob and D.Mob(npc)
+	for i, ms in ipairs(mob and mob.sections or {}) do
+		local of = ms.times or 0
+		local rows = mobRows(ms)
+		if #rows > 0 then
+			out[#out + 1] = { label = verb(ms.label),
+				right = of > 0 and (i == 1 and ("of %d looted"):format(of) or ("of %d"):format(of)) or "", rows = rows }
+		end
+	end
+	local group = D and D.GroupMob and D.GroupMob(npc)
+	local first = group and group.sections and group.sections[1]
+	if first then
+		local rows = mobRows(first)
+		if #rows > 0 then out[#out + 1] = { label = "In a group", right = ("of %d looted"):format(first.times or 0), rows = rows } end
+	end
+	return out
+end
+-- what a kill of npc is worth (its lone kills' tallies at today's prices): the sum, the skinning's
+-- share of it, the coin, the corpses it rests on; nil with no corpse on record
+function M.killWorth(npc)
+	local D = WC.LootData
+	local mob = D and D.Mob and D.Mob(npc)
+	local first = mob and mob.sections and mob.sections[1]
+	if not first then return nil end
+	local skin = 0
+	for _, ms in ipairs(mob.sections) do if ms.label == "Skinning" then skin = ms.worth or 0 end end
+	return mob.worth or 0, skin, first.coin or 0, first.times or 0
+end
+-- with n corpses looted, the rate under which a drop has a 1 in 20 chance of never having shown
+local function unseenUnder(n) return 1 - 0.05 ^ (1 / n) end
+M.unseenUnder = unseenUnder
+
 -- an entry's sections: { { label, right, rows } }
 function M.sections(e)
 	local out = {}
@@ -1364,15 +1436,7 @@ function M.sections(e)
 	end
 	section("Quests", nil, rows)
 	if e.npc then
-		local D = WC.LootData
-		local mob = D and D.Mob and D.Mob(e.npc)
-		local s = mob and mob.sections and mob.sections[1]
-		if s then
-			rows = {}
-			if s.coin and s.coin > 0 then rows[1] = { key = "coin", name = "Coin", icon = COIN_ICON, right = money(s.coin) } end
-			for _, d in ipairs(s.drops or {}) do rows[#rows + 1] = itemRow(d.id, ("%s  %d of %d"):format(pct(d.n / math.max(1, s.times)), d.n, s.times)) end
-			section("Drops", s.times == 1 and "from 1 kill" or ("from %d kills"):format(s.times), rows)
-		end
+		for _, ms in ipairs(M.mobSections(e.npc)) do section(ms.label, ms.right, ms.rows) end
 	elseif next(e.gave) then
 		rows = {}
 		local gave = {}
@@ -1383,6 +1447,11 @@ function M.sections(e)
 	end
 	rows = {}
 	for _, g in ipairs(gapsOf(e)) do rows[#rows + 1] = { key = "gap:" .. g.words, name = g.words, right = "?", aimHere = true } end
+	local looted = e.npc and select(4, M.killWorth(e.npc))
+	if looted and looted > 0 then
+		rows[#rows + 1] = { key = "gap:rare", name = ("%s looted: a drop rarer than %s may not have shown yet"):format(plural(looted, "corpse", "corpses"),
+			pct(unseenUnder(looted))), right = "?", aimHere = true }
+	end
 	section("To fill in", nil, rows)
 	-- the zones it was seen in: each a door to that zone's list
 	rows = {}
@@ -2084,6 +2153,7 @@ local function factLines(it)
 	if not e then
 		if it and it.name then out[1] = ("|cffffd100%s|r"):format(it.name) end
 		if it and it.why then out[#out + 1] = it.why end
+		for _, w in ipairs(it and it.whyLines or {}) do out[#out + 1] = w end
 		return out
 	end
 	out[1] = ("|cffffd100%s|r"):format(nameOf(e))
@@ -2102,6 +2172,12 @@ local function factLines(it)
 		local reaction = REACTION[e.reaction or 0]
 		out[#out + 1] = join({ reaction and (reaction:sub(1, 1):upper() .. reaction:sub(2)) or nil, levels(e) }, ", ")
 		if e.kills > 0 then out[#out + 1] = ("Killed %s"):format(plural(e.kills, "time", "times")) end
+		local worth, skin, coin = M.killWorth(e.npc)
+		if worth then
+			out[#out + 1] = ("A kill is worth %s"):format(money(worth))
+			if skin > 0 then out[#out + 1] = ("of that, skinning %s"):format(money(skin)) end
+			if coin > 0 then out[#out + 1] = ("Coin %s a kill"):format(money(coin)) end
+		end
 	end
 	for _, td in ipairs(it.todoWords or {}) do out[#out + 1] = ("? %s"):format(td.words) end
 	if not it.todoWords then

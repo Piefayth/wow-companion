@@ -451,6 +451,10 @@ local function thingPage(where)
 	for i, it in ipairs(UI.items) do
 		if it.heading then
 			local r = ORDER[it.heading]
+			-- what it gives by each way, and a group's kills (the window design, 2.4)
+			for _, give in ipairs({ "^Skinned", "^Herbs gathered", "^Mined", "^Pickpocketed", "^In a group$", "^While a quest" }) do
+				if not r and it.heading:find(give) then r = 5 end
+			end
 			if not r then problem("%s: a section %q no page names", where, it.heading)
 			elseif r < was then problem("%s: %s after a later section", where, it.heading) end
 			was = r or was
@@ -1312,6 +1316,20 @@ def planted(lua, M):
 
 
 
+# Loot's tallies as the Compendium reads them (WowCompanion_Loot's LootData, WC.LootData.Mob and
+# .GroupMob): every creature its corpses, drops and skinning; an even one a group's kills too, apart
+BOOK_LOOT = r"""
+local function model(id, times)
+	return { id = id, worth = 140 + id, sections = {
+		{ label = "Corpses", times = times, coin = 18, worth = 78 + id, drops = {
+			{ id = 101, n = math.floor(times * 0.44), each = 12 }, { id = 102, n = 1, each = 0 } } },
+		{ label = "Skinning", times = times - 1, coin = 0, worth = 62, drops = { { id = 103, n = times - 2, each = 3 } } } } }
+end
+WC.LootData = { Mob = function(id) return model(id, 87) end,
+	GroupMob = function(id) if id % 2 == 0 then return model(id, 12) end end }
+"""
+
+
 # The Loot tab on a stand-in of its data (WowCompanion_Loot's LootData), every view walked: a
 # press on a row never changes which rows its list holds under the same head (the player,
 # 2026-12-04: no group is a row that opens in place); Zones and Materials are levels (cross in,
@@ -1462,6 +1480,7 @@ end""")
     g.HarvestCharacterDB = lua.table_from({"id": "c1"})
     # WoW Companion: Pins, present with nothing in it: the aim's button is offered (its words drawn)
     g.WCPins = lua.table()
+    lua.execute(BOOK_LOOT)
     for name in FILES:
         text = open(os.path.join(ADDON, name), encoding="utf-8").read()
         if name == "Grid.lua":
@@ -1506,7 +1525,15 @@ end""")
         end
         return out, #SHOWN
     end""")()
-    return list(uniq.values()), problems, set(book_views.keys()), int(count)
+    uniq = list(uniq.values())
+    if plant:
+        # a creature's page carries its loot (the window design, 2.4): the count in the heading, the
+        # skinning apart, a group's kills apart, the interval and a kill's worth in the preview, the
+        # rare drop's line in To fill in
+        for want in ("of 87 looted", "SKINNED", "IN A GROUP", "between", "A kill is worth", "may not have shown yet"):
+            if not any(isinstance(t, str) and want in t for t in uniq):
+                problems.append("no creature page said %r" % want)
+    return uniq, problems, set(book_views.keys()), int(count)
 
 
 # The maps' palette (MapArt.LOOK) held to floors: the player could not read what the maps

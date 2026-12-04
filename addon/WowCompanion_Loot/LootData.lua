@@ -195,6 +195,17 @@ function D.Mob(id)
 		return by
 	end)[id]
 end
+-- the same creature's kills and corpses in a group (Loot.lua's party), apart: what a group's
+-- corpse holds for us is not what a lone kill's holds; nil with none
+function D.GroupMob(id)
+	return cached("groupMob", function()
+		local by = {}
+		for mid, m in pairs(WowCompanionLootDB and WowCompanionLootDB.party or {}) do
+			if m.n + m.e > 0 then by[mid] = model(mid, m) end
+		end
+		return by
+	end)[id]
+end
 
 -- itemID -> { { mob = e, n, of }, ... } most often first
 function D.Sources()
