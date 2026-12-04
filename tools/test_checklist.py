@@ -40,6 +40,10 @@ For random records of what Harvest saw:
      creature standing still is one spot where it stood from its
      edges, one that moved is called moved and drawn where it roams, each patch holding where it
      stood at that record; a life one GUID names in two UI sessions is one life
+  15. a standing creature's plate missing where the player walked cuts T.ABSENT round each such
+     point from its place, only where an absence is read (between two runs of its plate, or all
+     the stretch for one the player can never attack; trusted settings, no burst, no window's
+     spot, no roamer), never where it stood, and a cut that would leave nothing is overruled
   9. T.Add (Places.lua) says a change exactly when the facts changed, and the facts from the
      records as Harvest hands them over equal those from the same records written and read back;
      Sources.lua with no Polestar answers nothing (no ground, no reach)
@@ -338,6 +342,7 @@ def main():
         got = None if got[0] is None else tuple(got)
         check(got == want, "13: %s seen with near %s and plates' reach %s bounds %s, want %s" % (via, near, reach, got, want))
     regions(lua, G, Rules, rnd, check)
+    absences(lua, G, Rules, rnd, check)
     inside(check)
     states = set()
     for run in range(max(10, runs // 10)):
@@ -876,6 +881,104 @@ def regions(lua, G, T, rnd, check):
             T.Add(f, lua.table_from({"kind": "kill", "k": 1, "npc": 9, "group": 0, "map": 7, "x": 500, "y": 500}), 30, "b", 45)
             out.append(len(f.livesOf[9]))
         check(out == [1, 2], "13 GUID %d: lives of one GUID in two UI sessions: %s (named, unnamed), not 1 and 2" % (run, out))
+
+
+def absences(lua, G, T, rnd, check):
+    """15: a standing creature's plate missing where the player walked (between two runs of its
+    plate whose first ended at a distance, or all the stretch for one the player can never attack)
+    cuts the ground within T.ABSENT of each such point from its place: never where it stood, never
+    in a burst, never a roamer, never a window's spot, and a cut that would leave nothing is
+    overruled (presence wins)."""
+    m = G.Map(1000, 1000)
+    plates = {"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
+              "nameplateShowAll": "1", "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"}
+
+    def things(p):
+        return list(p.spots.values()) + list(p.areas.values())
+
+    def squares(p):
+        return sum(T.Shape(x).n for x in things(p) if T.Shape(x))
+
+    def holds(p, x, y):
+        return any(T.Shape(a) and G.InShape(T.Shape(a), x, y) for a in things(p))
+
+    def world(seed, tx, ty, kind, trusted=True, burst=False, window=False, peace=None, roam=False, pinned=False):
+        r = random.Random(seed)
+        f = T.Facts()
+        ms = [0]
+
+        def add(rec):
+            T.Add(f, lua.table_from(rec), 1, "s", 45)
+
+        def edge(e, x, y, near=0, life=1, npc=9, at_ms=None):
+            ms[0] = at_ms if at_ms is not None else ms[0] + 1000
+            add({"kind": "edge", "edge": e, "npc": npc, "life": life, "near": near, "dead": False, "loading": False,
+                 "map": 7, "x": x, "y": y, "ms": ms[0]})
+
+        def at(x, y):
+            add({"kind": "at", "map": 7, "x": x, "y": y})
+
+        def ring(lo, hi):
+            a, d = r.uniform(0, 2 * math.pi), r.uniform(lo, hi)
+            return tx + d * math.cos(a), ty + d * math.sin(a)
+        head = {"kind": "session", "schema": 17, "time": 1, "start": "login"}
+        head.update(plates if trusted else dict(plates, nameplateShowOffscreen="0"))
+        add(head)
+        if peace is not None:
+            add({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty + 5, "attack": not peace})
+        # first seen from the east: a plate within reach, past every interaction distance (or, pinned,
+        # within them all from right by it)
+        x, y = (tx + 5, ty) if pinned else (tx + r.uniform(32, 40), ty + r.uniform(-5, 5))
+        at(x, y)
+        edge("in", x, y, near=15 if pinned else 0)
+        if window:
+            add({"kind": "dialog", "what": "gossip", "src": "npc", "id": 9, "life": 1, "map": 7, "x": tx + 2, "y": ty})
+        if roam:
+            edge("near", tx + 200, ty, near=15)  # seen again 200 yd off: it moved
+        ox, oy = tx + 38, ty  # its plate going at a distance
+        at(ox, oy)
+        edge("out", ox, oy)
+        # walked round it past the plates' reach: no plate (pinned: one point right by it, a wrong absence)
+        for _ in range(12):
+            at(*ring(42, 70))
+        if pinned:
+            at(tx + 1, ty + 1)
+        if kind == "gap":
+            x2, y2 = tx - r.uniform(32, 40), ty + r.uniform(-5, 5)
+            at(x2, y2)
+            if burst:
+                for k in range(4):
+                    edge("in", tx + 300, ty + 10 * k, life=50 + k, npc=50 + k)
+                    ms[0] -= 1000 - 20
+            edge("in", x2, y2)
+            if burst:
+                ms[0] -= 1000 - 20
+            ox2, oy2 = tx - 38, ty
+            at(ox2, oy2)
+            edge("out", ox2, oy2)
+        return T.Places(f, 7, m, 9), f
+
+    for run in range(30):
+        tx, ty = rnd.uniform(400, 600), rnd.uniform(400, 600)
+        seed = rnd.randrange(1 << 30)
+        for name, args, want in (("a gap", dict(kind="gap"), "cut"), ("after its last, never attackable", dict(kind="after", peace=True), "cut"),
+                                 ("a burst", dict(kind="gap", burst=True), "same"),
+                                 ("after its last, attackable", dict(kind="after", peace=False), "same"),
+                                 ("a window", dict(kind="gap", window=True), "same")):
+            p, f = world(seed, tx, ty, **args)
+            q, _ = world(seed, tx, ty, trusted=False, **args)
+            check(holds(p, tx, ty), "15 run %d (%s): the ground it stood on was cut" % (run, name))
+            if want == "cut":
+                check(squares(p) < squares(q), "15 run %d (%s): nothing cut (%d of %d squares)" % (run, name, squares(p), squares(q)))
+            else:
+                check(squares(p) == squares(q), "15 run %d (%s): cut where an absence is not read (%d of %d squares)"
+                      % (run, name, squares(p), squares(q)))
+        p, f = world(seed, tx, ty, kind="gap", roam=True)
+        check(p.moved and f.stats.cut == 0, "15 run %d: a roamer was cut" % run)
+        # a wrong absence right by where its plate's interaction distances pinned it: presence wins
+        p, f = world(seed, tx, ty, kind="gap", pinned=True)
+        check(holds(p, tx, ty) and f.stats.overruled >= 1,
+              "15 run %d: an absence on top of where it was proven to stand was not overruled (%d)" % (run, f.stats.overruled))
 
 
 def facts(lua, M, Rec, T, rnd, run, check):

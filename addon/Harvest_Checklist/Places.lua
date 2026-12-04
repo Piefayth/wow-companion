@@ -3,7 +3,9 @@
 -- player stood (T.Add: a nameplate within the plates' reach, the interaction distances and the
 -- spell ranges as read, a window within its reach), and its place is where every bound of one
 -- life holds (Grid.lua's G.Region; a life is one GUID, Harvest's Edges.lua): a spot, an area, or
--- where it roams when its bounds share no point (it moved, proven). A database never puts a thing
+-- where it roams when its bounds share no point (it moved, proven). Where the player walked and a
+-- standing life's plate did not show cuts ground from its place (T.ABSENT, placeOf), the weaker
+-- evidence: presence overrules it. A database never puts a thing
 -- anywhere: its spawns are claims about a world that changes by season, quest state and phase (the
 -- player, 2026-12-03). The Compendium (BookTab.lua) asks it of each creature it shows.
 local T = {}
@@ -33,6 +35,19 @@ T.WINDOW = T.NEAR[2][2]
 -- 14, was rounded by up to half of one each way: a window recorded so is still a window's place).
 -- A wider one is an area: where it may stand, not where it stands
 T.SPOT = T.WINDOW
+-- A creature's plate missing where the player stood says it stood beyond this many yards from
+-- there: the nearest a plate was seen to come in, 25.6 yd (346 plates coming as reach, measured
+-- against windows' spots on the real journal, `harvest.py edges`, 2026-12-04; mean 39.6, sd 6.8,
+-- cities the looser). An absence is the weaker evidence (culling, height, a soft target can hide a
+-- plate in reach): it is only read where it is trusted (T.Add's "at"), and never against presence
+-- (placeOf: a cut that leaves no point a positive record allows is overruled, counted)
+T.ABSENT = 25.6
+-- plate edges this close together are the client's culling, not distance (the measured bursts: 5 or
+-- more within 150 ms, player/research/plate-triangulation-results.md)
+local BURST, BURST_MS = 5, 150
+-- the side of the squares the path's points are found by, thousandths of the map (a map's yards are
+-- known only when a place on it is solved)
+local PATH_BUCKET = 20
 
 -- What Harvest's records say of where creatures stood: bounds on a creature's distance from the
 -- player's places (thousandths of the map), { x, y, lo, hi }: it stood between lo and hi yards
@@ -46,10 +61,25 @@ function T.Facts()
 		guids = {},    -- scope:number -> the GUID Harvest's life line gave that life
 		livesOf = {},  -- npc -> { life, ... }: the same lives, by creature
 		sights = {},   -- npc -> map -> { bound, ... }: a sighting no life names, each a creature of its own
-		               -- (a unit line, a vendor's or trainer's list, a window before schema 13; a vignette
+		               -- (a unit line, a plate's only before schema 13, a vendor's or trainer's list, a window before schema 13; a vignette
 		               -- the creature's own place, lo and hi 0)
 		rungs = {},    -- scope -> { [spell] = { min, max } }: the spell ranges its edges read (Harvest's rungs)
+		scopes = {},   -- scope -> { schema, trust, stretch, k (its path points so far), open = { [life] =
+		               -- run }, ring (its latest plate edges, for bursts), last (its last path point), pending }
+		paths = {},    -- map -> { [bucket] = { point, ... } }: where the player walked, { x, y, sk (scope and
+		               -- stretch), k, trust }; a stretch is one layer and instance between moves
+		peace = {},    -- npc -> true: seen only as the player could not attack it, never killed
+		stats = { cut = 0, overruled = 0, lives = 0 }, -- absences applied, overruled by presence, lives cut
 	}
+end
+-- a UI session's state as its records are folded in order (its header first)
+local function scopeOf(f, scope)
+	local sc = f.scopes[scope]
+	if not sc then
+		sc = { stretch = 1, k = 0, open = {}, ring = {} }
+		f.scopes[scope] = sc
+	end
+	return sc
 end
 
 -- a bound of lo to hi yards from the record's place: in the list l unless one the same is
@@ -92,6 +122,81 @@ local function life(f, scope, n, npc, rec, t)
 	end
 	return l, wider
 end
+-- The plate runs of a life (Harvest's in and out edges) on one scope's stretch, where the absences
+-- of its plate are read (placeOf): { from = the path points before its in, to = before its out (nil
+-- while it shows), plain (its out a distance's: past every interaction distance, alive, no loading
+-- screen, not in a burst), burst (its in in a burst: the gap before it culling's) }
+local function runsOf(l, sk)
+	l.runs = l.runs or {}
+	local r = l.runs[sk]
+	if not r then
+		r = {}
+		l.runs[sk] = r
+	end
+	return r
+end
+-- a plate edge in or out (ms the client's clock) of life l: its run opened or closed, and the
+-- scope's latest edges checked for a burst
+local function plate(sc, l, rec)
+	local sk, run = sc.sk, nil
+	if rec.edge == "in" then
+		local list = runsOf(l, sk)
+		run = { from = sc.k }
+		list[#list + 1] = run
+		sc.open[l] = run
+		l.sk = l.sk or {}
+		l.sk[sk] = true
+	elseif rec.edge == "out" then
+		run = sc.open[l]
+		if not run then return false end
+		sc.open[l] = nil
+		run.to = sc.k
+		run.plain = rec.near == 0 and not rec.dead and not rec.loading
+	else
+		return false
+	end
+	if not rec.ms then return true end
+	local ring = sc.ring
+	ring[#ring + 1] = { ms = rec.ms, l = l, edge = rec.edge, run = run }
+	while #ring > 0 and ring[1].ms < rec.ms - BURST_MS do table.remove(ring, 1) end
+	if #ring >= BURST then
+		-- culling: no out among them a distance's, no gap ending in one of them an absence's, and
+		-- the path points round it untrusted
+		for _, e in ipairs(ring) do
+			if e.edge == "out" then
+				e.run.plain = false
+			else
+				e.run.burst = true
+				local list = runsOf(e.l, sk)
+				for i = 2, #list do
+					if list[i] == e.run then list[i - 1].plain = false end
+				end
+			end
+		end
+		if sc.last then sc.last.trust = false end
+		sc.pending = true
+	end
+	return true
+end
+-- the header's nameplate settings under which an absence was measured: every unit's plate, off
+-- the screen too, reaching at least G.RADIUS
+local function trusted(rec)
+	return rec.nameplateShowFriendlyNpcs == "1" and rec.nameplateShowEnemies == "1" and rec.nameplateShowEnemyMinus == "1"
+		and rec.nameplateShowAll == "1" and rec.nameplateShowOffscreen == "1"
+		and (tonumber(rec.nameplateMaxDistance) or 0) >= HarvestChecklist.Grid.RADIUS
+end
+-- a stretch ends (a layer move, an instance left or entered): the creatures in view then are gone
+-- from it, their runs closed with no distance read
+local function stretch(sc, scope)
+	for _, run in pairs(sc.open) do
+		run.to, run.plain = sc.k, false
+	end
+	sc.open = {}
+	sc.stretch = sc.stretch + 1
+	sc.sk = scope .. "#" .. sc.stretch
+	sc.last = nil
+end
+
 -- an edge's bounds go on the life being folded (T.Add's edge), without a closure an edge
 local edgeLife, edgeRec, edgeChanged
 local function addEdge(lo, hi)
@@ -118,20 +223,46 @@ end
 function T.Add(f, rec, time, scope, reach)
 	local kind = rec.kind
 	if kind == "unit" then
+		-- whether the player could attack it (T.Places' absences round a life's runs ask it)
+		local was = rec.npc and f.peace[rec.npc]
+		if rec.npc and rec.attack ~= nil then
+			if rec.attack then f.peace[rec.npc] = false elseif f.peace[rec.npc] == nil then f.peace[rec.npc] = true end
+		end
+		local peace = rec.npc and f.peace[rec.npc] ~= was
+		-- a plate's sighting from schema 13 on is its life's "in" edge too (Harvest's Units.lua and
+		-- Edges.lua read the same NAME_PLATE_UNIT_ADDED): the edge places it, with its life
+		local sc = scope and f.scopes[scope]
+		if rec.via == "plate" and sc and (sc.schema or 0) >= 13 then return peace or false end
 		-- one sighting, no life: within the plates' reach (and T.PLATE) for a nameplate, and the
 		-- interaction distances' bounds when read (T.NEAR); nothing without a bound on how far
 		local lo, hi = 0, rec.via == "plate" and reach and reach > 0 and reach + T.PLATE or math.huge
 		if rec.near then nearBounds(rec.near, function(x, z) lo, hi = math.max(lo, x), math.min(hi, z) end) end
-		return hi < math.huge and sight(f, rec.npc, rec, lo, hi) or false
+		return hi < math.huge and sight(f, rec.npc, rec, lo, hi) or peace or false
 	elseif kind == "edge" then
 		-- one life's bounds at an edge (Harvest's Edges.lua), none during a loading screen: within
 		-- the plates' reach while it has a plate (every edge but its going), the interaction
 		-- distances' and the spell ranges' bounds as read (T.NEAR, T.RANGE: a range with a minimum
 		-- bounds only from within, being beyond it two places at once)
-		if rec.loading then return false end
+		local sc = scope and scopeOf(f, scope)
+		if rec.loading then
+			-- no bound, but a run it ends is ended with no distance read
+			local id = scope and rec.life and ("%s:%s"):format(scope, rec.life)
+			local l = id and rec.map and f.lives[("%s:%s"):format(f.guids[id] or id, rec.map)]
+			if l and sc.open[l] then
+				sc.open[l].to, sc.open[l].plain = sc.k, false
+				sc.open[l] = nil
+				return true
+			end
+			return false
+		end
 		local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
 		if not l then return false end
-		edgeLife, edgeRec, edgeChanged = l, rec, wider
+		local ran = false
+		if sc then
+			sc.sk = sc.sk or scope .. "#" .. sc.stretch
+			ran = plate(sc, l, rec)
+		end
+		edgeLife, edgeRec, edgeChanged = l, rec, wider or ran
 		if rec.edge ~= "out" and reach and reach > 0 then addEdge(0, reach + T.PLATE) end
 		if rec.near then nearBounds(rec.near, addEdge) end
 		local rungs = f.rungs[scope]
@@ -166,8 +297,52 @@ function T.Add(f, rec, time, scope, reach)
 		-- within a window's reach (T.WINDOW): of its life when the line names one, else a sighting
 		if rec.src ~= "npc" then return false end
 		local l, wider = life(f, scope, rec.life, rec.id, rec, time)
-		if l then return bound(l.bounds, l.has, rec, 0, T.WINDOW) or wider end
+		if l then
+			l.window = true -- a window's spot is proof: never cut (placeOf)
+			return bound(l.bounds, l.has, rec, 0, T.WINDOW) or wider
+		end
 		return sight(f, rec.id, rec, 0, T.WINDOW)
+	elseif kind == "session" then
+		-- its header: the schema and nameplate settings the records after it were written under
+		if not scope then return false end
+		local had = f.scopes[scope]
+		local sc = scopeOf(f, scope)
+		local schema, trust = tonumber(rec.schema) or 0, trusted(rec)
+		local changed = not had or sc.schema ~= schema or sc.trust ~= trust or not sc.sk
+		sc.schema, sc.trust = schema, trust
+		sc.sk = sc.sk or scope .. "#" .. sc.stretch
+		if rec.instance ~= nil and rec.instance ~= "none" then
+			stretch(sc, scope)
+			changed = true
+		end
+		return changed
+	elseif kind == "layer" or kind == "instance" then
+		if not scope then return false end
+		stretch(scopeOf(f, scope), scope)
+		return true
+	elseif kind == "kill" then
+		if not rec.npc or f.peace[rec.npc] == false then return false end
+		f.peace[rec.npc] = false
+		return true
+	elseif kind == "at" then
+		-- where the player walked, kept for the absences of the plates not shown there (placeOf):
+		-- trusted only on foot, under the header's settings an absence was measured under, and away
+		-- from a burst. (A plate shown is no bound along the path: a target's plate reaches past
+		-- T.PLATE by an unmeasured amount, and walking out with Runthak targeted made him "moved".)
+		if not (scope and rec.map and rec.x and rec.y) then return false end
+		local sc = scopeOf(f, scope)
+		sc.sk = sc.sk or scope .. "#" .. sc.stretch
+		sc.k = sc.k + 1
+		local pt = { x = rec.x, y = rec.y, sk = sc.sk, k = sc.k, trust = sc.trust and not rec.as and not sc.pending or false }
+		sc.pending = false
+		sc.last = pt
+		local by = f.paths[rec.map] or {}
+		f.paths[rec.map] = by
+		local key = math.floor(rec.x / PATH_BUCKET) .. " " .. math.floor(rec.y / PATH_BUCKET)
+		local list = by[key] or {}
+		by[key] = list
+		list[#list + 1] = pt
+		return true
 	elseif kind == "vendor" or kind == "trainer" then
 		return sight(f, rec.npc, rec, 0, T.WINDOW)
 	elseif kind == "vignette" then
@@ -211,7 +386,68 @@ end
 -- round the one place the player stood: the ring between the farthest least and the nearest most,
 -- none when they share no point). A bound in yards: a place in whole thousandths (as Harvest wrote
 -- every one before schema 14) was rounded up to half of one each way, which widens it by that much.
-local function placeOf(bounds, m, pace)
+-- whether path point pt, in a stretch where life l was seen, read its plate missing where a plate
+-- would have shown: between two of its runs whose first ended at a distance and whose second began
+-- outside a burst (it was there before and after, so then too), or before its first or after its
+-- last when the player could never attack it (peace: no one of the player's side ends its life, so
+-- it stood there all the stretch); never while its plate showed
+local function absent(l, pt, peace)
+	local prev, nxt
+	for _, r in ipairs(l.runs[pt.sk]) do
+		if r.from < pt.k and (not r.to or pt.k <= r.to) then return false end
+		if r.to and r.to < pt.k then prev = r elseif r.from >= pt.k and not nxt then nxt = r end
+	end
+	if prev and nxt then return prev.plain and not nxt.burst end
+	if nxt then return peace and not nxt.burst end
+	if prev then return peace and prev.plain end
+	return false
+end
+-- The place of a life standing still (s.p) less the ground its plate's absences rule out (T.ABSENT
+-- round each trusted path point absent says it was missing at), each cut a fallible reading that
+-- presence overrules: a cut that alone would leave no square its positive records allow is
+-- overruled, and so are all of them when together they would (f.stats counts both). A life with a
+-- window's spot is never cut. Once per solve.
+local function cut(f, l, s, m, pace)
+	if s.cutDone then return end
+	s.cutDone = true
+	local p = s.p
+	if not (p and l and l.sk and l.runs) or l.window then return end
+	local by = f.paths[l.map]
+	if not by then return end
+	local G = HarvestChecklist.Grid
+	local shape = T.Shape(p, pace)
+	if not shape then return end
+	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
+	local reach = p.r + T.ABSENT
+	local cx, cy = p.x / m.w * 1000, p.y / m.h * 1000
+	local rx, ry = reach / m.w * 1000, reach / m.h * 1000
+	local peace = f.peace[l.npc] == true
+	local cuts, over = {}, 0
+	for i = math.floor((cx - rx) / PATH_BUCKET), math.floor((cx + rx) / PATH_BUCKET) do
+		for j = math.floor((cy - ry) / PATH_BUCKET), math.floor((cy + ry) / PATH_BUCKET) do
+			for _, pt in ipairs(by[i .. " " .. j] or {}) do
+				if pt.trust and l.sk[pt.sk] then
+					local x, y = pt.x / 1000 * m.w, pt.y / 1000 * m.h
+					local e = (pt.x % 1 == 0 and pt.y % 1 == 0) and rounded or 0
+					local c = { x = x, y = y, lo = T.ABSENT - e }
+					if (x - p.x) ^ 2 + (y - p.y) ^ 2 < (p.r + c.lo) ^ 2 and absent(l, pt, peace) then
+						if G.Covers(shape, c) then over = over + 1 else cuts[#cuts + 1] = c end
+					end
+				end
+			end
+		end
+	end
+	if pace then pace() end
+	local left = #cuts > 0 and G.Cut(shape, cuts)
+	if #cuts > 0 and not left then over, cuts = over + #cuts, {} end
+	f.stats.overruled = f.stats.overruled + over
+	if not left then return end
+	f.stats.cut, f.stats.lives = f.stats.cut + #cuts, f.stats.lives + 1
+	local x, y, r = G.Encircle(left)
+	s.p = { x = x, y = y, r = math.min(r, p.r), cons = p.cons, e = p.e, shape = left }
+end
+
+local function placeOf(bounds, m, pace, f, l)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local s = solved(bounds, m, function(b)
 		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
@@ -235,6 +471,7 @@ local function placeOf(bounds, m, pace)
 			end
 		end
 	end
+	if f and l then cut(f, l, s, m, pace) end
 	return s
 end
 
@@ -301,8 +538,8 @@ end
 function T.Places(f, map, m, id, pace)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local places, patches = {}, {}
-	local function placed(bounds)
-		local s = placeOf(bounds, m, pace)
+	local function placed(bounds, l)
+		local s = placeOf(bounds, m, pace, f, l)
 		if not s.tight or s.tight.hi == math.huge then return end -- no bound on how far: no place
 		if not s.p then
 			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
@@ -315,7 +552,7 @@ function T.Places(f, map, m, id, pace)
 	for _, l in ipairs(f.livesOf[id] or {}) do
 		if l.map == map then
 			mine[#mine + 1] = l
-			moved = placed(l.bounds) or moved
+			moved = placed(l.bounds, l) or moved
 			if pace then pace() end
 		end
 	end
@@ -423,8 +660,8 @@ end
 function T.Heat(f, map, m, id, pace)
 	local G = HarvestChecklist.Grid
 	local shapes = {}
-	local function take(bounds)
-		local s = placeOf(bounds, m, pace)
+	local function take(bounds, l)
+		local s = placeOf(bounds, m, pace, f, l)
 		local function add(p) shapes[#shapes + 1] = T.Shape(p, pace) end
 		if s.p then
 			add(s.p)
@@ -434,7 +671,7 @@ function T.Heat(f, map, m, id, pace)
 		if pace then pace() end
 	end
 	for _, l in ipairs(f.livesOf[id] or {}) do
-		if l.map == map then take(l.bounds) end
+		if l.map == map then take(l.bounds, l) end
 	end
 	local maps = f.sights[id]
 	for _, b in ipairs(maps and maps[map] or {}) do

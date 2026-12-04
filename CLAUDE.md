@@ -458,6 +458,11 @@ extras a player may use, never required (the player, 2026-11-11).
     (pure: where a creature stands from Harvest's records alone, each bounding its distance from where the player stood,
     `T.Add`: a nameplate within the plates' reach, the interaction distances and spell ranges as read (`T.NEAR`, `T.RANGE`,
     measured, player/research/plate-triangulation-results.md), a window within its reach (`T.WINDOW`); a life is one GUID;
+    a standing life's plate missing where the player walked cuts `T.ABSENT` (25.6 yd, the nearest a plate was seen to
+    come in) round each such path point from its place, read only between two runs of its plate the first of which ended
+    at a distance, or all the stretch for a creature the player can never attack, under trusted plate settings, never
+    in a burst, never a window's spot or a roamer; a cut that would leave nothing is overruled, presence winning (counted
+    in `f.stats`; the player, 2026-12-04); a plate's sighting from schema 13 is its life's "in" edge, never a place of its own;
     `T.Places`: a spot (no wider than `T.SPOT`; the spots of one ID that overlap one), an area, or where it roams when one
     life's bounds share no point, with how many were seen at once; never a database's spawn: its spawns are claims about
     a world that changes by season, quest state and phase, the player, 2026-12-03), `Creatures.lua` (the facts folded,

@@ -465,6 +465,30 @@ if PREREAD then
 	say("  creatures a window of which was recorded, by map: %d; a spot: %d; moved while watched: %d", n, spot, moved)
 	if spot + moved < n then wrong("%s: %d creatures a window placed are no spot", TAG, n - spot - moved) end
 end
+-- a standing creature's plate missing where the player walked cuts its place (Places.lua's T.ABSENT,
+-- the player, 2026-12-04: "showing up in ranges they are never seen in"); presence overrules a cut
+-- that would leave nothing. The Horde Orphan (14499) is the player's case
+if PREREAD then
+	local f, book = C.Facts(), C.BookFacts()
+	local drawn = 0
+	for npc, e in pairs(book.npcs) do
+		for m in pairs(e.maps) do
+			local mm = C.Map(m)
+			if mm then
+				local d = B.Drawn(T.Places(f, m, mm, npc))
+				if d then drawn = drawn + d.n end
+			end
+		end
+	end
+	local st = f.stats
+	say("  absences: %d cuts on %d lives, %d overruled by presence; %d squares drawn in all", st.cut, st.lives, st.overruled, drawn)
+	local mm = C.Map(1454)
+	if mm and book.npcs[14499] then
+		local p = T.Places(f, 1454, mm, 14499)
+		local d = B.Drawn(p)
+		say("  the Horde Orphan in Orgrimmar: %d spots, %d areas, %d squares drawn%s", #p.spots, #p.areas, d and d.n or 0, p.moved and ", moved" or "")
+	end
+end
 -- the heat map lies in the ground drawn (the player, 2026-12-04: "sometimes the heat map is outside
 -- of the shape"): every creature's heat held to its drawn ground (B.Drawn, G.Clip) has no square
 -- past it; the heat as made (T.Heat, every record's place) is counted past it for the record

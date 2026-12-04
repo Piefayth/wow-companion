@@ -355,6 +355,83 @@ function G.BoxShape(x0, y0, x1, y1)
 	return { step = S, rows = rows, j0 = j0, j1 = j1, n = (c1 - c0 + 1) * (j1 - j0 + 1) }
 end
 -- whether the point x, y (yards) lies in shape s
+-- Shape s less the squares wholly inside one of cuts ({ { x, y, lo }, ... }: the ground within lo
+-- yards of x, y; a square is wholly inside when its farthest corner is), a new shape; nil when no
+-- square is left. A square partly outside every cut stays, so no point a cut leaves is lost.
+function G.Cut(s, cuts)
+	local S = s.step
+	local rows, lo, hi, count = {}, nil, nil, 0
+	for j = s.j0, s.j1 do
+		local row = s.rows[j]
+		if row then
+			local y0, y1 = j * S, (j + 1) * S
+			local mine = {}
+			for _, c in ipairs(cuts) do
+				if c.y - c.lo < y1 and c.y + c.lo > y0 then mine[#mine + 1] = c end
+			end
+			local out = {}
+			for k = 1, #row, 2 do
+				for i = row[k], row[k + 1] do
+					local x0, x1 = i * S, (i + 1) * S
+					local gone = false
+					for _, c in ipairs(mine) do
+						local dx = math.max(math.abs(x0 - c.x), math.abs(x1 - c.x))
+						local dy = math.max(math.abs(y0 - c.y), math.abs(y1 - c.y))
+						if dx * dx + dy * dy < c.lo * c.lo then
+							gone = true
+							break
+						end
+					end
+					if not gone then
+						local n = #out
+						if n > 0 and out[n] == i - 1 then out[n] = i else out[n + 1], out[n + 2] = i, i end
+						count = count + 1
+					end
+				end
+			end
+			if #out > 0 then
+				rows[j] = out
+				if not lo then lo = j end
+				hi = j
+			end
+		end
+	end
+	if count == 0 then return nil end
+	return { step = S, rows = rows, j0 = lo, j1 = hi, n = count }
+end
+-- whether cut c ({ x, y, lo }) holds every square of shape s wholly: it would leave nothing
+function G.Covers(s, c)
+	local S = s.step
+	for j = s.j0, s.j1 do
+		local row = s.rows[j]
+		if row then
+			local y0, y1 = j * S, (j + 1) * S
+			local dy = math.max(math.abs(y0 - c.y), math.abs(y1 - c.y))
+			for k = 1, #row, 2 do
+				for i = row[k], row[k + 1] do
+					local dx = math.max(math.abs(i * S - c.x), math.abs((i + 1) * S - c.x))
+					if dx * dx + dy * dy >= c.lo * c.lo then return false end
+				end
+			end
+		end
+	end
+	return true
+end
+-- the smallest circle round shape s's squares, x, y, r (yards)
+function G.Encircle(s)
+	local S, p = s.step, {}
+	for j = s.j0, s.j1 do
+		local row = s.rows[j]
+		if row then
+			for k = 1, #row, 2 do
+				local x0, x1 = row[k] * S, (row[k + 1] + 1) * S
+				p[#p + 1], p[#p + 2], p[#p + 3], p[#p + 4] = x0, j * S, x1, j * S
+				p[#p + 1], p[#p + 2], p[#p + 3], p[#p + 4] = x0, (j + 1) * S, x1, (j + 1) * S
+			end
+		end
+	end
+	return enclose(p)
+end
 function G.InShape(s, x, y)
 	local S = s.step
 	local row = s.rows[math.floor(y / S)]
