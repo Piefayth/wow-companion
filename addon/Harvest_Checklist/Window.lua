@@ -16,15 +16,16 @@
 -- cursor on the nearest unwalked. The map across the page's width; under it a band, always the
 -- cursor's cell (the cursor is the one cell looked at: the player, 2026-12-03, "the list just
 -- changes as i navigate"): its place and fact, its questions (a row each, an icon and a name, the
--- row with the cursor or the aim showing one short line under it; the answered folded into
--- one row that opens them; a thing the database lacks marked new; why each is asked in its
+-- row with the cursor or the aim showing one short line under it; the answered after them, dimmed,
+-- under a label "Answered" that is no stop (the player, 2026-12-04: no group is a row that opens in
+-- place); a thing the database lacks marked new; why each is asked in its
 -- tooltip), and at the right the map's name,
 -- how much of it is walked and the aim's button.
 -- A zone's map zooms smoothly from whole to a cell CELL_PX of the screen's pixels wide, the
 -- view kept on the map. Controller: the page is one stop for Blizzard's cursor and walks its own
 -- (below, sel): the d-pad moves it a cell, the view and the band following it, cross goes down
 -- into the cell's list (its first row), the d-pad then walks the rows (circle back to the map, the
--- cursor where it was), where cross aims at one or opens the answered; the foot names what cross and
+-- cursor where it was), where cross aims at one; the foot names what cross and
 -- circle do where it is (pad.prompts); R3 (or
 -- the menu) is the zoom mode, the sticks panning and zooming (below), its keys in the
 -- window's foot; on a map with no grid (a continent) the cursor lights a zone, as the world
@@ -685,11 +686,11 @@ local function aimedAt(q)
 	return aimed and aimed.question and atCell and aimed.map == atCell.map and aimed.cell == atCell.cell and aimed.question.key == q.key
 end
 
--- The cursor's cell's list: its open questions, then one row for the answered, which opens them
--- (opened, closed again as the cursor leaves the cell)
-local entries = {} -- { question } or { answered = n }, as the rows show them
-local opened       -- the answered are shown
+-- The cursor's cell's list: its open questions, then the answered under their label
+local entries = {} -- { question, first? (the first answered: the label over it) }, as the rows show them
 local onRow        -- the entry whose row has the pointer (the mouse's)
+local answeredLabel -- the label over the first answered row
+local LABEL = 22    -- its room above that row
 -- The controller: the page has one cursor of its own, and one state for it: sel, 0 on the map
 -- (its cell, cursor above), else on row sel of the list. Every key the page holds and every word
 -- of the foot follow from that state (and the zoom mode) alone, never from where Blizzard's cursor
@@ -716,14 +717,9 @@ local function inView(r)
 	elseif bottom > at + list:GetHeight() then list:SetVerticalScroll(bottom - list:GetHeight()) end
 	return r
 end
--- a row pressed (a click, or cross on the page's cursor): the answered opened or closed, else
--- its question aimed at
+-- a row pressed (a click, or cross on the page's cursor): its question aimed at
 local function activate(en)
 	if not en then return end
-	if en.answered then
-		opened = not opened
-		return drawQuestions()
-	end
 	if en.question and atCell then aimQuestion(atCell, en.question) end
 	drawList()
 end
@@ -780,23 +776,25 @@ drawList = function()
 		end
 	end
 	local y = 0
+	answeredLabel:Hide()
 	for i, en in ipairs(entries) do
 		local r = rowAt(i)
-		r.entry, r.question, r.toggle = en, en.question or false, en.answered ~= nil
+		r.entry, r.question = en, en.question
 		local q = en.question
-		if q then
-			icon(r.icon, atlasOf(q))
-			r.icon:SetAlpha(q.open and 1 or 0.45)
-			local colour = aimedAt(q) and S.BRONZE_LIT or q.open and S.NAME_HL or S.DIM
-			r.text:SetTextColor(unpack(colour))
-			r.text:SetText(new(q) and about(q) .. "  " .. S.GREY .. "new|r" or about(q))
-		else
-			icon(r.icon, opened and "QuestCollapse-Hide-Up" or "QuestCollapse-Show-Up")
-			r.icon:SetAlpha(1)
-			r.text:SetTextColor(unpack(S.DIM))
-			r.text:SetText(("%d answered"):format(en.answered))
+		icon(r.icon, atlasOf(q))
+		r.icon:SetAlpha(q.open and 1 or 0.45)
+		local colour = aimedAt(q) and S.BRONZE_LIT or q.open and S.NAME_HL or S.DIM
+		r.text:SetTextColor(unpack(colour))
+		r.text:SetText(new(q) and about(q) .. "  " .. S.GREY .. "new|r" or about(q))
+		if en.first then
+			-- the answered's label, no stop: its room above their first row
+			answeredLabel:SetText(("Answered  %s%d|r"):format(S.GREY, en.first))
+			answeredLabel:ClearAllPoints()
+			answeredLabel:SetPoint("TOPLEFT", list.content, "TOPLEFT", 4, -(y + 4))
+			answeredLabel:Show()
+			y = y + LABEL
 		end
-		local tall = q and en == lit
+		local tall = en == lit
 		r.sub:SetText(tall and short(q) or "")
 		r.sub:SetShown(tall)
 		r:SetHeight(tall and ROW + SUB or ROW)
@@ -810,7 +808,7 @@ drawList = function()
 	end
 	for i = #entries + 1, #rows do
 		rows[i]:Hide()
-		rows[i].entry, rows[i].question, rows[i].toggle = false, false, false
+		rows[i].entry, rows[i].question = false, false
 	end
 	list.content:SetHeight(math.max(1, y))
 	list:SetVerticalScroll(math.min(list:GetVerticalScroll(), math.max(0, y - list:GetHeight())))
@@ -840,18 +838,13 @@ drawQuestions = function()
 			entries[#entries + 1] = { question = q }
 		end
 	end
-	if #done > 0 then
-		entries[#entries + 1] = { answered = #done }
-		if opened then
-			for _, q in ipairs(done) do entries[#entries + 1] = { question = q } end
-		end
-	end
+	for i, q in ipairs(done) do entries[#entries + 1] = { question = q, first = i == 1 and #done or nil } end
 	if onRow then
 		-- the entry under the cursor, kept by its question across the redraw
-		local key = onRow.question and onRow.question.key
+		local key = onRow.question.key
 		onRow = nil
 		for _, en in ipairs(entries) do
-			if (en.question and en.question.key == key) or (en.answered and not key) then onRow = en end
+			if en.question.key == key then onRow = en end
 		end
 	end
 	drawList()
@@ -997,7 +990,6 @@ local function moveTo(x, y)
 	end
 	drawMarks()
 	if atCell ~= was then
-		opened = false
 		setSel(0)
 		drawQuestions()
 	end
@@ -1397,6 +1389,8 @@ local function buildBand()
 		self:SetVerticalScroll(math.max(0, math.min(most, self:GetVerticalScroll() - delta * ROW)))
 	end)
 	for i = 1, ROWS + 1 do rowAt(i):Hide() end
+	answeredLabel = S.Font(list.content, "GameFontNormalSmall", S.HEAD)
+	answeredLabel:Hide()
 	-- a zone's line on a map of zones, where the list would be
 	detail.note = S.Font(detail, "GameFontHighlightSmall", S.DIM)
 	detail.note:SetPoint("TOPLEFT", list)
@@ -1494,8 +1488,7 @@ local function wirePage(p)
 				if grid and #entries == 0 then return { { "PADRSTICK", "Zoom" } } end
 				return { { "PAD1", grid and "List" or "Open" }, { "PADRSTICK", "Zoom" } }
 			end
-			return { { "PAD1", entries[sel].answered and (opened and "Hide answered" or "Show answered") or "Aim" },
-				{ "PAD2", "Map" }, { "PADRSTICK", "Zoom" } }
+			return { { "PAD1", "Aim" }, { "PAD2", "Map" }, { "PADRSTICK", "Zoom" } }
 		end,
 	}
 end

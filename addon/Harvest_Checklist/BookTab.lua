@@ -1998,7 +1998,7 @@ drawChosen = function(r)
 		-- holds with no map on record has no map, the why first
 		local W, H = detail:GetWidth(), detail:GetHeight()
 		local names = {}
-		if r.none then names[1] = { name = S.GREY .. "Read by an older recorder, which kept no place|r", count = "", worth = "" } end
+		if r.none then names[1] = { name = S.GREY .. "Read before places were recorded|r", count = "", worth = "" } end
 		local sorted = {}
 		for _, e in ipairs(r.list) do sorted[#sorted + 1] = { name = nameOf(e), count = says(e, B.KindOf(e) or "creature"), worth = "" } end
 		table.sort(sorted, function(a, b) return a.name < b.name end)

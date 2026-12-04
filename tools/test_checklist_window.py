@@ -11,7 +11,7 @@ frames that keeps every text set on them. Each world is a random journal of Harv
 (tools/test_checklist.py's generator: two characters, their quests turned in, logs and levels,
 givers' lists and hand-ins) on one zone, with a random quest database behind a stand-in of
 Polestar's Codex, or none. The tab is shown (its heading, counts and band), then with the
-controller and with the mouse the cursor is put on every cell, its answered row opened, every question's
+controller and with the mouse the cursor is put on every cell, every question's
 row drawn and hovered (its short line, and its tooltip: why it is asked, the lists it read), the
 menu read (out to the continent and into the child zone, each drawn), the zoom mode's prompts
 drawn, and the Record notice shown; the AddOns list's title and notes are read from the .toc. No
@@ -33,7 +33,7 @@ holds while Blizzard's is on the map (d-pad, cross, circle; none with it elsewhe
 band is always the cursor's cell (the d-pad moving the cursor moves the band, the player,
 2026-12-03); cross on a cell goes into its list, lighting its first row, the cell unchanged, and
 on a cell with no rows does nothing and is not named; down lights every row in turn and stops at
-the last, cross on the answered row opens them and they are reached too, cross on a question aims;
+the last (the answered among them, after their label, no stop), cross on a question aims;
 up from the first row stays on it; circle from the list is the map, the cursor on the same cell,
 and on the map circle is the window's own (closing it); the foot names what cross and circle do.
 A redraw with fewer rows keeps
@@ -540,34 +540,23 @@ function walk(cell, map, visit)
 	if #shown == 0 then return lit(nil, "no rows") end
 	lit(shown[1], "cross on the cell")
 	if not bandIs(cell) then problem("cell %d: cross into the list changed the cell", cell) end
-	local seen, opened = {}, false
+	local seen = {}
+	local before = #rowsShown()
 	for _ = 1, 200 do
 		local f = litRow()
 		if not f then return problem("cell %d: no row lit in the list", cell) end
 		seen[f] = true
 		visit(f)
 		if not (page.pad.circle and says("PAD2", "Map")) then problem("cell %d: circle not back to the map, or unsaid", cell) end
-		if rawget(f, "toggle") and not opened then
-			opened = true
-			local before = #rowsShown()
-			page.pad.cross()
-			if #rowsShown() <= before then problem("cell %d: cross on the answered row opened nothing", cell) end
-		elseif rawget(f, "question") then
-			page.pad.cross()
-		end
+		if not rawget(f, "question") then problem("cell %d: a row lit that is no question", cell) end
+		page.pad.cross()
+		-- a press never changes the rows (the player, 2026-12-04: no group is a row that opens in place)
+		if #rowsShown() ~= before then problem("cell %d: cross changed the rows from %d to %d", cell, before, #rowsShown()) end
 		page.pad.move(0, 1)
 		if litRow() == f then break end
 	end
 	for _, r in ipairs(rowsShown()) do
 		if not seen[r] then problem("cell %d: a row the page's cursor never reaches", cell) end
-	end
-	-- the answered closed by the pointer with the page's cursor below them: a row shown stays lit
-	if opened then
-		for _, r in ipairs(rowsShown()) do
-			if rawget(r, "toggle") then r.scripts.OnClick(r) end
-		end
-		local f, n = litRow()
-		if n ~= 1 or not f.shown then problem("cell %d: fewer rows left %d lit", cell, n) end
 	end
 	-- up to the top, held there; circle out; cross back in
 	for _ = 1, 200 do page.pad.move(0, -1) end
@@ -609,7 +598,7 @@ local function every()
 			focusIs(cell, "a row lit")
 		end
 		if MOUSE then
-			-- the answered row opened, then every row hovered (its short line and tooltip) and clicked:
+			-- every row hovered (its short line and tooltip) and clicked:
 			-- among the frames that take a click (looked for again only once frames were made; walking
 			-- every frame, textures and all, for every cell was half the test's time)
 			if #FRAMES ~= clickedAt then
@@ -617,9 +606,6 @@ local function every()
 				for _, f in ipairs(FRAMES) do
 					if f.scripts.OnClick then clickable[#clickable + 1] = f end
 				end
-			end
-			for _, f in ipairs(clickable) do
-				if rawget(f, "toggle") and f.shown then f.scripts.OnClick(f) end
 			end
 			for _, f in ipairs(clickable) do
 				if rawget(f, "question") and f.shown and f.scripts.OnEnter then
@@ -676,10 +662,8 @@ local function legal(i, press)
 	if says("PADRSTICKAXIS", "Zoom") then
 		if not (page.pad.circle and says("PAD2", "Leave")) then problem("%s: the zoom mode without circle to leave it", where) end
 	elseif f then
-		local want = not rawget(f, "toggle") and "Aim" or nil
 		if not (page.pad.circle and says("PAD2", "Map")) then problem("%s: a row lit without circle to the map", where) end
-		if want and not says("PAD1", want) then problem("%s: cross on a question not Aim", where) end
-		if not want and not (says("PAD1", "Show answered") or says("PAD1", "Hide answered")) then problem("%s: cross on the answered unsaid", where) end
+		if not says("PAD1", "Aim") then problem("%s: cross on a question not Aim", where) end
 	else
 		if page.pad.circle then problem("%s: circle held on the map (the window's close is Blizzard's)", where) end
 		for _, p in ipairs(page.pad.prompts()) do
@@ -776,7 +760,7 @@ local function rows()
 	local out = {}
 	for _, f in ipairs(FRAMES) do
 		local e = rawget(f, "entry")
-		if f.shown and type(e) == "table" and (e.e or e.zone or e.section) and inBook(f) then out[#out + 1] = f end
+		if f.shown and type(e) == "table" and (e.e or e.zone or e.none or e.pick) and inBook(f) then out[#out + 1] = f end
 	end
 	return out
 end

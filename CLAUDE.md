@@ -449,7 +449,7 @@ extras a player may use, never required (the player, 2026-11-11).
 `C.Things`' order, a count on a badge at its corner; the same at a zoom wherever the view is; drawn whole over
 the view's rim, never cut; answered things none),
     across the page with a band of details under it, always the cursor's cell, following it as it moves (its place, its open questions a row each, an icon and a
-    name, the answered folded into one row, the whys in tooltips; a creature the database lacks marked new; cross on a cell goes down into its
+    name, the answered after them dimmed under a label that is no stop, the whys in tooltips; a creature the database lacks marked new; cross on a cell goes down into its
     list, the cursor on its first row, the cell unchanged: the page is one stop for Blizzard's cursor (the map; the band ignored by it) and walks its own over the map and the rows with the d-pad, cross and circle the window holds while the page has the controller, each from the page's one cursor state (re-set whenever Blizzard's binding stack takes them back); up from the top row stays there, circle is the map; the foot says what
     cross does there and the zoom mode's keys, `pad.prompts`); the d-pad
     (the page's `pad.move`) or a click moves the cursor (the pointer only lights the cell under it), cross
