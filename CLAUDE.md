@@ -384,8 +384,10 @@ extras a player may use, never required (the player, 2026-11-11).
     gains, each experience gain with the rested pool before and after, written unpaired: nothing ties one to a kill;
     the drunkenness the game's own messages tell), `Handins` (also rewards, choices, coin, experience; once a reward window), `Recipes` (also crafts: colour, rank, what
     was made), `Path` (area IDs and map art too; with the height: `Height.lua` super-tracks the four
-    flight masters' pins nearest, one a frame, while the player tracks nothing and out of a fight, and
-    solves the height from `C_Navigation.GetDistance`; `Anchors.lua` written by `tools/make_anchors.py`
+    flight masters' pins nearest, one a frame, out of a fight, borrowing the slot as DungeonNav does (what
+    the player tracks kept and set again, its top kind last, the give-back read back: a failure counted,
+    `height.restore_fail`, and no fix tried again that session; Blizzard's arrow blinks once a fix; never
+    while DungeonNav's locator runs), and solves the height from `C_Navigation.GetDistance`; `Anchors.lua` written by `tools/make_anchors.py`
     from the client's TaxiNodes), `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
     sells (a list with rows unread read again as the items' data arrives), a trainer teaches (both with the NPC's
     reaction to the player, which the prices are for), a quest's hand-in gives, the quest IDs a giver's gossip, greeting or detail window shows (once per change); `Vignettes`, `Questlines`, `Taxis`, `Pois`:

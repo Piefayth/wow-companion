@@ -7,7 +7,7 @@
 -- read only on the move, and as often as the place is: at most 0.5% of a map (about 25 yd on
 -- the largest zones) apart, under a nameplate's 45 yd reach. Each record counts in the chunk's
 -- counts as "path.free" (a fix started) or "path.<why not>" (H.Height's why: "path.fight",
--- "path.tracked.Quest"...), so the journal says how much of the path could have a height. What a cell of the map is, the
+-- "path.dungeonnav"...), so the journal says how much of the path could have a height. What a cell of the map is, the
 -- pipeline decides from the path.
 local H = Harvest
 

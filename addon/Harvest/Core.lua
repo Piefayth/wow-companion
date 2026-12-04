@@ -8,8 +8,8 @@
 -- HarvestDB for a reader on the PC (player/research/data-harvest/plan.md). It reads events,
 -- the windows the player opened and the map's lists; it asks the server only what
 -- Blizzard's own map asks (a map's quest lines); it clicks, sends and opens nothing, shows
--- nothing, and changes nothing but what is super-tracked, for a few frames while the player
--- tracks nothing, to read its height (Height.lua).
+-- nothing, and changes nothing but what is super-tracked, for a few frames out of a fight, to
+-- read its height, setting again whatever the player tracked (Height.lua).
 --
 -- No names, no text, no chat; no character, realm, account or guild: a character is
 -- told apart only by a random ID of its own (Journal.lua). A GUID is read for its kind

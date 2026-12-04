@@ -597,7 +597,7 @@ def print_measure(recs):
 def path_tracking(recs):
     """[(session's start time, character, Counter)]: per session (a login, reload or Record turned on,
     with the chunks that continue it), its at records by what Height.lua said ("free": a fix started;
-    "fight", "tracked.Quest", "unplaced"... why none could), and "height": the fixes that gave one.
+    "fight", "dungeonnav", "unplaced"... why none could), and "height": the fixes that gave one.
     Sessions that counted none are left out."""
     out, cur = [], None
     for rec in recs:
