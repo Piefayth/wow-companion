@@ -406,7 +406,7 @@ end
 local function wares(e)
 	if not e.vendor then return "wares not read" end
 	local n, kinds, order2 = #e.vendor.rows, {}, {}
-	if n == 0 then return "sells nothing" end
+	if n == 0 then return e.vendor.whole and "sells nothing" or "wares not read" end
 	for _, r in ipairs(e.vendor.rows) do
 		local _, class = C_Item.GetItemInfoInstant(r.item)
 		if class then
@@ -1019,8 +1019,11 @@ local function docOf(r)
 			out[#out + 1] = { texture = C_Item.GetItemIconByID(w.item) or NO_ICON, quality = C_Item.GetItemQualityByID(w.item),
 				name = itemName(w.item) or "An item the game has not sent yet", count = count, worth = price(w), link = { item = w.item } }
 		end
-		if #out == 0 then out[1] = { name = S.GREY .. "Sells nothing|r", count = "", worth = "" } end
-		if not e.vendor.whole then table.insert(out, 1, { name = S.GREY .. "Some wares went unread|r", count = "", worth = "" }) end
+		if #out == 0 then
+			out[1] = { name = S.GREY .. (e.vendor.whole and "Sells nothing|r" or "Its wares went unread|r"), count = "", worth = "" }
+		elseif not e.vendor.whole then
+			table.insert(out, 1, { name = S.GREY .. "Some wares went unread|r", count = "", worth = "" })
+		end
 		section("Sells", priced(e.vendor), out)
 	end
 	if e.trainer then
@@ -1032,7 +1035,13 @@ local function docOf(r)
 				count = need, worth = (w.cost or 0) > 0 and money(w.cost) or "", link = { spell = w.spell } }
 		end
 		if #out == 0 then out[1] = { name = S.GREY .. "Teaches nothing|r", count = "", worth = "" } end
-		if not e.trainer.whole then table.insert(out, 1, { name = S.GREY .. "Some lessons were hidden by a filter|r", count = "", worth = "" }) end
+		if not e.trainer.whole then
+			-- what the read says: a filter off, lessons the game hid, or (a read before schema 5,
+			-- whose filter word counted the used filter too) not known
+			local why = (e.trainer.filtered and "A filter hid some lessons") or (e.trainer.hid and "Some lessons were hidden")
+				or "Whether a filter hid some is not known"
+			table.insert(out, 1, { name = S.GREY .. why .. "|r", count = "", worth = "" })
+		end
 		-- a list read with a filter on is what its reader could learn then: whose it was
 		local whose = (e.trainer.by == me() and "as read by you") or (e.trainer.by and e.trainer.by ~= "?" and "as read by an alt") or nil
 		section("Teaches", join({ priced(e.trainer), not e.trainer.whole and whose or nil }), out)

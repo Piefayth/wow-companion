@@ -65,6 +65,9 @@ local function line(text, head, fn)
 				rec[name] = value(name, word)
 			end
 		end
+		-- before schema 5 a trainer's filtered counted the used filter too, off by default
+		-- (Trainers.lua): its yes is another fact, whether the list was whole unknown
+		if kind == "trainer" and (head.schema or 1) < 5 and rec.filtered then rec.filtered = nil end
 		fn(rec, head.start and head.start + tonumber(dt))
 	end
 end

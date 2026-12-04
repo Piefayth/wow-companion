@@ -14,6 +14,8 @@ Each list: its entries, how many have a gap, the most on one map. Then the check
     with a filter on, or with a lesson hidden, is a gap
   - every creature listed falls under its reaction's section, or "not read"; none killed is said
     never to have been a foe (the sections are the reaction last read)
+  - (the fifth round) a giver whose reward window is on record has its quests read, whichever
+    line wrote the window
 """
 import glob
 import os
@@ -67,16 +69,21 @@ function(texts)
 		say("%-9s %4d entries, %4d with a gap, at most %d on one map", k.key, #l, gaps, most)
 	end
 	local unread, filtered, sections = 0, 0, {}
+	local handedUnread, unknownFilter = 0, 0
 	for _, e in ipairs(B.List(b, "giver")) do
 		if not e.read then
 			unread = unread + 1
 			if not gapped(e, "quests") then wrong("giver %s: no quest list read, and no gap", tostring(e.npc or e.object)) end
+			if next(e.handins) then handedUnread = handedUnread + 1 end
 		end
 	end
+	-- a reward window read is a read of the giver, whichever line wrote it (the fifth round)
+	if handedUnread > 0 then wrong("%d givers with a reward window on record still marked unread", handedUnread) end
 	for _, e in ipairs(B.List(b, "trainer")) do
 		if not e.trainer then wrong("trainer %d listed with no lessons read", e.npc) end
 		if e.trainer and not e.trainer.whole then
 			filtered = filtered + 1
+			if e.trainer.filtered == nil and not e.trainer.hid then unknownFilter = unknownFilter + 1 end
 			if not gapped(e, "teaches") then wrong("trainer %d: lessons read with a filter on, and no gap", e.npc) end
 		end
 	end
@@ -87,7 +94,8 @@ function(texts)
 		if e.kills > 0 and s == "unread" then killedUnread = killedUnread + 1 end
 	end
 	say("givers with no quest list read (each a gap): %d", unread)
-	say("trainers read with a filter on or a lesson hidden (each a gap): %d", filtered)
+	say("trainers read with a filter on or a lesson hidden (each a gap): %d; of those, read before schema 5 (filters not known): %d",
+		filtered, unknownFilter)
 	say("creatures by the reaction last read: hostile %d, neutral %d, friendly %d, not read %d (of those, killed: %d)",
 		sections.hostile or 0, sections.neutral or 0, sections.friendly or 0, sections.unread or 0, killedUnread)
 	local lessons, ranked = 0, 0

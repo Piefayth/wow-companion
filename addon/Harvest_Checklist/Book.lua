@@ -17,7 +17,9 @@
 --   vendor, trainer   the list read: { rows, reaction (its reaction to whoever read it: the
 --             prices are for it), time, whole (nothing left out: no row hidden, for a trainer no
 --             filter on), by (the character whose read it was: a trainer's list with a filter on is
---             what that character could learn then) }; the last whole one, else the last one while
+--             what that character could learn then), filtered (a trainer's: true a filter was off,
+--             nil not known: a read before schema 5, Records.lua), hid (rows the game hid) }; the
+--             last whole one, else the last one while
 --             none was whole. A trainer is one whose lessons were read: Harvest writes no dialog
 --             line of a trainer window (Units.lua leaves it to Trainers.lua, which writes the list)
 --   windows   what -> the server's time it first opened: Harvest's dialog lines (gossip,
@@ -29,7 +31,8 @@
 --             list showed it active or ready, or its reward window opened (B.Takes)
 --   read      character -> the server's time its list of the giver's quests was last read (an offer
 --             record whose rows are known, none included: the gossip window, the quest greeting,
---             a quest's detail, progress or reward window); nil while none was: a giver none was
+--             a quest's detail, progress or reward window; a hand-in line, the reward window as
+--             Harvest wrote it before); nil while none was: a giver none was
 --             read of has its quests still to learn
 --   handins   quest -> { [character] = the server's time its reward window first opened for it }
 --   (an object that gave or took a quest has offers and handins too: a wanted board is a giver)
@@ -144,8 +147,18 @@ local function list(e, kind, rec, time, whole, character)
 	local was = e[kind]
 	if was and was.whole and not whole then return false end
 	if was and was.time and time and time < was.time and (was.whole or not whole) then return false end
-	e[kind] = { rows = rec.rows, reaction = rec.reaction, time = time, whole = whole, by = character }
+	e[kind] = { rows = rec.rows, reaction = rec.reaction, time = time, whole = whole, by = character,
+		filtered = rec.filtered, hid = rec.hid }
 	return true
+end
+
+-- a giver's quests read by character at time: an offer record whose rows are known, or a
+-- reward window (a hand-in line, as an offer line with the reward window since round 4: one
+-- window, one rule)
+local function read(e, time, character)
+	e.read = e.read or {}
+	local was = e.read[character]
+	if not was or (time and time > was) then e.read[character] = time or was or 0 end
 end
 
 -- the giver of a quest record (an offer or a hand-in): an NPC's entry or an object's, and its side
@@ -206,11 +219,7 @@ function B.Add(b, rec, time, character)
 		local e, side = giverOf(b, rec)
 		if not e then return nil end
 		seen(e, rec, time)
-		if rec.rows ~= nil then
-			e.read = e.read or {}
-			local was = e.read[character]
-			if not was or (time and time > was) then e.read[character] = time or was or 0 end
-		end
+		if rec.rows ~= nil then read(e, time, character) end
 		for _, row in ipairs(rec.rows or {}) do
 			if row.quest then
 				local by = e.offers[row.quest] or {}
@@ -224,6 +233,7 @@ function B.Add(b, rec, time, character)
 		local e, side = giverOf(b, rec)
 		if not e then return nil end
 		seen(e, rec, time)
+		read(e, time, character)
 		local by = e.handins[rec.quest] or {}
 		e.handins[rec.quest] = by
 		local was = by[character]
@@ -383,7 +393,9 @@ function B.Gaps(e)
 				or "Open its shop to see what it sells" }
 		end
 		if e.trainer and not e.trainer.whole then
-			out[#out + 1] = { key = "teaches", words = "Open its lessons with every filter on" }
+			-- a filter seen off: the two a whole list needs on; not known (an old read): again
+			out[#out + 1] = { key = "teaches", words = e.trainer.filtered
+				and "Open its lessons with the default filters" or "Open its lessons to read them whole" }
 		end
 	end
 	if not e.fish and giver(e) and not e.read then

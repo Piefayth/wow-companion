@@ -160,6 +160,9 @@ def model(recs):
         elif k == "handin" and r["src"] in ("npc", "object"):
             e = ent((r["src"], r["id"]))
             seen(e, r, t)
+            # a reward window is a read of the giver's quests, as an offer line of it is
+            rd = e.setdefault("read", {})
+            rd[CHAR] = max(rd.get(CHAR, t), t)
             by = e["handins"].setdefault(r["quest"], {})
             by[CHAR] = min(by.get(CHAR, t), t)
         elif k == "kill":
@@ -405,6 +408,19 @@ def main():
         check(len(spots) == groups, "run %d: %d object spots from %d groups of points" % (run, len(spots), groups))
         check(all(any(abs(s["x"] - p["x"]) < 1e-9 and abs(s["y"] - p["y"]) < 1e-9 for p in pts) for s in spots),
               "run %d: an object spot on none of its points" % run)
+
+    # 9: a trainer line from before schema 5, whose filtered counted the used filter too, is a
+    # list whose wholeness is not known: a gap a visit answers, never "a filter hid some"
+    for schema, want_filtered in ((4, None), (5, True)):
+        b = B.Facts()
+        text = "0 session time=1000 schema=%d character=c1\n5 trainer 7 1454 100 200 1 - 123/0/1/0/available" % schema
+        Rec.Read(text, lambda r, tt: B.Add(b, r, tt, CHAR))
+        t = b.npcs[7].trainer
+        check(t is not None and t.filtered == want_filtered and not t.whole,
+              "schema %d trainer read with filtered 1: filtered %s, whole %s" % (schema, t and t.filtered, t and t.whole))
+        words = [g.words for g in B.Gaps(b.npcs[7]).values()]
+        check(words == (["Open its lessons to read them whole"] if want_filtered is None else ["Open its lessons with the default filters"]),
+              "schema %d trainer's gap: %s" % (schema, words))
 
     print("%d runs, seed %d: %s" % (runs, seed, "ok" if not problems else "%d problems" % len(problems)))
     for p in problems:
