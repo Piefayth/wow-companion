@@ -11,7 +11,9 @@
 -- Crafts (M33): a "craft" line at each successful cast of a recipe the game knows as one
 -- (C_TradeSkillUI.GetRecipeInfo): the recipe, its colour to the character then
 -- (relativeDifficulty: 0 optimal, 1 medium, 2 easy, 3 trivial) and the profession's rank
--- before it (the rank after it is Skills.lua's skill line); and a "made" line
+-- before it (the rank after it is Skills.lua's skill line), and where the player stood (schema 17:
+-- a recipe that needs a forge, an anvil or a fire, which the client's tables say, bounds where
+-- one stands; they open no window, so nothing else records them); and a "made" line
 -- for each item the game says a craft made (TRADE_SKILL_ITEM_CRAFTED_RESULT: the item and how
 -- many). A reader pairs each craft with the made lines and skill line after it; the odds of a
 -- skill-up by colour come from those.
@@ -90,7 +92,9 @@ local function crafted(_, _, spell)
 	local line = H.Read("craft.line", C_TradeSkillUI.GetTradeSkillLineForRecipe(spell))
 	local rank
 	if line then H.Professions(function(l, r) if l == line then rank = r end end) end
-	H.Write({ kind = "craft", spell = spell, color = H.Read("craft.color", info.relativeDifficulty), line = line, rank = rank })
+	local map, x, y = H.Place()
+	H.Write({ kind = "craft", spell = spell, color = H.Read("craft.color", info.relativeDifficulty), line = line, rank = rank,
+		map = map, x = x, y = y })
 end
 
 local function made(data)

@@ -33,8 +33,13 @@ local M = H.Model
 -- places to a millionth of the map (thousandths to three decimals, H.Point), the edge line's
 -- alpha and range and the "range" edge, and the rungs line (Edges.lua: the spells whose ranges
 -- the edges read); 15 the life line (Edges.lua: a life's number in its UI session and its
--- GUID, so one GUID across reloads is one life); 16 the vendor line's repair (CanMerchantRepair)
-local SCHEMA = 16
+-- GUID, so one GUID across reloads is one life); 16 the vendor line's repair (CanMerchantRepair);
+-- 17 (the 2026-12-04 audit) the trainer line's type and a trainer row's item (an item's tooltip),
+-- no trainer list before its services load, and a trainer window's dialog line; unit's ctype,
+-- related and quests; vendor rows' purchasable and queststart; handin's spells and skill; offer
+-- rows' trivial, frequency and repeatable; gossip rows' override; craft's place; the flight,
+-- graveyard and entrance lines; an empty window's corpse as its kill window (Model.lua's Shut)
+local SCHEMA = 17
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

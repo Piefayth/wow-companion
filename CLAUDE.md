@@ -361,16 +361,18 @@ extras a player may use, never required (the player, 2026-11-11).
     encounter's end: won or not, its bosses' creature IDs, where kills' GUIDs are hidden), `Windows` (a
     fishing catch with the way the player faced at the cast and the area IDs there: its source is the bobber, never the school; a
     cast's kind only when the window's sources are what it opens and it did not fail; a living creature's
-    window "living", never kill loot; empty windows; item suffix and bonus IDs; a one-source slot's quantity the
+    window "living", never kill loot; empty windows, one no cast opened its corpse's kill window with nothing in it
+    when exactly one corpse called lootable went from loot to none while it was open (`EmptyWindow`, `Shut`); item suffix and bonus IDs; a one-source slot's quantity the
     slot's own, a several-source slot's differing from its sources' counted (odd); currency slots and slots already
     taken; a cast's seconds to its window (age); errors at a world object, "balk"),
     `Containers` (an opening while a window that moves money or items is open records neither), `Company` (each change of instance, difficulty or group as a record; the session
     header holds them at a chunk's start), `Skills` (each profession's rank as it changes),
     `Units` (each creature seen: its level, reaction both ways, whether the player could attack it, tagged,
-    unit class, sex, PvP flag, which interaction distances it was within out of a fight, a plate's unit behind
-    the camera or not (whether a unit off the screen gets a plate: unmeasured), the player's drunkenness, never one a player
+    unit class, sex, PvP flag, creature type, which interaction distances it was within out of a fight, a plate's unit behind
+    the camera or not (whether a unit off the screen gets a plate: unmeasured), the player's drunkenness, whether it bears on
+    a quest in the log and the quests its tooltip names, never one a player
     controls; world objects at the soft-interact target; the game's other interaction windows (bank, mail,
-    flight master, innkeeper...) as dialog lines; gossip option IDs), `Edges` (each creature's edges: its plate coming and going and each interaction distance or range of the
+    flight master, innkeeper, trainer...) as dialog lines; gossip option IDs and icons), `Edges` (each creature's edges: its plate coming and going and each interaction distance or range of the
     character's own spells crossed while it has one (the rungs: one spell per distinct range in the spellbook, a "rungs"
     line with their yards; items not held answer no range), out of a fight, asked every 0.2 s as Blizzard's own range checks
     are, with the player's place, the client's clock in ms, the plate's alpha (0.4 times out of sight) and what the game told
@@ -384,16 +386,19 @@ extras a player may use, never required (the player, 2026-11-11).
     map, read again whenever the path finds the map changed, as the other map lists are, `H.MapChanged`; an empty
     completed set where the journal holds quests is never written), `Character` (also experience and reputation
     gains, each experience gain with the rested pool before and after, written unpaired: nothing ties one to a kill;
-    the drunkenness the game's own messages tell), `Handins` (also rewards, choices, coin, experience; once a reward window), `Recipes` (also crafts: colour, rank, what
+    the drunkenness the game's own messages tell), `Handins` (also rewards, choices, coin, experience, reward spells, skill points; once a reward window), `Recipes` (also crafts: colour, rank, where, what
     was made), `Path` (area IDs and map art too; with the height: `Height.lua` super-tracks the four
     flight masters' pins nearest, one a frame, out of a fight, borrowing the slot as DungeonNav does (what
     the player tracks kept and set again, its top kind last, the give-back read back: a failure counted,
     `height.restore_fail`, and no fix tried again that session; Blizzard's arrow blinks once a fix; never
     while DungeonNav's locator runs), and solves the height from `C_Navigation.GetDistance`; `Anchors.lua` written by `tools/make_anchors.py`
     from the client's TaxiNodes), `Vendors`, `Trainers`, `Handins`, `Offers`: what a merchant
-    sells (a list with rows unread read again as the items' data arrives; whether it repairs, schema 16), a trainer teaches (both with the NPC's
-    reaction to the player, which the prices are for), a quest's hand-in gives, the quest IDs a giver's gossip, greeting, detail, progress or reward window shows (once per change; the last two the player's own quest there, which the game opens with no greeting when that is all the giver has for them); `Vignettes`, `Questlines`, `Taxis`, `Pois`:
-    what the map marks beyond sight, read as Blizzard's world map reads it, out of a fight
+    sells (a list with rows unread read again as the items' data arrives; whether it repairs, schema 16), a trainer teaches (its kind,
+    `C_Trainer.GetTrainerType`: 0 general, 2 tradeskills, 3 pet, whose costs are training points; no list before its services load;
+    both with the NPC's reaction to the player, which the prices are for), a quest's hand-in gives, the quest IDs a giver's gossip, greeting, detail, progress or reward window shows (once per change; the last two the player's own quest there, which the game opens with no greeting when that is all the giver has for them; an offered quest's trivial, frequency and repeatable); `Vignettes`, `Questlines`, `Taxis`, `Pois`:
+    what the map marks beyond sight (the map's flight masters asked whatever `ShouldMapShowTaxiNodes` says, false on every
+    Forever map walked; a flight master's own node and the nodes it flies to with their costs as its flight map opens, `flight`;
+    the map's graveyards and dungeon entrances, m37), read as Blizzard's world map reads it, out of a fight
     (`Harvest.Calm`), each list once per map and session unless it changes; `Recipes`: a profession
     window's learned recipes, rank and cooldowns, once per change, the character named by a random ID
     of its own, `HarvestCharacterDB`; under the same ID the character's state, schema 7:

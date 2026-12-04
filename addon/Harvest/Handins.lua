@@ -3,7 +3,9 @@
 -- (QUEST_PROGRESS, just before, for the same quest) and the currencies it gives
 -- (a Merchant's Favor hand-in: the Sealed crate asked, the Favor given; no game table
 -- holds either), and what the reward window offers (M20): its rewards and choices (items: n),
--- coin (copper) and experience. What it offers, whether or not the player then completes it.
+-- coin (copper), experience, the spells it teaches or casts (spells: C_QuestInfoSystem's
+-- GetQuestRewardSpells, "id,id"; schema 17) and its skill points (skill: GetRewardSkillPoints'
+-- third; nil when none). What it offers, whether or not the player then completes it.
 -- Written once a window: QUEST_COMPLETE fires twice for one here (5 of 106 quests, both in one
 -- second: the Fable audit's 5), so a quest's reward window, until QUEST_FINISHED closes it, is one
 -- record, and the items asked are kept for it until then.
@@ -46,12 +48,24 @@ H.Events({
 			end
 			return out
 		end
+		local spells = {}
+		for _, spell in ipairs(C_QuestInfoSystem.GetQuestRewardSpells(quest) or {}) do
+			spell = H.Read("handin.spell", spell)
+			if not spell then
+				spells = nil
+				break
+			end
+			spells[#spells + 1] = spell
+		end
+		if spells then table.sort(spells) end
 		local src, id = H.Parse(H.Read("handin.guid", UnitGUID("questnpc")))
 		H.Write({ kind = "handin", quest = quest, src = src, id = id,
 			items = asked and asked.quest == quest and asked.items or nil, currencies = currencies,
 			rewards = offered("reward", H.Read("handin.rewards", GetNumQuestRewards())),
 			choices = offered("choice", H.Read("handin.choices", GetNumQuestChoices())),
-			coin = H.Read("handin.coin", GetRewardMoney()), xp = H.Read("handin.xp", GetRewardXP()) })
+			coin = H.Read("handin.coin", GetRewardMoney()), xp = H.Read("handin.xp", GetRewardXP()),
+			spells = spells and #spells > 0 and table.concat(spells, ",") or nil,
+			skill = H.Read("handin.skill", (select(3, GetRewardSkillPoints()))) })
 		written = quest
 	end,
 	QUEST_FINISHED = function() asked, written = nil, nil end,

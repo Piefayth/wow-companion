@@ -7,7 +7,11 @@
 -- one, where the game refuses the call), the player's drunkenness then (drunk: Character.lua's, nil
 -- when the game has not told it; a level read drunk may be wrong), for a nameplate's sighting whether the unit stood behind the
 -- camera as its plate came (behind: C_NamePlateManager.IsNamePlateUnitBehindCamera; whether a unit
--- off the screen gets a plate at all, the Fable audit's 4), and where the player stood (its health is hidden out of a
+-- off the screen gets a plate at all, the Fable audit's 4), its creature type (ctype: UnitCreatureType's
+-- ID; schema 17), whether the game says it bears on a quest in the log (related:
+-- C_QuestLog.UnitIsRelatedToActiveQuest) and, unless that says no, the quests its tooltip names
+-- (quests: each QuestTitle line's ID, as QuestieTrace found Forever's tooltips list them; the
+-- 2026-12-04 audit's 5: a quest's creature was never named before), and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
 -- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
 -- not written, only counted (unit.theirs): it is a player's, not the world's. Nor is one whose
@@ -15,7 +19,7 @@
 -- The "plate" records after a kill of their ID are what tools/harvest.py's `respawns` lists
 -- after the death, by place: the GUID names a life, never its spawn point (plan.md, m3).
 -- A dialog line carries the creature's life as Edges.lua numbers it (the player stands by it as its
--- gossip, merchant or quest window opens), so its edges are measured against that spot (m10).
+-- gossip, merchant, trainer or quest window opens), so its edges are measured against that spot (m10).
 local H = Harvest
 
 local seen = {} -- way .. GUID, this session and quest state
@@ -25,6 +29,25 @@ local seen = {} -- way .. GUID, this session and quest state
 H.On(function(rec)
 	if rec.kind == "done" and rec.add and not rec.base then seen = {} end
 end)
+
+-- the quests a unit counts for, as its tooltip lists them (a QuestTitle line each, carrying the
+-- quest's ID: QuestieTrace's finding on Forever), "id,id"; nil when it lists none or the game gave
+-- no tooltip
+local QUEST_TITLE = Enum.TooltipDataLineType.QuestTitle
+local function quests(unit)
+	local data = C_TooltipInfo.GetUnit(unit)
+	if not data then return H.Count("unit.quests.none") end
+	local ids = {}
+	for _, line in ipairs(data.lines or {}) do
+		if H.Read("unit.quests.type", line.type) == QUEST_TITLE then
+			local id = H.Read("unit.quests.id", line.id)
+			if id then ids[#ids + 1] = id end
+		end
+	end
+	if #ids == 0 then return nil end
+	table.sort(ids)
+	return table.concat(ids, ",")
+end
 
 local function sighted(unit, via, guid)
 	local kind, npc = H.Parse(guid)
@@ -46,6 +69,7 @@ local function sighted(unit, via, guid)
 	if seen[via .. guid] then return end
 	seen[via .. guid] = true
 	local map, x, y = H.Place()
+	local related = H.Read("unit.related", C_QuestLog.UnitIsRelatedToActiveQuest(unit))
 	H.Write({ kind = "unit", via = via, npc = npc, level = H.Read("unit.level", UnitLevel(unit)),
 		class = H.Read("unit.class", UnitClassification(unit)), reaction = H.Read("unit.reaction", UnitReaction(unit, "player")),
 		map = map, x = x, y = y, dead = H.Read("unit.dead", UnitIsDead(unit)),
@@ -54,7 +78,8 @@ local function sighted(unit, via, guid)
 		sex = H.Read("unit.sex", UnitSex(unit)), pvp = H.Read("unit.pvp", UnitIsPVP(unit)),
 		uclass = H.Read("unit.uclass", (select(2, UnitClassBase(unit)))),
 		behind = via == "plate" and H.Read("unit.behind", C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)) or nil,
-		drunk = H.drunk })
+		drunk = H.drunk, ctype = H.Read("unit.ctype", (select(2, UnitCreatureType(unit)))), related = related,
+		quests = related ~= false and quests(unit) or nil })
 end
 
 local function token(unit, via)
@@ -76,8 +101,8 @@ end
 -- mailbox, flight master, innkeeper, stable, auction house, battlemaster...): a dialog line whose
 -- what is the interaction's name (Enum.PlayerInteractionType's, its first letter small), with
 -- the "npc" unit's ID where the game gives one (a mailbox may give none: the place alone).
--- Gossip, merchant, quest and trainer windows have their own events, read above and in
--- Trainers.lua, so they are not written twice.
+-- Gossip, merchant, quest and trainer windows have their own events, read below, so they are
+-- not written twice.
 local INTERACTION = {}
 for name, n in pairs(Enum.PlayerInteractionType) do INTERACTION[n] = name:sub(1, 1):lower() .. name:sub(2) end
 local OWN = { gossip = true, questGiver = true, merchant = true, trainer = true, none = true }
@@ -86,15 +111,18 @@ local function interaction(kind)
 	if what and not OWN[what] then write(what, "npc", true) end
 end
 
--- A gossip window's options as the game numbers them (gossipOptionID) with their icons: which
--- services an NPC offers, without their text; once per change of an NPC's list in a session.
+-- A gossip window's options as the game numbers them (gossipOptionID) with their icons (and the
+-- icon that replaces it where the game sets one, overrideIconID; schema 17): which services an
+-- NPC offers, without their text; once per change of an NPC's list in a session.
 local function gossip()
 	local src, id = H.Parse(H.Read("gossip.guid", UnitGUID("npc")))
 	if not src then return end
 	local rows = {}
 	for _, o in ipairs(C_GossipInfo.GetOptions() or {}) do
 		local option = H.Read("gossip.option", o.gossipOptionID)
-		if option then rows[#rows + 1] = { option = option, icon = H.Read("gossip.icon", o.icon) } end
+		if option then
+			rows[#rows + 1] = { option = option, icon = H.Read("gossip.icon", o.icon), override = H.Read("gossip.override", o.overrideIconID) }
+		end
 	end
 	table.sort(rows, function(a, b) return a.option < b.option end)
 	local rec = { kind = "gossip", src = src, id = id, rows = rows }
@@ -111,6 +139,7 @@ H.Events({
 	PLAYER_INTERACTION_MANAGER_FRAME_SHOW = interaction,
 	ITEM_TEXT_BEGIN = dialog("text", "npc"),
 	MERCHANT_SHOW = dialog("merchant", "npc"),
+	TRAINER_SHOW = dialog("trainer", "npc"),
 	QUEST_GREETING = dialog("quest", "questnpc"),
 	QUEST_DETAIL = dialog("quest", "questnpc"),
 	QUEST_PROGRESS = dialog("quest", "questnpc"),

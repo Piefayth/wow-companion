@@ -21,7 +21,10 @@
 -- window whose creature the game says is alive (UnitIsDead false while a token holds it) is
 -- no corpse: "living" (a pickpocket whose cast was missed), never kill loot. A window with no
 -- slots is an "empty" line (the cast's kind or fishing, and the place): a gather or catch that
--- gave nothing is a trial too. An item whose link carries a suffix or bonus IDs is also a
+-- gave nothing is a trial too. One no cast opened waits for its close: the one corpse whose
+-- "holds loot for us" went from yes to no while it was open was its (Model.lua's EmptyWindow and
+-- Shut), and it is that corpse's kill window, with nothing in it; with none or several it is the
+-- empty line (counted: empty.tied, empty.none, empty.several). An item whose link carries a suffix or bonus IDs is also a
 -- "variant" line (its source, the item, its suffix ID, its bonus IDs).
 --
 -- A world object the game refuses (M24: a node above the character's skill, a locked chest): a
@@ -87,6 +90,10 @@ local function variant(link)
 	if (suffix or 0) == 0 and #bonus == 0 then return nil end
 	return suffix ~= 0 and suffix or nil, #bonus > 0 and table.concat(bonus, ",") or nil
 end
+-- whether a corpse holds loot for us now (CanLootUnit's hasLoot), for an empty window's corpse
+local function can(guid)
+	return H.Read("empty.can", (CanLootUnit(guid)))
+end
 local windowRead -- this window has been recorded
 local windowItem -- and its loot came out of an item (a container)
 
@@ -97,8 +104,9 @@ local function read(final)
 	if not count or count < 1 then
 		if not final or not count then return false end
 		local map, x, y = H.Place()
-		H.Write({ kind = "empty", window = fishing and "fish" or cast, map = map, x = x, y = y,
-			rank = HARVESTED[cast] and H.HarvestRank() or nil })
+		local rec = { kind = "empty", window = fishing and "fish" or cast, map = map, x = x, y = y,
+			rank = HARVESTED[cast] and H.HarvestRank() or nil }
+		if rec.window then H.Write(rec) else M.EmptyWindow(H.model, rec, can) end
 		cast, castGUID = nil, nil
 		return true
 	end
@@ -234,6 +242,8 @@ H.Events({
 	LOOT_READY = ready,
 	LOOT_OPENED = opened,
 	LOOT_CLOSED = function()
+		local tie = M.Shut(H.model, GetServerTime(), H.Group(), can)
+		if tie then H.Count("empty." .. tie) end
 		M.Closed(H.model, windowRead and windowItem)
 		windowRead = false
 		cast, castGUID = nil, nil

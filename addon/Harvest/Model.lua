@@ -90,9 +90,11 @@ local function nothing(m, l, group, by)
 	end
 end
 
--- The game's answer to whether a kill's corpse holds loot for us (nil: no answer).
+-- The game's answer to whether a kill's corpse holds loot for us (nil: no answer). A "no" for a
+-- corpse asked before while an empty window waits (M.EmptyWindow) is that corpse's change.
 function M.Verdict(m, guid, has, group)
 	local l = m.store.lives[guid]
+	if m.empty and has == false and m.empty.before[guid] then m.empty.flipped[guid] = true end
 	if not l or not l.k or l.asked or has == nil then return end
 	l.asked = true
 	if l.result then return end
@@ -161,6 +163,49 @@ function M.Window(m, now, group, recs)
 		end
 	end
 	return again
+end
+
+-- An empty loot window no cast opened (a corpse opened, or a chest) has no source: the game lists
+-- sources by slot, and it has none. Its corpse is told by the game's own answer changing: the
+-- corpses called lootable that no kill window of ours opened are asked as it opens (ask(guid):
+-- CanLootUnit's hasLoot, nil for no answer), and again as it closes (M.Shut), a UNIT_LOOT "no" in
+-- between counting too (M.Verdict). The one corpse that held loot for us and holds none once the
+-- window shut was the window's: a kill window that gave nothing (2026-12-04 audit's 2: 11 of 28
+-- skinned kills had been called lootable and never opened, their empty windows unnamed, so drop
+-- rates were over the windows that gave something). rec is the window's "empty" record.
+local function unopened(m)
+	local out = {}
+	for guid, l in pairs(m.store.lives) do
+		if l.k and l.result == "lootable" and not (l.w and l.w.kill) then out[#out + 1] = guid end
+	end
+	return out
+end
+
+function M.EmptyWindow(m, rec, ask)
+	local before = {}
+	for _, guid in ipairs(unopened(m)) do before[guid] = ask(guid) end
+	m.empty = { rec = rec, before = before, flipped = {} }
+end
+
+-- The empty window shut: its corpse, when exactly one changed, recorded as its kill window with
+-- nothing in it (M.Window: it counts in the creature's windows); else the empty line as it was.
+-- Returns "tied", "none" (no corpse changed) or "several", nil when no empty window waited.
+function M.Shut(m, now, group, ask)
+	local e = m.empty
+	if not e then return nil end
+	m.empty = nil
+	local hit, n = nil, 0
+	for guid, had in pairs(e.before) do
+		if had and m.store.lives[guid] and (e.flipped[guid] or ask(guid) == false) then hit, n = guid, n + 1 end
+	end
+	if n ~= 1 then
+		m.emit(e.rec)
+		return n == 0 and "none" or "several"
+	end
+	local r = e.rec
+	M.Window(m, now, group, { { guid = hit, window = "kill", src = "npc", id = m.store.lives[hit].npc, group = group,
+		map = r.map, x = r.x, y = r.y, copper = 0, items = {}, currencies = {} } })
+	return "tied"
 end
 
 -- Containers opened with no loot window to read (2026-11-26, measured on Coin
@@ -357,8 +402,8 @@ M.FIELDS = {
 	container = { "id", "copper", "items", "mixed", "busy" },
 	at = { "map", "x", "y", "as", "z", "ze", "area", "art" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
-		"pvp", "uclass", "behind", "drunk" },
-	dialog = { "what", "source", "map", "x", "y", "life" },
+		"pvp", "uclass", "behind", "drunk", "ctype", "related", "quests" },
+	dialog ={ "what", "source", "map", "x", "y", "life" },
 	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range" },
 	life = { "life", "npc", "guid" },
 	rungs = { "rows" },
@@ -374,8 +419,8 @@ M.FIELDS = {
 	skill = { "line", "rank" },
 	encounter = { "id", "difficulty", "size", "won", "creatures" },
 	vendor = { "npc", "map", "x", "y", "hid", "rows", "reaction", "repair" },
-	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows", "reaction" },
-	handin = { "quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp" },
+	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows", "reaction", "type" },
+	handin = { "quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp", "spells", "skill" },
 	gain = { "xp", "rows", "pool", "rested" },
 	drunk = { "degree" },
 	turnin = { "quest", "xp", "coin" },
@@ -383,13 +428,16 @@ M.FIELDS = {
 	refuse = { "quest", "error" },
 	balk = { "source", "error", "need", "map", "x", "y" },
 	questmap = { "map", "rows" },
-	craft = { "spell", "color", "line", "rank" },
-	made = { "item", "quantity" },
+	craft = { "spell", "color", "line", "rank", "map", "x", "y" },
+	made ={ "item", "quantity" },
 	offer = { "source", "window", "hid", "rows" },
 	vignette = { "vignette", "source", "type", "quest", "map", "x", "y" },
 	questline = { "map", "rows" },
 	taxi = { "map", "rows" },
+	flight = { "source", "node", "map", "x", "y", "rows" },
 	poi = { "map", "rows" },
+	graveyard = { "map", "rows" },
+	entrance = { "map", "rows" },
 	recipes = { "line", "rank", "filtered", "rows" },
 }
 -- An older schema's fields where they differ from FIELDS (Journal.lua's SCHEMA says what
@@ -454,17 +502,32 @@ for schema = 1, 15 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}
 	M.BEFORE[schema].vendor = M.BEFORE[schema].vendor or { "npc", "map", "x", "y", "hid", "rows", "reaction" }
 end
+-- schema 17 changed these: every older schema with no entry of its own for one had schema 16's
+local CHANGED17 = {
+	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
+		"pvp", "uclass", "behind", "drunk" },
+	trainer = { "npc", "map", "x", "y", "filtered", "hid", "rows", "reaction" },
+	handin = { "quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp" },
+	craft = { "spell", "color", "line", "rank" },
+}
+for schema = 1, 16 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	for kind, fields in pairs(CHANGED17) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
+end
 M.ROWS = {
-	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies" },
-	trainer = { "spell", "cost", "level", "rank", "state" },
+	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart" },
+	trainer = { "spell", "cost", "level", "rank", "state", "item" },
 	questline = { "quest", "line", "x", "y" },
-	offer = { "quest", "state" },
+	offer = { "quest", "state", "trivial", "frequency", "repeatable" },
 	log = { "quest", "state", "objectives" },
 	rep = { "faction", "reaction", "standing" },
 	taxi = { "node", "x", "y", "faction", "known" },
 	poi = { "poi", "x", "y", "texture", "faction", "link" },
 	recipes = { "spell", "ready" },
-	gossip = { "option", "icon" },
+	gossip = { "option", "icon", "override" },
+	flight = { "node", "reach", "cost" },
+	graveyard = { "graveyard", "poi", "x", "y", "selectable" },
+	entrance = { "instance", "poi", "x", "y" },
 	gain = { "faction", "delta" },
 	questmap = { "quest", "x", "y", "type" },
 	rungs = { "spell", "min", "max" },

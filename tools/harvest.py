@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 16
+SCHEMA = 17
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -79,7 +79,7 @@ FIELDS = {
     "container": ["id", "copper", "items", "mixed", "busy"],
     "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
-             "pvp", "uclass", "behind", "drunk"],
+             "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests"],
     "dialog": ["what", "source", "map", "x", "y", "life"],
     "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range"],
     "life": ["life", "npc", "guid"],
@@ -96,8 +96,8 @@ FIELDS = {
     "skill": ["line", "rank"],
     "encounter": ["id", "difficulty", "size", "won", "creatures"],
     "vendor": ["npc", "map", "x", "y", "hid", "rows", "reaction", "repair"],
-    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction"],
-    "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
+    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction", "type"],
+    "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp", "spells", "skill"],
     "gain": ["xp", "rows", "pool", "rested"],
     "drunk": ["degree"],
     "turnin": ["quest", "xp", "coin"],
@@ -105,27 +105,33 @@ FIELDS = {
     "refuse": ["quest", "error"],
     "balk": ["source", "error", "need", "map", "x", "y"],
     "questmap": ["map", "rows"],
-    "craft": ["spell", "color", "line", "rank"],
+    "craft": ["spell", "color", "line", "rank", "map", "x", "y"],
     "made": ["item", "quantity"],
     "offer": ["source", "window", "hid", "rows"],
     "vignette": ["vignette", "source", "type", "quest", "map", "x", "y"],
     "questline": ["map", "rows"],
     "taxi": ["map", "rows"],
+    "flight": ["source", "node", "map", "x", "y", "rows"],
     "poi": ["map", "rows"],
+    "graveyard": ["map", "rows"],
+    "entrance": ["map", "rows"],
     "recipes": ["line", "rank", "filtered", "rows"],
 }
 # a list's row values, as Model.lua's ROWS
 ROWS = {
-    "vendor": ["item", "price", "stack", "stock", "usable", "items", "currencies"],
-    "trainer": ["spell", "cost", "level", "rank", "state"],
+    "vendor": ["item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart"],
+    "trainer": ["spell", "cost", "level", "rank", "state", "item"],
     "questline": ["quest", "line", "x", "y"],
-    "offer": ["quest", "state"],
+    "offer": ["quest", "state", "trivial", "frequency", "repeatable"],
     "log": ["quest", "state", "objectives"],
     "rep": ["faction", "reaction", "standing"],
     "taxi": ["node", "x", "y", "faction", "known"],
     "poi": ["poi", "x", "y", "texture", "faction", "link"],
     "recipes": ["spell", "ready"],
-    "gossip": ["option", "icon"],
+    "gossip": ["option", "icon", "override"],
+    "flight": ["node", "reach", "cost"],
+    "graveyard": ["graveyard", "poi", "x", "y", "selectable"],
+    "entrance": ["instance", "poi", "x", "y"],
     "gain": ["faction", "delta"],
     "questmap": ["quest", "x", "y", "type"],
     "rungs": ["spell", "min", "max"],
@@ -158,7 +164,14 @@ ROWS = {
 # the turnin line (a quest handed in, its experience and copper). Schema 13 added the edge line (Edges.lua:
 # each plate's coming and going and each interaction distance crossed, with the player's place) and
 # gave dialog life (the creature's life in the UI session, as its edges name it). Schema 16 gave the
-# vendor line repair (CanMerchantRepair: whether the NPC repairs).
+# vendor line repair (CanMerchantRepair: whether the NPC repairs). Schema 17 (the 2026-12-04 audit)
+# gave trainer type (C_Trainer.GetTrainerType: 0 general, 2 tradeskills, 3 pet, whose cost is
+# training points) and a trainer row's item (a service whose tooltip is an item's), wrote no trainer
+# list before its services load (every earlier visit began with an empty list, which is no list),
+# and a trainer window's dialog line; unit ctype, related and quests (the quests its tooltip names);
+# vendor rows purchasable and queststart; handin spells and skill; offer rows trivial, frequency and
+# repeatable; gossip rows override; craft its place; the flight, graveyard and entrance lines; and
+# wrote an empty window whose corpse the game's answer named as that corpse's kill window, nothing in it.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -206,11 +219,23 @@ BEFORE.setdefault(13, {})["edge"] = ["edge", "npc", "life", "near", "dead", "loa
 # schema 16 gave the vendor line repair (CanMerchantRepair): every older schema had schema 15's
 for _schema in range(1, 16):
     BEFORE.setdefault(_schema, {}).setdefault("vendor", ["npc", "map", "x", "y", "hid", "rows", "reaction"])
+# schema 17 changed these: every older schema with no entry of its own for one had schema 16's
+CHANGED17 = {
+    "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
+             "pvp", "uclass", "behind", "drunk"],
+    "trainer": ["npc", "map", "x", "y", "filtered", "hid", "rows", "reaction"],
+    "handin": ["quest", "source", "items", "currencies", "rewards", "choices", "coin", "xp"],
+    "craft": ["spell", "color", "line", "rank"],
+}
+for _schema in range(1, 17):
+    for _kind, _fields in CHANGED17.items():
+        BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
-FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading"}
+FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",
+         "purchasable", "queststart", "related", "trivial", "repeatable", "selectable"}
 TABLES = {"items", "currencies", "rewards", "choices", "range"}  # {id: n}, empty for "-"
-LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus"}  # numbers joined by "," (a row's by "+"), empty for "-"
+LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "quests", "spells"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}
 Z95, Z975 = 1.959964, 2.241403
 
@@ -454,6 +479,10 @@ class Creature:
         self.results = Counter()  # the corpses' last word, and "unsaid"
         self.had, self.none = 0, 0  # the first step's lootable and empty: tap read, not denied
         self.opened = Tally()
+        # lootable corpses no kill window of ours recorded, and of them the skinned: each was
+        # emptied unrecorded (an empty window before schema 17 named no corpse), so none is in
+        # `opened`, neither its contents nor its being empty
+        self.unopened, self.skinned = 0, 0
 
 
 def facts(recs):
@@ -465,6 +494,10 @@ def facts(recs):
             kills[rec["k"]] = rec
         elif rec["kind"] == "corpse":
             last[rec["k"]] = rec
+    opened, skinned = set(), set()
+    for rec in recs:
+        if rec["kind"] == "loot" and rec.get("k") is not None:
+            (opened if rec["window"] == "kill" else skinned if rec["window"] == "skin" else set()).add(rec["k"])
     creatures = {"solo": defaultdict(Creature), "group": defaultdict(Creature)}
     for k, kill in kills.items():
         c = creatures["solo" if kill["group"] == 0 else "group"][kill["npc"]]
@@ -474,6 +507,9 @@ def facts(recs):
         if corpse and corpse["tap"] is False:
             c.had += corpse["result"] == "lootable"
             c.none += corpse["result"] == "empty"
+        if corpse and corpse["result"] == "lootable" and k not in opened:
+            c.unopened += 1
+            c.skinned += k in skinned
     other, hidden = defaultdict(Tally), 0
     for rec in recs:
         if rec["kind"] == "container":
@@ -518,6 +554,9 @@ def print_rates(recs, only=None):
             r = c.results
             print("npc %d %s: kills %d | corpses lootable %d empty %d tagged %d unknown %d not said yet %d | opened %d" % (
                 npc, bucket, c.kills, r["lootable"], r["empty"], r["tagged"], r["unknown"], r["unsaid"], c.opened.n))
+            if c.unopened:
+                print("    lootable and never opened on record: %d (%d of them skinned, so emptied unrecorded): left out of the rates" % (
+                    c.unopened, c.skinned))
             first = None
             if bucket == "solo":
                 first = (c.had, c.none)

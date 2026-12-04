@@ -466,18 +466,21 @@ def fixed():
     # the lists, hand-ins and vignettes read back, rows and their tables too
     for rec in (
         {"kind": "vendor", "npc": 248201, "map": 1413, "x": 516, "y": 300, "hid": 2, "rows": [
-            {"item": 2320, "price": 10, "stack": 1, "stock": -1, "usable": True, "items": {}, "currencies": {}},
+            {"item": 2320, "price": 10, "stack": 1, "stock": -1, "usable": True, "items": {}, "currencies": {}, "purchasable": True,
+             "queststart": False},
             {"item": 252850, "price": 0, "stack": 1, "stock": 3, "usable": False, "items": {248772: 2, 2321: 1},
-             "currencies": {3402: 150}}], "reaction": 6, "repair": True},
+             "currencies": {3402: 150}, "purchasable": None, "queststart": None}], "reaction": 6, "repair": True},
         {"kind": "vendor", "npc": 3500, "map": None, "x": None, "y": None, "hid": None, "rows": [], "reaction": None, "repair": None},
         {"kind": "trainer", "npc": 3007, "map": 1456, "x": 410, "y": 422, "filtered": True, "hid": None, "rows": [
-            {"spell": 2152, "cost": 50, "level": 5, "rank": 1, "state": "available"},
-            {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used"}], "reaction": 5},
+            {"spell": 2152, "cost": 50, "level": 5, "rank": 1, "state": "available", "item": None},
+            {"spell": None, "cost": 100, "level": 10, "rank": 0, "state": "unavailable", "item": 6948},
+            {"spell": 3753, "cost": None, "level": None, "rank": None, "state": "used", "item": None}], "reaction": 5, "type": 2},
         {"kind": "handin", "quest": 91234, "src": "npc", "id": 248201, "items": {248772: 1}, "currencies": {3402: 30},
-         "rewards": {2589: 2, 6948: 1}, "choices": {2575: 1, 2576: 1}, "coin": 3500, "xp": 450},
+         "rewards": {2589: 2, 6948: 1}, "choices": {2575: 1, 2576: 1}, "coin": 3500, "xp": 450, "spells": [2061, 5185], "skill": 5},
         {"kind": "handin", "quest": 91235, "src": None, "id": None, "items": {}, "currencies": {}, "rewards": {}, "choices": {},
-         "coin": None, "xp": None},
-        {"kind": "gossip", "src": "npc", "id": 3322, "rows": [{"option": 51521, "icon": 132060}, {"option": 51522, "icon": None}]},
+         "coin": None, "xp": None, "spells": [], "skill": None},
+        {"kind": "gossip", "src": "npc", "id": 3322, "rows": [{"option": 51521, "icon": 132060, "override": 132052},
+                                                               {"option": 51522, "icon": None, "override": None}]},
         {"kind": "gossip", "src": "object", "id": 7, "rows": []},
         {"kind": "object", "src": "object", "id": 1731, "map": 1411, "x": 400, "y": 600},
         {"kind": "balk", "src": "object", "id": 1732, "error": "ERR_USE_LOCKED_WITH_SPELL_KNOWN_SI", "need": 175, "map": 1411, "x": 1, "y": 2},
@@ -489,7 +492,8 @@ def fixed():
         {"kind": "refuse", "quest": 8, "error": "ERR_QUEST_FAILED_LOW_LEVEL"},
         {"kind": "questmap", "map": 1411, "rows": [{"quest": 7, "x": 501, "y": 220, "type": 0}, {"quest": 9, "x": 5, "y": 6, "type": None}]},
         {"kind": "empty", "window": "skin", "map": 1411, "x": 3, "y": 4, "rank": 1},
-        {"kind": "craft", "spell": 2152, "color": 1, "line": 165, "rank": 37},
+        {"kind": "craft", "spell": 2152, "color": 1, "line": 165, "rank": 37, "map": 1453, "x": 610.25, "y": 702.5},
+        {"kind": "craft", "spell": 2153, "color": None, "line": None, "rank": None, "map": None, "x": None, "y": None},
         {"kind": "made", "item": 2304, "quantity": 1},
         {"kind": "empty", "window": None, "map": None, "x": None, "y": None, "rank": None},
         {"kind": "variant", "window": "kill", "src": "npc", "id": 3242, "item": 15210, "suffix": -19, "bonus": []},
@@ -505,7 +509,7 @@ def fixed():
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 3242, "map": 1413, "x": 1, "y": 2, "life": 17},
         {"kind": "unit", "via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499,
          "dead": False, "attack": True, "near": 9, "tap": False, "them": 2, "sex": 3, "pvp": False,
-         "uclass": 1, "behind": True, "drunk": 2},
+         "uclass": 1, "behind": True, "drunk": 2, "ctype": 1, "related": True, "quests": [844, 845]},
         {"kind": "vignette", "vignette": 5812, "src": "npc", "id": 14491, "type": 0, "quest": 84210, "map": 1413, "x": 421, "y": -3},
         {"kind": "vignette", "vignette": 6440, "src": "object", "id": 2843, "type": 3, "quest": None, "map": None, "x": None, "y": None},
         {"kind": "vignette", "vignette": 77, "src": None, "id": None, "type": None, "quest": None, "map": 1456, "x": None, "y": None},
@@ -513,12 +517,20 @@ def fixed():
             {"quest": 844, "line": 5001, "x": 516, "y": 300}, {"quest": 845, "line": None, "x": None, "y": None}]},
         {"kind": "questline", "map": 1454, "rows": []},
         {"kind": "offer", "src": "npc", "id": 3429, "window": "gossip", "hid": None, "rows": [
-            {"quest": 844, "state": "active"}, {"quest": 845, "state": "offer"}]},
+            {"quest": 844, "state": "active", "trivial": None, "frequency": None, "repeatable": None},
+            {"quest": 845, "state": "offer", "trivial": False, "frequency": 1, "repeatable": True}]},
         {"kind": "offer", "src": "object", "id": 2843, "window": "greeting", "hid": 1, "rows": []},
         {"kind": "taxi", "map": 1413, "rows": [
             {"node": 25, "x": 516, "y": 303, "faction": 1, "known": True},
             {"node": 80, "x": 1004, "y": 0, "faction": 0, "known": False},
             {"node": 81, "x": None, "y": None, "faction": None, "known": None}]},
+        {"kind": "flight", "src": "npc", "id": 3310, "node": 23, "map": 1454, "x": 450.5, "y": 637.25, "rows": [
+            {"node": 22, "reach": 1, "cost": 1500}, {"node": 23, "reach": 0, "cost": None}, {"node": 25, "reach": 2, "cost": None}]},
+        {"kind": "flight", "src": None, "id": None, "node": None, "map": None, "x": None, "y": None, "rows": []},
+        {"kind": "graveyard", "map": 1411, "rows": [{"graveyard": 10, "poi": 2001, "x": 450, "y": 120, "selectable": False},
+                                                     {"graveyard": 11, "poi": None, "x": None, "y": None, "selectable": None}]},
+        {"kind": "entrance", "map": 1414, "rows": [{"instance": 226, "poi": 6501, "x": 520, "y": 480}]},
+        {"kind": "entrance", "map": 1411, "rows": []},
         {"kind": "poi", "map": 1440, "rows": [
             {"poi": 1171, "x": 452, "y": 551, "texture": 9, "faction": None, "link": 1450},
             {"poi": 1172, "x": 1, "y": 2, "texture": None, "faction": 469, "link": None}]},
@@ -561,8 +573,8 @@ def fixed():
     # each chunk is read by its header's schema: a unit line of schema 1 held health, of 2 and
     # 3 nothing past its place, and a can line (a kind no longer written) reads as its kind alone
     unit = {"via": "plate", "npc": 3242, "level": 12, "class": "normal", "reaction": 2, "map": 1413, "x": 501, "y": 499}
-    whole = {f: dict(unit, dead=False, attack=True).get(f) for f in harvest.FIELDS["unit"]}
-    now = lua.M.Line(lua.table(kind="unit", **{k: v for k, v in whole.items() if v is not None}), 3)
+    whole = {f: dict(unit, dead=False, attack=True, quests=[]).get(f) for f in harvest.FIELDS["unit"]}
+    now = lua.M.Line(lua.table(kind="unit", **{k: v for k, v in whole.items() if v not in (None, [])}), 3)
     four = "0 session schema=4 time=100\n3 unit plate 3242 12 normal 2 1413 501 499 0 503 497 12"
     old = "0 session schema=1 time=100\n3 unit plate 3242 12 normal 2 - 1413 501 499\n4 can 1 4 1 1"
     three = "0 session schema=3 time=100\n3 unit plate 3242 12 normal 2 1413 501 499"
@@ -734,11 +746,55 @@ def fixed():
     results = [(r["result"], r.get("was"), r["by"]) for r in lua.out if r["kind"] == "corpse" and r["k"] == 2]
     if results != [("empty", None, "read"), ("lootable", "empty", "open")]:
         p.append(f"2 a corpse called empty and then opened said {results}")
+    p += emptied()
     # a session header and a chunk's counts read back
     line = lua.M.Line(lua.table(kind="session", install="00ab", schema=1, build="1.60.1.71139", prof={393: 150, 182: 75}), 0)
     back = harvest.parse_line(line)
     if (back["install"], back["schema"], back["build"], back["prof"]) != ("00ab", 1, "1.60.1.71139", "182:75,393:150"):
         p.append(f"6 a session header reads back {back}")
+    return p + lua.problems
+
+
+def emptied():
+    """An empty window no cast opened is its corpse's kill window, nothing in it, when exactly one
+    corpse called lootable and not opened by us went from loot to none while it was open (the
+    game's answer at its close, or a UNIT_LOOT "no" in between); with none or several, the empty
+    line (Model.lua's EmptyWindow and Shut)."""
+    p = []
+    a, b = "Creature-0-1-2-3-9-0000A1", "Creature-0-1-2-3-8-0000B2"
+    for case, flip, after, want in (("asked again", None, {a: False, b: True}, "tied"),
+                                     ("UNIT_LOOT", a, {a: True, b: True}, "tied"),
+                                     ("both", None, {a: False, b: False}, "several"),
+                                     ("neither", None, {a: True, b: True}, "none")):
+        lua = Lua()
+        for guid, npc in ((a, 9), (b, 8)):
+            lua.M.Kill(lua.m, guid, 0, lua.table(npc=npc, group=0, map=1411, x=1, y=2))
+            lua.M.Verdict(lua.m, guid, True, 0)
+        before = len(lua.out)
+        lua.M.EmptyWindow(lua.m, lua.table(kind="empty", map=1411, x=5, y=6), lambda guid: True)
+        if len(lua.out) != before:
+            p.append(f"2 {case}: an empty window no cast opened was written before its close")
+        if flip:
+            lua.M.Verdict(lua.m, flip, False, 0)
+        tie = lua.M.Shut(lua.m, 10, 0, lambda guid: after[guid])
+        made = [(r["kind"], r.get("window"), r.get("k"), r.get("id"), r.get("items")) for r in lua.out[before:]]
+        expect = [("loot", "kill", 1, 9, {})] if want == "tied" else [("empty", None, None, None, None)]
+        if tie != want or made != expect:
+            p.append(f"2 {case}: an empty window's close said {tie} and wrote {made}, want {want} and {expect}")
+        if want == "tied":
+            c = harvest.facts([harvest.parse_line(r["line"]) for r in lua.out])[0]["solo"][9]
+            if (c.opened.n, dict(c.opened.items), c.unopened) != (1, {}, 0):
+                p.append(f"2 {case}: the tied empty window is not one opened corpse with nothing in it for harvest.py")
+        if lua.M.Shut(lua.m, 11, 0, lambda guid: False) is not None:
+            p.append(f"2 {case}: a second close found an empty window waiting")
+    # a lootable corpse never opened, then skinned, is counted apart, out of the rates
+    lua = Lua()
+    lua.M.Kill(lua.m, a, 0, lua.table(npc=9, group=0))
+    lua.M.Verdict(lua.m, a, True, 0)
+    lua.M.Window(lua.m, 5, 0, lua.lua.table_from([lua.table(guid=a, src="npc", id=9, window="skin", copper=0, items={})]))
+    c = harvest.facts([harvest.parse_line(r["line"]) for r in lua.out])[0]["solo"][9]
+    if (c.unopened, c.skinned, c.opened.n) != (1, 1, 0):
+        p.append(f"2 a lootable corpse skinned unopened reads unopened {c.unopened}, skinned {c.skinned}, opened {c.opened.n}")
     return p + lua.problems
 
 

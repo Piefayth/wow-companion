@@ -7,7 +7,9 @@
 -- and 15 of 73 visits never got a whole list waiting for it (the audit, M26). Nothing
 -- is asked of the server for it: the merchant window's own rows load what they show. Per row the
 -- item ID, its price in copper, stack, stock (-1: unlimited), whether the player can use
--- it, and its extended cost as item and currency IDs with counts; and the NPC's reaction to the
+-- it, and its extended cost as item and currency IDs with counts, whether the player can buy it
+-- now and whether it starts a quest (purchasable, queststart: C_MerchantFrame.GetItemInfo's;
+-- schema 17); and the NPC's reaction to the
 -- player (reaction: UnitReaction), which its prices are for: a vendor's price falls with the
 -- player's standing with it (29 rows 10% apart by character, the Fable audit's 1), so a price is
 -- this standing's, never the item's. Whether the NPC repairs (repair: CanMerchantRepair, the
@@ -39,7 +41,8 @@ local function row(i)
 	if not info or not H.Read("vendor.loaded", info.name) then return nil end
 	local r = { item = H.Read("vendor.item", GetMerchantItemID(i)), price = H.Read("vendor.price", info.price),
 		stack = H.Read("vendor.stack", info.stackCount), stock = H.Read("vendor.stock", info.numAvailable),
-		usable = H.Read("vendor.usable", info.isUsable), items = {}, currencies = {} }
+		usable = H.Read("vendor.usable", info.isUsable), items = {}, currencies = {},
+		purchasable = H.Read("vendor.purchasable", info.isPurchasable), queststart = H.Read("vendor.queststart", info.isQuestStartItem) }
 	if not (r.item and r.price and r.stack and r.stock and r.usable ~= nil) then return nil end
 	if H.Read("vendor.extended", info.hasExtendedCost) and not costs(i, r) then return nil end
 	return r
