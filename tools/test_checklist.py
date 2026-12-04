@@ -879,15 +879,16 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
         got = []
         for _, x, y, (lo, hi) in l:
             px, py = x / 1000 * w, y / 1000 * h
+            e = 0
             if x == int(x) and y == int(y):
                 # a place in whole thousandths was rounded by up to half of one each way
                 e = math.sqrt(w * w + h * h) / 2000
                 lo, hi = max(0, lo - e), hi + e
-            p = (px, py, hi)
+            p = (px, py, hi, e)
             if hi > 0:
                 inside = [(sx, sy) for sx, sy in spawns.get(n, []) if lo <= math.hypot(sx - px, sy - py) <= hi]
                 if len(inside) == 1:
-                    p = (inside[0][0], inside[0][1], 0)
+                    p = (inside[0][0], inside[0][1], 0, e)
             got.append(p)
         kept = []
         for i, a in enumerate(got):
@@ -1205,30 +1206,33 @@ def questions(lua, M, G, Rec, T, rnd, run, check):
             have = resolved.get(n, 0)
             add(cell, "drops:%d" % n, "drops", n, "known from %d resolved corpses" % have if have >= 3 else None, None, have)
 
-    for n, ps in places.items():
-        for p in ps:
-            for c in under(*p):
-                npc(c, n)
-    # the creatures asked anything, and where each stands: a place no wider than a window's reach
-    # (T.SPOT) a spot, the spots that overlap one spot (the tightest: least radius, then x, then
-    # y), a wider place an area
-    asking = {t[2] for ts in want.values() for t in ts if t[1] not in ("object", "node")}
+    # where each stands: a place no wider than a window's reach (T.SPOT, plus the record's own
+    # rounding) a spot, the spots that overlap one spot (the tightest: least radius, then x, then
+    # y), a wider place an area; its questions in every cell a spot or area of it overlaps
     things_want = set()
     for n, ps in places.items():
         ps = sorted(ps, key=lambda p: (p[2], p[0], p[1]))
         joined = set()
+
+        def spot(a):
+            return a[2] <= T.SPOT + a[3]
         for i, a in enumerate(ps):
-            if a[2] <= T.SPOT and i not in joined:
+            if spot(a) and i not in joined:
                 joined.add(i)
                 group = [a]
                 for g in group:
                     for j, b in enumerate(ps):
-                        if j not in joined and b[2] <= T.SPOT and math.hypot(g[0] - b[0], g[1] - b[1]) <= g[2] + b[2]:
+                        if j not in joined and spot(b) and math.hypot(g[0] - b[0], g[1] - b[1]) <= g[2] + b[2]:
                             joined.add(j)
                             group.append(b)
                 things_want.add((n, "spot", round(a[0], 6), round(a[1], 6), round(a[2], 6)))
-            elif a[2] > T.SPOT:
+            elif not spot(a):
                 things_want.add((n, "area", round(a[0], 6), round(a[1], 6), round(a[2], 6)))
+            else:
+                continue
+            for c in under(*a[:3]):
+                npc(c, n)
+    asking = {t[2] for ts in want.values() for t in ts if t[1] not in ("object", "node")}
     for o, cs in opened_obj.items():
         for c, when in cs.items():
             node = obj_info.get(o, {}).get("gather") or gathered.get(o)

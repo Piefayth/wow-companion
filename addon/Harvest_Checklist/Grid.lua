@@ -98,8 +98,8 @@ end
 -- Where a creature can stand, from bounds on its distance from points: cons = { { x, y, lo, hi },
 -- ... }, each saying the creature stood between lo and hi yards from the point x, y (yards east
 -- and south of a map's top left). G.Inside says whether a point meets every bound; G.Region
--- gives { x, y, r }, a circle holding every point that does (the middle of their extent, and half
--- its diagonal), nil when none does (it did not stand still). Each side of the extent is found by
+-- gives { x, y, r }, a circle holding every point that does (the middle of their extent and half
+-- its diagonal, or the tightest bound's own circle when that is smaller), nil when none does (it did not stand still). Each side of the extent is found by
 -- halving squares from the tightest bound's, nearest that side first: a square some bound rules
 -- out wholly is dropped, as is one that cannot reach past the side found so far; one every bound
 -- allows wholly, or STEP yards a side, sets the side. So no point that meets them is ever left
@@ -162,12 +162,16 @@ function G.Region(cons)
 	local t
 	t, cons = test(cons, x, y, s)
 	if t == "out" then return nil end
-	-- only the tightest binds there: the extent is its own circle's square, exactly
-	if #cons == 1 and cons[1] == tight then return { x = tight.x, y = tight.y, r = tight.hi * math.sqrt(2) } end
+	-- only the tightest binds there: the place is its own circle, exactly
+	if #cons == 1 and cons[1] == tight then return { x = tight.x, y = tight.y, r = tight.hi } end
 	local x0 = least(cons, x, y, s, SIDES[1])
 	if not x0 then return nil end
 	local x1, y0, y1 = -least(cons, x, y, s, SIDES[2]), least(cons, x, y, s, SIDES[3]), -least(cons, x, y, s, SIDES[4])
-	return { x = (x0 + x1) / 2, y = (y0 + y1) / 2, r = math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2) / 2 }
+	-- the circle round the extent's box, or the tightest bound's own circle when that is the
+	-- smaller: both hold every point the bounds allow (a box's corners can lie outside a circle)
+	local r = math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2) / 2
+	if r >= tight.hi then return { x = tight.x, y = tight.y, r = tight.hi } end
+	return { x = (x0 + x1) / 2, y = (y0 + y1) / 2, r = r }
 end
 -- fn(cell) for each cell of map m the circle of r yards round x, y (yards) overlaps
 function G.Under(m, x, y, r, fn)

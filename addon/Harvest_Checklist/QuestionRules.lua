@@ -38,8 +38,10 @@ T.PLATE = 15
 -- the edges round each window recorded so far had all four distances within (near 15)
 T.WINDOW = T.NEAR[2][2]
 -- a place no wider than this (its radius, yards) is a spot, a pin on the map: known at least as
--- exactly as a window opened by the creature places it (T.WINDOW). A wider one is an area: where
--- it may stand, not where it stands
+-- exactly as a window opened by the creature places it (T.WINDOW), plus the rounding of the
+-- record that bounds it most tightly (a place Harvest wrote in whole thousandths, before schema
+-- 14, was rounded by up to half of one each way: a window recorded so is still a window's place).
+-- A wider one is an area: where it may stand, not where it stands
 T.SPOT = T.WINDOW
 -- the reaction (UnitReaction) from which a creature is friendly to the player
 local FRIENDLY = 5
@@ -516,6 +518,8 @@ local function solved(bounds, m, yards)
 		else
 			p = HarvestChecklist.Grid.Region(cons)
 		end
+		-- the rounding the spot test allows (T.SPOT): the tightest bound's, which the place lies in
+		if p then p.e = tight.e or 0 end
 	end
 	c = { n = #bounds, m = m, cons = cons, tight = tight, p = p }
 	regions[bounds] = c
@@ -580,7 +584,7 @@ function T.Places(f, map, m, id, spawnsOf, pace)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
 	local function yards(b)
 		local e = (b.x % 1 == 0 and b.y % 1 == 0) and rounded or 0
-		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e }
+		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e }
 	end
 	local places, patches = {}, {}
 	local function placed(bounds)
@@ -663,11 +667,12 @@ function T.Places(f, map, m, id, spawnsOf, pace)
 		end
 	end
 	-- the spots that overlap one another: one spot, the tightest of them (kept is smallest first)
+	local function spot(a) return a.r <= T.SPOT + (a.e or 0) end
 	local spots, areas, joined = {}, {}, {}
 	near = {}
 	local index = {}
 	for i, a in ipairs(kept) do
-		if a.r <= T.SPOT then
+		if spot(a) then
 			index[a] = i
 			local k = bucket(a.x, a.y)
 			near[k] = near[k] or {}
@@ -675,12 +680,12 @@ function T.Places(f, map, m, id, spawnsOf, pace)
 		end
 	end
 	for i, a in ipairs(kept) do
-		if a.r <= T.SPOT and not joined[i] then
+		if spot(a) and not joined[i] then
 			joined[i] = true
 			local group, n = { a }, 1
 			while n <= #group do
 				local g = group[n]
-				around(g, 2 * T.SPOT, function(b)
+				around(g, 2 * (T.SPOT + rounded), function(b)
 					if not joined[index[b]] and apart(g, b) <= g.r + b.r then
 						joined[index[b]] = true
 						group[#group + 1] = b
@@ -692,7 +697,7 @@ function T.Places(f, map, m, id, spawnsOf, pace)
 		end
 	end
 	for _, a in ipairs(kept) do
-		if a.r > T.SPOT then areas[#areas + 1] = a end
+		if not spot(a) then areas[#areas + 1] = a end
 	end
 	local whole
 	if #patches > 0 then

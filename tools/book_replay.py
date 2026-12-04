@@ -13,6 +13,8 @@ random worlds could not show:
     "Place not recorded" holds those with no map)
   - the tab's work in a frame (its solving and drawing, on the stand-in's frames): the longest,
     and how many frames passed 8 ms
+  - (the fifth round) every creature a window of which was recorded is a spot on that map, unless
+    it moved while watched
 
     python -I tools/book_replay.py [uiMapID x y ...] [--character ID]   (needs `pip install lupa`)
 
@@ -209,6 +211,32 @@ if biggest then
 	local s = settle()
 	say("  a zone heading of %d things crossed and stepped off at once: settled in %d frames", #biggest.entry.list, s)
 	if s < 0 then wrong("%s: still finding after a zone heading was crossed and stepped off at once", TAG) end
+end
+-- a creature a window of which was recorded with its place is a spot there (the critique's fifth
+-- round: the rounding of records in whole thousandths filed two thirds of them as areas), unless
+-- it moved while watched
+if PREREAD then
+	local f, book = C.Facts(), C.BookFacts()
+	local function windowed(npc, map)
+		local function is(b) return b.lo == 0 and b.hi == T.WINDOW end
+		for _, b in ipairs(f.sights[npc] and f.sights[npc][map] or {}) do if is(b) then return true end end
+		for _, l in ipairs(f.livesOf[npc] or {}) do
+			if l.map == map then for _, b in ipairs(l.bounds) do if is(b) then return true end end end
+		end
+	end
+	local n, spot, moved = 0, 0, 0
+	for npc, e in pairs(book.npcs) do
+		for map in pairs(e.maps) do
+			local m = C.Map(map)
+			if m and windowed(npc, map) then
+				local p = T.Places(f, map, m, npc)
+				n = n + 1
+				if #p.spots > 0 then spot = spot + 1 elseif p.moved then moved = moved + 1 end
+			end
+		end
+	end
+	say("  creatures a window of which was recorded, by map: %d; a spot: %d; moved while watched: %d", n, spot, moved)
+	if spot + moved < n then wrong("%s: %d creatures a window placed are no spot", TAG, n - spot - moved) end
 end
 say("  the tab's work in %d frames: %d over 8 ms, the longest %.1f ms", ticks, slow, longest)
 return out, bad
