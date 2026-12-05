@@ -23,6 +23,9 @@ serde_json = "1"
 # (LNK2038, measured 2026-11-11); its DLLs carry their own runtime inside. So
 # sherpa-onnx-c-api.dll and onnxruntime.dll sit beside the exe, wherever it runs.
 sherpa-onnx = { version = "2.0.1", default-features = false, features = ["shared"] }
+# named directly so build.rs runs after its build script, which puts the DLLs in the
+# profile's folder; build.rs copies them beside the test binaries in deps/
+sherpa-onnx-sys = { version = "2.0.1", default-features = false, features = ["shared"] }
 
 # Whisper's backend, chosen at build time (one binary per backend):
 # cuda (NVIDIA; the default, set CUDAARCHS to the card's generation), vulkan (any

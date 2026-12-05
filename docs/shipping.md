@@ -97,7 +97,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/requirements.txt
 - tools/taint_audit.py
 
-## Source (65)
+## Source (66)
 
 - Cargo.lock
 - Cargo.toml
@@ -120,6 +120,7 @@ and their DLLs, and the empty folders player/ and models/.
 - crates/setup/src/models.rs
 - crates/setup/src/python.rs
 - crates/voice/Cargo.toml
+- crates/voice/build.rs
 - crates/voice/src/bluetooth.rs
 - crates/voice/src/cue.rs
 - crates/voice/src/lib.rs

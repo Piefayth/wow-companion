@@ -3253,6 +3253,7 @@ dependencies = [
  "cpal",
  "serde_json",
  "sherpa-onnx",
+ "sherpa-onnx-sys",
  "whisper-rs",
  "windows",
  "wow-companion-pad",
