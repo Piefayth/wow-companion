@@ -90,14 +90,12 @@ local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
 end
--- with no row under the cursor, the band is empty. Which section the cursor is in
--- (none: the page's first) is told on the bus, SETTINGS_WHERE: the Companion window's header says it.
+-- with no row under the cursor, the band is empty. Which section the cursor is in (nil: none)
+-- is told on the bus, SETTINGS_WHERE: the Companion window's header says it.
 local described
-local sectionOf
 local function describe(row)
 	described = row
-	local at = row and { row = row } or rows[1]
-	WC.Send("SETTINGS_WHERE", at and sectionOf(at))
+	WC.Send("SETTINGS_WHERE", row and (row.section or "General"))
 	if row and row.text then
 		bandName:SetText(textOf(row.label))
 		bandText:SetText(textOf(row.text))
@@ -484,7 +482,7 @@ end
 -- Every row made once; the page laid out again whenever one is added:
 -- sections in the order of their first row, rows in order within each, a gap
 -- and a divider between sections.
-sectionOf = function(e) return e.row.section or "General" end
+local function sectionOf(e) return e.row.section or "General" end
 local function orderOf(e) return e.row.order or 50 end
 -- The vines and the scroll bar above the drop shadow of whatever window shows
 -- the page (the Companion's page well casts one from its top, its level + 20),
@@ -504,12 +502,15 @@ local function lift()
 	for f, over in pairs(barLevels) do f:SetFrameLevel(base + 5 + over) end
 end
 -- the joints, outside the scroll frame, shown only while their divider is
--- shown and inside it
+-- shown and inside it; a section's name only while its line is inside the rows' cut (the names
+-- well runs on down beside the note, where a name stood beside no row)
 local function joints()
 	local top, bottom = scroll:GetTop(), scroll:GetBottom()
 	for _, h in pairs(headers) do
 		local y = h.divider:IsShown() and top and select(2, h.divider:GetCenter())
 		h.join:SetShown(y and y <= top and y >= bottom or false)
+		local foot = h:GetBottom()
+		h:SetAlpha((not foot or not bottom or foot >= bottom) and 1 or 0)
 	end
 end
 scroll:HookScript("OnVerticalScroll", joints)

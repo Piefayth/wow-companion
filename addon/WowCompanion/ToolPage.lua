@@ -367,7 +367,7 @@ function WC.ToolPage(p, home, name)
 		end
 		crumbs:ClearAllPoints()
 		crumbs:SetPoint("LEFT", head, "LEFT", x, -1)
-		local after = x + crumbs:GetStringWidth() + 4
+		local after = x + crumbs:GetStringWidth()
 		icon:ClearAllPoints()
 		icon:SetPoint("LEFT", head, "LEFT", after, 0)
 		if ic and atlas then icon:SetAtlas(ic) elseif ic then icon:SetTexture(ic) end

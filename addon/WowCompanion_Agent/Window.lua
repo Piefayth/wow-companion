@@ -347,10 +347,21 @@ local function buildTabs(frame, messages)
 	end
 	pages[2] = page()
 	-- Settings' header: the section the cursor is in (SettingsPage.lua says it), where a tool's
-	-- page names its place
-	local settingsTitle = WC.Style.Font(pages[2].host.head, WC.Style.FONT.title)
+	-- page names its place; at its right, as a tool's state, whether the companion is heard from
+	local settingsHead = pages[2].host.head
+	local settingsTitle = WC.Style.Font(settingsHead, WC.Style.FONT.title)
 	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, 0)
 	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "") end)
+	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
+	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_PAD, 0)
+	local stateSince = 1
+	settingsHead:SetScript("OnUpdate", function(_, dt)
+		stateSince = stateSince + dt
+		if stateSince < 1 then return end
+		stateSince = 0
+		local up = WowCompanion_IsUp and WowCompanion_IsUp()
+		settingsState:SetText(up and WC.Style.GOOD .. "connected|r" or WC.Style.BAD .. "not heard from|r")
+	end)
 
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
 	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on
