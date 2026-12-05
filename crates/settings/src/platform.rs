@@ -52,6 +52,12 @@ impl Process {
     pub fn started(&self) -> u64 {
         self.started
     }
+
+    /// When it started, as the clock (the creation FILETIME: 100 ns since 1601).
+    pub fn started_at(&self) -> std::time::SystemTime {
+        const UNIX_IN_FILETIME: u64 = 116_444_736_000_000_000;
+        std::time::UNIX_EPOCH + std::time::Duration::from_nanos(self.started.saturating_sub(UNIX_IN_FILETIME).saturating_mul(100))
+    }
 }
 
 impl Drop for Process {

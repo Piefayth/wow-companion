@@ -6,13 +6,6 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let suite = crate::home().join("addon");
     // Modules.lua is built from modules/, never edited by hand
     modules::regenerate(None)?;
-    // folders the running game cannot see until it is restarted
-    let mut fresh: Vec<String> = Vec::new();
-    let mut note_fresh = |dir: &Path| {
-        if !dir.exists() {
-            fresh.push(dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default());
-        }
-    };
     // the ledger the setup window's uninstall works from; a folder an earlier
     // install wrote and this one does not (the agents' addons, once they are off)
     // is retired below
@@ -21,7 +14,6 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let names = companion_addons(&suite, agents)?;
     for name in &names {
         let (source, installed) = (suite.join(&name), addons.join(&name));
-        note_fresh(&installed);
         copy_dir(&source, &installed)?;
         remove_stale(&source, &installed, generated(&name))?;
         written.push(installed);
@@ -49,7 +41,6 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let slot_files = |slot: u32| [format!("{}.toc", slot_name(slot)), "Slot.xml".to_string()];
     for slot in 1..=SLOTS {
         let dir = addons.join(slot_name(slot));
-        note_fresh(&dir);
         fs::create_dir_all(&dir)?;
         written.push(dir.clone());
         fs::write(dir.join(format!("{}.toc", slot_name(slot))), slot_toc(slot))?;
@@ -82,15 +73,42 @@ pub(crate) fn install(addons: &Path) -> io::Result<()> {
         println!("warning: could not record what was installed, for uninstall: {err}");
     }
     println!("installed the companion's addons and {SLOTS} slots into {}", addons.display());
-    match fresh.len() {
-        0 => println!("no new folders: a /reload loads the changes"),
-        n => println!(
-            "{n} new folder(s) ({}{}): fully restart the game so it sees them",
-            fresh.iter().take(3).cloned().collect::<Vec<_>>().join(", "),
-            if n > 3 { ", ..." } else { "" }
+    let game = wow_companion_settings::platform::Process::find("Wow.exe").map(|wow| wow.started_at());
+    println!("{}", restart_or_reload(&unseen(&written, game)));
+    Ok(())
+}
+
+/// The folders of `written` the running game has not seen: made (or made again) after it
+/// started, which it cannot load until it is restarted. Every one when the game is not
+/// running (its next start sees them all, and no reload is asked). Whether a folder is new
+/// to the game is its creation time against the game's start, never whether this install
+/// made it: an earlier install, or another copy's, may have made it while the game ran
+/// (16 walking-map folders laid down while the game ran, and install said a reload would
+/// do, 2026-12-05).
+fn unseen(written: &[PathBuf], game_started: Option<std::time::SystemTime>) -> Option<Vec<String>> {
+    let started = game_started?;
+    Some(
+        written
+            .iter()
+            .filter(|dir| fs::metadata(dir).and_then(|meta| meta.created()).map_or(true, |made| made > started))
+            .map(|dir| dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default())
+            .collect(),
+    )
+}
+
+/// What the player does next: nothing while the game is closed, a reload when it has seen
+/// every folder, else a restart.
+fn restart_or_reload(unseen: &Option<Vec<String>>) -> String {
+    match unseen {
+        None => "the game is not running: its next start loads everything".to_string(),
+        Some(names) if names.is_empty() => "every folder is one the running game has seen: a /reload loads the changes".to_string(),
+        Some(names) => format!(
+            "{} folder(s) the running game has not seen ({}{}): fully restart the game, a reload cannot load them",
+            names.len(),
+            names.iter().take(3).cloned().collect::<Vec<_>>().join(", "),
+            if names.len() > 3 { ", ..." } else { "" }
         ),
     }
-    Ok(())
 }
 
 /// The addons install lays down, sorted: the companion's, the addons whose .toc says
@@ -305,6 +323,28 @@ mod tests {
     use super::*;
     use wow_companion_settings::changes::Changes;
 
+    /// A folder made after the game started is one it cannot load until restarted, whoever
+    /// made it and whether or not this install did; one made before is a reload's.
+    #[test]
+    fn a_folder_made_after_the_game_started_asks_for_a_restart() {
+        let root = std::env::temp_dir().join(format!("wc-unseen-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (old, new) = (root.join("Seen"), root.join("Compendium_Walk1_1"));
+        fs::create_dir_all(&old).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let started = std::time::SystemTime::now();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        fs::create_dir_all(&new).unwrap();
+        let written = vec![old.clone(), new.clone()];
+        let got = unseen(&written, Some(started));
+        assert_eq!(got, Some(vec!["Compendium_Walk1_1".to_string()]));
+        assert!(restart_or_reload(&got).contains("fully restart the game"));
+        assert!(restart_or_reload(&unseen(&written[..1], Some(started))).contains("a /reload loads the changes"));
+        assert_eq!(unseen(&written, None), None);
+        assert!(!restart_or_reload(&None).contains("reload"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     /// The release script runs only when a release is made, so a mistake in it
     /// waits there unseen: parse it.
     #[cfg(windows)]
@@ -367,7 +407,10 @@ mod tests {
         }
         let dictation = companion_addons(&suite, false).unwrap();
         let left_out: Vec<&String> = all.iter().filter(|name| !dictation.contains(name)).collect();
-        assert_eq!(left_out, ["Harvest_Checklist", "WowCompanion_Agent", "WowCompanion_Errands"]);
+        // the walking maps' data addons need the Compendium, so dictation leaves them out too
+        let (walk, rest): (Vec<&String>, Vec<&String>) = left_out.into_iter().partition(|name| name.starts_with("Compendium_Walk"));
+        assert!(walk.iter().any(|name| *name == "Compendium_Walk1"), "the walking maps are the companion's");
+        assert_eq!(rest, ["Harvest_Checklist", "WowCompanion_Agent", "WowCompanion_Errands"]);
     }
 
     /// The release ships the addons install lays down: its copy of the rule
