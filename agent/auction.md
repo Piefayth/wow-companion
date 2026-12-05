@@ -11,10 +11,12 @@ What changes a window is a `press`. Nothing of
 ours may type into Blizzard's search box: text our code puts in a box is tainted, the
 player's search then ran tainted and the cursor failed in the results (measured
 2026-11-15). Agent code
-(`lua`, `module`) reads `C_AuctionHouse` freely (searches, results, deposits, item
-status, the throttle); its calls that act (post, confirm, bid, buy, cancel, close,
-favourites) and the presses' globals are refused there (Sandbox.lua): acting is the
-player's press. `C_Mail` is refused.
+(`lua`, `module`) reads what the house has answered (results, deposits, item status,
+the throttle); its calls that act (post, confirm, bid, buy, cancel, close, favourites),
+its queries (searches, browses, owned auctions, more results) and the presses' globals
+are refused there (Sandbox.lua): acting is the player's press, and the game takes a
+house query only from untainted code (one sent from agent code went unanswered and
+held the house's message throttle until the game was quit, 2026-12-05). `C_Mail` is refused.
 `WCAHResults()` returns the last search's rows (name, item key, count, price).
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post, cancel and mail collect,

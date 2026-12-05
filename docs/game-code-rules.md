@@ -169,7 +169,9 @@ refused, so circle is bound the same way (measured 2026-11-27).
   an existing addon's .toc was picked up by a plain /reload (`Modules.lua`, measured
   2026-11-10: the game had run since 01:20, the file was added at 03:10).
 - Agent Lua runs out of combat and out of the game's restrictions, which outlast a fight with secret values (sent then, it waits; a read is told WAITING at once) in a sandbox that refuses a short list by name
-  (deleting items, sending chat, trading, gold, leaving groups); an action Blizzard
+  (deleting items, sending chat, trading, gold, leaving groups, the auction house's actions and
+  queries: a query the game takes only from untainted code, sent from agent code, was never answered
+  and held the house's message throttle until the game was quit, 2026-12-05); an action Blizzard
   refuses is recorded with its stack (blocked notices). `PlaceAction` was measured clean.
   Agent code makes plain widget types only (secure templates on them allowed): the sandbox
   refuses Blizzard's own frame types (AuraContainer, ItemButton...), its action-bar button

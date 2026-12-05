@@ -98,13 +98,21 @@ local REFUSED = {
 }
 -- inside namespaces we otherwise allow
 local REFUSED_IN = {
-	-- every call that acts at the house (docs/api-surface.tsv: its hardware, restricted
-	-- and acting change tiers); its reads and searches are open
+	-- every call that acts at the house or asks it anything (docs/api-surface.tsv: its hardware,
+	-- restricted and change tiers); what it has answered is read freely
 	C_AuctionHouse = { PostItem = true, PostCommodity = true, ConfirmPostItem = true, ConfirmPostCommodity = true,
 		PlaceBid = true, StartCommoditiesPurchase = true, ConfirmCommoditiesPurchase = true,
 		CancelCommoditiesPurchase = true, CancelAuction = true, CancelSell = true, CloseAuctionHouse = true,
 		ReplicateItems = true,
-		SetFavoriteItem = true },
+		SetFavoriteItem = true,
+		-- and every query to the house: the game takes them only from untainted code, and agent code
+		-- is tainted; one sent from it was counted sent and never answered, and the house's message
+		-- throttle then waited for it until the game was quit, every press at the house refused
+		-- (2026-12-05, the auction plan's 8.7)
+		SendBrowseQuery = true, SendSearchQuery = true, SendSellSearchQuery = true, QueryOwnedAuctions = true, QueryBids = true,
+		RefreshCommoditySearchResults = true, RefreshItemSearchResults = true, RequestMoreCommoditySearchResults = true,
+		RequestMoreItemSearchResults = true, RequestMoreBrowseResults = true, RequestOwnedAuctionBidderInfo = true,
+		SearchForFavorites = true, SearchForItemKeys = true },
 	C_ChatInfo = { SendAddonMessage = true, SendChatMessage = true },
 	C_Container = { UseContainerItem = true },
 	C_PartyInfo = { LeaveParty = true, ConfirmLeaveParty = true },
