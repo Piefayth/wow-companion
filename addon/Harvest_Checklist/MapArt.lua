@@ -106,9 +106,9 @@ function Art:Layout(scale)
 	end
 end
 
--- the art under the pins drawn dimmer and a little greyer (the design, section 7: contrast comes
+-- the art under the pins drawn dimmer and greyer (the design, section 7: contrast comes
 -- from the ground, never a plate behind each icon)
-local SHADE, GREY = 0.8, 0.25
+local SHADE, GREY = 0.8, 0.35 -- the art direction: 35% desaturated, at 0.8
 function Art:Shade()
 	for p, pool in ipairs({ self.tiles, self.overlays }) do
 		for i = 1, self.shown[p] do

@@ -536,11 +536,12 @@ function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r
 
 -- A row's slab (a list's row, the Compendium's): the dark stone, a faint lit line along its top and
 -- left, a dark one at its right and foot, so each row is stone, never a hairline on a page (the
--- Errands list's look, 2026-11-13; the morning's Style.List). Style.Slab(row) -> its stone.
+-- Errands list's look, 2026-11-13; the morning's Style.List). Style.Slab(row) -> its textures.
 function Style.Slab(row)
 	local slab = row:CreateTexture(nil, "BACKGROUND", nil, 1)
 	Style.Stone(slab, "you")
 	slab:SetAllPoints()
+	local made = { slab }
 	-- { from, to, across (a line along the top or foot), lit }
 	for _, edge in ipairs({ { "TOPLEFT", "TOPRIGHT", true, true }, { "TOPLEFT", "BOTTOMLEFT", false, true },
 		{ "TOPRIGHT", "BOTTOMRIGHT", false, false }, { "BOTTOMLEFT", "BOTTOMRIGHT", true, false } }) do
@@ -552,8 +553,9 @@ function Style.Slab(row)
 		line:SetPoint(edge[1])
 		line:SetPoint(edge[2])
 		if edge[3] then line:SetHeight(1) else line:SetWidth(1) end
+		made[#made + 1] = line
 	end
-	return slab
+	return made
 end
 
 -- A list's runs (the rows under one label, or all of them where there is none): each its own cut in
@@ -892,7 +894,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row.face = WC.ChildFrame("Frame", row, true)
 		self.added = true
 		-- a slab of the dark stone; lit: the selection light over it
-		row.slab = Style.Slab(row)
+		Style.Slab(row)
 		row.lit = Style.Lit(row)
 		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
 		row.bar = fill(row, "BACKGROUND", 3)

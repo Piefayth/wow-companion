@@ -67,6 +67,7 @@ local function say(...) out[#out + 1] = string.format(...) end
 local function wrong(...) bad[#bad + 1] = string.format(...) end
 local page = CreateFrame("Frame")
 page.shown = false
+page.host = { head = CreateFrame("Frame"), left = 19 } -- the window's header band, as the game builds it
 TABS[1].build(page)
 BUILT = true
 local UI, nav, M = C.BookUI, C.BookNav, C.BookM

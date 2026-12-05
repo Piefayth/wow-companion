@@ -67,17 +67,13 @@ local STRIP = 28 -- the strip of what left, under the prices on the same time ax
 
 function WC.Chart(parent)
 	local c = CreateFrame("Frame", nil, parent)
-	local back = c:CreateTexture(nil, "BACKGROUND")
-	back:SetAllPoints()
-	back:SetColorTexture(0, 0, 0, 0.35)
-	-- a thin bronze frame closes the plot, so it sits in the page's structure
-	for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
-		local r = c:CreateTexture(nil, "BORDER")
-		r:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.55)
-		r:SetPoint(edge[1])
-		r:SetPoint(edge[2])
-		if i <= 2 then r:SetHeight(1) else r:SetWidth(1) end
-	end
+	-- a picture's frame (the art direction): a cut in the stone, its shadow under the top edge, the
+	-- bark rim round it, as the preview's map
+	S.Well(c, "you", 0.6, false, { "Top" }):SetAllPoints()
+	local rim = CreateFrame("Frame", nil, c)
+	rim:SetAllPoints()
+	rim:SetFrameLevel(c:GetFrameLevel() + 3)
+	S.BarkRim(rim, 1, 1, 1, 1)
 	local plot = CreateFrame("Frame", nil, c)
 	plot:SetPoint("TOPLEFT", 44, -10)
 	plot:SetPoint("BOTTOMRIGHT", -10, 22)
@@ -149,7 +145,7 @@ function WC.Chart(parent)
 		for _, d in ipairs(lay.dots) do
 			local lit = (cursor and d.t == cursor) or d == newest
 			local size = lit and DOT + 2 or DOT
-			rect(d.x - size / 2, d.y - size / 2, size, size, lit and S.HEAD or { 0.82, 0.62, 0.36 }, 1, "OVERLAY")
+			rect(d.x - size / 2, d.y - size / 2, size, size, lit and S.HEAD or S.BRONZE, 1, "OVERLAY")
 			if cursor and d.t == cursor then rect(d.x, 0, 1, h, S.HEAD, 0.5, "ARTWORK") end
 		end
 	end

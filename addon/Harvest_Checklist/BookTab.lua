@@ -2732,12 +2732,26 @@ local function window() return WC.Companion.window and WC.Companion.window() end
 
 -- the rows column's width at the page's width (the design, section 6: one rule at every size)
 local function split(w) return math.floor(math.max(240, math.min(340, w * 0.55))) end
+-- the preview stands this far right of the rows' column, clear of the spine down its edge
+UI.PREVIEW_IN = 16
 -- Home's: the preview 38% of the page, 240 to 360 wide (its map at least 236 x 141), the rows the
 -- rest; a page that leaves the rows under three tiles across has no preview, the rows all of it
 function UI.homeSplit(w)
-	local rows = w - S.SEAM - 12 - math.floor(math.max(240, math.min(360, w * 0.38)))
+	local rows = w - UI.PREVIEW_IN - 4 - math.floor(math.max(240, math.min(360, w * 0.38)))
 	if rows < 8 + 12 + 3 * TILE.min + 2 * TILE.gap then return w end
 	return rows
+end
+-- the rows' panel (Style.Panel) as the place and its rows say: raised from the page's left to the
+-- rows' column's edge (across the page with no preview beside it), down as far as its rows reach,
+-- the spine down its edge beside a preview; none on the Map or a Chart, which lie on the floor
+function UI.layPanel()
+	local kind = nav:Top().place.kind
+	if kind == "map" or kind == "chart" or not UI.LW then return UI.panel:Show(false) end
+	UI.panel:Show(true)
+	local H = UI.shift:GetHeight()
+	local short = UI.total + 8 < H
+	UI.panel:Lay(-S.BLEED_X, 0, UI.LW + S.BLEED_X * (UI.homeRoom and 1 or 2), short and UI.total + 8 or H + S.BLEED_Y,
+		UI.homeRoom, short)
 end
 
 -- what a row says, as one text: its name, its words at the right, its marks (a record draws the
@@ -3859,6 +3873,8 @@ local function makeRow(i)
 	local solid = UI.solid
 	local b = WC.ChildFrame("Button", UI.content, true)
 	b:SetHeight(ROW_H)
+	-- a row's slab of the dark stone (Style.Slab); a tile has its own art, the search's field none
+	b.slab = S.Slab(b)
 	-- the search's field (Home's Find, a box to type in): sunk, the magnifier at its right
 	b.field = solid(b, "BACKGROUND", 2)
 	b.field:SetPoint("TOPLEFT", 2, -3)
@@ -3876,7 +3892,7 @@ local function makeRow(i)
 	b.icon:SetPoint("LEFT", 8, 0)
 	b.chev = b:CreateTexture(nil, "OVERLAY")
 	b.chev:SetSize(14, 14)
-	b.chev:SetPoint("RIGHT", -4, 0)
+	b.chev:SetPoint("RIGHT", -6, 0)
 	b.chev:SetAtlas("uitools-icon-chevron-right")
 	b.chev:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3])
 	b.right = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
@@ -3924,8 +3940,7 @@ local function makeHead(i)
 	f.line = WC.ChildFrame("Frame", f, true)
 	f.line:SetHeight(16)
 	f.line:SetPoint("LEFT", f.text, "RIGHT", 8, 0)
-	f.line:SetPoint("RIGHT", f.right, "LEFT", -8, 0)
-	S.VineLine(f.line, "Thin", false, true, true)
+	f.vine = S.VineLine(f.line, "Thin", false, true, true)
 	UI.headPool[i] = f
 	return f
 end
@@ -4101,6 +4116,11 @@ function UI.paintItem(it, s, nh, nr)
 		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
 		h.right:SetText(it.right or "")
 		h.line:SetShown(not it.note)
+		-- beside the preview, a heading with nothing at its right runs its vine on into the spine (at
+		-- the rows' column's edge, 4 past the content's: lay())
+		local into = UI.homeRoom and (it.right or "") == ""
+		h.line:SetPoint("RIGHT", into and h or h.right, into and "RIGHT" or "LEFT", into and 4 or -8, 0)
+		S.VineCap(h.vine, not into)
 		h:SetHeight(s.h)
 		h:ClearAllPoints()
 		h:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
@@ -4130,6 +4150,7 @@ function UI.paintItem(it, s, nh, nr)
 		local tile, box = it.tile and true or false, it.box and true or false
 		local art = tile and UI.tileArt(b) or b.art
 		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
+		for _, t in ipairs(b.slab) do t:SetShown(not (tile or box)) end
 		b.field:SetShown(box)
 		b.lens:SetShown(box)
 		b.icon:ClearAllPoints()
@@ -4169,8 +4190,9 @@ function UI.paintItem(it, s, nh, nr)
 		if it.tile then
 			b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", s.x, y)
 		else
-			b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
-			b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
+			-- set in from the list's sides, room for its runs' rims (Style.RUN_IN)
+			b:SetPoint("TOPLEFT", UI.content, "TOPLEFT", S.RUN_IN, y)
+			b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -S.RUN_IN, y)
 		end
 	end
 	if not it.tile then b.chev:SetShown(it.go ~= nil and not it.box) end
@@ -4208,6 +4230,14 @@ function UI.paint()
 		UI.rowPool[i].stop, UI.rowPool[i].item = nil, nil
 	end
 	for i = nh + 1, #UI.headPool do UI.headPool[i]:Hide() end
+	-- each run in reach its rim (Style.Runs), placed as its rows are, less the scroll
+	local boxes, W = {}, UI.content:GetWidth()
+	for _, r in ipairs(UI.runBoxes or {}) do
+		if r.top <= hi and r.top + r.h >= lo then
+			boxes[#boxes + 1] = { S.RUN_IN, -(r.top - UI.vscroll), W - 2 * S.RUN_IN, r.h }
+		end
+	end
+	UI.runs:Lay(boxes)
 	UI.content:SetHeight(h)
 	if UI.added then
 		UI.added = nil
@@ -4239,6 +4269,9 @@ local function layRows()
 	local items = UI.items
 	local y = 0
 	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}
+	-- the runs: each stretch of plain rows between headings, tiles and the field ({ top, h })
+	UI.runBoxes = {}
+	local run
 	local W = UI.content:GetWidth()
 	local tileCol, tileLine = 0, 0
 	local perLine = math.max(1, math.min(TILE.most, math.floor((W - 12 + TILE.gap) / (TILE.min + TILE.gap))))
@@ -4263,6 +4296,12 @@ local function layRows()
 				if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
 				line = line + 1
 				s.top, s.h, s.line, s.col = y, ROW_H, line, 1
+				if it.box then run = nil
+				elseif run and run.top + run.h == y then run.h = run.h + ROW_H
+				else
+					run = { top = y, h = ROW_H }
+					UI.runBoxes[#UI.runBoxes + 1] = run
+				end
 				y = y + ROW_H
 			end
 			UI.slotOf[s.stop] = s
@@ -4275,6 +4314,7 @@ local function layRows()
 	UI.total = y
 	UI.vscroll = math.min(UI.vscroll, UI.most())
 	UI.paint()
+	UI.layPanel()
 end
 
 -- The rows of the things in keys made again in place (a record or a place of each since the page
@@ -4403,7 +4443,6 @@ local function draw()
 		UI.drawFog()
 	end
 	UI.scroll:SetShown(not (onMap or onChart))
-	UI.dark:SetShown(not (onMap or onChart))
 	if onChart then
 		UI.stops, UI.sel = {}, 0
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
@@ -5098,11 +5137,16 @@ local function build(p)
 	UI.shift = CreateFrame("Frame", nil, UI.body)
 	UI.shift:SetPoint("TOPLEFT")
 	UI.shift:SetPoint("BOTTOMRIGHT")
-	UI.dark = S.Well(UI.shift, "you", S.DEEPER, true)
-	UI.light = S.Well(UI.shift, "claude", nil, false, { "Top" })
+	-- the ground as the tool pages': the sunk floor the preview reads on, the rows' panel raised on it
+	-- (Style.Panel), the spine between
+	UI.floor = S.Well(UI.shift, "you", S.FLOOR_SHADE, false, { "Top" })
+	UI.floor:SetPoint("TOPLEFT", -S.BLEED_X, 0)
+	UI.floor:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+	UI.panel = S.Panel(UI.shift)
 	UI.scroll = CreateFrame("ScrollFrame", nil, UI.shift)
 	UI.content = CreateFrame("Frame", nil, UI.scroll)
 	UI.content:SetSize(1, 1)
+	UI.runs = S.Runs(UI.content)
 	UI.scroll:SetScrollChild(UI.content)
 	UI.scroll:EnableMouseWheel(true)
 	UI.scroll:SetScript("OnMouseWheel", function(_, delta)
@@ -5222,43 +5266,33 @@ local function build(p)
 		local LW = home and UI.homeSplit(W) or split(W)
 		local beside = LW < W
 		UI.homeRoom = beside
-		UI.light:SetShown(beside)
+		UI.LW = LW
 		UI.preview:SetShown(beside)
-		UI.dark:ClearAllPoints()
-		UI.dark:SetPoint("TOPLEFT", -S.BLEED_X, 0)
-		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW + (beside and 0 or S.BLEED_X), -S.BLEED_Y)
-		UI.light:ClearAllPoints()
-		UI.light:SetPoint("TOPLEFT", LW + S.SEAM, 0)
-		UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
 		UI.scroll:ClearAllPoints()
 		UI.scroll:SetPoint("TOPLEFT", 4, -4)
-		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW - 4, 4)
+		-- beside the preview, the rows' clip reaches the spine's middle (a heading's vine runs into it)
+		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", beside and LW or LW - 4, 4)
 		UI.content:SetWidth(LW - 8)
 		UI.preview:ClearAllPoints()
-		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + 8, -6)
+		UI.preview:SetPoint("TOPLEFT", LW + UI.PREVIEW_IN, -6)
 		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
-		local PW = W - LW - S.SEAM - 12
+		local PW = W - LW - UI.PREVIEW_IN - 4
 		UI.mini:SetSize(math.max(1, PW - 4), math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2))))
 		UI.chart:SetSize(UI.mini:GetWidth(), UI.mini:GetHeight())
 		if nav:Top().place.kind == "chart" then
-			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, 0)
-			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
 			UI.preview:ClearAllPoints()
 			UI.preview:SetPoint("TOPLEFT", 4, -4)
 			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
 			UI.chart:SetSize(math.max(1, W - 12), math.max(1, H - 48))
 		end
 		if nav:Top().place.kind == "map" then
-			-- the Map: the light stone across the page, the map over it, a two-line band at its foot
-			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, 0)
-			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+			-- the Map: the floor across the page, the map over it, a two-line band at its foot
 			UI.preview:ClearAllPoints()
 			UI.preview:SetPoint("TOPLEFT", 4, -4)
 			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
 			UI.mini:SetSize(math.max(1, W - 12), math.max(1, H - 48))
 		end
+		UI.layPanel()
 		E.cur = nil
 	end
 	UI.shift:SetScript("OnSizeChanged", function()
