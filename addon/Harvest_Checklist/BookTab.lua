@@ -1177,13 +1177,22 @@ end
 -- one on), waiting (nothing to show yet: the bar alone), count }.
 local M = {}
 
-local KIND_ATLAS = ATLAS
--- an entry's icon on a row and a pin: the game's "?" or "!" for a giver with a quest to hand in or to
--- take, else its kind's map icon
+-- an entry's own icon, on a row and a pin alike: a node by its kind, a vendor that repairs (our read, else
+-- others' when ours never said) the game's repair cursor, else its kind's
+local REPAIR_ATLAS = "crosshair_repairnpc_32"
+local function entryAtlas(e)
+	if e.gather and NODES[e.gather] then return NODES[e.gather] end
+	local kind = B.KindOf(e) or "creature"
+	local repairs = B.Fact(e, "repair")
+	if repairs == nil then repairs = B.Claimed(e, "repair") end
+	if kind == "vendor" and repairs then return REPAIR_ATLAS end
+	return ATLAS[kind]
+end
+-- a row's icon: the game's "?" or "!" for a giver with a quest to hand in or to take, else its own
 local function rowIcon(e, item)
 	if item.ready then return nil, ART.ready end
 	if item.offered then return nil, ART.quest end
-	return (e.gather and NODES[e.gather]) or KIND_ATLAS[B.KindOf(e) or "creature"]
+	return entryAtlas(e)
 end
 
 -- a thing seen on map as a row (here: on the player's map, its place asked and the distance said)
@@ -2007,7 +2016,7 @@ function M.sections(e)
 	for _, what in ipairs(B.Services(e)) do
 		if SERVICE[what] then rows[#rows + 1] = { key = "svc:" .. what, name = SERVICE[what], right = e.windows[what] and ("used %s"):format(day(e.windows[what])) or "offered", atlas = "chatballon" } end
 	end
-	if B.Fact(e, "repair") then rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = "crosshair_buy_32" } end
+	if B.Fact(e, "repair") then rows[#rows + 1] = { key = "svc:repair", name = "Repairs your gear", right = "", atlas = REPAIR_ATLAS } end
 	section("Services", nil, rows)
 	if e.vendor then
 		rows = {}
@@ -2116,7 +2125,7 @@ function M.claimSections(e)
 			rows[#rows + 1] = { key = "csvc:" .. what, name = SERVICE[what], right = "others", atlas = "chatballon", dim = true }
 		end
 	end
-	if c.repairs and B.Fact(e, "repair") == nil then rows[#rows + 1] = { key = "csvc:repair", name = "Repairs your gear", right = "others", atlas = "crosshair_buy_32", dim = true } end
+	if c.repairs and B.Fact(e, "repair") == nil then rows[#rows + 1] = { key = "csvc:repair", name = "Repairs your gear", right = "others", atlas = REPAIR_ATLAS, dim = true } end
 	table.sort(rows, function(a, b) return a.key < b.key end)
 	section("Services" .. CLAIM, nil, rows)
 	local function cost(w)
@@ -3177,7 +3186,6 @@ end
 
 -- the preview's map for a subject { map, placed, e?, set = { items }, whole = bool }: the subject's
 -- place framed with the player, the set's other things as pins (full colour), the subject lit
-local function atlasOfEntry(e) return (e.gather and NODES[e.gather]) or ATLAS[B.KindOf(e) or "creature"] end
 local function drawMap(sub)
 	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
 	local box = not sub.whole and boxOf(sub.map, sub.placed) or nil
@@ -3193,7 +3201,7 @@ local function drawMap(sub)
 	E.marks = {}
 	for _, it in ipairs(sub.set or {}) do
 		if it.e and it.map == sub.map and it.placed then
-			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(it.e), other = it.e.unseen } end
+			for _, p in ipairs(it.placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(it.e), other = it.e.unseen } end
 		end
 	end
 	-- the chosen thing: its spots lit pins; where it may stand apart from them its true shape, an
@@ -3219,16 +3227,16 @@ local function drawMap(sub)
 		if placed.roams then E.shapes[#E.shapes + 1] = { shape = placed.roams, fill = LOOK.roam, edge = LOOK.roamEdge } end
 	end
 	if placed and sub.e then
-		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), lit = true, other = sub.e.unseen } end
-		for _, p in ipairs(placed.killed or {}) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), other = true } end
+		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), lit = true, other = sub.e.unseen } end
+		for _, p in ipairs(placed.killed or {}) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), other = true } end
 		-- a thing seen by us: where other players saw it too, faint (their records, never its place)
 		if not sub.e.unseen then
-			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = atlasOfEntry(sub.e), other = true } end
+			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), other = true } end
 		end
 		if #placed.spots == 0 and placed.roams then
 			local s = placed.roams
 			local row = s.rows[s.j0]
-			E.marks[#E.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, atlas = atlasOfEntry(sub.e), lit = true }
+			E.marks[#E.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, atlas = entryAtlas(sub.e), lit = true }
 		end
 		if sub.e.npc and #E.shapes > 0 then E.heatKey = { npc = sub.e.npc, map = sub.map } end
 	end
