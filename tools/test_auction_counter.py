@@ -258,6 +258,16 @@ local function show() for _, h in ipairs(PAGE.hooks.OnShow or {}) do h(PAGE) end
 show()
 local tool = WC.AuctionBuying.tool
 local out = {}
+-- a run of rows never holds pictures and glyphs both (Style.IconKind): every place drawn is asked
+out.mixed = ""
+do
+	local lay = tool.list.Lay
+	tool.list.Lay = function(self, ...)
+		local y = lay(self, ...)
+		if self.mixed then out.mixed = out.mixed .. tool:Top().id .. " " end
+		return y
+	end
+end
 local function rows()
 	local t = {}
 	for _, it in ipairs(tool.items) do t[#t + 1] = it.key end
@@ -762,6 +772,7 @@ def main():
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
     want("circle at the Counter closes the window", o["counter_back"], "Close")
     want("Selling's headings on screen", o["sell_labels_shown"], "TO POST,HELD BACK")
+    want("no run of rows mixes pictures and glyphs", o["mixed"], "")
     want("Buying's headings on screen", o["front_labels_shown"], "THE HOUSE")
     want("the cursor held on the page's one stop", o["held"], True)
     want("cross on Selling names it", o["selling_prompt"], "Selling")

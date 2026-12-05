@@ -428,9 +428,28 @@ local function held()
 end
 local function under() return UI.items[UI.stops[UI.sel] or 0] end
 -- frames until what the page shows has arrived (bounded: a stalled queue fails)
+-- a run of rows, and a tile grid, never holds pictures and glyphs both (Style.IconKind; the player,
+-- 2026-12-05)
+local function unmixed(where)
+	local kinds = {}
+	for _, it in ipairs(UI.items) do
+		if it.heading then kinds = {}
+		elseif not it.note then
+			local set = it.tile and "tile" or "row"
+			local kind = it.atlas and WC.HasAtlas(it.atlas) and "glyph" or WC.Style.IconKind(it.icon)
+			if kind then
+				kinds[set] = kinds[set] or {}
+				kinds[set][kind] = it.name
+				if kinds[set].art and kinds[set].glyph then
+					return problem("%s: one run holds a picture (%s) and a glyph (%s)", where, tostring(kinds[set].art), tostring(kinds[set].glyph))
+				end
+			end
+		end
+	end
+end
 local function settle(where)
 	for _ = 1, 400 do
-		if not C.BookFinding() then frames(1) return end
+		if not C.BookFinding() then frames(1) unmixed(where) return end
 		frames(1)
 	end
 	problem("%s: still finding after 400 frames", where)
@@ -1847,8 +1866,9 @@ end
 local sells = section("npc:900", "Sells (others)")
 if not sells then problem("the claimed vendor's page has no Sells (others)") end
 local src = section("npc:900", "Source")
--- the source by name, then the door to Credits (where its link is): never a URL as a row
-if not (src and src.rows[1].name:find("Efficient Games", 1, true) and src.rows[2].name == "Credits") then
+-- the source's name whole (its build a row of its own: joined, the name was cut), then the door to
+-- Credits (where its link is): never a URL as a row
+if not (src and src.rows[1].name == "Efficient Games" and src.rows[2].name == "Build" and src.rows[3].name == "Credits") then
 	problem("the claimed vendor's source: %s", src and (src.rows[1].name .. " | " .. src.rows[2].name) or "none")
 end
 local gapped = false

@@ -586,20 +586,30 @@ function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r
 -- their own, "the ugly default icon border"): Style.Icon(owner, tex, icon, atlas, box) sets tex, a
 -- texture of owner's anchored by its CENTER, to icon in a box `box` square: an icon file cropped
 -- of its bevel inside the bark rim, the rim's outside the box's (so what held a box-sized icon
--- clear of its container holds the rim clear); an atlas (a glyph: a mailbox, a quest's mark) as it
--- is, the box whole; nil hides it. Style.IconAlpha(tex, a) fades both.
+-- clear of its container holds the rim clear); a glyph (an atlas, or a file that is no icon art:
+-- a mailbox, a quest's mark) as it is, the box whole; nil hides it. Style.IconAlpha(tex, a) fades
+-- both. Style.IconKind(icon, atlas) -> "art" (an item's or a spell's picture: a file ID, or a file
+-- of Interface\Icons), "glyph", or nil. One set never holds both (the player, 2026-12-05: rimmed
+-- pictures beside bare glyphs on the Counter's doors looked bad): a list's run, a tile grid;
+-- list.mixed says a run of a Style.List's that does, and the pages' tests fail on it.
 local ICON_CROP, ICON_RIM = 0.07, 2
+function Style.IconKind(icon, atlas)
+	if not icon then return nil end
+	if atlas then return "glyph" end
+	if type(icon) == "number" then return "art" end
+	return tostring(icon):lower():find("^interface[\\/]icons[\\/]") and "art" or "glyph"
+end
 function Style.Icon(owner, tex, icon, atlas, box)
 	if not icon then
 		tex:Hide()
 		if tex.rim then tex.rim:Hide() end
 		return
 	end
-	local rimmed = not atlas
+	local rimmed = Style.IconKind(icon, atlas) == "art"
 	if atlas then tex:SetAtlas(icon)
 	else
 		tex:SetTexture(icon)
-		tex:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
+		if rimmed then tex:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP) else tex:SetTexCoord(0, 1, 0, 1) end
 	end
 	local size = box - (rimmed and 2 * ICON_RIM or 0)
 	tex:SetSize(size, size)
@@ -1020,6 +1030,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 			if self.icon then
 				self.icon:SetPoint("CENTER", self.face, "LEFT", INSET - 4 + self.iconSize / 2, 0)
 				Style.Icon(self.face, self.icon, icon, atlas, self.iconSize)
+				self.iconKind = Style.IconKind(icon, atlas)
 				self.icon:SetDesaturated(tint ~= nil)
 				local c = tint or { 1, 1, 1, 1 }
 				self.icon:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
@@ -1203,6 +1214,18 @@ function Style.List(content, onEnter, onPress, onMenu)
 		self.tail = chevrons and (8 + CHEVRON + 4) or EDGE
 		wipe(self.tops)
 		wipe(self.labelTops)
+		-- a run with pictures and glyphs both (never: Style.IconKind)
+		self.mixed = nil
+		local kinds
+		for i = 1, math.min(n, #self.rows) do
+			if self.labels[i] or i == 1 then kinds = {} end
+			local row = self.rows[i]
+			local kind = row.iconed and row.iconKind
+			if kind then
+				kinds[kind] = true
+				if kinds.art and kinds.glyph then self.mixed = i end
+			end
+		end
 		for i, row in ipairs(self.rows) do
 			if i > n then
 				row:Hide()

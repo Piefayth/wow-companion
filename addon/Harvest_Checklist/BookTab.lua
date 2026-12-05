@@ -64,8 +64,9 @@ local NO_ICON, COIN_ICON = 134400, 133784
 -- a trainer's kind (Book's fact trainerType: C_Trainer.GetTrainerType, Enum.TrainerType)
 local TRAINER = { general = 0, profession = 2, pet = 3 }
 local ART = {
-	quest = [[Interface\GossipFrame\AvailableQuestIcon]], -- the game's yellow "!": a quest to take
-	ready = [[Interface\GossipFrame\ActiveQuestIcon]],    -- its yellow "?": one to hand in
+	-- a quest's marks, the game's own atlases, as every kind's mark is (never an icon file: one
+	-- treatment for marks, Style.IconKind): to take, to hand in, under way, done
+	quest = "QuestNormal", ready = "QuestTurnin", log = "Quest-In-Progress-Icon-yellow", done = "common-icon-checkmark",
 	mark = "communities-icon-notification", -- the game's own unread dot (the Communities list's): a visit would read more
 	lit = [[Interface\QuestFrame\UI-QuestTitleHighlight]], -- a detail row under the cursor, as a hovered row
 }
@@ -792,7 +793,8 @@ local function questState(e, q)
 	end
 	return "takes"
 end
-local ICONS = { offered = ART.quest, ready = ART.ready } -- by a quest's state; none for the rest
+-- a quest's mark by its state; one offered or handed in here by its side of the quest
+local ICONS = { offered = ART.quest, ready = ART.ready, takes = ART.ready, log = ART.log, done = ART.done, theirs = ART.quest }
 local QUEST_WORDS = { done = "turned in", ready = "ready to hand in", log = "in your log", offered = "offered to you",
 	theirs = "offered to an alt", takes = "hand-in here" }
 -- a giver's page leads with what to do there: hand in, then take, then the rest; turned in last,
@@ -1226,8 +1228,8 @@ local function entryAtlas(e)
 end
 -- a row's icon: the game's "?" or "!" for a giver with a quest to hand in or to take, else its own
 local function rowIcon(e, item)
-	if item.ready then return nil, ART.ready end
-	if item.offered then return nil, ART.quest end
+	if item.ready then return ART.ready end
+	if item.offered then return ART.quest end
 	return entryAtlas(e)
 end
 
@@ -2092,7 +2094,7 @@ function M.sections(e)
 		local s = state[q]
 		local by = e.handins[q]
 		local done = s == "done" and by and by[me()]
-		rows[#rows + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", icon = ICONS[s] or [[Interface\GossipFrame\IncompleteQuestIcon]],
+		rows[#rows + 1] = { key = "quest:" .. q, name = questTitle(q) or "A quest the game has not sent yet", atlas = ICONS[s] or ART.quest,
 			right = done and ("turned in %s"):format(day(done)) or QUEST_WORDS[s], link = { quest = q }, go = P.thing("quest:" .. q) }
 	end
 	section("Quests", nil, rows)
@@ -2191,7 +2193,7 @@ function M.claimSections(e)
 	table.sort(qs, function(a, b) return a.q < b.q or (a.q == b.q and a.w < b.w) end)
 	for _, it in ipairs(qs) do
 		rows[#rows + 1] = { key = "cquest:" .. it.q .. it.w, name = questTitle(it.q) or "A quest the game has not sent yet",
-			icon = [[Interface\GossipFrame\IncompleteQuestIcon]], right = it.w, link = { quest = it.q }, go = P.thing("quest:" .. it.q), dim = true }
+			atlas = it.w == "takes" and ART.ready or ART.quest, right = it.w, link = { quest = it.q }, go = P.thing("quest:" .. it.q), dim = true }
 	end
 	section("Quests" .. CLAIM, nil, rows)
 	local l = e.npc and CL.Loot("npc:" .. e.npc)
@@ -2224,7 +2226,8 @@ function M.claimSections(e)
 	local src = CL.Source(c.build, "npcs")
 	if src and #out > 0 or (src and e.unseen) then
 		out[#out + 1] = { label = "Source", right = "", rows = {
-			{ key = "csrc:name", name = ("%s, build %s"):format(src.name, src.build or "?"), right = c.sources and ("%s+ players"):format(c.sources) or "", dim = true },
+			{ key = "csrc:name", name = src.name, right = c.sources and ("%s+ players"):format(c.sources) or "", dim = true },
+			{ key = "csrc:build", name = "Build", right = tostring(src.build or "?"), dim = true },
 			{ key = "csrc:credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } } }
 	end
 	return out
@@ -2477,7 +2480,8 @@ end
 function M.sourceRows(build, sources, dataset, prefix)
 	local src = C.Claims.Source(build, dataset)
 	if not src then return {} end
-	return { { key = prefix .. ":src", name = ("%s, build %s"):format(src.name, src.build or "?"), right = sources and ("%s+ players"):format(sources) or "", dim = true },
+	return { { key = prefix .. ":src", name = src.name, right = sources and ("%s+ players"):format(sources) or "", dim = true },
+		{ key = prefix .. ":build", name = "Build", right = tostring(src.build or "?"), dim = true },
 		{ key = prefix .. ":credits", name = "Credits", right = "", go = P.thing("credits:1"), atlas = "poi-town" } }
 end
 -- What other players recorded of quest q (Claims.lua), under labels saying whose: its levels and
@@ -2493,11 +2497,11 @@ function M.claimQuestSections(q, gives, takes)
 	if c.level then rows[#rows + 1] = { key = "cq:level", name = "Level", right = c.minLevel and c.minLevel ~= c.level and ("%d, taken from %d"):format(c.level, c.minLevel) or tostring(c.level), dim = true } end
 	for _, pq in ipairs(c.prev) do
 		rows[#rows + 1] = { key = "cq:prev:" .. pq, name = questTitle(pq) or "A quest the game has not sent yet", right = "before it",
-			icon = [[Interface\GossipFrame\IncompleteQuestIcon]], link = { quest = pq }, go = P.thing("quest:" .. pq), dim = true }
+			atlas = ART.quest, link = { quest = pq }, go = P.thing("quest:" .. pq), dim = true }
 	end
 	if c.next then
 		rows[#rows + 1] = { key = "cq:next", name = questTitle(c.next) or "A quest the game has not sent yet", right = "after it",
-			icon = [[Interface\GossipFrame\IncompleteQuestIcon]], link = { quest = c.next }, go = P.thing("quest:" .. c.next), dim = true }
+			atlas = ART.quest, link = { quest = c.next }, go = P.thing("quest:" .. c.next), dim = true }
 	end
 	if #rows > 0 then out[#out + 1] = { label = "Quest" .. CLAIM, right = "", rows = rows } end
 	rows = {}

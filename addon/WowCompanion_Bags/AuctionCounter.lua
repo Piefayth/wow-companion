@@ -28,6 +28,8 @@ local function house() return Mk().Open() or Mk().Home() end
 local itemName, WAIT = X.itemName, X.WAIT
 local tool
 local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
+-- the doors' pictures are all icon art (Style.IconKind: a set never mixes pictures and glyphs)
+local SELLING_ICON, COLLECT_ICON = [[Interface\Icons\INV_Misc_Coin_01]], [[Interface\Icons\INV_Letter_15]]
 
 -- the ladder of one item as the house was last seen: a live look in the last minute, else the read
 local function ladder(id)
@@ -216,7 +218,7 @@ local function sellPlace(key)
 end
 
 local selling = { id = "selling", title = "Selling", empty = "Nothing to sell",
-	icon = function() return "Auctioneer", true end }
+	icon = function() return SELLING_ICON end }
 function selling.head()
 	local n, total = 0, 0
 	for _, e in ipairs(WC.AuctionPlan()) do
@@ -321,7 +323,7 @@ end
 
 -- Collect -------------------------------------------------------------------------------------------
 local collect = { id = "collect", title = "Collect", empty = "Nothing waiting", layout = "full",
-	icon = function() return "Mailbox", true end }
+	icon = function() return COLLECT_ICON end }
 function collect.head()
 	local w = T().Waiting()
 	if w.unknown then return gold(), ("unknown   %s"):format(ago(w.asOf)) end
@@ -394,13 +396,13 @@ function counter.items()
 	local out = { scanRow() }
 	out[1].label = "AT THE HOUSE"
 	out[#out + 1] = { key = "selling", name = "Selling", detail = post > 0 and ("%d to post"):format(post) or "none",
-		right = post > 0 and money(about) or nil, icon = "Auctioneer", atlas = true, go = selling, dim = post == 0 }
+		right = post > 0 and money(about) or nil, icon = SELLING_ICON, go = selling, dim = post == 0 }
 	out[#out + 1] = { key = "yours", name = "Yours", detail = active > 0 and ("%d up, %d beaten"):format(active, beat) or "none",
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = active == 0 }
 	out[#out + 1] = { key = "buying", name = "Buying",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
 	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown since %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "none",
-		right = w.money > 0 and money(w.money) or nil, icon = "Mailbox", atlas = true, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
+		right = w.money > 0 and money(w.money) or nil, icon = COLLECT_ICON, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
 	return out
 end
 -- beside the doors, what is behind the one under the cursor (the Counter alone was barren, the
