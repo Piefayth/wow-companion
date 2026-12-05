@@ -58,9 +58,11 @@ end
 -- Style.Legend(foot, left, right) -> legend, its prompts from left in the band, right its room's
 -- end; legend:Set({ { key, words }, ... }, room) -> how wide they are from left; legend.prompts what
 -- it shows. With a room, words too wide for it are cut: the longest first, down to one width that
--- lets all fit (a row's long name gives way before "Map" does), each cut ending in the game's "...".
+-- lets all fit (a row's long name gives way before "Map" does), each cut ending in the game's "...",
+-- and never under LEGEND.word (a cut shorter than that says nothing): prompts that still do not
+-- fit are left out, the last in the order given first.
 local LEGEND_BOX, LEGEND_PAST = 24, 5
-local LEGEND = { box = LEGEND_BOX, past = LEGEND_PAST, glyph = LEGEND_BOX + 2 * LEGEND_PAST, gap = 4, between = 18 }
+local LEGEND = { box = LEGEND_BOX, past = LEGEND_PAST, glyph = LEGEND_BOX + 2 * LEGEND_PAST, gap = 4, between = 18, word = 60 }
 Style.LEGEND = LEGEND
 function Style.Legend(foot, left, right)
 	local legend = { prompts = {}, left = left, right = right }
@@ -96,7 +98,7 @@ function Style.Legend(foot, left, right)
 		if now == said then return self.width end
 		said = now
 		-- the words' widths, and what the glyphs and gaps take
-		local widths, fixed = {}, 0
+		local widths, glyphs = {}, {}
 		for i, pr in ipairs(prompts) do
 			local label = labels[i]
 			if not label then
@@ -108,23 +110,36 @@ function Style.Legend(foot, left, right)
 			label:SetWidth(0)
 			label:SetText(pr[2])
 			widths[i] = label:GetStringWidth()
-			fixed = fixed + glyph(i, pr[1], 0) + LEGEND.gap + (i > 1 and LEGEND.between or 0)
+			glyphs[i] = glyph(i, pr[1], 0)
 		end
-		-- the one width the longest words are cut to, so that all fit the room
-		local cap = math.huge
-		if room then
-			local sorted = {}
-			for i, w in ipairs(widths) do sorted[i] = w end
+		-- the one width the longest words are cut to, so that all fit the room; of as many
+		-- prompts, from the first, as fit with no word cut under LEGEND.word
+		local cap, shown = math.huge, #prompts
+		while room and shown > 0 do
+			cap = math.huge
+			local sorted, taken = {}, 0
+			for i = 1, shown do
+				sorted[i] = widths[i]
+				taken = taken + glyphs[i] + LEGEND.gap + (i > 1 and LEGEND.between or 0)
+			end
 			table.sort(sorted)
-			local left_over = room - fixed
+			local left_over = room - taken
 			for i, w in ipairs(sorted) do
 				local share = left_over / (#sorted - i + 1)
-				if w > share then cap = math.max(20, share) break end
+				if w > share then cap = share break end
 				left_over = left_over - w
 			end
+			if cap >= LEGEND.word then break end
+			shown = shown - 1
+		end
+		for i = shown + 1, #prompts do
+			labels[i]:Hide()
+			arts[i].tex:Hide()
+			arts[i].text:Hide()
 		end
 		local x = left
-		for i, pr in ipairs(prompts) do
+		for i = 1, shown do
+			local pr = prompts[i]
 			local label = labels[i]
 			x = x + glyph(i, pr[1], x) + LEGEND.gap
 			local w = math.min(widths[i], cap)
@@ -139,7 +154,7 @@ function Style.Legend(foot, left, right)
 			arts[i].tex:Hide()
 			arts[i].text:Hide()
 		end
-		self.width = #prompts > 0 and x - LEGEND.between - left or 0
+		self.width = shown > 0 and x - LEGEND.between - left or 0
 		return self.width
 	end
 	return legend

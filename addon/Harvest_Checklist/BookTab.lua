@@ -5117,6 +5117,8 @@ local function build(p)
 		UI.setScroll(UI.vscroll - delta * 30)
 	end)
 	UI.preview = CreateFrame("Frame", nil, UI.shift)
+	-- its lines never run on past the well's foot (at Small they stood over the legend)
+	UI.preview:SetClipsChildren(true)
 	for i = 1, 8 do
 		local f = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 		f:SetJustifyH("LEFT")
