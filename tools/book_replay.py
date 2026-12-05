@@ -440,11 +440,7 @@ for i, it in ipairs(stops()) do
 			local function take(x, y, rr) x0, y0, x1b, y1 = math.min(x0, x - rr), math.min(y0, y - rr), math.max(x1b, x + rr), math.max(y1, y + rr) end
 			for _, q in ipairs(it.placed.spots) do take(q.x, q.y, 10) end
 			for _, q in ipairs(B.Apart(it.placed)) do take(q.x, q.y, q.r) end
-			if it.placed.weak then
-				local b = HarvestChecklist.Grid.ShapeBox(it.placed.weak)
-				take(b[1], b[2], 0)
-				take(b[3], b[4], 0)
-			end
+			for _, q in ipairs(it.placed.patches or {}) do take(q.x, q.y, q.r) end
 			local need = math.max((x1b - x0) * 1.4, (y1 - y0) * 1.4 * mini.w / mini.h)
 			local least = mini.w * m1.w / 1002
 			local whole = math.max(m1.w, m1.h * mini.w / mini.h)
@@ -498,8 +494,7 @@ if PREREAD then
 	if mm and book.npcs[14499] then
 		local p = T.Places(f, 1454, mm, 14499)
 		local d = B.Drawn(p)
-		say("  the Horde Orphan in Orgrimmar: %d spots, %d areas, %d squares drawn (Sure %d, Weakly %d)%s", #p.spots, #p.areas, d and d.n or 0,
-			p.sure and p.sure.n or 0, p.weak and p.weak.n or 0, p.moved and ", moved" or "")
+		say("  the Horde Orphan in Orgrimmar: %d spots, %d areas, %d squares drawn%s", #p.spots, #p.areas, d and d.n or 0, p.moved and ", moved" or "")
 	end
 end
 -- the heat map (occupancy, T.Occupancy: how often each square held it when looked at) lies in the
@@ -546,7 +541,7 @@ if PREREAD then
 				squares, looked = squares + 1, looked + c[1]
 				if c[2] > 0 then
 					there = there + 1
-					if not best or c[2] * best[2] > best[1] * c[1] or (c[2] * best[2] == best[1] * c[1] and c[1] > best[2]) then best = { c[2], c[1] } end
+					if not best or c[2] / c[1] > best[1] / best[2] then best = { c[2], c[1] } end
 				elseif c[1] >= 10 then
 					empty = empty + 1
 				end
@@ -554,31 +549,6 @@ if PREREAD then
 		end
 		say("  the Horde Orphan's occupancy in Orgrimmar: %d squares looked at (%d looks), %d where it was (most %s), %d looked at 10+ times and never",
 			squares, looked, there, best and ("%d of %d"):format(best[1], best[2]) or "none", empty)
-		-- the open edge of where it Weakly may be (BookTab's UI.openEdge), the orphan's and Bounty Hunter
-		-- Kolark's (the player's shadow walk, 2026-12-05): each side's neighbour outside the shape and
-		-- looked at fewer than 10 times (no walking maps here: every square ground, as Sources says);
-		-- made in slices in game, its whole time said
-		for _, who in ipairs({ { 14499, "the Horde Orphan" }, { 14182, "Bounty Hunter Kolark" } }) do
-			local pl = T.Places(f, 1454, mm, who[1])
-			local d = pl.weak
-			local oc = d and T.Occupancy(f, 1454, mm, who[1])
-			local t0 = os.clock()
-			local v = oc and C.BookOpenEdge(oc, d, 1454)
-			local ms = (os.clock() - t0) * 1000
-			local bad, cells = 0, 0
-			local dirs = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
-			for q = 1, v and #v.sides or 0, 3 do
-				local i, j, side = v.sides[q], v.sides[q + 1], v.sides[q + 2]
-				local ni, nj = i + dirs[side][1], j + dirs[side][2]
-				local c = oc.cells[nj] and oc.cells[nj][ni]
-				if not G.InShape(d, (i + 0.5) * v.step, (j + 0.5) * v.step) or G.InShape(d, (ni + 0.5) * v.step, (nj + 0.5) * v.step)
-					or (c and c[1] >= 10) then bad = bad + 1 end
-			end
-			for _ in pairs(v and v.cells or {}) do cells = cells + 1 end
-			say("  %s's open edge: %d squares Weakly, %d sides open onto ground never looked at, %d cells for the guide, made in %.0f ms (in slices in game)",
-				who[2], d and d.n or 0, v and v.n or 0, cells, ms)
-			if bad > 0 then wrong("%s: %d of %s's open sides not on its edge onto ground looked at fewer than 10 times", TAG, bad, who[2]) end
-		end
 	else
 		say("  the Horde Orphan's occupancy in Orgrimmar: none (no trusted path there yet)")
 	end
@@ -605,8 +575,7 @@ if PREREAD then
 			if p then
 				B.Drawn(p)
 				if p.apart then list[#list + 1] = p.apart end
-				if p.weak then list[#list + 1] = p.weak end
-				if p.sure then list[#list + 1] = p.sure end
+				if p.roams then list[#list + 1] = p.roams end
 			end
 			for _, s in ipairs(list) do
 				shapes = shapes + 1

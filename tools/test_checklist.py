@@ -39,9 +39,8 @@ For random records of what Harvest saw:
      every bound rules out, InShape, ShapeNear and ShapeFar answer by its squares, its Outline runs along its
      edge, Heat counts the shapes holding each square, ShapeWithin is containment of squares; a
      creature standing still is one spot where it stood from its
-     edges, one that moved is called moved and never a spot or an area (where it may be is
-     T.Tiers': the room it keeps to inside its Weakly ground, the far ground never holding it never
-     Sure); a life one GUID names in two UI sessions is one life
+     edges, one that moved is called moved and drawn where it roams, each patch holding where it
+     stood at that record; a life one GUID names in two UI sessions is one life
   15. a plate missing where the player walked never cuts a creature's place (measured: a creature
      standing within 25.6 yd often has none; Places.lua's header); a glimpse of a life bounds that
      life, a pulled one is never placed where it was dragged; a creature only ever seen during a
@@ -895,13 +894,15 @@ def regions(lua, G, T, rnd, check):
         p = T.Places(f, 7, m, 9)
         spots = list(p.spots.values())
         areas = list(p.areas.values())
+        patches = list(p.patches.values()) if p.patches else []
         moved = p.moved
         if moves:
-            # one that moved is never a spot or an area: where it may be is the tiers' (T.Tiers;
-            # their recall is the simulator's, tools/sim_places.py)
             check(moved, "13 life %d: a creature that moved is not called moved" % run)
-            check(not spots and not areas, "13 life %d: one that moved is %d spots, %d areas" % (run, len(spots), len(areas)))
-            check(not p.sure or p.weak, "13 life %d: Sure ground outside Weakly's" % run)
+            check(patches and not spots and not areas, "13 life %d: one that moved is %d spots, %d areas, %d patches, not where it roams" % (run, len(spots), len(areas), len(patches)))
+            # each patch is where it was at one record: the truth then (before the move or after) inside it
+            for q in patches:
+                check(any(math.hypot(q.x - x, q.y - ty) <= q.r + 1e-6 for x in (tx - 80, tx)),
+                      "13 life %d: a patch (%.1f, %.1f, r %.1f) where it never stood" % (run, q.x, q.y, q.r))
             continue
         check(not moved, "13 life %d: a creature that stood still is called moved" % run)
         check(len(spots) == 1 and not areas, "13 life %d: one that stood still is %d spots and %d areas, not one spot" % (run, len(spots), len(areas)))
@@ -1188,12 +1189,12 @@ def occupancy(lua, G, T, rnd, check):
         check(same(T.Occupancy(f, 7, m, 9), occ), "15b run %d: asked again with nothing new, made again" % run)
         T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": 500, "y": 500}), 999, "s", reach)
         check(not same(T.Occupancy(f, 7, m, 9), occ), "15b run %d: a point more, the old answer kept" % run)
-        # where it may be while it moves (T.Tiers): the room, where it was four moments in five, Weakly
-        # at least; Sure never the far ground, looked at ten times and more and never holding it
+        # where it roams is every moment's ring, whatever the looks counted (a look with no plate rules
+        # nothing out, measured: Places.lua's header): no square it was there at left out
         p = T.Places(f, 7, m, 9)
         check(p.moved, "15b run %d: the roamer never proved it moved" % run)
-        check(p.weak and G.InShape(p.weak, room[0] / 1000 * m.w, room[1] / 1000 * m.h), "15b run %d: the room is not in its Weakly ground" % run)
-        check(not (p.sure and G.InShape(p.sure, far[0] / 1000 * m.w, far[1] / 1000 * m.h)), "15b run %d: the far ground, never holding it, is Sure" % run)
+        whole = G.Union(lua.table_from([T.Shape(a) for a in p.patches.values()])) if p.patches else None
+        check(whole and p.roams and whole.n == p.roams.n, "15b run %d: where it roams is not every moment's ring" % run)
 
 
 def facts(lua, M, Rec, T, rnd, run, check):

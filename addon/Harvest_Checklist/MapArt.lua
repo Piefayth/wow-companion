@@ -23,9 +23,8 @@ A.LOOK = {
 	-- companion's bronze, never a bright yellow, and never the circle round it
 	area = { 0.8, 0.6, 0.32, 0.38 },        -- where a creature may stand (its row lit): inside
 	areaEdge = { 0.96, 0.78, 0.46, 1 },     -- and its edge
-	roam = { 0.45, 0.7, 1, 0.28 },          -- where a creature that moves is Sure to be (Places' T.Tiers), inside: light enough for the map's words
-	roamEdge = { 0.75, 0.9, 1, 1 },         -- and its edge, the one edge of where it moves
-	weak = { 0.45, 0.7, 1, 0.1 },           -- where it Weakly may be: the same blue, fainter, no edge (its fill fades with its extent, BookTab)
+	roam = { 0.45, 0.7, 1, 0.32 },          -- where a creature roams: its patches, inside
+	roamEdge = { 0.75, 0.9, 1, 1 },         -- and their edge
 	edge = 1.5,                             -- an edge's width, pixels
 	-- the heat map: how often a creature was there when its ground was looked at (Places.lua's
 	-- T.Occupancy), from rarely to always, blended between these; ground looked at often and never

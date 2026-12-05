@@ -499,7 +499,8 @@ extras a player may use, never required (the player, 2026-11-11).
     a plate missing where the player walked rules nothing out (measured on the plate probe's runs: a creature standing
     within 25.6 yd of the player had none 13% of the time in Orgrimmar, 53% in Booty Bay, and nothing in the records
     tells those apart; `tools/sim_places.py` showed the absence cut and the occupancy carve built on it cutting true
-    places, 2026-12-04); a life its own edge read moving (Harvest's speed above 0, schema 21) is never one place; a nameplate's readings (unit lines, edges) place a creature only under trusted
+    places, 2026-12-04); a life its own edge read moving (Harvest's speed above 0, schema 21) is never one place, its
+    bounds where it roams; a nameplate's readings (unit lines, edges) place a creature only under trusted
     plate settings (every plate kind, offscreen ones on, schema 13 on: older readings were blown away, the player,
     2026-12-04), and only undisturbed (out of a fight, off the player's threat list, untagged by others: a pulled
     creature is seen where it was dragged, "the undisturbed state has much higher confidence", the player, 2026-12-04;
@@ -507,20 +508,8 @@ extras a player may use, never required (the player, 2026-11-11).
     stretch it was seen disturbed on counts no look of it), a plate's sighting being its life's "in" edge, never a
     place of its own, and a target, mouse or soft sighting going on the life its unit line names (schema 20); which places were written in
     whole thousandths (before schema 14, widened by their rounding) is their session's schema;
-    `T.Places`: a spot (no wider than `T.SPOT`; the spots of one ID that overlap one) or an area; a life whose bounds share
-    no point or whose edges read it moving moved, with how many were seen at once, and where it may be is `T.Tiers`' (the
-    second consultant's model, approved by the player 2026-12-05, which replaced the union of its moments' rings: the
-    orphan's 3,850 squares became 475): each record's sighting placed where the other records of its stretch allow, given
-    how far it walks between them (the fastest speed its edges read, else `T.WALK` 2.5 yd/s, approved), and the corridors
-    between sightings in a row; each square ranked by (there + 1) / (looks + `T.EMPTY` 10), its moving lives' occupancy,
-    against the best of its sighting or corridor: **Sure** at a third of it or more (approved; a corridor's only with
-    `G.REACH` of slack or less), **Weakly** at a tenth (approved; a square never looked at always passes it); a sighting or
-    corridor wider than one plate's circle (508 squares) places nothing; each tier keeps only ground one can walk (`T.Floor`,
-    the walking maps through `C.Ground`) and no fragment of 3 squares or fewer (the narrowest band a reading gives, an
-    interaction ring's 4.2 yd: a disc of it is 3.5 squares). Each record's bounds are kept as one event a
-    record beside the life's bounds (`bound`'s events), which it reads. Measured: the simulator's orphans 99.9% of their
-    true seconds at 5.5 times their ground, Kolark's held-out shadow walk 96.6% where looked (scratchpad agy/report.md);
-    `tools/test_sim_places.py` holds standing creatures whole and says the tiers' recall; never a database's spawn: its spawns are claims about
+    `T.Places`: a spot (no wider than `T.SPOT`; the spots of one ID that overlap one), an area, or where it roams when one
+    life's bounds share no point or its edges read it moving, with how many were seen at once; never a database's spawn: its spawns are claims about
     a world that changes by season, quest state and phase, the player, 2026-12-03), `Creatures.lua` (the facts folded,
     `C.Facts`, and what the game calls a creature, `C.NpcName`, `C.NpcTitle`: its tooltip's lines), `Book.lua` (pure, the
     entries the Compendium lists), `Find.lua` (the search's index), `MapArt.lua` (a map's
@@ -555,11 +544,8 @@ extras a player may use, never required (the player, 2026-11-11).
     camera with a target and a current eased frame-rate independently (no frame at rest), another map's art fading in;
     no plate behind an icon: the art dimmer and greyer (`MapArt`'s `Shade`), each icon its own shadow, the chosen one
     larger with Blizzard's gold ring pulsing once as the camera arrives; where a creature may stand apart from its
-    spots its true shape (`Places.lua`'s `T.Shape`: Grid.lua's `G.Shape`, every 4 yd square some point its bounds allow
-    may lie in, never the circle round them), and where a moving one may be its two tiers (`T.Tiers`; `G.Cells`) by fill, one edge only: Sure a
-    stronger fill with the one bright edge, Weakly the same blue much fainter with none, fading past one plate's circle
-    (508 squares) by how much wider it is (the critic, 2026-12-05: Kolark's two outlines read as "cracked ice"); a spot or
-    area with
+    spots, and where it roams, each its true shape (`Places.lua`'s `T.Shape`: Grid.lua's `G.Shape`, every 4 yd square
+    some point its bounds allow may lie in, never the circle round them; a roamer's patches one shape, `G.Union`) with
     an opaque edge round a translucent inside (the player, 2026-12-04): the edge round every square, never through one
     (`G.Outline`: marching squares over the squares' corners, thinned and rounded only by less than the clearance), the
     inside exactly what the edge holds (`G.Fill`'s trapezoids, a texture each with its corners moved), the heat the
@@ -573,23 +559,14 @@ extras a player may use, never required (the player, 2026-11-11).
     ranges held until the next changed them, `runs.st`), information only, never a cut of where it may stand; counts never a share without its sample; a stretch it was
     seen disturbed counts neither, a holiday's creature only its holiday's looks; the map's looks counted once for
     all creatures (`f.looks`), each creature's kept until its edges or the path grow (`f.occ`), made in the solver's
-    slice, the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, each square at the weight its
-    sample earns, looks / (looks + `UI.OCC_EMPTY`), in four steps too (a 1 of 1 never as sure as 42 of 72), held to
+    slice, the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, held to
     the ground drawn (`B.Drawn`: never past the shapes' edges), ground looked at `UI.OCC_EMPTY` (10) times or
-    more and never holding it faintly grey, fewer looks no claim; the preview says the counts.
-    **Never-looked ground is an open edge, never a fill** (`UI.openEdge`, the heat map on or off; the player, 2026-12-05:
-    the journal is biased to where the player walks): each side of a moving creature's Weakly ground whose next square is
-    looked at fewer than `UI.OCC_EMPTY` times and walkable (Polestar's walking maps at their 4 yd cells, `C.Ground`; the
-    cell-wide `C.Off` held none of Orgrimmar's walls) is a dash half a square outside it, quieter than its edge (a fill of
-    that ground, d32a8fb, made the orphan read 61% larger, 60% of it on walls and cliffs, and was reverted), on the Map only
-    (at the preview's scale its dashes read as noise); the last edge
-    made stays shown while the next occupancy's is made (one made only after each blinked as the player walked). Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
+    more and never holding it faintly grey, fewer looks no claim; the preview says the counts. Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
     `G.ShapeFar`). The page is one stop for Blizzard's cursor and walks its own: d-pad
     up and down the rows (Home's tiles by line), left and right a List's chips (a tile on Home), cross in (or the
     row's one action: the search box types), circle out, square is the guide (one owner over `WC.Aim`): the cursor's thing's places (its spots, reached within a window's
-    reach; the areas apart from them and where it moves, Sure then Weakly, reached by walking out of one unseen; a cell of unwalked
-    ground, reached once walked; and the fog's cells across its open edge, each reached standing within `G.REACH` / 2 of
-    its middle, `GD.unknown`), the first rank first (its own places and Sure, then Weakly, then the open edge's cells), the nearest not reached first and then the next; outside an area the arrow at its
+    reach; the areas apart from them and where it roams, reached by walking out of one unseen; a cell of unwalked
+    ground, reached once walked), the nearest not reached first and then the next; outside an area the arrow at its
     shape's nearest point, inside it the arrow gives way (`WC.Aim.Hold`, never the middle) and one line says "you're in its
     area, N yd across"; its nameplate appearing (`R.UnitNpc`) says "<name> in view" and reaches every place within the
     plates' reach; none left, it lets go; with the mouse rows are hovered (the preview follows) and clicked, the trail's "<" and

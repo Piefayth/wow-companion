@@ -403,22 +403,6 @@ function C.Walk(map)
 	reader:SetScript("OnUpdate", readTiles)
 end
 
--- whether the walking maps put ground one can walk under the point east, south (yards) of map:
--- true, false (none: a wall, a cliff face, the sea; or a tile they cannot tell), nil while its tile
--- is still read (ms milliseconds of reading a call: ask again); true without walking maps (Sources:
--- every cell is ground). Their tiles' cells are 4.17 yd, the Compendium's squares' size; C.Off is
--- of whole cells (G.CELL) only, and Orgrimmar has none of them (2026-12-05).
-function C.Ground(map, east, south, ms)
-	if not C.Sources.HasGround() then return true end
-	local inst, top, left = R.MapOrigin(map)
-	if not inst then return true end
-	local x, y = top - south, left - east
-	local s, x0, y0, cs, n = C.Sources.Ground(inst, x, y, nil, ms)
-	if s == true then return nil end
-	if type(s) ~= "string" then return false end
-	return s:byte(math.floor((x - x0) / cs) * n + math.floor((y - y0) / cs) + 1) == 1
-end
-
 -- map's cells with no ground to ask about, { [cell] = "none" (no ground or water) |
 -- "unreachable" (only ground no walk from where players are gets to) | "elsewhere" (only
 -- ground the game puts on another map) }, as far as read
