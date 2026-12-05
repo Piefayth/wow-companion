@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Simple Controller: Group
+## Notes: Party and raid frames for a controller, over Blizzard's (faded, still alive): health, absorbs, power, status, auras by the game's own aura containers, and a d-pad cursor while L1 is held that targets each press, in a fight too.
+## Dependencies: SimpleController, SimpleController_Bars
+## SavedVariablesPerCharacter: SimpleControllerGroupDB
+## IconTexture: Interface\Icons\Achievement_GuildPerk_EverybodysFriend
+## Category: Simple Controller
+
+Model.lua
+Log.lua
+Cells.lua
+Auras.lua
+Paint.lua
+Cursor.lua
+Group.lua
