@@ -4175,14 +4175,15 @@ local function makeRow(i)
 	local solid, LIT = UI.solid, S.LIT
 	local b = WC.ChildFrame("Button", UI.content, true)
 	b:SetHeight(ROW_H)
-	-- the search's field (Home's Find, a box to type in): sunk, the magnifier at its right
+	-- the search's field (Home's Find, a box to type in), as every list's (Style.lua's row:SetField):
+	-- sunk in a bark rim, its words from the field's left, the magnifier at its right
 	b.field = solid(b, "BACKGROUND", 2)
 	b.field:SetPoint("TOPLEFT", 2, -3)
 	b.field:SetPoint("BOTTOMRIGHT", -2, 3)
 	b.field:SetVertexColor(0, 0, 0, 0.45)
 	b.lens = b:CreateTexture(nil, "ARTWORK")
 	b.lens:SetSize(20, 20)
-	b.lens:SetPoint("RIGHT", -10, 0)
+	b.lens:SetPoint("RIGHT", -12, 0)
 	b.lens:SetAtlas("common-search-magnifyingglass")
 	-- lit, the window's one selection (Style.List's): a bronze wash, a bright bronze line at its top
 	-- and foot, its name in gold
@@ -4469,6 +4470,12 @@ function UI.paintItem(it, s, nh, nr)
 		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
 		b.field:SetShown(box)
 		b.lens:SetShown(box)
+		if box and not b.fieldRim then
+			b.fieldRim = WC.ChildFrame("Frame", b, true)
+			b.fieldRim:SetAllPoints(b.field)
+			S.BarkRim(b.fieldRim, -1, -1, -1, -1)
+		end
+		if b.fieldRim then b.fieldRim:SetShown(box) end
 		b.icon:ClearAllPoints()
 		b.name:ClearAllPoints()
 		b.right:ClearAllPoints()
@@ -4502,7 +4509,8 @@ function UI.paintItem(it, s, nh, nr)
 			b.icon:SetSize(24, 24)
 			b.icon:SetPoint("LEFT", 8, 0)
 			b.right:SetPoint("RIGHT", box and -36 or -28, S.Line(S.SIZE.row, S.SIZE.caption))
-			b.name:SetPoint("LEFT", b.icon, "RIGHT", 8, S.Line(S.SIZE.row))
+			if box then b.name:SetPoint("LEFT", 12, S.Line(S.SIZE.row))
+			else b.name:SetPoint("LEFT", b.icon, "RIGHT", 8, S.Line(S.SIZE.row)) end
 			b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
 		end
 		b.shownDim = nil
