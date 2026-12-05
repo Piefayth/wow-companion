@@ -226,7 +226,8 @@ end
 -- focused box keeps the pad's buttons).
 -- One box for every row of the tab that is typed into (Find's words, a Sell page's price and
 -- quantity): X.Type(tool, key, text, change) lays it over the row whose key that is, holding text;
--- change(text) at each letter. X.CanType() whether anything can type now.
+-- change(text) at each letter; a fifth argument, cell(row) -> a money field's cell, lays it over
+-- that cell instead (the coin being typed). X.CanType() whether anything can type now.
 X.query = ""
 local typing -- { key, change } while the box is over a row
 -- the box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
@@ -261,7 +262,7 @@ end
 -- typing is possible: the keys with the mouse, the keyboard addon with the pad; never in a fight
 local function canType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
 X.CanType = canType
-function X.Type(tool, key, text, change)
+function X.Type(tool, key, text, change, cell)
 	if not canType() or box:IsShown() then return end
 	local row
 	for _, r in ipairs(tool.list.rows) do if r:IsShown() and r.entry and r.entry.key == key then row = r end end
@@ -273,7 +274,8 @@ function X.Type(tool, key, text, change)
 		box:SetFrameStrata(w:GetFrameStrata())
 		box:SetFrameLevel(w:GetFrameLevel() + 40)
 	end
-	box:Over(row, row.text, 40)
+	local over = cell and cell(row)
+	if over then box:OverCell(over) else box:Over(row, row.text, 40) end
 	X.boxRow = row
 	box:SetText(text)
 	box:Show()

@@ -951,6 +951,60 @@ end
 -- row's own word stands, which it hides while it is shown. UIParent's, never a child of the
 -- protected window. Style.FieldBox(name) -> box; box:Over(row, word, right): over row, in place
 -- of its font string word, ending right short of the row's right edge.
+-- A sum of money as its three coins side by side, to set coin by coin (the player, 2026-12-05: the
+-- coin is where the number stands, never a way of writing it, and never three rows for one value):
+-- gold, silver, copper, each a sunk cell in the field's bark rim holding its number and its coin;
+-- the chosen coin is the same cell, lit, its number gold. Style.MoneyField(parent) -> field, its
+-- right edge the anchor; field:Set(copper, active) (active 1 gold, 2 silver, 3 copper, nil none);
+-- field.cells[i] (a button: .n its number, .icon its coin); field.onCell(i) at a click on a cell,
+-- field.onWheel(i, dir) at the mouse's wheel over one.
+local MONEY_COINS = { { [[Interface\MoneyFrame\UI-GoldIcon]], 84 }, { [[Interface\MoneyFrame\UI-SilverIcon]], 62 },
+	{ [[Interface\MoneyFrame\UI-CopperIcon]], 62 } }
+function Style.MoneyField(parent)
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetHeight(26)
+	f.cells = {}
+	local x = 0
+	for i = #MONEY_COINS, 1, -1 do
+		local c = CreateFrame("Button", nil, f)
+		c:SetSize(MONEY_COINS[i][2], 26)
+		c:SetPoint("RIGHT", f, "RIGHT", -x, 0)
+		x = x + MONEY_COINS[i][2] + 4
+		c.back = c:CreateTexture(nil, "BACKGROUND")
+		c.back:SetAllPoints()
+		c.back:SetColorTexture(0, 0, 0, 0.45)
+		c.lit = c:CreateTexture(nil, "BORDER")
+		c.lit:SetAllPoints()
+		c.lit:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.22)
+		c.rim = CreateFrame("Frame", nil, c)
+		c.rim:SetAllPoints()
+		Style.BarkRim(c.rim, -1, -1, -1, -1)
+		c.icon = c:CreateTexture(nil, "ARTWORK")
+		c.icon:SetSize(14, 14)
+		c.icon:SetPoint("RIGHT", -6, 0)
+		c.icon:SetTexture(MONEY_COINS[i][1])
+		c.n = Style.Font(c, Style.FONT.row)
+		c.n:SetJustifyH("RIGHT")
+		c.n:SetPoint("RIGHT", c.icon, "LEFT", -4, 0)
+		c.n:SetPoint("LEFT", 6, 0)
+		c:SetScript("OnClick", function() if f.onCell then f.onCell(i) end end)
+		c:EnableMouseWheel(true)
+		c:SetScript("OnMouseWheel", function(_, dir) if f.onWheel then f.onWheel(i, dir) end end)
+		f.cells[i] = c
+	end
+	f:SetWidth(x - 4)
+	function f:Set(copper, active)
+		local parts = { math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100 }
+		for i, c in ipairs(self.cells) do
+			c.n:SetText(tostring(parts[i]))
+			c.lit:SetShown(i == active)
+			local colour = i == active and Style.GOLD or Style.BRONZE
+			c.n:SetTextColor(colour[1], colour[2], colour[3])
+		end
+	end
+	return f
+end
+
 function Style.FieldBox(name)
 	local box = CreateFrame("EditBox", name, UIParent)
 	box:SetFontObject(_G[Style.FONT.row])
@@ -963,6 +1017,16 @@ function Style.FieldBox(name)
 		self:ClearAllPoints()
 		self:SetPoint("LEFT", word, "LEFT", 0, 0)
 		self:SetPoint("RIGHT", row, "RIGHT", -right, 0)
+		self:SetHeight(24)
+	end
+	-- over one cell of a money field (Style.MoneyField), in place of its number
+	function box:OverCell(cell)
+		if self.covers then self.covers:SetAlpha(1) end
+		self.covers = cell.n
+		cell.n:SetAlpha(0)
+		self:ClearAllPoints()
+		self:SetPoint("LEFT", cell, "LEFT", 6, 0)
+		self:SetPoint("RIGHT", cell.icon, "LEFT", -4, 0)
 		self:SetHeight(24)
 	end
 	box:HookScript("OnHide", function(self)
@@ -1136,6 +1200,22 @@ function Style.List(content, onEnter, onPress, onMenu)
 		function row:SetRight(text)
 			self.right:SetText(text or "")
 			self.right:SetShown(text ~= nil and text ~= "")
+		end
+		-- the row's value as a money field (Style.MoneyField) in place of its right word, while it is
+		-- being set: money = { copper, active, onCell, onWheel }; nil the right word back
+		function row:SetMoney(money)
+			if not money then
+				if self.money then self.money:Hide() end
+				return
+			end
+			if not self.money then
+				self.money = Style.MoneyField(self.face)
+				self.money:SetPoint("RIGHT", -8, 0)
+			end
+			self.money.onCell, self.money.onWheel = money.onCell, money.onWheel
+			self.money:Set(money.copper, money.active)
+			self.money:Show()
+			self.right:Hide()
 		end
 		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end
 		function row:SetBar(share, colour)

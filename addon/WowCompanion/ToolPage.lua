@@ -32,7 +32,11 @@
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button) },
 -- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
 -- more = { words, fn } (triangle, or a right click: the row's own second thing, a row whose cross
--- is taken: Selling's row posts, its Sell page is its more) }.
+-- is taken: Selling's row posts, its Sell page is its more), money = { copper, active, onCell,
+-- onWheel } (its value as a money field, Style.MoneyField, while it is being set), edit = { move =
+-- fn(dx, dy), leftRight, upDown (the legend's words) } (a row with more than one value to set: while
+-- tool.editing is its key, set by tool:Edit(key) from its press, all four ways of the d-pad are
+-- its own and circle is done) }.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
 -- reason's lines: { { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
@@ -368,6 +372,11 @@ function WC.ToolPage(p, home, name)
 		end
 		self:Push(place)
 	end
+	-- a row with more than one value to set (item.edit) takes the d-pad until circle
+	function tool:Edit(key)
+		self.editing = key
+		self:Draw()
+	end
 	function tool:Home()
 		while self.nav:Depth() > 1 do self:Pop() end
 	end
@@ -457,6 +466,12 @@ function WC.ToolPage(p, home, name)
 		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
 		local under = tool.nav:Under()
 		local clear = place.clear and place.clear(tool)
+		if it and it.edit and tool.editing == it.key then
+			out[#out + 1] = { "PAD2", "Done" }
+			out[#out + 1] = { "DIRPADHORIZONTAL", it.edit.leftRight }
+			out[#out + 1] = { "DIRPADVERTICAL", it.edit.upDown }
+			return out
+		end
 		out[#out + 1] = { "PAD2", clear and clear.words or under and under.place.title or "Close" }
 		-- up and down: the place's own words where they mean more than moving (a ladder: "Through")
 		if place.upDown and #tool.items > 1 then out[#out + 1] = { "DIRPADVERTICAL", place.upDown } end
@@ -524,6 +539,8 @@ function WC.ToolPage(p, home, name)
 		end
 		local at = list:Pick(keys, self.chosen)
 		self.chosen = at and keys[at] or nil
+		-- a row being set keeps the d-pad only while it is the one chosen
+		if self.editing and self.editing ~= self.chosen then self.editing = nil end
 		list.moved = nil
 		list:ClearLabels()
 		for i, it in ipairs(items) do
@@ -532,6 +549,7 @@ function WC.ToolPage(p, home, name)
 			row:SetLines(it.name or "", it.detail)
 			row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 			row:SetRight(it.right)
+			row:SetMoney(it.money)
 			row:SetChevron(it.go ~= nil and not it.press and not it.slab)
 			row:SetField(it.field)
 			row:SetSlab(it.slab)
@@ -597,8 +615,13 @@ function WC.ToolPage(p, home, name)
 
 		move = function(dx, dy)
 			-- up is -1, down 1 (WindowKeys' move keys)
-			if dy ~= 0 then return tool:Move(dy) end
 			local it = tool:Chosen()
+			-- a row being set has all four ways until circle
+			if it and it.edit and tool.editing == it.key then
+				it.edit.move(dx, dy)
+				return tool:Draw()
+			end
+			if dy ~= 0 then return tool:Move(dy) end
 			if it and it.step then
 				it.step(dx)
 				tool:Draw()
@@ -649,6 +672,13 @@ function WC.ToolPage(p, home, name)
 			return it and it.more and function() it.more.fn(it) end or nil
 		end
 		if k ~= "circle" then return end
+		-- a row being set: circle is done with it, the row's own keys back
+		if tool.editing then
+			return function()
+				tool.editing = nil
+				tool:Draw()
+			end
+		end
 		local place = tool:Top()
 		local clear = place.clear and place.clear(tool)
 		if clear then return clear.fn end
