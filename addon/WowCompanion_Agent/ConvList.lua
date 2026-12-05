@@ -38,7 +38,7 @@ function WC.Companion.ConvList(frame, row, head)
 		local word = b.word ~= "" and b.word or nil
 		b.chord:SetText(word or (WC.Mouse() and "" or chordText(b.key)))
 		b.chord:SetAlpha(word and 1 or lit and 0.85 or 0.55)
-		local c = lit and S.GOLD or (hovered == b.key and S.NAME_HL) or S.NAME
+		local c = lit and S.NAME_LIT or (hovered == b.key and S.NAME_HL) or S.NAME
 		b.name:SetTextColor(c[1], c[2], c[3])
 	end
 	local function paintHead()

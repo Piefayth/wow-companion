@@ -598,15 +598,14 @@ function Style.Count(n)
 end
 function Style.Yards(d) return Style.Count(d) .. " yd" end
 
--- The tool pages' three sizes of words, and no more (the visual critique, round 1, 2026-12-04:
--- "five sizes, three of them too small"): TITLE a page's title and its one number, in gold; ROW every
--- name, every number in a row, every fact beside the rows, in parchment; CAPTION a row's second line,
--- hints and ages, parchment at 70%, never a mid-grey. Fonts of ours on the game's face.
-Style.PARCHMENT = { 0.96, 0.92, 0.82 }
-Style.CAPTION = { 0.96, 0.92, 0.82, 0.86 }
+-- The window's three sizes of words, and no more (the visual critique, round 1, 2026-12-04:
+-- "five sizes, three of them too small"), in the morning's colours (81528d8; the player: "the vibe was
+-- immaculate"): gold is light, never paint. TITLE a page's name, the old gold of the morning's title, once
+-- a page; ROW every name and number in NAME_HL; CAPTION a second line or a quiet fact in NAME; capitals in
+-- LABEL; the one chosen thing NAME_LIT. No white, no Blizzard yellow. Fonts of ours on the game's face.
+Style.TITLE = { 0.90, 0.79, 0.55 }
 -- how many: the chart's volume strip and a rung's depth bar (cool, never the selection's bronze)
 Style.VOLUME = { 0.55, 0.68, 0.82 }
-Style.GOLD = { 1, 0.82, 0 }
 Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", caption = "WowCompanionFontCaption",
 	caps = "WowCompanionFontCaps" }
 do
@@ -620,10 +619,10 @@ do
 	end
 	-- at the readable floor (the visual critique, round 2: captions at 12 read 6 px on the player's
 	-- screen while carrying meaning: "away from it", "2 to post", "next: ...")
-	font(Style.FONT.title, 20, Style.GOLD)
-	font(Style.FONT.row, 16, Style.PARCHMENT)
-	font(Style.FONT.caption, 15, Style.CAPTION)
-	font(Style.FONT.caps, 14, Style.GOLD)
+	font(Style.FONT.title, 20, Style.TITLE)
+	font(Style.FONT.row, 16, Style.NAME_HL)
+	font(Style.FONT.caption, 15, Style.NAME)
+	font(Style.FONT.caps, 14, Style.LABEL)
 end
 
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)
@@ -848,7 +847,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 		function row:Paint()
 			local on = self.chosen
 			self.lit:Set(on)
-			local c = on and Style.GOLD or self.dim and Style.NAME or Style.PARCHMENT
+			local c = on and Style.NAME_LIT or self.dim and Style.NAME or Style.NAME_HL
 			self.text:SetTextColor(c[1], c[2], c[3])
 			if self.icon then self.icon:SetAlpha(self.dim and not on and 0.7 or 1) end
 		end

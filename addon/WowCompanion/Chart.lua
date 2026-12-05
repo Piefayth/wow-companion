@@ -140,7 +140,7 @@ function WC.Chart(parent)
 		for _, b in ipairs(lay.bars) do rect(b.x - 1, 0, 3, b.h, S.VOLUME, 0.7, "ARTWORK") end
 		tag:SetShown(lay.lineY ~= nil)
 		if lay.lineY then
-			rect(0, lay.lineY - 0.5, w, 1, S.GOLD, 1, "ARTWORK")
+			rect(0, lay.lineY - 0.5, w, 1, S.NAME_LIT, 1, "ARTWORK")
 			tag:ClearAllPoints()
 			tag:SetPoint("RIGHT", plot, "BOTTOMLEFT", -4, lay.lineY)
 			tag:SetText(short(line))

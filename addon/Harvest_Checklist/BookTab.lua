@@ -4077,7 +4077,7 @@ function UI.paintRow(b, it)
 	if it.placeholder then dim = "hint" end
 	if b.shownDim ~= dim then
 		b.shownDim = dim
-		b.base = dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.CAPTION or S.PARCHMENT
+		b.base = dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.NAME or S.NAME_HL
 		UI.setLit(b, b.isLit)
 	end
 	if b.shownUnseen ~= unseen then b.shownUnseen = unseen b.icon:SetAlpha(unseen and 0.6 or 1) end
@@ -4091,7 +4091,7 @@ function UI.setLit(b, on)
 	b.lit:SetShown(on)
 	b.litTop:SetShown(on)
 	b.litFoot:SetShown(on)
-	local c = on and S.GOLD or b.base or S.PARCHMENT
+	local c = on and S.NAME_LIT or b.base or S.NAME_HL
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
 -- one item given its frame: a heading or a note, else a row or a tile

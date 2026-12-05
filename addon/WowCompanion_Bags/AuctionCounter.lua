@@ -21,7 +21,7 @@ local function open() return Mk().Open() ~= nil end
 local function house() return Mk().Open() or Mk().Home() end
 local itemName, WAIT = X.itemName, X.WAIT
 local tool
-local MINE = WC.Style.GOLD -- the player's own auction on a ladder: gold, never a colour box
+local MINE = WC.Style.NAME_LIT -- the player's own auction on a ladder: lit, never a colour box
 
 -- the ladder of one item as the house was last seen: a live look in the last minute, else the read
 local function ladder(id)

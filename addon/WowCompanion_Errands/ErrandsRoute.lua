@@ -83,7 +83,7 @@ local function setJoint(j, parent, x, y, s, lit)
 	j.num:ClearAllPoints()
 	j.num:SetPoint("CENTER", parent, "TOPLEFT", x, y)
 	j.num:SetText(s.done and "" or tostring(s.n))
-	local c = lit and S.GOLD or S.PARCHMENT
+	local c = lit and S.NAME_LIT or S.NAME_HL
 	j.num:SetTextColor(c[1], c[2], c[3])
 	j.num:SetShown(not s.done)
 	j.tick:ClearAllPoints()
@@ -151,7 +151,7 @@ local function drawRoute(stops, chosen, to)
 					leg:SetThickness(2)
 					route.legs[n - 1] = leg
 				end
-				leg:SetColorTexture(S.GOLD[1], S.GOLD[2], S.GOLD[3], 0.85)
+				leg:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.85)
 				leg:SetStartPoint("TOPLEFT", f, prev[1], prev[2])
 				leg:SetEndPoint("TOPLEFT", f, x, y)
 				leg:Show()

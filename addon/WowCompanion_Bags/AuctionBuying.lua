@@ -394,7 +394,7 @@ local function against(link)
 	return out, worn
 end
 
-local MINE, BRONZE = WC.Style.GOLD, WC.Style.BRONZE_LIT -- yours; a rung bought through
+local MINE, BRONZE = WC.Style.NAME_LIT, WC.Style.BRONZE_LIT -- yours; a rung bought through
 local REFUSED_NAMES = {}
 for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
 

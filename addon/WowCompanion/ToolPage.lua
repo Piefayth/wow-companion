@@ -180,7 +180,7 @@ function WC.ToolPage(p, home, name)
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
 				f.left:SetWidth(0)
 				f.left:SetText(l.text or "")
-				f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
+				f.left:SetTextColor(S.LABEL[1], S.LABEL[2], S.LABEL[3])
 				f.left:Show()
 				f.vine:ClearAllPoints()
 				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
@@ -208,10 +208,10 @@ function WC.ToolPage(p, home, name)
 				f.left:SetWidth(math.max(40, (rw > 0 and block or width) - (lead - x0) - rw))
 				f.left:SetText(l.text or "")
 				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
-					or kind == "title" and S.GOLD or nil
+					or kind == "title" and S.TITLE or nil
 				if c then f.left:SetTextColor(c[1], c[2], c[3])
-				elseif kind == "dim" then f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
-				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
+				elseif kind == "dim" then f.left:SetTextColor(S.NAME[1], S.NAME[2], S.NAME[3])
+				else f.left:SetTextColor(S.NAME_HL[1], S.NAME_HL[2], S.NAME_HL[3]) end
 				f.left:Show()
 				f.right:SetShown(rw > 0)
 				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
@@ -229,7 +229,7 @@ function WC.ToolPage(p, home, name)
 					f.wash:SetSize(block, top - bottom)
 					f.wash:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.16)
 					f.wash:Show()
-					f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
+					f.left:SetTextColor(S.NAME_LIT[1], S.NAME_LIT[2], S.NAME_LIT[3])
 				end
 				if l.mark then
 					f.mark:ClearAllPoints()

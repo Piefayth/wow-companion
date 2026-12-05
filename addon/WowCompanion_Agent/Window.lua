@@ -240,7 +240,7 @@ local TAB_FONT = nameFont("WowCompanionTabFont", NAME)
 local TAB_FONT_HL = nameFont("WowCompanionTabFontHighlight", NAME_HL)
 -- the chosen tab's name in gold and the idle plaques sunk: at a TV's distance the strip says where you
 -- are (the unity concepts: the chosen tab barely differed)
-local TAB_FONT_LIT = nameFont("WowCompanionTabFontChosen", WC.Style.GOLD)
+local TAB_FONT_LIT = nameFont("WowCompanionTabFontChosen", WC.Style.NAME_LIT)
 local IDLE_SHADE = 0.7
 local INSET = 4 -- the wells' border, as wide as its art
 -- every well's floor (its stone) starts WC.Style.FLOOR in; started at INSET,
@@ -347,7 +347,7 @@ local function header(frame)
 	local h = CreateFrame("Frame", nil, frame.head)
 	h:SetAllPoints()
 	h:Hide()
-	h.title = WC.Style.Font(h, WC.Style.FONT.title, WC.Style.GOLD)
+	h.title = WC.Style.Font(h, WC.Style.FONT.title, WC.Style.TITLE)
 	h.title:SetPoint("LEFT", LEFT - RIM, 0)
 	h.title:SetWordWrap(false)
 	h.fact = WC.Style.Font(h, WC.Style.FONT.row)
