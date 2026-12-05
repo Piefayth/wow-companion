@@ -15,3 +15,4 @@ AuctionBuy.lua
 AuctionBuying.lua
 AuctionCounter.lua
 AuctionHouse.lua
+BrowseTrial.lua
