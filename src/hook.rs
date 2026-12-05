@@ -5,7 +5,7 @@
 //!   process that ends with its answer, so a background helper or command dies
 //!   with it and its work is lost.
 //! - `stop`: an answer is held while the conversation's notes are over
-//!   `agent::NOTES_CAP`, and the agent told to rewrite them shorter first (once per
+//!   `hook::NOTES_CAP`, and the agent told to rewrite them shorter first (once per
 //!   answer: a second stop goes through, and the next answer is held again).
 //! - `precompact`: what a compaction's summary must keep (the player's corrections,
 //!   what is pending), its stdout being the summary's instructions.
@@ -77,10 +77,10 @@ pub(crate) fn stop() -> io::Result<()> {
     if call.get("stop_hook_active").and_then(serde_json::Value::as_bool) == Some(true) {
         return Ok(());
     }
-    let slot = std::env::var(crate::strip::SLOT_ENV).unwrap_or_default();
-    let notes = crate::agent::notes_file(&slot);
+    let slot = std::env::var(crate::hook::SLOT_ENV).unwrap_or_default();
+    let notes = crate::data::notes_file(&slot);
     let size = std::fs::metadata(&notes).map(|meta| meta.len()).unwrap_or(0);
-    if size > crate::agent::NOTES_CAP {
+    if size > NOTES_CAP {
         let reason = format!(
             "Your notes ({}) are {:.1} KB, over the {} KB cap. Rewrite them under it now, then give the \
              same answer: keep what is true now and still needed (the plan, what is pending, the \
@@ -88,7 +88,7 @@ pub(crate) fn stop() -> io::Result<()> {
              (the trade record, the errands, the repo) instead of copying them.",
             notes.display(),
             size as f64 / 1024.0,
-            crate::agent::NOTES_CAP / 1024
+            NOTES_CAP / 1024
         );
         println!("{}", serde_json::json!({ "decision": "block", "reason": reason }));
     }
@@ -126,3 +126,11 @@ pub(crate) fn settings(exe: &std::path::Path) -> String {
     })
     .to_string()
 }
+
+/// The most a conversation's notes may hold (about a page): an answer is held
+/// until they are rewritten under it (hook.rs `stop`).
+pub(crate) const NOTES_CAP: u64 = 4096;
+
+/// An agent's conversation, given to the agent's process by the companion.
+pub(crate) const SLOT_ENV: &str = "WOW_COMPANION_SLOT";
+

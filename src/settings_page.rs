@@ -133,41 +133,36 @@ pub(crate) fn status(mic: bool, mics: &[String]) -> Msg {
     msg
 }
 
-fn send(addons: &Path, msg: Msg) {
-    if let Err(err) = crate::channel::send(addons, &msg) {
-        eprintln!("  settings page: not delivered: {err}");
-    }
-}
-
 /// `status` as it stands now.
 fn current() -> Msg {
     status(!voice::MIC_GONE.load(std::sync::atomic::Ordering::Relaxed), &voice::input_names())
 }
 
 /// `status` with what went wrong in the row of `key`: `bind` or `set`.
-fn refuse(addons: &Path, field: &'static str, key: &str, why: &str) {
+fn refuse(field: &'static str, key: &str, why: &str) -> Msg {
     println!("  settings page: {field} {key} refused: {why}");
-    send(addons, current().msg(field, Msg::table().text("key", key).text("error", why)));
+    current().msg(field, Msg::table().text("key", key).text("error", why))
 }
 
 /// `bind <key> start|cancel|<NAME>+...`: a key set by pressing its buttons (a
 /// pad's, the keyboard's or the mouse's) on the page, every button that went
-/// down named as WoW names it.
-pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
+/// down named as WoW names it. Returns the `status` to send the page, if any.
+pub(crate) fn bind(key: &str, what: &str) -> Option<Msg> {
     let Some(key) = pad::KEYS.iter().find(|each| **each == key).copied() else {
-        return refuse(addons, "bind", key, "The companion has no such button.");
+        return Some(refuse("bind", key, "The companion has no such button."));
     };
     match what {
         "start" => {
             *voice::BINDING.lock().unwrap() = Some(voice::Binding { key: key.to_string(), since: Instant::now(), pressed: Vec::new() });
             println!("  settings page: waiting for the {key} press");
-            send(addons, current());
+            Some(current())
         }
         "cancel" => {
             let mut binding = voice::BINDING.lock().unwrap();
             if binding.as_ref().is_some_and(|each| each.key == key) {
                 *binding = None;
             }
+            None
         }
         names => {
             let pressed = {
@@ -176,7 +171,7 @@ pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
                     Some(each) if each.key == key => each.pressed,
                     other => {
                         *binding = other;
-                        return refuse(addons, "bind", key, "The companion was not waiting for that press. Try again.");
+                        return Some(refuse("bind", key, "The companion was not waiting for that press. Try again."));
                     }
                 }
             };
@@ -194,10 +189,10 @@ pub(crate) fn bind(addons: &Path, key: &str, what: &str) {
             } else {
                 bound(key, pad::Bound { presses, names })
             };
-            match result {
-                Ok(()) => send(addons, current()),
-                Err(why) => refuse(addons, "bind", key, &why),
-            }
+            Some(match result {
+                Ok(()) => current(),
+                Err(why) => refuse("bind", key, &why),
+            })
         }
     }
 }
@@ -303,7 +298,8 @@ mod tests {
 }
 
 /// `set <key> <value>`: feedback, the speech engine, the mic or a conversation's name.
-pub(crate) fn set(addons: &Path, key: &str, value: &str) {
+/// Returns the `status` to send the page, if any.
+pub(crate) fn set(key: &str, value: &str) -> Option<Msg> {
     let value = value.trim();
     let running = now();
     let result = match key {
@@ -311,7 +307,6 @@ pub(crate) fn set(addons: &Path, key: &str, value: &str) {
             let mut file = Settings::load();
             rename(&mut file, key, value).and_then(|()| file.save().map_err(|err| format!("The settings file could not be written: {err}"))).map(|_| {
                 println!("  settings page: {key} = {value:?}");
-                send(addons, current());
             })
         }
         "feedback" if FEEDBACK.contains(&value) => apply("feedback", value, Some(&running.feedback)),
@@ -325,8 +320,10 @@ pub(crate) fn set(addons: &Path, key: &str, value: &str) {
         "mic" if !value.is_empty() => apply("mic", value, running.mic.as_deref()),
         _ => Err(format!("{key} cannot be {value:?}.")),
     };
-    if let Err(why) = result {
-        refuse(addons, "set", key, &why);
+    match result {
+        Err(why) => Some(refuse("set", key, &why)),
+        Ok(()) if key.starts_with("name_") => Some(current()),
+        Ok(()) => None,
     }
 }
 

@@ -59,7 +59,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
             }
             let now = (stamp.clone(), !crate::voice::MIC_GONE.load(Ordering::Relaxed), crate::voice::APPLIED.load(Ordering::SeqCst), mics.clone());
             if told.as_ref() != Some(&now) {
-                if crate::send(&addons, &crate::settings_page::status(now.1, &now.3)).is_ok() {
+                if crate::channel::send(&addons, &crate::settings_page::status(now.1, &now.3)).is_ok() {
                     told = Some(now);
                 }
             }

@@ -21,7 +21,7 @@
 //! `status.txt` for the setup window. It runs from a copy in the companion's
 //! bin folder, as `run` does, so the build stays free to rebuild.
 
-use std::{env, fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant}};
+use std::{env, fs, io, path::PathBuf, thread, time::{Duration, Instant}};
 use crate::{crash, jobs, lifecycle, logfile, tray};
 use std::sync::mpsc;
 use crate::tray::{Choice, Look};
@@ -29,15 +29,6 @@ use wow_companion_settings::platform;
 
 /// Set on the watcher process (the copy `start` launches).
 const WATCHER: &str = "WOW_COMPANION_WATCHER";
-
-/// `python -I tools/<script> <args>` from the companion's home, as the watcher runs its
-/// tools (auctions.rs, combatlog.rs), in the `background`.
-pub(crate) fn tool(script: &str, args: &[&str]) -> std::process::Command {
-    let mut command = std::process::Command::new("python");
-    command.arg("-I").arg(Path::new("tools").join(script)).args(args).current_dir(wow_companion_settings::home());
-    platform::background(&mut command);
-    command
-}
 
 fn file(name: &str) -> io::Result<PathBuf> {
     Ok(wow_companion_settings::made_dir()?.join(name))

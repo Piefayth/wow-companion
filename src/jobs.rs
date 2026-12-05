@@ -27,52 +27,9 @@
 
 use std::{sync::{atomic::Ordering, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use std::collections::BTreeMap;
+use crate::message::State;
 
-use crate::agent::Sender;
 
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum State {
-    /// Clips released, words still on their way from Whisper.
-    Hearing,
-    Queued,
-    Running,
-    Answered,
-    Cancelled,
-    Failed,
-}
-
-impl State {
-    fn rank(self) -> u8 {
-        match self {
-            State::Hearing => 0,
-            State::Queued => 1,
-            State::Running => 2,
-            State::Answered | State::Cancelled | State::Failed => 3,
-        }
-    }
-
-    pub(crate) fn ended(self) -> bool {
-        self.rank() == 3
-    }
-
-    pub(crate) fn from_name(name: &str) -> Option<State> {
-        [State::Hearing, State::Queued, State::Running, State::Answered, State::Cancelled, State::Failed]
-            .into_iter()
-            .find(|state| state.name() == name)
-    }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            State::Hearing => "hearing",
-            State::Queued => "queued",
-            State::Running => "running",
-            State::Answered => "answered",
-            State::Cancelled => "cancelled",
-            State::Failed => "failed",
-        }
-    }
-}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Job {
@@ -116,8 +73,14 @@ struct Written {
 static WRITTEN: Mutex<Written> = Mutex::new(Written { table: None, audit: Vec::new() });
 static WROTE: std::sync::Condvar = std::sync::Condvar::new();
 static WRITER: std::sync::Once = std::sync::Once::new();
-/// Where the writer hands each table: the ledger (a test puts its own here).
-static MIRROR: Mutex<fn(Vec<(u64, String, State)>)> = Mutex::new(crate::ledger::mirror);
+/// Where the writer hands each table: the ledger once it is open (`mirror_to`; a
+/// test puts its own here); none until then.
+static MIRROR: Mutex<Option<fn(Vec<(u64, String, State)>)>> = Mutex::new(None);
+
+/// Every table from now on goes to `mirror` (the ledger, at its opening).
+pub(crate) fn mirror_to(mirror: fn(Vec<(u64, String, State)>)) {
+    *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(mirror);
+}
 
 /// Every state change, whichever function made it, goes to the audit trail and
 /// the ledger, both written by one thread of their own: nothing that holds the
@@ -163,7 +126,9 @@ fn write_changes() {
         }
         if let Some(table) = table {
             let mirror = *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            mirror(table);
+            if let Some(mirror) = mirror {
+                mirror(table);
+            }
         }
     }
 }
@@ -388,11 +353,11 @@ pub(crate) fn take_queued(slot: &str, lead: u64) -> Option<Vec<Job>> {
         if !(leader.state == State::Queued || (leader.state == State::Running && leader.interrupted)) {
             return None;
         }
-        let compaction = leader.text == crate::agent::COMPACT;
+        let compaction = leader.text == crate::jobs::COMPACT;
         let taken: Vec<Job> = jobs
             .values()
             .filter(|job| job.slot == slot && (job.state == State::Queued || (job.state == State::Running && job.interrupted)))
-            .filter(|job| if compaction { job.id == lead } else { job.text != crate::agent::COMPACT })
+            .filter(|job| if compaction { job.id == lead } else { job.text != crate::jobs::COMPACT })
             .cloned()
             .collect();
         for taken in &taken {
@@ -421,7 +386,7 @@ pub(crate) fn interrupt(slot: &str) -> Vec<u32> {
     with(|jobs| {
         let mut pids = Vec::new();
         // a compaction under way finishes: it holds no message to carry over
-        for job in jobs.values_mut().filter(|job| job.slot == slot && job.state == State::Running && job.text != crate::agent::COMPACT) {
+        for job in jobs.values_mut().filter(|job| job.slot == slot && job.state == State::Running && job.text != crate::jobs::COMPACT) {
             job.interrupted = true;
             if let Some(pid) = job.pid.take() {
                 if !pids.contains(&pid) {
@@ -520,6 +485,66 @@ pub(crate) fn get(ids: &[u64]) -> Vec<Job> {
     with(|jobs| ids.iter().filter_map(|id| jobs.get(id).cloned()).collect())
 }
 
+/// Who a request's words are from, carried with them from where they enter (the
+/// voice loop, a typed file) to the agent: the one place they are framed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sender {
+    /// Spoken by the player.
+    Player,
+    /// `wow-companion tell`: the Claude Code session building the companion
+    /// with the player (agent/rules.md says how to take it).
+    Dev,
+    /// The companion's own note: a strip arrived, the step limit, a look's reload.
+    Companion,
+    /// The companion's note whose run begins with the conversation's thinking time
+    /// (`start_thinking`): a scan kept, for the conversation `scan_watch` names
+    /// (market::tell_watcher), or a question an agent asked to think on (`ponder`).
+    Think,
+}
+
+impl Sender {
+    pub fn name(self) -> &'static str {
+        match self {
+            Sender::Player => "player",
+            Sender::Dev => "dev",
+            Sender::Companion => "companion",
+            Sender::Think => "think",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Sender> {
+        [Sender::Player, Sender::Dev, Sender::Companion, Sender::Think].into_iter().find(|sender| sender.name() == name)
+    }
+
+    /// The words as the agent is given them; a compaction is the command alone.
+    pub fn said(self, words: &str) -> String {
+        if words == COMPACT {
+            return COMPACT.to_string();
+        }
+        match self {
+            Sender::Player => format!("The player said: {words}"),
+            Sender::Dev => format!("Dev said: {words}"),
+            Sender::Companion | Sender::Think => format!("The companion (automatic; not the player): {words}"),
+        }
+    }
+
+    /// The words as the game's window shows them, on the request's line.
+    pub fn shown(self, words: &str) -> String {
+        match self {
+            Sender::Player => words.to_string(),
+            Sender::Dev => format!("Dev: {words}"),
+            Sender::Companion | Sender::Think => format!("Companion: {words}"),
+        }
+    }
+}
+
+/// A request that compacts its conversation (the conversation menu's Compact):
+/// Claude Code's own command, the whole message. A request like any other, so it
+/// waits its turn behind the conversation's others and outlives a restart; its
+/// answer is the compaction.
+pub const COMPACT: &str = "/compact";
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,7 +563,7 @@ mod tests {
     #[test]
     fn the_table_never_waits_on_the_ledgers_writing() {
         let gate = GATE.lock().unwrap();
-        *MIRROR.lock().unwrap() = held_writer;
+        *MIRROR.lock().unwrap() = Some(held_writer);
         create("t-gate", Sender::Player, "first, to wake the writer", State::Running);
         std::thread::sleep(Duration::from_millis(100));
         let (done, finished) = std::sync::mpsc::channel();
@@ -550,7 +575,7 @@ mod tests {
             let _ = done.send(());
         });
         let returned = finished.recv_timeout(Duration::from_secs(2)).is_ok();
-        *MIRROR.lock().unwrap() = crate::ledger::mirror;
+        *MIRROR.lock().unwrap() = Some(crate::ledger::mirror);
         drop(gate);
         assert!(returned, "the table's calls waited on the ledger's writer");
     }
@@ -721,7 +746,7 @@ mod tests {
         let slot = "t-compact";
         let running = create(slot, Sender::Player, "first", State::Running);
         set_pid(slot, 7);
-        let compact = create(slot, Sender::Player, crate::agent::COMPACT, State::Queued);
+        let compact = create(slot, Sender::Player, crate::jobs::COMPACT, State::Queued);
         let waiting = create(slot, Sender::Player, "second", State::Queued);
         interrupt(slot);
         let lead = first_interrupted(slot).unwrap();
@@ -731,7 +756,7 @@ mod tests {
         assert_eq!(state(compact), Some(State::Queued));
         finish(slot, State::Answered);
         let alone: Vec<(u64, String, bool)> = take_queued(slot, compact).unwrap().into_iter().map(|job| (job.id, job.text, job.interrupted)).collect();
-        assert_eq!(alone, vec![(compact, crate::agent::COMPACT.to_string(), false)]);
+        assert_eq!(alone, vec![(compact, crate::jobs::COMPACT.to_string(), false)]);
         assert!(interrupt(slot).is_empty(), "Send now leaves a compaction running");
     }
 

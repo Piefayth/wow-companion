@@ -29,6 +29,11 @@ pub fn dir() -> PathBuf {
     wow_companion_settings::home().join("player")
 }
 
+/// A conversation's journal (tools/journal.py).
+pub(crate) fn journal(slot: &str) -> PathBuf {
+    dir().join(format!("journal-{slot}.json"))
+}
+
 /// A conversation's run ended (job `job`, its key `slot`, "" for Main): commit what it
 /// wrote, on a thread of its own.
 pub(crate) fn after_run(job: u64, slot: &str, thinking: bool) {
@@ -120,6 +125,14 @@ fn git_status(dir: &Path, args: &[&str]) -> io::Result<Output> {
     })
 }
 
+/// A conversation's own notes, `player/notes-<conversation>.md` ("main" for Main):
+/// its standing work and plan, kept by the agent, sent with each of its requests so
+/// neither a compaction nor starting over loses them. In the player's data (src/data.rs).
+pub(crate) fn notes_file(slot: &str) -> std::path::PathBuf {
+    dir().join(format!("notes-{}.md", if slot.is_empty() { "main" } else { slot }))
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,9 +163,9 @@ mod tests {
     fn the_players_data_is_under_its_repository() {
         for path in [
             crate::modules::dir(),
-            crate::agent::notes_file("l2"),
-            crate::agent::notes_file(""),
-            crate::requests::journal("l2"),
+            crate::data::notes_file("l2"),
+            crate::data::notes_file(""),
+            journal("l2"),
         ] {
             assert!(path.starts_with(dir()), "{} is outside {}", path.display(), dir().display());
         }

@@ -20,53 +20,8 @@
 //! companion's channel), or an agent's detached reader (`strip --watch`).
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::channel;
+use crate::{cells::{CELL, FULL_HEIGHT, MAGIC_A, MAGIC_B, Shot}, channel};
 use wow_companion_settings::platform;
-
-pub(crate) const CELL: usize = 4;
-pub(crate) const COLS: usize = 256;
-/// How tall a full read is: 64 rows of cells, about 49 KB.
-pub(crate) const FULL_HEIGHT: usize = 256;
-const MAGIC_A: [u8; 3] = [0xC0, 0xFF, 0xEE];
-const MAGIC_B: [u8; 3] = [0x12, 0x34, 0x56];
-
-/// A capture of the screen's bottom-right corner: BGRA, rows top-down.
-pub(crate) struct Shot {
-    pub width: usize,
-    pub height: usize,
-    pub pixels: Vec<u8>,
-}
-
-impl Shot {
-    /// The (r, g, b) at pixel (x, y), y counted from the top.
-    fn rgb(&self, x: usize, y: usize) -> [u8; 3] {
-        let at = (y * self.width + x) * 4;
-        [self.pixels[at + 2], self.pixels[at + 1], self.pixels[at]]
-    }
-
-    /// Cell `i`'s colour, read at its centre.
-    fn cell(&self, i: usize) -> Result<[u8; 3], String> {
-        let (col, row) = (i % COLS, i / COLS);
-        let x = col * CELL + CELL / 2;
-        let from_bottom = row * CELL + CELL / 2;
-        if from_bottom >= self.height || x >= self.width {
-            return Err("strip taller than the capture".into());
-        }
-        Ok(self.rgb(x, self.height - 1 - from_bottom))
-    }
-
-    /// The first cell shows the magic: a strip is (or is starting to be) up.
-    fn magic_shows(&self) -> bool {
-        self.cell(0).is_ok_and(|cell| cell == MAGIC_A)
-    }
-
-    /// The pixel row through the bottom row of cells, to tell a new strip from
-    /// the one already read.
-    fn bottom_row(&self) -> &[u8] {
-        let y = self.height - 1 - CELL / 2;
-        &self.pixels[y * self.width * 4..(y + 1) * self.width * 4]
-    }
-}
 
 fn number(cell: [u8; 3]) -> usize {
     (cell[0] as usize) << 16 | (cell[1] as usize) << 8 | cell[2] as usize
@@ -297,7 +252,7 @@ fn follow_up(slot: &str, out: &Path, arrived: bool) -> io::Result<()> {
         if arrived { "arrived" } else { "failed" },
         out.display()
     );
-    crate::requests::tell(crate::agent::Sender::Companion, slot, &text)
+    crate::typed::tell(crate::jobs::Sender::Companion, slot, &text)
 }
 
 /// The Lua that has the game draw its recent chat and the profession links it
@@ -329,7 +284,7 @@ pub(crate) fn ask(lua: &str, seconds: f64) -> io::Result<Vec<u8>> {
     let dir = asks_dir()?;
     let id = SystemTime::now().duration_since(UNIX_EPOCH).map(|at| at.as_nanos()).unwrap_or_default();
     let part = dir.join(format!("{id}.part"));
-    let slot = std::env::var(SLOT_ENV).unwrap_or_default();
+    let slot = std::env::var(crate::hook::SLOT_ENV).unwrap_or_default();
     fs::write(&part, format!("{seconds}\n{slot}\n{lua}"))?;
     fs::rename(&part, dir.join(format!("{id}.ask")))?;
     // the send waits for any send ahead of it, then the watch itself: the
@@ -398,12 +353,9 @@ pub(crate) fn serve_asks(addons: &Path) {
     });
 }
 
-/// An agent's conversation, given to the agent's process by the companion.
-pub(crate) const SLOT_ENV: &str = "WOW_COMPANION_SLOT";
-
 /// `slot`: the asking agent's conversation, empty for a caller outside one.
 fn serve_one(addons: &Path, slot: &str, lua: &str, seconds: f64) -> Result<Vec<u8>, String> {
-    if !channel::game_running() {
+    if !crate::game::running() {
         return Err("the game is closed".into());
     }
     // a fresh id per read; the serving thread takes one ask at a time
@@ -517,6 +469,7 @@ pub(crate) fn command(args: &[String]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cells::COLS;
 
     /// The cells Strip.lua draws for `text`, in order: the magic, the length, the
     /// two sums, the bytes three to a cell, and the last row's unused cells black.

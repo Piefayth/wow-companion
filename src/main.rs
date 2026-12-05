@@ -1,7 +1,7 @@
 //! The PC half of WoW Companion: its commands are src/commands.rs; `run`, here, is the
 //! companion itself.
 
-use crate::{channel::{game_running, post, send, send_out, tend_bells}, context::vocabulary, install::install, requests::{ask, follow, InFlight, leaving, look_after_reload, run_queued, stop_looking, tell_failure, typed_dir, typed_request, Waiting, watch_commands, watch_for_looks}, restart::{run_from_copy, watch_for_restart}};
+use crate::{channel::{post, send, send_out, tend_bells}, context::vocabulary, install::install, lifecycle::{InFlight, leaving, Waiting}, requests::{ask, follow, look_after_reload, run_queued, stop_looking, tell_failure, watch_commands, watch_for_looks}, typed::{typed_dir, typed_request}, restart::{run_from_copy, watch_for_restart}};
 
 mod agent;
 mod commands;
@@ -10,8 +10,11 @@ mod doctor;
 mod heartbeat;
 mod modules;
 mod data;
+mod cells;
 mod channel;
+mod game;
 mod requests;
+mod typed;
 mod context;
 mod restart;
 mod install;
@@ -248,6 +251,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                 agents,
                 &left.iter().map(|run| run.job).collect::<Vec<_>>(),
                 &queued.iter().map(|(job, ..)| *job).collect::<Vec<_>>(),
+                ledger::Outlet { rewrite: |addons, mail| inbox::rewrite(addons, mail), post },
             );
             {
                 let addons = addons.clone();
@@ -268,7 +272,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                 if jobs::state(run.job).is_none() && runs::alive(&run) {
                     continue;
                 }
-                if jobs::state(run.job) != Some(jobs::State::Running) || !jobs::set_pid(&run.slot, run.pid) {
+                if jobs::state(run.job) != Some(crate::message::State::Running) || !jobs::set_pid(&run.slot, run.pid) {
                     runs::finished(run.job);
                     continue;
                 }
@@ -295,7 +299,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                 let _ = taken.recv();
             }
             for (job, slot, from, text) in queued {
-                if jobs::state(job) != Some(jobs::State::Queued) {
+                if jobs::state(job) != Some(crate::message::State::Queued) {
                     runs::finished(job);
                     continue;
                 }
@@ -317,9 +321,9 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
             // its conversation, run from here as a heard clip's words are (`request`)
             let begin = {
                 let (addons, find_session, courier) = (addons.clone(), find_session.clone(), courier.clone());
-                move |slot: &str, from: agent::Sender, text: String| {
+                move |slot: &str, from: crate::jobs::Sender, text: String| {
                     println!("typed ({}, {}): {text}", from.name(), if slot.is_empty() { "main" } else { slot });
-                    let job = jobs::create(slot, from, &text, jobs::State::Queued);
+                    let job = jobs::create(slot, from, &text, crate::message::State::Queued);
                     let (addons, slot, session, courier) = (addons.clone(), slot.to_string(), find_session(slot), courier.clone());
                     let in_flight = InFlight::start();
                     thread::spawn(move || {
@@ -354,7 +358,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                         // held: a request of its own is under way
                         let due = session.try_lock().map(|session| session.idle_compaction_due()).unwrap_or(false);
                         if due && !jobs::busy(&slot) {
-                            begin(&slot, agent::Sender::Companion, agent::COMPACT.to_string());
+                            begin(&slot, crate::jobs::Sender::Companion, crate::jobs::COMPACT.to_string());
                         }
                     }
                 });
@@ -399,7 +403,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
             // each is sent as it comes back.
             Event::Released(slot) => match jobs::hear(slot.key(), slot != Slot::Dictation) {
                 (id, true) => {
-                    deliver(Out::Now(Msg::new("heard").int("job", id).text("slot", slot.key()).text("state", jobs::State::Hearing.name())))
+                    deliver(Out::Now(Msg::new("heard").int("job", id).text("slot", slot.key()).text("state", crate::message::State::Hearing.name())))
                 }
                 (_, false) => Ok(()),
             },
@@ -408,7 +412,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
             Event::Empty(Slot::Dictation, why) => {
                 let mut notice = Msg::new("notice").text("text", why);
                 if let Some(job) = jobs::empty(dictation) {
-                    notice = notice.int("job", job).text("slot", dictation).text("state", jobs::State::Failed.name());
+                    notice = notice.int("job", job).text("slot", dictation).text("state", crate::message::State::Failed.name());
                 }
                 deliver(Out::Now(notice))
             }
@@ -417,7 +421,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
             Event::Empty(slot, why) => {
                 let mut line = Line::new(slot.key(), "error", why);
                 if let Some(job) = jobs::empty(slot.key()) {
-                    line = line.job(job, jobs::State::Failed);
+                    line = line.job(job, crate::message::State::Failed);
                 }
                 deliver(Out::Line(line))
             }
@@ -435,8 +439,8 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                     println!("  dropped: dictation cancelled while being heard");
                     return Ok(());
                 };
-                let _ = jobs::advance(job, jobs::State::Answered);
-                let ended = |msg: Msg| msg.int("job", job).text("slot", dictation).text("state", jobs::State::Answered.name());
+                let _ = jobs::advance(job, crate::message::State::Answered);
+                let ended = |msg: Msg| msg.int("job", job).text("slot", dictation).text("state", crate::message::State::Answered.name());
                 println!("  dictated: {text}");
                 // no line in a conversation (agents need not see every
                 // dictation); the chat box itself shows it
@@ -476,17 +480,17 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                                 // cancelled while heard: what was said stays in the
                                 // conversation, marked cancelled (the window draws
                                 // only what the PC numbers, so this is its line)
-                                if state == jobs::State::Cancelled {
+                                if state == crate::message::State::Cancelled {
                                     let said = jobs::get(&[job]).first().map(|j| j.text.trim().to_string()).unwrap_or_default();
                                     let said = if said.is_empty() { "(cancelled while it was still being heard)".to_string() } else { said };
-                                    let _ = courier.send(Out::Line(Line::new(&slot, "you", &said).job(job, jobs::State::Cancelled)));
+                                    let _ = courier.send(Out::Line(Line::new(&slot, "you", &said).job(job, crate::message::State::Cancelled)));
                                 }
                                 return;
                             }
                         }
                     };
                     voice::mark("gathered");
-                    request(&addons, &slot, agent::Sender::Player, text, job, &session, &courier, false);
+                    request(&addons, &slot, crate::jobs::Sender::Player, text, job, &session, &courier, false);
                 });
                 Ok(())
             }
@@ -511,7 +515,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
 fn request(
     addons: &Path,
     slot: &str,
-    from: agent::Sender,
+    from: crate::jobs::Sender,
     text: String,
     job: u64,
     session: &Mutex<agent::Session>,
@@ -535,7 +539,7 @@ fn request(
         Err(std::sync::TryLockError::WouldBlock) => {
             if !requeued {
                 runs::queue(job, slot, from, &text);
-                let line = Line::new(slot, "you", &from.shown(&text)).queued().job(job, jobs::state(job).unwrap_or(jobs::State::Queued));
+                let line = Line::new(slot, "you", &from.shown(&text)).queued().job(job, jobs::state(job).unwrap_or(crate::message::State::Queued));
                 let _ = courier.send(Out::Line(line));
             }
             let _waiting = Waiting::start();
@@ -548,7 +552,7 @@ fn request(
         }
     };
     // a compaction runs alone, so messages Send now interrupted are answered first
-    if text == agent::COMPACT {
+    if text == crate::jobs::COMPACT {
         while let Some(all) = jobs::first_interrupted(slot).and_then(|first| Some((first, run_queued(addons, slot, first)?))) {
             answer(addons, &mut held, slot, &all.1, None, all.0);
             if leaving() {
@@ -613,7 +617,7 @@ fn keep_saves(addons: &Path) {
 /// A line the ledger has numbered already (the ones it made at the start):
 /// sent live if the game runs; it is in the mailbox either way.
 fn send_line_now(addons: &Path, line: Line) -> io::Result<()> {
-    if game_running() {
+    if crate::game::running() {
         send(addons, &line.msg(false))?;
     }
     Ok(())

@@ -39,7 +39,7 @@ fn wake(stdout: &[u8]) {
         .lines()
         .filter_map(|line| line.strip_prefix("WAKE ").map(|id| format!("{id} (Blizzard's snapshot)")))
         .collect();
-    if !ids.is_empty() && crate::channel::game_running() {
+    if !ids.is_empty() && crate::game::running() {
         crate::market::tell_watcher(&ids);
     }
 }
@@ -53,5 +53,5 @@ pub fn last() -> String {
 }
 
 fn python(args: &[&str]) -> Command {
-    crate::watcher::tool("auctions.py", args)
+    wow_companion_settings::tool("auctions.py", args)
 }

@@ -6,7 +6,7 @@
 /// The PC bridge's addon: its Signals (bells) and its saved table
 /// (`WowCompanionLinkDB`: channel, loads).
 use std::{fs, io, path::{Path, PathBuf}};
-use crate::{agent, channel::modified_millis};
+use crate::game::modified_millis;
 
 pub(crate) const LINK: &str = "WowCompanion_Link";
 /// The agent's addon: its saved table (`WowCompanionAgentDB`: the export,
@@ -71,7 +71,7 @@ pub(crate) fn agent_context_for(addons: &Path, slot: &str) -> Option<String> {
     let mut out = vec![stamp.to_string()];
     // every section the export writes is the agent's (Export.lua decides); the
     // quick conversation takes its few
-    if slot == agent::QUICK_SLOT {
+    if slot == wow_companion_voice::Slot::Quick.key() {
         for (name, lines) in sections(&context, QUICK_SECTIONS) {
             out.push(format!("== {name} =="));
             out.extend(lines.iter().map(|line| line.to_string()));

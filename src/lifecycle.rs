@@ -14,9 +14,8 @@
 //! - Pause: the tray's "Pause listening" is a file; while it exists the talk
 //!   button does nothing (voice::PAUSED).
 //! - Two game clients at once (multiboxing): said once in the window.
-
-use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::AtomicBool, atomic::Ordering}, thread, time::{Duration, Instant}};
-use crate::{channel::{game_clients, modified_millis, post}, requests::IN_FLIGHT};
+use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Mutex}, thread, time::{Duration, Instant}};
+use crate::{channel::post, game::{self, modified_millis}};
 use wow_companion_voice as voice;
 use wow_companion_settings::platform;
 
@@ -141,7 +140,7 @@ pub(crate) fn last_exit(since: u128) -> Option<String> {
 /// or waiting in a queue with its words kept (the next companion takes both
 /// over, src/runs.rs), and the courier holds nothing.
 pub(crate) fn idle() -> bool {
-    let left = crate::requests::FOLLOWING.load(Ordering::SeqCst) + crate::requests::WAITING.load(Ordering::SeqCst);
+    let left = FOLLOWING.load(Ordering::SeqCst) + WAITING.load(Ordering::SeqCst);
     !voice::HOLDING.load(Ordering::SeqCst)
         && voice::PENDING.load(Ordering::SeqCst) == 0
         && IN_FLIGHT.load(Ordering::SeqCst) == left
@@ -157,7 +156,7 @@ pub(crate) fn wind_down() {
     while !idle() {
         thread::sleep(Duration::from_millis(100));
     }
-    crate::requests::hand_over();
+    hand_over();
     // what is queued for the game goes out first (lines are in the mailbox
     // anyway); from here this copy sends nothing, since the next one may
     crate::channel::flush();
@@ -227,7 +226,7 @@ pub(crate) fn watch(addons: &Path) {
                 continue;
             }
             last_clients_check = Instant::now();
-            let clients = game_clients();
+            let clients = game::clients();
             if clients > 1 && !told_clients {
                 told_clients = true;
                 let text = format!(
@@ -252,3 +251,114 @@ pub(crate) fn watch(addons: &Path) {
         }
     });
 }
+
+/// Request threads alive, from the words arriving (or typed) to the reply sent:
+/// an exit waits for none (lifecycle::idle). A thread, not a job: a job ends
+/// before its reply goes out, so the race with a cancel is decided once.
+pub(crate) static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+/// One request thread, counted in IN_FLIGHT from `start` until it is dropped,
+/// however the thread ends.
+pub(crate) struct InFlight;
+
+impl InFlight {
+    pub(crate) fn start() -> InFlight {
+        IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
+        InFlight
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Request threads following an agent's run (src/runs.rs), delivery included:
+/// an exit need not wait for them, since the next companion follows the run.
+pub(crate) static FOLLOWING: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) struct Following;
+
+impl Following {
+    pub(crate) fn start() -> Following {
+        FOLLOWING.fetch_add(1, Ordering::SeqCst);
+        Following
+    }
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        FOLLOWING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Request threads waiting behind another request in their conversation, their
+/// words on disk (runs::queue): an exit need not wait for them either.
+pub(crate) static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) struct Waiting;
+
+impl Waiting {
+    pub(crate) fn start() -> Waiting {
+        WAITING.fetch_add(1, Ordering::SeqCst);
+        Waiting
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        WAITING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// This copy is leaving (a restart's hand-over, `stop`, the game closing):
+/// followers leave their runs to the next companion, and no reply goes out from
+/// here once it is set. `delivering` counts replies on their way out, which
+/// finish first.
+struct Handover {
+    leaving: bool,
+    delivering: usize,
+}
+
+static HANDOVER: Mutex<Handover> = Mutex::new(Handover { leaving: false, delivering: 0 });
+
+fn handover() -> std::sync::MutexGuard<'static, Handover> {
+    HANDOVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub(crate) fn leaving() -> bool {
+    handover().leaving
+}
+
+/// A reply on its way out; None once this copy is leaving (the next one
+/// delivers it).
+pub(crate) struct Delivering;
+
+impl Delivering {
+    pub(crate) fn begin() -> Option<Delivering> {
+        let mut state = handover();
+        if state.leaving {
+            return None;
+        }
+        state.delivering += 1;
+        Some(Delivering)
+    }
+}
+
+impl Drop for Delivering {
+    fn drop(&mut self) {
+        handover().delivering -= 1;
+    }
+}
+
+/// Leave every run to the next companion: from now nothing is delivered from
+/// here; returns once the replies on their way out have gone and every
+/// follower has let go of its run.
+pub(crate) fn hand_over() {
+    handover().leaving = true;
+    while handover().delivering > 0 || FOLLOWING.load(Ordering::SeqCst) > 0 {
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+

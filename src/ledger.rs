@@ -21,7 +21,7 @@ use std::{env, fs, io, path::{Path, PathBuf}, sync::Mutex};
 use crate::{context::{AGENT, saved_variables_text}, jobs};
 use std::collections::BTreeMap;
 
-use crate::jobs::State;
+use crate::message::State;
 use crate::message::{job_entry, Line, Msg};
 use crate::savedvars::{self, Lua};
 use serde_json::{json, Value};
@@ -234,6 +234,21 @@ struct Store {
     book: Book,
     ledger: PathBuf,
     addons: PathBuf,
+    outlet: Outlet,
+}
+
+/// Where the ledger is published, given at `open` by what sits above it: the inbox
+/// rewritten with its mail after each change, and a problem said as a line of the
+/// main conversation.
+#[derive(Clone, Copy)]
+pub(crate) struct Outlet {
+    pub(crate) rewrite: fn(&Path, fn() -> (Vec<Msg>, Vec<Msg>)) -> io::Result<()>,
+    pub(crate) post: fn(&Path, Line) -> io::Result<()>,
+}
+
+/// The open ledger's outlet; none when there is no ledger.
+fn outlet() -> Option<Outlet> {
+    LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|store| store.outlet)
 }
 
 static LEDGER: Mutex<Option<Store>> = Mutex::new(None);
@@ -302,7 +317,8 @@ pub(crate) fn running_mail() -> (Vec<Msg>, Vec<Msg>) {
 /// change, with the ledger's lock let go (the inbox takes its own first).
 /// Returns a problem new since the last write, to say in the window.
 fn publish(addons: &Path) -> Vec<String> {
-    let written = crate::inbox::rewrite(addons, running_mail);
+    let Some(outlet) = outlet() else { return Vec::new() };
+    let written = (outlet.rewrite)(addons, running_mail);
     problem(
         "mailbox",
         written.err().map(|err| {
@@ -326,8 +342,9 @@ fn publish(addons: &Path) -> Vec<String> {
 /// ledger that cannot be written still numbers in memory, so the line goes
 /// out; only one new since the last write is said, so this ends).
 fn say(addons: &Path, news: Vec<String>) {
+    let Some(outlet) = outlet() else { return };
     for text in news {
-        let _ = crate::channel::post(addons, Line::new("", "error", &format!("The companion's ledger: {text}")));
+        let _ = (outlet.post)(addons, Line::new("", "error", &format!("The companion's ledger: {text}")));
     }
 }
 
@@ -337,7 +354,7 @@ fn say(addons: &Path, news: Vec<String>) {
 /// job back in the jobs table. Returns the lines that say which ended, to send
 /// (they are in the mailbox already). With the agents off there is no
 /// conversation, so no ledger: nothing is loaded.
-pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], queued: &[u64]) -> Vec<Line> {
+pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], queued: &[u64], outlet: Outlet) -> Vec<Line> {
     // what is wrong now is this companion's to say: only a change rewrites the
     // file, so one left by an earlier companion, or by a check since removed,
     // would stand for good
@@ -372,9 +389,10 @@ pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], queued: &[u64]) ->
     }
     let recovered = book.recover(runs, queued);
     jobs::restore(book.jobs());
-    let store = Store { book, ledger: ledger_path, addons: addons.to_path_buf() };
+    let store = Store { book, ledger: ledger_path, addons: addons.to_path_buf(), outlet };
     news.extend(save(&store));
     *LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(store);
+    jobs::mirror_to(mirror);
     news.extend(publish(addons));
     say(addons, news);
     recovered

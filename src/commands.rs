@@ -61,15 +61,15 @@ const COMMANDS: &[Command] = &[
         _ => None,
     }),
     command("tell", "<conversation> <text>", "a typed request to the running companion, from Dev", |a| match a {
-        [slot, rest @ ..] => words(rest).map(|w| requests::tell(agent::Sender::Dev, slot, &w)),
+        [slot, rest @ ..] => words(rest).map(|w| crate::typed::tell(crate::jobs::Sender::Dev, slot, &w)),
         _ => None,
     }),
     command("note", "<conversation> <text>", "the same, from the companion's own tools", |a| match a {
-        [slot, rest @ ..] => words(rest).map(|w| requests::tell(agent::Sender::Companion, slot, &w)),
+        [slot, rest @ ..] => words(rest).map(|w| crate::typed::tell(crate::jobs::Sender::Companion, slot, &w)),
         _ => None,
     }),
     command("ponder", "<conversation> <text>", "the same, its run beginning with the conversation's thinking time", |a| match a {
-        [slot, rest @ ..] => words(rest).map(|w| requests::tell(agent::Sender::Think, slot, &w)),
+        [slot, rest @ ..] => words(rest).map(|w| crate::typed::tell(crate::jobs::Sender::Think, slot, &w)),
         _ => None,
     }),
     command("think", "<AddOns> <text> [keep]", "the agent's answer, sent nowhere (keep: a folder for its stream and answer.json)", |a| match a {

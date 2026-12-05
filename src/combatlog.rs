@@ -18,7 +18,7 @@ pub fn start() {
         loop {
             let game = platform::process_count("Wow.exe") > 0;
             if game || was {
-                let failed = match crate::watcher::tool("combatlog.py", &["read"]).output() {
+                let failed = match wow_companion_settings::tool("combatlog.py", &["read"]).output() {
                     Ok(out) if out.status.success() => String::new(),
                     Ok(out) => format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
                     Err(err) => format!("python: {err}"),

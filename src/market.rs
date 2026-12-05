@@ -53,7 +53,7 @@ pub(crate) fn tell_watcher(ids: &[String]) {
         "A new auction house scan was kept: {}. `python tools/market.py visit` has your predictions due, scored, the fund's ledger and your journal with your thinking time's brief.",
         ids.join(", ")
     );
-    if let Err(err) = crate::requests::tell(crate::agent::Sender::Think, &slot, &words) {
+    if let Err(err) = crate::typed::tell(crate::jobs::Sender::Think, &slot, &words) {
         eprintln!("market: scan_watch {slot}: {err}");
     }
 }

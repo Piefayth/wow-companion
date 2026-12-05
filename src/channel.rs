@@ -2,19 +2,14 @@
 //! is sent goes into the one inbox (src/inbox.rs), which every slot reads. One
 //! sender thread takes everything pending into one write and one bell.
 
-use std::{fs, io, path::Path, sync::Mutex, thread, time::{Duration, UNIX_EPOCH}};
-use crate::{ADDON, bells, context::LINK};
+use std::{io, path::Path, sync::Mutex, thread, time::Duration};
+use crate::{ADDON, bells::{bell_name, empty_rung, SETS, SLOTS}, context::LINK, game, message::progress_job};
 use wow_companion_voice as voice;
 use crate::message::{Line, Msg, Out};
-use wow_companion_settings::platform::Process;
 
 /// Progress lines stop this many bells before the session's last: those are
 /// for replies.
 pub(crate) const PROGRESS_STOP: u32 = 14;
-/// Slots, and bells per set: a session has sent up to 100 batches
-/// (2026-11-11..13), and a false ring spends a slot too. New folders need one
-/// full game restart to be seen.
-pub(crate) const SLOTS: u32 = 512;
 /// A slot's .toc. Each slot is its own group in a category of its own, so the
 /// AddOns list folds all of them under one collapsible line (Blizzard_AddOnList:
 /// only categories collapse, and the game remembers which; a group's children
@@ -29,25 +24,6 @@ pub(crate) fn slot_toc(slot: u32) -> String {
 /// root is taken inside the slot's folder and fails).
 pub(crate) const SLOT_XML: &str =
     "<Ui xmlns=\"http://www.blizzard.com/wow/ui/\">\n\t<Script file=\"..\\WowCompanion_Mailbox\\Mail.lua\"></Script>\n</Ui>\n";
-
-/// The game, held while it runs: asking the held process costs microseconds,
-/// where finding it walks every process (about 50 ms), so the walk happens only
-/// when no game is held or it has exited.
-static GAME: Mutex<Option<Process>> = Mutex::new(None);
-
-/// When the running game started, or None when it does not run.
-pub(crate) fn game() -> Option<u64> {
-    let mut held = GAME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !held.as_ref().is_some_and(Process::running) {
-        *held = Process::find("Wow.exe");
-    }
-    held.as_ref().map(Process::started)
-}
-
-pub(crate) fn game_running() -> bool {
-    game().is_some()
-}
-
 
 /// What waits for the next write, in the order it was posted: lines (numbered
 /// and kept by the ledger first) and messages about now.
@@ -70,13 +46,6 @@ impl Pending {
             Pending::Line(_) => None,
         }
     }
-}
-
-/// The request a progress line says what is doing now: a newer one for the
-/// same request makes it worthless. A `started` one is not: it ends the queued
-/// mark on its request's line.
-pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
-    (msg.kind() == Some("progress") && !msg.has("started")).then(|| msg.int_of("job")).flatten()
 }
 
 struct Queue {
@@ -234,7 +203,7 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
 /// asked for).
 fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool) -> Option<Vec<Pending>> {
     let mut batch = supersede(batch);
-    if !game_running() {
+    if !game::running() {
         set_aside(addons, batch, "the game is closed");
         return None;
     }
@@ -268,64 +237,8 @@ fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool) -> Option<Vec<
     }
 }
 
-/// How many game clients are open (multiboxing: each reads every message).
-pub(crate) fn game_clients() -> usize {
-    wow_companion_settings::platform::windowed_count("Wow.exe")
-}
-
-pub(crate) fn modified_millis(path: &Path) -> Option<u128> {
-    fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|since| since.as_millis())
-}
-
-// an agent will be writing these eventually, so quote defensively rather than trusting
-// the text to be free of quotes, backslashes and newlines
-pub(crate) fn lua_string(text: &str) -> String {
-    let mut quoted = String::with_capacity(text.len() + 2);
-    quoted.push('"');
-    for character in text.chars() {
-        match character {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            '\n' => quoted.push_str("\\n"),
-            '\r' => quoted.push_str("\\r"),
-            '\0' => quoted.push_str("\\0"),
-            _ => quoted.push(character),
-        }
-    }
-    quoted.push('"');
-    quoted
-}
-
 pub(crate) fn slot_name(slot: u32) -> String {
     format!("{ADDON}_S{slot:03}")
-}
-
-// The bells (docs/proposals/reliable-channel.md): bell n of a set rings when
-// write n of its session is in the inbox, and is never emptied while that
-// session runs, so nothing has to change while the game holds it; a set per
-// session, so a ring never outlives its session. The game asks the bell after
-// the last write it applied every 0.1 s.
-pub(crate) const SETS: u64 = 3;
-
-pub(crate) fn bell_name(set: u64, n: u32) -> String {
-    format!("g{set}-{n:03}.wav")
-}
-
-/// Empty each of the bells `names` in `signals` that is rung, saying `why`.
-pub(crate) fn empty_rung(signals: &Path, names: impl IntoIterator<Item = String>, why: &str) -> io::Result<()> {
-    for name in names {
-        let path = signals.join(&name);
-        if fs::metadata(&path).is_ok_and(|meta| meta.len() > 0) {
-            crate::audit::note("bell", "", &format!("empty {name} ({why})"));
-            bells::empty(&path)?;
-        }
-    }
-    Ok(())
 }
 
 /// Empty the rung bells of every set but `keep` (none while the game is closed):
@@ -368,23 +281,8 @@ pub(crate) fn tend_bells(addons: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jobs::State;
-
-    #[test]
-    fn every_write_has_its_own_bell_in_each_set() {
-        assert_eq!(bell_name(0, 1), "g0-001.wav");
-        assert_eq!(bell_name(2, 512), "g2-512.wav");
-        let names: std::collections::HashSet<String> =
-            (0..SETS).flat_map(|set| (1..=SLOTS).map(move |n| bell_name(set, n))).collect();
-        assert_eq!(names.len(), (SETS * SLOTS as u64) as usize);
-    }
-
-    #[test]
-    fn lua_strings_survive_quotes_backslashes_and_newlines() {
-        assert_eq!(lua_string(r#"say "hi""#), r#""say \"hi\"""#);
-        assert_eq!(lua_string(r"C:\x"), r#""C:\\x""#);
-        assert_eq!(lua_string("a\nb"), r#""a\nb""#);
-    }
+    use crate::{bells, message::State};
+    use std::fs;
 
     #[test]
     fn only_the_idle_sets_bells_are_emptied() {

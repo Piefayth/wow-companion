@@ -142,9 +142,47 @@ pub(crate) fn patiently(path: &Path, what: &str, mut attempt: impl FnMut() -> io
     }
 }
 
+/// Slots, and bells per set: a session has sent up to 100 batches
+/// (2026-11-11..13), and a false ring spends a slot too. New folders need one
+/// full game restart to be seen.
+pub(crate) const SLOTS: u32 = 512;
+
+// The bells (docs/proposals/reliable-channel.md): bell n of a set rings when
+// write n of its session is in the inbox, and is never emptied while that
+// session runs, so nothing has to change while the game holds it; a set per
+// session, so a ring never outlives its session. The game asks the bell after
+// the last write it applied every 0.1 s.
+pub(crate) const SETS: u64 = 3;
+
+pub(crate) fn bell_name(set: u64, n: u32) -> String {
+    format!("g{set}-{n:03}.wav")
+}
+
+/// Empty each of the bells `names` in `signals` that is rung, saying `why`.
+pub(crate) fn empty_rung(signals: &Path, names: impl IntoIterator<Item = String>, why: &str) -> io::Result<()> {
+    for name in names {
+        let path = signals.join(&name);
+        if fs::metadata(&path).is_ok_and(|meta| meta.len() > 0) {
+            crate::audit::note("bell", "", &format!("empty {name} ({why})"));
+            empty(&path)?;
+        }
+    }
+    Ok(())
+}
+
+
 #[cfg(test)]
 mod tests {
-    use super::bell;
+    use super::{bell, bell_name, SETS, SLOTS};
+
+    #[test]
+    fn every_write_has_its_own_bell_in_each_set() {
+        assert_eq!(bell_name(0, 1), "g0-001.wav");
+        assert_eq!(bell_name(2, 512), "g2-512.wav");
+        let names: std::collections::HashSet<String> =
+            (0..SETS).flat_map(|set| (1..=SLOTS).map(move |n| bell_name(set, n))).collect();
+        assert_eq!(names.len(), (SETS * SLOTS as u64) as usize);
+    }
 
     #[test]
     fn the_quiet_bell_is_big_short_and_well_formed() {

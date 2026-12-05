@@ -14,7 +14,7 @@
 //!   window, so a companion that started again on its own is not a mystery.
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::Duration};
-use crate::{channel::post, jobs, logfile, requests};
+use crate::{channel::post, jobs, logfile, message::Line};
 use std::{cell::Cell, sync::OnceLock};
 
 thread_local! {
@@ -77,7 +77,7 @@ pub(crate) fn install(addons: &Path) {
 fn fail(job: u64, why: &str) {
     let Some(addons) = ADDONS.get() else { return };
     let Some(found) = jobs::get(&[job]).into_iter().next() else { return };
-    let _ = requests::failed(addons, &found.slot, found.id, io::Error::other(why.to_string()));
+    let _ = failed(addons, &found.slot, found.id, io::Error::other(why.to_string()));
 }
 
 /// At a start: a crash recorded since the last start is said once (a line of
@@ -99,6 +99,23 @@ pub(crate) fn after_start(addons: &Path) {
         let _ = fs::write(&seen, size.to_string());
     }
 }
+
+/// The run of job `run` failed: the conversation's running jobs end failed and
+/// the game is told, unless a cancel ended them first (then the failure is only
+/// the kill, and is dropped).
+pub(crate) fn failed(addons: &Path, slot: &str, run: u64, err: io::Error) -> io::Result<bool> {
+    crate::runs::finished(run);
+    let ended = jobs::finish(slot, crate::message::State::Failed);
+    if ended.is_empty() {
+        println!("  ended by a cancel");
+        return Ok(false);
+    }
+    eprintln!("  not delivered: {err}");
+    let line = Line::new(slot, "error", &format!("That request failed: {err}")).job(run, crate::message::State::Failed).ended(ended);
+    post(addons, line)?;
+    Ok(false)
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -122,7 +139,7 @@ mod tests {
         let addons = PathBuf::from(&base).join("AddOns");
         fs::create_dir_all(&addons).unwrap();
         install(&addons);
-        let job = jobs::create("crashtest", crate::agent::Sender::Player, "a request that panics", jobs::State::Running);
+        let job = jobs::create("crashtest", crate::jobs::Sender::Player, "a request that panics", crate::message::State::Running);
         let boom = thread::Builder::new()
             .name("boom".into())
             .spawn(move || {
@@ -134,7 +151,7 @@ mod tests {
         thread::sleep(Duration::from_secs(2));
         let log = fs::read_to_string(log_path().unwrap()).unwrap();
         assert!(log.contains("panic in thread 'boom'") && log.contains(&format!("on job {job}")) && log.contains("deliberate, for the test"), "{log}");
-        assert_eq!(jobs::state(job), Some(jobs::State::Failed));
+        assert_eq!(jobs::state(job), Some(crate::message::State::Failed));
     }
 
     #[test]

@@ -16,7 +16,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     line(true, "version", wow_companion_settings::VERSION);
     let signals = addons.join(crate::context::LINK).join("Signals");
 
-    let clients = crate::channel::game_clients();
+    let clients = crate::game::clients();
     line(clients > 0, "game", if clients > 0 { "running" } else { "not running" });
     if clients > 1 {
         line(false, "game clients", &format!("{clients} running: every message goes to all of them; one client per install for now"));
@@ -101,8 +101,8 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     let sent = crate::inbox::sent(addons);
     let used = sent.unwrap_or(0);
     match sent {
-        Some(sent) => line(sent + 16 < crate::channel::SLOTS, "inbox", &format!("{sent} of {} writes this session{}", crate::channel::SLOTS,
-            if sent + 16 >= crate::channel::SLOTS { ": nearly out, a Reload starts them again" } else { "" })),
+        Some(sent) => line(sent + 16 < crate::bells::SLOTS, "inbox", &format!("{sent} of {} writes this session{}", crate::bells::SLOTS,
+            if sent + 16 >= crate::bells::SLOTS { ": nearly out, a Reload starts them again" } else { "" })),
         None => line(false, "inbox", "unknown: Link's save does not read"),
     }
 
@@ -111,7 +111,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     // but opens with `JUNK` (bells.rs), so size alone called it ringing.
     // This session's set rings one bell per write, none past the writes made (a
     // ring ahead of them would be heard as a write); the other sets are all empty.
-    let set = if crate::game_running() { crate::session::Session::now(addons).ok().map(|session| session.set()) } else { None };
+    let set = if crate::game::running() { crate::session::Session::now(addons).ok().map(|session| session.set()) } else { None };
     let (mut small, mut ahead, mut idle_rung, mut rung) = (Vec::new(), Vec::new(), Vec::new(), 0);
     let mut leftover = Vec::new();
     if let Ok(entries) = fs::read_dir(&signals) {
@@ -256,7 +256,7 @@ fn current_bell(name: &str) -> bool {
 fn bell(name: &str) -> Option<(u64, u32)> {
     let (set, n) = name.strip_prefix('g')?.strip_suffix(".wav")?.split_once('-')?;
     let (set, n) = (set.parse::<u64>().ok()?, n.parse::<u32>().ok()?);
-    (set < crate::channel::SETS && (1..=crate::channel::SLOTS).contains(&n) && crate::channel::bell_name(set, n) == name).then_some((set, n))
+    (set < crate::bells::SETS && (1..=crate::bells::SLOTS).contains(&n) && crate::bells::bell_name(set, n) == name).then_some((set, n))
 }
 
 #[cfg(test)]

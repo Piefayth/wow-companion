@@ -29,9 +29,9 @@
 //! session has its number.
 
 use std::{fs, io, path::{Path, PathBuf}, sync::{atomic::Ordering, Mutex}, time::{SystemTime, UNIX_EPOCH}};
-use crate::{bells, channel::{self, SLOTS}, context::LINK};
+use crate::{bells::{self, SLOTS}, context::LINK};
 use wow_companion_voice as voice;
-use crate::message::Msg;
+use crate::message::{self, Msg};
 use crate::session::Session;
 use serde_json::{json, Value};
 
@@ -54,7 +54,7 @@ struct Writes {
     /// Its number, which the game checks (`Session::number`).
     number: u64,
     /// Write n is `writes[n - 1]`: each message as Lua, with the request it
-    /// says the progress of (`channel::progress_job`).
+    /// says the progress of (`message::progress_job`).
     writes: Vec<Vec<(Option<i128>, String)>>,
 }
 
@@ -77,12 +77,12 @@ impl Writes {
     /// Add a batch as the next write, and return its number. A progress line
     /// leaves every earlier write: the newer one says all it said.
     fn add(&mut self, messages: &[Msg]) -> u32 {
-        for job in messages.iter().filter_map(channel::progress_job) {
+        for job in messages.iter().filter_map(message::progress_job) {
             for write in &mut self.writes {
                 write.retain(|(of, _)| *of != Some(job));
             }
         }
-        self.writes.push(messages.iter().map(|msg| (channel::progress_job(msg), msg.lua())).collect());
+        self.writes.push(messages.iter().map(|msg| (message::progress_job(msg), msg.lua())).collect());
         self.writes.len() as u32
     }
 
@@ -191,16 +191,16 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
         });
     }
     for bell in 1..=n {
-        let path = signals.join(channel::bell_name(set, bell));
+        let path = signals.join(bells::bell_name(set, bell));
         if bell == n || fs::metadata(&path).is_ok_and(|meta| meta.len() == 0) {
             if let Err(err) = bells::ring(&path) {
                 // the write is in the inbox: it is read at the next ring
                 println!("  {err}: it rings with the next send");
-                crate::audit::note("bell", "", &format!("could not ring {}: {err}", channel::bell_name(set, bell)));
+                crate::audit::note("bell", "", &format!("could not ring {}: {err}", bells::bell_name(set, bell)));
             }
         }
     }
-    crate::audit::note("bell", "", &format!("ring {} (write {n})", channel::bell_name(set, n)));
+    crate::audit::note("bell", "", &format!("ring {} (write {n})", bells::bell_name(set, n)));
     Ok(n)
 }
 
@@ -215,7 +215,7 @@ fn settled(addons: &Path, session: &Session) -> io::Result<Writes> {
     }
     let writes = Writes::for_session(kept, &session.key(), session.number());
     let signals = addons.join(LINK).join("Signals");
-    channel::empty_rung(&signals, (1..=SLOTS).map(|n| channel::bell_name(session.set(), n)), "left rung at the session's start")?;
+    bells::empty_rung(&signals, (1..=SLOTS).map(|n| bells::bell_name(session.set(), n)), "left rung at the session's start")?;
     // published first: a failure leaves the kept writes another session's, and
     // the next call does it all again
     let (lines, jobs) = crate::ledger::running_mail();
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn the_inbox_carries_the_ledgers_lines_and_jobs_and_is_never_empty() {
         let line = crate::message::Line::new("l1", "you", "hi").msg(false);
-        let job = crate::message::job_entry(5, "l1", crate::jobs::State::Running);
+        let job = crate::message::job_entry(5, "l1", crate::message::State::Running);
         assert_eq!(
             body(&Writes::default(), &[line], &[job]),
             "session = 0, bell = 0, writes = { }, lines = { { kind = \"log\", slot = \"l1\", n = 0, who = \"you\", text = \"hi\" } }, \

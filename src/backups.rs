@@ -197,7 +197,7 @@ pub(crate) fn reset_suspected(before: &str, now: &str) -> Option<String> {
 /// the highest load count, the last save before the count went down (newest
 /// of equals). The current file is copied first, so this can be undone.
 pub(crate) fn restore(addons: &Path, chosen: Option<&Path>) -> io::Result<()> {
-    if crate::game_running() {
+    if crate::game::running() {
         return Err(io::Error::other("close the game first: it would overwrite the restored file at logout"));
     }
     let save = crate::context::saved_variables(addons, crate::context::LINK).ok_or_else(|| io::Error::other("no WowCompanion_Link.lua save file found"))?;

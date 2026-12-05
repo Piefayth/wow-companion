@@ -24,6 +24,8 @@ use std::{io, process::Command};
 
 use serde_json::Value;
 use crate::message::Msg;
+use crate::jobs::{Sender, COMPACT};
+use crate::{data::notes_file, hook::NOTES_CAP};
 
 // Opus by default: Sonnet is quicker and gets chords, bars and multi-step requests
 // wrong too often. `run ... agent=sonnet` trades back.
@@ -33,65 +35,6 @@ pub const DEFAULT_MODEL: &str = "opus";
 /// links, a button to press. A faster model at low effort, few turns, a trimmed
 /// export, and agent/quick.md on top of the rules.
 pub const QUICK_SLOT: &str = crate::voice::Slot::Quick.key();
-/// A request that compacts its conversation (the conversation menu's Compact):
-/// Claude Code's own command, the whole message. A request like any other, so it
-/// waits its turn behind the conversation's others and outlives a restart; its
-/// answer is the compaction.
-pub const COMPACT: &str = "/compact";
-
-/// Who a request's words are from, carried with them from where they enter (the
-/// voice loop, a typed file) to the agent: the one place they are framed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sender {
-    /// Spoken by the player.
-    Player,
-    /// `wow-companion tell`: the Claude Code session building the companion
-    /// with the player (agent/rules.md says how to take it).
-    Dev,
-    /// The companion's own note: a strip arrived, the step limit, a look's reload.
-    Companion,
-    /// The companion's note whose run begins with the conversation's thinking time
-    /// (`start_thinking`): a scan kept, for the conversation `scan_watch` names
-    /// (market::tell_watcher), or a question an agent asked to think on (`ponder`).
-    Think,
-}
-
-impl Sender {
-    pub fn name(self) -> &'static str {
-        match self {
-            Sender::Player => "player",
-            Sender::Dev => "dev",
-            Sender::Companion => "companion",
-            Sender::Think => "think",
-        }
-    }
-
-    pub fn named(name: &str) -> Option<Sender> {
-        [Sender::Player, Sender::Dev, Sender::Companion, Sender::Think].into_iter().find(|sender| sender.name() == name)
-    }
-
-    /// The words as the agent is given them; a compaction is the command alone.
-    pub fn said(self, words: &str) -> String {
-        if words == COMPACT {
-            return COMPACT.to_string();
-        }
-        match self {
-            Sender::Player => format!("The player said: {words}"),
-            Sender::Dev => format!("Dev said: {words}"),
-            Sender::Companion | Sender::Think => format!("The companion (automatic; not the player): {words}"),
-        }
-    }
-
-    /// The words as the game's window shows them, on the request's line.
-    pub fn shown(self, words: &str) -> String {
-        match self {
-            Sender::Player => words.to_string(),
-            Sender::Dev => format!("Dev: {words}"),
-            Sender::Companion | Sender::Think => format!("Companion: {words}"),
-        }
-    }
-}
-
 /// Where a conversation compacts by itself inside a request: this percent of the
 /// model's window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).
 const AUTOCOMPACT_PCT: u64 = 20;
@@ -303,10 +246,6 @@ pub(crate) fn setup(addons: &std::path::Path) -> String {
     )
 }
 
-/// The most a conversation's notes may hold (about a page): an answer is held
-/// until they are rewritten under it (hook.rs `stop`).
-pub(crate) const NOTES_CAP: u64 = 4096;
-
 /// How the notes header dates them: when the file was last written and how many of
 /// the conversation's requests have run since (this one counted), kept in
 /// `notes-seen-<slot>.txt` as "<written ms> <requests>". Facts, for the agent to
@@ -329,13 +268,6 @@ fn notes_age(slot: &str, notes: &std::path::Path) -> Option<String> {
         _ => format!("{} days", minutes / 1440),
     };
     Some(format!("last rewritten {age} ago; this is request {requests} of this conversation since"))
-}
-
-/// A conversation's own notes, `player/notes-<conversation>.md` ("main" for Main):
-/// its standing work and plan, kept by the agent, sent with each of its requests so
-/// neither a compaction nor starting over loses them. In the player's data (src/data.rs).
-pub(crate) fn notes_file(slot: &str) -> std::path::PathBuf {
-    crate::data::dir().join(format!("notes-{}.md", if slot.is_empty() { "main" } else { slot }))
 }
 
 /// The system prompt's second half, written for each run: Quick's own rules,
@@ -403,7 +335,7 @@ fn command_of(claude: &std::path::Path, slot: &str) -> Command {
         claude.env("WOW_COMPANION_EXE", exe);
     }
     // its conversation, for the strip asks it makes (src/strip.rs ask)
-    claude.env(crate::strip::SLOT_ENV, slot);
+    claude.env(crate::hook::SLOT_ENV, slot);
     // a conversation compacts at a fifth of the window (about 200k tokens of
     // 1M) rather than near its end, where an agent works worse and every step
     // rereads it all (measured: honoured by --print on a resumed session)

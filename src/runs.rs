@@ -97,7 +97,7 @@ pub(crate) fn start(job: u64, slot: &str, round: u32, thinking: bool, mut agent:
 
 /// Job `job` waits behind another request in conversation `slot`: its words,
 /// kept for a companion that takes over.
-pub(crate) fn queue(job: u64, slot: &str, from: crate::agent::Sender, text: &str) {
+pub(crate) fn queue(job: u64, slot: &str, from: crate::jobs::Sender, text: &str) {
     let written = folder(job).and_then(|dir| {
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("queued.json"), json!({ "slot": slot, "from": from.name(), "text": text }).to_string())
@@ -108,7 +108,7 @@ pub(crate) fn queue(job: u64, slot: &str, from: crate::agent::Sender, text: &str
 }
 
 /// Every request a companion left waiting in a queue: job, conversation, sender, words.
-pub(crate) fn queued() -> Vec<(u64, String, crate::agent::Sender, String)> {
+pub(crate) fn queued() -> Vec<(u64, String, crate::jobs::Sender, String)> {
     let Ok(dir) = wow_companion_settings::made_dir().map(|dir| dir.join("runs")) else { return Vec::new() };
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -116,7 +116,7 @@ pub(crate) fn queued() -> Vec<(u64, String, crate::agent::Sender, String)> {
         let Ok(text) = fs::read_to_string(entry.path().join("queued.json")) else { continue };
         let Ok(record) = serde_json::from_str::<Value>(&text) else { continue };
         let field = |key: &str| record.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-        let Some(from) = crate::agent::Sender::named(&field("from")) else { continue };
+        let Some(from) = crate::jobs::Sender::named(&field("from")) else { continue };
         found.push((job, field("slot"), from, field("text")));
     }
     found.sort_by_key(|(job, ..)| *job);

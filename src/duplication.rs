@@ -17,7 +17,7 @@
 //! on strips of 16 to 6000 bytes on an HDR10 desktop at 240 nits: every cell
 //! exact.
 
-use crate::strip::{CELL, COLS, FULL_HEIGHT, Shot};
+use crate::cells::{CELL, COLS, FULL_HEIGHT, Shot};
 use std::{io, sync::Mutex};
 use windows::{
     Win32::Devices::Display::{

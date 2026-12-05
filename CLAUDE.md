@@ -82,7 +82,9 @@ The PC side:
 - `src/ledger.rs`: every line until the game has saved it, and every job's state, on disk and in the inbox
 - `src/jobs.rs`: each request's one forward-only state; a conversation's running jobs are its one run's
 - `src/savedvars.rs`: the game's save files read as values
-- `src/requests.rs`: asking the agent: progress, auto-continue, cancels, typed requests, `tell`
+- `src/game.rs`: whether the game runs (its process, the clients open) and when it last wrote a file
+- `src/requests.rs`: asking the agent: progress, auto-continue, cancels, the game's commands
+- `src/typed.rs`: typed requests other processes leave for the running companion (`tell`); the conversation a name means
 - `src/context.rs`: what the agent is given: the export, Lua errors, the installed integrations
 - `src/session.rs`: the game's UI session read once; `subscribe` hands each new one to its subscribers
 - `src/runs.rs`: an agent's run on disk, so any copy of the companion follows it to its answer
@@ -95,7 +97,7 @@ The PC side:
 - `src/heartbeat.rs`: two pulse bells swapping, so the game sees the companion is up
 - `src/doctor.rs`: `doctor`, every link of the chain checked in seconds
 - `src/modules.rs`: the agent's modules as files in `player/modules/`; regenerates `Modules.lua`
-- `src/lifecycle.rs`: one companion at a time, clean exits, pause, two clients
+- `src/lifecycle.rs`: one companion at a time, clean exits, pause, two clients; what a leaving copy waits for
 - `src/watcher.rs`: `start`: wakes the companion with WoW; runs the auction data, combat log, data commits, extensions
 - `src/tray.rs`: the watcher's tray icon and menu
 - `src/auctions.rs`: `tools/auctions.py tick` every 5 minutes from the watcher, game open or not
@@ -105,9 +107,10 @@ The PC side:
 - `src/backups.rs`: copies of every save the game writes; `restore-save`
 - `src/data.rs`: the player's data repository (`player/`), committed after runs and every 5 minutes
 - `src/audit.rs`: audit.log, one line per thing that happened to a request
-- `src/crash.rs`: crash.log; a panicked request ends failed; a crash said in game at the next start
+- `src/crash.rs`: crash.log; a request ended failed (a panic's too); a crash said in game at the next start
 - `src/logfile.rs`: companion.log mirroring the console; failures.log
 - `src/strip.rs`: the data strip read off the screen; the companion is its one reader
+- `src/cells.rs`: the data strip's cells: their layout, the corner a read takes, a capture read cell by cell
 - `src/duplication.rs`: the strip's corner read through DXGI Desktop Duplication, SDR or HDR undone
 - `src/composited.rs`: a 2x2 window of ours keeping the game composited while the screen is read
 - `src/extensions.rs`: the player's own extensions in `player/extensions/`, run beside the watcher

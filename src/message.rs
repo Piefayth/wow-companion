@@ -6,8 +6,6 @@
 //! A message is built once and read by its fields, never edited as text or told
 //! apart by its prefix: a field added in front would break a reader elsewhere.
 
-use crate::jobs::State;
-use crate::channel::lua_string;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Value {
@@ -217,9 +215,86 @@ pub(crate) fn dictated(words: &str) -> Msg {
     Msg::new("chat").text("text", words.trim()).flag("wheel", true)
 }
 
+// an agent will be writing these eventually, so quote defensively rather than trusting
+// the text to be free of quotes, backslashes and newlines
+pub(crate) fn lua_string(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\0' => quoted.push_str("\\0"),
+            _ => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The request a progress line says what is doing now: a newer one for the
+/// same request makes it worthless. A `started` one is not: it ends the queued
+/// mark on its request's line.
+pub(crate) fn progress_job(msg: &Msg) -> Option<i128> {
+    (msg.kind() == Some("progress") && !msg.has("started")).then(|| msg.int_of("job")).flatten()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum State {
+    /// Clips released, words still on their way from Whisper.
+    Hearing,
+    Queued,
+    Running,
+    Answered,
+    Cancelled,
+    Failed,
+}
+
+impl State {
+    pub(crate) fn rank(self) -> u8 {
+        match self {
+            State::Hearing => 0,
+            State::Queued => 1,
+            State::Running => 2,
+            State::Answered | State::Cancelled | State::Failed => 3,
+        }
+    }
+
+    pub(crate) fn ended(self) -> bool {
+        self.rank() == 3
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<State> {
+        [State::Hearing, State::Queued, State::Running, State::Answered, State::Cancelled, State::Failed]
+            .into_iter()
+            .find(|state| state.name() == name)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            State::Hearing => "hearing",
+            State::Queued => "queued",
+            State::Running => "running",
+            State::Answered => "answered",
+            State::Cancelled => "cancelled",
+            State::Failed => "failed",
+        }
+    }
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lua_strings_survive_quotes_backslashes_and_newlines() {
+        assert_eq!(lua_string(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(lua_string(r"C:\x"), r#""C:\\x""#);
+        assert_eq!(lua_string("a\nb"), r#""a\nb""#);
+    }
 
     #[test]
     fn a_message_is_written_as_lua_with_everything_escaped() {

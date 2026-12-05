@@ -15,7 +15,7 @@
 //! the vocabulary the voice loop's prompts carry.
 
 use std::{io, path::Path, sync::Mutex, thread};
-use crate::{channel::{self, modified_millis, SETS}, context::{LINK, saved_variables}};
+use crate::{bells::SETS, context::{LINK, saved_variables}, game::{self, modified_millis}};
 use crate::savedvars::{self, Lua};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,7 +35,7 @@ impl Session {
     /// asks again rather than guess. Before the game has ever saved, the first
     /// session.
     pub(crate) fn read(addons: &Path) -> Option<Session> {
-        let game = channel::game();
+        let game = game::started();
         let Some(path) = saved_variables(addons, LINK) else {
             return Some(Session { loads: 0, began: 0, game });
         };
@@ -113,7 +113,7 @@ pub(crate) fn watch(addons: &Path) {
         thread::spawn(move || {
             let mut looked: Option<(Option<u128>, Option<u64>)> = None;
             loop {
-                let stamp = (saved_variables(&addons, LINK).and_then(|path| modified_millis(&path)), channel::game());
+                let stamp = (saved_variables(&addons, LINK).and_then(|path| modified_millis(&path)), game::started());
                 if looked.as_ref() != Some(&stamp) {
                     // None: the game is writing the save; looked at again next time
                     if let Some(session) = Session::read(&addons) {
