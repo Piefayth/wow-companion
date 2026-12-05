@@ -6,7 +6,7 @@
 -- Buy n for <the house's sum>) or an item's listings (Take, then Buy for <sum>). The rules are
 -- AuctionBuy.lua's (pure); every spend is the player's press through Market's one purchase path
 -- (Trade.lua's PurchaseModel: one purchase open, never sent twice, never past the gold).
--- Away from the house every screen is the same and read-only: the sums read "would be".
+-- Away from the house every screen is the same and read-only.
 local B = WC.AuctionBuy
 local X = {}
 WC.AuctionBuying = X
@@ -191,36 +191,44 @@ local function listPlace(id, title, set)
 	end }
 end
 
--- Find: the words typed, matched to the read's named items (exact word starts, AuctionBuy.Match).
--- The box is UIParent's, made at load and laid over the page's header band while typing, never a
--- child of the protected window: the controller's keyboard refuses a box inside a protected frame
--- (as the Compendium's WowCompanionFindBox). With the controller the keyboard opens on it a frame
--- after the press (the pad let go); with the keys, Enter or Escape or a click away ends it.
+-- The search: the front's first row is a field, and cross makes it a box in place (UIParent's, laid
+-- over the row, never a child of the protected window: Simple Controller: Keyboard refuses a box
+-- inside a protected frame, and names this one safe). Cross focuses it, nothing more: the player
+-- types with what types into a focused box (the keyboard addon's own key, or the keys). Each letter
+-- puts the read's named items it matches (exact word starts, AuctionBuy.Match) in the front's rows
+-- under the field, on the same page; circle clears the words, the front's own rows back. The box
+-- lets go of the focus at Enter, Escape, a click away, or the keyboard addon closing on it (a
+-- focused box keeps the pad's buttons).
 X.query = ""
 local box = CreateFrame("EditBox", "WowCompanionAuctionFindBox", UIParent, "InputBoxTemplate")
 box:SetAutoFocus(false)
 box:SetMaxLetters(60)
 box:Hide()
 X.box = box
-local typing = false
-local function doneTyping()
-	if not typing then return end
-	typing = false
+local function letGo()
+	if not box:IsShown() then return end
 	box:ClearFocus()
 	box:Hide()
 	if X.tool then X.tool:Later() end
 end
 box:SetScript("OnTextChanged", function(self)
-	if not typing then return end
-	X.query = self:GetText() or ""
+	if not self:IsShown() then return end
+	X.query = (self:GetText() or ""):match("^%s*(.-)%s*$")
 	if X.tool then X.tool:Later() end
 end)
-box:SetScript("OnEnterPressed", doneTyping)
-box:SetScript("OnEscapePressed", doneTyping)
-box:HookScript("OnEditFocusLost", doneTyping)
-local function type_()
-	local tool = X.tool
-	if typing or not tool then return end
+box:SetScript("OnEnterPressed", letGo)
+box:SetScript("OnEscapePressed", letGo)
+box:HookScript("OnEditFocusLost", letGo)
+if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
+	SimpleControllerKeyboard.OnClosed(function(served) if served == box then letGo() end end)
+end
+-- typing is possible: the keys with the mouse, the keyboard addon with the pad; never in a fight
+local function canType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
+local function focus(tool)
+	if not canType() or box:IsShown() then return end
+	local row
+	for _, r in ipairs(tool.list.rows) do if r:IsShown() and r.entry and r.entry.key == "find" then row = r end end
+	if not row then return end
 	local w = WC.Companion and WC.Companion.window and WC.Companion.window()
 	if w then
 		box:SetScale(w:GetEffectiveScale() / UIParent:GetEffectiveScale())
@@ -228,24 +236,17 @@ local function type_()
 		box:SetFrameLevel(w:GetFrameLevel() + 40)
 	end
 	box:ClearAllPoints()
-	box:SetPoint("LEFT", tool.head, "LEFT", 40, 0)
-	box:SetPoint("RIGHT", tool.head, "RIGHT", -10, 0)
+	box:SetPoint("LEFT", row, "LEFT", 14, 0)
+	box:SetPoint("RIGHT", row, "RIGHT", -40, 0)
 	box:SetHeight(22)
-	typing = true
 	box:SetText(X.query)
 	box:Show()
 	box:SetFocus()
 	box:SetCursorPosition(#X.query)
-	if not WC.Mouse() and SimpleControllerKeyboard and SimpleControllerKeyboard.Edit then
-		C_Timer.After(0, function()
-			if typing then SimpleControllerKeyboard.Edit(box, doneTyping) end
-		end)
-	end
 end
-local findPlace
-findPlace = listPlace("find", "Find", function()
+-- the read's named items the words match, in AuctionBuy's order, as rows
+local function matches()
 	local q, found = X.query, {}
-	if q == "" then return found end
 	for _, id in ipairs(cat.order) do
 		local it = cat.items[id]
 		local name = itemName(id)
@@ -255,11 +256,11 @@ findPlace = listPlace("find", "Find", function()
 	table.sort(found, B.Before)
 	local out = {}
 	for _, f in ipairs(found) do
+		if #out >= MAX then break end
 		out[#out + 1] = itemRow(f.id, ("%s up"):format(WC.Style.Count(f.it.up)), money(f.it.low))
 	end
 	return out
-end)
-findPlace.title = "Find"
+end
 local underPlace = listPlace("under", "Under usual", function()
 	local found = {}
 	for _, id in ipairs(cat.order) do
@@ -554,16 +555,30 @@ end
 -- The Buying front ----------------------------------------------------------------------------------
 X.front = { id = "buying", title = "Buying", layout = "full", empty = "never read",
 	head = function() return ("%s   %s"):format(readAge(), money(GetMoney())) end, progress = progress,
+	clear = function(tool)
+		if X.query == "" then return end
+		return { words = "Clear", fn = function()
+			X.query = ""
+			box:SetText("")
+			tool:Draw()
+		end }
+	end,
 	icon = function() return [[Interface\Icons\INV_Misc_Bag_10]] end }
 function X.front.items(tool)
 	X.tool = tool
 	startCatalogue()
 	local out = {}
-	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", field = true,
-		press = { words = "Find", fn = function()
-			tool:Push(findPlace)
-			type_()
-		end } }
+	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Search", dim = X.query == "", field = true,
+		press = canType() and { words = "Search", fn = function() focus(tool) end } or nil }
+	if X.query ~= "" then
+		if X.Reading() then return out end
+		local found = matches()
+		for i, row in ipairs(found) do
+			row.label = i == 1 and ("%d FOUND"):format(#found) or nil
+			out[#out + 1] = row
+		end
+		return out
+	end
 	for i, o in ipairs(offered()) do
 		out[#out + 1] = { key = "offer:" .. o.id, name = itemName(o.id) or WAIT, detail = ("up to %d at %s"):format(o.units, money(o.limit)),
 			icon = itemIcon(o.id), go = X.BuyPlace(o.id, { units = o.units, limit = o.limit }),

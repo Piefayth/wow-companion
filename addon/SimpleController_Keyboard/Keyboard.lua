@@ -82,6 +82,7 @@ local EMULATED = { SHIFT = "GamePadEmulateShift", CTRL = "GamePadEmulateCtrl", A
 
 local frame, target, text, shifted, symbols, wrote
 local finishing -- SimpleControllerKeyboard.Edit's caller, told once the keyboard closes
+local closedWatchers = {} -- SimpleControllerKeyboard.OnClosed's: each told the box at every close
 local own -- "search" or "buy": a box the keyboard does the job of, never writing into it
 local quote -- { id, n, total, bought } while a buy is priced, or confirmed and unanswered
 local letters, grid, doneKey, symbolsKey = {}, {}, nil, nil
@@ -227,8 +228,10 @@ local function close()
 	held, own = nil, nil
 	catcher:Hide()
 	frame:Hide()
+	local was = target
 	target = nil
 	if finish then finish() end
+	for _, fn in ipairs(closedWatchers) do pcall(fn, was) end
 end
 
 local function search()
@@ -958,6 +961,9 @@ SimpleControllerKeyboard = {
 	-- who can be named now (People.lua), group first: name, from, also (other names they go by)
 	People = function() return KB.People() end,
 	OnBought = function(fn) boughtWatchers[#boughtWatchers + 1] = fn end,
+	-- fn(box) told each time the keyboard closes, with the box it served: a box of another addon's,
+	-- focused by its owner, lets go of the focus then (a focused box keeps the pad's buttons)
+	OnClosed = function(fn) closedWatchers[#closedWatchers + 1] = fn end,
 }
 
 -- With no box focused, the keyboard's key opens chat (Blizzard's Open Chat, a

@@ -432,30 +432,47 @@ out.draws_before_frame = draws
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 out.draws_in_frame = draws
 tool.Draw = draw
--- Find: the controller keyboard opens on a box of UIParent's (the keyboard refuses a box inside the
--- protected window), a frame after the press; its words narrow the list; closing it hides the box
+-- The search: Buying's first row a field; cross makes it a box of UIParent's in place (the keyboard
+-- addon refuses a box inside the protected window) and focuses it, nothing more (our code never
+-- calls the keyboard addon to open: a stand-in whose Edit is a problem); its words put their matches
+-- under the field on the same page, no place pushed; letting it go keeps the words; circle clears
+-- them and the front's own rows come back
 local function frame() for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end
 local after = C_Timer.After
 C_Timer.After = function(_, fn) fn() end
-SimpleControllerKeyboard = { Edit = function(box, fin) EDITED, FINISH = box, fin end }
+SimpleControllerKeyboard = { Edit = function() EDITED = true end }
 tool:Home()
 tool.chosen = "buying"
 tool:Draw()
 pad.cross()
 tool.chosen = "find"
 tool:Draw()
+local depth = tool.nav:Depth()
 pad.cross()
-out.kb_box = EDITED == _G.WowCompanionAuctionFindBox
-out.kb_parent = EDITED and EDITED.parent == UIParent
-out.kb_shown = EDITED and EDITED.shown
-if EDITED then
-	EDITED:SetText("Heavy")
-	EDITED.scripts.OnTextChanged(EDITED)
-	out.kb_query = WC.AuctionBuying.query
-	FINISH()
-	out.kb_hidden = not EDITED.shown
-end
-SimpleControllerKeyboard, EDITED, FINISH = nil, nil, nil
+local fb = _G.WowCompanionAuctionFindBox
+out.kb_called = EDITED == true
+out.kb_parent = fb.parent == UIParent
+out.kb_shown = fb.shown
+out.kb_pushed = tool.nav:Depth() ~= depth
+fb:SetText("Heavy")
+fb.scripts.OnTextChanged(fb)
+out.kb_query = WC.AuctionBuying.query
+frame()
+local keys = {}
+for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key end
+out.kb_rows = table.concat(keys, ",")
+fb.scripts.OnEnterPressed(fb)
+out.kb_hidden = not fb.shown
+out.kb_kept = WC.AuctionBuying.query
+local words
+for _, p in ipairs(tool.Prompts()) do if p[1] == "PAD2" then words = p[2] end end
+out.kb_circle_words = words
+pad.circle()
+out.kb_cleared = WC.AuctionBuying.query
+local back
+for _, it in ipairs(tool.items) do if it.key == "shelves" then back = true end end
+out.kb_back = back or false
+SimpleControllerKeyboard, EDITED = nil, nil
 C_Timer.After = after
 -- the catalogue is built ahead: a scan kept starts it with no page asking, a slice a frame, never in a fight
 local cat = WC.AuctionBuying.cat
@@ -593,11 +610,18 @@ def main():
     want("at zero the door presses", o["count_press"], True)
     want("the events and the bus draw nothing in the frame they fire", o["draws_before_frame"], 0)
     want("however many asked, one Draw on the next frame", o["draws_in_frame"], 1)
-    want("Find opens the keyboard on its own box", o["kb_box"], True)
-    want("Find's box is UIParent's, outside the protected window", o["kb_parent"], True)
-    want("Find's box is shown while typing", o["kb_shown"], True)
-    want("the keyboard's words are the query", o["kb_query"], "Heavy")
-    want("closing the keyboard hides the box", o["kb_hidden"], True)
+    want("the search never calls the keyboard addon to open", o["kb_called"], False)
+    want("the search's box is UIParent's, outside the protected window", o["kb_parent"], True)
+    want("cross makes the field a box", o["kb_shown"], True)
+    want("the search pushes no place", o["kb_pushed"], False)
+    want("the box's words are the query", o["kb_query"], "Heavy")
+    if not str(o["kb_rows"]).startswith("find,item:"):
+        problems.append("the search's matches are not under the field: %s" % o["kb_rows"])
+    want("Enter lets the box go", o["kb_hidden"], True)
+    want("letting the box go keeps the words", o["kb_kept"], "Heavy")
+    want("circle's word with words asked", o["kb_circle_words"], "Clear")
+    want("circle clears the words", o["kb_cleared"], "")
+    want("the front's own rows come back", o["kb_back"], True)
     want("a scan kept starts the catalogue with no page asking", o["warm_started"], True)
     want("the catalogue waits out a fight", o["warm_fight"], 0)
     want("the catalogue is built a few frames on", o["warm_done"], True)

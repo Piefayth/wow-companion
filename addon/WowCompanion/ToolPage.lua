@@ -24,7 +24,8 @@
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, icon = fn(tool) -> icon, atlas
 -- (the title's), progress = fn(tool) -> done, total, words (a bar under the band while something is
 -- read), note = fn(tool) -> words (a line under the band: "away from the house"), enter = fn(tool)
--- (pushed), leave = fn(tool) (popped or left), empty = words when it has no rows }. A place may also
+-- (pushed), leave = fn(tool) (popped or left), empty = words when it has no rows, clear = fn(tool) ->
+-- { words, fn } (circle clears something of the place's first: Buying's search words) }. A place may also
 -- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
 -- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
@@ -388,7 +389,8 @@ function WC.ToolPage(p, home, name)
 		if it and it.press and it.press.words then out[#out + 1] = { "PAD1", it.press.words }
 		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
 		local under = tool.nav:Under()
-		out[#out + 1] = { "PAD2", under and under.place.title or "Close" }
+		local clear = place.clear and place.clear(tool)
+		out[#out + 1] = { "PAD2", clear and clear.words or under and under.place.title or "Close" }
 		local sq = (it and it.square) or place.square
 		if sq then out[#out + 1] = { "PAD3", sq.words } end
 		if it and it.menu and #it.menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
@@ -564,10 +566,15 @@ function WC.ToolPage(p, home, name)
 		end,
 		prompts = prompts,
 	}
-	-- circle: out, while there is a place under this one; at the bottom, Blizzard's close
+	-- circle: the place's own clearing first (place.clear(tool) -> { words, fn }: Buying's search
+	-- words), else out while there is a place under this one; at the bottom, Blizzard's close
 	local pad = p.pad
 	setmetatable(pad, { __index = function(_, k)
-		if k == "circle" and tool.nav:Depth() > 1 then return function() tool:Pop() end end
+		if k ~= "circle" then return end
+		local place = tool:Top()
+		local clear = place.clear and place.clear(tool)
+		if clear then return clear.fn end
+		if tool.nav:Depth() > 1 then return function() tool:Pop() end end
 	end })
 	-- What changes outside a press (the house's events, the bus) asks tool:Later(): one Draw on the
 	-- next frame however many asked (a scan's reading fired the house's events hundreds of times a

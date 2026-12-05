@@ -240,7 +240,7 @@ frames(3)
 local map, px, py = MAP, PX * C.Map(MAP).w, PY * C.Map(MAP).h
 local modeOf = {}
 for v, m in ipairs(C.BookModes) do modeOf[(m.set or "home") .. ":" .. tostring(m.filter)] = v end
-local creatureMode, zonesMode, todoMode, findMode = modeOf["nearby:creature"], modeOf["zones:nil"], modeOf["todo:all"], modeOf["find:nil"]
+local creatureMode, zonesMode, todoMode, findMode = modeOf["nearby:creature"], modeOf["zones:nil"], modeOf["todo:all"], modeOf["home:nil"]
 -- every entry key the zones' lists hold under filter f: each zone pushed (its filter f), popped
 local function zonesReach(f)
 	C.BookMode(zonesMode)

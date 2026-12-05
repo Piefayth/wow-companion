@@ -7,9 +7,10 @@
 -- One place fills the page at a time, and the places are a stack (Nav.lua): Home at the bottom;
 -- cross on a row pushes the place it names, circle pops one; nothing else changes depth. Four kinds
 -- of place: Home (the search, the doors to Nearby, To do and Zones with their counts, and tiles for
--- the commonest needs with the nearest one's distance); a List (a set of things, one a row:
--- Nearby, this map's things nearest first; To do; Zones; a zone's things; a need's answers; the
--- search's matches; all of one section of a thing, "All 23 wares"); a Thing (one thing's page: what
+-- the commonest needs with the nearest one's distance; while words are typed, what they match in
+-- their place, under the search, circle clearing them); a List (a set of things, one a row:
+-- Nearby, this map's things nearest first; To do; Zones; a zone's things; a need's answers; all of
+-- one section of a thing, "All 23 wares"); a Thing (one thing's page: what
 -- it does for you, what it gives, what it takes, what is still unknown; an NPC or object Harvest saw,
 -- an item, a quest); and the Map. The stack is the one truth: the trail along the top is its names
 -- (the middle folded into "..." when it does not fit), the foot names where circle goes ("Nearby",
@@ -288,7 +289,7 @@ local objectSpots = {} -- object:map -> { n, place }
 -- player/research/plate-triangulation-results.md). Never a place of ours: a record of Harvest's
 -- makes it seen and T.Places' answers take over.
 FX.DIED = 42.3
-FX.SHOWN = 100 -- a search's rows made, in its order (findList)
+FX.SHOWN = 100 -- a search's rows made, in its order (findRows)
 -- the name the search's index holds for key (FX.fields' name as indexed): no game call a hit
 function FX.nameIn(key)
 	local ent = FX.ix.entries[key]
@@ -434,7 +435,7 @@ C.BookSolves = 0 -- places solved in all (the window test counts them while reco
 -- The places (Nav.lua's stack holds them): { id, kind = "home" | "list" | "thing" | "map", ... }. A
 -- list's set: "nearby" (the player's map's things), "todo", "zones", "zone" (arg: its map, or
 -- "none": what the journal holds with no map on record), "pick" (arg: a need's key, FX.PICKS),
--- "find" (the search), "section" (arg: a thing's key and a section's label, "npc:7|Sells"). A
+-- "section" (arg: a thing's key and a section's label, "npc:7|Sells"). A
 -- thing's key: "npc:ID", "object:ID" (an entry of Book's), "item:ID", "quest:ID". The Map: the set
 -- of the place it was opened from (from: that entry).
 local P = {}
@@ -499,7 +500,7 @@ local L = { W = { awaited = {} }, R = {} }
 function L.reader(r) L.R[#L.R + 1] = r end
 L.reader({ words = "Reading your journal", pending = function() return not C.Ready() end,
 	progress = function() return C.ReadProgress() end })
-L.reader({ words = "Building the search", pending = function(ent) return C.Ready() and ent.place.set == "find" and not FX.built end,
+L.reader({ words = "Building the search", pending = function(ent) return C.Ready() and ent.place.kind == "home" and FX.asked() and not FX.built end,
 	progress = function() return FX.qh - 1, FX.qt end, work = function() FX.work() end })
 L.reader({ words = "Finding where things stand", places = true,
 	-- a place being solved, first or again: one asked for and never found, or asked for again and
@@ -854,13 +855,9 @@ end
 -- read (the places' slice of a frame, shared: FX.work, from the page's tick or the warm frame
 -- while hidden), and kept: a record indexes again only the entry it touched (FX.mark), a name the
 -- game sends late (an item's, a quest's: FX.arrived) the entries holding it, a creature the game
--- had not named yet every few seconds. The door shows one "Reading your journal" state until it is
--- built. Its list: the box first (cross types: through Simple Controller: Keyboard with the
--- controller, the keys with the mouse; without either, the quick picks alone, and the box says
--- why); with no words, the quick picks, each a set cross enters (its list the things that answer
--- a need, nearest first; circle back) (repair, mailbox, bank, flight master, innkeeper, auctioneer, stable
--- master, trainers by the kind the game gave: class and weapon, profession, pet; a need on a fact
--- older records lack lists last, under "Not checked yet", the things none has checked); with words, every thing they match (Find.lua's exact rule), ranked
+-- had not named yet every few seconds. Home's search row is where words are typed (cross makes it
+-- a box in place: the keyboard addon's own key with the controller, the keys with the mouse); with
+-- words, Home's rows under it are every thing they match (Find.lua's exact rule), ranked
 -- (Find.lua's F.Before: best field, whole words, the exact text, then distance, then zone), each
 -- row saying why it matched ("sells Linen Cloth", "Stable Master", "drops Light Leather, 3 of 9
 -- kills"). What matches is asked when the words change, never because a record came (held); the
@@ -1066,8 +1063,11 @@ function FX.keep(h, it)
 		FX.heapDown(h, 1)
 	end
 end
--- whether typing is possible now: the keys with the mouse, the controller's keyboard addon with the pad
-function FX.canType() return WC.Mouse() or SimpleControllerKeyboard ~= nil end
+-- whether typing is possible now: the keys with the mouse, the controller's keyboard addon with the
+-- pad; never in a fight
+function FX.canType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
+-- whether words are asked: Home then shows what they match under its search row, in its own place
+function FX.asked() return (FX.want or FX.query or "") ~= "" or FX.job ~= nil end
 
 -- The quick picks: a need, and what answers it: a service, or a fact of a kind of thing (Book's
 -- B.FACTS: a vendor that repairs; a trainer of a kind the game gave, C_Trainer.GetTrainerType, 0
@@ -1881,34 +1881,20 @@ function FX.searchWork()
 	FX.job, FX.query, FX.hits, FX.n, FX.top = nil, job.text, job.hits, job.n, top
 	-- asked again for a new order: taken anew from these (the cursor kept on its thing), never
 	-- by the reorder flag, which would ask again
-	if job.rerank and nav:Top().place.set == "find" then nav:Top().order = nil end
+	if job.rerank and nav:Top().place.kind == "home" then nav:Top().order = nil end
 	return true
 end
 -- first of the readers: the words the player typed are what the page waits on most, and the places'
 -- share would otherwise take the whole slice while a list's places are solved
-table.insert(L.R, 1, { words = "Finding matches", pending = function(ent) return FX.job ~= nil and ent.place.set == "find" end,
+table.insert(L.R, 1, { words = "Finding matches", pending = function(ent) return FX.job ~= nil and ent.place.kind == "home" end,
 	progress = function() return FX.job and FX.job.i - 1 or 0, FX.job and FX.job.m and #FX.job.m.keys or 0 end, work = function() return FX.searchWork() end })
 
--- The search: the box first (cross types), then what the words match ranked (Find.lua's exact
--- rule and order), each row saying why at its right; with no words, the needs as rows
-local function findList(ent)
+-- The search's matches, under Home's search row while words are asked: what they match ranked
+-- (Find.lua's exact rule and order), each row saying why at its right
+local function findRows(ent, out)
 	local pmap, px, py = player()
-	-- the box: cross types where typing is possible (its words in the preview say how, or why not)
-	local typed = FX.want or FX.query
-	local box = { key = "find:box", box = true, name = typed ~= "" and typed or "Search", right = "",
-		why = not FX.canType() and "needs Simple Controller: Keyboard" or nil,
-		act = function(b) FX.type(b) end, actWords = "Type", atlas = "common-search-magnifyingglass" }
-	if not (C.Ready() and FX.built) then return { box }, true end
-	if FX.query == "" then
-		local out = { box, { heading = "Needs", key = "head:needs" } }
-		for _, p in ipairs(FX.PICKS) do
-			local _, here, all, _, unchecked = M.nearest(p)
-			local right = (all > 0 and ("%d here"):format(here)) or (unchecked > 0 and ("%d unchecked"):format(unchecked)) or "none yet"
-			out[#out + 1] = { key = "pick:" .. p.key, pick = p.key, name = p.name, right = right,
-				go = P.list("pick", p.key, p.name), atlas = "common-search-magnifyingglass", dim = all == 0 and unchecked == 0 }
-		end
-		return out, false
-	end
+	if not (C.Ready() and FX.built) then return out, true end
+	if FX.query == "" then return out, FX.job ~= nil end
 	-- the first FX.SHOWN hits in the search's order (FX.searchWork kept them as they were scored),
 	-- each a row: a first letter matched 1,232 things on the real journal; the rest are said in a
 	-- line, more letters narrowing them. The order taken anew asks the search again (FX.rerank).
@@ -1923,10 +1909,9 @@ local function findList(ent)
 		ent.query, ent.order = FX.query, nil
 	end
 	local o = M.order(ent, items, C.Find.Before, function() return "hits" end, true)
-	local out = { box }
 	for _, it in ipairs(M.grouped(items, o, { { key = "hits", name = plural(FX.n, "match", "matches") } })) do out[#out + 1] = it end
 	if FX.n == 0 then out[#out + 1] = { note = "0 matches", key = "note" } end
-	if FX.n > #FX.top then out[#out + 1] = { note = ("%d more: more letters narrow them"):format(FX.n - #FX.top), key = "note:more" } end
+	if FX.n > #FX.top then out[#out + 1] = { note = ("%d more"):format(FX.n - #FX.top), key = "note:more" } end
 	return out, false
 end
 
@@ -2577,12 +2562,20 @@ local function sectionList(ent)
 	return { { note = "Nothing here any more.", key = "note" } }, false
 end
 
--- Home: the search, the doors here (with their counts), the needs as tiles (the nearest's distance);
--- Credits is no door of Home's (each thing's Source section leads there)
-local function homeItems()
+-- Home: the search row (cross makes it a box in place, FX.type), the doors here (with their
+-- counts), the needs as tiles (the nearest's distance); while words are asked, what they match in
+-- their place, under the search row. Credits is no door of Home's (each thing's Source section
+-- leads there)
+local function homeItems(ent)
 	local pmap = player()
 	local out = {}
-	out[1] = { key = "home:find", name = FX.query ~= "" and FX.query or "Search", go = P.list("find", nil, "Find"), box = true, placeholder = FX.query == "" }
+	local typed = FX.want or FX.query
+	out[1] = { key = "home:find", name = typed ~= "" and typed or "Search", box = true, placeholder = typed == "",
+		act = function(b) FX.type(b) end, actWords = "Search" }
+	if FX.asked() then
+		out[2] = { key = "home:status", note = "", status = true }
+		return findRows(ent, out)
+	end
 	local status = { key = "home:status", note = "", status = true }
 	out[2] = status
 	local nHere, nearest, nd = 0, nil, nil
@@ -2646,7 +2639,8 @@ end
 -- the place's items (each list's, the thing's, Home's)
 function M.of(ent)
 	local place = ent.place
-	if place.kind == "home" then return { items = homeItems() } end
+	-- (Home's waits are said in its status line, never a list's bar: C.BookFinding draws it again)
+	if place.kind == "home" then return { items = (homeItems(ent)) } end
 	if place.kind == "map" then
 		-- its first draw the list's rows as just drawn (the push costs no second making of them)
 		local items = place.items or M.of(place.from).items
@@ -2679,8 +2673,6 @@ function M.of(ent)
 		items, waiting = zonesList(ent)
 	elseif set == "pick" then
 		items, waiting = pickList(ent, FX.pick(place.arg))
-	elseif set == "find" then
-		items, waiting = findList(ent)
 	elseif set == "section" then
 		items, waiting = sectionList(ent)
 	elseif set == "haul" then
@@ -2762,7 +2754,7 @@ rowSaying = function(e)
 	local key = keyOf(e)
 	-- (Home's and Zones' counts are of everything: they are taken as the page is drawn, never
 	-- again for each record, which in a crowd would count everything for each)
-	if place.kind == "home" or place.set == "zones" then return rowSaid[key] end
+	if (place.kind == "home" and not FX.asked()) or place.set == "zones" then return rowSaid[key] end
 	if place.set == "haul" or place.set == "haulhere" then
 		local D = WC.LootData
 		return D and D.Haul and tostring(D.Haul("session")) or rowSaid[key]
@@ -2781,7 +2773,7 @@ rowSaying = function(e)
 		if map and e.maps[map] and B.Holds(e, filter) then row = M.thingRow(e, map, map == pmap, px, py) end
 	elseif place.set == "pick" then
 		row = M.pickRow(e, FX.pick(place.arg), pmap, px, py)
-	elseif place.set == "find" then
+	elseif place.kind == "home" then
 		if FX.hits[key] then
 			local here = pmap and e.maps[pmap]
 			row = M.thingRow(e, here and pmap or nil, here and true or false, px, py)
@@ -4317,11 +4309,12 @@ function UI.patch(keys)
 		return true
 	end
 	if place.kind == "home" then
-		-- Home counts and measures the things of the player's map only
+		-- Home counts and measures the things of the player's map only; its matches, while words are
+		-- asked, what they hold
 		local pmap = player()
 		for key in pairs(keys) do
 			local e = FX.entryOf(key)
-			if e and pmap and e.maps[pmap] then return false end
+			if e and ((pmap and e.maps[pmap]) or (FX.asked() and FX.hits[key])) then return false end
 		end
 		return true
 	end
@@ -5015,12 +5008,13 @@ do
 	warm:SetScript("OnEvent", function(self) self:Show() end)
 	C.OnSeen(function() if C.Ready() then warm:Show() end end)
 end
--- Find's box: a box of ours over the search row (as Rename.lua's over a tab: UIParent's, made at
--- load and anchored to the protected window, so the controller's keyboard writes into no box inside
--- a protected frame; Simple Controller: Keyboard names it safe). With the controller the keyboard
--- opens on it (SimpleControllerKeyboard.Edit), closing it keeps the words; with the keys, Enter
--- keeps them, Escape clears them, a click elsewhere keeps them. Each change of the words searches
--- again (FX.search) and draws the list, the cursor staying on the box.
+-- The search's box: a box of ours over Home's search row (UIParent's, made at load and anchored to
+-- the protected window, so the controller's keyboard writes into no box inside a protected frame;
+-- Simple Controller: Keyboard names it safe). Cross focuses it, nothing more: the player types with
+-- what types into a focused box (the keyboard addon's own key, or the keys). Enter keeps the words,
+-- Escape clears them, a click elsewhere or the keyboard addon closing on it keeps them (a focused
+-- box keeps the pad's buttons, so it lets go then). Each change of the words searches again
+-- (FX.search) and draws Home, the cursor staying on the box; circle then clears them.
 FX.box = CreateFrame("EditBox", "WowCompanionFindBox", UIParent, "InputBoxTemplate")
 FX.box:SetAutoFocus(false)
 FX.box:SetMaxLetters(60)
@@ -5042,6 +5036,14 @@ end)
 FX.box:SetScript("OnEnterPressed", function() FX.done(true) end)
 FX.box:SetScript("OnEscapePressed", function() FX.done(false) end)
 FX.box:HookScript("OnEditFocusLost", function() FX.done(true) end)
+if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
+	SimpleControllerKeyboard.OnClosed(function(served) if served == FX.box then FX.done(true) end end)
+end
+-- circle at Home with words asked: the words cleared, Home's own rows back
+function FX.clear()
+	FX.search("")
+	if page and page:IsVisible() then draw() end
+end
 -- cross (a click) on the search row b: the box over it, typing
 function FX.type(b)
 	if not FX.canType() or FX.typing then return end
@@ -5061,12 +5063,6 @@ function FX.type(b)
 	box:Show()
 	box:SetFocus()
 	box:SetCursorPosition(#(FX.want or FX.query))
-	-- after the press has let the pad go
-	if not WC.Mouse() then
-		C_Timer.After(0, function()
-			if FX.typing and SimpleControllerKeyboard then SimpleControllerKeyboard.Edit(box, function() FX.done(true) end) end
-		end)
-	end
 end
 
 -- the page's frames: the header in the window's header band (p.host.head: the back arrow, the crumbs,
@@ -5325,7 +5321,6 @@ for _, k in ipairs(B.KINDS) do C.BookModes[#C.BookModes + 1] = { set = "nearby",
 C.BookModes[#C.BookModes + 1] = { set = "todo", filter = "all" }
 for _, t in ipairs(B.TODO) do C.BookModes[#C.BookModes + 1] = { set = "todo", filter = t.key } end
 C.BookModes[#C.BookModes + 1] = { set = "zones" }
-C.BookModes[#C.BookModes + 1] = { set = "find" }
 C.BookModes[#C.BookModes + 1] = { set = "market", filter = "all" }
 C.BookModes[#C.BookModes + 1] = { set = "market", filter = "sold" }
 C.BookModes[#C.BookModes + 1] = { set = "market", filter = "every" }
@@ -5352,7 +5347,7 @@ function C.BookMode(i)
 	local m = C.BookModes[i]
 	nav:Reset()
 	if not m.home then
-		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", find = "Find", haul = "Haul", market = "Market" }
+		local names = { nearby = "Nearby", todo = "To do", zones = "Zones", haul = "Haul", market = "Market" }
 		nav:Push(P.list(m.set, nil, names[m.set]))
 		nav:Top().filter = m.filter
 		nav:Top().order = nil
@@ -5443,7 +5438,7 @@ WC.Companion.AddTab("Compendium", function(p)
 				if not it.box or FX.canType() then out[1] = { "PAD1", it.actWords or "Open" } end
 			elseif it and it.go then out[1] = { "PAD1", M.name(it.go) } end
 			local under = nav:Under()
-			out[#out + 1] = { "PAD2", under and M.name(under.place) or "Close" }
+			out[#out + 1] = { "PAD2", under and M.name(under.place) or (FX.asked() and "Clear") or "Close" }
 			if UI.model and UI.model.chips then out[#out + 1] = { "DIRPADHORIZONTAL", "Kind" }
 			elseif UI.previewChartable then out[#out + 1] = { "DIRPADHORIZONTAL", UI.previewMap and "Prices" or "Map" } end
 			if nav:Top().place.kind ~= "home" then out[#out + 1] = { "PAD4", "Map" } end
@@ -5451,8 +5446,9 @@ WC.Companion.AddTab("Compendium", function(p)
 			return out
 		end,
 	}
-	-- circle pops while there is a place under the top; at Home it is the window's own
-	local function setCircle() p.pad.circle = nav:Depth() > 1 and UI.pop or nil end
+	-- circle pops while there is a place under the top; at Home it clears the words asked, else it is
+	-- the window's own
+	local function setCircle() p.pad.circle = (nav:Depth() > 1 and UI.pop) or (FX.asked() and FX.clear) or nil end
 	-- while shown: the arrow and the map's framing as the player moves and turns (E.follow); the page again when a record of what it
 	-- shows came, the player's map changed, a row's distance would read differently, places it waits
 	-- on were found, or the page was sized; each frame a slice of solving

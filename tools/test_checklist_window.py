@@ -1316,17 +1316,19 @@ do
 		problem("planted creature 4's area is not listed apart from a spot")
 	end
 end
--- Find: typed through a stand-in of Simple Controller: Keyboard (its Edit opens on our box, the
--- words written into it, its close calling finish); without the keyboard addon cross types nothing
--- and the preview says why; with the mouse, Escape clears. Each entry indexed is found by the first
--- word of its name (and that word's first two letters); every row listed is a match, in Find.lua's
--- order; the cursor stays on the search row while typing. The needs: each opens on exactly what
--- answers it, and circle comes back to it.
+-- The search, on Home's search row: cross makes it a box in place and focuses it, nothing more (our
+-- code never calls the keyboard addon to open: a stand-in whose Edit is a problem); words written
+-- into the box put their matches under the row on Home itself, no place pushed; letting the box go
+-- keeps the words, circle clears them and Home's own rows come back; without the keyboard addon,
+-- cross offers nothing. Each entry indexed is found by the first word of its name (and that word's
+-- first two letters); every row listed is a match, in Find.lua's order; the cursor stays on the
+-- search row while typing. The needs (Home's tiles): each opens on exactly what answers it, and
+-- circle comes back to it.
 do
 	local FX, F = C.BookFind, C.Find
 	WINDOW = CreateFrame("Frame")
 	local findMode
-	for i = 1, #C.BookModes do if C.BookModes[i].set == "find" then findMode = i end end
+	for i = 1, #C.BookModes do if C.BookModes[i].home then findMode = i end end
 	local function box() for _, b in ipairs(shown()) do if b.item.box then return b end end end
 	-- the words typed, then the frames their scoring takes (a slice a frame, FX.searchWork): the rows
 	-- shown meanwhile are the last search's whole, never emptied (a list scored in parts)
@@ -1363,16 +1365,15 @@ do
 		page.pad.cross()
 		frames(1)
 		if FX.typing then problem("%s, no keyboard: cross typed", where) end
-		local said
-		for _, g in ipairs(UI.facts) do if g.shown and type(g.text) == "string" and g.text:find("needs Simple Controller: Keyboard", 1, true) then said = true end end
-		if not said then problem("%s, no keyboard: the preview does not say why it cannot type", where) end
-		local edited, finish
-		SimpleControllerKeyboard = { Edit = function(bx, fn) edited, finish = bx, fn end }
+		local edited
+		SimpleControllerKeyboard = { Edit = function() edited = true end }
 		frames(1)
 		UI.choose(box().stop)
 		page.pad.cross()
 		frames(1)
-		if edited ~= FX.box then problem("%s: the keyboard did not open on the search box", where) end
+		if not (FX.typing and FX.box.shown) then problem("%s: cross did not make the search row a box", where) end
+		if edited then problem("%s: our code called the keyboard addon to open", where) end
+		if C.BookList() ~= "home" then problem("%s: the search pushed a place (%s)", where, tostring(C.BookList())) end
 		local tried = 0
 		for key, ent in pairs(FX.ix.entries) do
 			local name
@@ -1409,9 +1410,18 @@ do
 			if not said0 and #UI.stops > 1 then problem("%s: no word indexed, %q typed, and the list does not say 0 matches", where, "zz") end
 		end
 		local kept = FX.query
-		if finish then finish() end
+		FX.box.scripts.OnEnterPressed(FX.box)
 		frames(1)
-		if FX.typing or FX.query ~= kept or FX.box.shown then problem("%s: closing the keyboard lost the words or left the box", where) end
+		if FX.typing or FX.query ~= kept or FX.box.shown then problem("%s: letting the box go lost the words or left the box", where) end
+		if C.BookList() ~= "home" then problem("%s: the matches are not on Home", where) end
+		if kept ~= "" then
+			page.pad.circle()
+			frames(1)
+			if FX.query ~= "" then problem("%s: circle left the words %q", where, FX.query) end
+			local doors
+			for _, it in ipairs(UI.items) do if it.key == "home:nearby" then doors = true end end
+			if not doors then problem("%s: circle did not bring Home's own rows back", where) end
+		end
 		FX.search("")
 		frames(1)
 	end
@@ -1432,12 +1442,12 @@ do
 	end
 	MOUSE = false
 	frames(1)
-	-- the needs: each a List of exactly what answers it; circle back to it
+	-- the needs (Home's tiles): each a List of exactly what answers it; circle back to it
 	C.BookMode(findMode)
 	frames(1)
 	for _, p in ipairs(FX.PICKS) do
 		local at
-		for s, idx in ipairs(UI.stops) do if UI.items[idx].pick == p.key then at = s end end
+		for s, idx in ipairs(UI.stops) do if UI.items[idx].pick == p then at = s end end
 		-- each thing answers a need yes, no, or is unchecked (a fact of it no record has said, Book's
 		-- B.FACTS): the need's list holds the yeses, then under "Not checked yet" the unchecked, each
 		-- saying what would check it; never an empty list while either is there
