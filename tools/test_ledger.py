@@ -8,10 +8,11 @@ Runs under LuaJIT, the game's Lua 5.1, with `date` from os.date.
 import os
 import sys
 
-from lupa import luajit21
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+lua = luagame.runtime()
 lua.execute("WC = {} date = os.date")
 lua.execute(open(os.path.join(ROOT, "addon", "WowCompanion_Market", "Ledger.lua"), encoding="utf-8").read())
 L = lua.eval("WC.TradeLedger")

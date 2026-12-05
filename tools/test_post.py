@@ -19,7 +19,8 @@ import os
 import random
 import sys
 
-from lupa import luajit21
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL = open(os.path.join(ROOT, "addon", "WowCompanion_Market", "PostModel.lua"), encoding="utf-8").read()
@@ -91,7 +92,7 @@ failures = []
 
 
 def fresh_world():
-    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
     lua.execute("WC = {}")
     lua.execute(MODEL)
     return lua, lua.execute(FAKE)

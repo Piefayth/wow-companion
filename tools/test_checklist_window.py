@@ -22,7 +22,8 @@ import random
 import re
 import sys
 
-from lupa import lua51
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -121,7 +122,12 @@ for k, fn in pairs(methods) do
 		end
 	end
 end
-Region.__index = function(_, k) return methods[k] or function(_, ...) leak(k, ...) end end
+-- a method of the game's (luagame.strict) this does not keep is a no-op that still checks for
+-- leaked secrets; a name no frame has reads nil, so a misspelt method fails as in the game
+Region.__index = function(_, k)
+	if methods[k] then return methods[k] end
+	if type(k) == "string" and Known(k) then return function(_, ...) leak(k, ...) end end
+end
 function CreateFrame(kind, name, parent)
 	assert(not (BUILT and parent), "a frame made with a parent once the tab is built")
 	local f = region(parent)
@@ -1530,7 +1536,8 @@ def setup(seed, plant=False, claims=False):
     claims: other players' records planted too (CLAIMS, as the data addon Compendium_EGLink holds
     them)."""
     rnd = random.Random(seed)
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
+    luagame.strict(lua)
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = MAP, 9, 1, 77, W, H
     g.SEED = rnd.randrange(1 << 30)

@@ -30,7 +30,8 @@ import os
 import random
 import sys
 
-from lupa import luajit21
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -49,7 +50,7 @@ def plain(value):
 
 class Lua:
     def __init__(self):
-        self.lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+        self.lua = luagame.runtime()
         self.lua.execute("Harvest = {}")
         self.M = self.lua.execute(open(MODEL, encoding="utf-8").read())
         self.out = []      # every record, as Python
@@ -820,7 +821,7 @@ def impossible():
 
 def anchors(inst):
     """Harvest.Anchors[inst] (addon/Harvest/Anchors.lua) as [(id, x, y, z)]."""
-    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
     lua.execute("Harvest = {}")
     lua.execute(open(os.path.join(HERE, "..", "addon", "Harvest", "Anchors.lua"), encoding="utf-8").read())
     flat = list(lua.eval("Harvest.Anchors")[inst].values())
@@ -934,7 +935,7 @@ def mode(rng):
     holds exactly the player's own value (their first, or the last they set themselves)."""
     p = []
     for _ in range(200):
-        lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+        lua = luagame.runtime()
         first = {name: rng.choice(("0", "1")) for name in MODE_ON}
         first.update({name: rng.choice(("0.6", "1", "0.4")) for name in MODE_HIDDEN})
         first["nameplateMaxDistance"] = rng.choice(("20", "45", "60"))

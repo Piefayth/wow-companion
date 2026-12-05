@@ -16,7 +16,8 @@ import os
 import re
 import sys
 
-from lupa import luajit21
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
@@ -199,7 +200,7 @@ def main():
     errands = open(os.path.join(ROOT, "tools", "test_errands_tab.py"), encoding="utf-8").read()
     game = re.search(r'GAME = r"""(.*?)"""', errands, re.S).group(1)
     game = game.split("-- the Compendium's map art, standing in")[0]
-    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
     lua.execute(game)
     lua.execute(MARKET)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()

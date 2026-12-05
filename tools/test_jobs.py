@@ -26,7 +26,8 @@ import os
 import random
 import sys
 
-from lupa import luajit21
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL = os.path.join(HERE, "..", "addon", "WowCompanion_Agent", "JobsModel.lua")
@@ -45,7 +46,7 @@ class Sim:
         self.applied = {}  # (slot, n) -> times applied
         self.asked = set()  # jobs you cancelled
         self.problems = []
-        self.lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+        self.lua = luagame.runtime()
         self.lua.execute("WC = {}")
         self.model = self.lua.execute(open(MODEL, encoding="utf-8").read())
         self.sent = []  # every numbered line, as the mailbox would replay it

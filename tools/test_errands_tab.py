@@ -14,7 +14,8 @@ import os
 import re
 import sys
 
-from lupa import luajit21
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
@@ -55,10 +56,11 @@ local methods = {
 	SetScript = function(s, k, f) s.scripts[k] = f end, GetScript = function(s, k) return s.scripts[k] end,
 	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
 }
--- a method this does not keep is a no-op; a field never set reads nil
+-- a method of the game's (luagame.strict) this does not keep is a no-op, a name no frame has
+-- reads nil, so calling a misspelt one fails as in the game; a field never set reads nil
 Region.__index = function(_, k)
 	if methods[k] then return methods[k] end
-	if type(k) == "string" and k:match("^%u") then return function() end end
+	if type(k) == "string" and Known(k) then return function() end end
 end
 function CreateFrame(kind, name, parent, template)
 	if parent ~= nil and DRAWING then
@@ -163,7 +165,8 @@ def shown_up(lua_r):
 
 
 def main():
-    lua = luajit21.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
+    luagame.strict(lua)
     lua.execute(GAME)
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
