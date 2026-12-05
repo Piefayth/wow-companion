@@ -407,6 +407,7 @@ M.FIELDS = {
 	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range", "tap", "combat", "target",
 		"threat", "speed", "runspeed", "mine" },
 	life = { "life", "npc", "guid" },
+	soft = { "soft", "source", "life", "map", "x", "y", "facing", "arc", "reach", "near", "combat", "target", "threat" },
 	rungs = { "rows" },
 	gossip = { "source", "rows" },
 	object = { "source", "map", "x", "y" },

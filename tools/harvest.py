@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 22
+SCHEMA = 23
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -84,6 +84,7 @@ FIELDS = {
     "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range", "tap", "combat", "target",
              "threat", "speed", "runspeed", "mine"],
     "life": ["life", "npc", "guid"],
+    "soft": ["soft", "source", "life", "map", "x", "y", "facing", "arc", "reach", "near", "combat", "target", "threat"],
     "rungs": ["rows"],
     "gossip": ["source", "rows"],
     "object": ["source", "map", "x", "y"],
@@ -259,7 +260,7 @@ for _schema in range(1, 22):
     BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
                                                        "alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed"])
 HEADERS = {"session", "count"}  # key=value lines
-WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
+WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid", "soft"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",
          "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target", "mine"}
 TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
