@@ -18,7 +18,7 @@
 -- posting, bidding, cancelling, buying; its macro is /run WCToolPress("<name>")).
 -- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
--- own above tool.linesTop), head = fn(tool) -> the band's right words, icon = fn(tool) -> icon, atlas
+-- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), icon = fn(tool) -> icon, atlas
 -- (the title's), progress = fn(tool) -> done, total, words (a bar under the band while something is
 -- read), emptyIcon = fn(tool) -> icon, atlas (the resting slab's when it has no rows, where the title has none), enter = fn(tool)
 -- (pushed), leave = fn(tool) (popped or left), empty = words when it has no rows, clear = fn(tool) ->
@@ -42,6 +42,7 @@ local S = WC.Style
 local PROGRESS = 18 -- the bar's height, at the well's top
 local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
 local SPLIT = 0.55 -- the rows' share of a split page
+local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
 local tools = {}
 
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
@@ -100,6 +101,10 @@ function WC.ToolPage(p, home, name)
 	state:SetJustifyH("RIGHT")
 	state:SetPoint("RIGHT", -END, S.Line(S.SIZE.title, S.SIZE.row))
 	state:SetWordWrap(false)
+	-- an age is Small wherever it stands (on a label, in the band): left of the state, on its baseline
+	local age = S.Font(head, S.FONT.caption)
+	age:SetJustifyH("RIGHT")
+	age:SetWordWrap(false)
 	tool.crumbs, tool.title, tool.state, tool.back = crumbs, title, state, back
 
 	-- the well's first line: the bar
@@ -168,16 +173,16 @@ function WC.ToolPage(p, home, name)
 	local layLines
 	function tool:Lines(list)
 		-- the chart over the lines takes the height they leave (a third of the panel, it left the
-		-- panel's lower half empty): the lines laid, then the chart sized and the lines laid under it
+		-- panel's lower half empty): the lines laid, then the chart sized and the lines laid under it;
+		-- where they leave it less than CHART_LEAST it gives way to them (at Medium Selling's facts
+		-- ran on out of the panel under a chart that kept its third)
 		local fits = not self.linesTop and self.chart:IsShown()
-		if fits then self.chart:SetHeight(110) end
+		if fits then self.chart:SetHeight(CHART_LEAST) end
 		local foot = layLines(self, list)
 		if fits then
 			local spare = detail:GetHeight() + foot - S.CLEAR
-			if spare > 1 then
-				self.chart:SetHeight(110 + spare)
-				layLines(self, list)
-			end
+			if spare < 0 then self.chart:Hide() else self.chart:SetHeight(CHART_LEAST + spare) end
+			if spare < 0 or spare > 1 then layLines(self, list) end
 		end
 	end
 	function layLines(self, list)
@@ -399,9 +404,16 @@ function WC.ToolPage(p, home, name)
 		local n = #names
 		local inside = n > 1
 		back:SetShown(inside)
-		state:SetText(place.head and place.head(tool) or "")
+		local words, old
+		if place.head then words, old = place.head(tool) end
+		state:SetText(words or "")
+		age:SetText(old or "")
+		local stateW = state:GetStringWidth()
+		local taken = stateW + (old and (age:GetStringWidth() + (stateW > 0 and 12 or 0)) or 0)
+		age:ClearAllPoints()
+		age:SetPoint("RIGHT", head, "RIGHT", -(END + stateW + (stateW > 0 and 12 or 0)), S.Line(S.SIZE.title, S.SIZE.caption))
 		local x = inside and (PAD + 24) or PAD
-		local room = head:GetWidth() - x - (state:GetStringWidth() + END + 18)
+		local room = head:GetWidth() - x - (taken + END + 18)
 		local earlier = {}
 		for i = 1, n - 1 do earlier[i] = names[i] end
 		local folded = 0

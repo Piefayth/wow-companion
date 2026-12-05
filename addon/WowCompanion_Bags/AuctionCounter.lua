@@ -196,8 +196,9 @@ local collect = { id = "collect", title = "Collect", empty = "Nothing waiting", 
 	icon = function() return "Mailbox", true end }
 function collect.head()
 	local w = T().Waiting()
-	if w.unknown then return ("unknown since %s"):format(ago(w.asOf)) end
-	return w.live and "live" or ago(w.asOf)
+	if w.unknown then return "unknown", ago(w.asOf) end
+	if w.live then return "live" end
+	return nil, ago(w.asOf)
 end
 function collect.items()
 	local w = T().Waiting()
@@ -242,7 +243,8 @@ function counter.head()
 	-- the house, and one age: its newest read, whoever made it (the Scan door says yours); at the
 	-- house, that it is open
 	local any = Mk().Latest(house())
-	return ("%s   %s"):format(house(), open() and "open" or any and ago(any.taken) or "never read")
+	if open() then return ("%s   open"):format(house()) end
+	return house(), any and ago(any.taken) or "never read"
 end
 -- a scan being read: how far along
 function counter.progress()

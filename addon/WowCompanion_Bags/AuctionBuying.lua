@@ -202,7 +202,7 @@ local function readAge()
 	return scan and ago(scan.taken) or "never read"
 end
 local function listPlace(id, title, set)
-	return { id = id, title = title, head = readAge, progress = progress,
+	return { id = id, title = title, head = function() return nil, readAge() end, progress = progress,
 	items = function()
 		if X.Reading() then return {} end
 		local out = {}
@@ -524,7 +524,7 @@ function X.BuyPlace(id, opts)
 		local l, scan = state()
 		local gold = money(GetMoney())
 		if l then return ("live   %s"):format(gold) end
-		return ("read %s   %s"):format(ago(scan and scan.taken), gold)
+		return gold, ago(scan and scan.taken)
 	end
 	place.items = function(tool)
 		local l, scan = state()
@@ -660,7 +660,7 @@ end
 X.offered, X.wanted = offered, wanted -- the Counter's Buying door says them beside it
 -- The Buying front ----------------------------------------------------------------------------------
 X.front = { id = "buying", title = "Buying", layout = "full", empty = "never read",
-	head = function() return ("%s   %s"):format(readAge(), money(GetMoney())) end, progress = progress,
+	head = function() return money(GetMoney()), readAge() end, progress = progress,
 	clear = function(tool)
 		if X.query == "" then return end
 		return { words = "Clear", fn = function()
