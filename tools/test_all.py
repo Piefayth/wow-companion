@@ -1,0 +1,107 @@
+"""Every check of the repository at once: each tools/test_*.py, the three Lua checkers, the
+dependency checker and `cargo test`, run side by side, each timed.
+
+    python -I tools/test_all.py            everything
+    python -I tools/test_all.py --no-cargo the Python and Lua checks only (seconds, not a build)
+    python -I tools/test_all.py --cargo-cpu cargo test without the default (GPU) features: CI
+    python -I tools/test_all.py name ...   only the checks whose names contain a word given
+
+A check that cannot run here is skipped with its reason said (a missing package, Blizzard's
+UI source not cloned, no cargo), never silently; a skip is not a pass and the line says so.
+The exit code is 1 when any check failed. The release workflow runs this before it builds.
+"""
+import concurrent.futures
+import glob
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+UI_SOURCE = os.path.join(ROOT, "docs", "wow-ui-source", "Interface")
+# what a suite imports that may be missing (pip): the suite is skipped without it
+NEEDS = {"lupa": "lupa", "numpy": "numpy", "scipy": "scipy"}
+
+
+def missing(path):
+    """The packages a Python file imports that this Python lacks."""
+    text = open(path, encoding="utf-8", errors="replace").read()
+    out = []
+    for module in NEEDS:
+        if (f"import {module}" in text or f"from {module}" in text) and importlib.util.find_spec(module) is None:
+            out.append(NEEDS[module])
+    return out
+
+
+def checks():
+    """[(name, argv, why it is skipped or None)]"""
+    py = [sys.executable, "-I"]
+    out = []
+    for path in sorted(glob.glob(os.path.join(HERE, "test_*.py"))):
+        name = os.path.basename(path)[:-3]
+        if name == "test_all":  # this runner itself
+            continue
+        lacks = missing(path)
+        out.append((name, py + [path], lacks and "needs " + ", ".join(lacks)))
+    out.append(("luacheck", py + [os.path.join(HERE, "luacheck.py")], None))
+    for name in ("luaglobals", "luarules"):
+        why = None if os.path.isdir(UI_SOURCE) else "Blizzard's UI source is not cloned (docs/wow-ui-source, see CLAUDE.md)"
+        out.append((name, py + [os.path.join(HERE, name + ".py")], why))
+    out.append(("luarules self-test", py + [os.path.join(HERE, "luarules.py"), "--self-test"],
+                None if os.path.isdir(UI_SOURCE) else "Blizzard's UI source is not cloned (docs/wow-ui-source, see CLAUDE.md)"))
+    out.append(("deps", py + [os.path.join(HERE, "check_deps.py")], None))
+    cargo = shutil.which("cargo")
+    argv = [cargo or "cargo", "test", "--workspace", "--quiet"] + (["--no-default-features"] if "--cargo-cpu" in sys.argv else [])
+    out.append(("cargo test", argv, None if cargo else "cargo is not installed"))
+    return out
+
+
+def run(argv):
+    start = time.perf_counter()
+    try:
+        p = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=900)
+        ok, text = p.returncode == 0, (p.stdout + p.stderr)
+    except subprocess.TimeoutExpired:
+        ok, text = False, "timed out after 900 s"
+    return ok, time.perf_counter() - start, text
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    todo = [c for c in checks() if not args or any(a in c[0] for a in args)]
+    if "--no-cargo" in sys.argv:
+        todo = [c for c in todo if c[0] != "cargo test"]
+    start = time.perf_counter()
+    results = {}
+    # cargo builds with every core; the Python checks share the rest
+    workers = max(2, (os.cpu_count() or 4) // 2)
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        futures = {pool.submit(run, argv): name for name, argv, why in todo if not why}
+        for name, argv, why in todo:
+            if why:
+                results[name] = ("skip", 0.0, why)
+        for future in concurrent.futures.as_completed(futures):
+            ok, took, text = future.result()
+            results[futures[future]] = ("ok" if ok else "FAIL", took, text)
+    failed = 0
+    for name, (state, took, text) in sorted(results.items(), key=lambda kv: -kv[1][1]):
+        if state == "skip":
+            print(f"  skip  {name}: {text}")
+        else:
+            print(f"{state:>6}  {took:6.1f} s  {name}")
+            if state == "FAIL":
+                failed += 1
+                tail = text.strip().splitlines()[-12:]
+                print("\n".join("        " + line for line in tail))
+    skipped = sum(1 for s, _, _ in results.values() if s == "skip")
+    print(f"{len(results) - failed - skipped} passed, {failed} failed, {skipped} skipped, "
+          f"{time.perf_counter() - start:.1f} s wall")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

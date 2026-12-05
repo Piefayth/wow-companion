@@ -356,10 +356,16 @@ extras a player may use, never required (the player, 2026-11-11).
     records, `WowCompanionErrandsDB.sells`; `ErrandsTab.lua` a plan drawn as its route: the vine down
     the steps with a numbered joint at each stop, and the route's map beside them, its art
     Harvest_Checklist's MapArt when loaded (OptionalDeps), `python -I tools/test_errands_tab.py`).
-    The addons' dependencies point one way: an addon reads only addons its .toc names
-    (OptionalDeps when it works without), and one hears an addon that needs it only on the
-    bus (`WC.Send`/`M:On`) or through a registry it offers (`WC.Companion.AddTab`,
-    `WC.Export.Section`); left: Core's `Tap.lua` asks whether Link is loaded.
+    **Module separation** (the player, 2026-12-04: "keep module separation clean, no cyclic
+    dependencies, no dependencies that we could cleanly have without"): an addon reads only
+    addons its .toc names (OptionalDeps when it works without), other authors' too; another
+    addon's saved table is never read, only its API; one hears an addon that needs it only on
+    the bus (`WC.Send`/`M:On`) or through a registry it offers (`WC.Companion.AddTab`,
+    `WC.Export.Section`); no cycle among ours, and no declared addon left unused. The same holds
+    for `src/`'s modules and `tools/`' imports (no cycles; a tool imports another for more than
+    a constant). `python -I tools/check_deps.py` holds all three (`--graph` prints them), in the
+    test net; what it still finds is listed once, `tools/deps_known.txt`, each with the stage of
+    the code review's plan that removes it, so the list only shrinks.
     `WowCompanion_Mailbox` (needs Link) holds the inbox, `Mail.lua`, written by the PC.
   - Outside the WowCompanion group, never installed by the companion (need Core only;
     their rows on our settings page and their integration notes appear only when
@@ -589,7 +595,7 @@ opening or changing Blizzard's frames, any call Blizzard refuses to an addon in
 a fight made outside Engine.lua's helpers (`WC.MarkFocusable`, `WC.FrameHidden`...;
 the list is read from Blizzard's source), the click-edge trap; `rules: ok <why>`
 in a comment accepts a line; `--self-test` after changing a rule).
-Tests: `cargo test --workspace`.
+Tests: `python -I tools/test_all.py` runs every check side by side, each timed (every `tools/test_*.py`, the three Lua checkers, the dependency checker and `cargo test --workspace`; `--no-cargo` for seconds; a check that cannot run here says why); the release workflow runs it and builds only when it passes.
 
 ## Running it
 

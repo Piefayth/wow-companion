@@ -29,7 +29,27 @@ env:
   WOW_COMPANION_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('{0} at {1}', github.ref_name, github.sha) }}
 
 jobs:
+  # Every check of the repository (tools/test_all.py): the Python suites, the Lua checkers,
+  # the dependency checker and cargo test (CPU build: no GPU toolkit on the runner). A
+  # release is built only when it passes.
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Python packages the tools need
+        run: python -m pip install -r tools/requirements.txt
+      - name: Blizzard's UI source for this build (the game-code checkers read it)
+        run: git clone --depth 1 -b forever https://github.com/Gethe/wow-ui-source docs/wow-ui-source
+      - name: Every check
+        run: python -I tools/test_all.py --cargo-cpu
+
   windows:
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
