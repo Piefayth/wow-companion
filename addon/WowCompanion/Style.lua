@@ -57,8 +57,8 @@ end
 -- "DIRPADHORIZONTAL" (left and right).
 -- Style.Legend(foot, left, right) -> legend, its prompts from left in the band, right its room's
 -- end; legend:Set({ { key, words }, ... }) -> how wide they are from left; legend.prompts what it shows.
-local LEGEND = { box = 24, past = 5, gap = 4, between = 18 }
-LEGEND.glyph = LEGEND.box + 2 * LEGEND.past
+local LEGEND_BOX, LEGEND_PAST = 24, 5
+local LEGEND = { box = LEGEND_BOX, past = LEGEND_PAST, glyph = LEGEND_BOX + 2 * LEGEND_PAST, gap = 4, between = 18 }
 Style.LEGEND = LEGEND
 function Style.Legend(foot, left, right)
 	local legend = { prompts = {}, left = left, right = right }
