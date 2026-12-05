@@ -22,11 +22,8 @@ Each creature is scored on what was drawn (spots, areas, where it roams: their 4
   seen     the share of its true places while its plate showed that lie in the drawn ground
   all      the same over every second of each life between its first and last sighting
   drawn    the yards drawn over the yards it truly stood in over those seconds (1.0 is exact)
-and, for each true place seen but not drawn, which rule lost it: the carve (T.NEVER's squares
-looked at often, never there), the absence cut (T.ABSENT round points its plate was missing at),
-or the solve itself. Rules are compared on the same journal: today's, without the speed, without
-the carve, and the per-sighting carve (each look's ring keeps something; its squares otherwise
-cut once looked at T.NEVER times with the creature ruled out there).
+and every case the solver once got wrong (CASES) is run by tools/test_sim_places.py, which fails
+when a creature's true places are not all drawn.
 """
 import math
 import os
@@ -298,9 +295,8 @@ def circle(x, y, rad, S):
     return out
 
 
-def drawn(lua, G, T, f, m, npc, rule=None):
-    """The squares drawn for npc: spots (their circles), areas and where it roams; rule changes
-    the carve (Python's, on the uncarved places: 'sighting')."""
+def drawn(lua, G, T, f, m, npc):
+    """The squares drawn for npc: spots (their circles), areas and where it roams."""
     p = T.Places(f, MAP, m, npc)
     S = G.SHAPE
     sq = set()
@@ -311,138 +307,6 @@ def drawn(lua, G, T, f, m, npc, rule=None):
     if p.roams:
         sq |= squares_of(p.roams)
     return sq, p
-
-
-def sighting_carve(lua, T, f, m, npc, uncarved, rings, never):
-    """The per-sighting rule: a square looked at `never` times or more with the creature ruled out
-    there (looks less the looks it lay in one of its rings) is cut, except that each ring keeps the
-    squares of it that had most support (there / looks) when every square of it would go."""
-    occ = T.Occupancy(f, MAP, m, npc)
-    if not occ:
-        return uncarved
-    cells = {}
-    for j, row in occ.cells.items():
-        for i, c in row.items():
-            cells[(int(i), int(j))] = (int(c[1]), int(c[2]))
-    holes = {q for q in uncarved if q in cells and cells[q][0] - cells[q][1] >= never}
-    keep = set()
-    for ring in rings:
-        inside = [q for q in ring if q in uncarved]
-        if inside and all(q in holes for q in inside):
-            best = max(cells.get(q, (1, 0))[1] / max(1, cells.get(q, (1, 0))[0]) for q in inside)
-            keep |= {q for q in inside if cells.get(q, (1, 0))[1] / max(1, cells.get(q, (1, 0))[0]) >= best}
-    return uncarved - (holes - keep)
-
-
-def rings_of(text, lua, Rec, T, G, m, npc, things):
-    """Each trusted look's ring round the player for npc's lives whose plates showed (the solver's
-    st: the interaction distances' bands and the plate's reach), as squares."""
-    S, R = G.SHAPE, G.REACH
-    shown, bits, out = {}, {}, []
-    near = [(T.NEAR[i][1], T.NEAR[i][2]) for i in range(1, 5)]
-    plate_hi = 45 + T.PLATE
-
-    def take(rec, time):
-        if rec.kind == "edge" and rec.npc == npc:
-            key = (rec.life,)
-            if rec.edge == "out":
-                shown.pop(key, None)
-            else:
-                shown[key] = int(rec.near or 0)
-        elif rec.kind == "session":
-            shown.clear()
-        elif rec.kind == "at" and shown:
-            px, py = rec.x / 1000 * m.w, rec.y / 1000 * m.h
-            for b in shown.values():
-                lo, hi = 0.0, float(plate_hi)
-                for i, (a, z) in enumerate(near):
-                    if b & (1 << i):
-                        hi = min(hi, z)
-                    else:
-                        lo = max(lo, a)
-                ring = set()
-                for j in range(math.floor((py - R) / S), math.floor((py + R) / S) + 1):
-                    for i in range(math.floor((px - R) / S), math.floor((px + R) / S) + 1):
-                        d = math.hypot((i + 0.5) * S - px, (j + 0.5) * S - py)
-                        if d <= R and lo <= d <= hi:
-                            ring.add((i, j))
-                if ring:
-                    out.append(ring)
-    Rec.Read(text, take)
-    return out
-
-
-def track(text, lua, Rec, T, G, m, npc, speed=RUN):
-    """A prototype here, not the addon's: each life's track as sets of squares, its readings (every
-    trusted look and edge while its plate showed: the ring round the player then) filtered forward
-    and back, each reading's ring cut to what the one before and after allow once widened by how far
-    it can move between them (speed x (seconds apart + T.LAG)); a reading no other agrees with
-    stands alone. What it draws is every reading's smoothed set."""
-    S = G.SHAPE
-    near = [(T.NEAR[i][1], T.NEAR[i][2]) for i in range(1, 5)]
-    plate_hi = 45 + T.PLATE
-    shown, reads = {}, {}
-    scope = [None]
-
-    def ring(px, py, b):
-        lo, hi = 0.0, float(plate_hi)
-        for i, (a, z) in enumerate(near):
-            if b & (1 << i):
-                hi = min(hi, z)
-            else:
-                lo = max(lo, a)
-        out = set()
-        for j in range(math.floor((py - hi) / S), math.floor((py + hi) / S) + 1):
-            for i in range(math.floor((px - hi) / S), math.floor((px + hi) / S) + 1):
-                d = math.hypot((i + 0.5) * S - px, (j + 0.5) * S - py)
-                if lo - S * 0.71 <= d <= hi + S * 0.71:
-                    out.add((i, j))
-        return out
-
-    def take(rec, time):
-        if rec.kind == "session":
-            scope[0] = rec.time
-            shown.clear()
-        elif rec.kind == "life":
-            pass
-        elif rec.kind == "edge" and rec.npc == npc:
-            key = (scope[0], rec.life)
-            if rec.edge == "out":
-                shown.pop(key, None)
-                return
-            shown[key] = int(rec.near or 0)
-            px, py = rec.x / 1000 * m.w, rec.y / 1000 * m.h
-            reads.setdefault(key, []).append((time, ring(px, py, shown[key])))
-        elif rec.kind == "at" and shown:
-            px, py = rec.x / 1000 * m.w, rec.y / 1000 * m.h
-            for key, b in shown.items():
-                reads.setdefault(key, []).append((time, ring(px, py, b)))
-    Rec.Read(text, take)
-
-    def dilate(sq, rad):
-        k = int(math.ceil(rad / S))
-        offs = [(di, dj) for di in range(-k, k + 1) for dj in range(-k, k + 1)
-                if math.hypot(max(0, abs(di) - 1) * S, max(0, abs(dj) - 1) * S) <= rad]
-        return {(i + di, j + dj) for (i, j) in sq for (di, dj) in offs}
-
-    out = set()
-    for key, rs in reads.items():
-        fwd = []
-        for k, (t, r) in enumerate(rs):
-            if k:
-                d = speed * (t - rs[k - 1][0] + T.LAG)
-                cut = r & dilate(fwd[-1], d) if d < 200 else r
-                fwd.append(cut or r)
-            else:
-                fwd.append(r)
-        back = fwd[-1]
-        out |= back
-        for k in range(len(rs) - 2, -1, -1):
-            d = speed * (rs[k + 1][0] - rs[k][0] + T.LAG)
-            cut = fwd[k] & dilate(back, d) if d < 200 else fwd[k]
-            back = cut or fwd[k]
-            out |= back
-    return out
 
 
 def truth(things, seen, npc, S):
@@ -478,71 +342,41 @@ def run(seed, minutes, sessions=2, quiet=False):
     m = G.Map(W, H)
     text, things, seen, end = journal(lua, seed, minutes, sessions)
     S = G.SHAPE
-    never = T.NEVER
-    rows = []
-    ids = [(name, npc, kind) for (name, npc, kind, _) in things]
-    # one fold per rule (a solve's cuts are kept with its facts)
-    variants = {}
     f = fold(lua, Rec, T, text, m)
-    variants["today"] = f
-    f2 = fold(lua, Rec, T, text, m)
-    for k in list(f2.speeds.keys()):
-        f2.speeds[k] = None
-    variants["no speed"] = f2
-    T.NEVER = 10 ** 9
-    f3 = fold(lua, Rec, T, text, m)
-    variants["no carve"] = f3
-    for name, npc, kind in ids:
+    rows = []
+    for name, npc, kind, _ in things:
         npcs = [npc] if npc != 900 else [900 + q for q in range(6)]
-        res = {}
-        for vname in ("today", "no speed", "no carve", "sighting", "track"):
-            sq_all, ats, ata = set(), [], []
-            for n in npcs:
-                a_s, a_a = truth(things, seen, n, S)
-                ats += a_s
-                ata += a_a
-                if vname == "track":
-                    sq = track(text, lua, Rec, T, G, m, n) if kind == "roams" else drawn(lua, G, T, variants["today"], m, n)[0]
-                elif vname == "sighting":
-                    T.NEVER = 10 ** 9
-                    unc, _ = drawn(lua, G, T, variants["no carve"], m, n)
-                    T.NEVER = never
-                    sq = sighting_carve(lua, T, variants["today"], m, n, unc,
-                                        rings_of(text, lua, Rec, T, G, m, n, things), never)
-                else:
-                    T.NEVER = 10 ** 9 if vname == "no carve" else never
-                    sq, _ = drawn(lua, G, T, variants[vname], m, n)
-                    T.NEVER = never
-                sq_all |= sq
-            res[vname] = score(sq_all, ats, ata) + (len(sq_all),)
-        rows.append((name, kind, res))
+        sq_all, ats, ata = set(), [], []
+        for n in npcs:
+            a_s, a_a = truth(things, seen, n, S)
+            ats += a_s
+            ata += a_a
+            sq_all |= drawn(lua, G, T, f, m, n)[0]
+        rows.append((name, kind, score(sq_all, ats, ata) + (len(sq_all),)))
     if not quiet:
         print("seed %d, %d minutes, %d sessions, %d journal lines" % (seed, minutes, sessions, text.count("\n") + 1))
-        print("%-11s %-6s | %-24s | %-24s | %-24s | %-24s | %-24s" % ("creature", "kind", "today", "no speed", "no carve",
-                                                                      "per sighting", "track (prototype)"))
-        print("%-11s %-6s | %s" % ("", "", " | ".join(["seen  all   drawn  sq  "] * 5)))
-        for name, kind, res in rows:
-            cols = []
-            for v in ("today", "no speed", "no carve", "sighting", "track"):
-                a, b, c, n = res[v]
-                cols.append("%4.2f  %4.2f  %5.1f %4d" % (a, b, c, n))
-            print("%-11s %-6s | %s" % (name, kind, " | ".join(cols)))
+        print("%-11s %-6s | seen  all   drawn  sq" % ("creature", "kind"))
+        for name, kind, (a, b, c, n) in rows:
+            print("%-11s %-6s | %4.2f  %4.2f  %5.1f %4d" % (name, kind, a, b, c, n))
     return rows
+
+
+# the cases the solver once got wrong (tools/test_sim_places.py): (seed, minutes)
+CASES = [(1, 30), (7, 15), (11, 30)]
 
 
 def main(argv):
     if argv and argv[0] == "--test":
-        rows = run(7, 15, quiet=True)
         bad = []
-        for name, kind, res in rows:
-            seen_share = res["today"][0]
-            if kind == "stands" and seen_share == seen_share and not seen_share >= 0.99:
-                bad.append("%s: %.2f of its true places while seen are drawn" % (name, seen_share))
-            if res["today"][3] > res["no carve"][3]:
-                bad.append("%s: the carve drew more than no carve" % name)
+        for seed, minutes in CASES:
+            for name, kind, (seen_share, all_share, _, _) in run(seed, minutes, quiet=True):
+                # every true place drawn: while seen, and over each life's first to last sighting
+                for what, share in (("seen", seen_share), ("all", all_share)):
+                    if share == share and share < 0.99:
+                        bad.append("seed %d, %d min, %s: %.2f of its true places (%s) drawn" % (seed, minutes, name, share, what))
         for b in bad:
             print(b)
-        print("sim places: %d creatures, %d problems" % (len(rows), len(bad)))
+        print("sim places: %d cases, %d problems" % (len(CASES), len(bad)))
         sys.exit(1 if bad else 0)
     seed = int(argv[0]) if argv else 1
     minutes = float(argv[1]) if len(argv) > 1 else 30

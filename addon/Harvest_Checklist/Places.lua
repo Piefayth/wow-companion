@@ -505,7 +505,11 @@ function add(f, rec, time, scope, reach)
 			l.disturbed[sc.sk] = true
 			return wider or ran
 		end
-		edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi = l, rec, wider or ran, sc.rounded, 0, math.huge
+		-- a life its own edge read moving (Harvest's speed, schema 21: GetUnitSpeed's current speed) stood in
+		-- no one place while watched: its bounds are moments apart, never one place (placeOf: where it roams)
+		local moved = (rec.speed or 0) > 0 and not l.moving
+		if moved then l.moving = true end
+		edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi = l, rec, wider or ran or moved, sc.rounded, 0, math.huge
 		if rec.edge ~= "out" and reach and reach > 0 then addEdge(0, reach + T.PLATE) end
 		if rec.near then nearBounds(rec.near, addEdge) end
 		local rungs = f.rungs[scope]
@@ -618,16 +622,16 @@ end
 -- again at each of its records
 local regions = setmetatable({}, { __mode = "k" })
 local singles = setmetatable({}, { __mode = "k" }) -- a sighting's bound -> its list of one, kept as regions' key
-local function solved(bounds, m, yards, pace)
+local function solved(bounds, m, yards, pace, moving)
 	local c = regions[bounds]
-	if c and c.n == #bounds and c.m == m then return c end
+	if c and c.n == #bounds and c.m == m and c.moving == moving then return c end
 	local cons, tight, p = {}, nil, nil
 	for i, b in ipairs(bounds) do
 		if pace and i % 256 == 0 then pace() end -- a life of thousands of bounds (a guard's)
 		cons[i] = yards(b)
 		if not tight or cons[i].hi < tight.hi then tight = cons[i] end
 	end
-	if tight and tight.hi < math.huge then
+	if tight and tight.hi < math.huge and not moving then
 		if #cons == 1 then
 			p = cons[1].lo <= cons[1].hi and { x = cons[1].x, y = cons[1].y, r = cons[1].hi } or nil
 		else
@@ -637,7 +641,7 @@ local function solved(bounds, m, yards, pace)
 		-- and its bounds, which its true shape is drawn from (T.Shape)
 		if p then p.e, p.cons = tight.e or 0, cons end
 	end
-	c = { n = #bounds, m = m, cons = cons, tight = tight, p = p }
+	c = { n = #bounds, m = m, moving = moving, cons = cons, tight = tight, p = p }
 	regions[bounds] = c
 	return c
 end
@@ -719,7 +723,7 @@ local function placeOf(bounds, m, pace, f, l)
 	local s = solved(bounds, m, function(b)
 		local e = b.rd and rounded or 0
 		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e }
-	end, pace)
+	end, pace, l and l.moving)
 	if not s.p and not s.patches and s.tight and s.tight.hi < math.huge then
 		local by, order = {}, {}
 		for _, c in ipairs(s.cons) do
