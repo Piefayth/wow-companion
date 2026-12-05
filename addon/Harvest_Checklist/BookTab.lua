@@ -274,6 +274,8 @@ local function heatWork()
 	end
 	if coroutine.status(heatJob.co) ~= "dead" then return false end
 	heats[heatJob.key] = h or false
+	-- its place cut again by the looks counted now (T.Places' carve reads the answer kept)
+	if places[heatJob.key] ~= nil then stale[heatJob.key] = true end
 	heatJob = nil
 	return true
 end
@@ -3096,14 +3098,14 @@ end
 -- The occupancy drawn (T.Occupancy's counts, never a share without its sample): a square where it was
 -- there at some looks by its share of them, in OCC_BINS steps from rarely to always, held to the
 -- ground drawn when there is one (the player, 2026-12-04: "sometimes the heat map is outside of the
--- shape"); a square looked at OCC_EMPTY times or more and never holding it faintly grey ("empty",
--- the preview names the count), round the ground drawn (two plates' reach past it: where it is
+-- shape"); a square looked at T.NEVER times or more and never holding it faintly grey ("empty",
+-- the preview names the count: T.Places cuts such squares from its ground), round the ground drawn (two plates' reach past it: where it is
 -- not, beside where it is); one looked at fewer times says nothing and is not drawn. { step, rows
 -- = { [j] = { c0, c1, bin, ... } } (bin 0 empty), top = OCC_BINS, most = { there, looks }, empty
 -- (its squares), looked (squares looked at) }, kept per answer and ground drawn.
-UI.OCC_BINS, UI.OCC_EMPTY = 4, 10 -- (UI's fields: the main chunk is at Lua's 200 locals)
+UI.OCC_BINS = 4 -- (UI's field: the main chunk is at Lua's 200 locals)
 function UI.occView(a, d)
-	local OCC_BINS, OCC_EMPTY = UI.OCC_BINS, UI.OCC_EMPTY
+	local OCC_BINS, OCC_EMPTY = UI.OCC_BINS, T.NEVER
 	a.views = a.views or {}
 	local k = d or false
 	if a.views[k] ~= nil then return a.views[k] or nil end
@@ -3403,7 +3405,7 @@ local function factLines(it)
 				out[#out + 1] = ("Heat: there at most %d of %d looks at one spot"):format(v.most[1], v.most[2])
 			end
 			if v.empty > 0 then
-				out[#out + 1] = ("Grey: %s looked at %d times or more, never there"):format(plural(v.empty, "spot", "spots"), UI.OCC_EMPTY)
+				out[#out + 1] = ("Grey: %s looked at %d+ times, never there: cut"):format(plural(v.empty, "spot", "spots"), T.NEVER)
 			end
 		elseif a == nil then
 			out[#out + 1] = "Heat: counting where it was looked for"
@@ -4728,6 +4730,13 @@ end
 -- circle round it). Outside one the arrow points at its nearest point (taken as the place is
 -- chosen); inside it the arrow gives way (the aim held with no point, WC.Aim.Hold: never the area's
 -- middle, where nothing need stand), and a line says so once ("you're in its area, 60 yd across").
+-- Inside an area whose ground holds heat (the player, 2026-12-04: "once you get into the heat map we
+-- could literally show how hot/cold you are"), the arrow goes on to its hottest square instead
+-- (GD.hottest: of T.Occupancy's answer kept for it, the square in the area it was there at the
+-- greatest share of its looks, among the squares looked at T.NEVER times or more, the bar the cut
+-- trusts; a tie the nearest), and a line says the ground under the player and that square ("here 3
+-- of 12 looks; hottest 4 of 10, 12 yd"); reaching it (within T.WINDOW of its middle) or the thing's
+-- plate appearing goes on to the next hottest not yet gone to; with none, the arrow gives way as above.
 -- When the thing's nameplate appears (NAME_PLATE_UNIT_ADDED with its creature ID, read through
 -- Game.lua) a line says it is in view, the moment it is known to be near, and every place within
 -- the plates' reach of the player (and T.PLATE) is reached. Lines through WC.Say, once each.
@@ -4774,6 +4783,34 @@ local function point(g, i, px, py)
 	end
 	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name) or g.name
 	WC.Aim.Set("compendium", g.key, { { map = g.map, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
+end
+-- the hottest square of area place p not yet gone to (g.hot), from the player at px, py (above):
+-- { k, x, y, there, looks, d }, nil with none
+function GD.hottest(g, p, px, py)
+	local occ = g.npc and p.kind == "area" and T.OccupancyKept(C.Facts(), g.map, g.npc)
+	if not occ then return nil end
+	local S, best = occ.step, nil
+	for j, row in pairs(occ.cells) do
+		for i, c in pairs(row) do
+			local k = i .. " " .. j
+			local x, y = (i + 0.5) * S, (j + 0.5) * S
+			if c[2] > 0 and c[1] >= T.NEVER and not g.hot[k] and G.InShape(p.shape, x, y) then
+				local d = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
+				local more = best and c[2] * best.looks - best.there * c[1]
+				if not best or more > 0 or (more == 0 and d < best.d) then
+					best = { k = k, x = x, y = y, there = c[2], looks = c[1], d = d }
+				end
+			end
+		end
+	end
+	return best
+end
+-- what the heat says of the ground under the player at px, py
+function GD.here(g, px, py)
+	local occ = T.OccupancyKept(C.Facts(), g.map, g.npc)
+	local row = occ and occ.cells[math.floor(py / occ.step)]
+	local c = row and row[math.floor(px / occ.step)]
+	return c and ("%d of %d looks"):format(c[2], c[1]) or "never looked at"
 end
 -- the nearest place not reached from the player (by its edge; 0 inside), else the first not reached;
 -- the place already gone to wins a tie (standing in two overlapping areas, the guide stays with the
@@ -4826,6 +4863,8 @@ function GD.step()
 			end
 		end
 	end
+	-- the hot square gone to, reached
+	if g.heat and here and (px - g.heat.x) ^ 2 + (py - g.heat.y) ^ 2 <= T.WINDOW ^ 2 then g.hot[g.heat.k] = true end
 	local i = nearest(g, here and px or nil, here and py or nil)
 	if not i then
 		-- every place reached: said once, so a press at the thing itself is never silent
@@ -4836,8 +4875,22 @@ function GD.step()
 		end
 		return GD.stop()
 	end
-	-- the target's area, when the player stands in it: the arrow gives way, said once per entry
 	g.inside = g.insides[i] and i or nil
+	-- in it with heat: the arrow at its hottest square
+	local hot = g.inside and GD.hottest(g, g.places[i], px, py)
+	if hot then
+		if not (g.heat and g.heat.k == hot.k) then
+			g.heat = hot
+			local m = C.Map(g.map)
+			say(("%s: here %s; hottest %d of %d, %d yd"):format(g.name, GD.here(g, px, py), hot.there, hot.looks, math.floor(hot.d + 0.5)))
+			WC.Aim.Set("compendium", g.key, { { map = g.map, x = hot.x / m.w * 100, y = hot.y / m.h * 100,
+				label = ("%s: hottest, %d of %d looks"):format(g.name, hot.there, hot.looks) } }, g.name)
+		end
+		g.target, g.wasInside = i, "heat"
+		return
+	end
+	g.heat = nil
+	-- the target's area, when the player stands in it: the arrow gives way, said once per entry
 	if g.inside and not g.said[i] then
 		g.said[i] = true
 		local box = G.ShapeBox(g.places[i].shape)
@@ -4855,6 +4908,11 @@ function GD.plate(unit)
 	if not (g and g.npc and R.UnitNpc(unit) == g.npc) then return end
 	say(("%s in view"):format(g.name))
 	g.seen = true
+	if g.heat then
+		-- at its hottest square's ground: on to the next
+		g.hot[g.heat.k], g.heat = true, nil
+		return GD.step()
+	end
 	local pmap, px, py = player()
 	local reach = (tonumber(R.CVar("nameplateMaxDistance") or "") or G.SETTING) + T.PLATE
 	if pmap == g.map and px then
@@ -4891,7 +4949,7 @@ function GD.start(sub)
 		places = guidePlaces(sub.placed or placeOf(sub.e, sub.map))
 	end
 	if #places == 0 or not C.Map(sub.map) then return end
-	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {} }
+	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {} }
 	-- held first, so the step that points the arrow finds the guide its own
 	WC.Aim.Hold("compendium", GD.cur.key)
 	GD.frame:SetScript("OnUpdate", tick)
