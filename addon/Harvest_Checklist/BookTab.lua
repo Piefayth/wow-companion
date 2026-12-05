@@ -4373,8 +4373,8 @@ function UI.solid(owner, layer, sub)
 end
 -- A tile's own art (Home's needs), made on the row that first shows one: a slab of the lighter
 -- stone outlined in full bronze, the need's icon on the stone itself (no socket behind it: a box in
--- a box, the dark square behind icons the player names; visual critique r3), its selection the
--- rows' bronze wash inside the outline
+-- a box, the dark square behind icons the player names; visual critique r3), its selection
+-- Ember (Style.lua)
 function UI.tileArt(b)
 	if b.art then return b.art end
 	local art = { all = {} }
@@ -4602,10 +4602,18 @@ end
 function UI.setLit(b, on)
 	on = on and true or false
 	b.isLit = on
-	local box = b.form == "box"
-	b.lit:SetShown(on and not box)
+	local box, tile = b.form == "box", b.form ~= nil and b.form:find("^tile") ~= nil
+	-- each kind its own state: a row the lamp and its name gold, the field its own rim and its
+	-- words bright, a tile Ember alone (its name as at rest)
+	b.lit:SetShown(on and not box and not tile)
 	b.field:Lit(on and box)
-	local c = on and (box and S.PARCHMENT or S.GOLD) or b.base or S.PARCHMENT
+	if tile then
+		b.ember = b.ember or S.Ember(b)
+		b.ember:SetShown(on)
+	elseif b.ember then
+		b.ember:SetShown(false)
+	end
+	local c = (on and not tile) and (box and S.PARCHMENT or S.GOLD) or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
 -- one item given its frame: a heading or a note, else a row or a tile
@@ -4657,11 +4665,6 @@ function UI.paintItem(it, s, nh, nr)
 		b.icon:ClearAllPoints()
 		b.name:ClearAllPoints()
 		b.right:ClearAllPoints()
-		-- the selection: a row's across it, a tile's inside its line
-		local inset = tile and 3 or 0
-		b.lit:ClearAllPoints()
-		b.lit:SetPoint("TOPLEFT", inset, -inset)
-		b.lit:SetPoint("BOTTOMRIGHT", -inset, inset)
 		-- a tile's name is Small, as the mock's (its picture and its distance carry it); a row's Body
 		b.name:SetFontObject(tile and S.FONT.caption or S.FONT.row)
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")

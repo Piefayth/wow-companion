@@ -688,6 +688,43 @@ function Style.Lamp(owner, sub)
 	lamp:Hide()
 	return lamp
 end
+-- A square button of ours under the cursor holds Ember (tools/make_glow_art.py; the player, 2026-12-05:
+-- a row's lamp on a tile cut through its words, a lit hairline was "sooo subtle"; "a glow would be
+-- good if it wasn't shit"; this one "good" at EMBER, the glow alone marking it, its name as at
+-- rest): one additive nine-slice, the button's own frame heating, a glow inside it that drops fast
+-- and tails long, a small bloom outside, lit from above; its face a breath warmer.
+-- Style.Ember(owner) -> ember, drawn by owner (hidden); ember:SetShown(on).
+local EMBER = 0.45          -- its strength (the art at 1 was "a little too strong")
+local EMBER_ART = { corner = 28, out = 6, cut = 56 / 144 } -- the texture's own (make_glow_art.py: CORNER, BLOOM, its corner's share)
+function Style.Ember(owner)
+	local ember = {}
+	local c, o, k = EMBER_ART.corner, EMBER_ART.out, EMBER_ART.cut
+	local xs = { { "LEFT", -o }, { "LEFT", c - o }, { "RIGHT", o - c }, { "RIGHT", o } }
+	local ys = { { "TOP", o }, { "TOP", o - c }, { "BOTTOM", c - o }, { "BOTTOM", -o } }
+	local cut = { 0, k, 1 - k, 1 }
+	for i = 1, 3 do
+		for j = 1, 3 do
+			local t = Style.Unsnapped(owner:CreateTexture(nil, "BORDER", nil, 7))
+			t:SetTexture(ART .. "Ember-2", "CLAMP", "CLAMP")
+			t:SetTexCoord(cut[j], cut[j + 1], cut[i], cut[i + 1])
+			t:SetBlendMode("ADD")
+			t:SetAlpha(EMBER)
+			t:SetPoint("TOPLEFT", owner, ys[i][1] .. xs[j][1], xs[j][2], ys[i][2])
+			t:SetPoint("BOTTOMRIGHT", owner, ys[i + 1][1] .. xs[j + 1][1], xs[j + 1][2], ys[i + 1][2])
+			ember[#ember + 1] = t
+		end
+	end
+	local face = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
+	face:SetColorTexture(1, 0.86, 0.62, 0.045 * EMBER)
+	face:SetBlendMode("ADD")
+	face:SetAllPoints()
+	ember[#ember + 1] = face
+	function ember:SetShown(on)
+		for _, t in ipairs(self) do t:SetShown(on and true or false) end
+	end
+	ember:SetShown(false)
+	return ember
+end
 -- A run of rows sits in a container: sunk a little into the page's stone (a shade darker, as the
 -- mock the player approved measures: 18 against the column's 21) in a one-pixel bronze frame. Style.Container(owner) -> box, drawn by owner under its children;
 -- box:Set(x, top, w, h) from owner's top left, box:Hide().
