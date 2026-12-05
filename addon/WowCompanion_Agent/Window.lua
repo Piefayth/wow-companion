@@ -542,6 +542,9 @@ local function buildTabs(frame, messages)
 		names[i] = name
 		tab:SetID(i)
 		tab:SetText(name)
+		-- the name's font string moves up a level; from here on it is the tab's one label, written
+		-- only by relabel (a tab:SetText after this makes the button a second font string of its
+		-- own, drawn over the moved one: two names on one tab, 2026-12-04)
 		tab.Text:SetParent(words)
 		-- L1 outside the first tab, R1 outside whichever is last (SelectTab)
 		if i == 1 then WC.Window.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
@@ -581,19 +584,21 @@ local function buildTabs(frame, messages)
 		end
 	end
 	frame.LayTabs = layTabs
+	-- every tab's label from names, the one ordered truth for labels, pages and the lit index
+	local function relabel()
+		for i, tab in ipairs(frame.Tabs or {}) do tab.Text:SetText(names[i]) end
+	end
 	frame:HookScript("OnSizeChanged", function() layTabs() end)
 	for _, name in ipairs(TAB_NAMES) do makeTab(name) end
 	addTab = function(name, fill)
 		local i = makeTab(name)
 		if not i then return end
-		-- Settings moves on to the new last tab: the two buttons' words and pages swap (the buttons are
-		-- alike, protected and placed in order, so none moves)
+		-- Settings stays last: the new name and page go before it, the buttons (alike, protected and
+		-- placed in order) stay, and every label is written again from names
 		local s = i - 1
-		local tabs = frame.Tabs
 		pages[i] = pages[s]
 		names[i], names[s] = names[s], name
-		tabs[i]:SetText(names[i])
-		tabs[s]:SetText(name)
+		relabel()
 		if frame.currentTab == s then frame.currentTab = i end
 		i = s
 		pages[i] = page()
