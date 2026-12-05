@@ -3262,11 +3262,29 @@ end
 UI.OCC_BINS = 4 -- (UI's field: the main chunk is at Lua's 200 locals)
 -- the looks a square needs before its counts are shown (grey) or the guide aims at it
 UI.OCC_EMPTY = 10
+-- The views and open edges made from an occupancy (a.views, a.open) are kept on the last few answers
+-- drawn from (the creature shown, the guide's, the one just left), each of the rest let go: kept on
+-- every answer, the creatures browsed in a session held them all (most of 13 MB in the replay, 2026-12-05)
+UI.VIEWS_KEPT = 4
+UI.viewsOn = {}
+function UI.holdViews(a)
+	local on = UI.viewsOn
+	for i = #on, 1, -1 do
+		if on[i] == a then table.remove(on, i) end
+	end
+	table.insert(on, 1, a)
+	while #on > UI.VIEWS_KEPT do
+		local gone = table.remove(on)
+		gone.views, gone.open = nil, nil
+	end
+end
 function UI.occView(a, d, pace)
 	local OCC_BINS, OCC_EMPTY = UI.OCC_BINS, UI.OCC_EMPTY
+	UI.holdViews(a)
 	a.views = a.views or {}
+	local views = a.views -- (a slice later, the answer may have let its views go: this one is still filled)
 	local k = d or false
-	if a.views[k] ~= nil then return a.views[k] or nil end
+	if views[k] ~= nil then return views[k] or nil end
 	local S = a.step
 	local margin = 2 * G.REACH
 	local box
@@ -3311,7 +3329,7 @@ function UI.occView(a, d, pace)
 		if pace then pace() end
 	end
 	local v = (there > 0 or empty > 0) and { step = S, rows = rows, top = OCC_BINS, most = most, empty = empty, there = there, looked = looked } or false
-	a.views[k] = v
+	views[k] = v
 	return v or nil
 end
 -- Where a moving creature's drawn ground may go on unseen (the player, 2026-12-05: the journal is
@@ -3330,8 +3348,10 @@ end
 -- across them, where the guide goes }, nil with none; kept on a per shape.
 UI.OPEN = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } } -- the four sides, west east north south
 function UI.openEdge(a, d, map, pace)
+	UI.holdViews(a)
 	a.open = a.open or {}
-	if a.open[d] ~= nil then return a.open[d] or nil end
+	local open = a.open -- (as occView's views)
+	if open[d] ~= nil then return open[d] or nil end
 	local m = C.Map(map)
 	if not m then return nil end
 	local S, enough, W = a.step, UI.OCC_EMPTY, math.ceil(m.w / a.step)
@@ -3366,8 +3386,8 @@ function UI.openEdge(a, d, map, pace)
 		end
 		if pace then pace() end
 	end
-	a.open[d] = n > 0 and { step = S, sides = sides, n = n, cells = cells } or false
-	return a.open[d] or nil
+	open[d] = n > 0 and { step = S, sides = sides, n = n, cells = cells } or false
+	return open[d] or nil
 end
 C.BookOpenEdge = function(a, d, map) return UI.openEdge(a, d, map) end -- the replay holds it
 -- the heat map's view of occupancy a held to ground d (UI.occView), made in the heat map's slice after
@@ -3410,14 +3430,14 @@ function UI.tiersFor(e, map, placed)
 end
 -- the open edge of hk's creature's Weakly ground d (UI.openEdge) from its occupancy a, made in the heat map's
 -- slice after it; while a new occupancy's is made, the last made for the same shape stays shown (one
--- made only after each new occupancy blinked off and on as the player walked, d32a8fb); nil until made
-UI.openShown = {}
+-- made only after each new occupancy blinked off and on as the player walked, d32a8fb); nil until made.
+-- The last shown is the shown creature's alone (one a creature, every creature's was kept)
 function UI.openFor(hk, a, d)
 	if not (a and d) then return nil end
 	local key = hk.npc .. ":" .. hk.map
 	local kept = a.open and a.open[d]
 	if kept ~= nil then
-		UI.openShown[key] = { d = d, v = kept or nil }
+		UI.openShown = { key = key, d = d, v = kept or nil }
 		return kept or nil
 	end
 	if not (heatJob and not heatJob.open) then
@@ -3427,8 +3447,8 @@ function UI.openFor(hk, a, d)
 				co = coroutine.create(function() return UI.openEdge(a, d, hk.map, pace) end) }
 		end
 	end
-	local last = UI.openShown[key]
-	return last and last.d == d and last.v or nil
+	local last = UI.openShown
+	return last and last.key == key and last.d == d and last.v or nil
 end
 -- the layer's lines at k pixels a yard: their thickness, which the frame's scale k widens, set back
 function laid.thicken(l, k)
