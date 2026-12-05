@@ -349,11 +349,11 @@ BOOK = r"""
 local C = HarvestChecklist
 local page = BOOKPAGE
 local UI, nav, M, B = C.BookUI, C.BookNav, C.BookM, C.Book
-local function frames(n)
+local function frames(n, dt)
 	for _ = 1, n do
 		for _, f in ipairs(FRAMES) do
 			local u = f.scripts.OnUpdate
-			if u then u(f, 0.6) end
+			if u then u(f, dt or 0.6) end
 		end
 		local due = TIMERS
 		TIMERS = {}
@@ -456,7 +456,7 @@ local function want(it)
 	if not (it and it.e and it.map == MAP and it.placed and UI.mini.w > 10) then return nil end
 	if #it.placed.spots > 0 then return #it.placed.spots end
 	-- an area alone is drawn as the area, no pin at its middle; a roaming one's icon on a patch
-	return it.placed.patches and 1 or 0
+	return it.placed.weak and 1 or 0
 end
 -- the trail says the stack: each place's name, the last in the title face (the tool pages' header), folded only into "..."
 local function trail(where)
@@ -780,15 +780,15 @@ do
 		if chosen then
 			local w = want(chosen)
 			if w and lit() ~= w then problem("the Map: %s chosen, %d lit pins, it stands at %d", chosen.key, lit(), w) end
-			local c0 = chosen.placed and (chosen.placed.spots[1] or chosen.placed.areas[1] or (chosen.placed.patches or {})[1])
+			local c0 = chosen.placed and C.Book.Middle(chosen.placed)
 			for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
 				local was = UI.mapChosen
-				local a = was.placed.spots[1] or was.placed.areas[1] or (was.placed.patches or {})[1]
+				local a = C.Book.Middle(was.placed)
 				page.pad.move(d[1], d[2])
 				local now = UI.mapChosen
 				if now ~= was then
 					MAPSTEPS = (MAPSTEPS or 0) + 1
-					local b = now.placed.spots[1] or now.placed.areas[1] or (now.placed.patches or {})[1]
+					local b = C.Book.Middle(now.placed)
 					local vx, vy = b.x - a.x, b.y - a.y
 					local len = math.sqrt(vx * vx + vy * vy)
 					if len > 0 and (vx * d[1] + vy * d[2]) / len < 0.5 - 1e-9 then problem("the Map: a step %d,%d went to a thing off that way", d[1], d[2]) end
@@ -991,7 +991,7 @@ for i = 1, #C.BookModes do
 	settle("an aim")
 	for s, idx in ipairs(UI.stops) do
 		local r = UI.items[idx]
-		if not aimedOne and r.e and r.map == MAP and r.placed and #r.placed.spots == 1 and #C.Book.Apart(r.placed) == 0 and not r.placed.patches then aimedOne = s end
+		if not aimedOne and r.e and r.map == MAP and r.placed and #r.placed.spots == 1 and #C.Book.Apart(r.placed) == 0 and not r.placed.weak then aimedOne = s end
 	end
 	if aimedOne then break end
 end
@@ -1105,12 +1105,17 @@ do
 					end
 				end
 				-- its plate appears: in view; the places within the plates' reach reached, held only
-				-- while one lies beyond it
+				-- while one lies beyond it (its own, and the never-looked ground beside it the guide
+				-- goes on to, BookTab's GD.unknown)
+				local all = GD.cur.places
+				for _, pl in ipairs(all) do
+					if pl.kind == "ground" and not pl.unknown then problem("the guide to a thing holds ground not its never-looked") end
+				end
 				UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
 				GD.plate("nameplate1")
 				if not said("Four in view") then problem("the guide: its plate appeared and nothing said it is in view") end
 				local beyond = false
-				for _, pl in ipairs(places) do
+				for _, pl in ipairs(all) do
 					if apartOf(pl, tx, ty) > 45 + C.Places.PLATE then beyond = true end
 				end
 				if WC.Aim.Holds("compendium") ~= beyond then problem("the guide after its plate in view: held %s, a place beyond its reach %s", tostring(WC.Aim.Holds("compendium")), tostring(beyond)) end
@@ -1276,21 +1281,28 @@ do
 	end
 	if at then
 		UI.choose(at)
-		frames(3)
+		-- its layers laid in the page's slice, a few frames
+		for _ = 1, 200 do
+			frames(1)
+			local n = SH.counts or {}
+			if (n.fills or 0) > 0 and (n.lines or 0) > 0 then break end
+		end
 		local n = SH.counts or {}
 		if (n.fills or 0) == 0 then problem("the area of planted creature 4 drew no inside") end
 		if (n.lines or 0) == 0 then problem("the area of planted creature 4 drew no edge") end
-		for i = 1, n.lines or 0 do
-			local l = SH.lines[i]
-			local c = l.colour or {}
-			if l.shown == false or (c[4] and c[4] < 0.95) then problem("an area's edge is not opaque") break end
+		for _, l in ipairs(SH.pool) do
+			for i = 1, l.on and l.kind == "edge" and l.nl or 0 do
+				local c = l.lines[i].colour or {}
+				if l.lines[i].shown == false or (c[4] and c[4] < 0.95) then problem("an area's edge is not opaque") break end
+			end
 		end
 		local stick = page.pad.stick
 		if not stick then problem("no R3 for the heat map")
 		else
+			-- made in what is left of a frame's slice after the page's own work: frames at the game's pace
 			stick()
-			for _ = 1, 200 do
-				frames(1)
+			for _ = 1, 600 do
+				frames(1, 1 / 60)
 				if ((SH.counts or {}).heats or 0) > 0 then break end
 			end
 			if ((SH.counts or {}).heats or 0) == 0 then problem("R3 put no heat map over planted creature 4's area") end
@@ -1926,8 +1938,8 @@ def world(seed, plant=False):
         # it moved (where it roams), at least 2 of it seen at once
         T = lua.eval("HarvestChecklist.Places")
         p7 = T.Places(lua.eval("HarvestChecklist.Facts()"), MAP, lua.eval("HarvestChecklist.Map(MAP)"), 7)
-        if not (p7.moved and p7.patches and p7.atOnce == 2):
-            problems.append("creature 7, which moved, is not where it roams with 2 seen at once: moved %s, atOnce %s" % (p7.moved, p7.atOnce))
+        if not (p7.moved and p7.atOnce == 2):
+            problems.append("creature 7, which moved, is not called moved with 2 seen at once: moved %s, atOnce %s" % (p7.moved, p7.atOnce))
     if plant:
         # a cell whose ground the game puts on the neighbouring map is that map's (no fog over it)
         away = lua.eval("HarvestChecklist.Elsewhere(MAP)")

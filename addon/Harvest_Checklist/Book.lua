@@ -487,8 +487,8 @@ function B.Apart(placed, pace)
 end
 
 -- The ground a place is drawn as: its areas apart from its spots as the one shape they make
--- (placed.apart: a creature of a hundred lives is one edge, not a hundred) and where it roams
--- (placed.roams); B.Drawn their union, the one ground the shapes are drawn as and the heat map's
+-- (placed.apart: a creature of a hundred lives is one edge, not a hundred) and where it may be
+-- while it moves (placed.weak, which holds placed.sure: Places' T.Tiers); B.Drawn their union, the one ground the shapes are drawn as and the heat map's
 -- "it was there" is held to (BookTab's UI.occView), nil with none. Kept with the place, which is
 -- never changed once made. pace as Grid.lua's G.Union's (the solver's slice).
 function B.Drawn(placed, pace)
@@ -502,7 +502,7 @@ function B.Drawn(placed, pace)
 	if placed.drawn == nil then
 		local shapes = {}
 		if placed.apart then shapes[#shapes + 1] = placed.apart end
-		if placed.roams then shapes[#shapes + 1] = placed.roams end
+		if placed.weak then shapes[#shapes + 1] = placed.weak end
 		placed.drawn = G.Union(shapes, pace) or false
 	end
 	return placed.drawn or nil
@@ -510,7 +510,7 @@ end
 
 -- What a thing's place on a map is, for its words: the nearest of its places speaks, in the words
 -- of its kind: "spot" (where it stands; near: yards to the spot's edge), "roams" (it moves; near: to
--- the nearest patch's shape) or "area" (somewhere in a shape apart from its spots, B.Apart; near and
+-- where it is Sure to be, else Weakly: Places' T.Tiers) or "area" (somewhere in a shape apart from its spots, B.Apart; near and
 -- far: that shape's nearest and farthest points, 0 near inside it); nil with no place there. The yards are from x, y; without the
 -- player's place (x nil) a spot speaks before a patch, a patch before an area. The list is ordered
 -- by this near (B.Distance), the number its rows say: one distance for both.
@@ -544,7 +544,9 @@ function B.Place(placed, x, y)
 		end
 	end
 	take(placed.spots, "spot")
-	take(placed.roams and { { shape = placed.roams } }, "roams") -- where it roams, its patches' union
+	local moves = placed.sure or placed.weak
+	take(moves and { { shape = moves } }, "roams") -- where it moves: Sure, else Weakly, once made
+	if not kind and placed.moved then kind = "roams" end -- it moves, its tiers not made: no distance
 	take(B.Apart(placed), "area")
 	if kind == "area" and x then far = G.ShapeFar(best.shape, x, y) end
 	placed.placeAt = { x = x, y = y, kind = kind, near = near, far = far }
@@ -674,10 +676,24 @@ function B.Todo(e, title, placed, q)
 	if e.npc and e.attack and e.kills == 0 then
 		out[#out + 1] = { key = "kill", words = "Never killed: one kill shows its drops", short = "drops not known" }
 	end
-	if e.npc and placed and #placed.spots == 0 and not placed.patches and #placed.areas > 0 then
+	if e.npc and placed and #placed.spots == 0 and not placed.moved and #placed.areas > 0 then
 		out[#out + 1] = { key = "pin", words = "Walk near it to pin its spot", short = "walk near it" }
 	end
 	return out
+end
+
+-- a place's middle, { x, y } yards: its first spot, else area, else the middle of the middle row of
+-- where it moves (Sure, else Weakly); nil with none
+function B.Middle(placed)
+	if not placed then return nil end
+	local c = placed.spots[1] or placed.areas[1]
+	if c then return { x = c.x, y = c.y } end
+	local s = placed.sure or placed.weak
+	if not s then return nil end
+	local j = math.floor((s.j0 + s.j1) / 2)
+	while not s.rows[j] do j = j + 1 end
+	local row = s.rows[j]
+	return { x = (row[1] + row[2] + 1) / 2 * s.step, y = (j + 0.5) * s.step }
 end
 
 return B

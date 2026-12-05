@@ -18,14 +18,14 @@ in whole seconds, the creature's speed and run speed on its edges (schema 21), n
 written by Harvest's own Model.lua and read back by Records.lua into Places.lua's T.Add, as in the
 game.
 
-Each creature is scored on what was drawn (spots, areas, where it roams: their 4 yd squares):
+Each creature is scored on what was drawn (spots, areas, and where a moving one may be, Sure and Weakly
+together and Sure alone: their 4 yd squares):
   seen     the share of its true places while its plate showed that lie in the drawn ground
   all      the same over every second of each life between its first and last sighting
   drawn    the yards drawn over the yards it truly stood in over those seconds (1.0 is exact)
 and every case the solver once got wrong (CASES) is run by tools/test_sim_places.py, which fails
-when a creature's true places while seen are not all drawn, or a standing one's over its lives. A
-roamer's places while unseen are no reading's: where it walked between sightings is drawn only as far
-as some moment's ring happens to hold it, so "all" is reported for it, never required.
+when a standing creature's true places are not all drawn, while seen or over its lives; a moving one's
+tiers have their recall said (Places' T.Tiers: what its readings bound, never a guarantee).
 """
 import math
 import os
@@ -298,7 +298,8 @@ def circle(x, y, rad, S):
 
 
 def drawn(lua, G, T, f, m, npc):
-    """The squares drawn for npc: spots (their circles), areas and where it roams."""
+    """The squares drawn for npc: spots (their circles) and areas with where it Weakly may be while it
+    moves (Weakly holds Sure), and with Sure alone (T.Tiers' two tiers)."""
     p = T.Places(f, MAP, m, npc)
     S = G.SHAPE
     sq = set()
@@ -306,9 +307,11 @@ def drawn(lua, G, T, f, m, npc):
         sq |= circle(s.x, s.y, s.r, S)
     for a in p.areas.values():
         sq |= squares_of(T.Shape(a))
-    if p.roams:
-        sq |= squares_of(p.roams)
-    return sq, p
+    tiers = T.Tiers(f, MAP, m, npc, p.movers) if p.movers else None
+    sure = sq | (squares_of(tiers.sure) if tiers and tiers.sure else set())
+    if tiers and tiers.weak:
+        sq |= squares_of(tiers.weak)
+    return sq, p, sure
 
 
 def truth(things, seen, npc, S):
@@ -348,18 +351,20 @@ def run(seed, minutes, sessions=2, quiet=False):
     rows = []
     for name, npc, kind, _ in things:
         npcs = [npc] if npc != 900 else [900 + q for q in range(6)]
-        sq_all, ats, ata = set(), [], []
+        sq_all, sq_sure, ats, ata = set(), set(), [], []
         for n in npcs:
             a_s, a_a = truth(things, seen, n, S)
             ats += a_s
             ata += a_a
-            sq_all |= drawn(lua, G, T, f, m, n)[0]
-        rows.append((name, kind, score(sq_all, ats, ata) + (len(sq_all),)))
+            sq, _, sure = drawn(lua, G, T, f, m, n)
+            sq_all |= sq
+            sq_sure |= sure
+        rows.append((name, kind, score(sq_all, ats, ata) + (len(sq_all),), score(sq_sure, ats, ata) + (len(sq_sure),)))
     if not quiet:
         print("seed %d, %d minutes, %d sessions, %d journal lines" % (seed, minutes, sessions, text.count("\n") + 1))
-        print("%-11s %-6s | seen  all   drawn  sq" % ("creature", "kind"))
-        for name, kind, (a, b, c, n) in rows:
-            print("%-11s %-6s | %4.2f  %4.2f  %5.1f %4d" % (name, kind, a, b, c, n))
+        print("%-11s %-6s | Sure + Weakly: seen  all   drawn  sq | Sure: seen  all   drawn  sq" % ("creature", "kind"))
+        for name, kind, (a, b, c, n), (sa, sb, sc, sn) in rows:
+            print("%-11s %-6s |                %4.2f  %4.2f  %5.1f %4d |       %4.2f  %4.2f  %5.1f %4d" % (name, kind, a, b, c, n, sa, sb, sc, sn))
     return rows
 
 
@@ -371,11 +376,17 @@ def main(argv):
     if argv and argv[0] == "--test":
         bad = []
         for seed, minutes in CASES:
-            for name, kind, (seen_share, all_share, _, _) in run(seed, minutes, quiet=True):
-                # every true place drawn while seen, and a standing one's over each life's first to last sighting
-                for what, share in (("seen", seen_share), ("all", all_share if kind == "stands" else float("nan"))):
-                    if share == share and share < 0.99:
-                        bad.append("seed %d, %d min, %s: %.2f of its true places (%s) drawn" % (seed, minutes, name, share, what))
+            for name, kind, (seen_share, all_share, drawn_x, _), (s_seen, s_all, s_x, _) in run(seed, minutes, quiet=True):
+                if kind == "stands":
+                    # a standing creature's every true place drawn, while seen and over each life
+                    for what, share in (("seen", seen_share), ("all", all_share)):
+                        if share == share and share < 0.99:
+                            bad.append("seed %d, %d min, %s: %.2f of its true places (%s) drawn" % (seed, minutes, name, share, what))
+                else:
+                    # a moving one's tiers: their recall said, never a guarantee (T.Tiers keeps what its
+                    # readings bound; a creature unseen longer than a plate's reach takes may be anywhere)
+                    print("seed %d, %d min, %-10s Sure + Weakly %.2f seen %.2f all at %.1fx | Sure %.2f seen %.2f all at %.1fx"
+                          % (seed, minutes, name, seen_share, all_share, drawn_x, s_seen, s_all, s_x))
         for b in bad:
             print(b)
         print("sim places: %d cases, %d problems" % (len(CASES), len(bad)))

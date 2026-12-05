@@ -346,6 +346,40 @@ local function runs(spans)
 	end
 	return out
 end
+-- the shape of a set of squares ({ [j * nx + i] = true }, nx squares a row), nil with none; pace,
+-- when given, called after each row (a roaming creature's 822 squares took 4 ms at once)
+function G.Cells(set, nx, pace)
+	local by = {}
+	for q in pairs(set) do
+		local j = math.floor(q / nx)
+		local row = by[j]
+		if not row then
+			row = {}
+			by[j] = row
+		end
+		row[#row + 1] = q - j * nx
+	end
+	local rows, lo, hi, count = {}, nil, nil, 0
+	for j, row in pairs(by) do
+		table.sort(row)
+		local r = {}
+		for _, i in ipairs(row) do
+			local n = #r
+			if n > 0 and i == r[n] + 1 then
+				r[n] = i
+			else
+				r[n + 1], r[n + 2] = i, i
+			end
+		end
+		rows[j] = r
+		count = count + #row
+		if not lo or j < lo then lo = j end
+		if not hi or j > hi then hi = j end
+		if pace then pace() end
+	end
+	if count == 0 then return nil end
+	return { step = G.SHAPE, rows = rows, j0 = lo, j1 = hi, n = count }
+end
 -- the shape of the points cons all allow (each { x, y, lo, hi }, as G.Region's), within the circle
 -- x, y, r that holds them (G.Region's answer); pace as G.Region's
 function G.Shape(cons, x, y, r, pace)
@@ -871,11 +905,13 @@ end
 -- y0 down to y1, the left side from a0 to a1, the right side from b0 to b1), even-odd over every
 -- line of it (a line round a hole leaves the hole empty): exactly what the edge holds, each drawn
 -- as one texture with its corners moved (SetVertexOffset). Cut at every point's height; a
--- trapezoid whose two sides run on along the same lines past a cut stays one. Made once and kept.
-function G.Fill(s)
+-- trapezoid whose two sides run on along the same lines past a cut stays one. Made once and kept;
+-- pace, when given, called after each line and each cut (a roaming creature's took 6 ms at once).
+function G.Fill(s, pace)
 	if s.fill then return s.fill end
 	local edges, ys = {}, {}
-	for _, line in ipairs(G.Outline(s)) do
+	for _, line in ipairs(G.Outline(s, pace)) do
+		if pace then pace() end
 		local n = #line / 2
 		for q = 1, n do
 			local r = q % n + 1
@@ -896,6 +932,7 @@ function G.Fill(s)
 	end
 	local out, open, act, live, nextEdge = {}, {}, {}, {}, 1
 	for k = 1, #ys - 1 do
+		if pace then pace() end
 		local y0, y1 = ys[k], ys[k + 1]
 		if y1 > y0 then
 			while nextEdge <= #edges and edges[nextEdge][2] <= y0 do

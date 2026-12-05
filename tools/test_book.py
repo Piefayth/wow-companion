@@ -23,7 +23,7 @@ generator, with edges, object sightings and the game's other interaction windows
   4. the fold of the records as Harvest hands them over equals the fold of the same records
      written and read back (Model.lua's lines, Records.lua)
   5. B.Distance is the distance the row's words say (B.Place's near: the nearest edge of all its
-     places, spots, patches and the areas apart from every spot (B.Apart); 0 inside one), nil with no
+     places, spots, where it moves (Sure, else Weakly) and the areas apart from every spot (B.Apart); 0 inside one), nil with no
      place or no player's place: one distance for the order and the words
   6. B.Gaps names exactly the open gaps: wares unread while a merchant window opened, lessons
      read with a filter on or a lesson hidden, a giver none of whose quest lists was read, a place
@@ -469,13 +469,19 @@ def main():
         px, py = rnd.uniform(0, 500), rnd.uniform(0, 500)
         placed = {"spots": [{"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.choice([0, 5])} for _ in range(rnd.randint(0, 2))],
                   "areas": [shaped({"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": rnd.uniform(12, 60)}) for _ in range(rnd.randint(0, 2))]}
+        moves = None
         if rnd.random() < 0.3:
-            placed["patches"] = []
+            # where it may be while it moves, as T.Places hands it over (T.Tiers): Weakly, and Sure inside
+            # it or none
+            parts = []
             for _ in range(rnd.randint(1, 3)):
                 r = rnd.uniform(5, 40)
-                placed["patches"].append(shaped({"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": r}, rnd.choice([0, r / 2])))
-            # where it roams, as T.Places hands it over: the patches' union
-            placed["roams"] = plain(G.Union(tc.to_lua(lua, [p["shape"] for p in placed["patches"]])))
+                parts.append(shaped({"x": rnd.uniform(0, 500), "y": rnd.uniform(0, 500), "r": r}, rnd.choice([0, r / 2])))
+            placed["weak"] = plain(G.Union(tc.to_lua(lua, [p["shape"] for p in parts])))
+            if rnd.random() < 0.6:
+                placed["sure"] = parts[0]["shape"]
+            # its words speak of Sure, else Weakly
+            moves = placed.get("sure") or placed["weak"]
         # the distance the list is ordered by is the one its words say: the nearest of all its places,
         # an area whose shape reaches a spot being none of its own; one clear of every spot is
         if rnd.random() < 0.3 and placed["spots"]:
@@ -489,7 +495,7 @@ def main():
         def apart(a):
             return not any(shape_near(a["shape"], s["x"], s["y"])[0] <= s["r"] for s in placed["spots"])
         own = [a for a in placed["areas"] if apart(a)]
-        every = [("spot", p) for p in placed["spots"]] + [("roams", {"shape": placed["roams"]}) for _ in placed.get("patches", [])[:1]] \
+        every = [("spot", p) for p in placed["spots"]] + ([("roams", {"shape": moves})] if moves else []) \
             + [("area", p) for p in own]
 
         def near_far(kind, p):
@@ -504,10 +510,6 @@ def main():
                 ring = max(0, d - p["r"], p.get("lo", 0) - d)
                 check(n <= ring + 1e-9 and n >= ring - p["shape"]["step"] * 1.5 - 1e-9,
                       "run %d: a shape's near %s against its bound's %s" % (run, n, ring))
-            else:
-                # the union: as near as the nearest patch's shape
-                want = min(shape_near(q["shape"], px, py)[0] for q in placed["patches"])
-                check(abs(n - want) < 1e-6, "run %d: where it roams %s, its nearest patch %s" % (run, n, want))
             return n, f
         ds = [near_far(k, p)[0] for k, p in every]
         got_d = B.Distance(tc.to_lua(lua, placed), px, py)
@@ -539,9 +541,7 @@ def main():
             pl = None if shape == "none" else {
                 "spots": [{"x": 1, "y": 1, "r": 0}] if shape == "spot" else [],
                 "areas": [shaped({"x": 5, "y": 5, "r": 20})] if shape in ("area", "spot") else [],
-                **({"patches": [shaped({"x": 9, "y": 9, "r": 10})]} if shape == "roams" else {})}
-            if pl and pl.get("patches"):
-                pl["roams"] = pl["patches"][0]["shape"]
+                **({"weak": shaped({"x": 9, "y": 9, "r": 10})["shape"]} if shape == "roams" else {})}
             todo = [(t["key"], t.get("gap")) for t in plain(B.Todo(e, title, tc.to_lua(lua, pl) if pl else None,
                                                                     tc.to_lua(lua, q) if q else None)) or []]
             should_t = []
@@ -565,7 +565,7 @@ def main():
         check(got_kind == kind_want, "run %d: place %s, want %s" % (run, got_kind, kind_want))
         bare = B.Place(tc.to_lua(lua, placed), None, None)
         bare = bare[0] if isinstance(bare, tuple) else bare
-        check(bare == ("spot" if placed["spots"] else "roams" if placed.get("patches") else "area" if own else None),
+        check(bare == ("spot" if placed["spots"] else "roams" if moves else "area" if own else None),
               "run %d: place without the player's %s" % (run, bare))
         if kind_want:
             n, f = near_far(*best)

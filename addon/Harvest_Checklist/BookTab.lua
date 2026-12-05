@@ -170,7 +170,7 @@ local sliceStart, sliceFrame, frameNo = 0, -1, 0
 local function pace()
 	if debugprofilestop() - sliceStart >= BUDGET then coroutine.yield() end
 end
--- two of T.Places' answers the same: the same spots, areas and patches, in order
+-- two of T.Places' answers the same: the same spots, areas and tiers' sizes, in order
 local function circles(a, b)
 	if (a == nil) ~= (b == nil) then return false end
 	if not a then return true end
@@ -183,11 +183,12 @@ local function circles(a, b)
 end
 local function same(a, b)
 	if not a or not b then return a == b end
-	return circles(a.spots, b.spots) and circles(a.areas, b.areas) and circles(a.patches, b.patches) and a.moved == b.moved
+	return circles(a.spots, b.spots) and circles(a.areas, b.areas) and #(a.movers or {}) == #(b.movers or {})
+		and a.moved == b.moved
 end
 -- a place solved: true when it is new or came out different (a row's words may change with it)
 local function store(q, p)
-	if #p.spots == 0 and #p.areas == 0 and not p.patches then p = false end
+	if #p.spots == 0 and #p.areas == 0 and not p.moved then p = false end
 	C.BookSolves = C.BookSolves + 1
 	local was = places[q.key]
 	if was == nil then
@@ -207,8 +208,8 @@ end
 -- and of where it roams
 local function prepare(p, paced)
 	B.Drawn(p, paced)
-	if p.apart then G.Outline(p.apart, paced) G.Fill(p.apart) end
-	if p.roams then G.Outline(p.roams, paced) G.Fill(p.roams) end
+	if p.apart then G.Fill(p.apart, paced) end
+
 	return p
 end
 C.BookPrepare = prepare
@@ -245,10 +246,11 @@ local function work(nextItem)
 	return any
 end
 -- The heat map of a creature on a map (T.Occupancy: how often it was there when each square was
--- looked at), asked of the chosen thing while the heat map is on (UI.heat), made in the solver's slice
--- a frame (the first look at a map's path takes several); made again when its edges or the path grew,
--- the last one shown meanwhile (the live updates: never a blank between): nil until first made
-local heatJob -- { key, co }
+-- looked at), asked of the chosen thing whenever its map is shown (its open edge, UI.openEdge, is
+-- drawn with the heat map off too), made a slice a frame in what is left of the frame's slice after
+-- the page's tick (heatWork; the first look at a map's path takes several); made again when its edges or the path grew, the last one shown meanwhile (the
+-- live updates: never a blank between): nil until first made
+local heatJob -- { key, co, open (the job makes an open edge, kept on its occupancy) }
 local function heatOf(hk)
 	local key = hk.npc .. ":" .. hk.map
 	local kept, fresh = T.OccupancyKept(C.Facts(), hk.map, hk.npc)
@@ -256,6 +258,8 @@ local function heatOf(hk)
 		heats[key] = kept or false
 		return kept
 	end
+	-- the shown creature's tiers first (UI.tiersFor), the heat map after them
+	if heatJob and heatJob.tiers then return heats[key] or nil end
 	if not (heatJob and heatJob.key == key) then
 		local m = C.Map(hk.map)
 		if not m then return nil end
@@ -263,19 +267,23 @@ local function heatOf(hk)
 	end
 	return heats[key] or nil
 end
--- a slice of the heat map in hand; true when it finished
+-- a slice of the heat map in hand (or the tiers, open edge or view it makes), none once the frame's
+-- slice is spent; true when it finished
 local function heatWork()
 	if not heatJob then return false end
 	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 	if debugprofilestop() - sliceStart >= BUDGET then return false end
+	local hk, t0 = heatJob.key, debugprofilestop()
 	local ok, h = coroutine.resume(heatJob.co)
+	HW = HW or {}
+	HW[hk] = (HW[hk] or 0) + debugprofilestop() - t0
 	if not ok then
 		heatJob = nil
 		geterrorhandler()(h)
 		return false
 	end
 	if coroutine.status(heatJob.co) ~= "dead" then return false end
-	heats[heatJob.key] = h or false
+	if not (heatJob.open or heatJob.tiers or heatJob.view) then heats[heatJob.key] = h or false end
 	heatJob = nil
 	return true
 end
@@ -726,7 +734,7 @@ local function levels(e)
 end
 
 -- where it stands from the player, short (a row) or whole (the head); mapped: the head has the map
--- beside it, so its shaded area and blue patches may be named (a narrow pane has none)
+-- beside it, so its shaded area may be named (a narrow pane has none)
 local function whereWords(placed, x, y, whole, mapped)
 	local k, near, far = B.Place(placed, x, y)
 	if k == "spot" then
@@ -1344,7 +1352,7 @@ local function onMap(ent, map, filter)
 	end
 	-- another map: a part of it the game names at the thing's place, else the zone's own
 	local o = M.order(ent, items, byName, function(it)
-		local p = it.placed and (it.placed.spots[1] or it.placed.areas[1] or (it.placed.patches or {})[1])
+		local p = B.Middle(it.placed)
 		local m = C.Map(map)
 		if not (p and m) then return "none" end
 		local at = R.MapAt(map, p.x / m.w, p.y / m.h)
@@ -1874,6 +1882,7 @@ function FX.searchWork()
 	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
 	local F = C.Find
 	if not job.m then
+		if debugprofilestop() - sliceStart >= BUDGET then return false end
 		job.m = F.Match(FX.ix, job.text)
 		return false
 	end
@@ -3072,33 +3081,41 @@ placeMarks = function()
 	end
 end
 
--- The chosen thing's true shapes (E.shapes: { shape, fill, edge }) and, while it is on, its heat
--- map, on UI.shapes: a frame over the art and the fog and under the pins, laid in yards times laid.kb
--- (the canvas's pixels a yard when laid) and scaled by the frame as the camera eases (a step of the
--- ease sets one scale, never each texture), laid again when that scale strays past laid.SPAN either
--- way. An edge is one line a side of its outline (G.Outline: round every square of the shape, the
+-- The chosen thing's true shapes (E.shapes: { shape, fill, edge }), the open edge of where it moves
+-- (the Map only) and, while it is on, its heat map, on UI.shapes: a frame over the art and the fog
+-- and under the pins, scaled to the canvas's pixels a yard (UI.scaleShapes, the camera's one call a
+-- frame of its ease). Each is a layer: laid once, in yards, into a frame of its own when it is first
+-- shown, a slice a frame in the page's slice (UI.layWork), and after that only shown or hidden (a
+-- moving creature's Weakly ground, edges and open edge laid again whole at each step and as the
+-- camera settled took Map frames of 10 to 14 ms, book_replay, 2026-12-05). A layer being laid leaves
+-- the one it replaces of the same thing shown (an occupancy made again as the player walks, a place
+-- solved again: never a blank between); a layer's lines alone are set again, their thickness, when
+-- the scale settles past laid.SPAN from the one they were set at (a frame's scale widens its
+-- lines). An edge is one line a side of its outline (G.Outline: round every square of the shape, the
 -- corners cut, never a staircase), the inside exactly what the edge holds, one texture a trapezoid
 -- of it with its corners moved (G.Fill, SetVertexOffset), and the heat one texture a run of one
 -- count, its squares the shape's own and so inside the edge, blended from heatLow (held by one
--- place) to heatHigh (by the most).
-local laid = { fills = {}, lines = {}, heats = {}, SPAN = 1.4 }
-local function shapeTexture(pool, i, layer, sub)
-	local t = pool[i]
+-- place) to heatHigh (by the most). Insides under the heat map, edges over it.
+-- laid.pool: every layer { kind, key (what it draws), look, slot, frame, tex, lines, nt, nl, done,
+-- co, k (the scale its lines were set at), used }; laid.want: { layer, slot } shown now, in order
+local laid = { pool = {}, want = {}, slots = {}, SPAN = 1.4, use = 0, RANK = { fill = 1, heat = 2, edge = 3, open = 4 } }
+function laid.texAt(l, i)
+	local t = l.tex[i]
 	if not t then
-		t = UI.shapes:CreateTexture(nil, layer, nil, sub)
-		pool[i] = t
+		t = l.frame:CreateTexture(nil, "ARTWORK")
+		l.tex[i] = t
 	end
 	t:Show()
 	return t
 end
-local function shapeLine(i)
-	local l = laid.lines[i]
-	if not l then
-		l = UI.shapes:CreateLine(nil, "OVERLAY")
-		laid.lines[i] = l
+function laid.lineAt(l, i)
+	local t = l.lines[i]
+	if not t then
+		t = l.frame:CreateLine(nil, "OVERLAY")
+		l.lines[i] = t
 	end
-	l:Show()
-	return l
+	t:Show()
+	return t
 end
 local function blend(n, top)
 	if n == 0 then return unpack(LOOK.heatEmpty) end
@@ -3111,13 +3128,17 @@ end
 -- ground drawn when there is one (the player, 2026-12-04: "sometimes the heat map is outside of the
 -- shape"); a square looked at OCC_EMPTY times or more and never holding it faintly grey ("empty",
 -- the preview names the count; information only: a plate missing rules nothing out, Places.lua), round the ground drawn (two plates' reach past it: where it is
--- not, beside where it is); one looked at fewer times says nothing and is not drawn. { step, rows
--- = { [j] = { c0, c1, bin, ... } } (bin 0 empty), top = OCC_BINS, most = { there, looks }, empty
--- (its squares), looked (squares looked at) }, kept per answer and ground drawn.
+-- not, beside where it is); one looked at fewer times says nothing and is not drawn. A share is only
+-- as sure as its sample: each square where it was is drawn at the weight its looks earn, n / (n +
+-- OCC_EMPTY) (half at the player's line for "looked enough", OCC_EMPTY; a 1 of 1 a twelfth of the
+-- way, 42 of 72 seven eighths), in the same OCC_BINS steps as the share, so a 1 of 1 never reads as
+-- sure as 42 of 72. { step, rows = { [j] = { c0, c1, key, ... } } (key = bin * (top + 1) + weight:
+-- bin 0 empty, its weight 0), top = OCC_BINS, most = { there, looks }, empty (its squares), looked
+-- (squares looked at) }, kept per answer and ground drawn.
 UI.OCC_BINS = 4 -- (UI's field: the main chunk is at Lua's 200 locals)
 -- the looks a square needs before its counts are shown (grey) or the guide aims at it
 UI.OCC_EMPTY = 10
-function UI.occView(a, d)
+function UI.occView(a, d, pace)
 	local OCC_BINS, OCC_EMPTY = UI.OCC_BINS, UI.OCC_EMPTY
 	a.views = a.views or {}
 	local k = d or false
@@ -3142,7 +3163,8 @@ function UI.occView(a, d)
 			local bin
 			if c[2] > 0 then
 				if not d or G.InShape(d, x, y) then
-					bin = math.max(1, math.ceil(c[2] / c[1] * OCC_BINS))
+					bin = math.max(1, math.ceil(c[2] / c[1] * OCC_BINS)) * (OCC_BINS + 1)
+						+ math.max(1, math.ceil(c[1] / (c[1] + OCC_EMPTY) * OCC_BINS))
 					there = there + 1
 					if not most or c[2] * most[2] > most[1] * c[1] or (c[2] * most[2] == most[1] * c[1] and c[1] > most[2]) then most = { c[2], c[1] } end
 				end
@@ -3160,98 +3182,353 @@ function UI.occView(a, d)
 			end
 		end
 		if #out > 0 then rows[j] = out end
+		if pace then pace() end
 	end
 	local v = (there > 0 or empty > 0) and { step = S, rows = rows, top = OCC_BINS, most = most, empty = empty, there = there, looked = looked } or false
 	a.views[k] = v
 	return v or nil
 end
+-- Where a moving creature's drawn ground may go on unseen (the player, 2026-12-05: the journal is
+-- biased to where the player walks, so a shape stopping at the edge of their habits read as "it never
+-- goes there"): each side of a square of where it Weakly may be (placed.weak, Places' T.Tiers) whose
+-- neighbour across it is ground the journal cannot speak for, looked at fewer than UI.OCC_EMPTY times
+-- (the player's line for saying "never"), and ground one can walk (the walking maps' 4 yd cells,
+-- C.Ground). Only where it moves: a spot or an area is where its own readings all hold, and they rule
+-- out the ground outside it. Drawn as a dotted line half a square outside that
+-- side, quieter than its edge (UI.layShapes): the edge is open there, never a filled area (a fill of
+-- the never-looked ground beside it, d32a8fb, made the orphan's 3,856 squares read as 6,214, 60% of
+-- its sampled squares on walls and cliffs, needed a chosen extent and blinked off at each new
+-- occupancy; an open edge has no extent to choose). a: its occupancy; pace as T.Occupancy's (a
+-- walking-map tile still being read is asked again after it). { step, sides = { i, j, side, ... }
+-- (side 1 west, 2 east, 3 north, 4 south), n, cells = { [fog cell] = true }: the cells of the ground
+-- across them, where the guide goes }, nil with none; kept on a per shape.
+UI.OPEN = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } } -- the four sides, west east north south
+function UI.openEdge(a, d, map, pace)
+	a.open = a.open or {}
+	if a.open[d] ~= nil then return a.open[d] or nil end
+	local m = C.Map(map)
+	if not m then return nil end
+	local S, enough, W = a.step, UI.OCC_EMPTY, math.ceil(m.w / a.step)
+	local ground = {}
+	local function walkable(i, j)
+		local k = j * W + i
+		local g = ground[k]
+		for _ = 1, 1000 do
+			if g ~= nil then break end
+			g = C.Ground(map, (i + 0.5) * S, (j + 0.5) * S, pace and 2 or 50)
+			if g == nil and pace then pace() end
+		end
+		ground[k] = g or false
+		return g
+	end
+	local sides, cells, n = {}, {}, 0
+	for j, run in pairs(d.rows) do
+		for q = 1, #run, 2 do
+			for i = run[q], run[q + 1] do
+				for side, dv in ipairs(UI.OPEN) do
+					local ni, nj = i + dv[1], j + dv[2]
+					local x, y = (ni + 0.5) * S, (nj + 0.5) * S
+					if ni >= 0 and nj >= 0 and x < m.w and y < m.h and not G.InShape(d, x, y) then
+						local row = a.cells[nj]
+						local c = row and row[ni]
+						if not (c and c[1] >= enough) and walkable(ni, nj) then
+							sides[#sides + 1], sides[#sides + 2], sides[#sides + 3] = i, j, side
+							n = n + 1
+							cells[math.floor(y / G.CELL) * m.cols + math.floor(x / G.CELL)] = true
+						end
+					end
+				end
+			end
+		end
+		if pace then pace() end
+	end
+	a.open[d] = n > 0 and { step = S, sides = sides, n = n, cells = cells } or false
+	return a.open[d] or nil
+end
+C.BookOpenEdge = function(a, d, map) return UI.openEdge(a, d, map) end -- the replay holds it
+-- the heat map's view of occupancy a held to ground d (UI.occView), made in the heat map's slice after
+-- the occupancy (made at once, a large map's took a frame of 10 ms, 2026-12-05); nil until made
+function UI.heatView(hk, a, d)
+	local k = d or false
+	local kept = a.views and a.views[k]
+	if kept ~= nil then return kept or nil end
+	if heatJob then return nil end
+	heatJob = { key = "view:" .. hk.npc .. ":" .. hk.map, view = true,
+		co = coroutine.create(function() return UI.occView(a, d, pace) end) }
+	return nil
+end
+-- Where the creature shown may be while it moves (Places' T.Tiers), made only for it: the preview's,
+-- the Map's and the guide's subject, in the heat map's slice (first: it is what is shown), its tiers
+-- kept on its place until a re-solve (its records grew) makes a new place; its shapes' edges and fills
+-- made in the same slice. Each mover costs 0.2 to 0.8 s of slices (Orgrimmar's, the real journal), so
+-- made in every solve they starved the page's reader in a city (9a88965, reverted, 2026-12-05). True
+-- once made (placed.sure and placed.weak then answer), nil while making.
+function UI.tiersFor(e, map, placed)
+	if not (placed and placed.moved and e and e.npc) then return true end
+	if placed.tiers ~= nil then return true end
+	if not (heatJob and heatJob.tiers == placed) then
+		heatJob = { key = "tiers:" .. e.npc .. ":" .. map, tiers = placed,
+			co = coroutine.create(function()
+				local m = C.Map(map)
+				local t = m and T.Tiers(C.Facts(), map, m, e.npc, placed.movers, pace)
+				placed.sure, placed.weak = t and t.sure, t and t.weak
+				for _, s in ipairs({ placed.sure or false, placed.weak or false }) do
+					if s then
+						G.Fill(s, pace)
+					end
+				end
+				placed.tiers = t or false
+				placed.drawn, placed.placeAt = nil, nil -- its ground drawn and its words, again with them
+				return true
+			end) }
+	end
+	return nil
+end
+-- the open edge of hk's creature's Weakly ground d (UI.openEdge) from its occupancy a, made in the heat map's
+-- slice after it; while a new occupancy's is made, the last made for the same shape stays shown (one
+-- made only after each new occupancy blinked off and on as the player walked, d32a8fb); nil until made
+UI.openShown = {}
+function UI.openFor(hk, a, d)
+	if not (a and d) then return nil end
+	local key = hk.npc .. ":" .. hk.map
+	local kept = a.open and a.open[d]
+	if kept ~= nil then
+		UI.openShown[key] = { d = d, v = kept or nil }
+		return kept or nil
+	end
+	if not (heatJob and not heatJob.open) then
+		local jk = "open:" .. key
+		if not (heatJob and heatJob.key == jk and heatJob.a == a and heatJob.d == d) then
+			heatJob = { key = jk, a = a, d = d, open = true,
+				co = coroutine.create(function() return UI.openEdge(a, d, hk.map, pace) end) }
+		end
+	end
+	local last = UI.openShown[key]
+	return last and last.d == d and last.v or nil
+end
+-- the layer's lines at k pixels a yard: their thickness, which the frame's scale k widens, set back
+function laid.thicken(l, k)
+	l.k = k
+	local w = (l.kind == "open" and LOOK.edge * 0.75 or LOOK.edge) / k
+	for i = 1, l.nl or 0 do l.lines[i]:SetThickness(w) end
+end
+-- layer l laid (a coroutine's body, pace between its textures): what its kind draws of its key
+function laid.lay(l)
+	local nt, nl, k = 0, 0, l.k
+	if l.kind == "fill" then
+		local c = l.look
+		for _, z in ipairs(G.Fill(l.key, pace)) do
+			local y0, y1, a0, a1, b0, b1 = z[1], z[2], z[3], z[4], z[5], z[6]
+			local x0, x1 = math.min(a0, a1), math.max(b0, b1)
+			nt = nt + 1
+			local t = laid.texAt(l, nt)
+			t:SetColorTexture(c[1], c[2], c[3], c[4])
+			t:ClearAllPoints()
+			t:SetPoint("TOPLEFT", l.frame, "TOPLEFT", x0, -y0)
+			t:SetSize(x1 - x0, y1 - y0)
+			-- the box's corners moved onto the trapezoid's: 1 top left, 2 bottom left, 3 top right, 4
+			-- bottom right
+			t:SetVertexOffset(1, a0 - x0, 0)
+			t:SetVertexOffset(2, a1 - x0, 0)
+			t:SetVertexOffset(3, b0 - x1, 0)
+			t:SetVertexOffset(4, b1 - x1, 0)
+			pace()
+		end
+	elseif l.kind == "edge" then
+		local c, w = l.look, LOOK.edge / k
+		for _, line in ipairs(G.Outline(l.key, pace)) do
+			local n = #line / 2
+			for q = 1, n do
+				local r = q % n + 1
+				nl = nl + 1
+				local t = laid.lineAt(l, nl)
+				t:SetColorTexture(c[1], c[2], c[3], c[4])
+				t:SetThickness(w)
+				t:SetStartPoint("TOPLEFT", l.frame, line[2 * q - 1], -line[2 * q])
+				t:SetEndPoint("TOPLEFT", l.frame, line[2 * r - 1], -line[2 * r])
+				pace()
+			end
+		end
+	elseif l.kind == "open" then
+		-- a dash half a side long, half a square outside each open side, the roam's edge at half its
+		-- strength and thinner
+		local S, sd, c, w = l.key.step, l.key.sides, l.look, LOOK.edge * 0.75 / k
+		for q = 1, #sd, 3 do
+			local i, j, side = sd[q], sd[q + 1], sd[q + 2]
+			local x0, y0, x1, y1
+			if side <= 2 then
+				x0 = side == 1 and (i - 0.5) * S or (i + 1.5) * S
+				x1, y0, y1 = x0, (j + 0.25) * S, (j + 0.75) * S
+			else
+				y0 = side == 3 and (j - 0.5) * S or (j + 1.5) * S
+				y1, x0, x1 = y0, (i + 0.25) * S, (i + 0.75) * S
+			end
+			nl = nl + 1
+			local t = laid.lineAt(l, nl)
+			t:SetColorTexture(c[1], c[2], c[3], c[4] / 2)
+			t:SetThickness(w)
+			t:SetStartPoint("TOPLEFT", l.frame, x0, -y0)
+			t:SetEndPoint("TOPLEFT", l.frame, x1, -y1)
+			pace()
+		end
+	else
+		local heat = l.key
+		local S = heat.step
+		for j, row in pairs(heat.rows) do
+			for q = 1, #row, 3 do
+				nt = nt + 1
+				local t = laid.texAt(l, nt)
+				-- the key's share (its bin) and its sample's weight (occView)
+				local key = row[q + 2]
+				local r, g, b, al = blend(math.floor(key / (heat.top + 1)), heat.top)
+				local w = key % (heat.top + 1)
+				t:SetColorTexture(r, g, b, w > 0 and al * w / heat.top or al)
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", l.frame, "TOPLEFT", row[q] * S, -j * S)
+				t:SetSize((row[q + 1] - row[q] + 1) * S, S)
+				pace()
+			end
+		end
+	end
+	for i = nt + 1, #l.tex do l.tex[i]:Hide() end
+	for i = nl + 1, #l.lines do l.lines[i]:Hide() end
+	l.nt, l.nl, l.done = nt, nl, true
+end
+-- what is shown: each wanted layer once laid, else the last laid in its slot (the same thing's), and
+-- the counts the window test reads
+function laid.show()
+	local on, counts = {}, { fills = 0, lines = 0, heats = 0, opens = 0 }
+	for _, w in ipairs(laid.want) do
+		local l = w.layer
+		if l.done then
+			laid.slots[w.slot] = l
+		else
+			l = laid.slots[w.slot]
+			if not (l and l.done and l.slot == w.slot) then l = nil end
+		end
+		if l then on[l] = true end
+	end
+	local name = { fill = "fills", edge = "lines", open = "opens", heat = "heats" }
+	for _, l in ipairs(laid.pool) do
+		l.frame:SetShown(on[l] == true)
+		l.on = on[l] == true
+		if l.on then
+			local c = name[l.kind]
+			counts[c] = counts[c] + ((l.kind == "edge" or l.kind == "open") and l.nl or l.nt)
+		end
+	end
+	laid.counts = counts
+end
+-- the layers waiting, laid in the page's slice, first in it (what is shown); true when it laid
+function UI.layWork()
+	if not (laid.jobs and laid.jobs[1]) then return false end
+	if sliceFrame ~= frameNo then sliceFrame, sliceStart = frameNo, debugprofilestop() end
+	local done = false
+	while laid.jobs[1] and debugprofilestop() - sliceStart < BUDGET do
+		local l = laid.jobs[1]
+		local t0 = debugprofilestop()
+		local ok, err = coroutine.resume(l.co)
+		HW = HW or {}
+		HW["lay:" .. l.kind] = (HW["lay:" .. l.kind] or 0) + debugprofilestop() - t0
+		if not ok then
+			l.co, l.key, l.slot = nil, nil, nil
+			table.remove(laid.jobs, 1)
+			geterrorhandler()(err)
+		elseif coroutine.status(l.co) == "dead" then
+			l.co = nil
+			table.remove(laid.jobs, 1)
+			done = true
+		end
+	end
+	if done then laid.show() end
+	return true
+end
+local function sameLook(a, b)
+	if a == b then return true end
+	if not (a and b) then return false end
+	for i = 1, 4 do
+		if a[i] ~= b[i] then return false end
+	end
+	return true
+end
 function UI.layShapes()
 	local f = UI.shownOn
-	-- the heat map: its occupancy, held to the ground drawn (occView)
-	local occ = UI.heat and E.heatKey and f and heatOf(E.heatKey)
-	local heat = occ and UI.occView(occ, E.drawn) or nil
-	-- the same shapes on the same canvas as laid last (the page drawn again as the player walks):
-	-- only scaled, nothing laid again
-	if f and laid.kb then
-		local same = laid.heat == (heat or false) and laid.on == f.map and #laid.shapes == #(E.shapes or {})
-		for i, sp in ipairs(same and E.shapes or {}) do
-			if laid.shapes[i] ~= sp.shape then same = false break end
+	-- the heat map: its occupancy, held to the ground drawn (occView), and where it moves the edge
+	-- open on ground never looked at (UI.openEdge), the heat map on or off
+	local occ = E.heatKey and f and heatOf(E.heatKey)
+	local heat = UI.heat and occ and UI.heatView(E.heatKey, occ, E.drawn) or nil
+	local open = occ and E.weak and UI.openFor(E.heatKey, occ, E.weak) or nil
+	laid.shapes, laid.heat, laid.drawn = {}, heat, E.drawn
+	local want = {}
+	if f then
+		for i, sp in ipairs(E.shapes or {}) do
+			laid.shapes[i] = sp.shape
+			want[#want + 1] = { kind = "fill", key = sp.shape, look = sp.fill, slot = i }
+			if sp.edge then want[#want + 1] = { kind = "edge", key = sp.shape, look = sp.edge, slot = i } end
 		end
-		if same then return UI.scaleShapes(f.CW / f.m.w, true) end
+		-- the open edge only on the Map: at the preview's scale its dashes read as noise (the critic, 2026-12-05)
+		if open and nav:Top().place.kind == "map" then want[#want + 1] = { kind = "open", key = open, look = LOOK.roamEdge, slot = 0 } end
+		if heat then want[#want + 1] = { kind = "heat", key = heat, slot = 0 } end
 	end
-	local nf, nl, nh = 0, 0, 0
-	laid.kb, laid.shapes, laid.heat, laid.on, laid.drawn = nil, {}, heat or false, f and f.map, E.drawn
-	for i, sp in ipairs(E.shapes or {}) do laid.shapes[i] = sp.shape end
-	if f and E.shapes and (#E.shapes > 0 or heat) then
-		local kb = f.CW / f.m.w
-		laid.kb = kb
-		UI.shapes:SetScale(1)
-		for _, sp in ipairs(E.shapes) do
-			local s = sp.shape
-			for _, z in ipairs(G.Fill(s)) do
-				local y0, y1, a0, a1, b0, b1 = z[1], z[2], z[3], z[4], z[5], z[6]
-				local x0, x1 = math.min(a0, a1), math.max(b0, b1)
-				nf = nf + 1
-				local t = shapeTexture(laid.fills, nf, "BORDER", 1)
-				t:SetColorTexture(unpack(sp.fill))
-				t:ClearAllPoints()
-				t:SetPoint("TOPLEFT", UI.shapes, "TOPLEFT", x0 * kb, -y0 * kb)
-				t:SetSize((x1 - x0) * kb, (y1 - y0) * kb)
-				-- the box's corners moved onto the trapezoid's: 1 top left, 2 bottom left, 3 top
-				-- right, 4 bottom right
-				t:SetVertexOffset(1, (a0 - x0) * kb, 0)
-				t:SetVertexOffset(2, (a1 - x0) * kb, 0)
-				t:SetVertexOffset(3, (b0 - x1) * kb, 0)
-				t:SetVertexOffset(4, (b1 - x1) * kb, 0)
-			end
-			for _, line in ipairs(G.Outline(s)) do
-				local n = #line / 2
-				for q = 1, n do
-					local r = q % n + 1
-					nl = nl + 1
-					local l = shapeLine(nl)
-					l:SetColorTexture(unpack(sp.edge))
-					l:SetThickness(LOOK.edge)
-					l:SetStartPoint("TOPLEFT", UI.shapes, line[2 * q - 1] * kb, -line[2 * q] * kb)
-					l:SetEndPoint("TOPLEFT", UI.shapes, line[2 * r - 1] * kb, -line[2 * r] * kb)
-				end
-			end
+	-- each wanted layer: the one laid of it, else a layer neither wanted nor standing in for one (the
+	-- longest unshown first), else a new one, laid in the page's slice
+	local thing = E.thing or ""
+	local taken = {}
+	for _, w in ipairs(want) do
+		w.slot = thing .. ":" .. w.kind .. ":" .. w.slot
+		for _, l in ipairs(laid.pool) do
+			if l.kind == w.kind and l.key == w.key and sameLook(l.look, w.look) and l.slot == w.slot then w.layer = l break end
 		end
-		if heat then
-			local S = heat.step
-			for j, row in pairs(heat.rows) do
-				for q = 1, #row, 3 do
-					nh = nh + 1
-					local t = shapeTexture(laid.heats, nh, "ARTWORK", 1)
-					t:SetColorTexture(blend(row[q + 2], heat.top))
-					t:ClearAllPoints()
-					t:SetPoint("TOPLEFT", UI.shapes, "TOPLEFT", row[q] * S * kb, -j * S * kb)
-					t:SetSize((row[q + 1] - row[q] + 1) * S * kb, S * kb)
-				end
-			end
-		end
+		if w.layer then taken[w.layer] = true end
+		local old = laid.slots[w.slot]
+		if old and old.slot == w.slot then taken[old] = true end
 	end
-	for i = nf + 1, #laid.fills do laid.fills[i]:Hide() end
-	for i = nl + 1, #laid.lines do laid.lines[i]:Hide() end
-	for i = nh + 1, #laid.heats do laid.heats[i]:Hide() end
-	laid.counts = { fills = nf, lines = nl, heats = nh }
+	local k = f and f.CW / f.m.w
+	for _, w in ipairs(want) do
+		if not w.layer then
+			local l
+			for _, o in ipairs(laid.pool) do
+				if not taken[o] and (not l or o.used < l.used) then l = o end
+			end
+			if not l then
+				l = { frame = WC.ChildFrame("Frame", UI.shapes, true), tex = {}, lines = {}, used = 0 }
+				l.frame:SetPoint("TOPLEFT")
+				l.frame:SetSize(1, 1)
+				laid.pool[#laid.pool + 1] = l
+			end
+			taken[l] = true
+			l.kind, l.key, l.look, l.slot, l.done, l.k = w.kind, w.key, w.look, w.slot, false, k
+			l.frame:SetFrameLevel(UI.shapes:GetFrameLevel() + laid.RANK[w.kind])
+			l.co = coroutine.create(function() return laid.lay(l) end)
+			w.layer = l
+		end
+		laid.use = laid.use + 1
+		w.layer.used = laid.use
+	end
+	laid.want = want
+	-- layers being laid that nothing wants now are dropped
+	laid.jobs = {}
+	for _, w in ipairs(want) do
+		if w.layer.co then laid.jobs[#laid.jobs + 1] = w.layer end
+	end
+	for _, l in ipairs(laid.pool) do
+		if l.co and not l.done and not taken[l] then l.co, l.key, l.slot = nil, nil, nil end
+	end
+	laid.show()
+	if k then UI.scaleShapes(k) end
 	if UI.heatButton then
 		UI.heatButton:SetShown(WC.Mouse() and E.heatKey ~= nil)
 		UI.heatButton:SetText(UI.heat and "Heat: on" or "Heat: off")
 	end
 end
--- the canvas at k pixels a yard: the shapes scaled to it, or laid again past laid.SPAN (asked of
--- layShapes itself, again only by placing them anew)
-function UI.scaleShapes(k, fromLay)
-	if not laid.kb then return end
-	local ratio = k / laid.kb
-	-- while the camera eases, only scaled whatever the ratio: laid again once it settles (laying
-	-- them again mid-ease took a frame of 15 ms, book_replay, 2026-12-04)
-	if (ratio > laid.SPAN or ratio < 1 / laid.SPAN) and not E.easing then
-		if fromLay then laid.kb = nil end
-		return UI.layShapes()
+-- the canvas at k pixels a yard: the layers scaled to it; their lines set again once the camera
+-- has settled past laid.SPAN from the scale they were set at
+function UI.scaleShapes(k)
+	UI.shapes:SetScale(k)
+	if E.easing then return end
+	for _, l in ipairs(laid.pool) do
+		if l.on and l.nl and l.nl > 0 and (k / l.k > laid.SPAN or l.k / k > laid.SPAN) then laid.thicken(l, k) end
 	end
-	UI.shapes:SetScale(ratio)
 end
 -- the heat map on or off (R3, or the map's Heat button)
 function UI.toggleHeat()
@@ -3262,7 +3539,7 @@ C.BookShapes = laid -- the window test counts what is drawn
 C.BookOccView = function(a, d) return UI.occView(a, d) end -- the replay holds it to the ground drawn
 
 -- the yards box round the player (when on map) and a place's spots, areas apart from its spots and
--- roaming patches
+-- where it may be while it moves (Weakly, which holds Sure)
 local function boxOf(map, placed)
 	local pmap, px, py = player()
 	local x0, y0, x1, y1
@@ -3279,7 +3556,7 @@ local function boxOf(map, placed)
 	if placed then
 		for _, p in ipairs(placed.spots) do take(p.x, p.y, 10) end
 		for _, p in ipairs(B.Apart(placed)) do shaped(p) end
-		if placed.roams then shaped({ shape = placed.roams }) end
+		if placed.weak then shaped({ shape = placed.weak }) end
 	end
 	if not x0 then return nil end
 	return { x0, y0, x1, y1 }
@@ -3325,13 +3602,16 @@ local function drawMap(sub)
 		end
 	end
 	-- the chosen thing: its spots lit pins; where it may stand apart from them its true shape, an
-	-- opaque edge round a translucent inside; where it roams its patches the same in blue (never a
-	-- pin at an area's middle, where nothing need stand), a roaming one's icon at its first patch's
-	-- top; the heat map over them when it is on (UI.heat)
-	-- (its areas apart from its spots drawn as the one place they make, as its patches are: a
-	-- creature of a hundred lives is one edge, not a hundred)
+	-- opaque edge round a translucent inside; where it may be while it moves (Places' T.Tiers) the
+	-- same in blue, Weakly faint and Sure over it at full strength (never a pin at an area's middle,
+	-- where nothing need stand), a moving one's icon at the top of where it is Sure (else Weakly) to be;
+	-- the heat map over them when it is on (UI.heat)
+	-- (its areas apart from its spots drawn as the one place they make: a creature of a hundred
+	-- lives is one edge, not a hundred)
 	local placed = sub.placed
-	E.shapes, E.heatKey, E.drawn = {}, nil, nil
+	E.shapes, E.heatKey, E.drawn, E.weak = {}, nil, nil, nil
+	E.thing = sub.e and keyOf(sub.e) .. ":" .. sub.map
+	if placed then UI.tiersFor(sub.e, sub.map, placed) end
 	if placed then
 		if placed.drawn == nil then prepare(placed) end -- one not from the solver (the Map's ground)
 		E.drawn = B.Drawn(placed)
@@ -3344,7 +3624,18 @@ local function drawMap(sub)
 			end
 			E.shapes[#E.shapes + 1] = { shape = placed.apart, fill = fill, edge = edge }
 		end
-		if placed.roams then E.shapes[#E.shapes + 1] = { shape = placed.roams, fill = LOOK.roam, edge = LOOK.roamEdge } end
+		-- where it may be while it moves: Weakly faint, Sure over it at full strength, two tiers,
+		-- never one outline (the player's approval of the tiers, 2026-12-05)
+		if placed.weak then
+			-- a Weakly ground wider than one plate's circle (508 squares: the most one reading bounds)
+			-- fades by how much wider, so a district-sized one never carries the eye (the critic,
+			-- 2026-12-05: Kolark's filled most of the Valley of Honor); no edge of its own
+			local w = LOOK.weak
+			local fade = math.min(1, math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) / placed.weak.n)
+			E.shapes[#E.shapes + 1] = { shape = placed.weak, fill = { w[1], w[2], w[3], w[4] * fade } }
+			E.weak = placed.weak
+		end
+		if placed.sure then E.shapes[#E.shapes + 1] = { shape = placed.sure, fill = LOOK.roam, edge = LOOK.roamEdge } end
 	end
 	if placed and sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), lit = true, other = sub.e.unseen } end
@@ -3353,8 +3644,8 @@ local function drawMap(sub)
 		if not sub.e.unseen then
 			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), other = true } end
 		end
-		if #placed.spots == 0 and placed.roams then
-			local s = placed.roams
+		if #placed.spots == 0 and (placed.sure or placed.weak) then
+			local s = placed.sure or placed.weak
 			local row = s.rows[s.j0]
 			E.marks[#E.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, atlas = entryAtlas(sub.e), lit = true }
 		end
@@ -3428,7 +3719,7 @@ local function factLines(it)
 	end
 	if UI.heat and e.npc and it.map then
 		local a = heats[e.npc .. ":" .. it.map]
-		local v = a and UI.occView(a, E.drawn)
+		local v = a and a.views and a.views[E.drawn or false] or nil
 		if v then
 			if v.most then
 				out[#out + 1] = ("Heat: there at most %d of %d looks at one spot"):format(v.most[1], v.most[2])
@@ -3592,8 +3883,7 @@ local fogs = {}
 -- a thing of the set's place on map: { x, y } yards (its first spot, else area, else patch)
 local function centreOf(it, map)
 	local p = it.e and it.map == map and it.placed
-	local c = p and (p.spots[1] or p.areas[1] or (p.patches or {})[1])
-	return c and { x = c.x, y = c.y } or nil
+	return p and B.Middle(p) or nil
 end
 function UI.mapStops(ent)
 	local out = {}
@@ -4773,8 +5063,13 @@ local function subjectRow()
 end
 -- The guide (square, "Guide me"): the one aim (WC.Aim) at a thing's places, one owner of where the
 -- arrow points for the Compendium. A thing's places are its spots (reached within a window's reach,
--- T.WINDOW), the areas it may stand in apart from them and where it roams (each reached by walking
--- out of it again without seeing it), or a cell of ground never walked (reached once walked). The
+-- T.WINDOW), the areas it may stand in apart from them and where it moves, Sure then Weakly (each
+-- reached by walking out of it again without seeing it), or a cell of ground never walked (reached once
+-- walked); the first rank first (its own places and Sure, then Weakly, then these), nearest first in
+-- each: the cells across where its Weakly ground's edge is open (UI.openEdge,
+-- as made for its occupancy when its map was shown; each reached standing within G.REACH / 2 of its
+-- middle, half a cell's diagonal, so the look covers it whole: where it may walk unseen is where to
+-- look next). The
 -- guide goes to the nearest place not yet reached this session (by the distance to its edge), and
 -- moves on to the next nearest when that one is reached or the thing's nameplate appears there;
 -- with none left it lets go (the player, 2026-12-04, via Dev: aiming at a creature known only by an
@@ -4800,12 +5095,31 @@ local function guidePlaces(placed)
 	if not placed then return out end
 	for _, p in ipairs(placed.spots) do out[#out + 1] = { kind = "spot", x = p.x, y = p.y, r = T.WINDOW } end
 	for _, p in ipairs(B.Apart(placed)) do out[#out + 1] = { kind = "area", x = p.x, y = p.y, shape = p.shape } end
-	-- where it roams, one place: the union of its patches (walked out of once, searched)
-	if placed.roams then out[#out + 1] = { kind = "area", shape = placed.roams } end
+	-- where it may be while it moves: Sure first, then Weakly (each walked out of once, searched)
+	if placed.sure then out[#out + 1] = { kind = "area", shape = placed.sure } end
+	if placed.weak then out[#out + 1] = { kind = "area", shape = placed.weak, rank = 2 } end
 	return out
 end
 GD.places = guidePlaces
 local function say(text) if WC.Say then WC.Say(text) end end
+-- g's creature's open edge, as ground places beside its own (above); false while its map has not
+-- made it (its occupancy's, kept for where it roams)
+function GD.unknown(g)
+	local m = C.Map(g.map)
+	local d = g.placed and g.placed.weak
+	if not (d and m) then return true end
+	local a = g.npc and T.OccupancyKept(C.Facts(), g.map, g.npc)
+	local v = a and a.open and a.open[d]
+	if v == nil then return false end
+	local keys = {}
+	for cell in pairs(v and v.cells or {}) do keys[#keys + 1] = cell end
+	table.sort(keys)
+	for _, cell in ipairs(keys) do
+		g.places[#g.places + 1] = { kind = "ground", unknown = true, cell = cell, r = 0, rank = 3,
+			x = (cell % m.cols + 0.5) * G.CELL, y = (math.floor(cell / m.cols) + 0.5) * G.CELL }
+	end
+	return true
+end
 -- how far the player at px, py is from guide place p: a spot's or a cell's circle's edge, an area's
 -- shape's nearest point (0 inside), and that point
 local function apart(p, px, py)
@@ -4834,7 +5148,8 @@ local function point(g, i, px, py)
 			x, y = (row[1] + 0.5) * p.shape.step, (p.shape.j0 + 0.5) * p.shape.step
 		end
 	end
-	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name) or g.name
+	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name)
+		or p.unknown and ("%s: never looked"):format(g.name) or g.name
 	WC.Aim.Set("compendium", g.key, { { map = g.map, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
 end
 -- the hottest square of area place p not yet gone to (g.hot), from the player at px, py (above):
@@ -4868,12 +5183,14 @@ end
 -- the nearest place not reached from the player (by its edge; 0 inside), else the first not reached;
 -- the place already gone to wins a tie (standing in two overlapping areas, the guide stays with the
 -- one it was taking the player to)
+-- the place to go to: of those not reached, the first rank's (its own places and Sure, then Weakly,
+-- then its open edge's ground), nearest first
 local function nearest(g, px, py)
-	local best, bd
+	local best, bd, br
 	for i, p in ipairs(g.places) do
 		if not g.reached[i] then
-			local d = px and apart(p, px, py) or i
-			if not bd or d < bd or (d == bd and i == g.target) then best, bd = i, d end
+			local d, r = px and apart(p, px, py) or i, p.rank or 1
+			if not br or r < br or (r == br and (d < bd or (d == bd and i == g.target))) then best, bd, br = i, d, r end
 		end
 	end
 	return best
@@ -4895,6 +5212,14 @@ function GD.step()
 		GD.frame:UnregisterAllEvents()
 		return
 	end
+	-- a moving creature's tiers, once made (UI.tiersFor), its places beside its own
+	if g.placed and g.placed.moved and not g.tiersIn and UI.tiersFor(g.e, g.map, g.placed) then
+		g.tiersIn = true
+		for _, p in ipairs(guidePlaces({ spots = {}, areas = {}, sure = g.placed.sure, weak = g.placed.weak })) do g.places[#g.places + 1] = p end
+	end
+	-- its tiers still being made (in the page's slice): nothing to go to yet, never "all searched"
+	if g.placed and g.placed.moved and not g.tiersIn and #g.places == 0 then return end
+	if not g.unknownIn then g.unknownIn = GD.unknown(g) end
 	local pmap, px, py = player()
 	local here = pmap == g.map and px
 	-- each area the player stands in, apart (a thing's areas may overlap: standing in two at once,
@@ -4902,7 +5227,9 @@ function GD.step()
 	for i, p in ipairs(g.places) do
 		if not g.reached[i] then
 			if p.kind == "ground" then
-				if C.Whole(g.map)[p.cell] then g.reached[i] = true end
+				if p.unknown then
+					if here and (px - p.x) ^ 2 + (py - p.y) ^ 2 <= (G.REACH / 2) ^ 2 then g.reached[i] = true end
+				elseif C.Whole(g.map)[p.cell] then g.reached[i] = true end
 			elseif here then
 				local inside = within(p, px, py)
 				if p.kind == "spot" then
@@ -5003,8 +5330,10 @@ function GD.start(sub)
 	else
 		places = guidePlaces(sub.placed or placeOf(sub.e, sub.map))
 	end
-	if #places == 0 or not C.Map(sub.map) then return end
-	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {} }
+	local moving = not sub.cell and (sub.placed or placeOf(sub.e, sub.map) or {}).moved
+	if (#places == 0 and not moving) or not C.Map(sub.map) then return end
+	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, e = sub.e, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {},
+		placed = not sub.cell and (sub.placed or placeOf(sub.e, sub.map)) or nil }
 	-- held first, so the step that points the arrow finds the guide its own
 	WC.Aim.Hold("compendium", GD.cur.key)
 	GD.frame:SetScript("OnUpdate", tick)
@@ -5395,6 +5724,7 @@ function C.OpenFrom(from, key)
 end
 if WC.Companion.Opens then WC.Companion.Opens("thing", function(key, from) C.OpenFrom(from, key) end) end
 C.BookPlaces = P -- the window test pushes places (the Chart)
+C.BookPlaceOf = function(e, map) return placeOf(e, map) end -- the replay times a place's tiers
 C.BookFind = FX
 C.BookUI = UI
 C.BookM = M
@@ -5510,22 +5840,33 @@ WC.Companion.AddTab("Compendium", function(p)
 	-- on were found, or the page was sized; each frame a slice of solving
 	local since = 0
 	local solved = false
+	local tick
+	-- each frame the page's tick, then a slice of the heat map in hand (its tiers, occupancy, view,
+	-- open edge) in what is left of the frame's slice, which began with the frame: none after a draw
+	-- (a draw after a slice of it ran a frame of typing to 9 ms, book_replay, 2026-12-05); the
+	-- preview drawn once it is made
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		frameNo = frameNo + 1
+		sliceFrame, sliceStart = frameNo, debugprofilestop()
+		tick(elapsed)
+		if heatWork() then drawPreview() end
+	end))
+	function tick(elapsed)
 		setCircle()
 		E.follow()
 		drawArrow()
-		-- each reader's slice (L: the one owner of what is arriving); one that brought something the
-		-- page shows draws it: places found patch their rows (below), anything else the list anew
+		-- the shown thing's layers laid first (UI.layWork: what is shown), then each reader's slice
+		-- (L: the one owner of what is arriving); one that brought something the page shows draws
+		-- it: places found patch their rows (below), anything else the list anew; what the page
+		-- waited on having all arrived, drawn in this frame, never at the next tick
+		UI.layWork()
 		for _, r in ipairs(L.R) do
 			if r.work and r.work() then
 				if r.places then solved = true else listDirty = true end
 			end
 		end
-		if heatWork() then drawPreview() end
 		UI.fogMore()
 		since = since + elapsed
-		-- what the page waited on has all arrived: drawn in this frame, never at the next tick
 		if UI.arriving and not C.BookFinding() then since = 0.5 end
 		if since < 0.5 then return end
 		since = 0
@@ -5545,7 +5886,7 @@ WC.Companion.AddTab("Compendium", function(p)
 			wipe(touched)
 		end
 		if moved then UI.retext(map, x, y) end
-	end))
+	end
 	p:HookScript("OnHide", function()
 		L.W.reset()
 		FX.done(true)
