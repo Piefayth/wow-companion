@@ -1,0 +1,212 @@
+//! The command line: every command is one value (its name, its arguments, what it does, and
+//! the function that runs it), and both `main`'s dispatch and the usage text read this table.
+//! A command can have several forms, one entry each; the first whose `run` takes the
+//! arguments runs.
+
+use std::{io, path::{Path, PathBuf}};
+
+use wow_companion_settings::Settings;
+use wow_companion_voice as voice;
+
+use crate::{agent, backups, context, doctor, hook, install, lifecycle, requests, restart, strip, watcher};
+
+type Run = fn(&[String]) -> Option<io::Result<()>>;
+
+struct Command {
+    name: &'static str,
+    args: &'static str,
+    help: &'static str,
+    run: Run,
+}
+
+const fn command(name: &'static str, args: &'static str, help: &'static str, run: Run) -> Command {
+    Command { name, args, help, run }
+}
+
+/// The AddOns folder: the one given, else the settings' (the setup window writes it).
+fn addons(given: Option<&String>) -> io::Result<PathBuf> {
+    given.map(PathBuf::from).or_else(|| Settings::load().get("addons").map(PathBuf::from)).ok_or_else(|| {
+        io::Error::other("no AddOns folder set: run wow-companion-setup, or give it after the command")
+    })
+}
+
+/// The words after a conversation, joined: None when there are none.
+fn words(rest: &[String]) -> Option<String> {
+    (!rest.is_empty()).then(|| rest.join(" "))
+}
+
+const COMMANDS: &[Command] = &[
+    command("install", "<AddOns>", "lay down the companion's addons and its slots", |a| match a {
+        [addons] => Some(install::install(Path::new(addons))),
+        _ => None,
+    }),
+    command("loaded", "[AddOns]", "whether the running game has loaded the last install", |a| match a {
+        [] | [_] => Some(addons(a.first()).and_then(|addons| install::loaded(&addons))),
+        _ => None,
+    }),
+    command("run", "[AddOns] [options]", "the whole thing: options given win over the settings file's", |a| match a {
+        [] => {
+            let settings = Settings::load();
+            Some(addons(None).and_then(|addons| crate::run(&addons, &settings.options())))
+        }
+        [addons, options @ ..] => Some(crate::run(Path::new(addons), &crate::with_settings(options))),
+    }),
+    command("start", "", "the watcher: wake with WoW, hidden, with a tray icon", |a| a.is_empty().then(watcher::start)),
+    command("stop", "", "end the companion and the watcher cleanly", |a| a.is_empty().then(lifecycle::stop)),
+    command("restart", "", "ask the running companion to move onto the newest build once idle", |a| {
+        a.is_empty().then(restart::request_restart)
+    }),
+    command("doctor", "[AddOns]", "every link of the chain, checked", |a| match a {
+        [] | [_] => Some(addons(a.first()).and_then(|addons| doctor::run(&addons))),
+        _ => None,
+    }),
+    command("tell", "<conversation> <text>", "a typed request to the running companion, from Dev", |a| match a {
+        [slot, rest @ ..] => words(rest).map(|w| requests::tell(agent::Sender::Dev, slot, &w)),
+        _ => None,
+    }),
+    command("note", "<conversation> <text>", "the same, from the companion's own tools", |a| match a {
+        [slot, rest @ ..] => words(rest).map(|w| requests::tell(agent::Sender::Companion, slot, &w)),
+        _ => None,
+    }),
+    command("ponder", "<conversation> <text>", "the same, its run beginning with the conversation's thinking time", |a| match a {
+        [slot, rest @ ..] => words(rest).map(|w| requests::tell(agent::Sender::Think, slot, &w)),
+        _ => None,
+    }),
+    command("think", "<AddOns> <text> [keep]", "the agent's answer, sent nowhere (keep: a folder for its stream and answer.json)", |a| match a {
+        [addons, spoken] => Some(requests::think(Path::new(addons), spoken, None)),
+        [addons, spoken, keep] => Some(requests::think(Path::new(addons), spoken, Some(Path::new(keep)))),
+        _ => None,
+    }),
+    command("reflect", "<conversation> <said> [model] [think model]", "a scan's request (thinking time, then the turn) by hand: tools/replay.py", |a| match a {
+        [slot, said, models @ ..] if models.len() <= 2 => {
+            let addons = Settings::load().get("addons").map(PathBuf::from).unwrap_or_default();
+            let model = |n: usize| models.get(n).map(String::as_str).filter(|m| !m.is_empty());
+            Some(agent::reflect(slot, &agent::setup(&addons), said, model(0), model(1)))
+        }
+        _ => None,
+    }),
+    command("context", "<AddOns> <out>", "bars, bindings, macros, spellbook", |a| match a {
+        [addons, out] => Some(context::pull(Path::new(addons), "context", Path::new(out))),
+        _ => None,
+    }),
+    command("context", "<AddOns>", "what the agent and the speech engine are given", |a| match a {
+        [addons] => {
+            let addons = Path::new(addons);
+            println!("{}", context::agent_context(addons).unwrap_or_else(|| "no context yet".into()));
+            println!("\n-- vocabulary: {}", context::vocabulary(addons).join(", "));
+            Some(Ok(()))
+        }
+        _ => None,
+    }),
+    command("strip", "[--watch <s> <file> <id> | --chat | --send <lua>]", "the data strip: what it shows now, or an agent's reader", |a| {
+        Some(strip::command(a))
+    }),
+    command("restore-save", "[file]", "the newest good copy of the save file back, game closed", |a| match a {
+        [] | [_] => Some(addons(None).and_then(|addons| backups::restore(&addons, a.first().map(Path::new)))),
+        _ => None,
+    }),
+    command("hook", "<background|fetch|stop|precompact>", "the agents' Claude Code hooks", |a| match a {
+        [what] if what == "background" => Some(hook::background()),
+        [what] if what == "fetch" => Some(hook::fetch()),
+        [what] if what == "stop" => Some(hook::stop()),
+        [what] if what == "precompact" => Some(hook::precompact()),
+        _ => None,
+    }),
+    command("video", "<words>", "the video over the game", |a| (!a.is_empty()).then(|| video(a))),
+    command("video-window", "", "the video's own window (the video command starts it)", |a| a.is_empty().then(video_window)),
+    command("pads", "", "list HID devices", |a| a.is_empty().then(wow_companion_pad::list)),
+    command("pads", "<vid:pid>", "one pad's buttons going down and up", |a| match a {
+        [id] => Some(wow_companion_pad::watch(id)),
+        _ => None,
+    }),
+    command("buzz", "", "rumble the chosen pad", |a| {
+        a.is_empty().then(|| match Settings::load().get("pad") {
+            Some(id) => wow_companion_pad::buzz(id),
+            None => Err(io::Error::other("no controller chosen: pick it in the setup window")),
+        })
+    }),
+    command("mics", "", "list input devices", |a| a.is_empty().then(voice::microphones)),
+    command("speakers", "", "list output devices", |a| a.is_empty().then(voice::speakers)),
+    command("formats", "<mic>", "the formats a mic offers", |a| match a {
+        [fragment] => Some(voice::formats(fragment)),
+        _ => None,
+    }),
+    command("miccheck", "<mic> [wake]", "record from a mic and say what came", |a| match a {
+        [fragment] => Some(voice::miccheck(Some(fragment), None)),
+        [fragment, wake] => Some(voice::miccheck(Some(fragment), Some(wake))),
+        _ => None,
+    }),
+    command("reconnect", "[mic]", "reconnect a Bluetooth mic in place", |a| match a {
+        [] => Some(voice::reconnect(Settings::load().get("mic"))),
+        [mic] => Some(voice::reconnect(Some(mic.as_str()))),
+        _ => None,
+    }),
+    command("voice", "[options]", "hold the button and speak", |a| Some(voice::listen(&crate::with_settings(a), || {}, |_| Ok(())))),
+    command("transcribe", "<model> <clip.wav>", "Whisper alone on a recorded clip, timed", |a| match a {
+        [model, wav] => Some(voice::transcribe_file(Path::new(model), Path::new(wav))),
+        _ => None,
+    }),
+    command("transcribe-stream", "<model folder> <clip.wav>", "the streaming engine on a clip at the pace of speech", |a| match a {
+        [folder, wav] => {
+            let vocabulary = Settings::load().get("addons").map(|addons| context::vocabulary(Path::new(&addons))).unwrap_or_default();
+            Some(voice::transcribe_stream_file(Path::new(folder), Path::new(wav), &vocabulary))
+        }
+        _ => None,
+    }),
+];
+
+const OPTIONS: &str = "options: speech=<whisper|streaming|none> model=<file> stream_model=<folder> talk=<byte:mask|vk:0x.. NAME> mic=<name> cue=<name> volume=<0..1>";
+
+#[cfg(windows)]
+fn video(words: &[String]) -> io::Result<()> {
+    crate::video::command(words)
+}
+#[cfg(windows)]
+fn video_window() -> io::Result<()> {
+    crate::video::window()
+}
+#[cfg(not(windows))]
+fn video(_: &[String]) -> io::Result<()> {
+    Err(io::Error::other("the video runs on Windows only"))
+}
+#[cfg(not(windows))]
+fn video_window() -> io::Result<()> {
+    video(&[])
+}
+
+/// Runs the command `args` names; None when no form of it takes them.
+pub(crate) fn dispatch(args: &[String]) -> Option<io::Result<()>> {
+    let (name, rest) = args.split_first()?;
+    COMMANDS.iter().filter(|c| c.name == name).find_map(|c| (c.run)(rest))
+}
+
+/// The usage text, every form of every command.
+pub(crate) fn usage() -> String {
+    let forms: Vec<String> = COMMANDS.iter().map(|c| format!("{} {}", c.name, c.args).trim_end().to_string()).collect();
+    let width = forms.iter().map(String::len).max().unwrap_or(0);
+    let mut out = String::from("usage: wow-companion <command> [args]\n");
+    for (form, c) in forms.iter().zip(COMMANDS) {
+        out += &format!("  {form:width$}  {}\n", c.help);
+    }
+    out + "    " + OPTIONS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_form_is_in_the_usage() {
+        let usage = usage();
+        for c in COMMANDS {
+            assert!(usage.contains(&format!("  {} {}", c.name, c.args).trim_end().to_string()), "{} missing", c.name);
+        }
+    }
+
+    #[test]
+    fn a_form_that_does_not_fit_is_no_command() {
+        assert!(dispatch(&["nothing".into()]).is_none());
+        assert!(dispatch(&["install".into()]).is_none());
+        assert!(dispatch(&["tell".into(), "main".into()]).is_none());
+    }
+}

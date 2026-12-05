@@ -1,10 +1,10 @@
-//! The PC half of WoW Companion. `install` lays the addon and its slots into the
-//! game's AddOns folder, `send` delivers one message through a slot and its bell,
-//! `run` is the companion itself.
+//! The PC half of WoW Companion: its commands are src/commands.rs; `run`, here, is the
+//! companion itself.
 
-use crate::{channel::{game_running, post, send, send_out, tend_bells}, context::{agent_context, pull, vocabulary}, install::install, requests::{ask, follow, InFlight, leaving, look_after_reload, run_queued, stop_looking, tell, tell_failure, think, typed_dir, typed_request, Waiting, watch_commands, watch_for_looks}, restart::{request_restart, run_from_copy, SOURCE_EXE, watch_for_restart}};
+use crate::{channel::{game_running, post, send, send_out, tend_bells}, context::vocabulary, install::install, requests::{ask, follow, InFlight, leaving, look_after_reload, run_queued, stop_looking, tell_failure, typed_dir, typed_request, Waiting, watch_commands, watch_for_looks}, restart::{run_from_copy, SOURCE_EXE, watch_for_restart}};
 
 mod agent;
+mod commands;
 mod bells;
 mod doctor;
 mod heartbeat;
@@ -114,126 +114,9 @@ fn main() {
         }
     }
     let args: Vec<String> = env::args().skip(1).collect();
-    let result = match args.as_slice() {
-        [command, addons] if command == "install" => install(Path::new(addons)),
-        // ask the running companion to move onto the newest build once it is idle
-        [command] if command == "restart" => request_restart(),
-        // the watcher: the companion wakes with WoW and sleeps without it, with a
-        // tray icon (src/watcher.rs); `stop` ends companion and watcher cleanly
-        [command] if command == "start" => watcher::start(),
-        [command] if command == "stop" => lifecycle::stop(),
-        // a request typed into a conversation (main, l1, l2, r1, r2, quick), for
-        // the running companion to ask that conversation's agent: `tell` is Dev's
-        // (the developers' session), `note` the companion's own (its tools, such
-        // as the news digest), `ponder` a note whose run begins with the conversation's
-        // thinking time (agent/think.md): an agent's broad question, answered later
-        [command, slot, words @ ..] if command == "tell" && !words.is_empty() => tell(agent::Sender::Dev, slot, &words.join(" ")),
-        [command, slot, words @ ..] if command == "note" && !words.is_empty() => tell(agent::Sender::Companion, slot, &words.join(" ")),
-        [command, slot, words @ ..] if command == "ponder" && !words.is_empty() => tell(agent::Sender::Think, slot, &words.join(" ")),
-        // the agent's answer, printed and never delivered: for trying the agent
-        // without a game to send into
-        [command, addons, spoken] if command == "think" => think(Path::new(addons), spoken, None),
-        [command, addons, spoken, keep] if command == "think" => think(Path::new(addons), spoken, Some(Path::new(keep))),
-        // everything from this PC's settings file (the setup window writes it)
-        [command] if command == "run" => {
-            let settings = Settings::load();
-            match settings.get("addons") {
-                Some(addons) => run(Path::new(addons), &settings.options()),
-                None => Err(io::Error::other("no AddOns folder set: run wow-companion-setup, or give `run <AddOns>`")),
-            }
-        }
-        // options given here win over the settings file's (the first one found counts)
-        [command, addons, options @ ..] if command == "run" => run(Path::new(addons), &with_settings(options)),
-        [command, addons, out] if command == "context" => {
-            pull(Path::new(addons), "context", Path::new(out))
-        }
-        // what the agent and Whisper would be given, without sending anything
-        [command, addons] if command == "context" => {
-            let addons = Path::new(addons);
-            println!("{}", agent_context(addons).unwrap_or_else(|| "no context yet".into()));
-            println!("
--- vocabulary: {}", vocabulary(addons).join(", "));
-            Ok(())
-        }
-        // the data strip: what it shows now, or `--watch <s> <file> [--then <conv>]`,
-        // the agents' detached reader (src/strip.rs)
-        [command, rest @ ..] if command == "strip" => strip::command(rest),
-        // the video over the game (src/video.rs)
-        #[cfg(windows)]
-        [command] if command == "video-window" => video::window(),
-        #[cfg(windows)]
-        [command, words @ ..] if command == "video" && !words.is_empty() => video::command(words),
-        [command, what] if command == "hook" && what == "background" => hook::background(),
-        [command, what] if command == "hook" && what == "fetch" => hook::fetch(),
-        [command, what] if command == "hook" && what == "stop" => hook::stop(),
-        [command, what] if command == "hook" && what == "precompact" => hook::precompact(),
-        [command] if command == "pads" => pad::list(),
-        [command] if command == "buzz" => match Settings::load().get("pad") {
-            Some(id) => pad::buzz(id),
-            None => Err(io::Error::other("no controller chosen: pick it in the setup window")),
-        },
-        [command] if command == "reconnect" => voice::reconnect(Settings::load().get("mic")),
-        [command, mic] if command == "reconnect" => voice::reconnect(Some(mic.as_str())),
-        // every link of the chain, checked: is it broken, and where
-        [command, addons] if command == "doctor" => doctor::run(Path::new(addons)),
-        [command] if command == "doctor" => match Settings::load().get("addons") {
-            Some(addons) => doctor::run(Path::new(addons)),
-            None => Err(io::Error::other("no AddOns folder set: run wow-companion-setup, or give `doctor <AddOns>`")),
-        },
-        // whether the running game has loaded the last install's build (src/install.rs)
-        [command, addons] if command == "loaded" => install::loaded(Path::new(addons)),
-        [command] if command == "loaded" => match Settings::load().get("addons") {
-            Some(addons) => install::loaded(Path::new(addons)),
-            None => Err(io::Error::other("no AddOns folder set: run wow-companion-setup, or give `loaded <AddOns>`")),
-        },
-        // the newest good copy of the save file back, game closed (src/backups.rs)
-        [command, rest @ ..] if command == "restore-save" && rest.len() <= 1 => match Settings::load().get("addons") {
-            Some(addons) => backups::restore(Path::new(addons), rest.first().map(Path::new)),
-            None => Err(io::Error::other("no AddOns folder set: run wow-companion-setup first")),
-        },
-        [command, id] if command == "pads" => pad::watch(id),
-        [command] if command == "mics" => voice::microphones(),
-        // Whisper alone on a recorded clip, timed: checks a build on a new machine
-        [command, model, wav] if command == "transcribe" => voice::transcribe_file(Path::new(model), Path::new(wav)),
-        // the streaming engine on a clip at the pace of speech, with this
-        // character's vocabulary as its hotwords
-        [command, folder, wav] if command == "transcribe-stream" => {
-            let vocabulary = Settings::load().get("addons").map(|addons| context::vocabulary(Path::new(addons))).unwrap_or_default();
-            voice::transcribe_stream_file(Path::new(folder), Path::new(wav), &vocabulary)
-        }
-        // a scan's request (the thinking time, then the turn) run by hand: tools/replay.py
-        // runs it as of earlier moments
-        [command, slot, said, models @ ..] if command == "reflect" && models.len() <= 2 => {
-            let addons = Settings::load().get("addons").map(PathBuf::from).unwrap_or_default();
-            let model = |n: usize| models.get(n).map(String::as_str).filter(|m| !m.is_empty());
-            agent::reflect(slot, &agent::setup(&addons), said, model(0), model(1))
-        }
-        [command] if command == "speakers" => voice::speakers(),
-        [command, fragment] if command == "formats" => voice::formats(fragment),
-        [command, fragment] if command == "miccheck" => voice::miccheck(Some(fragment), None),
-        [command, fragment, wake] if command == "miccheck" => voice::miccheck(Some(fragment), Some(wake)),
-        [command, options @ ..] if command == "voice" => voice::listen(&with_settings(options), || {}, |_| Ok(())),
-        _ => {
-            eprintln!("usage: wow-companion <command> [args]");
-            eprintln!("  install <AddOns>                 lay down the addon and its slots");
-            eprintln!("  loaded [AddOns]                  whether the running game has loaded the last install");
-            eprintln!("  tell <conversation> <text>       a typed request to the running companion, from Dev");
-            eprintln!("  note <conversation> <text>       the same, from the companion's own tools");
-            eprintln!("  ponder <conversation> <text>     the same, its run beginning with the conversation's thinking time");
-            eprintln!("  pads                            list HID devices");
-            eprintln!("  pads <vid:pid>                   one pad's buttons going down and up");
-            eprintln!("  mics                             list input devices");
-            eprintln!("  speakers                         list output devices");
-            eprintln!("  voice [options]                  hold the button and speak");
-            eprintln!("  run <AddOns> [options]           the whole thing");
-            eprintln!("  start                            wake with WoW, hidden, with a tray icon");
-            eprintln!("  stop                             end the companion (and the watcher) cleanly");
-            eprintln!("  think <AddOns> <text> [keep]     the agent's answer, sent nowhere (keep: a folder for its stream and answer.json)");
-            eprintln!("  context <AddOns> <out>           bars, bindings, macros, spellbook");
-            eprintln!("  context <AddOns>                 what the agent and Whisper are given");
-            eprintln!("    options: speech=<whisper|streaming|none> model=<file> stream_model=<folder> talk=<byte:mask|vk:0x.. NAME> mic=<name> cue=<name> volume=<0..1>");
-            std::process::exit(2);
-        }
+    let Some(result) = commands::dispatch(&args) else {
+        eprintln!("{}", commands::usage());
+        std::process::exit(2);
     };
     if let Err(err) = result {
         eprintln!("error: {err}");

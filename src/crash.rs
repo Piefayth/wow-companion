@@ -13,7 +13,7 @@
 //! - At every start, a crash recorded since the last start is said once in the
 //!   window, so a companion that started again on its own is not a mystery.
 
-use std::{env, fs, io, path::{Path, PathBuf}, thread, time::Duration};
+use std::{fs, io, path::{Path, PathBuf}, thread, time::Duration};
 use crate::{channel::post, jobs, logfile, requests, restart::companion_dir};
 use std::{cell::Cell, sync::OnceLock};
 
@@ -103,6 +103,7 @@ pub(crate) fn after_start(addons: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     #[test]
     fn a_stamp_reads_as_a_date() {

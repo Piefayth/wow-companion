@@ -19,7 +19,7 @@
 //! The session's writes are kept in `inbox.json` in the companion's folder, so a
 //! companion that takes over goes on numbering where the last one stopped.
 
-use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::Ordering, Mutex}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, io, path::{Path, PathBuf}, sync::{atomic::Ordering, Mutex}, time::{SystemTime, UNIX_EPOCH}};
 use crate::{bells, channel::{self, SLOTS}, context::LINK, restart::companion_dir};
 use wow_companion_voice as voice;
 use crate::message::Msg;
@@ -223,6 +223,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     fn progress(job: u64, text: &str) -> Msg {
         Msg::new("progress").text("text", text).int("job", job)
