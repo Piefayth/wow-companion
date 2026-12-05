@@ -56,7 +56,9 @@ end
 -- words never touch it. The d-pad's axes are the set's own keys: "DIRPADVERTICAL" (up and down) and
 -- "DIRPADHORIZONTAL" (left and right).
 -- Style.Legend(foot, left, right) -> legend, its prompts from left in the band, right its room's
--- end; legend:Set({ { key, words }, ... }) -> how wide they are from left; legend.prompts what it shows.
+-- end; legend:Set({ { key, words }, ... }, room) -> how wide they are from left; legend.prompts what
+-- it shows. With a room, words too wide for it are cut: the longest first, down to one width that
+-- lets all fit (a row's long name gives way before "Map" does), each cut ending in the game's "...".
 local LEGEND_BOX, LEGEND_PAST = 24, 5
 local LEGEND = { box = LEGEND_BOX, past = LEGEND_PAST, glyph = LEGEND_BOX + 2 * LEGEND_PAST, gap = 4, between = 18 }
 Style.LEGEND = LEGEND
@@ -86,27 +88,51 @@ function Style.Legend(foot, left, right)
 		a.text:SetPoint("LEFT", foot, "LEFT", x, 0)
 		return math.max(LEGEND.box, a.text:GetStringWidth())
 	end
-	function legend:Set(prompts)
+	function legend:Set(prompts, room)
 		local parts = {}
 		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] end
-		local now = table.concat(parts, "|")
+		local now = table.concat(parts, "|") .. "|" .. tostring(room and math.floor(room))
 		self.prompts = prompts
 		if now == said then return self.width end
 		said = now
-		local x = left
+		-- the words' widths, and what the glyphs and gaps take
+		local widths, fixed = {}, 0
 		for i, pr in ipairs(prompts) do
 			local label = labels[i]
 			if not label then
 				label = foot:CreateFontString(nil, "OVERLAY", Style.FONT.row)
 				label:SetWordWrap(false)
+				label:SetJustifyH("LEFT")
 				labels[i] = label
 			end
-			x = x + glyph(i, pr[1], x) + LEGEND.gap
+			label:SetWidth(0)
 			label:SetText(pr[2])
+			widths[i] = label:GetStringWidth()
+			fixed = fixed + glyph(i, pr[1], 0) + LEGEND.gap + (i > 1 and LEGEND.between or 0)
+		end
+		-- the one width the longest words are cut to, so that all fit the room
+		local cap = math.huge
+		if room then
+			local sorted = {}
+			for i, w in ipairs(widths) do sorted[i] = w end
+			table.sort(sorted)
+			local left_over = room - fixed
+			for i, w in ipairs(sorted) do
+				local share = left_over / (#sorted - i + 1)
+				if w > share then cap = math.max(20, share) break end
+				left_over = left_over - w
+			end
+		end
+		local x = left
+		for i, pr in ipairs(prompts) do
+			local label = labels[i]
+			x = x + glyph(i, pr[1], x) + LEGEND.gap
+			local w = math.min(widths[i], cap)
+			if w < widths[i] then label:SetWidth(w) end
 			label:ClearAllPoints()
 			label:SetPoint("LEFT", foot, "LEFT", x, 0)
 			label:Show()
-			x = x + label:GetStringWidth() + LEGEND.between
+			x = x + w + LEGEND.between
 		end
 		for i = #prompts + 1, #labels do
 			labels[i]:Hide()

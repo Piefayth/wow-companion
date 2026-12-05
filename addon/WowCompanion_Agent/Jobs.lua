@@ -473,7 +473,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		local legend = frame and tab ~= 0 and frame.jobsLegend
 		if legend then
 			local parts = WC.Mouse() and {} or inOrder(WC.Window.KeyPrompts(frame))
-			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts)))
+			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, frame:GetWidth() - 26 - WC.Window.CHAT_LEFT)))
 			legend.foot:SetShown(#parts > 0)
 		end
 		return
@@ -543,7 +543,12 @@ keysUpdate = function()
 		end
 		WC.Window.PageButton(window)
 		local legend = window.jobsLegend
-		legend.foot:SetWidth(math.max(1, legend.legend:Set(inOrder(parts))))
+		-- its room: the foot strip from the context's words (the Chat tab's, at the left) to
+		-- the size grip
+		local context = window.contextText
+		local taken = context and context:IsShown() and (context:GetStringWidth() + 16) or 0
+		local room = window:GetWidth() - 26 - WC.Window.CHAT_LEFT - taken
+		legend.foot:SetWidth(math.max(1, legend.legend:Set(inOrder(parts), room)))
 		legend.foot:SetShown(#parts > 0)
 	end
 	-- what is bound follows what the legend shows; rebound only on a change
