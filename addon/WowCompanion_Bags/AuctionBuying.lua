@@ -25,7 +25,14 @@ end
 X.ago = ago
 local function house() return Mk().Open() or Mk().Home() end
 local function open() return Mk().Open() ~= nil end
-local function itemName(id) return (C_Item.GetItemInfo(id)) end
+-- an item's name, asked of the game when it has not sent it yet (the page draws again as it arrives)
+local function itemName(id)
+	local name = C_Item.GetItemInfo(id)
+	if not name and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+	return name
+end
+local WAIT = "..." -- a name the game has not sent yet
+X.itemName, X.WAIT = itemName, WAIT
 local function itemIcon(id) return C_Item.GetItemIconByID(id) end
 
 -- The catalogue of the house's newest read, built a slice a frame (thousands of items: one frame
@@ -145,17 +152,20 @@ end
 
 -- A list of items (Find, a shelf, under usual, most sold, all recent): its rows, each an item to buy
 local function itemRow(id, detail, right, place)
-	return { key = "item:" .. id, name = itemName(id) or "An item the game has not sent yet", detail = detail,
+	return { key = "item:" .. id, name = itemName(id) or WAIT, detail = detail,
 		right = right, icon = itemIcon(id), go = X.BuyPlace(id), from = place }
 end
 local MAX = 100 -- rows a list shows: the first hundred in its order
+-- the read being built, as a bar under the band
+local function progress()
+	local n, total = X.Reading()
+	if n then return n, total, ("Reading the house's scan: %s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
+end
+local function away() if not open() then return "Away from the house: read-only, every sum what it would be" end end
 local function listPlace(id, title, set)
-	return { id = id, title = title, head = function()
-		local n = X.Reading()
-		return n and ("Reading the house's scan  %d"):format(n) or ("Read %s"):format(ago(cat.at))
-	end, items = function()
-		local n, total = X.Reading()
-		if n then return { { key = "reading", name = ("Reading the scan: %d of %d"):format(n, total), dim = true } } end
+	return { id = id, title = title, head = function() return ("read %s"):format(ago(cat.at)) end, progress = progress,
+	items = function()
+		if X.Reading() then return {} end
 		local out = {}
 		for _, row in ipairs(set()) do
 			if #out >= MAX then break end
@@ -292,9 +302,9 @@ function X.Preview(tool, id)
 	end
 	local scan = Mk().Latest(h)
 	local rungs = B.FromScan(scan and scan.items[id])
-	local lines = { { text = itemName(id) or "An item the game has not sent yet", kind = "head" } }
+	local lines = { { text = itemName(id) or WAIT, kind = "title" } }
 	for i = 1, math.min(3, #rungs) do
-		lines[#lines + 1] = { text = ("x%s"):format(WC.Style.Count(rungs[i].count)), value = money(rungs[i].each) }
+		lines[#lines + 1] = { text = ("%s   x%s"):format(money(rungs[i].each), WC.Style.Count(rungs[i].count)) }
 	end
 	if #rungs > 3 then lines[#lines + 1] = { text = ("%d more prices"):format(#rungs - 3), kind = "dim" } end
 	local e = Mk().Evidence(h, id)
@@ -346,6 +356,7 @@ local function against(link)
 	return out, worn
 end
 
+local GREEN, BRONZE = { 0.45, 0.85, 0.4 }, WC.Style.BRONZE_LIT -- yours; a rung bought through
 local REFUSED_NAMES = {}
 for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
 
@@ -353,7 +364,8 @@ function X.BuyPlace(id, opts)
 	opts = opts or {}
 	local sel -- the commodity's choice { r, k }
 	local taken -- the item listing taken: { auctionID, each }
-	local place = { id = "buy:" .. id, title = itemName(id) or "An item", enter = function() remember(id) end }
+	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, enter = function() remember(id) end, note = away,
+		icon = function() return itemIcon(id) end }
 	local function leave()
 		local p = T().Pending()
 		if p and p.id == id and p.state ~= "sent" then T().CancelPurchase("left") end
@@ -368,8 +380,8 @@ function X.BuyPlace(id, opts)
 	place.head = function()
 		local l, scan = state()
 		local gold = money(GetMoney())
-		if l then return ("live   %s to spend"):format(gold) end
-		return ("read %s   %s to spend"):format(ago(scan and scan.taken), gold)
+		if l then return ("live   %s"):format(gold) end
+		return ("read %s   %s"):format(ago(scan and scan.taken), gold)
 	end
 	place.items = function(tool)
 		local l, scan = state()
@@ -416,12 +428,16 @@ function X.BuyPlace(id, opts)
 		local pend = T().Pending()
 		local quoted = pend and pend.id == id and pend.state == "priced" and pend.total
 		local n, total = B.Sum(rungs, sel)
+		local most = 1
+		for i = 1, last do most = math.max(most, rungs[i].count) end
 		for i = 1, (last > 0 and last or 0) do
 			local r = rungs[i]
-			local row = { key = "rung:" .. i, name = money(r.each), right = ("x%s"):format(WC.Style.Count(r.count)),
-				detail = r.mine and "yours" or (sel and i == sel.r and ("%d of %d"):format(sel.k, r.count)) or nil,
+			local through = sel and i <= sel.r
+			local row = { key = "rung:" .. i, name = ("%s   x%s"):format(money(r.each), WC.Style.Count(r.count)), inline = true,
+				right = (sel and i == sel.r) and ("<  %d of %d  >"):format(sel.k, r.count) or (r.mine and "yours" or nil),
+				bar = r.count / most, mark = r.mine and GREEN or through and BRONZE or nil,
 				label = i == 1 and (l and "ON THE HOUSE  live" or ("ON THE HOUSE  " .. ago(scan and scan.taken))) or nil,
-				dim = not l or (sel and i > sel.r) }
+				dim = sel and i > sel.r }
 			row.step = function(dir) sel = B.Trim(rungs, sel, dir, last) end
 			row.stepWords = "Fewer / more"
 			row.onChosen = function() sel = B.Through(rungs, i, last) end
@@ -454,10 +470,19 @@ function X.BuyPlace(id, opts)
 			return tool:Draw()
 		end
 		local lines = {}
+		-- the chart: the item's prices, the price bought through on it
+		local reads = {}
+		for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
+		tool:ShowChart(#reads > 0)
+		if #reads > 0 then
+			local at = place.sel and place.rungs and place.rungs[place.sel.r]
+			tool.chart:Plot(reads, item and item.listing and item.listing.each or at and at.each or nil)
+			tool.chart:Range(14 * 86400, time(), false)
+		end
 		if item and item.listing then
 			local r = item.listing
 			local diffs, worn = against(r.link)
-			lines[#lines + 1] = { text = r.link or itemName(id) or "", kind = "head" }
+			lines[#lines + 1] = { text = r.link or itemName(id) or WAIT, kind = "title" }
 			if isGear(id) then
 				lines[#lines + 1] = { text = worn and ("Against what you wear: " .. (#diffs > 0 and table.concat(diffs, ", ") or "the same"))
 					or "Nothing worn in its slot" }
@@ -469,7 +494,7 @@ function X.BuyPlace(id, opts)
 		elseif place.rungs then
 			local n, total = place.n or 0, place.total or 0
 			local verb = (open() and l) and "for" or "would be"
-			lines[#lines + 1] = { text = ("%d %s"):format(n, verb), value = money(place.quoted or total), kind = "head" }
+			lines[#lines + 1] = { text = ("%d %s"):format(n, verb), value = money(place.quoted or total), kind = "title" }
 			if n > 0 then lines[#lines + 1] = { text = "Each", value = money(math.floor((place.quoted or total) / n)) } end
 			if place.quoted and place.quoted > total then
 				lines[#lines + 1] = { text = ("%s more than shown"):format(money(place.quoted - total)), kind = "bad" }
@@ -484,36 +509,35 @@ function X.BuyPlace(id, opts)
 		if refused and refused.id == id and refused.at and time() - refused.at < 60 then
 			lines[#lines + 1] = { text = B.Refused(refused.err, REFUSED_NAMES), kind = "bad" }
 		end
-		if not open() then lines[#lines + 1] = { text = "Away from the house: read-only", kind = "dim" } end
 		tool:Lines(lines)
 	end
 	return place
 end
 
 -- The Buying front ----------------------------------------------------------------------------------
-X.front = { id = "buying", title = "Buying", empty = "Nothing to buy from yet: scan the house first.",
-	head = function() return ("%s to spend   read %s"):format(money(GetMoney()), ago(cat.at)) end }
+X.front = { id = "buying", title = "Buying", layout = "full", empty = "Nothing to buy from yet: scan the house first.",
+	head = function() return ("read %s   %s"):format(ago(cat.at), money(GetMoney())) end, progress = progress, note = away,
+	icon = function() return [[Interface\Icons\INV_Misc_Coin_02]] end }
 function X.front.items(tool)
 	X.tool = tool
 	startCatalogue()
 	local out = {}
-	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Find on the house", detail = "type a name",
-		atlas = "common-search-magnifyingglass", press = { words = "Find", fn = function()
+	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Find on the house", field = true, press = { words = "Find", fn = function()
 			type_()
 			tool:Push(findPlace)
 		end } }
 	for i, o in ipairs(offered()) do
-		out[#out + 1] = { key = "offer:" .. o.id, name = itemName(o.id) or "An item", detail = ("up to %d at %s"):format(o.units, money(o.limit)),
+		out[#out + 1] = { key = "offer:" .. o.id, name = itemName(o.id) or WAIT, detail = ("up to %d at %s"):format(o.units, money(o.limit)),
 			icon = itemIcon(o.id), go = X.BuyPlace(o.id, { units = o.units, limit = o.limit }),
 			label = i == 1 and "OFFERED BY THE FUND" or nil }
 	end
 	for i, w in ipairs(wanted()) do
-		out[#out + 1] = { key = "want:" .. w.id, name = itemName(w.id) or "An item", detail = ("%d still wanted, for %s"):format(w.units, w.text),
+		out[#out + 1] = { key = "want:" .. w.id, name = itemName(w.id) or WAIT, detail = ("%d still wanted, for %s"):format(w.units, w.text),
 			icon = itemIcon(w.id), go = X.BuyPlace(w.id, { units = w.units }), label = i == 1 and "WANTED" or nil }
 	end
 	local r = recent()
 	for i = 1, math.min(5, #r) do
-		out[#out + 1] = { key = "recent:" .. r[i], name = itemName(r[i]) or "An item", icon = itemIcon(r[i]),
+		out[#out + 1] = { key = "recent:" .. r[i], name = itemName(r[i]) or WAIT, icon = itemIcon(r[i]),
 			go = X.BuyPlace(r[i]), label = i == 1 and "RECENT" or nil }
 	end
 	if #r > 5 then out[#out + 1] = { key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
@@ -524,14 +548,12 @@ function X.front.items(tool)
 end
 function X.front.panel(tool, item)
 	local lines = {}
-	local n, total = X.Reading()
-	if n then lines[#lines + 1] = { text = ("Reading the house's scan: %d of %d"):format(n, total), kind = "dim" } end
 	local got = boughtThisVisit()
 	lines[#lines + 1] = { text = "BOUGHT THIS VISIT", kind = "head" }
 	if #got == 0 then lines[#lines + 1] = { text = "Nothing yet", kind = "dim" } end
 	for i = 1, math.min(8, #got) do
 		local t = got[i]
-		lines[#lines + 1] = { text = ("%s x%d"):format(itemName(t.id) or "an item", t.units or 1), value = money(t.total) }
+		lines[#lines + 1] = { text = ("%s x%d"):format(itemName(t.id) or WAIT, t.units or 1), value = money(t.total), icon = itemIcon(t.id) }
 	end
 	if item and item.key == "find" then
 		lines[#lines + 1] = { text = "Type a name: the list narrows at every letter, from the house's read.", kind = "dim" }

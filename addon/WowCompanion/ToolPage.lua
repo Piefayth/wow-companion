@@ -1,8 +1,14 @@
 -- A tool's page (Auction's, Errands'): the window's grammar the tools share with the Compendium
 -- (player/research/window-information-design-2026-12-04.md, section 1: the trail, the back prompt that
 -- names where circle goes, cross in and circle out, square as "Guide me there", headings as labels that
--- are never stops, nothing that opens or closes, a wait that says how far along it is), on the page's
--- parts (Style.ListPage: the rows down the left, the reason for them on the light stone beside).
+-- are never stops, nothing that opens or closes, a wait that says how far along it is), drawn as the
+-- visual critique of 2026-12-04 asked (player/research/visual-critique-auction-errands-r1.md): a
+-- header band across the page (inside: a back chevron, the earlier crumbs small, the place's title large
+-- in gold with its icon; the front page: its title alone, unbanded; at the band's right the place's
+-- state, its age then gold), the body as the place draws it ("full": rows across the whole page, what
+-- they say written under them; "split": the rows 55%, a thin vine, then the picture and the reason for
+-- them 45%), and a legend band at the foot (the game's pad glyphs, large, left-aligned, a prompt with
+-- no press here absent). The scroll bar shows only when the rows overflow.
 -- The page is one stop for Blizzard's cursor (held there, WC.HoldCursor, so it never wanders up onto
 -- the window's tabs) and walks its own: d-pad up and down along the rows, left and right the row's own
 -- sideways value (Selling's price), cross the row's one thing, circle out. One cursor: the chosen row is
@@ -12,75 +18,245 @@
 -- WC.ToolPage(p, home, name) -> tool. p: the tab's page; home: the bottom place; name: the tab's
 -- (its secure button, WCToolCross<name>, for presses the game takes only from a hardware press:
 -- posting, bidding, cancelling, buying; its macro is /run WCToolPress("<name>")).
--- A place: { id, title (its crumb), items = fn(tool) -> { item, ... }, panel = fn(tool, item)
--- (the right column, through tool:Lines and tool.chart), head = fn(tool) -> the trail's right words,
--- enter = fn(tool) (pushed), leave = fn(tool) (popped or left), empty = words when it has no rows }.
--- A place may also have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing
--- over the rows, after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another
--- place is shown).
+-- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
+-- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
+-- own above tool.linesTop), head = fn(tool) -> the band's right words, icon = fn(tool) -> icon, atlas
+-- (the title's), progress = fn(tool) -> done, total, words (a bar under the band while something is
+-- read), note = fn(tool) -> words (a line under the band: "away from the house"), enter = fn(tool)
+-- (pushed), leave = fn(tool) (popped or left), empty = words when it has no rows }. A place may also
+-- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
+-- after they are laid: list.tops, list.labelTops; undecorate = fn(tool) when another place is shown).
 -- An item: { key, name, detail, right, icon, atlas (icon is an atlas), label (a run's label over it),
--- dim, go = place (cross pushes it), press = { words, fn, secure, macro (the press is that macro's
--- text: an errand step's own button) }, square = { words, fn },
--- step = fn(dir) (left and right), menu = { { name, fn }, ... } (triangle) }.
+-- dim, inline (its detail on its name's line), bar (a share: a bar behind it), mark (a colour: a bar
+-- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
+-- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button) },
+-- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... } }.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
--- tool:Top() the place shown, tool:Lines(lines) the right column's lines: { { text, value, kind } }
--- (from tool.linesTop down when a panel set it: under a picture of its own, Errands' route)
--- (kind "head" a heading, "dim" greyed, "good"/"bad" coloured; value at the right), tool.chart
--- (WC.Chart in the right column, shown by tool:ShowChart(on)).
+-- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
+-- reason's lines: { { text, value, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" in
+-- the title face, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right), from
+-- tool.linesTop down in the picture column (under a picture of the panel's own, Errands' route), or
+-- under the rows on a full page; tool.chart (WC.Chart at the picture column's top, tool:ShowChart(on)).
 local S = WC.Style
-local LIST, HEAD = 230, 38
+local HEAD, LEGEND, NOTE, PROGRESS = 40, 36, 22, 18 -- the bands' heights; the note's and the bar's
+local SPLIT = 0.55 -- the rows' share of a split page
+local BLOCK = 340 -- a block of facts: its values' column at most this far in
+local GLYPH = 26 -- the legend's glyphs
 local tools = {}
+
+-- a line of the reason: its words at the left, its value in a column, a bar behind it, a lit wash
+local function lineParts(parent)
+	local f = { left = S.Font(parent, S.FONT.row), right = S.Font(parent, S.FONT.row) }
+	f.left:SetJustifyH("LEFT")
+	f.right:SetJustifyH("RIGHT")
+	f.bar = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
+	f.bar:SetColorTexture(1, 1, 1, 1)
+	f.wash = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
+	f.wash:SetColorTexture(1, 1, 1, 1)
+	f.mark = parent:CreateTexture(nil, "ARTWORK")
+	f.mark:SetColorTexture(1, 1, 1, 1)
+	f.mark:SetWidth(2)
+	f.icon = parent:CreateTexture(nil, "ARTWORK")
+	f.icon:SetSize(18, 18)
+	f.vine = CreateFrame("Frame", nil, parent)
+	f.vine:SetHeight(16)
+	S.VineLine(f.vine, "Thin", false, true, true)
+	return f
+end
+local function hideLine(f)
+	for _, k in ipairs({ "left", "right", "bar", "wash", "mark", "icon", "vine" }) do f[k]:Hide() end
+end
 
 function WC.ToolPage(p, home, name)
 	local tool = { nav = WC.Nav.New(home), name = name, items = {} }
 	tools[name] = tool
-	local page
-	local function onWidth() if tool.drawn then tool:Draw() end end
-	page = S.ListPage(p, LIST, HEAD, onWidth)
-	tool.page, tool.detail = page, page.detail
+	local BX, BY = S.BLEED_X, S.BLEED_Y
 
-	-- the right column: an optional chart on top, then lines
-	tool.chart = WC.Chart(page.detail)
-	tool.chart:SetPoint("TOPLEFT", 0, -34)
-	tool.chart:SetPoint("TOPRIGHT", -8, -34)
-	tool.chart:SetHeight(110)
+	-- the ground: one stone, the bands a shade darker over it
+	S.PageRock(p)
+	local stone = S.Well(p, "claude", nil, false, { "Top" })
+	stone:SetPoint("TOPLEFT", -BX, BY)
+	stone:SetPoint("BOTTOMRIGHT", BX, -BY)
+	local function band(top)
+		local b = CreateFrame("Frame", nil, p)
+		b:SetHeight(top and HEAD or LEGEND)
+		b:SetPoint(top and "TOPLEFT" or "BOTTOMLEFT", -BX, top and BY or -BY)
+		b:SetPoint(top and "TOPRIGHT" or "BOTTOMRIGHT", BX, top and BY or -BY)
+		b.shade = b:CreateTexture(nil, "BACKGROUND")
+		b.shade:SetAllPoints()
+		b.shade:SetColorTexture(0, 0, 0, 0.32)
+		b.rule = b:CreateTexture(nil, "BORDER")
+		b.rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.7)
+		b.rule:SetHeight(1)
+		b.rule:SetPoint(top and "BOTTOMLEFT" or "TOPLEFT")
+		b.rule:SetPoint(top and "BOTTOMRIGHT" or "TOPRIGHT")
+		return b
+	end
+	local head, foot = band(true), band(false)
+	tool.head, tool.foot = head, foot
+
+	-- the header: back chevron, crumbs, icon and title; the state at the right
+	local back = CreateFrame("Button", nil, head)
+	back:SetSize(24, 24)
+	back:SetPoint("LEFT", BX + 6, 0)
+	back.art = back:CreateTexture(nil, "ARTWORK")
+	back.art:SetAllPoints()
+	back.art:SetAtlas("common-icon-backarrow")
+	back.art:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
+	back:SetScript("OnClick", function() tool:Pop() end)
+	local crumbs = S.Font(head, S.FONT.caption)
+	crumbs:SetWordWrap(false)
+	local icon = head:CreateTexture(nil, "ARTWORK")
+	icon:SetSize(24, 24)
+	local title = S.Font(head, S.FONT.title)
+	title:SetWordWrap(false)
+	local state = S.Font(head, S.FONT.row)
+	state:SetJustifyH("RIGHT")
+	state:SetPoint("RIGHT", -BX - 12, 0)
+	state:SetWordWrap(false)
+	tool.crumbs, tool.title, tool.state, tool.back = crumbs, title, state, back
+
+	-- under the band: the note and the bar
+	local note = S.Font(p, S.FONT.caption)
+	note:SetPoint("TOPLEFT", 6, -(HEAD - BY) - 4)
+	note:SetPoint("RIGHT", -6, 0)
+	note:SetWordWrap(false)
+	local progress = S.Progress(p)
+	progress:SetHeight(PROGRESS)
+	progress:Hide()
+	tool.note, tool.progress = note, progress
+
+	-- the body: the rows' column, a thin vine, the picture column
+	local body = CreateFrame("Frame", nil, p)
+	body:SetPoint("BOTTOMRIGHT", 0, LEGEND - BY + 4)
+	local rows = CreateFrame("Frame", nil, body)
+	rows:SetPoint("TOPLEFT")
+	rows:SetPoint("BOTTOMLEFT")
+	local scroll = CreateFrame("ScrollFrame", nil, rows)
+	local barWell = CreateFrame("Frame", nil, rows)
+	barWell:SetPoint("TOPRIGHT", 0, 6)
+	barWell:SetPoint("BOTTOMRIGHT", 0, -8)
+	barWell:SetWidth(40)
+	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, rows:GetFrameLevel())))
+	scroll:SetPoint("TOPLEFT")
+	scroll:SetPoint("BOTTOMRIGHT")
+	local content = CreateFrame("Frame", nil, scroll)
+	content:SetSize(1, 1)
+	scroll:SetScrollChild(content)
+	scroll:EnableMouseWheel(true)
+	scroll:SetScript("OnMouseWheel", function(self, delta)
+		local most = math.max(0, content:GetHeight() - self:GetHeight())
+		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
+	end)
+	local divider = CreateFrame("Frame", nil, body)
+	divider:SetWidth(16)
+	S.VineLine(divider, "Thin", true, true, true)
+	local detail = CreateFrame("Frame", nil, body)
+	detail:SetPoint("TOPRIGHT")
+	detail:SetPoint("BOTTOMRIGHT")
+	tool.body, tool.detail, tool.divider = body, detail, divider
+	tool.page = { scroll = scroll, content = content, detail = detail, rows = rows }
+
+	-- the picture column: an optional chart on top, then lines
+	tool.chart = WC.Chart(detail)
+	tool.chart:SetPoint("TOPLEFT", 0, 0)
+	tool.chart:SetPoint("TOPRIGHT", -6, 0)
 	tool.chart:Hide()
-	local title = S.Font(page.detail, "GameFontNormalLarge")
-	title:SetPoint("TOPLEFT", 0, -6)
-	title:SetPoint("RIGHT", -8, 0)
-	title:SetJustifyH("LEFT")
-	title:SetMaxLines(1)
-	tool.title = title
-	local lines = {}
+	-- the lines by where they are drawn: the picture column's, the full page's
+	local pools = { [detail] = {}, [content] = {} }
 	function tool:ShowChart(on) self.chart:SetShown(on and true or false) end
-	function tool:Title(text) title:SetText(text or "") end
 	function tool:Lines(list)
-		local y = self.linesTop or (self.chart:IsShown() and -152 or -34)
+		local full = self.layout == "full"
+		local parent = full and content or detail
+		local pool = pools[parent]
+		local width = parent == detail and tool.detailWidth or (content:GetWidth() - 12)
+		local x0 = full and 12 or 0
+		local y = full and ((self.rowsBottom or 0) - 18)
+			or self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
+		local block = math.min(width - 8, BLOCK)
 		for i, l in ipairs(list) do
-			local f = lines[i]
+			local f = pool[i]
 			if not f then
-				f = { left = S.Font(page.detail, "GameFontHighlightSmall"), right = S.Font(page.detail, "GameFontHighlightSmall") }
-				f.left:SetJustifyH("LEFT")
-				f.right:SetJustifyH("RIGHT")
-				lines[i] = f
+				f = lineParts(parent)
+				pool[i] = f
 			end
-			local head = l.kind == "head"
-			f.left:SetFontObject(head and "GameFontNormal" or "GameFontHighlightSmall")
-			f.left:ClearAllPoints()
-			f.left:SetPoint("TOPLEFT", page.detail, "TOPLEFT", head and 0 or 6, y)
-			f.right:ClearAllPoints()
-			f.right:SetPoint("TOPRIGHT", page.detail, "TOPRIGHT", -8, y)
-			f.right:SetText(l.value or "")
-			local rw = (l.value and l.value ~= "") and (f.right:GetStringWidth() + 12) or 0
-			f.left:SetWidth(math.max(40, page.detail:GetWidth() - 14 - rw))
-			f.left:SetText(l.text or "")
-			local c = l.kind == "dim" and S.DIM or l.kind == "bad" and { 1, 0.45, 0.4 } or l.kind == "good" and { 0.5, 0.9, 0.5 } or nil
-			if c then f.left:SetTextColor(c[1], c[2], c[3]) elseif not head then f.left:SetTextColor(0.95, 0.95, 0.95) end
-			f.left:Show()
-			f.right:SetShown(rw > 0)
-			y = y - math.max(14, f.left:GetStringHeight()) - (head and 8 or 4)
+			hideLine(f)
+			local kind = l.kind
+			local h
+			if kind == "head" then
+				-- a run's label: small gold capitals on a thin vine
+				y = y - 8
+				f.left:SetFontObject(S.FONT.caps)
+				f.left:ClearAllPoints()
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
+				f.left:SetWidth(0)
+				f.left:SetText(l.text or "")
+				f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
+				f.left:Show()
+				f.vine:ClearAllPoints()
+				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
+				f.vine:SetPoint("RIGHT", parent, "LEFT", x0 + width - 6, 0)
+				f.vine:Show()
+				h = 16
+			else
+				local font = kind == "title" and S.FONT.title or kind == "dim" and S.FONT.caption or S.FONT.row
+				f.left:SetFontObject(font)
+				local lead = x0 + (l.mark and 10 or 0)
+				if l.icon then
+					f.icon:ClearAllPoints()
+					f.icon:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
+					f.icon:SetTexture(l.icon)
+					f.icon:Show()
+					lead = lead + 24
+				end
+				f.right:SetFontObject(kind == "title" and S.FONT.title or S.FONT.row)
+				f.right:ClearAllPoints()
+				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, y)
+				f.right:SetText(l.value or "")
+				local rw = (l.value and l.value ~= "") and (f.right:GetStringWidth() + 14) or 0
+				f.left:ClearAllPoints()
+				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
+				f.left:SetWidth(math.max(40, (rw > 0 and block or width) - (lead - x0) - rw))
+				f.left:SetText(l.text or "")
+				local c = kind == "bad" and { 1, 0.5, 0.42 } or kind == "good" and { 0.55, 0.92, 0.55 }
+					or kind == "title" and S.GOLD or nil
+				if c then f.left:SetTextColor(c[1], c[2], c[3])
+				elseif kind == "dim" then f.left:SetTextColor(S.CAPTION[1], S.CAPTION[2], S.CAPTION[3], S.CAPTION[4])
+				else f.left:SetTextColor(S.PARCHMENT[1], S.PARCHMENT[2], S.PARCHMENT[3]) end
+				f.left:Show()
+				f.right:SetShown(rw > 0)
+				h = math.max(l.icon and 20 or 16, f.left:GetStringHeight())
+				local top, bottom = y + 3, y - h - 3
+				if l.bar then
+					f.bar:ClearAllPoints()
+					f.bar:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
+					f.bar:SetSize(math.max(2, block * math.min(1, l.bar)), top - bottom)
+					f.bar:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.22)
+					f.bar:Show()
+				end
+				if l.lit then
+					f.wash:ClearAllPoints()
+					f.wash:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
+					f.wash:SetSize(block, top - bottom)
+					local lc = l.mark or S.BRONZE
+					f.wash:SetVertexColor(lc[1], lc[2], lc[3], 0.2)
+					f.wash:Show()
+				end
+				if l.mark then
+					f.mark:ClearAllPoints()
+					f.mark:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
+					f.mark:SetHeight(top - bottom)
+					f.mark:SetVertexColor(l.mark[1], l.mark[2], l.mark[3], 1)
+					f.mark:Show()
+				end
+			end
+			y = y - h - (kind == "head" and 6 or kind == "title" and 8 or 6)
 		end
-		for i = #list + 1, #lines do lines[i].left:Hide() lines[i].right:Hide() end
+		for i = #list + 1, #pool do hideLine(pool[i]) end
+		for other, op in pairs(pools) do
+			if other ~= parent then for _, f in ipairs(op) do hideLine(f) end end
+		end
+		if full then content:SetHeight(math.max(1, -y + 8)) end
 	end
 
 	-- the rows
@@ -90,13 +266,19 @@ function WC.ToolPage(p, home, name)
 		tool:Draw()
 	end
 	local function press(item) tool:Press(item) end
-	list = S.List(page.content, enter, press, function() end)
+	list = S.List(content, enter, press, function() end)
 	tool.list = list
-	page.list.header:SetText("")
-	local empty = S.Font(page.content, "GameFontHighlight")
-	empty:SetPoint("TOPLEFT", 14, -10)
+	local empty = S.Font(content, S.FONT.row)
+	empty:SetPoint("TOPLEFT", 14, -12)
 	empty:SetPoint("RIGHT", -10, 0)
 	empty:SetJustifyH("LEFT")
+
+	-- the legend: what each key does here, the game's glyphs, left to right in a fixed order
+	local legend = S.Font(foot, S.FONT.row)
+	legend:SetPoint("LEFT", BX + 12, 0)
+	legend:SetPoint("RIGHT", -BX - 30, 0)
+	legend:SetWordWrap(false)
+	tool.legend = legend
 
 	function tool:Top() return self.nav:Top().place end
 	function tool:Chosen()
@@ -104,12 +286,12 @@ function WC.ToolPage(p, home, name)
 			if it.key == self.chosen then return it end
 		end
 	end
-	-- the trail: the stack's titles, the parent and the current when it is deep
 	local function trail()
 		local names = {}
 		for i = 1, tool.nav:Depth() do names[i] = tool.nav:Entry(i).place.title end
 		return names
 	end
+	function tool:TrailWords() return table.concat(trail(), "  >  ") end
 	function tool:Push(place)
 		local top = self.nav:Top()
 		top.cursor = self.chosen
@@ -153,7 +335,7 @@ function WC.ToolPage(p, home, name)
 		if not item then return end
 		if item.press and item.press.fn then
 			item.press.fn(item)
-			C_Timer.After(0.2, function() if tool.page.list:IsVisible() then tool:Draw() end end)
+			C_Timer.After(0.2, function() if scroll:IsVisible() then tool:Draw() end end)
 		elseif item.go then
 			self:Push(item.go)
 		end
@@ -162,7 +344,6 @@ function WC.ToolPage(p, home, name)
 	local function inView(i)
 		local top = list.tops[i]
 		if not top then return end
-		local scroll = page.scroll
 		local h, at = scroll:GetHeight(), scroll:GetVerticalScroll()
 		local y0 = -top.y - (list.labelTops[i] and list.labelTops[i].h or 0)
 		local y1 = -top.y + top.h
@@ -178,10 +359,117 @@ function WC.ToolPage(p, home, name)
 		self.chosen = self.items[at].key
 		self:Draw()
 	end
+
+	-- the header band's words: inside, the chevron, the earlier crumbs folded from the front until they
+	-- fit, the icon and the title; the front, its title alone on the bare stone
+	local function header(place)
+		local names = trail()
+		local n = #names
+		local inside = n > 1
+		head.shade:SetShown(inside)
+		back:SetShown(inside)
+		state:SetText(place.head and place.head(tool) or "")
+		local x = inside and (BX + 36) or (BX + 12)
+		local room = p:GetWidth() + 2 * BX - x - (state:GetStringWidth() + BX + 30)
+		local earlier = {}
+		for i = 1, n - 1 do earlier[i] = names[i] end
+		local folded = 0
+		local function crumbText()
+			local parts = {}
+			if folded > 0 then parts[1] = ("%d more"):format(folded) end
+			for i = folded + 1, #earlier do parts[#parts + 1] = earlier[i] end
+			return #parts > 0 and (table.concat(parts, "  >  ") .. "  >  ") or ""
+		end
+		crumbs:SetText(crumbText())
+		local ic, atlas
+		if place.icon then ic, atlas = place.icon(tool) end
+		title:SetText(names[n] or "")
+		local iconRoom = ic and 30 or 0
+		while folded < #earlier and crumbs:GetStringWidth() + iconRoom + title:GetStringWidth() + 8 > room do
+			folded = folded + 1
+			crumbs:SetText(crumbText())
+		end
+		crumbs:ClearAllPoints()
+		crumbs:SetPoint("LEFT", head, "LEFT", x, -1)
+		local after = x + crumbs:GetStringWidth() + 4
+		icon:ClearAllPoints()
+		icon:SetPoint("LEFT", head, "LEFT", after, 0)
+		if ic and atlas then icon:SetAtlas(ic) elseif ic then icon:SetTexture(ic) end
+		icon:SetShown(ic ~= nil)
+		title:ClearAllPoints()
+		title:SetPoint("LEFT", head, "LEFT", after + iconRoom, 0)
+		title:SetWidth(math.max(20, room - (after - x) - iconRoom))
+	end
+
+	-- the legend's prompts: cross, circle, square, triangle, then the d-pad's sideways
+	local function prompts()
+		if WC.Mouse() then return {} end
+		local out, it = {}, tool:Chosen()
+		if it and it.press and it.press.words then out[#out + 1] = { "PAD1", it.press.words }
+		elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
+		local under = tool.nav:Under()
+		if under then out[#out + 1] = { "PAD2", under.place.title } end
+		if it and it.square then out[#out + 1] = { "PAD3", it.square.words } end
+		if it and it.menu and #it.menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
+		if it and it.step then out[#out + 1] = { "PADDLEFT", it.stepWords or "Change" } end
+		return out
+	end
+	tool.Prompts = prompts
+	local function drawLegend()
+		local parts = {}
+		for _, pr in ipairs(prompts()) do parts[#parts + 1] = WowCompanion_Glyph(pr[1], GLYPH) .. " " .. pr[2] end
+		legend:SetText(table.concat(parts, "      "))
+		foot:SetShown(not WC.Mouse() and #parts > 0)
+	end
+
+	-- the body's columns, by the place's layout
+	local function layoutBody(full, top)
+		body:ClearAllPoints()
+		body:SetPoint("TOPLEFT", 0, -top)
+		body:SetPoint("BOTTOMRIGHT", 0, (foot:IsShown() and (LEGEND - BY + 4) or 0))
+		-- widths from the page's own (the body spans it), never a frame's anchors resolved later
+		local w = p:GetWidth()
+		local split = full and w or math.floor(w * SPLIT)
+		tool.detailWidth = full and 0 or (w - split - 24)
+		rows:SetWidth(math.max(1, split))
+		divider:ClearAllPoints()
+		divider:SetPoint("TOP", body, "TOPLEFT", split + 8, 4)
+		divider:SetPoint("BOTTOM", body, "BOTTOMLEFT", split + 8, -4)
+		divider:SetShown(not full)
+		detail:ClearAllPoints()
+		detail:SetPoint("TOPLEFT", body, "TOPLEFT", split + 24, 0)
+		detail:SetPoint("BOTTOMRIGHT")
+		detail:SetShown(not full)
+		tool.chart:SetHeight(math.max(110, math.min(220, math.floor(body:GetHeight() * 0.38))))
+	end
+
 	function tool:Draw()
-		if not page.list:IsVisible() then return end
+		if not scroll:IsVisible() then return end
 		self.drawn = true
 		local place = self:Top()
+		self.layout = place.layout or "split"
+		local full = self.layout == "full"
+		-- the band, the note and the bar under it
+		header(place)
+		local top = HEAD - BY
+		local words = place.note and place.note(self) or nil
+		note:SetText(words or "")
+		note:SetShown(words ~= nil)
+		if words then top = top + NOTE end
+		local done, total, said
+		if place.progress then done, total, said = place.progress(self) end
+		progress:SetShown(done ~= nil)
+		if done then
+			progress:ClearAllPoints()
+			progress:SetPoint("TOPLEFT", 8, -top - 4)
+			progress:SetPoint("RIGHT", -8, 0)
+			progress:Set(done, total or 1, said)
+			top = top + PROGRESS + 8
+		end
+		drawLegend()
+		layoutBody(full, top + 6)
+		content:SetWidth(math.max(1, rows:GetWidth() - (barWell:IsShown() and WC.ScrollBar.ROOM or 0)))
+		-- the rows
 		local items = place.items(self) or {}
 		self.items = items
 		local keys = {}
@@ -193,28 +481,37 @@ function WC.ToolPage(p, home, name)
 			local row = list:Row(i)
 			row.entry = it
 			row:SetLines(it.name or "", it.detail)
-			row:SetIcon(it.icon, it.atlas and true or nil)
+			row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize)
 			row:SetRight(it.right)
+			row:SetChevron(it.go ~= nil and not it.press)
+			row:SetField(it.field)
+			row:SetBar(it.bar)
+			row:SetMark(it.mark)
+			row:SetDim(it.dim)
 			row:SetChosen(i == at)
-			row:SetAlpha(it.dim and 0.55 or 1)
+			row.inline = it.inline
 			if it.label then list:Label(i, it.label) end
 		end
-		local bottom = list:Lay(#items, 0, 4, place.indent)
-		page.content:SetHeight(math.max(1, -bottom + 8))
+		local bottom = list:Lay(#items, 0, 2, place.indent, full)
+		self.rowsBottom = bottom
+		content:SetHeight(math.max(1, -bottom + 8))
 		empty:SetShown(#items == 0)
 		empty:SetText(#items == 0 and (place.empty or "Nothing here.") or "")
-		if at then inView(at) end
-		-- the trail over the rows: where this is, parent > current
-		local names = trail()
-		local n = #names
-		page.list.header:SetText(n > 1 and (names[n - 1] .. "  >  " .. names[n]) or names[1])
 		if self.decorated and self.decorated ~= place and self.decorated.undecorate then self.decorated.undecorate(self) end
 		self.decorated = place.decorate and place or nil
 		if place.decorate then place.decorate(self) end
 		self:ShowChart(false)
 		self.linesTop = nil
-		self:Title(place.head and place.head(self) or "")
 		if place.panel then place.panel(self, at and items[at] or nil) else self:Lines({}) end
+		-- the bar beside the rows only when they overflow
+		local over = content:GetHeight() > scroll:GetHeight() + 1
+		if barWell:IsShown() ~= over then
+			barWell:SetShown(over)
+			content:SetWidth(math.max(1, rows:GetWidth() - (over and WC.ScrollBar.ROOM or 0)))
+			list:Lay(#items, 0, 2, place.indent, full)
+			if place.decorate then place.decorate(self) end
+		end
+		if at then inView(at) end
 	end
 
 	-- the secure button cross presses for what the game takes only from a hardware press
@@ -224,14 +521,17 @@ function WC.ToolPage(p, home, name)
 	b:SetAttribute("type", "macro")
 	b:SetAttribute("macrotext", ("/run WCToolPress(%q)"):format(name))
 
-	WC.MarkFocusable(page.scroll)
-	WC.HoldCursor(page.scroll)
+	WC.MarkFocusable(scroll)
+	WC.HoldCursor(scroll)
 	p:HookScript("OnShow", function() tool:Draw() end)
+	p:HookScript("OnSizeChanged", function() if tool.drawn then tool:Draw() end end)
 	p:HookScript("OnHide", function()
 		local place = tool:Top()
 		if place.hidden then place.hidden(tool) end
 	end)
 	p.pad = {
+		-- the page draws its own legend (its band): the window's legend leaves its keys to it
+		legend = true,
 		move = function(dx, dy)
 			-- up is -1, down 1 (WindowKeys' move keys)
 			if dy ~= 0 then return tool:Move(dy) end
@@ -241,7 +541,7 @@ function WC.ToolPage(p, home, name)
 				tool:Draw()
 			end
 		end,
-		first = function() return page.scroll end,
+		first = function() return scroll end,
 		crossButton = function()
 			local it = tool:Chosen()
 			if not (it and it.press and it.press.secure) then return nil end
@@ -272,16 +572,7 @@ function WC.ToolPage(p, home, name)
 			local it = tool:Chosen()
 			return it and it.menu or nil
 		end,
-		prompts = function()
-			if WC.Mouse() then return {} end
-			local out, it = {}, tool:Chosen()
-			if it and it.press and it.press.words then out[#out + 1] = { "PAD1", it.press.words }
-			elseif it and it.go then out[#out + 1] = { "PAD1", it.go.title } end
-			local under = tool.nav:Under()
-			if under then out[#out + 1] = { "PAD2", under.place.title } end
-			if it and it.step then out[#out + 1] = { "PADDLEFT", it.stepWords or "Change" } end
-			return out
-		end,
+		prompts = prompts,
 	}
 	-- circle: out, while there is a place under this one; at the bottom, Blizzard's close
 	local pad = p.pad
@@ -297,6 +588,6 @@ function WCToolPress(name)
 	local it = tool and tool:Chosen()
 	if it and it.press and it.press.secure and it.press.fn then
 		it.press.fn(it)
-		C_Timer.After(0.2, function() if tool.page.list:IsVisible() then tool:Draw() end end)
+		C_Timer.After(0.2, function() if tool.page.scroll:IsVisible() then tool:Draw() end end)
 	end
 end

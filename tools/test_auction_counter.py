@@ -94,6 +94,42 @@ BreakUpLargeNumbers = function(n)
 	return (out:gsub("^,", ""))
 end
 CreateColor = function() return {} end
+
+-- The fit check (both tool tests): the page drawn at a width, and every text of its bands and rows
+-- held to the room it is given. A glyph's markup counts as the legend's glyph, 26 wide.
+local function width(fs)
+	local t = (fs.text or ""):gsub("|[AT].-|[at]", ("x"):rep(5))
+	return #t * 6
+end
+local function offset(fs, point)
+	for _, pt in ipairs(fs.points) do if pt[1] == point then return pt[#pt - 1] end end
+end
+function FIT(tool, pageWidth)
+	local p = tool.head.parent
+	p.w = pageWidth
+	tool:Draw()
+	local bad = {}
+	local where = tool:TrailWords() .. " at " .. pageWidth
+	if width(tool.title) > tool.title.w then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, tool.title.text) end
+	-- the legend between its two anchors
+	local room = pageWidth + 2 * WC.Style.BLEED_X - offset(tool.legend, "LEFT") + offset(tool.legend, "RIGHT")
+	if tool.foot.shown and width(tool.legend) > room then
+		bad[#bad + 1] = ("%s: the legend %q is %d wide in %d"):format(where, tool.legend.text, width(tool.legend), room)
+	end
+	-- each row: its name in its room, its value beside it
+	for i, row in ipairs(tool.list.rows) do
+		if row.shown and i <= #tool.items then
+			local rw = row.right.shown and width(row.right) or 0
+			local lineRoom = tool.page.content.w - (tool:Top().indent or 0)
+			if rw + 40 > lineRoom then bad[#bad + 1] = ("%s: row %d's value %q has no room"):format(where, i, row.right.text) end
+			local lines = row.inline and 1 or 2
+			if width(row.text) > row.text.w * lines then
+				bad[#bad + 1] = ("%s: row %d's name %q is %d wide in %d x %d lines"):format(where, i, row.text.text, width(row.text), row.text.w, lines)
+			end
+		end
+	end
+	return bad
+end
 hooksecurefunc = function() end
 date, time = os.date, function() return NOW end
 NOW = 1800000000
@@ -199,7 +235,7 @@ end
 local function prompt(key)
 	for _, p in ipairs(pad.prompts()) do if p[1] == key then return p[2] end end
 end
-local function header() return tool.page.list.header:GetText() end
+local function header() return tool:TrailWords() end
 -- the Counter
 out.counter = rows()
 local labels = {}
@@ -313,6 +349,20 @@ out.away_words = prompt("PAD1")
 tool:Home()
 tool:Push(WC.AuctionBuying.BuyPlace(4234))
 out.away_buy = prompt("PAD1")
+OPEN = "Horde"
+local misfits = {}
+local function fits(push)
+	for _, w in ipairs(PAGE_WIDTHS) do
+		tool:Home()
+		if push then push() end
+		for _, b in ipairs(FIT(tool, w)) do misfits[#misfits + 1] = b end
+	end
+end
+fits(nil)
+fits(function() tool:Push(tool.items[2].go) end)
+fits(function() tool:Push(WC.AuctionBuying.front) end)
+fits(function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
+out.misfits = table.concat(misfits, "\n")
 local texts = {}
 for _, r in ipairs(REGIONS) do
 	if r.kind == "FontString" and r.shown and r.text and r.text ~= "" then texts[#texts + 1] = r.text end
@@ -320,6 +370,18 @@ end
 out.texts = table.concat(texts, "\n")
 return out
 """
+
+
+def page_widths():
+    """The tab page's width at each of the window's sizes (Window.lua's SIZES): the window less its rim
+    and gap each side, less the page's own inset (Style.PAGE_X)."""
+    window = open(os.path.join(ROOT, "addon", "WowCompanion_Agent", "Window.lua"), encoding="utf-8").read()
+    style = open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read()
+    sizes = [int(w) for w, _ in re.findall(r"\{ (\d+), (\d+) \}", re.search(r"local SIZES = \{(.*?)\n", window).group(1))]
+    rim = int(re.search(r"local RIM, TOP = (\d+)", window).group(1))
+    gap = int(re.search(r"local GAP = (\d+)", window).group(1))
+    page_x = int(re.search(r"Style\.PAGE_X, Style\.PAGE_Y = (\d+)", style).group(1))
+    return [w - 2 * (rim + gap) - 2 * page_x for w in sizes]
 
 
 def main():
@@ -337,6 +399,7 @@ def main():
                  os.path.join(BAGS, "AuctionCounter.lua")):
         lua.execute(open(path, encoding="utf-8").read())
     lua.execute("PAGE = CreateFrame('Frame')")
+    lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     o = lua.execute(WALK)
     problems = []
 
@@ -344,6 +407,8 @@ def main():
         if got != expect:
             problems.append("%s: %r, wanted %r" % (name, got, expect))
 
+    for m in str(o["misfits"] or "").splitlines():
+        problems.append("fit: " + m)
     want("the Counter's doors, in a visit's order", o["counter"], "scan,selling,yours,buying,collect")
     want("the Counter's labels", o["labels"], "AT THE HOUSE,AT THE MAILBOX")
     want("the cursor held on the page's one stop", o["held"], True)

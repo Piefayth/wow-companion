@@ -22,19 +22,21 @@ local PADDED = { width = 76, height = 75, scale = 76 / 66 }
 -- third of the canvas: inline they are cut to the stick and its label (pixels
 -- of the 76 x 75 canvas, measured from a screenshot), so the label can be read
 local PRESS_CROP = { x0 = 10, x1 = 66, y0 = 27, y1 = 64 }
-local function pressIcon(info)
+local function pressIcon(info, size)
 	local w = info.width / (info.rightTexCoord - info.leftTexCoord)
 	local h = info.height / (info.bottomTexCoord - info.topTexCoord)
 	local left, top = info.leftTexCoord * w, info.topTexCoord * h
 	local c = PRESS_CROP
-	local width = math.floor(GLYPH_SIZE * (c.x1 - c.x0) / (c.y1 - c.y0) + 0.5)
-	return ("|T%d:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t"):format(info.file, GLYPH_SIZE, width, w, h,
+	local width = math.floor(size * (c.x1 - c.x0) / (c.y1 - c.y0) + 0.5)
+	return ("|T%d:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t"):format(info.file, size, width, w, h,
 		left + c.x0, left + c.x1, top + c.y0, top + c.y1)
 end
 -- the face buttons keep the flat glyphs: theirs are in the controller's own
 -- colours, which the textured set draws in bronze
 local FLAT = { PAD1 = true, PAD2 = true, PAD3 = true, PAD4 = true }
-function WowCompanion_Glyph(key)
+-- size: the glyph's side in the text (default GLYPH_SIZE; a tool page's legend band draws them larger)
+function WowCompanion_Glyph(key, size)
+	size = size or GLYPH_SIZE
 	-- a key or mouse button: its name as Key Bindings shows it ("Mouse Button 4")
 	if not key:find("^PAD") then return GetBindingText(key) end
 	local icons = not FLAT[key] and InputIconTextureSetUtility or nil
@@ -43,12 +45,11 @@ function WowCompanion_Glyph(key)
 	local info = ok and type(atlas) == "string" and WC.HasAtlas(atlas)
 	if info and info.width == PADDED.width and info.height == PADDED.height
 		and (key == "PADLSTICK" or key == "PADRSTICK") and type(info.file) == "number" then
-		return pressIcon(info)
+		return pressIcon(info, size)
 	end
 	if info then
-		local size = GLYPH_SIZE
 		if info.width == PADDED.width and info.height == PADDED.height then
-			size = math.floor(GLYPH_SIZE * PADDED.scale + 0.5)
+			size = math.floor(size * PADDED.scale + 0.5)
 		end
 		return ("|A:%s:%d:%d|a"):format(atlas, size, size)
 	end
@@ -443,35 +444,9 @@ function Style.ChoiceRow(parent)
 	return b
 end
 
--- A scrolling list's items, each its name (row.text, up to two lines) over a
--- line of detail (row.detail), each the dark stone raised as a raised well is
--- (RAISED): a faint lit line along its top and left, a dark one along its
--- right and bottom closing it there, and a
--- shadow cast down onto what it lies on; chosen, the light stone, the same.
--- WC.Style.List(content, onEnter, onPress, onMenu): list:Row(i) the i-th row, made once
--- (row:SetLines(name, detail), row:SetChosen(on), row.face for the caller's own
--- marks, row.entry what onEnter and onPress are given, onEnter again on a press
--- without onPress). onEnter is the row being chosen: as the cursor arrives, or
--- with the mouse at a click (its hover only lights the row). onMenu: a right click's, after
--- choosing the row (the page's menu; Core reads no window of the Agent's).
--- list:Label(i, text) puts a label over row i at the next Lay: where a run of rows changes (a
--- plan's steps, "Price too low"), never a stop and never opened or closed (the player,
--- 2026-12-04: a group is never a row; CLAUDE.md). list:Lay(n, y, gap, indent) stacks rows 1..n
--- across content from y down (indent in from its left: room for a spine beside them), gap apart,
--- each label's room above its row, hides the rest and the labels not given since the last Lay, and
--- returns the y under them; list.tops[i] and list.labelTops[i] are then each laid row's and label's
--- { y (its top), h }. row:SetIcon(icon, atlas) an icon left of the words, row:SetRight(text) a
--- value at the row's right (a door's count).
+-- The bark rim's art (tools/make_listitem_art.py): a nine-slice, corners 8
 local LIST_ITEM_VERSION = 1 -- make_listitem_art.py's VERSION
 local function listArt(piece) return ART .. "ListItem-" .. piece .. "-" .. LIST_ITEM_VERSION end
-local PAD, GAP, INSET = 8, 2, 14 -- the words' inset top and bottom, between the lines, from the left
-local ICON = 24 -- a row's icon (row:SetIcon)
-local function listStone(row, which)
-	local tex = row:CreateTexture(nil, "BACKGROUND")
-	Style.Stone(tex, which)
-	tex:SetAllPoints()
-	return tex
-end
 -- a nine-slice of make_listitem_art's (corners 8), set out 4 round the box l, t, r, b in from frame
 local function nine(frame, piece, l, t, r, b)
 	local made = {}
@@ -493,7 +468,7 @@ end
 -- the bark rim round the box l, t, r, b in from frame's sides
 function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
 -- A progress bar: a bronze fill in the bark rim over a dark ground, its words centred over it (the
--- Prices tab's scan, the Compendium's wait for the journal). Style.Progress(parent)
+-- Compendium's wait for the journal, a tool page's scan). Style.Progress(parent)
 -- -> bar (a frame 20 high, placed by its maker); bar:Set(done, total, words).
 function Style.Progress(parent)
 	local bar = CreateFrame("Frame", nil, parent)
@@ -509,7 +484,7 @@ function Style.Progress(parent)
 	rim:SetAllPoints()
 	rim:SetFrameLevel(fill:GetFrameLevel() + 2)
 	Style.BarkRim(rim, -1, -1, -1, -1)
-	local text = Style.Font(rim, "GameFontHighlightSmall")
+	local text = Style.Font(rim, Style.FONT.caption)
 	text:SetPoint("CENTER")
 	text:SetJustifyH("CENTER")
 	function bar:Set(done, total, words)
@@ -519,34 +494,7 @@ function Style.Progress(parent)
 	end
 	return bar
 end
-local function shown(parts, on) for _, p in ipairs(parts) do p:SetShown(on) end end
-local ROW_CAST = 6
-local function makeRow(row)
-	local p = { idle = { listStone(row, "you") }, chosen = { listStone(row, "claude") } }
-	-- lit along the top and left, dark along the right and bottom
-	for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" } }) do
-		local line = row:CreateTexture(nil, "BORDER")
-		line:SetPoint(edge[1])
-		line:SetPoint(edge[2])
-		if i % 2 == 1 then line:SetHeight(1) else line:SetWidth(1) end
-		if i <= 2 then
-			line:SetBlendMode("ADD")
-			line:SetColorTexture(1, 1, 1, RAISED.rim)
-		else
-			line:SetColorTexture(0, 0, 0, 0.6)
-		end
-	end
-	-- the shadow on the content under every row, so the row below lies over it
-	local dark, clear = CreateColor(0, 0, 0, RAISED.alpha), CreateColor(0, 0, 0, 0)
-	local down = row:GetParent():CreateTexture(nil, "BACKGROUND")
-	down:SetColorTexture(1, 1, 1, 1)
-	down:SetPoint("TOPLEFT", row, "BOTTOMLEFT")
-	down:SetPoint("TOPRIGHT", row, "BOTTOMRIGHT")
-	down:SetHeight(ROW_CAST)
-	down:SetGradient("VERTICAL", clear, dark)
-	p.cast = { down }
-	return p
-end
+
 -- A distance in yards and a count, as every page of ours says them: whole yards, thousands
 -- grouped as the game groups them (BreakUpLargeNumbers), never another unit
 function Style.Count(n)
@@ -555,7 +503,77 @@ function Style.Count(n)
 end
 function Style.Yards(d) return Style.Count(d) .. " yd" end
 
-local LABEL_PAD = 16 -- a label's room above its row beyond its words' height
+-- The tool pages' three sizes of words, and no more (the visual critique, round 1, 2026-12-04:
+-- "five sizes, three of them too small"): TITLE a page's title and its one number, in gold; ROW every
+-- name, every number in a row, every fact beside the rows, in parchment; CAPTION a row's second line,
+-- hints and ages, parchment at 70%, never a mid-grey. Fonts of ours on the game's face.
+Style.PARCHMENT = { 0.96, 0.92, 0.82 }
+Style.CAPTION = { 0.96, 0.92, 0.82, 0.72 }
+Style.GOLD = { 1, 0.82, 0 }
+Style.FONT = { title = "WowCompanionFontTitle", row = "WowCompanionFontRow", caption = "WowCompanionFontCaption",
+	caps = "WowCompanionFontCaps" }
+do
+	local face = GameFontNormal and GameFontNormal.GetFont and GameFontNormal:GetFont() or [[Fonts\FRIZQT__.TTF]]
+	local function font(name, size, colour, flags)
+		local f = CreateFont(name)
+		if f.SetFont then f:SetFont(face, size, flags or "") end
+		if f.SetTextColor then f:SetTextColor(colour[1], colour[2], colour[3], colour[4] or 1) end
+		if f.SetShadowOffset then f:SetShadowOffset(1, -1) end
+		if f.SetShadowColor then f:SetShadowColor(0, 0, 0, 0.9) end
+	end
+	font(Style.FONT.title, 18, Style.GOLD)
+	font(Style.FONT.row, 14, Style.PARCHMENT)
+	font(Style.FONT.caption, 12, Style.CAPTION)
+	font(Style.FONT.caps, 12, Style.GOLD)
+end
+
+-- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)
+-- or, inline (a page's full-width rows), the detail in a column of its own on the name's line; an icon
+-- at the left, a value at the right, a chevron when it opens a place. Rows lie on the page's own stone:
+-- a hairline under each; the chosen one lit as the profile asks, "the same structure, only lit": a
+-- bronze wash across it, a bronze line at its top and foot, its name in gold, findable at a glance
+-- (the visual critique, round 1). A dim row is quieter, never unreadable: its name in a darker
+-- parchment, its icon at 70%. A run's label is no band and no stop: its words in small gold capitals
+-- on a thin vine across the list, room above it, the rows under it set in.
+-- WC.Style.List(content, onEnter, onPress, onMenu): list:Row(i) the i-th row, made once
+-- (row:SetLines(name, detail), row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size),
+-- row:SetRight(text), row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as
+-- its share of the run (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left
+-- (bought through, yours), row:SetField(on) a sunk field with the magnifier (a box to type in);
+-- row.face for the caller's own marks; row.entry what onEnter and onPress are given). onEnter is the
+-- row being chosen: as the cursor arrives, or with the mouse at a click (its hover only lights the
+-- row). onMenu: a right click's, after choosing the row (the page's menu; Core reads no window of the
+-- Agent's).
+-- list:Label(i, text) puts a label over row i at the next Lay (never a stop, never opened or closed:
+-- the player, 2026-12-04, a group is never a row). list:Lay(n, y, gap, indent, inline) stacks rows
+-- 1..n across content from y down (indent in from its left: room for a spine beside them; inline: the
+-- detail on the name's line; a row whose row.inline is set has its own so), gap apart, each label's room above its row, hides the rest, and returns
+-- the y under them; list.tops[i] and list.labelTops[i] are then each laid row's and label's { y, h }.
+local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
+local ICON = 22 -- a row's icon
+local CHEVRON = 16
+local LABEL_ROOM, UNDER = 14, 10 -- a label's room above its words; the rows' set-in under a label
+local INLINE_AT = 0.46 -- an inline detail's column, the share of the row's width
+local LIT = { wash = 0.24, line = 0.85 }
+local function fill(owner, layer, sub)
+	local t = owner:CreateTexture(nil, layer, nil, sub)
+	t:SetColorTexture(1, 1, 1, 1)
+	return t
+end
+local function makeLabel(content)
+	local l = WC.ChildFrame("Frame", content, true)
+	l:SetHeight(16)
+	l.text = l:CreateFontString(nil, "OVERLAY", Style.FONT.caps)
+	l.text:SetPoint("LEFT", 0, 0)
+	l.text:SetJustifyH("LEFT")
+	l.vine = CreateFrame("Frame", nil, l)
+	l.vine:SetHeight(16)
+	l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
+	l.vine:SetPoint("RIGHT", l, "RIGHT", 0, 0)
+	Style.VineLine(l.vine, "Thin", false, true, true)
+	return l
+end
+
 function Style.List(content, onEnter, onPress, onMenu)
 	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
 	function list:Label(i, text) self.labels[i] = text end
@@ -588,58 +606,128 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row = WC.ChildFrame("Button", content, true)
 		row.face = WC.ChildFrame("Frame", row, true)
 		self.added = true
-		row.parts = makeRow(row)
+		-- the hairline under it; lit: the wash and its two lines
+		row.rule = fill(row, "BACKGROUND", 1)
+		row.rule:SetPoint("BOTTOMLEFT")
+		row.rule:SetPoint("BOTTOMRIGHT")
+		row.rule:SetHeight(1)
+		row.rule:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.16)
+		row.wash = fill(row, "BACKGROUND", 2)
+		row.wash:SetAllPoints()
+		row.wash:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], LIT.wash)
+		row.top = fill(row, "BORDER")
+		row.top:SetPoint("TOPLEFT")
+		row.top:SetPoint("TOPRIGHT")
+		row.top:SetHeight(1)
+		row.foot = fill(row, "BORDER")
+		row.foot:SetPoint("BOTTOMLEFT")
+		row.foot:SetPoint("BOTTOMRIGHT")
+		row.foot:SetHeight(1)
+		for _, t in ipairs({ row.top, row.foot }) do t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], LIT.line) end
+		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
+		row.bar = fill(row, "BACKGROUND", 3)
+		row.bar:SetPoint("TOPLEFT", 0, -3)
+		row.bar:SetPoint("BOTTOMLEFT", 0, 3)
+		row.bar:Hide()
+		row.mark = fill(row, "ARTWORK")
+		row.mark:SetPoint("TOPLEFT")
+		row.mark:SetPoint("BOTTOMLEFT")
+		row.mark:SetWidth(2)
+		row.mark:Hide()
 		-- the words over the row's art
 		row.face:SetAllPoints()
 		row.face:SetFrameLevel(row:GetFrameLevel() + 3)
-		row.text = row.face:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		row.text = row.face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
 		row.text:SetJustifyH("LEFT")
 		row.text:SetMaxLines(2)
 		-- its width set by Lay: a width from two anchors is resolved only at
 		-- the next layout, so a height measured at once wrapped at the old one
 		row.text:SetPoint("TOPLEFT", INSET, -PAD)
-		row.detail = row.face:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		row.detail = row.face:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
 		row.detail:SetJustifyH("LEFT")
 		row.detail:SetMaxLines(2)
-		-- its width set by Lay with the words': both stop short of the value at the right
-		row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
+		row.right = row.face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+		row.right:SetJustifyH("RIGHT")
+		row.chevron = row.face:CreateTexture(nil, "OVERLAY")
+		row.chevron:SetSize(CHEVRON, CHEVRON)
+		row.chevron:SetPoint("RIGHT", -6, 0)
+		row.chevron:SetAtlas("uitools-icon-chevron-right")
+		row.chevron:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3])
+		row.chevron:Hide()
 		function row:SetLines(name, detail)
 			self.text:SetText(name)
 			self.detail:SetText(detail or "")
 		end
 		-- an icon at the row's left (a texture path or file ID; an atlas name when atlas), the
 		-- words moved right of it; nil takes it away
-		function row:SetIcon(icon, atlas)
+		function row:SetIcon(icon, atlas, size)
 			if icon and not self.icon then
 				self.icon = self.face:CreateTexture(nil, "ARTWORK")
-				self.icon:SetSize(ICON, ICON)
 				self.icon:SetPoint("LEFT", INSET - 4, 0)
 			end
+			self.iconSize = size or ICON
 			if self.icon then
+				self.icon:SetSize(self.iconSize, self.iconSize)
 				if icon and atlas then self.icon:SetAtlas(icon) elseif icon then self.icon:SetTexture(icon) end
 				self.icon:SetShown(icon ~= nil)
 			end
-			self.text:SetPoint("TOPLEFT", icon and INSET + ICON + 6 or INSET, -PAD)
 			self.iconed = icon ~= nil
 		end
-		-- a value at the row's right, larger than its words (a count, a sum); nil or "" none
+		-- a value at the row's right (a count, a sum); nil or "" none
 		function row:SetRight(text)
-			if text and text ~= "" and not self.right then
-				self.right = self.face:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-				self.right:SetJustifyH("RIGHT")
-				self.right:SetPoint("RIGHT", -10, 0)
+			self.right:SetText(text or "")
+			self.right:SetShown(text ~= nil and text ~= "")
+		end
+		function row:SetChevron(on) self.chevron:SetShown(on and true or false) end
+		function row:SetBar(share, colour)
+			self.barShare = share
+			if share then
+				local c = colour or Style.BRONZE
+				self.bar:SetVertexColor(c[1], c[2], c[3], 0.22)
 			end
-			if self.right then
-				self.right:SetText(text or "")
-				self.right:SetShown(text ~= nil and text ~= "")
+			self.bar:SetShown(share ~= nil)
+		end
+		function row:SetMark(colour)
+			if colour then self.mark:SetVertexColor(colour[1], colour[2], colour[3], 1) end
+			self.mark:SetShown(colour ~= nil)
+		end
+		function row:SetField(on)
+			if on and not self.field then
+				self.field = fill(self, "BACKGROUND", 4)
+				self.field:SetPoint("TOPLEFT", 2, -3)
+				self.field:SetPoint("BOTTOMRIGHT", -2, 3)
+				self.field:SetVertexColor(0, 0, 0, 0.45)
+				self.fieldRim = CreateFrame("Frame", nil, self)
+				self.fieldRim:SetAllPoints(self.field)
+				Style.BarkRim(self.fieldRim, -1, -1, -1, -1)
+				self.lens = self.face:CreateTexture(nil, "OVERLAY")
+				self.lens:SetSize(20, 20)
+				self.lens:SetPoint("RIGHT", -12, 0)
+				self.lens:SetAtlas("common-search-magnifyingglass")
 			end
+			if self.field then
+				self.field:SetShown(on and true or false)
+				self.fieldRim:SetShown(on and true or false)
+				self.lens:SetShown(on and true or false)
+			end
+			self.isField = on and true or false
+		end
+		function row:SetDim(on)
+			self.dim = on and true or false
+			self:Paint()
 		end
 		function row:SetChosen(on)
-			if self.chosen == on then return end
-			self.chosen = on
-			self.text:SetTextColor(unpack(on and Style.NAME_LIT or Style.NAME))
-			shown(self.parts.idle, not on)
-			shown(self.parts.chosen, on)
+			self.chosen = on and true or false
+			self:Paint()
+		end
+		function row:Paint()
+			local on = self.chosen
+			self.wash:SetShown(on)
+			self.top:SetShown(on)
+			self.foot:SetShown(on)
+			local c = on and Style.GOLD or self.dim and Style.NAME or Style.PARCHMENT
+			self.text:SetTextColor(c[1], c[2], c[3])
+			if self.icon then self.icon:SetAlpha(self.dim and not on and 0.7 or 1) end
 		end
 		row:SetChosen(false)
 		Style.Hover(row)
@@ -662,50 +750,73 @@ function Style.List(content, onEnter, onPress, onMenu)
 		self.rows[i] = row
 		return row
 	end
-	function list:Lay(n, y, gap, indent)
+	function list:Lay(n, y, gap, indent, inline)
 		indent = indent or 0
-		local w = math.max(1, content:GetWidth() - indent - INSET - 8)
-		local used = 0
+		local width = math.max(1, content:GetWidth() - indent)
+		local used, under = 0, 0
 		wipe(self.tops)
 		wipe(self.labelTops)
 		for i, row in ipairs(self.rows) do
-			local p = row.parts
 			if i > n then
 				row:Hide()
-				shown(p.cast, false)
 			else
 				local text = self.labels[i]
 				if text then
-					-- the label in the room above the row, its words wrapped to the row's width
+					-- the label: small gold capitals on a thin vine, room above, the rows under it set in
 					used = used + 1
-					local h = self.pool[used]
-					if not h then
-						h = Style.Heading(content)
-						h:SetJustifyH("LEFT")
-						self.pool[used] = h
+					local l = self.pool[used]
+					if not l then
+						l = makeLabel(content)
+						self.pool[used] = l
 					end
-					h:SetWidth(w)
-					h:SetText(text)
-					h:ClearAllPoints()
-					h:SetPoint("TOPLEFT", content, "TOPLEFT", indent + INSET, y - LABEL_PAD / 2)
-					h:Show()
-					self.labelTops[i] = { y = y, h = math.floor(h:GetStringHeight() + LABEL_PAD + 0.5) }
+					l.text:SetText(text)
+					l:ClearAllPoints()
+					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + 4, y - LABEL_ROOM)
+					l:SetPoint("RIGHT", content, "RIGHT", -6, 0)
+					l:Show()
+					self.labelTops[i] = { y = y, h = LABEL_ROOM + 16 + 2 }
 					y = y - self.labelTops[i].h
+					under = UNDER
 				end
+				local x = indent + under
 				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", content, "TOPLEFT", indent, y)
+				row:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
 				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
-				-- the words' width less the icon's and the value's room
-				local tw = w
-				if row.iconed then tw = tw - ICON - 6 end
-				if row.right and row.right:IsShown() then tw = tw - math.ceil(row.right:GetStringWidth()) - 10 end
-				row.text:SetWidth(math.max(1, tw))
-				row.detail:SetWidth(math.max(1, tw))
+				local w = math.max(1, width - under)
+				local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
+				row.text:ClearAllPoints()
+				row.text:SetPoint("TOPLEFT", lead, -PAD)
+				-- the value and the chevron at the right; the words stop short of them
+				local tail = 10
+				if row.chevron:IsShown() then tail = tail + CHEVRON + 4 end
+				if row.isField then tail = tail + 28 end
+				row.right:ClearAllPoints()
+				row.right:SetPoint("RIGHT", -tail, 0)
+				local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
+				local room = math.max(1, w - lead - tail - rw)
+				row.detail:ClearAllPoints()
+				local one = inline or row.inline
+				if one and (row.detail:GetText() or "") ~= "" then
+					-- the detail in its own column on the name's line, one line each
+					local at = math.max(lead + 80, math.floor(w * INLINE_AT))
+					row.text:SetMaxLines(1)
+					row.detail:SetMaxLines(1)
+					row.text:SetWidth(math.max(1, at - lead - 10))
+					row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2)
+					row.detail:SetWidth(math.max(1, w - at - tail - rw))
+				else
+					row.text:SetMaxLines(2)
+					row.detail:SetMaxLines(2)
+					row.text:SetWidth(room)
+					row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
+					row.detail:SetWidth(room)
+				end
 				local h = 2 * PAD + row.text:GetStringHeight()
-				if (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
+				if not one and (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
+				if row.iconed then h = math.max(h, row.iconSize + 8) end
 				row:SetHeight(math.floor(h + 0.5))
+				if row.barShare then row.bar:SetWidth(math.max(2, (w - 4) * math.min(1, row.barShare))) end
 				self.tops[i] = { y = y, h = row:GetHeight() }
-				shown(p.cast, true)
 				row:Show()
 				y = y - row:GetHeight() - (i < n and gap or 0)
 			end
@@ -719,135 +830,6 @@ function Style.List(content, onEnter, onPress, onMenu)
 		return y
 	end
 	return list
-end
-
--- A page of a list and the chosen item's details (the Errands, Auction and Prices
--- tabs): the list in a raised well of dark stone down the left, as Settings'
--- section names are, a heading over its rows in a cut in it, scrolled
--- with the chat's bar (WC.ScrollBar); the details on the light stone beside
--- it, the thick vine down the seam. width: the list's right edge from the
--- page's left; head: its heading's band; onWidth(): the rows' width changed
--- (their heights follow their words' wrapping). Returns { list (list.header),
--- scroll, content (the rows' parent), detail, seam (over the spine, for
--- vines grown out of it) }.
-function Style.ListPage(p, LIST, HEAD, onWidth)
-	local S = Style
-	local BX, BY, SEAM = S.BLEED_X, S.BLEED_Y, S.SEAM
-	-- the wells, to the page well's floor, and the thick vine down their seam:
-	-- the list's dark well raised, as Settings' is (S.Well), the details' lower,
-	-- taking its shadow down their left edge, under the spine
-	S.PageRock(p)
-	local dark = S.Well(p, "you", S.DEEPER, true)
-	dark:SetPoint("TOPLEFT", -BX, BY)
-	dark:SetPoint("BOTTOMRIGHT", p, "BOTTOMLEFT", LIST, -BY)
-	local light = S.Well(p, "claude", nil, false, { "Top" })
-	light:SetPoint("TOPLEFT", LIST + SEAM, BY)
-	light:SetPoint("BOTTOMRIGHT", BX, -BY)
-	p.raised = dark
-	local cast = CreateFrame("Frame", nil, p)
-	cast:SetAllPoints()
-	S.CastOn(cast, light, "LEFT")
-	local seam = CreateFrame("Frame", nil, p)
-	seam:SetAllPoints()
-	S.OverShade(p, { cast, seam, S.SpineCovers(seam, S.Spine(seam, p, LIST + SEAM / 2)) })
-
-	-- the list: its heading, then the rows and what is done, scrolling under it
-	local list = CreateFrame("Frame", nil, p)
-	list:SetPoint("TOPLEFT", -BX, 0)
-	list:SetPoint("BOTTOMRIGHT", p, "BOTTOMLEFT", LIST, -BY)
-	list.header = S.Heading(list)
-	list.header:SetPoint("TOP", list, "TOP", 0, -4)
-	-- the rows in a cut in the raised panel: a sunk well of the dark stone in
-	-- the bark rim, the scroll inside it and the bar beside it on the panel
-	local BAR = 6 + WC.ScrollBar.ROOM
-	local L, TOP, R, B = 10, -HEAD + 2, BAR - 2, 10 -- the cut's sides in from the list's
-	local stone = S.Well(list, "you", 0.45, false)
-	stone:SetPoint("TOPLEFT", list, "TOPLEFT", L, TOP)
-	stone:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -R, B)
-	local rim = CreateFrame("Frame", nil, list)
-	rim:SetAllPoints()
-	rim:SetFrameLevel(list:GetFrameLevel() + 6)
-	-- the ring lies from 4 in the nine-slice's box: set out round the cut
-	S.BarkRim(rim, L - 3, -TOP - 3, R - 3, B - 3)
-	local scroll = CreateFrame("ScrollFrame", nil, list)
-	scroll:SetPoint("TOPLEFT", L, TOP)
-	scroll:SetPoint("BOTTOMRIGHT", -R, B)
-	local content = CreateFrame("Frame", nil, scroll)
-	content:SetSize(1, 1)
-	scroll:SetScrollChild(content)
-	-- the rows' heights follow their words' wrapping, so the width first
-	scroll:SetScript("OnSizeChanged", function(_, w) content:SetWidth(w) onWidth() end)
-	scroll:EnableMouseWheel(true)
-	scroll:SetScript("OnMouseWheel", function(self, delta)
-		local most = math.max(0, content:GetHeight() - self:GetHeight())
-		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
-	end)
-	-- the bar beside the cut, clear of the spine's bark; its column runs 9
-	-- under its frame's top and 12 over its foot
-	local barWell = CreateFrame("Frame", nil, list)
-	barWell:SetPoint("TOPRIGHT", -6, TOP + 7)
-	barWell:SetPoint("BOTTOMRIGHT", -6, B - 10)
-	barWell:SetWidth(40)
-	WC.MarkIgnored((WC.ScrollBar.Build(barWell, scroll, 0, list:GetFrameLevel())))
-
-	-- the chosen thing's details, on the light stone
-	local detail = CreateFrame("Frame", nil, p)
-	detail:SetPoint("TOPLEFT", LIST + SEAM + 12, 0)
-	detail:SetPoint("BOTTOMRIGHT")
-	return { list = list, scroll = scroll, content = content, detail = detail, seam = seam }
-end
-
--- The details' parts. DetailTitle: the chosen thing's name across the top.
--- DetailHead: that, a state line under it and a centred note for when nothing
--- is chosen; detail:ShowHead(on) shows the first two or the note.
-function Style.DetailTitle(detail)
-	local S = Style
-	detail.title = S.Font(detail, "GameFontNormalLarge", S.NAME_LIT)
-	detail.title:SetPoint("TOPLEFT", 0, -4)
-	detail.title:SetPoint("RIGHT", -4, 0)
-	detail.title:SetMaxLines(2)
-end
-function Style.DetailHead(detail)
-	local S = Style
-	S.DetailTitle(detail)
-	detail.state = S.Font(detail, "GameFontHighlight")
-	detail.state:SetPoint("TOPLEFT", detail.title, "BOTTOMLEFT", 0, -6)
-	detail.state:SetPoint("RIGHT", -4, 0)
-	detail.empty = S.Font(detail, "GameFontHighlight", S.DIM)
-	detail.empty:SetPoint("CENTER", 0, 20)
-	detail.empty:SetWidth(300)
-	detail.empty:SetJustifyH("CENTER")
-	function detail:ShowHead(on)
-		self.title:SetShown(on)
-		self.state:SetShown(on)
-		self.empty:SetShown(not on)
-	end
-end
--- n rows of a bronze name and its value; place(label, i, value) anchors each
--- name. detail:Fact(i, name, value) fills one, detail:HideFacts() clears them.
-function Style.DetailFacts(detail, n, place)
-	local S = Style
-	detail.facts = {}
-	for i = 1, n do
-		local label = S.Font(detail, "GameFontNormal", S.LABEL)
-		label:SetWidth(96)
-		label:SetJustifyH("RIGHT")
-		local value = S.Font(detail, "GameFontHighlight")
-		value:SetPoint("TOPLEFT", label, "TOPRIGHT", 10, 0)
-		value:SetPoint("RIGHT", detail, "RIGHT", -4, 0)
-		place(label, i, value)
-		detail.facts[i] = { label = label, value = value }
-	end
-	function detail:Fact(i, name, value)
-		local f = self.facts[i]
-		f.label:SetText(name)
-		f.value:SetText(value)
-		f.label:Show()
-		f.value:Show()
-	end
-	function detail:HideFacts()
-		for _, f in ipairs(self.facts) do f.label:Hide() f.value:Hide() end
-	end
 end
 
 -- The controls' art (tools/make_control_art.py): the scroll bar's fleur
