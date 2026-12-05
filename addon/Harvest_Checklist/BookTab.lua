@@ -1871,6 +1871,12 @@ function FX.searchWork()
 		end
 	end
 	if job.i <= #keys then return false end
+	-- the hits shown, and the page drawn for them, in a frame of their own: after a last slice of
+	-- scoring the same frame ran over the room (8.7 ms at "g" on the real journal, 2026-12-05)
+	if not job.scored then
+		job.scored = true
+		return false
+	end
 	local top = job.heap
 	table.sort(top, F.Before)
 	FX.job, FX.query, FX.hits, FX.n, FX.top = nil, job.text, job.hits, job.n, top
@@ -5033,6 +5039,13 @@ end)
 FX.box:SetScript("OnEnterPressed", function() FX.done(true) end)
 FX.box:SetScript("OnEscapePressed", function() FX.done(false) end)
 FX.box:HookScript("OnEditFocusLost", function() FX.done(true) end)
+-- the box lives while its row does: the row gone from the screen (the window closed, another tab
+-- or place, the row repainted as another thing) lets it go, the words kept; asked each frame the
+-- box is shown (Buying's stood alone over the world when the window closed, 2026-12-05)
+FX.box:SetScript("OnUpdate", function()
+	local b = FX.boxRow
+	if not (b and b:IsVisible() and b.item and b.item.key == "home:find") then FX.done(true) end
+end)
 if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
 	SimpleControllerKeyboard.OnClosed(function(served) if served == FX.box then FX.done(true) end end)
 end
@@ -5055,6 +5068,7 @@ function FX.type(b)
 	box:SetPoint("LEFT", b, "LEFT", 10, 0)
 	box:SetPoint("RIGHT", b, "RIGHT", -10, 0)
 	box:SetHeight(22)
+	FX.boxRow = b
 	FX.typing = true
 	box:SetText(FX.want or FX.query)
 	box:Show()

@@ -116,22 +116,21 @@ function B.Versions(raw)
 	return out
 end
 
--- Finding: a name's words, lowercased
+-- Finding: a name's words, lowercased, and joined, the whole they make (what an exact match is)
 local function words(s)
 	local out = {}
 	for w in (s or ""):lower():gmatch("[%w']+") do out[#out + 1] = w end
+	out.joined = table.concat(out, " ")
 	return out
 end
 B.Words = words
 
--- how a name answers what was typed (exact: every typed word is the start of one of the name's
--- words, in any order, no typo forgiven): 1 the whole name, 2 the name's first word starts with the
--- first typed one, 3 every word matches somewhere; nil not at all (nothing typed: nil)
-function B.Match(name, query)
-	local q = words(query)
-	if #q == 0 then return nil end
-	local n = words(name)
-	if #n == 0 then return nil end
+-- how a name's words n answer the typed words q (both B.Words'; exact: every typed word is the start
+-- of one of the name's words, in any order, no typo forgiven): 1 the whole name, 2 the name's first
+-- word starts with the first typed one, 3 every word matches somewhere; nil not at all (nothing
+-- typed: nil). Words, never texts: a name's are made once, never at each letter.
+function B.Match(n, q)
+	if #q == 0 or #n == 0 then return nil end
 	for _, w in ipairs(q) do
 		local hit = false
 		for _, v in ipairs(n) do
@@ -139,9 +138,21 @@ function B.Match(name, query)
 		end
 		if not hit then return nil end
 	end
-	if table.concat(q, " ") == table.concat(n, " ") then return 1 end
+	if q.joined == n.joined then return 1 end
 	if n[1]:sub(1, #q[1]) == q[1] then return 2 end
 	return 3
+end
+-- whether everything typed words q match is among what typed words was matched (each of was a
+-- prefix of one of q): more letters or more words only narrow, so the matches of was are where q's are
+function B.Narrows(was, q)
+	for _, w in ipairs(was) do
+		local held = false
+		for _, v in ipairs(q) do
+			if v:sub(1, #w) == w then held = true break end
+		end
+		if not held then return false end
+	end
+	return true
 end
 
 -- the order of a found list: best match, then most sold (units a day), then name, then ID

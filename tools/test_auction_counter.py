@@ -70,6 +70,7 @@ local methods = {
 	HookScript = function(s, k, f) s.hooks[k] = s.hooks[k] or {} table.insert(s.hooks[k], f) end,
 	SetAttribute = function(s, k, v) s.attrs[k] = v end, GetAttribute = function(s, k) return s.attrs[k] end,
 	SetScrollChild = function(s, c) s.child = c end,
+	RegisterEvent = function(s, e) s.events = s.events or {} s.events[e] = true end,
 }
 Region.__index = function(_, k)
 	if methods[k] then return methods[k] end
@@ -151,9 +152,12 @@ C_Timer = { After = function() end }
 FIGHT = false
 InCombatLockdown = function() return FIGHT end
 Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 } }
-local NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit Cinch", [3820] = "Stranglekelp" }
+NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit Cinch", [3820] = "Stranglekelp" }
 C_Item = {
-	GetItemInfo = function(id) return NAMES[id] end,
+	-- a name the client has cached; the whole read's items named once BIG is set
+	GetItemInfo = function(id) return NAMES[id] or (BIG and id >= 100000 and ("Bolt of Cloth " .. id)) or nil end,
+	-- every ask kept: Find must never ask the game per letter
+	RequestLoadItemDataByID = function(id) ASKS = (ASKS or 0) + 1 end,
 	GetItemIconByID = function() return 134400 end,
 	GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id == 9999 and 4 or 7, 0 end,
 	GetItemCount = function() return 0 end,
@@ -179,6 +183,7 @@ SCAN = { taken = NOW - 600, items = {
 	[2318] = "5,500,2;10,1100,2",                -- 100 x5, 110 x10
 	[3820] = "3,300,2",
 	[9999] = "1,95,2,1001;1,110,2,1001;1,120,2,1002",
+	[7777] = "4,400,2",                          -- not in the client's cache: named only when the game sends it
 } }
 WC = {
 	Module = function() return { On = function(_, ev, fn) BUS[ev] = BUS[ev] or {} table.insert(BUS[ev], fn) end } end,
@@ -443,6 +448,8 @@ tool.Draw = draw
 -- under the field on the same page, no place pushed; letting it go keeps the words; circle clears
 -- them and the front's own rows come back
 local function frame() for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end
+-- the frames a search takes to show its matches: the draw asking, the matching's slice, the draw
+local function settle() for _ = 1, 4 do frame() end end
 local after = C_Timer.After
 C_Timer.After = function(_, fn) fn() end
 SimpleControllerKeyboard = { Edit = function() EDITED = true end }
@@ -462,10 +469,37 @@ out.kb_pushed = tool.nav:Depth() ~= depth
 fb:SetText("Heavy")
 fb.scripts.OnTextChanged(fb)
 out.kb_query = WC.AuctionBuying.query
-frame()
+settle()
 local keys = {}
 for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key end
 out.kb_rows = table.concat(keys, ",")
+-- a letter more: the game asked nothing; the uncached item's name arrives and Find holds it
+local asks = ASKS or 0
+fb:SetText("Heav")
+fb.scripts.OnTextChanged(fb)
+settle()
+fb:SetText("Heavy")
+fb.scripts.OnTextChanged(fb)
+settle()
+out.kb_asks_typing = (ASKS or 0) - asks
+NAMES[7777] = "Heavy Hide"
+for _, r in ipairs(REGIONS) do
+	if r.scripts.OnEvent and r.events and r.events.ITEM_DATA_LOAD_RESULT then r.scripts.OnEvent(r, "ITEM_DATA_LOAD_RESULT", 7777, true) end
+end
+settle()
+keys = {}
+for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key end
+out.kb_rows_named = table.concat(keys, ",")
+-- the window closed with the box up: the box goes with its row
+local shown = PAGE.shown
+PAGE.shown = false
+settle()
+out.kb_gone_with_window = not fb.shown
+PAGE.shown = shown
+pad.cross()
+tool.chosen = "find"
+tool:Draw()
+pad.cross()
 fb.scripts.OnEnterPressed(fb)
 out.kb_hidden = not fb.shown
 out.kb_kept = WC.AuctionBuying.query
@@ -511,7 +545,9 @@ timed("Counter", nil)
 timed("Selling", function() tool:Push(tool.items[2].go) end)
 timed("Buying", function() tool:Push(WC.AuctionBuying.front) end)
 timed("Buy page", function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
--- the catalogue of the whole read, built ahead: no frame of its slices over the room
+-- the catalogue of the whole read, built ahead: no frame of its slices over the room (every item
+-- named, as the game's cache holds them once their names have come)
+BIG = true
 for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
 local worst, frames = 0, 0
 while not cat.done and frames < 5000 do
@@ -521,6 +557,30 @@ while not cat.done and frames < 5000 do
 	frames = frames + 1
 end
 out.cat_worst, out.cat_done = worst, cat.done
+-- typing a name letter by letter over the whole read: each letter's Draw within a frame's room, and
+-- the rows the whole ranked result (its count the whole count)
+tool:Home()
+tool:Push(WC.AuctionBuying.front)
+local typing = {}
+for _, q in ipairs({ "b", "bo", "bol", "bolt", "bolt o", "bolt of", "bolt of c", "bolt of cloth 10000" }) do
+	WC.AuctionBuying.query = q
+	local t = debugprofilestop()
+	draw(tool)
+	local ms = debugprofilestop() - t
+	if ms > 8 then typing[#typing + 1] = ("%q's draw %.1f ms"):format(q, ms) end
+	-- its matching, a slice a frame, each frame within the room, until its rows are drawn
+	for f = 1, 50 do
+		t = debugprofilestop()
+		for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+		ms = debugprofilestop() - t
+		if ms > 8 then typing[#typing + 1] = ("%q's frame %d %.1f ms"):format(q, f, ms) end
+	end
+end
+out.typing_slow = table.concat(typing, ", ")
+local label
+for _, it in ipairs(tool.items) do if it.label then label = it.label end end
+out.typing_found = label
+WC.AuctionBuying.query = ""
 out.slow = table.concat(slow, ", ")
 out.took = table.concat(took, ", ")
 return out
@@ -622,6 +682,10 @@ def main():
     want("the box's words are the query", o["kb_query"], "Heavy")
     if not str(o["kb_rows"]).startswith("find,item:"):
         problems.append("the search's matches are not under the field: %s" % o["kb_rows"])
+    want("typing asks the game for nothing", o["kb_asks_typing"], 0)
+    if "item:7777" not in str(o["kb_rows_named"]):
+        problems.append("a name arriving while words are asked is not matched: %s" % o["kb_rows_named"])
+    want("the box goes when the window closes", o["kb_gone_with_window"], True)
     want("Enter lets the box go", o["kb_hidden"], True)
     want("letting the box go keeps the words", o["kb_kept"], "Heavy")
     want("circle's word with words asked", o["kb_circle_words"], "Clear")
@@ -633,6 +697,8 @@ def main():
     want("the whole read's catalogue is built", o["cat_done"], True)
     if o["cat_worst"] and o["cat_worst"] > 8:
         problems.append("a catalogue frame took %.1f ms" % o["cat_worst"])
+    want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
+    want("the found count is the whole count", o["typing_found"], "10 FOUND")
     print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
     if o["slow"]:
         problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])

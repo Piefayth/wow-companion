@@ -72,7 +72,8 @@ local methods = {
 	SetFontObject = function(s, font) s.font = font end,
 	SetAlpha = function(s, a) s.alpha = a end,
 	GetTop = function() return 300 end, GetBottom = function() return 0 end, GetLeft = function() return 0 end,
-	IsVisible = function(s) return s.shown end, IsShown = function(s) return s.shown end,
+	IsVisible = function(s) local f = s while f do if not f.shown then return false end f = f.parent end return true end,
+	IsShown = function(s) return s.shown end,
 	Show = function(s) s.shown = true end, Hide = function(s) s.shown = false end,
 	SetShown = function(s, v) s.shown = v and true or false end,
 	IsMouseOver = function() return false end,
@@ -1410,6 +1411,12 @@ do
 			if not said0 and #UI.stops > 1 then problem("%s: no word indexed, %q typed, and the list does not say 0 matches", where, "zz") end
 		end
 		local kept = FX.query
+		-- the window closed with the box up: the box goes with its row, the words kept
+		page.shown = false
+		frames(1)
+		if FX.typing or FX.box.shown or FX.query ~= kept then problem("%s: the box stayed, or lost the words, when the window closed", where) end
+		page.shown = true
+		frames(1)
 		FX.box.scripts.OnEnterPressed(FX.box)
 		frames(1)
 		if FX.typing or FX.query ~= kept or FX.box.shown then problem("%s: letting the box go lost the words or left the box", where) end
