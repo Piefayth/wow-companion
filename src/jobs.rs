@@ -105,30 +105,67 @@ pub(crate) struct Job {
 static JOBS: Mutex<BTreeMap<u64, Job>> = Mutex::new(BTreeMap::new());
 static LAST_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The table as it stands after a change, and the changes' audit lines: what the
+/// writer thread takes. Only the newest table matters (each is the whole of it).
+#[derive(Default)]
+struct Written {
+    table: Option<Vec<(u64, String, State)>>,
+    audit: Vec<(String, String)>,
+}
+
+static WRITTEN: Mutex<Written> = Mutex::new(Written { table: None, audit: Vec::new() });
+static WROTE: std::sync::Condvar = std::sync::Condvar::new();
+static WRITER: std::sync::Once = std::sync::Once::new();
+/// Where the writer hands each table: the ledger (a test puts its own here).
+static MIRROR: Mutex<fn(Vec<(u64, String, State)>)> = Mutex::new(crate::ledger::mirror);
+
+/// Every state change, whichever function made it, goes to the audit trail and
+/// the ledger, both written by one thread of their own: nothing that holds the
+/// table touches a file or the inbox's lock (a send holds that for seconds, and
+/// the voice loop calls in here: the pad stalled behind a send, the code review
+/// 2026-12-04, 1.1).
 fn with<R>(f: impl FnOnce(&mut BTreeMap<u64, Job>) -> R) -> R {
     let mut jobs = JOBS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    // every state change, whichever function made it, goes to the audit trail
-    // and the ledger
-    let before: Vec<(u64, State)> = jobs.values().map(|job| (job.id, job.state)).collect();
+    let before: BTreeMap<u64, State> = jobs.values().map(|job| (job.id, job.state)).collect();
     let out = f(&mut jobs);
-    let mut changed = before.len() != jobs.len();
+    let mut audit = Vec::new();
     for job in jobs.values() {
-        match before.iter().find(|(id, _)| *id == job.id) {
-            Some((_, was)) if *was == job.state => {}
-            Some((_, was)) => {
-                changed = true;
-                crate::audit::note("job", &job.slot, &format!("{} {} -> {}", job.id, was.name(), job.state.name()))
-            }
-            None => {
-                changed = true;
-                crate::audit::note("job", &job.slot, &format!("{} new {}", job.id, job.state.name()))
-            }
+        match before.get(&job.id) {
+            Some(was) if *was == job.state => {}
+            Some(was) => audit.push((job.slot.clone(), format!("{} {} -> {}", job.id, was.name(), job.state.name()))),
+            None => audit.push((job.slot.clone(), format!("{} new {}", job.id, job.state.name()))),
         }
     }
-    if changed {
-        crate::ledger::mirror(jobs.values().map(|job| (job.id, job.slot.clone(), job.state)).collect());
+    if !audit.is_empty() || before.len() != jobs.len() {
+        let table = jobs.values().map(|job| (job.id, job.slot.clone(), job.state)).collect();
+        let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        written.table = Some(table);
+        written.audit.extend(audit);
+        WROTE.notify_one();
+        WRITER.call_once(|| {
+            let _ = thread::Builder::new().name("ledger writer".into()).spawn(write_changes);
+        });
     }
     out
+}
+
+fn write_changes() {
+    loop {
+        let (table, audit) = {
+            let mut written = WRITTEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            while written.table.is_none() && written.audit.is_empty() {
+                written = WROTE.wait(written).unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            (written.table.take(), std::mem::take(&mut written.audit))
+        };
+        for (slot, line) in audit {
+            crate::audit::note("job", &slot, &line);
+        }
+        if let Some(table) = table {
+            let mirror = *MIRROR.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            mirror(table);
+        }
+    }
 }
 
 pub(crate) fn now_ms() -> u128 {
@@ -488,6 +525,35 @@ mod tests {
     use super::*;
 
     // the ledger is one static table, so each test uses its own conversation
+
+    static GATE: Mutex<()> = Mutex::new(());
+    fn held_writer(table: Vec<(u64, String, State)>) {
+        let _gate = GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::ledger::mirror(table);
+    }
+
+    /// The voice loop's calls (a clip let go, its words, an empty clip) never
+    /// wait on the ledger's writing: with the writer stuck (a send holding the
+    /// inbox for seconds), they return at once.
+    #[test]
+    fn the_table_never_waits_on_the_ledgers_writing() {
+        let gate = GATE.lock().unwrap();
+        *MIRROR.lock().unwrap() = held_writer;
+        create("t-gate", Sender::Player, "first, to wake the writer", State::Running);
+        std::thread::sleep(Duration::from_millis(100));
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (id, _) = hear("t-gate", true);
+            words("t-gate", "words");
+            advance(id, State::Answered).unwrap();
+            empty("t-gate");
+            let _ = done.send(());
+        });
+        let returned = finished.recv_timeout(Duration::from_secs(2)).is_ok();
+        *MIRROR.lock().unwrap() = crate::ledger::mirror;
+        drop(gate);
+        assert!(returned, "the table's calls waited on the ledger's writer");
+    }
 
     /// A thinking time runs once, when a run takes it: not while it waits, and
     /// never again for the run Send now starts after interrupting it.

@@ -393,7 +393,8 @@ pub(crate) fn number(addons: &Path, line: Line) -> Result<Line, Line> {
     Ok(line)
 }
 
-/// The jobs table changed (src/jobs.rs): mirror it and write both files.
+/// The jobs table changed (src/jobs.rs, from its writer thread, never under its
+/// lock): mirror it and write both files.
 pub(crate) fn mirror(jobs: Vec<(u64, String, State)>) {
     let mut guard = LEDGER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(store) = guard.as_mut() else { return };
@@ -433,7 +434,6 @@ pub(crate) fn confirm(addons: &Path) {
     drop(guard);
     news.extend(publish(addons));
     say(addons, news);
-    // after the ledger's lock is let go: the jobs table calls back into it
     jobs::forget(&forget);
 }
 
