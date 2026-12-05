@@ -88,8 +88,15 @@ local function whyNot(e, verdict, reason)
 		local title = (E.TITLE[verdict] or verdict):lower()
 		return title, type(reason) == "string" and { { text = reason } } or {}
 	end
-	return "vendor pays more", { { text = "Nets at the house", value = money(e.p * (1 - E.Cut())) },
-		{ text = "A vendor pays", value = money(e.v) } }
+	-- the rule's first test that fails (E.Worth): a vendor paying more, the margin over the vendor,
+	-- then the least gain; each its own words (a price short of the margin was called "vendor pays
+	-- more" though the house paid more, 2026-12-05)
+	local r, net = E.Rule(), e.p * (1 - E.Cut())
+	local lines = { { text = "Nets at the house", value = money(net) }, { text = "A vendor pays", value = money(e.v) } }
+	if net <= e.v then return "vendor pays more", lines end
+	if net < r.margin * e.v then return ("under +%d%%"):format(math.floor((r.margin - 1) * 100 + 0.5)), lines end
+	lines[#lines + 1] = { text = "Gain", value = money(e.q * (net - e.v)) }
+	return "gain under " .. money(r.gain), lines
 end
 
 -- the plan: the posts first, then what stays though its price passes the
