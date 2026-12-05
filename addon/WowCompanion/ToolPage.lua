@@ -59,14 +59,15 @@ local function lineParts(parent)
 	f.mark:SetColorTexture(1, 1, 1, 1)
 	f.mark:SetWidth(2)
 	f.icon = parent:CreateTexture(nil, "ARTWORK")
-	f.icon:SetSize(18, 18)
+	f.owner = parent
 	f.vine = CreateFrame("Frame", nil, parent)
 	f.vine:SetHeight(16)
 	S.VineLine(f.vine, "Thin", false, true, true)
 	return f
 end
 local function hideLine(f)
-	for _, k in ipairs({ "left", "right", "bar", "wash", "mark", "icon", "vine" }) do f[k]:Hide() end
+	for _, k in ipairs({ "left", "right", "bar", "wash", "mark", "vine" }) do f[k]:Hide() end
+	S.Icon(f.owner, f.icon)
 end
 
 function WC.ToolPage(p, home, name)
@@ -94,7 +95,6 @@ function WC.ToolPage(p, home, name)
 	local crumbs = S.Font(head, S.FONT.caption)
 	crumbs:SetWordWrap(false)
 	local icon = head:CreateTexture(nil, "ARTWORK")
-	icon:SetSize(24, 24)
 	local title = S.Font(head, S.FONT.title)
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
@@ -238,9 +238,8 @@ function WC.ToolPage(p, home, name)
 				local lead = x0 + (l.count and 10 or 0)
 				if l.icon then
 					f.icon:ClearAllPoints()
-					f.icon:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
-					f.icon:SetTexture(l.icon)
-					f.icon:Show()
+					f.icon:SetPoint("CENTER", parent, "TOPLEFT", lead + 9, y - 9)
+					S.Icon(parent, f.icon, l.icon, false, 18)
 					lead = lead + 24
 				end
 				f.right:SetFontObject(S.FONT.row)
@@ -313,9 +312,7 @@ function WC.ToolPage(p, home, name)
 		if i <= 2 then t:SetHeight(1) else t:SetWidth(1) end
 	end
 	empty.icon = empty:CreateTexture(nil, "ARTWORK")
-	empty.icon:SetSize(28, 28)
-	empty.icon:SetPoint("LEFT", 16, 0)
-	empty.icon:SetAlpha(0.6)
+	empty.icon:SetPoint("CENTER", empty, "LEFT", 30, 0)
 	empty.words = S.Font(empty, S.FONT.title, S.NAME)
 	empty.words:SetWordWrap(false)
 
@@ -439,9 +436,8 @@ function WC.ToolPage(p, home, name)
 		crumbs:SetPoint("LEFT", head, "LEFT", x, S.Line(S.SIZE.title, S.SIZE.caption))
 		local after = x + crumbs:GetStringWidth()
 		icon:ClearAllPoints()
-		icon:SetPoint("LEFT", head, "LEFT", after, 0)
-		if ic and atlas then icon:SetAtlas(ic) elseif ic then icon:SetTexture(ic) end
-		icon:SetShown(ic ~= nil)
+		icon:SetPoint("CENTER", head, "LEFT", after + 12, 0)
+		S.Icon(head, icon, ic, atlas, 24)
 		title:ClearAllPoints()
 		title:SetPoint("LEFT", head, "LEFT", after + iconRoom, S.Line(S.SIZE.title))
 		title:SetWidth(math.max(20, room - (after - x) - iconRoom))
@@ -548,8 +544,8 @@ function WC.ToolPage(p, home, name)
 			local ic, atlas
 			local icon = place.emptyIcon or place.icon
 			if icon then ic, atlas = icon(self) end
-			if ic and atlas then empty.icon:SetAtlas(ic) elseif ic then empty.icon:SetTexture(ic) end
-			empty.icon:SetShown(ic ~= nil)
+			S.Icon(empty, empty.icon, ic, atlas, 28)
+			S.IconAlpha(empty.icon, 0.6)
 			empty.words:ClearAllPoints()
 			empty.words:SetPoint("LEFT", ic and 54 or 16, 0)
 			empty.words:SetPoint("RIGHT", -12, 0)

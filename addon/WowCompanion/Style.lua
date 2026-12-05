@@ -582,6 +582,42 @@ local function nine(frame, piece, l, t, r, b)
 end
 -- the bark rim round the box l, t, r, b in from frame's sides
 function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
+-- Every icon of ours (the player's pick, 2026-12-05: the game's icon files carry a grey bevel of
+-- their own, "the ugly default icon border"): Style.Icon(owner, tex, icon, atlas, box) sets tex, a
+-- texture of owner's anchored by its CENTER, to icon in a box `box` square: an icon file cropped
+-- of its bevel inside the bark rim, the rim's outside the box's (so what held a box-sized icon
+-- clear of its container holds the rim clear); an atlas (a glyph: a mailbox, a quest's mark) as it
+-- is, the box whole; nil hides it. Style.IconAlpha(tex, a) fades both.
+local ICON_CROP, ICON_RIM = 0.07, 2
+function Style.Icon(owner, tex, icon, atlas, box)
+	if not icon then
+		tex:Hide()
+		if tex.rim then tex.rim:Hide() end
+		return
+	end
+	local rimmed = not atlas
+	if atlas then tex:SetAtlas(icon)
+	else
+		tex:SetTexture(icon)
+		tex:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
+	end
+	local size = box - (rimmed and 2 * ICON_RIM or 0)
+	tex:SetSize(size, size)
+	tex:Show()
+	if rimmed and not tex.rim then
+		tex.rim = WC.ChildFrame("Frame", owner, true)
+		tex.rim:SetAllPoints(tex)
+		Style.BarkRim(tex.rim, -ICON_RIM, -ICON_RIM, -ICON_RIM, -ICON_RIM)
+	end
+	if tex.rim then
+		tex.rim:SetShown(rimmed)
+		tex.rim:SetAlpha(tex:GetAlpha())
+	end
+end
+function Style.IconAlpha(tex, a)
+	tex:SetAlpha(a)
+	if tex.rim then tex.rim:SetAlpha(a) end
+end
 -- Every bar of ours (tools/make_bar_art.py, round 2's pick, Silk in Cut): Style.Bar(parent,
 -- height, spark) -> bar, a frame `height` tall placed by its maker; bar.fill the StatusBar (tint it,
 -- through bar:Value) on the frame's fill rectangle, the Bed under it, the Cut frame over it, its caps
@@ -979,18 +1015,14 @@ function Style.List(content, onEnter, onPress, onMenu)
 		-- an icon at the row's left (a texture path or file ID; an atlas name when atlas), the
 		-- words moved right of it; nil takes it away
 		function row:SetIcon(icon, atlas, size, tint)
-			if icon and not self.icon then
-				self.icon = self.face:CreateTexture(nil, "ARTWORK")
-				self.icon:SetPoint("LEFT", INSET - 4, 0)
-			end
+			if icon and not self.icon then self.icon = self.face:CreateTexture(nil, "ARTWORK") end
 			self.iconSize = size or ICON
 			if self.icon then
-				self.icon:SetSize(self.iconSize, self.iconSize)
-				if icon and atlas then self.icon:SetAtlas(icon) elseif icon then self.icon:SetTexture(icon) end
+				self.icon:SetPoint("CENTER", self.face, "LEFT", INSET - 4 + self.iconSize / 2, 0)
+				Style.Icon(self.face, self.icon, icon, atlas, self.iconSize)
 				self.icon:SetDesaturated(tint ~= nil)
 				local c = tint or { 1, 1, 1, 1 }
 				self.icon:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
-				self.icon:SetShown(icon ~= nil)
 			end
 			self.iconed = icon ~= nil
 		end
@@ -1128,7 +1160,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 			self.foot:SetShown(on)
 			local c = on and Style.GOLD or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
 			self.text:SetTextColor(c[1], c[2], c[3])
-			if self.icon then self.icon:SetAlpha(self.dim and not on and 0.7 or 1) end
+			if self.icon then Style.IconAlpha(self.icon, self.dim and not on and 0.7 or 1) end
 			-- a slab's outline: full bronze under the cursor, resting dimmer
 			if self.slab then
 				for _, t in ipairs(self.slabArt.sides) do

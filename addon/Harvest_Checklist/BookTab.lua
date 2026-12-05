@@ -4202,8 +4202,7 @@ local function makeRow(i)
 	b.rule:SetHeight(1)
 	b.rule:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.16)
 	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetSize(24, 24)
-	b.icon:SetPoint("LEFT", 8, 0)
+	b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
 	b.chev = b:CreateTexture(nil, "OVERLAY")
 	b.chev:SetSize(16, 16)
 	b.chev:SetPoint("RIGHT", -8, 0)
@@ -4214,7 +4213,7 @@ local function makeRow(i)
 	b.right:SetJustifyH("RIGHT")
 	b.right:SetWordWrap(false)
 	b.name = b:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	b.name:SetPoint("LEFT", b.icon, "RIGHT", 8, S.Line(S.SIZE.row))
+	b.name:SetPoint("LEFT", 40, S.Line(S.SIZE.row))
 	b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
 	b.name:SetJustifyH("LEFT")
 	b.name:SetWordWrap(false)
@@ -4396,7 +4395,7 @@ function UI.paintRow(b, it)
 	local icon = atlas or it.icon or false
 	if b.shownIcon ~= icon then
 		b.shownIcon = icon
-		if atlas then b.icon:SetAtlas(atlas) elseif it.icon then b.icon:SetTexture(it.icon) else b.icon:SetTexture(nil) end
+		S.Icon(b, b.icon, atlas or it.icon, atlas ~= nil, it.tile and TILE.icon or 24)
 	end
 	-- an unseen thing (other players' claims alone): its name a little greyer, its icon fainter
 	local unseen = (it.unseen or (it.e and it.e.unseen)) and true or false
@@ -4409,7 +4408,7 @@ function UI.paintRow(b, it)
 		b.base = dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.CAPTION or S.PARCHMENT
 		UI.setLit(b, b.isLit)
 	end
-	if b.shownUnseen ~= unseen then b.shownUnseen = unseen b.icon:SetAlpha(unseen and 0.6 or 1) end
+	if b.shownUnseen ~= unseen then b.shownUnseen = unseen S.IconAlpha(b.icon, unseen and 0.6 or 1) end
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
 end
@@ -4497,8 +4496,7 @@ function UI.paintItem(it, s, nh, nr)
 		b.rule:SetShown(not tile and not box)
 		if tile then
 			b:SetSize(UI.tileW, TILE.h)
-			b.icon:SetSize(TILE.icon, TILE.icon)
-			b.icon:SetPoint("TOP", 0, -12)
+			b.icon:SetPoint("CENTER", b, "TOP", 0, -(12 + TILE.icon / 2))
 			b.chev:Hide()
 			b.name:SetPoint("TOPLEFT", 8, -(12 + TILE.icon + 8))
 			b.name:SetPoint("BOTTOMRIGHT", -8, 24)
@@ -4506,14 +4504,13 @@ function UI.paintItem(it, s, nh, nr)
 			b.right:SetPoint("BOTTOMRIGHT", -8, 8)
 		else
 			b:SetHeight(ROW_H)
-			b.icon:SetSize(24, 24)
-			b.icon:SetPoint("LEFT", 8, 0)
+			b.icon:SetPoint("CENTER", b, "LEFT", 20, 0)
 			b.right:SetPoint("RIGHT", box and -36 or -28, S.Line(S.SIZE.row, S.SIZE.caption))
 			if box then b.name:SetPoint("LEFT", 12, S.Line(S.SIZE.row))
-			else b.name:SetPoint("LEFT", b.icon, "RIGHT", 8, S.Line(S.SIZE.row)) end
+			else b.name:SetPoint("LEFT", 40, S.Line(S.SIZE.row)) end
 			b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
 		end
-		b.shownDim = nil
+		b.shownDim, b.shownIcon = nil, nil -- its icon's box is the form's
 	end
 	local at = (it.tile and s.x or 0) .. " " .. y
 	if b.at ~= at then
