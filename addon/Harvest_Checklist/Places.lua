@@ -2,8 +2,9 @@
 -- python -I tools/test_checklist.py). Each record bounds the creature's distance from where the
 -- player stood (T.Add: a nameplate within the plates' reach, the interaction distances and the
 -- spell ranges as read, a window within its reach), and its place is where every bound of one
--- life holds (Grid.lua's G.Region; a life is one GUID, Harvest's Edges.lua): a spot, an area, or
--- where it roams when its bounds share no point or its own edges read it moving (it moved, proven).
+-- life holds (Grid.lua's G.Region; a life is one GUID, Harvest's Edges.lua): a spot or an area; a life
+-- whose bounds share no point or whose own edges read it moving moved (proven), and where it may be is
+-- T.Tiers'.
 -- A plate missing where the player stood rules nothing out: measured, a creature standing within
 -- 25.6 yd of the player had no plate 13% of the time in Orgrimmar and 53% in Booty Bay (the plate
 -- probe's runs, 2026-12-03; heights, culling), and nothing in the records tells those apart from a
@@ -94,9 +95,24 @@ local function scopeOf(f, scope)
 	return sc
 end
 
+-- the record T.Add is adding (its serial, time, client ms, stretch), for the bounds' events
+local now = { serial = 0 }
 -- a bound of lo to hi yards from the record's place: in the list l unless one the same is
--- (has: its texts), true when added; rd whether the place was written in whole thousandths
+-- (has: its texts), true when added; rd whether the place was written in whole thousandths. Every
+-- record's bounds are kept too, as one event a record for the list (events[l]: { t, ms, sk, x, y, lo,
+-- hi, rd, speed }, the record's least and most), before a bound the same as one held is dropped: two
+-- the same at different times are two moments of a creature that moves (T.Tiers reads them)
+local events = setmetatable({}, { __mode = "k" })
 local function bound(l, has, rec, lo, hi, rd)
+	local ev = events[l] or {}
+	events[l] = ev
+	local e = ev[#ev]
+	if not e or e.serial ~= now.serial then
+		ev[#ev + 1] = { serial = now.serial, t = now.t, ms = rec.ms, sk = now.sk, x = rec.x, y = rec.y,
+			lo = lo, hi = hi, rd = rd or nil, speed = rec.speed }
+	else
+		e.lo, e.hi = math.max(e.lo, lo), math.min(e.hi, hi)
+	end
 	local text = ("%s %s %s %s"):format(rec.x, rec.y, lo, hi)
 	if has[text] then return false end
 	has[text] = true
@@ -332,6 +348,11 @@ end
 -- map -> { w, h } yards (Checklist's C.Map), for T.When's chances; set by the checklist, a test's own
 local sizeOf
 function T.Sizes(fn) sizeOf = fn end
+-- whether a creature can stand at x, y yards of map: false only where the walking maps say no ground
+-- one can walk (a wall, a building, a cliff); set by the Compendium (its Checklist reads them), every
+-- square ground without (the solver itself reads nothing of the game)
+local floorOf
+function T.Floor(fn) floorOf = fn end
 -- whether path point n of P (trusted, its holidays known, none of set on) lies within REACH yards of
 -- sighting place q of at, on a map of size m
 local function outside(P, n, set)
@@ -418,6 +439,8 @@ end
 local heldEvents -- the holidays T.Add's record was written under (its caller's), for the path's points
 local add
 function T.Add(f, rec, time, scope, reach, events)
+	local sc = scope and f.scopes[scope]
+	now.serial, now.t, now.sk = now.serial + 1, time, sc and sc.sk or scope
 	local when = seenWhen(f, rec, events)
 	heldEvents = events
 	local changed = add(f, rec, time, scope, reach)
@@ -476,7 +499,7 @@ function add(f, rec, time, scope, reach)
 			return wider or ran
 		end
 		-- a life its own edge read moving (Harvest's speed, schema 21: GetUnitSpeed's current speed) stood in
-		-- no one place while watched: its bounds are moments apart, never one place (placeOf: where it roams)
+		-- no one place while watched: its bounds are moments apart, never one place (T.Tiers: where it may be)
 		local moved = (rec.speed or 0) > 0 and not l.moving
 		if moved then l.moving = true end
 		edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi = l, rec, wider or ran or moved, sc.rounded, 0, math.huge
@@ -611,36 +634,15 @@ local function solved(bounds, m, yards, pace, moving)
 	return c
 end
 
--- The place of one list of bounds on map m (yards: its size): solved (above), and when they share
--- no point (it moved) its patches: where it was at each record, its bounds then (one moment's, all
--- round the one place the player stood: the ring between the farthest least and the nearest most,
--- none when they share no point). A bound in yards: a place in whole thousandths (rd: as Harvest wrote
--- every one before schema 14) was rounded up to half of one each way, which widens it by that much.
+-- The place of one list of bounds on map m (yards: its size): solved (above). A bound in yards: a
+-- place in whole thousandths (rd: as Harvest wrote every one before schema 14) was rounded up to half
+-- of one each way, which widens it by that much.
 local function placeOf(bounds, m, pace, l)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	local s = solved(bounds, m, function(b)
+	return solved(bounds, m, function(b)
 		local e = b.rd and rounded or 0
 		return { x = b.x / 1000 * m.w, y = b.y / 1000 * m.h, lo = math.max(0, b.lo - e), hi = b.hi + e, e = e }
 	end, pace, l and l.moving)
-	if not s.p and not s.patches and s.tight and s.tight.hi < math.huge then
-		local by, order = {}, {}
-		for _, c in ipairs(s.cons) do
-			local k = c.x .. " " .. c.y
-			local a = by[k]
-			if not a then
-				a = { x = c.x, y = c.y, lo = 0, r = math.huge }
-				by[k], order[#order + 1] = a, a
-			end
-			a.lo, a.r = math.max(a.lo, c.lo), math.min(a.r, c.hi)
-		end
-		s.patches = {}
-		for _, a in ipairs(order) do
-			if a.r < math.huge and a.lo <= a.r then
-				s.patches[#s.patches + 1] = { x = a.x, y = a.y, lo = a.lo, r = a.r, cons = { { x = a.x, y = a.y, lo = a.lo, hi = a.r } } }
-			end
-		end
-	end
-	return s
 end
 
 -- A place's true shape (Grid.lua's G.Shape: every point its bounds allow), made when first asked
@@ -664,19 +666,17 @@ end
 -- own. A place holding a smaller one of the same creature says nothing that one does not, and is
 -- left out. pace, when given, is called after each life, sighting and place weighed (the Compendium
 -- yields there, so one creature's first solve spreads over frames: between a guard's last sighting and
--- its first shape it ran 18 ms unpaced in the game, 2026-12-04). What is left, { spots, areas, patches, moved,
--- atOnce }:
+-- its first shape it ran 18 ms unpaced in the game, 2026-12-04). What is left, { spots, areas, sure,
+-- weak, moved, atOnce }:
 --   spots    places no wider than T.SPOT ({ x, y, r } yards): where it stands; the spots of one ID
 --            that overlap are one spot (the tightest of them), as many as the distinct spots it
 --            stands on
 --   areas    the wider places: where it may stand, each with its true shape (T.Shape)
---   patches  the lives whose bounds share no point moved while watched (proven): where each was at
---            each moment Harvest read it (the bounds one record set, from one place of the
---            player's: a ring round it, { x, y, lo, r }, with its shape), all of them where it
---            roams, a patch inside another left out; nil when none did. roams is their shapes'
---            union (Grid.lua's G.Union): where it roams, as one place drawn, measured and walked moved is whether one did, and atOnce then how many of it were seen at once
---            at most: lives of it seen over times that overlap, which only lives on one layer can
---            (each layer's copy has its own GUID)
+--   sure, weak  where the lives that moved while watched (bounds that share no point, or edges
+--            read moving: proven) may be, T.Tiers' two tiers (Grid shapes; weak holds sure), nil when
+--            none moved or none of their sightings placed anything; moved is whether one did, and
+--            atOnce then how many of it were seen at once at most: lives of it seen over times that
+--            overlap, which only lives on one layer can (each layer's copy has its own GUID)
 local function before(a, b)
 	if a.r ~= b.r then return a.r < b.r end
 	if a.x ~= b.x then return a.x < b.x end
@@ -706,25 +706,22 @@ local function atOnce(lives)
 end
 function T.Places(f, map, m, id, pace)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	local places, patches = {}, {}
+	local places, movers = {}, {}
 	local function placed(bounds, l)
 		local s = placeOf(bounds, m, pace, l)
 		if not s.tight or s.tight.hi == math.huge then return end -- no bound on how far: no place
-		if not s.p then
-			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
-			return true
-		end
+		if not s.p then return true end -- it moved: where it may be is T.Tiers'
 		places[#places + 1] = s.p
 	end
-	local moved = false
 	local mine = {}
 	for _, l in ipairs(f.livesOf[id] or {}) do
 		if l.map == map then
 			mine[#mine + 1] = l
-			moved = placed(l.bounds, l) or moved
+			if placed(l.bounds, l) then movers[#movers + 1] = l end
 			if pace then pace() end
 		end
 	end
+	local moved = #movers > 0
 	local maps = f.sights[id]
 	for _, b in ipairs(maps and maps[map] or {}) do
 		local one = singles[b] or { b }
@@ -794,41 +791,280 @@ function T.Places(f, map, m, id, pace)
 	for _, a in ipairs(kept) do
 		if not spot(a) then areas[#areas + 1] = a end
 	end
-	local whole
-	if #patches > 0 then
-		-- a patch inside another adds nothing to where it roams: widest first, each kept unless
-		-- a kept one's shape holds its shape
-		table.sort(patches, function(a, b)
-			if a.r ~= b.r then return a.r > b.r end
-			if a.x ~= b.x then return a.x < b.x end
-			return a.y < b.y
-		end)
-		whole = {}
-		for _, a in ipairs(patches) do
-			if pace then pace() end
-			local inside = false
-			for _, b in ipairs(whole) do
-				if apart(a, b) + a.r <= b.r and within(a, b, pace) then inside = true break end
-			end
-			if not inside then whole[#whole + 1] = a end
-		end
-	end
-	-- every area and patch with its shape made now, the solve's pace still at hand
+	-- every area with its shape made now, the solve's pace still at hand
 	for _, a in ipairs(areas) do
 		if pace then pace() end
 		T.Shape(a, pace)
 	end
-	local roams
-	if whole then
-		local shapes = {}
-		for _, a in ipairs(whole) do
-			if pace then pace() end
-			shapes[#shapes + 1] = T.Shape(a, pace)
-		end
-		roams = HarvestChecklist.Grid.Union(shapes, pace)
-	end
-	return { spots = spots, areas = areas, patches = whole, roams = roams, moved = moved, atOnce = moved and atOnce(mine) or nil }
+	-- where the lives that moved may be (T.Tiers): Sure and Weakly
+	local tiers = moved and T.Tiers(f, map, m, id, movers, pace) or nil
+	return { spots = spots, areas = areas, sure = tiers and tiers.sure, weak = tiers and tiers.weak, moved = moved,
+		atOnce = moved and atOnce(mine) or nil }
 end
+
+-- Where a creature that moves may be (the second consultant's model, scratchpad agy/report.md,
+-- 2026-12-05, approved by the player then): for each of its lives that moved (T.Places' movers), each
+-- record's sighting placed where every other record of the same stretch allows it, given how far it
+-- can walk between them (a square kept when its worst bound, less that walk, misses by no more than the
+-- best square's, and half a square's diagonal); between two sightings in a row, the corridor of squares
+-- it can pass through in the time between them. Each square of a sighting or corridor is ranked by how
+-- often a moving life of it was there when the square was looked at, (there + 1) / (looks + T.EMPTY)
+-- (T.Occupancy's counts, its moving lives' for "there"), against the best square of the same sighting
+-- or corridor: Sure at a third of that best or more (the player's approval, 2026-12-05), in a sighting,
+-- or in a corridor with G.REACH yards of slack or less; Weakly at a tenth or more (approved 2026-12-05;
+-- a square never looked at rates 1 / T.EMPTY, a tenth of the most any can, so the Weakly cut never
+-- drops ground not looked at). Its speed: the fastest its edges read (schema 21), else T.WALK, 2.5 yd/s,
+-- a walk (approved 2026-12-05). A sighting or corridor of more squares than one plate's circle (pi *
+-- ((G.SETTING + T.PLATE) / G.SHAPE)^2, 508) places nothing, nor a corridor with more slack than a
+-- plate's reach: a creature unseen that long may be anywhere. Measured against the simulator's truth
+-- (24 fresh worlds) and the real journal: the orphan's Sure + Weakly 99.9% of its true seconds at
+-- 5.5 times its true ground (the union it replaces: 100% at 10.9 times; on the journal 618 squares
+-- for its 3,850), Bounty Hunter Kolark's held-out shadow walk 96.6% where it had been looked at.
+-- { sure, weak } (Grid shapes; weak holds sure), nil with neither. pace as T.Places'.
+T.WALK = 2.5
+T.SURE, T.WEAK = 1 / 3, 1 / 10
+T.EMPTY = 10 -- the looks a square needs to say "never" (BookTab's UI.OCC_EMPTY), its rate's prior
+function T.Tiers(f, map, m, id, movers, pace)
+	if not (movers and #movers > 0) then return nil end
+	local G = HarvestChecklist.Grid
+	local S = G.SHAPE
+	local h = S / math.sqrt(2)
+	local plate = G.SETTING + T.PLATE
+	local circle = math.floor(math.pi * (plate / S) ^ 2)
+	local nx, ny = math.ceil(m.w / S), math.ceil(m.h / S)
+	local all = T.Occupancy(f, map, m, id, pace)
+	local only = {}
+	for _, l in ipairs(movers) do only[l] = true end
+	local moving = T.Occupancy(f, map, m, id, pace, only)
+	local looks, there = {}, {}
+	for j, row in pairs(all and all.cells or {}) do
+		for i, c in pairs(row) do looks[j * nx + i] = c[1] end
+	end
+	for j, row in pairs(moving and moving.cells or {}) do
+		for i, c in pairs(row) do
+			if c[2] > 0 then there[j * nx + i] = c[2] end
+		end
+	end
+	local function rate(q) return ((there[q] or 0) + 1) / ((looks[q] or 0) + T.EMPTY) end
+	local sure, weak = {}, {}
+	local function keep(cells, into, part)
+		local best = 0
+		for _, q in ipairs(cells) do
+			local r = rate(q)
+			if r > best then best = r end
+		end
+		local cut = part * best - 1e-12
+		for _, q in ipairs(cells) do
+			if rate(q) >= cut then into[q] = true end
+		end
+	end
+	-- a kept sighting's cells summed up: their box and the circle round the box's middle
+	local function summary(cells)
+		local x0, x1, y0, y1 = math.huge, -math.huge, math.huge, -math.huge
+		for _, q in ipairs(cells) do
+			local x, y = (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S
+			x0, x1, y0, y1 = math.min(x0, x), math.max(x1, x), math.min(y0, y), math.max(y1, y)
+		end
+		local cx, cy, r2 = (x0 + x1) / 2, (y0 + y1) / 2, 0
+		for _, q in ipairs(cells) do
+			local dx, dy = (q % nx + 0.5) * S - cx, (math.floor(q / nx) + 0.5) * S - cy
+			r2 = math.max(r2, dx * dx + dy * dy)
+		end
+		return { x0 = x0, x1 = x1, y0 = y0, y1 = y1, cx = cx, cy = cy, r = math.sqrt(r2) }
+	end
+	-- the least yards from x, y into a summed sighting (by its box and its circle)
+	local function into(x, y, b)
+		local dx = math.max(0, b.x0 - x, x - b.x1)
+		local dy = math.max(0, b.y0 - y, y - b.y1)
+		return math.max(math.sqrt(dx * dx + dy * dy), math.max(0, math.sqrt((x - b.cx) ^ 2 + (y - b.cy) ^ 2) - b.r))
+	end
+	local function between(a, b)
+		if a.ms and b.ms then return math.abs(a.ms - b.ms) / 1000 end
+		return math.abs(a.t - b.t) + 1 -- whole seconds: one more for the stamps' rounding
+	end
+	local disturbed = {}
+	for _, l in ipairs(f.livesOf[id] or {}) do
+		if l.map == map then
+			for sk in pairs(l.disturbed or {}) do disturbed[sk] = true end
+		end
+	end
+	local mw, mh, eps = m.w / 1000, m.h / 1000, math.sqrt(m.w * m.w + m.h * m.h) / 2000
+	for _, l in ipairs(movers) do
+		local v, by, order = 0, {}, {}
+		for _, e in ipairs(events[l.bounds] or {}) do
+			if (e.speed or 0) > v then v = e.speed end
+			local sk = e.sk or ""
+			if not by[sk] then
+				by[sk] = {}
+				order[#order + 1] = sk
+			end
+			local d = e.rd and eps or 0
+			local s = by[sk]
+			s[#s + 1] = { ax = e.x * mw, ay = e.y * mh, lo = math.max(0, e.lo - d), hi = e.hi + d, t = e.t or 0, ms = e.ms }
+		end
+		if v <= 0 then v = T.WALK end
+		for _, sk in ipairs(order) do
+			if not disturbed[sk] then
+				local sec = by[sk]
+				local n = #sec
+				local kept = {}
+				for k = 1, n do
+					local ek = sec[k]
+					if ek.hi < math.huge then
+						local rad = ek.hi + h
+						local x0, x1, y0, y1 = 0, m.w, 0, m.h
+						for j = 1, n do
+							local ej = sec[j]
+							if ej.hi < math.huge then
+								local r = ej.hi + v * between(ek, ej) + h
+								x0, x1 = math.max(x0, ej.ax - r), math.min(x1, ej.ax + r)
+								y0, y1 = math.max(y0, ej.ay - r), math.min(y1, ej.ay + r)
+							end
+							if pace and j % 256 == 0 then pace() end
+						end
+						if x1 < x0 or y1 < y0 then
+							x0, x1 = math.max(0, ek.ax - rad), math.min(m.w, ek.ax + rad)
+							y0, y1 = math.max(0, ek.ay - rad), math.min(m.h, ek.ay + rad)
+						end
+						local i0, i1 = math.max(0, math.floor(x0 / S)), math.min(nx - 1, math.ceil(x1 / S) - 1)
+						local j0, j1 = math.max(0, math.floor(y0 / S)), math.min(ny - 1, math.ceil(y1 / S) - 1)
+						if i1 >= i0 and j1 >= j0 then
+							-- the other records that can bind a square of this box at all
+							local rel, walk = {}, {}
+							local limit = math.sqrt(2) * rad
+							for j = 1, n do
+								if j ~= k then
+									local ej = sec[j]
+									local w = v * between(ek, ej)
+									local sep = math.sqrt((ej.ax - ek.ax) ^ 2 + (ej.ay - ek.ay) ^ 2)
+									if sep + limit - ej.hi > w or ej.lo - math.max(0, sep - limit) > w then
+										rel[#rel + 1], walk[#walk + 1] = ej, w
+									end
+								end
+								if pace and j % 256 == 0 then pace() end
+							end
+							local outer, inner = math.max(0, ek.hi - h), ek.lo + h
+							local least = outer > inner and math.pi * (outer * outer - inner * inner) / (S * S) or 0
+							local whole = ek.ax - outer >= 0 and ek.ax + outer <= m.w and ek.ay - outer >= 0 and ek.ay + outer <= m.h
+							-- a ring wider than a plate's circle with nothing to narrow it: none of its squares
+							if not (#rel == 0 and whole and least > circle) then
+								local keys, devs, best = {}, {}, math.huge
+								for j = j0, j1 do
+									local py = (j + 0.5) * S
+									for i = i0, i1 do
+										local px = (i + 0.5) * S
+										local own = math.sqrt((px - ek.ax) ^ 2 + (py - ek.ay) ^ 2)
+										local dv = math.max(own - ek.hi, ek.lo - own)
+										for r = 1, #rel do
+											local ej = rel[r]
+											local d = math.sqrt((px - ej.ax) ^ 2 + (py - ej.ay) ^ 2)
+											local miss = math.max(d - ej.hi, ej.lo - d) - walk[r]
+											if miss > dv then dv = miss end
+										end
+										keys[#keys + 1], devs[#devs + 1] = j * nx + i, dv
+										if dv < best then best = dv end
+									end
+									if pace then pace() end
+								end
+								local tol = math.max(0, best) + h
+								local cells = {}
+								for q = 1, #keys do
+									if devs[q] <= tol then cells[#cells + 1] = keys[q] end
+								end
+								if #cells > 0 and #cells <= circle then
+									keep(cells, sure, T.SURE)
+									keep(cells, weak, T.WEAK)
+									kept[#kept + 1] = { e = ek, cells = cells, box = summary(cells) }
+								end
+							end
+						end
+					end
+				end
+				-- the corridors between sightings in a row
+				for q = 1, #kept - 1 do
+					local A, B = kept[q], kept[q + 1]
+					local dt = between(A.e, B.e)
+					local reach = v * dt
+					local ba, bb = A.box, B.box
+					local gx = math.max(0, ba.x0 - bb.x1, bb.x0 - ba.x1)
+					local gy = math.max(0, ba.y0 - bb.y1, bb.y0 - ba.y1)
+					local gap = math.max(math.sqrt(gx * gx + gy * gy), math.max(0, math.sqrt((bb.cx - ba.cx) ^ 2 + (bb.cy - ba.cy) ^ 2) - ba.r - bb.r))
+					local most = reach - gap
+					if dt > 0 and most >= -2 * h and most <= plate + 0.3 then
+						local pad = math.max(0, most) / 2 + S
+						local i0 = math.max(0, math.floor((math.max(0, math.min(ba.x0, bb.x0) - pad)) / S))
+						local i1 = math.min(nx - 1, math.ceil(math.min(m.w, math.max(ba.x1, bb.x1) + pad) / S) - 1)
+						local j0 = math.max(0, math.floor((math.max(0, math.min(ba.y0, bb.y0) - pad)) / S))
+						local j1 = math.min(ny - 1, math.ceil(math.min(m.h, math.max(ba.y1, bb.y1) + pad) / S) - 1)
+						local cells, least = {}, math.huge
+						for j = j0, j1 do
+							local py = (j + 0.5) * S
+							for i = i0, i1 do
+								local px = (i + 0.5) * S
+								local sd = into(px, py, ba) + into(px, py, bb)
+								if sd < least then least = sd end
+								if sd <= reach + 2 * h then cells[#cells + 1] = j * nx + i end
+							end
+							if pace then pace() end
+						end
+						local slack = math.max(0, reach - least)
+						if #cells > 0 and #cells <= circle and slack <= plate + 0.3 then
+							if slack <= G.REACH then keep(cells, sure, T.SURE) end
+							keep(cells, weak, T.WEAK)
+						end
+					end
+				end
+			end
+		end
+	end
+	-- only ground one can walk (T.Floor), and no fragment smaller than the narrowest band a reading
+	-- gives: an interaction ring changes over T.NEAR[2]'s 4.2 yd (11.6 less 7.4, measured), so a
+	-- disc of that radius, pi * 4.2^2 / 16, 3.5 squares, is the least a reading can tell apart; a
+	-- fragment of 3 squares or fewer is the squares' rounding, never a place (the critic, 2026-12-05:
+	-- "tiny detached fragments"). A Weakly fragment dropped takes the Sure inside it.
+	local least = math.floor(math.pi * (T.NEAR[2][2] - T.NEAR[2][1]) ^ 2 / (S * S))
+	local function clean(set, within)
+		if floorOf then
+			local n = 0
+			for q in pairs(set) do
+				if floorOf(map, (q % nx + 0.5) * S, (math.floor(q / nx) + 0.5) * S) == false then set[q] = nil end
+				n = n + 1
+				if pace and n % 64 == 0 then pace() end -- a walking-map tile read in steps
+			end
+		end
+		local seen = {}
+		for q in pairs(set) do
+			if not seen[q] and (not within or within[q]) then
+				local part, k = { q }, 1
+				seen[q] = true
+				while k <= #part do
+					local c = part[k]
+					k = k + 1
+					local i, j = c % nx, math.floor(c / nx)
+					for _, n in ipairs({ i > 0 and c - 1, i < nx - 1 and c + 1, j > 0 and c - nx, j < ny - 1 and c + nx }) do
+						if n and set[n] and not seen[n] then
+							seen[n] = true
+							part[#part + 1] = n
+						end
+					end
+				end
+				if #part <= least then
+					for _, c in ipairs(part) do set[c] = nil end
+				end
+			end
+			if pace then pace() end
+		end
+	end
+	clean(weak)
+	for q in pairs(sure) do
+		if not weak[q] then sure[q] = nil end
+	end
+	clean(sure)
+	local s, w = G.Cells(sure, nx), G.Cells(weak, nx)
+	if not w then return nil end
+	return { sure = s, weak = w }
+end
+
 
 -- Occupancy (the player, 2026-12-04: "if I've walked in places x y z and almost never see an orphan
 -- in place a from distance b, surely you can narrow it down"): for each square of the map (Grid.lua's
@@ -844,7 +1080,7 @@ end
 -- without its sample: { step, cells = { [j] = { [i] = { looks, there } } } } (squares looked at only),
 -- nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges or the path grow:
 -- the looks of the map's path are counted once for every creature (f.looks), each new point added.
-local OCC_PACE = 64 -- path points between paces
+local OCC_PACE = 8 -- path points between paces (each lays up to ~130 squares: 64 made a 15 ms slice once every creature's map made its occupancy, 2026-12-05)
 local function squaresOf(px, py, R, S, fn)
 	local r2 = R * R
 	for j = math.floor((py - R) / S), math.floor((py + R) / S) do
@@ -871,7 +1107,7 @@ function T.OccupancyKept(f, map, id)
 	if not c then return nil, false end
 	return c.answer, c.touched == (f.touched[id] or 0) and c.n == (P and #P.x or 0) and c.during == T.When(f, "npc:" .. id)
 end
-function T.Occupancy(f, map, m, id, pace)
+function T.Occupancy(f, map, m, id, pace, only)
 	local P = f.paths[map]
 	if not P then return nil end
 	local G = HarvestChecklist.Grid
@@ -891,14 +1127,14 @@ function T.Occupancy(f, map, m, id, pace)
 		end
 		if pace and i % OCC_PACE == 0 then pace() end
 	end
-	local key = id .. ":" .. map
+	local key = id .. ":" .. map .. (only and ":moving" or "")
 	local during = T.When(f, "npc:" .. id)
 	local c = f.occ[key]
 	if c and c.touched == (f.touched[id] or 0) and c.n == N and c.during == during then return c.answer end
 	-- this creature's: the stretches it was seen disturbed on, and its holiday
 	local lives, out = {}, {}
 	for _, l in ipairs(f.livesOf[id] or {}) do
-		if l.map == map then lives[#lives + 1] = l end
+		if l.map == map and (not only or only[l]) then lives[#lives + 1] = l end
 		for sk in pairs(l.disturbed or {}) do out[sk] = true end
 	end
 	local function counts(i) return P.ok[i] and not out[P.sk[i]] and (not during or T.During(during, P.ev[i] or nil)) end

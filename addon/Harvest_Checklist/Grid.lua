@@ -346,6 +346,26 @@ local function runs(spans)
 	end
 	return out
 end
+-- the shape of a set of squares ({ [j * nx + i] = true }, nx squares a row), nil with none
+function G.Cells(set, nx)
+	local by = {}
+	for q in pairs(set) do
+		local j = math.floor(q / nx)
+		local row = by[j] or {}
+		by[j] = row
+		row[#row + 1] = { q - j * nx, q - j * nx }
+	end
+	local rows, lo, hi, count = {}, nil, nil, 0
+	for j, row in pairs(by) do
+		local r = runs(row)
+		rows[j] = r
+		for k = 1, #r, 2 do count = count + r[k + 1] - r[k] + 1 end
+		if not lo or j < lo then lo = j end
+		if not hi or j > hi then hi = j end
+	end
+	if count == 0 then return nil end
+	return { step = G.SHAPE, rows = rows, j0 = lo, j1 = hi, n = count }
+end
 -- the shape of the points cons all allow (each { x, y, lo, hi }, as G.Region's), within the circle
 -- x, y, r that holds them (G.Region's answer); pace as G.Region's
 function G.Shape(cons, x, y, r, pace)
