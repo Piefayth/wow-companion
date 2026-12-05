@@ -340,7 +340,7 @@ function WC.ToolPage(p, home, name)
 	end
 	empty.icon = empty:CreateTexture(nil, "ARTWORK")
 	empty.icon:SetPoint("CENTER", empty, "LEFT", 30, 0)
-	empty.words = S.Font(empty, S.FONT.title, S.NAME)
+	empty.words = S.Font(empty, S.FONT.row, S.NAME)
 	empty.words:SetWordWrap(false)
 
 

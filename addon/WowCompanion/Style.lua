@@ -1160,7 +1160,7 @@ end
 -- joints on a bronze wire SLAB_PITCH apart, then what comes next at the right. A route too long for
 -- the wire's room keeps the room: its stops draw closer and, under SLAB_BEADS apart, as beads, the
 -- stop headed to alone a whole numbered joint.
-local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 84, 16, 44, 30
+local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 76, 16, 44, 30
 Style.SLAB = SLAB
 
 function Style.List(content, onEnter, onPress, onMenu)
@@ -1353,7 +1353,9 @@ function Style.List(content, onEnter, onPress, onMenu)
 			art.next:SetShown(slab ~= nil)
 			art.next:SetText(slab and slab.next or "")
 			for _, t in ipairs(art.sides) do t:SetShown(slab ~= nil) end
-			self.text:SetFontObject(slab and Style.FONT.title or Style.FONT.row)
+			-- a slab's name is Body, as a row's (Title, it was "pretty big" for a card in a list: the
+			-- player, 2026-12-05; Title is the band's alone)
+			self.text:SetFontObject(Style.FONT.row)
 			self.right:SetFontObject(slab and Style.FONT.caption or Style.FONT.row)
 			if slab then self.rule:Hide() end
 			if not slab then
@@ -1522,7 +1524,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 					row.text:SetPoint("TOPLEFT", SLAB_X, -12)
 					row.text:SetMaxLines(1)
 					row.right:ClearAllPoints()
-					row.right:SetPoint("TOPRIGHT", -SLAB_X, -17) -- Small, on the name's baseline
+					row.right:SetPoint("TOPRIGHT", -SLAB_X, -12 - Style.Baseline(Style.SIZE.row, Style.SIZE.caption) * 2) -- Small, on the name's baseline
 					local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
 					row.text:SetWidth(math.max(1, w - 2 * SLAB_X - rw))
 					row.detail:ClearAllPoints()

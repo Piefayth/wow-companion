@@ -2656,7 +2656,9 @@ local function homeItems(ent)
 		out[#out + 1] = { key = "home:haul", name = "Haul", go = P.list("haul", nil, "Haul"), icon = [[Interface\Icons\INV_Misc_Bag_08]],
 			right = ("%s   %s"):format(worth ~= "" and worth or money(0), plural(k, "kill", "kills")) }
 	end
-	out[#out + 1] = { heading = "Nearest", key = "head:nearest" }
+	local nearestHead = { heading = "Nearest", key = "head:nearest" }
+	out[#out + 1] = nearestHead
+	local tiles, here = {}, 0
 	-- a tile: the nearest answer here; else the nearest thing here that might answer but no record
 	-- has checked ("?" and its distance; the preview names it and what would check it)
 	for _, p in ipairs(FX.PICKS) do
@@ -2670,7 +2672,18 @@ local function homeItems(ent)
 		if not best and near then tile.unchecked, tile.lead = true, "?" end
 		tile.right = (not C.Ready() and "") or (sub and M.led(tile, yards(sub.dist)))
 			or (all > 0 and "elsewhere") or (unchecked > 0 and "unchecked") or "--"
+		if sub then here = here + 1 end
+		tiles[#tiles + 1] = tile
 		out[#out + 1] = tile
+	end
+	-- none of them on this map: said once, on the label, the tiles dim with no word each (ten
+	-- tiles reading "elsewhere" were a wall of one word: the player, 2026-12-05); "unchecked" is
+	-- another fact and stays on its tile
+	if C.Ready() and here == 0 then
+		nearestHead.right = "none on this map"
+		for _, tile in ipairs(tiles) do
+			if tile.right == "elsewhere" then tile.right, tile.dim = "", true end
+		end
 	end
 	return out, false
 end
