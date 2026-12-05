@@ -160,7 +160,9 @@ C_Item = {
 	-- every ask kept: Find must never ask the game per letter
 	RequestLoadItemDataByID = function(id) ASKS = (ASKS or 0) + 1 end,
 	GetItemIconByID = function() return 134400 end,
-	GetItemInfoInstant = function(id) return id, nil, nil, nil, nil, id == 9999 and 4 or 7, 0 end,
+	-- class 7 (trade goods) in two kinds, leather (2318, 4234) and the rest; the belt a worn thing
+	GetItemInfoInstant = function(id) return id, nil, nil, id == 9999 and "INVTYPE_WAIST" or "", nil, id == 9999 and 4 or 7, (id == 2318 or id == 4234) and 6 or 0 end,
+	GetItemSubClassInfo = function(c, s) return s == 6 and "Leather" or "Other" end,
 	GetItemCount = function() return 0 end,
 	GetItemStats = function(link) return link == "worn-belt" and { ITEM_MOD_AGILITY_SHORT = 2 } or { ITEM_MOD_AGILITY_SHORT = 4 } end,
 	GetItemClassInfo = function(c) return c == 7 and "Trade Goods" or "Armor" end,
@@ -615,6 +617,32 @@ LISTINGS = nil
 tool.mouseHold = nil
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
+-- the shelves are levels: the classes, then a class's kinds where it has more than one (a level with
+-- one group is passed over: Armor's one belt opens as its items), then the items by name
+tool:Home()
+tool.chosen = "buying"
+tool:Draw()
+pad.cross()
+tool.chosen = "shelves"
+tool:Draw()
+pad.cross()
+out.shelf_classes = rows()
+tool.chosen = "shelves:7"
+tool:Draw()
+pad.cross()
+out.shelf_kinds = rows()
+out.shelf_trail = header()
+tool.chosen = "shelves:7:6"
+tool:Draw()
+pad.cross()
+out.shelf_items = rows()
+tool:Pop()
+tool:Pop()
+tool.chosen = "shelves:4"
+tool:Draw()
+pad.cross()
+out.shelf_one = rows()
+tool:Home()
 -- collect: Take all only at an open mailbox
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
 tool:Home()
@@ -962,6 +990,11 @@ def main():
     want("one cancel a hold", o["cancel_once"], 1)
     want("a click cancels nothing", o["cancel_clicked"], 0)
     want("the mouse held on the row cancels", o["cancel_mouse_held"], 1)
+    want("the shelves: the classes, Blizzard's order", o["shelf_classes"], "shelves:4,shelves:7")
+    want("a class's kinds", o["shelf_kinds"], "shelves:7:6,shelves:7:0")
+    want("the trail in a class", o["shelf_trail"], "Counter  >  Buying  >  Shelves  >  Trade Goods")
+    want("a kind's items, by name", o["shelf_items"], "item:4234,item:2318")
+    want("a class of one kind opens as its items", o["shelf_one"], "item:9999")
     want("the trail in Buying", o["buy_trail"], "Counter  >  Buying")
     want("Buying opens on Find", o["front_first"], "find")
     want("a commodity's Buy page: how many, and the buy", o["ladder"], "units,buy")

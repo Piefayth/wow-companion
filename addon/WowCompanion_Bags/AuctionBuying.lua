@@ -29,7 +29,8 @@ X.itemName, X.WAIT = itemName, WAIT
 local function itemIcon(id) return C_Item.GetItemIconByID(id) end
 
 -- The catalogue of the house's newest read, built a slice a frame (thousands of items: one frame
--- would freeze): { [id] = { id, up (units listed), low (cheapest each), class, sub, name, words } }
+-- would freeze): { [id] = { id, up (units listed), low (cheapest each), class, sub, slot (what is
+-- worn: where), name, words } }
 -- and the measures read with it, evidence per item (Market.Evidence: normal, perDay). cat.done once
 -- built. An item's name (and its words, AuctionBuy.Words, what Find matches) is the game's: most of
 -- a read's items are not in the client's cache (5,388 of 7,115 on 2026-12-05), so each is asked
@@ -89,9 +90,9 @@ builder:SetScript("OnUpdate", function(self)
 			end
 		end
 		if up > 0 then
-			local _, _, _, _, _, class, sub = C_Item.GetItemInfoInstant(id)
+			local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
 			local ev = Mk().Evidence(p.h, id)
-			local it = { id = id, up = up, low = low, class = class, sub = sub,
+			local it = { id = id, up = up, low = low, class = class, sub = sub, slot = slot,
 				normal = ev and ev.normal, perDay = ev and ev.perDay }
 			cat.items[id] = it
 			cat.order[#cat.order + 1] = id
@@ -405,42 +406,71 @@ local recentPlace = listPlace("recent", "Recent", function()
 	end
 	return out
 end)
--- the shelves: Blizzard's item classes, in its order; a shelf opens its items as a list
+-- The shelves: the house's read by what an item is, a level a place (cross in, circle back; the
+-- player, 2026-12-04: a set to pick one of is a level, never a row that opens). Blizzard's item
+-- classes in its order, then a class's kinds (its subclasses), then, for what is worn, the slot;
+-- a level with one group or none is passed over, so every place is a real choice or the items
+-- themselves, by name.
 local function shelfName(class) return (C_Item.GetItemClassInfo and C_Item.GetItemClassInfo(class)) or ("Class " .. class) end
-local shelvesPlace = listPlace("shelves", "Shelves", function()
-	local count = {}
-	for _, id in ipairs(cat.order) do
-		local c = cat.items[id].class
-		if c then count[c] = (count[c] or 0) + 1 end
+local LEVELS = {
+	function(it) return it.class, shelfName(it.class) end,
+	function(it) return it.sub, C_Item.GetItemSubClassInfo and C_Item.GetItemSubClassInfo(it.class, it.sub) end,
+	function(it) return it.slot, _G[it.slot] end,
+}
+local function byName(a, b)
+	if (a.name or "~") ~= (b.name or "~") then return (a.name or "~") < (b.name or "~") end
+	return a.id < b.id
+end
+local shelfRows
+local function shelfPlace(id, title, within, depth)
+	return listPlace(id, title, function()
+		local found = {}
+		for _, cid in ipairs(cat.order) do
+			local it = cat.items[cid]
+			if within(it) then found[#found + 1] = it end
+		end
+		return shelfRows(id, found, within, depth)
+	end)
+end
+function shelfRows(id, found, within, depth)
+	local level = LEVELS[depth]
+	if not level then
+		table.sort(found, byName)
+		local rows = {}
+		for i = 1, math.min(#found, MAX) do
+			local it = found[i]
+			rows[#rows + 1] = itemRow(it.id, ("%s up"):format(WC.Style.Count(it.up)), money(it.low))
+		end
+		return rows
 	end
-	local classes = {}
-	for c in pairs(count) do classes[#classes + 1] = c end
-	table.sort(classes, B.ShelfOrder)
-	local out = {}
-	for _, c in ipairs(classes) do
-		local name = shelfName(c)
-		out[#out + 1] = { key = "shelf:" .. c, name = name, right = WC.Style.Count(count[c]),
-			go = listPlace("shelf:" .. c, name, function()
-				local found = {}
-				for _, id in ipairs(cat.order) do
-					local it = cat.items[id]
-					if it.class == c then found[#found + 1] = it end
-				end
-				table.sort(found, function(a, b)
-					if (a.name or "~") ~= (b.name or "~") then return (a.name or "~") < (b.name or "~") end
-					return a.id < b.id
-				end)
-				local rows = {}
-				for i = 1, math.min(#found, MAX) do
-					local it = found[i]
-					rows[#rows + 1] = itemRow(it.id, ("%s up"):format(WC.Style.Count(it.up)), money(it.low))
-				end
-				return rows
-			end) }
+	local groups, order = {}, {}
+	for _, it in ipairs(found) do
+		local key, name = level(it)
+		if key and key ~= "" then
+			local g = groups[key]
+			if not g then
+				g = { key = key, name = name or tostring(key), n = 0 }
+				groups[key] = g
+				order[#order + 1] = g
+			end
+			g.n = g.n + 1
+		end
 	end
-	return out
-end)
-
+	-- one group or none: no choice to make here, the next level's
+	if #order < 2 then return shelfRows(id, found, within, depth + 1) end
+	if depth == 1 then table.sort(order, function(a, b) return B.ShelfOrder(a.key, b.key) end)
+	else table.sort(order, function(a, b) return a.name < b.name end) end
+	local rows = {}
+	for _, g in ipairs(order) do
+		local key = g.key
+		rows[#rows + 1] = { key = ("%s:%s"):format(id, tostring(key)), name = g.name, right = WC.Style.Count(g.n),
+			go = shelfPlace(("%s:%s"):format(id, tostring(key)), g.name, function(it)
+				return within(it) and (level(it)) == key
+			end, depth + 1) }
+	end
+	return rows
+end
+local shelvesPlace = shelfPlace("shelves", "Shelves", function(it) return it.class ~= nil end, 1)
 
 -- An item's picture: its chart over the read's top rungs
 function X.Preview(tool, id)
