@@ -3628,10 +3628,11 @@ local function drawMap(sub)
 		-- never one outline (the player's approval of the tiers, 2026-12-05)
 		if placed.weak then
 			-- a Weakly ground wider than one plate's circle (508 squares: the most one reading bounds)
-			-- fades by how much wider, so a district-sized one never carries the eye (the critic,
-			-- 2026-12-05: Kolark's filled most of the Valley of Honor); no edge of its own
+			-- fades by the square root of how much wider, so a district-sized one never carries the eye
+			-- (the critic, 2026-12-05: Kolark's filled most of the Valley of Honor) yet is found without
+			-- hunting (the next critic: the orphan's read as a near-invisible haze); no edge of its own
 			local w = LOOK.weak
-			local fade = math.min(1, math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) / placed.weak.n)
+			local fade = math.min(1, math.floor(math.pi * ((G.SETTING + T.PLATE) / G.SHAPE) ^ 2) / placed.weak.n) ^ 0.5
 			E.shapes[#E.shapes + 1] = { shape = placed.weak, fill = { w[1], w[2], w[3], w[4] * fade } }
 			E.weak = placed.weak
 		end

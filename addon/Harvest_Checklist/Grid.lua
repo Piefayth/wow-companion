@@ -690,7 +690,40 @@ end
 -- step moves the edge in by at most its own amount, and SIMPLE + CUT is under 0.35, so no square of s
 -- is ever cut. Only squares beside a run's end can hold an edge, so the cost is the edge's length,
 -- not the shape's area.
-local SIMPLE, OUT, CUT = 0.18, 0.75, 0.15
+local SIMPLE, OUT, CUT, HOLLOW = 0.18, 0.75, 0.15, 0.25
+-- the closed line pts (flat x, y, yards) with its corners cut (Chaikin's): a corner that bends the
+-- edge outward (convex: the cut moves the edge in) at a quarter of each side but never more than CUT
+-- of a square S; one that bends it inward (concave: the cut only moves the edge out, over ground
+-- outside the shape) at a quarter of each side but never more than HOLLOW of a square, so a notch
+-- or a staircase's step is rounded too (the critic, 2026-12-05: a right-angled notch, stair-steps
+-- on diagonals) and every point stays within a square of the shape;
+-- concaveOnly: the convex corners left as they are (a second pass, which would cut into a square)
+local function rounded(pts, orient, S, concaveOnly)
+	local k = #pts / 2
+	local function cut(p, len)
+		local a, c = (p - 2) % k + 1, p % k + 1
+		local ax, ay, cx, cy = pts[2 * a - 1], pts[2 * a], pts[2 * c - 1], pts[2 * c]
+		local v = ((cx - ax) * (pts[2 * p] - ay) - (cy - ay) * (pts[2 * p - 1] - ax)) * orient
+		if v < 0 then return len > 0 and math.min(0.25, HOLLOW * S / len) or 0.25 end
+		if concaveOnly or v == 0 then return 0 end
+		return len > 0 and math.min(0.25, CUT * S / len) or 0.25
+	end
+	local out = {}
+	local function put(x, y)
+		local n = #out
+		if n == 0 or out[n - 1] ~= x or out[n] ~= y then out[n + 1], out[n + 2] = x, y end
+	end
+	for p = 1, k do
+		local q = p % k + 1
+		local ax, ay, bx, by = pts[2 * p - 1], pts[2 * p], pts[2 * q - 1], pts[2 * q]
+		local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+		local ta, tb = cut(p, len), cut(q, len)
+		put(ax + (bx - ax) * ta, ay + (by - ay) * ta)
+		put(bx + (ax - bx) * tb, by + (ay - by) * tb)
+	end
+	if #out >= 4 and out[1] == out[#out - 1] and out[2] == out[#out] then out[#out], out[#out - 1] = nil, nil end
+	return out
+end
 -- the points of pts (flat x, y) from i to j kept by Douglas-Peucker within tol, into keep
 local function thin(pts, i, j, keep, orient)
 	local ax, ay, bx, by = pts[2 * i - 1], pts[2 * i], pts[2 * j - 1], pts[2 * j]
@@ -886,17 +919,7 @@ function G.Outline(s, pace)
 			kept = {}
 			for p = 1, 2 * m do kept[p] = pts[p] * S / 2 end
 		end
-		-- rounded once: each corner cut at a quarter of each side, at most CUT of a square
-		local round, k = {}, #kept / 2
-		for p = 1, k do
-			local ax, ay = kept[2 * p - 1], kept[2 * p]
-			local bx, by = kept[2 * (p % k) + 1], kept[2 * (p % k) + 2]
-			local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
-			local t = len > 0 and math.min(0.25, CUT * S / len) or 0.25
-			round[#round + 1], round[#round + 2] = ax + (bx - ax) * t, ay + (by - ay) * t
-			round[#round + 1], round[#round + 2] = bx + (ax - bx) * t, by + (ay - by) * t
-		end
-		lines[#lines + 1] = round
+		lines[#lines + 1] = rounded(rounded(kept, orient, S), orient, S, true)
 	end
 	s.outline = lines
 	return lines
