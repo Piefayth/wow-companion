@@ -366,6 +366,9 @@ local function buildTabs(frame, messages)
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
 	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on
 	pages[2]:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self) end)
+	-- its keys in the window's legend, as every page's: circle closes (a row's own left and right
+	-- are said there while the cursor is on it, WC.RowPrompt)
+	pages[2].pad = { prompts = function() return WC.Mouse() and {} or { { "PAD2", "Close" } } end }
 	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 10, label = "Window size",
 		text = "The size the Companion window opens at. Its corner grip changes it just for now.",
 		options = function() return frame.SIZE_NAMES or { "Small", "Medium", "Large" } end,
