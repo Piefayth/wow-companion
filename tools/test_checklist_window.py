@@ -1833,6 +1833,7 @@ def setup(seed, plant=False, claims=False):
     engine = open(os.path.join(CORE, "Engine.lua"), encoding="utf-8").read()
     child = re.search(r"(?ms)^(\s*)function WC\.ChildFrame\(.*?^\1end$", engine)
     lua.execute(child.group(0))
+    lua.execute(open(os.path.join(CORE, "Background.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Style.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Nav.lua"), encoding="utf-8").read())
     lua.execute(open(os.path.join(CORE, "Chart.lua"), encoding="utf-8").read())

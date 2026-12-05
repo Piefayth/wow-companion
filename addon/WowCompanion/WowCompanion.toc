@@ -9,6 +9,7 @@
 
 Engine.lua
 Perf.lua
+Background.lua
 Style.lua
 Nav.lua
 Chart.lua

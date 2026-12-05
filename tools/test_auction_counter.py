@@ -340,6 +340,10 @@ out.chosen_before = tool.chosen
 table.remove(PLAN, 2)
 tool:Draw()
 out.chosen_after = tool.chosen
+-- and it is the row lit, the only one, and a press is its own
+local lit = {}
+for _, r in pairs(tool.list.painted) do if r.chosen then lit[#lit + 1] = r.entry.key end end
+out.lit_after = table.concat(lit, ",")
 -- square holds the row back; then its cross only puts it back
 pad.square()
 tool:Draw()
@@ -993,7 +997,7 @@ def main():
     if not child:
         sys.exit("WC.ChildFrame not found in Engine.lua")
     lua.execute(child.group(0))
-    for path in (os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
+    for path in (os.path.join(CORE, "Background.lua"), os.path.join(CORE, "Style.lua"), os.path.join(CORE, "ScrollBar.lua"), os.path.join(CORE, "Chart.lua"),
                  os.path.join(CORE, "Nav.lua"), os.path.join(CORE, "ToolPage.lua"),
                  os.path.join(BAGS, "AuctionBuy.lua"), os.path.join(BAGS, "AuctionBuying.lua"),
                  os.path.join(BAGS, "AuctionCounter.lua")):
@@ -1028,6 +1032,7 @@ def main():
     want("left twice: a copper under the next seller down", o["down"], 184)
     want("one cursor: the chosen row before it leaves", o["chosen_before"], "sell:2318")
     want("one cursor: the row now at its place, never the first", o["chosen_after"], "sell:3820")
+    want("one cursor: the row lit is that row alone", o["lit_after"], "sell:3820")
     want("square holds the row back", o["held_key"], "hold")
     want("a held row's cross is no secure press", o["held_button"], None)
     want("a held row's cross never posts", o["held_posted"], False)

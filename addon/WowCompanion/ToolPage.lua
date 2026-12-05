@@ -638,7 +638,6 @@ function WC.ToolPage(p, home, name)
 		self.chosen = at and keys[at] or nil
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= self.chosen then self.editing = nil end
-		list.moved = nil
 		self.chosenAt = at
 		local chevrons = false
 		for _, it in ipairs(items) do if chevron(it) then chevrons = true break end end

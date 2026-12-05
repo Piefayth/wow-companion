@@ -1225,9 +1225,9 @@ function Style.List(content, onEnter, onPress, onMenu)
 	-- One cursor (the Auction tab's critique, 2026-12-04: a cancel then a cross cancelled another
 	-- auction): what is chosen survives by position. list:Pick(keys, key) -> the index of key among
 	-- the rows' keys in their order, else (key gone) the row now at the chosen one's last position,
-	-- the last row past the end, nil with no rows; list.moved is then true, for the page to send the
-	-- controller's pointer to the row it chose (its pad.first). list:Reset() forgets the position:
-	-- a new place starts at its first row, and the pointer is sent there too.
+	-- the last row past the end, nil with no rows. The page is one stop for Blizzard's pointer (the
+	-- tool page holds it there), so the row lit is the only cursor and every press reads it.
+	-- list:Reset() forgets the position: a new place starts at its first row.
 	function list:Pick(keys, key)
 		local at
 		for i, k in ipairs(keys) do
@@ -1235,14 +1235,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		if not at and #keys > 0 then
 			at = math.min(self.pickAt or 1, #keys)
-			if key ~= nil then self.moved = true end
 		end
 		if at then self.pickAt = at end
 		return at
 	end
 	function list:Reset()
 		self.pickAt = nil
-		self.moved = true
 	end
 	-- the probes: a row's words measured at a width with no row made for them (one font string a
 	-- face, shown at no alpha: a hidden one's wrapped height is not one to trust)
@@ -1569,11 +1567,11 @@ function Style.List(content, onEnter, onPress, onMenu)
 	-- row's value then keeps its column). Returns the y under what is laid.
 	-- Measuring is a row's words set on a probe, and thousands of rows new to the list (a shelf, a
 	-- search's matches) were 15 to 25 ms: a Lay lays what the view reaches (within LAY_BUDGET), the
-	-- rest within LAY_BUDGET of each frame after (list.laid of #entries; list.onGrow(y) as each slice
-	-- lands), top down, so nothing laid ever moves; what the cursor reaches is laid at once (list:Through).
+	-- rest as background work on the frames after (WC.Background; list.laid of #entries;
+	-- list.onGrow(y) as each slice lands), top down, so nothing laid ever moves; what the cursor
+	-- reaches is laid at once (list:Through).
 	local LAY_BUDGET = 3
-	local grower = CreateFrame("Frame")
-	grower:Hide()
+	local layOn
 	function list:Lay(entries, y, gap, indent, inline, fill, chevrons)
 		indent = indent or 0
 		self.entries, self.fill, self.indent, self.inline, self.gap = entries, fill, indent, inline, gap
@@ -1649,18 +1647,19 @@ function Style.List(content, onEnter, onPress, onMenu)
 		if i >= n then
 			close(n)
 			for k = n + 1, #tops do tops[k] = nil end
-			grower:Hide()
 		else
-			grower:Show()
+			WC.Background(layOn)
 		end
 	end
-	grower:SetScript("OnUpdate", function()
-		if not list.entries or list.laid >= #list.entries then return grower:Hide() end
-		list:Through(nil, debugprofilestop() + LAY_BUDGET)
+	-- the rest laid on the frames after, in the frame's one budget for background work
+	function layOn(stop)
+		if not list.entries or list.laid >= #list.entries then return true end
+		list:Through(nil, stop)
 		list.lo = nil
 		list:Paint()
 		if list.onGrow then list.onGrow(list.y) end
-	end)
+		return list.laid >= #list.entries
+	end
 
 	-- the content's span in view (at: how far down it is scrolled, h: its height): the rows within a
 	-- view's height of it painted, again only when the view leaves what is painted

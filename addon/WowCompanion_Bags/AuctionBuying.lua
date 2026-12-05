@@ -96,9 +96,11 @@ names:SetScript("OnEvent", function(_, _, id, success)
 	sortOrders()
 	X.Lists()
 end)
-local builder = CreateFrame("Frame")
-builder:Hide()
-local BUDGET = 3 -- milliseconds a frame
+-- the background work here (the catalogue built, its orders sorted, a list's rows made, a search
+-- matched) is Core's, in the frame's one budget for it (WC.Background); BUDGET is a page's own
+-- first slice, made inside its draw
+local BUDGET = 3
+local build
 local pending -- the read being built: { scan, ids, i }
 local sorting -- the orders being sorted: { jobs = { { key, job } }, named (the names they had), version }
 local function startCatalogue()
@@ -116,7 +118,7 @@ local function startCatalogue()
 	for id in pairs(scan.items) do ids[#ids + 1] = id end
 	table.sort(ids)
 	pending = { scan = scan, ids = ids, i = 1, h = h }
-	builder:Show()
+	WC.Background(build)
 end
 -- the orders sorted again: begun once the catalogue is built, and whenever names came since the last
 function sortOrders()
@@ -132,13 +134,13 @@ function sortOrders()
 		jobs[#jobs + 1] = { key = o[1], job = B.Sorting(list, o[2]) }
 	end
 	sorting = { jobs = jobs, named = #cat.named, version = cat.version }
-	builder:Show()
+	WC.Background(build)
 end
-local function sortSome(t0)
+local function sortSome(stop)
 	local s = sorting
 	for _, j in ipairs(s.jobs) do
 		while not j.job.out do
-			if debugprofilestop() - t0 >= BUDGET then return end
+			if debugprofilestop() >= stop then return end
 			B.SortSome(j.job, 400)
 		end
 	end
@@ -152,15 +154,14 @@ local function sortSome(t0)
 	X.Lists()
 	sortOrders()
 end
-builder:SetScript("OnUpdate", function(self)
-	if InCombatLockdown() then return end -- a fight's frames are the player's: it waits
+-- the catalogue built, then its orders sorted: done when neither is left
+function build(stop)
 	local p = pending
 	if not p then
-		if sorting then return sortSome(debugprofilestop()) end
-		return self:Hide()
+		if sorting then sortSome(stop) end
+		return sorting == nil
 	end
-	local t0 = debugprofilestop()
-	while p.i <= #p.ids and debugprofilestop() - t0 < BUDGET do
+	while p.i <= #p.ids and debugprofilestop() < stop do
 		local id = p.ids[p.i]
 		local up, low = 0, nil
 		for count, buyout in (p.scan.items[id] or ""):gmatch("([^,;]+),([^,;]+),[^;]*") do
@@ -192,7 +193,8 @@ builder:SetScript("OnUpdate", function(self)
 		pending, cat.done = nil, true
 		sortOrders()
 	end
-end)
+	return false
+end
 -- built ahead, so Find and the lists are ready when opened: once the world is entered and at each
 -- scan kept (a page that opens while it builds shows the bar)
 local warm = CreateFrame("Frame")
@@ -342,14 +344,14 @@ local function slice(done, total)
 		coroutine.yield()
 	end
 end
-local maker = CreateFrame("Frame")
-maker:Hide()
--- (later: on a frame after the place asked, so the place is drawn again with them)
-local function make(m, later)
-	making, deadline = m, debugprofilestop() + BUDGET
+local maker = {} -- maker.m: the rows being made on the frames after
+local makeOn
+-- until stop; later: on a frame after the place asked, so the place is drawn again with them
+local function make(m, later, stop)
+	making, deadline = m, stop or (debugprofilestop() + BUDGET)
 	local ok, rows, items, counts = coroutine.resume(m.co)
 	making, deadline = nil, nil
-	if coroutine.status(m.co) ~= "dead" then return maker:Show() end
+	if coroutine.status(m.co) ~= "dead" then return WC.Background(makeOn) end
 	if not ok then
 		m.rows = {}
 		return geterrorhandler()(rows)
@@ -357,12 +359,12 @@ local function make(m, later)
 	m.rows, m.items, m.counts = rows, items, counts
 	if later then X.Lists() end
 end
-maker:SetScript("OnUpdate", function(self)
-	local m = self.m
-	if not m or m.rows then return self:Hide() end
-	if InCombatLockdown() then return end
-	make(m, true)
-end)
+function makeOn(stop)
+	local m = maker.m
+	if not m or m.rows then return true end
+	make(m, true, stop)
+	return m.rows ~= nil
+end
 -- A place listing items: set() -> its rows, made once a set of orders (cat.ordered) and kept
 -- A list of items has its views (viewed: the one it opens on): set(view) -> its rows, and whether
 -- they are items (a shelf above its leaves lists kinds, with no views)
@@ -480,20 +482,18 @@ local function focus(tool) X.Type(tool, "find", X.query, function(text) X.query 
 -- The read's named items the words match, every one, in AuctionBuy's order (B.Before: the match,
 -- then most sold, then the name): a walk down the most-sold order (cat.orders.sold), each match's row
 -- put under its kind of match, so no sort is ever made of them. Matched a slice a frame (a job, the
--- finder below; a first letter matches most of a read: 7,000 matched in one frame were 9 to 20 ms a
+-- find below; a first letter matches most of a read: 7,000 matched in one frame were 9 to 20 ms a
 -- letter), the rows of the last words shown whole until the new ones are done, the page drawn again
 -- then. Its work is bounded by what changed: words that only narrow the last ones (B.Narrows: a
 -- letter or a word more) are matched among the last matches and the items named since (namedAt past
 -- shown.n), never the whole read again.
 local shown = { version = -1, ordered = -1, words = {}, query = nil, ids = nil, n = 0, rows = {} }
 local job
-local finder = CreateFrame("Frame")
-finder:Hide()
-finder:SetScript("OnUpdate", function(self)
+local function find(stop)
 	local j = job
-	if not j then return self:Hide() end
-	local t0, list, q, only, since = debugprofilestop(), j.list, j.words, j.only, j.since
-	while j.i <= #list and debugprofilestop() - t0 < BUDGET do
+	if not j then return true end
+	local list, q, only, since = j.list, j.words, j.only, j.since
+	while j.i <= #list and debugprofilestop() < stop do
 		local id = list[j.i]
 		j.i = j.i + 1
 		local it = cat.items[id]
@@ -504,15 +504,15 @@ finder:SetScript("OnUpdate", function(self)
 			b[#b + 1] = upRow(it)
 		end
 	end
-	if j.i <= #list then return end
+	if j.i <= #list then return false end
 	local rows = {}
 	for _, b in ipairs(j.kinds) do for _, row in ipairs(b) do rows[#rows + 1] = row end end
 	shown.version, shown.ordered, shown.words, shown.query, shown.ids, shown.n = j.version, j.ordered, q, j.query, j.ids, j.n
 	shown.rows = rows
 	job = nil
-	self:Hide()
 	if X.tool then X.tool:Later() end
-end)
+	return true
+end
 -- the rows for the words typed (those shown until the new ones are matched), and whether the words'
 -- own are still being matched
 local function matches()
@@ -527,7 +527,7 @@ local function matches()
 		job = { query = X.query, words = q, version = cat.version, ordered = cat.ordered, n = n,
 			list = cat.orders and cat.orders.sold or {}, i = 1, ids = {}, kinds = { {}, {}, {} },
 			only = narrows and shown.ids or nil, since = narrows and shown.n or 0 }
-		finder:Show()
+		WC.Background(find)
 	end
 	return shown.rows, true
 end
