@@ -223,6 +223,7 @@ WC = {
 	Safely = function(_, fn, ...) return fn(...) end,
 	HasAtlas = function() return { width = 32, height = 32 } end, Module = function() return { On = function() end } end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
+	HoldCursor = function(f) f.held = true end,
 	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
 	Say = function(text) SAID[#SAID + 1] = text end,
@@ -359,6 +360,12 @@ local function frames(n)
 end
 local problems, views = {}, {}
 local function problem(...) problems[#problems + 1] = string.format(...) end
+-- the page is one stop that walks its own cursor: Blizzard's is held on it in every direction,
+-- so a d-pad press its bindings missed never moves it up onto the window's tabs (2026-12-04)
+do
+	local stop = BOOKPAGE.pad and BOOKPAGE.pad.first and BOOKPAGE.pad.first()
+	if not (stop and stop.held) then problem("the Compendium's one stop does not hold the controller's cursor: it can leave for the tabs") end
+end
 -- every creature and object a record of the journal names: all the Compendium may show
 local saw = {}
 for _, text in ipairs(HarvestDB.chunks) do

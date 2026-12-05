@@ -4951,6 +4951,8 @@ local function build(p)
 	end)
 	-- the page is one stop for Blizzard's cursor: the rows column, walked by the page's own cursor
 	WC.MarkFocusable(UI.scroll)
+	-- the page walks its own cursor: Blizzard's stays on this one stop, never up onto the tabs
+	WC.HoldCursor(UI.scroll)
 	-- the layout at every size (the design, section 6: rows = clamp(width x 0.55, 240, 340), the
 	-- preview the rest, its map the preview's width and three fifths of it high, at most half the height)
 	local function lay()

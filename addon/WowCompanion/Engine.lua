@@ -17,7 +17,7 @@
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
 --   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default)
 --   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
---   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.MarkTextScroll(s),
+--   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.HoldCursor(f), WC.MarkTextScroll(s),
 --   WC.CrossPress(b), WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
@@ -170,6 +170,19 @@ do
 		frame:SetFrameLevel(parent:GetFrameLevel() + 1)
 		if not quiet then WC.RereadCursor(parent) end
 		return frame
+	end
+	-- the controller's cursor, on frame, never leaves it by the d-pad: a page that is one stop
+	-- and walks its own cursor (the Compendium) holds Blizzard's there, so a d-pad press its
+	-- bindings missed (the binding stack taking them back a moment) moves nothing, never up
+	-- onto the window's tabs (2026-12-04). Blizzard's own "ignore this direction" override
+	-- (SmartNavigation_AddIgnoreInputNavigationOverride), set out of a fight like the marks.
+	function WC.HoldCursor(frame)
+		if not (frame and SmartNavigation_AddIgnoreInputNavigationOverride and SMART_NAV_INPUT_DIRECTION) then return end
+		later(key("hold", frame), function()
+			for _, direction in pairs(SMART_NAV_INPUT_DIRECTION) do
+				SmartNavigation_AddIgnoreInputNavigationOverride(frame, direction)
+			end
+		end)
 	end
 	-- the controller's cursor skips frame (and its children)
 	function WC.MarkIgnored(frame)
