@@ -264,7 +264,7 @@ local function planPlace(plan)
 			for _, e in ipairs(s.steps) do if not e.doneAt then open = open + 1 end end
 			local d = yards(s.steps[1])
 			if d then lines[#lines + 1] = { text = "Away", value = d } end
-			lines[#lines + 1] = { text = open == 0 and "Done here" or (open == 1 and "1 thing to do here" or ("%d things to do here"):format(open)) }
+			lines[#lines + 1] = open == 0 and { text = "Done" } or { text = "To do", value = tostring(open) }
 		end
 		t:Lines(lines)
 	end

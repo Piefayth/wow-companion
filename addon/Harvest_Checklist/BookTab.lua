@@ -3720,7 +3720,7 @@ function UI.drawMapPlace(ent)
 		local all = factLines(chosen)
 		lines = { join({ all[1], all[2] }, "  "), join({ all[3], all[#all] ~= all[3] and all[#all] or nil }, "  ") }
 	else
-		lines = { "Nothing of this list stands on this map" }
+		lines = { "None here" }
 	end
 	for i = 1, 8 do
 		local f = UI.facts[i]

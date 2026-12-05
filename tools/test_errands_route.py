@@ -187,8 +187,9 @@ def main():
     regions = list(lua.eval("REGIONS").values())
     texts = [str(r["text"]) for r in regions if r["kind"] == "FontString" and shown_up(r) and r["text"]]
     numbers = sorted(t for t in texts if t in ("1", "2", "3", "4", "5"))
-    # on the vine: 3, 4, 5 (two done stops ticked); on the route's map of 1454: 3 and 4 (Trak'gen elsewhere)
-    want("numbers on the vine and the route", numbers, ["3", "3", "4", "4", "5"])
+    # on the vine: 3, 4, 5 (two done stops ticked); on the route's map of 1454: 3 and 4 (Trak'gen elsewhere); and the
+    # chosen stop's To do, 2
+    want("numbers on the vine and the route", numbers, ["2", "3", "3", "4", "4", "5"])
     ticks = [r for r in regions if r["kind"] == "Texture" and r["atlas"] == "common-icon-checkmark" and shown_up(r)]
     # two done stops' joints on the vine and on the route, and the two done steps' own ticks
     want("ticks: two done stops, on the vine and on the route, and their steps", len(ticks), 6)
