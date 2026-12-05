@@ -41,7 +41,7 @@ when posted).
 one item per press at the auction house, at the price scan's price for the length set:
 exactly what the bags' verdict puts in Auction (`WC.BagsEval.Verdict(bag, slot) ==
 'auction'`: never junk, keep, an upgrade, or held for a quest in the log
-(`WC.BagsEval.ForQuest`); one copy of a piece of gear), still worth it if it sells (the
+(`WC.BagsEval.ForQuest`)), still worth it if it sells (the
 deposit comes back then; lost on expiry or cancel): price - the open house's cut
 (`WC.BagsEval.Cut()`, 5% or 15%) >= margin x vendor and the stack gains at least `gain`
 over vendoring it (`WC.BagsEval.Worth`; a no-vendor item counts vendor 0; the player's

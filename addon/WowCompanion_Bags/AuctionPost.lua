@@ -15,9 +15,9 @@
 -- capability), for the length WC.AuctionLength picks.
 --
 -- A kind is one exact version (price.kind: gear of another suffix is another
--- kind, at its own price). An item that is not a commodity is listed once a
--- kind: never a copy while one is posted this visit or among the player's
--- auctions the house has shown, so the copies do not undercut each other.
+-- kind, at its own price). That a copy of an item that is not a commodity is up already (posted
+-- this visit, or among the player's auctions the house has shown) is said (e.up), never a reason
+-- to refuse the next (the player, 2026-12-05: one copy at a time must not block a post).
 --
 -- The post itself is WCAHPost (Market's Trade.lua), the one post path: one at a time,
 -- its deposit asked and said, and recorded; its end (AUCTION_POST_ENDED, any post's)
@@ -26,7 +26,7 @@
 local E = WC.BagsEval
 local open = false
 local failed = {} -- kind -> true: refused this visit, passed over
-local posted = {} -- kind -> true: posted this visit (only a non-commodity holds a copy back)
+local posted = {} -- kind -> true: posted this visit
 -- this visit's posts as they ended, newest last: { link, q, each, ok } (Selling's POSTED THIS VISIT);
 -- the asking price each kind was set to on Selling (left and right along the ladder), kind -> each
 local visit, asking = {}, {}
@@ -83,7 +83,7 @@ end)
 
 -- non-commodities already up: this visit's posts and the player's active
 -- auctions as the house last sent them; one whose link the house has not sent
--- yet holds back every version, by item ID
+-- yet counts for every version, by item ID
 local function listed(price)
 	local up = CopyTable(posted)
 	if not open then return up end
@@ -120,7 +120,7 @@ end
 -- commodity, length, lengthWhy (nil
 -- at the settings page's), deposit (the whole post's, at the house; else nil),
 -- post (advised), why (when not: a few words), whyLines (the lines behind them), blocked (why the
--- house cannot take it now),
+-- house cannot take it now), up (a copy of this item, not a commodity, is up already: said, no more),
 -- worth (the rule passes) }
 function WC.AuctionPlan()
 	local price = WC.Use("price")
@@ -180,10 +180,9 @@ function WC.AuctionPlan()
 		else e.length = E.Rule().length end
 		if open then e.deposit = depositFor(e.length) end
 		e.worth = each ~= nil and E.Worth(e.p or each, e.v, e.q)
+		e.up = not e.commodity and (up[e.key] or up[e.id]) or nil
 		if failed[e.key] then
 			e.blocked = "refused this visit"
-		elseif not e.commodity and (up[e.key] or up[e.id]) then
-			e.blocked = "already listed"
 		elseif open and not e.deposit then
 			e.blocked = "no deposit named"
 		end

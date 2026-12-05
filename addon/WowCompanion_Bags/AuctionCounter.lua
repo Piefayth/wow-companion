@@ -132,6 +132,7 @@ local function sellPanel(t, e)
 	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {})
 	postNews(e, lines)
 	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
+	if e.up then lines[#lines + 1] = { text = "One up already", kind = "dim" } end
 	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
 	if asking and (e.post or e.unpriced) then
 		lines[#lines + 1] = { text = "You get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
