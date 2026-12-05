@@ -17,7 +17,7 @@
 --                                     when set, runs as the cursor arrives;
 --                                     button.OnRowLit(on), when set, as the
 --                                     cursor or the mouse comes and goes
---   WC.RowPrompt(window)              the legend's words while a row in window
+--   WC.RowPrompt(window)              the legend's prompt ({ key, words }) while a row in window
 --                                     has the cursor, else nil (the mouse
 --                                     clicks the row's own control)
 
@@ -90,6 +90,6 @@ function WC.RowPrompt(window)
 	local parent = row:GetParent()
 	while parent and parent ~= window do parent = parent:GetParent() end
 	if parent then
-		return WowCompanion_Glyph("PADDLEFT") .. WowCompanion_Glyph("PADDRIGHT") .. " " .. (row.rowPrompt or "Change")
+		return { "PADDLEFTRIGHT", row.rowPrompt or "Change" }
 	end
 end
