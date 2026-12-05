@@ -160,6 +160,21 @@ function R.Atlas(name)
 	return w, h
 end
 
+-- Addons and data -------------------------------------------------------------------------------
+
+-- whether an addon of that name is installed, loaded or not
+function R.AddOnExists(name)
+	local got, _, _, _, reason = ask(C_AddOns.GetAddOnInfo, name)
+	return str(got) ~= nil and known(reason) ~= "MISSING"
+end
+-- load the load-on-demand addon of that name: true when it is loaded
+function R.LoadAddOn(name) return bool((ask(C_AddOns.LoadAddOn, name))) == true end
+-- the bytes a string of zlib in base64 holds, or nil
+function R.Inflate(s)
+	local b = str((ask(C_EncodingUtil.DecodeBase64, s)))
+	return b and str((ask(C_EncodingUtil.DecompressString, b, Enum.CompressionMethod.Zlib)))
+end
+
 -- Items, spells, currencies, quests -------------------------------------------------------------
 
 function R.ItemName(id) return str((ask(C_Item.GetItemNameByID, id))) end

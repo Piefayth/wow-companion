@@ -16,7 +16,8 @@ Each case builds a tile by hand (flat or sloped terrain, a hole, water, model tr
   8. two tiles side by side are one walk (the samples they share are the same nodes in both); reach
      from a fixed place gets everything joined to it (walked to), and what a drop leads to, over a
      tile's edge too (by a drop only), and nothing behind a wall or up a cliff
-  9. the packed files (tools/nav/pack.py) read back by tools/nav/reader.lua under Lua 5.1 (needs lupa)
+  9. the packed data addon (tools/nav/pack.py) read back by the Compendium's Sources.lua under Lua 5.1 (needs lupa):
+     each cell's kind, spread and floors, whole and in slices; reach from the fixed places and the player's points
 """
 import math
 import os
@@ -90,9 +91,9 @@ def comps_at(out, I, J):
 
 
 def packed():
-    """9: what pack.py writes, reader.lua reads (under Lua 5.1): random tiles' surfaces come back the same; Ground
-    counts a cell's surfaces as Sources.lua wants them; Reach is the fixed places' components and, from a
-    component given, what its drops lead to."""
+    """9: what pack.py writes, Sources.lua (the Compendium's reader) reads under Lua 5.1: random tiles' surfaces
+    come back as Ground's cells (kind, spread, floors), whole and in slices; reach is the fixed places'
+    components and, from the player's points, the floor each stands on and what its drops lead to."""
     import base64
     import random
     import zlib
@@ -120,40 +121,94 @@ def packed():
         comps = np.array(comps, np.int32)
         lv[key] = {"cell": np.array(cells, np.uint16), "z": np.array(zs, np.float32), "kind": np.array(kinds, np.uint8),
                    "level": np.array(levels, np.int32), "comp": comps, "reach": whole["reach"][comps]}
-    tiles, head = pack.pack(lv, whole, everything=True)
+    tiles, head = pack.pack(lv, whole)
     for key, s in tiles.items():
         cell, z, kind, comp = pack.unpack_tile(zlib.decompress(base64.b64decode(s)))
         t = lv[key]
         check("pack: a tile unpacks to what went in", (cell == t["cell"]).all() and (z == t["z"]).all() and (kind == t["kind"]).all() and (comp == t["comp"]).all())
     lua = lua51.LuaRuntime(encoding="latin-1", unpack_returned_tuples=True)
     wrap = lua.eval("function(f) return function(...) return f(...) end end")
-    lua.globals().C_EncodingUtil = lua.table(
-        DecodeBase64=wrap(lambda s: base64.b64decode(s).decode("latin-1")),
-        DecompressString=wrap(lambda s, _=None: zlib.decompress(s.encode("latin-1")).decode("latin-1")))
-    lua.execute("Enum = { CompressionMethod = { Zlib = 1 } }")
-    for name, body in pack.sources(9, tiles, head):
-        lua.execute(body)
-    R = lua.execute(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "nav", "reader.lua"), encoding="utf-8").read())
-    t = R.Tile(9, 3, 7)
+    inflate = wrap(lambda s: zlib.decompress(base64.b64decode(s)).decode("latin-1"))
+    lua.execute("InCombatLockdown = function() return false end local t = 0 debugprofilestop = function() t = t + 0.01 return t end")
+    addons = pack.sources(9, tiles, head)
+    loads = []
+
+    def load(name):
+        loads.append(name)
+        for f, body in addons.get(name, ())[1:]:
+            lua.execute(body)
+        return name in addons
+    lua.globals().HarvestChecklist = lua.table(Game=lua.table(Inflate=inflate, AddOnExists=wrap(lambda name: name in addons), LoadAddOn=wrap(load)))
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "addon", "Harvest_Checklist")
+    S = lua.execute(open(os.path.join(root, "Sources.lua"), encoding="utf-8").read() + "\nreturn HarvestChecklist.Sources")
+    main = addons["Compendium_Walk9"][0][1]
+    check("pack: the map's addon loads on demand and needs the Compendium, a part needs the map's",
+          "## LoadOnDemand: 1" in main and "## Dependencies: Harvest_Checklist" in main and len(addons) >= 2
+          and all("## Dependencies: Compendium_Walk9\n" in files[0][1] for name, files in addons.items() if name != "Compendium_Walk9"))
+    check("Sources: maps where they are installed, none elsewhere", S.HasGround(9) and not S.HasGround(8) and S.Ground(8, 0, 0) is None)
+    x0, y0 = (31 - 7) * TILE, (31 - 3) * TILE
     mine = lv[3, 7]
     n = len(mine["cell"])
-    check("reader: a tile's surfaces are the packed ones", t.n == n and all(
-        t.z[i + 1] == mine["z"][i] and t.kind[i + 1] == mine["kind"][i] and t.comp[i + 1] == mine["comp"][i] for i in range(0, n, 37)))
-    check("reader: no tile where none was packed", R.Tile(9, 5, 7) is None and R.Ground(9, 5, 7) is False)
-    for given, want in ((None, {0, 1, 2}), ([3], {0, 1, 2, 3, 4}), ([5], {0, 1, 2, 5})):
-        reach_ = R.Reach(9, lua.table_from(given) if given else None)
-        check("reader: reach from %s is %s" % (given, sorted(want)), {c for c in range(6) if reach_[c]} == want)
-        s, spread, floors = R.Ground(9, 3, 7, reach_)
+    while S.Ground(9, x0 + 1, y0 + 1) is True:
+        pass
+    check("Sources: the map's addon and one part loaded, one at a time", loads == ["Compendium_Walk9", "Compendium_Walk9_1"])
+    check("Sources: no tile where none was packed", S.Ground(9, x0 - 1, y0 + 1) is False)
+
+    def at(cell):
+        return x0 + (cell // 128 + 0.5) * TILE / 128, y0 + (cell % 128 + 0.5) * TILE / 128
+
+    def floors_of(cell):
+        a, b = np.searchsorted(mine["cell"], [cell, cell + 1])
+        out = []
+        for k in range(a, b):
+            if out and mine["z"][k] - mine["z"][k - 1] <= 2:
+                out[-1].append(k)
+            else:
+                out.append([k])
+        return out
+
+    # a cell of one floor, all of component 3; one of two floors, its top floor all 5; one of two floors both 5
+    one = next(c for c in range(16384) if len(floors_of(c)) == 1 and all(mine["comp"][k] == 3 for k in floors_of(c)[0]))
+    two = next(c for c in range(16384) if len(floors_of(c)) == 2 and all(mine["comp"][k] == 5 for k in floors_of(c)[1])
+               and all(mine["comp"][k] != 5 for k in floors_of(c)[0]))
+    top = float(mine["z"][floors_of(two)[1][0]])
+
+    def point(cell, z=None, ze=None):
+        x, y = at(cell)
+        return lua.table(x=x, y=y, z=z, ze=ze)
+
+    cases = (([], {0, 1, 2}), ([point(one)], {0, 1, 2, 3, 4}), ([point(two)], {0, 1, 2}),
+             ([point(two, top + 0.3, 0.5)], {0, 1, 2, 5}), ([point(two, top + 3, 0.5)], {0, 1, 2}))
+    for given, want in cases:
+        R = S.Reach(9, lua.table_from(given))
+        steps = 0
+        while R.Step(0.001) is False:
+            steps += 1
+        what = "%d points" % len(given) + ("" if not given else " (z %s)" % given[0].z)
+        check("Sources: reach from %s is %s" % (what, sorted(want)), {c for c in range(6) if R.got[c] or (c in (0, 1, 2))} == want)
+        whole_ = S.Ground(9, x0 + 1, y0 + 1, R)
+        sliced, calls = True, 0
+        R2 = S.Reach(9, lua.table_from(given))
+        while R2.Step(None) is False:
+            pass
+        while sliced is True:
+            sliced = S.Ground(9, x0 + 1, y0 + 1, R2, 0.001)
+            calls += 1
+        def flat(fl):
+            return {int(k): list(v.values()) for k, v in fl.items()}
+        check("Sources: Ground in slices is Ground whole", calls > 2 and sliced[:6] == whole_[:6] and flat(sliced[6]) == flat(whole_[6]))
+        s, gx0, gy0, cs, C, spread, floors = S.Ground(9, x0 + 1, y0 + 1, R)
+        check("Sources: a tile's corner, cell and count", (gx0, gy0, C) == (x0, y0, 128) and abs(cs - TILE / 128) < 1e-9)
         s, spread = s.encode("latin-1"), spread.encode("latin-1")
         ok = len(s) == 16384
-        at = 0
+        k = 0
         for cell in range(16384):
             rows = []
-            while at < n and mine["cell"][at] == cell:
-                rows.append((float(mine["z"][at]), int(mine["kind"][at]), int(mine["comp"][at]) in want))
-                at += 1
+            while k < n and mine["cell"][k] == cell:
+                rows.append((float(mine["z"][k]), int(mine["kind"][k]), int(mine["comp"][k]) in want))
+                k += 1
             kept = [r for r in rows if r[2]]
-            v = 1 if any(k == 1 for _, k, _ in kept) else 2 if kept else 3 if rows else 0
+            v = 1 if any(kk == 1 for _, kk, _ in kept) else 2 if kept else 3 if rows else 0
             heights = []
             for z, _, _ in kept:
                 if not heights or z - last > 2:
@@ -165,7 +220,7 @@ def packed():
             if s[cell] != v or spread[cell] != sp or (got or None) != (heights if len(heights) > 1 else None):
                 ok = False
                 break
-        check("reader: Ground with reach from %s says each cell's kind, spread and floors" % (given,), ok)
+        check("Sources: Ground with reach from %s says each cell's kind, spread and floors" % what, ok)
 
 
 def main():

@@ -1,12 +1,14 @@
-"""Our walking maps as files an addon loads: one string a tile, and the map's components.
+"""Our walking maps as the data addon the Compendium loads: one string a tile, and the map's components.
 
-    python tools/nav/pack.py <map id> <out folder> [--sub N] [--all]
-        writes Nav<map>_<n>.lua (the tiles, about 2 MB a file) and Nav<map>.lua (the map's part) and
-        prints what they weigh; --all keeps the surfaces no walk from a fixed place reaches too
-        (without it only what is reached, walked to or by a drop)
+    python tools/nav/pack.py <map id> [--sub N]
+        writes addon/Compendium_Walk<map>/ (the map's part: reach, drops, which part holds each tile) and
+        addon/Compendium_Walk<map>_<n>/ (the tiles, about 2 MB a part), all load on demand, read by
+        addon/Harvest_Checklist/Sources.lua (a part when a tile in it is first asked), and prints what they weigh.
+        Every surface is kept, reached from a fixed place or not: the player's own walked points seed the
+        reach in game (Sources.lua's S.Reach), and the ground only they reach must be there.
 
-    tile_bytes(cell, z, kind, comp) -> a tile's bytes before compression; read back by reader.lua (Tile)
-    and by unpack_tile here (tools/test_walkmaps.py holds the two to each other)
+    tile_bytes(cell, z, kind, comp) -> a tile's bytes before compression; read back by Sources.lua and by
+    unpack_tile here (tools/test_walkmaps.py holds the two to each other)
 
 A tile's bytes (little endian), its surfaces in order of cell (I * 128 + J) then height:
     n         uint32   surfaces
@@ -78,14 +80,13 @@ def text(b):
     return base64.b64encode(zlib.compress(b, 9)).decode("ascii")
 
 
-def pack(lv, whole, everything=False):
+def pack(lv, whole):
     """reach.levels' answer as strings: ({(tx, ty): a tile's}, the map's part)."""
     used = np.zeros(len(whole["reach"]), bool)
     tiles = {}
     for key, t in lv.items():
-        keep = np.ones(len(t["cell"]), bool) if everything else t["reach"] > 0
-        if keep.any():
-            tiles[key] = tuple(t[k][keep] for k in ("cell", "z", "kind", "comp"))
+        if len(t["cell"]):
+            tiles[key] = tuple(t[k] for k in ("cell", "z", "kind", "comp"))
             used[tiles[key][3]] = True
     # the map's components numbered again over those kept
     number = np.cumsum(used) - 1
@@ -97,32 +98,65 @@ def pack(lv, whole, everything=False):
     return out, head
 
 
+NAMES = {0: "Eastern Kingdoms", 1: "Kalimdor"}
+
+
+def addon(map_id, part=None):
+    return "Compendium_Walk%d" % map_id + ("" if part is None else "_%d" % part)
+
+
+def toc(title, notes, needs, files):
+    return "\n".join(["## Interface: 16001", "## Title: " + title, "## Notes: " + notes, "## Group: WowCompanion",
+                      "## LoadOnDemand: 1", "## Dependencies: " + needs, "## Author: WoW Companion", ""] + files) + "\n"
+
+
 def sources(map_id, tiles, head):
-    """The Lua files: [(name, text)], the map's part first."""
-    files, part, size = [], [], 0
+    """The addons: {addon name: [(file name, text)]}: the map's (its reach, drops and which part holds each tile)
+    and its parts (the tiles, about FILE bytes each), each loaded on demand: a part when a tile in it is first asked."""
+    parts, part, size = [], [], 0
+    which = np.zeros(4096, np.uint8)
     for (tx, ty), s in sorted(tiles.items()):
         part.append('T[%d]="%s"\n' % (ty * 64 + tx, s))
+        which[ty * 64 + tx] = len(parts) + 1
         size += len(s)
         if size >= FILE:
-            files.append(part)
+            parts.append(part)
             part, size = [], 0
     if part:
-        files.append(part)
-    out = [("Nav%d.lua" % map_id, 'HarvestNavData=HarvestNavData or {}\nHarvestNavData[%d]={cells=128,components=%d,reach="%s",drops="%s",tiles={}}\n' % (
-        map_id, head["components"], head["reach"], head["drops"]))]
-    for i, part in enumerate(files, 1):
-        out.append(("Nav%d_%d.lua" % (map_id, i), "local T=HarvestNavData[%d].tiles\n" % map_id + "".join(part)))
+        parts.append(part)
+    if len(parts) > 255:
+        raise ValueError("more than 255 parts")
+    name = NAMES.get(map_id, "map %d" % map_id)
+    main = addon(map_id)
+    out = {main: [(main + ".toc", toc("Compendium: walking maps, " + name,
+                                      "Where one can walk, from the game client's own terrain, buildings and models (tools/nav), for the Compendium. Loaded when the Compendium first asks about this map.",
+                                      "Harvest_Checklist", ["Map.lua"])),
+                  ("Map.lua", 'HarvestChecklist.Sources.Maps[%d]={reach="%s",drops="%s",parts="%s",tiles={}}\n' % (
+                      map_id, head["reach"], head["drops"], text(which.tobytes())))]}
+    for i, part in enumerate(parts, 1):
+        out[addon(map_id, i)] = [(addon(map_id, i) + ".toc", toc("Compendium: walking maps, %s, part %d" % (name, i),
+                                                                "The tiles of a stretch of %s's walking maps, loaded when the Compendium first asks about one." % name,
+                                                                main, ["Tiles.lua"])),
+                                 ("Tiles.lua", "local T=HarvestChecklist.Sources.Maps[%d].tiles\n" % map_id + "".join(part))]
     return out
 
 
-def write(map_id, folder, sub=surfaces.SUB, everything=False):
-    tiles, head = pack(*reach.levels(map_id, sub), everything=everything)
-    os.makedirs(folder, exist_ok=True)
-    files = sources(map_id, tiles, head)
-    for name, body in files:
-        with open(os.path.join(folder, name), "w", encoding="ascii", newline="\n") as f:
-            f.write(body)
-    return [n for n, _ in files], sum(len(b) for _, b in files), head, len(tiles)
+def write(map_id, root, sub=surfaces.SUB):
+    tiles, head = pack(*reach.levels(map_id, sub))
+    for name in os.listdir(root):
+        if name == addon(map_id) or name.startswith(addon(map_id) + "_"):
+            for f in os.listdir(os.path.join(root, name)):
+                os.remove(os.path.join(root, name, f))
+            os.rmdir(os.path.join(root, name))
+    out = sources(map_id, tiles, head)
+    total = 0
+    for name, files in out.items():
+        os.makedirs(os.path.join(root, name))
+        for f, body in files:
+            with open(os.path.join(root, name, f), "w", encoding="ascii", newline="\n") as fh:
+                fh.write(body)
+            total += len(body)
+    return sorted(out), total, head, len(tiles)
 
 
 if __name__ == "__main__":
@@ -131,9 +165,7 @@ if __name__ == "__main__":
     if "--sub" in argv:
         sub = int(argv.pop(argv.index("--sub") + 1))
         argv.remove("--sub")
-    everything = "--all" in argv
-    if everything:
-        argv.remove("--all")
-    names, total, head, n = write(int(argv[0]), argv[1], sub, everything)
-    print("map %s: %d tiles, %d surfaces, %d components in %d files, %.1f MB (%.1f KB a tile; the map's part %.0f KB)" % (
-        argv[0], n, head["surfaces"], head["components"], len(names), total / 2 ** 20, total / 1024.0 / max(n, 1), os.path.getsize(os.path.join(argv[1], names[0])) / 1024.0))
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "addon")
+    names, total, head, n = write(int(argv[0]), root, sub)
+    print("%s: %d addons, %d tiles, %d surfaces, %d components, %.1f MB (%.1f KB a tile)" % (
+        names[0], len(names), n, head["surfaces"], head["components"], total / 2 ** 20, total / 1024.0 / max(n, 1)))
