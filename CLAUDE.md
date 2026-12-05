@@ -578,8 +578,8 @@ extras a player may use, never required (the player, 2026-11-11).
     square's middle within that life's ring round the player then: the calm edges' interaction distances and spell
     ranges held until the next changed them, `runs.st`), information only, never a cut of where it may stand; counts never a share without its sample; a stretch it was
     seen disturbed counts neither, a holiday's creature only its holiday's looks; the map's looks counted once for
-    all creatures (`f.looks`), each creature's kept until its edges or the path grow (`f.occ`), made in what is
-    left of the frame's slice after the page's tick (none after a draw), the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, each square at the weight its
+    all creatures (`f.looks`), each creature's kept until its edges or the path grow (`f.occ`), made in
+    the frame's slice first every other frame, else after the page's tick (none after a draw; a reader busy every frame left the shown creature's tiers none), the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, each square at the weight its
     sample earns, looks / (looks + `UI.OCC_EMPTY`), in four steps too (a 1 of 1 never as sure as 42 of 72), held to
     the ground drawn (`B.Drawn`: never past the shapes' edges), ground looked at `UI.OCC_EMPTY` (10) times or
     more and never holding it faintly grey, fewer looks no claim; the preview says the counts.
