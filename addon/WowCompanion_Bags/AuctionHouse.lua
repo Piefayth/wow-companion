@@ -99,7 +99,8 @@ end
 -- to their Sell tab (ContainerFrame.lua), whose slot locks it (C_Item.LockItem) until the slot is
 -- emptied or the house closes. Unseen, the item only went grey (the player, 2026-12-05). So while
 -- ours stands in, what their slot was just handed is unlocked again by the game's own call, and
--- Selling opens with the cursor on that item's row. Their slot is read (its GetItem), never set;
+-- Selling opens with the cursor on that item's row and takes the controller. Their slot is read
+-- (its GetItem), never set;
 -- each hand-over is a location of theirs made for it, answered once.
 local answered = setmetatable({}, { __mode = "k" })
 local function handed()
@@ -113,7 +114,12 @@ local function handed()
 			C_Item.UnlockItem(loc)
 			local link, price = C_Item.GetItemLink(loc), WC.Use("price")
 			local key = link and price and price.kind(link)
-			if key and WC.Companion.Open then WC.Companion.Open("selling", key) end
+			if key and WC.Companion.Open then
+				WC.Companion.Open("selling", key)
+				-- and the controller goes with it, from the bags to our window (the player, 2026-12-05:
+				-- "I would expect the Companion to take focus"): the manager's FrameShown, out of a fight
+				WC.ReturnFocus(WC.Companion.window())
+			end
 		end
 	end
 end

@@ -15,7 +15,8 @@ addon/WowCompanion_Bags/AuctionHouse.lua on a stand-in of the game, the window a
     house still open, ours stands in;
   - each opening asks theirs out of the cycle again;
   - a bag item used at the house (their unseen Sell tab takes and locks it): unlocked by the game's
-    call and Selling opened on its kind, once a hand-over; never while ours does not stand in;
+    call, Selling opened on its kind and the controller's focus given to our window, once a
+    hand-over; never while ours does not stand in;
   - with no Companion window the file does nothing.
 """
 import os
@@ -87,6 +88,7 @@ WC = {
 	HidePanel = function(f) log("HidePanel") f:Hide() end,
 	PanelShown = function(f) return f.shown end,
 	OutOfCycle = function(f) log("OutOfCycle " .. f.name) end,
+	ReturnFocus = function(f) log(f == WINDOW and "focus ours" or "focus ?") end,
 	AfterCombat = function(fn) if FIGHT then owed[#owed + 1] = fn else fn() end end,
 	Use = function() return { kind = function(link) return "kind:" .. link end } end,
 }
@@ -144,11 +146,12 @@ def main():
     lua.execute("HOUSE(true)")
     take()
     lua.execute("THEIRS_COMMODITY = LOC('Dew') LOCKED()")
-    want("a bag item used at the house", take(), "unlock Dew | open selling kind:Dew")
+    want("a bag item used at the house: unlocked, Selling on it, the controller in our window", take(),
+         "unlock Dew | open selling kind:Dew | focus ours")
     lua.execute("LOCKED()")
     want("another lock change (a pick-up) is no hand-over", take(), "")
     lua.execute("THEIRS_COMMODITY = nil THEIRS_ITEM = LOC('Ring') LOCKED()")
-    want("the next item used", take(), "unlock Ring | open selling kind:Ring")
+    want("the next item used", take(), "unlock Ring | open selling kind:Ring | focus ours")
     lua.execute("HOUSE(false)")
     take()
     lua.execute("THEIRS_ITEM = LOC('Late') LOCKED()")
