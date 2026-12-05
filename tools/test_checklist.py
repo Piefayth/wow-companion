@@ -1173,9 +1173,7 @@ def occupancy(lua, G, T, rnd, check):
         if occ is None:
             continue
         got = {}
-        for j, row in occ.cells.items():
-            for i, c in row.items():
-                got[(i, j)] = (c[1], c[2])
+        lua.eval("function(T, a, fn) T.OccEach(a, fn) end")(T, occ, lambda i, j, n, t: got.__setitem__((i, j), (n, t)))
         want = {k: (n, there.get(k, 0)) for k, n in looks.items()}
         bad = [k for k in set(got) | set(want) if got.get(k) != want.get(k)]
         check(not bad, "15b run %d: occupancy %s at %s, the model %s (%d squares differ)"

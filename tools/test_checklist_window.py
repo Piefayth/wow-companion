@@ -1171,14 +1171,14 @@ do
 						-- the hottest (6 of 10), two the same (4 of 10), one hotter on too few looks (5 of
 						-- 5: never taken), one looked at often and never there
 						local counts = { { 6, 10 }, { 4, 10 }, { 4, 10 }, { 5, C.BookUI.OCC_EMPTY - 5 }, { 0, 30 } }
-						local cells = {}
+						local looks, there = {}, {}
 						for n, q in ipairs(picked) do
-							cells[q.j] = cells[q.j] or {}
-							cells[q.j][q.i] = { counts[n][2], counts[n][1] }
+							looks[q.j], there[q.j] = looks[q.j] or {}, there[q.j] or {}
+							looks[q.j][q.i], there[q.j][q.i] = counts[n][2], counts[n][1]
 						end
 						local f = C.Facts()
 						local kept = f.occ["4:" .. MAP]
-						f.occ["4:" .. MAP] = { answer = { step = S, cells = cells } }
+						f.occ["4:" .. MAP] = { answer = { step = S, looks = looks, there = there } }
 						local sx, sy = picked[5].x, picked[5].y -- inside, on the cold square
 						stand(sx, sy)
 						SAID = {}

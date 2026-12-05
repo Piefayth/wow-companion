@@ -545,17 +545,15 @@ if PREREAD then
 	local occ = mm and T.Occupancy(f, 1454, mm, 14499)
 	if occ then
 		local squares, looked, there, best, empty = 0, 0, 0, nil, 0
-		for _, row in pairs(occ.cells) do
-			for _, c in pairs(row) do
-				squares, looked = squares + 1, looked + c[1]
-				if c[2] > 0 then
-					there = there + 1
-					if not best or c[2] * best[2] > best[1] * c[1] or (c[2] * best[2] == best[1] * c[1] and c[1] > best[2]) then best = { c[2], c[1] } end
-				elseif c[1] >= 10 then
-					empty = empty + 1
-				end
+		T.OccEach(occ, function(_, _, n, t)
+			squares, looked = squares + 1, looked + n
+			if t > 0 then
+				there = there + 1
+				if not best or t * best[2] > best[1] * n or (t * best[2] == best[1] * n and n > best[2]) then best = { t, n } end
+			elseif n >= 10 then
+				empty = empty + 1
 			end
-		end
+		end)
 		say("  the Horde Orphan's occupancy in Orgrimmar: %d squares looked at (%d looks), %d where it was (most %s), %d looked at 10+ times and never",
 			squares, looked, there, best and ("%d of %d"):format(best[1], best[2]) or "none", empty)
 		-- the open edge of where it Weakly may be (BookTab's UI.openEdge), the orphan's and Bounty Hunter
@@ -575,9 +573,8 @@ if PREREAD then
 			for q = 1, v and #v.sides or 0, 3 do
 				local i, j, side = v.sides[q], v.sides[q + 1], v.sides[q + 2]
 				local ni, nj = i + dirs[side][1], j + dirs[side][2]
-				local c = oc.cells[nj] and oc.cells[nj][ni]
 				if not G.InShape(d, (i + 0.5) * v.step, (j + 0.5) * v.step) or G.InShape(d, (ni + 0.5) * v.step, (nj + 0.5) * v.step)
-					or (c and c[1] >= 10) then bad = bad + 1 end
+					or T.OccAt(oc, ni, nj) >= 10 then bad = bad + 1 end
 			end
 			for _ in pairs(v and v.cells or {}) do cells = cells + 1 end
 			say("  %s's open edge: %d squares Weakly, %d sides open onto ground never looked at, %d cells for the guide, made in %.0f ms (in slices in game)",

@@ -841,16 +841,10 @@ function T.Tiers(f, map, m, id, movers, pace)
 	local moving = T.Occupancy(f, map, m, id, pace, only)
 	if pace then pace() end
 	local looks, there = {}, {}
-	for j, row in pairs(all and all.cells or {}) do
-		for i, c in pairs(row) do looks[j * nx + i] = c[1] end
-		if pace then pace() end
-	end
-	for j, row in pairs(moving and moving.cells or {}) do
-		for i, c in pairs(row) do
-			if c[2] > 0 then there[j * nx + i] = c[2] end
-		end
-		if pace then pace() end
-	end
+	if all then T.OccEach(all, function(i, j, n) looks[j * nx + i] = n end) end
+	if pace then pace() end
+	if moving then T.OccEach(moving, function(i, j, _, t) if t > 0 then there[j * nx + i] = t end end) end
+	if pace then pace() end
 	local function rate(q) return ((there[q] or 0) + 1) / ((looks[q] or 0) + T.EMPTY) end
 	local sure, weak = {}, {}
 	-- the squares kept of a sighting or corridor (cells[1..n], square indexes) into a tier: those
@@ -1125,9 +1119,13 @@ end
 -- round wherever the player stood until an edge changed them) puts the square's middle in its ring. A
 -- stretch where a life of it was seen disturbed counts neither (in a fight it can be anywhere); a
 -- holiday's creature only counts the looks made while its holiday was on. Counts, never a probability
--- without its sample: { step, cells = { [j] = { [i] = { looks, there } } } } (squares looked at only),
--- nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges or the path grow:
--- the looks of the map's path are counted once for every creature (f.looks), each new point added.
+-- without its sample: { step, looks (the map's looks, f.looks[map].cells, shared by every creature),
+-- less (the looks it does not count, nil with none), there }, each { [j] = { [i] = n } }, read through
+-- T.OccAt and T.OccEach; nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges
+-- or the path grow: the looks of the map's path are counted once for every creature (f.looks), each new
+-- point added; a creature keeps only its own counts (each kept a copy of every square looked at, 1 to
+-- 2.4 MB a creature, and a session's browsing kept them all: 103 MB in the replay, 2026-12-05). A kept
+-- answer reads the map's looks as they stand, a point or two ahead of its own counts until made again.
 local OCC_PACE = 8 -- path points between paces (each lays up to ~130 squares: 64 made a 15 ms slice once every creature's map made its occupancy, 2026-12-05)
 local function squaresOf(px, py, R, S, fn)
 	local r2 = R * R
@@ -1147,6 +1145,25 @@ local function bump(cells, i, j, n)
 		cells[j] = row
 	end
 	row[i] = (row[i] or 0) + n
+end
+-- an occupancy answer's counts at square i, j: its looks (0 never looked at) and its times there
+function T.OccAt(a, i, j)
+	local row = a.looks[j]
+	local n = row and row[i]
+	if not n then return 0, 0 end
+	local minus = a.less and a.less[j]
+	n = n - (minus and minus[i] or 0)
+	local at = a.there[j]
+	return n, n > 0 and at and at[i] or 0
+end
+-- fn(i, j, looks, there) for every square of the answer looked at
+function T.OccEach(a, fn)
+	for j, row in pairs(a.looks) do
+		for i in pairs(row) do
+			local n, t = T.OccAt(a, i, j)
+			if n > 0 then fn(i, j, n, t) end
+		end
+	end
 end
 -- T.Occupancy's answer kept for id on map and whether it still holds (true: nothing grew since)
 function T.OccupancyKept(f, map, id)
@@ -1251,24 +1268,18 @@ function T.Occupancy(f, map, m, id, pace, only)
 		end)
 		if pace and n % OCC_PACE == 0 then pace() end
 	end
-	local cells, any = {}, false
+	local answer = { step = S, looks = L.cells, less = next(less) and less or nil, there = there }
+	local any = false
 	for j, row in pairs(L.cells) do
-		local minus, at = less[j], there[j]
-		for i, n in pairs(row) do
-			local looks = n - (minus and minus[i] or 0)
-			if looks > 0 then
-				local dst = cells[j]
-				if not dst then
-					dst = {}
-					cells[j] = dst
-				end
-				dst[i] = { looks, at and at[i] or 0 }
+		for i in pairs(row) do
+			if T.OccAt(answer, i, j) > 0 then
 				any = true
+				break
 			end
 		end
-		if pace then pace() end
+		if any then break end
 	end
-	local answer = any and { step = S, cells = cells } or nil
+	if not any then answer = nil end
 	f.occ[key] = { touched = f.touched[id] or 0, n = N, during = during, answer = answer }
 	return answer
 end

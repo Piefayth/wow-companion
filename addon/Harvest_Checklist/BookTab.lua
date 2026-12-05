@@ -3275,24 +3275,26 @@ function UI.occView(a, d, pace)
 		box = { b[1] - margin, b[2] - margin, b[3] + margin, b[4] + margin }
 	end
 	local rows, most, empty, looked, there = {}, nil, 0, 0, 0
-	for j, row in pairs(a.cells) do
+	for j, row in pairs(a.looks) do
 		local is = {}
-		for i in pairs(row) do is[#is + 1] = i end
+		for i in pairs(row) do
+			if T.OccAt(a, i, j) > 0 then is[#is + 1] = i end
+		end
 		table.sort(is)
 		local out = {}
 		for _, i in ipairs(is) do
-			local c = row[i]
+			local c1, c2 = T.OccAt(a, i, j)
 			local x, y = (i + 0.5) * S, (j + 0.5) * S
 			looked = looked + 1
 			local bin
-			if c[2] > 0 then
+			if c2 > 0 then
 				if not d or G.InShape(d, x, y) then
-					bin = math.max(1, math.ceil(c[2] / c[1] * OCC_BINS)) * (OCC_BINS + 1)
-						+ math.max(1, math.ceil(c[1] / (c[1] + OCC_EMPTY) * OCC_BINS))
+					bin = math.max(1, math.ceil(c2 / c1 * OCC_BINS)) * (OCC_BINS + 1)
+						+ math.max(1, math.ceil(c1 / (c1 + OCC_EMPTY) * OCC_BINS))
 					there = there + 1
-					if not most or c[2] * most[2] > most[1] * c[1] or (c[2] * most[2] == most[1] * c[1] and c[1] > most[2]) then most = { c[2], c[1] } end
+					if not most or c2 * most[2] > most[1] * c1 or (c2 * most[2] == most[1] * c1 and c1 > most[2]) then most = { c2, c1 } end
 				end
-			elseif c[1] >= OCC_EMPTY and box and x >= box[1] and x <= box[3] and y >= box[2] and y <= box[4] then
+			elseif c1 >= OCC_EMPTY and box and x >= box[1] and x <= box[3] and y >= box[2] and y <= box[4] then
 				bin = 0
 				empty = empty + 1
 			end
@@ -3353,9 +3355,7 @@ function UI.openEdge(a, d, map, pace)
 					local ni, nj = i + dv[1], j + dv[2]
 					local x, y = (ni + 0.5) * S, (nj + 0.5) * S
 					if ni >= 0 and nj >= 0 and x < m.w and y < m.h and not G.InShape(d, x, y) then
-						local row = a.cells[nj]
-						local c = row and row[ni]
-						if not (c and c[1] >= enough) and walkable(ni, nj) then
+						if T.OccAt(a, ni, nj) < enough and walkable(ni, nj) then
 							sides[#sides + 1], sides[#sides + 2], sides[#sides + 3] = i, j, side
 							n = n + 1
 							cells[math.floor(y / G.CELL) * m.cols + math.floor(x / G.CELL)] = true
@@ -5302,27 +5302,25 @@ function GD.hottest(g, p, px, py)
 	local occ = g.npc and p.kind == "area" and T.OccupancyKept(C.Facts(), g.map, g.npc)
 	if not occ then return nil end
 	local S, best = occ.step, nil
-	for j, row in pairs(occ.cells) do
-		for i, c in pairs(row) do
-			local k = i .. " " .. j
-			local x, y = (i + 0.5) * S, (j + 0.5) * S
-			if c[2] > 0 and c[1] >= UI.OCC_EMPTY and not g.hot[k] and G.InShape(p.shape, x, y) then
-				local d = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
-				local more = best and c[2] * best.looks - best.there * c[1]
-				if not best or more > 0 or (more == 0 and d < best.d) then
-					best = { k = k, x = x, y = y, there = c[2], looks = c[1], d = d }
-				end
+	T.OccEach(occ, function(i, j, looks, there)
+		local k = i .. " " .. j
+		local x, y = (i + 0.5) * S, (j + 0.5) * S
+		if there > 0 and looks >= UI.OCC_EMPTY and not g.hot[k] and G.InShape(p.shape, x, y) then
+			local d = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
+			local more = best and there * best.looks - best.there * looks
+			if not best or more > 0 or (more == 0 and d < best.d) then
+				best = { k = k, x = x, y = y, there = there, looks = looks, d = d }
 			end
 		end
-	end
+	end)
 	return best
 end
 -- what the heat says of the ground under the player at px, py
 function GD.here(g, px, py)
 	local occ = T.OccupancyKept(C.Facts(), g.map, g.npc)
-	local row = occ and occ.cells[math.floor(py / occ.step)]
-	local c = row and row[math.floor(px / occ.step)]
-	return c and ("%d of %d looks"):format(c[2], c[1]) or "never looked at"
+	local looks, there = 0, 0
+	if occ then looks, there = T.OccAt(occ, math.floor(px / occ.step), math.floor(py / occ.step)) end
+	return looks > 0 and ("%d of %d looks"):format(there, looks) or "never looked at"
 end
 -- the nearest place not reached from the player (by its edge; 0 inside), else the first not reached;
 -- the place already gone to wins a tie (standing in two overlapping areas, the guide stays with the
