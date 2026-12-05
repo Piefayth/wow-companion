@@ -545,6 +545,8 @@ end
 scroll:HookScript("OnVerticalScroll", joints)
 -- the names well and the controls as wide as the page lets them be with the longest setting's
 -- name whole (a fact's name is as wide as its words: its value gives way)
+local probe = WC.Style.Heading(page)
+probe:Hide()
 local function fit()
 	local w = page:GetWidth()
 	if not w or w < 10 then return end
@@ -552,7 +554,13 @@ local function fit()
 	for _, e in ipairs(rows) do
 		if e.frame and e.row.kind ~= "fact" then name = math.max(name, e.frame.name:GetUnboundedStringWidth()) end
 	end
-	for _, h in pairs(headers) do head = math.max(head, h:GetUnboundedStringWidth()) end
+	-- a section's name may stand on two lines: the names well as narrow as its longest word
+	for name, h in pairs(headers) do
+		for word in name:gmatch("%S+") do
+			probe:SetText(word)
+			head = math.max(head, probe:GetUnboundedStringWidth())
+		end
+	end
 	-- a row runs from the names well to the scroll bar's room; its name from LABEL_X to its control
 	local short = math.max(0, name - (w + BX - SPINE_WIDE - (12 + WC.ScrollBar.ROOM) - LABEL_X - (CONTROL_WIDE + VALUE_W + EDGE + 12)))
 	local control = math.max(CONTROL_LEAST, CONTROL_WIDE - short)

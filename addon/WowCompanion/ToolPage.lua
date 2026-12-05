@@ -53,6 +53,7 @@ local PROGRESS = 18 -- the bar's height, at the well's top
 local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
 local SPLIT = 0.55 -- the rows' share of a split page
 local CHART_LEAST = 110 -- the least a panel's chart is worth drawing at
+local LINE_PITCH = 24 -- a panel's line and the room under it
 local tools = {}
 
 -- a line of the reason: its words at the left, its value in a column, a lit wash; a ladder's line
@@ -181,6 +182,9 @@ function WC.ToolPage(p, home, name)
 		return probe:GetStringWidth()
 	end
 	local layLines
+	-- how many lines the panel holds at a line's pitch (a place cuts what matters least to fit:
+	-- Selling's ladder its far rungs, so what the post pays never falls off the panel)
+	function tool:LinesFit() return math.floor(detail:GetHeight() / LINE_PITCH) end
 	function tool:Lines(list)
 		-- the chart over the lines takes the height they leave (a third of the panel, it left the
 		-- panel's lower half empty): the lines laid, then the chart sized and the lines laid under it;
@@ -294,7 +298,7 @@ function WC.ToolPage(p, home, name)
 					f.mark:Show()
 				end
 			end
-			y = y - h - (kind == "title" and 12 or 8)
+			y = y - h - (kind == "title" and 12 or LINE_PITCH - 16)
 		end
 		for i = #list + 1, #pool do hideLine(pool[i]) end
 		return y

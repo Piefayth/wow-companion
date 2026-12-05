@@ -58,12 +58,15 @@ local function reason(id, asking, lines, bare)
 	end
 	local rungs, age = ladder(id)
 	if not bare then lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" } end
+	-- six rungs where the panel has the lines for them and the facts under them (its label, yours,
+	-- up to six facts); in a lower panel the far rungs go first, never the facts
+	local RUNGS = math.max(1, math.min(6, tool:LinesFit() - 8))
 	local most = 1
-	for i = 1, math.min(6, #rungs) do most = math.max(most, rungs[i].count) end
+	for i = 1, math.min(RUNGS, #rungs) do most = math.max(most, rungs[i].count) end
 	local shown, placed = 0, false
 	local function yoursLine() return { text = money(asking), count = "yours", lit = true, mark = MINE } end
 	for _, r in ipairs(rungs) do
-		if shown >= 6 then break end
+		if shown >= RUNGS then break end
 		if asking and not placed and asking <= r.each then
 			lines[#lines + 1] = yoursLine()
 			placed, shown = true, shown + 1
