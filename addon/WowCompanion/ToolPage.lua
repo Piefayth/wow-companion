@@ -207,8 +207,8 @@ function WC.ToolPage(p, home, name)
 			local kind = l.kind
 			local h
 			if kind == "head" then
-				-- a run's label: small gold capitals on a thin vine
-				y = y - 8
+				-- a run's label: small gold capitals on a thin vine; the first level with the rows' first
+				if i > 1 then y = y - 8 end
 				f.left:SetFontObject(S.FONT.caps)
 				f.left:ClearAllPoints()
 				f.left:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, y)
@@ -220,14 +220,17 @@ function WC.ToolPage(p, home, name)
 				local said = l.value or ""
 				f.right:SetFontObject(S.FONT.caption)
 				f.right:ClearAllPoints()
-				f.right:SetPoint("RIGHT", parent, "TOPLEFT", x0 + width, y - 8)
 				f.right:SetText(said)
 				f.right:SetShown(said ~= "")
+				-- beside its label with a vine between; where the pane has no room for that, under it
+				-- (at Small "ON THE HOUSE" ran into its age)
+				local under = said ~= "" and f.left:GetStringWidth() + f.right:GetStringWidth() + 40 > width
+				f.right:SetPoint("RIGHT", parent, "TOPLEFT", x0 + width, y - 8 - (under and 18 or 0))
 				f.vine:ClearAllPoints()
 				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
-				f.vine:SetPoint("RIGHT", parent, "LEFT", said ~= "" and (x0 + width - f.right:GetStringWidth() - 8) or (x0 + width), 0)
+				f.vine:SetPoint("RIGHT", parent, "LEFT", (said ~= "" and not under) and (x0 + width - f.right:GetStringWidth() - 8) or (x0 + width), 0)
 				f.vine:Show()
-				h = 16
+				h = under and 34 or 16
 			else
 				-- a panel's heading ("title") is the Body face in gold: Title is the band's alone
 				local font = kind == "dim" and S.FONT.caption or S.FONT.row

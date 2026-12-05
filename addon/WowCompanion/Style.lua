@@ -663,7 +663,8 @@ end
 -- copper). Under a higher coin, silver and copper are fields two figures wide, an absent one left
 -- blank; figures are set tabular (the face's "1" is narrower than its other figures: it is given
 -- the difference). The blanks are Blizzard's transparent spacer as a texture in the text, which
--- takes the text's face's size as the coins do.
+-- takes the text's face's size as the coins do. Money among words (plain: "gain under 2s") has no
+-- blank fields: they pushed the words off the values' edge.
 do
 	local COIN = "|TInterface\\MoneyFrame\\UI-%sIcon:14:14:2:0|t"
 	local NO_COIN = "|TInterface\\Common\\spacer:14:14:2:0|t"
@@ -673,15 +674,15 @@ do
 		local said = tostring(n)
 		return gap(FIGURE):rep(math.max(0, field - #said)) .. (said:gsub("1", ONE))
 	end
-	function Style.Money(copper)
+	function Style.Money(copper, plain)
 		copper = math.max(0, math.floor(copper))
 		local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
 		local out = {}
 		if g > 0 then out[#out + 1] = figures(g, 0) .. COIN:format("Gold") end
 		if s > 0 then out[#out + 1] = figures(s, g > 0 and 2 or 0) .. COIN:format("Silver")
-		elseif g > 0 then out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
+		elseif g > 0 and not plain then out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
 		if c > 0 or copper == 0 then out[#out + 1] = figures(c, (g > 0 or s > 0) and 2 or 0) .. COIN:format("Copper")
-		else out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
+		elseif not plain then out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
 		return table.concat(out, " ")
 	end
 end
@@ -767,8 +768,8 @@ end
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 local ICON = 24 -- a row's icon
 local CHEVRON = 16
-local LABEL_OPEN = 8 -- the room over a label that opens its list: nothing is over it to stand apart from (at
--- LABEL_ROOM a split page's rows began 23 under its panel's top)
+local LABEL_OPEN = 0 -- the room over a label that opens its list: nothing is over it to stand apart from, and
+-- it stands level with the top of the panel beside it
 local LABEL_ROOM, LABEL_X = 20, 8 -- a label's room above its words (it belongs to the run under it: 20 over, 4 under); its words from the rows' left edge (the icons' line)
 local EDGE = 12 -- a row's value from its right edge; a label's own right-hand words too
 local LIT = { wash = 0.24, line = 0.85 }

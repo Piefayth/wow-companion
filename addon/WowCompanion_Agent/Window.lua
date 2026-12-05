@@ -605,7 +605,7 @@ local function buildTabs(frame, messages)
 		return i
 	end
 	-- each tab's width and its plaque's and chosen art's (the run between the chosen joins
-	-- stretched), its name drawn smaller where it would not fit: out of a fight, at each tab added
+	-- stretched), the names drawn smaller where one would not fit: out of a fight, at each tab added
 	-- and each change of the window's width
 	local function layTabs()
 		if InCombatLockdown() then return WC.AfterCombat(layTabs) end
@@ -616,6 +616,11 @@ local function buildTabs(frame, messages)
 			widths[i] = tab.Text:GetStringWidth() or 0
 		end
 		local lay = tabLay(frame:GetWidth(), widths, pixel(frame))
+		-- one size for every name: where any would not fit at Body, all are Small (or as much
+		-- smaller as the longest needs); one name drawn smaller than its neighbours was a size of its own
+		local scale = 1
+		for i in ipairs(tabs) do scale = math.min(scale, lay.tabs[i].scale) end
+		if scale < 1 then scale = math.min(scale, WC.Style.SIZE.caption / WC.Style.SIZE.row) end
 		for i, tab in ipairs(tabs) do
 			local fit = lay.tabs[i]
 			tab:SetSize(fit.w, TAB_H)
@@ -635,7 +640,7 @@ local function buildTabs(frame, messages)
 				if k == 1 then t:SetPoint("TOPLEFT", tab.plaque, "TOPLEFT", j[1], -(PLAQUE_UP - RISE - 1))
 				else t:SetPoint("TOPLEFT", tab.joined[k - 1], "TOPRIGHT", 0, 0) end
 			end
-			if tab.Text.SetTextScale then tab.Text:SetTextScale(fit.scale) end
+			if tab.Text.SetTextScale then tab.Text:SetTextScale(scale) end
 		end
 	end
 	frame.LayTabs = layTabs

@@ -282,6 +282,7 @@ end
 -- Buying's offers and wants, Collect's waiting mail; at most SHOWN of each
 local SHOWN = 8
 local behind = {}
+local NONE = { selling = "None to post", yours = "None up", buying = "None offered or wanted", collect = "None waiting" }
 function behind.scan(lines)
 	local h = house()
 	local own, any = Mk().Latest(h, true), Mk().Latest(h)
@@ -355,6 +356,8 @@ end
 function counter.panel(t, item)
 	local lines = {}
 	if item and behind[item.key] then behind[item.key](lines) end
+	-- nothing behind it: said, never a blank column (it read as a failed load)
+	if item and #lines == 0 then lines[1] = { text = NONE[item.key] or "None", kind = "dim" } end
 	t:Lines(lines)
 end
 

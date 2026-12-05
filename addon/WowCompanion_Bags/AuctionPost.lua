@@ -96,7 +96,7 @@ local function whyNot(e, verdict, reason)
 	if net <= e.v then return "vendor pays more", lines end
 	if net < r.margin * e.v then return ("under +%d%%"):format(math.floor((r.margin - 1) * 100 + 0.5)), lines end
 	lines[#lines + 1] = { text = "Gain", value = money(e.q * (net - e.v)) }
-	return "gain under " .. money(r.gain), lines
+	return "gain under " .. WC.Style.Money(r.gain, true), lines
 end
 
 -- the plan: the posts first, then what stays though its price passes the
