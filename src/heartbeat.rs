@@ -55,9 +55,9 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
             let beat = Instant::now() >= beat_at;
             if beat {
                 stamp = crate::session::current().map(|session| session.key());
-                mics = crate::voice::input_names();
+                mics = wow_companion_voice::input_names();
             }
-            let now = (stamp.clone(), !crate::voice::MIC_GONE.load(Ordering::Relaxed), crate::voice::APPLIED.load(Ordering::SeqCst), mics.clone());
+            let now = (stamp.clone(), !wow_companion_voice::MIC_GONE.load(Ordering::Relaxed), wow_companion_voice::APPLIED.load(Ordering::SeqCst), mics.clone());
             if told.as_ref() != Some(&now) {
                 if crate::channel::send(&addons, &crate::settings_page::status(now.1, &now.3)).is_ok() {
                     told = Some(now);

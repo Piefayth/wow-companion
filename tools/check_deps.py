@@ -207,7 +207,8 @@ def rust():
     """Each module's uses of another: `crate::x` in a path or a use tree (`use crate::{x::y, z}`).
     A glob of the crate root or of a module of ours (`use super::*` outside a nested module,
     `use crate::*`, `use x::*` in main.rs) hides what is used, so it is a violation. A module's
-    tests (`#[cfg(test)] mod`) are not the program: what they reach is no edge."""
+    tests (`#[cfg(test)] mod`) are not the program: what they reach is no edge. Nothing but
+    modules is reached through the crate root (`crate::x` names a module)."""
     mods = {os.path.basename(p)[:-3]: open(p, encoding="utf-8", errors="replace").read()
             for p in glob.glob(os.path.join(ROOT, "src", "*.rs"))}
     graph, out = {}, []
@@ -231,6 +232,10 @@ def rust():
                 i += 1
             refs |= set(re.findall(rf"(?:^|,)\s*({IDENT})", level))
         graph[name] = {r for r in refs if r in mods and r != name and r != "main"}
+        # the crate root holds only `main` and the module list: an item of it reached from
+        # a module is an edge no graph shows
+        for r in sorted(refs - set(mods)):
+            out.append(f"root rust {name} -> crate::{r}")
         if re.search(r"^use (super|crate)::\*;", text, re.M) or (
                 name == "main" and any(m in mods for m in re.findall(rf"^use ({IDENT})::\*;", text, re.M))):
             out.append(f"glob rust {name}")

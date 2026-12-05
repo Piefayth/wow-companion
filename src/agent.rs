@@ -34,12 +34,12 @@ pub const DEFAULT_MODEL: &str = "opus";
 /// The quick conversation (L2+R2 with the talk button): chat, links, profession
 /// links, a button to press. A faster model at low effort, few turns, a trimmed
 /// export, and agent/quick.md on top of the rules.
-pub const QUICK_SLOT: &str = crate::voice::Slot::Quick.key();
+pub const QUICK_SLOT: &str = wow_companion_voice::Slot::Quick.key();
 /// Where a conversation compacts by itself inside a request: this percent of the
 /// model's window (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).
 const AUTOCOMPACT_PCT: u64 = 20;
 /// An idle conversation past half that point compacts in the background after
-/// this long without an answer (main.rs), so the player never waits for it
+/// this long without an answer (takeover.rs), so the player never waits for it
 /// inside a request: 70 compactions of about 50 s each did (2026-11-22).
 pub const IDLE_COMPACT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// `think`'s conversation: no conversation the player talks to.
@@ -283,7 +283,7 @@ fn appended_prompt(slot: &str, quick: Option<&std::path::Path>, setup: &str) -> 
     text.push_str(&format!(
         "# This conversation\n\n{} (key `{}`)\n\n",
         crate::settings_page::name(slot),
-        if slot.is_empty() { "main" } else { slot }
+        wow_companion_voice::Slot::named(&slot)
     ));
     text.push_str("# The player's profile (player/profile.md)\n\n");
     text.push_str(

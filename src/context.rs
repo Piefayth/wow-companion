@@ -8,6 +8,8 @@
 use std::{fs, io, path::{Path, PathBuf}};
 use crate::game::modified_millis;
 
+/// Core, the addon every one of ours needs.
+pub(crate) const ADDON: &str = "WowCompanion";
 pub(crate) const LINK: &str = "WowCompanion_Link";
 /// The agent's addon: its saved table (`WowCompanionAgentDB`: the export,
 /// lines, jobModel, links) and the generated Modules.lua.

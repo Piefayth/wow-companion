@@ -205,7 +205,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     });
 
     // speech off opens no mic: requests are typed
-    let speech = crate::voice::speech_of(&settings.options()).to_string();
+    let speech = wow_companion_voice::speech_of(&settings.options()).to_string();
     // the engine's model, where the setup window put it
     let (key, found): (&str, fn(&Path) -> bool) = match speech.as_str() {
         "whisper" => ("model", Path::is_file),
@@ -227,7 +227,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     // the mic: is audio actually arriving?
     println!("checking the mic for 2 s (say nothing, or anything)...");
     // the mic the setup window chose (settings.toml), else the default input
-    if let Err(err) = crate::voice::miccheck(settings.get("mic"), None) {
+    if let Err(err) = wow_companion_voice::miccheck(settings.get("mic"), None) {
         line(false, "mic", &err.to_string());
     }
     Ok(())

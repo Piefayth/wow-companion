@@ -11,7 +11,7 @@
 //! subscribers on their own threads: the inbox made that session's (`inbox::settle`) and the
 //! idle bell sets emptied (channel.rs
 //! `tend_bells`), a look resumed as a request (requests.rs `watch_for_looks`), the
-//! save that landed kept (ledger, backups, Harvest, Market: main.rs `keep_saves`),
+//! save that landed kept (ledger, backups, Harvest, Market: takeover.rs `keep_saves`),
 //! the vocabulary the voice loop's prompts carry.
 
 use std::{io, path::Path, sync::Mutex, thread};
@@ -138,7 +138,7 @@ pub(crate) fn watch(addons: &Path) {
 mod tests {
     use super::*;
     use std::{env, fs};
-    use crate::ADDON;
+    use crate::context::ADDON;
     use std::time::{Duration, SystemTime};
 
     fn save(link: &Path, loads: u64) {

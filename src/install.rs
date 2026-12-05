@@ -5,7 +5,7 @@
 
 
 use std::{fs, io, path::{Path, PathBuf}};
-use crate::{ADDON, bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{AGENT, LINK}, inbox, modules};
+use crate::{bells::{self, bell_name, SETS, SLOTS}, channel::{slot_name, slot_toc, SLOT_XML}, context::{ADDON, AGENT, LINK}, inbox, modules};
 
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
     let suite = wow_companion_settings::home().join("addon");

@@ -47,9 +47,9 @@ const COMMANDS: &[Command] = &[
     command("run", "[AddOns] [options]", "the whole thing: options given win over the settings file's", |a| match a {
         [] => {
             let settings = Settings::load();
-            Some(addons(None).and_then(|addons| crate::run(&addons, &settings.options())))
+            Some(addons(None).and_then(|addons| crate::run::run(&addons, &settings.options())))
         }
-        [addons, options @ ..] => Some(crate::run(Path::new(addons), &crate::with_settings(options))),
+        [addons, options @ ..] => Some(crate::run::run(Path::new(addons), &crate::run::with_settings(options))),
     }),
     command("start", "", "the watcher: wake with WoW, hidden, with a tray icon", |a| a.is_empty().then(watcher::start)),
     command("stop", "", "end the companion and the watcher cleanly", |a| a.is_empty().then(lifecycle::stop)),
@@ -141,7 +141,7 @@ const COMMANDS: &[Command] = &[
         [mic] => Some(voice::reconnect(Some(mic.as_str()))),
         _ => None,
     }),
-    command("voice", "[options]", "hold the button and speak", |a| Some(voice::listen(&crate::with_settings(a), || {}, |_| Ok(())))),
+    command("voice", "[options]", "hold the button and speak", |a| Some(voice::listen(&crate::run::with_settings(a), || {}, |_| Ok(())))),
     command("transcribe", "<model> <clip.wav>", "Whisper alone on a recorded clip, timed", |a| match a {
         [model, wav] => Some(voice::transcribe_file(Path::new(model), Path::new(wav))),
         _ => None,

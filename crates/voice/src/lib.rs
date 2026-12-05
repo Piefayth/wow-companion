@@ -345,6 +345,11 @@ impl Slot {
             Slot::Dictation => "say",
         }
     }
+
+    /// A conversation's key as logs and files spell it: "main" for the main one ("").
+    pub fn named(key: &str) -> &str {
+        if key.is_empty() { "main" } else { key }
+    }
 }
 
 /// What the voice loop tells the companion, in the order it happens to a clip.

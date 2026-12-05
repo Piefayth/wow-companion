@@ -144,7 +144,7 @@ pub(crate) fn idle() -> bool {
     !voice::HOLDING.load(Ordering::SeqCst)
         && voice::PENDING.load(Ordering::SeqCst) == 0
         && IN_FLIGHT.load(Ordering::SeqCst) == left
-        && crate::COURIER.load(Ordering::SeqCst) == 0
+        && crate::channel::queued() == 0
 }
 
 /// How every exit ends: deaf to the pad, then everything already said handed to

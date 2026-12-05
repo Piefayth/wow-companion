@@ -25,7 +25,7 @@ pub(crate) fn note(what: &str, slot: &str, detail: &str) {
     }
     let Some(path) = path() else { return };
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or_default();
-    let slot = if slot.is_empty() { "main" } else { slot };
+    let slot = wow_companion_voice::Slot::named(&slot);
     let detail: String = detail.replace(['\n', '\r'], " ").chars().take(240).collect();
     let _held = FILE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {

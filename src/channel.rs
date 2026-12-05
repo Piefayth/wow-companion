@@ -2,8 +2,8 @@
 //! is sent goes into the one inbox (src/inbox.rs), which every slot reads. One
 //! sender thread takes everything pending into one write and one bell.
 
-use std::{io, path::Path, sync::Mutex, thread, time::Duration};
-use crate::{ADDON, bells::{bell_name, empty_rung, SETS, SLOTS}, context::LINK, game, message::progress_job};
+use std::{io, path::Path, sync::{atomic::{AtomicUsize, Ordering}, mpsc, Mutex}, thread, time::Duration};
+use crate::{bells::{bell_name, empty_rung, SETS, SLOTS}, context::{ADDON, LINK}, game, message::progress_job};
 use wow_companion_voice as voice;
 use crate::message::{Line, Msg, Out};
 
@@ -103,12 +103,48 @@ pub(crate) fn send(addons: &Path, msg: &Msg) -> io::Result<()> {
     Ok(())
 }
 
-/// What the courier carries, queued in order.
-pub(crate) fn send_out(addons: &Path, out: Out) -> io::Result<()> {
-    match out {
-        Out::Line(line) => post(addons, line),
-        Out::Now(msg) => send(addons, &msg),
-    }
+/// Messages handed to the courier and not yet sent: an exit waits for none
+/// (lifecycle::idle).
+static COURIER: AtomicUsize = AtomicUsize::new(0);
+/// The courier's mailbox, once `start_courier` has made it.
+static MAILBOX: Mutex<Option<mpsc::Sender<Out>>> = Mutex::new(None);
+
+/// The courier: one thread delivering, in order, what the voice loop and the request
+/// threads hand it (`deliver`). The voice loop never sends anything itself: a send waits
+/// for any other send, and for a bell file the game may hold, and the voice loop is
+/// what reads the pad, so a send from it would freeze the buttons and the cues.
+pub(crate) fn start_courier(addons: &Path) {
+    let (out, waiting) = mpsc::channel::<Out>();
+    *MAILBOX.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(out);
+    let addons = addons.to_path_buf();
+    thread::spawn(move || {
+        for message in waiting {
+            let sent = match message {
+                Out::Line(line) => post(&addons, line),
+                Out::Now(msg) => send(&addons, &msg),
+            };
+            if let Err(err) = sent {
+                eprintln!("  not delivered: {err}");
+            }
+            COURIER.fetch_sub(1, Ordering::SeqCst);
+        }
+    });
+}
+
+/// `message` handed to the courier, counted until it is delivered.
+pub(crate) fn deliver(message: Out) -> io::Result<()> {
+    let mailbox = MAILBOX.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let mailbox = mailbox.ok_or_else(|| io::Error::other("the courier has not started"))?;
+    COURIER.fetch_add(1, Ordering::SeqCst);
+    mailbox.send(message).map_err(|_| {
+        COURIER.fetch_sub(1, Ordering::SeqCst);
+        io::Error::other("the courier thread has stopped")
+    })
+}
+
+/// Messages handed to the courier and not yet delivered.
+pub(crate) fn queued() -> usize {
+    COURIER.load(Ordering::SeqCst)
 }
 
 /// Wait until everything queued so far is delivered or set aside (before a
@@ -186,7 +222,7 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
     for item in items {
         match item {
             Pending::Line(line) => {
-                println!("  line {} of [{}] waits in the mailbox for the next load ({why})", line.n, if line.slot.is_empty() { "main" } else { &line.slot });
+                println!("  line {} of [{}] waits in the mailbox for the next load ({why})", line.n, wow_companion_voice::Slot::named(&line.slot));
                 if line.steps.is_some() {
                     let text = format!("The changes that reply carried (macros, bars, code) did not run: {why}. Ask again to apply them.");
                     let _ = post(addons, Line::new(&line.slot, "error", &text));

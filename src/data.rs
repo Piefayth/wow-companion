@@ -37,7 +37,7 @@ pub(crate) fn journal(slot: &str) -> PathBuf {
 /// A conversation's run ended (job `job`, its key `slot`, "" for Main): commit what it
 /// wrote, on a thread of its own.
 pub(crate) fn after_run(job: u64, slot: &str, thinking: bool) {
-    let what = format!("{} request {job}{}", if slot.is_empty() { "main" } else { slot }, if thinking { " (thinking time)" } else { "" });
+    let what = format!("{} request {job}{}", wow_companion_voice::Slot::named(&slot), if thinking { " (thinking time)" } else { "" });
     thread::spawn(move || noted(commit(&dir(), &what)));
 }
 
@@ -129,7 +129,7 @@ fn git_status(dir: &Path, args: &[&str]) -> io::Result<Output> {
 /// its standing work and plan, kept by the agent, sent with each of its requests so
 /// neither a compaction nor starting over loses them. In the player's data (src/data.rs).
 pub(crate) fn notes_file(slot: &str) -> std::path::PathBuf {
-    dir().join(format!("notes-{}.md", if slot.is_empty() { "main" } else { slot }))
+    dir().join(format!("notes-{}.md", wow_companion_voice::Slot::named(&slot)))
 }
 
 

@@ -97,7 +97,7 @@ and their DLLs, and the empty folders player/ and models/.
 - tools/requirements.txt
 - tools/taint_audit.py
 
-## Source (69)
+## Source (73)
 
 - Cargo.lock
 - Cargo.toml
@@ -136,6 +136,7 @@ and their DLLs, and the empty folders player/ and models/.
 - src/channel.rs
 - src/combatlog.rs
 - src/commands.rs
+- src/companion.rs
 - src/composited.rs
 - src/context.rs
 - src/crash.rs
@@ -159,14 +160,17 @@ and their DLLs, and the empty folders player/ and models/.
 - src/modules.rs
 - src/requests.rs
 - src/restart.rs
+- src/run.rs
 - src/runs.rs
 - src/savedvars.rs
 - src/session.rs
 - src/settings_page.rs
 - src/strip.rs
+- src/takeover.rs
 - src/tray.rs
 - src/typed.rs
 - src/video.rs
+- src/voice_events.rs
 - src/watcher.rs
 
 ## Other (6)

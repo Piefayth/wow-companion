@@ -1683,7 +1683,7 @@ fn start_watcher() {
 /// The companion's folder, which holds its tools: the nearest folder holding this
 /// window's exe that has them, the unzipped release it runs from, or in development
 /// the checkout whose crates/setup/target/ holds it; never a path written in at build
-/// time (src/main.rs's home()).
+/// time (the settings crate's home()).
 fn home() -> PathBuf {
     let exe = std::env::current_exe().unwrap_or_default();
     exe.ancestors()

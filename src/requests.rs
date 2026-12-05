@@ -95,7 +95,7 @@ pub(crate) fn cancel_request(addons: &Path, slot: &str, req: u64, send_now: bool
     println!(
         "{} [{}] request {req} ({})",
         if send_now { "send now" } else { "cancel" },
-        if slot.is_empty() { "main" } else { slot },
+        wow_companion_voice::Slot::named(&slot),
         before.map_or("unknown", crate::message::State::name)
     );
     if send_now {
@@ -155,7 +155,7 @@ pub(crate) fn run_queued(addons: &Path, slot: &str, lead: u64) -> Option<String>
 /// "fresh <slot>" (the conversation menu's Start over), "compact <slot>",
 /// "ask <slot> <words>" (the Chat tab's request box), and the settings page's
 /// `bind` and `set` (src/settings_page.rs). `session` finds a conversation's
-/// session; `begin` starts a request in one, as a heard clip's is (main.rs).
+/// session; `begin` starts a request in one, as a heard clip's is (companion.rs).
 pub(crate) fn watch_commands(
     addons: &Path,
     session: impl Fn(&str) -> std::sync::Arc<Mutex<agent::Session>>,

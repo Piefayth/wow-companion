@@ -86,6 +86,6 @@ pub(crate) fn tell(from: Sender, slot: &str, words: &str) -> io::Result<()> {
     let part = dir.join(format!("{stamp}.part"));
     fs::write(&part, typed_file(from, slot, words))?;
     fs::rename(&part, dir.join(format!("{stamp}.txt")))?;
-    println!("left for the companion: [{}] {words}", if slot.is_empty() { "main" } else { slot });
+    println!("left for the companion: [{}] {words}", wow_companion_voice::Slot::named(&slot));
     Ok(())
 }

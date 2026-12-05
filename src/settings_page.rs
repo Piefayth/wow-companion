@@ -13,7 +13,8 @@ use std::{path::Path, time::Instant};
 use wow_companion_settings::Settings;
 
 use crate::message::Msg;
-use crate::{pad, voice};
+use wow_companion_pad as pad;
+use wow_companion_voice as voice;
 
 const FEEDBACK: [&str; 3] = ["rumble", "beep", "both"];
 const SPEECH: [&str; 3] = ["whisper", "streaming", "none"];

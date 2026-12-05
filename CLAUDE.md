@@ -74,7 +74,11 @@ The PC side:
 - `crates/voice`: the mic, the push-to-talk loop and speech (Whisper, streaming Nemotron, or none), its own crate (`crates/voice/src/lib.rs`)
 - `crates/settings`: this PC's `settings.toml`, Blizzard's API client, and the OS behind `platform.rs` (`crates/settings/src/lib.rs`)
 - `crates/setup`: the setup window: hardware, speech models, Python packages, auction data, start with Windows (`crates/setup/src/main.rs`)
-- `src/main.rs`: `run`, the companion itself: the voice loop, the sessions and the senders wired
+- `src/main.rs`: the module list and `main`, which hands every command to `commands.rs`
+- `src/run.rs`: `run`, the companion itself: the list of what it starts, in order
+- `src/companion.rs`: the `Companion` every request is begun through: the conversations' sessions, a request's thread
+- `src/takeover.rs`: taking over from the last companion: the ledger opened, its runs followed, what serves the game started
+- `src/voice_events.rs`: the voice loop's events turned into jobs and messages, never waiting on a request
 - `src/commands.rs`: every command as one table entry; dispatch and the usage text read it
 - `src/channel.rs`: the sender, the slots and the bells: one sender thread, one write and one bell a batch
 - `src/inbox.rs`: the one inbox (the Mailbox's `Mail.lua`): the session's numbered writes and the ledger's

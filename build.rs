@@ -1,6 +1,6 @@
 //! A build inside a checkout is that checkout's: the companion finds its files
-//! (agent/, addon/, player/) in the nearest folder holding its exe (home() in
-//! src/main.rs), so a worktree's build put in another checkout's target/ would run one
+//! (agent/, addon/, player/) in the nearest folder holding its exe (home() in the
+//! settings crate), so a worktree's build put in another checkout's target/ would run one
 //! checkout's code on the other's files, and be the build `restart` and the watcher
 //! pick there (2026-12-05: a worktree sharing target/ ran the player's companion until
 //! the worktree was deleted, and every request then failed). A target outside every
