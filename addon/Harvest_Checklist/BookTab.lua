@@ -396,16 +396,35 @@ function FX.othersAt(e, map)
 end
 -- a cell of Drop Tables' grid's middle, thousandths of the map
 function FX.cellMiddle(cell) return { x = (cell.x0 + cell.x1) / 2, y = (cell.y0 + cell.y1) / 2 } end
-FX.claimPlaces = {}
+-- the places worked out, by map: those of the last few maps asked about (where the player is, the
+-- zone shown, the one left), the rest let go (made again when asked: every map browsed kept its
+-- every unseen creature's, 33 MB once the replay had pushed every zone, 2026-12-05)
+FX.claimPlaces, FX.claimMaps, FX.CLAIM_MAPS = {}, {}, 4
 function FX.claimPlace(e, map, m)
-	local key = keyOf(e) .. ":" .. map
-	local was = FX.claimPlaces[key]
+	local maps = FX.claimMaps
+	if maps[1] ~= map then
+		for i = #maps, 1, -1 do
+			if maps[i] == map then table.remove(maps, i) end
+		end
+		table.insert(maps, 1, map)
+		while #maps > FX.CLAIM_MAPS do FX.claimPlaces[table.remove(maps)] = nil end
+	end
+	local kept = FX.claimPlaces[map] or {}
+	FX.claimPlaces[map] = kept
+	local key = keyOf(e)
+	local was = kept[key]
 	if was ~= nil then return was or nil end
 	local c = e.claims
 	local function yd(pts)
 		local out = {}
 		for i, p in ipairs(pts) do out[i] = { x = p.x / 1000 * m.w, y = p.y / 1000 * m.h } end
 		return out
+	end
+	-- the killers' points as two arrays (a table a point was most of what a place kept)
+	local function flat(pts)
+		local x, y = {}, {}
+		for i, p in ipairs(pts) do x[i], y[i] = p.x, p.y end
+		return { x = x, y = y }
 	end
 	local place = false
 	local at = c and ((c.points and c.points[map]) or (c.near and c.near[map]))
@@ -428,10 +447,10 @@ function FX.claimPlace(e, map, m)
 		-- answers how far and whether inside (apart and drawn false: nothing traced)
 		if u then
 			place = { spots = {}, areas = { { shape = u, x = pts[1].x, y = pts[1].y, r = FX.DIED } }, claimed = true,
-				killed = pts, apart = false, drawn = false }
+				killed = flat(pts), apart = false, drawn = false }
 		end
 	end
-	FX.claimPlaces[key] = place
+	kept[key] = place
 	return place or nil
 end
 local function placeOf(e, map)
@@ -3784,7 +3803,8 @@ local function drawMap(sub)
 	end
 	if placed and sub.e then
 		for _, p in ipairs(placed.spots) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), lit = true, other = sub.e.unseen } end
-		for _, p in ipairs(placed.killed or {}) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), other = true } end
+		local killed = placed.killed
+		for i = 1, killed and #killed.x or 0 do E.marks[#E.marks + 1] = { x = killed.x[i], y = killed.y[i], atlas = entryAtlas(sub.e), other = true } end
 		-- a thing seen by us: where other players saw it too, faint (their records, never its place)
 		if not sub.e.unseen then
 			for _, p in ipairs(FX.othersAt(sub.e, sub.map)) do E.marks[#E.marks + 1] = { x = p.x, y = p.y, atlas = entryAtlas(sub.e), other = true } end
