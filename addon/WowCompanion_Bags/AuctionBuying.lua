@@ -59,6 +59,7 @@ end
 builder:SetScript("OnUpdate", function(self)
 	local p = pending
 	if not p then return self:Hide() end
+	if InCombatLockdown() then return end -- a fight's frames are the player's: it waits
 	local t0 = debugprofilestop()
 	while p.i <= #p.ids and debugprofilestop() - t0 < BUDGET do
 		local id = p.ids[p.i]
@@ -86,6 +87,14 @@ builder:SetScript("OnUpdate", function(self)
 		self:Hide()
 		WC.Send("AUCTION_PLAN_CHANGED")
 	end
+end)
+-- built ahead, so Find and the lists are ready when opened: once the world is entered and at each
+-- scan kept (a page that opens while it builds shows the bar)
+local warm = CreateFrame("Frame")
+warm:RegisterEvent("PLAYER_ENTERING_WORLD")
+warm:SetScript("OnEvent", function(self)
+	self:UnregisterEvent("PLAYER_ENTERING_WORLD")
+	startCatalogue()
 end)
 function X.Reading()
 	startCatalogue()
@@ -183,32 +192,55 @@ local function listPlace(id, title, set)
 	end }
 end
 
--- Find: the words typed, matched to the read's named items (exact word starts, AuctionBuy.Match)
+-- Find: the words typed, matched to the read's named items (exact word starts, AuctionBuy.Match).
+-- The box is UIParent's, made at load and laid over the page's header band while typing, never a
+-- child of the protected window: the controller's keyboard refuses a box inside a protected frame
+-- (as the Compendium's WowCompanionFindBox). With the controller the keyboard opens on it a frame
+-- after the press (the pad let go); with the keys, Enter or Escape or a click away ends it.
 X.query = ""
-local box
-function X.Box(parent)
-	if box then return box end
-	box = CreateFrame("EditBox", "WowCompanionAuctionFindBox", parent)
-	box:SetAutoFocus(false)
-	box:SetFontObject("ChatFontNormal")
-	box:SetSize(1, 1)
-	box:SetAlpha(0)
-	box:SetScript("OnTextChanged", function(self)
-		X.query = self:GetText() or ""
-		if X.tool then X.tool:Later() end
-	end)
-	box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-	box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-	return box
+local box = CreateFrame("EditBox", "WowCompanionAuctionFindBox", UIParent, "InputBoxTemplate")
+box:SetAutoFocus(false)
+box:SetMaxLetters(60)
+box:Hide()
+X.box = box
+local typing = false
+local function doneTyping()
+	if not typing then return end
+	typing = false
+	box:ClearFocus()
+	box:Hide()
+	if X.tool then X.tool:Later() end
 end
--- typing: the controller keyboard over our box (Simple Controller: Keyboard), else the keys; the
--- list under it narrows at every letter
+box:SetScript("OnTextChanged", function(self)
+	if not typing then return end
+	X.query = self:GetText() or ""
+	if X.tool then X.tool:Later() end
+end)
+box:SetScript("OnEnterPressed", doneTyping)
+box:SetScript("OnEscapePressed", doneTyping)
+box:HookScript("OnEditFocusLost", doneTyping)
 local function type_()
-	if not box then return end
-	if SimpleControllerKeyboard and SimpleControllerKeyboard.Edit and not WC.Mouse() then
-		SimpleControllerKeyboard.Edit(box, function() if X.tool then X.tool:Draw() end end)
-	else
-		box:SetFocus()
+	local tool = X.tool
+	if typing or not tool then return end
+	local w = WC.Companion and WC.Companion.window and WC.Companion.window()
+	if w then
+		box:SetScale(w:GetEffectiveScale() / UIParent:GetEffectiveScale())
+		box:SetFrameStrata(w:GetFrameStrata())
+		box:SetFrameLevel(w:GetFrameLevel() + 40)
+	end
+	box:ClearAllPoints()
+	box:SetPoint("LEFT", tool.head, "LEFT", 40, 0)
+	box:SetPoint("RIGHT", tool.head, "RIGHT", -10, 0)
+	box:SetHeight(22)
+	typing = true
+	box:SetText(X.query)
+	box:Show()
+	box:SetFocus()
+	box:SetCursorPosition(#X.query)
+	if not WC.Mouse() and SimpleControllerKeyboard and SimpleControllerKeyboard.Edit then
+		C_Timer.After(0, function()
+			if typing then SimpleControllerKeyboard.Edit(box, doneTyping) end
+		end)
 	end
 end
 local findPlace
@@ -530,8 +562,8 @@ function X.front.items(tool)
 	local out = {}
 	out[#out + 1] = { key = "find", name = X.query ~= "" and X.query or "Find on the house", field = true,
 		detail = "type a name: the list narrows at every letter", press = { words = "Find", fn = function()
-			type_()
 			tool:Push(findPlace)
+			type_()
 		end } }
 	for i, o in ipairs(offered()) do
 		out[#out + 1] = { key = "offer:" .. o.id, name = itemName(o.id) or WAIT, detail = ("up to %d at %s"):format(o.units, money(o.limit)),
@@ -575,3 +607,4 @@ end
 local M = WC.Module("AuctionBuying")
 M:On("AH_BUY", function() if X.tool then X.tool:Later() end end)
 M:On("AUCTION_PLAN_CHANGED", function() if X.tool then X.tool:Later() end end)
+M:On("MARKET_SCAN", function() startCatalogue() end)

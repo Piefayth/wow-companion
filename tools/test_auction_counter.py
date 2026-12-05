@@ -140,6 +140,8 @@ GOLD = 100000
 UnitName = function() return "Penny", "Fayth" end
 GetInventoryItemLink = function() return "worn-belt" end
 C_Timer = { After = function() end }
+FIGHT = false
+InCombatLockdown = function() return FIGHT end
 Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 } }
 local NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit Cinch", [3820] = "Stranglekelp" }
 C_Item = {
@@ -427,6 +429,42 @@ out.draws_before_frame = draws
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 out.draws_in_frame = draws
 tool.Draw = draw
+-- Find: the controller keyboard opens on a box of UIParent's (the keyboard refuses a box inside the
+-- protected window), a frame after the press; its words narrow the list; closing it hides the box
+local function frame() for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end
+local after = C_Timer.After
+C_Timer.After = function(_, fn) fn() end
+SimpleControllerKeyboard = { Edit = function(box, fin) EDITED, FINISH = box, fin end }
+tool:Home()
+tool.chosen = "buying"
+tool:Draw()
+pad.cross()
+tool.chosen = "find"
+tool:Draw()
+pad.cross()
+out.kb_box = EDITED == _G.WowCompanionAuctionFindBox
+out.kb_parent = EDITED and EDITED.parent == UIParent
+out.kb_shown = EDITED and EDITED.shown
+if EDITED then
+	EDITED:SetText("Heavy")
+	EDITED.scripts.OnTextChanged(EDITED)
+	out.kb_query = WC.AuctionBuying.query
+	FINISH()
+	out.kb_hidden = not EDITED.shown
+end
+SimpleControllerKeyboard, EDITED, FINISH = nil, nil, nil
+C_Timer.After = after
+-- the catalogue is built ahead: a scan kept starts it with no page asking, a slice a frame, never in a fight
+local cat = WC.AuctionBuying.cat
+SCAN = { taken = NOW - 30, items = SCAN.items }
+FIGHT = true
+for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
+out.warm_started = cat.at == SCAN.taken
+frame()
+out.warm_fight = cat.n
+FIGHT = false
+for _ = 1, 5 do frame() end
+out.warm_done = cat.done
 -- a whole house read (7,000 items, a ladder each) and a big bag: every place's Draw within a frame's room
 local big = { taken = NOW - 60, items = {} }
 for id = 100000, 107000 do big.items[id] = "5,500,2;10,1100,2;20,2400,1" end
@@ -448,6 +486,16 @@ timed("Counter", nil)
 timed("Selling", function() tool:Push(tool.items[2].go) end)
 timed("Buying", function() tool:Push(WC.AuctionBuying.front) end)
 timed("Buy page", function() tool:Push(WC.AuctionBuying.BuyPlace(4234)) end)
+-- the catalogue of the whole read, built ahead: no frame of its slices over the room
+for _, fn in ipairs(BUS.MARKET_SCAN or {}) do fn() end
+local worst, frames = 0, 0
+while not cat.done and frames < 5000 do
+	local t = debugprofilestop()
+	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+	worst = math.max(worst, debugprofilestop() - t)
+	frames = frames + 1
+end
+out.cat_worst, out.cat_done = worst, cat.done
 out.slow = table.concat(slow, ", ")
 out.took = table.concat(took, ", ")
 return out
@@ -542,7 +590,18 @@ def main():
     want("at zero the door presses", o["count_press"], True)
     want("the events and the bus draw nothing in the frame they fire", o["draws_before_frame"], 0)
     want("however many asked, one Draw on the next frame", o["draws_in_frame"], 1)
-    print("Draw ms on a whole house read:", o["took"])
+    want("Find opens the keyboard on its own box", o["kb_box"], True)
+    want("Find's box is UIParent's, outside the protected window", o["kb_parent"], True)
+    want("Find's box is shown while typing", o["kb_shown"], True)
+    want("the keyboard's words are the query", o["kb_query"], "Heavy")
+    want("closing the keyboard hides the box", o["kb_hidden"], True)
+    want("a scan kept starts the catalogue with no page asking", o["warm_started"], True)
+    want("the catalogue waits out a fight", o["warm_fight"], 0)
+    want("the catalogue is built a few frames on", o["warm_done"], True)
+    want("the whole read's catalogue is built", o["cat_done"], True)
+    if o["cat_worst"] and o["cat_worst"] > 8:
+        problems.append("a catalogue frame took %.1f ms" % o["cat_worst"])
+    print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
     if o["slow"]:
         problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])
     raw = re.findall(r"\b(?:item|quest|npc) \d+", str(o["texts"]))

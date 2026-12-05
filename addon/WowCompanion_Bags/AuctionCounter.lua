@@ -313,7 +313,6 @@ end
 -- the tab lives in the Agent's window (OptionalDeps): with the Agent off there is no tab, never an error
 if WC.Companion and WC.Companion.AddTab then
 	WC.Companion.AddTab("Auction", function(p)
-		X.Box(p)
 		tool = WC.ToolPage(p, counter, "Auction")
 		X.tool = tool
 		-- a link from the Compendium's item page into Selling with the cursor on that item
