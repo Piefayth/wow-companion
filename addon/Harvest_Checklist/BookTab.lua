@@ -36,7 +36,8 @@
 -- arrow and every crumb pop to their place.
 -- Lists that depend on where the player stands are sorted when entered and when popped back to;
 -- while looked at, distances tick in place and rows never move under the cursor: a thing new to
--- the list goes after the rows held. Loading never blocks: Home's bar says how far the journal is
+-- the list goes after the rows held. Loading never blocks: Home's status line (a line of its own
+-- under the search, there whether or not anything is read) holds a bar saying how far the journal is
 -- read, a list shows what has arrived with a last line saying how far, and its order is put right
 -- once when everything has arrived, the cursor staying on its thing.
 -- Only Harvest's records and what the game says of a thing (a creature's title, an item's name):
@@ -47,9 +48,11 @@ local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
 local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 30, 30, 40, 22 -- a row, a heading, the trail's band, the chips' strip
--- Home's tiles: a cell's height, its least width, the gap between cells (as many across as fit, up
--- to five: their width the page's, UI.tileW)
-local TILE = { h = 68, min = 112, gap = 6, most = 5 }
+-- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
+-- to five: their width the page's, UI.tileW), its icon's socket and the icon in it. A tile reads
+-- down its middle: the socket, the need's name (two lines' room), the nearest's distance at its foot
+local TILE = { h = 112, min = 100, gap = 8, most = 5, socket = 38, icon = 28 }
+local STATUS_H = 26 -- Home's status line under the search: the journal's bar while it is read, then what is known
 local SHOW = 5          -- a thing's section shows this many rows, then "All n"
 local NEAR = 100        -- Nearby's first heading: within this many yards
 local MARGIN = 0.2      -- the preview's map frames its thing and the player with a fifth of margin
@@ -2583,13 +2586,17 @@ local function homeItems()
 	local pmap = player()
 	local out = {}
 	out[1] = { key = "home:find", name = FX.query ~= "" and FX.query or "Find anything", go = P.list("find", nil, "Find"), box = true, placeholder = FX.query == "" }
+	local status = { key = "home:status", note = "", status = true }
+	out[2] = status
 	local nHere, nearest, nd = 0, nil, nil
 	local _, px, py = player()
 	local todo = 0
-	if C.Ready() and pmap then
+	if C.Ready() then
+		local known = 0
 		for _, t in ipairs({ book.npcs, book.objects }) do
 			for _, e in pairs(t) do
-				if e.maps[pmap] and B.Holds(e, "all") then
+				known = known + 1
+				if pmap and e.maps[pmap] and B.Holds(e, "all") then
 					nHere = nHere + 1
 					local placed = placeOf(e, pmap)
 					local d = B.Distance(placed, px, py)
@@ -2598,6 +2605,7 @@ local function homeItems()
 				end
 			end
 		end
+		status.note = ("%s things known"):format(S.Count(known))
 	end
 	local so = C.Ready() and "" or " so far"
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
@@ -2732,6 +2740,13 @@ local function window() return WC.Companion.window and WC.Companion.window() end
 
 -- the rows column's width at the page's width (the design, section 6: one rule at every size)
 local function split(w) return math.floor(math.max(240, math.min(340, w * 0.55))) end
+-- Home's: the preview 38% of the page, 240 to 360 wide (its map at least 236 x 141), the rows the
+-- rest; a page that leaves the rows under three tiles across has no preview, the rows all of it
+function UI.homeSplit(w)
+	local rows = w - S.SEAM - 12 - math.floor(math.max(240, math.min(360, w * 0.38)))
+	if rows < 8 + 12 + 3 * TILE.min + 2 * TILE.gap then return w end
+	return rows
+end
 
 -- what a row says, as one text: its name, its words at the right, its marks (a record draws the
 -- page again only when this changed for a row of the place shown)
@@ -3773,23 +3788,40 @@ function UI.solid(owner, layer, sub)
 	t:SetColorTexture(1, 1, 1, 1)
 	return t
 end
+-- A tile's own art (Home's needs), made on the row that first shows one: a slab of the lighter
+-- stone raised from the rows' dark in the bark rim (the map's, the bar's and our buttons'), and on
+-- it an action button's socket in Blizzard's own art (ActionButtonTemplate.xml: the slot's ground,
+-- the frame 46 x 45 over a 45 icon, the same frame's glow over it while chosen), the need's icon in it
+function UI.tileArt(b)
+	if b.art then return b.art end
+	local art = { rim = S.BarkRim(b, 0, 0, 0, 0) }
+	art.slab = b:CreateTexture(nil, "BACKGROUND", nil, 1)
+	art.slab:SetPoint("TOPLEFT", 1, -1)
+	art.slab:SetPoint("BOTTOMRIGHT", -1, 1)
+	S.Stone(art.slab, "claude", 0.9)
+	art.ground = b:CreateTexture(nil, "BACKGROUND", nil, 4)
+	art.ground:SetSize(TILE.socket, TILE.socket)
+	art.ground:SetPoint("TOP", 0, -10)
+	if WC.HasAtlas("UI-HUD-ActionBar-IconFrame-Background") then art.ground:SetAtlas("UI-HUD-ActionBar-IconFrame-Background")
+	else art.ground:SetColorTexture(0, 0, 0, 0.5) end
+	art.frame = b:CreateTexture(nil, "OVERLAY", nil, 1)
+	art.glow = b:CreateTexture(nil, "OVERLAY", nil, 2)
+	art.glow:SetBlendMode("ADD")
+	for k, atlas in pairs({ frame = "UI-HUD-ActionBar-IconFrame", glow = "UI-HUD-ActionBar-IconFrame-Mouseover" }) do
+		art[k]:SetSize(TILE.socket * 46 / 45, TILE.socket)
+		art[k]:SetPoint("TOPLEFT", art.ground)
+		if WC.HasAtlas(atlas) then art[k]:SetAtlas(atlas) end
+	end
+	art.glow:Hide()
+	art.all = { art.slab, art.ground, art.frame }
+	for _, t in ipairs(art.rim) do art.all[#art.all + 1] = t end
+	b.art = art
+	return art
+end
 local function makeRow(i)
 	local solid, LIT = UI.solid, S.LIT
 	local b = WC.ChildFrame("Button", UI.content, true)
 	b:SetHeight(ROW_H)
-	-- a tile's cell (Home's needs): a darker ground and a bronze rim; no row has one
-	b.cell = solid(b, "BACKGROUND", 1)
-	b.cell:SetAllPoints()
-	b.cell:SetVertexColor(0, 0, 0, 0.3)
-	b.rim = {}
-	for k, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
-		local t = solid(b, "BORDER", 1)
-		t:SetPoint(e[1])
-		t:SetPoint(e[2])
-		if e[3] then t:SetHeight(1) else t:SetWidth(1) end
-		t:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.4)
-		b.rim[k] = t
-	end
 	-- the search's field (Home's Find, a box to type in): sunk, the magnifier at its right
 	b.field = solid(b, "BACKGROUND", 2)
 	b.field:SetPoint("TOPLEFT", 2, -3)
@@ -3802,19 +3834,13 @@ local function makeRow(i)
 	-- lit, the window's one selection (Style.List's): a bronze wash, a bright bronze line at its top
 	-- and foot, its name in gold
 	b.lit = solid(b, "BACKGROUND", 3)
-	b.lit:SetAllPoints()
 	b.lit:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], LIT.wash)
 	b.litTop = solid(b, "BORDER", 2)
-	b.litTop:SetPoint("TOPLEFT")
-	b.litTop:SetPoint("TOPRIGHT")
 	b.litTop:SetHeight(1)
 	b.litFoot = solid(b, "BORDER", 2)
-	b.litFoot:SetPoint("BOTTOMLEFT")
-	b.litFoot:SetPoint("BOTTOMRIGHT")
 	b.litFoot:SetHeight(1)
 	for _, t in ipairs({ b.litTop, b.litFoot }) do t:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], LIT.line) end
-	for _, t in ipairs({ b.cell, b.field, b.lens, b.lit, b.litTop, b.litFoot }) do t:Hide() end
-	for _, t in ipairs(b.rim) do t:Hide() end
+	for _, t in ipairs({ b.field, b.lens, b.lit, b.litTop, b.litFoot }) do t:Hide() end
 	b.icon = b:CreateTexture(nil, "ARTWORK")
 	b.icon:SetSize(20, 20)
 	b.icon:SetPoint("LEFT", 8, 0)
@@ -4030,6 +4056,7 @@ function UI.setLit(b, on)
 	b.lit:SetShown(on)
 	b.litTop:SetShown(on)
 	b.litFoot:SetShown(on)
+	if b.art then b.art.glow:SetShown(on and b.item ~= nil and b.item.tile == true) end
 	local c = on and S.GOLD or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
@@ -4038,14 +4065,23 @@ function UI.paintItem(it, s, nh, nr)
 	local y = -(s.top - UI.vscroll)
 	if it.heading or it.note then
 		local h = UI.headPool[nh] or makeHead(nh)
-		h.text:SetText(it.note and it.note or it.heading:upper())
+		-- Home's status line: the journal's bar in it while it is read, else its words
+		local bar = it.status and UI.homeLoading
+		h.text:SetText(bar and "" or it.note or it.heading:upper())
 		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
 		h.right:SetText(it.right or "")
 		h.line:SetShown(not it.note)
+		h:SetHeight(s.h)
 		h:ClearAllPoints()
 		h:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 0, y)
 		h:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
 		h:Show()
+		if bar then
+			UI.homeBar:ClearAllPoints()
+			UI.homeBar:SetPoint("TOPLEFT", UI.content, "TOPLEFT", 6, y - 4)
+			UI.homeBar:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", -6, y - 4)
+			UI.homeBar:Show()
+		end
 		return
 	end
 	if it.fill then
@@ -4062,37 +4098,44 @@ function UI.paintItem(it, s, nh, nr)
 	if b.form ~= form then
 		b.form, b.at = form, nil
 		local tile, box = it.tile and true or false, it.box and true or false
-		b.cell:SetShown(tile)
-		for _, t in ipairs(b.rim) do t:SetShown(tile) end
+		local art = tile and UI.tileArt(b) or b.art
+		for _, t in ipairs(art and art.all or {}) do t:SetShown(tile) end
 		b.field:SetShown(box)
 		b.lens:SetShown(box)
 		b.icon:ClearAllPoints()
 		b.name:ClearAllPoints()
 		b.right:ClearAllPoints()
+		-- the selection: a row's across it, a tile's inside its rim
+		local inset = tile and 3 or 0
+		b.lit:ClearAllPoints()
+		b.lit:SetPoint("TOPLEFT", inset, -inset)
+		b.lit:SetPoint("BOTTOMRIGHT", -inset, inset)
+		b.litTop:ClearAllPoints()
+		b.litTop:SetPoint("TOPLEFT", inset, -inset)
+		b.litTop:SetPoint("TOPRIGHT", -inset, -inset)
+		b.litFoot:ClearAllPoints()
+		b.litFoot:SetPoint("BOTTOMLEFT", inset, inset)
+		b.litFoot:SetPoint("BOTTOMRIGHT", -inset, inset)
+		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
+		b.right:SetJustifyH(tile and "CENTER" or "RIGHT")
+		b.name:SetWordWrap(tile)
+		b.name:SetMaxLines(tile and 2 or 1)
 		if tile then
 			b:SetSize(UI.tileW, TILE.h)
-			b.icon:SetPoint("TOPLEFT", 6, -6)
+			b.icon:SetSize(TILE.icon, TILE.icon)
+			b.icon:SetPoint("CENTER", art.ground)
 			b.chev:Hide()
-			b.right:SetFontObject(S.FONT.caption)
-			b.right:SetPoint("TOPRIGHT", -6, -7)
-			b.right:SetPoint("LEFT", b.icon, "RIGHT", 4, 0)
-			b.name:SetFontObject(S.FONT.caption)
-			b.name:SetPoint("TOPLEFT", 6, -28)
-			b.name:SetPoint("BOTTOMRIGHT", -6, 4)
-			b.name:SetJustifyV("TOP")
-			b.name:SetWordWrap(true)
-			b.name:SetMaxLines(2)
+			b.name:SetPoint("TOPLEFT", 6, -(10 + TILE.socket + 4))
+			b.name:SetPoint("BOTTOMRIGHT", -6, 26)
+			b.right:SetPoint("BOTTOMLEFT", 6, 9)
+			b.right:SetPoint("BOTTOMRIGHT", -6, 9)
 		else
 			b:SetHeight(ROW_H)
+			b.icon:SetSize(20, 20)
 			b.icon:SetPoint("LEFT", 8, 0)
-			b.right:SetFontObject(S.FONT.caption)
 			b.right:SetPoint("RIGHT", box and -36 or -20, 0)
-			b.name:SetFontObject(S.FONT.row)
 			b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
 			b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
-			b.name:SetJustifyV("MIDDLE")
-			b.name:SetWordWrap(false)
-			b.name:SetMaxLines(1)
 		end
 		b.shownDim = nil
 	end
@@ -4120,6 +4163,7 @@ function UI.paint()
 	local lo, hi = UI.vscroll - h, UI.vscroll + 2 * h
 	local slots, items = UI.slots, UI.items
 	wipe(UI.painted)
+	UI.homeBar:Hide()
 	-- the first slot that may reach the window (slots are in order of their top)
 	local a, z = 1, #slots
 	while a < z do
@@ -4174,15 +4218,15 @@ local function layRows()
 	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}
 	local W = UI.content:GetWidth()
 	local tileCol, tileLine = 0, 0
-	local perLine = math.max(1, math.min(TILE.most, math.floor((W - 8 + TILE.gap) / (TILE.min + TILE.gap))))
+	local perLine = math.max(1, math.min(TILE.most, math.floor((W - 12 + TILE.gap) / (TILE.min + TILE.gap))))
 	UI.tileW = math.floor((W - 12 - (perLine - 1) * TILE.gap) / perLine)
 	local line = 0
 	for i, it in ipairs(items) do
 		local s = { item = i }
 		if it.heading or it.note then
 			if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
-			s.top, s.h = y, HEAD_H
-			y = y + HEAD_H
+			s.top, s.h = y, it.status and STATUS_H or HEAD_H
+			y = y + s.h
 		else
 			UI.stops[#UI.stops + 1] = i
 			s.stop = #UI.stops
@@ -4313,8 +4357,8 @@ local function draw()
 	UI.body:SetPoint("TOPLEFT", 0, -((home and 0 or TRAIL_H) + (model.chips and CHIP_H or 0) + 2))
 	UI.body:SetPoint("BOTTOMRIGHT", 0, UI.foot:IsShown() and (UI.LEGEND_H - S.BLEED_Y) or 0)
 	L.W.log(C.BookFinding())
-	-- the one status (L): a list with nothing yet, the bar; Home, its bar under the search; a list
-	-- with rows says it on its last line (M.of)
+	-- the one status (L): a list with nothing yet, the bar; Home, the bar in its status line (drawn
+	-- with the line, UI.paintItem); a list with rows says it on its last line (M.of)
 	local words, d, t, said = L.W.state()
 	if words and model.waiting then
 		UI.bar:Set(d, t, ("%s  %s"):format(words, said))
@@ -4322,12 +4366,8 @@ local function draw()
 	else
 		UI.bar:Hide()
 	end
-	if words and ent.place.kind == "home" then
-		UI.homeBar:Set(d, t, ("%s  %s"):format(words, said))
-		UI.homeBar:Show()
-	else
-		UI.homeBar:Hide()
-	end
+	UI.homeLoading = words ~= nil and ent.place.kind == "home"
+	if UI.homeLoading then UI.homeBar:Set(d, t, ("%s  %s"):format(words, said)) end
 	local onMap = ent.place.kind == "map"
 	local onChart = ent.place.kind == "chart"
 	local mode = onMap and "map" or onChart and "chart" or ent.place.kind == "home" and "home" or "list"
@@ -4340,7 +4380,7 @@ local function draw()
 		UI.drawFog()
 	end
 	UI.scroll:SetShown(not (onMap or onChart))
-	UI.dark:SetShown(not (onMap or onChart or mode == "home"))
+	UI.dark:SetShown(not (onMap or onChart))
 	if onChart then
 		UI.stops, UI.sel = {}, 0
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
@@ -4371,10 +4411,6 @@ local function draw()
 		layRows()
 		UI.laid, UI.laidW = model.items, UI.content:GetWidth()
 	else
-		UI.paint()
-	end
-	if mode == "home" then
-		UI.homeFit()
 		UI.paint()
 	end
 	-- the cursor: on the entry's thing by identity, else its row (clamped), else the first stop
@@ -4947,14 +4983,8 @@ function UI.drawLegend()
 		if sq then list[#list + 1] = { "PAD3", sq } end
 	end
 	table.sort(list, function(a, b) return (UI.LEGEND_ORDER[a[1]] or 9) < (UI.LEGEND_ORDER[b[1]] or 9) end)
-	local parts = {}
-	for _, pr in ipairs(list) do parts[#parts + 1] = WowCompanion_Glyph(pr[1], 26) .. " " .. pr[2] end
-	local text = table.concat(parts, "      ")
-	if text ~= UI.legendText then
-		UI.legendText = text
-		UI.legend:SetText(text)
-	end
-	local show = #parts > 0
+	UI.legend:Set(list)
+	local show = #list > 0
 	if UI.foot:IsShown() ~= show then
 		UI.foot:SetShown(show)
 		UI.body:SetPoint("BOTTOMRIGHT", 0, show and (UI.LEGEND_H - S.BLEED_Y) or 0)
@@ -4964,7 +4994,8 @@ end
 -- the page's frames: the trail's band along the top (the tool pages' header: the back arrow, the
 -- crumbs, the place's name in the title face, the count at the right), the chips' strip under it on
 -- a List with a filter, the legend's band at the foot, and the body: the rows column on the dark
--- stone, the preview beside it on the light (Home: across the page, its map under the tiles)
+-- stone, the preview beside it on the light (Home's rows wider, for its tiles; a page too narrow
+-- for a map worth reading beside them has the rows alone)
 local function build(p)
 	page = p
 	S.PageRock(p)
@@ -5020,11 +5051,7 @@ local function build(p)
 	frule:SetHeight(1)
 	frule:SetPoint("TOPLEFT")
 	frule:SetPoint("TOPRIGHT")
-	UI.legend = UI.foot:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	UI.legend:SetPoint("LEFT", S.BLEED_X + 12, 0)
-	UI.legend:SetPoint("RIGHT", -S.BLEED_X - 12, 0)
-	UI.legend:SetJustifyH("LEFT")
-	UI.legend:SetWordWrap(false)
+	UI.legend = S.Legend(UI.foot, S.BLEED_X + 12, S.BLEED_X + 12)
 	UI.body = CreateFrame("Frame", nil, p)
 	UI.body:SetPoint("TOPLEFT", 0, -TRAIL_H)
 	UI.body:SetPoint("BOTTOMRIGHT", 0, UI.LEGEND_H - S.BLEED_Y)
@@ -5050,15 +5077,13 @@ local function build(p)
 		f:Hide()
 		UI.facts[i] = f
 	end
-	-- the bar while a list has nothing to show yet, and Home's under its search
+	-- the bar while a list has nothing to show yet, and Home's in its status line (UI.paintItem places it)
 	UI.bar = S.Progress(UI.shift)
 	UI.bar:SetPoint("TOPLEFT", UI.scroll, "TOPLEFT", 10, -60)
 	UI.bar:SetPoint("TOPRIGHT", UI.scroll, "TOPRIGHT", -10, -60)
 	UI.bar:Hide()
 	UI.homeBar = S.Progress(UI.content)
-	UI.homeBar:SetPoint("TOPLEFT", 8, -(ROW_H + 2))
-	UI.homeBar:SetPoint("TOPRIGHT", -8, -(ROW_H + 2))
-	UI.homeBar:SetHeight(14)
+	UI.homeBar:SetHeight(STATUS_H - 8)
 	UI.homeBar:Hide()
 	-- an item's prices over time, in the preview's place or across the page (the Chart)
 	UI.chart = WC.Chart(UI.preview)
@@ -5147,14 +5172,22 @@ local function build(p)
 	-- the page walks its own cursor: Blizzard's stays on this one stop, never up onto the tabs
 	WC.HoldCursor(UI.scroll)
 	-- the layout at every size (the design, section 6: rows = clamp(width x 0.55, 240, 340), the
-	-- preview the rest, its map the preview's width and three fifths of it high, at most half the height)
+	-- preview the rest, its map the preview's width and three fifths of it high, at most half the
+	-- height: a window onto the map's art at the art's own scale both ways, never the art stretched).
+	-- Home's rows hold its tiles, so its preview is the narrower side (UI.homeSplit); where there is
+	-- no room for one, the rows across the page and no preview (the design, 9.1)
 	local function lay()
 		local W, H = UI.shift:GetWidth(), UI.shift:GetHeight()
 		if W < 10 or H < 10 then return end
-		local LW = split(W)
+		local home = nav:Top().place.kind == "home"
+		local LW = home and UI.homeSplit(W) or split(W)
+		local beside = LW < W
+		UI.homeRoom = beside
+		UI.light:SetShown(beside)
+		UI.preview:SetShown(beside)
 		UI.dark:ClearAllPoints()
 		UI.dark:SetPoint("TOPLEFT", -S.BLEED_X, 0)
-		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW, -S.BLEED_Y)
+		UI.dark:SetPoint("BOTTOMRIGHT", UI.shift, "BOTTOMLEFT", LW + (beside and 0 or S.BLEED_X), -S.BLEED_Y)
 		UI.light:ClearAllPoints()
 		UI.light:SetPoint("TOPLEFT", LW + S.SEAM, 0)
 		UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
@@ -5177,15 +5210,6 @@ local function build(p)
 			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
 			UI.chart:SetSize(math.max(1, W - 12), math.max(1, H - 48))
 		end
-		if nav:Top().place.kind == "home" then
-			-- Home (the design, 9.1: full width): the search, the doors and the tiles across the page,
-			-- the chosen need's nearest on a map under them, across it (UI.homeFit, once the rows are laid)
-			UI.light:ClearAllPoints()
-			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, 0)
-			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
-			UI.content:SetWidth(math.max(1, W - 8))
-			UI.homeFit()
-		end
 		if nav:Top().place.kind == "map" then
 			-- the Map: the light stone across the page, the map over it, a two-line band at its foot
 			UI.light:ClearAllPoints()
@@ -5197,25 +5221,6 @@ local function build(p)
 			UI.mini:SetSize(math.max(1, W - 12), math.max(1, H - 48))
 		end
 		E.cur = nil
-	end
-	-- Home's rows at their own height, the map under them in the rest (at least HOME_MAP high, else
-	-- none: the rows scroll above a map too small to read is worth nothing)
-	local HOME_MAP, HOME_FACTS = 90, 40
-	function UI.homeFit()
-		if nav:Top().place.kind ~= "home" then return end
-		local W, H = UI.shift:GetWidth(), UI.shift:GetHeight()
-		if W < 10 or H < 10 then return end
-		local rowsH = math.min((UI.total or 0) + 8, H - 8)
-		local mapH = H - rowsH - 12 - HOME_FACTS
-		if mapH < HOME_MAP then mapH = 0 end
-		UI.homeRoom = mapH > 0
-		UI.scroll:ClearAllPoints()
-		UI.scroll:SetPoint("TOPLEFT", 4, -4)
-		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "TOPRIGHT", -4, -(mapH > 0 and rowsH or H - 4))
-		UI.preview:ClearAllPoints()
-		UI.preview:SetPoint("TOPLEFT", 8, -(rowsH + 8))
-		UI.preview:SetPoint("BOTTOMRIGHT", -8, 4)
-		UI.mini:SetSize(math.max(1, W - 20), math.max(1, mapH))
 	end
 	UI.shift:SetScript("OnSizeChanged", function()
 		lay()

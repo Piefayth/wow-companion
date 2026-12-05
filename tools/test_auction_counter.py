@@ -96,14 +96,8 @@ end
 CreateColor = function() return {} end
 
 -- The fit check (both tool tests): the page drawn at a width, and every text of its bands and rows
--- held to the room it is given. A glyph's markup counts as the legend's glyph, 26 wide.
-local function width(fs)
-	local t = (fs.text or ""):gsub("|[AT].-|[at]", ("x"):rep(5))
-	return #t * 6
-end
-local function offset(fs, point)
-	for _, pt in ipairs(fs.points) do if pt[1] == point then return pt[#pt - 1] end end
-end
+-- held to the room it is given.
+local function width(fs) return #(fs.text or "") * 6 end
 function FIT(tool, pageWidth)
 	local p = tool.head.parent
 	p.w = pageWidth
@@ -111,10 +105,16 @@ function FIT(tool, pageWidth)
 	local bad = {}
 	local where = tool:TrailWords() .. " at " .. pageWidth
 	if width(tool.title) > tool.title.w then bad[#bad + 1] = ("%s: the title %q is cut"):format(where, tool.title.text) end
-	-- the legend between its two anchors
-	local room = pageWidth + 2 * WC.Style.BLEED_X - offset(tool.legend, "LEFT") + offset(tool.legend, "RIGHT")
-	if tool.foot.shown and width(tool.legend) > room then
-		bad[#bad + 1] = ("%s: the legend %q is %d wide in %d"):format(where, tool.legend.text, width(tool.legend), room)
+	-- the legend in its room in the band: each prompt its glyph's box, its words, the gap between prompts
+	local LEGEND = WC.Style.LEGEND
+	local room = pageWidth + 2 * WC.Style.BLEED_X - tool.legend.left - tool.legend.right
+	local wide, words = -LEGEND.between, {}
+	for i, pr in ipairs(tool.legend.prompts) do
+		wide = wide + LEGEND.box + LEGEND.gap + #pr[2] * 6 + LEGEND.between
+		words[i] = pr[2]
+	end
+	if tool.foot.shown and wide > room then
+		bad[#bad + 1] = ("%s: the legend %q is %d wide in %d"):format(where, table.concat(words, ", "), wide, room)
 	end
 	-- each row: its name in its room, its value beside it
 	for i, row in ipairs(tool.list.rows) do

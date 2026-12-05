@@ -7,8 +7,8 @@
 -- in gold with its icon; the front page: its title alone, unbanded; at the band's right the place's
 -- state, its age then gold), the body as the place draws it ("full": rows across the whole page, what
 -- they say written under them; "split": the rows 55%, a thin vine, then the picture and the reason for
--- them 45%), and a legend band at the foot (the game's pad glyphs, large, left-aligned, a prompt with
--- no press here absent). The scroll bar shows only when the rows overflow.
+-- them 45%), and a legend band at the foot (S.Legend: the game's pad glyphs as Blizzard's own prompts size
+-- them, left-aligned, a prompt with no press here absent). The scroll bar shows only when the rows overflow.
 -- The page is one stop for Blizzard's cursor (held there, WC.HoldCursor, so it never wanders up onto
 -- the window's tabs) and walks its own: d-pad up and down along the rows, left and right the row's own
 -- sideways value (Selling's price), cross the row's one thing, circle out. One cursor: the chosen row is
@@ -41,7 +41,6 @@ local S = WC.Style
 local HEAD, LEGEND, NOTE, PROGRESS = 40, 36, 22, 18 -- the bands' heights; the note's and the bar's
 local SPLIT = 0.55 -- the rows' share of a split page
 local BLOCK = 340 -- a block of facts: its values' column at most this far in
-local GLYPH = 26 -- the legend's glyphs
 local tools = {}
 
 -- a line of the reason: its words at the left, its value in a column, a bar behind it, a lit wash
@@ -274,10 +273,7 @@ function WC.ToolPage(p, home, name)
 	empty:SetJustifyH("LEFT")
 
 	-- the legend: what each key does here, the game's glyphs, left to right in a fixed order
-	local legend = S.Font(foot, S.FONT.row)
-	legend:SetPoint("LEFT", BX + 12, 0)
-	legend:SetPoint("RIGHT", -BX - 30, 0)
-	legend:SetWordWrap(false)
+	local legend = S.Legend(foot, BX + 12, BX + 30)
 	tool.legend = legend
 
 	function tool:Top() return self.nav:Top().place end
@@ -418,11 +414,7 @@ function WC.ToolPage(p, home, name)
 		return out
 	end
 	tool.Prompts = prompts
-	local function drawLegend()
-		local parts = {}
-		for _, pr in ipairs(prompts()) do parts[#parts + 1] = WowCompanion_Glyph(pr[1], GLYPH) .. " " .. pr[2] end
-		legend:SetText(table.concat(parts, "      "))
-	end
+	local function drawLegend() legend:Set(prompts()) end
 
 	-- the body's columns, by the place's layout
 	local function layoutBody(full, top)

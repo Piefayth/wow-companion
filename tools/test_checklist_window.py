@@ -721,8 +721,9 @@ if WEST then
 end
 for _, b in ipairs(shown()) do
 	if b.item.tile then
-		UI.choose(b.stop)
+		-- its line read first: choosing it may scroll, and the frame then shows another row
 		local line = b.line
+		UI.choose(b.stop)
 		page.pad.move(1, 0)
 		local now = shown()[UI.sel]
 		if now and now.item.tile and now.line ~= line then problem("home: right from a tile left its line") end

@@ -34,39 +34,133 @@ end
 -- the face buttons keep the flat glyphs: theirs are in the controller's own
 -- colours, which the textured set draws in bronze
 local FLAT = { PAD1 = true, PAD2 = true, PAD3 = true, PAD4 = true }
--- size: the glyph's side in the text (default GLYPH_SIZE; a tool page's legend band draws them larger)
-function WowCompanion_Glyph(key, size)
-	local explicit = size ~= nil
-	size = size or GLYPH_SIZE
-	-- a key or mouse button: its name as Key Bindings shows it ("Mouse Button 4")
-	if not key:find("^PAD") then return GetBindingText(key) end
-	local icons = not FLAT[key] and InputIconTextureSetUtility or nil
-	local ok, atlas = icons ~= nil, nil
-	if ok then ok, atlas = pcall(icons.GetNormalActiveInputIconButtonTexture, key) end
-	local info = ok and type(atlas) == "string" and WC.HasAtlas(atlas)
-	if info and info.width == PADDED.width and info.height == PADDED.height
-		and (key == "PADLSTICK" or key == "PADRSTICK") and type(info.file) == "number" then
-		return pressIcon(info, size)
-	end
-	if info then
-		if info.width == PADDED.width and info.height == PADDED.height then
-			size = math.floor(size * PADDED.scale + 0.5)
-		end
-		return ("|A:%s:%d:%d|a"):format(atlas, size, size)
-	end
+-- the active pad's label style's suffix on the game's glyph strings ("_SHP" ...)
+local function labelSuffix()
 	local style
 	pcall(function()
 		local state = C_GamePad.GetDeviceMappedState(C_GamePad.GetActiveDeviceID())
 		style = state and state.labelStyle
 	end)
-	local suffix = GLYPH_SUFFIX[style or ""] or ""
-	-- a size asked (a tool page's legend): the game's full art (KEY_PAD2_SHP is
-	-- |A:Gamepad_Shp_Circle_64:24:24|a) at that size; the abbreviation is 14 whatever is asked
-	local full = explicit and (_G["KEY_" .. key .. suffix] or _G["KEY_" .. key])
-	if type(full) == "string" and full:find("|a$") then
-		return (full:gsub(":%d+:%d+|a$", (":%d:%d|a"):format(size, size)))
-	end
+	return GLYPH_SUFFIX[style or ""] or ""
+end
+-- pad key's art in the textured set: its atlas, the atlas's info, whether it is the padded kind
+local function setArt(key)
+	local icons = not FLAT[key] and InputIconTextureSetUtility or nil
+	local ok, atlas = icons ~= nil, nil
+	if ok then ok, atlas = pcall(icons.GetNormalActiveInputIconButtonTexture, key) end
+	local info = ok and type(atlas) == "string" and WC.HasAtlas(atlas)
+	if not info then return nil end
+	return atlas, info, info.width == PADDED.width and info.height == PADDED.height
+end
+-- pad key's letters where the pad has no art for it
+local function abbreviation(key)
+	local suffix = labelSuffix()
 	return _G["KEY_ABBR_" .. key .. suffix] or _G["KEY_ABBR_" .. key] or key
+end
+-- A key inside text. A texture inside text is drawn larger with the text's face (26 asked beside
+-- 16 point words measured 33 on screen, 2026-12-04): a glyph whose size must hold is a texture of
+-- its own, Style.Legend's.
+function WowCompanion_Glyph(key)
+	-- a key or mouse button: its name as Key Bindings shows it ("Mouse Button 4")
+	if not key:find("^PAD") then return GetBindingText(key) end
+	local atlas, info, padded = setArt(key)
+	if padded and (key == "PADLSTICK" or key == "PADRSTICK") and type(info.file) == "number" then
+		return pressIcon(info, GLYPH_SIZE)
+	end
+	if atlas then
+		local size = padded and math.floor(GLYPH_SIZE * PADDED.scale + 0.5) or GLYPH_SIZE
+		return ("|A:%s:%d:%d|a"):format(atlas, size, size)
+	end
+	return abbreviation(key)
+end
+
+-- A legend band's prompts, every page's (the Compendium's, the tool pages'): each key's glyph, what
+-- it does here in the row face beside it. Blizzard's own prompt (InputPrompts.xml,
+-- InputPromptOneIconWithTextTemplate) is a glyph in a 24 box, its words to its right, middles
+-- level; the padded art drawn 5 past the box each side (InputIconTextureMixin ApplyTextureLayout).
+-- Ours is that: each glyph a texture of its own in the same 24 box (never inside the text: there
+-- it is neither the size asked nor level with its words), a face button the game's flat art (the
+-- atlas in its own glyph string: KEY_PAD2_SHP is |A:Gamepad_Shp_Circle_64:24:24|a).
+-- Style.Legend(foot, left, right) -> legend, its prompts from left in the band, right its room's
+-- end; legend:Set({ { key, words }, ... }); legend.prompts what it shows.
+local LEGEND = { box = 24, past = 5, gap = 5, between = 20 }
+Style.LEGEND = LEGEND
+function Style.Legend(foot, left, right)
+	local legend = { prompts = {}, left = left, right = right }
+	local arts, labels, said = {}, {}, nil
+	-- prompt i's glyph in its box from x: the art, else (a pad with no art for it) the game's
+	-- letters; -> the box's width
+	local function glyph(i, key, x)
+		local a = arts[i]
+		if not a then
+			a = { tex = foot:CreateTexture(nil, "ARTWORK"), text = foot:CreateFontString(nil, "OVERLAY", Style.FONT.row) }
+			arts[i] = a
+		end
+		local atlas, info, padded = setArt(key)
+		local stick = padded and (key == "PADLSTICK" or key == "PADRSTICK") and type(info.file) == "number"
+		local w, h, box = LEGEND.box, LEGEND.box, LEGEND.box
+		a.tex:SetTexCoord(0, 1, 0, 1)
+		if stick then
+			-- cut to the stick and its label, as inside text (pressIcon)
+			local cw = info.width / (info.rightTexCoord - info.leftTexCoord)
+			local ch = info.height / (info.bottomTexCoord - info.topTexCoord)
+			local l, t, c = info.leftTexCoord * cw, info.topTexCoord * ch, PRESS_CROP
+			a.tex:SetTexture(info.file)
+			a.tex:SetTexCoord((l + c.x0) / cw, (l + c.x1) / cw, (t + c.y0) / ch, (t + c.y1) / ch)
+			w = math.floor(h * (c.x1 - c.x0) / (c.y1 - c.y0) + 0.5)
+			box = w
+		elseif atlas then
+			a.tex:SetAtlas(atlas)
+			if padded then w, h = w + 2 * LEGEND.past, h + 2 * LEGEND.past end
+		else
+			local full = _G["KEY_" .. key .. labelSuffix()] or _G["KEY_" .. key]
+			atlas = type(full) == "string" and full:match("^|A:([^:]+):%d+:%d+|a$")
+			if atlas then a.tex:SetAtlas(atlas) end
+		end
+		local art = (stick or atlas) and true or false
+		a.tex:SetShown(art)
+		a.text:SetShown(not art)
+		if art then
+			a.tex:SetSize(w, h)
+			a.tex:ClearAllPoints()
+			a.tex:SetPoint("CENTER", foot, "LEFT", x + box / 2, 0)
+		else
+			a.text:SetText(abbreviation(key))
+			a.text:ClearAllPoints()
+			a.text:SetPoint("LEFT", foot, "LEFT", x, 0)
+			box = math.max(box, a.text:GetStringWidth())
+		end
+		return box
+	end
+	function legend:Set(prompts)
+		local parts = {}
+		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] end
+		local now = table.concat(parts, "|")
+		self.prompts = prompts
+		if now == said then return end
+		said = now
+		local x = left
+		for i, pr in ipairs(prompts) do
+			local label = labels[i]
+			if not label then
+				label = foot:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+				label:SetWordWrap(false)
+				labels[i] = label
+			end
+			x = x + glyph(i, pr[1], x) + LEGEND.gap
+			label:SetText(pr[2])
+			label:ClearAllPoints()
+			label:SetPoint("LEFT", foot, "LEFT", x, 0)
+			label:Show()
+			x = x + label:GetStringWidth() + LEGEND.between
+		end
+		for i = #prompts + 1, #labels do
+			labels[i]:Hide()
+			arts[i].tex:Hide()
+			arts[i].text:Hide()
+		end
+	end
+	return legend
 end
 
 -- A ButtonFrameTemplate window of ours without its portrait. Blizzard's
