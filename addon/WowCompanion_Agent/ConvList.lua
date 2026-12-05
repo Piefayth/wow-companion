@@ -49,7 +49,7 @@ function WC.Companion.ConvList(frame, well)
 		local rest, marks = {}, {}
 		for _, key in ipairs(keys) do
 			local b = buttons[key]
-			b.name:SetTextColor(unpack(key == open and S.NAME_LIT or WC.Mouse() and hovered == key and S.NAME_HL or S.NAME))
+			b.name:SetTextColor(unpack(key == open and S.GOLD or WC.Mouse() and hovered == key and S.NAME_HL or S.NAME))
 			b.name:SetWidth(0)
 			b.name:SetText(b.label)
 			local text, alpha = markOf(b)
