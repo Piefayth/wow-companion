@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 from make_scrollbar_art import write_tga, LIGHT, HALF, FOCUS_GLOW
 
-VERSION = 23
+VERSION = 24
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 32  # px a unit drawn; every piece is averaged down from this
@@ -49,10 +49,9 @@ N = 120.0  # the drawn frame's side, the pieces cut from it
 FOOT_RULE = (N - RIM - FOOT_BAND - 3.0, N - RIM - FOOT_BAND)  # the rule over the legend band
 BOT_H = N - FOOT_RULE[0]  # the bottom pieces' height: the rule, the band, the rim
 
-# the washed-out bronze of the chat's scroll bar and dividers (make_scrollbar_art.py's
-# BARK): the window's one metal, its light held down so the rim is never the loudest
-# thing on the screen (the unity concepts: a cream-gold edge with a glow)
-BRONZE = (np.array((22, 15, 9.0)), np.array((58, 41, 26.0)), np.array((118, 93, 65.0)))
+# the window's one metal, washed bronze, at the morning's light (81528d8): held down, it read
+# as a grey line and the window as a web page (the player, 2026-12-04: "the vibe was immaculate")
+BRONZE = (np.array((22, 15, 9.0)), np.array((68, 48, 30.0)), np.array((150, 118, 82.0)))
 LINE = np.array((14, 9, 4.0))
 BAND = np.array((20, 21, 25.0))  # the title band: the slate in shadow, cool as the wells
 
@@ -239,7 +238,7 @@ def frame_pieces():
     }
 
 
-DRAWER_VERSION = 26  # ConvMenu.lua's
+DRAWER_VERSION = 27  # ConvMenu.lua's
 DW, DH = 60.0, 60.0  # the drawn drawer, from the window's outer edge
 DRULE = DH - RIM - 24.0  # the legend's rule (ConvMenu.lua's FOOT under it)
 ELBOW = 11.0  # the radius the drawer's rims bend up and down into the window's by
@@ -475,7 +474,7 @@ SIZE = (760.0, 520.0)
 SHOT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "shots", "full4.png")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
 GLOW_ART = os.path.join(OUT, "Focus-%s-2.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
-TAB_ART = os.path.join(OUT, "Tab-%s-4.tga")  # make_tab_art.py's
+TAB_ART = os.path.join(OUT, "Tab-%s-6.tga")  # make_tab_art.py's VERSION
 
 # Window.lua's layout, in units
 RIM, GAP, FOOT, WELL = 6.0, 7.0, 20.0, 130.0

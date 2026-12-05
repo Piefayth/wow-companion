@@ -39,7 +39,7 @@ import make_tab_art as mt
 from make_frame_art import BAND, BRONZE, LINE, Layers, bar, brushed, fit, outward, rim_dark, rim_height, rim_metal, streaks
 from make_scrollbar_art import FOCUS_GLOW, write_tga
 
-VERSION = 2
+VERSION = 3
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 RIM = fa.RIM
