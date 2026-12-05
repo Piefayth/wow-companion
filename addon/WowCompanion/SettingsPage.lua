@@ -95,7 +95,10 @@ barWell:SetPoint("TOPRIGHT", BX, BY)
 barWell:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", BX, 0)
 barWell:SetWidth(40)
 local scroll = CreateFrame("ScrollFrame", nil, page)
-scroll:SetPoint("TOPLEFT")
+-- its left edge out in the bleed: a row's cursor anchor (its LEFT, SetCursorAnchor) must lie strictly
+-- inside the scroll frame, or SmartNavigation takes the row for scrolled out of view and never
+-- reaches it (4171cfd put the rows on the scroll's edge: no row could be reached)
+scroll:SetPoint("TOPLEFT", -BX, 0)
 scroll:SetPoint("BOTTOMRIGHT", band, "TOPRIGHT", 0, 4)
 local content = CreateFrame("Frame", nil, scroll)
 content:SetSize(1, 1)
@@ -464,12 +467,12 @@ local function layout()
 				if section then y = y + LABEL_GAP end
 				local h = header(s)
 				h:ClearAllPoints()
-				h:SetPoint("TOPLEFT", content, "TOPLEFT", LABEL_X, -y)
+				h:SetPoint("TOPLEFT", content, "TOPLEFT", BX + LABEL_X, -y)
 				h:SetPoint("RIGHT", content, "RIGHT", -(12 + WC.ScrollBar.ROOM), 0)
 				y = y + LABEL_H + 2
 				section = s
 			end
-			e.frame:SetPoint("TOPLEFT", 0, -y)
+			e.frame:SetPoint("TOPLEFT", BX, -y)
 			y = y + ROW_H
 		end
 	end
