@@ -347,14 +347,14 @@ maker:Hide()
 -- (later: on a frame after the place asked, so the place is drawn again with them)
 local function make(m, later)
 	making, deadline = m, debugprofilestop() + BUDGET
-	local ok, rows = coroutine.resume(m.co)
+	local ok, rows, items, counts = coroutine.resume(m.co)
 	making, deadline = nil, nil
 	if coroutine.status(m.co) ~= "dead" then return maker:Show() end
 	if not ok then
 		m.rows = {}
 		return geterrorhandler()(rows)
 	end
-	m.rows = rows
+	m.rows, m.items, m.counts = rows, items, counts
 	if later then X.Lists() end
 end
 maker:SetScript("OnUpdate", function(self)
@@ -364,18 +364,27 @@ maker:SetScript("OnUpdate", function(self)
 	make(m, true)
 end)
 -- A place listing items: set() -> its rows, made once a set of orders (cat.ordered) and kept
-local function listPlace(id, title, set)
-	local kept
+-- A list of items has its views (viewed: the one it opens on): set(view) -> its rows, and whether
+-- they are items (a shelf above its leaves lists kinds, with no views)
+local function listPlace(id, title, set, viewed)
+	local kept, view = {}, viewed
 	local function current()
 		if X.Reading() then return nil end
-		if not kept or kept.version ~= cat.version or kept.ordered ~= cat.ordered then
-			kept = { version = cat.version, ordered = cat.ordered, co = coroutine.create(set) }
-			maker.m = kept
-			make(kept)
+		local m = kept[view or 1]
+		if not m or m.version ~= cat.version or m.ordered ~= cat.ordered then
+			m = { version = cat.version, ordered = cat.ordered, co = coroutine.create(function() return set(view) end) }
+			kept[view or 1] = m
+			maker.m = m
+			make(m)
 		end
-		return kept
+		return m
 	end
 	return { id = id, title = title, lists = true, head = function() return money(GetMoney()), readAge() end,
+	views = viewed and function()
+		local m = current()
+		if not (m and m.rows and m.items) then return nil end
+		return X.Views(view, function(key) view = key end, m.counts)
+	end,
 	progress = function()
 		local m = current()
 		if m and not m.rows and (m.done or 0) > 0 then
@@ -559,12 +568,51 @@ local LEVELS = {
 	function(it) return it.slot, _G[it.slot] end,
 }
 local shelfRows
-local function shelfPlace(id, title, within, depth)
-	return listPlace(id, title, function() return shelfRows(id, within, depth) end)
+-- A list's views (Style.Chips along its top, left and right): each a whole way of reading it.
+-- Usable: what this character can use now (its class can, C_PlayerInfo.CanUseItem, and it needs no
+-- more than this level; an item whose level the game has not sent is not known usable); My level:
+-- usable and needing this level exactly. Both cheapest first. A view holding nothing is dim.
+local VIEWS = { { key = "usable", name = "Usable" }, { key = "level", name = "My level" }, { key = "cheap", name = "Cheapest" },
+	{ key = "sold", name = "Most sold" }, { key = "name", name = "Name" } }
+local function usable(it)
+	return it.level ~= nil and it.level <= UnitLevel("player") and C_PlayerInfo.CanUseItem(it.id) and true or false
 end
-function shelfRows(id, within, depth)
+local function atLevel(it) return it.level == UnitLevel("player") and usable(it) end
+local HOLDS = { usable = usable, level = atLevel }
+local ORDER_OF = { usable = "cheap", level = "cheap", cheap = "cheap", sold = "sold", name = "name" }
+function X.Views(chosen, pick, counts)
+	local chips = {}
+	for i, v in ipairs(VIEWS) do chips[i] = { key = v.key, name = v.name, dim = counts and counts[v.key] == 0 } end
+	return { chips = chips, chosen = chosen, pick = pick }
+end
+-- a list's rows in a view: keep's items, held by the view and in its order; and how many each view
+-- that holds fewer would hold (its dim)
+local function viewRows(view, keep)
+	local holds = HOLDS[view]
+	local rows = walk(ORDER_OF[view] or "name", function(it) return keep(it) and (not holds or holds(it)) end, upRow)
+	local counts = { usable = 0, level = 0 }
+	for i, id in ipairs(cat.order) do
+		local it = cat.items[id]
+		if keep(it) and usable(it) then
+			counts.usable = counts.usable + 1
+			if it.level == UnitLevel("player") then counts.level = counts.level + 1 end
+		end
+		slice(i, #cat.order)
+	end
+	return rows, true, counts
+end
+X.viewRows = viewRows
+-- gear opens on what can be worn; everything else by name
+local function shelfView(id)
+	local class = tonumber(id:match("^shelves:(%d+)") or "")
+	return (class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor) and "usable" or "name"
+end
+local function shelfPlace(id, title, within, depth)
+	return listPlace(id, title, function(view) return shelfRows(id, within, depth, view) end, id ~= "shelves" and shelfView(id) or nil)
+end
+function shelfRows(id, within, depth, view)
 	local level = LEVELS[depth]
-	if not level then return walk("name", within, upRow) end
+	if not level then return viewRows(view or "name", within) end
 	local groups, order = {}, {}
 	for i, cid in ipairs(cat.order) do
 		slice(i, #cat.order)
@@ -583,7 +631,7 @@ function shelfRows(id, within, depth)
 		end
 	end
 	-- one group or none: no choice to make here, the next level's
-	if #order < 2 then return shelfRows(id, within, depth + 1) end
+	if #order < 2 then return shelfRows(id, within, depth + 1, view) end
 	if depth == 1 then table.sort(order, function(a, b) return B.ShelfOrder(a.key, b.key) end)
 	else table.sort(order, function(a, b) return a.name < b.name end) end
 	local rows = {}
