@@ -841,9 +841,9 @@ function T.Tiers(f, map, m, id, movers, pace)
 	local moving = T.Occupancy(f, map, m, id, pace, only)
 	if pace then pace() end
 	local looks, there = {}, {}
-	if all then T.OccEach(all, function(i, j, n) looks[j * nx + i] = n end) end
+	if all then T.OccEach(all, function(i, j, n) looks[j * nx + i] = n end, pace) end
 	if pace then pace() end
-	if moving then T.OccEach(moving, function(i, j, _, t) if t > 0 then there[j * nx + i] = t end end) end
+	if moving then T.OccEach(moving, function(i, j, _, t) if t > 0 then there[j * nx + i] = t end end, pace) end
 	if pace then pace() end
 	local function rate(q) return ((there[q] or 0) + 1) / ((looks[q] or 0) + T.EMPTY) end
 	local sure, weak = {}, {}
@@ -1120,12 +1120,14 @@ end
 -- stretch where a life of it was seen disturbed counts neither (in a fight it can be anywhere); a
 -- holiday's creature only counts the looks made while its holiday was on. Counts, never a probability
 -- without its sample: { step, looks (the map's looks, f.looks[map].cells, shared by every creature),
--- less (the looks it does not count, nil with none), there }, each { [j] = { [i] = n } }, read through
--- T.OccAt and T.OccEach; nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges
+-- outs (the looks of the stretches it was seen disturbed on, each the map's layer of that stretch,
+-- f.looks[map].of[stretch], shared too), less (with a holiday: every look it does not count), there },
+-- each { [j] = { [i] = n } }, read through T.OccAt and T.OccEach; nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges
 -- or the path grow: the looks of the map's path are counted once for every creature (f.looks), each new
 -- point added; a creature keeps only its own counts (each kept a copy of every square looked at, 1 to
 -- 2.4 MB a creature, and a session's browsing kept them all: 103 MB in the replay, 2026-12-05). A kept
 -- answer reads the map's looks as they stand, a point or two ahead of its own counts until made again.
+local NONE = {}
 local OCC_PACE = 8 -- path points between paces (each lays up to ~130 squares: 64 made a 15 ms slice once every creature's map made its occupancy, 2026-12-05)
 local function squaresOf(px, py, R, S, fn)
 	local r2 = R * R
@@ -1153,16 +1155,21 @@ function T.OccAt(a, i, j)
 	if not n then return 0, 0 end
 	local minus = a.less and a.less[j]
 	n = n - (minus and minus[i] or 0)
+	for _, lay in ipairs(a.outs or NONE) do
+		local r = lay[j]
+		n = n - (r and r[i] or 0)
+	end
 	local at = a.there[j]
 	return n, n > 0 and at and at[i] or 0
 end
--- fn(i, j, looks, there) for every square of the answer looked at
-function T.OccEach(a, fn)
+-- fn(i, j, looks, there) for every square of the answer looked at; pace (T.Places') after each row
+function T.OccEach(a, fn, pace)
 	for j, row in pairs(a.looks) do
 		for i in pairs(row) do
 			local n, t = T.OccAt(a, i, j)
 			if n > 0 then fn(i, j, n, t) end
 		end
+		if pace then pace() end
 	end
 end
 -- T.Occupancy's answer kept for id on map and whether it still holds (true: nothing grew since)
@@ -1181,14 +1188,18 @@ function T.Occupancy(f, map, m, id, pace, only)
 	-- the map's looks, every creature's, each point counted once
 	local L = f.looks[map]
 	if not L then
-		L = { n = 0, cells = {} }
+		L = { n = 0, cells = {}, of = {} }
 		f.looks[map] = L
 	end
 	while L.n < N do
 		L.n = L.n + 1
 		local i = L.n
 		if P.ok[i] then
-			squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b) bump(L.cells, a, b, 1) end)
+			local lay = L.of[P.sk[i]]
+			squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b)
+				bump(L.cells, a, b, 1)
+				if lay then bump(lay, a, b, 1) end
+			end)
 		end
 		if pace and i % OCC_PACE == 0 then pace() end
 	end
@@ -1205,9 +1216,28 @@ function T.Occupancy(f, map, m, id, pace, only)
 		if pace then pace() end
 	end
 	local function counts(i) return P.ok[i] and not out[P.sk[i]] and (not during or T.During(during, P.ev[i] or nil)) end
-	-- the looks it does not count, taken off the map's
-	local less = {}
-	if next(out) or during then
+	-- the looks it does not count, taken off the map's: the stretches it was seen disturbed on, each a
+	-- layer of the map's made once for every creature (a copy each, 220 KB a creature in a city, 11 MB
+	-- in the replay, 2026-12-05); with a holiday, every look outside it besides, its own
+	local less, outs = {}, nil
+	if next(out) and not during then
+		outs = {}
+		for sk in pairs(out) do
+			local lay = L.of[sk]
+			if not lay then
+				lay = {}
+				for q, i in ipairs(P.of[sk] or NONE) do
+					if i <= L.n and P.ok[i] then
+						squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b) bump(lay, a, b, 1) end)
+					end
+					if pace and q % OCC_PACE == 0 then pace() end
+				end
+				L.of[sk] = lay
+				if pace then pace() end
+			end
+			outs[#outs + 1] = lay
+		end
+	elseif during then
 		for i = 1, N do
 			if P.ok[i] and not counts(i) then
 				squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b) bump(less, a, b, 1) end)
@@ -1268,7 +1298,7 @@ function T.Occupancy(f, map, m, id, pace, only)
 		end)
 		if pace and n % OCC_PACE == 0 then pace() end
 	end
-	local answer = { step = S, looks = L.cells, less = next(less) and less or nil, there = there }
+	local answer = { step = S, looks = L.cells, outs = outs, less = next(less) and less or nil, there = there }
 	local any = false
 	for j, row in pairs(L.cells) do
 		for i in pairs(row) do
