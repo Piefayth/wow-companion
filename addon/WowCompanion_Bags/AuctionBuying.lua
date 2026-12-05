@@ -7,6 +7,12 @@
 -- AuctionBuy.lua's (pure); every spend is the player's press through Market's one purchase path
 -- (Trade.lua's PurchaseModel: one purchase open, never sent twice, never past the gold).
 -- Away from the house every screen is the same and read-only.
+-- Every list is whole (Style.List makes frames only for the rows in view): a list is a walk down one
+-- of the catalogue's orders (sorted a slice a frame, background work), its rows made a slice a frame.
+-- A shelf's items have five views (Style.Chips: Usable, My level, Cheapest, Most sold, Name; gear
+-- opens on Usable). At the house, the house is asked too (WC.Trade.Browse): a kind's place entered,
+-- Find's words let go of; its answers join the catalogue, and the shelves are Blizzard's classes and
+-- kinds whatever the read held, so a house never read is browsed as well.
 local B = WC.AuctionBuy
 local X = {}
 WC.AuctionBuying = X
