@@ -143,11 +143,11 @@ local RIM, TOP = 6, 39.4 -- the rim's width; the top pieces' height (the band an
 local BAND = 34 -- the band's foot, where the art's rule begins (28 inside the rim: a title's
 -- ascenders and descenders Style.CLEAR from its edges)
 local GAP = 7
--- RULE_FOOT: the band's rule's foot; FOOT: the legend's strip under the well, tall enough for a
--- prompt's glyph as drawn (Style.LEGEND's box and the art past it: about 30) with Style.CLEAR over
--- and under it (at 20, every tab's glyphs stood over the well's border and the rim, the player,
--- 2026-12-05; tools/test_tabs.py holds it)
-local RULE_FOOT, FOOT = 37, 40
+-- RULE_FOOT: the band's rule's foot; FOOT: the legend's strip under the well, a prompt's glyph as
+-- drawn (Style.LEGEND's 18) with at least Style.CLEAR over and under it (at 20 with 24 glyphs every
+-- tab's stood over the well's border and the rim; at 40 the strip was fat, the player, 2026-12-05;
+-- tools/test_tabs.py holds the clearance)
+local RULE_FOOT, FOOT = 37, 28
 local WELL_TOP = RULE_FOOT + GAP
 
 -- The window's foot, with the keyboard and mouse: what the window offers to

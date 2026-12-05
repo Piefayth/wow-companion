@@ -45,7 +45,9 @@ def foot(window):
     def inside(what, content, container):
         if (container - content) / 2 < clear - 1e-9:
             held.append("%s: %.1f tall in %.1f, %.1f clear each side (at least %.0f)" % (what, content, container, (container - content) / 2, clear))
-    inside("a prompt's glyph in the legend's strip", (box + 2 * past) * scale_d / scale_n, strip)
+    # a padded glyph's ink is 0.64 of the size asked (measured on the window: asked 26, the ring and
+    # its shade 18 px tall at 1.08 px a unit; asked 34, 23 px; the rest of the art is clear)
+    inside("a prompt's glyph in the legend's strip", (box + 2 * past) * 0.64, strip)
     face = re.search(r'b\.mark = b:CreateFontString\(nil, "OVERLAY", S\.FONT\.(\w+)\)', conv).group(1)
     if "b.mark:SetFontObject" in conv:
         held.append("ConvList.lua changes a chord's face as it draws: the band's glyphs are held to one face here")
