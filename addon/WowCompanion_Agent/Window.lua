@@ -19,8 +19,9 @@ local function newTranscript(...) return WC.Transcript.newTranscript(...) end
 
 -- Tabs on the top edge, slate plaques rising from under the window's top rim
 -- (PanelTopTabButtonTemplate, PanelTemplates_SetTab, as the macro frame's).
--- L1 and R1 change them (WindowKeys.lua). The tabs: the Agent's own two, then one per loaded addon that adds its
--- page (WC.Companion.AddTab), so a disabled addon has no tab.
+-- L1 and R1 change them (WindowKeys.lua). The tabs: Chat, one per loaded addon that adds its page
+-- (WC.Companion.AddTab), so a disabled addon has no tab, and Settings always last (the visual critique,
+-- 2026-12-04: the tools between the conversation and the settings).
 local TAB_NAMES = { "Chat", "Settings" }
 local added = {} -- { name, fill } from other addons, in the order they came
 local addTab -- set once the window is built
@@ -328,7 +329,7 @@ local function buildTabs(frame, messages)
 	pages[2] = page()
 
 	-- Settings: Core's page (SettingsPage.lua), shown in this tab; the
-	-- window's own rows are added here
+	-- window's own rows are added here. It is the last tab: a tab added takes its place and it moves on
 	pages[2]:SetScript("OnShow", function(self) WC.SettingsPage.ShowIn(self) end)
 	WC.SettingsPage.Add({ kind = "dropdown", section = "Companion window", order = 10, label = "Window size",
 		text = "The size the Companion window opens at. Its corner grip changes it just for now.",
@@ -585,6 +586,16 @@ local function buildTabs(frame, messages)
 	addTab = function(name, fill)
 		local i = makeTab(name)
 		if not i then return end
+		-- Settings moves on to the new last tab: the two buttons' words and pages swap (the buttons are
+		-- alike, protected and placed in order, so none moves)
+		local s = i - 1
+		local tabs = frame.Tabs
+		pages[i] = pages[s]
+		names[i], names[s] = names[s], name
+		tabs[i]:SetText(names[i])
+		tabs[s]:SetText(name)
+		if frame.currentTab == s then frame.currentTab = i end
+		i = s
 		pages[i] = page()
 		place(pages[i])
 		local ok, err = pcall(fill, pages[i])
