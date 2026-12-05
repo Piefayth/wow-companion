@@ -26,9 +26,14 @@ T.NEAR = { { 26.4, 30.6 }, { 7.4, 11.6 }, { 7.4, 11.6 }, { 26.4, 30.6 } }
 -- maximum: 0.6 to 1.8 yd on three spells (the creature's combat reach, most likely), widened by half
 -- a yard each way for the kinds unmeasured
 T.RANGE = { 0.1, 2.3 }
--- yards past the plates' reach (the header's nameplateMaxDistance) a creature with a plate may
--- stand: the target's plate shows further (run 3), by how much unmeasured
-T.PLATE = 15
+-- yards past the plates' reach (the header's nameplateMaxDistance) a creature with a plate may stand,
+-- measured on the plate probe's runs with the reach at 45 (every edge with a truth, out of a fight, past
+-- every interaction distance): an untargeted plate (Harvest's edge mine false, schema 22) went at 50.9
+-- at most (runs 9 and 10, 72 edges); the player's target's shows from farther (75.8 in run 3, no most
+-- known), so a plate that is the player's target or a soft target bounds nothing; one whose edge does
+-- not say (before schema 22, or unread) was the farthest any plate was seen at, 111.6
+T.PLATE = 50.9 - 45
+T.PLATE_ANY = 111.6 - 45
 -- a window of a creature (gossip, merchant, quest, trainer) opens within interaction distance 2:
 -- the edges round each window recorded so far had all four distances within (near 15)
 T.WINDOW = T.NEAR[2][2]
@@ -475,7 +480,9 @@ function add(f, rec, time, scope, reach)
 		local moved = (rec.speed or 0) > 0 and not l.moving
 		if moved then l.moving = true end
 		edgeLife, edgeRec, edgeChanged, edgeRd, edgeLo, edgeHi = l, rec, wider or ran or moved, sc.rounded, 0, math.huge
-		if rec.edge ~= "out" and reach and reach > 0 then addEdge(0, reach + T.PLATE) end
+		if rec.edge ~= "out" and reach and reach > 0 and rec.mine ~= true then
+			addEdge(0, reach + (rec.mine == false and T.PLATE or T.PLATE_ANY))
+		end
 		if rec.near then nearBounds(rec.near, addEdge) end
 		local rungs = f.rungs[scope]
 		if rungs then

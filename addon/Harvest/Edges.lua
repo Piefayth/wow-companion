@@ -31,8 +31,11 @@
 -- pulled creature's edges are where it was dragged, so only an undisturbed edge places it.
 -- speed and runspeed are the creature's GetUnitSpeed at the edge, yards a second, two decimals (schema
 -- 21): how fast it moves then and its running speed, the most it can cover between two of its
--- readings (Harvest_Checklist's Places.lua joins one life's readings by them); secret while unit
--- stats are restricted, then unread.
+-- readings; secret while unit stats are restricted, then unread. mine (schema 22) is whether the
+-- creature was the player's target or a soft target at the edge: a target's plate shows from farther
+-- than the plates' reach (75.8 yd with the reach at 45, the plate probe's run 3), an untargeted one's
+-- went at 50.9 at most (runs 9 and 10), so Places.lua bounds the two apart; unread when a token's
+-- GUID is hidden.
 --
 -- range is { [spell] = 1 within, 0 beyond } for the rungs that answered for this unit (a heal
 -- answers only for a friend, a harmful spell only for a foe; one that answers nothing is left
@@ -109,20 +112,34 @@ local function alpha(unit)
 end
 
 local function hundredths(v) return v and math.floor(v * 100 + 0.5) / 100 end
+-- whether the unit of GUID guid is the player's target or a soft target: true, false, nil when unread
+local MINE = { "target", "softenemy", "softfriend", "softinteract" }
+local function mine(guid)
+	if not guid then return nil end
+	for _, token in ipairs(MINE) do
+		if H.Read("edge.mine", UnitExists(token)) then
+			local g = H.Read("edge.mine", UnitGUID(token))
+			if g == nil then return nil end
+			if g == guid then return true end
+		end
+	end
+	return false
+end
 -- near, range and dead as read at the edge (nil: unread); with the unit, whether it was disturbed
 -- (tap, combat, target, threat: Core.lua's H.Disturbed), unread without it
 local function edge(what, p, unit, near, range, dead)
 	local map, x, y = H.Place()
-	local tap, combat, target, threat, speed, runspeed
+	local tap, combat, target, threat, speed, runspeed, own
 	if unit then
 		tap = H.Read("edge.tap", UnitIsTapDenied(unit))
 		combat, target, threat = H.Disturbed(unit, "edge")
 		speed, runspeed = GetUnitSpeed(unit)
 		speed, runspeed = H.Read("edge.speed", speed), H.Read("edge.runspeed", runspeed)
+		own = mine(p.guid)
 	end
 	H.Write({ kind = "edge", edge = what, npc = p.npc, life = p.life, near = near, dead = dead, loading = loading,
 		map = map, x = x, y = y, ms = math.floor(GetTime() * 1000 + 0.5), alpha = unit and alpha(unit), range = range,
-		tap = tap, combat = combat, target = target, threat = threat, speed = hundredths(speed), runspeed = hundredths(runspeed) })
+		tap = tap, combat = combat, target = target, threat = threat, speed = hundredths(speed), runspeed = hundredths(runspeed), mine = own })
 end
 
 H.Events({

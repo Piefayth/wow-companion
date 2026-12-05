@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 21
+SCHEMA = 22
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -82,7 +82,7 @@ FIELDS = {
              "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat", "life"],
     "dialog": ["what", "source", "map", "x", "y", "life"],
     "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range", "tap", "combat", "target",
-             "threat", "speed", "runspeed"],
+             "threat", "speed", "runspeed", "mine"],
     "life": ["life", "npc", "guid"],
     "rungs": ["rows"],
     "gossip": ["source", "rows"],
@@ -253,10 +253,15 @@ for _schema in range(1, 20):
 for _schema in range(1, 21):
     BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
                                                        "alpha", "range", "tap", "combat", "target", "threat"])
+# schema 22 gave edge mine (the player's target or a soft target); every older schema with no entry of
+# its own had schema 21's
+for _schema in range(1, 22):
+    BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
+                                                       "alpha", "range", "tap", "combat", "target", "threat", "speed", "runspeed"])
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",
-         "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target"}
+         "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target", "mine"}
 TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "quests", "spells"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}

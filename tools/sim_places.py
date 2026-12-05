@@ -14,7 +14,7 @@ each a little blurred; interaction distances 1 and 4 a sharp ring at the creatur
 probe could not name: many edges were not distance); the client's culling drops every plate and
 shows it again within a tenth of a second now and then; everything polled every 0.2 s as Edges.lua
 does, the path an "at" each half second the player has moved 0.5% of the map (Path.lua), times
-in whole seconds, the creature's speed and run speed on its edges (schema 21). Every line is
+in whole seconds, the creature's speed and run speed on its edges (schema 21), none of them the player's target (mine, schema 22). Every line is
 written by Harvest's own Model.lua and read back by Records.lua into Places.lua's T.Add, as in the
 game.
 
@@ -23,7 +23,9 @@ Each creature is scored on what was drawn (spots, areas, where it roams: their 4
   all      the same over every second of each life between its first and last sighting
   drawn    the yards drawn over the yards it truly stood in over those seconds (1.0 is exact)
 and every case the solver once got wrong (CASES) is run by tools/test_sim_places.py, which fails
-when a creature's true places are not all drawn.
+when a creature's true places while seen are not all drawn, or a standing one's over its lives. A
+roamer's places while unseen are no reading's: where it walked between sightings is drawn only as far
+as some moment's ring happens to hold it, so "all" is reported for it, never required.
 """
 import math
 import os
@@ -48,10 +50,10 @@ RING2 = 9.5
 FLICKER = 1 / 90.0  # a shown plate going short of its reach, per second (run 7: several a minute near walls)
 CULL = 1 / 240.0  # the client's culling, per second
 WALK, RUN = 2.5, 7.0
-HEADER = {"kind": "session", "schema": 21, "start": "login", "nameplateShowFriendlyNpcs": "1",
+HEADER = {"kind": "session", "schema": 22, "start": "login", "nameplateShowFriendlyNpcs": "1",
           "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
           "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"}
-CALM = {"tap": False, "combat": False, "target": False, "threat": -1}
+CALM = {"tap": False, "combat": False, "target": False, "threat": -1, "mine": False}
 
 
 def th(x, y):
@@ -370,8 +372,8 @@ def main(argv):
         bad = []
         for seed, minutes in CASES:
             for name, kind, (seen_share, all_share, _, _) in run(seed, minutes, quiet=True):
-                # every true place drawn: while seen, and over each life's first to last sighting
-                for what, share in (("seen", seen_share), ("all", all_share)):
+                # every true place drawn while seen, and a standing one's over each life's first to last sighting
+                for what, share in (("seen", seen_share), ("all", all_share if kind == "stands" else float("nan"))):
                     if share == share and share < 0.99:
                         bad.append("seed %d, %d min, %s: %.2f of its true places (%s) drawn" % (seed, minutes, name, share, what))
         for b in bad:

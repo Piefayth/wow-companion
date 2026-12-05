@@ -420,7 +420,7 @@ extras a player may use, never required (the player, 2026-11-11).
     flight master, innkeeper, trainer...) as dialog lines; gossip option IDs and icons), `Edges` (each creature's edges: its plate coming and going and each interaction distance or range of the
     character's own spells crossed while it has one (the rungs: one spell per distinct range in the spellbook, a "rungs"
     line with their yards; items not held answer no range), out of a fight, asked every 0.2 s as Blizzard's own range checks
-    are, with the player's place, the client's clock in ms, the plate's alpha (0.4 times out of sight), the creature's speed and running speed (`GetUnitSpeed`, schema 21: how far it can move between two readings, which Places.lua joins a life's readings by) and what the game told
+    are, with the player's place, the client's clock in ms, the plate's alpha (0.4 times out of sight), the creature's speed and running speed (`GetUnitSpeed`, schema 21: a life read moving is never one place, Places.lua), whether it was the player's target or a soft target (`mine`, schema 22: a target's plate shows from farther, so Places.lua bounds an untargeted plate by the 50.9 yd measured, a targeted one by nothing, one before schema 22 by the farthest any plate was seen, 111.6) and what the game told
     of a plate's going (dead, a loading screen, within an interaction distance); a creature's life
     a number within the UI session, which its dialog lines carry too, its GUID written once by a "life" line (a GUID
     survives logins on one layer, each layer's copy its own: one GUID across reloads is one life): for a creature standing
