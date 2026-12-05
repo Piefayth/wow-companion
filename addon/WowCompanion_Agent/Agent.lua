@@ -202,10 +202,10 @@ local function paintConversations()
 		if button.selected then button.selected:SetShown(key == viewSlot) end
 	end
 	-- the open conversation's context, in the strip under the chat at the
-	-- left, opposite the legend (Jobs.lua), in the caption face, flush with the chat
+	-- left, opposite the legend (Jobs.lua), in its font, flush with the chat
 	-- well's border; a Chat tab part (Window.lua)
 	if not frame.contextText then
-		frame.contextText = frame:CreateFontString(nil, "OVERLAY", WC.Style.FONT.caption)
+		frame.contextText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 		frame.contextText:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Window.CHAT_LEFT, WC.Window.FOOT_MID)
 		frame.contextText:SetShown((frame.currentTab or 1) == 1)
 		table.insert(frame.chatParts, frame.contextText)

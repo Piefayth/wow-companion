@@ -198,9 +198,9 @@ refresh = function()
 	local ghosts = transcript0.jobsGhosts
 	if not ghosts then
 		ghosts = {}
-		local body = WC.Style.FONT.row
+		local body = ChatFontNormal and "ChatFontNormal" or "GameFontHighlight"
 		for i = 1, 4 do
-			local head = transcript0.content:CreateFontString(nil, "OVERLAY", WC.Style.FONT.caps)
+			local head = transcript0.content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 			head:SetJustifyH("LEFT")
 			local line = transcript0.content:CreateFontString(nil, "OVERLAY", body)
 			line:SetJustifyH("LEFT")
@@ -471,15 +471,18 @@ keysUpdate = function()
 	-- the legend: what square and triangle do right now, shown only while
 	-- they work
 	if window then
-		-- every page's legend (WC.Style.Legend) in the panel's bottom strip, at the
-		-- window's right, where Blizzard's panels keep their buttons, centred in the
-		-- strip between the wells and the rim (Window.lua), clear of the size grip
+		-- one line with the game's own button glyphs inline, in the panel's
+		-- bottom strip, shown only with prompts
 		if not window.jobsLegend then
-			local foot = WC.ChildFrame("Frame", window)
-			foot:SetHeight(WC.Style.LEGEND.box)
-			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -26, WC.Window.FOOT_MID)
-			window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
+			local fs = window:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+			-- at the window's right, where Blizzard's panels keep their buttons,
+			-- centred in the strip between the wells and the rim (Window.lua),
+			-- clear of the size grip
+			fs:SetPoint("RIGHT", window, "BOTTOMRIGHT", -26, WC.Window.FOOT_MID)
+			fs:SetJustifyH("RIGHT")
+			window.jobsLegend = fs
 		end
+		local function glyph(key) return WowCompanion_Glyph(key) end
 		local parts = {}
 		if mouse then
 			-- with the mouse, Cancel newest hangs in the foot, the offer left of
@@ -501,19 +504,18 @@ keysUpdate = function()
 			WC.Offer.Place(window, false)
 			WC.Window.Foot(window, {})
 		end
-		if not mouse and anyTab and not menuOpen and offered then parts[#parts + 1] = { "PADLSTICK", offered } end
-		if not mouse and focused and newest() then parts[#parts + 1] = { "PAD3", "Cancel newest" } end
-		if not mouse and focused and not menuOpen then parts[#parts + 1] = { "PAD4", "Menu" } end
+		if not mouse and anyTab and not menuOpen and offered then parts[#parts + 1] = glyph("PADLSTICK") .. " " .. offered end
+		if not mouse and focused and newest() then parts[#parts + 1] = glyph("PAD3") .. " Cancel newest" end
+		if not mouse and focused and not menuOpen then parts[#parts + 1] = glyph("PAD4") .. " Menu" end
 		-- a settings row under the cursor, on any tab (WC.RowStop binds the keys)
 		local adjust = WC.RowPrompt(window)
 		if adjust then parts[#parts + 1] = adjust end
 		if not mouse and anyTab and not menuOpen then
-			for _, prompt in ipairs(WC.Window.KeyPrompts(window)) do parts[#parts + 1] = prompt end
+			for _, prompt in ipairs(WC.Window.KeyPrompts(window, glyph)) do parts[#parts + 1] = prompt end
 		end
 		WC.Window.PageButton(window)
-		local legend = window.jobsLegend
-		legend.foot:SetWidth(math.max(1, legend.legend:Set(parts)))
-		legend.foot:SetShown(#parts > 0)
+		window.jobsLegend:SetText(table.concat(parts, "     "))
+		window.jobsLegend:SetShown(#parts > 0)
 	end
 	-- what is bound follows what the legend shows; rebound only on a change
 	local want = not mouse and (menuOpen and "menu"

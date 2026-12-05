@@ -20,7 +20,7 @@ local function buildViewer()
 		edgeSize = 32,
 		insets = { left = 11, right = 12, top = 12, bottom = 11 },
 	})
-	local caption = frame:CreateFontString(nil, "OVERLAY", WC.Style.FONT.caption)
+	local caption = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	caption:SetPoint("TOPLEFT", 20, -18)
 	caption:SetPoint("TOPRIGHT", -36, -18)
 	caption:SetJustifyH("LEFT")
