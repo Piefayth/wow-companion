@@ -18,7 +18,7 @@
 --   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default)
 --   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.HoldCursor(f), WC.MarkTextScroll(s),
---   WC.CrossPress(b), WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.PopupShown(f), WC.IsFocused(f): the
+--   WC.CrossPress(b), WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.OutOfCycle(f), WC.PopupShown(f), WC.IsFocused(f): the
 --   controller's focus API, safe in a fight
 --
 -- Re-registering a name (a module step replacing its code) disables the old
@@ -324,6 +324,18 @@ do
 		if not m then return end
 		later(key("hidden", frame), function()
 			if not frame:IsShown() then m:FrameHidden(frame) end
+		end)
+	end
+	-- Take a Blizzard window that stays shown out of the controller's cycle (the auction house's
+	-- frame, unseen while ours stands in for it: WowCompanion_Bags' AuctionHouse.lua): the manager's
+	-- own FrameHidden, which acts on a shown frame too (measured 2026-12-05: the cycle then went
+	-- between ours and the bags alone). Their next show puts it back, so it is asked at each one;
+	-- in a fight, when the fight ends, if it is still shown.
+	function WC.OutOfCycle(frame)
+		local m = manager()
+		if not m then return end
+		later(key("out", frame), function()
+			if frame:IsShown() then m:FrameHidden(frame) end
 		end)
 	end
 	-- Give a shown popup the controller's focus, as Blizzard's role poll does;

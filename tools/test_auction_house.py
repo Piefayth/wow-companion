@@ -1,0 +1,161 @@
+"""At an auctioneer the Auction tab stands in for Blizzard's window (python -I tools/test_auction_house.py;
+needs lupa).
+
+addon/WowCompanion_Bags/AuctionHouse.lua on a stand-in of the game, the window and Blizzard's frame
+(player/research/auction-replacement-plan-2026-12-05.md, section 7: each step as measured live):
+  - the house opening, out of a fight: our panel's attributes set from their frame (on their corner,
+    always fitting) and the window at least their size BEFORE it is shown; the tab's stack at its
+    Counter, the Auction tab chosen, the window shown as a panel; theirs unseen and out of the cycle;
+  - the house closing: the attributes and the size given back, the window closed when the house
+    opened it, never when the player had it open already;
+  - ours closing while it stands in: the house asked to close, once, by the game's call; never when
+    the house closed first;
+  - a window open already is laid again beside theirs (hidden and shown), and that hide asks nothing;
+  - in a fight nothing of ours is asked (their frame is played seen); when the fight ends with the
+    house still open, ours stands in;
+  - each opening asks theirs out of the cycle again;
+  - with no Companion window the file does nothing.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+FILE = os.path.join(ROOT, "addon", "WowCompanion_Bags", "AuctionHouse.lua")
+
+GAME = r"""
+LOG = {}
+local function log(s) LOG[#LOG + 1] = s end
+function TAKE() local s = table.concat(LOG, " | ") LOG = {} return s end
+FIGHT, OPEN, FRAMES, EVENTS = false, nil, 0, nil
+InCombatLockdown = function() return FIGHT end
+C_Timer = { After = function(_, fn) fn() end }
+C_AuctionHouse = { CloseAuctionHouse = function() log("CloseAuctionHouse") end }
+function SetUIPanelAttribute(f, name, value) log(("attr %s %s"):format(name, tostring(value))) end
+function GetUIPanelLayoutAttribute(name) return name == "PANEl_SPACING_X" and 32 or nil end
+function CreateFrame()
+	FRAMES = FRAMES + 1
+	local f = {}
+	function f:RegisterEvent() end
+	function f:SetScript(_, fn) EVENTS = fn end
+	function f:CreateAnimationGroup()
+		local g = {}
+		function g:CreateAnimation()
+			local a = {}
+			function a:SetFromAlpha() end
+			function a:SetToAlpha(to) g.to = to end
+			function a:SetDuration() end
+			function a:SetTarget(t) g.target = t end
+			return a
+		end
+		function g:SetToFinalAlpha() end
+		function g:Stop() end
+		function g:Play() log((self.to == 0 and "unseen " or "seen ") .. tostring(self.target and self.target.name)) end
+		return g
+	end
+	return f
+end
+THEIRS = { name = "AuctionHouseFrame", shown = false }
+function THEIRS:IsShown() return self.shown end
+function THEIRS:GetWidth() return 800 end
+function THEIRS:GetHeight() return 538 end
+function THEIRS:GetScale() return 1 end
+WINDOW = { shown = false, hooks = {} }
+function WINDOW:HookScript(name, fn) self.hooks[name] = fn log("hook " .. name) end
+function WINDOW:Hide() if self.shown then self.shown = false log("window:Hide") self.hooks.OnHide(self) end end
+function WINDOW.AtLeast(w, h) log(w and ("AtLeast %d %d"):format(w, h) or "AtLeast nil") end
+local owed = {}
+function FIGHT_ENDS() FIGHT = false local run = owed owed = {} for _, fn in ipairs(run) do fn() end end
+function COMPANION()
+	return { window = function() return WINDOW end, ShowTab = function(name) log("tab " .. name) end }
+end
+WC = {
+	Market = { Open = function() return OPEN end },
+	AuctionBuying = { tool = { Home = function() log("Home") end } },
+	ShowPanel = function(f) f.shown = true log("ShowPanel") end,
+	HidePanel = function(f) log("HidePanel") f:Hide() end,
+	PanelShown = function(f) return f.shown end,
+	OutOfCycle = function(f) log("OutOfCycle " .. f.name) end,
+	AfterCombat = function(fn) if FIGHT then owed[#owed + 1] = fn else fn() end end,
+}
+function HOUSE(open)
+	OPEN = open and "Horde" or nil
+	THEIRS.shown = open
+	AuctionHouseFrame = THEIRS
+	EVENTS(nil, open and "AUCTION_HOUSE_SHOW" or "AUCTION_HOUSE_CLOSED")
+end
+"""
+
+OPENED = ("hook OnHide | attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | tab Auction | ShowPanel | "
+          "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
+
+
+def main():
+    problems = []
+
+    def want(name, got, expect):
+        if got != expect:
+            problems.append("%s:\n    got    %r\n    wanted %r" % (name, got, expect))
+
+    code = open(FILE, encoding="utf-8").read()
+
+    # with no Companion window: nothing
+    lua = luagame.runtime()
+    lua.execute(GAME)
+    lua.execute(code)
+    want("no Companion window: no frame made", lua.eval("FRAMES"), 0)
+
+    lua = luagame.runtime()
+    lua.execute(GAME)
+    lua.execute("WC.Companion = COMPANION()")
+    lua.execute(code)
+    take = lua.eval("TAKE")
+
+    # the house opens: placed and sized before it is shown, the Counter, the tab, shown, unseen, out of the cycle
+    lua.execute("HOUSE(true)")
+    want("the house opens", take(), OPENED)
+    # the house closes (walking away): given back, and our window closed, the house not asked again
+    lua.execute("HOUSE(false)")
+    want("the house closes", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel | window:Hide")
+
+    # every opening asks again (their show puts their frame back in the cycle)
+    lua.execute("HOUSE(true)")
+    want("the next opening", take(), OPENED.replace("hook OnHide | ", ""))
+    # ours closing closes the house, once
+    lua.execute("WINDOW:Hide() WINDOW.hooks.OnHide(WINDOW)")
+    want("ours closing asks the house to close, once", take(), "window:Hide | CloseAuctionHouse")
+    lua.execute("HOUSE(false)")
+    want("the house's answer: given back, nothing closed twice", take(), "attr xoffset nil | attr width nil | AtLeast nil | HidePanel")
+
+    # a window the player had open: laid again beside theirs, and left open when the house closes
+    lua.execute("WINDOW.shown = true HOUSE(true)")
+    want("a window open already", take(),
+         "attr xoffset -832 | attr width 1 | AtLeast 800 538 | Home | tab Auction | window:Hide | ShowPanel | "
+         "unseen AuctionHouseFrame | OutOfCycle AuctionHouseFrame")
+    lua.execute("HOUSE(false)")
+    want("the house closing leaves a window the player opened", take(), "attr xoffset nil | attr width nil | AtLeast nil")
+    lua.execute("WINDOW.shown = false")
+
+    # in a fight: nothing of ours asked, theirs seen; ours stands in when it ends
+    lua.execute("FIGHT = true HOUSE(true)")
+    want("the house opening in a fight", take(), "seen AuctionHouseFrame")
+    lua.execute("FIGHT_ENDS()")
+    want("the fight's end, the house still open", take(), OPENED.replace("hook OnHide | ", ""))
+    lua.execute("HOUSE(false)")
+    take()
+    # ... and not when the house closed during the fight
+    lua.execute("FIGHT = true HOUSE(true) HOUSE(false) FIGHT_ENDS()")
+    want("the house closed during the fight", take(), "seen AuctionHouseFrame")
+
+    for p in problems:
+        print("FAIL", p)
+    if problems:
+        return 1
+    print("auction house: ours stands in at each opening, gives back at each close, closes the house once, waits out a fight")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

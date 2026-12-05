@@ -875,8 +875,30 @@ local function buildLog()
 	-- default the window opens at, kept in WowCompanionAgentDB.windowSize
 	-- (medium unless the player picks otherwise).
 	-- a protected window: moved and sized out of a fight only
+	-- At least this large while something asks (the auction house: ours lies over Blizzard's unseen
+	-- frame, so the mouse never reaches it; WowCompanion_Bags' AuctionHouse.lua): frame.AtLeast(w, h)
+	-- in UIParent's units, frame.AtLeast() gives the player's own size back. A size the player picks
+	-- meanwhile is theirs to go back to.
+	local least, own
+	local function cover()
+		if not least or InCombatLockdown() then return end
+		local k = frame:GetScale()
+		local w, h = frame:GetWidth(), frame:GetHeight()
+		local nw, nh = math.max(w, math.ceil(least[1] / k)), math.max(h, math.ceil(least[2] / k))
+		if nw == w and nh == h then return end
+		own = own or { w, h }
+		frame:SetSize(nw, nh)
+	end
+	function frame.AtLeast(w, h)
+		if InCombatLockdown() then return end
+		least = w and { w, h } or nil
+		if least then return cover() end
+		if own then frame:SetSize(own[1], own[2]) end
+		own = nil
+	end
 	local function applySize(index)
 		if InCombatLockdown() then return end
+		own = nil
 		local pick = SIZES[index] or SIZES[2]
 		-- grow from the top-left corner, so the window stays where it is
 		local left, top = frame:GetLeft(), frame:GetTop()
@@ -888,6 +910,7 @@ local function buildLog()
 			frame:ClearAllPoints()
 			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(left / p + 0.5) * p, math.floor(top / p + 0.5) * p)
 		end
+		cover()
 	end
 	function frame.CycleSize()
 		local width = frame:GetWidth()
@@ -906,6 +929,7 @@ local function buildLog()
 		if InCombatLockdown() then return end
 		WowCompanionAgentDB.windowScale = k ~= 1 and k or nil
 		frame:SetScale(k)
+		cover()
 	end
 	frame:SetScale(WowCompanionAgentDB.windowScale or 1)
 	function frame.SetDefaultSize(index)
