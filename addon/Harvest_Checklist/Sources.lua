@@ -122,9 +122,11 @@ end
 -- whether a walk from the fixed places or the handle's own points gets to component c
 local function reached(d, reach, c) return reach.got[c] or byte(d.fixed, c + 1) > 0 end
 
--- Ground's reads: kept whole once done (the last few), and those under way
+-- Ground's reads: kept whole once done (the last few: the Compendium keeps what it reads itself,
+-- Checklist's C.Ground and C.Walk, so these only hand a read to a second caller; a city tile's floors
+-- are up to 1.5 MB, and 32 kept held 6 MB in the replay, 2026-12-05), and those under way
 local done, doneOrder, working, workOrder = {}, {}, {}, {}
-local KEEP, WORKING = 32, 8
+local KEEP, WORKING = 4, 8
 -- the reads kept and under way (a memory probe through the strip walks them)
 function S.Stores() return { done = done, working = working } end
 local function remember(list, order, limit, id, v)

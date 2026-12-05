@@ -55,7 +55,7 @@ Kalimdor 15.7 MB in 9 addons, the Eastern Kingdoms 12.2 MB in 7 (build 1.60.1.71
 - the map's addon is loaded when the map is first asked about, a part when a tile in it is: one
   load a call (the caller asks again), never in a fight;
 - `Ground(inst, x, y, reach, ms)` -> `s, x0, y0, cs, C, spread, floors`, read in slices of `ms`;
-  the last 32 tiles read are kept, and a read under way is resumed by whoever asks next;
+  the last 4 tiles read are kept, and a read under way is resumed by whoever asks next;
 - `Reach(inst, points)` -> a handle whose `Step(ms)` reads the points' tiles in slices: a point
   seeds the components of the floor it stood on (the cell's one floor its height allows, within
   its error; every floor when it has no height), and a cell where more than one floor is allowed
