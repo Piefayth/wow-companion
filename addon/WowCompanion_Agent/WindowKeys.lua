@@ -350,6 +350,9 @@ keys:SetScript("OnUpdate", WC.Perf.Wrap("Window keys", function(_, dt)
 	bind("t" .. (pad and pad.step and "s" or "") .. (pad and pad.scroll and "v" or "") .. (pad and pad.move and "d" or "") .. (pad and pad.square and "q" or "")
 		.. (pad and (pad.menu or pad.triangle) and "m" or "") .. (pad and pad.stick and "r" or "") .. (pad and pad.circle and "c" or "") .. (pad and pad.cross and "x" or "") .. "|" .. (pad and pad.squareButton and pad.squareButton() or "")
 		.. "|" .. (pad and pad.crossButton and pad.crossButton() or ""))
+	-- the pointer held as the page has it, every frame: Blizzard colours it again by itself (a
+	-- spell cast changing), and it then stood lit at the page's left edge, pointing at nothing
+	WC.FocusArt.Sync()
 end))
 
 -- In a fight the window is the Chat tab alone: minus shows and hides it
