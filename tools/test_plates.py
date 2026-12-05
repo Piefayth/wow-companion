@@ -78,8 +78,6 @@ def lines_of(path, who):
             if v != look:
                 look = v
                 out.append("V %d %s %s" % (ms, GUID, v))
-    if who == "all":
-        out.append("D %s 3296 %.2f,%.2f;%.2f,%.2f" % (GUID, SPOT[0] + 0.5, SPOT[1], SPOT[0] + 40, SPOT[1]))
     return out
 
 

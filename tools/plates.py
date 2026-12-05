@@ -28,8 +28,7 @@ What it solves, from nothing assumed but the probe's lines:
   that is not distance), and for creatures with no truth whether an interaction distance held;
 - fixes: each creature of an "all" run placed from its plate edges alone, its ring crossings
   alone, and both together;
-  scored against its own truth when it has one, else the database's spawns (the nearest and the
-  second nearest are both said: a spawn list is no truth);
+  scored against its own truth when it has one;
 - precision: what saving a place in thousandths of the map (Harvest's journal) loses.
 """
 import glob
@@ -171,7 +170,6 @@ class Run:
         self.plates = []  # (ms, guid, "A"|"R", dead, sx, sy)
         self.bits = {}  # guid -> [(ms, bits)]
         self.ranges = {}  # guid -> [(ms, results)]
-        self.spawns = {}  # guid -> [(east, south)]
         self.loading = []  # (ms, 1|0)
         self.fights = []  # (ms, 1|0)
         self.existing = set()
@@ -204,8 +202,6 @@ class Run:
                 self.bits.setdefault(p[2], []).append((int(p[1]), int(p[3])))
             elif k == "K":
                 self.ranges.setdefault(p[2], []).append((int(p[1]), p[3]))
-            elif k == "D":
-                self.spawns[p[1]] = [tuple(float(v) for v in pair.split(",")) for pair in p[3].split(";") if pair]
             elif k == "L":
                 self.loading.append((int(p[1]), int(p[2])))
             elif k == "F":
@@ -589,7 +585,6 @@ def fixes(runs, truth, fit, ring_r):
                 continue
             t = truth.get(guid)
             row["truth"] = (t["x"], t["y"]) if t and t["map"] == run.map else None
-            row["spawns"] = run.spawns.get(guid, [])
             out.append(row)
     return out
 
@@ -597,9 +592,6 @@ def fixes(runs, truth, fit, ring_r):
 def score(row, spot):
     if row["truth"]:
         return "%.1f yd from its truth" % math.hypot(spot[0] - row["truth"][0], spot[1] - row["truth"][1])
-    if row["spawns"]:
-        ds = sorted(math.hypot(spot[0] - s[0], spot[1] - s[1]) for s in row["spawns"])
-        return "nearest spawn %.1f yd%s" % (ds[0], ", the next %.1f yd" % ds[1] if len(ds) > 1 else "")
     return "nothing to score against"
 
 

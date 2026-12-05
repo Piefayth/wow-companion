@@ -25,7 +25,6 @@
 --   Z ms zoom                        the camera's zoom (GetCameraZoom), on a change over 0.05 yd
 --   H ms z ze | H ms - why           the player's height from Harvest.Height (yards, its standard error),
 --                                    tried each second; why when none could be taken
---   D guid npc e,s;e,s...            the database's spawns of a plated creature's ID on the run's map
 --                                    (Harvest_Checklist's sources, when loaded), once an ID a run
 --   C ms name value                  a setting changed (CVAR_UPDATE)
 --   F ms 1|0                         a fight began or ended
@@ -191,20 +190,6 @@ local function circle(pts)
 	return cx, cy, r, math.sqrt(ss / n)
 end
 
-local spawned -- npc ID -> true: its database spawns written this run
-local function spawns(guid)
-	local npc = creature(guid)
-	if not npc or spawned[npc] then return end
-	spawned[npc] = true
-	local S = HarvestChecklist and HarvestChecklist.Sources
-	if not (S and S.State and S.State() == "ready" and S.Spawns) then return end
-	local ok, list = pcall(S.Spawns, npc, run.map, run.w, run.h)
-	if not ok or type(list) ~= "table" or #list == 0 then return end
-	local parts = {}
-	for _, s in ipairs(list) do parts[#parts + 1] = ("%.2f,%.2f"):format(s.x, s.y) end
-	put(("D %s %d %s"):format(guid, npc, table.concat(parts, ";")))
-end
-
 -- each plated creature's interaction bits and the watched one's checks and screen place, as last written
 local bitsOf, checksOf, screenOf, lookOf = {}, {}, {}, {}
 local zoomWas, heightAt = nil, 0
@@ -367,13 +352,12 @@ function P.Start(step, who)
 	db.runs[#db.runs + 1] = run
 	t0 = GetTimePreciseSec()
 	live = { ring = {}, up = 0, came = 0, went = 0, far = 0 }
-	spawned, bitsOf, checksOf, screenOf, last, tick = {}, {}, {}, {}, nil, 0
+	bitsOf, checksOf, screenOf, last, tick = {}, {}, {}, {}, nil, 0
 	lookOf, zoomWas, heightAt = {}, nil, 0
 	fight = InCombatLockdown() and true or false
 	for unit, guid in pairs(units) do
 		put(("E 0 %s"):format(guid))
 		live.up = live.up + 1
-		spawns(guid)
 	end
 	clock, shown = EVERY, 0.5
 	panel:Show()
@@ -507,7 +491,6 @@ events:SetScript("OnEvent", function(_, event, a, b)
 		live.up, live.came = live.up + 1, live.came + 1
 		local sx, sy, behind = screen(a)
 		put(("A %d %s %s %s %s %s"):format(ms(), guid, num(sx, "%.1f"), num(sy, "%.1f"), flag(behind), flag(plain(UnitIsDead(a)))))
-		spawns(guid)
 	elseif event == "NAME_PLATE_UNIT_REMOVED" then
 		local guid = units[a]
 		units[a] = nil
