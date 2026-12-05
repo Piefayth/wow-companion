@@ -74,12 +74,12 @@ local settings = well("claude", { page, "TOPLEFT", SPINE - 2 }, BY, { band, "TOP
 well("you", { band, "TOPLEFT", -2 }, 0, { band, "BOTTOMRIGHT", BX }, -BY, WC.Style.DEEPER, true)
 -- a setting's name and the note's title in LABEL; the section names in HEAD (WC.Style.Heading)
 local LABEL = WC.Style.LABEL
-local bandName = band:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+local bandName = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 bandName:SetPoint("TOPLEFT", 14, -10)
 bandName:SetPoint("RIGHT", -EDGE, 0)
 bandName:SetJustifyH("LEFT")
 bandName:SetTextColor(unpack(LABEL))
-local bandText = band:CreateFontString(nil, "OVERLAY", "GameFontHighlightMed2")
+local bandText = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -4)
 bandText:SetPoint("BOTTOMRIGHT", -EDGE, 2)
 bandText:SetJustifyH("LEFT")
@@ -185,7 +185,7 @@ local function settingRow(row, step, prompt)
 	local r = CreateFrame("Button", nil, content)
 	r:SetPoint("RIGHT", content, "RIGHT", -(12 + WC.ScrollBar.ROOM), 0)
 	r:SetHeight(ROW_H)
-	local fs = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	local fs = r:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	fs:SetPoint("LEFT", LABEL_X, 0)
 	fs:SetPoint("RIGHT", r, "RIGHT", -(CONTROL_W + VALUE_W + EDGE + 12), 0)
 	fs:SetJustifyH("LEFT")
@@ -243,7 +243,7 @@ local function between(parent, piece, left, right)
 	return t
 end
 local function bronze(parent)
-	local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	local fs = parent:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	fs:SetTextColor(unpack(WC.Style.BRONZE))
 	return fs
 end

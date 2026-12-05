@@ -21,8 +21,12 @@ local QUOTE_IN = 20 -- a quote's text in from the line, its vine in the room
 -- docs/ui-layout.md) and the backings fill it edge to edge; the text keeps
 -- these margins inside it.
 local PAD_L, PAD_R, PAD_TOP = 10, 10, 6
-local BODY_FONT = ChatFontNormal and "ChatFontNormal" or "GameFontHighlight"
-local NOTE_FONT = "GameFontHighlightSmall"
+-- the window's one type scale (WC.Style.FONT: every tab's words the same sizes, so one Window
+-- scale suits them all, the player on a TV at 150%, 2026-12-04): a reply's words in the row face, a
+-- note in the caption face, headings in the title and capitals faces, a turn's header in capitals
+local BODY_FONT = WC.Style.FONT.row
+local NOTE_FONT = WC.Style.FONT.caption
+local HEAD_FONT = WC.Style.FONT.caps
 
 -- Every turn on our own stone (WC.Style.STONE): the replies on the lighter
 -- one, the player's on the darker. Owners differ by value, never by hue.
@@ -550,7 +554,7 @@ function Transcript:Markdown(line, r, g, b)
 	self.quoting = nil
 	local hashes, heading = line:match("^(#+)%s+(.+)$")
 	if heading then
-		self:Row(#hashes == 1 and "GameFontNormalLarge" or "GameFontNormal", inline(heading), 0,
+		self:Row(#hashes == 1 and WC.Style.FONT.title or HEAD_FONT, inline(heading), 0,
 			PARA_GAP + 2)
 		self.gap = 3
 		return
@@ -583,7 +587,7 @@ function Transcript:Add(who, text, continued, at, job)
 		if voice then
 			local stamp = date("%H:%M", at or time())
 			local header = ("%s%s|r  |cff5c6370%s|r"):format(voice[2], voice[1], stamp)
-			local row = self:Row("GameFontNormalSmall", header, 0, TURN_GAP, nil, nil, nil, who)
+			local row = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, who)
 			-- your own message's header carries its controls (Jobs.lua)
 			if who == "you" then row.you = true end
 			row.job = job
@@ -614,7 +618,7 @@ end
 -- the work goes on; at the end it is taken away if nothing came after it
 -- (the reply takes its place), else it says how the work ended and stays.
 function Transcript:AddLive(header, text)
-	local head = self:Row("GameFontNormalSmall", header, 0, TURN_GAP, nil, nil, nil, "claude")
+	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude")
 	self.gap = 3
 	local line = self:Row(BODY_FONT, text, 0, 2, 0.6, 0.6, 0.6)
 	return { head = head, line = line }

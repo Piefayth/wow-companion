@@ -82,7 +82,7 @@ end
 -- it is neither the size asked nor level with its words), a face button the game's flat art (the
 -- atlas in its own glyph string: KEY_PAD2_SHP is |A:Gamepad_Shp_Circle_64:24:24|a).
 -- Style.Legend(foot, left, right) -> legend, its prompts from left in the band, right its room's
--- end; legend:Set({ { key, words }, ... }); legend.prompts what it shows.
+-- end; legend:Set({ { key, words }, ... }) -> how wide they are from left; legend.prompts what it shows.
 local LEGEND = { box = 24, past = 5, gap = 5, between = 20, dpad = 1.4 }
 -- The d-pad's two axes as legend keys of their own: "PADDUPDOWN" (up and down) and "PADDLEFTRIGHT"
 -- (left and right), each drawn as the game's d-pad art with both arms of the axis lit (the art of
@@ -165,7 +165,7 @@ function Style.Legend(foot, left, right)
 		for i, pr in ipairs(prompts) do parts[i] = pr[1] .. " " .. pr[2] end
 		local now = table.concat(parts, "|")
 		self.prompts = prompts
-		if now == said then return end
+		if now == said then return self.width end
 		said = now
 		local x = left
 		for i, pr in ipairs(prompts) do
@@ -188,6 +188,8 @@ function Style.Legend(foot, left, right)
 			arts[i].second:Hide()
 			arts[i].text:Hide()
 		end
+		self.width = #prompts > 0 and x - LEGEND.between - left or 0
+		return self.width
 	end
 	return legend
 end
@@ -496,9 +498,9 @@ function Style.SpineCovers(owner, spine)
 end
 
 -- A heading over what follows it, as the Settings page names its sections:
--- in HEAD on the raised dark stone
+-- in HEAD on the raised dark stone, in the headings' face
 function Style.Heading(parent)
-	local h = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightMed2")
+	local h = parent:CreateFontString(nil, "OVERLAY", Style.FONT.caps)
 	h:SetTextColor(unpack(Style.HEAD))
 	return h
 end
@@ -559,7 +561,7 @@ function Style.ChoiceRow(parent)
 	face:SetAllPoints()
 	face:SetFrameLevel(b:GetFrameLevel() + 2)
 	b.face = face
-	local text = face:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	local text = face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
 	text:SetPoint("LEFT", 12, 0)
 	text:SetPoint("RIGHT", -8, 0)
 	text:SetJustifyH("LEFT")
@@ -998,7 +1000,7 @@ function Style.Control(piece)
 end
 local function controlFont(name, colour)
 	local f = CreateFont(name)
-	f:CopyFontObject(GameFontHighlight)
+	f:CopyFontObject(_G[Style.FONT.row])
 	f:SetTextColor(unpack(colour))
 	return f
 end

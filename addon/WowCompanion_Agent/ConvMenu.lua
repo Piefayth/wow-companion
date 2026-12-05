@@ -17,7 +17,7 @@
 -- rows of the list's names (no dividers; the one under the cursor on the
 -- replies' slate, its name lit), and, with the controller, under a rule of the
 -- title rule's make, a band of its own for what cross and circle do.
-local W, ROW, FOOT, PAD = 160, 24, 24, 6
+local W, ROW, FOOT, PAD = 160, 28, 32, 6 -- a row and the legend's band for the row face and the legend's 24 box
 local RIM, RULE = 6, 3 -- the window's rim (Window.lua), the rule's width
 local JOIN = 18 -- a joint's reach past the window's rim, out and up: RIM + JOIN at the edges' texel density (make_frame_art.py's)
 local DRAWER = [[Interface\AddOns\WowCompanion_Agent\Art\Drawer-%s-25]] -- make_frame_art.py's DRAWER_VERSION
@@ -78,11 +78,14 @@ local body = menu:CreateTexture(nil, "BACKGROUND")
 WC.Style.Stone(body, "you", 0.72)
 local lit = menu:CreateTexture(nil, "BACKGROUND", nil, 2)
 WC.Style.Stone(lit, "claude")
-local legend = menu:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-legend:SetPoint("RIGHT", menu, "BOTTOMRIGHT", -RIM - PAD - 2, RIM + (FOOT - RULE) / 2)
+-- every page's legend (WC.Style.Legend), at the band's right
+local legendFoot = CreateFrame("Frame", nil, menu)
+legendFoot:SetHeight(WC.Style.LEGEND.box)
+legendFoot:SetPoint("RIGHT", menu, "BOTTOMRIGHT", -RIM - PAD - 2, RIM + (FOOT - RULE) / 2)
+local legend = WC.Style.Legend(legendFoot, 0, 0)
 -- the legend's band under its rule, with the controller only; its height
 local function foot(on)
-	for _, t in ipairs({ ruleRight, rightLow, rule, band, legend }) do t:SetShown(on) end
+	for _, t in ipairs({ ruleRight, rightLow, rule, band, legendFoot }) do t:SetShown(on) end
 	right:ClearAllPoints()
 	right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT")
 	right:SetPoint("BOTTOMRIGHT", on and ruleRight or br, "TOPRIGHT")
@@ -160,7 +163,7 @@ local function show(list, row)
 	menu.list = list
 	menu.sel = 1
 	for i = #menu.rows + 1, #menu.list do
-		local text = menu:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		local text = menu:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 		text:SetHeight(ROW)
 		text:SetPoint("TOPLEFT", RIM + PAD + 10, -RIM - PAD - (i - 1) * ROW)
 		text:SetPoint("TOPRIGHT", -RIM - PAD, -RIM - PAD - (i - 1) * ROW)
@@ -173,9 +176,10 @@ local function show(list, row)
 		b:EnableMouse(mouse)
 	end
 	local footH = foot(not mouse)
-	legend:SetText(WowCompanion_Glyph("PAD1") .. " Select    " .. WowCompanion_Glyph("PAD2") .. " Back")
+	local legendW = legend:Set({ { "PAD1", "Select" }, { "PAD2", "Back" } })
+	legendFoot:SetWidth(math.max(1, legendW))
 	local window = WC.Companion.built()
-	local wide = mouse and 0 or legend:GetStringWidth() + 2 * (RIM + PAD) + 16
+	local wide = mouse and 0 or legendW + 2 * (RIM + PAD) + 16
 	for i, entry in ipairs(menu.list) do
 		menu.rows[i]:SetText(entry[1])
 		wide = math.max(wide, menu.rows[i]:GetUnboundedStringWidth() + 2 * (RIM + PAD) + 10)

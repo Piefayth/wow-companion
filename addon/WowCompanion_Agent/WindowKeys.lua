@@ -175,7 +175,7 @@ moveKey("WCWindowMoveDown", 0, 1)
 -- A key's glyph on the thing it changes (L1 and R1 on the end tabs, the d-pad on
 -- a row of views): lit while the window holds the keys
 function WC.Window.KeyGlyph(parent, key)
-	local g = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	local g = parent:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	g:SetText(WowCompanion_Glyph(key))
 	g:SetAlpha(glyphAlpha())
 	glyphs[#glyphs + 1] = g
@@ -478,20 +478,20 @@ WC.Module("WindowKeys"):On("INPUT_MODE", function()
 	for _, g in ipairs(glyphs) do g:SetAlpha(glyphAlpha()) end
 end)
 
--- the legend's words for what these keys do on the page in view
-function WC.Window.KeyPrompts(w, glyph)
+-- the legend's prompts ({ key, words }, Style.Legend) for what these keys do on the page in view
+function WC.Window.KeyPrompts(w)
 	local out = {}
 	local pad = page(w) and page(w).pad
 	-- a page with its own legend band (WC.ToolPage) says its keys there
 	if pad and pad.legend then return out end
-	if pad and pad.scroll then out[#out + 1] = glyph("PADDUP") .. glyph("PADDDOWN") .. " Scroll" end
+	if pad and pad.scroll then out[#out + 1] = { "PADDUPDOWN", "Scroll" } end
 	-- square's own words are on the page's button (WC.Window.PageButton)
 	if not (pad and pad.spot) then
 		local label = pad and pad.squareLabel and pad.squareLabel()
-		if label then out[#out + 1] = glyph("PAD3") .. " " .. label end
+		if label then out[#out + 1] = { "PAD3", label } end
 	end
 	local menu = pad and pad.menu and pad.menu()
-	if menu and #menu > 0 then out[#out + 1] = glyph("PAD4") .. " Menu" end
-	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = glyph(p[1]) .. " " .. p[2] end
+	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
+	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = p end
 	return out
 end

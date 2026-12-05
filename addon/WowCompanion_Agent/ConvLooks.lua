@@ -1,5 +1,5 @@
 -- The conversations' tabs across the top of the Chat page (the player,
--- 2026-11-23): one tab each, a name in the normal font, its chord's glyphs or
+-- 2026-11-23): one tab each, a name in the row face, its chord's glyphs or
 -- its state ("12s", "new", the mic) beside it, the open one standing forward;
 -- they stand behind the chat's border, with room outside each end for the
 -- d-pad's glyph. Pure: C.Lay says where every texture and tab goes in a strip
