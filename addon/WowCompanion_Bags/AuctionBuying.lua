@@ -202,7 +202,7 @@ local function readAge()
 	return scan and ago(scan.taken) or "never read"
 end
 local function listPlace(id, title, set)
-	return { id = id, title = title, head = function() return nil, readAge() end, progress = progress,
+	return { id = id, title = title, head = function() return money(GetMoney()), readAge() end, progress = progress,
 	items = function()
 		if X.Reading() then return {} end
 		local out = {}

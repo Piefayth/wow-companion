@@ -18,6 +18,9 @@ local function T() return WC.Trade end
 local function Mk() return WC.Market end
 local function money(c) return WC.AuctionMoney(c or 0) end
 local function open() return Mk().Open() ~= nil end
+-- every place's header says the player's gold, as Blizzard's window always shows it: the band's
+-- state, the place's own word before it
+local function gold() return money(GetMoney()) end
 local function house() return Mk().Open() or Mk().Home() end
 local itemName, WAIT = X.itemName, X.WAIT
 local tool
@@ -87,7 +90,7 @@ function selling.head()
 	for _, e in ipairs(WC.AuctionPlan()) do
 		if e.post then n, total = n + 1, total + (WC.AuctionAsking(e.key) or e.p) * e.q end
 	end
-	return n > 0 and ("%d to post   %s"):format(n, money(total)) or "None to post"
+	return gold(), n > 0 and ("%d to post   %s"):format(n, money(total)) or "None to post"
 end
 function selling.items()
 	local plan = WC.AuctionPlan()
@@ -155,7 +158,7 @@ local function beaten(a)
 	return false
 end
 function yours.head()
-	return open() and "live" or "as last read"
+	return gold(), open() and "live" or "as last read"
 end
 function yours.items()
 	local runs = { beaten = {}, first = {}, out = {} }
@@ -196,9 +199,8 @@ local collect = { id = "collect", title = "Collect", empty = "Nothing waiting", 
 	icon = function() return "Mailbox", true end }
 function collect.head()
 	local w = T().Waiting()
-	if w.unknown then return "unknown", ago(w.asOf) end
-	if w.live then return "live" end
-	return nil, ago(w.asOf)
+	if w.unknown then return gold(), ("unknown   %s"):format(ago(w.asOf)) end
+	return gold(), w.live and "live" or ago(w.asOf)
 end
 function collect.items()
 	local w = T().Waiting()
@@ -243,8 +245,7 @@ function counter.head()
 	-- the house, and one age: its newest read, whoever made it (the Scan door says yours); at the
 	-- house, that it is open
 	local any = Mk().Latest(house())
-	if open() then return ("%s   open"):format(house()) end
-	return house(), any and ago(any.taken) or "never read"
+	return gold(), ("%s   %s"):format(house(), open() and "open" or any and ago(any.taken) or "never read")
 end
 -- a scan being read: how far along
 function counter.progress()
@@ -408,7 +409,7 @@ for _, ev in ipairs({ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_PO
 	M:On(ev, function() if tool then tool:Later() end end)
 end
 local events = CreateFrame("Frame")
-for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE",
+for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
 	"COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED" }) do
 	events:RegisterEvent(e)
 end
