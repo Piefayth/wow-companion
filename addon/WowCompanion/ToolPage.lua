@@ -20,7 +20,7 @@
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, icon = fn(tool) -> icon, atlas
 -- (the title's), progress = fn(tool) -> done, total, words (a bar under the band while something is
--- read), enter = fn(tool)
+-- read), emptyIcon = fn(tool) -> icon, atlas (the resting slab's when it has no rows, where the title has none), enter = fn(tool)
 -- (pushed), leave = fn(tool) (popped or left), empty = words when it has no rows, clear = fn(tool) ->
 -- { words, fn } (circle clears something of the place's first: Buying's search words) }. A place may also
 -- have indent (room left of the rows: a spine) and decorate = fn(tool) (its own drawing over the rows,
@@ -473,7 +473,7 @@ function WC.ToolPage(p, home, name)
 			row:SetLines(it.name or "", it.detail)
 			row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
 			row:SetRight(it.right)
-			row:SetChevron(it.go ~= nil and not it.press)
+			row:SetChevron(it.go ~= nil and not it.press and not it.slab)
 			row:SetField(it.field)
 			row:SetSlab(it.slab)
 			row:SetBar(it.bar)
@@ -489,7 +489,8 @@ function WC.ToolPage(p, home, name)
 		empty:SetShown(#items == 0)
 		if #items == 0 then
 			local ic, atlas
-			if place.icon then ic, atlas = place.icon(self) end
+			local icon = place.emptyIcon or place.icon
+			if icon then ic, atlas = icon(self) end
 			if ic and atlas then empty.icon:SetAtlas(ic) elseif ic then empty.icon:SetTexture(ic) end
 			empty.icon:SetShown(ic ~= nil)
 			empty.words:ClearAllPoints()

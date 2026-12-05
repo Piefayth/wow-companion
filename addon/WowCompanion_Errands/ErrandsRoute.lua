@@ -251,7 +251,7 @@ end
 -- The plans: rows across the page, each its stops done of all and where the next is; what the row is
 -- written under the rows ------------------------------------------------------------------------------
 local front = { id = "plans", title = "Plans", empty = "No plans",
-	icon = function() return "Waypoint-MapPin-Untracked", true end }
+	emptyIcon = function() return "Waypoint-MapPin-Untracked", true end }
 local function plans()
 	local order, seen = {}, {}
 	for _, e in ipairs(E.List()) do
