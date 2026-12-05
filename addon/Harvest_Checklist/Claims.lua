@@ -242,4 +242,7 @@ function Cl.CREDITS()
 		link = ("https://github.com/%s/tree/%s"):format(d.repo, d.commit) } }
 end
 
+-- the records parsed so far, by kind (a memory probe through the strip walks it)
+function Cl.Stores() return cache end
+
 return Cl

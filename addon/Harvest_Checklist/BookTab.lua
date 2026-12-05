@@ -5948,3 +5948,11 @@ WC.Companion.AddTab("Compendium", function(p)
 		setCircle()
 	end)
 end)
+
+-- What the tab keeps for the session, by name (a memory probe through the strip walks it)
+function C.BookStores()
+	return { book = book, places = places, stale = stale, placeKeys = placeKeys, heats = heats, queue = queue, queued = queued,
+		rowSaid = rowSaid, restale = restale, zoneAt = zoneAt, objectSpots = objectSpots, market = MK, fogs = fogs, pins = pins,
+		shadows = shadows, laid = laid, find = FX, ui = UI, ease = E, loading = L, changed = changed, touched = touched,
+		askedItems = askedItems, askedQuests = askedQuests, nav = nav, guide = GD }
+end

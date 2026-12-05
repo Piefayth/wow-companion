@@ -119,6 +119,8 @@ local function reached(d, reach, c) return reach.got[c] or byte(d.fixed, c + 1) 
 -- Ground's reads: kept whole once done (the last few), and those under way
 local done, doneOrder, working, workOrder = {}, {}, {}, {}
 local KEEP, WORKING = 32, 8
+-- the reads kept and under way (a memory probe through the strip walks them)
+function S.Stores() return { done = done, working = working } end
 local function remember(list, order, limit, id, v)
 	list[id] = v
 	order[#order + 1] = id

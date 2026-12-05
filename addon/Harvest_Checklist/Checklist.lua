@@ -472,3 +472,10 @@ function C.Here()
 	local m = C.Map(map)
 	return map, x * m.w, y * m.h
 end
+
+-- What the checklist keeps for the session, by name (a memory probe through the strip walks it)
+function C.Stores()
+	return { whole = whole, visited = visited, off = off, away = away, swim = swim, tiles = tiles, levels = levels,
+		stacked = stacked, lifted = lifted, clear = clear, points = points, maps = maps, reads = reads, jobs = jobs,
+		reaches = reaches, facts = C.Facts() }
+end
