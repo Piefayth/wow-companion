@@ -58,9 +58,9 @@ const PULSE_SOFT: u8 = 90;
 /// split into its parts. Past 8 MB it becomes timing.old.log, as audit.log does.
 pub fn mark(what: &str) {
     use std::io::Write;
-    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return };
+    let Some(base) = wow_companion_settings::dir() else { return };
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    let path = std::path::PathBuf::from(base).join("wow-companion").join("timing.log");
+    let path = base.join("timing.log");
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 8 << 20) {
         let _ = std::fs::rename(&path, path.with_extension("old.log"));
     }

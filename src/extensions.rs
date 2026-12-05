@@ -28,7 +28,7 @@ fn found() -> Vec<PathBuf> {
 fn spawn(dir: &Path) -> Option<std::process::Child> {
     let mut command = std::process::Command::new("pythonw");
     command.arg("main.py").current_dir(dir).env(PARENT, std::process::id().to_string());
-    crate::watcher::background(&mut command);
+    wow_companion_settings::platform::background(&mut command);
     match command.spawn() {
         Ok(child) => Some(child),
         Err(err) => {

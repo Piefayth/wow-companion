@@ -135,7 +135,7 @@ fn errors_in(log: &str) -> String {
 pub(crate) const OWN_NOTE: &str = "Agents.md";
 
 pub(crate) fn integrations(addons: &Path) -> String {
-    integration_notes(&crate::home().join("integrations"), addons)
+    integration_notes(&wow_companion_settings::home().join("integrations"), addons)
 }
 
 fn integration_notes(dir: &Path, addons: &Path) -> String {

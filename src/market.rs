@@ -13,7 +13,7 @@ use std::{fs, path::Path};
 pub(crate) fn keep(addons: &Path) -> Option<Vec<String>> {
     let save = crate::context::saved_variables(addons, "WowCompanion_Market")?;
     let text = crate::savedvars::read(&save).ok()?;
-    let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("wow-companion").join("market");
+    let dir = wow_companion_settings::dir()?.join("market");
     fs::create_dir_all(&dir).ok()?;
     let index = dir.join("kept.txt");
     let kept = fs::read_to_string(&index).unwrap_or_default();

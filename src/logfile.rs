@@ -14,7 +14,7 @@
 //! reaches the console only.
 
 use std::{fs, path::PathBuf, sync::{Arc, Mutex}, thread, time::{SystemTime, UNIX_EPOCH}};
-use crate::restart::companion_dir;
+
 use std::io::Write;
 
 const ROTATE_AT: u64 = 4 * 1024 * 1024;
@@ -49,7 +49,7 @@ impl LogFile {
 }
 
 pub(crate) fn path() -> Option<PathBuf> {
-    companion_dir().ok().map(|dir| dir.join("companion.log"))
+    wow_companion_settings::made_dir().ok().map(|dir| dir.join("companion.log"))
 }
 
 /// Now, as "2026-11-11 03:12:45 UTC" (no time zone database here).
@@ -74,7 +74,7 @@ pub(crate) const FAILURES: &str = "failures.log";
 
 /// One stamped line added to the log `name` in the companion's folder.
 pub(crate) fn append(name: &str, text: &str) {
-    let Ok(dir) = companion_dir() else { return };
+    let Ok(dir) = wow_companion_settings::made_dir() else { return };
     LogFile::open(dir.join(name)).write(format!("{} {text}\n", stamp()).as_bytes());
 }
 

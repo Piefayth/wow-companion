@@ -14,7 +14,7 @@
 //!   window, so a companion that started again on its own is not a mystery.
 
 use std::{fs, io, path::{Path, PathBuf}, thread, time::Duration};
-use crate::{channel::post, jobs, logfile, requests, restart::companion_dir};
+use crate::{channel::post, jobs, logfile, requests};
 use std::{cell::Cell, sync::OnceLock};
 
 thread_local! {
@@ -36,7 +36,7 @@ impl Drop for Working {
 }
 
 fn file(name: &str) -> Option<PathBuf> {
-    companion_dir().ok().map(|dir| dir.join(name))
+    wow_companion_settings::made_dir().ok().map(|dir| dir.join(name))
 }
 
 pub(crate) fn log_path() -> Option<PathBuf> {

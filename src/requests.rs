@@ -2,8 +2,8 @@
 //! typed requests, and `tell` (a request from outside the game: Dev's `tell`, the
 //! companion's own `note` and `ponder`, a scan's wake).
 
-use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::AtomicUsize, atomic::Ordering, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
-use crate::{agent, channel::{post, send}, context::agent_context_for, jobs, modules, restart::companion_dir};
+use std::{fs, io, path::{Path, PathBuf}, sync::{atomic::AtomicUsize, atomic::Ordering, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use crate::{agent, channel::{post, send}, context::agent_context_for, jobs, modules};
 use wow_companion_voice as voice;
 use crate::message::{job_entry, Line, Msg};
 
@@ -127,7 +127,7 @@ pub(crate) fn hand_over() {
 /// time then), until a reload changes it. On disk, so a companion that takes
 /// over goes on waiting.
 fn look_file() -> Option<PathBuf> {
-    companion_dir().ok().map(|dir| dir.join("looking.txt"))
+    wow_companion_settings::made_dir().ok().map(|dir| dir.join("looking.txt"))
 }
 
 fn looking() -> Option<Option<u128>> {
@@ -716,7 +716,7 @@ mod typed_tests {
 
 /// Where typed requests wait for the running companion.
 pub(crate) fn typed_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(env::var_os("LOCALAPPDATA")?).join("wow-companion").join("typed");
+    let dir = wow_companion_settings::dir()?.join("typed");
     fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }

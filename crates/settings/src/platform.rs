@@ -390,6 +390,18 @@ fn find_in(name: &str, path: &OsStr, pathext: Option<&OsStr>) -> Option<PathBuf>
         .find(|candidate| candidate.is_file())
 }
 
+/// A process nobody watches (the watcher's tools, the player's data's git): hidden,
+/// below normal priority, so the game keeps the CPU.
+pub fn background(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        command.creation_flags(0x0800_0000 | 0x0000_4000);
+    }
+    command
+}
+
 /// Start `command` with no window of its own.
 pub fn hide_window(command: &mut Command) -> &mut Command {
     imp::hide_window(command)
@@ -426,7 +438,7 @@ pub fn watcher_status() -> Option<String> {
     if !lock_exists(WATCHER_LOCK) {
         return None;
     }
-    let path = crate::changes::data_dir()?.join("status.txt");
+    let path = crate::dir()?.join("status.txt");
     Some(std::fs::read_to_string(path).unwrap_or_default().trim().to_string())
 }
 

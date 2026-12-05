@@ -15,8 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 static FILE: Mutex<()> = Mutex::new(());
 
 fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")?;
-    Some(PathBuf::from(base).join("wow-companion").join("audit.log"))
+    Some(wow_companion_settings::dir()?.join("audit.log"))
 }
 
 /// `what` is a short word (job, words, send, cmd, hear); `detail` one line.

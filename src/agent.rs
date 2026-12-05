@@ -220,9 +220,7 @@ pub struct Session {
 /// `<name>.<ext>` for the main conversation, `<name>-<slot>.<ext>` for another,
 /// in the companion's folder.
 fn slot_file(slot: &str, name: &str, ext: &str) -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")?;
-    let dir = std::path::PathBuf::from(base).join("wow-companion");
-    std::fs::create_dir_all(&dir).ok()?;
+    let dir = wow_companion_settings::made_dir().ok()?;
     Some(dir.join(if slot.is_empty() { format!("{name}.{ext}") } else { format!("{name}-{slot}.{ext}") }))
 }
 
@@ -272,7 +270,7 @@ fn rules_note(slot: &str, resumed: bool) -> Option<String> {
     let last = std::fs::read_to_string(&seen).ok().and_then(|text| text.trim().parse::<u64>().ok());
     let _ = std::fs::write(&seen, now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs().to_string());
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(last.filter(|_| resumed)?);
-    let mut changed: Vec<String> = std::fs::read_dir(crate::home().join("agent"))
+    let mut changed: Vec<String> = std::fs::read_dir(wow_companion_settings::home().join("agent"))
         .ok()?
         .flatten()
         .filter(|entry| entry.file_name() != "rules.md" && entry.path().extension().is_some_and(|ext| ext == "md"))
@@ -300,7 +298,7 @@ pub(crate) fn setup(addons: &std::path::Path) -> String {
         "game: {}\nAddOns: {}\nsaved variables: {saved}\nthis project: {}\nhelper: {}",
         game.display(),
         addons.display(),
-        crate::home().display(),
+        wow_companion_settings::home().display(),
         std::env::current_exe().map(|exe| exe.display().to_string()).unwrap_or_default()
     )
 }
@@ -418,7 +416,7 @@ fn command_of(claude: &std::path::Path, slot: &str) -> Command {
     // the message goes on stdin (a file, src/runs.rs)
     claude.arg("--print");
     // the repository root: docs, this code, the addon
-    claude.current_dir(crate::home());
+    claude.current_dir(wow_companion_settings::home());
     claude
         // no prompts: nothing should ever block on a prompt nobody is at the
         // keyboard to answer
@@ -532,7 +530,7 @@ impl Session {
         // the files, unrecorded: an edit applies at the next request, with no
         // build. With the default snapshot a resumed conversation keeps the rules
         // it began with and silently ignores new ones (measured).
-        let rules = crate::home().join("agent");
+        let rules = wow_companion_settings::home().join("agent");
         claude.arg("--system-prompt-file").arg(rules.join("rules.md")).args(["--system-prompt-snapshot", "off"]);
         let quick = self.slot == QUICK_SLOT;
         let quick_rules = rules.join("quick.md");
@@ -560,7 +558,7 @@ impl Session {
     /// conversation's thread: its state is the journal (player/research/reports/Agent
     /// curiosity and strategic depth.md).
     pub fn start_thinking(&mut self, job: u64, said: &str) -> io::Result<crate::runs::Run> {
-        let rules = crate::home().join("agent");
+        let rules = wow_companion_settings::home().join("agent");
         let model = [&self.thinking, &self.model].into_iter().find(|m| !m.is_empty()).map_or(DEFAULT_MODEL, |m| m.as_str());
         let mut claude = command(&self.slot)?;
         claude

@@ -1,7 +1,7 @@
 //! The PC half of WoW Companion: its commands are src/commands.rs; `run`, here, is the
 //! companion itself.
 
-use crate::{channel::{game_running, post, send, send_out, tend_bells}, context::vocabulary, install::install, requests::{ask, follow, InFlight, leaving, look_after_reload, run_queued, stop_looking, tell_failure, typed_dir, typed_request, Waiting, watch_commands, watch_for_looks}, restart::{run_from_copy, SOURCE_EXE, watch_for_restart}};
+use crate::{channel::{game_running, post, send, send_out, tend_bells}, context::vocabulary, install::install, requests::{ask, follow, InFlight, leaving, look_after_reload, run_queued, stop_looking, tell_failure, typed_dir, typed_request, Waiting, watch_commands, watch_for_looks}, restart::{run_from_copy, watch_for_restart}};
 
 mod agent;
 mod commands;
@@ -52,7 +52,7 @@ use wow_companion_settings::Settings;
 
 use std::{
     env, fs, io,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
@@ -65,40 +65,6 @@ const ADDON: &str = "WowCompanion";
 // set on a build started by another to honour `engine`, so it does not hand off again
 const ENGINE_CHOSEN: &str = "WOW_COMPANION_ENGINE";
 
-/// Where the companion's own files are (addon/, agent/, integrations/, and the
-/// player's data, player/): the nearest folder holding the exe that has them, the
-/// exe's own in a release, the checkout whose target/ holds it in development (build.rs:
-/// a checkout's target/ holds only its own builds). `run` and the watcher execute from
-/// copies in %LOCALAPPDATA%, which name the exe they came from, so that one counts.
-/// Found once, at the start of every command (`main`), which ends there when there is
-/// none; never a path written in at build time (one named a deleted worktree, and every
-/// request failed, 2026-12-05).
-fn home() -> PathBuf {
-    match find_home() {
-        Ok(home) => home.clone(),
-        Err(err) => panic!("{err}"),
-    }
-}
-
-fn find_home() -> &'static Result<PathBuf, String> {
-    static HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
-    HOME.get_or_init(|| {
-        let exe = env::var_os(SOURCE_EXE)
-            .or_else(|| env::var_os(watcher::WATCH_SOURCE))
-            .map(PathBuf::from)
-            .or_else(|| env::current_exe().ok())
-            .ok_or("the companion cannot tell where its exe is")?;
-        home_of(&exe).ok_or_else(|| format!("no folder holding {} has the companion's files (addon\\{ADDON}, agent\\rules.md)", exe.display()))
-    })
-}
-
-/// The nearest folder holding `exe` with the companion's files.
-fn home_of(exe: &Path) -> Option<PathBuf> {
-    exe.ancestors()
-        .skip(1)
-        .find(|dir| dir.join("addon").join(ADDON).is_dir() && dir.join("agent").join("rules.md").is_file())
-        .map(Path::to_path_buf)
-}
 /// Messages handed to the courier thread and not yet sent: an exit waits for none
 /// (lifecycle::idle).
 pub(crate) static COURIER: AtomicUsize = AtomicUsize::new(0);
@@ -131,7 +97,7 @@ fn main() {
             std::process::exit(status.ok().and_then(|status| status.code()).unwrap_or(1));
         }
     }
-    if let Err(err) = find_home() {
+    if let Err(err) = wow_companion_settings::find_home() {
         eprintln!("error: {err}");
         std::process::exit(1);
     }
@@ -653,28 +619,3 @@ fn send_line_now(addons: &Path, line: Line) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The companion's files are found from where its exe sits, a release's folder or
-    /// the checkout whose target/ holds it, and nowhere else.
-    #[test]
-    fn home_is_the_nearest_folder_holding_the_exe_with_the_companions_files() {
-        let root = env::temp_dir().join(format!("wc-home-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("addon").join(ADDON)).unwrap();
-        fs::create_dir_all(root.join("agent")).unwrap();
-        let built = root.join("target").join("debug").join("wow-companion.exe");
-        let released = root.join("wow-companion.exe");
-        // addon/ alone is not the companion's files
-        assert_eq!(home_of(&built), None);
-        fs::write(root.join("agent").join("rules.md"), "").unwrap();
-        assert_eq!(home_of(&built), Some(root.clone()));
-        assert_eq!(home_of(&released), Some(root.clone()));
-        assert_eq!(home_of(&env::temp_dir().join("elsewhere").join("wow-companion.exe")), None);
-        let _ = fs::remove_dir_all(&root);
-        // and the build these tests run is in this checkout
-        assert_eq!(home(), PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-    }
-}

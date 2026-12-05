@@ -11,8 +11,8 @@ use std::{fs, path::Path};
 /// called when a save lands.
 pub(crate) fn keep(addons: &Path) -> Result<usize, String> {
     let Some(save) = crate::context::saved_variables(addons, "Harvest") else { return Ok(0) };
-    let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-    copy(&save, &Path::new(&base).join("wow-companion").join("harvest"))
+    let base = wow_companion_settings::dir().ok_or("LOCALAPPDATA is not set")?;
+    copy(&save, &base.join("harvest"))
 }
 
 /// The chunks of the save at `save` not in `store\<install>` yet, copied there.

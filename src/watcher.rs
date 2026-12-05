@@ -22,39 +22,25 @@
 //! bin folder, as `run` does, so the build stays free to rebuild.
 
 use std::{env, fs, io, path::{Path, PathBuf}, thread, time::{Duration, Instant}};
-use crate::{crash, jobs, lifecycle, logfile, restart::companion_dir, tray};
+use crate::{crash, jobs, lifecycle, logfile, tray};
 use std::sync::mpsc;
 use crate::tray::{Choice, Look};
 use wow_companion_settings::platform;
 
 /// Set on the watcher process (the copy `start` launches).
 const WATCHER: &str = "WOW_COMPANION_WATCHER";
-/// The exe the watcher came from, which it starts `run` with (and `home` reads).
-pub(crate) const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
 
 /// `python -I tools/<script> <args>` from the companion's home, as the watcher runs its
 /// tools (auctions.rs, combatlog.rs), in the `background`.
 pub(crate) fn tool(script: &str, args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new("python");
-    command.arg("-I").arg(Path::new("tools").join(script)).args(args).current_dir(crate::home());
-    background(&mut command);
-    command
-}
-
-/// A process nobody watches (the watcher's tools, data.rs's git): hidden, below normal
-/// priority, so the game keeps the CPU.
-pub(crate) fn background(command: &mut std::process::Command) -> &mut std::process::Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
-        command.creation_flags(0x0800_0000 | 0x0000_4000);
-    }
+    command.arg("-I").arg(Path::new("tools").join(script)).args(args).current_dir(wow_companion_settings::home());
+    platform::background(&mut command);
     command
 }
 
 fn file(name: &str) -> io::Result<PathBuf> {
-    Ok(companion_dir()?.join(name))
+    Ok(wow_companion_settings::made_dir()?.join(name))
 }
 
 pub(crate) fn start() -> io::Result<()> {
@@ -66,7 +52,7 @@ pub(crate) fn start() -> io::Result<()> {
         let source = env::current_exe()?;
         let copy = crate::restart::copy_aside(&source, &format!("watch-{}", std::process::id()))?;
         let mut command = std::process::Command::new(&copy);
-        command.arg("start").env(WATCHER, "1").env(WATCH_SOURCE, &source);
+        command.arg("start").env(WATCHER, "1").env(wow_companion_settings::WATCH_SOURCE, &source);
         platform::hide_window(&mut command).spawn()?;
         println!("started: the companion wakes when WoW starts; its icon is in the notification area");
         return Ok(());
@@ -95,12 +81,12 @@ pub(crate) fn start() -> io::Result<()> {
 }
 
 fn source() -> PathBuf {
-    env::var_os(WATCH_SOURCE).map(PathBuf::from).or_else(|| env::current_exe().ok()).unwrap_or_default()
+    env::var_os(wow_companion_settings::WATCH_SOURCE).map(PathBuf::from).or_else(|| env::current_exe().ok()).unwrap_or_default()
 }
 
 fn setup_exe() -> Option<PathBuf> {
-    let beside = crate::home().join("wow-companion-setup.exe");
-    let checkout = crate::home().join("crates").join("setup").join("target");
+    let beside = wow_companion_settings::home().join("wow-companion-setup.exe");
+    let checkout = wow_companion_settings::home().join("crates").join("setup").join("target");
     [beside, checkout.join("release").join("wow-companion-setup.exe"), checkout.join("debug").join("wow-companion-setup.exe")]
         .into_iter()
         .find(|exe| exe.exists())
@@ -112,7 +98,7 @@ fn launch() -> io::Result<()> {
     // (a watcher restarted from inside a running companion inherits it): with it, `run`
     // takes itself for a copy, runs from the build and locks it against rebuilding
     // (2026-12-02)
-    command.arg("run").env(lifecycle::WATCHED, "1").env_remove(crate::restart::SOURCE_EXE);
+    command.arg("run").env(lifecycle::WATCHED, "1").env_remove(wow_companion_settings::SOURCE_EXE);
     platform::hide_window(&mut command).spawn().map(|_| ())
 }
 

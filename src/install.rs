@@ -8,7 +8,7 @@ use std::{fs, io, path::{Path, PathBuf}};
 use crate::{ADDON, bells, channel::{bell_name, SETS, slot_name, slot_toc, SLOT_XML, SLOTS}, context::{AGENT, LINK}, inbox, modules};
 
 pub(crate) fn install(addons: &Path) -> io::Result<()> {
-    let suite = crate::home().join("addon");
+    let suite = wow_companion_settings::home().join("addon");
     // Modules.lua is built from modules/, never edited by hand
     modules::regenerate(None)?;
     // the ledger the setup window's uninstall works from; a folder an earlier

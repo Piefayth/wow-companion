@@ -56,7 +56,7 @@ pub(crate) enum Followed {
 }
 
 fn folder(job: u64) -> io::Result<PathBuf> {
-    Ok(crate::restart::companion_dir()?.join("runs").join(job.to_string()))
+    Ok(wow_companion_settings::made_dir()?.join("runs").join(job.to_string()))
 }
 
 fn stream(job: u64, round: u32) -> io::Result<PathBuf> {
@@ -109,7 +109,7 @@ pub(crate) fn queue(job: u64, slot: &str, from: crate::agent::Sender, text: &str
 
 /// Every request a companion left waiting in a queue: job, conversation, sender, words.
 pub(crate) fn queued() -> Vec<(u64, String, crate::agent::Sender, String)> {
-    let Ok(dir) = crate::restart::companion_dir().map(|dir| dir.join("runs")) else { return Vec::new() };
+    let Ok(dir) = wow_companion_settings::made_dir().map(|dir| dir.join("runs")) else { return Vec::new() };
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let Some(job) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else { continue };
@@ -126,7 +126,7 @@ pub(crate) fn queued() -> Vec<(u64, String, crate::agent::Sender, String)> {
 /// Every run a companion left going: its newest round, whether its agent still
 /// runs or has finished.
 pub(crate) fn left() -> Vec<Run> {
-    let Ok(dir) = crate::restart::companion_dir().map(|dir| dir.join("runs")) else { return Vec::new() };
+    let Ok(dir) = wow_companion_settings::made_dir().map(|dir| dir.join("runs")) else { return Vec::new() };
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let Some(job) = entry.file_name().to_str().and_then(|name| name.parse::<u64>().ok()) else { continue };

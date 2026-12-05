@@ -29,7 +29,7 @@
 //! session has its number.
 
 use std::{fs, io, path::{Path, PathBuf}, sync::{atomic::Ordering, Mutex}, time::{SystemTime, UNIX_EPOCH}};
-use crate::{bells, channel::{self, SLOTS}, context::LINK, restart::companion_dir};
+use crate::{bells, channel::{self, SLOTS}, context::LINK};
 use wow_companion_voice as voice;
 use crate::message::Msg;
 use crate::session::Session;
@@ -132,7 +132,7 @@ impl Writes {
 }
 
 fn state() -> io::Result<PathBuf> {
-    Ok(companion_dir()?.join("inbox.json"))
+    Ok(wow_companion_settings::made_dir()?.join("inbox.json"))
 }
 
 /// The writes kept on disk, whichever session they are for.

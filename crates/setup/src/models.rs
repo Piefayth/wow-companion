@@ -117,7 +117,7 @@ pub fn folder() -> Option<PathBuf> {
     if fs::create_dir_all(&beside).is_ok() && writable(&beside) {
         return Some(beside);
     }
-    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("wow-companion").join("models");
+    let local = wow_companion_settings::dir()?.join("models");
     fs::create_dir_all(&local).ok()?;
     Some(local)
 }

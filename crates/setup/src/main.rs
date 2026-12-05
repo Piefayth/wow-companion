@@ -1620,8 +1620,8 @@ fn pad_label(vid: u16, name: &str) -> String {
 /// %LOCALAPPDATA%\wow-companion\models.
 fn find_models() -> Vec<String> {
     let mut dirs = vec![home().join("models")];
-    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push(PathBuf::from(base).join("wow-companion").join("models"));
+    if let Some(base) = wow_companion_settings::dir() {
+        dirs.push(base.join("models"));
     }
     let mut found = Vec::new();
     for dir in dirs {

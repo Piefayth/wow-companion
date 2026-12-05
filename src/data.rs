@@ -26,7 +26,7 @@ const TICK: Duration = Duration::from_secs(300);
 
 /// `player/` in the companion's folder: every file of the player's data is under it.
 pub fn dir() -> PathBuf {
-    crate::home().join("player")
+    wow_companion_settings::home().join("player")
 }
 
 /// A conversation's run ended (job `job`, its key `slot`, "" for Main): commit what it
@@ -114,7 +114,7 @@ fn git_status(dir: &Path, args: &[&str]) -> io::Result<Output> {
         .arg(dir)
         .args(["-c", "core.autocrlf=false", "-c", "user.name=WoW Companion", "-c", "user.email=wow-companion@localhost"])
         .args(args);
-    crate::watcher::background(&mut command).output().map_err(|err| match err.kind() {
+    wow_companion_settings::platform::background(&mut command).output().map_err(|err| match err.kind() {
         io::ErrorKind::NotFound => io::Error::other("git is not installed (or not on PATH)"),
         _ => err,
     })

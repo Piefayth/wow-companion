@@ -21,7 +21,64 @@ pub mod changes;
 pub mod platform;
 pub mod stream_model;
 
-use std::{fs, io, path::PathBuf};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+};
+
+/// The companion's own folder, `%LOCALAPPDATA%\wow-companion`: settings, conversations,
+/// logs, backups. None without LOCALAPPDATA; it may not exist yet (`made_dir`).
+pub fn dir() -> Option<PathBuf> {
+    Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("wow-companion"))
+}
+
+/// `dir`, made if missing.
+pub fn made_dir() -> io::Result<PathBuf> {
+    let dir = dir().ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Set on the copy `run` executes from (`%LOCALAPPDATA%\wow-companionin`), naming the
+/// exe it came from.
+pub const SOURCE_EXE: &str = "WOW_COMPANION_SOURCE_EXE";
+/// Set on the watcher process, naming the exe it came from.
+pub const WATCH_SOURCE: &str = "WOW_COMPANION_WATCH_SOURCE";
+
+/// Where the companion's own files are (addon/, agent/, integrations/, and the player's
+/// data, player/): the nearest folder holding the exe that has them, the exe's own in a
+/// release, the checkout whose target/ holds it in development (build.rs: a checkout's
+/// target/ holds only its own builds). `run` and the watcher execute from copies, which
+/// name the exe they came from (`SOURCE_EXE`, `WATCH_SOURCE`), so that one counts. Found
+/// once; never a path written in at build time (one named a deleted worktree, and every
+/// request failed, 2026-12-05). A command asks `find_home` first and ends when there is none.
+pub fn home() -> PathBuf {
+    match find_home() {
+        Ok(home) => home.clone(),
+        Err(err) => panic!("{err}"),
+    }
+}
+
+/// `home`, or why there is none.
+pub fn find_home() -> &'static Result<PathBuf, String> {
+    static HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let exe = env::var_os(SOURCE_EXE)
+            .or_else(|| env::var_os(WATCH_SOURCE))
+            .map(PathBuf::from)
+            .or_else(|| env::current_exe().ok())
+            .ok_or("the companion cannot tell where its exe is")?;
+        home_of(&exe).ok_or_else(|| format!("no folder holding {} has the companion's files (addon\\WowCompanion, agent\\rules.md)", exe.display()))
+    })
+}
+
+/// The nearest folder holding `exe` with the companion's files.
+fn home_of(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .skip(1)
+        .find(|dir| dir.join("addon").join("WowCompanion").is_dir() && dir.join("agent").join("rules.md").is_file())
+        .map(Path::to_path_buf)
+}
 
 /// `agent = "off"`: dictation only. No agent addons in the game, no agent on the
 /// PC; everything said goes to the chat box.
@@ -45,8 +102,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("LOCALAPPDATA")?;
-        Some(PathBuf::from(base).join("wow-companion").join("settings.toml"))
+        Some(dir()?.join("settings.toml"))
     }
 
     /// The saved settings, or empty ones if there are none yet.
@@ -114,7 +170,28 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::Settings;
+    use super::*;
+
+    /// The companion's files are found from where its exe sits, a release's folder or
+    /// the checkout whose target/ holds it, and nowhere else.
+    #[test]
+    fn home_is_the_nearest_folder_holding_the_exe_with_the_companions_files() {
+        let root = std::env::temp_dir().join(format!("wc-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("addon").join("WowCompanion")).unwrap();
+        fs::create_dir_all(root.join("agent")).unwrap();
+        let built = root.join("target").join("debug").join("wow-companion.exe");
+        let released = root.join("wow-companion.exe");
+        // addon/ alone is not the companion's files
+        assert_eq!(home_of(&built), None);
+        fs::write(root.join("agent").join("rules.md"), "").unwrap();
+        assert_eq!(home_of(&built), Some(root.clone()));
+        assert_eq!(home_of(&released), Some(root.clone()));
+        assert_eq!(home_of(&std::env::temp_dir().join("elsewhere").join("wow-companion.exe")), None);
+        let _ = fs::remove_dir_all(&root);
+        // and the build these tests run is in this checkout (crates/settings is two below it)
+        assert_eq!(Some(home().as_path()), Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2));
+    }
 
     #[test]
     fn round_trips_paths_and_options() {

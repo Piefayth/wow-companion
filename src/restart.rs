@@ -12,15 +12,8 @@ use std::{env, fs, io, path::{Path, PathBuf}, sync::atomic::Ordering, thread, ti
 use crate::lifecycle;
 use wow_companion_voice as voice;
 
-pub(crate) fn companion_dir() -> io::Result<PathBuf> {
-    let base = env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::other("no LOCALAPPDATA"))?;
-    let dir = PathBuf::from(base).join("wow-companion");
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
 pub(crate) fn restart_request() -> io::Result<PathBuf> {
-    Ok(companion_dir()?.join("restart.request"))
+    Ok(wow_companion_settings::made_dir()?.join("restart.request"))
 }
 
 pub(crate) fn request_restart() -> io::Result<()> {
@@ -29,15 +22,13 @@ pub(crate) fn request_restart() -> io::Result<()> {
     Ok(())
 }
 
-// set on the copy, naming the build it came from
-pub(crate) const SOURCE_EXE: &str = "WOW_COMPANION_SOURCE_EXE";
 
 /// Copy the build aside into `bin\<name>\`: the exe as `<name>.exe` and every DLL
 /// beside it (the streaming engine's sherpa-onnx and ONNX Runtime). A folder per
 /// copy, because Windows locks a loaded DLL: during a restart's overlap the old
 /// copy holds its own while the new one loads its own.
 pub(crate) fn copy_aside(source: &Path, name: &str) -> io::Result<PathBuf> {
-    let folder = companion_dir()?.join("bin").join(name);
+    let folder = wow_companion_settings::made_dir()?.join("bin").join(name);
     fs::create_dir_all(&folder)?;
     let exe = folder.join(format!("{name}.exe"));
     fs::copy(source, &exe)?;
@@ -56,7 +47,7 @@ pub(crate) fn copy_aside(source: &Path, name: &str) -> io::Result<PathBuf> {
 /// copy's folder goes only once its exe could be deleted (a running exe cannot
 /// be), so a running copy never loses a DLL it has not loaded yet.
 fn clear_bin(keep: Option<&Path>) -> io::Result<()> {
-    let Ok(entries) = fs::read_dir(companion_dir()?.join("bin")) else { return Ok(()) };
+    let Ok(entries) = fs::read_dir(wow_companion_settings::made_dir()?.join("bin")) else { return Ok(()) };
     for entry in entries.flatten() {
         let path = entry.path();
         if keep.is_some_and(|keep| keep.starts_with(&path)) {
@@ -79,7 +70,7 @@ fn clear_bin(keep: Option<&Path>) -> io::Result<()> {
 /// Started from the build itself: copy it aside, run the copy, and step away.
 /// Returns Some when this process handed over and should exit.
 pub(crate) fn run_from_copy() -> io::Result<Option<io::Result<()>>> {
-    if env::var_os(SOURCE_EXE).is_some() {
+    if env::var_os(wow_companion_settings::SOURCE_EXE).is_some() {
         // a copy: the generations before it are done (each is 180 MB in debug);
         // a predecessor still exiting is locked and goes next time
         clear_bin(env::current_exe().ok().as_deref())?;
@@ -94,14 +85,14 @@ pub(crate) fn run_from_copy() -> io::Result<Option<io::Result<()>>> {
     // output still lands where the companion was started.
     std::process::Command::new(&copy)
         .args(env::args_os().skip(1))
-        .env(SOURCE_EXE, &source)
+        .env(wow_companion_settings::SOURCE_EXE, &source)
         .spawn()?;
     println!("running as {} (the build itself stays free to rebuild)", copy.display());
     Ok(Some(Ok(())))
 }
 
 pub(crate) fn watch_for_restart(args: Vec<String>) {
-    let (Ok(request), Some(source)) = (restart_request(), env::var_os(SOURCE_EXE)) else { return };
+    let (Ok(request), Some(source)) = (restart_request(), env::var_os(wow_companion_settings::SOURCE_EXE)) else { return };
     loop {
         thread::sleep(Duration::from_secs(1));
         if !request.exists() || !lifecycle::idle() {
@@ -118,12 +109,12 @@ pub(crate) fn watch_for_restart(args: Vec<String>) {
         // starts while this one keeps working, opens its mic, loads, and raises a
         // flag; only then does this one close its mic properly (an abandoned
         // stream can wedge the link), lower the flag, and exit.
-        let Ok(dir) = companion_dir() else { continue };
+        let Ok(dir) = wow_companion_settings::made_dir() else { continue };
         let flag = dir.join(format!("ready-{}.flag", std::process::id()));
         let _ = fs::remove_file(&flag);
         if let Err(err) = std::process::Command::new(&next)
             .args(&args)
-            .env(SOURCE_EXE, &source)
+            .env(wow_companion_settings::SOURCE_EXE, &source)
             .env("WOW_COMPANION_READY_FILE", &flag)
             .spawn()
         {

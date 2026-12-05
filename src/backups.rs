@@ -23,8 +23,7 @@ const KEEP: usize = 10;
 
 /// `%LOCALAPPDATA%\wow-companion\backups\saves`
 pub(crate) fn dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("wow-companion").join("backups").join("saves")
+    wow_companion_settings::dir().unwrap_or_else(|| std::env::temp_dir().join("wow-companion")).join("backups").join("saves")
 }
 
 /// Every save file of ours under WTF\Account: per account and per character

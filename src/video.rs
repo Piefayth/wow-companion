@@ -116,7 +116,7 @@ fn agent(view: &wry::WebView) -> String {
 }
 
 fn place_file() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("wow-companion").join("video-place.txt"))
+    Some(wow_companion_settings::dir()?.join("video-place.txt"))
 }
 
 fn saved_place() -> (i32, i32, i32, i32) {

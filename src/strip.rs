@@ -139,7 +139,7 @@ fn command_nonce(payload: &[u8]) -> Option<&str> {
 /// Where the companion files each read's text as `<id>`, beside its waiter's
 /// mark `<id>.wait`.
 fn reads_dir() -> io::Result<PathBuf> {
-    let dir = crate::restart::companion_dir()?.join("strip-reads");
+    let dir = wow_companion_settings::made_dir()?.join("strip-reads");
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -311,7 +311,7 @@ const CHAT_SECONDS: f64 = 8.0;
 /// seconds to watch, then the Lua), taken as `<id>.taken`, answered as
 /// `<id>.out` (the strip's text) or `<id>.err` (why not).
 fn asks_dir() -> io::Result<PathBuf> {
-    let dir = crate::restart::companion_dir()?.join("strip-asks");
+    let dir = wow_companion_settings::made_dir()?.join("strip-asks");
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }

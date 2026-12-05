@@ -21,13 +21,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// `%LOCALAPPDATA%\wow-companion`.
-pub fn data_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("wow-companion"))
-}
-
 fn ledger() -> Option<PathBuf> {
-    Some(data_dir()?.join("changes.txt"))
+    Some(crate::dir()?.join("changes.txt"))
 }
 
 /// Add these addon folders to the ledger (ones already in it are kept once).
@@ -98,8 +93,8 @@ pub struct Changes {
 impl Changes {
     pub fn find(addons: Option<&Path>) -> Changes {
         let ledger = ledger().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
-        let agent = data_dir().and_then(|dir| fs::read_to_string(dir.join("addons.json")).ok()).unwrap_or_default();
-        let mut changes = Changes::find_in(addons, &ledger, &agent, data_dir());
+        let agent = crate::dir().and_then(|dir| fs::read_to_string(dir.join("addons.json")).ok()).unwrap_or_default();
+        let mut changes = Changes::find_in(addons, &ledger, &agent, crate::dir());
         changes.startup = crate::platform::autostart().map(|command| (command, crate::platform::autostart_place()));
         changes
     }

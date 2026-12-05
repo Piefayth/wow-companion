@@ -53,7 +53,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
     }
     // the last line of each of our logs that is not this process's output
     for (name, what) in [(crate::logfile::CRASHES, "crashes"), (crate::logfile::FAILURES, "failures")] {
-        let Some(log) = crate::restart::companion_dir().ok().map(|dir| dir.join(name)).filter(|path| path.exists()) else { continue };
+        let Some(log) = wow_companion_settings::made_dir().ok().map(|dir| dir.join(name)).filter(|path| path.exists()) else { continue };
         let last = fs::read_to_string(&log)
             .unwrap_or_default()
             .lines()
@@ -63,7 +63,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
             .unwrap_or_default();
         line(true, what, &format!("last: {last} ({})", log.display()));
     }
-    let pending = crate::restart::companion_dir().map(|dir| dir.join("restart.request").exists()).unwrap_or(false);
+    let pending = wow_companion_settings::made_dir().map(|dir| dir.join("restart.request").exists()).unwrap_or(false);
     line(!pending, "restart", if pending { "a restart is waiting for the companion to go idle" } else { "none pending" });
     // every conversation line until the game has saved it, and every request's
     // state (src/ledger.rs); dictation only has no conversation, so no ledger

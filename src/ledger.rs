@@ -18,7 +18,7 @@
 //! the tray), never retried in the dark.
 
 use std::{env, fs, io, path::{Path, PathBuf}, sync::Mutex};
-use crate::{context::{AGENT, saved_variables_text}, jobs, restart::companion_dir};
+use crate::{context::{AGENT, saved_variables_text}, jobs};
 use std::collections::BTreeMap;
 
 use crate::jobs::State;
@@ -242,7 +242,7 @@ static LEDGER: Mutex<Option<Store>> = Mutex::new(None);
 static PROBLEMS: Mutex<BTreeMap<&'static str, String>> = Mutex::new(BTreeMap::new());
 
 fn problems_path() -> Option<PathBuf> {
-    companion_dir().ok().map(|dir| dir.join("ledger-problems.txt"))
+    wow_companion_settings::made_dir().ok().map(|dir| dir.join("ledger-problems.txt"))
 }
 
 /// What is wrong with the ledger now, one line each, as `doctor` and the
@@ -347,7 +347,7 @@ pub(crate) fn open(addons: &Path, agents: bool, runs: &[u64], queued: &[u64]) ->
     if !agents {
         return Vec::new();
     }
-    let dir = companion_dir().unwrap_or_else(|_| env::temp_dir());
+    let dir = wow_companion_settings::made_dir().unwrap_or_else(|_| env::temp_dir());
     let ledger_path = dir.join("ledger.json");
     let mut news = Vec::new();
     let mut book = match fs::read(&ledger_path) {
@@ -441,7 +441,7 @@ pub(crate) fn confirm(addons: &Path) {
 /// The ledger as the running companion last wrote it, for other processes
 /// (`install`, `doctor`); empty when there is none.
 pub(crate) fn on_disk() -> io::Result<Book> {
-    match fs::read(companion_dir()?.join("ledger.json")) {
+    match fs::read(wow_companion_settings::made_dir()?.join("ledger.json")) {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
             .map_err(io::Error::other)
             .and_then(|value| Book::from_json(&value).map_err(io::Error::other)),

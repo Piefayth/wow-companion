@@ -23,7 +23,7 @@ pub fn dir() -> PathBuf {
 
 /// The generated file in the companion's folder's copy of the addon.
 fn generated_in_repo() -> PathBuf {
-    crate::home().join("addon").join(crate::context::AGENT).join("Modules.lua")
+    wow_companion_settings::home().join("addon").join(crate::context::AGENT).join("Modules.lua")
 }
 
 /// A module name the addon accepts: letters, digits and underscores.

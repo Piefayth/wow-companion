@@ -16,7 +16,7 @@
 //! - Two game clients at once (multiboxing): said once in the window.
 
 use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::AtomicBool, atomic::Ordering}, thread, time::{Duration, Instant}};
-use crate::{channel::{game_clients, modified_millis, post}, requests::IN_FLIGHT, restart::companion_dir};
+use crate::{channel::{game_clients, modified_millis, post}, requests::IN_FLIGHT};
 use wow_companion_voice as voice;
 use wow_companion_settings::platform;
 
@@ -24,7 +24,7 @@ use wow_companion_settings::platform;
 pub(crate) const WATCHED: &str = "WOW_COMPANION_WATCHED";
 
 fn file(name: &str) -> io::Result<PathBuf> {
-    Ok(companion_dir()?.join(name))
+    Ok(wow_companion_settings::made_dir()?.join(name))
 }
 
 pub(crate) fn stop_request() -> io::Result<PathBuf> {

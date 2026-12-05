@@ -206,12 +206,19 @@ def cycles(graph):
 def rust():
     """Each module's uses of another: `crate::x` in a path or a use tree (`use crate::{x::y, z}`).
     A glob of the crate root or of a module of ours (`use super::*` outside a nested module,
-    `use crate::*`, `use x::*` in main.rs) hides what is used, so it is a violation."""
+    `use crate::*`, `use x::*` in main.rs) hides what is used, so it is a violation. A module's
+    tests (`#[cfg(test)] mod`) are not the program: what they reach is no edge."""
     mods = {os.path.basename(p)[:-3]: open(p, encoding="utf-8", errors="replace").read()
             for p in glob.glob(os.path.join(ROOT, "src", "*.rs"))}
     graph, out = {}, []
     for name, text in mods.items():
         text = re.sub(r"//[^\n]*", "", text)
+        while (m := re.search(r"#\[cfg\(test\)\]\s*mod \w+ \{", text)):
+            depth, i = 1, m.end()
+            while depth:
+                depth += {"{": 1, "}": -1}.get(text[i], 0)
+                i += 1
+            text = text[:m.start()] + text[i:]
         refs = set(re.findall(rf"\bcrate::({IDENT})", text))
         for m in re.finditer(r"\bcrate::\{", text):
             # the tree's first level: what stands before each of its commas, nested braces skipped
