@@ -465,9 +465,12 @@ def inside(check):
 
 def stacked(rnd, run, check):
     """12: a stacked area of the zone (walking cells of two levels, LOW and LOW + 100 high), walked
-    on random levels, half in the journal and half live after the walking maps are read. Every
-    fifth run the walking maps give no level's height (so check 12 sees "unknown" whatever the
-    seed: drawn at random, ten runs missed it about one seed in nine)."""
+    on random levels, half in the journal and half live after the walking maps are read. Each
+    state check 12 wants is made by a run of its own, never left to the draw: every fifth run the
+    walking maps give no level's height ("unknown": drawn at random, ten runs missed it about one
+    seed in nine), the next walks every walking cell of both levels ("answered": at the measured
+    reach, 25.6 yd, a random walk of 40 points left none answered in six runs, seed 467968971),
+    the next walks nothing ("open")."""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     g = lua.globals()
     lua.execute("Harvest = {}")
@@ -496,11 +499,21 @@ def stacked(rnd, run, check):
     lua.execute("""return function(ground) Polestar_NavEngine = { Ground = function(...) return ground(...) end,
         Reach = function() return { Step = function() return true end } end } end""")(ground)
     points = []
-    for _ in range(rnd.randint(0, 40)):
-        e, so = e0 + rnd.uniform(-30, side + 30), s0 + rnd.uniform(-30, side + 30)
-        z = rnd.choice([low, low + 100, low + 50]) + rnd.uniform(-20, 20)
-        points.append({"kind": "at", "map": 7, "x": round(e / 600 * 1000), "y": round(so / 600 * 1000),
-                       "z": round(z, 1), "ze": rnd.choice([0, 0.02, 2])})
+    if heights and run % 5 == 1:
+        # every walking cell of both levels walked over: each patch is seen, the cells answered
+        steps = int(side / cs) + 2
+        for a in range(steps):
+            for b in range(steps):
+                e, so = e0 + a * cs, s0 + b * cs
+                for z in (low, low + 100):
+                    points.append({"kind": "at", "map": 7, "x": round(e / 600 * 1000), "y": round(so / 600 * 1000),
+                                   "z": round(z, 1), "ze": 0})
+    elif not (heights and run % 5 == 2):
+        for _ in range(rnd.randint(0, 40)):
+            e, so = e0 + rnd.uniform(-30, side + 30), s0 + rnd.uniform(-30, side + 30)
+            z = rnd.choice([low, low + 100, low + 50]) + rnd.uniform(-20, 20)
+            points.append({"kind": "at", "map": 7, "x": round(e / 600 * 1000), "y": round(so / 600 * 1000),
+                           "z": round(z, 1), "ze": rnd.choice([0, 0.02, 2])})
     old, live = points[:len(points) // 2], points[len(points) // 2:]
     head = {"kind": "session", "time": 100, "schema": SCHEMA, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1",
             "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1", "nameplateShowOffscreen": "1"}
@@ -556,6 +569,9 @@ def stacked(rnd, run, check):
             when = None if left else max(want)
             check(got == {"total": len(want), "left": left, **({"when": when} if when else {})},
                   "run %d: cell %d's levels %s, want %d patches, %d unseen, all by %s" % (run, cell, got, len(want), left, when))
+    made = {0: "unknown", 1: "answered", 2: "open"}.get(run % 5)
+    if made:
+        check(made in states, "run %d: made to show %s, the stacked cells drawn were %s" % (run, made, sorted(states)))
     return states
 
 
