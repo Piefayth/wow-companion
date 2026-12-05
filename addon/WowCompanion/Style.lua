@@ -629,12 +629,11 @@ end
 
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)
 -- or, inline (a page's full-width rows), the detail in a column of its own on the name's line; an icon
--- at the left, a value at the right, a chevron when it opens a place. Rows lie on the page's own stone:
--- a hairline under each; the chosen one lit as the profile asks, "the same structure, only lit": a
--- bronze wash across it, a bronze line at its top and foot, its name in gold, findable at a glance
--- (the visual critique, round 1). A dim row is quieter, never unreadable: its name in a darker
--- parchment, its icon at 70%. A run's label is no band and no stop: its words in small gold capitals
--- on a thin vine across the list, room above it, the rows under it set in.
+-- at the left, a value at the right, a chevron when it opens a place. Each row a slab of the dark
+-- stone, lit along its top and left; the chosen one lit as the profile asks, "the same structure, only
+-- lit" (Style.Lit), its name NAME_LIT. A dim row is quieter, never unreadable: its name in NAME, its
+-- icon at 70%. A run's label is no band and no stop: its words in small capitals on a thin vine across
+-- the list, room above it, the rows under it set in.
 -- WC.Style.List(content, onEnter, onPress, onMenu): list:Row(i) the i-th row, made once
 -- (row:SetLines(name, detail), row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size, tint)
 -- (tint: { r, g, b, a } the art greyed and coloured, the window's palette over a game's green),
@@ -748,12 +747,24 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row = WC.ChildFrame("Button", content, true)
 		row.face = WC.ChildFrame("Frame", row, true)
 		self.added = true
-		-- the hairline under it; lit: the wash and its two lines
-		row.rule = fill(row, "BACKGROUND", 1)
-		row.rule:SetPoint("BOTTOMLEFT")
-		row.rule:SetPoint("BOTTOMRIGHT")
-		row.rule:SetHeight(1)
-		row.rule:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], 0.16)
+		-- a slab of the dark stone (the Errands list's look, 2026-11-13, and the morning's
+		-- Style.List): a faint lit line along its top and left, a dark one at its right and foot, so
+		-- each row is stone, never a hairline on a page; lit: the selection light over it
+		row.slab = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+		Style.Stone(row.slab, "you")
+		row.slab:SetAllPoints()
+		-- { from, to, across (a line along the top or foot), lit }
+		for _, edge in ipairs({ { "TOPLEFT", "TOPRIGHT", true, true }, { "TOPLEFT", "BOTTOMLEFT", false, true },
+			{ "TOPRIGHT", "BOTTOMRIGHT", false, false }, { "BOTTOMLEFT", "BOTTOMRIGHT", true, false } }) do
+			local line = row:CreateTexture(nil, "BORDER")
+			if edge[4] then
+				line:SetColorTexture(1, 1, 1, 0.07)
+				line:SetBlendMode("ADD")
+			else line:SetColorTexture(0, 0, 0, 0.6) end
+			line:SetPoint(edge[1])
+			line:SetPoint(edge[2])
+			if edge[3] then line:SetHeight(1) else line:SetWidth(1) end
+		end
 		row.lit = Style.Lit(row)
 		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
 		row.bar = fill(row, "BACKGROUND", 3)
