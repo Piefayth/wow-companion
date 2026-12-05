@@ -226,7 +226,7 @@ WC = {
 	HoldCursor = function(f) f.held = true end,
 	AimCursor = function(_, b) SELECT(b) end, MarkIgnored = function(f) f.ignored = true end, IsFocused = function() return true end,
 	Perf = { Wrap = function(_, fn) return fn end },
-	Say = function(text) SAID[#SAID + 1] = text end, Send = function() end,
+	Say = function(text) SAID[#SAID + 1] = text end,
 	Window = { Menu = function() end },
 	Companion = { LOG_KEEP = 300, window = function() return WINDOW end,
 		AddTab = function(name, build) TABS[#TABS + 1] = { name = name, build = build } TAB = TAB or TABS[1] end },
@@ -329,7 +329,6 @@ TIP_SHAPES = ["whole", "one", "empty", "bare"]
 BUILD = r"""
 BOOKPAGE = CreateFrame("Frame")
 BOOKPAGE.shown = false
-BOOKPAGE.host = { head = CreateFrame("Frame"), left = 19 }
 SHOWN[#SHOWN + 1] = TABS[1].name
 TABS[1].build(BOOKPAGE)
 BUILT = true
@@ -464,9 +463,8 @@ local function trail(where)
 	local names = {}
 	for i = 1, nav:Depth() do names[i] = M.name(nav:Entry(i).place) end
 	if nav:Depth() == 1 then
-		-- Home's header is its name alone, no way back
-		if #got ~= 1 or got[1] ~= names[1] then problem("%s: Home's header says %q", where, table.concat(got, " > ")) end
-		if UI.back.shown then problem("%s: Home offers a way back", where) end
+		-- Home has no trail: its top line is the search
+		if UI.trail.shown then problem("%s: Home shows a trail", where) end
 	else
 		if got[1] ~= names[1] or got[#got] ~= names[#names] then
 			problem("%s: the trail says %s for %s", where, table.concat(got, " > "), table.concat(names, " > "))
@@ -584,7 +582,7 @@ local function check(where, press)
 		for i = 1, math.min(n, 40) do
 			if UI.sel ~= i then problem("%s: the cursor at %d, wanted %d", where, UI.sel, i) break end
 			local litRows = 0
-			for _, b in ipairs(shown()) do if b.lit.glow.shown then litRows = litRows + 1 end end
+			for _, b in ipairs(shown()) do if b.lit.shown then litRows = litRows + 1 end end
 			if litRows ~= 1 then problem("%s: %d rows lit", where, litRows) end
 			local w = want(under())
 			if w and lit() ~= w then problem("%s: %s chosen, %d lit pins, it stands at %d", where, under().key, lit(), w) end

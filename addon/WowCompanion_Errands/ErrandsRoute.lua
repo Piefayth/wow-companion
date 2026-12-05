@@ -83,7 +83,7 @@ local function setJoint(j, parent, x, y, s, lit)
 	j.num:ClearAllPoints()
 	j.num:SetPoint("CENTER", parent, "TOPLEFT", x, y)
 	j.num:SetText(s.done and "" or tostring(s.n))
-	local c = lit and S.NAME_LIT or S.NAME_HL
+	local c = lit and S.GOLD or S.PARCHMENT
 	j.num:SetTextColor(c[1], c[2], c[3])
 	j.num:SetShown(not s.done)
 	j.tick:ClearAllPoints()
@@ -151,7 +151,7 @@ local function drawRoute(stops, chosen, to)
 					leg:SetThickness(2)
 					route.legs[n - 1] = leg
 				end
-				leg:SetColorTexture(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], 0.85)
+				leg:SetColorTexture(S.GOLD[1], S.GOLD[2], S.GOLD[3], 0.85)
 				leg:SetStartPoint("TOPLEFT", f, prev[1], prev[2])
 				leg:SetEndPoint("TOPLEFT", f, x, y)
 				leg:Show()
@@ -182,7 +182,7 @@ end
 -- A plan --------------------------------------------------------------------------------------------
 local spine = { joints = {}, runs = {} }
 local function planPlace(plan)
-	local place = { id = "plan:" .. plan, title = plan, indent = SPINE, empty = "all done" }
+	local place = { id = "plan:" .. plan, title = plan, indent = SPINE, empty = "Every step of this plan is done." }
 	function place.head() return stopsDone(stopsOf(plan)) end
 	function place.items()
 		local stops = stopsOf(plan)
@@ -273,7 +273,7 @@ end
 
 -- The plans: rows across the page, each its stops done of all and where the next is; what the row is
 -- written under the rows ------------------------------------------------------------------------------
-local front = { id = "plans", title = "Plans", layout = "full", empty = "no plans",
+local front = { id = "plans", title = "Errands", layout = "full", empty = "No errands: ask a conversation for a plan, or add one.",
 	icon = function() return "Waypoint-MapPin-Untracked", true end }
 local function plans()
 	local order, seen = {}, {}
@@ -298,7 +298,7 @@ function front.items()
 		local to = headedTo(stops)
 		local d = to and yards(to.steps[1])
 		return { key = "plan:" .. plan, name = plan, right = stopsDone(stops), inline = true, icon = "Waypoint-MapPin-Untracked", atlas = true,
-			detail = to and ("next: %s%s"):format(to.name or "a stop", d and (", " .. d) or "") or "all done",
+			detail = to and ("next: %s%s"):format(to.name or "a stop", d and (", " .. d) or "") or "every stop done",
 			go = planPlace(plan), menu = menu(), square = plan ~= fol and { words = "Follow", fn = function()
 				for _, e in ipairs(E.Plan(plan)) do
 					if not e.doneAt and E.Where(e) then return E.Aim(e) end
@@ -339,8 +339,6 @@ function front.panel(t, item)
 	t:Lines(lines)
 end
 
--- the tab's count: the plans
-WC.Companion.TabCount("Errands", function() return #plans() end)
 WC.Companion.AddTab("Errands", function(p)
 	tool = WC.ToolPage(p, front, "Errands")
 	routeFrame()

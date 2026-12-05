@@ -439,11 +439,6 @@ local elapsed = 0
 local lastTab
 local keysUpdate
 local keysTimed = WC.Perf.Wrap("Jobs keys", function() keysUpdate() end)
--- a page whose keys changed (a row chosen) has the legend said again at the next frame
-WC.Module("JobsKeys"):On("PAGE_LEGEND", function() elapsed = 1 end)
--- the legend's one order: cross, circle, square, triangle, the sticks, the d-pad
-local ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADLSTICK = 5, PADRSTICK = 6,
-	DIRPADVERTICAL = 7, DIRPADHORIZONTAL = 8 }
 keyOwner:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
 	-- a tab change redraws at once, in step with the tab; otherwise five times
@@ -478,12 +473,13 @@ keysUpdate = function()
 	-- the legend: what square and triangle do right now, shown only while
 	-- they work
 	if window then
-		-- every tab's one legend (WC.Style.Legend) in the window's legend band, from the page's
-		-- left edge (Window.lua), in the one order; dim while the window does not have the pad
+		-- every page's legend (WC.Style.Legend) in the panel's bottom strip, at the
+		-- window's right, where Blizzard's panels keep their buttons, centred in the
+		-- strip between the wells and the rim (Window.lua), clear of the size grip
 		if not window.jobsLegend then
-			local foot = WC.ChildFrame("Frame", window.legendBand)
+			local foot = WC.ChildFrame("Frame", window)
 			foot:SetHeight(WC.Style.LEGEND.box)
-			foot:SetPoint("LEFT", window.legendBand, "LEFT", WC.Window.LEGEND_X, 0)
+			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -26, WC.Window.FOOT_MID)
 			window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 		end
 		local parts = {}
@@ -507,22 +503,19 @@ keysUpdate = function()
 			WC.Offer.Place(window, false)
 			WC.Window.Foot(window, {})
 		end
-		local shown = window:IsShown()
-		if not mouse and shown and not menuOpen and offered then parts[#parts + 1] = { "PADLSTICK", offered } end
-		if not mouse and shown and (window.currentTab or 1) == 1 and newest() then parts[#parts + 1] = { "PAD3", "Cancel newest" } end
-		if not mouse and shown and (window.currentTab or 1) == 1 and not menuOpen then parts[#parts + 1] = { "PAD4", "Menu" } end
+		if not mouse and anyTab and not menuOpen and offered then parts[#parts + 1] = { "PADLSTICK", offered } end
+		if not mouse and focused and newest() then parts[#parts + 1] = { "PAD3", "Cancel newest" } end
+		if not mouse and focused and not menuOpen then parts[#parts + 1] = { "PAD4", "Menu" } end
 		-- a settings row under the cursor, on any tab (WC.RowStop binds the keys)
 		local adjust = WC.RowPrompt(window)
 		if adjust then parts[#parts + 1] = adjust end
-		if not mouse and shown and not menuOpen then
+		if not mouse and anyTab and not menuOpen then
 			for _, prompt in ipairs(WC.Window.KeyPrompts(window)) do parts[#parts + 1] = prompt end
 		end
-		table.sort(parts, function(a, b) return (ORDER[a[1]] or 9) < (ORDER[b[1]] or 9) end)
 		WC.Window.PageButton(window)
 		local legend = window.jobsLegend
 		legend.foot:SetWidth(math.max(1, legend.legend:Set(parts)))
 		legend.foot:SetShown(#parts > 0)
-		legend.foot:SetAlpha(anyTab and 1 or 0.45)
 	end
 	-- what is bound follows what the legend shows; rebound only on a change
 	local want = not mouse and (menuOpen and "menu"

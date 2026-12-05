@@ -17,9 +17,8 @@
 --   pad.triangle()                 triangle, while the page sets it: the page's own (the
 --                                  Compendium's Map), never a drawer
 --   pad.stick()                    R3, the right stick's click (the map's zoom mode)
---   pad.prompts()                  the legend's { { key, words }, ... } for the page's own keys (the
---                                  window's one legend, on its foot, says every tab's: Jobs.lua)
---   pad.stepWords                  what the d-pad's left and right do (pad.step), in the legend
+--   pad.prompts()                  the legend's { { key, words }, ... } for the page's own keys
+--   pad.legend                     true: the page draws its own legend (a tool page's band)
 --   pad.circle                     circle, while the page sets it (a mode of the page's
 --                                  to leave); unset, circle is Blizzard's close
 --   pad.cross                      cross, while the page sets it (a page that is one stop for
@@ -56,7 +55,6 @@ end
 
 local chat = { pad = {
 	step = WC.Window.StepConversation,
-	stepWords = "Conversation",
 	scroll = function(pixels)
 		local s = window().messages.scroll
 		s:SetVerticalScroll(math.max(0, math.min(s:GetVerticalScrollRange(), s:GetVerticalScroll() + pixels)))
@@ -484,8 +482,9 @@ end)
 function WC.Window.KeyPrompts(w)
 	local out = {}
 	local pad = page(w) and page(w).pad
+	-- a page with its own legend band (WC.ToolPage) says its keys there
+	if pad and pad.legend then return out end
 	if pad and pad.scroll then out[#out + 1] = { "DIRPADVERTICAL", "Scroll" } end
-	if pad and pad.step and pad.stepWords then out[#out + 1] = { "DIRPADHORIZONTAL", pad.stepWords } end
 	-- square's own words are on the page's button (WC.Window.PageButton)
 	if not (pad and pad.spot) then
 		local label = pad and pad.squareLabel and pad.squareLabel()
@@ -493,12 +492,6 @@ function WC.Window.KeyPrompts(w)
 	end
 	local menu = pad and pad.menu and pad.menu()
 	if menu and #menu > 0 then out[#out + 1] = { "PAD4", "Menu" } end
-	local circle = false
-	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do
-		out[#out + 1] = p
-		circle = circle or p[1] == "PAD2"
-	end
-	-- circle closes the window wherever a page says nothing else of it
-	if not circle then out[#out + 1] = { "PAD2", "Close" } end
+	for _, p in ipairs(pad and pad.prompts and pad.prompts() or {}) do out[#out + 1] = p end
 	return out
 end

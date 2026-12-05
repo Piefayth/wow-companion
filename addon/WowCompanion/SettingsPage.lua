@@ -89,12 +89,19 @@ local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
 end
--- with no row under the cursor, the note is empty: how to use the page is the legend's to say
+-- with no row under the cursor, what the band is for, dimmed
 local described
 local function describe(row)
 	described = row
-	bandName:SetText(row and row.text and textOf(row.label) or "")
-	bandText:SetText(row and row.text and textOf(row.text) or "")
+	if row and row.text then
+		bandName:SetText(textOf(row.label))
+		bandText:SetText(textOf(row.text))
+		bandText:SetTextColor(1, 1, 1)
+	else
+		bandName:SetText("")
+		bandText:SetText("Move onto a setting to read what it does.")
+		bandText:SetTextColor(0.5, 0.5, 0.5)
+	end
 end
 
 -- the rows and section names above it, in a scroll frame the controller's
@@ -507,15 +514,7 @@ local function makeRows()
 	for _, e in ipairs(rows) do
 		if not e.frame then
 			local ok, made = pcall(KINDS[e.row.kind] or button, e.row)
-			if ok then
-				e.frame = made
-				-- lit under the cursor as every list's chosen row is (WC.Style.Lit), its name NAME_LIT
-				local look, own = WC.Style.Lit(made), made.OnRowLit
-				made.OnRowLit = function(on)
-					look:Set(on)
-					made.name:SetTextColor(unpack(on and WC.Style.NAME_LIT or LABEL))
-					if own then own(on) end
-				end
+			if ok then e.frame = made
 			else geterrorhandler()(("settings row %s: %s"):format(tostring(e.row.label), tostring(made))) end
 		end
 	end

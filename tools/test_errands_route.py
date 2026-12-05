@@ -7,7 +7,7 @@ holding one plan, "Town run", of six steps at five stops (two done; Trak'gen on 
 standing errand with a button of its own, and walks it with the pad:
   - the plans: the plan followed under FOLLOWING, its stops done of all at its right ("2 of 5 stops") and
     where the next is under its name; the standing errand under STANDING; labels never stops;
-  - follow a plan: cross on it goes in, the trail names it, circle names "Plans";
+  - follow a plan: cross on it goes in, the trail names it, circle names "Errands";
   - the itinerary: one row a step, set in right of the vine, a label at each stop naming it, a
     joint on the vine at each stop, numbered when not done (3, 4, 5), ticked when done, the stop
     headed to lit; a done step ticked;
@@ -153,7 +153,7 @@ def main():
         lua.execute(open(path, encoding="utf-8").read())
     # the ToolPage's tool: WC.ToolPage is wrapped to keep what it returns
     lua.execute("local make = WC.ToolPage function WC.ToolPage(...) TOOL = make(...) return TOOL end")
-    lua.execute("PAGE = CreateFrame('Frame') PAGE.host = { head = CreateFrame('Frame'), left = 19 }")
+    lua.execute("PAGE = CreateFrame('Frame')")
     lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     walk = lua.execute(WALK)
     o = walk(lua.eval("TOOL"))
@@ -172,8 +172,8 @@ def main():
     want("a plan says where the next stop is", o["plan_detail"], "next: Mailbox, 105 yd")
     want("the plan followed has no Follow", o["plan_square"], None)
     want("a standing errand's square", o["standing_square"], "Guide here")
-    want("the trail in a plan", o["trail"], "Plans  >  Town run")
-    want("circle in a plan names the plans", o["back"], "Plans")
+    want("the trail in a plan", o["trail"], "Errands  >  Town run")
+    want("circle in a plan names the plans", o["back"], "Errands")
     want("a row a step", o["steps"], "step:1,step:2,step:3,step:4,step:5,step:6")
     stops = str(o["stops"]).split("|")
     if len(stops) != 5 or not all(x.startswith("big:") for x in stops) or not stops[2].startswith("big:Mailbox"):
@@ -183,7 +183,7 @@ def main():
     want("a step's own button: cross is the secure button", o["cross_button"], "WCToolCrossErrands")
     want("the button's macro is the errand's", o["macro"], "/run WCMailCollect()")
     want("cross says the step's button", o["cross_words"], "Collect 3 sales")
-    want("the steps set in right of the vine, under their stop's label", o["indent"], "48")
+    want("the steps set in right of the vine, under their stop's label", o["indent"], "44")
     regions = list(lua.eval("REGIONS").values())
     texts = [str(r["text"]) for r in regions if r["kind"] == "FontString" and shown_up(r) and r["text"]]
     numbers = sorted(t for t in texts if t in ("1", "2", "3", "4", "5"))

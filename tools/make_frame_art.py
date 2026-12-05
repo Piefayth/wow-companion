@@ -15,11 +15,9 @@ stretched between them (each edge is the same all along its length, so it
 stretches without a seam). Every corner is the rim's own width, as the edges
 are, and every piece has the same texels a unit across the rim: a corner and
 the edge beside it share their pixel columns on screen, so the rim's lines run
-through the join without a step. The top pieces hold the page's header band
-(Window.lua's HEAD: the band, the bronze rule under it and that rule's shadow),
-the bottom pieces its legend band (FOOT_BAND, a rule over it): every tab's page
-says where it is at the top and what the pad does at the foot, on the frame's
-own bands (the unity concepts, A, 2026-12-04). Nothing is drawn outside the rim; Window.lua puts it on the frame's
+through the join without a step. The top pieces hold the title bar: the rim,
+the dark band the title sits in, the bronze rule under it and that rule's
+shadow. Nothing is drawn outside the rim; Window.lua puts it on the frame's
 bounds and decides every margin. The inset's border is painted as
 Blizzard's is (inset()).
 
@@ -34,7 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 from make_scrollbar_art import write_tga, LIGHT, HALF, FOCUS_GLOW
 
-VERSION = 24
+VERSION = 22
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 K = 32  # px a unit drawn; every piece is averaged down from this
@@ -42,15 +40,12 @@ K = 32  # px a unit drawn; every piece is averaged down from this
 # the frame, in units from the rim's outer edge
 RIM = 6.0  # the rim's width
 CHAMFER = 4.0  # its corners cut at 45 degrees
-HEAD_BAND, FOOT_BAND = 40.0, 36.0  # the header band's and the legend band's height inside the rim
-RULE = (RIM + HEAD_BAND, RIM + HEAD_BAND + 3.0)  # the rule under the header band
-TOP_H = RULE[1] + 3.0  # the top pieces' height: rim, band, rule and its shadow
-N = 120.0  # the drawn frame's side, the pieces cut from it
-FOOT_RULE = (N - RIM - FOOT_BAND - 3.0, N - RIM - FOOT_BAND)  # the rule over the legend band
-BOT_H = N - FOOT_RULE[0]  # the bottom pieces' height: the rule, the band, the rim
+RULE = (22.6, 25.6)  # the rule under the title band
+TOP_H = 28.0  # the top pieces' height: rim, band, rule and its shadow
+N = 60.0  # the drawn frame's side, the pieces cut from it
 
-# the window's one metal, washed bronze, at the morning's light (81528d8): held down, it read
-# as a grey line and the window as a web page (the player, 2026-12-04: "the vibe was immaculate")
+# the washed-out bronze of the chat's scroll bar and dividers (make_scrollbar_art.py's
+# BARK), the light a touch higher for the rim's broader bar: the window's one metal
 BRONZE = (np.array((22, 15, 9.0)), np.array((68, 48, 30.0)), np.array((150, 118, 82.0)))
 LINE = np.array((14, 9, 4.0))
 BAND = np.array((20, 21, 25.0))  # the title band: the slate in shadow, cool as the wells
@@ -189,10 +184,8 @@ def frame():
     # brushed along its length: its grain a function of the depth alone, so
     # the edges stretch and the corners turn without a seam.
     hr = rim_height(s)
-    hrule = np.zeros_like(yy)
-    for r in (RULE, FOOT_RULE):
-        rc, rh = (r[0] + r[1]) / 2, (r[1] - r[0]) / 2
-        hrule = np.where((np.abs(yy - rc) < rh) & (s > 2.5), bar(yy - r[0], r[1] - r[0]) * 0.85, hrule)
+    rc, rh = (RULE[0] + RULE[1]) / 2, (RULE[1] - RULE[0]) / 2
+    hrule = np.where((np.abs(yy - rc) < rh) & (s > 2.5), bar(yy - RULE[0], RULE[1] - RULE[0]) * 0.85, 0)
     hrule = np.where(hrule > hr, hrule, 0)  # the rim's bar runs over the rule's end
     hgt = ndimage.gaussian_filter(np.maximum(hr, hrule), K * 0.1)
     metal = (s >= 0) & (s < RIM) | (hrule > 0)
@@ -202,14 +195,13 @@ def frame():
     rule = hrule > 0
     col = np.where(rule[..., None], col * (1 + 0.07 * brushed(yy, 5))[..., None], col)
     # the dark line outside, the lip inside, and the rule's edges, deepened
-    edge_r = np.minimum.reduce([np.abs(yy - v) for v in RULE + FOOT_RULE])
+    edge_r = np.minimum(np.abs(yy - RULE[0]), np.abs(yy - RULE[1]))
     dark = np.where(rule, np.clip(1 - edge_r / 0.4, 0, 1), rim_dark(s))
     col = col + (LINE - col) * np.clip(dark, 0, 0.9)[..., None]
-    # the header and legend bands: dark slate, shadowed under the rim and against their rule
-    band = (s >= RIM) & ((yy < RULE[0]) | (yy > FOOT_RULE[1]))
+    # the title band: dark wood, shadowed under the rim and over the rule
+    band = (s >= RIM) & (yy < RULE[0])
     bcol = BAND * (1 + 0.06 * streaks(yy))[..., None]
-    occl = np.maximum(np.exp(-(s - RIM) / 0.9) * 0.75,
-                      np.exp(-np.minimum(np.abs(RULE[0] - yy), np.abs(yy - FOOT_RULE[1])) / 0.6) * 0.45)
+    occl = np.maximum(np.exp(-(s - RIM) / 0.9) * 0.75, np.exp(-(RULE[0] - yy) / 0.6) * 0.45)
     bcol = bcol * (1 - np.clip(occl, 0, 0.8))[..., None]
     lay.over(np.where(band[..., None], bcol, col), (metal | band).astype(float))
     # the panel under the rule: only the rule's shadow
@@ -227,18 +219,18 @@ def frame_pieces():
         return pre[int(round(y0 * k)):int(round(y1 * k)), int(round(x0 * k)):int(round(x1 * k))]
     c, mid = RIM, N / 2
     return {
-        "Frame-TopLeftCorner": fit(cut(0, 0, c, TOP_H), (64, 512)),
-        "Frame-TopRightCorner": fit(cut(N - c, 0, N, TOP_H), (64, 512)),
-        "Frame-BottomLeftCorner": fit(cut(0, N - BOT_H, c, N), (64, 512)),
-        "Frame-BottomRightCorner": fit(cut(N - c, N - BOT_H, N, N), (64, 512)),
-        "Frame-TopEdge": fit(cut(mid - 1, 0, mid + 1, TOP_H), (16, 512)),
-        "Frame-BottomEdge": fit(cut(mid - 1, N - BOT_H, mid + 1, N), (16, 512)),
+        "Frame-TopLeftCorner": fit(cut(0, 0, c, TOP_H), (64, 256)),
+        "Frame-TopRightCorner": fit(cut(N - c, 0, N, TOP_H), (64, 256)),
+        "Frame-BottomLeftCorner": fit(cut(0, N - c, c, N), (64, 64)),
+        "Frame-BottomRightCorner": fit(cut(N - c, N - c, N, N), (64, 64)),
+        "Frame-TopEdge": fit(cut(mid - 1, 0, mid + 1, TOP_H), (16, 256)),
+        "Frame-BottomEdge": fit(cut(mid - 1, N - c, mid + 1, N), (16, 64)),
         "Frame-LeftEdge": fit(cut(0, mid - 1, c, mid + 1), (64, 16)),
         "Frame-RightEdge": fit(cut(N - c, mid - 1, N, mid + 1), (64, 16)),
     }
 
 
-DRAWER_VERSION = 27  # ConvMenu.lua's
+DRAWER_VERSION = 25  # ConvMenu.lua's
 DW, DH = 60.0, 60.0  # the drawn drawer, from the window's outer edge
 DRULE = DH - RIM - 24.0  # the legend's rule (ConvMenu.lua's FOOT under it)
 ELBOW = 11.0  # the radius the drawer's rims bend up and down into the window's by
@@ -474,7 +466,7 @@ SIZE = (760.0, 520.0)
 SHOT = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "shots", "full4.png")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
 GLOW_ART = os.path.join(OUT, "Focus-%s-2.tga")  # make_focus_art.py's: Glow and Tab, -<style> after either
-TAB_ART = os.path.join(OUT, "Tab-%s-6.tga")  # make_tab_art.py's VERSION
+TAB_ART = os.path.join(OUT, "Tab-%s-4.tga")  # make_tab_art.py's
 
 # Window.lua's layout, in units
 RIM, GAP, FOOT, WELL = 6.0, 7.0, 20.0, 130.0
@@ -664,7 +656,7 @@ def main():
     for stem, img in art.items():
         v = DRAWER_VERSION if stem.startswith("Drawer-") else VERSION
         write_tga(os.path.join(OUT, "%s-%d.tga" % (stem, v)), img)
-    print(len(art), "textures;", sheet(art) if os.path.exists(SHOT) else "no mock (no shot)")
+    print(len(art), "textures;", sheet(art))
 
 
 if __name__ == "__main__":

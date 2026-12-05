@@ -20,12 +20,16 @@ LETTER = 7.5
 
 
 def titles(window):
-    """The window has no title bar (the header band says where each page is: the unity concepts, A,
-    2026-12-04: "Companion" on every tab, a word the player already knows); and no tab's page heads
-    itself with the tab's own name ("auction tab says auction beneath it"): its header names the place."""
+    """The window's title is set once, as it is built, never as a tab is chosen or a page draws (the
+    player saw the title bar stutter, 2026-12-04); and no tab's page heads itself with the tab's own
+    name ("auction tab says auction beneath it"): a heading or circle's word says where inside the tab."""
     out = []
-    if re.findall(r"SetTitle\(", window):
-        out.append("Window.lua sets a title: the header band says where the page is")
+    calls = re.findall(r"SetTitle\(", window)
+    if len(calls) != 1:
+        out.append("Window.lua sets the title %d times; once, as it is built" % len(calls))
+    select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
+    if select and "SetTitle" in select.group(0):
+        out.append("choosing a tab sets the title")
     addon = os.path.join(ROOT, "addon")
     for dirpath, _, files in os.walk(addon):
         for f in files:
@@ -34,7 +38,7 @@ def titles(window):
             path = os.path.join(dirpath, f)
             src = open(path, encoding="utf-8").read()
             for name in re.findall(r'WC\.Companion\.AddTab\("([^"]+)"', src):
-                for m in re.finditer(r'(?:header:SetText\(|title:SetText\(|drawRuns\(|"PAD2", |title = )\(?"%s(?:"|  )' % re.escape(name), src):
+                for m in re.finditer(r'(?:header:SetText\(|drawRuns\(|"PAD2", )\(?"%s(?:"|  )' % re.escape(name), src):
                     line = src.count("\n", 0, m.start()) + 1
                     out.append("%s:%d: the %s tab heads itself or names its way back with its own name" % (os.path.relpath(path, ROOT), line, name))
     return out
@@ -79,32 +83,6 @@ def scrolls():
     return out
 
 
-def legend_clear(src):
-    """Blizzard's persistent controller legend stands at the screen's top left, 5 down and its three
-    menu rows 106 tall (GamepadPersistentInputLegend); the window's tabs rise PLAQUE_UP over its top,
-    so its home (frame.Home: the panel manager's yoffset) is that far lower again, at every scale the
-    Window scale row offers, and set again at each scale (the player's screenshot, 2026-12-04: Next
-    Frame drawn over the L1 glyph)."""
-    out = []
-    foot = re.search(r"local LEGEND_FOOT, TOP_OFFSET = ([\d +]+), (-?\d+)", src)
-    plaque = re.search(r"local PLAQUE_W, PLAQUE_H, PLAQUE_UP = \d+, \d+, (\d+)", src)
-    home = re.search(r"(?ms)function frame\.Home\(k\)\n(.*?)\n\tend\n", src)
-    if not (foot and plaque and home):
-        return ["frame.Home, LEGEND_FOOT or PLAQUE_UP not found"]
-    if "local y = -(LEGEND_FOOT + PLAQUE_UP * k)" not in home.group(1):
-        out.append("frame.Home does not lower the window by its tabs' rise at its scale")
-    if eval(foot.group(1)) <= 5 + 106:
-        out.append("LEGEND_FOOT is not under Blizzard's legend (5 + 106)")
-    scale = re.search(r"(?ms)function frame\.SetWindowScale\(k\)\n(.*?)\n\tend\n", src)
-    if not scale or "frame.Home(k)" not in scale.group(1):
-        out.append("a new scale does not move the window's home")
-    for k in [s / 100 for s in range(80, 201, 10)]:
-        top = -(eval(foot.group(1)) + int(plaque.group(1)) * k)
-        if top + int(plaque.group(1)) * k > -(5 + 106):
-            out.append("at %d%% the tabs reach into Blizzard's legend" % (k * 100))
-    return out
-
-
 def labels(src):
     """Each tab has one label: its name's font string, moved up a level in makeTab and written only
     through relabel from names. A tab:SetText after that move makes the button a second font string
@@ -120,30 +98,11 @@ def labels(src):
     rest = src.replace(make.group(0), "")
     for m in re.finditer(r"(?m)^.*\b(tab|tabs\[[^]]*\]|Tabs\[[^]]*\]):SetText\(.*$", rest):
         out.append("a tab's label set on the button after makeTab: %s" % m.group(0).strip())
-    relabel = re.search(r"(?ms)local function relabel\(\)\n(.*?)\n\tend\n", src)
-    if not relabel or "tab.Text:SetText(text)" not in relabel.group(1) or "names[i]" not in relabel.group(1):
-        out.append("relabel, every label from names (and its count), is missing")
+    if not re.search(r"local function relabel\(\)\n\t\tfor i, tab in ipairs\(frame\.Tabs or \{\}\) do tab\.Text:SetText\(names\[i\]\) end", src):
+        out.append("relabel, every label from names, is missing")
     add = re.search(r"(?ms)addTab = function\(name, fill\)\n(.*?)\n\tend\n", src)
     if not add or "relabel()" not in add.group(1):
         out.append("addTab must write the labels again from names after moving Settings last")
-    return out
-
-
-def heads(src):
-    """One page's header in the header band at a time: each page's header frame (p.host.head) shown
-    exactly when its tab is chosen, by SelectTab, never by its page's OnShow/OnHide, which never fire
-    for a tab chosen while the window is closed (2026-12-04: Setup's "companion connected" left shown
-    under the Compendium's "8,288 known", the two drawn over each other). The band holds nothing but
-    the page headers (made by header()) and the Chat's own (a chat part, shown by SelectTab too)."""
-    out = []
-    select = re.search(r"(?ms)function frame\.SelectTab\(id\)\n(.*?)\n\tend\n", src)
-    if not select or "p.host.head:SetShown(i == id)" not in select.group(1):
-        out.append("SelectTab does not show each page's header exactly when its tab is chosen")
-    for m in re.finditer(r'(?m)^.*HookScript\("On(?:Show|Hide)", function\(\) head:(?:Show|Hide)\(\).*$', src):
-        out.append("a page's header shown by its page's visibility: %s" % m.group(0).strip())
-    for m in re.finditer(r"(?m)^.*CreateFrame\([^)]*frame\.head.*$", src):
-        if "local h = CreateFrame(\"Frame\", nil, frame.head)" not in m.group(0):
-            out.append("something besides a page's header made in the header band: %s" % m.group(0).strip())
     return out
 
 
@@ -199,8 +158,6 @@ def main():
                         problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
     problems += titles(text)
     problems += labels(text)
-    problems += legend_clear(text)
-    problems += heads(text)
     problems += scrolls()
     for p in problems:
         print("FAIL", p)

@@ -46,7 +46,7 @@ from make_scrollbar_art import U, Pen, ribbon, shadow, ucanvas, write_tga
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 SLATE = os.path.join(ROOT, "addon", "WowCompanion", "Art", "%s-6.tga")  # Style.lua's STONE
-VERSION = 6
+VERSION = 4
 PLAQUE = (80, 34)  # Window.lua's PLAQUE_W, PLAQUE_H
 PLAQUE_UP = 30  # Window.lua's: the rim's top line, from the piece's top
 HEAD = 7  # Window.lua's IDLE_HEAD

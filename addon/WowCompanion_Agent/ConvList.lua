@@ -1,20 +1,15 @@
--- The conversations: the Chat page's views row, the first band inside its well (the one page every
--- tab shares, player/research/companion-unity-concepts.md, A), drawn as the player picked them
--- (ConvLooks.lua: the tapered slate tabs, the open one forward and lit) standing on a thick-vine
--- rail across the well (Window.lua), so no tab touches the scrolling transcript. Each tab: its name,
--- after it the chord that talks to it (Main's is the talk button alone: "talk") or its state ("12s",
--- "new", the mic). Never a stop: the d-pad's left and right change the conversation
--- (WindowKeys.lua), and the legend says so; the mouse clicks a tab, and a right click opens its
--- menu. The page's header (Window.lua) names the conversation in view and its state.
+-- The conversations' tabs across the top of the Chat page (ConvLooks.lua lays
+-- them out). Each (its name, its chord in the game's own glyphs, its state) is
+-- for the mouse; the pad's d-pad left and right change conversation
+-- (WindowKeys.lua). With the keyboard and mouse the chords are not drawn, a
+-- tab under the mouse is drawn hovered, and a right click opens its menu.
 local C = WC.ConvLooks
-local S = WC.Style
-WC.Companion.VIEWS_H = C.HEIGHT
 
 -- ConvLooks.lua's pieces drawn on layer's textures (pool, reused), placed from
 -- anchor's top left
 function C.Paint(layer, anchor, pool, pieces)
 	for i, d in ipairs(pieces) do
-		local t = pool[i] or S.Unsnapped(layer:CreateTexture())
+		local t = pool[i] or WC.Style.Unsnapped(layer:CreateTexture())
 		pool[i] = t
 		t:SetTexture(d.tex, d.wrapH and "REPEAT" or "CLAMP", "CLAMP")
 		t:SetTexCoord(unpack(d.coord or { 0, 0, 0, 1, 1, 0, 1, 1 }))
@@ -37,44 +32,45 @@ function C.Paint(layer, anchor, pool, pieces)
 end
 
 -- A tab's words placed in its cell r and coloured for its state
-function C.Words(name, chord, r, open, hover)
+function C.Words(name, chord, state, r, open, hover)
 	name:ClearAllPoints()
 	name:SetPoint("LEFT", r.anchor, "TOPLEFT", r.x + r.name, -(r.h / 2 + r.dy))
-	-- a long name the player gave ends short of the chord's place
+	-- a long name the player gave ends in "..." short of the chord's place
 	name:SetWidth(math.max(1, r.chord - r.name - 16))
 	chord:ClearAllPoints()
 	chord:SetPoint("CENTER", r.anchor, "TOPLEFT", r.x + r.chord, -(r.h / 2 + r.dy))
-	name:SetTextColor(unpack(open and S.NAME_LIT or hover and S.NAME_HL or S.NAME))
-	chord:SetAlpha(open and 1 or C.IDLE_GLYPH)
+	state:ClearAllPoints()
+	state:SetPoint("CENTER", chord)
+	name:SetTextColor(unpack(open and WC.Style.NAME_LIT or hover and WC.Style.NAME_HL or WC.Style.NAME))
+	-- a look may dim a resting tab's words
+	local alpha = r.alpha or 1
+	name:SetAlpha(alpha)
+	state:SetAlpha(alpha)
+	chord:SetAlpha((open and 1 or C.IDLE_GLYPH) * alpha)
 end
 
--- the chord's glyphs, or "talk" for the talk button alone
-local function chordText(key)
+function C.ChordText(key)
 	local glyphs = {}
 	for i, name in ipairs(WC.Pad.Chord(key)) do glyphs[i] = WowCompanion_Glyph(name) end
-	return #glyphs > 0 and table.concat(glyphs, " ") or "talk"
+	return table.concat(glyphs, " ")
 end
 
--- frame: the window; well: the strip; head: the Chat page's own frame in the header band
--- ({ title, fact }: the conversation in view and what it is doing)
-function WC.Companion.ConvList(frame, well, head)
+-- frame: the window; well: the strip
+function WC.Companion.ConvList(frame, well)
 	local layer = CreateFrame("Frame", nil, well)
 	layer:SetAllPoints()
 	layer:SetFrameLevel(well:GetFrameLevel() + C.OVER)
 	local pool = {}
 	frame.convButtons = {}
 	local buttons, open, hovered, held = {}, nil, nil, false
+	local stepKeys = { WC.Window.KeyGlyph(layer, "PADDLEFT"), WC.Window.KeyGlyph(layer, "PADDRIGHT") }
 
-	local function paintHead()
-		local b = open and buttons[open]
-		if not b then return end
-		head.title:SetText(b.label or "")
-		head.fact:SetText(b.said or "")
-	end
 	local function paintRow(b)
 		local word = b.word ~= "" and b.word or nil
-		b.chord:SetText(word or (WC.Mouse() and "" or chordText(b.key)))
-		C.Words(b.name, b.chord, b.cell, b.open, WC.Mouse() and hovered == b.key)
+		b.state:SetText(word or "")
+		b.chord:SetText(C.ChordText(b.key))
+		b.chord:SetShown(not word and not WC.Mouse())
+		C.Words(b.name, b.chord, b.state, b.cell, b.open, WC.Mouse() and hovered == b.key)
 	end
 
 	local function layout()
@@ -82,6 +78,11 @@ function WC.Companion.ConvList(frame, well, head)
 		if W <= 0 or H <= 0 then return end
 		local lay = C.Lay(W, H, open or false, WC.Mouse() and hovered or nil, held)
 		C.Paint(layer, well, pool, lay.pieces)
+		for i, g in ipairs(stepKeys) do
+			local c = lay.caps[i]
+			g:ClearAllPoints()
+			g:SetPoint("CENTER", well, "TOPLEFT", c[1] + c[3] / 2, -(c[2] + c[4] / 2))
+		end
 		for key, b in pairs(buttons) do
 			local r = lay.rows[key]
 			r.anchor = well
@@ -95,13 +96,14 @@ function WC.Companion.ConvList(frame, well, head)
 
 	for _, key in ipairs(WC.Conversations.list) do
 		local b = CreateFrame("Button", nil, well)
-		b.key, b.word, b.said = key, "", ""
+		b.key, b.word = key, ""
 		b:SetFrameLevel(layer:GetFrameLevel() + 2)
 		b.name = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		b.name:SetJustifyH("LEFT")
 		b.name:SetWordWrap(false)
-		b.name:SetTextScale(WC.Companion.CHAT_TEXT)
-		b.chord = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+		b.chord = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		b.state = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		for _, fs in ipairs({ b.name, b.chord, b.state }) do fs:SetTextScale(WC.Companion.CHAT_TEXT) end
 		local function hover(on)
 			if on then hovered = key elseif hovered == key then hovered = nil end
 			layout()
@@ -111,18 +113,17 @@ function WC.Companion.ConvList(frame, well, head)
 		-- held down, it is drawn pressed until let go
 		b:SetScript("OnMouseDown", function() held = true layout() end)
 		b:SetScript("OnMouseUp", function() held = false layout() end)
-		-- Agent.lua: the name, the state in the chord's place ("12s", "new", the mic) and the state in
-		-- words for the header ("working 12s"); repainted only on a change (the board paints five times
-		-- a second)
-		function b.Paint(label, word, said)
-			word, said = word or "", said or ""
-			if b.painted and label == b.label and word == b.word and said == b.said then return end
-			b.painted, b.label, b.word, b.said = true, label, word, said
+		-- Agent.lua: the name, and the state ("12s", "new", the mic)
+		-- repainted only on a change: the board paints every tab five times a second
+		function b.Paint(label, word)
+			word = word or ""
+			if b.painted and label == b.label and word == b.word then return end
+			b.painted, b.label = true, label
 			b.name:SetText(label)
+			b.word = word
 			if b.cell then paintRow(b) end
-			if key == open then paintHead() end
 		end
-		-- the one in view is the open tab (Agent.lua shows it with SetShown)
+		-- the one in view is the open row (Agent.lua shows it with SetShown)
 		local selected = {}
 		function selected:SetShown(on)
 			on = on and true or false
@@ -130,7 +131,6 @@ function WC.Companion.ConvList(frame, well, head)
 			b.open = on
 			if on then open = key elseif open == key then open = nil end
 			layout()
-			if on then paintHead() end
 		end
 		function selected:Show() self:SetShown(true) end
 		b.selected = selected

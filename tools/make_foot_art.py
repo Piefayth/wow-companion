@@ -39,7 +39,7 @@ import make_tab_art as mt
 from make_frame_art import BAND, BRONZE, LINE, Layers, bar, brushed, fit, outward, rim_dark, rim_height, rim_metal, streaks
 from make_scrollbar_art import FOCUS_GLOW, write_tga
 
-VERSION = 3
+VERSION = 1
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Art")
 RIM = fa.RIM
@@ -219,9 +219,9 @@ def foot(art, labels, hover=None, held=None):
     sh = Shot(top)
     sh.tile("Slate", RIM, top, W - RIM, H - RIM, 0.72)
     # the chat well's foot (the ask box's, with the mouse) over the legend's strip
-    frame = {n: tga("Frame-%s-%d.tga" % (n, fa.VERSION)) for n in ("LeftEdge", "RightEdge", "BottomEdge", "BottomLeftCorner",
+    frame = {n: tga("Frame-%s-22.tga" % n) for n in ("LeftEdge", "RightEdge", "BottomEdge", "BottomLeftCorner",
                                                      "BottomRightCorner")}
-    inset = {n: tga("Inset-%s-%d.tga" % (n, fa.VERSION)) for n in ("LeftEdge", "RightEdge", "BottomEdge", "BottomLeftCorner",
+    inset = {n: tga("Inset-%s-22.tga" % n) for n in ("LeftEdge", "RightEdge", "BottomEdge", "BottomLeftCorner",
                                                      "BottomRightCorner", "TopEdge", "TopLeftCorner", "TopRightCorner")}
     x0, x1, b = RIM + fa.GAP, W - RIM - fa.GAP, H - RIM - fa.FOOT
     sh.tile("Slate", x0 + 3, b - 28 + 3, x1 - 3, b - 3)

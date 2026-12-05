@@ -169,8 +169,9 @@ local MAX = 100 -- rows a list shows: the first hundred in its order
 local function progress()
 	local n, total = X.Reading()
 	-- no bar before its first step: an empty "0 of N" read as stuck (visual critique r3)
-	if n and n > 0 then return n, total, ("%s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
+	if n and n > 0 then return n, total, ("Reading the house's scan: %s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
 end
+local function away() if not open() then return "Away from the house: read-only, every sum what it would be" end end
 -- the newest read's age, said once ("read 56 min ago"; "never read")
 local function readAge()
 	local scan = Mk().Latest(house())
@@ -186,7 +187,7 @@ local function listPlace(id, title, set)
 			out[#out + 1] = row
 		end
 		return out
-	end, empty = "no match", panel = function(tool, item)
+	end, empty = "Nothing in the house's read matches.", panel = function(tool, item)
 		X.Preview(tool, item and item.key and tonumber(item.key:match("^item:(%d+)$")))
 	end }
 end
@@ -394,7 +395,7 @@ local function against(link)
 	return out, worn
 end
 
-local MINE, BRONZE = WC.Style.NAME_LIT, WC.Style.BRONZE_LIT -- yours; a rung bought through
+local MINE, BRONZE = WC.Style.GOLD, WC.Style.BRONZE_LIT -- yours; a rung bought through
 local REFUSED_NAMES = {}
 for k, v in pairs(Enum.AuctionHouseError or {}) do REFUSED_NAMES[v] = k end
 
@@ -402,7 +403,7 @@ function X.BuyPlace(id, opts)
 	opts = opts or {}
 	local sel -- the commodity's choice { r, k }
 	local taken -- the item listing taken: { auctionID, each }
-	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, enter = function() remember(id) end, upDown = "Through",
+	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, enter = function() remember(id) end, note = away, upDown = "Through",
 		icon = function() return itemIcon(id) end }
 	local function leave()
 		local p = T().Pending()
@@ -541,7 +542,7 @@ function X.BuyPlace(id, opts)
 			if e and e.normal then lines[#lines + 1] = { text = "Usual", value = money(e.normal) } end
 			lines[#lines + 1] = { text = "You have", value = money(GetMoney()) }
 			if total > GetMoney() then lines[#lines + 1] = { text = "Short by", value = money(total - GetMoney()), kind = "bad" } end
-			if opts.limit then lines[#lines + 1] = { text = ("Plan: %d at most"):format(opts.units or 0), value = money(opts.limit) } end
+			if opts.limit then lines[#lines + 1] = { text = ("The plan: up to %d at %s or under"):format(opts.units or 0, money(opts.limit)) } end
 		end
 		local refused = T().Refusal()
 		if refused and refused.id == id and refused.at and time() - refused.at < 60 then
@@ -595,11 +596,11 @@ function X.front.items(tool)
 	end
 	if #r > 5 then out[#out + 1] = { key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
 	-- the house's doors, each with an icon so every name starts on one edge
-	out[#out + 1] = { key = "shelves", name = "Shelves", go = shelvesPlace, label = "THE HOUSE",
+	out[#out + 1] = { key = "shelves", name = "Shelves", detail = "the house's own kinds", go = shelvesPlace, label = "THE HOUSE",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]] }
-	out[#out + 1] = { key = "under", name = "Under usual", go = underPlace,
+	out[#out + 1] = { key = "under", name = "Under usual", detail = "listed under the price they usually stand at", go = underPlace,
 		icon = [[Interface\Icons\INV_Misc_Coin_02]] }
-	out[#out + 1] = { key = "sold", name = "Most sold", go = soldPlace,
+	out[#out + 1] = { key = "sold", name = "Most sold", detail = "by units leaving a day", go = soldPlace,
 		icon = [[Interface\Icons\INV_Scroll_03]] }
 	return out
 end
@@ -607,7 +608,7 @@ function X.front.panel(tool, item)
 	local lines = {}
 	local got = boughtThisVisit()
 	lines[#lines + 1] = { text = "BOUGHT THIS VISIT", kind = "head" }
-	if #got == 0 then lines[#lines + 1] = { text = "none", kind = "dim" } end
+	if #got == 0 then lines[#lines + 1] = { text = "Nothing yet", kind = "dim" } end
 	for i = 1, math.min(8, #got) do
 		local t = got[i]
 		-- a name the game has not sent yet: the icon and the count alone, the name arriving in place

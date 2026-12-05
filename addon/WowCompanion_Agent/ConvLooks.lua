@@ -1,9 +1,9 @@
--- The conversations' tabs, the Chat page's views row inside its well (the player,
--- 2026-11-23; inside the well since concept A, 2026-12-04): one tab each, a name in
--- the normal font, its chord's glyphs or its state ("12s", "new", the mic) beside it,
--- the open one standing forward; they stand behind the rail under them (Window.lua).
--- Pure: C.Lay says where every texture and tab goes in a strip W by H with one tab
--- open and one under the mouse; ConvList.lua draws it.
+-- The conversations' tabs across the top of the Chat page (the player,
+-- 2026-11-23): one tab each, a name in the normal font, its chord's glyphs or
+-- its state ("12s", "new", the mic) beside it, the open one standing forward;
+-- they stand behind the chat's border, with room outside each end for the
+-- d-pad's glyph. Pure: C.Lay says where every texture and tab goes in a strip
+-- W by H with one tab open and one under the mouse; ConvList.lua draws it.
 --
 -- The look (the player's pick of round 7's M2, 2026-12-02; docs/looks.md):
 -- tapered tabs of the window's own blue slate (tools/make_convtab_art.py),
@@ -12,8 +12,9 @@
 -- 2026-12-02: a wrap from one end to the other moved every tab), every resting
 -- tab alike (the player, 2026-12-02: tabs changing size with
 -- distance were hideous); the open one in front, tall and lit. Their
--- feet stand behind the rail, as the main tabs' stand behind the window's rim:
--- the rail passes in front, unbroken, and the slot behind it is in shadow.
+-- feet stand behind the chat well's border, as the main tabs' stand behind the
+-- window's rim: the border passes in front, its top edge unbroken, and the
+-- slot behind it is in shadow.
 local C = {}
 WC.ConvLooks = C
 
@@ -22,7 +23,7 @@ C.IDLE_GLYPH = 0.6 -- a resting tab's chord, sunk
 C.OVER = 6
 C.HEIGHT = 30 -- the strip
 
-local CAP = 6 -- the row's room at each end, inside the well's wall
+local CAP = 28 -- the d-pad glyph's room at each end
 local NAME_X, CHORD_RIGHT = 10, 24 -- a name's left, a chord's centre from the right
 local OVERLAP = 10 -- each tab over the next
 
@@ -86,7 +87,7 @@ end
 -- top) w by h, in layer/sub; add, alpha; after: it starts where the piece
 -- before it ends (ConvList.lua anchors it there). A row: a tab's words, its
 -- name and chord in its cell centred at h / 2 + dy. Returns { pieces, rows (by
--- key) }; down: the hovered tab held.
+-- key), caps (the d-pad glyphs' rects) }; down: the hovered tab held.
 function C.Lay(W, H, open, hover, down)
 	local pieces, rows = {}, {}
 	local cs = cells(W, open, hover, down)
@@ -107,5 +108,5 @@ function C.Lay(W, H, open, hover, down)
 	-- one across them all (one each drew a notch at each overlap)
 	pieces[#pieces + 1] = { tex = [[Interface\Common\ShadowOverlay-Bottom]], x = cs[1].x, y = H - 8,
 		w = cs[#cs].x + cs[#cs].w - cs[1].x, h = 8, layer = "BACKGROUND", sub = 7 }
-	return { pieces = pieces, rows = rows }
+	return { pieces = pieces, rows = rows, caps = { { 0, 0, CAP, H }, { W - CAP, 0, CAP, H } } }
 end
