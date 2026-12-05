@@ -175,35 +175,46 @@ local PLAQUE_W, PLAQUE_H, PLAQUE_UP = 80, 34, 30
 local IDLE_HEAD = 7
 local RISE, JOIN_SIDE, JOIN_INNER = 26, 8, 12.5
 local JOIN_H = RISE + 1 + RULE_FOOT
--- the chosen tab's three columns: { art, x from its plaque piece's left, width },
--- each from RISE + 1 over the window's top, JOIN_H tall
+-- the chosen tab's three columns' art (left join, the stretched run, right join), each from RISE + 1
+-- over the window's top, JOIN_H tall; placed and sized by tabLay below
 local CHOSEN = {}
-do
-	local x = 3 - JOIN_SIDE
-	for _, p in ipairs({ { "Left", JOIN_SIDE + JOIN_INNER }, { "Run", PLAQUE_W - 6 - 2 * JOIN_INNER },
-		{ "Right", JOIN_INNER + JOIN_SIDE } }) do
-		CHOSEN[#CHOSEN + 1] = { TAB_ART:format("Chosen-" .. p[1]), x, p[2] }
-		x = x + p[2]
-	end
-end
+for _, part in ipairs({ "Left", "Run", "Right" }) do CHOSEN[#CHOSEN + 1] = TAB_ART:format("Chosen-" .. part) end
 local TABS_X = 32
 -- a tab button: the plaque's idle height over the rim, centred on it. The tabs share the window's
 -- width (the player, 2026-12-04: "Compendium" did not fit a fixed tab): each TAB_GAP from the next,
--- as PanelTemplates_AnchorTabs leaves, the plaque TAB_GAP wider than its tab, none wider than
--- TAB_MAX; a name still wider than its tab less TAB_PAD each side is drawn smaller until it fits,
--- never cut off (Blizzard's tab text truncates). tabFit(windowW, textWs) -> { { w, scale } }, pure
--- (tools/test_tabs.py): each tab's width and its name's scale, the names as measured at full size.
+-- the plaque TAB_GAP wider than its tab, none wider than TAB_MAX; a name still wider than its tab
+-- less TAB_PAD each side is drawn smaller until it fits, never cut off (Blizzard's tab text
+-- truncates). Every place and width is whole physical pixels (p, one pixel in the window's units),
+-- and the chosen art's three columns meet edge to edge: JOIN_INNER's half unit and TAB_GAP's half
+-- left the Auction tab's chosen art a column apart on a half pixel, a thin bright seam (the player,
+-- 2026-12-04). tabLay(windowW, textWs, p) -> { x (the first tab's left), gap, half (the plaque's
+-- overhang each side), plaque (its width), joins = { { x, w } x3 from the plaque's left }, tabs =
+-- { { w, scale } } }, pure (tools/test_tabs.py), the names as measured at full size.
 local TAB_GAP, TAB_PAD, TAB_MAX = 3, 8, 140
 local TAB_H = PLAQUE_UP - IDLE_HEAD
-local function tabFit(windowW, textWs)
-	local n = #textWs
-	local w = math.max(1, math.min(TAB_MAX, math.floor((windowW - 2 * TABS_X - (n - 1) * TAB_GAP) / math.max(1, n))))
-	local out = {}
+local function tabLay(windowW, textWs, p)
+	p = (p and p > 0) and p or 1
+	local function snap(v) return math.floor(v / p + 0.5) * p end
+	local n = math.max(1, #textWs)
+	local gap = math.max(p, snap(TAB_GAP))
+	local half = snap(gap / 2)
+	local w = math.max(p, math.min(snap(TAB_MAX), math.floor((windowW - 2 * TABS_X - (n - 1) * gap) / n / p) * p))
+	local plaque = w + gap
+	local side, edge = snap(3 - JOIN_SIDE), snap(JOIN_SIDE + JOIN_INNER)
+	local total = snap(plaque - 6 + 2 * JOIN_SIDE)
+	local out = { x = snap(TABS_X) + half, gap = gap, half = half, plaque = plaque,
+		joins = { { side, edge }, { side + edge, total - 2 * edge }, { side + total - edge, edge } }, tabs = {} }
 	for i, tw in ipairs(textWs) do
 		local room = w - 2 * TAB_PAD
-		out[i] = { w = w, scale = (tw <= room or tw <= 0) and 1 or room / tw }
+		out.tabs[i] = { w = w, scale = (tw <= room or tw <= 0) and 1 or room / tw }
 	end
 	return out
+end
+-- one physical pixel in f's units
+local function pixel(f)
+	local scale = f and f:GetEffectiveScale()
+	local factor = PixelUtil and PixelUtil.GetPixelToUIUnitFactor and PixelUtil.GetPixelToUIUnitFactor() or 1
+	return (scale and scale > 0) and factor / scale or 1
 end
 local KEY_GAP = 3 -- L1's and R1's glyphs, outside the end tabs
 -- the names: washed bronze, brighter under the cursor, lit when chosen
@@ -515,16 +526,13 @@ local function buildTabs(frame, messages)
 		for _, t in ipairs(tab.TabTextures or {}) do t:SetTexture(nil) end
 		tab.plaque = tab:CreateTexture(nil, "BACKGROUND")
 		tab.plaque:SetTexture(TAB_ART:format("Idle"))
-		tab.plaque:SetSize(PLAQUE_W, PLAQUE_H)
-		tab.plaque:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", -TAB_GAP / 2, PLAQUE_UP)
-		-- and its chosen art, placed once and shown when chosen (no anchor
-		-- changes then: SelectTab runs as a fight begins)
+		-- placed and sized by layTabs, as is its chosen art below: shown when chosen, never
+		-- re-anchored then (SelectTab runs as a fight begins)
 		tab.joined = {}
 		for _, c in ipairs(CHOSEN) do
 			local t = (frame.NineSlice or frame):CreateTexture(nil, "OVERLAY")
-			t:SetTexture(c[1])
-			t:SetSize(c[3], JOIN_H)
-			t:SetPoint("TOPLEFT", tab.plaque, "TOPLEFT", c[2], -(PLAQUE_UP - RISE - 1))
+			t:SetTexture(c)
+			t:SetHeight(JOIN_H)
 			tab.joined[#tab.joined + 1] = t
 		end
 		-- under the mouse, the idle plaque added over itself, as Blizzard's tabs
@@ -550,8 +558,6 @@ local function buildTabs(frame, messages)
 		if i == 1 then WC.Window.KeyGlyph(tab, "PADLSHOULDER"):SetPoint("RIGHT", tab, "LEFT", -KEY_GAP, 0) end
 		tab.keyNext = WC.Window.KeyGlyph(tab, "PADRSHOULDER")
 		tab.keyNext:SetPoint("LEFT", tab, "RIGHT", KEY_GAP, 0)
-		-- the rest follow the first, put by PanelTemplates_AnchorTabs
-		if i == 1 then tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", TABS_X + TAB_GAP / 2, 0) end
 		-- in a fight the window is the Chat tab alone
 		tab:SetScript("OnClick", function(self)
 			if not InCombatLockdown() then frame.SelectTab(self:GetID()) end
@@ -572,14 +578,26 @@ local function buildTabs(frame, messages)
 			if tab.Text.SetTextScale then tab.Text:SetTextScale(1) end
 			widths[i] = tab.Text:GetStringWidth() or 0
 		end
-		for i, fit in ipairs(tabFit(frame:GetWidth(), widths)) do
-			local tab = tabs[i]
+		local lay = tabLay(frame:GetWidth(), widths, pixel(frame))
+		for i, tab in ipairs(tabs) do
+			local fit = lay.tabs[i]
 			tab:SetSize(fit.w, TAB_H)
-			tab.plaque:SetSize(fit.w + TAB_GAP, PLAQUE_H)
-			local run = fit.w + TAB_GAP - 6 - 2 * JOIN_INNER
-			tab.joined[2]:SetWidth(run)
-			tab.joined[3]:ClearAllPoints()
-			tab.joined[3]:SetPoint("TOPLEFT", tab.plaque, "TOPLEFT", CHOSEN[2][2] + run, -(PLAQUE_UP - RISE - 1))
+			-- every tab placed here, a whole gap from the last (PanelTemplates_AnchorTabs' 3 is not
+			-- whole pixels at every scale)
+			tab:ClearAllPoints()
+			if i == 1 then tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", lay.x, 0)
+			else tab:SetPoint("TOPLEFT", tabs[i - 1], "TOPRIGHT", lay.gap, 0) end
+			tab.plaque:ClearAllPoints()
+			tab.plaque:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", -lay.half, PLAQUE_UP)
+			tab.plaque:SetSize(lay.plaque, PLAQUE_H)
+			-- the chosen art's columns, each on the one before's right edge
+			for k, j in ipairs(lay.joins) do
+				local t = tab.joined[k]
+				t:ClearAllPoints()
+				t:SetWidth(j[2])
+				if k == 1 then t:SetPoint("TOPLEFT", tab.plaque, "TOPLEFT", j[1], -(PLAQUE_UP - RISE - 1))
+				else t:SetPoint("TOPLEFT", tab.joined[k - 1], "TOPRIGHT", 0, 0) end
+			end
 			if tab.Text.SetTextScale then tab.Text:SetTextScale(fit.scale) end
 		end
 	end
@@ -729,7 +747,15 @@ local function buildLog()
 		bar:EnableMouse(true)
 		bar:RegisterForDrag("LeftButton")
 		bar:SetScript("OnDragStart", function() if not InCombatLockdown() then frame:StartMoving() end end)
-		bar:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+		bar:SetScript("OnDragStop", function()
+			frame:StopMovingOrSizing()
+			-- dropped on whole pixels, as the tabs are laid (a half-pixel window seams their art)
+			local left, top, p = frame:GetLeft(), frame:GetTop(), pixel(frame)
+			if left and top and not InCombatLockdown() then
+				frame:ClearAllPoints()
+				frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(left / p + 0.5) * p, math.floor(top / p + 0.5) * p)
+			end
+		end)
 	end
 
 	local messages = newTranscript(frame)
@@ -819,8 +845,9 @@ local function buildLog()
 		local room = top or (UIParent:GetHeight() - 116)
 		frame:SetSize(pick[1], math.min(pick[2], math.max(240, room)))
 		if left and top then
+			local p = pixel(frame)
 			frame:ClearAllPoints()
-			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+			frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.floor(left / p + 0.5) * p, math.floor(top / p + 0.5) * p)
 		end
 	end
 	function frame.CycleSize()
@@ -855,7 +882,6 @@ end
 
 
 WC.Window = WC.Window or {}
-WC.Window.TabFit = tabFit
 -- A button of the foot: its words struck into the band, as the close button's
 -- cross is (no plate of its own); under the mouse the window's focus glow
 -- behind them and the words lit; held down the band under them pressed in

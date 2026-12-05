@@ -1,5 +1,8 @@
 """The Companion window's tabs, held to fit (python -I tools/test_tabs.py; needs lupa): Window.lua's
-tabFit at each window size (Window.lua's SIZES) for the tabs the window has, and for more: the tabs
+tabLay at each window size (Window.lua's SIZES) and at several pixel sizes (one physical pixel in
+UI units: 1, the player's 0.7111 scale's, and others), for the tabs the window has and for more:
+every place and width is whole pixels and the chosen art's three columns meet edge to edge (a half
+unit left the Auction tab's chosen art a thin bright seam, 2026-12-04); the tabs
 share the window's width and stay inside it, each a gap from the next; every name, at its scale,
 fits its tab with room at each side, never cut off (Blizzard's tab text truncates; the player,
 2026-12-04: "Compendium" did not fit), and the window's own tabs at no less than 0.6 of their size. A name is measured at 7.5 units a letter, wider than the
@@ -103,33 +106,56 @@ def labels(src):
     return out
 
 
+def whole(v, p):
+    return abs(v / p - round(v / p)) < 1e-6
+
+
 def main():
     text = open(SRC, encoding="utf-8").read()
-    consts = re.search(r"(?m)^local TABS_X = .*$", text).group(0)
-    tab = re.search(r"(?m)^local TAB_GAP, TAB_PAD, TAB_MAX = .*$", text).group(0)
-    fit = re.search(r"(?ms)^local function tabFit\(.*?^end$", text).group(0)
+    consts = "\n".join(re.search(r"(?m)^%s.*$" % k, text).group(0) for k in (
+        "local PLAQUE_W, PLAQUE_H, PLAQUE_UP = ", "local IDLE_HEAD = ", "local RISE, JOIN_SIDE, JOIN_INNER = ",
+        "local TABS_X = ", "local TAB_GAP, TAB_PAD, TAB_MAX = "))
+    lay = re.search(r"(?ms)^local function tabLay\(.*?^end$", text).group(0)
     sizes = [int(w) for w, _ in re.findall(r"\{ (\d+), (\d+) \}", re.search(r"local SIZES = \{(.*?)\n", text).group(1))]
     lua = lua51.LuaRuntime()
-    lua.execute(consts + "\n" + tab + "\n" + fit + "\nTABFIT = tabFit\nGAP, PAD, X = TAB_GAP, TAB_PAD, TABS_X")
-    tabfit, gap, pad, x = lua.eval("TABFIT"), lua.eval("GAP"), lua.eval("PAD"), lua.eval("X")
+    lua.execute(consts + "\n" + lay + "\nTABLAY = tabLay\nGAP, PAD, X = TAB_GAP, TAB_PAD, TABS_X")
+    tablay, pad, x = lua.eval("TABLAY"), lua.eval("PAD"), lua.eval("X")
     sets = [["Chat", "Settings", "Compendium", "Auction", "Errands"],
             ["Chat", "Settings", "Compendium", "Auction", "Errands", "Something Longer"],
             ["Chat", "Settings", "Compendium"]]
     problems = []
-    for names in sets:
-        for w in sizes:
-            widths = [len(n) * LETTER for n in names]
-            out = list(tabfit(w, lua.table_from(widths)).values())
-            total = sum(o.w for o in out) + gap * (len(out) - 1)
-            if total > w - 2 * x + 1e-9:
-                problems.append("%d wide, %d tabs: %.0f wide in all, room for %d" % (w, len(names), total, w - 2 * x))
-            for n, tw, o in zip(names, widths, out):
-                if tw * o.scale > o.w - 2 * pad + 1e-9:
-                    problems.append("%d wide: %r drawn %.0f wide in a tab of %d" % (w, n, tw * o.scale, o.w))
-                if o.scale < 1 and tw <= o.w - 2 * pad:
-                    problems.append("%d wide: %r drawn smaller though it fits" % (w, n))
-                if names is sets[0] and o.scale < 0.6:
-                    problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
+    for px in (1, 0.7111 / 0.6, 768 / 1440 / 0.64, 768 / 2160 / 0.5, 0.5):
+        for names in sets:
+            for w in sizes:
+                widths = [len(n) * LETTER for n in names]
+                lay_out = tablay(w, lua.table_from(widths), px)
+                out = list(lay_out.tabs.values())
+                gap = lay_out.gap
+                total = sum(o.w for o in out) + gap * (len(out) - 1)
+                if total > w - 2 * x + 1e-9:
+                    problems.append("%d wide, %d tabs: %.0f wide in all, room for %d" % (w, len(names), total, w - 2 * x))
+                # whole pixels: the first tab's left, the gap, each width, the plaque and its columns
+                for what, v in [("first tab's left", lay_out.x), ("gap", gap), ("plaque's overhang", lay_out.half),
+                                ("plaque", lay_out.plaque)] + [("tab width", o.w) for o in out] + \
+                        [("chosen column %d %s" % (k, part), j[i]) for k, j in enumerate(lay_out.joins.values(), 1)
+                         for i, part in ((1, "x"), (2, "width"))]:
+                    if not whole(v, px):
+                        problems.append("pixel %.4f, %d wide, %d tabs: the %s %.4f is not whole pixels" % (px, w, len(names), what, v))
+                joins = list(lay_out.joins.values())
+                for a, b in zip(joins, joins[1:]):
+                    if abs(a[1] + a[2] - b[1]) > 1e-9:
+                        problems.append("pixel %.4f, %d wide: the chosen columns do not meet (%.3f + %.3f vs %.3f)" % (px, w, a[1], a[2], b[1]))
+                if any(j[2] <= 0 for j in joins):
+                    problems.append("pixel %.4f, %d wide: a chosen column has no width" % (px, w))
+                if abs(lay_out.plaque - (out[0].w + gap)) > 1e-9:
+                    problems.append("pixel %.4f, %d wide: the plaques do not meet (plaque %.3f, tab and gap %.3f)" % (px, w, lay_out.plaque, out[0].w + gap))
+                for n, tw, o in zip(names, widths, out):
+                    if tw * o.scale > o.w - 2 * pad + 1e-9:
+                        problems.append("%d wide: %r drawn %.0f wide in a tab of %d" % (w, n, tw * o.scale, o.w))
+                    if o.scale < 1 and tw <= o.w - 2 * pad:
+                        problems.append("%d wide: %r drawn smaller though it fits" % (w, n))
+                    if px == 1 and names is sets[0] and o.scale < 0.6:
+                        problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
     problems += titles(text)
     problems += labels(text)
     problems += scrolls()
