@@ -67,7 +67,7 @@ end
 -- the game's classification numbers (creature cache) as Harvest's words (UnitClassification's)
 local CLASS = { [0] = "normal", [1] = "elite", [2] = "rareelite", [3] = "worldboss", [4] = "rare", [5] = "trivial", [6] = "minus" }
 
-local cache = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {}, dtitem = {} }
+local cache = { npc = {}, object = {}, quest = {}, vendor = {}, trainer = {}, loot = {}, item = {}, route = {}, mob = {} }
 local function cached(kind, id, parse, from, as)
 	local c = cache[as or kind][id]
 	if c ~= nil then return c or nil end
