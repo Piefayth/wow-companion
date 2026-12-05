@@ -1344,6 +1344,8 @@ local function onMap(ent, map, filter)
 	local pending = not C.Ready()
 	for _, it in ipairs(items) do pending = pending or it.pending or it.old end
 	awaiting(items)
+	-- none: said, never a blank well (Nearby in a battleground was an empty page)
+	if #items == 0 and not pending then return { { note = "None seen", key = "note" } }, false end
 	if here then
 		local o = M.order(ent, items, byDistance, function(it)
 			if it.dist == nil then return "none" end
@@ -1400,7 +1402,7 @@ local function haulRows(t, scope, hours)
 end
 local function haulList(ent)
 	local D = WC.LootData
-	if not (D and D.Haul) then return { { note = "Loot's tallies are not loaded.", key = "note" } }, false, "" end
+	if not (D and D.Haul) then return { { note = "Tallies not loaded", key = "note" } }, false, "" end
 	local scope = (ent.filter or "all") == "all" and "session" or "all"
 	local h = D.Haul(scope)
 	local hours = scope == "session" and h.at and math.max(1 / 60, (time() - h.at) / 3600) or nil
@@ -1431,7 +1433,7 @@ local function haulHere(map)
 end
 local function haulHereList(ent)
 	local head, rows = haulHere(ent.place.arg)
-	if not head then return { { note = "Nothing here any more.", key = "note" } }, false end
+	if not head then return { { note = "Gone", key = "note" } }, false end
 	local out = { head }
 	for _, r in ipairs(rows) do out[#out + 1] = r end
 	return out, false
@@ -1561,9 +1563,9 @@ function MK.yours()
 	return out
 end
 function MK.list(ent)
-	if not WC.Market then return { { note = "Market's prices are not loaded.", key = "note" } }, false end
+	if not WC.Market then return { { note = "Prices not loaded", key = "note" } }, false end
 	local latest = MK.fresh()
-	if not latest then return { { note = "No read of the house yet: a scan at the auction house starts it.", key = "note" } }, false end
+	if not latest then return { { note = "Never read", key = "note" } }, false end
 	if not MK.queue then MK.queue, MK.qi = WC.Market.Items(MK.house()), 1 end
 	local filter = ent.filter or "all"
 	local out = {}
@@ -1609,7 +1611,7 @@ function MK.list(ent)
 				out[#out + 1] = r
 			end
 		end
-		if #out == 0 then out[1] = { note = "Nothing of yours the house has read: what you carry, post or the fund holds shows here.", key = "note" } end
+		if #out == 0 then out[1] = { note = "None of yours read", key = "note" } end
 		return out, false, ("%s   %s"):format(MK.house(), MK.ago(latest.taken))
 	end
 	-- every item's facts not made yet: nothing shown but the page's one status (the market's reader)
@@ -1652,7 +1654,7 @@ function MK.list(ent)
 		out[#out + 1] = MK.row(id, S_[id])
 		byId[id] = out[#out]
 	end
-	if #out == 0 then out[1] = { note = "None at the newest read.", key = "note" } end
+	if #out == 0 then out[1] = { note = "None", key = "note" } end
 	MK.made[filter] = { rows = out, byId = byId }
 	return out, false, right
 end
@@ -2581,7 +2583,7 @@ local function thingList(ent)
 			out[#out + 1] = r
 		end
 	end
-	if #out == 0 then out[1] = { note = "Nothing more is known of it yet.", key = "note" } end
+	if #out == 0 then out[1] = { note = "Nothing more known", key = "note" } end
 	return out, false
 end
 
@@ -2595,7 +2597,7 @@ local function sectionList(ent)
 			return out, false
 		end
 	end
-	return { { note = "Nothing here any more.", key = "note" } }, false
+	return { { note = "Gone", key = "note" } }, false
 end
 
 -- Home: the search row (cross makes it a box in place, FX.type), the doors here (with their
