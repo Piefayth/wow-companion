@@ -867,6 +867,39 @@ if a and b then
 	end
 end
 if WEST and not EASED then problem("an ease: no two things of the map with spots apart to ease between") end
+-- The preview follows the player as they walk (the player, 2026-12-04: the map "moves in a
+-- stuttered way" walking with a thing chosen): at 60 frames a second, each frame the player moved
+-- the camera's target moved with them (never held for the page's half-second redraws and then
+-- jumped), and standing still the ease ends and its frame runs nothing
+if a then
+	UI.choose(a)
+	rest()
+	local s = UI.items[UI.stops[a]].placed.spots[1]
+	local mm = C.Map(MAP)
+	local was = C_Map.GetPlayerMapPosition
+	local px = s.x + 60
+	local function at() return { x = px / mm.w, y = s.y / mm.h } end
+	C_Map.GetPlayerMapPosition = function(map) if map == MAP then return at() end end
+	local function tick() page.scripts.OnUpdate(page, 1 / 60) local u = E.frame.scripts.OnUpdate if u then u(E.frame, 1 / 60) end end
+	tick()
+	local held = 0
+	for _ = 1, 30 do
+		px = px + 0.25
+		tick()
+		-- the target this frame is the one the page's own full redraw would set for where the player is now
+		local _, t1 = E.framing()
+		local c1 = t1 and { t1.cx, t1.cy, t1.px }
+		UI.drawPreview()
+		local _, t2 = E.framing()
+		if c1 and t2 and (c1[1] ~= t2.cx or c1[2] ~= t2.cy or c1[3] ~= t2.px) then held = held + 1 end
+	end
+	if held > 0 then problem("walking: the preview's target lagged the player on %d of 30 frames (it steps)", held) end
+	local n = 0
+	while E.frame.scripts.OnUpdate and n < 120 do tick() n = n + 1 end
+	if E.frame.scripts.OnUpdate then problem("walking: the ease still running %d frames after the player stopped", n) end
+	C_Map.GetPlayerMapPosition = was
+	frames(2)
+end
 -- The slide: a push comes in from the right, a pop from the left, over a few frames, ending still;
 -- a change of filter does not slide
 do

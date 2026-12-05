@@ -2875,7 +2875,7 @@ end
 
 local function noMap()
 	UI.mini:Hide()
-	UI.shownOn, E.cur, E.target, E.scale, E.easing = nil, nil, nil, nil, false
+	UI.shownOn, E.cur, E.target, E.scale, E.easing, E.sub = nil, nil, nil, nil, false, nil
 	E.frame:SetScript("OnUpdate", nil)
 	E.marks = {}
 	hideFrom(pins, 0)
@@ -3274,15 +3274,34 @@ end
 
 -- the preview's map for a subject { map, placed, e?, set = { items }, whole = bool }: the subject's
 -- place framed with the player, the set's other things as pins (full colour), the subject lit
-local function drawMap(sub)
-	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
+-- the box a subject is framed by: its place with the player, the player's own zoom and pan over it
+function E.boxFor(sub)
 	local box = not sub.whole and boxOf(sub.map, sub.placed) or nil
 	if box and (UI.mapZoom or 1) ~= 1 then
 		local cx, cy, hw, hh = (box[1] + box[3]) / 2, (box[2] + box[4]) / 2, (box[3] - box[1]) / 2 / UI.mapZoom, (box[4] - box[2]) / 2 / UI.mapZoom
 		box = { cx - hw, cy - hh, cx + hw, cy + hh }
 	end
 	if box and UI.mapPan then box = { box[1] + UI.mapPan.x, box[2] + UI.mapPan.y, box[3] + UI.mapPan.x, box[4] + UI.mapPan.y } end
+	return box
+end
+-- each frame while a framing holds the player: the camera's target follows the player's place as
+-- it changes (the page's own redraws come at most every half second, and only when words change:
+-- a target moved only then stepped, the camera's ease chasing each step, the player, 2026-12-04);
+-- nothing laid again but the framing, nothing done while the player stands still
+function E.follow()
+	local sub = E.sub
+	if not (sub and not sub.whole and UI.mini:IsShown()) then return end
+	local pmap, px, py = player()
+	if pmap ~= sub.map or not px or (px == E.atX and py == E.atY) then return end
+	E.atX, E.atY = px, py
+	frame(sub.map, E.boxFor(sub))
+end
+local function drawMap(sub)
+	if not (sub and sub.map and C.Map(sub.map)) then return noMap() end
+	local box = E.boxFor(sub)
 	if not frame(sub.map, box) then return noMap() end
+	E.sub = sub
+	E.atX, E.atY = select(2, player())
 	UI.mini:Show()
 	-- the set's pins, the chosen thing's among them (its lit ones laid over them last): the set's
 	-- part the same whichever row is chosen, so a move down the list lays only the lit pins
@@ -5482,7 +5501,7 @@ WC.Companion.AddTab("Compendium", function(p)
 	}
 	-- circle pops while there is a place under the top; at Home it is the window's own
 	local function setCircle() p.pad.circle = nav:Depth() > 1 and UI.pop or nil end
-	-- while shown: the arrow as the player moves and turns; the page again when a record of what it
+	-- while shown: the arrow and the map's framing as the player moves and turns (E.follow); the page again when a record of what it
 	-- shows came, the player's map changed, a row's distance would read differently, places it waits
 	-- on were found, or the page was sized; each frame a slice of solving
 	local since = 0
@@ -5490,6 +5509,7 @@ WC.Companion.AddTab("Compendium", function(p)
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		frameNo = frameNo + 1
 		setCircle()
+		E.follow()
 		drawArrow()
 		UI.drawLegend()
 		-- each reader's slice (L: the one owner of what is arriving); one that brought something the
