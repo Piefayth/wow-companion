@@ -225,23 +225,22 @@ end
 
 -- The Counter -------------------------------------------------------------------------------------
 local counter = { id = "counter", title = "Counter", layout = "full" }
-local function scanRow()
-	local h = house()
-	local own = Mk().Latest(h, true)
-	local wait = Mk().ScanWait()
-	local n, total = Mk().Reading()
-	local row = { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]] }
+-- the Scan door's words, and whether it presses now: the server's 15 minutes counted down to the
+-- second (WC.Market.ScanWait, Market's own record of the last scan asked, across the account)
+local function scanWords()
+	local own = Mk().Latest(house(), true)
+	local wait = math.ceil(Mk().ScanWait())
 	local mine = own and ("your scan " .. ago(own.taken)) or "you have never scanned"
-	if n then
-		row.detail = "reading the house"
-	elseif not open() then
-		row.detail = mine .. "; scan at the house"
-	elseif wait > 0 then
-		row.detail = ("%s; next scan in %d min"):format(mine, math.ceil(wait / 60))
-	else
-		row.detail = mine .. "; scan now"
-		row.press = { words = "Scan", secure = true, fn = function() WCMarketScan() end }
-	end
+	if Mk().Reading() then return "reading the house", false end
+	if wait > 0 then return ("%s; next scan in %d:%02d"):format(mine, math.floor(wait / 60), wait % 60), false end
+	if not open() then return mine .. "; ready, scan at the house", false end
+	return mine .. "; ready, scan now", true
+end
+local function scanRow()
+	local row = { key = "scan", name = "Scan", icon = [[Interface\Icons\INV_Misc_Spyglass_02]] }
+	local words, press = scanWords()
+	row.detail = words
+	if press then row.press = { words = "Scan", secure = true, fn = function() WCMarketScan() end } end
 	return row
 end
 function counter.head()
@@ -331,6 +330,27 @@ if WC.Companion and WC.Companion.AddTab then
 		end
 	end)
 end
+
+-- the countdown: once a second while the Counter shows, the Scan row's words alone; a Draw only
+-- when the door turns pressable (its press is the row's, laid by a Draw)
+local countdown, since = CreateFrame("Frame"), 0
+countdown:SetScript("OnUpdate", function(_, elapsed)
+	since = since + elapsed
+	if since < 1 then return end
+	since = 0
+	if not (tool and tool.page.scroll:IsVisible() and tool:Top() == counter) then return end
+	for i, it in ipairs(tool.items or {}) do
+		if it.key == "scan" then
+			local words, press = scanWords()
+			if press ~= (it.press ~= nil) then return tool:Later() end
+			if words ~= it.detail then
+				it.detail = words
+				tool.list:Row(i):SetLines(it.name, words)
+			end
+			return
+		end
+	end
+end)
 
 local M = WC.Module("AuctionCounter")
 for _, ev in ipairs({ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "MARKET_SCAN" }) do

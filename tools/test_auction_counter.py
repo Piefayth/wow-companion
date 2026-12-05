@@ -383,6 +383,34 @@ for _, r in ipairs(REGIONS) do
 	if r.kind == "FontString" and r.shown and r.text and r.text ~= "" then texts[#texts + 1] = r.text end
 end
 out.texts = table.concat(texts, "\n")
+-- the Scan door's countdown: its words each second, no Draw for them; ready at zero (one Draw then,
+-- for its press)
+tool:Home()
+local WAIT = 754
+WC.Market.ScanWait = function() return WAIT end
+tool:Draw()
+local function scanSays()
+	for i, it in ipairs(tool.items) do
+		if it.key == "scan" then return tool.list.rows[i].detail.text, it.press ~= nil end
+	end
+end
+local function second()
+	for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 1.0) end end
+end
+out.count_first = scanSays()
+local cdraws, cdraw = 0, tool.Draw
+tool.Draw = function(self) cdraws = cdraws + 1 return cdraw(self) end
+WAIT = 753
+second()
+out.count_next = scanSays()
+out.count_draws = cdraws
+WAIT = 0
+second()
+second()
+local words, press = scanSays()
+out.count_ready, out.count_press = words, press
+tool.Draw = cdraw
+WC.Market.ScanWait = function() return 0 end
 -- a scan being read: the house's events and the bus fire hundreds of times a frame (6 to 8 s frames,
 -- every one a whole Draw, 2026-12-04); every one of them asks for one Draw on the next frame
 tool:Home()
@@ -507,6 +535,11 @@ def main():
         problems.append("away from the house Selling still offers %r" % o["away_words"])
     if o["away_buy"] and re.match(r"(Price|Buy)", str(o["away_buy"])):
         problems.append("away from the house the Buy page still offers %r" % o["away_buy"])
+    want("the Scan door counts down", o["count_first"], "your scan 10 min ago; next scan in 12:34")
+    want("a second later, a second less", o["count_next"], "your scan 10 min ago; next scan in 12:33")
+    want("the countdown's seconds draw nothing", o["count_draws"], 0)
+    want("at zero, ready", o["count_ready"], "your scan 10 min ago; ready, scan now")
+    want("at zero the door presses", o["count_press"], True)
     want("the events and the bus draw nothing in the frame they fire", o["draws_before_frame"], 0)
     want("however many asked, one Draw on the next frame", o["draws_in_frame"], 1)
     print("Draw ms on a whole house read:", o["took"])
