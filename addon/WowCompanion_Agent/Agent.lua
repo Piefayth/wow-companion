@@ -206,7 +206,9 @@ local function paintConversations()
 	-- well's border; a Chat tab part (Window.lua)
 	if not frame.contextText then
 		frame.contextText = frame:CreateFontString(nil, "OVERLAY", WC.Style.FONT.caption)
-		frame.contextText:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Style.HEAD_PAD + 6, WC.Window.FOOT_MID)
+		-- on the legend's words' line (their baseline), in the strip's middle with them
+		frame.contextText:SetPoint("LEFT", frame, "BOTTOMLEFT", WC.Style.HEAD_PAD + 6,
+			WC.Window.FOOT_MID + WC.Style.Line(WC.Style.SIZE.row, WC.Style.SIZE.caption))
 		frame.contextText:SetShown((frame.currentTab or 1) == 1)
 		table.insert(frame.chatParts, frame.contextText)
 	end

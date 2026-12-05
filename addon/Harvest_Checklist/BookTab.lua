@@ -3958,9 +3958,9 @@ local function makeHead(i)
 	local f = WC.ChildFrame("Frame", UI.content, true)
 	f:SetHeight(HEAD_H)
 	f.text = f:CreateFontString(nil, "OVERLAY", S.FONT.caps)
-	f.text:SetPoint("BOTTOMLEFT", 8, 8)
+	f.text:SetPoint("BOTTOMLEFT", 8, 4) -- a heading belongs to the run under it: 19 over, 4 under
 	f.right = f:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-	f.right:SetPoint("BOTTOMRIGHT", -28, 8) -- on the rows' values' edge
+	f.right:SetPoint("BOTTOMRIGHT", -28, 4) -- on the rows' values' edge
 	f.line = WC.ChildFrame("Frame", f, true)
 	f.line:SetHeight(16)
 	f.line:SetPoint("LEFT", f.text, "RIGHT", 8, 0)

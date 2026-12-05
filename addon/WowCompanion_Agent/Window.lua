@@ -338,9 +338,12 @@ local function buildTabs(frame, messages)
 	local pages = {}
 	-- the header band: the slate band inside the rim's top, from the rim to the close button
 	local band = CreateFrame("Frame", nil, frame)
-	band:SetPoint("TOPLEFT", RIM, -RIM)
-	band:SetPoint("TOPRIGHT", -(RIM + 2 * CLOSE_PAD + CLOSE), -RIM)
-	band:SetHeight(WC.Style.HEAD_H)
+	-- (its box as the eye reads it: the rim's inner bevel is dark and reads as band, so the band's
+	-- middle stands a unit over the middle between the rim and the rule: measured on the window,
+	-- words centred between those stood 1 px low)
+	band:SetPoint("TOPLEFT", RIM, -(RIM - 2))
+	band:SetPoint("TOPRIGHT", -(RIM + 2 * CLOSE_PAD + CLOSE), -(RIM - 2))
+	band:SetHeight(WC.Style.HEAD_H + 2)
 	-- the band's art is the border's (the NineSlice, a level over the window): the header's words
 	-- stand a level over that, or the slate covers them
 	local over = (frame.NineSlice or frame):GetFrameLevel() + 1

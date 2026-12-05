@@ -765,7 +765,7 @@ end
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 local ICON = 24 -- a row's icon
 local CHEVRON = 16
-local LABEL_ROOM, LABEL_X = 16, 8 -- a label's room above its words; its words from the rows' left edge (the icons' line)
+local LABEL_ROOM, LABEL_X = 20, 8 -- a label's room above its words (it belongs to the run under it: 20 over, 4 under); its words from the rows' left edge (the icons' line)
 local EDGE = 12 -- a row's value from its right edge; a label's own right-hand words too
 local LIT = { wash = 0.24, line = 0.85 }
 Style.LIT = LIT -- the one selection's strengths, for a page that draws its own rows (the Compendium)
@@ -780,7 +780,7 @@ local function makeLabel(content)
 	l.text = l:CreateFontString(nil, "OVERLAY", Style.FONT.caps)
 	l.text:SetPoint("LEFT", 0, 0)
 	l.text:SetJustifyH("LEFT")
-	l.right = l:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+	l.right = l:CreateFontString(nil, "OVERLAY", Style.FONT.caption) -- right-hand words are Small everywhere (money excepted)
 	l.right:SetPoint("RIGHT", 0, 0)
 	l.right:SetJustifyH("RIGHT")
 	l.vine = CreateFrame("Frame", nil, l)
@@ -1045,11 +1045,10 @@ function Style.List(content, onEnter, onPress, onMenu)
 					if i <= 2 then t:SetHeight(1) else t:SetWidth(1) end
 					art.sides[i] = t
 				end
-				art.next = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
+				art.next = self.face:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
 				art.next:SetJustifyH("RIGHT")
 				art.next:SetWordWrap(false)
 				art.next:SetPoint("BOTTOMRIGHT", -SLAB_X, 12)
-				art.next:SetTextColor(Style.PARCHMENT[1], Style.PARCHMENT[2], Style.PARCHMENT[3])
 				self.slabArt = art
 			end
 			self.slab = slab
@@ -1060,6 +1059,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 			art.next:SetText(slab and slab.next or "")
 			for _, t in ipairs(art.sides) do t:SetShown(slab ~= nil) end
 			self.text:SetFontObject(slab and Style.FONT.title or Style.FONT.row)
+			self.right:SetFontObject(slab and Style.FONT.caption or Style.FONT.row)
 			self.rule:SetShown(slab == nil)
 			if not slab then
 				for _, j in ipairs(art.joints) do j:Hide() end
@@ -1198,8 +1198,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 					-- its own right-hand words on the rows' values' edge
 					l:SetPoint("RIGHT", content, "RIGHT", -(chevrons and (8 + CHEVRON + 4) or EDGE), 0)
 					l:Show()
-					-- a small label stands 8 clear of its first row (lit, the row's line touched it)
-					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 26 or 24) }
+					-- a small label stands 4 clear of its first row (lit, the row's line touched it)
+					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 26 or 20) }
 					y = y - self.labelTops[i].h
 				end
 				local x = indent
@@ -1214,7 +1214,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 					row.text:SetPoint("TOPLEFT", SLAB_X, -12)
 					row.text:SetMaxLines(1)
 					row.right:ClearAllPoints()
-					row.right:SetPoint("TOPRIGHT", -SLAB_X, -15) -- on the name's baseline
+					row.right:SetPoint("TOPRIGHT", -SLAB_X, -17) -- Small, on the name's baseline
 					local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
 					row.text:SetWidth(math.max(1, w - 2 * SLAB_X - rw))
 					row.detail:ClearAllPoints()
