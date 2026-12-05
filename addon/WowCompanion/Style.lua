@@ -524,29 +524,65 @@ local function nine(frame, piece, l, t, r, b)
 end
 -- the bark rim round the box l, t, r, b in from frame's sides
 function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
--- A progress bar: a bronze fill in the bark rim over a dark ground, its words centred over it (the
+-- Every bar of ours (tools/make_bar_art.py, round 2's pick, Silk in Cut): Style.Bar(parent,
+-- height, spark) -> bar, a frame `height` tall placed by its maker; bar.fill the StatusBar (tint it,
+-- through bar:Value) on the frame's fill rectangle, the Bed under it, the Cut frame over it, its caps
+-- height/2 wide; with spark, the additive glow on the fill's leading edge, lit while it is part way.
+local BAR_ART = ART .. "Bar-"
+local BAR_VERSION = 2
+function Style.Bar(parent, height, spark)
+	local bar = CreateFrame("Frame", nil, parent)
+	bar:SetHeight(height)
+	local inset, ends, cap = height * 5 / 32, height * 8 / 32, height / 2
+	local fill = CreateFrame("StatusBar", nil, bar)
+	fill:SetPoint("TOPLEFT", ends, -inset)
+	fill:SetPoint("BOTTOMRIGHT", -ends, inset)
+	fill:SetStatusBarTexture(BAR_ART .. "Fill-Silk-" .. BAR_VERSION)
+	local bed = fill:CreateTexture(nil, "BACKGROUND")
+	bed:SetAllPoints()
+	bed:SetTexture(BAR_ART .. "Bed-" .. BAR_VERSION)
+	local over = CreateFrame("Frame", nil, bar)
+	over:SetAllPoints()
+	over:SetFrameLevel(fill:GetFrameLevel() + 2)
+	local left = over:CreateTexture(nil, "ARTWORK")
+	left:SetTexture(BAR_ART .. "Frame-Cut-Left-" .. BAR_VERSION)
+	left:SetPoint("TOPLEFT") left:SetPoint("BOTTOMLEFT") left:SetWidth(cap)
+	local right = over:CreateTexture(nil, "ARTWORK")
+	right:SetTexture(BAR_ART .. "Frame-Cut-Right-" .. BAR_VERSION)
+	right:SetPoint("TOPRIGHT") right:SetPoint("BOTTOMRIGHT") right:SetWidth(cap)
+	local mid = over:CreateTexture(nil, "ARTWORK")
+	mid:SetTexture(BAR_ART .. "Frame-Cut-Mid-" .. BAR_VERSION)
+	mid:SetPoint("TOPLEFT", left, "TOPRIGHT") mid:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT")
+	bar.fill, bar.over = fill, over
+	local glow
+	if spark then
+		glow = fill:CreateTexture(nil, "OVERLAY")
+		glow:SetTexture(BAR_ART .. "Spark-" .. BAR_VERSION)
+		glow:SetBlendMode("ADD")
+		local tall = height - 2 * inset
+		glow:SetSize(tall, tall)
+		glow:SetPoint("CENTER", fill:GetStatusBarTexture(), "RIGHT")
+		glow:Hide()
+	end
+	-- bar:Value(v, most): the fill at v of most, the spark lit while it is part way
+	function bar:Value(v, most)
+		fill:SetMinMaxValues(0, most)
+		fill:SetValue(v)
+		if glow then glow:SetShown(v > 0 and v < most) end
+	end
+	return bar
+end
+-- A progress bar: a bronze-tinted Style.Bar with its spark, its words centred over it (the
 -- Compendium's wait for the journal, a tool page's scan). Style.Progress(parent)
 -- -> bar (a frame 20 high, placed by its maker); bar:Set(done, total, words).
 function Style.Progress(parent)
-	local bar = CreateFrame("Frame", nil, parent)
-	bar:SetHeight(20)
-	local fill = CreateFrame("StatusBar", nil, bar)
-	fill:SetAllPoints()
-	fill:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
-	fill:SetStatusBarColor(unpack(Style.BRONZE))
-	local back = fill:CreateTexture(nil, "BACKGROUND")
-	back:SetAllPoints()
-	back:SetColorTexture(0, 0, 0, 0.45)
-	local rim = CreateFrame("Frame", nil, bar)
-	rim:SetAllPoints()
-	rim:SetFrameLevel(fill:GetFrameLevel() + 2)
-	Style.BarkRim(rim, -1, -1, -1, -1)
-	local text = Style.Font(rim, Style.FONT.caption)
+	local bar = Style.Bar(parent, 20, true)
+	bar.fill:SetStatusBarColor(unpack(Style.BRONZE))
+	local text = Style.Font(bar.over, Style.FONT.caption)
 	text:SetPoint("CENTER")
 	text:SetJustifyH("CENTER")
 	function bar:Set(done, total, words)
-		fill:SetMinMaxValues(0, math.max(1, total))
-		fill:SetValue(math.min(done, total))
+		self:Value(math.min(done, total), math.max(1, total))
 		text:SetText(words or "")
 	end
 	return bar

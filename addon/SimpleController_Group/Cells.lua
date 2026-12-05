@@ -9,7 +9,9 @@ G.cells, G.byUnit = {}, {}
 local BACKDROP = { bgFile = 'Interface/Tooltips/UI-Tooltip-Background',
 	edgeFile = 'Interface/Tooltips/UI-Tooltip-Border', edgeSize = 12,
 	insets = { left = 3, right = 3, top = 3, bottom = 3 } }
-local BAR = 'Interface/RaidFrame/Raid-Bar-Hp-Fill'
+-- the suite's bar fill (tools/make_bar_art.py's Silk, its own copy in the core's Art): the fill
+-- alone, a cell's border being its frame
+local BAR = 'Interface/AddOns/SimpleController/Art/Bar-Fill-Silk-2'
 local POWER_H = 4
 
 local function bar(parent, tex, r, g, b, a)

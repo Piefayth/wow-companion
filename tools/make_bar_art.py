@@ -1,33 +1,23 @@
-"""Bar art: the fills a StatusBar draws and the frames it sits in, in the window's
-language (dark stone, washed bronze, gold), a stockpile to pick from (the player,
-2026-12-04: "we are using that one loading texture everywhere, even for hp bars ...
-we should stockpile our-UI compatible ones; maybe some flair for the bar it sits in";
-of round 1: weak, "these deserve a dedicated design agent with inspiration").
+"""Bar art: the fill a StatusBar draws and the frame it sits in, in the window's language
+(dark stone, washed bronze, gold), for every bar of ours (the player, 2026-12-04: "we are
+using that one loading texture everywhere, even for hp bars ... we should stockpile our-UI
+compatible ones"; round 2's pick: "start with Silk/Cut"; the looks not picked are at 664dcb5).
 
-    python tools/make_bar_art.py    writes addon/WowCompanion/Art/Bar-*-<v>.tga
+    python tools/make_bar_art.py       writes addon/WowCompanion/Art/Bar-*-<v>.tga, and the
+                                       fill into addon/SimpleController/Art/ (the suite needs
+                                       nothing of ours, so its bars carry their own copy)
 
-What the bars players pick for their unit frames have in common, and these keep: the
-fill stays BRIGHT (0.7 to 1 of the tint over nearly all its height, so a class colour
-stays that colour), its form is two or three bands a bar 8 px tall still shows (a lit
-top, the body, a darker foot), and any pattern is a few percent of contrast.
+The fill stays BRIGHT (0.85 to 1 of the tint over its height, so a class colour stays that
+colour), two bands a bar 8 px tall still shows: a lit top, a calm fall to the foot.
 
-Fills, 256 x 32, near-white, tinted with SetStatusBarColor, a plain rectangle (a
-StatusBar shows the part of its texture the value reaches; the patterns tile along x):
-Silk (a calm fall of light), Dome (a soft cylinder), Gloss (a glass highlight over the
-top half), Ingot (flat, a lit top edge and a dark foot), Brushed (metal, fine streaks),
-Hammered (beaten metal's facets), Vine (a vine scroll in low relief), Notched (a tick
-every eighth: experience, progress), Liquid (a meniscus line, slow depths).
-
-The bar is three layers on one geometry. For a fill F px tall: Bed and fill share one
-rectangle; the frame is drawn OVER them, 32/22 x F tall, its caps 16/22 x F wide, the
-fill's rectangle starting INSET (5/22 x F) under its top and END (8/22 x F) in from
-each end. A frame is opaque wherever the fill's square corners reach and casts its
-shadow on the fill, so every fill meets every frame's ends.
+Silk, 256 x 32, near-white, tinted with SetStatusBarColor, a plain rectangle.
+The bar is three layers on one geometry (Style.Bar). For a bar B px tall: the frame is B
+tall, its caps B/2 wide; the fill's rectangle starts INSET (5/32 x B) under its top and
+bottom and END (8/32 x B) in from each end; Bed and fill share that rectangle, the frame
+is drawn OVER them, opaque wherever the fill's square corners reach, its shadow on the fill.
 Bed, 16 x 32: the dark channel under the fill, stretched.
-Frames, each Left and Right caps 16 x 32 and a Mid 16 x 32 the game stretches: Cut (the
-window's cut-corner bronze line, as its buttons), Slot (no metal: a slot sunk in the
-stone, its lower lip catching the light), Ferrule (thin bronze rails between two banded
-end caps).
+Cut, Left and Right caps 16 x 32 and a Mid 16 x 32 the game stretches: the window's
+cut-corner bronze line, as its buttons.
 Spark, 32 x 32, blend ADD, as tall as the fill and centred on its leading edge.
 
 The game keeps a texture for the session under its path, so a change bumps VERSION.
@@ -42,6 +32,7 @@ import artout
 VERSION = 2
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 OUT = os.path.join(ROOT, "addon", "WowCompanion", "Art")
+SUITE = os.path.join(ROOT, "addon", "SimpleController", "Art")
 SS = 4  # drawn at 4x and averaged down
 H = 32
 FILL = 22  # the fill's height where the frame is 32
@@ -85,20 +76,6 @@ def bump(x, at, width):
     return np.exp(-((x - at) / width) ** 2)
 
 
-def tiling_noise(w, h, seed, cells_x, cells_y):
-    """Value noise that wraps along x (so the fill tiles), smooth, in [0, 1]."""
-    rng = np.random.default_rng(seed)
-    g = rng.random((cells_y + 1, cells_x))
-    x, y = grid(w, h)
-    fx, fy = x / w * cells_x, y / h * cells_y
-    ix, iy = np.floor(fx).astype(int), np.floor(fy).astype(int)
-    tx, ty = smooth(0, 1, fx - ix), smooth(0, 1, fy - iy)
-    iy1 = np.minimum(iy + 1, cells_y)
-    a, b = g[iy, ix % cells_x], g[iy, (ix + 1) % cells_x]
-    c, d = g[iy1, ix % cells_x], g[iy1, (ix + 1) % cells_x]
-    return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty
-
-
 # ---- fills: each a brightness over the bar, v 0 at its top to 1 at its foot ----
 
 W = 256
@@ -108,95 +85,7 @@ def silk(x, y, v):
     return 0.99 - 0.15 * v ** 1.4 + 0.01 * smooth(0.06, 0.0, v)
 
 
-def dome(x, y, v):
-    return 0.79 + 0.21 * bump(v, 0.30, 0.30) - 0.13 * smooth(0.55, 1.0, v)
-
-
-def gloss(x, y, v):
-    lit = 1.0 - 0.07 * v / 0.45
-    body = 0.77 + 0.11 * smooth(0.45, 1.0, v)
-    edge = smooth(0.43, 0.47, v)
-    return lit * (1 - edge) + body * edge - 0.14 * smooth(0.93, 0.97, v)
-
-
-def ingot(x, y, v):
-    return 0.89 - 0.03 * v + 0.11 * smooth(0.085, 0.055, v) - 0.24 * smooth(0.89, 0.92, v)
-
-
-def brushed(x, y, v):
-    streak = 0.6 * tiling_noise(W, H, 21, 5, 40) + 0.4 * tiling_noise(W, H, 22, 11, 64) - 0.5
-    return dome(x, y, v) * (1 + 0.10 * streak) + 0.02
-
-
-def hammered(x, y, v):
-    """Beaten metal: shallow dimples (a Voronoi of hammer marks, wrapping in x), each
-    shadowed under its upper rim and lit on its lower slope, the ridges between catching light."""
-    rng = np.random.default_rng(31)
-    nx, ny = 20, 3
-    px = (np.arange(nx)[None, :] + 0.15 + 0.7 * rng.random((ny, nx))) * (W / nx)
-    py = (np.arange(ny)[:, None] + 0.15 + 0.7 * rng.random((ny, nx))) * (H / ny)
-    f1 = np.full(x.shape, 1e9)
-    f2 = np.full(x.shape, 1e9)
-    dy1 = np.zeros(x.shape)
-    for cx, cy in zip(px.ravel(), py.ravel()):
-        dx = (x - cx + W / 2) % W - W / 2
-        d = np.hypot(dx, (y - cy) * 1.15)
-        nearer = d < f1
-        f2 = np.where(nearer, f1, np.minimum(f2, d))
-        dy1 = np.where(nearer, y - cy, dy1)
-        f1 = np.where(nearer, d, f1)
-    inside = smooth(0.0, 3.0, f2 - f1)
-    slope = np.clip(dy1 / 6.0, -1, 1)
-    return silk(x, y, v) * 0.965 + 0.045 * slope * inside + 0.04 * (1 - inside)
-
-
-def vine_height(x, y):
-    """The vine's relief, 0 to 1: a waving stem, a leaf at each crest and trough, a curled tendril between."""
-    period = 64.0
-    stem_y = H / 2 + 4.6 * np.sin(2 * np.pi * x / period)
-    h = smooth(1.25, 0.55, np.abs(y - stem_y))
-    for i in range(int(W / period) * 2):
-        cx = period / 4 + i * period / 2  # a crest (i even: low on the bar) or a trough
-        up = -1 if i % 2 else 1
-        cy = H / 2 + 4.6 * up
-        dx = (x - cx + W / 2) % W - W / 2
-        # the leaf: a pointed lens leaning forward, springing from the stem toward the middle
-        ang = -up * 0.62
-        lx, ly = dx - 4.6, y - (cy - up * 4.4)
-        a1 = lx * np.cos(ang) + ly * np.sin(ang)
-        a2 = -lx * np.sin(ang) + ly * np.cos(ang)
-        half = 2.0 * (1 - (a1 / 5.2) ** 2)
-        leaf = smooth(0.0, 0.7, half - np.abs(a2)) * (np.abs(a1) < 5.2)
-        vein = smooth(0.45, 0.1, np.abs(a2)) * (np.abs(a1) < 4.2)
-        h = np.maximum(h, leaf * (1 - 0.45 * vein))
-        # the tendril: three quarters of a ring curling back toward the stem
-        tx, ty = dx + 9.0, y - (cy - up * 5.6)
-        ring = smooth(0.95, 0.4, np.abs(np.hypot(tx, ty) - 2.6))
-        sweep = np.arctan2(up * ty, tx)
-        h = np.maximum(h, ring * (1 - smooth(1.0, 1.9, sweep) * smooth(3.0, 2.2, sweep)))
-    return h
-
-
-def vine(x, y, v):
-    h = vine_height(x, y)
-    lit = np.roll(h, -SS, axis=0) - np.roll(h, SS, axis=0)  # the relief's upper edges face the light
-    return silk(x, y, v) * 0.93 + 0.085 * lit + 0.03 * h
-
-
-def notched(x, y, v):
-    k = (x + 16) % 32 - 16  # a tick at every 32 px: a dark cut, its far wall lit
-    cut = -0.20 * smooth(0.9, 0.35, np.abs(k + 0.5)) + 0.07 * smooth(0.9, 0.35, np.abs(k - 0.8))
-    return ingot(x, y, v) + cut * smooth(0.02, 0.10, v) * smooth(0.98, 0.90, v)
-
-
-def liquid(x, y, v):
-    depth = tiling_noise(W, H, 41, 6, 3) * 0.6 + tiling_noise(W, H, 42, 12, 5) * 0.4 - 0.5
-    body = 0.79 + 0.13 * smooth(0.45, 0.95, v) + 0.16 * depth * smooth(0.2, 0.5, v)
-    return body + 0.21 * bump(v, 0.13, 0.05) + 0.06 * bump(v, 0.30, 0.12) - 0.12 * smooth(0.94, 1.0, v)
-
-
-FILLS = {"Silk": silk, "Dome": dome, "Gloss": gloss, "Ingot": ingot, "Brushed": brushed,
-         "Hammered": hammered, "Vine": vine, "Notched": notched, "Liquid": liquid}
+FILLS = {"Silk": silk}
 
 
 def fill(shape):
@@ -290,46 +179,7 @@ def frame_cut():
     return L.pieces()
 
 
-def frame_slot():
-    """A slot sunk in the stone: its cut edge dark, the stone's lower lip catching the light."""
-    x, y = grid(FW, H)
-    L = Layers(x.shape)
-    d_in = box(*opening(x, y), radius=2.5)
-    cast_shadow(L, y, d_in, 0.66, 0.40)
-    down_facing = np.gradient(d_in, axis=0) * SS  # 1 under the slot, -1 above it
-    lip = edge(d_in - 2.7) * (1 - edge(d_in - 1.2))
-    L.over(np.array((176, 156, 128.0)), 0.55 * lip * np.clip(down_facing, 0, 1))
-    L.over(BLACK, 0.30 * lip * np.clip(-down_facing, 0, 1))
-    L.over(STONE_DEEP * 0.5, edge(d_in - 1.5) * (1 - edge(d_in)))
-    return L.pieces()
-
-
-def frame_ferrule():
-    """Thin bronze rails between two end caps: a banded ferrule, a stub of a finial beyond it."""
-    x, y = grid(FW, H)
-    L = Layers(x.shape)
-    d_in = box(*opening(x, y))
-    cast_shadow(L, y, d_in, 0.5, 0.30)
-    # the rails, 2.5 px, over the fill's top and bottom edges
-    d_rail = box(x, y, END - 1, INSET - 2.8, FW - END + 1, H - INSET + 2.8)
-    L.over(BLACK, 0.8 * edge(d_rail - 1.0) * (1 - edge(d_in)))
-    rail = edge(d_rail) * (1 - edge(d_in))
-    L.over(metal(bead(np.clip(-d_rail / 2.8, 0, 1), np.where(y < H / 2, 1.0, -1.0))), rail)
-    L.over(BLACK, 0.5 * rail * smooth(0.8, 0.0, d_in))
-    # the caps: a barrel round the bar's end, lit along its upper third, two bands cut in it
-    mx = np.minimum(x, FW - x)  # the distance in from the nearer end, so both caps are one drawing
-    v = y / H
-    d_stub = box(mx, y, 0.6, H / 2 - 4.5, 4, H / 2 + 4.5, radius=1.5)
-    d_cap = box(mx, y, 2.2, 0.8, END + 0.6, H - 0.8, radius=1.6)
-    barrel = 0.30 + 0.62 * bump(v, 0.30, 0.22) - 0.16 * smooth(0.7, 1.0, v)
-    L.over(BLACK, 0.8 * edge(np.minimum(d_stub, d_cap) - 1.0) * (1 - rail) * (1 - edge(d_in + 1.5)))
-    L.over(metal(barrel * 0.85), edge(d_stub))
-    bands = -0.30 * (bump(mx, 4.3, 0.42) + bump(mx, 6.9, 0.42)) + 0.14 * (bump(mx, 3.5, 0.4) + bump(mx, 6.1, 0.4))
-    L.over(metal(barrel + bands - 0.25 * smooth(1.2, 0.0, -d_cap)), edge(d_cap))
-    return L.pieces()
-
-
-FRAMES = {"Cut": frame_cut, "Slot": frame_slot, "Ferrule": frame_ferrule}
+FRAMES = {"Cut": frame_cut}
 
 
 def spark():
@@ -347,15 +197,19 @@ def spark():
 
 def main():
     artout.clear(OUT, "Bar-*.tga")
+    artout.clear(SUITE, "Bar-*.tga")
+    os.makedirs(SUITE, exist_ok=True)
     v = VERSION
     for name, shape in FILLS.items():
-        write_tga(os.path.join(OUT, f"Bar-Fill-{name}-{v}.tga"), fill(shape))
+        img = fill(shape)
+        write_tga(os.path.join(OUT, f"Bar-Fill-{name}-{v}.tga"), img)
+        write_tga(os.path.join(SUITE, f"Bar-Fill-{name}-{v}.tga"), img)
     write_tga(os.path.join(OUT, f"Bar-Bed-{v}.tga"), bed())
     for name, draw in FRAMES.items():
         for part, img in zip(("Left", "Mid", "Right"), draw()):
             write_tga(os.path.join(OUT, f"Bar-Frame-{name}-{part}-{v}.tga"), img)
     write_tga(os.path.join(OUT, f"Bar-Spark-{v}.tga"), spark())
-    print("wrote", len(FILLS), "fills, a bed,", len(FRAMES), "frames, a spark")
+    print("wrote the fill, the bed, the frame, the spark")
 
 
 if __name__ == "__main__":

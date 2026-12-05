@@ -127,29 +127,13 @@ local function facts(e)
 	if m and m.step then out.route = ("|cff6ee06eStep %d|r"):format(m.step) end
 	return out
 end
--- a deadline (e.due) as Blizzard's objective tracker draws a quest's timer
--- (ObjectiveTrackerTimerBarTemplate: the skill bar's border, a navy well, the
--- blue fill), draining as the time runs out, and the clock time it ends at:
--- never minutes left, which would read as the travel time beside it
-local BAR_H, BAR_BORDER = 10, "Interface/PaperDollInfoFrame/UI-Character-Skills-BarBorder"
+-- a deadline (e.due) as one of our bars (WC.Style.Bar), the blue fill draining as the time runs
+-- out, and the clock time it ends at: never minutes left, which would read as the travel time
+-- beside it
+local BAR_H = 14
 local function makeBar(label)
-	local b = CreateFrame("StatusBar", nil, tracker)
-	b:SetHeight(BAR_H)
-	b:SetStatusBarTexture("Interface/TargetingFrame/UI-StatusBar")
-	b:SetStatusBarColor(0.26, 0.42, 1)
-	b:SetMinMaxValues(0, 1)
-	local well = b:CreateTexture(nil, "BACKGROUND", nil, -1)
-	well:SetAllPoints()
-	well:SetColorTexture(0.04, 0.07, 0.18)
-	local l = b:CreateTexture(nil, "ARTWORK")
-	l:SetTexture(BAR_BORDER) l:SetTexCoord(0.007843, 0.043137, 0.193548, 0.774193)
-	l:SetSize(9, 14) l:SetPoint("LEFT", -3, 0)
-	local r = b:CreateTexture(nil, "ARTWORK")
-	r:SetTexture(BAR_BORDER) r:SetTexCoord(0.043137, 0.007843, 0.193548, 0.774193)
-	r:SetSize(9, 14) r:SetPoint("RIGHT", 3, 0)
-	local m = b:CreateTexture(nil, "ARTWORK")
-	m:SetTexture(BAR_BORDER) m:SetTexCoord(0.113726, 0.1490196, 0.193548, 0.774193)
-	m:SetPoint("TOPLEFT", l, "TOPRIGHT") m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+	local b = WC.Style.Bar(tracker, BAR_H)
+	b.fill:SetStatusBarColor(0.26, 0.42, 1)
 	label:SetWidth(0)
 	label:SetPoint("LEFT", b, "RIGHT", 8, 0)
 	b.label = label
@@ -157,7 +141,7 @@ local function makeBar(label)
 end
 local function fillBar(b)
 	local d = b.due
-	b:SetValue(math.max(0, d.to - time()) / (d.to - d.from))
+	b:Value(math.max(0, d.to - time()) / (d.to - d.from), 1)
 end
 local function trackerIcon()
 	return WC.HasAtlas("Waypoint-MapPin-Tracked") and "Waypoint-MapPin-Tracked"
