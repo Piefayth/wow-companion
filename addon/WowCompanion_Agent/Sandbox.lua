@@ -128,10 +128,22 @@ end
 local agentFrames = setmetatable({}, { __mode = "k" })
 local stopped = setmetatable({}, { __mode = "k" })
 
+-- each check under pcall: a frame in the forbidden table (an intrinsic AuraContainer an
+-- agent module made, 2026-12-04) errors on any method call, and its answers can come back
+-- secret, which a boolean test refuses (General.log 19:31): either reads as "no"
+local secret = issecretvalue or function() return false end
+local function on(frame, method)
+	local ok, f = pcall(function() return frame[method] end)
+	if not ok or type(f) ~= "function" then return false end
+	local fine, v = pcall(f, frame)
+	if not fine or secret(v) then return false end
+	return v == true
+end
+
 local function letGo(frame)
-	if frame.IsGamePadButtonEnabled and frame:IsGamePadButtonEnabled() then pcall(frame.EnableGamePadButton, frame, false) end
-	if frame.IsGamePadStickEnabled and frame:IsGamePadStickEnabled() then pcall(frame.EnableGamePadStick, frame, false) end
-	if frame.IsKeyboardEnabled and frame:IsKeyboardEnabled() then pcall(frame.EnableKeyboard, frame, false) end
+	if on(frame, "IsGamePadButtonEnabled") then pcall(frame.EnableGamePadButton, frame, false) end
+	if on(frame, "IsGamePadStickEnabled") then pcall(frame.EnableGamePadStick, frame, false) end
+	if on(frame, "IsKeyboardEnabled") then pcall(frame.EnableKeyboard, frame, false) end
 end
 
 -- a note after the run, in its record (agent output never enters a conversation)
@@ -184,9 +196,8 @@ fightWatch:RegisterEvent("PLAYER_REGEN_DISABLED")
 fightWatch:SetScript("OnEvent", function()
 	local n = 0
 	for frame in pairs(agentFrames) do
-		local held = (frame.IsGamePadButtonEnabled and frame:IsGamePadButtonEnabled())
-			or (frame.IsGamePadStickEnabled and frame:IsGamePadStickEnabled())
-			or (frame.IsKeyboardEnabled and frame:IsKeyboardEnabled())
+		local held = on(frame, "IsGamePadButtonEnabled") or on(frame, "IsGamePadStickEnabled")
+			or on(frame, "IsKeyboardEnabled")
 		if held then letGo(frame); n = n + 1 end
 	end
 	if n > 0 then
