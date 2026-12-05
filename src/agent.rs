@@ -696,7 +696,17 @@ fn answers(result: &Value) -> bool {
     matches!(result.get("structured_output"), Some(Value::Object(_)))
 }
 
-fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Answer>> {
+fn read(run: &crate::runs::Run, progress: impl FnMut(Progress), leave: impl Fn() -> bool) -> io::Result<Option<Answer>> {
+    read_stream(|line| crate::runs::follow(run, leave, line), || crate::runs::complaints(run), progress)
+}
+
+/// A run's answer from its stream, each line handed in by `follow` (the run's
+/// file as it is written; a fixture in the tests), `complaints` its stderr.
+fn read_stream(
+    follow: impl FnOnce(&mut dyn FnMut(&str)) -> io::Result<crate::runs::Followed>,
+    complaints: impl FnOnce() -> String,
+    mut progress: impl FnMut(Progress),
+) -> io::Result<Option<Answer>> {
     let mut envelope: Option<Value> = None;
     // the conversation's size at each call, and the model the turn runs on
     let (mut size, mut model): (Option<u64>, Option<String>) = (None, None);
@@ -720,7 +730,7 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
         let (_, newest) = running.last()?;
         Some(if running.len() == 1 { newest.clone() } else { format!("{} steps at once · newest: {newest}", running.len()) })
     };
-    let followed = crate::runs::follow(run, leave, |line| {
+    let followed = follow(&mut |line: &str| {
         let Ok(event) = serde_json::from_str::<Value>(line) else { return };
         match (event.get("type").and_then(Value::as_str), event.get("subtype").and_then(Value::as_str)) {
             (Some("system"), Some("init")) => {
@@ -829,7 +839,7 @@ fn read(run: &crate::runs::Run, mut progress: impl FnMut(Progress), leave: impl 
     if matches!(followed, crate::runs::Followed::Left) {
         return Ok(None);
     }
-    let envelope = envelope.ok_or_else(|| io::Error::other(format!("claude gave no result: {}", crate::runs::complaints(run).trim())))?;
+    let envelope = envelope.ok_or_else(|| io::Error::other(format!("claude gave no result: {}", complaints().trim())))?;
     let thread = envelope.get("session_id").and_then(Value::as_str).map(str::to_string);
     // the window is the turn's own model's (its helpers' models are listed too)
     let window = model.and_then(|model| envelope.pointer(&format!("/modelUsage/{model}/contextWindow"))?.as_u64());
@@ -957,6 +967,71 @@ fn field<'a>(command: &'a Value, name: &str) -> io::Result<&'a str> {
 mod tests {
     use super::character_note;
     use super::{Session, IDLE_COMPACT};
+
+    /// A run's stream as `read_stream` takes it: each fixture line in order,
+    /// then how the follow ended.
+    fn read_fixture(lines: &[&str], left: bool) -> (std::io::Result<Option<super::Answer>>, Vec<String>) {
+        let mut said = Vec::new();
+        let answer = super::read_stream(
+            |line| {
+                for text in lines {
+                    line(text);
+                }
+                Ok(if left { crate::runs::Followed::Left } else { crate::runs::Followed::Ended })
+            },
+            || "its stderr".to_string(),
+            |progress| {
+                if let super::Progress::Doing(text) = progress {
+                    said.push(text.to_string());
+                }
+            },
+        );
+        (answer, said)
+    }
+
+    const INIT: &str = r#"{"type":"system","subtype":"init","model":"m"}"#;
+    const READS: &str = r#"{"type":"assistant","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":90},"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"S:/x/StanceBar.lua"}}]}}"#;
+
+    /// A turn woken first by a stale notice gives an empty result, then the
+    /// real one: the answer is the one that carries the schema'd reply, its
+    /// steps built, the conversation's size and window kept, and what it did
+    /// said as it went.
+    #[test]
+    fn the_answer_is_the_result_that_carries_one() {
+        let empty = r#"{"type":"result","subtype":"success","result":"","session_id":"s0"}"#;
+        let real = r#"{"type":"result","subtype":"success","session_id":"s1","structured_output":{"say":"Done.","steps":[{"kind":"chat","text":"hi"}]},"modelUsage":{"m":{"contextWindow":200000}}}"#;
+        let (answer, said) = read_fixture(&[INIT, READS, empty, real], false);
+        let answer = answer.unwrap().unwrap();
+        assert_eq!(answer.spoken.say, "Done.");
+        assert!(answer.spoken.inbox.is_some() && !answer.spoken.out_of_steps);
+        assert_eq!(answer.thread.as_deref(), Some("s1"));
+        assert_eq!(answer.context, Some((100, 200000)));
+        assert_eq!(said, ["reading StanceBar.lua"]);
+    }
+
+    /// The step limit is no fault: the work stands, marked out of steps.
+    #[test]
+    fn a_turn_out_of_steps_is_not_an_error() {
+        let limit = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"s2"}"#;
+        let answer = read_fixture(&[INIT, limit], false).0.unwrap().unwrap();
+        assert!(answer.spoken.out_of_steps && answer.spoken.say.is_empty());
+    }
+
+    /// No result at all is an error naming what the agent wrote to stderr; a
+    /// copy that handed over has no answer to give.
+    #[test]
+    fn no_result_is_an_error_and_a_copy_that_left_answers_nothing() {
+        let err = read_fixture(&[INIT, READS], false).0.err().unwrap();
+        assert!(err.to_string().contains("its stderr"), "{err}");
+        assert!(read_fixture(&[INIT], true).0.unwrap().is_none());
+    }
+
+    /// Two buttons in one answer are refused: only one can be offered.
+    #[test]
+    fn two_buttons_in_one_answer_are_refused() {
+        let two = r#"{"type":"result","subtype":"success","structured_output":{"say":"x","steps":[{"kind":"reload"},{"kind":"reload"}]}}"#;
+        assert!(read_fixture(&[INIT, two], false).0.is_err());
+    }
 
     #[test]
     fn latest_sentence_is_the_last_whole_one() {

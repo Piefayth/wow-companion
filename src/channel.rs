@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::message::{Line, Msg, Out};
-use crate::session::Session;
 use wow_companion_settings::platform::Process;
 
 /// Progress lines stop this many bells before the session's last: those are
@@ -154,7 +153,13 @@ pub(crate) fn close() {
     queue().closed = true;
 }
 
+/// How long a batch the game cannot take *now* is tried again before it is set
+/// aside: a reload's save is written in well under this; a save that stays
+/// unreadable longer is no moment's, and a process leaving must not wait on it.
+const RETRY_FOR: Duration = Duration::from_secs(60);
+
 fn sender(addons: &Path) {
+    let mut refused_since: Option<std::time::Instant> = None;
     loop {
         let batch = {
             let mut queue = queue();
@@ -164,8 +169,23 @@ fn sender(addons: &Path) {
             queue.delivering = true;
             std::mem::take(&mut queue.waiting)
         };
-        deliver_batch(addons, batch);
-        queue().delivering = false;
+        let since = *refused_since.get_or_insert_with(std::time::Instant::now);
+        match deliver_batch(addons, batch, since.elapsed() < RETRY_FOR) {
+            // tried again, first, with whatever was posted meanwhile behind it
+            Some(again) => {
+                let mut queue = queue();
+                let newer = std::mem::take(&mut queue.waiting);
+                queue.waiting = again;
+                queue.waiting.extend(newer);
+                queue.delivering = false;
+                drop(queue);
+                thread::sleep(Duration::from_millis(250));
+            }
+            None => {
+                refused_since = None;
+                queue().delivering = false;
+            }
+        }
         MOVED.notify_all();
     }
 }
@@ -205,17 +225,22 @@ fn set_aside(addons: &Path, items: Vec<Pending>, why: &str) {
     }
 }
 
-fn deliver_batch(addons: &Path, batch: Vec<Pending>) {
+/// Deliver `batch`, or set it aside; handed back to be tried again when the game
+/// cannot take it now (`inbox::Refused::Later`) and `retry` allows (the code
+/// review 2026-12-04, 1.6: a reply's steps were dropped at the reload its look
+/// asked for).
+fn deliver_batch(addons: &Path, batch: Vec<Pending>, retry: bool) -> Option<Vec<Pending>> {
     let mut batch = supersede(batch);
     if !game_running() {
-        return set_aside(addons, batch, "the game is closed");
+        set_aside(addons, batch, "the game is closed");
+        return None;
     }
     // the last bells are for replies: what a request is doing can go unsaid
     if crate::inbox::sent(addons).is_some_and(|sent| sent + PROGRESS_STOP >= SLOTS) {
         batch.retain(|item| item.progress_of().is_none());
     }
     if batch.is_empty() {
-        return;
+        return None;
     }
     // every message of the batch in order: the game applies each as if it came alone
     let messages: Vec<Msg> = batch.iter().map(Pending::msg).collect();
@@ -227,25 +252,22 @@ fn deliver_batch(addons: &Path, batch: Vec<Pending>) {
         Ok(n) => {
             println!("sent as write {n}: {}", messages.iter().map(Msg::lua).collect::<Vec<_>>().join(", "));
             voice::mark(&format!("bell rung, write {n}"));
+            None
         }
-        Err(err) => set_aside(addons, batch, &err.to_string()),
+        Err(crate::inbox::Refused::Later(err)) if retry => {
+            println!("  not sent yet ({err}): tried again");
+            Some(batch)
+        }
+        Err(err) => {
+            set_aside(addons, batch, &err.to_string());
+            None
+        }
     }
 }
 
 /// How many game clients are open (multiboxing: each reads every message).
 pub(crate) fn game_clients() -> usize {
     wow_companion_settings::platform::windowed_count("Wow.exe")
-}
-
-/// The game's UI session (`Session::key`); None while its save does not parse.
-pub(crate) fn session_key(addons: &Path) -> Option<String> {
-    Session::now(addons).ok().map(|session| session.key())
-}
-
-/// When the running UI session began: a `/reload` writes SavedVariables and
-/// *then* reloads, so that write marks the boundary (`Session::began`).
-pub(crate) fn session_began(addons: &Path) -> Option<u128> {
-    Session::now(addons).ok().map(|session| session.began)
 }
 
 pub(crate) fn modified_millis(path: &Path) -> Option<u128> {
@@ -312,29 +334,27 @@ fn empty_idle_sets(signals: &Path, keep: Option<u64>) -> io::Result<()> {
     Ok(())
 }
 
-/// For the running companion: four times a second, which set the game uses; at
-/// every change (a reload, the game closing or starting, the companion
-/// starting) the others are emptied, until that has worked.
+/// For the running companion: at every new session (a reload, the game closing
+/// or starting, the companion starting) the sets the game is not using are
+/// emptied, tried again until that has worked.
 pub(crate) fn tend_bells(addons: &Path) {
     let signals = addons.join(LINK).join("Signals");
+    let sessions = crate::session::subscribe();
+    let mut want: Option<Option<u64>> = None;
     let mut tended: Option<Option<u64>> = None;
     loop {
-        let set = match game_running().then(|| Session::read(addons)) {
-            None => None,
-            Some(Some(session)) => Some(session.set()),
-            // the game is writing its save: asked again at the next look
-            Some(None) => {
-                thread::sleep(Duration::from_millis(250));
-                continue;
-            }
-        };
-        if tended != Some(set) {
+        let wait = if want != tended { Duration::from_millis(250) } else { Duration::from_secs(3600) };
+        match sessions.recv_timeout(wait) {
+            Ok(session) => want = Some(session.game.map(|_| session.set())),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        if let Some(set) = want.filter(|set| tended != Some(*set)) {
             match empty_idle_sets(&signals, set) {
                 Ok(()) => tended = Some(set),
                 Err(err) => println!("slot bells: {err}"),
             }
         }
-        thread::sleep(Duration::from_millis(250));
     }
 }
 

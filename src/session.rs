@@ -71,6 +71,61 @@ impl Session {
     }
 }
 
+// The one watcher of the session (the code review 2026-12-04, 1.5: three
+// pollers re-read and re-parsed Link's save, and the heartbeat did a landed
+// save's work inline, late beats and all). It looks at the save's time and the
+// game four times a second, parses only when either changed, and hands each new
+// session to every subscriber, each on a thread of its own.
+
+static CURRENT: Mutex<Option<Session>> = Mutex::new(None);
+static SUBSCRIBERS: Mutex<Vec<std::sync::mpsc::Sender<Session>>> = Mutex::new(Vec::new());
+static WATCHING: std::sync::Once = std::sync::Once::new();
+
+/// The session as the watcher last read it; None before its first read.
+pub(crate) fn current() -> Option<Session> {
+    CURRENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
+/// Every new session from now on, the current one first (once read): a reload,
+/// a logout, the game closing or starting.
+pub(crate) fn subscribe() -> std::sync::mpsc::Receiver<Session> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(now) = current() {
+        let _ = tell.send(now);
+    }
+    subscribers.push(tell);
+    told
+}
+
+/// Start the watcher (once per process).
+pub(crate) fn watch(addons: &Path) {
+    let addons = addons.to_path_buf();
+    WATCHING.call_once(|| {
+        thread::spawn(move || {
+            let mut looked: Option<(Option<u128>, Option<u64>)> = None;
+            loop {
+                let stamp = (saved_variables(&addons, LINK).and_then(|path| modified_millis(&path)), channel::game());
+                if looked.as_ref() != Some(&stamp) {
+                    // None: the game is writing the save; looked at again next time
+                    if let Some(session) = Session::read(&addons) {
+                        looked = Some(stamp);
+                        // the subscribers held first: one subscribing now gets this
+                        // session exactly once, from `current` or from here
+                        let mut subscribers = SUBSCRIBERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let mut current = CURRENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if current.as_ref() != Some(&session) {
+                            *current = Some(session.clone());
+                            subscribers.retain(|tell| tell.send(session.clone()).is_ok());
+                        }
+                    }
+                }
+                thread::sleep(std::time::Duration::from_millis(250));
+            }
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -215,7 +215,7 @@ fn main() {
         [command, fragment] if command == "formats" => voice::formats(fragment),
         [command, fragment] if command == "miccheck" => voice::miccheck(Some(fragment), None),
         [command, fragment, wake] if command == "miccheck" => voice::miccheck(Some(fragment), Some(wake)),
-        [command, options @ ..] if command == "voice" => voice::listen(&with_settings(options), Vec::new, || {}, |_| Ok(())),
+        [command, options @ ..] if command == "voice" => voice::listen(&with_settings(options), || {}, |_| Ok(())),
         _ => {
             eprintln!("usage: wow-companion <command> [args]");
             eprintln!("  install <AddOns>                 lay down the addon and its slots");
@@ -268,6 +268,21 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
     crash::install(addons);
     lifecycle::hold()?;
     lifecycle::watch(addons);
+    // the game's UI session, watched once for everything that follows it
+    session::watch(addons);
+    // the names each clip's prompt carries, from the save as it lands
+    {
+        let addons = addons.to_path_buf();
+        thread::spawn(move || {
+            let mut began = None;
+            for session in session::subscribe() {
+                if began != Some(session.began) {
+                    began = Some(session.began);
+                    voice::set_vocabulary(vocabulary(&addons));
+                }
+            }
+        });
+    }
     // dictation only (the setup window's agent "off"): no agent, so no conversation
     // and no ledger; what would be a line in one is said as a notice (channel::post)
     let agents = !options.iter().any(|option| option.strip_prefix("agent=") == Some(wow_companion_settings::AGENT_OFF));
@@ -399,7 +414,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                     let mut held = session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                     let _ = took.send(());
                     match follow(&addons, &mut held, run.job, run) {
-                        Ok(true) if slot.is_empty() => look_after_reload(&addons),
+                        Ok(true) if slot.is_empty() => look_after_reload(),
                         Ok(_) => {}
                         Err(err) => {
                             eprintln!("  not delivered: {err}");
@@ -425,10 +440,10 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                     request(&addons, &slot, from, text, job, &session, &courier, true);
                 });
             }
-            // the main conversation's look, resumed after the reload it asked for
+            // a save landed: what the game now holds, and copies of what it saved
             {
-                let (addons, session) = (addons.clone(), find_session(""));
-                thread::spawn(move || watch_for_looks(&addons, &session));
+                let addons = addons.clone();
+                thread::spawn(move || keep_saves(&addons));
             }
             // A typed request (the Chat tab's box, a compaction, a `tell`): a job in
             // its conversation, run from here as a heard clip's words are (`request`)
@@ -445,6 +460,11 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
                     });
                 }
             };
+            // the main conversation's look, resumed after the reload it asked for
+            {
+                let begin = begin.clone();
+                thread::spawn(move || watch_for_looks(begin));
+            }
             // Cancel and Send now in the window, the request box and the settings
             // page: the game's commands, read off the data strip
             {
@@ -496,7 +516,7 @@ fn run(addons: &Path, options: &[String]) -> io::Result<()> {
         }
     };
     let dictation = Slot::Dictation.key();
-    voice::listen(options, || vocabulary(addons), take_over, |event| {
+    voice::listen(options, take_over, |event| {
         // dictation only: every clip is dictation's (its words to the chat box,
         // its notices as dictation's)
         let event = if agents { event } else { event.for_slot(Slot::Dictation) };
@@ -683,11 +703,41 @@ fn request(
 /// window, unless a queued one already shows it.
 fn answer(addons: &Path, session: &mut agent::Session, slot: &str, said: &str, line: Option<&str>, job: u64) {
     match ask(addons, session, said, line, job) {
-        Ok(true) if slot.is_empty() => look_after_reload(addons),
+        Ok(true) if slot.is_empty() => look_after_reload(),
         Ok(_) => {}
         Err(err) => {
             eprintln!("  not delivered: {err}");
             tell_failure(addons, slot, &err);
+        }
+    }
+}
+
+/// At every save that lands (a reload, a logout; and at the start): the ledger
+/// drops what the game now holds, the save is copied (said in game if the
+/// addon's data looks reset), and new Harvest chunks and auction scans are kept.
+/// On its own thread, after the take-over: the ledger is this copy's then.
+fn keep_saves(addons: &Path) {
+    let mut began = None;
+    for session in session::subscribe() {
+        if began == Some(session.began) {
+            continue;
+        }
+        began = Some(session.began);
+        ledger::confirm(addons);
+        for note in backups::snapshot(addons) {
+            println!("  {note}");
+            if note.starts_with("Your companion") {
+                let _ = post(addons, Line::new("", "error", &note));
+            }
+        }
+        match harvest::keep(addons) {
+            Ok(0) => {}
+            Ok(n) => println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }),
+            Err(err) => eprintln!("  harvest: {err}"),
+        }
+        if let Some(ids) = market::keep(addons) {
+            println!("  market: kept {}", ids.join(", "));
+            market::tell_watcher(&ids);
         }
     }
 }

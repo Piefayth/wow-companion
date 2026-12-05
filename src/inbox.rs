@@ -119,12 +119,32 @@ fn keep(writes: &Writes) -> io::Result<()> {
     replace(&state()?, &serde_json::to_vec(&writes.to_json()).map_err(io::Error::other)?)
 }
 
+/// Why a send did not go out: `Later` is a moment's (the game writing its save
+/// at a reload, the inbox held by the game's read), and the batch is sent again;
+/// `Never` is not (the bells spent, the mailbox missing), and it is set aside.
+#[derive(Debug)]
+pub(crate) enum Refused {
+    Later(io::Error),
+    Never(io::Error),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::Later(err) | Refused::Never(err) => err.fmt(f),
+        }
+    }
+}
+
 /// Send `messages` as the session's next write and ring its bell; returns its
 /// number. Every bell up to it is rung after, so one that could not be rung at
 /// its own send rings with the next and the game, asking it, goes on.
-pub(crate) fn send(addons: &Path, messages: &[Msg]) -> io::Result<u32> {
+pub(crate) fn send(addons: &Path, messages: &[Msg]) -> Result<u32, Refused> {
     let _one = WRITING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let session = Session::now(addons)?;
+    let session = Session::now(addons).map_err(Refused::Later)?;
+    if !path(addons).parent().is_some_and(Path::is_dir) {
+        return Err(Refused::Never(io::Error::other(format!("the {MAILBOX} addon is not installed (`wow-companion install`)"))));
+    }
     let signals = addons.join(LINK).join("Signals");
     let set = session.set();
     let mut writes = match kept() {
@@ -132,24 +152,24 @@ pub(crate) fn send(addons: &Path, messages: &[Msg]) -> io::Result<u32> {
         _ => {
             // a new session, and nothing sent in it yet: its set starts empty. A
             // ring left there by a send across a reload would be heard as a write.
-            channel::empty_rung(&signals, (1..=SLOTS).map(|n| channel::bell_name(set, n)), "left rung at the session's start")?;
+            channel::empty_rung(&signals, (1..=SLOTS).map(|n| channel::bell_name(set, n)), "left rung at the session's start").map_err(Refused::Later)?;
             Writes { session: session.key(), number: session.number(), writes: Vec::new() }
         }
     };
     if writes.writes.len() as u32 >= SLOTS {
         // nothing can reach the game to say so; the pad can
         voice::ALERT.store(true, Ordering::SeqCst);
-        return Err(io::Error::other(format!("all {SLOTS} bells of this UI session are rung: `send reload`, or Reload in game")));
+        return Err(Refused::Never(io::Error::other(format!("all {SLOTS} bells of this UI session are rung: `send reload`, or Reload in game"))));
     }
     let before = writes.clone();
     let n = writes.add(messages);
     let (lines, jobs) = crate::ledger::running_mail();
-    keep(&writes)?;
+    keep(&writes).map_err(Refused::Later)?;
     // the inbox never got this write: neither has the record of it
     if let Err(err) = publish(addons, &writes, &lines, &jobs) {
         return Err(match keep(&before) {
-            Ok(()) => err,
-            Err(undo) => io::Error::other(format!("{err}; and inbox.json could not be put back: {undo}")),
+            Ok(()) => Refused::Later(err),
+            Err(undo) => Refused::Never(io::Error::other(format!("{err}; and inbox.json could not be put back: {undo}"))),
         });
     }
     for bell in 1..=n {

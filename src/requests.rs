@@ -133,9 +133,9 @@ fn looking() -> Option<Option<u128>> {
 }
 
 /// The agent asked to look: its next turn comes after the reload.
-pub(crate) fn look_after_reload(addons: &Path) {
+pub(crate) fn look_after_reload() {
     if let Some(file) = look_file() {
-        let since = session_began(addons).map(|millis| millis.to_string()).unwrap_or_default();
+        let since = crate::session::current().map(|session| session.began.to_string()).unwrap_or_default();
         if let Err(err) = fs::write(&file, since) {
             eprintln!("  the look could not be remembered ({}): {err}", file.display());
         }
@@ -151,31 +151,19 @@ pub(crate) fn stop_looking() {
 
 /// The other half of looking. The agent ran something and asked to see what it
 /// did; the only way results reach disk is a reload, which the player was offered
-/// as a button. When the save lands, hand the agent the refreshed context and let
-/// it carry on, so one press is all the player does.
-pub(crate) fn watch_for_looks(addons: &Path, session: &Mutex<agent::Session>) {
-    loop {
-        thread::sleep(Duration::from_secs(1));
+/// as a button. When the save lands, the agent is handed the refreshed context to
+/// carry on with, a request of the main conversation like any typed one (`begin`),
+/// so one press is all the player does.
+pub(crate) fn watch_for_looks(begin: impl Fn(&str, agent::Sender, String)) {
+    for session in crate::session::subscribe() {
         let Some(since) = looking() else { continue };
-        if session_began(addons) == since {
+        if Some(session.began) == since {
             continue;
         }
         stop_looking();
-        // sent at once: a message made before the new UI polls waits on its rung
-        // bell for it (docs/proposals/reliable-channel.md)
         let note = "the game reloaded so you can look. Your steps' results are in <character>, \
                     under code runs and the slots; carry on with what the player asked.";
-        let from = agent::Sender::Companion;
-        let _in_flight = InFlight::start();
-        let job = jobs::create("", from, note, jobs::State::Queued);
-        match ask(addons, &mut session.lock().unwrap(), &from.said(note), Some(&from.shown(note)), job) {
-            Ok(true) => look_after_reload(addons),
-            Ok(false) => {}
-            Err(err) => {
-                eprintln!("  looking again failed: {err}");
-                tell_failure(addons, "", &err);
-            }
-        }
+        begin("", agent::Sender::Companion, note.to_string());
     }
 }
 

@@ -200,9 +200,14 @@ fn running(process: &Option<Process>, run: &Run) -> bool {
 /// Hand each line of the round's stream to `line`, from the first, as it is
 /// written, until the process has exited and the file is read to its end, or
 /// `leave()` says this copy is handing over.
-pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, mut line: impl FnMut(&str)) -> io::Result<Followed> {
-    let mut file = File::open(stream(run.job, run.round)?)?;
+pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, line: impl FnMut(&str)) -> io::Result<Followed> {
     let process = Process::open(run.pid);
+    follow_file(&stream(run.job, run.round)?, || running(&process, run), leave, line)
+}
+
+/// `follow` over the file at `path`, written by a process `alive()` says runs.
+fn follow_file(path: &std::path::Path, mut alive: impl FnMut() -> bool, leave: impl Fn() -> bool, mut line: impl FnMut(&str)) -> io::Result<Followed> {
+    let mut file = File::open(path)?;
     let mut pending: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 64 * 1024];
     loop {
@@ -211,7 +216,7 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, mut line: impl FnMut(&
         }
         // looked at before reading: an exit seen here means everything it wrote
         // is in the file, so a read that comes back empty after it is the end
-        let alive = running(&process, run);
+        let writing = alive();
         let read = file.read(&mut chunk)?;
         if read > 0 {
             pending.extend_from_slice(&chunk[..read]);
@@ -221,12 +226,71 @@ pub(crate) fn follow(run: &Run, leave: impl Fn() -> bool, mut line: impl FnMut(&
             }
             continue;
         }
-        if !alive {
+        if !writing {
             if !pending.is_empty() {
                 line(String::from_utf8_lossy(&pending).trim_end());
             }
             return Ok(Followed::Ended);
         }
         thread::sleep(LOOK);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write as _;
+
+    fn scratch(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("wc-runs-{name}-{}.jsonl", std::process::id()));
+        let _ = fs::remove_file(&path);
+        path
+    }
+
+    /// An ended process: every whole line, then the last one without its
+    /// newline, in order, and the follow ends.
+    #[test]
+    fn an_ended_runs_every_line_is_read_its_last_unfinished_too() {
+        let path = scratch("ended");
+        fs::write(&path, "{\"a\":1}\r\n{\"b\":2}\n{\"c\":3}").unwrap();
+        let mut lines = Vec::new();
+        let followed = follow_file(&path, || false, || false, |line| lines.push(line.to_string())).unwrap();
+        assert!(matches!(followed, Followed::Ended));
+        assert_eq!(lines, ["{\"a\":1}", "{\"b\":2}", "{\"c\":3}"]);
+        let _ = fs::remove_file(path);
+    }
+
+    /// A line written in two parts while the process runs is handed over once,
+    /// whole; what is written before the process is seen gone is read too.
+    #[test]
+    fn a_line_written_in_parts_is_handed_over_whole_once() {
+        let path = scratch("parts");
+        fs::write(&path, "").unwrap();
+        let writer = {
+            let path = path.clone();
+            thread::spawn(move || {
+                let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+                for part in ["{\"type\":", "\"system\"}\n", "{\"type\":\"result\"}\n"] {
+                    file.write_all(part.as_bytes()).unwrap();
+                    file.flush().unwrap();
+                    thread::sleep(Duration::from_millis(150));
+                }
+            })
+        };
+        let mut lines = Vec::new();
+        let followed = follow_file(&path, || !writer.is_finished(), || false, |line| lines.push(line.to_string())).unwrap();
+        assert!(matches!(followed, Followed::Ended));
+        assert_eq!(lines, ["{\"type\":\"system\"}", "{\"type\":\"result\"}"]);
+        let _ = fs::remove_file(path);
+    }
+
+    /// A copy handing over leaves the run to the next one.
+    #[test]
+    fn a_copy_leaving_stops_following() {
+        let path = scratch("leave");
+        fs::write(&path, "{}\n").unwrap();
+        let followed = follow_file(&path, || true, || true, |_| panic!("nothing is read once leaving")).unwrap();
+        assert!(matches!(followed, Followed::Left));
+        let _ = fs::remove_file(path);
     }
 }

@@ -116,7 +116,7 @@ extras a player may use, never required (the player, 2026-11-11).
   jobs are its one run's and end together; cancels and replies race there; a
   clip's job is named to the game by `heard` when it is let go),
   `context.rs` (the export, Lua errors and integrations the agent reads),
-  `session.rs` (the game's UI session, read once from Link's save: the inbox's writes and their bell set come from it), `runs.rs` (an
+  `session.rs` (the game's UI session, read once from Link's save: the inbox's writes and their bell set come from it; one watcher of it, `session::subscribe`, hands each new session to its subscribers on their own threads: the idle bell sets emptied, a look resumed as a request, the save that landed kept (ledger, backups, Harvest, Market), the vocabulary the voice loop's prompts carry), `runs.rs` (an
   agent's run on disk, any copy follows it), `settings_page.rs`
   (the settings page's half here: `status` with the settings and the mics
   Windows lists, its `bind`/`set` commands; a change is written to settings.toml and the voice loop takes it between
@@ -124,7 +124,7 @@ extras a player may use, never required (the player, 2026-11-11).
   rules are `agent/rules.md`), `bells.rs`, `heartbeat.rs`, `doctor.rs`, `modules.rs`; its life:
   `lifecycle.rs` (one companion at a time, clean exits, pause, two clients),
   `watcher.rs` + `tray.rs` (`start`: wakes it with WoW, the tray icon, Blizzard's auction data fetched always, `auctions.rs`, the combat log file read while the game runs, `combatlog.rs`),
-  `crash.rs` (crash.log, a panicked request ends failed), `video.rs` (the YouTube
+  `crash.rs` (crash.log, crashes only, said in game at the next start; a panicked request ends failed; what fails without crashing goes to failures.log, `logfile::failed`), `video.rs` (the YouTube
   overlay, its own process; the YouTube app casts to it as "WoW TV" through
   `tools/tv_trial.mjs`, started by hand), `logfile.rs` (companion.log). What the OS gives (locks, processes, autostart) is behind
   `crates/settings/src/platform.rs`, Windows only for now.
@@ -624,7 +624,7 @@ Tests: `python -I tools/test_all.py` runs every check side by side, each timed (
   it: it holds the mic, which keeps a Bluetooth headset on its 8 kHz hands-free
   link), and a crash is restarted at most 3 times in 10 minutes. `stop` ends
   companion and watcher cleanly. A second `run` refuses (a lock). Logs:
-  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log`.
+  `%LOCALAPPDATA%\wow-companion\companion.log`, `crash.log` (crashes), `failures.log` (a tool's tick, a commit, an extension).
 - **Never kill it.** `wow-companion restart` asks it to move onto the newest build:
   it waits for no button held and nothing said still unfinished (a clip at the
   speech engine, words being gathered, a request queued behind another), starts
@@ -672,7 +672,7 @@ Tests: `python -I tools/test_all.py` runs every check side by side, each timed (
   `auctions.py test`).
   The watcher (`start`, not `run`) runs `python -I tools/auctions.py tick` every 5 minutes
   (`src/auctions.rs`, hidden, below normal priority), game open or not, until `stop` or its
-  Quit ends it; a failed tick goes to crash.log, and doctor says how long since each house
+  Quit ends it; a failed tick goes to failures.log, and doctor says how long since each house
   was fetched (`auctions.py last`); the tool fetches what is due, keeps new content, derives
   each auction gone `early` (its band outlasted the pair: bought or cancelled) and each
   `filled` (units bought out of one that stayed), split by `auctions.side` into filled, cheap

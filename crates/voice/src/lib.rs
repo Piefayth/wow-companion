@@ -95,6 +95,19 @@ pub static DEAF: AtomicBool = AtomicBool::new(false);
 /// DEAF.
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
+/// The spell and macro names each clip's prompt carries, set by the companion
+/// when a save lands (it changes only at a reload): read here per clip, never
+/// parsed on the loop (a 3.8 MB save was, at every press, 2026-12-04).
+static VOCABULARY: std::sync::Mutex<Option<std::sync::Arc<Vec<String>>>> = std::sync::Mutex::new(None);
+
+pub fn set_vocabulary(words: Vec<String>) {
+    *VOCABULARY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(std::sync::Arc::new(words));
+}
+
+fn vocabulary() -> std::sync::Arc<Vec<String>> {
+    VOCABULARY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone().unwrap_or_default()
+}
+
 /// A key being set on the game's settings page (`bind <key> start`,
 /// src/requests.rs): every button or key that goes down meanwhile is collected, and
 /// the talk button does not talk. It ends with the game's press, a cancel, or
@@ -368,11 +381,9 @@ impl Event<'_> {
 /// pressed there. We cannot consume the input, so anything the game binds on
 /// those buttons fires too.
 ///
-/// `vocabulary` is asked afresh for every clip, so names learned at the last reload
-/// are in the prompt without restarting.
+/// Each clip's prompt carries the vocabulary as `set_vocabulary` last set it.
 pub fn listen(
     options: &[String],
-    vocabulary: impl Fn() -> Vec<String>,
     take_over: impl FnOnce(),
     mut heard: impl FnMut(Event) -> io::Result<()>,
 ) -> io::Result<()> {

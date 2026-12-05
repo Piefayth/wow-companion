@@ -33,7 +33,6 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
     thread::spawn(move || {
         let [a, b] = bells(&addons);
         let mut on_a = true;
-        let mut saved = None;
         // the UI session, mic state, settings and mics listed the game was last
         // told (`status`; the settings count up as the voice loop takes a
         // change). A session is the channel's (session.rs): Link's load count
@@ -41,8 +40,8 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
         // new one too; told while the game was closed, it is told again once the
         // game runs
         let mut told: Option<(Option<String>, bool, usize, Vec<String>)> = None;
-        // the session and the mics are looked up at each beat: finding a game
-        // that is not running walks every process
+        // the mics are looked up at each beat (listing them is slow); the session
+        // is the watcher's (session.rs)
         let mut stamp = None;
         let mut mics = Vec::new();
         let mut beat_at = Instant::now();
@@ -55,7 +54,7 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
             }
             let beat = Instant::now() >= beat_at;
             if beat {
-                stamp = crate::session_key(&addons);
+                stamp = crate::session::current().map(|session| session.key());
                 mics = crate::voice::input_names();
             }
             let now = (stamp.clone(), !crate::voice::MIC_GONE.load(Ordering::Relaxed), crate::voice::APPLIED.load(Ordering::SeqCst), mics.clone());
@@ -69,31 +68,6 @@ pub fn start(addons: &Path, ready: fn() -> bool) {
                 continue;
             }
             beat_at = Instant::now() + EVERY;
-            let began = crate::session_began(&addons);
-            let new_session = began != saved;
-            if new_session {
-                // a save landed (or the companion started): the ledger drops what
-                // the game now holds
-                crate::ledger::confirm(&addons);
-                saved = began;
-                // and copy the save, and say so in game if it looks like the
-                // addon's data was reset; and keep any new auction scan
-                for note in crate::backups::snapshot(&addons) {
-                    println!("  {note}");
-                    if note.starts_with("Your companion") {
-                        let _ = crate::post(&addons, crate::message::Line::new("", "error", &note));
-                    }
-                }
-                match crate::harvest::keep(&addons) {
-                    Ok(0) => {}
-                    Ok(n) => println!("  harvest: copied {n} chunk{}", if n == 1 { "" } else { "s" }),
-                    Err(err) => eprintln!("  harvest: {err}"),
-                }
-                if let Some(ids) = crate::market::keep(&addons) {
-                    println!("  market: kept {}", ids.join(", "));
-                    crate::market::tell_watcher(&ids);
-                }
-            }
             let (show, hide) = if on_a { (&a, &b) } else { (&b, &a) };
             // both bells at once is what made the mark flap: report, don't hide it
             if let Err(err) = crate::bells::ring(show).and_then(|()| crate::bells::silence(hide)) {
