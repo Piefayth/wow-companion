@@ -830,7 +830,10 @@ local function buildLog()
 	if frame.SetResizeBounds then
 		frame:SetResizeBounds(320, 180)
 	end
-	local grip = CreateFrame("Button", nil, frame)
+	-- protected, so secure code can bind the window's fight keys on it (WindowKeys.lua)
+	local made, grip = pcall(CreateFrame, "Button", nil, frame, "SecureFrameTemplate")
+	if not made or not grip then grip = CreateFrame("Button", nil, frame) end
+	frame.grip = grip
 	grip:SetSize(16, 16)
 	grip:SetPoint("BOTTOMRIGHT", -RIM, RIM)
 	-- Blizzard's only corner grip is the chat frame's 16px file, blurry when

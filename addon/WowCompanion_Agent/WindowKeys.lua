@@ -362,23 +362,34 @@ end))
 -- scrolls and changes conversation and circle closes. Override bindings are
 -- refused to addon code then, so those keys are set by secure code: each stop is
 -- protected and its OnEnter and OnLeave wrapped, the window owning the bindings
--- (measured 2026-11-27, docs/history.md: on unprotected stops nothing bound; the
--- controller's own circle clicks the window's CloseButton through a Lua field,
--- tainted, so circle is bound to it too, its click wrapped to hide the window).
+-- (measured 2026-11-27, docs/history.md: on unprotected stops nothing bound).
+-- Every stop the cursor can reach in a fight is one of these: the tabs and the
+-- corner grip; the close button (the template's, unprotected) is the mouse's alone.
+-- Circle clicks a protected button of its own that hides the window: a wrapped
+-- script runs in a fight only on a protected frame (SecureHandlers.lua,
+-- IsWrapEligible), and the template's CloseButton is not one, so circle bound to it
+-- did nothing in a fight (the player, 2026-12-05).
 local FIGHT_KEYS = {
 	{ "PADDUP", "WCWindowScrollUp" }, { "PADDDOWN", "WCWindowScrollDown" },
 	{ "PADDLEFT", "WCWindowViewPrev" }, { "PADDRIGHT", "WCWindowViewNext" },
-	{ "PAD2", "WowCompanionLogCloseButton" },
+	{ "PAD2", "WCWindowFightClose" },
 }
 local FIGHT_BIND, DIM_TAB = "", 0.4
 for _, k in ipairs(FIGHT_KEYS) do
 	FIGHT_BIND = FIGHT_BIND .. ("control:SetBindingClick(true, %q, %q) "):format(k[1], k[2])
 end
 function WC.Window.FightReady(w)
-	SecureHandlerWrapScript(w.CloseButton, "OnClick", w, [[ if PlayerInCombat() then control:Hide() return false end ]])
-	for _, tab in ipairs(w.Tabs) do
-		SecureHandlerWrapScript(tab, "OnEnter", w, "if PlayerInCombat() then " .. FIGHT_BIND .. "end")
-		SecureHandlerWrapScript(tab, "OnLeave", w, [[ control:ClearBindings() ]])
+	local close = CreateFrame("Button", "WCWindowFightClose", w, "SecureHandlerClickTemplate")
+	close:RegisterForClicks("AnyDown")
+	close:Hide()
+	close:SetAttribute("_onclick", [[ if PlayerInCombat() then self:GetParent():Hide() end ]])
+	if w.CloseButton then WC.MarkIgnored(w.CloseButton) end
+	local stops = {}
+	for _, tab in ipairs(w.Tabs) do stops[#stops + 1] = tab end
+	if w.grip and w.grip:IsProtected() then stops[#stops + 1] = w.grip end
+	for _, stop in ipairs(stops) do
+		SecureHandlerWrapScript(stop, "OnEnter", w, "if PlayerInCombat() then " .. FIGHT_BIND .. "end")
+		SecureHandlerWrapScript(stop, "OnLeave", w, [[ control:ClearBindings() ]])
 	end
 	SecureHandlerSetFrameRef(WCTalkKey, "fightTap", w)
 end
