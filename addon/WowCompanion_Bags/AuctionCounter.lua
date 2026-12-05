@@ -196,6 +196,7 @@ local collect = { id = "collect", title = "Collect", empty = "Nothing of the hou
 	icon = function() return "Mailbox", true end }
 function collect.head()
 	local w = T().Waiting()
+	if w.unknown then return ("unknown since %s"):format(ago(w.asOf)) end
 	return w.live and "the mailbox now" or ("as of the mailbox %s"):format(ago(w.asOf))
 end
 function collect.items()
@@ -279,7 +280,7 @@ function counter.items()
 		right = active > 0 and tostring(active) or nil, icon = [[Interface\Icons\INV_Scroll_03]], go = yours, dim = active == 0 }
 	out[#out + 1] = { key = "buying", name = "Buying", detail = "find and buy anything on the house",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]], go = X.front }
-	out[#out + 1] = { key = "collect", name = "Collect", detail = #w.rows > 0 and ("%d waiting"):format(#w.rows) or "nothing waiting",
+	out[#out + 1] = { key = "collect", name = "Collect", detail = w.unknown and ("unknown since %s"):format(ago(w.asOf)) or #w.rows > 0 and ("%d waiting"):format(#w.rows) or "nothing waiting",
 		right = w.money > 0 and money(w.money) or nil, icon = "Mailbox", atlas = true, go = collect, dim = #w.rows == 0, label = "AT THE MAILBOX" }
 	return out
 end

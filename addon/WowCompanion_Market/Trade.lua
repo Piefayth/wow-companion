@@ -606,27 +606,38 @@ end
 
 -- whether a mailbox is open
 function T.MailOpen() return mailOpen == true end
--- what the mail holds of the house's (MailModel.lua): the mailbox's own while it is open, else
--- the record's as of the mailbox's last opening
-function T.Waiting()
-	local inbox
-	if mailOpen then
-		inbox = {}
-		for i = 1, GetInboxNumItems() do
-			local _, _, _, subject, cash, _, _, items = GetInboxHeaderInfo(i)
-			local m = { returned = isReturn(subject), money = cash, items = {} }
-			if select(5, GetInboxText(i)) then
-				local kind, itemName, _, _, _, _, _, _, _, _, count = GetInboxInvoiceInfo(i)
-				m.invoice, m.name, m.count = kind, itemName, count
-			end
-			for k = 1, items and ATTACHMENTS_MAX_RECEIVE or 0 do
-				local _, id, _, n = GetInboxItem(i, k)
-				if id then m.items[#m.items + 1] = { id = id, n = n } end
-			end
-			inbox[#inbox + 1] = m
+-- the mailbox as the game shows it now: its mails, in MailModel's shape, and how many the server
+-- has not shown yet
+local function readInbox()
+	local inbox = {}
+	local shown, total = GetInboxNumItems()
+	for i = 1, shown do
+		local _, _, _, subject, cash, _, _, items = GetInboxHeaderInfo(i)
+		local m = { returned = isReturn(subject), money = cash, items = {} }
+		if select(5, GetInboxText(i)) then
+			local kind, itemName, _, _, _, _, _, _, _, _, count = GetInboxInvoiceInfo(i)
+			m.invoice, m.name, m.count = kind, itemName, count
 		end
+		for k = 1, items and ATTACHMENTS_MAX_RECEIVE or 0 do
+			local _, id, _, n = GetInboxItem(i, k)
+			if id then m.items[#m.items + 1] = { id = id, n = n } end
+		end
+		inbox[#inbox + 1] = m
 	end
-	return WC.MailModel.Waiting(inbox, trades(), (WowCompanionMarketDB.mailAt or {})[me()])
+	return inbox, math.max(0, (total or shown) - shown)
+end
+-- each reading of the open mailbox kept, this character's: what is left in it when it closes is
+-- the last one (MailModel.Waiting's seen)
+local function keepReading()
+	local inbox, more = readInbox()
+	WowCompanionMarketDB.mailSeen = WowCompanionMarketDB.mailSeen or {}
+	WowCompanionMarketDB.mailSeen[me()] = { at = time(), rows = WC.MailModel.Read(inbox).rows, more = more }
+end
+-- what the mail holds of the house's (MailModel.lua): the mailbox's own while it is open, else
+-- its last reading and what the record says came since
+function T.Waiting()
+	local db = WowCompanionMarketDB
+	return WC.MailModel.Waiting(mailOpen and (readInbox()) or nil, trades(), (db.mailSeen or {})[me()], (db.mailAt or {})[me()])
 end
 
 -- Reading the record -------------------------------------------------------
@@ -747,7 +758,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", 
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED",
 	"AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED",
 	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "OWNED_AUCTIONS_UPDATED",
-	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY" }) do
+	"AUCTION_CANCELED", "AUCTION_HOUSE_AUCTIONS_EXPIRED", "PLAYER_LOGIN", "PLAYER_MONEY", "MAIL_INBOX_UPDATE" }) do
 	f:RegisterEvent(e)
 end
 -- the game's other answers a post may draw, recorded while one is outstanding
@@ -778,6 +789,8 @@ f:SetScript("OnEvent", function(_, event, a, b)
 			WowCompanionMarketDB.mailAt = WowCompanionMarketDB.mailAt or {}
 			WowCompanionMarketDB.mailAt[me()] = time()
 		end
+	elseif event == "MAIL_INBOX_UPDATE" then
+		if mailOpen then keepReading() end
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
 		-- the house's refusal answers whichever press is waiting, an outstanding post first
 		if not answered then purchase.Event(event, a) end

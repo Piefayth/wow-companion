@@ -1,62 +1,79 @@
 -- What the mail holds of the auction house's, pure (tools/test_mail.py): from the mailbox itself
--- while it is open, else from the trade record and said to be so. The Auction critique (2026-12-04):
--- Collect listed a guess as fact (any "collected" note emptied it, a sale's gold still there;
--- purchases never listed).
+-- while it is open, else from the mailbox as last read plus what the record says came since.
+-- The record never knows what was taken: mail taken in Blizzard's mailbox, or by its own take-all,
+-- leaves no note (18 purchases taken that way were listed as waiting for days, 2026-12-04), so the
+-- mailbox's own reading is the only truth of what is left in it.
 --
--- WC.MailModel.Waiting(inbox, record, mailAt) -> { live, asOf, rows = { { kind, name, id, units,
--- money } }, money }:
---   inbox: nil when the mailbox is closed, else its mails as read: { { invoice ("seller", "buyer"
---     or nil), returned (an auction's return by its subject), name (the invoice's item), count, money,
---     items = { { id, n } } } }. kind is "sold" (a seller's invoice: its money), "bought" (a buyer's:
---     its items) or "back" (a cancelled or expired post's return).
---   away: the record's (WowCompanionMarketDB.trades, this character's): each item's units still
---     owed (bought, or a post cancelled or ran out, less what was collected of that item), "bought"
---     or "back" by which owes more; the sales after the last seller's invoice collected. asOf is the
---     mailbox's last opening (mailAt): what the record knew then.
+-- WC.MailModel.Read(inbox) -> { rows = { { kind, name, id, units, money } }, money }: the house's
+--   mail in a mailbox as read: { { invoice ("seller", "buyer" or nil), returned (an auction's
+--   return by its subject), name (the invoice's item), count, money, items = { { id, n } } } }.
+--   kind is "sold" (a seller's invoice: its money), "bought" (a buyer's: its items) or "back" (a
+--   cancelled or expired post's return).
+-- WC.MailModel.Waiting(inbox, record, seen, mailAt) -> { live, asOf, unknown, rows, money }:
+--   inbox: nil when the mailbox is closed, else as Read takes it: then it is the answer, live.
+--   seen: the mailbox's last reading, { at, rows, more } (more: mails past the ones the server
+--     showed); record: this character's trades (WowCompanionMarketDB.trades); mailAt: when its
+--     mailbox was last opened. Away, what waits is the reading's rows and every purchase, cancel,
+--     expiry and sale recorded after it (no mailbox opened since: nothing taken). With no reading
+--     since the mailbox was last opened, or one that could not see every mail, what was left before
+--     is not known: unknown is true, asOf from when it is.
 local M = {}
 WC.MailModel = M
 
-function M.Waiting(inbox, record, mailAt)
+function M.Read(inbox)
 	local out = { rows = {}, money = 0 }
-	if inbox then
-		out.live = true
-		for _, m in ipairs(inbox) do
-			if m.invoice == "seller" and (m.money or 0) > 0 then
-				out.rows[#out.rows + 1] = { kind = "sold", name = m.name, units = m.count, money = m.money }
-				out.money = out.money + m.money
-			elseif m.invoice == "buyer" or m.returned then
-				for _, it in ipairs(m.items or {}) do
-					out.rows[#out.rows + 1] = { kind = m.invoice == "buyer" and "bought" or "back", id = it.id, name = m.name, units = it.n }
-				end
+	for _, m in ipairs(inbox or {}) do
+		if m.invoice == "seller" and (m.money or 0) > 0 then
+			out.rows[#out.rows + 1] = { kind = "sold", name = m.name, units = m.count, money = m.money }
+			out.money = out.money + m.money
+		elseif m.invoice == "buyer" or m.returned then
+			for _, it in ipairs(m.items or {}) do
+				out.rows[#out.rows + 1] = { kind = m.invoice == "buyer" and "bought" or "back", id = it.id, name = m.name, units = it.n }
 			end
-		end
-		return out
-	end
-	out.live, out.asOf = false, mailAt
-	local bought, back, taken, lastSeller = {}, {}, {}, 0
-	for _, t in ipairs(record or {}) do
-		if t.ev == "bought" then bought[t.id] = (bought[t.id] or 0) + (t.units or 0)
-		elseif t.ev == "cancelled" or t.ev == "expired" then back[t.id] = (back[t.id] or 0) + (t.units or 0)
-		elseif t.ev == "collected" then
-			if t.id then taken[t.id] = (taken[t.id] or 0) + (t.count or 0) end
-			if t.kind == "seller" then lastSeller = math.max(lastSeller, t.at or 0) end
-		end
-	end
-	local ids = {}
-	for id in pairs(bought) do ids[#ids + 1] = id end
-	for id in pairs(back) do if not bought[id] then ids[#ids + 1] = id end end
-	table.sort(ids)
-	for _, id in ipairs(ids) do
-		local owed = (bought[id] or 0) + (back[id] or 0) - (taken[id] or 0)
-		if owed > 0 then
-			out.rows[#out.rows + 1] = { kind = (bought[id] or 0) >= (back[id] or 0) and "bought" or "back", id = id, units = owed }
-		end
-	end
-	for _, t in ipairs(record or {}) do
-		if t.ev == "sold" and (t.at or 0) > lastSeller then
-			out.rows[#out.rows + 1] = { kind = "sold", id = t.id, units = t.units, money = t.total or 0 }
-			out.money = out.money + (t.total or 0)
 		end
 	end
 	return out
 end
+
+function M.Waiting(inbox, record, seen, mailAt)
+	if inbox then
+		local out = M.Read(inbox)
+		out.live = true
+		return out
+	end
+	local out = { rows = {}, money = 0, live = false }
+	local since
+	if seen and seen.at and seen.at >= (mailAt or 0) then
+		since, out.unknown = seen.at, (seen.more or 0) > 0
+		for _, r in ipairs(seen.rows or {}) do
+			out.rows[#out.rows + 1] = { kind = r.kind, name = r.name, id = r.id, units = r.units, money = r.money }
+			out.money = out.money + (r.money or 0)
+		end
+	else
+		-- never read since the mailbox was last opened: what it kept then is not known; never opened
+		-- at all, nothing was taken
+		since, out.unknown = mailAt or 0, mailAt ~= nil
+	end
+	out.asOf = since > 0 and since or nil
+	local byId = {}
+	for _, t in ipairs(record or {}) do
+		if (t.at or 0) > since then
+			local kind = t.ev == "bought" and "bought" or (t.ev == "cancelled" or t.ev == "expired") and "back" or nil
+			if kind and t.id then
+				local key = kind .. ":" .. t.id
+				local r = byId[key]
+				if r then r.units = r.units + (t.units or 0)
+				else
+					r = { kind = kind, id = t.id, units = t.units or 0 }
+					byId[key] = r
+					out.rows[#out.rows + 1] = r
+				end
+			elseif t.ev == "sold" then
+				out.rows[#out.rows + 1] = { kind = "sold", id = t.id, units = t.units, money = t.total or 0 }
+				out.money = out.money + (t.total or 0)
+			end
+		end
+	end
+	return out
+end
+
