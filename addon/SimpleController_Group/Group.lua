@@ -17,16 +17,41 @@ local function fade(target, to)
 		fades[target] = g
 	end
 	g:Stop()
-	g.a:SetFromAlpha(target:GetAlpha())
+	g.a:SetFromAlpha(to)
 	g.a:SetToAlpha(to)
+	g.to = to
 	g:Play()
 end
+
+-- Two parts of each Blizzard group cell ignore their parent's alpha, so the fade above leaves
+-- them on screen under ours: the target border (selectionHighlight, RaidFrame-TargetFrame) and
+-- the ready check icon (CompactUnitFrame.xml:50, 87). Each gets its own fade, found by walking
+-- Blizzard's containers (reads only), out of a fight; new cells are picked up as they come.
+local function strays(f, out, depth)
+	if depth > 4 then return end
+	if f.selectionHighlight then out[#out + 1] = f.selectionHighlight end
+	if f.readyCheckIcon then out[#out + 1] = f.readyCheckIcon end
+	for _, child in ipairs({ f:GetChildren() }) do strays(child, out, depth + 1) end
+end
+local function fadeStrays(to)
+	if InCombatLockdown() then return end
+	for _, n in ipairs({ 'CompactPartyFrame', 'CompactRaidFrameContainer' }) do
+		local list = {}
+		if _G[n] then strays(_G[n], list, 0) end
+		for _, region in ipairs(list) do
+			local g = fades[region]
+			if g and g.to ~= to or not g and to == 0 then fade(region, to) end
+		end
+	end
+end
+G.FadeStrays = function() if G.on then fadeStrays(0) end end
 
 local function turnOn()
 	G.on = true
 	RegisterStateDriver(G.party, 'visibility', '[group:raid] hide; [group:party] show; hide')
 	RegisterStateDriver(G.raid, 'visibility', '[group:raid] show; hide')
 	for _, n in ipairs(THEIRS) do fade(_G[n], 0) end
+	fadeStrays(0)
 	SimpleControllerBars.SetGroupCursor(G.cursor)
 	G.PaintAll()
 	G.SyncCursor()
@@ -40,6 +65,7 @@ local function turnOff()
 	G.raid:Hide()
 	G.ring:Hide()
 	for _, n in ipairs(THEIRS) do fade(_G[n], 1) end
+	fadeStrays(1)
 	SimpleControllerBars.SetGroupCursor(nil)
 end
 

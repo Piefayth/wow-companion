@@ -189,9 +189,11 @@ function G.StartPainting()
 		else
 			G.PaintAll()
 			G.SyncCursor()
+			G.FadeStrays()
 		end
 	end)
 	-- range also on a clock: the event does not fire for every change of distance
+	C_Timer.NewTicker(2, G.FadeStrays)
 	C_Timer.NewTicker(0.5, function()
 		if not G.on then return end
 		for _, c in ipairs(G.cells) do if c:IsVisible() and UnitExists(c.unit) then P.range(c) end end
