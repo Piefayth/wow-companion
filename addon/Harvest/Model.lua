@@ -402,9 +402,10 @@ M.FIELDS = {
 	container = { "id", "copper", "items", "mixed", "busy" },
 	at = { "map", "x", "y", "as", "z", "ze", "area", "art" },
 	unit = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
-		"pvp", "uclass", "behind", "drunk", "ctype", "related", "quests" },
+		"pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat" },
 	dialog ={ "what", "source", "map", "x", "y", "life" },
-	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range" },
+	edge = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range", "tap", "combat", "target",
+		"threat" },
 	life = { "life", "npc", "guid" },
 	rungs = { "rows" },
 	gossip = { "source", "rows" },
@@ -514,6 +515,16 @@ local CHANGED17 = {
 for schema = 1, 16 do
 	M.BEFORE[schema] = M.BEFORE[schema] or {}
 	for kind, fields in pairs(CHANGED17) do M.BEFORE[schema][kind] = M.BEFORE[schema][kind] or fields end
+end
+-- schema 19 gave unit and edge whether the creature was disturbed (combat, target, threat; edge tap):
+-- every older schema with no entry of its own had schema 18's
+local UNIT18 = { "via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
+	"pvp", "uclass", "behind", "drunk", "ctype", "related", "quests" }
+local EDGE18 = { "edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range" }
+for schema = 1, 18 do
+	M.BEFORE[schema] = M.BEFORE[schema] or {}
+	M.BEFORE[schema].unit = M.BEFORE[schema].unit or UNIT18
+	M.BEFORE[schema].edge = M.BEFORE[schema].edge or EDGE18
 end
 M.ROWS = {
 	vendor = { "item", "price", "stack", "stock", "usable", "items", "currencies", "purchasable", "queststart" },

@@ -143,6 +143,21 @@ function H.Near(unit, site)
 	return bits
 end
 
+-- Whether a creature was disturbed, as a record's fields, read at site: combat (UnitAffectingCombat),
+-- target (it had one: UnitExists of its target), threat (the player's UnitThreatSituation on it,
+-- 0 to 3, -1 when the player is not on its threat list; secret in a fight's restrictions: unknown).
+-- A pulled creature is seen where it was dragged, never where it stands (the player, 2026-12-04:
+-- "the undisturbed state has much higher confidence"), so only an undisturbed sighting places one
+-- (Harvest_Checklist's Places.lua). Its health would say so too, but the game keeps a creature's
+-- health secret out of a fight as well (measured 2026-12-04, three plates: UnitHealth and
+-- UnitHealthMax secret), so it is not read; nor is "tagged by anyone": this build has no
+-- UnitIsTapped, only UnitIsTapDenied (tagged by someone not of the player's group: `tap`).
+function H.Disturbed(unit, site)
+	local raw = UnitThreatSituation("player", unit)
+	local threat = raw == nil and -1 or H.Read(site .. ".threat", raw)
+	return H.Read(site .. ".combat", UnitAffectingCombat(unit)), H.Read(site .. ".target", UnitExists(unit .. "target")), threat
+end
+
 -- how many are in the player's group, 0 alone
 function H.Group() return GetNumGroupMembers() end
 

@@ -370,7 +370,7 @@ def main():
         f = Rules.Facts()
         head = dict(TRUSTED) if trusted else dict(TRUSTED, nameplateShowOffscreen="0")
         Rules.Add(f, lua.table_from(head), 1, "s", 45)
-        rec = {"kind": "unit", "via": via, "npc": 9, "map": 7, "x": 1, "y": 2}
+        rec = dict(CALM, kind="unit", via=via, npc=9, map=7, x=1, y=2)
         if near is not None:
             rec["near"] = near
         Rules.Add(f, lua.table_from(rec), 100, "s", 45)
@@ -810,6 +810,9 @@ def shapes(lua, G, lcons, cons, reg, allowed, inside, rnd, check, run):
 TRUSTED = {"kind": "session", "schema": 17, "time": 1, "start": "login", "nameplateShowFriendlyNpcs": "1",
            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
            "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"}
+# a creature's record undisturbed (Harvest's H.Disturbed, schema 19), the only kind that places it:
+# out of a fight, no target, the player off its threat list, untagged by others
+CALM = {"tap": False, "combat": False, "target": False, "threat": -1}
 
 
 def regions(lua, G, T, rnd, check):
@@ -882,8 +885,8 @@ def regions(lua, G, T, rnd, check):
             rng = {339: 1 if d <= 30 + off else 0}
             if 8 + off <= d <= 25 + off:
                 rng[5185] = 1
-            rec = {"kind": "edge", "edge": rnd.choice(["in", "near", "range"]), "npc": 9, "life": 1, "near": near, "dead": False,
-                   "loading": False, "map": 7, "x": px / m.w * 1000, "y": py / m.h * 1000, "ms": i, "range": lua.table_from(rng)}
+            rec = dict(CALM, kind="edge", edge=rnd.choice(["in", "near", "range"]), npc=9, life=1, near=near, dead=False,
+                       loading=False, map=7, x=px / m.w * 1000, y=py / m.h * 1000, ms=i, range=lua.table_from(rng))
             T.Add(f, lua.table_from(rec), 2 + i, "s", 45)
         p = T.Places(f, 7, m, 9)
         spots = list(p.spots.values())
@@ -931,8 +934,8 @@ def regions(lua, G, T, rnd, check):
                     d = rnd.uniform(3, 25)
                     px, py = tx + d * math.cos(a), ty + d * math.sin(a)
                     near = sum(1 << j for j in range(4) if d <= mid[j])
-                    rec = {"kind": "edge", "edge": "near", "npc": 9, "life": 1, "near": near, "dead": False, "loading": False,
-                           "map": 7, "x": px / m.w * 1000, "y": py / m.h * 1000, "ms": i}
+                    rec = dict(CALM, kind="edge", edge="near", npc=9, life=1, near=near, dead=False, loading=False,
+                               map=7, x=px / m.w * 1000, y=py / m.h * 1000, ms=i)
                     T.Add(f, lua.table_from(rec), 10 * s + 1 + i, scope, 45)
             T.Add(f, lua.table_from({"kind": "kill", "k": 1, "npc": 9, "group": 0, "map": 7, "x": 500, "y": 500}), 30, "b", 45)
             out.append(len(f.livesOf[9]))
@@ -958,7 +961,8 @@ def absences(lua, G, T, rnd, check):
     def holds(p, x, y):
         return any(T.Shape(a) and G.InShape(T.Shape(a), x, y) for a in things(p))
 
-    def world(seed, tx, ty, kind, foot=True, burst=False, window=False, peace=None, roam=False, pinned=False, holiday=None):
+    def world(seed, tx, ty, kind, foot=True, burst=False, window=False, peace=None, roam=False, pinned=False, holiday=None,
+              pulled=False):
         r = random.Random(seed)
         f = T.Facts()
         ms = [0]
@@ -971,10 +975,10 @@ def absences(lua, G, T, rnd, check):
         def add(rec):
             T.Add(f, lua.table_from(rec), 1, "s", 45, cur[0])
 
-        def edge(e, x, y, near=0, life=1, npc=9, at_ms=None):
+        def edge(e, x, y, near=0, life=1, npc=9, at_ms=None, calm=CALM):
             ms[0] = at_ms if at_ms is not None else ms[0] + 1000
-            add({"kind": "edge", "edge": e, "npc": npc, "life": life, "near": near, "dead": False, "loading": False,
-                 "map": 7, "x": x, "y": y, "ms": ms[0]})
+            add(dict(calm, kind="edge", edge=e, npc=npc, life=life, near=near, dead=False, loading=False,
+                     map=7, x=x, y=y, ms=ms[0]))
 
         def at(x, y):
             # not on foot (foot False: flying), the path reads no absence: the world uncut
@@ -1023,6 +1027,15 @@ def absences(lua, G, T, rnd, check):
             ox2, oy2 = tx - 38, ty
             at(ox2, oy2)
             edge("out", ox2, oy2)
+        if pulled:
+            # the party tags it and drags it 150 yd north to the player, whose plate sees it there, in
+            # every interaction distance: in a fight, tagged, targeting, the player on its threat list
+            fight = {"tap": False, "combat": True, "target": True, "threat": 2}
+            px, py = tx, ty - 150
+            at(px, py)
+            edge("in", px, py, near=15, calm=fight)
+            edge("near", px + 2, py, near=15, calm=fight)
+            edge("out", px + 2, py, near=15, calm=fight)
         return T.Places(f, 7, m, 9), f
 
     for run in range(30):
@@ -1042,6 +1055,17 @@ def absences(lua, G, T, rnd, check):
                       % (run, name, squares(p), squares(q)))
         p, f = world(seed, tx, ty, kind="gap", roam=True)
         check(p.moved and f.stats.cut == 0, "15 run %d: a roamer was cut" % run)
+        # pulled (the player, 2026-12-04: "the undisturbed state has much higher confidence"): its
+        # sightings in a fight where it was dragged place nothing, never make it a roamer, and leave its
+        # plate's absences on that stretch unread; its undisturbed ones still place it
+        p, f = world(seed, tx, ty, kind="gap", pulled=True)
+        q, _ = world(seed, tx, ty, kind="gap", foot=False, pulled=True)
+        check(holds(p, tx, ty), "15 run %d (pulled): the ground it stood on was lost" % run)
+        check(not holds(p, tx, ty - 150), "15 run %d (pulled): placed where it was dragged" % run)
+        check(not p.moved, "15 run %d (pulled): dragged in a fight, called a roamer" % run)
+        check(squares(p) == squares(q) and f.stats.cut == 0,
+              "15 run %d (pulled): an absence read on a stretch it was seen in a fight (%d of %d squares, %d cuts)"
+              % (run, squares(p), squares(q), f.stats.cut))
         # a holiday's creature: away once its holiday ended, so a walk then cuts nothing; a walk while
         # it was on cuts as any; it is known as only seen during it
         for kind, args in (("gap", {}), ("after", {"peace": True})):

@@ -33,10 +33,9 @@ import re
 import sys
 import time
 
-from lupa import lua51
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import luagame  # noqa: E402 (Lua 5.1 as the client runs it, and the stand-ins' strict names)
 import test_checklist_window as tcw  # noqa: E402 (the stand-in of the game's frames)
 
 ROOT = os.path.join(HERE, "..")
@@ -817,7 +816,8 @@ def market_files():
 
 
 def run(texts, character, map_, x, y, preread, hide=(), market=None):
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
+    luagame.strict(lua)  # the stand-in's Known/Unknown (test_checklist_window's setup does the same)
     g = lua.globals()
     g.MAP, g.CHILD, g.PARENT, g.NEIGHBOUR, g.MW, g.MH = map_, -9, -1, -77, 1400.0, 933.0
     g.SEED = 1

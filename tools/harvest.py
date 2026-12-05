@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 18
+SCHEMA = 19
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -79,9 +79,10 @@ FIELDS = {
     "container": ["id", "copper", "items", "mixed", "busy"],
     "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
-             "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests"],
+             "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat"],
     "dialog": ["what", "source", "map", "x", "y", "life"],
-    "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range"],
+    "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range", "tap", "combat", "target",
+             "threat"],
     "life": ["life", "npc", "guid"],
     "rungs": ["rows"],
     "gossip": ["source", "rows"],
@@ -175,6 +176,8 @@ ROWS = {
 # wrote an empty window whose corpse the game's answer named as that corpse's kill window, nothing in it.
 # Schema 18 added the header's events and the events line (Holidays.lua: the holidays on, by the game's
 # calendar, {event ID: icon file ID}; unknown until the calendar answers) and changed no older line.
+# Schema 19 gave unit and edge whether the creature was disturbed (below): a pulled creature's sighting
+# is where it was dragged to, never where it stands, so only an undisturbed one places it.
 UNIT3 = ["via", "npc", "level", "class", "reaction", "map", "x", "y"]
 UNIT8 = ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "cx", "cy", "cd"]
 QUEST6 = ["open"]
@@ -233,10 +236,17 @@ CHANGED17 = {
 for _schema in range(1, 17):
     for _kind, _fields in CHANGED17.items():
         BEFORE.setdefault(_schema, {}).setdefault(_kind, _fields)
+# schema 19 gave unit and edge whether the creature was disturbed: combat (UnitAffectingCombat), target
+# (it had one), threat (the player's UnitThreatSituation on it, -1 off its threat list), and edge tap;
+# every older schema with no entry of its own had schema 18's
+for _schema in range(1, 19):
+    BEFORE.setdefault(_schema, {}).setdefault("unit", CHANGED17["unit"] + ["ctype", "related", "quests"])
+    BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
+                                                       "alpha", "range"])
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",
-         "purchasable", "queststart", "related", "trivial", "repeatable", "selectable"}
+         "purchasable", "queststart", "related", "trivial", "repeatable", "selectable", "combat", "target"}
 TABLES = {"items", "currencies", "rewards", "choices", "range", "events"}  # {id: n}, empty for "-"
 LISTS = {"add", "drop", "objectives", "creatures", "area", "bonus", "quests", "spells"}  # numbers joined by "," (a row's by "+"), empty for "-"
 SOURCES = {"n": "npc", "o": "object", "i": "item"}

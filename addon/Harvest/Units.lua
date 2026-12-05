@@ -11,7 +11,8 @@
 -- ID; schema 17), whether the game says it bears on a quest in the log (related:
 -- C_QuestLog.UnitIsRelatedToActiveQuest) and, unless that says no, the quests its tooltip names
 -- (quests: each QuestTitle line's ID, as QuestieTrace found Forever's tooltips list them; the
--- 2026-12-04 audit's 5: a quest's creature was never named before), and where the player stood (its health is hidden out of a
+-- 2026-12-04 audit's 5: a quest's creature was never named before), whether it was disturbed (combat,
+-- target, threat: Core.lua's H.Disturbed; schema 19), and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
 -- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
 -- not written, only counted (unit.theirs): it is a player's, not the world's. Nor is one whose
@@ -70,6 +71,7 @@ local function sighted(unit, via, guid)
 	seen[via .. guid] = true
 	local map, x, y = H.Place()
 	local related = H.Read("unit.related", C_QuestLog.UnitIsRelatedToActiveQuest(unit))
+	local combat, target, threat = H.Disturbed(unit, "unit")
 	H.Write({ kind = "unit", via = via, npc = npc, level = H.Read("unit.level", UnitLevel(unit)),
 		class = H.Read("unit.class", UnitClassification(unit)), reaction = H.Read("unit.reaction", UnitReaction(unit, "player")),
 		map = map, x = x, y = y, dead = H.Read("unit.dead", UnitIsDead(unit)),
@@ -79,7 +81,7 @@ local function sighted(unit, via, guid)
 		uclass = H.Read("unit.uclass", (select(2, UnitClassBase(unit)))),
 		behind = via == "plate" and H.Read("unit.behind", C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)) or nil,
 		drunk = H.drunk, ctype = H.Read("unit.ctype", (select(2, UnitCreatureType(unit)))), related = related,
-		quests = related ~= false and quests(unit) or nil })
+		quests = related ~= false and quests(unit) or nil, combat = combat, target = target, threat = threat })
 end
 
 local function token(unit, via)

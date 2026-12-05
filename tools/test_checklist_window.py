@@ -1432,8 +1432,8 @@ def planted(lua, M):
             "level": 10, "events": {}, "nameplateMaxDistance": "45", "nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
             "nameplateShowOffscreen": "1"}
     def sighted(n, x, y, reaction=5, attack=False):
-        return {"kind": "unit", "via": "plate", "npc": n, "level": 5, "class": "normal", "reaction": reaction, "map": MAP, "x": x, "y": y,
-                "attack": attack}
+        return dict(tc.CALM, kind="unit", via="plate", npc=n, level=5, **{"class": "normal"}, reaction=reaction, map=MAP, x=x, y=y,
+                    attack=attack)
     recs = [
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 1, "map": MAP, "x": 300, "y": 300},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
@@ -1441,8 +1441,7 @@ def planted(lua, M):
         sighted(3, 300, 700), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2, attack=True),
         # creature 4's plate came (its life's "in" edge, past every interaction distance): it is
         # known by an area alone
-        {"kind": "edge", "edge": "in", "npc": 4, "life": 40, "near": 0, "dead": False, "loading": False, "map": MAP,
-         "x": 700, "y": 700, "ms": 0},
+        dict(tc.CALM, kind="edge", edge="in", npc=4, life=40, near=0, dead=False, loading=False, map=MAP, x=700, y=700, ms=0),
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},
         {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},
@@ -1472,8 +1471,8 @@ def planted(lua, M):
         sighted(12, 450, 450),
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 150, "y": 850},
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 13, "map": MAP, "x": 850, "y": 150},
-    ] + [{"kind": "edge", "edge": "near", "npc": 7, "life": life, "near": 15, "dead": False, "loading": False, "map": MAP,
-          "x": x, "y": y, "ms": 0} for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400))]
+    ] + [dict(tc.CALM, kind="edge", edge="near", npc=7, life=life, near=15, dead=False, loading=False, map=MAP, x=x, y=y, ms=0)
+         for life, x, y in ((1, 200, 200), (2, 200, 400), (1, 300, 200), (2, 300, 400))]
     lines = [M.Line(tc.to_lua(lua, head), 0)] + [M.Line(tc.to_lua(lua, r), 1 + i) for i, r in enumerate(recs)]
     return ["\n".join(lines)], 1000 + len(recs) + 10
 

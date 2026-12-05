@@ -26,7 +26,9 @@
 -- at the edge, two decimals: the game sets it each frame from the distance, times 0.4 out of
 -- sight (nameplateOccludedAlphaMult; not eased, run 10), so it tells a creature seen from one
 -- behind a wall, coarsely; nil while the plates are hidden (Mode.lua's alphas at 0). ms is the
--- client's clock (GetTime) in milliseconds, to order edges inside a second.
+-- client's clock (GetTime) in milliseconds, to order edges inside a second. tap, combat, target and
+-- threat say whether the creature was disturbed at the edge (schema 19: Core.lua's H.Disturbed): a
+-- pulled creature's edges are where it was dragged, so only an undisturbed edge places it.
 --
 -- range is { [spell] = 1 within, 0 beyond } for the rungs that answered for this unit (a heal
 -- answers only for a friend, a harmful spell only for a foe; one that answers nothing is left
@@ -102,11 +104,18 @@ local function alpha(unit)
 	return a and math.floor(a * 100 + 0.5) / 100
 end
 
--- near, range and dead as read at the edge (nil: unread)
+-- near, range and dead as read at the edge (nil: unread); with the unit, whether it was disturbed
+-- (tap, combat, target, threat: Core.lua's H.Disturbed), unread without it
 local function edge(what, p, unit, near, range, dead)
 	local map, x, y = H.Place()
+	local tap, combat, target, threat
+	if unit then
+		tap = H.Read("edge.tap", UnitIsTapDenied(unit))
+		combat, target, threat = H.Disturbed(unit, "edge")
+	end
 	H.Write({ kind = "edge", edge = what, npc = p.npc, life = p.life, near = near, dead = dead, loading = loading,
-		map = map, x = x, y = y, ms = math.floor(GetTime() * 1000 + 0.5), alpha = unit and alpha(unit), range = range })
+		map = map, x = x, y = y, ms = math.floor(GetTime() * 1000 + 0.5), alpha = unit and alpha(unit), range = range,
+		tap = tap, combat = combat, target = target, threat = threat })
 end
 
 H.Events({

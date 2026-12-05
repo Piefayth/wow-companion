@@ -39,8 +39,10 @@ local M = H.Model
 -- related and quests; vendor rows' purchasable and queststart; handin's spells and skill; offer
 -- rows' trivial, frequency and repeatable; gossip rows' override; craft's place; the flight,
 -- graveyard and entrance lines; an empty window's corpse as its kill window (Model.lua's Shut); 18
--- the header's events and the events line (Holidays.lua: the holidays on, by the calendar)
-local SCHEMA = 18
+-- the header's events and the events line (Holidays.lua: the holidays on, by the calendar); 19
+-- unit's and edge's combat, target and threat, and edge's tap (Core.lua's H.Disturbed: a pulled
+-- creature is seen where it was dragged, so only an undisturbed one says where it stands)
+local SCHEMA = 19
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}

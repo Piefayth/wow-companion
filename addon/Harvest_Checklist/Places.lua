@@ -5,7 +5,8 @@
 -- life holds (Grid.lua's G.Region; a life is one GUID, Harvest's Edges.lua): a spot, an area, or
 -- where it roams when its bounds share no point (it moved, proven). Where the player walked and a
 -- standing life's plate did not show cuts ground from its place (T.ABSENT, placeOf), the weaker
--- evidence: presence overrules it. A database never puts a thing
+-- evidence: presence overrules it. Only a creature seen undisturbed is placed (calm: a pulled one is
+-- seen where it was dragged). A database never puts a thing
 -- anywhere: its spawns are claims about a world that changes by season, quest state and phase (the
 -- player, 2026-12-03). The Compendium (BookTab.lua) asks it of each creature it shows.
 local T = {}
@@ -192,6 +193,14 @@ end
 -- the only ones a nameplate's reading places a creature under (the player, 2026-12-04: old readings
 -- under other settings blown away): Grid.lua's G.Trusted, the same test "walked" reads
 local function trusted(rec) return Grid.Trusted(Grid.Plates(rec)) end
+-- A record of a creature undisturbed (Harvest's H.Disturbed, schema 19): out of a fight, no target,
+-- the player not on its threat list, untagged by others. Only such a one says where it stands: a
+-- pulled creature (a party tags it far off and drags it to the player, whose plate sees it first) is
+-- seen where it was dragged (the player, 2026-12-04: "the undisturbed state has much higher
+-- confidence"). A record without the fields (before schema 19) or with one unread is not.
+local function calm(rec)
+	return rec.combat == false and rec.target == false and rec.threat == -1 and rec.tap == false
+end
 -- a stretch ends (a layer move, an instance left or entered): the creatures in view then are gone
 -- from it, their runs closed with no distance read
 local function stretch(sc, scope)
@@ -321,7 +330,7 @@ function add(f, rec, time, scope, reach)
 		-- places it, with its life. Another way of seeing it (target, mouse, soft) is a sighting no
 		-- life names, bound by the interaction distances when read (T.NEAR); nothing without a bound
 		local sc = scope and f.scopes[scope]
-		if rec.via == "plate" or not (sc and sc.trust) or not rec.near then return peace or false end
+		if rec.via == "plate" or not (sc and sc.trust) or not rec.near or not calm(rec) then return peace or false end
 		local lo, hi = 0, math.huge
 		nearBounds(rec.near, function(x, z) lo, hi = math.max(lo, x), math.min(hi, z) end)
 		return hi < math.huge and sight(f, rec.npc, rec, lo, hi, scope) or peace or false
@@ -347,6 +356,13 @@ function add(f, rec, time, scope, reach)
 		if not l then return false end
 		sc.sk = sc.sk or scope .. "#" .. sc.stretch
 		local ran = plate(sc, l, rec)
+		if not calm(rec) then
+			-- a disturbed creature (calm) bounds nothing, and on this stretch its plate's absences say
+			-- nothing either (absent): in a fight it may stand anywhere, before and after
+			l.disturbed = l.disturbed or {}
+			l.disturbed[sc.sk] = true
+			return wider or ran
+		end
 		edgeLife, edgeRec, edgeChanged, edgeRd = l, rec, wider or ran, sc.rounded
 		if rec.edge ~= "out" and reach and reach > 0 then addEdge(0, reach + T.PLATE) end
 		if rec.near then nearBounds(rec.near, addEdge) end
@@ -482,8 +498,10 @@ end
 -- would have shown: between two of its runs whose first ended at a distance and whose second began
 -- outside a burst (it was there before and after, so then too), or before its first or after its
 -- last when the player could never attack it (peace: no one of the player's side ends its life, so
--- it stood there all the stretch); never while its plate showed
+-- it stood there all the stretch); never while its plate showed, nor on a stretch where it was seen
+-- disturbed (calm: in a fight it can be anywhere)
 local function absent(l, sk, k, peace)
+	if l.disturbed and l.disturbed[sk] then return false end
 	local prev, nxt
 	for _, r in ipairs(l.runs[sk]) do
 		if r.from < k and (not r.to or k <= r.to) then return false end
