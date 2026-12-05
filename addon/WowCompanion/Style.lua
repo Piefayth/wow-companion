@@ -767,6 +767,33 @@ local function makeLabel(content)
 	return l
 end
 
+-- The box a search field's row becomes while it is typed in (the Compendium's, Buying's): an edit
+-- box of ours with no art of its own (the row's sunk field is its box: Blizzard's input box drew a
+-- second border inside it, over the row's word), its words in the Body face exactly where the
+-- row's own word stands, which it hides while it is shown. UIParent's, never a child of the
+-- protected window. Style.FieldBox(name) -> box; box:Over(row, word, right): over row, in place
+-- of its font string word, ending right short of the row's right edge.
+function Style.FieldBox(name)
+	local box = CreateFrame("EditBox", name, UIParent)
+	box:SetFontObject(_G[Style.FONT.row])
+	box:SetAutoFocus(false)
+	box:Hide()
+	function box:Over(row, word, right)
+		if self.covers then self.covers:SetAlpha(1) end
+		self.covers = word
+		word:SetAlpha(0)
+		self:ClearAllPoints()
+		self:SetPoint("LEFT", word, "LEFT", 0, 0)
+		self:SetPoint("RIGHT", row, "RIGHT", -right, 0)
+		self:SetHeight(24)
+	end
+	box:HookScript("OnHide", function(self)
+		if self.covers then self.covers:SetAlpha(1) end
+		self.covers = nil
+	end)
+	return box
+end
+
 -- A stop's joint, wherever a route is drawn (a plan's vine, its map, a plan's slab): Blizzard's
 -- talent node ring in the window's bronze, its number inside on the stone, no disc behind it; gold
 -- for the stop headed to, ticked in bronze when done. Style.Joint(parent) -> joint;

@@ -5034,10 +5034,8 @@ end
 -- Escape clears them, a click elsewhere or the keyboard addon closing on it keeps them (a focused
 -- box keeps the pad's buttons, so it lets go then). Each change of the words searches again
 -- (FX.search) and draws Home, the cursor staying on the box; circle then clears them.
-FX.box = CreateFrame("EditBox", "WowCompanionFindBox", UIParent, "InputBoxTemplate")
-FX.box:SetAutoFocus(false)
+FX.box = S.FieldBox("WowCompanionFindBox")
 FX.box:SetMaxLetters(60)
-FX.box:Hide()
 function FX.done(keep)
 	if not FX.typing then return end
 	FX.typing = false
@@ -5080,10 +5078,7 @@ function FX.type(b)
 		box:SetFrameStrata(w:GetFrameStrata())
 		box:SetFrameLevel(w:GetFrameLevel() + 40)
 	end
-	box:ClearAllPoints()
-	box:SetPoint("LEFT", b, "LEFT", 10, 0)
-	box:SetPoint("RIGHT", b, "RIGHT", -10, 0)
-	box:SetHeight(22)
+	box:Over(b, b.name, 36)
 	FX.boxRow = b
 	FX.typing = true
 	box:SetText(FX.want or FX.query)
