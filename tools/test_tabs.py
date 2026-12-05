@@ -94,9 +94,13 @@ def aims(window):
     page: left on a button the change hid, any QUEST_LOG_UPDATE focuses the world map (QuestMapFrame.lua's
     full update), a Lua error and the controller's cursor suspended (2026-12-05)."""
     select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
-    if select and "WC.Window.AimPage()" in select.group(0):
-        return []
-    return ["choosing a tab leaves Blizzard's cursor where it was, on a page now hidden"]
+    if not (select and "WC.Window.AimPage(" in select.group(0)):
+        return ["choosing a tab leaves Blizzard's cursor where it was, on a page now hidden"]
+    # the window's own switch hands itself over: SelectTab runs while the window is built, and asking
+    # window() there built it again, without end (the game stopped the addon at every load, 2026-12-05)
+    if "WC.Window.AimPage(frame)" not in select.group(0):
+        return ["the window's tab switch asks window() for itself: it runs while the window is built, a loop"]
+    return []
 
 STAND_IN = r"""
 local hooks = {}
