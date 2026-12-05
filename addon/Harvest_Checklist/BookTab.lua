@@ -54,7 +54,7 @@ local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
 -- the nearest's distance at its foot (none while the journal is read: the status line says so)
-local TILE = { h = 120, min = 100, gap = 8, most = 5, icon = 36 } -- its picture large enough for the bark rim (Style.Icon)
+local TILE = { h = 108, min = 92, gap = 8, most = 5, icon = 36 } -- its picture large enough for the bark rim (Style.Icon)
 local STATUS_H = 26 -- Home's status line under the search: the journal's bar while it is read, then what is known
 local SHOW = 5          -- a thing's section shows this many rows, then "All n"
 local NEAR = 100        -- Nearby's first heading: within this many yards
@@ -2612,8 +2612,10 @@ local function homeItems(ent)
 		out[2] = { key = "home:status", note = "", status = true }
 		return findRows(ent, out)
 	end
-	local status = { key = "home:status", note = "", status = true }
-	out[2] = status
+	-- the status line under the search only while the journal is read (its bar); what is known is
+	-- said in the band, at its right (the mock the player approved has no line there)
+	FX.homeKnown = nil
+	if not C.Ready() then out[2] = { key = "home:status", note = "", status = true } end
 	local nHere, nearest, nd = 0, nil, nil
 	local _, px, py = player()
 	local todo = 0
@@ -2631,7 +2633,7 @@ local function homeItems(ent)
 				end
 			end
 		end
-		status.note = ("%s known"):format(S.Count(known))
+		FX.homeKnown = ("%s known"):format(S.Count(known))
 	end
 	local so = C.Ready() and "" or " so far"
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
@@ -4273,7 +4275,8 @@ local function drawTrail()
 	local room = UI.trail:GetWidth() - PAD - S.HEAD_END - 16
 	-- laid out again only when its words, its room or the back button changed: a draw that leaves
 	-- the trail as it was touches none of its frames (the player saw the head stutter)
-	local count = UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
+	local count = nav:Top().place.kind == "home" and FX.homeKnown
+		or UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
 	if count ~= UI.countText then
 		UI.countText = count
 		UI.count:SetText(count)
@@ -4474,6 +4477,8 @@ function UI.paintItem(it, s, nh, nr)
 		b.lit:ClearAllPoints()
 		b.lit:SetPoint("TOPLEFT", inset, -inset)
 		b.lit:SetPoint("BOTTOMRIGHT", -inset, inset)
+		-- a tile's name is Small, as the mock's (its picture and its distance carry it); a row's Body
+		b.name:SetFontObject(tile and S.FONT.caption or S.FONT.row)
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
 		b.right:SetJustifyH(tile and "CENTER" or "RIGHT")
 		b.name:SetWordWrap(tile)
@@ -4483,8 +4488,8 @@ function UI.paintItem(it, s, nh, nr)
 			b:SetSize(UI.tileW, TILE.h)
 			b.icon:SetPoint("CENTER", b, "TOP", 0, -(12 + TILE.icon / 2))
 			b.chev:Hide()
-			b.name:SetPoint("TOPLEFT", 8, -(12 + TILE.icon + 8))
-			b.name:SetPoint("BOTTOMRIGHT", -8, 24)
+			b.name:SetPoint("TOPLEFT", 6, -(12 + TILE.icon + 8))
+			b.name:SetPoint("BOTTOMRIGHT", -6, 24)
 			b.right:SetPoint("BOTTOMLEFT", 8, 8)
 			b.right:SetPoint("BOTTOMRIGHT", -8, 8)
 		else

@@ -629,32 +629,25 @@ function Style.Lamp(owner, sub)
 	lamp:Hide()
 	return lamp
 end
--- A run of rows sits in a container: the lighter stone in a one-pixel bronze frame, a faint light
--- along its top. Style.Container(owner) -> box, drawn by owner under its children;
+-- A run of rows sits in a container: sunk a little into the page's stone (a shade darker, as the
+-- mock the player approved measures: 18 against the column's 21) in a one-pixel bronze frame. Style.Container(owner) -> box, drawn by owner under its children;
 -- box:Set(x, top, w, h) from owner's top left, box:Hide().
 local CONTAINER_LINE = 0.55
 Style.CONTAINER_LINE = CONTAINER_LINE -- for what is a container of one (a tile)
 function Style.Container(owner)
 	local box = {}
 	box.stone = owner:CreateTexture(nil, "BACKGROUND", nil, 1)
-	Style.Stone(box.stone, "claude")
-	box.top = owner:CreateTexture(nil, "BACKGROUND", nil, 2)
-	box.top:SetColorTexture(1, 1, 1, 0.05)
-	box.top:SetPoint("TOPLEFT", box.stone)
-	box.top:SetPoint("TOPRIGHT", box.stone)
-	box.top:SetHeight(Style.Pixel(owner))
+	box.stone:SetColorTexture(0, 0, 0, 0.13)
 	box.hair = Style.Hairframe(owner, box.stone, { Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], CONTAINER_LINE })
 	function box:Set(x, top, w, h)
 		self.stone:ClearAllPoints()
 		self.stone:SetPoint("TOPLEFT", owner, "TOPLEFT", x, top)
 		self.stone:SetSize(w, h)
 		self.stone:Show()
-		self.top:Show()
 		self.hair:SetShown(true)
 	end
 	function box:Hide()
 		self.stone:Hide()
-		self.top:Hide()
 		self.hair:SetShown(false)
 	end
 	return box
