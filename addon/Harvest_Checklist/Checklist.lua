@@ -404,9 +404,11 @@ function C.Walk(map)
 end
 
 -- whether the walking maps put ground one can walk under the point east, south (yards) of map:
--- true, false (none: a wall, a cliff face, the sea; or a tile they cannot tell), nil while its tile
--- is still read (ms milliseconds of reading a call: ask again); true without walking maps (Sources:
--- every cell is ground). Their tiles' cells are 4.17 yd, the Compendium's squares' size; C.Off is
+-- true, false (none: a wall, a cliff face, the sea, a tile with nothing), nil while its tile is
+-- still read (ms milliseconds of reading a call: ask again); true without walking maps and on a tile
+-- they cannot tell (Sources: every cell is ground; a tile they could not tell was called no ground,
+-- and every square of Bounty Hunter Kolark's tiers in Orgrimmar went with it, his own spot too,
+-- 2026-12-05). Their tiles' cells are 4.17 yd, the Compendium's squares' size; C.Off is
 -- of whole cells (G.CELL) only, and Orgrimmar has none of them (2026-12-05).
 function C.Ground(map, east, south, ms)
 	if not C.Sources.HasGround() then return true end
@@ -415,6 +417,7 @@ function C.Ground(map, east, south, ms)
 	local x, y = top - south, left - east
 	local s, x0, y0, cs, n = C.Sources.Ground(inst, x, y, nil, ms)
 	if s == true then return nil end
+	if s == nil then return true end
 	if type(s) ~= "string" then return false end
 	return s:byte(math.floor((x - x0) / cs) * n + math.floor((y - y0) / cs) + 1) == 1
 end

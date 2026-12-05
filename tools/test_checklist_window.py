@@ -1351,6 +1351,17 @@ do
 		problem("planted creature 4's area is not listed apart from a spot")
 	end
 end
+-- A tile the walking maps cannot tell (Polestar's engine answering nil) is ground, as with no
+-- walking maps at all, never "no ground" (that cut every square of Bounty Hunter Kolark's tiers in
+-- Orgrimmar, his own spot too, live, 2026-12-05); a tile with nothing (false) is none
+if Polestar_NavEngine then
+	local was = Polestar_NavEngine.Ground
+	Polestar_NavEngine.Ground = function() return nil end
+	if C.Ground(MAP, 100, 100, 1) ~= true then problem("a tile the walking maps cannot tell is not ground") end
+	Polestar_NavEngine.Ground = function() return false end
+	if C.Ground(MAP, 100, 100, 1) ~= false then problem("a tile the walking maps hold nothing on is ground") end
+	Polestar_NavEngine.Ground = was
+end
 -- A creature's own page shows where it may be whatever row the cursor is on, unless the row is a
 -- thing with a place of its own or an item's price chart (the cursor's thing, else the page's
 -- thing), and while a reader is busy the whole time: Bounty Hunter Kolark's page never made his tiers

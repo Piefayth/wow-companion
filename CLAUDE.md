@@ -518,7 +518,7 @@ extras a player may use, never required (the player, 2026-11-11).
     against the best of its sighting or corridor: **Sure** at a third of it or more (approved; a corridor's only with
     `G.REACH` of slack or less), **Weakly** at a tenth (approved; a square never looked at always passes it); a sighting or
     corridor wider than one plate's circle (508 squares) places nothing; each tier keeps only ground one can walk (`T.Floor`,
-    the walking maps through `C.Ground`) and no fragment of 3 squares or fewer (the narrowest band a reading gives, an
+    the walking maps through `C.Ground`; a tile they cannot tell is ground, as with no walking maps: called none, it cut all of Kolark's) and no fragment of 3 squares or fewer (the narrowest band a reading gives, an
     interaction ring's 4.2 yd: a disc of it is 3.5 squares). Each record's bounds are kept as one event a
     record beside the life's bounds (`bound`'s events), which it reads. Measured: the simulator's orphans 99.9% of their
     true seconds at 5.5 times their ground, Kolark's held-out shadow walk 96.6% where looked (scratchpad agy/report.md);
