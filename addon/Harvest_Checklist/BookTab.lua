@@ -48,13 +48,13 @@ if not (WC.Companion and WC.Companion.AddTab) then return end
 local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
-local ROW_H, HEAD_H, CHIP_H = 30, 30, 22 -- a row, a heading, the chips' strip
+local ROW_H, HEAD_H, CHIP_H = 32, 36, 24 -- a row, a heading (16 over its words, 8 under), the chips' strip: the window's spacing (Style.lua's lists)
 local PAD = S.HEAD_PAD -- the trail's words from the header band's ends
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
 -- the nearest's distance at its foot (none while the journal is read: the status line says so)
-local TILE = { h = 112, min = 100, gap = 8, most = 5, icon = 22 }
+local TILE = { h = 112, min = 100, gap = 8, most = 5, icon = 24 }
 local STATUS_H = 26 -- Home's status line under the search: the journal's bar while it is read, then what is known
 local SHOW = 5          -- a thing's section shows this many rows, then "All n"
 local NEAR = 100        -- Nearby's first heading: within this many yards
@@ -3870,20 +3870,20 @@ local function makeRow(i)
 	for _, t in ipairs({ b.litTop, b.litFoot }) do t:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], LIT.line) end
 	for _, t in ipairs({ b.field, b.lens, b.lit, b.litTop, b.litFoot }) do t:Hide() end
 	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetSize(20, 20)
+	b.icon:SetSize(24, 24)
 	b.icon:SetPoint("LEFT", 8, 0)
 	b.chev = b:CreateTexture(nil, "OVERLAY")
-	b.chev:SetSize(14, 14)
-	b.chev:SetPoint("RIGHT", -4, 0)
+	b.chev:SetSize(16, 16)
+	b.chev:SetPoint("RIGHT", -8, 0)
 	b.chev:SetAtlas("uitools-icon-chevron-right")
 	b.chev:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3])
 	b.right = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-	b.right:SetPoint("RIGHT", -20, 0)
+	b.right:SetPoint("RIGHT", -28, -S.Baseline(S.SIZE.row, S.SIZE.caption))
 	b.right:SetJustifyH("RIGHT")
 	b.right:SetWordWrap(false)
 	b.name = b:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
-	b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
+	b.name:SetPoint("LEFT", b.icon, "RIGHT", 8, 0)
+	b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
 	b.name:SetJustifyH("LEFT")
 	b.name:SetWordWrap(false)
 	b.dot = b:CreateTexture(nil, "OVERLAY")
@@ -3916,9 +3916,9 @@ local function makeHead(i)
 	local f = WC.ChildFrame("Frame", UI.content, true)
 	f:SetHeight(HEAD_H)
 	f.text = f:CreateFontString(nil, "OVERLAY", S.FONT.caps)
-	f.text:SetPoint("BOTTOMLEFT", 8, 5)
+	f.text:SetPoint("BOTTOMLEFT", 8, 8)
 	f.right = f:CreateFontString(nil, "OVERLAY", S.FONT.caption)
-	f.right:SetPoint("BOTTOMRIGHT", -6, 5)
+	f.right:SetPoint("BOTTOMRIGHT", -12, 8)
 	f.line = WC.ChildFrame("Frame", f, true)
 	f.line:SetHeight(16)
 	f.line:SetPoint("LEFT", f.text, "RIGHT", 8, 0)
@@ -3979,6 +3979,10 @@ local function drawTrail()
 			local last = i == #crumbs
 			b.text:SetFontObject(last and S.FONT.title or S.FONT.caption)
 			b.text:SetText(c.text)
+			-- an earlier crumb on the title's baseline
+			local drop = last and 0 or -S.Baseline(S.SIZE.title, S.SIZE.caption)
+			b.text:ClearAllPoints()
+			b.text:SetPoint("LEFT", 0, drop)
 			b.at = (not last) and c.at and at[c.at] or nil
 			b:SetSize(math.max(8, b.text:GetStringWidth()), S.HEAD_H)
 			b:ClearAllPoints()
@@ -3988,7 +3992,7 @@ local function drawTrail()
 			if not last then
 				b.sep:SetText(">")
 				b.sep:ClearAllPoints()
-				b.sep:SetPoint("LEFT", UI.trail, "LEFT", x + 5, 0)
+				b.sep:SetPoint("LEFT", UI.trail, "LEFT", x + 5, drop)
 				b.sep:Show()
 				x = x + 18
 			else
@@ -4013,7 +4017,7 @@ local function drawChips(model)
 		if c then
 			if not b then
 				b = WC.ChildFrame("Button", UI.chipBar, true)
-				b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				b.text = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 				b.text:SetPoint("CENTER")
 				b:SetScript("OnClick", function(self) UI.setFilter(self.key) end)
 				S.Hover(b)
@@ -4150,19 +4154,19 @@ function UI.paintItem(it, s, nh, nr)
 		if tile then
 			b:SetSize(UI.tileW, TILE.h)
 			b.icon:SetSize(TILE.icon, TILE.icon)
-			b.icon:SetPoint("TOP", 0, -14)
+			b.icon:SetPoint("TOP", 0, -12)
 			b.chev:Hide()
-			b.name:SetPoint("TOPLEFT", 6, -(14 + TILE.icon + 6))
-			b.name:SetPoint("BOTTOMRIGHT", -6, 26)
-			b.right:SetPoint("BOTTOMLEFT", 6, 9)
-			b.right:SetPoint("BOTTOMRIGHT", -6, 9)
+			b.name:SetPoint("TOPLEFT", 8, -(12 + TILE.icon + 8))
+			b.name:SetPoint("BOTTOMRIGHT", -8, 24)
+			b.right:SetPoint("BOTTOMLEFT", 8, 8)
+			b.right:SetPoint("BOTTOMRIGHT", -8, 8)
 		else
 			b:SetHeight(ROW_H)
-			b.icon:SetSize(20, 20)
+			b.icon:SetSize(24, 24)
 			b.icon:SetPoint("LEFT", 8, 0)
-			b.right:SetPoint("RIGHT", box and -36 or -20, 0)
-			b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
-			b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
+			b.right:SetPoint("RIGHT", box and -36 or -28, -S.Baseline(S.SIZE.row, S.SIZE.caption))
+			b.name:SetPoint("LEFT", b.icon, "RIGHT", 8, 0)
+			b.name:SetPoint("RIGHT", b.right, "LEFT", -8, S.Baseline(S.SIZE.row, S.SIZE.caption))
 		end
 		b.shownDim = nil
 	end
@@ -5088,7 +5092,7 @@ local function build(p)
 	end)
 	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	UI.count:SetPoint("RIGHT", -PAD, 0)
+	UI.count:SetPoint("RIGHT", -PAD, -S.Baseline(S.SIZE.title, S.SIZE.row))
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
 	UI.chipBar = CreateFrame("Frame", nil, p)

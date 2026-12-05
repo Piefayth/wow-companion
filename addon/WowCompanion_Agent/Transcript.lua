@@ -20,9 +20,23 @@ local QUOTE_IN = 20 -- a quote's text in from the line, its vine in the room
 -- The scroll frame is the chat well's transcript rect (Window.lua,
 -- docs/ui-layout.md) and the backings fill it edge to edge; the text keeps
 -- these margins inside it.
-local PAD_L, PAD_R, PAD_TOP = 10, 10, 6
-local BODY_FONT = ChatFontNormal and "ChatFontNormal" or "GameFontHighlight"
-local NOTE_FONT = "GameFontHighlightSmall"
+local PAD_L, PAD_R, PAD_TOP = 12, 12, 8
+-- The chat's words: the game's chat face for the body, as Blizzard's chat, at the window's Body
+-- size; its heads ("You 21:10") and notes at the window's Small; a reply's own headings at Title
+-- and Body in gold. Fonts of ours copied from the game's, so each keeps its colour and shadow.
+local function chatFont(name, from, size)
+	local f = CreateFont(name)
+	f:CopyFontObject(from)
+	local face, _, flags = f:GetFont()
+	f:SetFont(face, size, flags)
+	return name
+end
+local SIZE = WC.Style.SIZE
+local BODY_FONT = chatFont("WowCompanionChatBody", ChatFontNormal or GameFontHighlight, SIZE.row)
+local NOTE_FONT = chatFont("WowCompanionChatNote", GameFontHighlightSmall, SIZE.caption)
+local HEAD_FONT = chatFont("WowCompanionChatHead", GameFontNormalSmall, SIZE.caption)
+local H1_FONT = chatFont("WowCompanionChatH1", GameFontNormalLarge, SIZE.title)
+local H2_FONT = chatFont("WowCompanionChatH2", GameFontNormal, SIZE.row)
 
 -- Every turn on our own stone (WC.Style.STONE): the replies on the lighter
 -- one, the player's on the darker. Owners differ by value, never by hue.
@@ -51,9 +65,7 @@ local function take(pool, make)
 end
 local function fontString(t, font)
 	local fs = take(t.pool.text, function()
-		local made = t.content:CreateFontString(nil, "OVERLAY")
-		made:SetTextScale(WC.Companion.CHAT_TEXT)
-		return made
+		return t.content:CreateFontString(nil, "OVERLAY")
 	end)
 	fs:SetFontObject(font)
 	fs:SetTextColor(_G[font]:GetTextColor())
@@ -554,7 +566,7 @@ function Transcript:Markdown(line, r, g, b)
 	self.quoting = nil
 	local hashes, heading = line:match("^(#+)%s+(.+)$")
 	if heading then
-		self:Row(#hashes == 1 and "GameFontNormalLarge" or "GameFontNormal", inline(heading), 0,
+		self:Row(#hashes == 1 and H1_FONT or H2_FONT, inline(heading), 0,
 			PARA_GAP + 2)
 		self.gap = 3
 		return
@@ -587,7 +599,7 @@ function Transcript:Add(who, text, continued, at, job)
 		if voice then
 			local stamp = date("%H:%M", at or time())
 			local header = ("%s%s|r  |cff5c6370%s|r"):format(voice[2], voice[1], stamp)
-			local row = self:Row("GameFontNormalSmall", header, 0, TURN_GAP, nil, nil, nil, who)
+			local row = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, who)
 			-- your own message's header carries its controls (Jobs.lua)
 			if who == "you" then row.you = true end
 			row.job = job
@@ -618,7 +630,7 @@ end
 -- the work goes on; at the end it is taken away if nothing came after it
 -- (the reply takes its place), else it says how the work ended and stays.
 function Transcript:AddLive(header, text)
-	local head = self:Row("GameFontNormalSmall", header, 0, TURN_GAP, nil, nil, nil, "claude")
+	local head = self:Row(HEAD_FONT, header, 0, TURN_GAP, nil, nil, nil, "claude")
 	self.gap = 3
 	local line = self:Row(BODY_FONT, text, 0, 2, 0.6, 0.6, 0.6)
 	return { head = head, line = line }

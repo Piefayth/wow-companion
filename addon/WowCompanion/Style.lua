@@ -653,12 +653,16 @@ function Style.Count(n)
 end
 function Style.Yards(d) return Style.Count(d) .. " yd" end
 
--- The tool pages' three sizes of words, and no more (the visual critique, round 1, 2026-12-04:
--- "five sizes, three of them too small"): TITLE a page's title and its one number, in gold; ROW every
--- name, every number in a row, every fact beside the rows, in parchment; CAPTION a row's second line,
--- hints and ages, parchment at 70%, never a mid-grey. Fonts of ours on the game's face.
+-- The window's three sizes of words, each 1.25 times the one under it, and no more (the player,
+-- 2026-12-05: sizes a unit apart read as mistakes; Blizzard's own step 10, 12, 14, 16, 20): TITLE
+-- (20) where you are, in gold: a page's title, a slab's or a stop's name, a panel's heading; ROW (16)
+-- everything read as content: a name, a value, a fact beside the rows, the legend's words, in
+-- parchment; CAPTION (13) everything that supports: a second line, an age, a crumb, a chip, a tab's
+-- name, parchment at 80%, never a mid-grey; CAPS the same size in gold capitals, a run's label.
+-- Fonts of ours on the game's face. Words of two sizes on one line share a baseline: the smaller
+-- stands Style.Baseline(larger, smaller) under the larger's middle.
 Style.PARCHMENT = { 0.96, 0.92, 0.82 }
-Style.CAPTION = { 0.96, 0.92, 0.82, 0.86 }
+Style.CAPTION = { 0.96, 0.92, 0.82, 0.8 }
 -- how many: the chart's volume strip and a rung's depth bar (cool, never the selection's bronze)
 Style.VOLUME = { 0.55, 0.68, 0.82 }
 Style.GOLD = { 1, 0.82, 0 }
@@ -673,13 +677,15 @@ do
 		if f.SetShadowOffset then f:SetShadowOffset(1, -1) end
 		if f.SetShadowColor then f:SetShadowColor(0, 0, 0, 0.9) end
 	end
-	-- at the readable floor (the visual critique, round 2: captions at 12 read 6 px on the player's
-	-- screen while carrying meaning: "away from it", "2 to post", "next: ...")
 	font(Style.FONT.title, 20, Style.GOLD)
 	font(Style.FONT.row, 16, Style.PARCHMENT)
-	font(Style.FONT.caption, 15, Style.CAPTION)
-	font(Style.FONT.caps, 14, Style.GOLD)
+	font(Style.FONT.caption, 13, Style.CAPTION)
+	font(Style.FONT.caps, 13, Style.GOLD)
 end
+Style.SIZE = { title = 20, row = 16, caption = 13 }
+-- how far under a larger word's middle a smaller one's middle stands on the same baseline: the
+-- game's face sets its baseline about 0.29 of its size over its box's foot, its box 1.0 of its size
+function Style.Baseline(larger, smaller) return (larger - smaller) * 0.21 end
 
 -- A scrolling list's rows, each a name (row.text, up to two lines) over a line of detail (row.detail)
 -- or, inline (a page's full-width rows), the detail in a column of its own on the name's line; an icon
@@ -1156,7 +1162,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 						local dw = math.min(math.ceil(row.detail:GetStringWidth()), math.floor((w - lead - tail - rw) / 2))
 						local at = w - tail - rw - dw
 						row.text:SetWidth(math.max(1, at - lead - 10))
-						row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2)
+						-- on the name's baseline
+						row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2 - Style.Baseline(Style.SIZE.row, Style.SIZE.caption))
 						row.detail:SetWidth(math.max(1, dw))
 					else
 						row.text:SetMaxLines(2)

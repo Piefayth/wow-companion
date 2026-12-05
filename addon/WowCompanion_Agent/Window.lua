@@ -223,7 +223,7 @@ local KEY_GAP = 3 -- L1's and R1's glyphs, outside the end tabs
 local NAME, NAME_HL, NAME_LIT = WC.Style.NAME, WC.Style.NAME_HL, WC.Style.NAME_LIT
 local function nameFont(name, colour)
 	local f = CreateFont(name)
-	f:CopyFontObject(GameFontNormal)
+	f:CopyFontObject(_G[WC.Style.FONT.caption])
 	f:SetTextColor(unpack(colour))
 	return f
 end
@@ -357,7 +357,7 @@ local function buildTabs(frame, messages)
 	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, 0)
 	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "") end)
 	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
-	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_PAD, 0)
+	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_PAD, -WC.Style.Baseline(WC.Style.SIZE.title, WC.Style.SIZE.row))
 	local stateSince = 1
 	settingsHead:SetScript("OnUpdate", function(_, dt)
 		stateSince = stateSince + dt
@@ -424,17 +424,12 @@ local function buildTabs(frame, messages)
 	local box = CreateFrame("EditBox", "WowCompanionAskBox", askWell)
 	box:SetPoint("TOPLEFT", INSET + 6, -INSET)
 	box:SetPoint("BOTTOMRIGHT", -(INSET + 6), INSET)
-	-- the typed line in the bronze of a control's value, not the chat font's white; the row
-	-- font at the Chat tab's size, a font of our own (an edit box has no text scale)
-	local askFont = CreateFont("WowCompanionFontAsk")
-	askFont:CopyFontObject(WC.Style.FONT.row)
-	local face, size, flags = askFont:GetFont()
-	askFont:SetFont(face, size * WC.Companion.CHAT_TEXT, flags)
-	box:SetFontObject(askFont)
+	-- the typed line in the row face, in the bronze of a control's value, not the chat font's white
+	box:SetFontObject(_G[WC.Style.FONT.row])
 	box:SetTextColor(unpack(WC.Style.BRONZE))
 	box:SetAutoFocus(false)
 	box:SetHistoryLines(32)
-	local hint = box:CreateFontString(nil, "OVERLAY", "WowCompanionFontAsk")
+	local hint = box:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	hint:SetPoint("LEFT")
 	hint:SetPoint("RIGHT")
 	hint:SetJustifyH("LEFT")

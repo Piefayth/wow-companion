@@ -13,7 +13,7 @@ WC.ChildFrame cut from Engine.lua) under LuaJIT, on a stand-in of the game's
 frames whose CreateFrame fails when given a parent while drawing; builds the
 transcript, then draws every kind of line the transcript knows (headings,
 bullets, links, quotes, dividers, code, pictures, notes, the work entry), each
-of its words at the Chat tab's size (Agent.lua's CHAT_TEXT), a
+of its words in one of the chat's own fonts (Transcript.lua's: the window's sizes), a
 clear and a replay, the pending lines' turn backing, a list's rows, a vine
 and a button. A positive control first proves the stand-in does fail.
 """
@@ -49,7 +49,7 @@ local methods = {
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
 	CreateTexture = function(s) return region(s) end,
 	CreateFontString = function(s) local fs = region(s) if CHAT then CHAT[#CHAT + 1] = fs end return fs end,
-	SetTextScale = function(s, scale) s.scale = scale end,
+	SetFontObject = function(s, font) s.font = font end,
 	GetNormalTexture = function(s) return region(s) end, GetPushedTexture = function(s) return region(s) end,
 	GetHighlightTexture = function(s) return region(s) end, GetDisabledTexture = function(s) return region(s) end,
 	IsEnabled = function() return true end,
@@ -89,7 +89,7 @@ WC = {
 	Module = function() return { On = function() end } end,
 	HasAtlas = function() end, Mouse = function() return false end,
 	MarkFocusable = function() end, MarkIgnored = function() end, RereadCursor = function() end,
-	Companion = { LOG_KEEP = 300, CHAT_TEXT = 1.12 },
+	Companion = { LOG_KEEP = 300 },
 	FadeStacked = function(tex) return tex end, -- Window.lua's (the faded window's stacked stones)
 }
 """
@@ -120,10 +120,10 @@ local function conversation()
 end
 CHAT = {}
 conversation()
--- every word the transcript drew at the Chat tab's size (Agent.lua's CHAT_TEXT)
+-- every word the transcript drew in one of the chat's own fonts
 assert(#CHAT > 0, "the transcript drew no words")
 for _, fs in ipairs(CHAT) do
-	assert(fs.scale == WC.Companion.CHAT_TEXT, "a transcript line not at the Chat tab's size: " .. tostring(fs.text))
+	assert(type(fs.font) == "string" and fs.font:find("^WowCompanionChat"), "a transcript line not in a chat font: " .. tostring(fs.text))
 end
 CHAT = nil
 t:Clear()

@@ -97,7 +97,7 @@ function WC.ToolPage(p, home, name)
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
-	state:SetPoint("RIGHT", -PAD, 0)
+	state:SetPoint("RIGHT", -PAD, -S.Baseline(S.SIZE.title, S.SIZE.row))
 	state:SetWordWrap(false)
 	tool.crumbs, tool.title, tool.state, tool.back = crumbs, title, state, back
 
@@ -380,7 +380,7 @@ function WC.ToolPage(p, home, name)
 			crumbs:SetText(crumbText())
 		end
 		crumbs:ClearAllPoints()
-		crumbs:SetPoint("LEFT", head, "LEFT", x, -1)
+		crumbs:SetPoint("LEFT", head, "LEFT", x, -S.Baseline(S.SIZE.title, S.SIZE.caption))
 		local after = x + crumbs:GetStringWidth()
 		icon:ClearAllPoints()
 		icon:SetPoint("LEFT", head, "LEFT", after, 0)

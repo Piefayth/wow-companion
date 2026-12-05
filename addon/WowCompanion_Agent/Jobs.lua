@@ -198,13 +198,11 @@ refresh = function()
 	local ghosts = transcript0.jobsGhosts
 	if not ghosts then
 		ghosts = {}
-		local body = ChatFontNormal and "ChatFontNormal" or "GameFontHighlight"
 		for i = 1, 4 do
-			local head = transcript0.content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-			head:SetTextScale(WC.Companion.CHAT_TEXT)
+			-- the chat's own fonts (Transcript.lua)
+			local head = transcript0.content:CreateFontString(nil, "OVERLAY", "WowCompanionChatHead")
 			head:SetJustifyH("LEFT")
-			local line = transcript0.content:CreateFontString(nil, "OVERLAY", body)
-			line:SetTextScale(WC.Companion.CHAT_TEXT)
+			local line = transcript0.content:CreateFontString(nil, "OVERLAY", "WowCompanionChatBody")
 			line:SetJustifyH("LEFT")
 			line:SetWordWrap(false)
 			line:SetTextColor(0.6, 0.6, 0.6)
@@ -473,7 +471,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		local legend = frame and tab ~= 0 and frame.jobsLegend
 		if legend then
 			local parts = WC.Mouse() and {} or inOrder(WC.Window.KeyPrompts(frame))
-			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, frame:GetWidth() - 26 - WC.Window.CHAT_LEFT)))
+			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, frame:GetWidth() - 28 - WC.Window.CHAT_LEFT)))
 			legend.foot:SetShown(#parts > 0)
 		end
 		return
@@ -508,7 +506,7 @@ keysUpdate = function()
 		if not window.jobsLegend then
 			local foot = WC.ChildFrame("Frame", window)
 			foot:SetHeight(WC.Style.LEGEND.box)
-			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -26, WC.Window.FOOT_MID)
+			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -28, WC.Window.FOOT_MID)
 			window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 		end
 		local parts = {}
@@ -547,7 +545,7 @@ keysUpdate = function()
 		-- the size grip
 		local context = window.contextText
 		local taken = context and context:IsShown() and (context:GetStringWidth() + 16) or 0
-		local room = window:GetWidth() - 26 - WC.Window.CHAT_LEFT - taken
+		local room = window:GetWidth() - 28 - WC.Window.CHAT_LEFT - taken
 		legend.foot:SetWidth(math.max(1, legend.legend:Set(inOrder(parts), room)))
 		legend.foot:SetShown(#parts > 0)
 	end
