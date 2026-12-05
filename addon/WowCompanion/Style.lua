@@ -1030,13 +1030,49 @@ local function fieldCell(parent, width, icon)
 	c.back = c:CreateTexture(nil, "BACKGROUND")
 	c.back:SetAllPoints()
 	c.back:SetColorTexture(0, 0, 0, 0.45)
-	c.lit = c:CreateTexture(nil, "BORDER")
-	c.lit:SetAllPoints()
-	c.lit:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.22)
-	c.lit:Hide()
 	c.rim = CreateFrame("Frame", nil, c)
 	c.rim:SetAllPoints()
-	Style.BarkRim(c.rim, -1, -1, -1, -1)
+	c.rimArt = Style.BarkRim(c.rim, -1, -1, -1, -1)
+	-- the value under the cursor (a stepped value's own state: typography.md): its number gold
+	-- between lit arrows, its rim lit; never a fill behind the number. across: the arrows left
+	-- and right of the cell (the d-pad's left and right step it), else inside its left end, up and
+	-- down (a coin of a money field: left and right pick the coin)
+	c.arrows = {}
+	for i = 1, 2 do
+		local a = c:CreateTexture(nil, "OVERLAY")
+		a:SetAtlas("uitools-icon-chevron-right")
+		a:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
+		a:Hide()
+		c.arrows[i] = a
+	end
+	function c:SetStepped(on, across)
+		local colour = on and Style.GOLD or self.rest or Style.BRONZE
+		self.n:SetTextColor(colour[1], colour[2], colour[3])
+		for _, t in ipairs(self.rimArt) do
+			if on then t:SetVertexColor(1.5, 1.25, 0.8) else t:SetVertexColor(1, 1, 1) end
+		end
+		local first, second = self.arrows[1], self.arrows[2]
+		first:SetShown(on and true or false)
+		second:SetShown(on and true or false)
+		if not on then return end
+		first:ClearAllPoints()
+		second:ClearAllPoints()
+		if across then
+			first:SetSize(12, 12)
+			second:SetSize(12, 12)
+			first:SetRotation(math.pi)
+			second:SetRotation(0)
+			first:SetPoint("RIGHT", self, "LEFT", -3, 0)
+			second:SetPoint("LEFT", self, "RIGHT", 3, 0)
+		else
+			first:SetSize(9, 9)
+			second:SetSize(9, 9)
+			first:SetRotation(math.pi / 2)
+			second:SetRotation(-math.pi / 2)
+			first:SetPoint("CENTER", self, "LEFT", 9, 5)
+			second:SetPoint("CENTER", self, "LEFT", 9, -5)
+		end
+	end
 	c.n = Style.Font(c, Style.FONT.row)
 	c.n:SetJustifyH("RIGHT")
 	c.n:SetPoint("LEFT", 6, 0)
@@ -1056,6 +1092,7 @@ end
 -- -> its cell (a button: .n its number); cell.onClick() at a click, cell.onWheel(dir) at the wheel.
 function Style.NumberField(parent)
 	local c = fieldCell(parent, 76)
+	c.rest = Style.BRONZE_LIT
 	c.n:SetTextColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
 	c:SetScript("OnClick", function() if c.onClick then c.onClick() end end)
 	c:SetScript("OnMouseWheel", function(_, dir) if c.onWheel then c.onWheel(dir) end end)
@@ -1079,9 +1116,7 @@ function Style.MoneyField(parent)
 		local parts = { math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100 }
 		for i, c in ipairs(self.cells) do
 			c.n:SetText(tostring(parts[i]))
-			c.lit:SetShown(i == active)
-			local colour = i == active and Style.GOLD or Style.BRONZE
-			c.n:SetTextColor(colour[1], colour[2], colour[3])
+			c:SetStepped(i == active, false)
 		end
 	end
 	return f
@@ -1463,6 +1498,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 			local on = self.chosen
 			-- a field under the cursor is lit as a row is, its hint staying grey
 			self.lamp:SetShown(on)
+			-- its number to set: gold between lit arrows while the row is the cursor's
+			if self.number then self.number:SetStepped(on and self.number:IsShown(), true) end
 			local c = (self.isField and self.dim) and Style.FIELD_HINT or (on and not self.isField) and Style.GOLD
 				or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
 			self.text:SetTextColor(c[1], c[2], c[3])

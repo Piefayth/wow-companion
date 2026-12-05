@@ -2,7 +2,7 @@
 -- (the trail, the back prompt that names where circle goes, cross in and circle out, square as "Guide
 -- me there", headings as labels that are never stops, nothing that opens or closes, a wait that says how
 -- far along it is). Its header is in the window's header band (p.host.head, Window.lua: inside a place a
--- back chevron, the earlier crumbs small, the place's title large with its icon; at the band's right the
+-- back chevron, the earlier crumbs small, the place's title large, no picture; at the band's right the
 -- place's state, its age then gold), the body fills the window's well as the place draws it ("full":
 -- rows across the whole page, what they say written under them; "split": the rows 55%, a thin vine, then
 -- the picture and the reason for them 45%), and its keys are said by the window's one legend
@@ -20,8 +20,8 @@
 -- A place: { id, title (its crumb and its title), items = fn(tool) -> { item, ... }, layout ("full" or
 -- "split", the default), panel = fn(tool, item) (the reason: tool:Lines, tool.chart, a picture of its
 -- own above tool.linesTop), head = fn(tool) -> the band's right words, an age (Small, left of them), icon = fn(tool) -> icon, atlas
--- (the title's), progress = fn(tool) -> done, total, words (a bar under the band while something is
--- read), emptyIcon = fn(tool) -> icon, atlas (the resting slab's when it has no rows, where the title has none), enter = fn(tool)
+-- (the resting slab's, when the place has no rows), progress = fn(tool) -> done, total, words (a bar under the band while something is
+-- read), enter = fn(tool)
 -- (pushed), leave = fn(tool) (popped or left), views = fn(tool) -> { chips = { { key, name, dim } },
 -- chosen, pick = fn(key) } (a list's ways of reading it, Style.Chips along the well's top: left and
 -- right step them where the row has no sideways value of its own), empty = words when it has no rows, clear = fn(tool) ->
@@ -97,7 +97,7 @@ function WC.ToolPage(p, home, name)
 	local head = p.host.head
 	tool.head = head
 
-	-- the header: back chevron, crumbs, icon and title; the state at the right
+	-- the header: back chevron, crumbs and title; the state at the right
 	local back = CreateFrame("Button", nil, head)
 	back:SetSize(24, 24)
 	back:SetPoint("LEFT", PAD - 6, 0)
@@ -108,7 +108,6 @@ function WC.ToolPage(p, home, name)
 	back:SetScript("OnClick", function() tool:Pop() end)
 	local crumbs = S.Font(head, S.FONT.caption)
 	crumbs:SetWordWrap(false)
-	local icon = head:CreateTexture(nil, "ARTWORK")
 	local title = S.Font(head, S.FONT.title)
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
@@ -510,23 +509,18 @@ function WC.ToolPage(p, home, name)
 			return #parts > 0 and (table.concat(parts, "  >  ") .. "  >  ") or ""
 		end
 		crumbs:SetText(crumbText())
-		local ic, atlas
-		if place.icon then ic, atlas = place.icon(tool) end
+		-- no picture in the band on any page (some places had one, the tabs' roots none)
 		title:SetText(names[n] or "")
-		local iconRoom = ic and 30 or 0
-		while folded < #earlier and crumbs:GetStringWidth() + iconRoom + title:GetStringWidth() + 8 > room do
+		while folded < #earlier and crumbs:GetStringWidth() + title:GetStringWidth() + 8 > room do
 			folded = folded + 1
 			crumbs:SetText(crumbText())
 		end
 		crumbs:ClearAllPoints()
 		crumbs:SetPoint("LEFT", head, "LEFT", x, S.Line(S.SIZE.title, S.SIZE.caption))
 		local after = x + crumbs:GetStringWidth()
-		icon:ClearAllPoints()
-		icon:SetPoint("CENTER", head, "LEFT", after + 12, 0)
-		S.Icon(head, icon, ic, atlas, 24)
 		title:ClearAllPoints()
-		title:SetPoint("LEFT", head, "LEFT", after + iconRoom, S.Line(S.SIZE.title))
-		title:SetWidth(math.max(20, room - (after - x) - iconRoom))
+		title:SetPoint("LEFT", head, "LEFT", after, S.Line(S.SIZE.title))
+		title:SetWidth(math.max(20, room - (after - x)))
 	end
 
 	-- the page's keys for the window's legend: cross and circle, then the d-pad's (square's and
@@ -656,7 +650,7 @@ function WC.ToolPage(p, home, name)
 		empty:SetShown(#items == 0 and done == nil)
 		if #items == 0 then
 			local ic, atlas
-			local icon = place.emptyIcon or place.icon
+			local icon = place.icon
 			if icon then ic, atlas = icon(self) end
 			S.Icon(empty, empty.icon, ic, atlas, 28)
 			S.IconAlpha(empty.icon, 0.6)
