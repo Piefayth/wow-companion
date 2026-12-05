@@ -28,8 +28,9 @@ Two kinds of fact, two sources:
   that no item does**; `item <id|name>` what an item teaches or casts; `table <Table>
   col=value` any table. Read it first, always: it is the truth, and it is complete.
 - **What only the server knows (who trains, sells or drops it):** what was seen.
-  `Polestar.Codex.Item(patternID).sources` (vendor, drop, world drop; recordings; when
-  Polestar is installed), Harvest's journal, by npc ID (`python -I tools/harvest.py
+  `WC.Use('itemSource').sources(patternID)` (every vendor whose shop a read of ours or of
+  other players' holds it, every creature whose corpses held it, with its count: the
+  Compendium's), Harvest's journal, by npc ID (`python -I tools/harvest.py
   trainers [npc|spell]`: every trainer the player opened, what it listed; `vendors
   [npc|item]`: every vendor opened, each item's price, stack, stock and extended costs such
   as Merchant's Favor; `gamedata.py recipe` and `item` show them too), the auction scans (a
@@ -37,8 +38,9 @@ Two kinds of fact, two sources:
   `status=nosource` means only that nothing was recorded, **never that a trainer teaches
   it**. A craft no item teaches is a trainer's, but which trainer is known only from the
   journal or a page that lists it: when none has, say it is not known and how to learn it
-  (open a trainer of the right rank), never name one. `Codex.Npc(id)` gives the name,
-  faction, title (the trainer's rank) and spawn (map, x, y).
+  (open a trainer of the right rank), never name one. `WC.Use('itemSource').npc(id)` gives
+  the name, faction and places (map, x, y); its page in the Compendium the title (the
+  trainer's rank).
 
 ## The tool first: `python -I tools/plan.py`
 
@@ -83,7 +85,7 @@ bags + bank, Favor, gold. Every line must hold.
 
 ## The shape
 - **One route** (profile): the upgrades in skill order, each scored against what
-  they wear (`Polestar.Gear.CompareToEquipped` when Polestar is installed), the
+  they wear (gear.md's scoring by hand), the
   cheapest points between them, from their skill to the cap. Never a list of upgrades
   alone.
 - **Errands, one per step** (`plan=`, `step=`): every craft is a step with its count;
@@ -99,29 +101,31 @@ bags + bank, Favor, gold. Every line must hold.
 ## Facts from the game, never from the player
 - Recipes: `C_TradeSkillUI.GetRecipeSchematic(spell)` works with the window shut.
   `GetRecipeInfo` gives learned=false and colour 0 for everything while the window is
-  shut: colours need it open, or a grey level from Polestar's recipe data.
-- Pattern sources: `Polestar.Codex.RecipeItems(spell)` then `Codex.Item(id).sources`.
-  **Some vendors sell for Merchant's Favor, not the gold cost Polestar lists** (the
+  shut: colours need it open, or the grey rank of the game's tables (`gamedata.py recipe`).
+- Pattern sources: `gamedata.py recipe` names the pattern item, then
+  `WC.Use('itemSource').sources(item)`.
+  **Some vendors sell for Merchant's Favor, not a gold cost** (the
   extended cost is in `harvest.py vendors`), and some items need reputation with the
   vendor's faction: read that need (the merchant window, or the player at the vendor)
   before any step buys one. Favor comes from crates; reputation only from writs.
 - **A trainer recipe: which trainer is the game's word, never a guess.**
-  Polestar's `status=nosource` and "no pattern item" only say no item teaches it;
-  they do not say a trainer does, or which. Harvest records every trainer the player
+  "No pattern item" only says no item teaches it; it does not say a trainer does,
+  or which. Harvest records every trainer the player
   opens (`tools/harvest.py trainers`: each service's spell, cost, level and skill need,
   and whether a filter hid rows); read that, or ask them to open the trainer, before
   naming one. NPC titles give the rank (Journeyman, Expert, Artisan, Master), and a
   title is not what a trainer teaches. `tools/gamedata.py recipe` names the item that
-  teaches a craft where Polestar says "nosource": run it before naming any source.
+  teaches a craft: run it before naming any source.
 - **A trainer's number is the skill to learn a recipe, not where it stops giving
   points.** Judge a trainer's list by each recipe's grey rank (`gamedata.py recipe`),
   never its learn rank.
-- Find a recipe's spell by its output in Polestar's item data (`c<spell>,skill,req`),
+- Find a recipe's spell by its output in the game's tables (`gamedata.py recipe <name>`),
   never by an id remembered from earlier.
 
 ## Materials
-- **Where a leather comes from is skinning first.** Polestar has no skinning tables
-  (its Thick Leather sources are dungeon drops). `WowCompanion_LootText()` has only
+- **Where a leather comes from is skinning first.** `WC.Use('itemSource').sources(item)`
+  holds the creatures other players skinned it from (Drop Tables' counts, `type = 'skin'`).
+  `WowCompanion_LootText()` has only
   the beasts already skinned, at the levels the player was then: it says nothing of
   what their level now can skin. A farm for it: money.md's Farms (`tools/farm.py`
   carries the Classic skinning tables).
@@ -133,7 +137,7 @@ bags + bank, Favor, gold. Every line must hold.
   (`C_TooltipInfo.GetItemByID`, 248682-248713; ask twice, the first is uncached).
   Waylaid crates are white (gathered) or green (crafted: Fabrics, Ingots, Parts);
   the Sealed crates come white, green and blue (248765/70/75 up). Favor per turn-in
-  is in no data we can read (Codex rewards empty, Wowhead shows the currency with
+  is in no data we can read (Wowhead shows the currency with
   no count): fan sites from the beta say white 5/10/15, green 10/20/30
   (Apprentice/Journeyman/Expert), Artisan unknown. Harvest records each hand-in's
   Favor (`tools/harvest.py handins`): read it before costing Favor.

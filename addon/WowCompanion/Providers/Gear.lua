@@ -6,8 +6,8 @@
 --   upgrade(link) -> true | false, why | nil
 --       the item judged for this character's spec against what is worn; nil
 --       when the scorer cannot tell (stats unknown, not wearable). None provides it
---       now: Polestar's scorer weighs armor penetration by a table from the Forever
---       TrinityCore database, which the project bans (CLAUDE.md)
+--       now: Polestar's scorer weighs armor penetration by a table from a private
+--       server's database, which the project bans (CLAUDE.md)
 -- A pick is item data alone: check it against what is equipped (a two-hand
 -- weapon leaves no off hand) before advising.
 

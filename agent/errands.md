@@ -7,9 +7,13 @@ the player somewhere ("take me to", the nearest bank).
 the bank, a weapon master, where a quest starts): `WC.Use('nav').find{ name=,
 title=, role=, zone=, kind='npc'|'object'|'quest' }` in a `lua` step read back
 through the strip, then `aim` the one meant, in the same answer. Fields are plain
-parts of the name, the title ("Riding Instructor"), a role ("banker",
-"trainer:165") or the zone; places come nearest first, each NPC once. Never
-search Polestar's files or code for this.
+parts of the name, the title ("Riding Instructor"), a role (a service as the
+Compendium names it: "banker", "flight master", "innkeeper", "auctioneer", "stable
+master", "mailbox"; "vendor", "trainer", "repair", "trainer:165") or the zone;
+places come nearest first, each thing once. It answers from the Compendium (what
+Harvest and other players recorded): a thing nobody we read has stood at is not
+there, and saying so is the answer. Never search Polestar's files, code or data for
+this: our code reads none of its databases (private-server data, CLAUDE.md's ban).
 
 Errands, the player's to-do list (addon/WowCompanion_Errands; shown as a tracker under
 the board and the Errands tab): only when they ask. `WC.Errands.Add{ text=, note=,
@@ -28,20 +32,21 @@ distance, travel time and "on route, step n" (the guide's coming steps) all
 come from it. **A service any town has (the auction house, a bank, a mailbox,
 an innkeeper, a profession's trainer) is `place={nearest='auction'}`**, never
 one town's point: it follows the player, the nearest from wherever they are
-(kinds: innkeeper, repair, vendor, food, reagents, trainer, class, weapon,
-bank, mailbox, auction, flight, stable; a trainer's `line`: 165
+(kinds: innkeeper, repair, vendor, trainer, class (class and weapon trainers),
+bank, mailbox, auction, flight, stable; a trainer's `line`, as other players'
+lessons record it: 165
 Leatherworking, 164 Blacksmithing, 197 Tailoring, 202 Engineering, 171
 Alchemy, 333 Enchanting, 182 Herbalism, 186 Mining, 393 Skinning, 185
 Cooking, 129 First Aid, 356 Fishing). Learning a
 profession not known yet places itself so. **An item bought from a vendor is
-`place={sells=itemID}`**: every seller of the player's faction or neutral (the
-Codex, when Polestar is installed, and every vendor the player opened, from Harvest's records), and the route buys it at the one on the way, beside a
+`place={sells=itemID}`**: every seller of the player's faction or neutral (every shop
+a read of the player's or of other players' holds it: the Compendium's), and the route buys it at the one on the way, beside a
 stop it already makes: never name one vendor for a buy. A vendor's price is often far
 over the auction house's for the same item: every item's house price is in the scans
 (`python -I tools/market.py history <id>`). One NPC in particular (a trainer
 only one city's has a recipe, a quest giver, a vendor only it stocks) is
 `place={npc=id}` (an object, such as a wanted poster: `place={object=id}`), its id from
-`Polestar.Codex` or `nav.find`: the place is read from the game data, so **never write
+`nav.find`: the place is the Compendium's, so **never write
 coordinates** (a copied 0-1 point is easily another place).
 Only an errand with no place in the world (a level) goes without.
 
@@ -76,8 +81,8 @@ in rounds when the bags hold fewer than the mail (a collect, then its post, then
 Pins go through `WC.Use('pins').set(layer, points)`.
 
 **Stops that may be done in any order are never ordered by you**: add them as one plan, then `WC.Errands.Route(plan)` (Route.lua) orders it by
-Polestar's travel times (when it is installed), exactly, from where the player is to the questing guide's
-next place, aims the first stop, and orders it again from where they stand after
+Polestar's travel times (when it is installed), exactly, from where the player is,
+aims the first stop, and orders it again from where they stand after
 each step completes; `WC.Errands.RouteText(plan)` (read through the strip) is each
 leg's minutes and the total, to tell them. A step that waits on another (accept,
 then complete, then turn in; buy, then hand in) says so with `needs=<errand id>` (or
@@ -88,8 +93,8 @@ The order walked is the route's, one visit per place, learn and craft after what
 wait on; never hand the player tools/plan.py's printed list as the order.
 
 **A plan that goes somewhere takes everything there**: before adding a plan's steps, read every quest in the log and the questing guide's
-next quests, find where each is done (`Polestar.Codex.Quest(id)` when Polestar is installed, its NPCs' and
-objects' spawns), and add each one done in the plan's places to the plan, a group
+next quests, find where each is done (`nav.find{kind='quest', name=}` for its givers; the
+Compendium's quest pages hold who takes it and what it asks), and add each one done in the plan's places to the plan, a group
 or elite area above all. Follow each chain in the log forward too (a later quest's
 `preAny`/`pre` names this one): a follow-up done in the plan's places is named, with
 what unlocks it.
@@ -99,8 +104,7 @@ an order looks wrong, check it against them.
 
 **Before choosing what to do (which writs, which quests), weigh where each one sends
 the player**: price alone is not a plan. Score candidates by gold plus minutes at a
-rate per hour you state, the minutes from `WC.Errands.Route` over them and the guide's
-next places, and buy no more than the target needs. The
+rate per hour you state, the minutes from `WC.Errands.Route` over them, and buy no more than the target needs. The
 route weighs every jump the character has (nav.jumps: the Hearthstone, class teleports,
 a mage's cities) on every leg, waiting out a cooldown where that is still faster
 (RouteText says where to jump).

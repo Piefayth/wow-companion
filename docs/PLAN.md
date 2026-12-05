@@ -47,6 +47,15 @@ on one file is how replies got lost.
    (docs/proposals/settings-in-game.md), hot settings, the game kept composited
    while the screen is read, requests that outlive a restart (src/runs.rs).
 
+- **What is left of Polestar's private-server data, for the player to rule on** (2026-12-05,
+  after our code stopped reading its databases, player/research/polestar-data-loss-2026-12-05.md):
+  (a) the arrow's planner, `nav.travel` and `nav.jumps` (Errands' routes and times): its lifts,
+  portals, class teleports and inns are placed from private servers' databases (Polestar's
+  THIRD_PARTY.md); (b) gear judging (`gear.upgrade`, the bag window's upgrades): Polestar's
+  scorer was dropped (its armor penetration weighs a table from a private server's database), and
+  nothing provides it. A clean planner would be ours: our walking maps (Compendium_Walk), the
+  client's TaxiNodes, the flights' routes and timings other players and Harvest recorded.
+
 - **Delete Harvest's one-time Unsummon** once a release has carried it to the friend and
   their game has loaded it (the player's install ran it at its first load of 2026-12-03's
   build; `HarvestDB.unsummoned` is set where it ran): Model.lua's `Unsummon`, its call and

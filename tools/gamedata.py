@@ -24,8 +24,9 @@ The build is the game's own, from its last export, else wago's newest for wowf.
 
 What the client does not hold is the server's: which NPC trains, sells or drops a thing.
 Those come from what was seen: Harvest's journal (tools/harvest.py: every trainer and vendor
-the player opened, by npc ID), Polestar.Codex (recordings), Wowhead's Forever data
-(https://nether.wowhead.com/forever/tooltip/<kind>/<id>). This tool says so rather than guess.
+the player opened, by npc ID), other players' records (EG Link's and Forever Drop Tables', the
+Compendium's claims), Wowhead's Forever data (https://nether.wowhead.com/forever/tooltip/<kind>/<id>).
+This tool says so rather than guess.
 """
 import csv
 import json
@@ -230,7 +231,7 @@ def learned(c, trainers):
         out.append("learned with the profession (AcquireMethod 1)")
     if not out:
         out.append("taught by no item and by no trainer the journal has seen open: a trainer not opened yet"
-                   " teaches it, or nothing does (server data: Polestar.Codex, Wowhead's Forever data)")
+                   " teaches it, or nothing does (server data: other players' records, Wowhead's Forever data)")
     return out
 
 

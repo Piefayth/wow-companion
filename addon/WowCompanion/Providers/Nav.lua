@@ -22,9 +22,9 @@ WC.Provide("nav", "builtin", {
 -- Polestar: its arrow (Polestar/Nav/Nav.lua) and the planner the arrow walks by (Nav/Travel.lua:
 -- travel times and the jumps). GPL: called, never copied. Counts only while Polestar is loaded. No
 -- NPC, object or quest of its Codex is read here. The planner's own data is not ours to vouch for:
--- its lifts, portals and class teleports are placed from CMaNGOS classic-db and its inns from pfQuest
--- (Polestar's THIRD_PARTY.md), the private-server data the project bans (CLAUDE.md), so its times
--- and jumps stand until the player rules on the arrow (docs/PLAN.md).
+-- its lifts, portals, class teleports and inns are placed from private servers' databases
+-- (Polestar's THIRD_PARTY.md), the data the project bans (CLAUDE.md), so its times and jumps stand
+-- until the player rules on the arrow (docs/PLAN.md).
 local function nav()
 	local N = Polestar and Polestar.Nav
 	return type(N) == "table" and N or nil

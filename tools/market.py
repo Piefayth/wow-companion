@@ -31,7 +31,7 @@ seconds left, the scan's `bands`, beyond the gap). A cancel to repost at
 another price counts too, so these are upper bounds. Gaps compare stackable
 goods only (an item listed in a stack over one at least once): gear shares an
 item id across its random suffixes ("of the Bear"), so a gear gap is two items.
-Names come from Polestar's Codex when it is installed.
+Names come from the client's own item table (gamedata.py).
 """
 import glob
 import os
@@ -43,7 +43,6 @@ from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game  # noqa: E402
 
-BS = chr(92)
 MARKET = os.path.join(os.environ.get("LOCALAPPDATA", ""), "wow-companion", "market")
 # the market as it stood at a moment (seconds), for a replay (tools/replay.py): no scan
 # taken after it exists, and nothing of the live game is read
@@ -53,16 +52,20 @@ AS_OF = int(os.environ["WC_MARKET_AS_OF"]) if os.environ.get("WC_MARKET_AS_OF") 
 def now():
     import time
     return AS_OF or int(time.time())
+_NAMES = None
+
+
 def item_names():
-    """Item names from Polestar's codex, when it is installed: {} without it."""
-    names = {}
-    addons = game.addons()
-    for path in glob.glob(os.path.join(addons, "Polestar_Codex", "Items*.lua")) if addons else []:
-        for rec in open(path, encoding="utf-8").read().split(BS + "n"):
-            f = rec.split(BS + "t")
-            if len(f) >= 3 and f[0].isdigit():
-                names[int(f[0])] = f[2].strip('")\n ')
-    return names
+    """Item names from the client's own ItemSparse table (gamedata.py, cached once a build): {}
+    when it cannot be fetched."""
+    global _NAMES
+    if _NAMES is None:
+        import gamedata  # lazy: gamedata reads harvest, which reads this
+        try:
+            _NAMES = {int(i): n for i, n in gamedata.names("item").items() if n}
+        except (Exception, SystemExit):
+            _NAMES = {}
+    return _NAMES
 
 
 def scan_tables(text):

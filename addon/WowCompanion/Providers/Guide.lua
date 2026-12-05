@@ -4,8 +4,8 @@
 --   current() -> { title, step, steps, stepTitle } | nil   nil: no guide open
 --   upcoming(n) -> { stepTitle, ... }   the next n step titles after the current
 -- Name a guide by its title, never an id: ids are file slugs and can mislead. Its steps' places
--- are never read: Polestar compiles them from QuestieDB and the Forever TrinityCore database, which
--- the project bans (CLAUDE.md).
+-- are never read: Polestar compiles them from QuestieDB and a private server's database, which the
+-- project bans (CLAUDE.md).
 -- A guide addon that only has waypoints (TomTom) is nav, not guide.
 
 -- Polestar (Polestar/Core/Engine.lua; GPL: called, never copied).

@@ -19,13 +19,13 @@ row per spec** (`GearQuest.ScoringWeights[class][spec]`; its tooltip ranks each)
 whole armor), and show the sums. With the game out of reach, `GearQuestForever_ItemStats`
 in the saved variables has the same stats. Never `GQ.Compare:ScoreItemLinkStats`: its
 armor part came out as the worn piece's armor, so armor never differed between two
-pieces. With Polestar installed, for the one spec it scores (`Polestar.Gear.GetSpec()`),
-`Polestar.Gear.CompareToEquipped(link)`.
+pieces. Never Polestar's scorer (`Polestar.Gear`): its weights carry a table from a
+private server's database, which the project bans.
 
 **Any gear advice that includes a crafted piece is a profession plan**:
 `agent/profession-plans.md` and `tools/plan.py` first, and every vendor by its name
-(`Codex.Npc(id)`: the journal, `tools/harvest.py vendors`, holds IDs only), never an id
-to the player.
+(`WC.Use('itemSource').npcName(id)`: the journal, `tools/harvest.py vendors`, holds IDs
+only), never an id to the player.
 
 Forever has no 2H tanking enchant (no Stamina, Defense or armor ones; the game's own
 SpellItemEnchantment data).

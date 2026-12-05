@@ -12,7 +12,7 @@ What it reads, every time (nothing remembered):
     known, bags and bank (and every character's mail and bags with an alts addon offering
     WC.Alts, when installed), Merchant's Favor, gold,
     each recipe's station (GetRecipeRequirements), the Waylaid crates' bundles (their tooltips),
-    the names of the vendors below (Polestar's Codex)
+    the names of the vendors below (the game's, else other players' records: itemSource.npcName)
   - Harvest's journal (tools/harvest.py): every vendor opened and what it sells for gold or
     Merchant's Favor, and the Favor each Sealed crate's hand-in gives
   - the game's tables (tools/gamedata.py): colour ranks, reagents, products, the patterns
