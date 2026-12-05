@@ -60,8 +60,10 @@ end
 
 -- A stop's joint, on the vine and on the route alike: Style.lua's (S.Joint), the stop headed to lit
 local JOINT = S.JOINT
-local function setJoint(j, parent, x, y, s, lit, size)
-	j:Set(parent, x, y, s.n, s.done and "done" or lit and "next" or nil, size)
+-- lit: the stop headed to (on the vine); chosen: the cursor's stop on the route's map, lit whatever
+-- its state (a done stop under the cursor shows its number lit, never only its tick)
+local function setJoint(j, parent, x, y, s, lit, size, chosen)
+	j:Set(parent, x, y, s.n, chosen and "next" or s.done and "done" or lit and "next" or nil, size)
 end
 
 -- The route beside a plan: its stops on the chosen stop's map (the Compendium's map art when it is
@@ -109,7 +111,9 @@ local function drawRoute(stops, chosen, to)
 	end
 	local ox, oy = (w - aw * scale) / 2, (h - ah * scale) / 2
 	local function at(x, y) return ox + x / 100 * aw * scale, -(oy + y / 100 * ah * scale) end
-	-- a route of many stops: beads, the stop headed to alone a whole numbered joint
+	-- the lit pin is the cursor's stop (the stop headed to when the cursor is on none: the caller's
+	-- chosen), following it step by step (it stayed on the stop headed to: the player, 2026-12-05);
+	-- a route of many stops: beads, the cursor's stop alone a whole numbered joint
 	local here = 0
 	for _, s in ipairs(stops) do if s.where and s.where.map == map then here = here + 1 end end
 	local beads = here > MANY
@@ -120,7 +124,7 @@ local function drawRoute(stops, chosen, to)
 			n = n + 1
 			route.pins[n] = route.pins[n] or S.Joint(f)
 			local x, y = at(p.x, p.y)
-			setJoint(route.pins[n], f, x, y, s, s == to, (beads and s ~= to) and BEAD or nil)
+			setJoint(route.pins[n], f, x, y, s, false, (beads and s ~= chosen) and BEAD or nil, s == chosen)
 			if prev then
 				local leg = route.legs[n - 1]
 				if not leg then
