@@ -185,7 +185,7 @@ def main():
     want("a step's own button: cross is the secure button", o["cross_button"], "WCToolCrossErrands")
     want("the button's macro is the errand's", o["macro"], "/run WCMailCollect()")
     want("cross says the step's button", o["cross_words"], "Collect 3 sales")
-    want("the steps set in right of the vine, under their stop's label", o["indent"], "46")
+    want("the steps set in right of the vine, under their stop's label", o["indent"], "34")
     regions = list(lua.eval("REGIONS").values())
     texts = [str(r["text"]) for r in regions if r["kind"] == "FontString" and shown_up(r) and r["text"]]
     numbers = sorted(t for t in texts if t in ("1", "2", "3", "4", "5"))

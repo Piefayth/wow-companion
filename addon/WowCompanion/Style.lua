@@ -694,7 +694,7 @@ function Style.Baseline(larger, smaller) return (larger - smaller) * 0.21 end
 -- bronze wash across it, a bronze line at its top and foot, its name in gold, findable at a glance
 -- (the visual critique, round 1). A dim row is quieter, never unreadable: its name in a darker
 -- parchment, its icon at 70%. A run's label is no band and no stop: its words in small gold capitals
--- on a thin vine across the list, room above it, the rows under it set in.
+-- on a thin vine across the list, room above it, starting on the rows' icons' line.
 -- WC.Style.List(content, onEnter, onPress, onMenu): list:Row(i) the i-th row, made once
 -- (row:SetLines(name, detail), row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size, tint)
 -- (tint: { r, g, b, a } the art greyed and coloured, the window's palette over a game's green),
@@ -713,7 +713,7 @@ function Style.Baseline(larger, smaller) return (larger - smaller) * 0.21 end
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 local ICON = 24 -- a row's icon
 local CHEVRON = 16
-local LABEL_ROOM, UNDER = 16, 12 -- a label's room above its words; the rows' set-in under a label
+local LABEL_ROOM, LABEL_X = 16, 8 -- a label's room above its words; its words from the rows' left edge (the icons' line)
 local EDGE = 12 -- a row's value from its right edge; a label's own right-hand words too
 local LIT = { wash = 0.24, line = 0.85 }
 Style.LIT = LIT -- the one selection's strengths, for a page that draws its own rows (the Compendium)
@@ -1076,7 +1076,7 @@ function Style.List(content, onEnter, onPress, onMenu)
 	function list:Lay(n, y, gap, indent, inline)
 		indent = indent or 0
 		local width = math.max(1, content:GetWidth() - indent)
-		local used, under = 0, 0
+		local used = 0
 		-- one right edge for the rows' values: where any row of the list has a chevron, every row
 		-- keeps the chevron's column (a value beside a chevron stood 20 left of one without)
 		local chevrons = false
@@ -1111,19 +1111,19 @@ function Style.List(content, onEnter, onPress, onMenu)
 					else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
 					l:SetHeight(big and 24 or 16)
 					l:ClearAllPoints()
-					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + 4, y - LABEL_ROOM)
-					l:SetPoint("RIGHT", content, "RIGHT", -EDGE, 0)
+					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + LABEL_X, y - LABEL_ROOM)
+					-- its own right-hand words on the rows' values' edge
+					l:SetPoint("RIGHT", content, "RIGHT", -(chevrons and (8 + CHEVRON + 4) or EDGE), 0)
 					l:Show()
 					-- a small label stands 8 clear of its first row (lit, the row's line touched it)
 					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 26 or 24) }
 					y = y - self.labelTops[i].h
-					under = UNDER
 				end
-				local x = indent + under
+				local x = indent
 				row:ClearAllPoints()
 				row:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
 				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
-				local w = math.max(1, width - under)
+				local w = width
 				if row.slab then
 					-- a slab: its name and its count along the top, its route along the foot, a
 					-- little air under it

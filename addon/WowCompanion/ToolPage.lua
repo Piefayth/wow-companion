@@ -41,7 +41,6 @@ local S = WC.Style
 local PROGRESS = 18 -- the bar's height, at the well's top
 local PAD = S.HEAD_PAD -- the header's words from the band's ends
 local SPLIT = 0.55 -- the rows' share of a split page
-local BLOCK = 340 -- a block of facts: its values' column at most this far in
 local tools = {}
 
 -- a line of the reason: its words at the left, its value in a column, a bar behind it, a lit wash
@@ -129,6 +128,16 @@ function WC.ToolPage(p, home, name)
 		local most = math.max(0, content:GetHeight() - self:GetHeight())
 		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
 	end)
+	-- the rows running on under the well's foot fade into it (a row cut through its words read as broken)
+	local fade = CreateFrame("Frame", nil, rows)
+	fade:SetPoint("BOTTOMLEFT")
+	fade:SetPoint("BOTTOMRIGHT")
+	fade:SetHeight(24)
+	fade:SetFrameLevel(rows:GetFrameLevel() + 10)
+	local fadeArt = fade:CreateTexture(nil, "OVERLAY")
+	fadeArt:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
+	fadeArt:SetAllPoints()
+	fade:Hide()
 	local divider = CreateFrame("Frame", nil, body)
 	divider:SetWidth(16)
 	S.VineLine(divider, "Thin", true, true, true)
@@ -150,13 +159,13 @@ function WC.ToolPage(p, home, name)
 		local full = self.layout == "full"
 		local parent = full and content or detail
 		local pool = pools[parent]
-		local width = parent == detail and tool.detailWidth or (content:GetWidth() - 12)
-		local x0 = full and 12 or 0
+		-- a full page's lines hang from the rows' own edges: their words on the labels' line, their
+		-- values on the rows' values' edge; a panel's from the pane's (its chart's)
+		local width = parent == detail and (tool.detailWidth - 6) or (content:GetWidth() - 20)
+		local x0 = full and 8 or 0
 		local y = full and ((self.rowsBottom or 0) - 18)
 			or self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
-		-- a block's values at most BLOCK in, but on a full-width page the names run to the page's
-		-- middle (a bought name wrapped beside 280 px of nothing, visual critique r3)
-		local block = full and math.min(width - 8, math.max(BLOCK, math.floor(width / 2))) or math.min(width - 8, BLOCK)
+		local block = width
 		for i, l in ipairs(list) do
 			local f = pool[i]
 			if not f then
@@ -176,9 +185,16 @@ function WC.ToolPage(p, home, name)
 				f.left:SetText(l.text or "")
 				f.left:SetTextColor(S.GOLD[1], S.GOLD[2], S.GOLD[3])
 				f.left:Show()
+				-- a head's own value (an age) small at its right end, the vine between
+				local said = l.value or ""
+				f.right:SetFontObject(S.FONT.caption)
+				f.right:ClearAllPoints()
+				f.right:SetPoint("RIGHT", parent, "TOPLEFT", x0 + width, y - 8)
+				f.right:SetText(said)
+				f.right:SetShown(said ~= "")
 				f.vine:ClearAllPoints()
 				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
-				f.vine:SetPoint("RIGHT", parent, "LEFT", x0 + width - 6, 0)
+				f.vine:SetPoint("RIGHT", parent, "LEFT", x0 + width - (said ~= "" and f.right:GetStringWidth() + 8 or 0), 0)
 				f.vine:Show()
 				h = 16
 			else
@@ -483,7 +499,7 @@ function WC.ToolPage(p, home, name)
 			row.inline = it.inline
 			if it.label then list:Label(i, it.label) end
 		end
-		local bottom = list:Lay(#items, 0, 2, place.indent, full)
+		local bottom = list:Lay(#items, 0, 0, place.indent, full)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
 		empty:SetShown(#items == 0)
@@ -506,12 +522,13 @@ function WC.ToolPage(p, home, name)
 		if place.panel then place.panel(self, at and items[at] or nil) else self:Lines({}) end
 		-- the bar beside the rows only when they overflow
 		local over = content:GetHeight() > scroll:GetHeight() + 1
+		fade:SetShown(over)
 		divider:SetShown(not full and not over)
 		if barWell:IsShown() ~= over then
 			barWell:SetShown(over)
 			content:SetWidth(math.max(1, rows:GetWidth() - (over and WC.ScrollBar.ROOM or 0)))
 			-- narrower rows may wrap taller: the content measured again, or the last row is cut off
-			self.rowsBottom = list:Lay(#items, 0, 2, place.indent, full)
+			self.rowsBottom = list:Lay(#items, 0, 0, place.indent, full)
 			if full and place.panel then place.panel(self, at and items[at] or nil)
 			else content:SetHeight(math.max(1, -self.rowsBottom + 8)) end
 			if place.decorate then place.decorate(self) end

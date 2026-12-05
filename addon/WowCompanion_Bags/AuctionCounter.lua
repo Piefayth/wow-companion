@@ -48,18 +48,18 @@ local function reason(id, asking, lines)
 		tool.chart:Range(14 * 86400, time(), false)
 	end
 	local rungs, age = ladder(id)
-	lines[#lines + 1] = { text = ("ON THE HOUSE  %s"):format(age), kind = "head" }
+	lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" }
 	local most = 1
 	for i = 1, math.min(6, #rungs) do most = math.max(most, rungs[i].count) end
 	local shown, placed = 0, false
-	local function yoursLine() return { text = ("%s   yours"):format(money(asking)), lit = true } end
+	local function yoursLine() return { text = money(asking), value = "yours", lit = true } end
 	for _, r in ipairs(rungs) do
 		if shown >= 6 then break end
 		if asking and not placed and asking <= r.each then
 			lines[#lines + 1] = yoursLine()
 			placed, shown = true, shown + 1
 		end
-		lines[#lines + 1] = { text = ("%s   x%s%s"):format(money(r.each), WC.Style.Count(r.count), r.mine and "   yours, up now" or ""),
+		lines[#lines + 1] = { text = money(r.each), value = ("%sx%s"):format(r.mine and "yours   " or "", WC.Style.Count(r.count)),
 			bar = r.count / most, mark = r.mine and MINE or nil }
 		shown = shown + 1
 	end
@@ -113,7 +113,7 @@ function selling.items()
 		else
 			-- held back: one compact line, the reason beside the name
 			row.detail = e.why
-			row.inline, row.iconSize = true, 16
+			row.inline = true
 			row.dim = true
 			row.label = first.held and "HELD BACK" or nil
 			first.held = false
