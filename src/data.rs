@@ -52,7 +52,7 @@ fn noted(result: io::Result<bool>) {
     let mut said = SAID.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if *said != failed {
         if !failed.is_empty() {
-            crate::crash::note(&format!("player data not committed: {failed}"));
+            crate::logfile::failed(&format!("player data not committed: {failed}"));
         }
         *said = failed;
     }

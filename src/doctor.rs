@@ -27,7 +27,7 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
         None => "not running (`start`, or the setup window's Start with Windows)".into(),
     });
     // Blizzard's auction data: the watcher fetches it (src/auctions.rs), its failures
-    // go to crash.log, the line below
+    // go to failures.log, the line below
     if wow_companion_settings::blizzard::is_set() {
         let fetcher = watcher.is_some();
         line(fetcher, "auction data", &format!("last fetched: {}{}", crate::auctions::last(),
@@ -47,15 +47,17 @@ pub fn run(addons: &Path) -> std::io::Result<()> {
             },
             state.changed, data.display())),
     }
-    if let Some(crashes) = crate::crash::log_path().filter(|path| path.exists()) {
-        let last = fs::read_to_string(&crashes)
+    // the last line of each of our logs that is not this process's output
+    for (name, what) in [(crate::logfile::CRASHES, "crashes"), (crate::logfile::FAILURES, "failures")] {
+        let Some(log) = crate::companion_dir().ok().map(|dir| dir.join(name)).filter(|path| path.exists()) else { continue };
+        let last = fs::read_to_string(&log)
             .unwrap_or_default()
             .lines()
             .rev()
             .find(|line| line.starts_with("20"))
             .map(|line| line.chars().take(120).collect::<String>())
             .unwrap_or_default();
-        line(true, "crashes", &format!("last: {last} ({})", crashes.display()));
+        line(true, what, &format!("last: {last} ({})", log.display()));
     }
     let pending = crate::companion_dir().map(|dir| dir.join("restart.request").exists()).unwrap_or(false);
     line(!pending, "restart", if pending { "a restart is waiting for the companion to go idle" } else { "none pending" });

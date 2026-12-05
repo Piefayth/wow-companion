@@ -14,7 +14,7 @@
 //!   window, so a companion that started again on its own is not a mystery.
 
 use super::*;
-use std::{cell::Cell, io::Write, sync::OnceLock};
+use std::{cell::Cell, sync::OnceLock};
 
 thread_local! {
     static WORKING_ON: Cell<Option<u64>> = const { Cell::new(None) };
@@ -39,32 +39,15 @@ fn file(name: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn log_path() -> Option<PathBuf> {
-    file("crash.log")
+    file(logfile::CRASHES)
 }
 
-/// Now, as "2026-11-11 03:12:45 UTC" (no time zone database here).
-pub(crate) fn stamp() -> String {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default() as i64;
-    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC", rest / 3600, rest % 3600 / 60, rest % 60)
-}
-
-/// Add a line to crash.log (the watcher uses it too).
+/// A crash, added to crash.log: a panic here, or the watcher's verdict on a
+/// companion that stopped without a clean exit. Nothing else goes there (what
+/// failed without crashing is `logfile::failed`'s): its growth is what the next
+/// start says in game.
 pub(crate) fn note(text: &str) {
-    let Some(path) = log_path() else { return };
-    if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(log, "{} {text}", stamp());
-    }
+    logfile::append(logfile::CRASHES, text);
 }
 
 /// Install the hook. Once, at the start of `run`.
@@ -122,7 +105,7 @@ mod tests {
 
     #[test]
     fn a_stamp_reads_as_a_date() {
-        let stamp = stamp();
+        let stamp = logfile::stamp();
         assert_eq!(stamp.len(), "2026-11-11 03:12:45 UTC".len(), "{stamp}");
         assert!(stamp.starts_with("20"), "{stamp}");
     }

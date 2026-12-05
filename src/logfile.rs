@@ -1,8 +1,11 @@
 //! Everything the companion prints also goes to
 //! `%LOCALAPPDATA%\wow-companion\companion.log`, so a player who started it
 //! hidden (the watcher, `start`) still has a record when something goes wrong.
-//! The console output is unchanged. The log rotates: past a few MB it becomes
-//! `companion.1.log` and a fresh one starts, so two files at most.
+//! The console output is unchanged. Every log of ours rotates the same way: past
+//! a few MB `x.log` becomes `x.1.log` and a fresh one starts, so two files at
+//! most. Besides that one: `crash.log` (crashes only, which the next start says
+//! in game) and `failures.log` (what failed without crashing: a tool's tick, a
+//! commit, an extension), each a line at a time (`append`).
 //!
 //! How: the process's stdout and stderr handles are swapped for pipes, and a
 //! thread per pipe copies what arrives to the original handle and to the file.
@@ -31,7 +34,7 @@ impl LogFile {
     fn write(&mut self, bytes: &[u8]) {
         if self.len + bytes.len() as u64 > ROTATE_AT {
             self.file = None;
-            let older = self.path.with_file_name("companion.1.log");
+            let older = self.path.with_extension("1.log");
             let _ = fs::remove_file(&older);
             let _ = fs::rename(&self.path, &older);
             *self = LogFile::open(self.path.clone());
@@ -48,13 +51,46 @@ pub(crate) fn path() -> Option<PathBuf> {
     companion_dir().ok().map(|dir| dir.join("companion.log"))
 }
 
+/// Now, as "2026-11-11 03:12:45 UTC" (no time zone database here).
+pub(crate) fn stamp() -> String {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default() as i64;
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+pub(crate) const CRASHES: &str = "crash.log";
+pub(crate) const FAILURES: &str = "failures.log";
+
+/// One stamped line added to the log `name` in the companion's folder.
+pub(crate) fn append(name: &str, text: &str) {
+    let Ok(dir) = companion_dir() else { return };
+    LogFile::open(dir.join(name)).write(format!("{} {text}\n", stamp()).as_bytes());
+}
+
+/// What failed without a crash (a tool's tick, a commit, an extension that would
+/// not start): `failures.log`, never crash.log, whose growth the next start says
+/// in game as a crash.
+pub(crate) fn failed(text: &str) {
+    append(FAILURES, text);
+}
+
 /// Start copying stdout and stderr into the log. Once per process.
 pub(crate) fn tee() {
     let Some(path) = path() else { return };
     let log = Arc::new(Mutex::new(LogFile::open(path)));
     {
         let mut log = log.lock().unwrap();
-        let line = format!("\n---- companion {} started (pid {}) ----\n", crash::stamp(), std::process::id());
+        let line = format!("\n---- companion {} started (pid {}) ----\n", stamp(), std::process::id());
         log.write(line.as_bytes());
     }
     imp::swap(log);

@@ -150,7 +150,7 @@ fn watch(choices: mpsc::Receiver<Choice>) {
                     Some(exe) => {
                         let _ = std::process::Command::new(exe).spawn();
                     }
-                    None => crash::note("watcher: the setup window was not found next to the companion"),
+                    None => crate::logfile::failed("watcher: the setup window was not found next to the companion"),
                 },
                 Choice::ShowLog => {
                     if let Some(path) = logfile::path() {

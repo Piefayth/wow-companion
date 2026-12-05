@@ -19,10 +19,10 @@ pub fn start() {
                 Ok(out) => {
                     wake(&out.stdout);
                     for line in String::from_utf8_lossy(&out.stdout).lines().chain(String::from_utf8_lossy(&out.stderr).lines()) {
-                        crate::crash::note(&format!("auctions: {line}"));
+                        crate::logfile::failed(&format!("auctions: {line}"));
                     }
                 }
-                Err(err) => crate::crash::note(&format!("auctions: python: {err}")),
+                Err(err) => crate::logfile::failed(&format!("auctions: python: {err}")),
             }
         }
         thread::sleep(TICK);

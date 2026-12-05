@@ -32,7 +32,7 @@ fn spawn(dir: &Path) -> Option<std::process::Child> {
     match command.spawn() {
         Ok(child) => Some(child),
         Err(err) => {
-            crash::note(&format!("extension {}: could not start ({err})", dir.display()));
+            crate::logfile::failed(&format!("extension {}: could not start ({err})", dir.display()));
             None
         }
     }

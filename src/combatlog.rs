@@ -25,7 +25,7 @@ pub fn start() {
                 };
                 if failed != said {
                     for line in failed.lines() {
-                        crate::crash::note(&format!("combat log: {line}"));
+                        crate::logfile::failed(&format!("combat log: {line}"));
                     }
                     said = failed;
                 }
