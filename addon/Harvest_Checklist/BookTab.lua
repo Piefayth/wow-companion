@@ -32,8 +32,8 @@
 -- axis: up and down along the page's rows, left and right sideways (a List's filter chips, Home's
 -- tiles), cross in (or the row's one action), circle out a level (at Home the window's own), square
 -- Guide me (the one aim, WC.Aim, at the thing under the cursor), triangle the Map of what the page
--- holds. With the mouse a row is hovered (the preview follows) and clicked (in); the trail's "<"
--- and every crumb pop to their place.
+-- holds. With the mouse a row is hovered (the preview follows) and clicked (in); the trail's back
+-- arrow and every crumb pop to their place.
 -- Lists that depend on where the player stands are sorted when entered and when popped back to;
 -- while looked at, distances tick in place and rows never move under the cursor: a thing new to
 -- the list goes after the rows held. Loading never blocks: Home's bar says how far the journal is
@@ -46,10 +46,10 @@ if not (WC.Companion and WC.Companion.AddTab) then return end
 local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
-local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 26, 28, 40, 22 -- a row, a heading, the trail's band, the chips' strip
+local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 30, 30, 40, 22 -- a row, a heading, the trail's band, the chips' strip
 -- Home's tiles: a cell's height, its least width, the gap between cells (as many across as fit, up
 -- to five: their width the page's, UI.tileW)
-local TILE = { h = 52, min = 80, gap = 6, most = 5 }
+local TILE = { h = 68, min = 112, gap = 6, most = 5 }
 local SHOW = 5          -- a thing's section shows this many rows, then "All n"
 local NEAR = 100        -- Nearby's first heading: within this many yards
 local MARGIN = 0.2      -- the preview's map frames its thing and the player with a fifth of margin
@@ -2577,7 +2577,8 @@ local function sectionList(ent)
 	return { { note = "Nothing here any more.", key = "note" } }, false
 end
 
--- Home: the search, the doors here (with their counts), the needs as tiles (the nearest's distance)
+-- Home: the search, the doors here (with their counts), the needs as tiles (the nearest's distance);
+-- Credits is no door of Home's (each thing's Source section leads there)
 local function homeItems()
 	local pmap = player()
 	local out = {}
@@ -3815,7 +3816,7 @@ local function makeRow(i)
 	for _, t in ipairs({ b.cell, b.field, b.lens, b.lit, b.litTop, b.litFoot }) do t:Hide() end
 	for _, t in ipairs(b.rim) do t:Hide() end
 	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetSize(18, 18)
+	b.icon:SetSize(20, 20)
 	b.icon:SetPoint("LEFT", 8, 0)
 	b.chev = b:CreateTexture(nil, "OVERLAY")
 	b.chev:SetSize(14, 14)
@@ -4073,10 +4074,10 @@ function UI.paintItem(it, s, nh, nr)
 			b.icon:SetPoint("TOPLEFT", 6, -6)
 			b.chev:Hide()
 			b.right:SetFontObject(S.FONT.caption)
-			b.right:SetPoint("TOPRIGHT", -6, -8)
+			b.right:SetPoint("TOPRIGHT", -6, -7)
 			b.right:SetPoint("LEFT", b.icon, "RIGHT", 4, 0)
 			b.name:SetFontObject(S.FONT.caption)
-			b.name:SetPoint("TOPLEFT", 6, -26)
+			b.name:SetPoint("TOPLEFT", 6, -28)
 			b.name:SetPoint("BOTTOMRIGHT", -6, 4)
 			b.name:SetJustifyV("TOP")
 			b.name:SetWordWrap(true)
@@ -4093,7 +4094,6 @@ function UI.paintItem(it, s, nh, nr)
 			b.name:SetWordWrap(false)
 			b.name:SetMaxLines(1)
 		end
-		b.right:SetJustifyH(tile and "RIGHT" or "RIGHT")
 		b.shownDim = nil
 	end
 	local at = (it.tile and s.x or 0) .. " " .. y
@@ -4961,9 +4961,10 @@ function UI.drawLegend()
 	end
 end
 
--- the page's frames: the trail's band along the top ("<" and the crumbs, the count at the right),
--- the chips' strip under it on a List with a filter, and the body: the rows column on the dark
--- stone, the preview beside it on the light
+-- the page's frames: the trail's band along the top (the tool pages' header: the back arrow, the
+-- crumbs, the place's name in the title face, the count at the right), the chips' strip under it on
+-- a List with a filter, the legend's band at the foot, and the body: the rows column on the dark
+-- stone, the preview beside it on the light (Home: across the page, its map under the tiles)
 local function build(p)
 	page = p
 	S.PageRock(p)
