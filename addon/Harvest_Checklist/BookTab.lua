@@ -717,9 +717,8 @@ local function whereWords(placed, x, y, whole, mapped)
 		return whole and ("%d-%d yd away%s"):format(math.floor(near + 0.5), math.floor(far + 0.5), mapped and ", in the shaded area" or "")
 			or ("%d-%d yd"):format(math.floor(near + 0.5), math.floor(far + 0.5))
 	elseif k == "roams" then
-		if not near then return whole and (mapped and "Roams the blue patches" or "Roams") or "roams" end
-		return whole and (mapped and ("Roams the blue patches, %s away") or ("Roams, the nearest seen %s away")):format(yards(near))
-			or ("roams, %s"):format(yards(near))
+		if not near then return whole and "Roams" or "roams" end
+		return whole and ("Roams   %s"):format(yards(near)) or ("roams, %s"):format(yards(near))
 	end
 	return whole and "Its spot is not known yet" or "spot not known"
 end
@@ -790,7 +789,7 @@ local function quests(e)
 			done }, ", ")
 	end
 	local mine = e.read[me()]
-	if mine then return join({ ("none to take as of %s"):format(day(mine)), done }, ", ") end
+	if mine then return join({ ("Quests: none (%s)"):format(day(mine)), done }, ", ") end
 	-- read by another character, or in a session that named none ("?": no claim of whose)
 	local last
 	for _, t in pairs(e.read) do if not last or t > last then last = t end end
@@ -3360,8 +3359,8 @@ local function factLines(it)
 	end
 	if it and it.zone then
 		out[1] = ("|cffffd100%s|r"):format(it.name)
-		out[2] = ("%s seen there"):format(it.right)
-		if it.mark then out[3] = "? Some things there would tell more" end
+		out[2] = ("%s seen"):format(it.right)
+		if it.mark then out[3] = "? to fill in" end
 		return out
 	end
 	if not e then
@@ -3371,10 +3370,10 @@ local function factLines(it)
 		return out
 	end
 	out[1] = ("|cffffd100%s|r"):format(nameOf(e))
-	if e.unseen then out[#out + 1] = "|cff9d9d9dNot seen by you: Efficient Games' players saw it|r"
+	if e.unseen then out[#out + 1] = "|cff9d9d9dOthers only|r"
 	elseif it.map then
 		local n = #FX.othersAt(e, it.map)
-		if n > 0 then out[#out + 1] = ("|cff9d9d9dEfficient Games' players saw it at %s here (faint)|r"):format(plural(n, "place", "places")) end
+		if n > 0 then out[#out + 1] = ("|cff9d9d9dOthers: %s|r"):format(plural(n, "place", "places")) end
 	end
 	local about = says(e, B.KindOf(e) or "creature")
 	if about ~= "" then out[#out + 1] = about end
