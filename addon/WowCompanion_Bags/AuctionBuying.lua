@@ -345,10 +345,9 @@ function X.Preview(tool, id)
 	if #rungs > 3 then lines[#lines + 1] = { text = ("%d more prices"):format(#rungs - 3), kind = "dim" } end
 	local e = Mk().Evidence(h, id)
 	if e and e.normal then lines[#lines + 1] = { text = "Usual", value = money(e.normal) } end
-	if e and e.perDay and e.perDay > 0 then lines[#lines + 1] = { text = ("Leaves about %s a day"):format(WC.Style.Count(e.perDay)) } end
+	if e and e.perDay and e.perDay > 0 then lines[#lines + 1] = { text = "Leaving a day", value = WC.Style.Count(e.perDay) } end
 	local have = C_Item.GetItemCount(id, true)
-	if have > 0 then lines[#lines + 1] = { text = ("%s in your bags and bank"):format(WC.Style.Count(have)) } end
-	lines[#lines + 1] = { text = ("Read %s"):format(ago(scan and scan.taken)), kind = "dim" }
+	if have > 0 then lines[#lines + 1] = { text = "You have", value = WC.Style.Count(have) } end
 	tool:Lines(lines)
 end
 
@@ -488,7 +487,7 @@ function X.BuyPlace(id, opts)
 			rows[i] = row
 		end
 		if opts.limit and last < #rungs then
-			rows[#rows + 1] = { key = "plan-stops", name = "The plan stops here", dim = true }
+			rows[#rows + 1] = { key = "plan-stops", name = "Plan's limit", dim = true }
 		end
 		rows[#rows + 1] = { key = "about", name = "About " .. (itemName(id) or "this item"), label = "ABOUT",
 			press = WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing") and { words = "Its page", fn = function()
@@ -520,7 +519,7 @@ function X.BuyPlace(id, opts)
 			local diffs, worn = against(r.link)
 			lines[#lines + 1] = { text = r.link or itemName(id) or WAIT, kind = "title" }
 			if isGear(id) then
-				lines[#lines + 1] = { text = worn and ("Against what you wear: " .. (#diffs > 0 and table.concat(diffs, ", ") or "the same"))
+				lines[#lines + 1] = { text = worn and ("Against worn: " .. (#diffs > 0 and table.concat(diffs, ", ") or "the same"))
 					or "Nothing worn in its slot" }
 			end
 			lines[#lines + 1] = { text = "Buyout", value = money(r.each) }
@@ -539,7 +538,7 @@ function X.BuyPlace(id, opts)
 			if e and e.normal then lines[#lines + 1] = { text = "Usual", value = money(e.normal) } end
 			lines[#lines + 1] = { text = "You have", value = money(GetMoney()) }
 			if total > GetMoney() then lines[#lines + 1] = { text = "Short by", value = money(total - GetMoney()), kind = "bad" } end
-			if opts.limit then lines[#lines + 1] = { text = ("The plan: up to %d at %s or under"):format(opts.units or 0, money(opts.limit)) } end
+			if opts.limit then lines[#lines + 1] = { text = ("Plan: %d"):format(opts.units or 0), value = "under " .. money(opts.limit) } end
 		end
 		local refused = T().Refusal()
 		if refused and refused.id == id and refused.at and time() - refused.at < 60 then
@@ -593,19 +592,18 @@ function X.front.items(tool)
 	end
 	if #r > 5 then out[#out + 1] = { key = "recent:all", name = ("All %d recent"):format(#r), go = recentPlace } end
 	-- the house's doors, each with an icon so every name starts on one edge
-	out[#out + 1] = { key = "shelves", name = "Shelves", detail = "the house's own kinds", go = shelvesPlace, label = "THE HOUSE",
+	out[#out + 1] = { key = "shelves", name = "Shelves", go = shelvesPlace, label = "THE HOUSE",
 		icon = [[Interface\Icons\INV_Misc_Bag_10]] }
-	out[#out + 1] = { key = "under", name = "Under usual", detail = "listed under the price they usually stand at", go = underPlace,
+	out[#out + 1] = { key = "under", name = "Under usual", go = underPlace,
 		icon = [[Interface\Icons\INV_Misc_Coin_02]] }
-	out[#out + 1] = { key = "sold", name = "Most sold", detail = "by units leaving a day", go = soldPlace,
+	out[#out + 1] = { key = "sold", name = "Most sold", go = soldPlace,
 		icon = [[Interface\Icons\INV_Scroll_03]] }
 	return out
 end
 function X.front.panel(tool, item)
 	local lines = {}
 	local got = boughtThisVisit()
-	lines[#lines + 1] = { text = "BOUGHT THIS VISIT", kind = "head" }
-	if #got == 0 then lines[#lines + 1] = { text = "Nothing yet", kind = "dim" } end
+	if #got > 0 then lines[#lines + 1] = { text = "BOUGHT THIS VISIT", kind = "head" } end
 	for i = 1, math.min(8, #got) do
 		local t = got[i]
 		-- a name the game has not sent yet: the icon and the count alone, the name arriving in place
