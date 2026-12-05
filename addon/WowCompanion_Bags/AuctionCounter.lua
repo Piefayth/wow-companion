@@ -11,7 +11,8 @@
 -- own while it is open, MailModel.lua); Buying is AuctionBuying.lua. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
 -- every press reads. A row's Sell page (triangle on Selling's row; cross on one the reads have no
--- price for) is the post's own values, each a row: the price (stepped, or typed), how many, how
+-- price for) is the post's own values, each a row: the price (stepped along the sellers) and its
+-- three coins (each stepped, or typed), how many, how
 -- long, then the post; a post's states (reading the house, posting, the house's warning, its
 -- refusal) are said on the row, never in chat.
 local B = WC.AuctionBuy
@@ -154,8 +155,11 @@ local function stepPrice(e, from, dir)
 end
 
 -- One kind's Sell page: what its post is, each a row with its value (left and right change it; cross
--- on Price and Quantity types one), then the post itself. The page of a row whose cross is taken
--- (Selling's row posts): triangle there; and the only way to post what the reads have no price for.
+-- on a coin and on Quantity types its number), then the post itself. The page of a row whose cross
+-- is taken (Selling's row posts): triangle there; and the only way to post what the reads have no
+-- price for.
+local COINS = { { key = "gold", name = "Gold", worth = 10000 }, { key = "silver", name = "Silver", worth = 100, top = 100 },
+	{ key = "copper", name = "Copper", worth = 1, top = 100 } }
 local function sellPlace(key)
 	local place = { id = "sell:" .. key, title = WAIT, empty = "None left in your bags", head = gold }
 	local icon
@@ -171,13 +175,28 @@ local function sellPlace(key)
 			step = function(dir)
 				local to = stepPrice(e, asking or 0, dir)
 				if to > 0 then WC.AuctionAsking(key, to) end
-			end,
-			press = X.CanType() and { words = "Type", fn = function()
-				X.Type(tool_, "price", "", function(text)
-					local copper = B.ParseMoney(text)
-					if copper and copper > 0 then WC.AuctionAsking(key, copper) end
-				end)
-			end } or nil }
+			end }
+		-- any price: its three coins, each a row (the coin is the row, never a way of writing it:
+		-- the player, 2026-12-05, of a typed "1g 20s"); left and right a coin fewer or more, cross
+		-- types that coin's number
+		local have = asking or 0
+		for _, coin in ipairs(COINS) do
+			local part = math.floor(have / coin.worth)
+			if coin.top then part = part % coin.top end
+			local function set(n)
+				local to = have + (n - part) * coin.worth
+				if to >= 1 then WC.AuctionAsking(key, to) end
+			end
+			rows[#rows + 1] = { key = coin.key, name = coin.name, right = tostring(part), inline = true, e = e,
+				stepWords = "Fewer / more",
+				step = function(dir) set(part + dir) end,
+				press = X.CanType() and { words = "Type", fn = function()
+					X.Type(tool_, coin.key, "", function(text)
+						local n = tonumber(text)
+						if n and n >= 0 and n == math.floor(n) then set(n) end
+					end)
+				end } or nil }
+		end
 		local max = e.max or e.q
 		if max > 1 then
 			rows[#rows + 1] = { key = "units", name = "Quantity", right = ("%d of %d"):format(e.q, max), inline = true, e = e,

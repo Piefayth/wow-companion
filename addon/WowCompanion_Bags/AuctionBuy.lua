@@ -225,25 +225,6 @@ function B.AskStep(places, asking, dir)
 	end
 	return asking
 end
--- A typed price, in copper; nil when the words are no price. With the coins' letters, any of them
--- in any order ("1g 20s 5c", "85c", "2g"); a bare number is gold, its decimals silver and copper
--- ("1.2" is 1g 20s, "0.0185" 1s 85c). Never negative, never a fraction of a copper kept.
-function B.ParseMoney(text)
-	text = (text or ""):lower():gsub("%s+", "")
-	if text == "" then return nil end
-	local bare = text:match("^%d*%.?%d+$") or text:match("^%d+%.$")
-	if bare then
-		local gold = tonumber(bare)
-		return gold and math.floor(gold * 10000 + 0.5) or nil
-	end
-	local total, rest = 0, text
-	for n, coin in text:gmatch("(%d+)([gsc])") do
-		total = total + tonumber(n) * (coin == "g" and 10000 or coin == "s" and 100 or 1)
-		rest = rest:gsub("^" .. n .. coin, "", 1)
-	end
-	if rest ~= "" then return nil end
-	return total
-end
 -- the other sellers' units at or under a price: ahead of a post at it (the house sells cheapest first)
 function B.Ahead(rungs, each)
 	local n = 0

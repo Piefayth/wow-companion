@@ -391,7 +391,17 @@ out.sell_page = rows()
 out.sell_first = tool.chosen
 pad.move(1, 0) -- the price, a place up the ladder
 out.page_up = WC.AuctionAsking("4234")
-pad.move(0, 1) -- Quantity
+-- the price's three coins, each a row: right on Copper is a copper more, left on Silver a silver fewer
+out.coins = ("%s,%s,%s"):format(rowOf("gold").right, rowOf("silver").right, rowOf("copper").right)
+tool.chosen = "copper"
+tool:Draw()
+pad.move(1, 0)
+tool.chosen = "silver"
+tool:Draw()
+pad.move(-1, 0)
+out.coin_steps = WC.AuctionAsking("4234")
+tool.chosen = "units"
+tool:Draw()
 pad.move(-1, 0)
 pad.move(-1, 0)
 out.page_units = UNITS["4234"]
@@ -405,23 +415,31 @@ out.page_post_button = pad.crossButton()
 out.page_post_words = prompt("PAD1")
 WCToolPress("Auction")
 out.page_pressed = PRESSED[#PRESSED]
--- a typed price: cross on Price is the box over that row, its words the price as they parse
+-- a typed coin: cross on a coin's row is the box over that row, its number that coin's (the price 91c
+-- here: 20 typed on Silver is 20s 91c, 1 on Gold 1g 20s 91c; words that are no number change nothing)
 SimpleControllerKeyboard = { Edit = function() end }
 local after2 = C_Timer.After
 C_Timer.After = function(_, fn) fn() end
-tool.chosen = "price"
+local pb = _G.WowCompanionAuctionFindBox
+local function typeOn(row, text)
+	tool.chosen = row
+	tool:Draw()
+	pad.cross()
+	pb:SetText(text)
+	pb.scripts.OnTextChanged(pb)
+	pb.scripts.OnEnterPressed(pb)
+end
+tool.chosen = "silver"
 tool:Draw()
 out.type_words = prompt("PAD1")
 pad.cross()
-local pb = _G.WowCompanionAuctionFindBox
 out.type_shown = pb.shown
-pb:SetText("1g 20s")
-pb.scripts.OnTextChanged(pb)
-out.typed = WC.AuctionAsking("4234")
-pb:SetText("1g 20x")
-pb.scripts.OnTextChanged(pb)
-out.typed_bad = WC.AuctionAsking("4234")
 pb.scripts.OnEnterPressed(pb)
+typeOn("silver", "20")
+typeOn("gold", "1")
+out.typed = WC.AuctionAsking("4234")
+typeOn("copper", "x5")
+out.typed_bad = WC.AuctionAsking("4234")
 tool:Pop()
 -- what the reads have no price for: a row of its own run, cross into its Sell page; no post until a price
 out.unpriced_label = rowOf("sell:77").label
@@ -433,12 +451,8 @@ out.unpriced_trail = header()
 tool.chosen = "post"
 tool:Draw()
 out.unpriced_post = pad.crossButton()
-tool.chosen = "price"
-tool:Draw()
-pad.cross()
-pb:SetText("85c")
-pb.scripts.OnTextChanged(pb)
-pb.scripts.OnEnterPressed(pb)
+typeOn("copper", "85")
+out.unpriced_typed = WC.AuctionAsking("77")
 tool.chosen = "post"
 tool:Draw()
 out.priced_post, out.priced_words = pad.crossButton(), prompt("PAD1")
@@ -446,9 +460,6 @@ SimpleControllerKeyboard = nil
 C_Timer.After = after2
 -- the frame after: the draw the typing asked for is made
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
-local M = WC.AuctionBuy.ParseMoney
-out.money = table.concat({ tostring(M("1g 20s 5c")), tostring(M("85c")), tostring(M("2G")), tostring(M("1.2")), tostring(M("0.0185")),
-	tostring(M("20s1g")), tostring(M("")), tostring(M("abc")), tostring(M("12x")), tostring(M("-5")) }, ",")
 -- back to the Counter, into Buying, a commodity's Buy page
 tool:Home()
 tool.chosen = "buying"
@@ -843,7 +854,9 @@ def main():
     want("a press that sent nothing: why, on the panel", o["refusal_shown"], True)
     want("triangle on a row names its Sell page", o["more_words"], "Set up")
     want("the trail in a Sell page", o["sell_trail"], "Counter  >  Selling  >  Heavy Leather")
-    want("a Sell page's rows", o["sell_page"], "price,units,length,post")
+    want("a Sell page's rows", o["sell_page"], "price,gold,silver,copper,units,length,post")
+    want("the price's coins", o["coins"], "0,1,90")
+    want("a copper more, a silver fewer", o["coin_steps"], 91)
     want("a Sell page opens on its price", o["sell_first"], "price")
     want("right on Price: the next place up the ladder", o["page_up"], 190)
     want("left twice on Quantity", (o["page_units"], o["page_units_right"]), (18, "18 of 20"))
@@ -852,15 +865,15 @@ def main():
     if not str(o["page_post_words"]).startswith("Post for "):
         problems.append("the Post row: cross says %r, wanted 'Post for <sum>'" % o["page_post_words"])
     want("the Post row posts its kind", o["page_pressed"], "post 4234")
-    want("cross on Price types", (o["type_words"], o["type_shown"]), ("Type", True))
-    want("a typed price is the asking price", o["typed"], 12000)
-    want("words that are no price change nothing", o["typed_bad"], 12000)
+    want("cross on a coin types", (o["type_words"], o["type_shown"]), ("Type", True))
+    want("typed coins are the asking price", o["typed"], 12091)
+    want("words that are no number change nothing", o["typed_bad"], 12091)
     want("an unpriced kind's run", o["unpriced_label"], "NO PRICE")
     want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
     want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Selling  >  Odd Trinket")
     want("no post with no price", o["unpriced_post"], None)
     want("a price typed: the post is pressable", o["priced_post"], "WCToolCrossAuction")
-    want("typed prices", o["money"], "12005,85,20000,12000,185,12000,nil,nil,nil,nil")
+    want("a coin typed on an unpriced kind is its price", o["unpriced_typed"], 85)
     want("a listing's facts: alike, time left, seller", o["listing_facts"], "true,true,true")
     want("a ladder the house has more of says so after its rungs", o["ladder_more"], "rung:1,rung:2,rung:3,more-up,about")
     want("triangle on a rung types a number", o["qty_words"], "Type")
