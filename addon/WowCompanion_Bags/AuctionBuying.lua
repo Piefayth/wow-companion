@@ -225,10 +225,10 @@ end
 -- lets go of the focus at Enter, Escape, a click away, or the keyboard addon closing on it (a
 -- focused box keeps the pad's buttons).
 X.query = ""
-local box = CreateFrame("EditBox", "WowCompanionAuctionFindBox", UIParent, "InputBoxTemplate")
-box:SetAutoFocus(false)
+-- the box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
+-- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05)
+local box = WC.Style.FieldBox("WowCompanionAuctionFindBox")
 box:SetMaxLetters(60)
-box:Hide()
 X.box = box
 local function letGo()
 	if not box:IsShown() then return end
@@ -267,10 +267,7 @@ local function focus(tool)
 		box:SetFrameStrata(w:GetFrameStrata())
 		box:SetFrameLevel(w:GetFrameLevel() + 40)
 	end
-	box:ClearAllPoints()
-	box:SetPoint("LEFT", row, "LEFT", 14, 0)
-	box:SetPoint("RIGHT", row, "RIGHT", -40, 0)
-	box:SetHeight(22)
+	box:Over(row, row.text, 40)
 	X.boxRow = row
 	box:SetText(X.query)
 	box:Show()

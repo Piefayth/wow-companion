@@ -490,6 +490,17 @@ settle()
 keys = {}
 for _, it in ipairs(tool.items) do keys[#keys + 1] = it.key end
 out.kb_rows_named = table.concat(keys, ",")
+-- a match opened away from the house: its ladder opens on its cheapest rung, never on its last row
+local open0 = OPEN
+OPEN = nil
+tool.chosen = "item:4234"
+tool:Draw()
+tool:Press()
+out.kb_opened_on = tool.chosen
+tool:Pop()
+OPEN = open0
+tool.chosen = "find"
+tool:Draw()
 -- the window closed with the box up: the box goes with its row
 local shown = PAGE.shown
 PAGE.shown = false
@@ -686,6 +697,7 @@ def main():
     if "item:7777" not in str(o["kb_rows_named"]):
         problems.append("a name arriving while words are asked is not matched: %s" % o["kb_rows_named"])
     want("the box goes when the window closes", o["kb_gone_with_window"], True)
+    want("a match's ladder opens on its cheapest rung away from the house", o["kb_opened_on"], "rung:1")
     want("Enter lets the box go", o["kb_hidden"], True)
     want("letting the box go keeps the words", o["kb_kept"], "Heavy")
     want("circle's word with words asked", o["kb_circle_words"], "Clear")

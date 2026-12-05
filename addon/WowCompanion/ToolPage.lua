@@ -473,11 +473,13 @@ function WC.ToolPage(p, home, name)
 		self.items = items
 		local keys = {}
 		for i, it in ipairs(items) do keys[i] = it.key end
-		-- a place entered afresh opens on its first row with work behind it (a press, or a door not
-		-- dim), never a dead stop (the Counter opened on Scan away from the house, visual critique r3)
+		-- a place entered afresh opens on its first row with work behind it (a press, a door not dim,
+		-- or a choice the d-pad changes: a ladder's rung), never a dead stop (the Counter opened on Scan
+		-- away from the house, visual critique r3; a ladder away from the house, its rungs pressing
+		-- nothing, opened on its last row, About, 2026-12-05)
 		if self.chosen == nil and list.pickAt == nil then
 			for _, it in ipairs(items) do
-				if it.press or (it.go and not it.dim) then self.chosen = it.key break end
+				if it.press or (it.go and not it.dim) or it.step then self.chosen = it.key break end
 			end
 		end
 		local at = list:Pick(keys, self.chosen)
