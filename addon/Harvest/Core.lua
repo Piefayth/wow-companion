@@ -9,7 +9,8 @@
 -- the windows the player opened and the map's lists; it asks the server only what
 -- Blizzard's own map asks (a map's quest lines); it clicks, sends and opens nothing, shows
 -- nothing, and changes nothing but what is super-tracked, for a few frames out of a fight, to
--- read its height, setting again whatever the player tracked (Height.lua).
+-- read its height, setting again whatever the player tracked (Height.lua), and, while Harvest
+-- mode is on, the nameplate and friendly soft-target settings it names (Mode.lua).
 --
 -- No names, no text, no chat; no character, realm, account or guild: a character is
 -- told apart only by a random ID of its own (Journal.lua). A GUID is read for its kind
