@@ -210,7 +210,10 @@ extras a player may use, never required (the player, 2026-11-11).
     `ConvMenu.lua` (triangle on the Chat tab: links in view, Clear chat, Rename
     (`Rename.lua`: a box of ours; with the controller, on Simple Controller: Keyboard's
     `Edit`), Compact, Start over), `Steps.lua` (an answer's steps: batch, macro, bar). `Sandbox.lua` agent code (`lua`, `module` steps,
-    blocked-action notices). `TaintAudit.lua` the developers' taint audit (every value an
+    blocked-action notices; its CreateFrame makes plain widgets only: Blizzard's own frame types, secure and
+    action-button templates and any frame that comes out protected or forbidden are refused, with `C_AuraContainerUtil`,
+    since a module's AuraContainer ran Blizzard's buff frame tainted until the game disabled the Agent, 2026-12-04;
+    `python -I tools/test_sandbox.py`). `TaintAudit.lua` the developers' taint audit (every value an
     addon wrote that Blizzard's globals reach, run live: `python -I tools/taint_audit.py`). `Window.lua` (the window and its tabs: Chat, Settings showing Core's page, Status its last section;
     other addons add theirs with `WC.Companion.AddTab`; with the keyboard and mouse, the
     request box under the chat: Enter draws `ask <conversation> <words>` on the strip,

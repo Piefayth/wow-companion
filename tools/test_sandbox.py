@@ -1,0 +1,105 @@
+"""Agent code's frames (addon/WowCompanion_Agent/Sandbox.lua): plain widgets only, never a
+protected or forbidden frame (2026-12-04: an agent module's AuraContainer ran Blizzard's buff
+frame tainted until the game disabled WowCompanion_Agent).
+
+    python -I tools/test_sandbox.py
+
+Runs Sandbox.lua on the game's Lua 5.1 (tools/luagame.py) with a stand-in CreateFrame whose
+frames say what the game's would: an AuraContainer is forbidden, a secure template's frame and
+a frame made from a template whose XML is protected are protected. Each case is a `lua` step
+through the handler the Link calls, and its run's outcome is read back.
+"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import luagame  # noqa: E402
+
+ROOT = os.path.dirname(HERE)
+SANDBOX = os.path.join(ROOT, "addon", "WowCompanion_Agent", "Sandbox.lua")
+
+STAND_IN = r"""
+WowCompanionAgentDB = {}
+made = {}
+local handlers = {}
+WC = { Companion = { modules = function() return {} end, remember = function() end },
+	Link = { Handle = function(kind, fn) handlers[kind] = fn end, Current = function() return "" end,
+		As = function(_, fn, ...) return fn(...) end },
+	AfterCombat = function(fn) fn() end, StartSecureModules = function() end }
+function InCombatLockdown() return false end
+Enum = {}
+function time() return 0 end
+function date() return "00:00:00" end
+-- the game's frames as far as this needs: protected and forbidden as the game makes them
+local PROTECTED_TEMPLATES = { SecureActionButtonTemplate = true, SomeProtectedXmlTemplate = true }
+function CreateFrame(kind, name, parent, template)
+	local f = { kind = kind, template = template, shown = true, parent = parent }
+	local forbidden = kind == "AuraContainer"
+	local protected = PROTECTED_TEMPLATES[template or ""] or (parent and parent.protected) or false
+	f.protected = protected
+	local function guard(fn) return function(self, ...)
+		if forbidden then error("Attempt to access forbidden object from code tainted by an AddOn") end
+		return fn(self, ...)
+	end end
+	f.IsForbidden = function() return forbidden end
+	f.IsProtected = guard(function() return protected, protected end)
+	f.Hide = guard(function(self) self.shown = false end)
+	f.ClearAllPoints = guard(function() end)
+	f.SetParent = guard(function(self, p) self.parent = p end)
+	f.SetScript = guard(function(self, s, fn) self[s] = fn end)
+	f.HookScript = guard(function() end)
+	f.RegisterEvent = function() end
+	made[#made + 1] = f
+	return f
+end
+C_AuraContainerUtil = { ProcessAuraTooltipBackdropOptions = function(o) return o end }
+function run(code)
+	handlers.lua({ code = code })
+	local runs = WowCompanionAgentDB.runs
+	return runs[#runs].outcome
+end
+"""
+
+CASES = [
+    # (what, code, refused?, words the outcome must hold)
+    ("a plain frame", 'local f = CreateFrame("Frame") return f.kind', False, "Frame"),
+    ("a plain button by any case", 'local f = CreateFrame("BUTTON", nil, nil, "UIPanelButtonTemplate") return f.kind', False, "BUTTON"),
+    ("a status bar", 'return CreateFrame("StatusBar").kind', False, "StatusBar"),
+    ("Blizzard's AuraContainer", 'CreateFrame("AuraContainer") return "made"', True, "AuraContainer"),
+    ("an intrinsic type", 'CreateFrame("ItemButton") return "made"', True, "ItemButton"),
+    ("a secure template", 'CreateFrame("Button", nil, nil, "SecureActionButtonTemplate") return "made"', True, "SecureActionButtonTemplate"),
+    ("a secure template among several", 'CreateFrame("Button", nil, nil, "UIPanelButtonTemplate, SecureHandlerClickTemplate") return "made"', True, "SecureHandlerClickTemplate"),
+    ("an action-bar template", 'CreateFrame("CheckButton", nil, nil, "ActionBarButtonTemplate") return "made"', True, "ActionBarButtonTemplate"),
+    ("a protected XML template the names miss", 'CreateFrame("Frame", nil, nil, "SomeProtectedXmlTemplate") return "made"', True, "protected"),
+    ("a frame under a protected parent", 'local p = CreateFrame("Frame") p.protected = true CreateFrame("Frame", nil, p) return "made"', True, "protected"),
+    ("the aura container's setup", 'C_AuraContainerUtil.ProcessAuraTooltipBackdropOptions({}) return "made"', True, "C_AuraContainerUtil"),
+    ("a frame's own scripts still guarded", 'local f = CreateFrame("Frame") f:SetScript("OnUpdate", function() end) return type(f.OnUpdate)', False, "function"),
+]
+
+
+def main():
+    lua = luagame.runtime()
+    lua.execute(STAND_IN)
+    lua.execute(open(SANDBOX, encoding="utf-8").read())
+    g = lua.globals()
+    problems = []
+    for what, code, refused, words in CASES:
+        before = len(g.made)
+        outcome = str(g.run(code))
+        failed = outcome.startswith("failed:")
+        if failed != refused or words not in outcome:
+            problems.append(f"{what}: {outcome}")
+        if refused and len(g.made) > before:
+            # a frame the game made before the check: hidden and cut loose, never handed back
+            f = g.made[len(g.made)]
+            if f.kind != "AuraContainer" and (f.shown or f.parent is not None):
+                problems.append(f"{what}: the refused frame was left shown or parented")
+    for p in problems:
+        print(p)
+    print(f"sandbox frames: {len(CASES)} cases, {len(problems)} problems")
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

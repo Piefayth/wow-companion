@@ -171,6 +171,11 @@ refused, so circle is bound the same way (measured 2026-11-27).
 - Agent Lua runs out of combat and out of the game's restrictions, which outlast a fight with secret values (sent then, it waits; a read is told WAITING at once) in a sandbox that refuses a short list by name
   (deleting items, sending chat, trading, gold, leaving groups); an action Blizzard
   refuses is recorded with its stack (blocked notices). `PlaceAction` was measured clean.
+  Agent code makes plain frames only: the sandbox refuses Blizzard's own frame types
+  (AuraContainer, ItemButton...), secure and action-button templates, any frame that comes
+  out protected or forbidden, and `C_AuraContainerUtil` (2026-12-04: a module's AuraContainer,
+  made tainted, ran Blizzard's buff frame tainted; it threw on secret aura IDs until the game
+  disabled the Agent addon for every character). A protected frame belongs in an addon of ours.
 
 - **Never `SetIsFrameBuffer` on a window** (2026-12-04, measured on the Companion window):
   it stripped every texture from the whole game's UI (GPU errors) until a reload.
