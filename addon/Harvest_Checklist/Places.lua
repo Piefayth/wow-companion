@@ -67,7 +67,7 @@ function T.Facts()
 		rungs = {},    -- scope -> { [spell] = { min, max } }: the spell ranges its edges read (Harvest's rungs)
 		scopes = {},   -- scope -> { schema, trust, rounded (its places in whole thousandths), stretch, k (its path points so far), open = { [life] =
 		               -- run }, ring (its latest plate edges, for bursts), last and lastI (its last path point: its map's paths and index), pending }
-		paths = {},    -- map -> { x, y, sk (scope and stretch), k, ok (trusted), rd (rounded): where the player walked, one
+		paths = {},    -- map -> { x, y, t (the server's second), sk (scope and stretch), k, ok (trusted), rd (rounded): where the player walked, one
 		               -- array a field (a table a point made the collector's work show in the replay's
 		               -- frames), by = { [bucket] = { index, ... } }, of = { [stretch] = { index, ... } } };
 		               -- a stretch is one layer and instance between moves
@@ -83,6 +83,8 @@ function T.Facts()
 		looks = {},    -- map -> { n (its path points counted), cells = { [j] = { [i] = looks } } }: T.Occupancy's
 		touched = {},  -- npc -> a count of its edges folded (T.Occupancy's answer made again when it grew)
 		occ = {},      -- npc:map -> { touched, n, answer }: T.Occupancy's, kept while neither grew
+		speeds = {},   -- npc -> the most yards a second any edge of it read (Harvest's speed and runspeed, schema
+		               -- 21): how far it can move between two of a life's readings (T.Occupancy)
 	}
 end
 -- a UI session's state as its records are folded in order (its header first)
@@ -473,6 +475,11 @@ function add(f, rec, time, scope, reach)
 		-- the plates' reach while it has a plate (every edge but its going), the interaction
 		-- distances' and the spell ranges' bounds as read (T.NEAR, T.RANGE: a range with a minimum
 		-- bounds only from within, being beyond it two places at once)
+		local fast = math.max(rec.speed or 0, rec.runspeed or 0)
+		if rec.npc and fast > (f.speeds[rec.npc] or 0) then
+			f.speeds[rec.npc] = fast
+			f.touched[rec.npc] = (f.touched[rec.npc] or 0) + 1
+		end
 		local sc = scope and f.scopes[scope]
 		if not (sc and sc.trust) then return false end -- placed only under trusted settings (trusted)
 		if rec.loading then
@@ -578,11 +585,12 @@ function add(f, rec, time, scope, reach)
 		sc.k = sc.k + 1
 		local P = f.paths[rec.map]
 		if not P then
-			P = { x = {}, y = {}, sk = {}, k = {}, ok = {}, ev = {}, rd = {}, by = {}, of = {} }
+			P = { x = {}, y = {}, t = {}, sk = {}, k = {}, ok = {}, ev = {}, rd = {}, by = {}, of = {} }
 			f.paths[rec.map] = P
 		end
 		local i = #P.x + 1
 		P.x[i], P.y[i], P.sk[i], P.k[i] = rec.x, rec.y, sc.sk, sc.k
+		P.t[i] = time or false
 		P.ok[i] = sc.trust and not rec.as and not sc.pending or false
 		P.ev[i] = heldEvents or false -- the holidays on as it was walked (false: unknown)
 		P.rd[i] = sc.rounded or false
@@ -981,11 +989,20 @@ end
 -- state (Places' runs: the calm edges' interaction distances, spell ranges and the plate's reach, held
 -- round wherever the player stood until an edge changed them) puts the square's middle in its ring. A
 -- stretch where a life of it was seen disturbed counts neither (in a fight it can be anywhere); a
--- holiday's creature only counts the looks made while its holiday was on. Counts, never a probability
+-- holiday's creature only counts the looks made while its holiday was on. With the creature's speed
+-- measured (f.speeds: the most yards a second any edge of it read), one life's readings bound each
+-- other: at a look it stood within each other reading's ring of that life widened by how far it can
+-- move between the two (speed x (the seconds apart + T.LAG)), so a presence marks only the squares
+-- every such ring allows, the life's track; with no speed read, each look's own ring alone (as before
+-- schema 21). Counts, never a probability
 -- without its sample: { step, cells = { [j] = { [i] = { looks, there } } } } (squares looked at only),
 -- nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges or the path grow:
 -- the looks of the map's path are counted once for every creature (f.looks), each new point added.
 local OCC_PACE = 64 -- path points between paces
+-- seconds two readings' times may differ from the moments they hold: the journal's times are whole
+-- seconds (1), the interaction distances and ranges are asked every 0.2 s (Edges.lua), and a path
+-- point waits for its height fix's frames before it is written (Height.lua: four, 0.3 s at 15 fps)
+T.LAG = 1 + 0.2 + 0.3
 local function squaresOf(px, py, R, S, fn)
 	local r2 = R * R
 	for j = math.floor((py - R) / S), math.floor((py + R) / S) do
@@ -1053,9 +1070,13 @@ function T.Occupancy(f, map, m, id, pace)
 			if pace and i % (OCC_PACE * 16) == 0 then pace() end
 		end
 	end
-	-- where it was at each look its plates showed: each point's rings, every life's
+	-- where it was at each look its plates showed: each point's rings, every life's, each with the other
+	-- readings of its life that narrow it (speed known)
+	local v = f.speeds[id]
 	local rings, order = {}, {}
 	for _, l in ipairs(lives) do
+		-- the life's readings: its state at each trusted path point while its plate showed
+		local ri, rlo, rhi = {}, {}, {}
 		for sk, list in pairs(l.runs or {}) do
 			local pts = P.of[sk]
 			if pts and not out[sk] then
@@ -1074,14 +1095,9 @@ function T.Occupancy(f, map, m, id, pace)
 							local k = P.k[i]
 							if run.to and k > run.to then break end
 							while s + 3 <= #st and st[s + 3] < k do s = s + 3 end
-							if st[s] < k and counts(i) then
-								local r = rings[i]
-								if not r then
-									r = {}
-									rings[i] = r
-									order[#order + 1] = i
-								end
-								r[#r + 1], r[#r + 2] = st[s + 1], st[s + 2]
+							if st[s] < k and P.ok[i] then
+								local n = #ri + 1
+								ri[n], rlo[n], rhi[n] = i, st[s + 1], st[s + 2]
 							end
 						end
 						if pace then pace() end
@@ -1089,17 +1105,68 @@ function T.Occupancy(f, map, m, id, pace)
 				end
 			end
 		end
+		for a = 1, #ri do
+			local i = ri[a]
+			if counts(i) then
+				local r = rings[i]
+				if not r then
+					r = {}
+					rings[i] = r
+					order[#order + 1] = i
+				end
+				-- the other readings that cut ground within this one's ring and reach: each widened by
+				-- how far the life could move between them; one that cuts nothing there is left out
+				local cons = false
+				local ti = P.t[i]
+				if v and v > 0 and ti then
+					local xi, yi = P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h
+					local Rc = math.min(R, rhi[a])
+					for b = 1, #ri do
+						local j = ri[b]
+						local tj = P.t[j]
+						if b ~= a and tj then
+							local w = v * (math.abs(ti - tj) + T.LAG)
+							local xj, yj = P.x[j] / 1000 * m.w, P.y[j] / 1000 * m.h
+							local d = math.sqrt((xi - xj) ^ 2 + (yi - yj) ^ 2)
+							local lo, hi = rlo[b] - w, rhi[b] + w
+							if hi < d + Rc or (lo > 0 and lo > d - Rc) then
+								cons = cons or {}
+								local c = #cons
+								lo = lo > 0 and lo or 0
+								cons[c + 1], cons[c + 2], cons[c + 3], cons[c + 4] = xj, yj, lo * lo, hi * hi
+							end
+						end
+					end
+				end
+				r[#r + 1], r[#r + 2], r[#r + 3] = rlo[a], rhi[a], cons
+			end
+			if pace and a % OCC_PACE == 0 then pace() end
+		end
 	end
 	local there = {}
 	for n, i in ipairs(order) do
 		local r = rings[i]
-		squaresOf(P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h, R, S, function(a, b, d2)
-			for q = 1, #r, 2 do
+		local px, py = P.x[i] / 1000 * m.w, P.y[i] / 1000 * m.h
+		squaresOf(px, py, R, S, function(a, b, d2)
+			for q = 1, #r, 3 do
 				local lo = r[q]
 				local hi = r[q + 1]
 				if d2 >= lo * lo and d2 <= hi * hi then
-					bump(there, a, b, 1)
-					return
+					local cons, fits = r[q + 2], true
+					if cons then
+						local sx, sy = (a + 0.5) * S, (b + 0.5) * S
+						for c = 1, #cons, 4 do
+							local e2 = (sx - cons[c]) ^ 2 + (sy - cons[c + 1]) ^ 2
+							if e2 < cons[c + 2] or e2 > cons[c + 3] then
+								fits = false
+								break
+							end
+						end
+					end
+					if fits then
+						bump(there, a, b, 1)
+						return
+					end
 				end
 			end
 		end)
