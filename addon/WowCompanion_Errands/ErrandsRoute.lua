@@ -4,14 +4,14 @@
 -- (FOLLOWING, the one the arrow follows; WAITING, the other plans; STANDING, errands with no plan),
 -- each saying its stops done of all and where the next one is; square follows a plan. A plan is its
 -- stops down a vine, a joint and a number at each (ticked and dim when done, the stop headed to lit),
--- its steps under each, always open; beside them the route: the stops on the chosen stop's map as
--- numbered pins, the legs between them, the player's arrow. Cross is the step's one thing (its own
+-- its steps under each (a tick when done, an open ring while not), always open; beside them the route:
+-- the stops on the chosen stop's map, a joint at each, the legs between them, the player's arrow. Cross is the step's one thing (its own
 -- button's macro, the errand's press); square is Guide here (WC.Errands.Aim). Places on the tab's
 -- stack (WC.ToolPage): the trail says where, circle says where it goes, one cursor every press reads.
 local E = WC.Errands
 local S = WC.Style
 local tool
-local SPINE = 34 -- the rows' indent: room for the vine and the stop numbers
+local SPINE = 34 -- the rows' indent: room for the vine and its joints
 
 local function yards(e)
 	local m = E.Measured(e.id)
@@ -58,16 +58,53 @@ local function stepName(e)
 	return e.text or "A step"
 end
 
+-- A stop's joint, on the vine and on the route alike: Blizzard's talent node ring (grey ahead, gold for
+-- the stop headed to, green and ticked when done), its number inside on the stone, no disc behind it
+local JOINT = 24
+local function joint(parent)
+	local j = { ring = parent:CreateTexture(nil, "OVERLAY", nil, 1), num = S.Font(parent, S.FONT.row),
+		tick = parent:CreateTexture(nil, "OVERLAY", nil, 2) }
+	j.ring:SetSize(JOINT, JOINT)
+	j.tick:SetAtlas("common-icon-checkmark")
+	j.tick:SetSize(14, 14)
+	j.num:SetJustifyH("CENTER")
+	return j
+end
+local function setJoint(j, parent, x, y, s, lit)
+	j.ring:ClearAllPoints()
+	j.ring:SetPoint("CENTER", parent, "TOPLEFT", x, y)
+	j.ring:SetAtlas(s.done and "talents-node-circle-green" or lit and "talents-node-circle-yellow" or "talents-node-circle-gray")
+	j.ring:Show()
+	j.num:ClearAllPoints()
+	j.num:SetPoint("CENTER", parent, "TOPLEFT", x, y)
+	j.num:SetText(s.done and "" or tostring(s.n))
+	local c = lit and S.GOLD or S.PARCHMENT
+	j.num:SetTextColor(c[1], c[2], c[3])
+	j.num:SetShown(not s.done)
+	j.tick:ClearAllPoints()
+	j.tick:SetPoint("CENTER", parent, "TOPLEFT", x, y)
+	j.tick:SetShown(s.done)
+end
+local function hideJoint(j) j.ring:Hide() j.num:Hide() j.tick:Hide() end
+
 -- The route beside a plan: its stops on the chosen stop's map (the Compendium's map art when it is
--- loaded), numbered, the legs between them, the player's arrow
+-- loaded), a joint at each, the legs between them, the player's arrow, in a thin bronze frame
 local route = {}
+local MAP_SHAPE = 120 / 190 -- the critique's 190 x 120
 local function routeFrame()
 	if route.frame then return route.frame end
 	local f = CreateFrame("Frame", nil, tool.detail)
-	f:SetPoint("TOPLEFT", 0, -34)
-	f:SetPoint("TOPRIGHT", -8, -34)
-	f:SetHeight(150)
+	f:SetPoint("TOPLEFT", 0, 0)
+	f:SetPoint("TOPRIGHT", -8, 0)
+	f:SetHeight(120)
 	f:SetClipsChildren(true)
+	for i, edge in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+		local r = f:CreateTexture(nil, "OVERLAY", nil, 3)
+		r:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.8)
+		r:SetPoint(edge[1])
+		r:SetPoint(edge[2])
+		if i <= 2 then r:SetHeight(1) else r:SetWidth(1) end
+	end
 	local A = HarvestChecklist and HarvestChecklist.MapArt
 	route.art = A and A.New(f) or nil
 	route.pins, route.legs, route.frame = {}, {}, f
@@ -76,12 +113,14 @@ local function routeFrame()
 	route.arrow:SetSize(22, 22)
 	return f
 end
-local function drawRoute(stops, chosen)
+local function drawRoute(stops, chosen, to)
 	local f = routeFrame()
 	local map = chosen and chosen.where and chosen.where.map
 	if not map then f:Hide() return false end
 	f:Show()
-	local w, h = f:GetWidth(), f:GetHeight()
+	local w = math.max(40, tool.detailWidth - 8)
+	f:SetHeight(math.floor(w * MAP_SHAPE + 0.5))
+	local h = f:GetHeight()
 	local layer = route.art and route.art:Draw(map)
 	local aw, ah = layer and layer.layerWidth or 1002, layer and layer.layerHeight or 668
 	local scale = math.min(w / aw, h / ah)
@@ -96,23 +135,9 @@ local function drawRoute(stops, chosen)
 		local p = s.where
 		if p and p.map == map then
 			n = n + 1
-			local pin = route.pins[n]
-			if not pin then
-				pin = { num = S.Font(f, "GameFontNormalLarge"), tick = f:CreateTexture(nil, "OVERLAY", nil, 1) }
-				pin.tick:SetTexture([[Interface\RaidFrame\ReadyCheck-Ready]])
-				pin.tick:SetSize(16, 16)
-				route.pins[n] = pin
-			end
+			route.pins[n] = route.pins[n] or joint(f)
 			local x, y = at(p.x, p.y)
-			pin.num:ClearAllPoints()
-			pin.num:SetPoint("CENTER", f, "TOPLEFT", x, y)
-			pin.num:SetText(s.done and "" or tostring(s.n))
-			local lit = s == chosen
-			pin.num:SetTextColor(lit and 1 or 0.95, lit and 0.82 or 0.85, lit and 0 or 0.6)
-			pin.num:Show()
-			pin.tick:ClearAllPoints()
-			pin.tick:SetPoint("CENTER", f, "TOPLEFT", x, y)
-			pin.tick:SetShown(s.done)
+			setJoint(route.pins[n], f, x, y, s, s == to)
 			if prev then
 				local leg = route.legs[n - 1]
 				if not leg then
@@ -120,7 +145,7 @@ local function drawRoute(stops, chosen)
 					leg:SetThickness(2)
 					route.legs[n - 1] = leg
 				end
-				leg:SetColorTexture(0.95, 0.8, 0.5, 0.8)
+				leg:SetColorTexture(S.GOLD[1], S.GOLD[2], S.GOLD[3], 0.85)
 				leg:SetStartPoint("TOPLEFT", f, prev[1], prev[2])
 				leg:SetEndPoint("TOPLEFT", f, x, y)
 				leg:Show()
@@ -128,7 +153,7 @@ local function drawRoute(stops, chosen)
 			prev = { x, y }
 		end
 	end
-	for i = n + 1, #route.pins do route.pins[i].num:Hide() route.pins[i].tick:Hide() end
+	for i = n + 1, #route.pins do hideJoint(route.pins[i]) end
 	for i = math.max(n, 1), #route.legs do route.legs[i]:Hide() end
 	local pos = C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(map, "player")
 	if pos then
@@ -142,25 +167,26 @@ local function drawRoute(stops, chosen)
 	end
 	return true
 end
+local function stopsDone(stops)
+	local done = 0
+	for _, s in ipairs(stops) do if s.done then done = done + 1 end end
+	return ("%d of %d stops"):format(done, #stops)
+end
 
 -- A plan --------------------------------------------------------------------------------------------
-local spine = {}
+local spine = { joints = {}, runs = {} }
 local function planPlace(plan)
 	local place = { id = "plan:" .. plan, title = plan, indent = SPINE, empty = "Every step of this plan is done." }
-	function place.head()
-		local stops = stopsOf(plan)
-		local done = 0
-		for _, s in ipairs(stops) do if s.done then done = done + 1 end end
-		return ("%d of %d stops"):format(done, #stops)
-	end
+	function place.head() return stopsDone(stopsOf(plan)) end
 	function place.items()
 		local stops = stopsOf(plan)
 		local to = headedTo(stops)
 		local out = {}
 		for _, s in ipairs(stops) do
 			for i, e in ipairs(s.steps) do
-				local row = { key = "step:" .. e.id, name = stepName(e), e = e, stop = s, dim = e.doneAt ~= nil,
-					detail = e.doneAt and "done" or nil, menu = menu() }
+				-- a step unboxed: a tick when done, an open ring while not
+				local row = { key = "step:" .. e.id, name = stepName(e), e = e, stop = s, dim = e.doneAt ~= nil, menu = menu(),
+					icon = e.doneAt and "common-icon-checkmark" or "talents-node-circle-gray", atlas = true, iconSize = 14 }
 				if i == 1 then
 					local d = s.where and E.Measured(e.id) and yards(e)
 					row.label = ("%s%s"):format(s.name or "A stop", d and ("   " .. d) or (s.where and "" or "   place not read yet"))
@@ -177,82 +203,67 @@ local function planPlace(plan)
 		place.stops, place.to = stops, to
 		return out
 	end
-	-- the vine down the rows, a stop's number on it at each stop's label
+	-- the vine down the rows: a joint at each stop's label, the vine running between them
 	function place.decorate(t)
 		local content = t.page.content
-		if not spine.line then
-			spine.frame = CreateFrame("Frame", nil, content)
-			spine.frame:SetWidth(16)
-			spine.line = S.VineLine(spine.frame, "", true, true, true)
-			spine.marks = {}
-		end
 		local list = t.list
-		local first, last
-		for i, top in pairs(list.tops) do
-			first = first and math.max(first, top.y) or top.y
-			last = last and math.min(last, top.y - top.h) or (top.y - top.h)
-		end
-		if not first then spine.frame:Hide() return end
-		spine.frame:ClearAllPoints()
-		spine.frame:SetPoint("TOPLEFT", content, "TOPLEFT", 8, first + 18)
-		spine.frame:SetHeight(math.max(16, first - last + 18))
-		spine.frame:Show()
-		local n = 0
+		local at = {}
 		for i, it in ipairs(t.items) do
 			local lt = list.labelTops[i]
-			if lt and it.stop then
-				n = n + 1
-				local m = spine.marks[n]
-				if not m then
-					m = { num = S.Font(content, "GameFontNormalLarge"), tick = content:CreateTexture(nil, "OVERLAY") }
-					m.tick:SetTexture([[Interface\RaidFrame\ReadyCheck-Ready]])
-					spine.marks[n] = m
+			if lt and it.stop then at[#at + 1] = { y = lt.y - lt.h + 8, s = it.stop } end
+		end
+		local x = 16
+		for k, a in ipairs(at) do
+			spine.joints[k] = spine.joints[k] or joint(content)
+			setJoint(spine.joints[k], content, x, a.y, a.s, a.s == place.to)
+			local nxt = at[k + 1]
+			local run = spine.runs[k]
+			if nxt then
+				if not run then
+					run = CreateFrame("Frame", nil, content)
+					run:SetWidth(16)
+					S.VineLine(run, "Thin", true, false, false)
+					spine.runs[k] = run
 				end
-				local s = it.stop
-				local big = s == place.to
-				m.num:ClearAllPoints()
-				m.num:SetPoint("CENTER", content, "TOPLEFT", 16, lt.y - lt.h / 2)
-				m.num:SetFontObject(big and "GameFontNormalHuge" or "GameFontNormalLarge")
-				m.num:SetText(s.done and "" or tostring(s.n))
-				m.num:SetTextColor(big and 1 or 0.85, big and 0.82 or 0.75, big and 0 or 0.55)
-				m.num:Show()
-				m.tick:ClearAllPoints()
-				m.tick:SetPoint("CENTER", content, "TOPLEFT", 16, lt.y - lt.h / 2)
-				m.tick:SetSize(18, 18)
-				m.tick:SetShown(s.done)
+				run:ClearAllPoints()
+				run:SetPoint("TOP", content, "TOPLEFT", x, a.y - JOINT / 2 + 3)
+				run:SetPoint("BOTTOM", content, "TOPLEFT", x, nxt.y + JOINT / 2 - 3)
+				run:Show()
+			elseif run then
+				run:Hide()
 			end
 		end
-		for i = n + 1, #spine.marks do spine.marks[i].num:Hide() spine.marks[i].tick:Hide() end
+		for k = #at + 1, #spine.joints do hideJoint(spine.joints[k]) end
+		for k = math.max(#at, 1), #spine.runs do spine.runs[k]:Hide() end
 	end
 	function place.undecorate()
-		if spine.frame then spine.frame:Hide() end
-		for _, m in ipairs(spine.marks or {}) do m.num:Hide() m.tick:Hide() end
+		for _, j in ipairs(spine.joints) do hideJoint(j) end
+		for _, r in ipairs(spine.runs) do r:Hide() end
 		if route.frame then route.frame:Hide() end
 	end
 	function place.panel(t, item)
 		local stops = place.stops or stopsOf(plan)
 		local s = item and item.stop or place.to
-		local shown = drawRoute(stops, s)
+		local shown = drawRoute(stops, s, place.to)
 		local lines = {}
 		-- the lines start under the route's map
-		t.linesTop = shown and -(34 + route.frame:GetHeight() + 10) or nil
+		t.linesTop = shown and -(route.frame:GetHeight() + 12) or nil
 		if s then
-			lines[#lines + 1] = { text = s.name or "A stop", kind = "head" }
+			lines[#lines + 1] = { text = s.name or "A stop", kind = "title" }
 			local open = 0
 			for _, e in ipairs(s.steps) do if not e.doneAt then open = open + 1 end end
 			local d = yards(s.steps[1])
-			if d then lines[#lines + 1] = { text = d .. " away" } end
+			if d then lines[#lines + 1] = { text = "Away", value = d } end
 			lines[#lines + 1] = { text = open == 0 and "Done here" or (open == 1 and "1 thing to do here" or ("%d things to do here"):format(open)) }
 		end
-		local text = E.RouteText and E.RouteText(plan)
-		if text then lines[#lines + 1] = { text = text, kind = "dim" } end
 		t:Lines(lines)
 	end
 	return place
 end
 
--- The plans ----------------------------------------------------------------------------------------
-local front = { id = "plans", title = "Errands", empty = "No errands: ask a conversation for a plan, or add one." }
+-- The plans: rows across the page, each its stops done of all and where the next is; what the row is
+-- written under the rows ------------------------------------------------------------------------------
+local front = { id = "plans", title = "Errands", layout = "full", empty = "No errands: ask a conversation for a plan, or add one." }
 local function plans()
 	local order, seen = {}, {}
 	for _, e in ipairs(E.List()) do
@@ -273,11 +284,9 @@ function front.items()
 	local first = { following = true, waiting = true, standing = true }
 	local function planRow(plan)
 		local stops = stopsOf(plan)
-		local done = 0
-		for _, s in ipairs(stops) do if s.done then done = done + 1 end end
 		local to = headedTo(stops)
 		local d = to and yards(to.steps[1])
-		return { key = "plan:" .. plan, name = plan, right = ("%d/%d"):format(done, #stops),
+		return { key = "plan:" .. plan, name = plan, right = stopsDone(stops), inline = true,
 			detail = to and ("next: %s%s"):format(to.name or "a stop", d and (", " .. d) or "") or "every stop done",
 			go = planPlace(plan), menu = menu(), square = plan ~= fol and { words = "Follow", fn = function()
 				for _, e in ipairs(E.Plan(plan)) do
@@ -298,7 +307,7 @@ function front.items()
 	-- WAITING's label belongs to the first waiting plan, under the one followed
 	for _, e in ipairs(E.List()) do
 		if not e.plan then
-			local row = { key = "errand:" .. e.id, name = stepName(e), e = e, detail = yards(e), menu = menu() }
+			local row = { key = "errand:" .. e.id, name = stepName(e), e = e, right = yards(e), menu = menu() }
 			if first.standing then row.label, first.standing = "STANDING", false end
 			if e.press and e.press.macro then row.press = { words = e.press.label or "Do it", secure = true, macro = e.press.macro } end
 			if E.Where(e) then row.square = { words = "Guide here", fn = function() E.Aim(e) end } end
@@ -310,12 +319,9 @@ end
 function front.panel(t, item)
 	local lines = {}
 	if item and item.go then
-		lines[#lines + 1] = { text = item.name, kind = "head" }
-		lines[#lines + 1] = { text = item.detail or "" }
 		lines[#lines + 1] = { text = item.key == "plan:" .. tostring(following()) and "The arrow follows this plan." or "Square follows this plan instead.", kind = "dim" }
 	elseif item and item.e then
 		local e = item.e
-		lines[#lines + 1] = { text = stepName(e), kind = "head" }
 		if e.note then lines[#lines + 1] = { text = e.note } end
 		local w = E.Where(e)
 		if w and w.name then lines[#lines + 1] = { text = w.name } end

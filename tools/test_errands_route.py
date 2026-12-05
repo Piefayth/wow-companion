@@ -5,13 +5,14 @@ ScrollBar.lua, Chart.lua, Nav.lua and ToolPage.lua (Core) and ErrandsRoute.lua o
 stand-in of the game's frames (tools/test_auction_counter.py's GAME), with a stand-in of WC.Errands
 holding one plan, "Town run", of six steps at five stops (two done; Trak'gen on another map) and one
 standing errand with a button of its own, and walks it with the pad:
-  - the plans: the plan followed under FOLLOWING, its stops done of all at its right ("2/5") and
+  - the plans: the plan followed under FOLLOWING, its stops done of all at its right ("2 of 5 stops") and
     where the next is under its name; the standing errand under STANDING; labels never stops;
   - follow a plan: cross on it goes in, the trail names it, circle names "Errands";
-  - the itinerary: one row a step, indented right of the vine, a label at each stop naming it, a
-    number on the vine at each stop not done (3, 4, 5) and a tick at each done one;
-  - the route: with the cursor on the Mailbox's step, the stops on its map as numbered pins (the
-    done ones ticked) with a leg between each two, three legs for four stops;
+  - the itinerary: one row a step, set in right of the vine, a label at each stop naming it, a
+    joint on the vine at each stop, numbered when not done (3, 4, 5), ticked when done, the stop
+    headed to lit; a done step ticked;
+  - the route: with the cursor on the Mailbox's step, the stops on its map as the same joints with a
+    leg between each two, three legs for four stops;
   - a step's own button: cross is the secure button, its macro the errand's;
   - square is Guide here, and nothing shows a raw ID.
 """
@@ -21,7 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luagame  # noqa: E402
-from test_auction_counter import GAME  # noqa: E402
+from test_auction_counter import GAME, page_widths  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 CORE = os.path.join(ROOT, "addon", "WowCompanion")
@@ -53,7 +54,6 @@ WC.Errands = {
 	end,
 	Where = function(e) return e.at end, Measured = function(id) return { yards = 35 * id } end,
 	Store = function() return { following = "Town run" } end, Aim = function(e) AIMED = e.id return true end,
-	RouteText = function() return "Whole route 640 yd" end,
 }
 """
 
@@ -87,7 +87,7 @@ return function(t)
 	t.chosen = "plan:Town run"
 	t:Draw()
 	pad.cross()
-	out.trail = t.page.list.header:GetText()
+	out.trail = t:TrailWords()
 	out.back = prompt("PAD2")
 	out.steps, out.stops = items(t)
 	-- the cursor on the Mailbox's first step
@@ -112,6 +112,15 @@ return function(t)
 	local xl = {}
 	for x in pairs(xs) do xl[#xl + 1] = tostring(x) end
 	out.indent = table.concat(xl, ",")
+	-- every text fits at each window size: the plans, a plan
+	local misfits = {}
+	for _, w in ipairs(PAGE_WIDTHS) do
+		t:Home()
+		for _, b in ipairs(FIT(t, w)) do misfits[#misfits + 1] = b end
+		t:Push(t.items[1].go)
+		for _, b in ipairs(FIT(t, w)) do misfits[#misfits + 1] = b end
+	end
+	out.misfits = table.concat(misfits, "\n")
 	return out
 end
 """
@@ -142,6 +151,7 @@ def main():
     # the ToolPage's tool: WC.ToolPage is wrapped to keep what it returns
     lua.execute("local make = WC.ToolPage function WC.ToolPage(...) TOOL = make(...) return TOOL end")
     lua.execute("PAGE = CreateFrame('Frame')")
+    lua.execute("PAGE_WIDTHS = { %s }" % ", ".join(str(w) for w in page_widths()))
     walk = lua.execute(WALK)
     o = walk(lua.eval("TOOL"))
     problems = []
@@ -150,9 +160,11 @@ def main():
         if got != expect:
             problems.append("%s: %r, wanted %r" % (name, got, expect))
 
+    for m in str(o["misfits"] or "").splitlines():
+        problems.append("fit: " + m)
     want("the plans' rows", o["front"], "plan:Town run,errand:9")
     want("the plans' labels", o["front_labels"], "FOLLOWING|STANDING")
-    want("a plan says its stops done of all", o["plan_right"], "2/5")
+    want("a plan says its stops done of all", o["plan_right"], "2 of 5 stops")
     want("a plan says where the next stop is", o["plan_detail"], "next: Mailbox, 105 yd")
     want("the plan followed has no Follow", o["plan_square"], None)
     want("a standing errand's square", o["standing_square"], "Guide here")
@@ -167,15 +179,18 @@ def main():
     want("a step's own button: cross is the secure button", o["cross_button"], "WCToolCrossErrands")
     want("the button's macro is the errand's", o["macro"], "/run WCMailCollect()")
     want("cross says the step's button", o["cross_words"], "Collect 3 sales")
-    want("the steps indented right of the vine", o["indent"], "34")
+    want("the steps set in right of the vine, under their stop's label", o["indent"], "44")
     regions = list(lua.eval("REGIONS").values())
     texts = [str(r["text"]) for r in regions if r["kind"] == "FontString" and shown_up(r) and r["text"]]
     numbers = sorted(t for t in texts if t in ("1", "2", "3", "4", "5"))
     # on the vine: 3, 4, 5 (two done stops ticked); on the route's map of 1454: 3 and 4 (Trak'gen elsewhere)
     want("numbers on the vine and the route", numbers, ["3", "3", "4", "4", "5"])
-    tick = r"Interface\RaidFrame\ReadyCheck-Ready"
-    ticks = [r for r in regions if r["kind"] == "Texture" and r["texture"] == tick and shown_up(r)]
-    want("ticks: two done stops, on the vine and on the route", len(ticks), 4)
+    ticks = [r for r in regions if r["kind"] == "Texture" and r["atlas"] == "common-icon-checkmark" and shown_up(r)]
+    # two done stops' joints on the vine and on the route, and the two done steps' own ticks
+    want("ticks: two done stops, on the vine and on the route, and their steps", len(ticks), 6)
+    rings = [r for r in regions if r["kind"] == "Texture" and str(r["atlas"]).startswith("talents-node-circle") and shown_up(r)]
+    lit = [r for r in rings if r["atlas"] == "talents-node-circle-yellow"]
+    want("the stop headed to lit, on the vine and on the route", len(lit), 2)
     legs = [r for r in regions if r["kind"] == "Line" and shown_up(r)]
     want("legs between the four stops on the Mailbox's map", len(legs), 3)
     raw = [t for t in texts if re.search(r"\b(quest|item|NPC) \d+", t)]
