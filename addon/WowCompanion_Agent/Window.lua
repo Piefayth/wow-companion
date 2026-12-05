@@ -238,7 +238,7 @@ local function nameFont(name, colour)
 end
 local TAB_FONT = nameFont("WowCompanionTabFont", NAME)
 local TAB_FONT_HL = nameFont("WowCompanionTabFontHighlight", NAME_HL)
--- the chosen tab's name in gold and the idle plaques sunk: at a TV's distance the strip says where you
+-- the chosen tab's name lit (NAME_LIT, never gold) and the idle plaques sunk: at a TV's distance the strip says where you
 -- are (the unity concepts: the chosen tab barely differed)
 local TAB_FONT_LIT = nameFont("WowCompanionTabFontChosen", WC.Style.NAME_LIT)
 local IDLE_SHADE = 0.7
