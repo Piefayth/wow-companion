@@ -49,6 +49,7 @@
 --     price against the cheapest other listing is said with it (with no look under 3
 --     minutes old, the first press looks and the second posts); a warning from the
 --     house waits for the same press again
+--     (a fifth argument, true: quiet, for a page that shows the post's states itself, WC.Trade.Posting)
 --   WC.Trade.Look(itemID, fn)      the house's listings of one item now (no press)
 --   WC.Trade.Looks({ids}, fn)      several, one text when all have answered
 --   WCAHCancel(auctionID)          one of the player's listings
@@ -745,7 +746,14 @@ end
 
 -- the one way to post: item an itemID (the first in the bags) or an item link (that
 -- item), units, each (copper a unit), length 1..3 (T.Lengths)
-function WCAHPost(item, units, each, length) posting.Press(item, units, each, length) end
+function WCAHPost(item, units, each, length, quiet) posting.Press(item, units, each, length, quiet) end
+-- a post's states, for the page it is pressed on: the post outstanding ({ id, link, units, each,
+-- length, state: sent, warned, confirmed, multisell; made, total }), the one that ended last
+-- ({ ..., how: created, failed, closed; said, ended }), and the last press that sent nothing
+-- ({ item, text, at }); the bus says AUCTION_POST at each change
+function T.Posting() return posting.post end
+function T.Posted() return posting.last end
+function T.PostRefusal() return posting.refusal end
 function WCAHCancel(auctionID) T.Cancel(auctionID) end
 function WCMailCollect() T.Collect() end
 

@@ -10,7 +10,10 @@
 -- auctions with cancel (its cost said first); Collect what the mail holds of the house's (the mailbox's
 -- own while it is open, MailModel.lua); Buying is AuctionBuying.lua. Every place is on the tab's
 -- stack (WC.ToolPage), so the trail says where, circle says where it goes, and the cursor is the one
--- every press reads.
+-- every press reads. A row's Sell page (triangle on Selling's row; cross on one the reads have no
+-- price for) is the post's own values, each a row: the price (stepped, or typed), how many, how
+-- long, then the post; a post's states (reading the house, posting, the house's warning, its
+-- refusal) are said on the row, never in chat.
 local B = WC.AuctionBuy
 local X = WC.AuctionBuying
 local ago = X.ago
@@ -83,6 +86,134 @@ local function reason(id, asking, lines)
 end
 
 -- Selling ---------------------------------------------------------------------------------------
+-- the house's listings of an item, asked once a row wants them and none is fresh: one look out at
+-- a time (looks sent together lose answers, Trade.lua); the page draws again as it answers
+local asked
+local function wantLook(id)
+	if asked or not open() or T().Fresh(id) then return end
+	asked = id
+	T().Look(id, function()
+		asked = nil
+		if tool then tool:Later() end
+	end)
+end
+-- where a kind's post stands, said on the page it is pressed on (never in chat: the press is a
+-- quiet one): whether cross posts now, its words, and the state's word when it is not "ready".
+-- Only the row under the cursor asks the house for its listings (a list of rows each asking would
+-- send a search a row as it opened); another row says its price until the cursor is on it.
+local function postState(e, asking, chosen)
+	local sum = money(asking * e.q)
+	local p = T().Posting()
+	if p and p.link == e.link then
+		if p.state == "warned" then return true, ("Post anyway for %s"):format(sum), "House warns" end
+		return false, nil, p.total and ("Posting %d of %d"):format(p.made or 0, p.total) or "Posting"
+	end
+	if not open() then return false end
+	if p then return false, nil, "Waiting" end
+	if not C_AuctionHouse.IsThrottledMessageSystemReady() then return false, nil, "House busy" end
+	if chosen and not T().Fresh(e.id) then
+		wantLook(e.id)
+		return false, nil, "Reading"
+	end
+	return true, ("Post for %s"):format(sum)
+end
+-- the house's last word on a kind's post, while it is news: a press that sent nothing, a post refused
+local function postNews(e, lines)
+	local r, last = T().PostRefusal(), T().Posted()
+	if r and (r.item == e.link or r.item == e.id) and time() - r.at < 30 then
+		lines[#lines + 1] = { text = r.text, kind = "bad" }
+	elseif last and last.link == e.link and last.how == "failed" and last.said and time() - (last.ended or 0) < 60 then
+		lines[#lines + 1] = { text = last.said, kind = "bad" }
+	end
+end
+-- the reason beside a kind: the chart and the ladder with its price in them, what the post costs and pays
+local function sellPanel(t, e)
+	local asking = WC.AuctionAsking(e.key) or e.p
+	local lines = reason(e.id, (e.post or e.unpriced) and asking or nil, {})
+	postNews(e, lines)
+	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
+	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
+	if asking and (e.post or e.unpriced) then
+		lines[#lines + 1] = { text = "You get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
+	end
+	local lengths = T().Lengths()
+	if e.post and e.length and lengths[e.length] then lines[#lines + 1] = { text = ("Up for %s"):format(tostring(lengths[e.length]):lower()), kind = "dim" } end
+	t:Lines(lines)
+end
+local function planEntry(key)
+	for _, e in ipairs(WC.AuctionPlan()) do
+		if e.key == key then return e end
+	end
+end
+-- the price a step from another (0: none yet) along the other sellers and the usual band
+local function stepPrice(e, from, dir)
+	local lo, hi = band(e.id)
+	return B.AskStep(B.AskPlaces(ladder(e.id), lo, hi), from, dir)
+end
+
+-- One kind's Sell page: what its post is, each a row with its value (left and right change it; cross
+-- on Price and Quantity types one), then the post itself. The page of a row whose cross is taken
+-- (Selling's row posts): triangle there; and the only way to post what the reads have no price for.
+local function sellPlace(key)
+	local place = { id = "sell:" .. key, title = WAIT, empty = "None left in your bags", head = gold }
+	local icon
+	place.icon = function() return icon end
+	function place.items(tool_)
+		local e = planEntry(key)
+		if not e then return {} end
+		place.title, icon = e.name or itemName(e.id) or WAIT, C_Item.GetItemIconByID(e.id)
+		local asking = WC.AuctionAsking(key) or e.p
+		local rows = {}
+		rows[#rows + 1] = { key = "price", name = "Price", right = asking and money(asking) or "none", inline = true, e = e,
+			stepWords = "Price",
+			step = function(dir)
+				local to = stepPrice(e, asking or 0, dir)
+				if to > 0 then WC.AuctionAsking(key, to) end
+			end,
+			press = X.CanType() and { words = "Type", fn = function()
+				X.Type(tool_, "price", "", function(text)
+					local copper = B.ParseMoney(text)
+					if copper and copper > 0 then WC.AuctionAsking(key, copper) end
+				end)
+			end } or nil }
+		local max = e.max or e.q
+		if max > 1 then
+			rows[#rows + 1] = { key = "units", name = "Quantity", right = ("%d of %d"):format(e.q, max), inline = true, e = e,
+				stepWords = "Fewer / more",
+				step = function(dir) WC.AuctionUnits(key, math.max(1, math.min(max, e.q + dir))) end,
+				press = X.CanType() and { words = "Type", fn = function()
+					X.Type(tool_, "units", "", function(text)
+						local n = tonumber(text)
+						if n and n >= 1 then WC.AuctionUnits(key, math.min(max, math.floor(n))) end
+					end)
+				end } or nil }
+		end
+		local lengths = T().Lengths()
+		rows[#rows + 1] = { key = "length", name = "Length", right = tostring(lengths[e.length] or ""):lower(), inline = true, e = e,
+			stepWords = "Length",
+			step = function(dir) WC.AuctionLasts(key, math.max(1, math.min(#lengths, e.length + dir))) end }
+		local post = { key = "post", name = "Post", inline = true, e = e }
+		if e.post then
+			local can, words, state = postState(e, asking, true)
+			post.right = state or money(asking * e.q)
+			if can then post.press = { words = words, secure = true, fn = function() WCAuctionPost(key) end } end
+		else
+			post.detail, post.dim = e.why, true
+			if not e.blocked and not e.unpriced then
+				post.press = { words = "Put back", fn = function() WC.AuctionMark(key, "post") end }
+			end
+		end
+		rows[#rows + 1] = post
+		return rows
+	end
+	function place.panel(t, item)
+		local e = item and item.e or planEntry(key)
+		if not e then return t:Lines({}) end
+		sellPanel(t, e)
+	end
+	return place
+end
+
 local selling = { id = "selling", title = "Selling", empty = "Nothing to sell",
 	icon = function() return "Auctioneer", true end }
 function selling.head()
@@ -94,25 +225,28 @@ function selling.head()
 end
 function selling.items()
 	local plan = WC.AuctionPlan()
-	local out, first = {}, { post = true, held = true }
+	local out, first = {}, { post = true, held = true, unpriced = true }
+	-- the row the cursor is on: the one chosen, else the first (the page's own choice when none is)
+	local chosen = tool and tool.chosen or (plan[1] and "sell:" .. plan[1].key)
 	for _, e in ipairs(plan) do
 		local asking = WC.AuctionAsking(e.key) or e.p
 		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q),
 			icon = C_Item.GetItemIconByID(e.id), e = e }
 		if e.post then
-			row.right = money(asking)
+			local can, words, state = postState(e, asking, row.key == chosen)
+			row.right = state or money(asking)
 			row.label = first.post and "TO POST" or nil
 			first.post = false
-			if open() then
-				row.press = { words = ("Post for %s"):format(money(asking * e.q)), secure = true, fn = function() WCAuctionPost(e.key) end }
-			end
+			if can then row.press = { words = words, secure = true, fn = function() WCAuctionPost(e.key) end } end
 			row.square = { words = "Hold back", fn = function() WC.AuctionMark(e.key, "hold") end }
-			row.step = function(dir)
-				local rungs = ladder(e.id)
-				local lo, hi = band(e.id)
-				WC.AuctionAsking(e.key, B.AskStep(B.AskPlaces(rungs, lo, hi), asking, dir))
-			end
+			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords = "Price"
+			row.more = { words = "Set up", fn = function() tool:Push(sellPlace(e.key)) end }
+		elseif e.unpriced then
+			-- the reads have no price for it: its Sell page is where it gets one
+			row.label = first.unpriced and "NO PRICE" or nil
+			first.unpriced = false
+			row.go = sellPlace(e.key)
 		else
 			-- held back: one compact line, the reason beside the name
 			row.detail = e.why
@@ -134,17 +268,7 @@ function selling.items()
 end
 function selling.panel(t, item)
 	if not (item and item.e) then return t:Lines({}) end
-	local e = item.e
-	local asking = WC.AuctionAsking(e.key) or e.p
-	local lines = reason(e.id, e.post and asking or nil, {})
-	for _, l in ipairs(e.whyLines or {}) do lines[#lines + 1] = l end
-	if e.deposit then lines[#lines + 1] = { text = "Deposit", value = money(e.deposit) } end
-	if e.post then
-		lines[#lines + 1] = { text = "You get", value = money(asking * e.q * (1 - (Mk().Cut(house()) or 0.05))) }
-		local lengths = T().Lengths()
-		if e.length and lengths[e.length] then lines[#lines + 1] = { text = ("Up for %s"):format(tostring(lengths[e.length]):lower()), kind = "dim" } end
-	end
-	t:Lines(lines)
+	sellPanel(t, item.e)
 end
 
 -- Yours -------------------------------------------------------------------------------------------
@@ -405,12 +529,12 @@ countdown:SetScript("OnUpdate", function(_, elapsed)
 end)
 
 local M = WC.Module("AuctionCounter")
-for _, ev in ipairs({ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "MARKET_SCAN" }) do
+for _, ev in ipairs({ "AUCTION_PLAN_CHANGED", "AH_BUY", "AH_BOUGHT", "AUCTION_POSTED", "AUCTION_POST_ENDED", "AUCTION_POST", "MARKET_SCAN" }) do
 	M:On(ev, function() if tool then tool:Later() end end)
 end
 local events = CreateFrame("Frame")
 for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "OWNED_AUCTIONS_UPDATED", "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "PLAYER_MONEY",
-	"COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED" }) do
+	"COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED", "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" }) do
 	events:RegisterEvent(e)
 end
 events:SetScript("OnEvent", function()

@@ -30,7 +30,9 @@
 -- route), bar (a share: a bar behind it), mark (a colour: a bar
 -- down its left), field (a box to type in), go = place (cross pushes it; a chevron at its right),
 -- press = { words, fn, secure, macro (the press is that macro's text: an errand step's own button) },
--- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... } }.
+-- square = { words, fn }, step = fn(dir) (left and right), stepWords, menu = { { name, fn }, ... },
+-- more = { words, fn } (triangle, or a right click: the row's own second thing, a row whose cross
+-- is taken: Selling's row posts, its Sell page is its more) }.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
 -- reason's lines: { { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
@@ -297,7 +299,10 @@ function WC.ToolPage(p, home, name)
 		tool:Draw()
 	end
 	local function press(item) tool:Press(item) end
-	list = S.List(content, enter, press, function() end)
+	list = S.List(content, enter, press, function()
+		local it = tool:Chosen()
+		if it and it.more then it.more.fn(it) end
+	end)
 	tool.list = list
 	-- a place with no rows: a resting slab saying so (its icon, its words), never a blank well
 	local empty = CreateFrame("Frame", nil, content)
@@ -456,6 +461,7 @@ function WC.ToolPage(p, home, name)
 		-- up and down: the place's own words where they mean more than moving (a ladder: "Through")
 		if place.upDown and #tool.items > 1 then out[#out + 1] = { "DIRPADVERTICAL", place.upDown } end
 		if it and it.step then out[#out + 1] = { "DIRPADHORIZONTAL", it.stepWords or "Change" } end
+		if it and it.more then out[#out + 1] = { "PAD4", it.more.words } end
 		return out
 	end
 	tool.Prompts = prompts
@@ -637,6 +643,11 @@ function WC.ToolPage(p, home, name)
 	-- words), else out while there is a place under this one; at the bottom, Blizzard's close
 	local pad = p.pad
 	setmetatable(pad, { __index = function(_, k)
+		-- triangle: the chosen row's own second thing (more), while it has one
+		if k == "triangle" then
+			local it = tool:Chosen()
+			return it and it.more and function() it.more.fn(it) end or nil
+		end
 		if k ~= "circle" then return end
 		local place = tool:Top()
 		local clear = place.clear and place.clear(tool)

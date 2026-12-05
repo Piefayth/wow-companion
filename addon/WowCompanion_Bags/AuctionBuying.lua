@@ -224,7 +224,11 @@ end
 -- under the field, on the same page; circle clears the words, the front's own rows back. The box
 -- lets go of the focus at Enter, Escape, a click away, or the keyboard addon closing on it (a
 -- focused box keeps the pad's buttons).
+-- One box for every row of the tab that is typed into (Find's words, a Sell page's price and
+-- quantity): X.Type(tool, key, text, change) lays it over the row whose key that is, holding text;
+-- change(text) at each letter. X.CanType() whether anything can type now.
 X.query = ""
+local typing -- { key, change } while the box is over a row
 -- the box is the shared field box (Style.FieldBox: no art of its own, in place of the row's word;
 -- InputBoxTemplate's border sat inside the field over its hint, "[earch", 2026-12-05)
 local box = WC.Style.FieldBox("WowCompanionAuctionFindBox")
@@ -237,8 +241,8 @@ local function letGo()
 	if X.tool then X.tool:Later() end
 end
 box:SetScript("OnTextChanged", function(self)
-	if not self:IsShown() then return end
-	X.query = (self:GetText() or ""):match("^%s*(.-)%s*$")
+	if not (self:IsShown() and typing) then return end
+	typing.change((self:GetText() or ""):match("^%s*(.-)%s*$"))
 	if X.tool then X.tool:Later() end
 end)
 box:SetScript("OnEnterPressed", letGo)
@@ -249,18 +253,20 @@ box:HookScript("OnEditFocusLost", letGo)
 -- the box is shown (it stood alone over the world when the window closed, 2026-12-05)
 box:SetScript("OnUpdate", function()
 	local row = X.boxRow
-	if not (row and row:IsVisible() and row.entry and row.entry.key == "find") then letGo() end
+	if not (typing and row and row:IsVisible() and row.entry and row.entry.key == typing.key) then letGo() end
 end)
 if SimpleControllerKeyboard and SimpleControllerKeyboard.OnClosed then
 	SimpleControllerKeyboard.OnClosed(function(served) if served == box then letGo() end end)
 end
 -- typing is possible: the keys with the mouse, the keyboard addon with the pad; never in a fight
 local function canType() return not InCombatLockdown() and (WC.Mouse() or SimpleControllerKeyboard ~= nil) end
-local function focus(tool)
+X.CanType = canType
+function X.Type(tool, key, text, change)
 	if not canType() or box:IsShown() then return end
 	local row
-	for _, r in ipairs(tool.list.rows) do if r:IsShown() and r.entry and r.entry.key == "find" then row = r end end
+	for _, r in ipairs(tool.list.rows) do if r:IsShown() and r.entry and r.entry.key == key then row = r end end
 	if not row then return end
+	typing = { key = key, change = change }
 	local w = WC.Companion and WC.Companion.window and WC.Companion.window()
 	if w then
 		box:SetScale(w:GetEffectiveScale() / UIParent:GetEffectiveScale())
@@ -269,11 +275,12 @@ local function focus(tool)
 	end
 	box:Over(row, row.text, 40)
 	X.boxRow = row
-	box:SetText(X.query)
+	box:SetText(text)
 	box:Show()
 	box:SetFocus()
-	box:SetCursorPosition(#X.query)
+	box:SetCursorPosition(#text)
 end
+local function focus(tool) X.Type(tool, "find", X.query, function(text) X.query = text end) end
 -- The read's named items the words match, in AuctionBuy's order: the first MAX as rows, and how many
 -- match in all. Matched a slice a frame (a job, the finder below; a first letter matches most of a
 -- read: 7,000 matched in one frame were 9 to 20 ms a letter), the rows of the last words shown whole

@@ -165,7 +165,7 @@ C_Item = {
 	GetItemClassInfo = function(c) return c == 7 and "Trade Goods" or "Armor" end,
 	GetItemInventoryTypeByID = function() return 6 end,
 }
-C_AuctionHouse = { GetCancelCost = function() return 12 end }
+C_AuctionHouse = { GetCancelCost = function() return 12 end, IsThrottledMessageSystemReady = function() return not THROTTLED end }
 PRESSED = {}
 function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
 function WCAHPrice(id, n) PRESSED[#PRESSED + 1] = ("price %d %d"):format(id, n) end
@@ -211,6 +211,9 @@ WC.AuctionPlan = function()
 	for _, e in ipairs(PLAN) do
 		local c = {}
 		for k, v in pairs(e) do c[k] = v end
+		c.max = c.max or c.q
+		c.q, c.length = UNITS[c.key] or c.q, LASTS[c.key] or c.length or 1
+		if c.unpriced and ASK[c.key] then c.unpriced, c.post, c.why = nil, true, nil end
 		if MARKS[c.key] == "hold" and c.post then c.post, c.why = false, "you held it back" end
 		if MARKS[c.key] == "post" and not c.post then c.post, c.why = true, nil end
 		out[#out + 1] = c
@@ -223,11 +226,22 @@ end
 WC.AuctionAsking = function(key, each) if each then ASK[key] = each end return ASK[key] end
 WC.AuctionMark = function(key, how) MARKS[key] = how end
 WC.AuctionVisit = function() return {} end
+WC.AuctionUnits = function(key, n) if n then UNITS[key] = n end return UNITS[key] end
+WC.AuctionLasts = function(key, n) if n then LASTS[key] = n end return LASTS[key] end
+UNITS, LASTS, ASKED_LOOKS = {}, {}, {}
 LOOK = nil
 PENDING = nil
 MAILOPEN = false
 WC.Trade = {
-	Fresh = function(id) return LOOK and LOOK.id == id and LOOK or nil end, Look = function() end,
+	-- a look of an item: the one a Buy page was given; else every item was looked at two minutes ago
+	-- (fresh enough to post against, too old to draw as live) until NOLOOKS says the house has not
+	-- been asked (Selling's row under the cursor then asks)
+	Fresh = function(id, seconds)
+		if LOOK and LOOK.id == id then return LOOK end
+		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
+	end,
+	Look = function(id) ASKED_LOOKS[#ASKED_LOOKS + 1] = id end,
+	Posting = function() return POSTING end, Posted = function() return POSTED end, PostRefusal = function() return REFUSAL end,
 	Listings = function() return LISTINGS or {} end,
 	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
 	MailOpen = function() return MAILOPEN end, Pending = function() return PENDING end, Refusal = function() return nil end,
@@ -272,9 +286,9 @@ local function onScreen(...)
 end
 -- into Selling
 PLAN = {
-	{ key = "4234", id = 4234, name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
-	{ key = "2318", id = 2318, name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
-	{ key = "3820", id = 3820, name = "Stranglekelp", q = 3, p = 100, post = true, deposit = 2 },
+	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
+	{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
+	{ key = "3820", id = 3820, link = "L3820", name = "Stranglekelp", q = 3, p = 100, post = true, deposit = 2 },
 	{ key = "9", id = 9, name = "Old Boots", q = 1, p = 50, post = false, why = "keep: worn" },
 }
 tool:Draw()
@@ -316,6 +330,115 @@ local n = #PRESSED
 pad.cross()
 out.held_posted = #PRESSED ~= n
 out.put_back = MARKS["3820"]
+-- A post's states are the row's own (the press is a quiet one: nothing in chat). Only the row under
+-- the cursor asks the house for its listings, and has no press until they are in
+PLAN = {
+	{ key = "4234", id = 4234, link = "L4234", name = "Heavy Leather", q = 20, p = 185, post = true, deposit = 12 },
+	{ key = "2318", id = 2318, link = "L2318", name = "Light Leather", q = 10, p = 110, post = true, deposit = 6 },
+	{ key = "77", id = 77, link = "L77", name = "Odd Trinket", q = 1, unpriced = true, why = "no price" },
+}
+MARKS, ASK = {}, {}
+local function rowOf(key) for _, it in ipairs(tool.items) do if it.key == key then return it end end end
+NOLOOKS, ASKED_LOOKS = true, {}
+tool.chosen = "sell:4234"
+tool:Draw()
+out.reading_right = rowOf("sell:4234").right
+out.reading_button = pad.crossButton()
+out.reading_other = rowOf("sell:2318").right
+out.reading_asked = table.concat(ASKED_LOOKS, ",")
+NOLOOKS = nil
+tool:Draw()
+out.ready_words = prompt("PAD1")
+POSTING = { link = "L4234", state = "sent" }
+tool:Draw()
+out.posting_right, out.posting_button = rowOf("sell:4234").right, pad.crossButton()
+tool.chosen = "sell:2318"
+tool:Draw()
+out.waiting_right, out.waiting_button = rowOf("sell:2318").right, pad.crossButton()
+tool.chosen = "sell:4234"
+POSTING = { link = "L4234", state = "warned" }
+tool:Draw()
+out.warned_right, out.warned_words, out.warned_button = rowOf("sell:4234").right, prompt("PAD1"), pad.crossButton()
+POSTING, THROTTLED = nil, true
+tool:Draw()
+out.busy_right, out.busy_button = rowOf("sell:4234").right, pad.crossButton()
+THROTTLED = nil
+-- a refusal is the panel's line, while it is news
+REFUSAL = { item = "L4234", text = "The deposit is more than you have", at = NOW }
+tool:Draw()
+local refused
+for _, r in ipairs(REGIONS) do
+	if r.kind == "FontString" and r.text == REFUSAL.text and r:IsVisible() then refused = true end
+end
+out.refusal_shown = refused or false
+REFUSAL = nil
+-- triangle on a row: its Sell page, the post's own values each a row
+tool:Draw()
+out.more_words = prompt("PAD4")
+pad.triangle()
+out.sell_trail = header()
+out.sell_page = rows()
+out.sell_first = tool.chosen
+pad.move(1, 0) -- the price, a place up the ladder
+out.page_up = WC.AuctionAsking("4234")
+pad.move(0, 1) -- Quantity
+pad.move(-1, 0)
+pad.move(-1, 0)
+out.page_units = UNITS["4234"]
+out.page_units_right = rowOf("units").right
+pad.move(0, 1) -- Length
+pad.move(1, 0)
+out.page_length = LASTS["4234"]
+out.page_length_right = rowOf("length").right
+pad.move(0, 1) -- Post
+out.page_post_button = pad.crossButton()
+out.page_post_words = prompt("PAD1")
+WCToolPress("Auction")
+out.page_pressed = PRESSED[#PRESSED]
+-- a typed price: cross on Price is the box over that row, its words the price as they parse
+SimpleControllerKeyboard = { Edit = function() end }
+local after2 = C_Timer.After
+C_Timer.After = function(_, fn) fn() end
+tool.chosen = "price"
+tool:Draw()
+out.type_words = prompt("PAD1")
+pad.cross()
+local pb = _G.WowCompanionAuctionFindBox
+out.type_shown = pb.shown
+pb:SetText("1g 20s")
+pb.scripts.OnTextChanged(pb)
+out.typed = WC.AuctionAsking("4234")
+pb:SetText("1g 20x")
+pb.scripts.OnTextChanged(pb)
+out.typed_bad = WC.AuctionAsking("4234")
+pb.scripts.OnEnterPressed(pb)
+tool:Pop()
+-- what the reads have no price for: a row of its own run, cross into its Sell page; no post until a price
+out.unpriced_label = rowOf("sell:77").label
+tool.chosen = "sell:77"
+tool:Draw()
+out.unpriced_button = pad.crossButton()
+pad.cross()
+out.unpriced_trail = header()
+tool.chosen = "post"
+tool:Draw()
+out.unpriced_post = pad.crossButton()
+tool.chosen = "price"
+tool:Draw()
+pad.cross()
+pb:SetText("85c")
+pb.scripts.OnTextChanged(pb)
+pb.scripts.OnEnterPressed(pb)
+tool.chosen = "post"
+tool:Draw()
+out.priced_post, out.priced_words = pad.crossButton(), prompt("PAD1")
+SimpleControllerKeyboard = nil
+C_Timer.After = after2
+-- the frame after: the draw the typing asked for is made
+for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+local M = WC.AuctionBuy.ParseMoney
+out.money = table.concat({ tostring(M("1g 20s 5c")), tostring(M("85c")), tostring(M("2G")), tostring(M("1.2")), tostring(M("0.0185")),
+	tostring(M("20s1g")), tostring(M("")), tostring(M("abc")), tostring(M("12x")), tostring(M("-5")) }, ",")
 -- back to the Counter, into Buying, a commodity's Buy page
 tool:Home()
 tool.chosen = "buying"
@@ -657,6 +780,39 @@ def main():
     want("a held row's cross is no secure press", o["held_button"], None)
     want("a held row's cross never posts", o["held_posted"], False)
     want("a held row's cross puts it back", o["put_back"], "post")
+    want("the row under the cursor with no look: reading, no press", (o["reading_right"], o["reading_button"]), ("Reading", None))
+    want("another row says its price meanwhile", o["reading_other"], "110c")
+    want("one look asked, the cursor's row's", o["reading_asked"], "4234")
+    if not str(o["ready_words"]).startswith("Post for "):
+        problems.append("the look in: cross says %r, wanted 'Post for <sum>'" % o["ready_words"])
+    want("a post outstanding: its row says so, no press", (o["posting_right"], o["posting_button"]), ("Posting", None))
+    want("another row meanwhile waits", (o["waiting_right"], o["waiting_button"]), ("Waiting", None))
+    want("the house's warning: the row says so", o["warned_right"], "House warns")
+    want("the house's warning: cross is the secure press again", o["warned_button"], "WCToolCrossAuction")
+    if not str(o["warned_words"]).startswith("Post anyway for "):
+        problems.append("the house's warning: cross says %r, wanted 'Post anyway for <sum>'" % o["warned_words"])
+    want("the house throttled: the row says so, no press", (o["busy_right"], o["busy_button"]), ("House busy", None))
+    want("a press that sent nothing: why, on the panel", o["refusal_shown"], True)
+    want("triangle on a row names its Sell page", o["more_words"], "Set up")
+    want("the trail in a Sell page", o["sell_trail"], "Counter  >  Selling  >  Heavy Leather")
+    want("a Sell page's rows", o["sell_page"], "price,units,length,post")
+    want("a Sell page opens on its price", o["sell_first"], "price")
+    want("right on Price: the next place up the ladder", o["page_up"], 190)
+    want("left twice on Quantity", (o["page_units"], o["page_units_right"]), (18, "18 of 20"))
+    want("right on Length", (o["page_length"], o["page_length_right"]), (2, "24 hours"))
+    want("the Post row's cross is the secure press", o["page_post_button"], "WCToolCrossAuction")
+    if not str(o["page_post_words"]).startswith("Post for "):
+        problems.append("the Post row: cross says %r, wanted 'Post for <sum>'" % o["page_post_words"])
+    want("the Post row posts its kind", o["page_pressed"], "post 4234")
+    want("cross on Price types", (o["type_words"], o["type_shown"]), ("Type", True))
+    want("a typed price is the asking price", o["typed"], 12000)
+    want("words that are no price change nothing", o["typed_bad"], 12000)
+    want("an unpriced kind's run", o["unpriced_label"], "NO PRICE")
+    want("an unpriced row's cross is no secure press", o["unpriced_button"], None)
+    want("an unpriced row's cross opens its Sell page", o["unpriced_trail"], "Counter  >  Selling  >  Odd Trinket")
+    want("no post with no price", o["unpriced_post"], None)
+    want("a price typed: the post is pressable", o["priced_post"], "WCToolCrossAuction")
+    want("typed prices", o["money"], "12005,85,20000,12000,185,12000,nil,nil,nil,nil")
     want("the trail in Buying", o["buy_trail"], "Counter  >  Buying")
     want("Buying opens on Find", o["front_first"], "find")
     want("a commodity's rows are its ladder", o["ladder"], "rung:1,rung:2,rung:3,about")

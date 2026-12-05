@@ -1,5 +1,8 @@
--- Auctioning the bags. WC.AuctionPlan() is the one list: every unbound item
--- with a price from the house's reads (Market's price), one entry a kind, whether it posts and, when not, why.
+-- Auctioning the bags. WC.AuctionPlan() is the one list: every unbound item the house takes, one
+-- entry a kind, with its price from the house's reads (Market's price) when they have one, whether
+-- it posts and, when not, why. One the reads have no price for (never seen listed) posts once the
+-- player gives it a price on its Sell page (WC.AuctionAsking); what a post lists and for how long
+-- are the plan's unless the player set them there (WC.AuctionUnits, WC.AuctionLasts).
 -- An item posts when the bags' verdict is auction (WC.BagsEval.Verdict: never
 -- junk, keep, an upgrade, or held for a quest in the log) and it passes
 -- WC.BagsEval.Worth; at the house, one whose deposit it will not name stays.
@@ -27,7 +30,18 @@ local posted = {} -- kind -> true: posted this visit (only a non-commodity holds
 -- this visit's posts as they ended, newest last: { link, q, each, ok } (Selling's POSTED THIS VISIT);
 -- the asking price each kind was set to on Selling (left and right along the ladder), kind -> each
 local visit, asking = {}, {}
+-- the player's own for a kind this visit, set on its Sell page: how many a post lists, and its
+-- length (1..3); nil: the plan's
+local units, lasts = {}, {}
 function WC.AuctionVisit() return visit end
+function WC.AuctionUnits(key, n)
+	if n then units[key] = n end
+	return units[key]
+end
+function WC.AuctionLasts(key, length)
+	if length then lasts[key] = length end
+	return lasts[key]
+end
 -- the player's own marks this visit, kind -> "hold" (square on a row to post: held back) or "post"
 -- (cross on a held row: moved up to post, never posted by that press); a blocked kind stays blocked
 local marks = {}
@@ -63,7 +77,7 @@ events:SetScript("OnEvent", function(_, event)
 	E.house = open and WC.House.Here() or nil
 	wipe(failed)
 	wipe(posted)
-	if open then wipe(visit) wipe(asking) wipe(marks) end
+	if open then wipe(visit) wipe(asking) wipe(marks) wipe(units) wipe(lasts) end
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
@@ -101,7 +115,9 @@ end
 
 -- the plan: the posts first, then what stays though its price passes the
 -- rule (worth), then the rest, each group by value: { key (the kind), id, link, name, bag, slot, q
--- (what one post lists), copies, p, v (each), commodity, length, lengthWhy (nil
+-- (what one post lists), max (the most one can: all of a commodity, every copy of an item), copies,
+-- p (the reads' price each; nil with none: unpriced, until the player asks one), v (each),
+-- commodity, length, lengthWhy (nil
 -- at the settings page's), deposit (the whole post's, at the house; else nil),
 -- post (advised), why (when not: a few words), whyLines (the lines behind them), blocked (why the
 -- house cannot take it now),
@@ -122,13 +138,13 @@ function WC.AuctionPlan()
 				if e then
 					e.copies = e.copies + 1
 					if e.commodity then e.q = e.q + info.stackCount end
-				else
-					local p = key and price.auction(info.hyperlink)
-					if p then
+				elseif key then
+					do
+						local p = price.auction(info.hyperlink)
 						local got, status = false, nil
 						if open then got, status = pcall(C_AuctionHouse.GetItemCommodityStatus, loc) end
 						e = { key = key, id = info.itemID, link = info.hyperlink, name = info.itemName, bag = bag, slot = slot,
-							q = info.stackCount, copies = 1, p = math.floor(p), v = price.vendor(info.itemID) or 0,
+							q = info.stackCount, copies = 1, p = p and math.floor(p) or nil, v = price.vendor(info.itemID) or 0,
 							-- the house knows only while it is open: away, an item counts as a commodity
 							commodity = not (got and status == Enum.ItemCommodityStatus.Item),
 							verdict = { E.Verdict(bag, slot) } }
@@ -143,19 +159,27 @@ function WC.AuctionPlan()
 		local verdict, reason = e.verdict[1], e.verdict[2]
 		e.verdict = verdict
 		local loc = ItemLocation:CreateFromBagAndSlot(e.bag, e.slot)
-		if open and e.commodity then
+		-- the most one post can list: the house's own count while it is open, else all of a
+		-- commodity, every copy of an item; a post lists all of a commodity and one of an item
+		-- unless the player set how many
+		e.max = e.commodity and e.q or e.copies
+		if open then
 			local ok, n = pcall(C_AuctionHouse.GetAvailablePostCount, loc)
-			if ok and n then e.q = n end
+			if ok and n and n > 0 then e.max = n end
 		end
+		e.q = math.max(1, math.min(e.max, units[e.key] or (e.commodity and e.max or 1)))
+		local each = asking[e.key] or e.p
 		local function depositFor(length)
 			local ok, d
 			if e.commodity then ok, d = pcall(C_AuctionHouse.CalculateCommodityDeposit, e.id, length, e.q)
 			else ok, d = pcall(C_AuctionHouse.CalculateItemDeposit, loc, length, e.q) end
 			return ok and d or nil
 		end
-		e.length, e.lengthWhy = WC.AuctionLength.For(e, open and depositFor or nil)
+		if lasts[e.key] then e.length = lasts[e.key]
+		elseif e.p then e.length, e.lengthWhy = WC.AuctionLength.For(e, open and depositFor or nil)
+		else e.length = E.Rule().length end
 		if open then e.deposit = depositFor(e.length) end
-		e.worth = E.Worth(e.p, e.v, e.q)
+		e.worth = each ~= nil and E.Worth(e.p or each, e.v, e.q)
 		if failed[e.key] then
 			e.blocked = "refused this visit"
 		elseif not e.commodity and (up[e.key] or up[e.id]) then
@@ -165,6 +189,10 @@ function WC.AuctionPlan()
 		end
 		if e.blocked then
 			e.why = e.blocked
+		elseif not each then
+			e.why, e.unpriced = "no price", true
+		elseif not e.p then
+			e.post = true -- the player's own price for what the reads never saw: theirs to post
 		elseif verdict ~= "auction" or not e.worth then
 			e.why, e.whyLines = whyNot(e, verdict, reason)
 		else
@@ -174,14 +202,14 @@ function WC.AuctionPlan()
 	for _, e in ipairs(plan) do
 		if marks[e.key] == "hold" and e.post then
 			e.post, e.why, e.held = false, "held by you", true
-		elseif marks[e.key] == "post" and not e.post and not e.blocked then
+		elseif marks[e.key] == "post" and not e.post and not e.blocked and not e.unpriced then
 			e.post, e.why = true, nil
 		end
 	end
 	table.sort(plan, function(a, b)
 		if a.post ~= b.post then return a.post == true end
 		if a.worth ~= b.worth then return a.worth == true end
-		return a.p * a.q > b.p * b.q
+		return (asking[a.key] or a.p or 0) * a.q > (asking[b.key] or b.p or 0) * b.q
 	end)
 	return plan
 end
@@ -201,7 +229,8 @@ function WCAuctionPost(key)
 	if not e.post then return WC.Say(("%s is held back (%s): put it back first."):format(e.link, e.why or "held")) end
 	local each = asking[e.key] or e.p
 	sent = { link = e.link, q = e.q, each = each }
-	WCAHPost(e.link, e.q, each, e.length)
+	-- quiet: the page it is pressed on says each state of the post itself (WC.Trade.Posting)
+	WCAHPost(e.link, e.q, each, e.length, true)
 end
 
 -- the player's terms, on the settings page

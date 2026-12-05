@@ -13,7 +13,11 @@
 --   sent -> warned -> confirmed -> multisell -> ended (created, failed or closed)
 -- (any state may be skipped). It is sent once: until the house answers
 -- (AUCTION_HOUSE_AUCTION_CREATED, an error, a multisell's end) or closes, no timer and
--- no press sends it or another again. A warning (PostItem/PostCommodity answering
+-- no press sends it or another again. A press made on a page that shows the post's states itself
+-- is quiet (the last argument): nothing of it is said in chat; m.post is the post outstanding
+-- (its state), m.last the one that ended last (how, said: the house's answer in words, ended),
+-- m.refusal the last press that sent nothing (item, text, at), and
+-- the bus says AUCTION_POST at each change. A warning (PostItem/PostCommodity answering
 -- needsConfirmation, or AUCTION_HOUSE_POST_WARNING) waits for the player: the same post
 -- pressed again confirms it, as Blizzard's popup does. Every event of the post goes into
 -- the trade record (`post`, with `step`), and the first 40 of anything else the game says
@@ -46,6 +50,15 @@ end
 
 function P.New(g)
 	local m = { post = nil, last = nil, throttled = nil }
+	-- said in chat unless the press was a quiet one
+	local quiet = false
+	local function say(text) if not quiet then g.say(text) end end
+	-- a press that sent nothing: why, kept for the page it was pressed on (m.refusal: item, text, at)
+	local function refuse(item, text)
+		m.refusal = { item = item, text = text, at = g.now() }
+		g.send("AUCTION_POST")
+		say(text)
+	end
 
 	local function step(p, name, t)
 		t = t or {}
@@ -64,8 +77,9 @@ function P.New(g)
 		p.how = how
 		if m.post == p then m.post = nil end
 		m.last = p
+		p.said, p.ended = said, g.now()
 		step(p, how)
-		if said then g.say(said) end
+		if said then say(said) end
 		if how == "created" then g.owned() end
 		g.send("AUCTION_POST_ENDED", p.link, how == "created")
 	end
@@ -91,7 +105,8 @@ function P.New(g)
 
 	local function warned(p)
 		if not advance(p, "warned") then return end
-		g.say(("The house warns before posting %s: %s Press the same post again to post it anyway."):format(
+		g.send("AUCTION_POST")
+		say(("The house warns before posting %s: %s Press the same post again to post it anyway."):format(
 			p.link, g.warning()))
 	end
 
@@ -100,8 +115,9 @@ function P.New(g)
 	end
 
 	-- the press: item an itemID or an item link, units, each (copper a unit), length 1..3
-	function m.Press(item, units, each, length)
-		if not g.open() then return g.say("Open the auction house first.") end
+	function m.Press(item, units, each, length, silent)
+		quiet = silent == true
+		if not g.open() then return refuse(item, "Open the auction house first.") end
 		local p = m.post
 		if p then
 			if p.state == "warned" and same(p, item, units, each, length) then
@@ -113,49 +129,49 @@ function P.New(g)
 			end
 			step(p, "pressed", { state = p.state })
 			if p.state == "warned" then
-				return g.say(("%s waits on the house's warning: press that post again to post it anyway; closing the house drops it."):format(p.link))
+				return refuse(item, ("%s waits on the house's warning: press that post again to post it anyway; closing the house drops it."):format(p.link))
 			end
-			return g.say(("Still waiting on the house's answer to %s x%d (sent %d s ago): nothing is sent again until it answers or the house closes."):format(
+			return refuse(item, ("Still waiting on the house's answer to %s x%d (sent %d s ago): nothing is sent again until it answers or the house closes."):format(
 				p.link, p.units, g.now() - p.at))
 		end
 		local loc, info = g.find(item)
-		if not loc then return g.say(("%s is not in your bags."):format(tostring(item))) end
+		if not loc then return refuse(item, ("%s is not in your bags."):format(tostring(item))) end
 		local link = info.hyperlink
-		if not g.ah.IsSellItemValid(loc, false) then return g.say(("The house does not take %s."):format(link)) end
+		if not g.ah.IsSellItemValid(loc, false) then return refuse(item, ("The house does not take %s."):format(link)) end
 		local status = g.ah.GetItemCommodityStatus(loc)
 		if status ~= g.status.Commodity and status ~= g.status.Item then
 			-- as Blizzard's sell frame does when an item is set: its key's info, which the game loads
 			g.ah.GetItemKeyInfo(g.ah.GetItemKeyFromItem(loc))
-			return g.say(("The game has not said yet whether %s sells by quantity: press again in a moment."):format(link))
+			return refuse(item, ("The game has not said yet whether %s sells by quantity: press again in a moment."):format(link))
 		end
 		local commodity = status == g.status.Commodity
 		local can = g.ah.GetAvailablePostCount(loc) or 0
 		if type(units) ~= "number" or units < 1 or units ~= math.floor(units) or units > can then
-			return g.say(("%s: %s asked, %d can be posted from your bags."):format(link, tostring(units), can))
+			return refuse(item, ("%s: %s asked, %d can be posted from your bags."):format(link, tostring(units), can))
 		end
 		if type(each) ~= "number" or each < 1 or each ~= math.floor(each) then
-			return g.say(("%s: %s is not a price in copper."):format(link, tostring(each)))
+			return refuse(item, ("%s: %s is not a price in copper."):format(link, tostring(each)))
 		end
 		if each % 100 ~= 0 and not g.ah.SupportsCopperValues() then
-			return g.say(("%s: this house takes whole silver, not %s."):format(link, g.coins(each)))
+			return refuse(item, ("%s: this house takes whole silver, not %s."):format(link, g.coins(each)))
 		end
-		if not g.lengths()[length] then return g.say(("%s: length %s is not 1, 2 or 3."):format(link, tostring(length))) end
+		if not g.lengths()[length] then return refuse(item, ("%s: length %s is not 1, 2 or 3."):format(link, tostring(length))) end
 		local deposit
 		if commodity then deposit = g.ah.CalculateCommodityDeposit(info.itemID, length, units)
 		else deposit = g.ah.CalculateItemDeposit(loc, length, units) end
-		if not deposit then return g.say(("%s: the house names no deposit for it."):format(link)) end
+		if not deposit then return refuse(item, ("%s: the house names no deposit for it."):format(link)) end
 		if g.gold() < deposit then
-			return g.say(("%s: the deposit is %s, more than the %s you have."):format(link, g.coins(deposit), g.coins(g.gold())))
+			return refuse(item, ("%s: the deposit is %s, more than the %s you have."):format(link, g.coins(deposit), g.coins(g.gold())))
 		end
 		if not g.ah.IsThrottledMessageSystemReady() then
 			m.throttled = true
-			return g.say("The house is still taking earlier messages (throttled): nothing sent; press again when it says it is ready.")
+			return refuse(item, "The house is still taking earlier messages (throttled): nothing sent; press again when it says it is ready.")
 		end
 		local l = g.fresh(info.itemID)
 		if not l then
 			return g.look(info.itemID, function(text, got)
-				if not got then return g.say(text) end
-				g.say(("%s x%d: %s. Press again to post."):format(link, units, (fact(g, each, got))))
+				if not got then return refuse(item, text) end
+				say(("%s x%d: %s. Press again to post."):format(link, units, (fact(g, each, got))))
 			end)
 		end
 		local said, cheapest = fact(g, each, l)
@@ -166,7 +182,8 @@ function P.New(g)
 		step(p, "sent", { name = link:match("%[(.-)%]"), units = units, each = each, length = length, deposit = deposit,
 			commodity = commodity, stack = info.stackCount, available = can, cheapest = cheapest and cheapest.each, cheapestUnits = cheapest and cheapest.units,
 			lookAt = l.at })
-		g.say(("Posting %s x%d: %s; deposit %s, %s."):format(link, units, said, g.coins(deposit), g.lengths()[length]))
+		say(("Posting %s x%d: %s; deposit %s, %s."):format(link, units, said, g.coins(deposit), g.lengths()[length]))
+		g.send("AUCTION_POST")
 		local needs
 		if commodity then needs = g.ah.PostCommodity(loc, length, units, each)
 		else needs = g.ah.PostItem(loc, length, units, nil, each) end -- the buyout is per unit
@@ -181,7 +198,7 @@ function P.New(g)
 		local p = m.post
 		if event == "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" and m.throttled then
 			m.throttled = nil
-			g.say("The house is ready: press the post again.")
+			say("The house is ready: press the post again.")
 		end
 		if not p then
 			-- a multisell's last auction may come after its count said done
