@@ -39,9 +39,11 @@ function WC.Companion.ConvList(frame, well)
 	-- a conversation's mark: its state, else its chord (never with the mouse; nor in a band too
 	-- narrow for them all, where the names come first)
 	local function markOf(b, chords)
-		if b.word ~= "" then return b.word, 1 end
-		if WC.Mouse() or not chords then return "", 1 end
-		return chordText(b.key), b.key == open and 1 or IDLE
+		if b.word ~= "" then return b.word, 1, S.FONT.caption end
+		if WC.Mouse() or not chords then return "", 1, S.FONT.caption end
+		-- a glyph in text is drawn by its face's size: the chords in the Body face, or they stand
+		-- under the window's smallest words
+		return chordText(b.key), b.key == open and 1 or IDLE, S.FONT.row
 	end
 
 	local function layout()
@@ -65,7 +67,8 @@ function WC.Companion.ConvList(frame, well)
 				b.name:SetTextColor(unpack(key == open and S.GOLD or WC.Mouse() and hovered == key and S.NAME_HL or S.NAME))
 				b.name:SetWidth(0)
 				b.name:SetText(b.label)
-				local text, alpha = markOf(b, chords)
+				local text, alpha, face = markOf(b, chords)
+				b.mark:SetFontObject(face)
 				b.mark:SetText(text)
 				b.mark:SetAlpha(alpha)
 				marks[key] = text ~= "" and (MARK_GAP + b.mark:GetStringWidth()) or 0
