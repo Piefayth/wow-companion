@@ -14,9 +14,10 @@ player's search then ran tainted and the cursor failed in the results (measured
 (`lua`, `module`) reads what the house has answered (results, deposits, item status,
 the throttle); its calls that act (post, confirm, bid, buy, cancel, close, favourites),
 its queries (searches, browses, owned auctions, more results) and the presses' globals
-are refused there (Sandbox.lua): acting is the player's press, and the game takes a
-house query only from untainted code (one sent from agent code went unanswered and
-held the house's message throttle until the game was quit, 2026-12-05). `C_Mail` is refused.
+are refused there (Sandbox.lua): acting is the player's press, and a query sent
+from agent code went unanswered and held the house's message throttle until the game
+was quit, every press at the house refused (2026-12-05; the same query from addon code
+was answered). `C_Mail` is refused.
 `WCAHResults()` returns the last search's rows (name, item key, count, price).
 
 **Trading is Market's Trade.lua (`WC.Trade`), one buy, post, cancel and mail collect,

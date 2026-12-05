@@ -362,6 +362,74 @@ function T.Looks(ids, onDone)
 	from(1)
 end
 
+-- Asking the house what it lists ------------------------------------------------
+-- T.Browse(query): the house asked for every item it lists that query answers (Blizzard's own browse:
+-- query = { words, class, sub }, words a name's, class and sub Blizzard's item class and subclass),
+-- its rows read into what was browsed this visit, the rest of them asked for as each batch lands,
+-- until the house says it has sent all. One browse at a time, the newest kept waiting while one is
+-- out, and each sent only when the house's message throttle is ready: a query the house left
+-- unanswered held that throttle, every press at the house refused, until the game was quit (two
+-- browses sent from agent code; addon code's was answered in 0.13 s: the auction plan's 8.7). T.Browsed() -> { [itemID] = { up (units listed, every version), low (the cheapest each),
+-- at } } this visit; the bus says AH_BROWSED as each batch lands.
+local browsed, browsing, browseNext = {}, nil, nil
+local function readBrowse()
+	local by = {}
+	for _, r in ipairs(C_AuctionHouse.GetBrowseResults() or {}) do
+		local id = r.itemKey and r.itemKey.itemID
+		if id then
+			local b = by[id] or { up = 0, at = time() }
+			by[id] = b
+			b.up = b.up + (r.totalQuantity or 0)
+			if r.minPrice and r.minPrice > 0 and (not b.low or r.minPrice < b.low) then b.low = r.minPrice end
+		end
+	end
+	for id, b in pairs(by) do browsed[id] = b end
+	WC.Send("AH_BROWSED")
+end
+local function sendBrowse()
+	if browsing or not browseNext or not house or not C_AuctionHouse.IsThrottledMessageSystemReady() then return end
+	local q = browseNext
+	browseNext, browsing = nil, q
+	local order = Enum.AuctionHouseSortOrder
+	C_AuctionHouse.SendBrowseQuery({ searchString = q.words or "",
+		sorts = { { sortOrder = order.Price, reverseSort = false }, { sortOrder = order.Name, reverseSort = false } },
+		filters = {}, itemClassFilters = q.class and { { classID = q.class, subClassID = q.sub } } or {} })
+end
+function T.Browse(query)
+	if not house then return end
+	browseNext = query
+	sendBrowse()
+end
+function T.Browsed() return house and browsed or {} end
+function T.Browsing() return browsing ~= nil or browseNext ~= nil end
+local browser = CreateFrame("Frame")
+for _, e in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE",
+	"AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_SHOW" }) do
+	browser:RegisterEvent(e)
+end
+browser:SetScript("OnEvent", function(_, event)
+	if event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
+		wipe(browsed)
+		browsing, browseNext = nil, nil
+		return
+	end
+	if event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+		browsing = nil
+	elseif event ~= "AUCTION_HOUSE_THROTTLED_SYSTEM_READY" and browsing then
+		readBrowse()
+		if C_AuctionHouse.HasFullBrowseResults() then browsing = nil else browsing.more = true end
+	end
+	-- the rest of an answer, or the browse waiting, once the house takes messages again
+	if C_AuctionHouse.IsThrottledMessageSystemReady() then
+		if browsing and browsing.more then
+			browsing.more = nil
+			C_AuctionHouse.RequestMoreBrowseResults()
+		else
+			sendBrowse()
+		end
+	end
+end)
+
 -- a look is no longer what the house holds once a purchase, post or cancel of ours changed it: it
 -- is dropped, and the page showing it asks again (a bought listing stood on the Buy page for a
 -- minute, and a second press on it was answered "gone", 2026-12-05)

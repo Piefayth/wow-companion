@@ -44,7 +44,7 @@ local function itemIcon(id) return C_Item.GetItemIconByID(id) end
 -- under it); cat.ordered counts the sets of orders made, what a list's rows are kept by. A list is
 -- then a walk down an order, never a sort of its own.
 local cat = { at = nil, items = {}, order = {}, done = false, n = 0, unnamed = {}, waiting = 0, unloadable = 0, named = {}, version = 0,
-	orders = nil, ordered = 0 }
+	orders = nil, ordered = 0, live = 0 }
 X.cat = cat
 -- named: its words, and what the game says of it with the name (the level it needs, its quality)
 local function named(it, name)
@@ -75,7 +75,7 @@ local ORDERS = {
 		return byName(a, b)
 	end, under },
 }
-local sortOrders -- below: the orders sorted again
+local sortOrders, enter -- below: the orders sorted again; an item entered
 -- the place shown drawn again when it lists the catalogue's items (a list, or the front's matches):
 -- a name or a new order changes its rows, nothing else's
 function X.Lists()
@@ -96,6 +96,45 @@ names:SetScript("OnEvent", function(_, _, id, success)
 	sortOrders()
 	X.Lists()
 end)
+-- an item into the catalogue: what it is, its measures, its name (asked of the game when not cached)
+function enter(id, up, low, h)
+	local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
+	local ev = Mk().Evidence(h, id)
+	local it = { id = id, up = up, low = low, class = class, sub = sub, slot = slot,
+		normal = ev and ev.normal, perDay = ev and ev.perDay }
+	cat.items[id] = it
+	cat.order[#cat.order + 1] = id
+	local name = C_Item.GetItemInfo(id)
+	if name then named(it, name)
+	else
+		cat.unnamed[id], cat.waiting = true, cat.waiting + 1
+		C_Item.RequestLoadItemDataByID(id)
+	end
+	return it
+end
+-- what the house answered this visit (Trade.Browse) over the read: an item's units and cheapest as
+-- the house lists them now, an item the read never held entered; the orders sorted again
+local function joinBrowsed()
+	if not cat.done then return end
+	local changed = false
+	for id, b in pairs(T().Browsed()) do
+		local it = cat.items[id]
+		-- an item with no buyout (bids alone) has no price to list it by: not entered until bids are
+		if not it and b.low then
+			it = enter(id, b.up, b.low, house())
+			it.live, changed = b.at, true
+		elseif it and it.live ~= b.at then
+			it.up, it.low, it.live, changed = b.up, b.low or it.low, b.at, true
+		end
+	end
+	if changed then
+		cat.live = cat.live + 1
+		sortOrders()
+		X.Lists()
+	end
+end
+X.joinBrowsed = joinBrowsed
+
 -- the background work here (the catalogue built, its orders sorted, a list's rows made, a search
 -- matched) is Core's, in the frame's one budget for it (WC.Background); BUDGET is a page's own
 -- first slice, made inside its draw
@@ -123,10 +162,10 @@ end
 -- the orders sorted again: begun once the catalogue is built, and whenever names came since the last
 function sortOrders()
 	if sorting or not cat.done then return end
-	if cat.orders and cat.orders.named == #cat.named then return end
+	if cat.orders and cat.orders.named == #cat.named and cat.orders.live == cat.live then return end
 	local jobs = {}
 	for i, o in ipairs(ORDERS) do jobs[i] = { key = o[1], o = o } end
-	sorting = { jobs = jobs, named = #cat.named, version = cat.version, orders = { named = #cat.named } }
+	sorting = { jobs = jobs, named = #cat.named, version = cat.version, orders = { named = #cat.named, live = cat.live } }
 	WC.Background(build)
 end
 -- each order's items gathered, sorted, then read off as IDs, a step at a time within stop
@@ -175,25 +214,13 @@ function build(stop)
 				if not low or each < low then low = each end
 			end
 		end
-		if up > 0 then
-			local _, _, _, slot, _, class, sub = C_Item.GetItemInfoInstant(id)
-			local ev = Mk().Evidence(p.h, id)
-			local it = { id = id, up = up, low = low, class = class, sub = sub, slot = slot,
-				normal = ev and ev.normal, perDay = ev and ev.perDay }
-			cat.items[id] = it
-			cat.order[#cat.order + 1] = id
-			local name = C_Item.GetItemInfo(id)
-			if name then named(it, name)
-			else
-				cat.unnamed[id], cat.waiting = true, cat.waiting + 1
-				C_Item.RequestLoadItemDataByID(id)
-			end
-		end
+		if up > 0 then enter(id, up, low, p.h) end
 		p.i = p.i + 1
 		cat.n = p.i - 1
 	end
 	if p.i > #p.ids then
 		pending, cat.done = nil, true
+		joinBrowsed()
 		sortOrders()
 	end
 	return false
@@ -314,11 +341,12 @@ local function upSays(id)
 	local it = cat.items[id]
 	return ("%s up"):format(WC.Style.Count(it.up)), money(it.low)
 end
--- one row an item says "N up" with, made once a catalogue and shared by every list that shows it
+-- one row an item says "N up" with, made once a catalogue (and again when the house's answers change
+-- it) and shared by every list that shows it
 -- (thousands made again at each letter typed were a collector's pause in the frame)
 local upRows = {}
 local function upRow(it)
-	if upRows.version ~= cat.version then upRows = { version = cat.version } end
+	if upRows.version ~= cat.version or upRows.live ~= cat.live then upRows = { version = cat.version, live = cat.live } end
 	local row = upRows[it.id]
 	if not row then
 		row = itemRow(it.id, upSays)
@@ -376,8 +404,8 @@ local function listPlace(id, title, set, viewed)
 	local function current()
 		if X.Reading() then return nil end
 		local m = kept[view or 1]
-		if not m or m.version ~= cat.version or m.ordered ~= cat.ordered then
-			m = { version = cat.version, ordered = cat.ordered, co = coroutine.create(function() return set(view) end) }
+		if not m or m.version ~= cat.version or m.ordered ~= cat.ordered or m.open ~= open() then
+			m = { version = cat.version, ordered = cat.ordered, open = open(), co = coroutine.create(function() return set(view) end) }
 			kept[view or 1] = m
 			maker.m = m
 			make(m)
@@ -439,6 +467,7 @@ local function letGo()
 	if not box:IsShown() then return end
 	box:ClearFocus()
 	box:Hide()
+	if typing and typing.done then typing.done() end
 	if X.tool then X.tool:Later() end
 end
 box:SetScript("OnTextChanged", function(self)
@@ -481,7 +510,18 @@ function X.Type(tool, key, text, change, cell)
 	box:SetFocus()
 	box:SetCursorPosition(#text)
 end
-local function focus(tool) X.Type(tool, "find", X.query, function(text) X.query = text end) end
+-- the words let go of at the house: the house asked for what it lists by them (what was listed since
+-- the read, or a house never read), its answers joining the catalogue
+local asked
+local function focus(tool)
+	X.Type(tool, "find", X.query, function(text) X.query = text end)
+	typing.done = function()
+		if open() and X.query ~= "" and X.query ~= asked then
+			asked = X.query
+			T().Browse({ words = X.query })
+		end
+	end
+end
 -- The read's named items the words match, every one, in AuctionBuy's order (B.Before: the match,
 -- then most sold, then the name): a walk down the most-sold order (cat.orders.sold), each match's row
 -- put under its kind of match, so no sort is ever made of them. Matched a slice a frame (a job, the
@@ -610,13 +650,43 @@ local function shelfView(id)
 	local class = tonumber(id:match("^shelves:(%d+)") or "")
 	return (class == Enum.ItemClass.Weapon or class == Enum.ItemClass.Armor) and "usable" or "name"
 end
-local function shelfPlace(id, title, within, depth)
-	return listPlace(id, title, function(view) return shelfRows(id, within, depth, view) end, id ~= "shelves" and shelfView(id) or nil)
+-- ask: what of Blizzard's categories the place is ({ class, sub }); at the house a kind's place asks
+-- the house for its items as it is entered (Trade.Browse: what was listed since the read, or a house
+-- never read), and the classes and their kinds are Blizzard's whole list, whatever the read held
+local function shelfPlace(id, title, within, depth, ask)
+	local place = listPlace(id, title, function(view) return shelfRows(id, within, depth, view, ask) end,
+		id ~= "shelves" and shelfView(id) or nil)
+	place.enter = function()
+		if open() and ask and ask.sub then T().Browse({ class = ask.class, sub = ask.sub }) end
+	end
+	return place
 end
-function shelfRows(id, within, depth, view)
+-- the groups a level starts with at the house: Blizzard's classes, a class's kinds
+local function seeded(depth, ask)
+	if not open() then return {} end
+	if depth == 1 then
+		local out = {}
+		for _, c in ipairs(B.SHELVES) do out[#out + 1] = { key = c, name = shelfName(c) } end
+		return out
+	end
+	if depth == 2 and ask and ask.class and C_AuctionHouse.GetAuctionItemSubClasses then
+		local out = {}
+		for _, sub in ipairs(C_AuctionHouse.GetAuctionItemSubClasses(ask.class) or {}) do
+			out[#out + 1] = { key = sub, name = C_Item.GetItemSubClassInfo(ask.class, sub) or tostring(sub) }
+		end
+		return out
+	end
+	return {}
+end
+function shelfRows(id, within, depth, view, ask)
 	local level = LEVELS[depth]
 	if not level then return viewRows(view or "name", within) end
 	local groups, order = {}, {}
+	for _, g in ipairs(seeded(depth, ask)) do
+		g.n = 0
+		groups[g.key] = g
+		order[#order + 1] = g
+	end
 	for i, cid in ipairs(cat.order) do
 		slice(i, #cat.order)
 		local it = cat.items[cid]
@@ -634,20 +704,22 @@ function shelfRows(id, within, depth, view)
 		end
 	end
 	-- one group or none: no choice to make here, the next level's
-	if #order < 2 then return shelfRows(id, within, depth + 1, view) end
+	if #order < 2 then return shelfRows(id, within, depth + 1, view, ask) end
 	if depth == 1 then table.sort(order, function(a, b) return B.ShelfOrder(a.key, b.key) end)
 	else table.sort(order, function(a, b) return a.name < b.name end) end
 	local rows = {}
 	for _, g in ipairs(order) do
 		local key = g.key
-		rows[#rows + 1] = { key = ("%s:%s"):format(id, tostring(key)), name = g.name, right = WC.Style.Count(g.n),
+		local below = { class = ask and ask.class, sub = ask and ask.sub }
+		if depth == 1 then below.class = key elseif depth == 2 then below.sub = key end
+		rows[#rows + 1] = { key = ("%s:%s"):format(id, tostring(key)), name = g.name, right = g.n > 0 and WC.Style.Count(g.n) or nil,
 			go = shelfPlace(("%s:%s"):format(id, tostring(key)), g.name, function(it)
 				return within(it) and (level(it)) == key
-			end, depth + 1) }
+			end, depth + 1, below) }
 	end
 	return rows
 end
-local shelvesPlace = shelfPlace("shelves", "Shelves", function(it) return it.class ~= nil end, 1)
+local shelvesPlace = shelfPlace("shelves", "Shelves", function(it) return it.class ~= nil end, 1, {})
 
 -- An item's picture: its chart over the read's top rungs
 function X.Preview(tool, id)
@@ -966,3 +1038,4 @@ local M = WC.Module("AuctionBuying")
 M:On("AH_BUY", function() if X.tool then X.tool:Later() end end)
 M:On("AUCTION_PLAN_CHANGED", function() if X.tool then X.tool:Later() end end)
 M:On("MARKET_SCAN", function() startCatalogue() end)
+M:On("AH_BROWSED", joinBrowsed)

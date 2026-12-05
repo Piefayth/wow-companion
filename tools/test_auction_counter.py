@@ -142,6 +142,8 @@ function FIT(tool, pageWidth)
 	return bad
 end
 hooksecurefunc = function() end
+geterrorhandler = function() return function(e) error(e, 0) end end
+BROWSES, BROWSED = {}, {}
 date, time = os.date, function() return NOW end
 NOW = 1800000000
 debugprofilestop = function() return os.clock() * 1000 end
@@ -169,14 +171,15 @@ C_Item = {
 	RequestLoadItemDataByID = function(id) ASKS = (ASKS or 0) + 1 end,
 	GetItemIconByID = function() return 134400 end,
 	-- class 7 (trade goods) in two kinds, leather (2318, 4234) and the rest; the belt a worn thing
-	GetItemInfoInstant = function(id) return id, nil, nil, id == 9999 and "INVTYPE_WAIST" or "", nil, NEEDS[id] and 4 or 7, (id == 2318 or id == 4234) and 6 or 0 end,
+	GetItemInfoInstant = function(id) return id, nil, nil, id == 9999 and "INVTYPE_WAIST" or "", nil, NEEDS[id] and 4 or 7, (id == 2318 or id == 4234 or id == 5555) and 6 or 0 end,
 	GetItemSubClassInfo = function(c, s) return s == 6 and "Leather" or "Other" end,
 	GetItemCount = function() return 0 end,
 	GetItemStats = function(link) return link == "worn-belt" and { ITEM_MOD_AGILITY_SHORT = 2 } or { ITEM_MOD_AGILITY_SHORT = 4 } end,
 	GetItemClassInfo = function(c) return c == 7 and "Trade Goods" or "Armor" end,
 	GetItemInventoryTypeByID = function() return 6 end,
 }
-C_AuctionHouse = { GetCancelCost = function() return 12 end, IsThrottledMessageSystemReady = function() return not THROTTLED end }
+C_AuctionHouse = { GetCancelCost = function() return 12 end,
+	GetAuctionItemSubClasses = function(c) return c == 7 and { 6, 0, 5 } or {} end, IsThrottledMessageSystemReady = function() return not THROTTLED end }
 PRESSED = {}
 function WCAuctionPost(key) PRESSED[#PRESSED + 1] = "post " .. tostring(key) end
 function WCAHPrice(id, n, limit, expect) PRESSED[#PRESSED + 1] = ("price %d %d %s"):format(id, n, tostring(expect)) end
@@ -254,6 +257,9 @@ WC.Trade = {
 		if not NOLOOKS and not seconds then return { id = id, rows = {} } end
 	end,
 	Look = function(id) ASKED_LOOKS[#ASKED_LOOKS + 1] = id end,
+	-- the house asked what it lists (a kind's place entered, Find's words let go of), and its answers
+	Browse = function(q) BROWSES[#BROWSES + 1] = q end,
+	Browsed = function() return OPEN and BROWSED or {} end,
 	Posting = function() return POSTING end, Posted = function() return POSTED end, PostRefusal = function() return REFUSAL end,
 	Listings = function() return LISTINGS or {} end,
 	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
@@ -632,7 +638,10 @@ tool.mouseHold = nil
 for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
 -- the shelves are levels: the classes, then a class's kinds where it has more than one (a level with
--- one group is passed over: Armor's one belt opens as its items), then the items by name
+-- one group is passed over: Armor's one belt opens as its items), then the items by name; away from
+-- the house, the read's alone
+local openWas = OPEN
+OPEN = nil
 tool:Home()
 tool.chosen = "buying"
 tool:Draw()
@@ -674,6 +683,41 @@ pad.move(1, 0)
 out.views_name = rows()
 pad.move(1, 0)
 out.views_round = chipsSaid()
+-- at the house: Blizzard's classes and a class's kinds whatever the read held; a kind entered asks
+-- the house for its items, and what the house answers joins the lists (an item the read never held,
+-- an item's units and cheapest as listed now)
+OPEN = openWas
+local function frames(n) for _ = 1, n do for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end end end
+tool:Home()
+tool.chosen = "buying"
+tool:Draw()
+pad.cross()
+tool.chosen = "shelves"
+tool:Draw()
+pad.cross()
+out.house_classes = rows()
+tool.chosen = "shelves:7"
+tool:Draw()
+pad.cross()
+out.house_kinds = rows()
+local asked0 = #BROWSES
+tool.chosen = "shelves:7:6"
+tool:Draw()
+pad.cross()
+local q = BROWSES[#BROWSES]
+out.house_asked = #BROWSES - asked0 == 1 and ("%s/%s/%s"):format(tostring(q.class), tostring(q.sub), tostring(q.words)) or "none"
+pad.move(-1, 0) -- the Name view
+NAMES[5555] = "Thick Leather"
+BROWSED[5555] = { up = 7, low = 42, at = 1 }
+BROWSED[2318] = { up = 3, low = 99, at = 1 }
+for _, fn in ipairs(BUS.AH_BROWSED or {}) do fn() end
+frames(20)
+tool:Draw()
+out.house_items = rows()
+local said
+for _, it in ipairs(tool.items) do if it.key == "item:2318" then said = it.detail .. " " .. it.right end end
+out.house_said = said
+BROWSED[5555], BROWSED[2318] = nil, nil
 tool:Home()
 -- collect: Take all only at an open mailbox
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
@@ -818,6 +862,7 @@ tool:Pop()
 OPEN = open0
 tool.chosen = "find"
 tool:Draw()
+local b0 = #BROWSES
 -- the window closed with the box up: the box goes with its row
 local shown = PAGE.shown
 PAGE.shown = false
@@ -830,6 +875,7 @@ tool:Draw()
 pad.cross()
 fb.scripts.OnEnterPressed(fb)
 out.kb_hidden = not fb.shown
+out.kb_asked = #BROWSES - b0 == 1 and tostring(BROWSES[#BROWSES].words) or "none"
 out.kb_kept = WC.AuctionBuying.query
 local words
 for _, p in ipairs(tool.Prompts()) do if p[1] == "PAD2" then words = p[2] end end
@@ -1097,6 +1143,11 @@ def main():
     want("the trail in a class", o["shelf_trail"], "Counter  >  Buying  >  Shelves  >  Trade Goods")
     want("a kind's items, by name", o["shelf_items"], "item:4234,item:2318")
     want("a class of one kind opens as its items, gear on what this character can use", o["shelf_one"], "item:9999")
+    want("at the house: Blizzard's classes in its order", o["house_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
+    want("at the house: a class's kinds, Blizzard's", o["house_kinds"], "shelves:7:6,shelves:7:0,shelves:7:5")
+    want("a kind entered at the house asks the house for it", o["house_asked"], "7/6/nil")
+    want("what the house answers joins the kind's list", o["house_items"], "item:4234,item:2318,item:5555")
+    want("an item's units and cheapest as the house lists them now", o["house_said"], "3 up " + "99c")
     want("a list's views, gear's on Usable", o["views_chips"], "*Usable,My level,Cheapest,Most sold,Name")
     want("left and right are the views", o["views_word"], "View")
     want("My level: usable and needing this level", o["views_level"], "item:9999")
@@ -1154,6 +1205,7 @@ def main():
     want("the box goes when the window closes", o["kb_gone_with_window"], True)
     want("a match's Buy page opens on its Quantity away from the house", o["kb_opened_on"], "units")
     want("Enter lets the box go", o["kb_hidden"], True)
+    want("the words let go of at the house ask the house, once", o["kb_asked"], "Heavy")
     want("letting the box go keeps the words", o["kb_kept"], "Heavy")
     want("circle's word with words asked", o["kb_circle_words"], "Clear")
     want("circle clears the words", o["kb_cleared"], "")
@@ -1167,7 +1219,7 @@ def main():
     want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
     want("the found count is the whole count", o["typing_found"], "10 FOUND")
     want("the sliced sort sorts, stable, at any size", o["sort_bad"], "")
-    want("the whole read's classes", o["whole_classes"], "shelves:4,shelves:7")
+    want("the whole read's classes, at the house Blizzard's", o["whole_classes"], "shelves:2,shelves:4,shelves:1,shelves:0,shelves:7,shelves:6,shelves:9,shelves:12,shelves:15")
     if "shelves:7:0=7,00" not in str(o["whole_kinds"]):
         problems.append("Trade Goods' kinds: %s" % o["whole_kinds"])
     if (o["whole_rows"] or 0) < 7000:

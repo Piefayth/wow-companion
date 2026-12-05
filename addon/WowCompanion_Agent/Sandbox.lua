@@ -111,10 +111,10 @@ local REFUSED_IN = {
 		CancelCommoditiesPurchase = true, CancelAuction = true, CancelSell = true, CloseAuctionHouse = true,
 		ReplicateItems = true,
 		SetFavoriteItem = true,
-		-- and every query to the house: the game takes them only from untainted code, and agent code
-		-- is tainted; one sent from it was counted sent and never answered, and the house's message
-		-- throttle then waited for it until the game was quit, every press at the house refused
-		-- (2026-12-05, the auction plan's 8.7)
+		-- and every query to the house: two browses sent from agent code were counted sent and never
+		-- answered, and the house's message throttle then waited for them until the game was quit,
+		-- every press at the house refused; the same words sent from an addon's own file were answered
+		-- in 0.13 s (2026-12-05, the auction plan's 8.7; why agent code's go unanswered is not known)
 		SendBrowseQuery = true, SendSearchQuery = true, SendSellSearchQuery = true, QueryOwnedAuctions = true, QueryBids = true,
 		RefreshCommoditySearchResults = true, RefreshItemSearchResults = true, RequestMoreCommoditySearchResults = true,
 		RequestMoreItemSearchResults = true, RequestMoreBrowseResults = true, RequestOwnedAuctionBidderInfo = true,
