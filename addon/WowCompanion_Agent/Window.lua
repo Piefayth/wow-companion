@@ -751,7 +751,8 @@ local function buildLog()
 	if not made or not frame then frame = CreateFrame("Frame", "WowCompanionLog", UIParent) end
 	frame:SetSize(560, 340)
 	-- top left, where Blizzard docks its own left panels (the character sheet,
-	-- the spellbook); the panel manager places it there on every open
+	-- the spellbook); the panel manager places it there on every open, lowered so its
+	-- tabs stand clear of Blizzard's own controller legend (frame.Home, below)
 	frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
 	frame:SetFrameStrata("DIALOG")
 	-- on screen with its tabs, the chosen one standing this far over the top,
@@ -928,12 +929,26 @@ local function buildLog()
 	end
 	frame.SIZE_NAMES = { "Small", "Medium", "Large" }
 	-- The whole window, text and all, at its own scale (readable on a TV); the rest of the interface keeps its own.
+	-- Blizzard's persistent controller legend (the game's option to show it; GamepadPersistentInputLegend)
+	-- stands at the screen's top left, 5 down, its menu rows (Focus/Unfocus Interface, Previous and Next
+	-- Frame) 106 tall (GamepadPersistentInputLegend.lua's GetBackgroundHeightForRows(3)); the panel
+	-- manager puts a left panel's top at its TOP_OFFSET (-116, UIPanelLayoutFrame.lua) plus the panel's
+	-- yoffset. Ours goes as far lower as its tabs rise, at its scale, so none of them lies under that
+	-- legend (the player's screenshot, 2026-12-04: Next Frame over the L1 glyph). Out of a fight only.
+	local LEGEND_FOOT, TOP_OFFSET = 5 + 106 + 4, -116
+	function frame.Home(k)
+		local y = -(LEGEND_FOOT + PLAQUE_UP * k)
+		if UIPanelWindows and UIPanelWindows["WowCompanionLog"] then UIPanelWindows["WowCompanionLog"].yoffset = y - TOP_OFFSET end
+		if frame:GetAttribute("UIPanelLayout-defined") then frame:SetAttribute("UIPanelLayout-yoffset", y - TOP_OFFSET) end
+	end
 	function frame.SetWindowScale(k)
 		if InCombatLockdown() then return end
 		WowCompanionAgentDB.windowScale = k ~= 1 and k or nil
 		frame:SetScale(k)
+		frame.Home(k)
 	end
 	frame:SetScale(WowCompanionAgentDB.windowScale or 1)
+	frame.Home(WowCompanionAgentDB.windowScale or 1)
 	function frame.SetDefaultSize(index)
 		WowCompanionAgentDB.windowSize = index
 		applySize(index)

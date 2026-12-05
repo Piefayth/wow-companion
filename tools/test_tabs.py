@@ -79,6 +79,32 @@ def scrolls():
     return out
 
 
+def legend_clear(src):
+    """Blizzard's persistent controller legend stands at the screen's top left, 5 down and its three
+    menu rows 106 tall (GamepadPersistentInputLegend); the window's tabs rise PLAQUE_UP over its top,
+    so its home (frame.Home: the panel manager's yoffset) is that far lower again, at every scale the
+    Window scale row offers, and set again at each scale (the player's screenshot, 2026-12-04: Next
+    Frame drawn over the L1 glyph)."""
+    out = []
+    foot = re.search(r"local LEGEND_FOOT, TOP_OFFSET = ([\d +]+), (-?\d+)", src)
+    plaque = re.search(r"local PLAQUE_W, PLAQUE_H, PLAQUE_UP = \d+, \d+, (\d+)", src)
+    home = re.search(r"(?ms)function frame\.Home\(k\)\n(.*?)\n\tend\n", src)
+    if not (foot and plaque and home):
+        return ["frame.Home, LEGEND_FOOT or PLAQUE_UP not found"]
+    if "local y = -(LEGEND_FOOT + PLAQUE_UP * k)" not in home.group(1):
+        out.append("frame.Home does not lower the window by its tabs' rise at its scale")
+    if eval(foot.group(1)) <= 5 + 106:
+        out.append("LEGEND_FOOT is not under Blizzard's legend (5 + 106)")
+    scale = re.search(r"(?ms)function frame\.SetWindowScale\(k\)\n(.*?)\n\tend\n", src)
+    if not scale or "frame.Home(k)" not in scale.group(1):
+        out.append("a new scale does not move the window's home")
+    for k in [s / 100 for s in range(80, 201, 10)]:
+        top = -(eval(foot.group(1)) + int(plaque.group(1)) * k)
+        if top + int(plaque.group(1)) * k > -(5 + 106):
+            out.append("at %d%% the tabs reach into Blizzard's legend" % (k * 100))
+    return out
+
+
 def labels(src):
     """Each tab has one label: its name's font string, moved up a level in makeTab and written only
     through relabel from names. A tab:SetText after that move makes the button a second font string
@@ -155,6 +181,7 @@ def main():
                         problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
     problems += titles(text)
     problems += labels(text)
+    problems += legend_clear(text)
     problems += scrolls()
     for p in problems:
         print("FAIL", p)
