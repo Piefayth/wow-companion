@@ -36,13 +36,46 @@ local function itemIcon(id) return C_Item.GetItemIconByID(id) end
 -- a read's items are not in the client's cache (5,388 of 7,115 on 2026-12-05), so each is asked
 -- once as the catalogue is built and filled in as it arrives (ITEM_DATA_LOAD_RESULT); cat.unnamed
 -- holds those still coming, cat.unloadable those the game said it cannot load, cat.named every named
--- item's ID in the order it became one (what Find matches among). Find never asks the game per
+-- item's ID in the order it became one (it.namedAt its place there). Find never asks the game per
 -- letter: it matched only the names cached at that moment, a different subset each time.
-local cat = { at = nil, items = {}, order = {}, done = false, n = 0, unnamed = {}, waiting = 0, unloadable = 0, named = {}, version = 0 }
+-- Once built, the catalogue's orders are sorted a slice a frame (B.Sorting), and again whenever names
+-- have arrived since (a name decides a place by name): cat.orders.name (by name), .sold (most sold
+-- first, then by name: Find's order within a match), .under (furthest under usual first, of those
+-- under it); cat.ordered counts the sets of orders made, what a list's rows are kept by. A list is
+-- then a walk down an order, never a sort of its own.
+local cat = { at = nil, items = {}, order = {}, done = false, n = 0, unnamed = {}, waiting = 0, unloadable = 0, named = {}, version = 0,
+	orders = nil, ordered = 0 }
 X.cat = cat
 local function named(it, name)
 	it.name, it.words = name, B.Words(name)
 	cat.named[#cat.named + 1] = it.id
+	it.namedAt = #cat.named
+end
+local function byName(a, b)
+	if (a.name or "~") ~= (b.name or "~") then return (a.name or "~") < (b.name or "~") end
+	return a.id < b.id
+end
+local function bySold(a, b)
+	if (a.perDay or 0) ~= (b.perDay or 0) then return (a.perDay or 0) > (b.perDay or 0) end
+	return byName(a, b)
+end
+local function under(it) return it.normal and it.low and it.low < it.normal end
+local ORDERS = {
+	{ "name", byName },
+	{ "sold", bySold },
+	{ "under", function(a, b)
+		local ra, rb = a.low / a.normal, b.low / b.normal
+		if ra ~= rb then return ra < rb end
+		return byName(a, b)
+	end, under },
+}
+local sortOrders -- below: the orders sorted again
+-- the place shown drawn again when it lists the catalogue's items (a list, or the front's matches):
+-- a name or a new order changes its rows, nothing else's
+function X.Lists()
+	local tool = X.tool
+	local place = tool and tool:Top()
+	if place and (place.lists or (place == X.front and X.query ~= "")) then tool:Later() end
 end
 local names = CreateFrame("Frame")
 names:RegisterEvent("ITEM_DATA_LOAD_RESULT")
@@ -54,29 +87,72 @@ names:SetScript("OnEvent", function(_, _, id, success)
 	elseif success then return -- loaded but not yet readable: the game says again
 	else cat.unloadable = cat.unloadable + 1 end
 	cat.unnamed[id], cat.waiting = nil, cat.waiting - 1
-	if X.query ~= "" and X.tool then X.tool:Later() end
+	sortOrders()
+	X.Lists()
 end)
 local builder = CreateFrame("Frame")
 builder:Hide()
 local BUDGET = 3 -- milliseconds a frame
 local pending -- the read being built: { scan, ids, i }
+local sorting -- the orders being sorted: { jobs = { { key, job } }, named (the names they had), version }
 local function startCatalogue()
 	local h = house()
 	local scan = h and Mk().Latest(h)
-	if not scan then cat.done, cat.at = true, nil return end
+	if not scan then
+		cat.done, cat.at = true, nil
+		return sortOrders()
+	end
 	if cat.at == scan.taken and (cat.done or pending) then return end
 	cat.at, cat.done, cat.items, cat.order, cat.n = scan.taken, false, {}, {}, 0
 	cat.unnamed, cat.waiting, cat.unloadable, cat.named, cat.version = {}, 0, 0, {}, cat.version + 1
+	cat.orders, sorting = nil, nil
 	local ids = {}
 	for id in pairs(scan.items) do ids[#ids + 1] = id end
 	table.sort(ids)
 	pending = { scan = scan, ids = ids, i = 1, h = h }
 	builder:Show()
 end
+-- the orders sorted again: begun once the catalogue is built, and whenever names came since the last
+function sortOrders()
+	if sorting or not cat.done then return end
+	if cat.orders and cat.orders.named == #cat.named then return end
+	local jobs = {}
+	for _, o in ipairs(ORDERS) do
+		local list = {}
+		for _, id in ipairs(cat.order) do
+			local it = cat.items[id]
+			if not o[3] or o[3](it) then list[#list + 1] = it end
+		end
+		jobs[#jobs + 1] = { key = o[1], job = B.Sorting(list, o[2]) }
+	end
+	sorting = { jobs = jobs, named = #cat.named, version = cat.version }
+	builder:Show()
+end
+local function sortSome(t0)
+	local s = sorting
+	for _, j in ipairs(s.jobs) do
+		while not j.job.out do
+			if debugprofilestop() - t0 >= BUDGET then return end
+			B.SortSome(j.job, 400)
+		end
+	end
+	local orders = { named = s.named }
+	for _, j in ipairs(s.jobs) do
+		local ids = {}
+		for i, it in ipairs(j.job.out) do ids[i] = it.id end
+		orders[j.key] = ids
+	end
+	sorting, cat.orders, cat.ordered = nil, orders, cat.ordered + 1
+	X.Lists()
+	sortOrders()
+end
 builder:SetScript("OnUpdate", function(self)
-	local p = pending
-	if not p then return self:Hide() end
 	if InCombatLockdown() then return end -- a fight's frames are the player's: it waits
+	local p = pending
+	if not p then
+		if sorting then return sortSome(debugprofilestop()) end
+		return self:Hide()
+	end
 	local t0 = debugprofilestop()
 	while p.i <= #p.ids and debugprofilestop() - t0 < BUDGET do
 		local id = p.ids[p.i]
@@ -108,8 +184,7 @@ builder:SetScript("OnUpdate", function(self)
 	end
 	if p.i > #p.ids then
 		pending, cat.done = nil, true
-		self:Hide()
-		WC.Send("AUCTION_PLAN_CHANGED")
+		sortOrders()
 	end
 end)
 -- built ahead, so Find and the lists are ready when opened: once the world is entered and at each
@@ -120,10 +195,15 @@ warm:SetScript("OnEvent", function(self)
 	self:UnregisterEvent("PLAYER_ENTERING_WORLD")
 	startCatalogue()
 end)
+-- how far the catalogue is (built, then its first orders sorted), nil once it can be listed
 function X.Reading()
 	startCatalogue()
-	if cat.done then return nil end
-	return cat.n, pending and #pending.ids or 0
+	if cat.done and cat.orders then return nil end
+	local total = pending and #pending.ids or #cat.order
+	if not cat.done then return cat.n, 2 * total end
+	local share = 0
+	for _, j in ipairs(sorting and sorting.jobs or {}) do share = share + j.job.share / #sorting.jobs end
+	return total + math.floor(share * total), 2 * total
 end
 
 -- what was bought this visit (the trade record's, since the house last opened), newest first
@@ -184,37 +264,124 @@ local function wanted()
 end
 
 -- A list of items (Find, a shelf, under usual, most sold, all recent): its rows, each an item to buy,
--- its name the catalogue's when it has one (asked of the game only for a row made, never for a list)
-local function itemRow(id, detail, right, place)
-	local it = cat.items[id]
-	return { key = "item:" .. id, name = (it and it.name) or itemName(id) or WAIT, detail = detail,
-		right = right, icon = itemIcon(id), go = X.BuyPlace(id), from = place }
+-- its name the catalogue's when it has one (asked of the game only for a row made, never for a list).
+-- Every list is whole (Style.List makes frames only for the rows in view).
+local buyPlaces = {} -- id -> its Buy page, one a session (a list of thousands made a page a row at each draw)
+local function buyPlace(id)
+	local place = buyPlaces[id]
+	if not place then
+		place = X.BuyPlace(id)
+		buyPlaces[id] = place
+	end
+	return place
 end
-local MAX = 100 -- rows a list shows: the first hundred in its order, the only ones made
--- the read being built, as a bar under the band
+-- An item's row is made as its key and how it speaks (says(id) -> detail, right); its words, icon
+-- and Buy page are made when first asked, which is when it is laid or drawn (a list of thousands
+-- made every row's words at once: 25 ms in a frame). Its name is asked each time: it arrives late.
+local ASK = {
+	name = function(r)
+		local it = cat.items[r.id]
+		return (it and it.name) or itemName(r.id) or WAIT
+	end,
+	icon = function(r) return itemIcon(r.id) end,
+	go = function(r) return buyPlace(r.id) end,
+	detail = function(r) return (r.says(r.id)) end,
+	right = function(r) return select(2, r.says(r.id)) end,
+}
+local ROW = { __index = function(r, k)
+	local ask = ASK[k]
+	if not ask then return nil end
+	local v = ask(r)
+	if k ~= "name" then rawset(r, k, v) end
+	return v
+end }
+local function itemRow(id, says)
+	return setmetatable({ key = "item:" .. id, id = id, says = says }, ROW)
+end
+local function upSays(id)
+	local it = cat.items[id]
+	return ("%s up"):format(WC.Style.Count(it.up)), money(it.low)
+end
+local function upRow(it) return itemRow(it.id, upSays) end
+-- the read being built and its orders sorted, as a bar under the band
 local function progress()
 	local n, total = X.Reading()
 	-- no bar before its first step: an empty "0 of N" read as stuck (visual critique r3)
-	if n and n > 0 then return n, total, ("%s of %s"):format(WC.Style.Count(n), WC.Style.Count(total)) end
+	if n and n > 0 then return n, total, ("%d%%"):format(math.floor(100 * n / math.max(1, total))) end
 end
 -- the newest read's age, said once ("56 min ago"; "never read")
 local function readAge()
 	local scan = Mk().Latest(house())
 	return scan and ago(scan.taken) or "never read"
 end
+-- A list's rows are made a slice a frame (a shelf of the whole read was 10 ms in one): its set()
+-- runs as a coroutine that gives way (making's slice, asked at each item it walks) when the frame's
+-- BUDGET is spent, and goes on on the frames after; the place shows the bar meanwhile.
+local making, deadline -- the rows being made: { co, rows once made, done, total }; its slice's end
+local function slice(done, total)
+	if deadline and debugprofilestop() > deadline then
+		making.done, making.total = done, total
+		coroutine.yield()
+	end
+end
+local maker = CreateFrame("Frame")
+maker:Hide()
+-- (later: on a frame after the place asked, so the place is drawn again with them)
+local function make(m, later)
+	making, deadline = m, debugprofilestop() + BUDGET
+	local ok, rows = coroutine.resume(m.co)
+	making, deadline = nil, nil
+	if coroutine.status(m.co) ~= "dead" then return maker:Show() end
+	if not ok then
+		m.rows = {}
+		return geterrorhandler()(rows)
+	end
+	m.rows = rows
+	if later then X.Lists() end
+end
+maker:SetScript("OnUpdate", function(self)
+	local m = self.m
+	if not m or m.rows then return self:Hide() end
+	if InCombatLockdown() then return end
+	make(m, true)
+end)
+-- A place listing items: set() -> its rows, made once a set of orders (cat.ordered) and kept
 local function listPlace(id, title, set)
-	return { id = id, title = title, head = function() return money(GetMoney()), readAge() end, progress = progress,
-	items = function()
-		if X.Reading() then return {} end
-		local out = {}
-		for _, row in ipairs(set()) do
-			if #out >= MAX then break end
-			out[#out + 1] = row
+	local kept
+	local function current()
+		if X.Reading() then return nil end
+		if not kept or kept.version ~= cat.version or kept.ordered ~= cat.ordered then
+			kept = { version = cat.version, ordered = cat.ordered, co = coroutine.create(set) }
+			maker.m = kept
+			make(kept)
 		end
-		return out
+		return kept
+	end
+	return { id = id, title = title, lists = true, head = function() return money(GetMoney()), readAge() end,
+	progress = function()
+		local m = current()
+		if m and not m.rows and (m.done or 0) > 0 then
+			return m.done, m.total, ("%d%%"):format(math.floor(100 * m.done / math.max(1, m.total)))
+		end
+		return progress()
+	end,
+	items = function()
+		local m = current()
+		return m and m.rows or {}
 	end, empty = "No matches", panel = function(tool, item)
 		X.Preview(tool, item and item.key and tonumber(item.key:match("^item:(%d+)$")))
 	end }
+end
+-- the items of an order (cat.orders) that keep(it) holds, as rows (row(it) makes one)
+local function walk(order, keep, row)
+	local out = {}
+	local ids = cat.orders and cat.orders[order] or {}
+	for i, id in ipairs(ids) do
+		local it = cat.items[id]
+		if not keep or keep(it) then out[#out + 1] = row(it) end
+		slice(i, #ids)
+	end
+	return out
 end
 
 -- The search: the front's first row is a field, and cross makes it a box in place (UIParent's, laid
@@ -265,8 +432,7 @@ local function canType() return not InCombatLockdown() and (WC.Mouse() or Simple
 X.CanType = canType
 function X.Type(tool, key, text, change, cell)
 	if not canType() or box:IsShown() then return end
-	local row
-	for _, r in ipairs(tool.list.rows) do if r:IsShown() and r.entry and r.entry.key == key then row = r end end
+	local row = tool.list:RowOf(key)
 	if not row then return end
 	typing = { key = key, change = change }
 	local w = WC.Companion and WC.Companion.window and WC.Companion.window()
@@ -284,126 +450,83 @@ function X.Type(tool, key, text, change, cell)
 	box:SetCursorPosition(#text)
 end
 local function focus(tool) X.Type(tool, "find", X.query, function(text) X.query = text end) end
--- The read's named items the words match, in AuctionBuy's order: the first MAX as rows, and how many
--- match in all. Matched a slice a frame (a job, the finder below; a first letter matches most of a
--- read: 7,000 matched in one frame were 9 to 20 ms a letter), the rows of the last words shown whole
--- until the new ones are done, the page drawn again then. Its work is bounded by what changed: words
--- that only narrow the last ones (B.Narrows: a letter or a word more) are matched among the last
--- matches and the items named since (cat.named past shown.n), never the whole read again; the first
--- MAX kept in a bounded heap as they match (B.Before's worst at its root), never a sort of every match.
-local shown = { version = -1, words = {}, query = nil, ids = nil, n = 0, rows = {}, total = 0 }
+-- The read's named items the words match, every one, in AuctionBuy's order (B.Before: the match,
+-- then most sold, then the name): a walk down the most-sold order (cat.orders.sold), each match's row
+-- put under its kind of match, so no sort is ever made of them. Matched a slice a frame (a job, the
+-- finder below; a first letter matches most of a read: 7,000 matched in one frame were 9 to 20 ms a
+-- letter), the rows of the last words shown whole until the new ones are done, the page drawn again
+-- then. Its work is bounded by what changed: words that only narrow the last ones (B.Narrows: a
+-- letter or a word more) are matched among the last matches and the items named since (namedAt past
+-- shown.n), never the whole read again.
+local shown = { version = -1, ordered = -1, words = {}, query = nil, ids = nil, n = 0, rows = {} }
 local job
-local function worse(a, b) return B.Before(b, a) end
-local function keep(h, rec)
-	if #h < MAX then
-		h[#h + 1] = rec
-		local i = #h
-		while i > 1 do
-			local p = math.floor(i / 2)
-			if not worse(h[i], h[p]) then break end
-			h[p], h[i] = h[i], h[p]
-			i = p
-		end
-	elseif B.Before(rec, h[1]) then
-		h[1] = rec
-		local i, n = 1, #h
-		while true do
-			local l, r, w = 2 * i, 2 * i + 1, i
-			if l <= n and worse(h[l], h[w]) then w = l end
-			if r <= n and worse(h[r], h[w]) then w = r end
-			if w == i then break end
-			h[w], h[i] = h[i], h[w]
-			i = w
-		end
-	end
-end
 local finder = CreateFrame("Frame")
 finder:Hide()
 finder:SetScript("OnUpdate", function(self)
 	local j = job
 	if not j then return self:Hide() end
-	local t0, list, q, heap, probe = debugprofilestop(), j.list, j.words, j.heap, j.probe
+	local t0, list, q, only, since = debugprofilestop(), j.list, j.words, j.only, j.since
 	while j.i <= #list and debugprofilestop() - t0 < BUDGET do
 		local id = list[j.i]
 		j.i = j.i + 1
 		local it = cat.items[id]
-		local m = it and it.words and B.Match(it.words, q)
+		local m = it and it.words and (not only or only[id] or (it.namedAt or 0) > since) and B.Match(it.words, q)
 		if m then
-			j.ids[#j.ids + 1] = id
-			-- weighed against the heap's worst in one reused record, a new one made only when kept
-			probe.id, probe.name, probe.match, probe.perDay = id, it.name, m, it.perDay or 0
-			if #heap < MAX or B.Before(probe, heap[1]) then
-				keep(heap, { id = id, name = it.name, match = m, perDay = probe.perDay, it = it })
-			end
+			j.ids[id] = true
+			local b = j.kinds[m]
+			b[#b + 1] = upRow(it)
 		end
 	end
 	if j.i <= #list then return end
-	table.sort(heap, B.Before)
 	local rows = {}
-	for _, f in ipairs(heap) do
-		rows[#rows + 1] = itemRow(f.id, ("%s up"):format(WC.Style.Count(f.it.up)), money(f.it.low))
-	end
-	shown.version, shown.words, shown.query, shown.ids, shown.n = j.version, q, j.query, j.ids, j.n
-	shown.rows, shown.total = rows, #j.ids
+	for _, b in ipairs(j.kinds) do for _, row in ipairs(b) do rows[#rows + 1] = row end end
+	shown.version, shown.ordered, shown.words, shown.query, shown.ids, shown.n = j.version, j.ordered, q, j.query, j.ids, j.n
+	shown.rows = rows
 	job = nil
 	self:Hide()
 	if X.tool then X.tool:Later() end
 end)
--- the rows for the words typed (those shown until the new ones are matched), their count, and
--- whether the words' own are still being matched
+-- the rows for the words typed (those shown until the new ones are matched), and whether the words'
+-- own are still being matched
 local function matches()
-	local all = cat.named
-	if shown.query == X.query and shown.version == cat.version and shown.n == #all then return shown.rows, shown.total, false end
+	local n = #cat.named
+	if shown.query == X.query and shown.version == cat.version and shown.ordered == cat.ordered and shown.n == n then
+		return shown.rows, false
+	end
 	-- a job under way for these words runs to its end: names arriving meanwhile are the next one's
-	if not (job and job.query == X.query and job.version == cat.version) then
+	if not (job and job.query == X.query and job.version == cat.version and job.ordered == cat.ordered) then
 		local q = B.Words(X.query)
-		local list = {}
-		if shown.ids and shown.version == cat.version and B.Narrows(shown.words, q) then
-			for _, id in ipairs(shown.ids) do list[#list + 1] = id end
-			for i = shown.n + 1, #all do list[#list + 1] = all[i] end
-		else
-			for i = 1, #all do list[i] = all[i] end
-		end
-		job = { query = X.query, words = q, version = cat.version, n = #all, list = list, i = 1, ids = {}, heap = {}, probe = {} }
+		local narrows = shown.ids and shown.version == cat.version and B.Narrows(shown.words, q)
+		job = { query = X.query, words = q, version = cat.version, ordered = cat.ordered, n = n,
+			list = cat.orders and cat.orders.sold or {}, i = 1, ids = {}, kinds = { {}, {}, {} },
+			only = narrows and shown.ids or nil, since = narrows and shown.n or 0 }
 		finder:Show()
 	end
-	return shown.rows, shown.total, true
+	return shown.rows, true
+end
+local function underSays(id)
+	local it = cat.items[id]
+	return ("usual %s"):format(money(it.normal)), money(it.low)
+end
+local function soldSays(id)
+	local it = cat.items[id]
+	return ("about %s a day"):format(WC.Style.Count(it.perDay)), money(it.low)
+end
+local function recentSays(id)
+	local it = cat.items[id]
+	if not it then return "none up at the read" end
+	return upSays(id)
 end
 local underPlace = listPlace("under", "Under usual", function()
-	local found = {}
-	for _, id in ipairs(cat.order) do
-		local it = cat.items[id]
-		if it.normal and it.low and it.low < it.normal then found[#found + 1] = it end
-	end
-	table.sort(found, function(a, b) return a.low / a.normal < b.low / b.normal end)
-	local out = {}
-	for i = 1, math.min(#found, MAX) do
-		local it = found[i]
-		out[#out + 1] = itemRow(it.id, ("usual %s"):format(money(it.normal)), money(it.low))
-	end
-	return out
+	return walk("under", nil, function(it) return itemRow(it.id, underSays) end)
 end)
 local soldPlace = listPlace("sold", "Most sold", function()
-	local found = {}
-	for _, id in ipairs(cat.order) do
-		local it = cat.items[id]
-		if (it.perDay or 0) > 0 then found[#found + 1] = it end
-	end
-	table.sort(found, function(a, b) return a.perDay > b.perDay end)
-	local out = {}
-	for i = 1, math.min(#found, MAX) do
-		local it = found[i]
-		out[#out + 1] = itemRow(it.id, ("about %s a day"):format(WC.Style.Count(it.perDay)), money(it.low))
-	end
-	return out
+	return walk("sold", function(it) return (it.perDay or 0) > 0 end,
+		function(it) return itemRow(it.id, soldSays) end)
 end)
 local recentPlace = listPlace("recent", "Recent", function()
 	local out = {}
-	for _, id in ipairs(recent()) do
-		local it = cat.items[id]
-		out[#out + 1] = itemRow(id, it and ("%s up"):format(WC.Style.Count(it.up)) or "none up at the read",
-			it and money(it.low) or nil)
-	end
+	for _, id in ipairs(recent()) do out[#out + 1] = itemRow(id, recentSays) end
 	return out
 end)
 -- The shelves: the house's read by what an item is, a level a place (cross in, circle back; the
@@ -417,47 +540,32 @@ local LEVELS = {
 	function(it) return it.sub, C_Item.GetItemSubClassInfo and C_Item.GetItemSubClassInfo(it.class, it.sub) end,
 	function(it) return it.slot, _G[it.slot] end,
 }
-local function byName(a, b)
-	if (a.name or "~") ~= (b.name or "~") then return (a.name or "~") < (b.name or "~") end
-	return a.id < b.id
-end
 local shelfRows
 local function shelfPlace(id, title, within, depth)
-	return listPlace(id, title, function()
-		local found = {}
-		for _, cid in ipairs(cat.order) do
-			local it = cat.items[cid]
-			if within(it) then found[#found + 1] = it end
-		end
-		return shelfRows(id, found, within, depth)
-	end)
+	return listPlace(id, title, function() return shelfRows(id, within, depth) end)
 end
-function shelfRows(id, found, within, depth)
+function shelfRows(id, within, depth)
 	local level = LEVELS[depth]
-	if not level then
-		table.sort(found, byName)
-		local rows = {}
-		for i = 1, math.min(#found, MAX) do
-			local it = found[i]
-			rows[#rows + 1] = itemRow(it.id, ("%s up"):format(WC.Style.Count(it.up)), money(it.low))
-		end
-		return rows
-	end
+	if not level then return walk("name", within, upRow) end
 	local groups, order = {}, {}
-	for _, it in ipairs(found) do
-		local key, name = level(it)
-		if key and key ~= "" then
-			local g = groups[key]
-			if not g then
-				g = { key = key, name = name or tostring(key), n = 0 }
-				groups[key] = g
-				order[#order + 1] = g
+	for i, cid in ipairs(cat.order) do
+		slice(i, #cat.order)
+		local it = cat.items[cid]
+		if within(it) then
+			local key, name = level(it)
+			if key and key ~= "" then
+				local g = groups[key]
+				if not g then
+					g = { key = key, name = name or tostring(key), n = 0 }
+					groups[key] = g
+					order[#order + 1] = g
+				end
+				g.n = g.n + 1
 			end
-			g.n = g.n + 1
 		end
 	end
 	-- one group or none: no choice to make here, the next level's
-	if #order < 2 then return shelfRows(id, found, within, depth + 1) end
+	if #order < 2 then return shelfRows(id, within, depth + 1) end
 	if depth == 1 then table.sort(order, function(a, b) return B.ShelfOrder(a.key, b.key) end)
 	else table.sort(order, function(a, b) return a.name < b.name end) end
 	local rows = {}
@@ -737,9 +845,9 @@ function X.front.items(tool)
 		press = canType() and { words = "Search", fn = function() focus(tool) end } or nil }
 	if X.query ~= "" then
 		if X.Reading() then return out end
-		local found, total = matches()
+		local found = matches()
 		for i, row in ipairs(found) do
-			row.label = i == 1 and ("%s FOUND"):format(WC.Style.Count(total)) or nil
+			row.label = i == 1 and ("%s FOUND"):format(WC.Style.Count(#found)) or nil
 			out[#out + 1] = row
 		end
 		return out

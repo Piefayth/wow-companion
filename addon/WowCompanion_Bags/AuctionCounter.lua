@@ -574,13 +574,14 @@ countdown:SetScript("OnUpdate", function(_, elapsed)
 	if since < 1 then return end
 	since = 0
 	if not (tool and tool.page.scroll:IsVisible() and tool:Top() == counter) then return end
-	for i, it in ipairs(tool.items or {}) do
+	for _, it in ipairs(tool.items or {}) do
 		if it.key == "scan" then
 			local words, press = scanWords()
 			if press ~= (it.press ~= nil) then return tool:Later() end
 			if words ~= it.detail then
 				it.detail = words
-				tool.list:Row(i):SetLines(it.name, words)
+				local row = tool.list:RowOf("scan")
+				if row then row:SetLines(it.name, words) end
 			end
 			return
 		end

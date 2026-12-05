@@ -98,6 +98,7 @@ WC = {
 DRAW = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
+debugprofilestop = debugprofilestop or function() return os.clock() * 1000 end
 local list = WC.Style.List(t.content, function() end)
 DRAWING = true
 
@@ -134,8 +135,9 @@ conversation()
 t:Hold(false)
 t:Layout()
 WC.Transcript.turnBand(t.content, "you")
-for i = 1, 3 do list:Row(i):SetLines("name " .. i, "detail") end
-list:Lay(3, 0, 2)
+list:View(0, 300)
+list:Lay({ { name = "name 1", detail = "detail" }, { name = "name 2", detail = "detail" }, { name = "name 3", detail = "detail" } }, 0, 2, 0, false,
+	function(row, e) row:SetLines(e.name, e.detail) end)
 WC.Style.VineLine(WC.ChildFrame("Frame", t.content, true), "Thick", true, true, true)
 WC.Style.Button(t.content):SetLabel("Cancel newest")
 return MADE

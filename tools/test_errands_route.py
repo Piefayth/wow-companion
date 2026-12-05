@@ -110,7 +110,7 @@ return function(t)
 	-- the rows' indent
 	local xs = {}
 	for i = 1, #t.items do
-		local row = t.list.rows[i]
+		local row = t.list.painted[i]
 		for _, p in ipairs(row.points) do if p[1] == "TOPLEFT" then xs[p[4]] = true end end
 	end
 	local xl = {}

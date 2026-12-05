@@ -210,3 +210,51 @@ function B.Ahead(rungs, each)
 	end
 	return n
 end
+
+-- A sort done a slice at a time (the catalogue's orders: thousands of items sorted in one frame
+-- froze it): a merge sort, so a comparison that changes its mind meanwhile (a name arriving) never
+-- breaks it, only leaves that item out of place until the next sort. B.Sorting(list, before) -> a
+-- job on a copy of list; B.SortSome(job, steps) does up to steps comparisons and says whether it is
+-- done, job.out then the sorted list; job.share how far along it is (0 to 1).
+function B.Sorting(list, before)
+	local a = {}
+	for i, v in ipairs(list) do a[i] = v end
+	local n = #a
+	local passes = 0
+	while 2 ^ passes < n do passes = passes + 1 end
+	return { a = a, b = {}, n = n, width = 1, i = 1, before = before, passes = passes, pass = 0, share = n < 2 and 1 or 0 }
+end
+function B.SortSome(job, steps)
+	local a, b, n, before = job.a, job.b, job.n, job.before
+	while job.width < n do
+		if not job.l then
+			local i, w = job.i, job.width
+			job.l, job.lend = i, math.min(i + w, n + 1)
+			job.r, job.rend = job.lend, math.min(i + 2 * w, n + 1)
+			job.k = i
+		end
+		local l, lend, r, rend, k = job.l, job.lend, job.r, job.rend, job.k
+		while (l < lend or r < rend) and steps > 0 do
+			if r >= rend or (l < lend and not before(a[r], a[l])) then
+				b[k], l = a[l], l + 1
+			else
+				b[k], r = a[r], r + 1
+			end
+			k, steps = k + 1, steps - 1
+		end
+		job.l, job.r, job.k = l, r, k
+		if l < lend or r < rend then
+			job.share = (job.pass + (k - 1) / n) / job.passes
+			return false
+		end
+		job.l = nil
+		job.i = job.i + 2 * job.width
+		if job.i > n then
+			job.a, job.b = b, a
+			a, b = b, a
+			job.width, job.i, job.pass = job.width * 2, 1, job.pass + 1
+		end
+	end
+	job.out, job.share = job.a, 1
+	return true
+end

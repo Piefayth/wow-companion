@@ -6,7 +6,8 @@
 -- place's state, its age then gold), the body fills the window's well as the place draws it ("full":
 -- rows across the whole page, what they say written under them; "split": the rows 55%, a thin vine, then
 -- the picture and the reason for them 45%), and its keys are said by the window's one legend
--- (pad.prompts). The scroll bar shows only when the rows overflow.
+-- (pad.prompts). The scroll bar shows only when the rows overflow. A place's rows are whole however many
+-- (a shelf of thousands): laid as numbers, frames only for those in view (Style.List).
 -- The page is one stop for Blizzard's cursor (held there, WC.HoldCursor, so it never wanders up onto
 -- the window's tabs) and walks its own: d-pad up and down along the rows, left and right the row's own
 -- sideways value (Selling's price), cross the row's one thing, circle out. One cursor: the chosen row is
@@ -326,6 +327,38 @@ function WC.ToolPage(p, home, name)
 		if it and it.more then it.more.fn(it) end
 	end)
 	tool.list = list
+	-- a row opening a place has a chevron
+	local function chevron(it) return it.go ~= nil and not it.press and not it.slab end
+	-- a row given the content of item i as it comes into view (Style.List paints only those)
+	local function fillRow(row, it, i)
+		row:SetLines(it.name or "", it.detail)
+		row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
+		row:SetRight(it.right)
+		row:SetMoney(it.money)
+		row:SetNumber(it.number)
+		row:SetChevron(chevron(it))
+		row:SetField(it.field)
+		row:SetSlab(it.slab)
+		row:SetBar(it.bar)
+		row:SetMark(it.mark)
+		row:SetDim(it.dim)
+		row:SetChosen(i == tool.chosenAt)
+		row.inline = it.inline
+		if not row.holdHooked then
+			row.holdHooked = true
+			row:HookScript("OnMouseDown", function(r, button)
+				local e = r.entry
+				local need = button == "LeftButton" and e and e.press and e.press.hold
+				tool.mouseHold = need and { key = e.key, at = GetTime(), need = need, row = r } or nil
+			end)
+		end
+	end
+	-- the rows in view painted for the scroll as it stands (whatever moved it: the cursor, the wheel,
+	-- the bar)
+	local function viewed() list:View(scroll:GetVerticalScroll(), scroll:GetHeight()) end
+	local overflow
+	scroll:HookScript("OnVerticalScroll", viewed)
+	scroll:HookScript("OnSizeChanged", viewed)
 	-- a place with no rows: a resting slab saying so (its icon, its words), never a blank well
 	local empty = CreateFrame("Frame", nil, content)
 	empty:SetPoint("TOPLEFT", 10, -10)
@@ -409,8 +442,13 @@ function WC.ToolPage(p, home, name)
 			self:Push(item.go)
 		end
 	end
-	-- the row in view: scroll so the chosen row stands inside the cut
+	-- the row in view: scroll so the chosen row stands inside the cut (laid first, if the list is still
+	-- being laid below it)
 	local function inView(i)
+		if i > list.laid then
+			list:Through(i)
+			content:SetHeight(math.max(1, -list.y + 8))
+		end
 		local top = list.tops[i]
 		if not top then return end
 		local h, at = scroll:GetHeight(), scroll:GetVerticalScroll()
@@ -517,6 +555,32 @@ function WC.ToolPage(p, home, name)
 		detail:SetShown(not full)
 	end
 
+	-- the bar beside the rows only when they overflow
+	function overflow()
+		local place = tool:Top()
+		local full = tool.layout == "full"
+		local over = content:GetHeight() > scroll:GetHeight() + 1
+		fade:SetShown(over)
+		divider:SetShown(not full and not over)
+		if barWell:IsShown() ~= over then
+			barWell:SetShown(over)
+			content:SetWidth(math.max(1, rows:GetWidth() - (over and WC.ScrollBar.ROOM or 0)))
+			-- narrower rows may wrap taller: the content measured again, or the last row is cut off
+			list:Lay(tool.items, 0, 0, place.indent, full, fillRow, tool.chevrons)
+			if place.decorate then list:Through() end
+			tool.rowsBottom = list.y
+			content:SetHeight(math.max(1, -list.y + 8))
+			if place.decorate then place.decorate(tool) end
+		end
+	end
+	-- a long list laid on over the next frames: the content grows under the rows already laid
+	list.onGrow = function(y)
+		tool.rowsBottom = y
+		content:SetHeight(math.max(1, -y + 8))
+		overflow()
+		viewed()
+	end
+
 	function tool:Draw()
 		if not scroll:IsVisible() then return end
 		self.drawn = true
@@ -558,37 +622,15 @@ function WC.ToolPage(p, home, name)
 		-- a row being set keeps the d-pad only while it is the one chosen
 		if self.editing and self.editing ~= self.chosen then self.editing = nil end
 		list.moved = nil
-		list:ClearLabels()
-		for i, it in ipairs(items) do
-			local row = list:Row(i)
-			row.entry = it
-			row:SetLines(it.name or "", it.detail)
-			row:SetIcon(it.icon, it.atlas and true or nil, it.iconSize, it.tint)
-			row:SetRight(it.right)
-			row:SetMoney(it.money)
-			row:SetNumber(it.number)
-			row:SetChevron(it.go ~= nil and not it.press and not it.slab)
-			row:SetField(it.field)
-			row:SetSlab(it.slab)
-			row:SetBar(it.bar)
-			row:SetMark(it.mark)
-			row:SetDim(it.dim)
-			row:SetChosen(i == at)
-			row.inline = it.inline
-			if not row.holdHooked then
-				row.holdHooked = true
-				row:HookScript("OnMouseDown", function(r, button)
-					local e = r.entry
-					local need = button == "LeftButton" and e and e.press and e.press.hold
-					tool.mouseHold = need and { key = e.key, at = GetTime(), need = need, row = r } or nil
-				end)
-			end
-			if it.label then list:Label(i, it.label) end
-		end
-		local bottom = list:Lay(#items, 0, 0, place.indent, full)
+		self.chosenAt = at
+		local chevrons = false
+		for _, it in ipairs(items) do if chevron(it) then chevrons = true break end end
+		self.chevrons = chevrons
+		local bottom = list:Lay(items, 0, 0, place.indent, full, fillRow, chevrons)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
-		empty:SetShown(#items == 0)
+		-- nothing yet while the bar says how far along it is: the bar alone, never "None" under it
+		empty:SetShown(#items == 0 and done == nil)
 		if #items == 0 then
 			local ic, atlas
 			local icon = place.emptyIcon or place.icon
@@ -602,23 +644,19 @@ function WC.ToolPage(p, home, name)
 		end
 		if self.decorated and self.decorated ~= place and self.decorated.undecorate then self.decorated.undecorate(self) end
 		self.decorated = place.decorate and place or nil
-		if place.decorate then place.decorate(self) end
+		-- a drawing over the rows reads where every row lies: laid whole first (a short list, a plan)
+		if place.decorate then
+			list:Through()
+			self.rowsBottom = list.y
+			content:SetHeight(math.max(1, -list.y + 8))
+			place.decorate(self)
+		end
 		self:ShowChart(false)
 		self.linesTop = nil
 		if place.panel then place.panel(self, at and items[at] or nil) else self:Lines({}) end
-		-- the bar beside the rows only when they overflow
-		local over = content:GetHeight() > scroll:GetHeight() + 1
-		fade:SetShown(over)
-		divider:SetShown(not full and not over)
-		if barWell:IsShown() ~= over then
-			barWell:SetShown(over)
-			content:SetWidth(math.max(1, rows:GetWidth() - (over and WC.ScrollBar.ROOM or 0)))
-			-- narrower rows may wrap taller: the content measured again, or the last row is cut off
-			self.rowsBottom = list:Lay(#items, 0, 0, place.indent, full)
-			content:SetHeight(math.max(1, -self.rowsBottom + 8))
-			if place.decorate then place.decorate(self) end
-		end
+		overflow()
 		if at then inView(at) end
+		viewed()
 	end
 
 	-- the secure button cross presses for what the game takes only from a hardware press

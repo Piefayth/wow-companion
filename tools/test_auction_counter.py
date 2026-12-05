@@ -128,8 +128,8 @@ function FIT(tool, pageWidth)
 		bad[#bad + 1] = ("%s: the legend %q is %d wide in %d"):format(where, table.concat(words, ", "), wide, room)
 	end
 	-- each row: its name in its room, its value beside it
-	for i, row in ipairs(tool.list.rows) do
-		if row.shown and i <= #tool.items then
+	for i, row in pairs(tool.list.painted) do
+		if row.shown then
 			local rw = row.right.shown and width(row.right) or 0
 			local lineRoom = tool.page.content.w - (tool:Top().indent or 0)
 			if rw + 40 > lineRoom then bad[#bad + 1] = ("%s: row %d's value %q has no room"):format(where, i, row.right.text) end
@@ -601,7 +601,7 @@ out.cancel_held = PRESSED[#PRESSED]
 WCToolRelease("Auction") -- a release with no press before it
 out.cancel_once = #PRESSED - n0
 local yrow
-for _, r in ipairs(tool.list.rows) do if r.entry and r.entry.key == "auction:7" and r:IsShown() then yrow = r end end
+yrow = tool.list:RowOf("auction:7")
 local function mouse(seconds)
 	for _, h in ipairs(yrow.hooks.OnMouseDown or {}) do h(yrow, "LeftButton") end
 	CLOCK = CLOCK + seconds
@@ -691,7 +691,7 @@ WC.Market.ScanWait = function() return WAIT end
 tool:Draw()
 local function scanSays()
 	for i, it in ipairs(tool.items) do
-		if it.key == "scan" then return tool.list.rows[i].detail.text, it.press ~= nil end
+		if it.key == "scan" then return tool.list.painted[i].detail.text, it.press ~= nil end
 	end
 end
 local function second()
@@ -877,6 +877,67 @@ local label
 for _, it in ipairs(tool.items) do if it.label then label = it.label end end
 out.typing_found = label
 WC.AuctionBuying.query = ""
+-- the sort a slice at a time: any list, any slice, sorted and stable
+do
+	local B = WC.AuctionBuy
+	local bad = {}
+	for n = 0, 40 do
+		local list = {}
+		for i = 1, n do list[i] = { v = (i * 7919) % 13, i = i } end
+		local job = B.Sorting(list, function(a, b) return a.v < b.v end)
+		local guard = 0
+		while not B.SortSome(job, 1 + n % 5) do guard = guard + 1 if guard > 10000 then break end end
+		for i = 2, #(job.out or {}) do
+			local a, b = job.out[i - 1], job.out[i]
+			if a.v > b.v or (a.v == b.v and a.i > b.i) then bad[#bad + 1] = n break end
+		end
+		if #(job.out or {}) ~= n then bad[#bad + 1] = n end
+	end
+	out.sort_bad = table.concat(bad, ",")
+end
+-- no cut: a shelf of the whole read is one list, every item a row, frames only for its view; each
+-- place's Draw and each frame laying it on within a frame's room; the cursor walked to its end
+local function frames(n, what)
+	for f = 1, n do
+		local t = debugprofilestop()
+		for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
+		local ms = debugprofilestop() - t
+		if ms > 8 then slow[#slow + 1] = ("%s frame %d %.1f ms"):format(what, f, ms) end
+	end
+end
+tool:Home()
+tool:Push(WC.AuctionBuying.front)
+frames(200, "orders")
+local function into(key)
+	tool.chosen = key
+	local t = debugprofilestop()
+	tool:Press()
+	local ms = debugprofilestop() - t
+	if ms > 8 then slow[#slow + 1] = ("into %s %.1f ms"):format(key, ms) end
+	frames(30, key)
+end
+into("shelves")
+local classes = {}
+for _, it in ipairs(tool.items) do classes[#classes + 1] = it.key end
+out.whole_classes = table.concat(classes, ",")
+into("shelves:7")
+local kinds = {}
+for _, it in ipairs(tool.items) do kinds[#kinds + 1] = it.key .. "=" .. tostring(it.right) end
+out.whole_kinds = table.concat(kinds, ",")
+into("shelves:7:0")
+out.whole_rows = #tool.items
+out.whole_laid = tool.list.laid
+out.whole_frames = #tool.list.rows
+local last = tool.items[#tool.items].key
+local t = debugprofilestop()
+tool:Move(#tool.items)
+out.whole_end_ms = debugprofilestop() - t
+out.whole_end = tool.chosen == last and tool.list:RowOf(last) ~= nil
+out.whole_frames_end = #tool.list.rows
+tool:Home()
+tool:Push(WC.AuctionBuying.front)
+into("sold")
+out.sold_rows = #tool.items
 out.slow = table.concat(slow, ", ")
 out.took = table.concat(took, ", ")
 return out
@@ -1058,6 +1119,20 @@ def main():
         problems.append("a catalogue frame took %.1f ms" % o["cat_worst"])
     want("each letter typed over a whole read draws within a frame", o["typing_slow"], "")
     want("the found count is the whole count", o["typing_found"], "10 FOUND")
+    want("the sliced sort sorts, stable, at any size", o["sort_bad"], "")
+    want("the whole read's classes", o["whole_classes"], "shelves:4,shelves:7")
+    if "shelves:7:0=7,00" not in str(o["whole_kinds"]):
+        problems.append("Trade Goods' kinds: %s" % o["whole_kinds"])
+    if (o["whole_rows"] or 0) < 7000:
+        problems.append("a shelf of the whole read is cut: %s rows" % o["whole_rows"])
+    want("the whole shelf laid a few frames on", o["whole_laid"], o["whole_rows"])
+    if (o["whole_frames_end"] or 99) > 60:
+        problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
+    want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
+    if o["whole_end_ms"] > 8:
+        problems.append("the cursor to the end of the shelf took %.1f ms" % o["whole_end_ms"])
+    if (o["sold_rows"] or 0) < 7000:
+        problems.append("most sold is cut: %s rows" % o["sold_rows"])
     print("Draw ms on a whole house read:", o["took"], "| catalogue's worst frame %.1f ms" % (o["cat_worst"] or 0))
     if o["slow"]:
         problems.append("a Draw over 8 ms on a whole house read: %s" % o["slow"])

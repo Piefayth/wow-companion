@@ -944,21 +944,25 @@ end
 -- (the visual critique, round 1). A dim row is quieter, never unreadable: its name in a darker
 -- parchment, its icon at 70%. A run's label is no band and no stop: its words in small gold capitals
 -- on a thin vine across the list, room above it, starting on the rows' icons' line.
--- WC.Style.List(content, onEnter, onPress, onMenu): list:Row(i) the i-th row, made once
--- (row:SetLines(name, detail), row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size, tint)
--- (tint: { r, g, b, a } the art greyed and coloured, the window's palette over a game's green),
--- row:SetRight(text), row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as
--- its share of the run (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left
--- (bought through, yours), row:SetField(on) a sunk field with the magnifier (a box to type in);
--- row.face for the caller's own marks; row.entry what onEnter and onPress are given). onEnter is the
--- row being chosen: as the cursor arrives, or with the mouse at a click (its hover only lights the
--- row). onMenu: a right click's, after choosing the row (the page's menu; Core reads no window of the
--- Agent's).
--- list:Label(i, text) puts a label over row i at the next Lay (never a stop, never opened or closed:
--- the player, 2026-12-04, a group is never a row). list:Lay(n, y, gap, indent, inline) stacks rows
--- 1..n across content from y down (indent in from its left: room for a spine beside them; inline: the
--- detail on the name's line; a row whose row.inline is set has its own so), gap apart, each label's room above its row, hides the rest, and returns
--- the y under them; list.tops[i] and list.labelTops[i] are then each laid row's and label's { y, h }.
+-- WC.Style.List(content, onEnter, onPress, onMenu). A list of any length is whole: list:Lay(entries,
+-- y, gap, indent, inline, fill) lays every entry as numbers from y down (each its height from its words
+-- at the list's width, list.tops[i] and list.labelTops[i] its row's and its label's { y, h }; indent in
+-- from the left: room for a spine; inline: the detail on the name's line, as an entry's own inline
+-- does) and returns the y under them; frames are made only for the entries within a view's height of
+-- the view, list:View(at, h) (how far down the content is scrolled, the view's height), a pool of rows
+-- as many as that holds (the Compendium's lists, UI.slots: a shelf of thousands made a frame a row).
+-- fill(row, entry, i) gives a row its content as it is painted: row:SetLines(name, detail),
+-- row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size, tint) (tint: { r, g, b, a } the
+-- art greyed and coloured, the window's palette over a game's green), row:SetRight(text),
+-- row:SetChevron(on), row:SetBar(share, colour) a bar behind the row as long as its share of the run
+-- (a rung's quantity), row:SetMark(colour) a 2 wide bar down the row's left (bought through, yours),
+-- row:SetField(on) a sunk field with the magnifier (a box to type in); row.face for the caller's own
+-- marks; row.entry what onEnter and onPress are given. list.painted[i] is entry i's row while it is
+-- painted, list:RowOf(key) the painted row of the entry with that key. onEnter is the row being
+-- chosen: as the cursor arrives, or with the mouse at a click (its hover only lights the row).
+-- onMenu: a right click's, after choosing the row (the page's menu; Core reads no window of the
+-- Agent's). An entry's label is a label over it (never a stop, never opened or closed: the player,
+-- 2026-12-04, a group is never a row).
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 local ICON = 24 -- a row's icon
 local CHEVRON = 16
@@ -1164,13 +1168,7 @@ local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 76, 16, 44, 30
 Style.SLAB = SLAB
 
 function Style.List(content, onEnter, onPress, onMenu)
-	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
-	-- a label is its words, or { text = ..., big = true (a stop's name: the title face), right = words
-	-- at its right end (the stop's distance) }
-	function list:Label(i, text) self.labels[i] = text end
-	-- the labels are the draw's: kept through every Lay of it (a second Lay when the scroll bar came
-	-- or went dropped them: Selling's TO POST, Buying's RECENT and THE HOUSE, 2026-12-04)
-	function list:ClearLabels() wipe(self.labels) end
+	local list = { rows = {}, painted = {}, pool = {}, tops = {}, labelTops = {}, runs = {} }
 	-- One cursor (the Auction tab's critique, 2026-12-04: a cancel then a cross cancelled another
 	-- auction): what is chosen survives by position. list:Pick(keys, key) -> the index of key among
 	-- the rows' keys in their order, else (key gone) the row now at the chosen one's last position,
@@ -1193,13 +1191,36 @@ function Style.List(content, onEnter, onPress, onMenu)
 		self.pickAt = nil
 		self.moved = true
 	end
-	function list:Row(i)
-		local row = self.rows[i]
-		if row then return row end
-		-- the cursor is told once, at Lay
-		row = WC.ChildFrame("Button", content, true)
+	-- the probes: a row's words measured at a width with no row made for them (one font string a
+	-- face, shown at no alpha: a hidden one's wrapped height is not one to trust)
+	local probe = {}
+	for _, face in ipairs({ "row", "caption" }) do
+		local fs = content:CreateFontString(nil, "OVERLAY", Style.FONT[face])
+		fs:SetAlpha(0)
+		fs:SetPoint("TOPLEFT")
+		probe[face] = fs
+	end
+	local function high(face, text, w, lines)
+		local fs = probe[face]
+		fs:SetMaxLines(lines)
+		fs:SetWidth(w)
+		fs:SetText(text)
+		return fs:GetStringHeight()
+	end
+	local function wide(face, text)
+		local fs = probe[face]
+		fs:SetMaxLines(1)
+		fs:SetWidth(0)
+		fs:SetText(text)
+		return fs:GetStringWidth()
+	end
+	list.wide = wide
+	-- a row made for the pool (the rows in view take one each)
+	local function makeRow()
+		-- the cursor is told once, at the paint that made it
+		local row = WC.ChildFrame("Button", content, true)
 		row.face = WC.ChildFrame("Frame", row, true)
-		self.added = true
+		list.added = true
 		-- the hairline under it, inside its container (none under a run's last row: Lay); chosen,
 		-- the lamp
 		row.rule = fill(row, "BACKGROUND", 3)
@@ -1446,159 +1467,286 @@ function Style.List(content, onEnter, onPress, onMenu)
 			press(b.entry, b)
 		end)
 		WC.MarkFocusable(row)
-		self.rows[i] = row
+		list.rows[#list.rows + 1] = row
 		return row
 	end
-	function list:Lay(n, y, gap, indent, inline)
-		indent = indent or 0
-		local width = math.max(1, content:GetWidth() - indent)
-		local used = 0
-		-- one right edge for the rows' values: where any row of the list has a chevron, every row
-		-- keeps the chevron's column (a value beside a chevron stood 20 left of one without)
-		local chevrons = false
-		for i = 1, math.min(n, #self.rows) do
-			if self.rows[i].chevron:IsShown() then chevrons = true end
+
+	-- an entry's height at the list's width, from its words alone (kept on it while they and the width
+	-- are the same: a list of thousands is measured once, never at every draw)
+	local function measure(e, w, tail0, inline)
+		if e.slab then return SLAB end
+		if e._mw == w and e._mt == tail0 and e._mi == inline and e._mn == e.name and e._md == e.detail and e._mr == e.right then
+			return e._mh
 		end
+		local size = e.icon and (e.iconSize or ICON) or nil
+		local lead = INSET + (size and size + 8 or 0)
+		local tail = tail0 + (e.field and 28 or 0)
+		local right = (not e.money and e.right) or ""
+		local rw = right ~= "" and math.ceil(wide("row", right)) + 12 or 0
+		local name, detail = e.name or "", e.detail or ""
+		local h
+		if (inline or e.inline) and detail ~= "" then
+			local dw = math.min(math.ceil(wide("caption", detail)), math.floor((w - lead - tail - rw) / 2))
+			h = 2 * PAD + high("row", name, math.max(1, w - tail - rw - dw - lead - 10), 1)
+		else
+			local room = math.max(1, w - lead - tail - rw)
+			h = 2 * PAD + high("row", name, room, 2)
+			if detail ~= "" then h = h + GAP + high("caption", detail, room, 2) end
+		end
+		if size then h = math.max(h, size + 8) end
+		h = math.floor(h + 0.5)
+		e._mw, e._mt, e._mi, e._mn, e._md, e._mr, e._mh = w, tail0, inline, e.name, e.detail, e.right, h
+		return h
+	end
+
+	-- Every entry laid as numbers: its top and height (list.tops[i]), its label's (list.labelTops[i]),
+	-- each run's container (list.runs); frames only for what is in view (list:View). entries: { name,
+	-- detail, icon, atlas, iconSize, right, money, chevron, field, slab, inline, label (its words, or
+	-- { text, big (a stop's name: the title face), right (words at its right end) }) }; fill(row, entry,
+	-- i) sets a row's content as it is given entry i; chevrons: whether any row has a chevron (every
+	-- row's value then keeps its column). Returns the y under what is laid.
+	-- Measuring is a row's words set on a probe, and thousands of rows new to the list (a shelf, a
+	-- search's matches) were 15 to 25 ms: a Lay lays what the view reaches (within LAY_BUDGET), the
+	-- rest within LAY_BUDGET of each frame after (list.laid of #entries; list.onGrow(y) as each slice
+	-- lands), top down, so nothing laid ever moves; what the cursor reaches is laid at once (list:Through).
+	local LAY_BUDGET = 3
+	local grower = CreateFrame("Frame")
+	grower:Hide()
+	function list:Lay(entries, y, gap, indent, inline, fill, chevrons)
+		indent = indent or 0
+		self.entries, self.fill, self.indent, self.inline, self.gap = entries, fill, indent, inline, gap
+		self.width = math.max(1, content:GetWidth() - indent)
+		self.chevrons = chevrons and true or false
 		-- the values' edge from the list's right, for what else hangs from it (a page's facts)
 		self.tail = chevrons and (8 + CHEVRON + 4) or EDGE
-		wipe(self.tops)
 		wipe(self.labelTops)
+		wipe(self.runs)
 		-- a run with pictures and glyphs both (never: Style.IconKind)
 		self.mixed = nil
-		local kinds
-		for i = 1, math.min(n, #self.rows) do
-			if self.labels[i] or i == 1 then kinds = {} end
-			local row = self.rows[i]
-			local kind = row.iconed and row.iconKind
-			if kind then
-				kinds[kind] = true
-				if kinds.art and kinds.glyph then self.mixed = i end
+		self.laid, self.y, self.top, self.kinds, self.first = 0, y, y, nil, nil
+		-- now: what the view reaches (the rest on the frames after)
+		self:Through(nil, debugprofilestop() + LAY_BUDGET, (self.at or 0) + 2 * math.max(1, self.h or 0))
+		self.lo = nil
+		self:Paint()
+		return self.y
+	end
+	-- entries laid on through entry upto (nil: all), or until the clock passes stop, or past below
+	-- (how far down the content)
+	function list:Through(upto, stop, below)
+		local entries = self.entries
+		local n = #entries
+		if self.laid >= n then return end
+		local tops, width, tail, inline, gap = self.tops, self.width, self.tail, self.inline, self.gap
+		local y = self.y
+		local function close(i)
+			local first = self.first
+			if first then
+				local a, z = tops[first], tops[i]
+				self.runs[#self.runs + 1] = { y = a.y, h = a.y - z.y + z.h, last = i }
+				self.first = nil
 			end
 		end
-		for i, row in ipairs(self.rows) do
-			if i > n then
-				row:Hide()
-			else
-				local text = self.labels[i]
+		local i = self.laid
+		while i < n do
+			if upto and i >= upto then break end
+			if stop and debugprofilestop() > stop then break end
+			if below and -y > below then break end
+			i = i + 1
+			local e = entries[i]
+			local label = e.label
+			if label or i == 1 then self.kinds = {} end
+			local icon = e.icon
+			local kind = e._mk
+			if e._mic ~= icon then
+				kind = Style.IconKind(icon, e.atlas)
+				e._mic, e._mk = icon, kind
+			end
+			if kind then
+				self.kinds[kind] = true
+				if self.kinds.art and self.kinds.glyph then self.mixed = i end
+			end
+			-- a label, a field or a slab ends a run: a field and a slab are their own
+			local alone = e.slab or e.field
+			if label or alone then close(i - 1) end
+			if label then
+				local big = type(label) == "table" and label.big
+				local room = i == 1 and LABEL_OPEN or LABEL_ROOM
+				-- a small label stands 4 clear of its first row (lit, the row's line touched it)
+				self.labelTops[i] = { y = y, h = room + (big and 26 or 20) }
+				y = y - self.labelTops[i].h
+			end
+			local h = measure(e, width, tail, inline)
+			local t = tops[i] or {}
+			t.y, t.h = y, h
+			tops[i] = t
+			if not alone then self.first = self.first or i end
+			y = y - h - (i < n and (gap + (e.slab and 6 or 0)) or 0)
+			if alone then close(i) end
+		end
+		self.laid, self.y = i, y
+		if i >= n then
+			close(n)
+			for k = n + 1, #tops do tops[k] = nil end
+			grower:Hide()
+		else
+			grower:Show()
+		end
+	end
+	grower:SetScript("OnUpdate", function()
+		if not list.entries or list.laid >= #list.entries then return grower:Hide() end
+		list:Through(nil, debugprofilestop() + LAY_BUDGET)
+		list.lo = nil
+		list:Paint()
+		if list.onGrow then list.onGrow(list.y) end
+	end)
+
+	-- the content's span in view (at: how far down it is scrolled, h: its height): the rows within a
+	-- view's height of it painted, again only when the view leaves what is painted
+	function list:View(at, h)
+		self.at, self.h = at or 0, h or 0
+		if self.lo and self.at >= self.lo and self.at + self.h <= self.hi then return end
+		self:Paint()
+	end
+	-- row i of the entries given its frame: its content (fill), then its words laid in it
+	local function layRow(row, e, i, x)
+		local s = list.tops[i]
+		local w = list.width
+		local y = s.y
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
+		row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
+		row:SetHeight(s.h)
+		if row.slab then
+			-- a slab: its name and its count along the top, its route along the foot
+			row.text:ClearAllPoints()
+			row.text:SetPoint("TOPLEFT", SLAB_X, -12)
+			row.text:SetMaxLines(1)
+			row.right:ClearAllPoints()
+			row.right:SetPoint("TOPRIGHT", -SLAB_X, -12 - Style.Baseline(Style.SIZE.row, Style.SIZE.caption) * 2) -- Small, on the name's baseline
+			local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
+			row.text:SetWidth(math.max(1, w - 2 * SLAB_X - rw))
+			row.detail:ClearAllPoints()
+			row:LaySlab(w)
+			return
+		end
+		local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
+		row.text:ClearAllPoints()
+		row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
+		-- the value and the chevron at the right; the words stop short of them
+		local tail = list.tail
+		if row.isField then tail = tail + 28 end
+		row.right:ClearAllPoints()
+		row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row))
+		local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
+		local room = math.max(1, w - lead - tail - rw)
+		row.detail:ClearAllPoints()
+		if (list.inline or e.inline) and (row.detail:GetText() or "") ~= "" then
+			-- the detail right-aligned on the name's line, one line each, the name taking what
+			-- it leaves (a few words beside a whole name, visual critique r3)
+			row.text:SetMaxLines(1)
+			row.detail:SetMaxLines(1)
+			row.detail:SetWidth(0)
+			local dw = math.min(math.ceil(row.detail:GetStringWidth()), math.floor((w - lead - tail - rw) / 2))
+			local at = w - tail - rw - dw
+			row.text:SetWidth(math.max(1, at - lead - 10))
+			-- on the name's baseline
+			row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2 + Style.Line(Style.SIZE.row, Style.SIZE.caption))
+			row.detail:SetWidth(math.max(1, dw))
+		else
+			row.text:SetMaxLines(2)
+			row.detail:SetMaxLines(2)
+			row.text:SetWidth(room)
+			row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
+			row.detail:SetWidth(room)
+		end
+		-- from the row's right, at most 40% of it: never under the name or the price
+		if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end
+	end
+	-- frames for the entries within a view's height of the view, the rest none
+	function list:Paint()
+		local entries = self.entries or {}
+		local h = math.max(1, self.h or 0)
+		local lo, hi = math.max(0, (self.at or 0) - h), (self.at or 0) + 2 * h
+		self.lo, self.hi = lo, hi
+		wipe(self.painted)
+		local indent = self.indent or 0
+		-- the first entry that may reach the window (tops run down in order)
+		local tops = self.tops
+		local laid = self.laid or 0
+		local a, z = 1, laid
+		while a < z do
+			local m = math.floor((a + z) / 2)
+			if -tops[m].y + tops[m].h < lo then a = m + 1 else z = m end
+		end
+		local nr, nl = 0, 0
+		local lastOf = {}
+		for _, run in ipairs(self.runs) do lastOf[run.last] = true end
+		for i = a, laid do
+			local s = tops[i]
+			local lt = self.labelTops[i]
+			if -(lt and lt.y or s.y) > hi then break end
+			local e = entries[i]
+			if lt then
+				local text = e.label
 				local big = type(text) == "table" and text.big
 				local right = type(text) == "table" and text.right or ""
 				if type(text) == "table" then text = text.text end
-				if text then
-					-- the label: small gold capitals on a thin vine, room above, the rows under it set in
-					used = used + 1
-					local l = self.pool[used]
-					if not l then
-						l = makeLabel(content)
-						self.pool[used] = l
-					end
-					-- a big label (a stop's name) is the Body face in gold: Title is the band's alone
-					l.text:SetFontObject(big and Style.FONT.row or Style.FONT.caps)
-					if big then l.text:SetTextColor(Style.GOLD[1], Style.GOLD[2], Style.GOLD[3]) end
-					l.text:SetText(text)
-					l.right:SetText(right)
-					-- the vine to the rows' right end, or short of the label's own words there
-					l.vine:ClearAllPoints()
-					l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
-					if right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
-					else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
-					l:SetHeight(big and 24 or 16)
-					l:ClearAllPoints()
-					local room = i == 1 and LABEL_OPEN or LABEL_ROOM
-					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + LABEL_X, y - room)
-					-- its own right-hand words on the rows' values' edge
-					l:SetPoint("RIGHT", content, "RIGHT", -(chevrons and (8 + CHEVRON + 4) or EDGE), 0)
-					l:Show()
-					-- a small label stands 4 clear of its first row (lit, the row's line touched it)
-					self.labelTops[i] = { y = y, h = room + (big and 26 or 20) }
-					y = y - self.labelTops[i].h
+				nl = nl + 1
+				local l = self.pool[nl]
+				if not l then
+					l = makeLabel(content)
+					self.pool[nl] = l
 				end
-				local x = indent
-				row:ClearAllPoints()
-				row:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
-				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
-				local w = width
-				if row.slab then
-					-- a slab: its name and its count along the top, its route along the foot, a
-					-- little air under it
-					row.text:ClearAllPoints()
-					row.text:SetPoint("TOPLEFT", SLAB_X, -12)
-					row.text:SetMaxLines(1)
-					row.right:ClearAllPoints()
-					row.right:SetPoint("TOPRIGHT", -SLAB_X, -12 - Style.Baseline(Style.SIZE.row, Style.SIZE.caption) * 2) -- Small, on the name's baseline
-					local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
-					row.text:SetWidth(math.max(1, w - 2 * SLAB_X - rw))
-					row.detail:ClearAllPoints()
-					row:SetHeight(SLAB)
-					row:LaySlab(w)
-					self.tops[i] = { y = y, h = SLAB }
-					row:Show()
-					y = y - SLAB - (i < n and gap + 6 or 0)
-				else
-					local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
-					row.text:ClearAllPoints()
-					row.text:SetPoint("TOPLEFT", lead, -PAD + Style.Line(Style.SIZE.row))
-					-- the value and the chevron at the right; the words stop short of them
-					local tail = chevrons and (8 + CHEVRON + 4) or EDGE
-					if row.isField then tail = tail + 28 end
-					row.right:ClearAllPoints()
-					row.right:SetPoint("RIGHT", -tail, Style.Line(Style.SIZE.row))
-					local rw = row.right:IsShown() and math.ceil(row.right:GetStringWidth()) + 12 or 0
-					local room = math.max(1, w - lead - tail - rw)
-					row.detail:ClearAllPoints()
-					local one = inline or row.inline
-					if one and (row.detail:GetText() or "") ~= "" then
-						-- the detail right-aligned on the name's line, one line each, the name taking what
-						-- it leaves (a few words beside a whole name, visual critique r3)
-						row.text:SetMaxLines(1)
-						row.detail:SetMaxLines(1)
-						row.detail:SetWidth(0)
-						local dw = math.min(math.ceil(row.detail:GetStringWidth()), math.floor((w - lead - tail - rw) / 2))
-						local at = w - tail - rw - dw
-						row.text:SetWidth(math.max(1, at - lead - 10))
-						-- on the name's baseline
-						row.detail:SetPoint("LEFT", row, "TOPLEFT", at, -PAD - row.text:GetStringHeight() / 2 + Style.Line(Style.SIZE.row, Style.SIZE.caption))
-						row.detail:SetWidth(math.max(1, dw))
-					else
-						row.text:SetMaxLines(2)
-						row.detail:SetMaxLines(2)
-						row.text:SetWidth(room)
-						row.detail:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -GAP)
-						row.detail:SetWidth(room)
-					end
-					local h = 2 * PAD + row.text:GetStringHeight()
-					if not one and (row.detail:GetText() or "") ~= "" then h = h + GAP + row.detail:GetStringHeight() end
-					if row.iconed then h = math.max(h, row.iconSize + 8) end
-					row:SetHeight(math.floor(h + 0.5))
-					-- from the row's right, at most 40% of it: never under the name or the price
-					if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end
-					self.tops[i] = { y = y, h = row:GetHeight() }
-					row:Show()
-					y = y - row:GetHeight() - (i < n and gap or 0)
-				end
+				-- a big label (a stop's name) is the Body face in gold: Title is the band's alone
+				l.text:SetFontObject(big and Style.FONT.row or Style.FONT.caps)
+				if big then l.text:SetTextColor(Style.GOLD[1], Style.GOLD[2], Style.GOLD[3]) end
+				l.text:SetText(text)
+				l.right:SetText(right)
+				-- the vine to the rows' right end, or short of the label's own words there
+				l.vine:ClearAllPoints()
+				l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
+				if right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+				else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
+				l:SetHeight(big and 24 or 16)
+				l:ClearAllPoints()
+				l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + LABEL_X, lt.y - (i == 1 and LABEL_OPEN or LABEL_ROOM))
+				-- its own right-hand words on the rows' values' edge
+				l:SetPoint("RIGHT", content, "RIGHT", -self.tail, 0)
+				l:Show()
+			end
+			if -s.y + s.h >= lo then
+				nr = nr + 1
+				local row = self.rows[nr] or makeRow()
+				row.entry = e
+				if self.fill then self.fill(row, e, i) end
+				layRow(row, e, i, indent)
+				-- a hairline under each row, none under a run's last (its container's foot), a
+				-- field's or a slab's
+				row.rule:SetShown(not (lastOf[i] or e.field or e.slab))
+				row:Show()
+				self.painted[i] = row
 			end
 		end
-		for j = used + 1, #self.pool do self.pool[j]:Hide() end
-		-- each run of rows in its container (a label, a field or a slab ends a run: a field and a
-		-- slab are their own), no hairline under a run's last row
+		for j = nr + 1, #self.rows do
+			self.rows[j]:Hide()
+			self.rows[j].entry = nil
+		end
+		for j = nl + 1, #self.pool do self.pool[j]:Hide() end
+		-- each run of rows in and near the view in its container
 		self.boxes = self.boxes or {}
-		local boxes, first = 0, nil
-		local shown = math.min(n, #self.rows)
-		for i = 1, shown + 1 do
-			local row = self.rows[i]
-			local alone = i > shown or row.slab or row.isField
-			if first and (alone or self.labels[i]) then
-				local a, z = self.tops[first], self.tops[i - 1]
+		local boxes = 0
+		local runs = self.runs
+		-- the run still being laid, to what is laid of it
+		if self.first and self.laid >= self.first then
+			local a, z = tops[self.first], tops[self.laid]
+			runs = { { y = a.y, h = a.y - z.y + z.h } }
+			for _, run in ipairs(self.runs) do runs[#runs + 1] = run end
+		end
+		for _, run in ipairs(runs) do
+			if -run.y <= hi and -run.y + run.h >= lo then
 				boxes = boxes + 1
 				self.boxes[boxes] = self.boxes[boxes] or Style.Container(content)
-				self.boxes[boxes]:Set(indent, a.y, width, a.y - z.y + z.h)
-				self.rows[i - 1].rule:Hide()
-				first = nil
-			end
-			if not alone then
-				first = first or i
-				row.rule:Show()
-			elseif row then
-				row.rule:Hide()
+				self.boxes[boxes]:Set(indent, run.y, self.width, run.h)
 			end
 		end
 		for j = boxes + 1, #self.boxes do self.boxes[j]:Hide() end
@@ -1606,7 +1754,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 			self.added = nil
 			WC.RereadCursor(content)
 		end
-		return y
+	end
+	-- the row painted for the entry whose key is key, if it is in view
+	function list:RowOf(key)
+		for _, row in pairs(self.painted) do
+			if row.entry and row.entry.key == key then return row end
+		end
 	end
 	return list
 end
