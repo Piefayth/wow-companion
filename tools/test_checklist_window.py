@@ -88,7 +88,7 @@ local methods = {
 	end,
 	AddLine = function(_, t) if type(t) == "string" and t ~= "" then SHOWN[#SHOWN + 1] = t end end,
 	GetParent = function(s) return s.parent end, SetParent = function(s, p) s.parent = p end,
-	CreateTexture = function(s) return region(s) end, CreateFontString = function(s) return region(s) end,
+	CreateTexture = function(s) return region(s) end, CreateFontString = function(s, _, _, font) local f = region(s) f.font = font f.fontString = true return f end,
 	CreateLine = function(s) local l = region(s) l.line = true return l end,
 	SetVertexColor = function(s, r, g, b, a) s.colour = { r, g, b, a } end,
 	CreateAnimationGroup = function(s) return region(s) end, CreateAnimation = function(s) return region(s) end,
@@ -456,7 +456,7 @@ local function want(it)
 	-- an area alone is drawn as the area, no pin at its middle; a roaming one's icon on a patch
 	return it.placed.patches and 1 or 0
 end
--- the trail says the stack: each place's name, the last in capitals, folded only into "..."
+-- the trail says the stack: each place's name, the last in the title face (the tool pages' header), folded only into "..."
 local function trail(where)
 	local got = {}
 	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = b.text.text end end
@@ -466,7 +466,7 @@ local function trail(where)
 		-- Home has no trail: its top line is the search
 		if UI.trail.shown then problem("%s: Home shows a trail", where) end
 	else
-		if got[1] ~= names[1] or got[#got] ~= names[#names]:upper() then
+		if got[1] ~= names[1] or got[#got] ~= names[#names] then
 			problem("%s: the trail says %s for %s", where, table.concat(got, " > "), table.concat(names, " > "))
 		end
 		-- the tab's own name is never a crumb of its own places (the player, 2026-12-04: a tab saying
@@ -668,6 +668,21 @@ if nav:Depth() ~= 1 then problem("home: depth %d", nav:Depth()) end
 local tiles = 0
 for _, b in ipairs(shown()) do if b.item.tile then tiles = tiles + 1 end end
 if tiles < 7 then problem("home: %d tiles", tiles) end
+-- Home's words in the tool pages' three sizes (and the headings' capitals), none smaller
+local faces = {}
+local function visible(f)
+	while f do
+		if not f.shown then return false end
+		f = rawget(f, "parent")
+	end
+	return true
+end
+for _, name in pairs(WC.Style.FONT) do faces[name] = true end
+for _, f in ipairs(FRAMES) do
+	if rawget(f, "fontString") and f.shown and f.text ~= "" and inBook(f) and visible(f) and not faces[f.font] then
+		problem("home: %q in %s, not one of the three sizes", tostring(f.text), tostring(f.font))
+	end
+end
 -- a need with no answer here but things of its kind here unchecked: the tile names the nearest
 -- unchecked ("?" and its distance; the preview its name and what would check it), never a dead end
 for _, b in ipairs(shown()) do
@@ -1395,7 +1410,7 @@ if WEST then
 	local got = {}
 	for _, b in ipairs(UI.crumbs) do if b.shown then got[#got + 1] = b.text.text end end
 	local said = table.concat(got, " > ")
-	if said ~= "Auction > Selling > " .. M.name(nav:Top().place):upper() then problem("a tool's link: the trail says %s", said) end
+	if said ~= "Auction > Selling > " .. M.name(nav:Top().place) then problem("a tool's link: the trail says %s", said) end
 	local back
 	for _, p in ipairs(page.pad.prompts()) do if p[1] == "PAD2" then back = p[2] end end
 	if back ~= "Selling" then problem("a tool's link: circle says %s, not the tool's place", tostring(back)) end

@@ -46,8 +46,10 @@ if not (WC.Companion and WC.Companion.AddTab) then return end
 local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
-local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 20, 22, 26, 22 -- a row, a heading, the trail's band, the chips' strip
-local TILE_W, TILE_H = 76, 40 -- Home's tiles
+local ROW_H, HEAD_H, TRAIL_H, CHIP_H = 26, 28, 40, 22 -- a row, a heading, the trail's band, the chips' strip
+-- Home's tiles: a cell's height, its least width, the gap between cells (as many across as fit, up
+-- to five: their width the page's, UI.tileW)
+local TILE = { h = 52, min = 80, gap = 6, most = 5 }
 local SHOW = 5          -- a thing's section shows this many rows, then "All n"
 local NEAR = 100        -- Nearby's first heading: within this many yards
 local MARGIN = 0.2      -- the preview's map frames its thing and the player with a fifth of margin
@@ -1074,16 +1076,16 @@ end
 -- unmeasured). A need on a fact older records lack is never a dead end: a thing of that kind whose
 -- fact is not known is "unchecked", listed under its own heading with what would check it.
 FX.PICKS = {
-	{ key = "repair", name = "Repair", of = "vendor", fact = "repair", want = true },
-	{ key = "mailbox", name = "Mailbox", services = { mailInfo = true } },
-	{ key = "bank", name = "Bank", services = { banker = true, characterBanker = true, accountBanker = true } },
-	{ key = "flight", name = "Flight master", services = { taxiNode = true } },
-	{ key = "inn", name = "Innkeeper", services = { binder = true } },
-	{ key = "auction", name = "Auctioneer", services = { auctioneer = true } },
-	{ key = "stable", name = "Stable master", services = { stableMaster = true } },
-	{ key = "class", name = "Class and weapon trainers", of = "trainer", fact = "trainerType", want = TRAINER.general },
-	{ key = "profession", name = "Profession trainers", of = "trainer", fact = "trainerType", want = TRAINER.profession },
-	{ key = "pet", name = "Pet trainers", of = "trainer", fact = "trainerType", want = TRAINER.pet },
+	{ key = "repair", name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true },
+	{ key = "mailbox", name = "Mailbox", atlas = "Mailbox", services = { mailInfo = true } },
+	{ key = "bank", name = "Bank", atlas = "Banker", services = { banker = true, characterBanker = true, accountBanker = true } },
+	{ key = "flight", name = "Flight master", atlas = "FlightMaster", services = { taxiNode = true } },
+	{ key = "inn", name = "Innkeeper", atlas = "Innkeeper", services = { binder = true } },
+	{ key = "auction", name = "Auctioneer", atlas = "Auctioneer", services = { auctioneer = true } },
+	{ key = "stable", name = "Stable master", atlas = "StableMaster", services = { stableMaster = true } },
+	{ key = "class", name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general },
+	{ key = "profession", name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession },
+	{ key = "pet", name = "Pet trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.pet },
 }
 -- whether e answers need p: "yes", "no", or "unchecked" (a thing of the need's kind whose fact no
 -- record has said)
@@ -2579,7 +2581,7 @@ end
 local function homeItems()
 	local pmap = player()
 	local out = {}
-	out[1] = { key = "home:find", name = FX.query ~= "" and FX.query or "Find anything", go = P.list("find", nil, "Find"), atlas = "common-search-magnifyingglass", box = true }
+	out[1] = { key = "home:find", name = FX.query ~= "" and FX.query or "Find anything", go = P.list("find", nil, "Find"), box = true, placeholder = FX.query == "" }
 	local nHere, nearest, nd = 0, nil, nil
 	local _, px, py = player()
 	local todo = 0
@@ -2603,9 +2605,6 @@ local function homeItems()
 	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), atlas = "questnormal", right = ("%d here%s"):format(todo, so) }
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
 	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), atlas = "poi-town", right = "" }
-	if C.Claims.Has() then
-		out[#out + 1] = { key = "home:credits", name = "Credits", go = P.thing("credits:1"), atlas = "poi-town", right = "where its words come from" }
-	end
 	if WC.Market then
 		local latest = WC.Market.Latest(WC.Market.Home())
 		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), atlas = "Auctioneer",
@@ -2624,7 +2623,7 @@ local function homeItems()
 	for _, p in ipairs(FX.PICKS) do
 		local best, _, all, near, unchecked = M.nearest(p)
 		local sub = best or near
-		local tile = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, go = P.list("pick", p.key, p.name),
+		local tile = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, atlas = p.atlas, go = P.list("pick", p.key, p.name),
 			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed, dim = all == 0 and unchecked == 0 }
 		if not best and near then tile.unchecked, tile.lead = true, "?" end
 		tile.right = (not C.Ready() and "reading") or (sub and M.led(tile, yards(sub.dist)))
@@ -2725,6 +2724,7 @@ end
 -- 5.1's 60 upvalues each otherwise). The rows column's items as drawn (UI.items), the stops among
 -- them (UI.stops: index into UI.items, in order), the page's own cursor (UI.sel: a stop's index).
 local UI = { rowPool = {}, headPool = {}, crumbs = {}, chips = {}, facts = {}, items = {}, stops = {}, sel = 1 }
+UI.LEGEND_H = 36 -- the legend's band (the tool pages')
 local page
 
 local function window() return WC.Companion.window and WC.Companion.window() end
@@ -3475,7 +3475,7 @@ local function drawPreview()
 		sub = { map = top.place.arg, whole = true, set = UI.items }
 	end
 	if not sub then sub = { map = player(), set = UI.items } end
-	drawMap(sub)
+	if top.place.kind == "home" and not UI.homeRoom then noMap() else drawMap(sub) end
 	local lines = factLines(it or (top.place.kind == "thing" and { e = M.thingOf(top.place.key), map = sub and sub.map, placed = sub and sub.placed }) or nil)
 	local y = -(UI.mini:IsShown() and UI.mini:GetHeight() + 8 or 4)
 	for i = 1, 8 do
@@ -3767,26 +3767,66 @@ end
 -- A row: its icon, its name, its words at the right, a chevron when it goes deeper; lit while the
 -- cursor is on it. Made when first needed (WC.ChildFrame: no frame is made with a parent once the
 -- window is built).
+function UI.solid(owner, layer, sub)
+	local t = owner:CreateTexture(nil, layer, nil, sub)
+	t:SetColorTexture(1, 1, 1, 1)
+	return t
+end
 local function makeRow(i)
+	local solid, LIT = UI.solid, S.LIT
 	local b = WC.ChildFrame("Button", UI.content, true)
 	b:SetHeight(ROW_H)
-	b.lit = b:CreateTexture(nil, "BACKGROUND")
+	-- a tile's cell (Home's needs): a darker ground and a bronze rim; no row has one
+	b.cell = solid(b, "BACKGROUND", 1)
+	b.cell:SetAllPoints()
+	b.cell:SetVertexColor(0, 0, 0, 0.3)
+	b.rim = {}
+	for k, e in ipairs({ { "TOPLEFT", "TOPRIGHT", true }, { "BOTTOMLEFT", "BOTTOMRIGHT", true }, { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+		local t = solid(b, "BORDER", 1)
+		t:SetPoint(e[1])
+		t:SetPoint(e[2])
+		if e[3] then t:SetHeight(1) else t:SetWidth(1) end
+		t:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.4)
+		b.rim[k] = t
+	end
+	-- the search's field (Home's Find, a box to type in): sunk, the magnifier at its right
+	b.field = solid(b, "BACKGROUND", 2)
+	b.field:SetPoint("TOPLEFT", 2, -3)
+	b.field:SetPoint("BOTTOMRIGHT", -2, 3)
+	b.field:SetVertexColor(0, 0, 0, 0.45)
+	b.lens = b:CreateTexture(nil, "ARTWORK")
+	b.lens:SetSize(20, 20)
+	b.lens:SetPoint("RIGHT", -10, 0)
+	b.lens:SetAtlas("common-search-magnifyingglass")
+	-- lit, the window's one selection (Style.List's): a bronze wash, a bright bronze line at its top
+	-- and foot, its name in gold
+	b.lit = solid(b, "BACKGROUND", 3)
 	b.lit:SetAllPoints()
-	b.lit:SetTexture([[Interface\QuestFrame\UI-QuestTitleHighlight]])
-	b.lit:SetBlendMode("ADD")
-	b.lit:SetAlpha(0.6)
-	b.lit:Hide()
+	b.lit:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], LIT.wash)
+	b.litTop = solid(b, "BORDER", 2)
+	b.litTop:SetPoint("TOPLEFT")
+	b.litTop:SetPoint("TOPRIGHT")
+	b.litTop:SetHeight(1)
+	b.litFoot = solid(b, "BORDER", 2)
+	b.litFoot:SetPoint("BOTTOMLEFT")
+	b.litFoot:SetPoint("BOTTOMRIGHT")
+	b.litFoot:SetHeight(1)
+	for _, t in ipairs({ b.litTop, b.litFoot }) do t:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], LIT.line) end
+	for _, t in ipairs({ b.cell, b.field, b.lens, b.lit, b.litTop, b.litFoot }) do t:Hide() end
+	for _, t in ipairs(b.rim) do t:Hide() end
 	b.icon = b:CreateTexture(nil, "ARTWORK")
-	b.icon:SetSize(14, 14)
-	b.icon:SetPoint("LEFT", 10, 0)
-	b.chev = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	b.icon:SetSize(18, 18)
+	b.icon:SetPoint("LEFT", 8, 0)
+	b.chev = b:CreateTexture(nil, "OVERLAY")
+	b.chev:SetSize(14, 14)
 	b.chev:SetPoint("RIGHT", -4, 0)
-	b.chev:SetText(">")
-	b.right = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	b.right:SetPoint("RIGHT", -16, 0)
+	b.chev:SetAtlas("uitools-icon-chevron-right")
+	b.chev:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3])
+	b.right = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+	b.right:SetPoint("RIGHT", -20, 0)
 	b.right:SetJustifyH("RIGHT")
 	b.right:SetWordWrap(false)
-	b.name = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	b.name = b:CreateFontString(nil, "OVERLAY", S.FONT.row)
 	b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
 	b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
 	b.name:SetJustifyH("LEFT")
@@ -3820,16 +3860,15 @@ end
 local function makeHead(i)
 	local f = WC.ChildFrame("Frame", UI.content, true)
 	f:SetHeight(HEAD_H)
-	f.text = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	f.text:SetPoint("BOTTOMLEFT", 8, 4)
-	f.text:SetTextColor(unpack(S.HEAD))
-	f.right = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	f.right:SetPoint("BOTTOMRIGHT", -6, 4)
-	f.line = f:CreateTexture(nil, "ARTWORK")
-	f.line:SetHeight(1)
-	f.line:SetPoint("BOTTOMLEFT", 6, 1)
-	f.line:SetPoint("BOTTOMRIGHT", -6, 1)
-	f.line:SetColorTexture(S.HEAD[1], S.HEAD[2], S.HEAD[3], 0.45)
+	f.text = f:CreateFontString(nil, "OVERLAY", S.FONT.caps)
+	f.text:SetPoint("BOTTOMLEFT", 8, 5)
+	f.right = f:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+	f.right:SetPoint("BOTTOMRIGHT", -6, 5)
+	f.line = WC.ChildFrame("Frame", f, true)
+	f.line:SetHeight(16)
+	f.line:SetPoint("LEFT", f.text, "RIGHT", 8, 0)
+	f.line:SetPoint("RIGHT", f.right, "LEFT", -8, 0)
+	S.VineLine(f.line, "Thin", false, true, true)
 	UI.headPool[i] = f
 	return f
 end
@@ -3862,30 +3901,29 @@ local function drawTrail()
 	local crumbs = WC.Nav.Fold(names, function(texts)
 		local w = 0
 		for i, t in ipairs(texts) do
-			measure:SetFontObject(i == #texts and "GameFontNormal" or "GameFontHighlightSmall")
+			measure:SetFontObject(i == #texts and S.FONT.title or S.FONT.caption)
 			measure:SetText(t)
 			w = w + measure:GetStringWidth() + 18
 		end
 		return w <= room
 	end)
-	local x = UI.back:IsShown() and 24 or 6
+	local x = UI.back:IsShown() and 34 or 10
 	for i = 1, math.max(#crumbs, #UI.crumbs) do
 		local b = UI.crumbs[i]
 		local c = crumbs[i]
 		if c then
 			if not b then
 				b = WC.ChildFrame("Button", UI.trail, true)
-				b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				b.text = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 				b.text:SetPoint("LEFT")
-				b.sep = UI.trail:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+				b.sep = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 				b:SetScript("OnClick", function(self) if self.at then UI.popTo(self.at) end end)
 				S.Hover(b)
 				UI.crumbs[i] = b
 			end
 			local last = i == #crumbs
-			b.text:SetFontObject(last and "GameFontNormal" or "GameFontHighlightSmall")
-			b.text:SetText(last and c.text:upper() or c.text)
-			b.text:SetTextColor(unpack(last and S.HEAD or { 0.62, 0.6, 0.56 }))
+			b.text:SetFontObject(last and S.FONT.title or S.FONT.caption)
+			b.text:SetText(c.text)
 			b.at = (not last) and c.at and at[c.at] or nil
 			b:SetSize(math.max(8, b.text:GetStringWidth()), TRAIL_H)
 			b:ClearAllPoints()
@@ -3974,10 +4012,25 @@ function UI.paintRow(b, it)
 	local name, right = it.name or "", it.right or ""
 	local dim = it.dim and "dim" or unseen and "unseen" or "plain"
 	if b.shownName ~= name then b.shownName = name b.name:SetText(name) end
-	if b.shownDim ~= dim then b.shownDim = dim b.name:SetTextColor(unpack(dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or S.NAME)) end
+	if it.placeholder then dim = "hint" end
+	if b.shownDim ~= dim then
+		b.shownDim = dim
+		b.base = dim == "dim" and UI.DIM or dim == "unseen" and UI.UNSEEN or dim == "hint" and S.CAPTION or S.PARCHMENT
+		UI.setLit(b, b.isLit)
+	end
 	if b.shownUnseen ~= unseen then b.shownUnseen = unseen b.icon:SetAlpha(unseen and 0.6 or 1) end
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
+end
+-- a row lit or not: the wash and its lines, its name in gold over its own colour
+function UI.setLit(b, on)
+	on = on and true or false
+	b.isLit = on
+	b.lit:SetShown(on)
+	b.litTop:SetShown(on)
+	b.litFoot:SetShown(on)
+	local c = on and S.GOLD or b.base or S.PARCHMENT
+	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
 -- one item given its frame: a heading or a note, else a row or a tile
 function UI.paintItem(it, s, nh, nr)
@@ -3985,8 +4038,7 @@ function UI.paintItem(it, s, nh, nr)
 	if it.heading or it.note then
 		local h = UI.headPool[nh] or makeHead(nh)
 		h.text:SetText(it.note and it.note or it.heading:upper())
-		h.text:SetFontObject(it.note and "GameFontDisableSmall" or "GameFontNormalSmall")
-		if not it.note then h.text:SetTextColor(unpack(S.HEAD)) end
+		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
 		h.right:SetText(it.right or "")
 		h.line:SetShown(not it.note)
 		h:ClearAllPoints()
@@ -4005,32 +4057,44 @@ function UI.paintItem(it, s, nh, nr)
 	b.line, b.col = s.line, s.col
 	-- its form set only when it changes (a tile, or a row), its place only when it moved (a page
 	-- drawn again, or scrolled by a row, set every painted row's anchors and texts each time)
-	local form = it.tile and "tile" or "row"
+	local form = it.tile and ("tile" .. UI.tileW) or it.box and "box" or "row"
 	if b.form ~= form then
 		b.form, b.at = form, nil
-		if it.tile then
-			b:SetSize(TILE_W, TILE_H)
-			b.icon:Hide()
+		local tile, box = it.tile and true or false, it.box and true or false
+		b.cell:SetShown(tile)
+		for _, t in ipairs(b.rim) do t:SetShown(tile) end
+		b.field:SetShown(box)
+		b.lens:SetShown(box)
+		b.icon:ClearAllPoints()
+		b.name:ClearAllPoints()
+		b.right:ClearAllPoints()
+		if tile then
+			b:SetSize(UI.tileW, TILE.h)
+			b.icon:SetPoint("TOPLEFT", 6, -6)
 			b.chev:Hide()
-			b.name:ClearAllPoints()
-			b.name:SetPoint("TOP", 0, -6)
-			b.name:SetWidth(TILE_W - 6)
-			b.name:SetJustifyH("CENTER")
-			b.right:ClearAllPoints()
-			b.right:SetPoint("BOTTOM", 0, 6)
-			b.right:SetWidth(TILE_W - 6)
-			b.right:SetJustifyH("CENTER")
+			b.right:SetFontObject(S.FONT.caption)
+			b.right:SetPoint("TOPRIGHT", -6, -8)
+			b.right:SetPoint("LEFT", b.icon, "RIGHT", 4, 0)
+			b.name:SetFontObject(S.FONT.caption)
+			b.name:SetPoint("TOPLEFT", 6, -26)
+			b.name:SetPoint("BOTTOMRIGHT", -6, 4)
+			b.name:SetJustifyV("TOP")
+			b.name:SetWordWrap(true)
+			b.name:SetMaxLines(2)
 		else
 			b:SetHeight(ROW_H)
-			b.icon:Show()
-			b.name:ClearAllPoints()
+			b.icon:SetPoint("LEFT", 8, 0)
+			b.right:SetFontObject(S.FONT.caption)
+			b.right:SetPoint("RIGHT", box and -36 or -20, 0)
+			b.name:SetFontObject(S.FONT.row)
 			b.name:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
 			b.name:SetPoint("RIGHT", b.right, "LEFT", -6, 0)
-			b.name:SetJustifyH("LEFT")
-			b.right:ClearAllPoints()
-			b.right:SetPoint("RIGHT", -16, 0)
-			b.right:SetJustifyH("RIGHT")
+			b.name:SetJustifyV("MIDDLE")
+			b.name:SetWordWrap(false)
+			b.name:SetMaxLines(1)
 		end
+		b.right:SetJustifyH(tile and "RIGHT" or "RIGHT")
+		b.shownDim = nil
 	end
 	local at = (it.tile and s.x or 0) .. " " .. y
 	if b.at ~= at then
@@ -4043,9 +4107,9 @@ function UI.paintItem(it, s, nh, nr)
 			b:SetPoint("TOPRIGHT", UI.content, "TOPRIGHT", 0, y)
 		end
 	end
-	if not it.tile then b.chev:SetShown(it.go ~= nil) end
+	if not it.tile then b.chev:SetShown(it.go ~= nil and not it.box) end
 	UI.paintRow(b, it)
-	b.lit:SetShown(s.stop == UI.sel)
+	UI.setLit(b, s.stop == UI.sel)
 	b:Show()
 	UI.painted[s.stop] = b
 end
@@ -4110,12 +4174,13 @@ local function layRows()
 	UI.stops, UI.slots, UI.slotOf, UI.lines = {}, {}, {}, {}
 	local W = UI.content:GetWidth()
 	local tileCol, tileLine = 0, 0
-	local perLine = math.max(1, math.floor((W - 8) / (TILE_W + 4)))
+	local perLine = math.max(1, math.min(TILE.most, math.floor((W - 8 + TILE.gap) / (TILE.min + TILE.gap))))
+	UI.tileW = math.floor((W - 12 - (perLine - 1) * TILE.gap) / perLine)
 	local line = 0
 	for i, it in ipairs(items) do
 		local s = { item = i }
 		if it.heading or it.note then
-			if tileCol > 0 then y = y + TILE_H + 4 tileCol = 0 end
+			if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
 			s.top, s.h = y, HEAD_H
 			y = y + HEAD_H
 		else
@@ -4123,12 +4188,12 @@ local function layRows()
 			s.stop = #UI.stops
 			if it.tile then
 				if tileCol == 0 then line = line + 1 tileLine = line end
-				s.top, s.h, s.x = y, TILE_H, 6 + tileCol * (TILE_W + 4)
+				s.top, s.h, s.x = y, TILE.h, 6 + tileCol * (UI.tileW + TILE.gap)
 				s.line, s.col = tileLine, tileCol + 1
 				tileCol = tileCol + 1
-				if tileCol >= perLine then y = y + TILE_H + 4 tileCol = 0 end
+				if tileCol >= perLine then y = y + TILE.h + TILE.gap tileCol = 0 end
 			else
-				if tileCol > 0 then y = y + TILE_H + 4 tileCol = 0 end
+				if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
 				line = line + 1
 				s.top, s.h, s.line, s.col = y, ROW_H, line, 1
 				y = y + ROW_H
@@ -4139,7 +4204,7 @@ local function layRows()
 		end
 		UI.slots[#UI.slots + 1] = s
 	end
-	if tileCol > 0 then y = y + TILE_H + 4 end
+	if tileCol > 0 then y = y + TILE.h + TILE.gap end
 	UI.total = y
 	UI.vscroll = math.min(UI.vscroll, UI.most())
 	UI.paint()
@@ -4246,7 +4311,7 @@ local function draw()
 	-- the body under the trail and the chips
 	UI.body:ClearAllPoints()
 	UI.body:SetPoint("TOPLEFT", 0, -((home and 0 or TRAIL_H) + (model.chips and CHIP_H or 0) + 2))
-	UI.body:SetPoint("BOTTOMRIGHT")
+	UI.body:SetPoint("BOTTOMRIGHT", 0, UI.foot:IsShown() and (UI.LEGEND_H - S.BLEED_Y) or 0)
 	L.W.log(C.BookFinding())
 	-- the one status (L): a list with nothing yet, the bar; Home, its bar under the search; a list
 	-- with rows says it on its last line (M.of)
@@ -4265,8 +4330,9 @@ local function draw()
 	end
 	local onMap = ent.place.kind == "map"
 	local onChart = ent.place.kind == "chart"
-	if UI.wasMap ~= (onMap or onChart) then
-		UI.wasMap = onMap or onChart
+	local mode = onMap and "map" or onChart and "chart" or ent.place.kind == "home" and "home" or "list"
+	if UI.wasMode ~= mode then
+		UI.wasMode = mode
 		UI.lay()
 	end
 	if not onMap then
@@ -4274,7 +4340,7 @@ local function draw()
 		UI.drawFog()
 	end
 	UI.scroll:SetShown(not (onMap or onChart))
-	UI.dark:SetShown(not (onMap or onChart))
+	UI.dark:SetShown(not (onMap or onChart or mode == "home"))
 	if onChart then
 		UI.stops, UI.sel = {}, 0
 		for _, b in ipairs(UI.rowPool) do b:Hide() end
@@ -4307,6 +4373,10 @@ local function draw()
 	else
 		UI.paint()
 	end
+	if mode == "home" then
+		UI.homeFit()
+		UI.paint()
+	end
 	-- the cursor: on the entry's thing by identity, else its row (clamped), else the first stop
 	local want
 	if ent.cursor then
@@ -4317,7 +4387,7 @@ local function draw()
 	if not want then want = math.max(1, math.min(ent.row or 1, #UI.stops)) end
 	UI.sel = #UI.stops > 0 and want or 0
 	ent.taken = nil
-	for _, b in ipairs(UI.rowPool) do if b:IsShown() then b.lit:SetShown(b.stop == UI.sel) end end
+	for _, b in ipairs(UI.rowPool) do if b:IsShown() then UI.setLit(b, b.stop == UI.sel) end end
 	local it = UI.items[UI.stops[UI.sel] or 0]
 	ent.cursor, ent.row = it and it.key or nil, UI.sel
 	if UI.restoreScroll then
@@ -4405,11 +4475,11 @@ end
 function UI.choose(i)
 	if i < 1 or i > #UI.stops then return end
 	local was = rowOf(UI.sel)
-	if was then was.lit:Hide() end
+	if was then UI.setLit(was, false) end
 	UI.sel = i
 	inView(i)
 	local b = rowOf(i)
-	if b then b.lit:Show() end
+	if b then UI.setLit(b, true) end
 	local it = UI.items[UI.stops[i]]
 	local ent = nav:Top()
 	ent.cursor, ent.row = it and it.key or nil, i
@@ -4866,6 +4936,31 @@ function FX.type(b)
 	end
 end
 
+-- the legend: cross, circle, square, triangle, then the sticks and the d-pad, the game's glyphs
+UI.LEGEND_ORDER = { PAD1 = 1, PAD2 = 2, PAD3 = 3, PAD4 = 4, PADRSTICK = 5, PADDLEFT = 6, PADDUP = 7 }
+function UI.drawLegend()
+	local pad = page and page.pad
+	local list = {}
+	if pad and not WC.Mouse() then
+		for _, pr in ipairs(pad.prompts and pad.prompts() or {}) do list[#list + 1] = pr end
+		local sq = pad.squareLabel and pad.squareLabel()
+		if sq then list[#list + 1] = { "PAD3", sq } end
+	end
+	table.sort(list, function(a, b) return (UI.LEGEND_ORDER[a[1]] or 9) < (UI.LEGEND_ORDER[b[1]] or 9) end)
+	local parts = {}
+	for _, pr in ipairs(list) do parts[#parts + 1] = WowCompanion_Glyph(pr[1], 26) .. " " .. pr[2] end
+	local text = table.concat(parts, "      ")
+	if text ~= UI.legendText then
+		UI.legendText = text
+		UI.legend:SetText(text)
+	end
+	local show = #parts > 0
+	if UI.foot:IsShown() ~= show then
+		UI.foot:SetShown(show)
+		UI.body:SetPoint("BOTTOMRIGHT", 0, show and (UI.LEGEND_H - S.BLEED_Y) or 0)
+	end
+end
+
 -- the page's frames: the trail's band along the top ("<" and the crumbs, the count at the right),
 -- the chips' strip under it on a List with a filter, and the body: the rows column on the dark
 -- stone, the preview beside it on the light
@@ -4878,13 +4973,19 @@ local function build(p)
 	UI.trail:SetHeight(TRAIL_H)
 	local band = UI.trail:CreateTexture(nil, "BACKGROUND")
 	band:SetAllPoints()
-	band:SetColorTexture(0, 0, 0, 0.45)
+	band:SetColorTexture(0, 0, 0, 0.32)
+	local rule = UI.trail:CreateTexture(nil, "BORDER")
+	rule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.7)
+	rule:SetHeight(1)
+	rule:SetPoint("BOTTOMLEFT")
+	rule:SetPoint("BOTTOMRIGHT")
 	UI.back = CreateFrame("Button", nil, UI.trail)
-	UI.back:SetSize(20, TRAIL_H)
-	UI.back:SetPoint("LEFT", 2, 0)
-	local lt = UI.back:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	lt:SetPoint("CENTER")
-	lt:SetText("<")
+	UI.back:SetSize(26, 26)
+	UI.back:SetPoint("LEFT", 4, 0)
+	local lt = UI.back:CreateTexture(nil, "ARTWORK")
+	lt:SetAllPoints()
+	lt:SetAtlas("common-icon-backarrow")
+	lt:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3])
 	S.Hover(UI.back)
 	UI.back:SetScript("OnClick", function() UI.pop() end)
 	UI.back:SetScript("OnEnter", function(self)
@@ -4895,9 +4996,9 @@ local function build(p)
 		GameTooltip:Show()
 	end)
 	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	UI.count:SetPoint("RIGHT", -8, 0)
-	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.row)
+	UI.count:SetPoint("RIGHT", -12, 0)
+	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
 	UI.chipBar = CreateFrame("Frame", nil, p)
 	UI.chipBar:SetPoint("TOPLEFT", 0, -TRAIL_H)
@@ -4906,9 +5007,26 @@ local function build(p)
 	local cb = UI.chipBar:CreateTexture(nil, "BACKGROUND")
 	cb:SetAllPoints()
 	cb:SetColorTexture(0, 0, 0, 0.25)
+	UI.foot = CreateFrame("Frame", nil, p)
+	UI.foot:SetHeight(UI.LEGEND_H)
+	UI.foot:SetPoint("BOTTOMLEFT", -S.BLEED_X, -S.BLEED_Y)
+	UI.foot:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+	local fshade = UI.foot:CreateTexture(nil, "BACKGROUND")
+	fshade:SetAllPoints()
+	fshade:SetColorTexture(0, 0, 0, 0.32)
+	local frule = UI.foot:CreateTexture(nil, "BORDER")
+	frule:SetColorTexture(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.7)
+	frule:SetHeight(1)
+	frule:SetPoint("TOPLEFT")
+	frule:SetPoint("TOPRIGHT")
+	UI.legend = UI.foot:CreateFontString(nil, "OVERLAY", S.FONT.row)
+	UI.legend:SetPoint("LEFT", S.BLEED_X + 12, 0)
+	UI.legend:SetPoint("RIGHT", -S.BLEED_X - 12, 0)
+	UI.legend:SetJustifyH("LEFT")
+	UI.legend:SetWordWrap(false)
 	UI.body = CreateFrame("Frame", nil, p)
 	UI.body:SetPoint("TOPLEFT", 0, -TRAIL_H)
-	UI.body:SetPoint("BOTTOMRIGHT")
+	UI.body:SetPoint("BOTTOMRIGHT", 0, UI.LEGEND_H - S.BLEED_Y)
 	-- the slide moves this, inside the body
 	UI.shift = CreateFrame("Frame", nil, UI.body)
 	UI.shift:SetPoint("TOPLEFT")
@@ -4925,7 +5043,7 @@ local function build(p)
 	end)
 	UI.preview = CreateFrame("Frame", nil, UI.shift)
 	for i = 1, 8 do
-		local f = UI.preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		local f = UI.preview:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 		f:SetJustifyH("LEFT")
 		f:SetWordWrap(true)
 		f:Hide()
@@ -5058,6 +5176,15 @@ local function build(p)
 			UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
 			UI.chart:SetSize(math.max(1, W - 12), math.max(1, H - 48))
 		end
+		if nav:Top().place.kind == "home" then
+			-- Home (the design, 9.1: full width): the search, the doors and the tiles across the page,
+			-- the chosen need's nearest on a map under them, across it (UI.homeFit, once the rows are laid)
+			UI.light:ClearAllPoints()
+			UI.light:SetPoint("TOPLEFT", -S.BLEED_X, 0)
+			UI.light:SetPoint("BOTTOMRIGHT", S.BLEED_X, -S.BLEED_Y)
+			UI.content:SetWidth(math.max(1, W - 8))
+			UI.homeFit()
+		end
 		if nav:Top().place.kind == "map" then
 			-- the Map: the light stone across the page, the map over it, a two-line band at its foot
 			UI.light:ClearAllPoints()
@@ -5069,6 +5196,25 @@ local function build(p)
 			UI.mini:SetSize(math.max(1, W - 12), math.max(1, H - 48))
 		end
 		E.cur = nil
+	end
+	-- Home's rows at their own height, the map under them in the rest (at least HOME_MAP high, else
+	-- none: the rows scroll above a map too small to read is worth nothing)
+	local HOME_MAP, HOME_FACTS = 90, 40
+	function UI.homeFit()
+		if nav:Top().place.kind ~= "home" then return end
+		local W, H = UI.shift:GetWidth(), UI.shift:GetHeight()
+		if W < 10 or H < 10 then return end
+		local rowsH = math.min((UI.total or 0) + 8, H - 8)
+		local mapH = H - rowsH - 12 - HOME_FACTS
+		if mapH < HOME_MAP then mapH = 0 end
+		UI.homeRoom = mapH > 0
+		UI.scroll:ClearAllPoints()
+		UI.scroll:SetPoint("TOPLEFT", 4, -4)
+		UI.scroll:SetPoint("BOTTOMRIGHT", UI.shift, "TOPRIGHT", -4, -(mapH > 0 and rowsH or H - 4))
+		UI.preview:ClearAllPoints()
+		UI.preview:SetPoint("TOPLEFT", 8, -(rowsH + 8))
+		UI.preview:SetPoint("BOTTOMRIGHT", -8, 4)
+		UI.mini:SetSize(math.max(1, W - 20), math.max(1, mapH))
 	end
 	UI.shift:SetScript("OnSizeChanged", function()
 		lay()
@@ -5185,6 +5331,8 @@ end
 WC.Companion.AddTab("Compendium", function(p)
 	build(p) -- while hidden, where making frames costs the cursor nothing
 	p.pad = {
+		-- the page says its keys on its own legend band (the tool pages'); the window's leaves them to it
+		legend = true,
 		move = function(dx, dy) UI.move(dx, dy) end,
 		triangle = function() UI.triangle() end,
 		-- R3: the chosen creature's heat map on or off
@@ -5256,6 +5404,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		frameNo = frameNo + 1
 		setCircle()
 		drawArrow()
+		UI.drawLegend()
 		-- each reader's slice (L: the one owner of what is arriving); one that brought something the
 		-- page shows draws it: places found patch their rows (below), anything else the list anew
 		for _, r in ipairs(L.R) do

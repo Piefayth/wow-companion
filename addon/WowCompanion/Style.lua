@@ -567,6 +567,7 @@ local CHEVRON = 16
 local LABEL_ROOM, UNDER = 14, 10 -- a label's room above its words; the rows' set-in under a label
 local INLINE_AT = 0.46 -- an inline detail's column, the share of the row's width
 local LIT = { wash = 0.24, line = 0.85 }
+Style.LIT = LIT -- the one selection's strengths, for a page that draws its own rows (the Compendium)
 local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
 	t:SetColorTexture(1, 1, 1, 1)
