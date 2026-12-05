@@ -184,7 +184,10 @@ local purchase = WC.PurchaseModel.New({
 	ah = C_AuctionHouse, clock = GetTime, gold = GetMoney, name = name, coins = money,
 	note = function(ev, t)
 		local r = note(ev, t)
-		if ev == "bought" then WC.Send("AH_BOUGHT", t.id, t.units) end
+		if ev == "bought" then
+			T.Stale(t.id)
+			WC.Send("AH_BOUGHT", t.id, t.units)
+		end
 		return r
 	end,
 	say = function(text) WC.Say(text) end,
@@ -281,12 +284,18 @@ end)
 -- T.Look(itemID, onDone): the house's listings of one item now, by one search
 -- (no press needed: SendSearchQuery is not a hardware call). onDone(text, look)
 -- when it answers, or with why not (the house closed, no answer in 5 s).
--- look = { id, house, at, commodity, total (units listed), rows = { { each,
--- units, mine } ... } cheapest first }, kept in WowCompanionMarketDB.looks[house][id]
+-- look = { id, house, at, commodity, total (units listed), full (every row the house has was
+-- read), rows = { { each, units, mine, owner (a seller's name, when the house gives one), owners
+-- (how many sellers) } ... } cheapest first }, kept in WowCompanionMarketDB.looks[house][id]
 -- so a post can check against it (T.Fresh). An agent reads it through the strip:
 --   WC.Trade.Look(13760, function(t) WowCompanion_Strip.Send(t, 8) end)
-local looking = {} -- itemID -> { onDone = { fn, ... }, at } while a search is out
+local looking = {} -- itemID -> { onDone = { fn, ... }, at, got (batches read) } while a search is out
 local LOOK_ROWS = 15
+-- A search answers with its first rows; the rest are asked for (RequestMore...) as each batch
+-- arrives, MORE batches at most (each is a message to the house, and a deep ladder has hundreds):
+-- a look that stopped short says so (look.full false, look.total every unit the house lists).
+-- A batch that does not come in STALL seconds ends the look with what was read.
+local MORE, STALL = 6, 3
 
 local function looks()
 	local db = WowCompanionMarketDB
@@ -327,7 +336,7 @@ function T.Look(itemID, onDone)
 		C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(itemID),
 			{ { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }, true)
 		C_Timer.After(5, function()
-			if looking[itemID] ~= w or not house then return end
+			if looking[itemID] ~= w or w.got or not house then return end
 			if try < 2 then return ask(try + 1) end
 			endLook(itemID, ("LOOK %d: the house did not answer twice in 5 s (throttled?); ask again."):format(itemID))
 		end)
@@ -352,6 +361,13 @@ function T.Looks(ids, onDone)
 	from(1)
 end
 
+-- a look is no longer what the house holds once a purchase, post or cancel of ours changed it: it
+-- is dropped, and the page showing it asks again (a bought listing stood on the Buy page for a
+-- minute, and a second press on it was answered "gone", 2026-12-05)
+function T.Stale(itemID)
+	if house then looks()[itemID] = nil end
+end
+
 -- the newest look at this house within `seconds` (default 180)
 function T.Fresh(itemID, seconds)
 	if not house then return end
@@ -360,8 +376,8 @@ function T.Fresh(itemID, seconds)
 end
 
 local function onLookEvent(event, a)
-	local id, l
-	if event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+	local id, l, key
+	if event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_ADDED" then
 		id = a
 		if not looking[id] then return end
 		l = { id = id, house = house, at = time(), commodity = true, rows = {},
@@ -372,11 +388,13 @@ local function onLookEvent(event, a)
 				local last = l.rows[#l.rows]
 				local mine = (r.numOwnerItems or 0) > 0 or r.containsOwnerItem or false
 				if last and last.each == r.unitPrice and last.mine == mine then last.units = last.units + r.quantity
-				else l.rows[#l.rows + 1] = { each = r.unitPrice, units = r.quantity, mine = mine } end
+				else l.rows[#l.rows + 1] = { each = r.unitPrice, units = r.quantity, mine = mine,
+					owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners } end
 			end
 		end
-	elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
-		id = a and a.itemID
+		l.full = C_AuctionHouse.HasFullCommoditySearchResults(id)
+	elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED" then
+		id, key = a and a.itemID, a
 		if not id or not looking[id] then return end
 		l = { id = id, house = house, at = time(), commodity = false, rows = {},
 			total = C_AuctionHouse.GetItemSearchResultsQuantity(a) or 0 }
@@ -387,15 +405,30 @@ local function onLookEvent(event, a)
 				-- quantity how many there are (measured 12-02: 3 at 2g19s18c read 21918 / 3)
 				l.rows[#l.rows + 1] = { each = r.buyoutAmount, units = r.quantity,
 					mine = r.containsOwnerItem or false, auctionID = r.auctionID, link = r.itemLink,
-					left = r.timeLeft, bid = r.bidAmount, minBid = r.minBid }
+					left = r.timeLeft, bid = r.bidAmount, minBid = r.minBid,
+					owner = r.owners and r.owners[1], owners = r.totalNumberOfOwners }
 				if r.auctionID then listed[r.auctionID] = { id = id, buyout = r.buyoutAmount } end
 			end
 		end
 		table.sort(l.rows, function(x, y) return x.each < y.each end)
+		l.full = C_AuctionHouse.HasFullItemSearchResults(a)
 	else
 		return
 	end
 	looks()[id] = l
+	-- more of it at the house: asked for, the look ending when it is all read, at MORE batches, or
+	-- when a batch does not come
+	local w = looking[id]
+	w.got = (w.got or 0) + 1
+	if not l.full and w.got < MORE then
+		local batch = w.got
+		if l.commodity then C_AuctionHouse.RequestMoreCommoditySearchResults(id)
+		else C_AuctionHouse.RequestMoreItemSearchResults(key) end
+		C_Timer.After(STALL, function()
+			if looking[id] == w and w.got == batch then endLook(id, T.LookText(l), l) end
+		end)
+		return
+	end
 	endLook(id, T.LookText(l), l)
 end
 
@@ -419,7 +452,10 @@ local posting = WC.PostModel.New({
 	ah = C_AuctionHouse, status = Enum.ItemCommodityStatus, find = inBags, coins = money, now = time,
 	open = function() return house ~= nil end,
 	gold = GetMoney,
-	note = note,
+	note = function(ev, t)
+		if ev == "posted" then T.Stale(t.id) end
+		return note(ev, t)
+	end,
 	serial = function() return #trades() + 1 end,
 	fresh = function(id) return T.Fresh(id) end,
 	look = function(id, fn) T.Look(id, fn) end,
@@ -478,6 +514,7 @@ local function onCancelled()
 	if not c or purchase.Sending() then return end
 	cancel = nil
 	note("cancelled", { auction = c.auction, id = c.id, units = c.units, total = c.total, cost = c.cost })
+	T.Stale(c.id)
 	WC.Say(("Cancelled %s x%d (cost %s; the deposit is lost); it comes back by mail."):format(
 		c.link or name(c.id), c.units, money(c.cost)))
 	ask()
@@ -762,7 +799,7 @@ function WCMailCollect() T.Collect() end
 local f = CreateFrame("Frame")
 for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "MAIL_SHOW", "MAIL_CLOSED",
 	"ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED", "COMMODITY_SEARCH_RESULTS_UPDATED",
-	"AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
+	"COMMODITY_SEARCH_RESULTS_ADDED", "AUCTION_HOUSE_PURCHASE_COMPLETED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
 	"COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_SHOW_ERROR",
 	"AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_POST_WARNING",
 	"AUCTION_MULTISELL_START", "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE",

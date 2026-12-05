@@ -514,7 +514,12 @@ function X.BuyPlace(id, opts)
 	opts = opts or {}
 	local sel -- the commodity's choice { r, k }
 	local taken -- the item listing taken: { auctionID, each }
-	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, enter = function() remember(id) end, upDown = "Through",
+	local since = time() -- the page's own purchases are those from its opening on
+	local place = { id = "buy:" .. id, title = itemName(id) or WAIT, upDown = "Through",
+		enter = function()
+			since = time()
+			remember(id)
+		end,
 		icon = function() return itemIcon(id) end }
 	local function leave()
 		local p = T().Pending()
@@ -590,6 +595,18 @@ function X.BuyPlace(id, opts)
 				dim = sel and i > sel.r }
 			row.step = function(dir) sel = B.Trim(rungs, sel, dir, last) end
 			row.stepWords = "Fewer / more"
+			-- an exact number: triangle types it on the rung under the cursor
+			if canType() then
+				row.more = { words = "Type", fn = function()
+					X.Type(tool, row.key, "", function(text)
+						local n = tonumber(text)
+						if not (n and n >= 1) then return end
+						-- the cursor goes to the rung that many reach: the cursor's rung is what is bought through
+						sel = B.ForUnits(rungs, math.floor(n), last)
+						tool.chosen = "rung:" .. sel.r
+					end)
+				end }
+			end
 			row.onChosen = function() sel = B.Through(rungs, i, last) end
 			if open() and l and n > 0 then
 				if quoted then
@@ -603,6 +620,10 @@ function X.BuyPlace(id, opts)
 		end
 		if opts.limit and last < #rungs then
 			rows[#rows + 1] = { key = "plan-stops", name = "Plan's limit", dim = true }
+		elseif l and l.full == false then
+			-- the house has dearer rungs than were read (Trade.lua reads a few batches)
+			rows[#rows + 1] = { key = "more-up", name = "More up", dim = true,
+				right = l.total and WC.Style.Count(l.total) or nil }
 		end
 		rows[#rows + 1] = { key = "about", name = "About " .. (itemName(id) or "this item"), label = "ABOUT",
 			press = WC.Companion and WC.Companion.CanOpen and WC.Companion.CanOpen("thing") and { words = "Its page", fn = function()
@@ -639,6 +660,12 @@ function X.BuyPlace(id, opts)
 			end
 			lines[#lines + 1] = { text = "Buyout", value = money(r.each) }
 			if r.bid then lines[#lines + 1] = { text = "Bid", value = money(r.bid) } end
+			if (r.units or 1) > 1 then lines[#lines + 1] = { text = "Alike", value = WC.Style.Count(r.units) } end
+			local band = r.left and _G["AUCTION_TIME_LEFT" .. (r.left + 1)]
+			if band then lines[#lines + 1] = { text = "Left", value = band } end
+			if r.owner then
+				lines[#lines + 1] = { text = "Seller", value = (r.owners or 1) > 1 and ("%s +%d"):format(r.owner, r.owners - 1) or r.owner }
+			end
 			lines[#lines + 1] = { text = "You have", value = money(GetMoney()) }
 			if GetMoney() < r.each then lines[#lines + 1] = { text = "Short by", value = money(r.each - GetMoney()), kind = "bad" } end
 		elseif place.rungs then
@@ -655,6 +682,18 @@ function X.BuyPlace(id, opts)
 			if total > GetMoney() then lines[#lines + 1] = { text = "Short by", value = money(total - GetMoney()), kind = "bad" } end
 			if opts.limit then lines[#lines + 1] = { text = ("Plan: %d"):format(opts.units or 0), value = "under " .. money(opts.limit) } end
 		end
+		if place.quoted and C_AuctionHouse.GetQuoteDurationRemaining then
+			lines[#lines + 1] = { text = "Price held", value = ("%d s"):format(C_AuctionHouse.GetQuoteDurationRemaining()) }
+		end
+		-- what was bought here since the page opened: the purchase's own answer, on the page
+		local units, paid = 0, 0
+		local record = T().Record()
+		for i = #record, 1, -1 do
+			local t = record[i]
+			if t.at < since then break end
+			if t.ev == "bought" and t.id == id then units, paid = units + (t.units or 1), paid + (t.total or 0) end
+		end
+		if units > 0 then lines[#lines + 1] = { text = ("Bought %d"):format(units), value = money(paid), kind = "good" } end
 		local refused = T().Refusal()
 		if refused and refused.id == id and refused.at and time() - refused.at < 60 then
 			lines[#lines + 1] = { text = B.Refused(refused.err, REFUSED_NAMES), kind = "bad" }

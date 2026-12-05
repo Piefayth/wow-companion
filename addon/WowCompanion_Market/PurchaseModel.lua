@@ -159,12 +159,15 @@ function P.New(g)
 		finish(b, "cancelled", nil, nil, { why = why })
 	end
 
-	-- once a second while a quote is held: its time out ends it
+	-- once a second while a quote is held: its time out ends it, and the page is told each second
 	function m.Tick()
 		local b = m.buy
-		if b and b.state == "priced" and not b.auctionID and g.ah.GetQuoteDurationRemaining() <= 0 then
+		if not (b and b.state == "priced" and not b.auctionID) then return end
+		if g.ah.GetQuoteDurationRemaining() <= 0 then
 			g.ah.CancelCommoditiesPurchase()
 			finish(b, "expired", false, ("The price of %s was no longer held: press Price again."):format(g.name(b.id)))
+		else
+			g.send("AH_BUY") -- the page counts the held price's seconds down
 		end
 	end
 

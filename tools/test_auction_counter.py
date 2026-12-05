@@ -246,7 +246,7 @@ WC.Trade = {
 	Waiting = function() return { live = MAILOPEN, rows = { { kind = "sold", id = 2318, units = 10, money = 1045 } }, money = 1045 } end,
 	MailOpen = function() return MAILOPEN end, Pending = function() return PENDING end, Refusal = function() return nil end,
 	CancelPurchase = function(why) CANCELLED = why end, Fund = function() return nil end,
-	Me = function() return "Penny Fayth" end, Record = function() return {} end,
+	Me = function() return "Penny Fayth" end, Record = function() return RECORD or {} end,
 	Lengths = function() return { "12 Hours", "24 Hours", "48 Hours" } end,
 }
 """
@@ -490,6 +490,43 @@ tool:Draw()
 out.gear_buy_words = prompt("PAD1")
 WCToolPress("Auction")
 out.pressed_listing = PRESSED[#PRESSED]
+-- a listing's own facts beside it: how many alike, its time left, its seller
+LOOK = { id = 9999, commodity = false, rows = { { each = 95, units = 3, auctionID = 501, link = "cinch-monkey", left = 2, owner = "Grukk", owners = 2 } } }
+AUCTION_TIME_LEFT3 = "Long"
+tool:Draw()
+local function shown(want)
+	for _, r in ipairs(REGIONS) do
+		if r.kind == "FontString" and r.text == want and r:IsVisible() then return true end
+	end
+	return false
+end
+out.listing_facts = table.concat({ tostring(shown("Alike")), tostring(shown("Long")), tostring(shown("Grukk +1")) }, ",")
+tool:Home()
+-- an exact number on a ladder: triangle types it on the rung under the cursor; the house's answer to
+-- a purchase is the page's own line; a ladder the house has more of says so, never as a stop
+LOOK = { id = 4234, commodity = true, full = false, total = 900,
+	rows = { { each = 179, units = 12 }, { each = 185, units = 20 }, { each = 186, units = 40 } } }
+tool:Push(WC.AuctionBuying.BuyPlace(4234))
+out.ladder_more = rows()
+SimpleControllerKeyboard = { Edit = function() end }
+local after3 = C_Timer.After
+C_Timer.After = function(_, fn) fn() end
+tool:Draw()
+out.qty_words = prompt("PAD4")
+pad.triangle()
+local qb = _G.WowCompanionAuctionFindBox
+qb:SetText("25")
+qb.scripts.OnTextChanged(qb)
+qb.scripts.OnEnterPressed(qb)
+tool:Draw()
+out.qty_price = prompt("PAD1")
+SimpleControllerKeyboard = nil
+C_Timer.After = after3
+RECORD = { { ev = "bought", id = 4234, units = 25, total = 4553, at = NOW + 1 } }
+tool:Draw()
+out.bought_shown = shown("Bought 25")
+RECORD = nil
+for _, r in ipairs(REGIONS) do if r.scripts.OnUpdate then r.scripts.OnUpdate(r, 0.016) end end
 tool:Home()
 -- collect: Take all only at an open mailbox
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
@@ -824,6 +861,11 @@ def main():
     want("no post with no price", o["unpriced_post"], None)
     want("a price typed: the post is pressable", o["priced_post"], "WCToolCrossAuction")
     want("typed prices", o["money"], "12005,85,20000,12000,185,12000,nil,nil,nil,nil")
+    want("a listing's facts: alike, time left, seller", o["listing_facts"], "true,true,true")
+    want("a ladder the house has more of says so after its rungs", o["ladder_more"], "rung:1,rung:2,rung:3,more-up,about")
+    want("triangle on a rung types a number", o["qty_words"], "Type")
+    want("a typed number is the quantity priced", o["qty_price"], "Price 25")
+    want("a purchase's answer is the page's own line", o["bought_shown"], True)
     want("the trail in Buying", o["buy_trail"], "Counter  >  Buying")
     want("Buying opens on Find", o["front_first"], "find")
     want("a commodity's rows are its ladder", o["ladder"], "rung:1,rung:2,rung:3,about")

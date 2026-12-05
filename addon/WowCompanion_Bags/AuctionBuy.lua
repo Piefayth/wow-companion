@@ -184,6 +184,12 @@ B.REFUSED = {
 	BidOwn = "That is your own auction",
 	IsBusy = "The house is busy: cross asks again", Unavailable = "The house is busy: cross asks again",
 	DatabaseError = "The house is busy: cross asks again",
+	ItemHasQuote = "Its price is held for another purchase", DoubleBid = "Already bid",
+	RestrictedAccountTrial = "Not on a trial account", HasRestriction = "Your account cannot trade here",
+	NotEnoughItems = "Not that many in your bags", RepairItem = "Repair it first", UsedCharges = "It has charges used",
+	QuestItem = "A quest item", BoundItem = "It is bound to you", ConjuredItem = "A conjured item",
+	LimitedDurationItem = "It runs out", IsBag = "The bag is not empty", EquippedBag = "The bag is worn",
+	WrappedItem = "It is wrapped", LootItem = "It holds loot", ItemBoundToAccountUntilEquip = "It is bound to your account",
 }
 -- an error number the house sent, in words (nil names: the house's own number)
 function B.Refused(err, names)
