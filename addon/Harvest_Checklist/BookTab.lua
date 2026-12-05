@@ -2747,7 +2747,9 @@ end
 -- UI: the page's frames and state (one table: the functions below would close over more than Lua
 -- 5.1's 60 upvalues each otherwise). The rows column's items as drawn (UI.items), the stops among
 -- them (UI.stops: index into UI.items, in order), the page's own cursor (UI.sel: a stop's index).
-local UI = { rowPool = {}, headPool = {}, crumbs = {}, chips = {}, facts = {}, items = {}, stops = {}, sel = 1 }
+local UI = { rowPool = {}, headPool = {}, crumbs = {}, chips = {}, facts = {}, items = {}, stops = {}, sel = 1,
+	HEAD_OPEN = 22, -- a heading that opens its list
+	FACTS_ROOM = 8 + 8 * 17 } -- under the preview's map: its eight lines of Small words, 4 between
 
 local page
 
@@ -3363,13 +3365,13 @@ local function drawMap(sub)
 	drawArrow()
 end
 
--- the preview's lines: what the subject is, where it stands, what is still unknown ("?")
+-- the preview's lines: what the subject is, where it stands, what is still unknown ("?"); never its
+-- name (the row under the cursor, or the band, says it: under the map it was said again)
 local function factLines(it)
 	local out = {}
 	local e = it and it.e
 	local pmap, px, py = player()
 	if it and it.tile then
-		out[1] = ("|cffffd100%s|r"):format(it.pick.name)
 		local f = it.pick.fact and B.FACTS[it.pick.fact]
 		if e and it.unchecked then
 			local d = B.Distance(it.placed, px, py)
@@ -3386,18 +3388,15 @@ local function factLines(it)
 		return out
 	end
 	if it and it.zone then
-		out[1] = ("|cffffd100%s|r"):format(it.name)
-		out[2] = ("%s seen"):format(it.right)
-		if it.mark then out[3] = "? to fill in" end
+		out[1] = ("%s seen"):format(it.right)
+		if it.mark then out[2] = "? to fill in" end
 		return out
 	end
 	if not e then
-		if it and it.name then out[1] = ("|cffffd100%s|r"):format(it.name) end
 		if it and it.why then out[#out + 1] = it.why end
 		for _, w in ipairs(it and it.whyLines or {}) do out[#out + 1] = w end
 		return out
 	end
-	out[1] = ("|cffffd100%s|r"):format(nameOf(e))
 	if e.unseen then out[#out + 1] = "|cff9d9d9dOthers only|r"
 	elseif it.map then
 		local n = #FX.othersAt(e, it.map)
@@ -3495,7 +3494,7 @@ local function drawPreview()
 		if top.place.kind == "chart" then
 			lines, cursor = UI.chartLines(top, f)
 		else
-			lines = { ("|cffffd100%s|r"):format(itemName(item) or "An item") }
+			lines = {}
 			for _, l in ipairs(MK.priceLines(f)) do lines[#lines + 1] = l end
 			for _, l in ipairs(it and not it.e and it.whyLines or {}) do lines[#lines + 1] = l end
 		end
@@ -4304,7 +4303,9 @@ local function layRows()
 		local s = { item = i }
 		if it.heading or it.note then
 			if tileCol > 0 then y = y + TILE.h + TILE.gap tileCol = 0 end
-			s.top, s.h = y, it.status and STATUS_H or HEAD_H
+			-- a heading that opens the list has nothing over it to stand apart from: its words level
+			-- with the preview's top (at HEAD_H the rows began 23 under the map beside them)
+			s.top, s.h = y, it.status and STATUS_H or (i == 1 and UI.HEAD_OPEN or HEAD_H)
 			y = y + s.h
 		else
 			UI.stops[#UI.stops + 1] = i
@@ -5275,8 +5276,7 @@ local function build(p)
 	-- the page walks its own cursor: Blizzard's stays on this one stop, never up onto the tabs
 	WC.HoldCursor(UI.scroll)
 	-- the layout at every size (the design, section 6: rows = clamp(width x 0.55, 240, 340), the
-	-- preview the rest, its map the preview's width and three fifths of it high, at most half the
-	-- height: a window onto the map's art at the art's own scale both ways, never the art stretched).
+	-- preview the rest, its map the preview's width and the panel's height less its lines' room: a window onto the map's art at the art's own scale both ways, never the art stretched).
 	-- Home's rows hold its tiles, so its preview is the narrower side (UI.homeSplit); where there is
 	-- no room for one, the rows across the page and no preview (the design, 9.1)
 	local function lay()
@@ -5302,7 +5302,9 @@ local function build(p)
 		UI.preview:SetPoint("TOPLEFT", LW + S.SEAM + 8, -6)
 		UI.preview:SetPoint("BOTTOMRIGHT", -4, 4)
 		local PW = W - LW - S.SEAM - 12
-		UI.mini:SetSize(math.max(1, PW - 4), math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2))))
+		-- the map takes the panel's height less its lines' room (UI.FACTS_ROOM; at three fifths of its
+		-- width the panel's lower half stood empty); a panel too low for that keeps the old share
+		UI.mini:SetSize(math.max(1, PW - 4), math.max(1, math.min(math.floor(PW * 3 / 5), math.floor(H / 2)), H - 12 - UI.FACTS_ROOM))
 		UI.chart:SetSize(UI.mini:GetWidth(), UI.mini:GetHeight())
 		if nav:Top().place.kind == "chart" then
 			UI.light:ClearAllPoints()
