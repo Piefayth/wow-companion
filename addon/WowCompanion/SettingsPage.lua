@@ -40,9 +40,11 @@ local headers = {} -- section name -> its name in the names well
 -- the controls 200 wide: Blizzard's 250 is for a 920-wide Settings window;
 -- in ours it took half of each row and dwarfed the names
 local ROW_H, GAP, CONTROL_W = 36, 24, 200
--- the names well's width from the page's left; a row's name inset from it;
--- the control's inset from the right edge (a slider's value text after it)
-local SPINE, LABEL_X, EDGE, VALUE_W = 170, 10, 8, 32
+-- the names well's width from the page's left; a row's name inset from it; every control's
+-- right edge from the row's (one line down the page: a dropdown's, a button's, a fact's words, a
+-- slider's value); a slider's value's column, beside its track (the two a dropdown's width)
+local SPINE, LABEL_X, EDGE, VALUE_W = 170, 12, 12, 48
+local FACT_X = 180 -- where a fact's long words may start
 
 local page = CreateFrame("Frame", "WowCompanionSettingsPage", UIParent)
 page:Hide()
@@ -202,7 +204,7 @@ local function settingRow(row, step, prompt)
 	r.name = fs
 	return r
 end
--- the control against the right edge; a slider leaves room for its value
+-- the control against the right edge; a slider's track leaves its value's column
 local function place(r, control, value)
 	control:SetPoint("RIGHT", r, "RIGHT", -(EDGE + (value and VALUE_W or 0)), 0)
 end
@@ -316,12 +318,13 @@ local function slider(row)
 	local s
 	local r = settingRow(row, function(dir) s:OnStepperClicked(dir > 0) end, "Adjust")
 	s = CreateFrame("Frame", nil, r, "MinimalSliderWithSteppersTemplate")
-	s:SetWidth(CONTROL_W)
+	local TRACK = CONTROL_W -- beside it, its value's column: together a dropdown's width
+	s:SetWidth(TRACK)
 	place(r, s, true)
 	s:Init(row.get(), row.min, row.max, row.steps, {})
 	s:SetAlpha(0)
 	local face = CreateFrame("Frame", nil, r)
-	face:SetSize(CONTROL_W, 32)
+	face:SetSize(TRACK, 32)
 	face:SetPoint("RIGHT", r, "RIGHT", -(EDGE + VALUE_W), 0)
 	face:SetFrameLevel(s:GetFrameLevel() + 5)
 	local less = cap(face, "Slide", "Left", 32, function() s:OnStepperClicked(false) end)
@@ -333,7 +336,8 @@ local function slider(row)
 	thumb:SetTexture(controlArt("Slide-Thumb"))
 	thumb:SetSize(36, 32 * FILL)
 	local value = bronze(face)
-	value:SetPoint("LEFT", face, "RIGHT", 4, 0)
+	value:SetPoint("RIGHT", r, "RIGHT", -EDGE, 0)
+	value:SetJustifyH("RIGHT")
 	-- the thumb's travel: between the groove's round ends (8 into each cap),
 	-- as the chat's stops a pixel short of them
 	local INSET = 24
@@ -341,7 +345,7 @@ local function slider(row)
 		v = v or row.get()
 		local span = math.max(1, row.max - row.min)
 		local frac = math.min(1, math.max(0, (v - row.min) / span))
-		local room = CONTROL_W - 2 * INSET - 36
+		local room = TRACK - 2 * INSET - 36
 		thumb:ClearAllPoints()
 		thumb:SetPoint("CENTER", face, "LEFT", INSET + 18 + room * frac, 0)
 		value:SetText(row.format and row.format(v) or tostring(v))
@@ -437,7 +441,9 @@ local function fact(row)
 	r.name:ClearAllPoints()
 	r.name:SetPoint("LEFT", LABEL_X, 0)
 	local value = bronze(r)
-	value:SetPoint("LEFT", r.name, "RIGHT", 12, 0)
+	-- a fact's words end on the controls' edge; long ones start on one line, never ragged after
+	-- their names
+	value:SetPoint("LEFT", r, "LEFT", FACT_X, 0)
 	value:SetPoint("RIGHT", r, "RIGHT", -EDGE, 0)
 	value:SetJustifyH("RIGHT")
 	value:SetWordWrap(false)
@@ -562,7 +568,8 @@ local function layout()
 				h.divider:SetPoint("LEFT", content, "TOPLEFT", BX + SPINE - 2 - SEAM / 2, -y + GAP / 2)
 				h.divider:SetPoint("RIGHT", content, "TOPRIGHT", 0, -y + GAP / 2)
 				section = s
-				h:SetPoint("TOPRIGHT", content, "TOPLEFT", BX + SPINE - 18, -y - 10)
+				-- on its first row's name's baseline
+				h:SetPoint("TOPRIGHT", content, "TOPLEFT", BX + SPINE - 18, -y - 12)
 			end
 			e.frame:SetPoint("TOPLEFT", BX + SPINE, -y)
 			y = y + ROW_H
