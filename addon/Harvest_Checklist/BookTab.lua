@@ -245,11 +245,10 @@ local function work(nextItem)
 	return any
 end
 -- The heat map of a creature on a map (T.Occupancy: how often it was there when each square was
--- looked at), asked of the chosen thing whenever its map is shown (its never-looked ground, below,
--- is drawn with the heat map off too), made in the solver's slice a frame (the first look at a map's
--- path takes several); made again when its edges or the path grew, the last one shown meanwhile (the
--- live updates: never a blank between): nil until first made
-local heatJob -- { key, co, unknown (the job makes a never-looked answer, kept on its occupancy) }
+-- looked at), asked of the chosen thing while the heat map is on (UI.heat), made in the solver's slice
+-- a frame (the first look at a map's path takes several); made again when its edges or the path grew,
+-- the last one shown meanwhile (the live updates: never a blank between): nil until first made
+local heatJob -- { key, co }
 local function heatOf(hk)
 	local key = hk.npc .. ":" .. hk.map
 	local kept, fresh = T.OccupancyKept(C.Facts(), hk.map, hk.npc)
@@ -276,7 +275,7 @@ local function heatWork()
 		return false
 	end
 	if coroutine.status(heatJob.co) ~= "dead" then return false end
-	if not heatJob.unknown then heats[heatJob.key] = h or false end
+	heats[heatJob.key] = h or false
 	heatJob = nil
 	return true
 end
@@ -3052,7 +3051,7 @@ end
 -- of it with its corners moved (G.Fill, SetVertexOffset), and the heat one texture a run of one
 -- count, its squares the shape's own and so inside the edge, blended from heatLow (held by one
 -- place) to heatHigh (by the most).
-local laid = { fills = {}, lines = {}, heats = {}, unknowns = {}, SPAN = 1.4 }
+local laid = { fills = {}, lines = {}, heats = {}, SPAN = 1.4 }
 local function shapeTexture(pool, i, layer, sub)
 	local t = pool[i]
 	if not t then
@@ -3082,14 +3081,9 @@ end
 -- ground drawn when there is one (the player, 2026-12-04: "sometimes the heat map is outside of the
 -- shape"); a square looked at OCC_EMPTY times or more and never holding it faintly grey ("empty",
 -- the preview names the count; information only: a plate missing rules nothing out, Places.lua), round the ground drawn (two plates' reach past it: where it is
--- not, beside where it is); one looked at fewer times says nothing and is not drawn (the ground the
--- journal cannot speak for is the fog's, UI.unknownOf). A share is only as sure as its sample: each
--- square where it was is drawn at the weight its looks earn, n / (n + OCC_EMPTY) (half at the player's
--- line for "looked enough", OCC_EMPTY; a 1 of 1 a twelfth of the way, a 42 of 72 seven eighths), in
--- the same OCC_BINS steps as the share, so 1 of 1 never reads as sure as 42 of 72. { step, rows = { [j]
--- = { c0, c1, key, ... } } (key = bin * (top + 1) + weight: bin 0 empty, its weight 0), top =
--- OCC_BINS, most = { there, looks }, empty (its squares), looked (squares looked at) }, kept per
--- answer and ground drawn.
+-- not, beside where it is); one looked at fewer times says nothing and is not drawn. { step, rows
+-- = { [j] = { c0, c1, bin, ... } } (bin 0 empty), top = OCC_BINS, most = { there, looks }, empty
+-- (its squares), looked (squares looked at) }, kept per answer and ground drawn.
 UI.OCC_BINS = 4 -- (UI's field: the main chunk is at Lua's 200 locals)
 -- the looks a square needs before its counts are shown (grey) or the guide aims at it
 UI.OCC_EMPTY = 10
@@ -3118,8 +3112,7 @@ function UI.occView(a, d)
 			local bin
 			if c[2] > 0 then
 				if not d or G.InShape(d, x, y) then
-					bin = math.max(1, math.ceil(c[2] / c[1] * OCC_BINS)) * (OCC_BINS + 1)
-						+ math.max(1, math.ceil(c[1] / (c[1] + OCC_EMPTY) * OCC_BINS))
+					bin = math.max(1, math.ceil(c[2] / c[1] * OCC_BINS))
 					there = there + 1
 					if not most or c[2] * most[2] > most[1] * c[1] or (c[2] * most[2] == most[1] * c[1] and c[1] > most[2]) then most = { c[2], c[1] } end
 				end
@@ -3142,140 +3135,27 @@ function UI.occView(a, d)
 	a.views[k] = v
 	return v or nil
 end
--- Never-looked ground by a creature, one grammar with the heat: the squares (the heat's) a creature
--- drawn on ground d (B.Drawn) could walk into without the journal seeing it. Its range is connected (it
--- walks, never jumps), so from the edge of its drawn ground it may go on into any square beside it the
--- journal cannot speak for, and from that one into the next; a square the journal can speak for is one
--- looked at UI.OCC_EMPTY times or more (the player's line for saying "never": there the heat answers,
--- there or grey), and it stops the walk; so does a square on ground the game puts nowhere (C.Off's
--- cells) or off the map. And the walk goes no farther from its drawn ground than the plates' reach
--- (G.SETTING + T.PLATE, the farthest an untargeted plate was measured, counted along the squares it
--- walks): the farthest any reading of it reaches, so the farthest a reading made where it was drawn
--- could have shown it; past that the map's own fog of unwalked ground speaks (unbounded, the orphan's
--- ran into 73,696 squares of the land round Orgrimmar; by the fog's cells, one square short of its
--- looks made a cell unknown, 3,837 cells, 2026-12-05). a: its occupancy (T.Occupancy); pace as
--- T.Occupancy's. { step, rows = { [j] = { i0, i1, ... } }, n, cells = { [fog cell] = true }: the fog's
--- cells its drawn ground's edge meets it in, where the guide goes }, nil with none; kept on a per
--- ground drawn.
-function UI.unknownOf(a, d, map, pace)
-	a.unknown = a.unknown or {}
-	if a.unknown[d] ~= nil then return a.unknown[d] or nil end
-	local m = C.Map(map)
-	if not m then return nil end
-	local S, CELL, enough, off = a.step, G.CELL, UI.OCC_EMPTY, C.Off(map)
-	local W, H = math.ceil(m.w / S), math.ceil(m.h / S)
-	local far = math.floor((G.SETTING + T.PLATE) / S)
-	local function cellOf(i, j) return math.floor((j + 0.5) * S / CELL) * m.cols + math.floor((i + 0.5) * S / CELL) end
-	local function open(i, j)
-		if i < 0 or j < 0 or i >= W or j >= H then return false end
-		local row = a.cells[j]
-		local c = row and row[i]
-		if c and c[1] >= enough then return false end
-		return not off[cellOf(i, j)] and not G.InShape(d, (i + 0.5) * S, (j + 0.5) * S)
-	end
-	local seen, queue, steps, cells, count = {}, {}, {}, {}, 0
-	local function add(i, j, step, edge)
-		local k = j * W + i
-		if seen[k] or step > far or not open(i, j) then return end
-		seen[k], count = true, count + 1
-		queue[#queue + 1], steps[#queue + 1] = k, step
-		if edge then cells[cellOf(i, j)] = true end
-	end
-	for j, run in pairs(d.rows) do
-		for q = 1, #run, 2 do
-			for i = run[q], run[q + 1] do
-				add(i - 1, j, 1, true) add(i + 1, j, 1, true) add(i, j - 1, 1, true) add(i, j + 1, 1, true)
-			end
-		end
-		if pace then pace() end
-	end
-	local h = 1
-	while h <= #queue do
-		local k, step = queue[h], steps[h] + 1
-		h = h + 1
-		local i, j = k % W, math.floor(k / W)
-		add(i - 1, j, step) add(i + 1, j, step) add(i, j - 1, step) add(i, j + 1, step)
-		if pace and h % 256 == 0 then pace() end
-	end
-	if count == 0 then
-		a.unknown[d] = false
-		return nil
-	end
-	-- its rows as runs, as the heat's are drawn
-	local byRow = {}
-	for _, k in ipairs(queue) do
-		local j = math.floor(k / W)
-		local row = byRow[j] or {}
-		byRow[j] = row
-		row[#row + 1] = k % W
-	end
-	local rows = {}
-	for j, is in pairs(byRow) do
-		table.sort(is)
-		local out = {}
-		for _, i in ipairs(is) do
-			local n = #out
-			if n > 0 and out[n] == i - 1 then out[n] = i else out[n + 1], out[n + 2] = i, i end
-		end
-		rows[j] = out
-		if pace then pace() end
-	end
-	local v = { step = S, rows = rows, n = count, cells = cells }
-	a.unknown[d] = v
-	return v
-end
-C.BookUnknown = function(a, d, map) return UI.unknownOf(a, d, map) end -- the replay draws it
--- the never-looked ground by ground drawn d of hk's creature (UI.unknownOf) from its occupancy a, made
--- in the same slice as the heat map; nil until made
-function UI.unknownFor(hk, a, d)
-	if not (a and d) then return nil end
-	local kept = a.unknown and a.unknown[d]
-	if kept ~= nil then return kept or nil end
-	-- the heat map's own job first: made on the answer it brings
-	if heatJob and not heatJob.unknown then return nil end
-	local key = "unknown:" .. hk.npc .. ":" .. hk.map
-	if not (heatJob and heatJob.key == key and heatJob.a == a and heatJob.d == d) then
-		heatJob = { key = key, a = a, d = d, unknown = true,
-			co = coroutine.create(function() return UI.unknownOf(a, d, hk.map, pace) end) }
-	end
-	return nil
-end
 function UI.layShapes()
 	local f = UI.shownOn
-	-- the heat map: its occupancy, held to the ground drawn (occView), and the ground beside it the
-	-- journal never looked at, in the fog's colour (UI.unknownOf), the heat map on or off
-	local occ = E.heatKey and f and heatOf(E.heatKey)
-	local heat = UI.heat and occ and UI.occView(occ, E.drawn) or nil
-	local unknown = occ and UI.unknownFor(E.heatKey, occ, E.drawn) or nil
+	-- the heat map: its occupancy, held to the ground drawn (occView)
+	local occ = UI.heat and E.heatKey and f and heatOf(E.heatKey)
+	local heat = occ and UI.occView(occ, E.drawn) or nil
 	-- the same shapes on the same canvas as laid last (the page drawn again as the player walks):
 	-- only scaled, nothing laid again
 	if f and laid.kb then
-		local same = laid.heat == (heat or false) and laid.unknown == (unknown or false) and laid.on == f.map and #laid.shapes == #(E.shapes or {})
+		local same = laid.heat == (heat or false) and laid.on == f.map and #laid.shapes == #(E.shapes or {})
 		for i, sp in ipairs(same and E.shapes or {}) do
 			if laid.shapes[i] ~= sp.shape then same = false break end
 		end
 		if same then return UI.scaleShapes(f.CW / f.m.w, true) end
 	end
-	local nf, nl, nh, nu = 0, 0, 0, 0
-	laid.kb, laid.shapes, laid.heat, laid.unknown, laid.on, laid.drawn = nil, {}, heat or false, unknown or false, f and f.map, E.drawn
+	local nf, nl, nh = 0, 0, 0
+	laid.kb, laid.shapes, laid.heat, laid.on, laid.drawn = nil, {}, heat or false, f and f.map, E.drawn
 	for i, sp in ipairs(E.shapes or {}) do laid.shapes[i] = sp.shape end
-	if f and E.shapes and (#E.shapes > 0 or heat or unknown) then
+	if f and E.shapes and (#E.shapes > 0 or heat) then
 		local kb = f.CW / f.m.w
 		laid.kb = kb
 		UI.shapes:SetScale(1)
-		if unknown then
-			local S = unknown.step
-			for j, row in pairs(unknown.rows) do
-				for q = 1, #row, 2 do
-					nu = nu + 1
-					local t = shapeTexture(laid.unknowns, nu, "BACKGROUND", 1)
-					t:SetColorTexture(unpack(C.MapArt.LOOK.fog))
-					t:ClearAllPoints()
-					t:SetPoint("TOPLEFT", UI.shapes, "TOPLEFT", row[q] * S * kb, -j * S * kb)
-					t:SetSize((row[q + 1] - row[q] + 1) * S * kb, S * kb)
-				end
-			end
-		end
 		for _, sp in ipairs(E.shapes) do
 			local s = sp.shape
 			for _, z in ipairs(G.Fill(s)) do
@@ -3313,11 +3193,7 @@ function UI.layShapes()
 				for q = 1, #row, 3 do
 					nh = nh + 1
 					local t = shapeTexture(laid.heats, nh, "ARTWORK", 1)
-					-- the key's share (its bin) and its sample's weight (occView)
-					local key = row[q + 2]
-					local r, g, b, al = blend(math.floor(key / (heat.top + 1)), heat.top)
-					local w = key % (heat.top + 1)
-					t:SetColorTexture(r, g, b, w > 0 and al * w / heat.top or al)
+					t:SetColorTexture(blend(row[q + 2], heat.top))
 					t:ClearAllPoints()
 					t:SetPoint("TOPLEFT", UI.shapes, "TOPLEFT", row[q] * S * kb, -j * S * kb)
 					t:SetSize((row[q + 1] - row[q] + 1) * S * kb, S * kb)
@@ -3328,8 +3204,7 @@ function UI.layShapes()
 	for i = nf + 1, #laid.fills do laid.fills[i]:Hide() end
 	for i = nl + 1, #laid.lines do laid.lines[i]:Hide() end
 	for i = nh + 1, #laid.heats do laid.heats[i]:Hide() end
-	for i = nu + 1, #laid.unknowns do laid.unknowns[i]:Hide() end
-	laid.counts = { fills = nf, lines = nl, heats = nh, unknowns = nu }
+	laid.counts = { fills = nf, lines = nl, heats = nh }
 	if UI.heatButton then
 		UI.heatButton:SetShown(WC.Mouse() and E.heatKey ~= nil)
 		UI.heatButton:SetText(UI.heat and "Heat: on" or "Heat: off")
@@ -4846,12 +4721,7 @@ end
 -- The guide (square, "Guide me"): the one aim (WC.Aim) at a thing's places, one owner of where the
 -- arrow points for the Compendium. A thing's places are its spots (reached within a window's reach,
 -- T.WINDOW), the areas it may stand in apart from them and where it roams (each reached by walking
--- out of it again without seeing it), or a cell of ground never walked (reached once walked), and
--- with them, in the same nearest-first order, the creature's never-looked ground (UI.unknownOf: the
--- fog's cells where its drawn ground's edge meets ground never looked at, as made for its occupancy
--- when its map was shown; each cell reached when
--- the player stands within G.REACH / 2 of its middle, half a cell's diagonal, so the look covers it
--- whole: where it may walk unseen is where to look next). The
+-- out of it again without seeing it), or a cell of ground never walked (reached once walked). The
 -- guide goes to the nearest place not yet reached this session (by the distance to its edge), and
 -- moves on to the next nearest when that one is reached or the thing's nameplate appears there;
 -- with none left it lets go (the player, 2026-12-04, via Dev: aiming at a creature known only by an
@@ -4883,23 +4753,6 @@ local function guidePlaces(placed)
 end
 GD.places = guidePlaces
 local function say(text) if WC.Say then WC.Say(text) end end
--- g's creature's never-looked ground, as ground places beside its own (above); false while its map
--- has not made it (its occupancy's, kept for the ground drawn)
-function GD.unknown(g)
-	local m = C.Map(g.map)
-	local a = g.npc and g.placed and m and T.OccupancyKept(C.Facts(), g.map, g.npc)
-	local d = a and B.Drawn(g.placed)
-	local v = d and a.unknown and a.unknown[d]
-	if v == nil then return false end
-	local keys = {}
-	for cell in pairs(v and v.cells or {}) do keys[#keys + 1] = cell end
-	table.sort(keys)
-	for _, cell in ipairs(keys) do
-		g.places[#g.places + 1] = { kind = "ground", unknown = true, cell = cell, r = 0,
-			x = (cell % m.cols + 0.5) * G.CELL, y = (math.floor(cell / m.cols) + 0.5) * G.CELL }
-	end
-	return true
-end
 -- how far the player at px, py is from guide place p: a spot's or a cell's circle's edge, an area's
 -- shape's nearest point (0 inside), and that point
 local function apart(p, px, py)
@@ -4928,8 +4781,7 @@ local function point(g, i, px, py)
 			x, y = (row[1] + 0.5) * p.shape.step, (p.shape.j0 + 0.5) * p.shape.step
 		end
 	end
-	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name)
-		or p.unknown and ("%s: never looked"):format(g.name) or g.name
+	local label = p.kind == "area" and ("%s: the edge of where it may stand"):format(g.name) or g.name
 	WC.Aim.Set("compendium", g.key, { { map = g.map, x = x / m.w * 100, y = y / m.h * 100, label = label } }, g.name)
 end
 -- the hottest square of area place p not yet gone to (g.hot), from the player at px, py (above):
@@ -4990,7 +4842,6 @@ function GD.step()
 		GD.frame:UnregisterAllEvents()
 		return
 	end
-	if not g.unknownIn then g.unknownIn = GD.unknown(g) end
 	local pmap, px, py = player()
 	local here = pmap == g.map and px
 	-- each area the player stands in, apart (a thing's areas may overlap: standing in two at once,
@@ -4998,9 +4849,7 @@ function GD.step()
 	for i, p in ipairs(g.places) do
 		if not g.reached[i] then
 			if p.kind == "ground" then
-				if p.unknown then
-					if here and (px - p.x) ^ 2 + (py - p.y) ^ 2 <= (G.REACH / 2) ^ 2 then g.reached[i] = true end
-				elseif C.Whole(g.map)[p.cell] then g.reached[i] = true end
+				if C.Whole(g.map)[p.cell] then g.reached[i] = true end
 			elseif here then
 				local inside = within(p, px, py)
 				if p.kind == "spot" then
@@ -5102,8 +4951,7 @@ function GD.start(sub)
 		places = guidePlaces(sub.placed or placeOf(sub.e, sub.map))
 	end
 	if #places == 0 or not C.Map(sub.map) then return end
-	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {},
-		placed = not sub.cell and (sub.placed or placeOf(sub.e, sub.map)) or nil }
+	GD.cur = { key = sub.key or keyOf(sub.e), npc = sub.e and sub.e.npc, map = sub.map, name = sub.name, places = places, reached = {}, insides = {}, said = {}, hot = {} }
 	-- held first, so the step that points the arrow finds the guide its own
 	WC.Aim.Hold("compendium", GD.cur.key)
 	GD.frame:SetScript("OnUpdate", tick)

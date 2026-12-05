@@ -1104,17 +1104,12 @@ do
 					end
 				end
 				-- its plate appears: in view; the places within the plates' reach reached, held only
-				-- while one lies beyond it (its own, and the never-looked ground beside it the guide
-				-- goes on to, BookTab's GD.unknown)
-				local all = GD.cur.places
-				for _, pl in ipairs(all) do
-					if pl.kind == "ground" and not pl.unknown then problem("the guide to a thing holds ground not its never-looked") end
-				end
+				-- while one lies beyond it
 				UNITGUIDS = { nameplate1 = "Creature-0-1-1-1-4-0000000001" }
 				GD.plate("nameplate1")
 				if not said("Four in view") then problem("the guide: its plate appeared and nothing said it is in view") end
 				local beyond = false
-				for _, pl in ipairs(all) do
+				for _, pl in ipairs(places) do
 					if apartOf(pl, tx, ty) > 45 + C.Places.PLATE then beyond = true end
 				end
 				if WC.Aim.Holds("compendium") ~= beyond then problem("the guide after its plate in view: held %s, a place beyond its reach %s", tostring(WC.Aim.Holds("compendium")), tostring(beyond)) end

@@ -844,7 +844,7 @@ end
 -- without its sample: { step, cells = { [j] = { [i] = { looks, there } } } } (squares looked at only),
 -- nil when nothing was looked at. pace as T.Places'. Kept (f.occ) until its edges or the path grow:
 -- the looks of the map's path are counted once for every creature (f.looks), each new point added.
-local OCC_PACE = 8 -- path points between paces (each lays up to ~130 squares: 64 made a slice of 15 ms once the map showed every creature's heat, 2026-12-05)
+local OCC_PACE = 64 -- path points between paces
 local function squaresOf(px, py, R, S, fn)
 	local r2 = R * R
 	for j = math.floor((py - R) / S), math.floor((py + R) / S) do
