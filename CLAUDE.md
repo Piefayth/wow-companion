@@ -414,7 +414,8 @@ extras a player may use, never required (the player, 2026-11-11).
     unit class, sex, PvP flag, creature type, which interaction distances it was within out of a fight, a plate's unit behind
     the camera or not (whether a unit off the screen gets a plate: unmeasured), the player's drunkenness, whether it bears on
     a quest in the log and the quests its tooltip names, whether it was disturbed (combat, a target, the player on its threat
-    list; schema 19, Core's `H.Disturbed`, also on every edge with `tap`: its health is secret out of a fight too, measured), never one a player
+    list; schema 19, Core's `H.Disturbed`, also on every edge with `tap`: its health is secret out of a fight too, measured), the life
+    Edges.lua numbered it by once its plate had shown (schema 20), never one a player
     controls; world objects at the soft-interact target; the game's other interaction windows (bank, mail,
     flight master, innkeeper, trainer...) as dialog lines; gossip option IDs and icons), `Edges` (each creature's edges: its plate coming and going and each interaction distance or range of the
     character's own spells crossed while it has one (the rungs: one spell per distinct range in the spellbook, a "rungs"
@@ -497,10 +498,11 @@ extras a player may use, never required (the player, 2026-11-11).
     in a burst, never a window's spot or a roamer; a cut that would leave nothing is overruled, presence winning (counted
     in `f.stats`; the player, 2026-12-04); a nameplate's readings (unit lines, edges) place a creature only under trusted
     plate settings (every plate kind, offscreen ones on, schema 13 on: older readings were blown away, the player,
-    2026-12-04), and only undisturbed (out of a fight, no target, off the player's threat list, untagged by others:
-    a pulled creature is seen where it was dragged, "the undisturbed state has much higher confidence", the player,
-    2026-12-04; schema 19 on, older readings place nothing; a stretch it was seen disturbed on reads no absence of it),
-    a plate's sighting being its life's "in" edge, never a place of its own; which places were written in
+    2026-12-04), and only undisturbed (out of a fight, off the player's threat list, untagged by others: a pulled
+    creature is seen where it was dragged, "the undisturbed state has much higher confidence", the player, 2026-12-04;
+    a target alone is no disturbance, idle town creatures have one; schema 19 on, older readings place nothing; a
+    stretch it was seen disturbed on reads no absence of it), a plate's sighting being its life's "in" edge, never a
+    place of its own, and a target, mouse or soft sighting going on the life its unit line names (schema 20); which places were written in
     whole thousandths (before schema 14, widened by their rounding) is their session's schema;
     `T.Places`: a spot (no wider than `T.SPOT`; the spots of one ID that overlap one), an area, or where it roams when one
     life's bounds share no point, with how many were seen at once; never a database's spawn: its spawns are claims about

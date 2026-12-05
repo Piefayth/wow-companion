@@ -193,13 +193,16 @@ end
 -- the only ones a nameplate's reading places a creature under (the player, 2026-12-04: old readings
 -- under other settings blown away): Grid.lua's G.Trusted, the same test "walked" reads
 local function trusted(rec) return Grid.Trusted(Grid.Plates(rec)) end
--- A record of a creature undisturbed (Harvest's H.Disturbed, schema 19): out of a fight, no target,
--- the player not on its threat list, untagged by others. Only such a one says where it stands: a
--- pulled creature (a party tags it far off and drags it to the player, whose plate sees it first) is
--- seen where it was dragged (the player, 2026-12-04: "the undisturbed state has much higher
--- confidence"). A record without the fields (before schema 19) or with one unread is not.
+-- A record of a creature undisturbed (Harvest's H.Disturbed, schema 19): out of a fight, the player
+-- not on its threat list, untagged by others. Only such a one says where it stands: a pulled creature
+-- (a party tags it far off and drags it to the player, whose plate sees it first) is seen where it was
+-- dragged (the player, 2026-12-04: "the undisturbed state has much higher confidence"). Having a
+-- target is not disturbance: idle town creatures out of a fight have one (2 of 10 plates in
+-- Orgrimmar, read 2026-12-04; the orphans' made every one of their stretches "disturbed", so no
+-- absence of theirs was ever read). A record without the fields (before schema 19) or with one
+-- unread is not.
 local function calm(rec)
-	return rec.combat == false and rec.target == false and rec.threat == -1 and rec.tap == false
+	return rec.combat == false and rec.threat == -1 and rec.tap == false
 end
 -- a stretch ends (a layer move, an instance left or entered): the creatures in view then are gone
 -- from it, their runs closed with no distance read
@@ -327,10 +330,19 @@ function add(f, rec, time, scope, reach)
 		local peace = rec.npc and f.peace[rec.npc] ~= was
 		-- placed only under trusted settings (trusted), where a plate's sighting is its life's "in"
 		-- edge too (Harvest's Units.lua and Edges.lua read the same NAME_PLATE_UNIT_ADDED): the edge
-		-- places it, with its life. Another way of seeing it (target, mouse, soft) is a sighting no
-		-- life names, bound by the interaction distances when read (T.NEAR); nothing without a bound
+		-- places it, with its life. Another way of seeing it (target, mouse, soft) bounds it by the
+		-- interaction distances when read (T.NEAR): on its life when the record names one (schema 20:
+		-- its plate had shown), so one moment of a creature that walks never stands as a spot of its
+		-- own beside its life's roaming; else a sighting no life names. Nothing without a bound
 		local sc = scope and f.scopes[scope]
 		if rec.via == "plate" or not (sc and sc.trust) or not rec.near or not calm(rec) then return peace or false end
+		if rec.life then
+			local l, wider = life(f, scope, rec.life, rec.npc, rec, time)
+			if not l then return peace or false end
+			local changed = wider
+			nearBounds(rec.near, function(lo, hi) changed = bound(l.bounds, l.has, rec, lo, hi, sc.rounded) or changed end)
+			return changed or peace or false
+		end
 		local lo, hi = 0, math.huge
 		nearBounds(rec.near, function(x, z) lo, hi = math.max(lo, x), math.min(hi, z) end)
 		return hi < math.huge and sight(f, rec.npc, rec, lo, hi, scope) or peace or false

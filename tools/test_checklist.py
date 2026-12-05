@@ -827,7 +827,8 @@ TRUSTED = {"kind": "session", "schema": 17, "time": 1, "start": "login", "namepl
            "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1", "nameplateShowAll": "1",
            "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"}
 # a creature's record undisturbed (Harvest's H.Disturbed, schema 19), the only kind that places it:
-# out of a fight, no target, the player off its threat list, untagged by others
+# out of a fight, the player off its threat list, untagged by others (a target alone is no disturbance:
+# idle town creatures have one)
 CALM = {"tap": False, "combat": False, "target": False, "threat": -1}
 
 
@@ -978,7 +979,7 @@ def absences(lua, G, T, rnd, check):
         return any(T.Shape(a) and G.InShape(T.Shape(a), x, y) for a in things(p))
 
     def world(seed, tx, ty, kind, foot=True, burst=False, window=False, peace=None, roam=False, pinned=False, holiday=None,
-              pulled=False):
+              pulled=False, targeting=False, glimpse=False):
         r = random.Random(seed)
         f = T.Facts()
         ms = [0]
@@ -991,7 +992,9 @@ def absences(lua, G, T, rnd, check):
         def add(rec):
             T.Add(f, lua.table_from(rec), 1, "s", 45, cur[0])
 
-        def edge(e, x, y, near=0, life=1, npc=9, at_ms=None, calm=CALM):
+        def edge(e, x, y, near=0, life=1, npc=9, at_ms=None, calm=None):
+            # targeting: out of a fight with a target all along (the orphans', 2026-12-04): still calm
+            calm = calm or (dict(CALM, target=True) if targeting else CALM)
             ms[0] = at_ms if at_ms is not None else ms[0] + 1000
             add(dict(calm, kind="edge", edge=e, npc=npc, life=life, near=near, dead=False, loading=False,
                      map=7, x=x, y=y, ms=ms[0]))
@@ -1018,6 +1021,10 @@ def absences(lua, G, T, rnd, check):
         edge("in", x, y, near=15 if pinned else 0)
         if window:
             add({"kind": "dialog", "what": "gossip", "src": "npc", "id": 9, "life": 1, "map": 7, "x": tx + 2, "y": ty})
+        if glimpse:
+            # targeted by the player once its plate had shown (schema 20: the unit line names its life),
+            # within every interaction distance: a bound on its life, never a sighting of its own
+            add(dict(CALM, kind="unit", via="target", npc=9, life=1, map=7, x=tx + 3, y=ty, near=15, attack=False))
         if roam:
             edge("near", tx + 200, ty, near=15)  # seen again 200 yd off: it moved
         ox, oy = tx + 38, ty  # its plate going at a distance
@@ -1071,6 +1078,17 @@ def absences(lua, G, T, rnd, check):
                       % (run, name, squares(p), squares(q)))
         p, f = world(seed, tx, ty, kind="gap", roam=True)
         check(p.moved and f.stats.cut == 0, "15 run %d: a roamer was cut" % run)
+        # a creature with a target out of a fight (the orphans) is calm: its absences are read
+        p, f = world(seed, tx, ty, kind="gap", targeting=True)
+        q, _ = world(seed, tx, ty, kind="gap", foot=False, targeting=True)
+        check(holds(p, tx, ty) and squares(p) < squares(q),
+              "15 run %d (a target out of a fight): read as disturbed (%d of %d squares)" % (run, squares(p), squares(q)))
+        # a target sighting naming its life bounds that life (one place), never a spot beside it
+        p, f = world(seed, tx, ty, kind="gap", glimpse=True)
+        sights = f.sights[9]
+        check(not (sights and sights[7]), "15 run %d (a glimpse of a life): kept as a sighting of its own" % run)
+        check(holds(p, tx, ty) and len(things(p)) == 1 and len(list(p.spots.values())) == 1,
+              "15 run %d (a glimpse of a life): not one spot where it stood (%d places)" % (run, len(things(p))))
         # pulled (the player, 2026-12-04: "the undisturbed state has much higher confidence"): its
         # sightings in a fight where it was dragged place nothing, never make it a roamer, and leave its
         # plate's absences on that stretch unread; its undisturbed ones still place it

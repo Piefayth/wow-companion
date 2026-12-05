@@ -68,7 +68,7 @@ import market  # noqa: E402
 
 # a record's fields in its line, as addon/Harvest/Model.lua's FIELDS (the test compares them),
 # in the schema Journal.lua writes now
-SCHEMA = 19
+SCHEMA = 20
 FIELDS = {
     "kill": ["k", "npc", "group", "map", "x", "y", "late"],
     "corpse": ["k", "npc", "result", "by", "tap"],
@@ -79,7 +79,7 @@ FIELDS = {
     "container": ["id", "copper", "items", "mixed", "busy"],
     "at": ["map", "x", "y", "as", "z", "ze", "area", "art"],
     "unit": ["via", "npc", "level", "class", "reaction", "map", "x", "y", "dead", "attack", "near", "tap", "them", "sex",
-             "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat"],
+             "pvp", "uclass", "behind", "drunk", "ctype", "related", "quests", "combat", "target", "threat", "life"],
     "dialog": ["what", "source", "map", "x", "y", "life"],
     "edge": ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms", "alpha", "range", "tap", "combat", "target",
              "threat"],
@@ -243,6 +243,11 @@ for _schema in range(1, 19):
     BEFORE.setdefault(_schema, {}).setdefault("unit", CHANGED17["unit"] + ["ctype", "related", "quests"])
     BEFORE.setdefault(_schema, {}).setdefault("edge", ["edge", "npc", "life", "near", "dead", "loading", "map", "x", "y", "ms",
                                                        "alpha", "range"])
+# schema 20 gave unit its life (Edges.lua's number, when its plate had shown); every older schema with no
+# entry of its own had schema 19's
+for _schema in range(1, 20):
+    BEFORE.setdefault(_schema, {}).setdefault("unit", CHANGED17["unit"] + ["ctype", "related", "quests", "combat", "target",
+                                                                           "threat"])
 HEADERS = {"session", "count"}  # key=value lines
 WORDS = {"result", "by", "window", "via", "class", "what", "as", "open", "state", "error", "edge", "guid"}  # kept as text
 FLAGS = {"tap", "mixed", "filtered", "usable", "repair", "known", "dead", "base", "attack", "raid", "won", "busy", "pvp", "behind", "late", "loading",

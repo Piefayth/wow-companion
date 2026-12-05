@@ -12,7 +12,9 @@
 -- C_QuestLog.UnitIsRelatedToActiveQuest) and, unless that says no, the quests its tooltip names
 -- (quests: each QuestTitle line's ID, as QuestieTrace found Forever's tooltips list them; the
 -- 2026-12-04 audit's 5: a quest's creature was never named before), whether it was disturbed (combat,
--- target, threat: Core.lua's H.Disturbed; schema 19), and where the player stood (its health is hidden out of a
+-- target, threat: Core.lua's H.Disturbed; schema 19), the life Edges.lua numbered it by when its plate
+-- had shown (life, schema 20: a target, mouse or soft sighting of a creature then goes on that life,
+-- never a place of its own), and where the player stood (its health is hidden out of a
 -- fight too: the combat log file has it, plan.md m6). Other players and their pets are never read past the kind of their GUID,
 -- and a creature a player controls (a totem, a guardian: a Creature GUID like the world's) is
 -- not written, only counted (unit.theirs): it is a player's, not the world's. Nor is one whose
@@ -81,7 +83,8 @@ local function sighted(unit, via, guid)
 		uclass = H.Read("unit.uclass", (select(2, UnitClassBase(unit)))),
 		behind = via == "plate" and H.Read("unit.behind", C_NamePlateManager.IsNamePlateUnitBehindCamera(unit)) or nil,
 		drunk = H.drunk, ctype = H.Read("unit.ctype", (select(2, UnitCreatureType(unit)))), related = related,
-		quests = related ~= false and quests(unit) or nil, combat = combat, target = target, threat = threat })
+		quests = related ~= false and quests(unit) or nil, combat = combat, target = target, threat = threat,
+		life = H.Life(guid) })
 end
 
 local function token(unit, via)

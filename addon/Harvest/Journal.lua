@@ -41,8 +41,9 @@ local M = H.Model
 -- graveyard and entrance lines; an empty window's corpse as its kill window (Model.lua's Shut); 18
 -- the header's events and the events line (Holidays.lua: the holidays on, by the calendar); 19
 -- unit's and edge's combat, target and threat, and edge's tap (Core.lua's H.Disturbed: a pulled
--- creature is seen where it was dragged, so only an undisturbed one says where it stands)
-local SCHEMA = 19
+-- creature is seen where it was dragged, so only an undisturbed one says where it stands); 20
+-- unit's life (Edges.lua's number once its plate had shown: a target sighting goes on that life)
+local SCHEMA = 20
 local CHUNK = 900 -- seconds a chunk stays open
 
 local subscribers = {}
