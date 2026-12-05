@@ -423,16 +423,12 @@ local function buildTabs(frame, messages)
 	hint:SetJustifyH("LEFT")
 	hint:SetWordWrap(false)
 	hint:SetTextColor(unpack(WC.Style.DIM))
-	local function paintHint()
-		hint:SetText(("Ask %s: type, then Enter (Tab: another conversation)"):format(WC.Conversations.Label(WowCompanion_ViewSlot())))
-		hint:SetShown(box:GetText() == "" and not box:HasFocus())
-	end
+	hint:SetText("Ask")
+	local function paintHint() hint:SetShown(box:GetText() == "" and not box:HasFocus()) end
 	box:SetScript("OnEditFocusGained", paintHint)
 	box:SetScript("OnEditFocusLost", paintHint)
 	box:SetScript("OnTextChanged", paintHint)
 	box:SetScript("OnShow", paintHint)
-	hooksecurefunc("WowCompanion_SetConversation", paintHint)
-	WC.Module("RequestBox"):On("COMPANION_STATUS", paintHint)
 	box:SetScript("OnEscapePressed", box.ClearFocus)
 	-- Tab and Shift+Tab pick the conversation the line goes to, as Tab in
 	-- Blizzard's chat box cycles who a line goes to: the box has the keyboard,

@@ -84,12 +84,13 @@ bandText:SetPoint("TOPLEFT", bandName, "BOTTOMLEFT", 0, -4)
 bandText:SetPoint("BOTTOMRIGHT", -EDGE, 2)
 bandText:SetJustifyH("LEFT")
 bandText:SetJustifyV("TOP")
+bandText:SetTextColor(1, 1, 1)
 -- a row's label or note: a string, or a function for one that changes
 local function textOf(v)
 	if type(v) == "function" then return v() end
 	return v
 end
--- with no row under the cursor, what the band is for, dimmed. Which section the cursor is in
+-- with no row under the cursor, the band is empty. Which section the cursor is in
 -- (none: the page's first) is told on the bus, SETTINGS_WHERE: the Companion window's header says it.
 local described
 local sectionOf
@@ -100,11 +101,9 @@ local function describe(row)
 	if row and row.text then
 		bandName:SetText(textOf(row.label))
 		bandText:SetText(textOf(row.text))
-		bandText:SetTextColor(1, 1, 1)
 	else
 		bandName:SetText("")
-		bandText:SetText("Move onto a setting to read what it does.")
-		bandText:SetTextColor(0.5, 0.5, 0.5)
+		bandText:SetText("")
 	end
 end
 
