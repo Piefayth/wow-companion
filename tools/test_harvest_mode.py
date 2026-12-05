@@ -1,5 +1,6 @@
-"""Harvest mode's settings (addon/Harvest/Mode.lua): the plate settings kept and put back, and the
-friendly soft-target beam as temporary values over Blizzard's own.
+"""Harvest mode's settings (addon/Harvest/Mode.lua): the plate settings set and put back, and no
+targeting setting ever touched (the friendly soft-target beam cast the player's helpful spells on
+strangers, 2026-12-05).
 
     python -I tools/test_harvest_mode.py
 
@@ -62,46 +63,27 @@ def main():
         if not same:
             problems.append(f"{what}: {name} is {got}, expected {value}")
 
-    def enemy_untouched(what):
-        for n, v in (("SoftTargetEnemy", "1"), ("SoftTargetEnemyArc", "1"), ("SoftTargetInteractArc", "1")):
+    def targeting_untouched(what):
+        for n, v in (("SoftTargetFriend", "0"), ("SoftTargetFriendArc", "2"), ("SoftTargetFriendRange", "45"),
+                     ("SoftTargetEnemy", "1"), ("SoftTargetEnemyArc", "1"), ("SoftTargetInteractArc", "1")):
             expect(what, n, v)
 
     g.fire("PLAYER_LOGIN")
-    expect("off at login", "SoftTargetFriend", "0")
+    targeting_untouched("off at login")
     g.HarvestDB.mode = True
     g.Harvest.ModeApply()
-    expect("on", "SoftTargetFriend", "3")
-    expect("on", "SoftTargetFriendArc", "0")
-    expect("on", "SoftTargetFriendRange", "45")
-    enemy_untouched("on")
-    if g.saved.SoftTargetFriend != "0" or g.saved.SoftTargetFriendArc != "2":
-        problems.append("on: the beam changed a saved value")
-    # an input-mode change: Blizzard sets its temporary values again, the beam goes over them the frame after
-    blizzard()
-    g.fire("INPUT_DEVICE_INTERFACE_TRANSITION")
-    expect("after Blizzard's reset, same frame", "SoftTargetFriendArc", "2")
-    g.frames()
-    expect("after Blizzard's reset", "SoftTargetFriendArc", "0")
-    expect("after Blizzard's reset", "SoftTargetFriend", "3")
-    enemy_untouched("after Blizzard's reset")
-    # off: what the beam covered is back
+    expect("on", "nameplateMaxDistance", "60")
+    expect("on", "nameplateShowOffscreen", "1")
+    targeting_untouched("on")
     g.HarvestDB.mode = False
     g.Harvest.ModeApply()
-    expect("off", "SoftTargetFriend", "0")
-    expect("off", "SoftTargetFriendArc", "2")
-    expect("off", "SoftTargetFriendRange", "45")
-    enemy_untouched("off")
-    # a fight holds the beam back
-    g.fight = True
+    expect("off", "nameplateShowOffscreen", "0")
+    targeting_untouched("off")
     g.HarvestDB.mode = True
     g.Harvest.ModeApply()
-    expect("in a fight", "SoftTargetFriendArc", "2")
-    # nothing saved to put back at logout
-    g.fight = False
-    g.Harvest.ModeApply()
     g.fire("PLAYER_LOGOUT")
-    if g.saved.SoftTargetFriend != "0" or g.saved.SoftTargetFriendArc != "2":
-        problems.append("logout: a saved friend setting changed")
+    expect("logout", "nameplateShowOffscreen", "0")
+    targeting_untouched("logout")
     for p in problems:
         print(p)
     print(f"harvest mode: {len(problems)} problems")
