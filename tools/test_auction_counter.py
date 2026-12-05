@@ -153,15 +153,23 @@ C_Timer = { After = function() end }
 FIGHT = false
 InCombatLockdown = function() return FIGHT end
 Enum = { ItemClass = { Weapon = 2, Armor = 4 }, AuctionHouseError = { ItemNotFound = 1, NotEnoughMoney = 2 } }
-NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit Cinch", [3820] = "Stranglekelp" }
+NAMES = { [2318] = "Light Leather", [4234] = "Heavy Leather", [9999] = "Bandit Cinch", [3820] = "Stranglekelp",
+	[9998] = "Plate Helm", [9997] = "Silk Gloves" }
+-- the level an item needs; this character's level and class (the helm is plate: not for it)
+NEEDS = { [9999] = 20, [9998] = 10, [9997] = 30 }
+UnitLevel = function() return 20 end
+C_PlayerInfo = { CanUseItem = function(id) return id ~= 9998 end }
 C_Item = {
 	-- a name the client has cached; the whole read's items named once BIG is set
-	GetItemInfo = function(id) return NAMES[id] or (BIG and id >= 100000 and ("Bolt of Cloth " .. id)) or nil end,
+	GetItemInfo = function(id)
+		local name = NAMES[id] or (BIG and id >= 100000 and ("Bolt of Cloth " .. id)) or nil
+		if name then return name, nil, 2, nil, NEEDS[id] or 1 end
+	end,
 	-- every ask kept: Find must never ask the game per letter
 	RequestLoadItemDataByID = function(id) ASKS = (ASKS or 0) + 1 end,
 	GetItemIconByID = function() return 134400 end,
 	-- class 7 (trade goods) in two kinds, leather (2318, 4234) and the rest; the belt a worn thing
-	GetItemInfoInstant = function(id) return id, nil, nil, id == 9999 and "INVTYPE_WAIST" or "", nil, id == 9999 and 4 or 7, (id == 2318 or id == 4234) and 6 or 0 end,
+	GetItemInfoInstant = function(id) return id, nil, nil, id == 9999 and "INVTYPE_WAIST" or "", nil, NEEDS[id] and 4 or 7, (id == 2318 or id == 4234) and 6 or 0 end,
 	GetItemSubClassInfo = function(c, s) return s == 6 and "Leather" or "Other" end,
 	GetItemCount = function() return 0 end,
 	GetItemStats = function(link) return link == "worn-belt" and { ITEM_MOD_AGILITY_SHORT = 2 } or { ITEM_MOD_AGILITY_SHORT = 4 } end,
@@ -186,6 +194,8 @@ SCAN = { taken = NOW - 600, items = {
 	[2318] = "5,500,2;10,1100,2",                -- 100 x5, 110 x10
 	[3820] = "3,300,2",
 	[9999] = "1,95,2,1001;1,110,2,1001;1,120,2,1002",
+	[9998] = "1,80,2",
+	[9997] = "1,70,2",
 	[7777] = "4,400,2",                          -- not in the client's cache: named only when the game sends it
 } }
 WC = {
@@ -642,6 +652,24 @@ tool.chosen = "shelves:4"
 tool:Draw()
 pad.cross()
 out.shelf_one = rows()
+-- a list's views: gear opens on Usable; left and right step them; each a whole way of reading the list
+local function chipsSaid()
+	local v = tool:Top().views(tool)
+	local t = {}
+	for _, c in ipairs(v.chips) do t[#t + 1] = (c.key == v.chosen and "*" or "") .. c.name .. (c.dim and "-" or "") end
+	return table.concat(t, ",")
+end
+out.views_chips = chipsSaid()
+out.views_word = prompt("DIRPADHORIZONTAL")
+pad.move(1, 0)
+out.views_level = rows()
+pad.move(1, 0)
+out.views_cheap = rows()
+pad.move(1, 0)
+pad.move(1, 0)
+out.views_name = rows()
+pad.move(1, 0)
+out.views_round = chipsSaid()
 tool:Home()
 -- collect: Take all only at an open mailbox
 tool:Push({ id = "dummy", title = "x", items = function() return {} end })
@@ -1055,7 +1083,13 @@ def main():
     want("a class's kinds", o["shelf_kinds"], "shelves:7:6,shelves:7:0")
     want("the trail in a class", o["shelf_trail"], "Counter  >  Buying  >  Shelves  >  Trade Goods")
     want("a kind's items, by name", o["shelf_items"], "item:4234,item:2318")
-    want("a class of one kind opens as its items", o["shelf_one"], "item:9999")
+    want("a class of one kind opens as its items, gear on what this character can use", o["shelf_one"], "item:9999")
+    want("a list's views, gear's on Usable", o["views_chips"], "*Usable,My level,Cheapest,Most sold,Name")
+    want("left and right are the views", o["views_word"], "View")
+    want("My level: usable and needing this level", o["views_level"], "item:9999")
+    want("Cheapest: all, cheapest first", o["views_cheap"], "item:9997,item:9998,item:9999")
+    want("Name: all, by name", o["views_name"], "item:9999,item:9998,item:9997")
+    want("the views turn round", o["views_round"], "*Usable,My level,Cheapest,Most sold,Name")
     want("the trail in Buying", o["buy_trail"], "Counter  >  Buying")
     want("Buying opens on Find", o["front_first"], "find")
     want("a commodity's Buy page: how many, and the buy", o["ladder"], "units,buy")

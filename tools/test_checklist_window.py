@@ -375,6 +375,12 @@ do
 	local stop = BOOKPAGE.pad and BOOKPAGE.pad.first and BOOKPAGE.pad.first()
 	if not (stop and stop.held) then problem("the Compendium's one stop does not hold the controller's cursor: it can leave for the tabs") end
 end
+-- the stop is shown at every place: Blizzard's cursor on a hidden button makes any QUEST_LOG_UPDATE
+-- focus the world map (QuestMapFrame.lua's full update), a Lua error and the cursor suspended (2026-12-05)
+function stopShown(where)
+	local stop = BOOKPAGE.pad.first()
+	if not stop:IsVisible() then problem("%s hides the Compendium's one stop, where Blizzard's cursor is", where) end
+end
 -- every creature and object a record of the journal names: all the Compendium may show
 local saw = {}
 for _, text in ipairs(HarvestDB.chunks) do
@@ -802,6 +808,7 @@ do
 	frames(1)
 	if nav:Top().place.kind ~= "map" then problem("triangle on Nearby did not open the Map")
 	else
+		stopShown("the Map")
 		trail("map")
 		local set = UI.mapSet or {}
 		local chosen = UI.mapChosen
@@ -1635,6 +1642,7 @@ if WEST then
 	local none = true
 	for _, f in ipairs(UI.facts) do if f.shown then none = false end end
 	if not none and not UI.chart.shown then problem("the Chart: no chart drawn") end
+	stopShown("the Chart")
 	page.pad.circle()
 	frames(1)
 	if nav:Depth() ~= 1 then problem("the Chart: circle left the stack %d deep", nav:Depth()) end

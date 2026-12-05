@@ -39,23 +39,7 @@
 --   WC.Errands.Remove(idOrText) -> true | nil, why
 --   WC.Errands.Edit(idOrText, { text=, note=, place=, due= }) -> true | nil, why  (done stays)
 --   WC.Errands.List() -> open errands, newest first
--- done kinds (all given must hold; momentary ones count once seen):
---   have  = { item = id, count = n }          that many in the bags
---   have  = { items = { id, ... } }           one of each in the bags (not the bank: carried)
---   bought = { item = id, count = n }         that many bought at the auction house since it was added
---                                             (our AH_BOUGHT: done before the mail comes)
---   bought = { items = { id, ... } }          one of each bought since it was added, or held (WCAHBuyEach's list)
---   posted = { item = id, count = n }         that many posted at the auction house since it was added
---                                             (our AUCTION_POSTED, from WCAHPost)
---   visit = { npc = id, kind = "merchant"|"trainer"|"gossip"|"bank"|"any" }  window opened with that NPC
---   reach = { zone = uiMapID } | { map, x, y, r = yards }  on that map or one inside it, or within r of a point
---   quest = { id = n, state = "accepted"|"complete"|"turnedin" }
---   level = n                                  character level reached
---   skill = { name = "Skinning", rank = n }    profession or secondary skill rank reached (1: learned)
---   known = { spell = id }                    that spell or recipe known (a pattern learned: the item is gone)
---   scanned = { house = "Horde"|"Alliance"|"Neutral", after = time() }  a replicate scan of that house
---                                             saved after that time, by any character (WowCompanion_Market's scans)
---   currency = { id = currencyID, count = n }  that much held (Merchant's Favor, 3402, after a hand-in)
+-- done: one or more of the kinds in KIND below, all given holding.
 -- This file is the list and its conditions. What shows it: ErrandsTracker.lua
 -- (under the board), ErrandsRoute.lua (the tab, and the press).
 WC.Errands = WC.Errands or {}
@@ -126,7 +110,6 @@ local function questState(id)
 		return C_QuestLog.IsComplete(id) and "complete" or "accepted"
 	end
 end
-local ORDER = { accepted = 1, complete = 2, turnedin = 3 }
 local function yardsBetween(c1, a1, b1, c2, a2, b2)
 	if not (c1 and c2 and c1 == c2) then return nil end
 	local da, db = a1 - a2, b1 - b2
@@ -154,118 +137,220 @@ local function zoneName(zone)
 	return info and info.name or ("map " .. zone)
 end
 
--- whether one condition holds now (momentary ones remember being seen)
-local function holds(kind, c)
-	if kind == "have" and c.items then return E.HaveOf(c) == #c.items end
-	if kind == "have" then return (C_Item.GetItemCount(c.item) or 0) >= (c.count or 1) end
-	if kind == "bought" then
+-- the done kinds, each one value: `usage` (the shape, said when refused), `check(c)`
+-- (an error, or nil with the condition made ready), `holds(c)` (now; momentary ones
+-- remember being seen), `on` (the game's events after which it may hold: true, or a
+-- function marking it seen; TICK is every 2 s, its function true while it still
+-- looks). All a `done` gives must hold.
+local function num(v) return type(v) == "number" and v == v end
+local function noItem(kind, ids)
+	for _, id in ipairs(ids) do
+		if not (num(id) and C_Item.GetItemInfoInstant(id)) then return kind .. ": no item " .. tostring(id) end
+	end
+end
+local KIND, KIND_ORDER = {}, {}
+local function kind(name, def)
+	KIND[name], KIND_ORDER[#KIND_ORDER + 1] = def, name
+end
+-- that many in the bags, or one of each of `items` (not the bank: carried)
+kind("have", {
+	usage = "have needs { item = id, count = n } or { items = { id, ... } }",
+	check = function(c)
+		if type(c) == "table" and c.items then
+			if type(c.items) ~= "table" or #c.items == 0 then return "have needs { items = { id, ... } }" end
+			return noItem("have", c.items)
+		end
+		if type(c) ~= "table" or not num(c.item) then return KIND.have.usage end
+		c.count = c.count or 1
+		if not (num(c.count) and c.count >= 1) then return "have: count must be 1 or more" end
+		if not C_Item.GetItemInfoInstant(c.item) then return "have: no item " .. c.item end
+	end,
+	holds = function(c)
+		if c.items then return E.HaveOf(c) == #c.items end
+		return (C_Item.GetItemCount(c.item) or 0) >= (c.count or 1)
+	end,
+	on = { BAG_UPDATE_DELAYED = true },
+})
+-- that many bought at the auction house since it was added (our AH_BOUGHT: done before
+-- the mail comes), or one of each of `items` bought since or held (WCAHBuyEach's list)
+kind("bought", {
+	usage = "bought needs { item = id, count = n } or { items = { id, ... } }",
+	check = function(c)
+		if type(c) == "table" and c.items then
+			if type(c.items) ~= "table" or #c.items == 0 then return "bought needs { items = { id, ... } }" end
+			local why = noItem("bought", c.items)
+			if why then return why end
+			c.got = {}
+			return
+		end
+		if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return KIND.bought.usage end
+		if not C_Item.GetItemInfoInstant(c.item) then return "bought: no item " .. c.item end
+		c.got = 0
+	end,
+	holds = function(c)
 		if c.items then return E.BoughtOf(c) == #c.items end
 		return (c.got or 0) >= c.count
-	end
-	if kind == "posted" then return (c.got or 0) >= c.count end
-	if kind == "visit" then return c.seen == true end
-	if kind == "reach" then
+	end,
+})
+-- that many posted at the auction house since it was added (our AUCTION_POSTED, from WCAHPost)
+kind("posted", {
+	usage = "posted needs { item = id, count = n }",
+	check = function(c)
+		if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return KIND.posted.usage end
+		if not C_Item.GetItemInfoInstant(c.item) then return "posted: no item " .. c.item end
+		c.got = 0
+	end,
+	holds = function(c) return (c.got or 0) >= c.count end,
+})
+-- a window opened with that NPC: kind merchant, trainer, gossip, bank or any
+local VISIT_EVENTS = { MERCHANT_SHOW = "merchant", TRAINER_SHOW = "trainer", GOSSIP_SHOW = "gossip", BANKFRAME_OPENED = "bank" }
+local VISITS = { any = true }
+for _, window in pairs(VISIT_EVENTS) do VISITS[window] = true end
+local function visited(c, event)
+	if npcID("npc") == c.npc and (c.kind == "any" or c.kind == VISIT_EVENTS[event]) then c.seen = true end
+end
+kind("visit", {
+	usage = "visit needs { npc = id, kind = merchant|trainer|gossip|bank|any }",
+	check = function(c)
+		if type(c) ~= "table" or not num(c.npc) then return KIND.visit.usage end
+		c.kind = c.kind or "any"
+		if not VISITS[c.kind] then return "visit: kind is merchant, trainer, gossip, bank or any" end
+		c.seen = nil
+	end,
+	holds = function(c) return c.seen == true end,
+	on = { MERCHANT_SHOW = visited, TRAINER_SHOW = visited, GOSSIP_SHOW = visited, BANKFRAME_OPENED = visited },
+})
+-- on that map or one inside it, or within r yards of a point
+local function zoneSeen(c)
+	if c.zone and inZone(c.zone) then c.seen = true end
+end
+kind("reach", {
+	usage = "reach needs { zone = uiMapID } or { map, x, y, r }",
+	check = function(c)
+		if type(c) ~= "table" then return KIND.reach.usage end
+		if c.zone then
+			if not (num(c.zone) and C_Map.GetMapInfo(c.zone)) then return "reach: zone must be a uiMapID" end
+		else
+			if not (num(c.map) and num(c.x) and num(c.y) and c.x >= 0 and c.x <= 100 and c.y >= 0 and c.y <= 100) then
+				return "reach: map, x and y (0-100) needed"
+			end
+			if not C_Map.GetMapInfo(c.map) then return "reach: no map " .. c.map end
+			c.r = c.r or 30
+		end
+		c.seen = nil
+	end,
+	holds = function(c)
 		if c.seen then return true end
 		if c.zone then return inZone(c.zone) end
 		local d = yardsTo(c)
 		return d ~= nil and d <= (c.r or 30)
-	end
-	if kind == "quest" then
+	end,
+	on = {
+		ZONE_CHANGED = zoneSeen, ZONE_CHANGED_INDOORS = zoneSeen, ZONE_CHANGED_NEW_AREA = zoneSeen,
+		-- a point not yet reached is looked at every two seconds
+		TICK = function(c)
+			if c.zone or c.seen then return end
+			local d = yardsTo(c)
+			if d and d <= c.r then c.seen = true end
+			return true
+		end,
+	},
+})
+local ORDER = { accepted = 1, complete = 2, turnedin = 3 }
+kind("quest", {
+	usage = "quest needs { id = n, state = accepted|complete|turnedin }",
+	check = function(c)
+		if type(c) ~= "table" or not num(c.id) then return KIND.quest.usage end
+		c.state = c.state or "turnedin"
+		if not ORDER[c.state] then return "quest: state is accepted, complete or turnedin" end
+	end,
+	holds = function(c)
 		local s = questState(c.id)
 		return s ~= nil and ORDER[s] >= ORDER[c.state]
-	end
-	if kind == "level" then return UnitLevel("player") >= c end
-	if kind == "skill" then return (skillRank(c.name) or 0) >= c.rank end
-	if kind == "known" then return C_SpellBook.IsSpellKnown(c.spell, Enum.SpellBookSpellBank.Player) end
-	if kind == "currency" then
+	end,
+	on = { QUEST_ACCEPTED = true, QUEST_TURNED_IN = true, QUEST_LOG_UPDATE = true },
+})
+-- character level reached: `level = n`
+kind("level", {
+	usage = "level must be a number",
+	check = function(c)
+		if not (num(c) and c >= 2 and c <= 80) then return KIND.level.usage end
+	end,
+	holds = function(c) return UnitLevel("player") >= c end,
+	on = { PLAYER_LEVEL_UP = true },
+})
+-- a profession or secondary skill's rank reached (1: learned)
+kind("skill", {
+	usage = "skill needs { name, rank }",
+	check = function(c)
+		if type(c) ~= "table" or type(c.name) ~= "string" or not num(c.rank) then return KIND.skill.usage end
+		if not isProfession(c.name) then return "skill: " .. c.name .. " is not a profession" end
+	end,
+	holds = function(c) return (skillRank(c.name) or 0) >= c.rank end,
+	on = { SKILL_LINES_CHANGED = true },
+})
+-- that spell or recipe known (a pattern learned: the item is gone)
+kind("known", {
+	usage = "known needs { spell = id }",
+	check = function(c)
+		if type(c) ~= "table" or not num(c.spell) or not C_Spell.GetSpellInfo(c.spell) then return KIND.known.usage end
+	end,
+	holds = function(c) return C_SpellBook.IsSpellKnown(c.spell, Enum.SpellBookSpellBank.Player) end,
+})
+-- a replicate scan of that house saved after that time, by any character (Market's scans)
+kind("scanned", {
+	usage = "scanned needs { house = \"Horde\"|\"Alliance\"|\"Neutral\", after = time() }",
+	check = function(c)
+		if type(c) ~= "table" or type(c.house) ~= "string" then return KIND.scanned.usage end
+		c.after = c.after or time()
+	end,
+	holds = function(c)
+		local s = WC.Market.Latest(c.house, true)
+		return s ~= nil and s.taken > (c.after or 0)
+	end,
+})
+-- that much held (Merchant's Favor, 3402, after a hand-in)
+kind("currency", {
+	usage = "currency needs { id = currencyID, count = n }",
+	check = function(c)
+		if type(c) ~= "table" or not num(c.id) or not num(c.count) or not C_CurrencyInfo.GetCurrencyInfo(c.id) then
+			return KIND.currency.usage
+		end
+	end,
+	holds = function(c)
 		local ci = C_CurrencyInfo.GetCurrencyInfo(c.id)
 		return ci ~= nil and (ci.quantity or 0) >= c.count
-	end
-	if kind == "scanned" then
-		local s = WC.Market and WC.Market.Latest(c.house, true)
-		return s ~= nil and s.taken > (c.after or 0)
-	end
-	return false
-end
+	end,
+})
+
 local function allHold(done)
-	for kind, c in pairs(done) do
-		if not holds(kind, c) then return false end
+	for name, c in pairs(done) do
+		local k = KIND[name]
+		if not (k and k.holds(c)) then return false end
 	end
 	return true
 end
-
--- validating a `done` -----------------------------------------------------------
-local KINDS = { have = true, bought = true, posted = true, visit = true, reach = true, quest = true, level = true, skill = true, known = true, scanned = true, currency = true }
-local VISITS = { merchant = true, trainer = true, gossip = true, bank = true, any = true }
-local function num(v) return type(v) == "number" and v == v end
 local function checkDone(done)
 	if type(done) ~= "table" or next(done) == nil then
-		return "no done condition: say what the game will report when it is finished (have, bought, posted, visit, reach, quest, level, skill, known, scanned, currency)"
+		return "no done condition: say what the game will report when it is finished (" .. table.concat(KIND_ORDER, ", ") .. ")"
 	end
-	for kind, c in pairs(done) do
-		if not KINDS[kind] then return "unknown done kind " .. tostring(kind) end
-		if kind == "have" and type(c) == "table" and c.items then
-			if type(c.items) ~= "table" or #c.items == 0 then return "have needs { items = { id, ... } }" end
-			for _, id in ipairs(c.items) do
-				if not (num(id) and C_Item.GetItemInfoInstant(id)) then return "have: no item " .. tostring(id) end
-			end
-		elseif kind == "have" then
-			if type(c) ~= "table" or not num(c.item) then return "have needs { item = id, count = n } or { items = { id, ... } }" end
-			c.count = c.count or 1
-			if not (num(c.count) and c.count >= 1) then return "have: count must be 1 or more" end
-			if not C_Item.GetItemInfoInstant(c.item) then return "have: no item " .. c.item end
-		elseif kind == "bought" and type(c) == "table" and c.items then
-			if type(c.items) ~= "table" or #c.items == 0 then return "bought needs { items = { id, ... } }" end
-			for _, id in ipairs(c.items) do
-				if not (num(id) and C_Item.GetItemInfoInstant(id)) then return "bought: no item " .. tostring(id) end
-			end
-			c.got = {}
-		elseif kind == "bought" then
-			if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return "bought needs { item = id, count = n } or { items = { id, ... } }" end
-			if not C_Item.GetItemInfoInstant(c.item) then return "bought: no item " .. c.item end
-			c.got = 0
-		elseif kind == "posted" then
-			if type(c) ~= "table" or not num(c.item) or not num(c.count) or c.count < 1 then return "posted needs { item = id, count = n }" end
-			if not C_Item.GetItemInfoInstant(c.item) then return "posted: no item " .. c.item end
-			c.got = 0
-		elseif kind == "visit" then
-			if type(c) ~= "table" or not num(c.npc) then return "visit needs { npc = id, kind = ... }" end
-			c.kind = c.kind or "any"
-			if not VISITS[c.kind] then return "visit: kind is merchant, trainer, gossip, bank or any" end
-			c.seen = nil
-		elseif kind == "reach" then
-			if type(c) ~= "table" then return "reach needs { zone = uiMapID } or { map, x, y, r }" end
-			if c.zone then
-				if not (num(c.zone) and C_Map.GetMapInfo(c.zone)) then return "reach: zone must be a uiMapID" end
-			else
-				if not (num(c.map) and num(c.x) and num(c.y) and c.x >= 0 and c.x <= 100 and c.y >= 0 and c.y <= 100) then
-					return "reach: map, x and y (0-100) needed"
-				end
-				if not C_Map.GetMapInfo(c.map) then return "reach: no map " .. c.map end
-				c.r = c.r or 30
-			end
-			c.seen = nil
-		elseif kind == "quest" then
-			if type(c) ~= "table" or not num(c.id) then return "quest needs { id = n, state = ... }" end
-			c.state = c.state or "turnedin"
-			if not ORDER[c.state] then return "quest: state is accepted, complete or turnedin" end
-		elseif kind == "level" then
-			if not (num(c) and c >= 2 and c <= 80) then return "level must be a number" end
-		elseif kind == "skill" then
-			if type(c) ~= "table" or type(c.name) ~= "string" or not num(c.rank) then return "skill needs { name, rank }" end
-			if not isProfession(c.name) then return "skill: " .. c.name .. " is not a profession" end
-		elseif kind == "known" then
-			if type(c) ~= "table" or not num(c.spell) or not C_Spell.GetSpellInfo(c.spell) then return "known needs { spell = id }" end
-		elseif kind == "currency" then
-			if type(c) ~= "table" or not num(c.id) or not num(c.count) or not C_CurrencyInfo.GetCurrencyInfo(c.id) then
-				return "currency needs { id = currencyID, count = n }"
-			end
-		elseif kind == "scanned" then
-			if type(c) ~= "table" or type(c.house) ~= "string" then return "scanned needs { house = \"Horde\"|\"Alliance\"|\"Neutral\", after = time() }" end
-			c.after = c.after or time()
-		end
+	for name, c in pairs(done) do
+		if not KIND[name] then return "unknown done kind " .. tostring(name) end
+		local why = KIND[name].check(c)
+		if why then return why end
 	end
 	if allHold(done) then return "already done now: it would vanish at once" end
+end
+-- each open errand's conditions told of an event; true when a TICK still looks
+local function tell(event)
+	local looking = false
+	for _, e in ipairs(E.List()) do
+		for name, c in pairs(e.done) do
+			local f = KIND[name] and KIND[name].on and KIND[name].on[event]
+			if type(f) == "function" and f(c, event) then looking = true end
+		end
+	end
+	return looking
 end
 
 -- where each errand can be done: a point is itself; an NPC or object at any of
@@ -594,38 +679,21 @@ local function sweep()
 	end
 	return changed
 end
-local function anyPositional()
-	for _, e in ipairs(E.List()) do
-		local r = e.done.reach
-		if r and not r.zone and not r.seen then return true end
+local watch = CreateFrame("Frame")
+-- the kinds' events, and the two after which places are looked up again
+local events = { PLAYER_LOGIN = true, ZONE_CHANGED_NEW_AREA = true }
+for _, k in pairs(KIND) do
+	for ev in pairs(k.on or {}) do
+		if ev ~= "TICK" then events[ev] = true end
 	end
 end
-local VISIT_EVENTS = { MERCHANT_SHOW = "merchant", TRAINER_SHOW = "trainer", GOSSIP_SHOW = "gossip", BANKFRAME_OPENED = "bank" }
-local watch = CreateFrame("Frame")
-for _, ev in ipairs({ "PLAYER_LOGIN", "BAG_UPDATE_DELAYED", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE",
-	"PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA",
-	"MERCHANT_SHOW", "TRAINER_SHOW", "GOSSIP_SHOW", "BANKFRAME_OPENED" }) do
-	pcall(watch.RegisterEvent, watch, ev)
-end
+for ev in pairs(events) do pcall(watch.RegisterEvent, watch, ev) end
 watch:SetScript("OnEvent", function(_, event)
 	if not WowCompanionErrandsDB then return end
 	local ok = pcall(function()
-		local window = VISIT_EVENTS[event]
-		if window then
-			local id = npcID("npc")
-			for _, e in ipairs(E.List()) do
-				local v = e.done.visit
-				if v and id == v.npc and (v.kind == "any" or v.kind == window) then v.seen = true end
-			end
-		end
+		tell(event)
 		if event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_LOGIN" then
 			for _, e in ipairs(E.List()) do resolve(e) end
-		end
-		if event:find("^ZONE_CHANGED") then
-			for _, e in ipairs(E.List()) do
-				local r = e.done.reach
-				if r and r.zone and inZone(r.zone) then r.seen = true end
-			end
 		end
 		local changed = sweep()
 		if changed or event == "PLAYER_LOGIN" or event == "BAG_UPDATE_DELAYED" or event:find("^ZONE_CHANGED") then
@@ -650,16 +718,9 @@ watch:SetScript("OnUpdate", function(_, dt)
 	since = since + dt
 	if since < 2 then return end
 	since = 0
-	if not (WowCompanionErrandsDB and anyPositional()) then return end
+	if not WowCompanionErrandsDB then return end
 	WC.Safely("errands reach", function()
-		for _, e in ipairs(E.List()) do
-			local r = e.done.reach
-			if r and not r.zone then
-				local d = yardsTo(r)
-				if d and d <= r.r then r.seen = true end
-			end
-		end
-		if sweep() then E.Show() end
+		if tell("TICK") and sweep() then E.Show() end
 	end)
 end)
 

@@ -58,7 +58,7 @@ def foot(window):
     pad, icon = num(r"local PAD, GAP, INSET = ([\d.]+)", style), num(r"local ICON = ([\d.]+)", style)
     inside("a row's icon", icon, 2 * pad + faces["row"])
     inside("a Compendium row's icon", 24, num(r"local ROW_H, HEAD_H, CHIP_H = ([\d.]+)", book))
-    inside("a chip's word", ink(faces["caption"]), num(r"local ROW_H, HEAD_H, CHIP_H = [\d.]+, [\d.]+, ([\d.]+)", book))
+    inside("a chip's word", ink(faces["caption"]), num(r"Style\.CHIP_H = ([\d.]+)", style))
     up, head = num(r"local PLAQUE_W, PLAQUE_H, PLAQUE_UP = [\d.]+, [\d.]+, ([\d.]+)", window), num(r"local IDLE_HEAD = ([\d.]+)", window)
     inside("a top tab's name", ink(faces["row"]), up - head)
     return held
@@ -88,6 +88,15 @@ def titles(window):
                     out.append("%s:%d: the %s tab heads itself or names its way back with its own name" % (os.path.relpath(path, ROOT), line, name))
     return out
 
+
+def aims(window):
+    """Every tab change, a shoulder's or WC.Companion.ShowTab's, moves Blizzard's cursor onto the new
+    page: left on a button the change hid, any QUEST_LOG_UPDATE focuses the world map (QuestMapFrame.lua's
+    full update), a Lua error and the controller's cursor suspended (2026-12-05)."""
+    select = re.search(r"(?ms)^\tfunction frame\.SelectTab\(.*?^\tend$", window)
+    if select and "WC.Window.AimPage()" in select.group(0):
+        return []
+    return ["choosing a tab leaves Blizzard's cursor where it was, on a page now hidden"]
 
 STAND_IN = r"""
 local hooks = {}
@@ -202,6 +211,7 @@ def main():
                     if px == 1 and names is sets[0] and o.scale < 0.6:
                         problems.append("%d wide: %r drawn at %.2f of its size, too small to read" % (w, n, o.scale))
     problems += titles(text)
+    problems += aims(text)
     problems += foot(text)
     problems += labels(text)
     problems += scrolls()

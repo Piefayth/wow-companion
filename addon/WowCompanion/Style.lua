@@ -562,43 +562,60 @@ WC.Module("Style"):On("INPUT_MODE", function(mouse)
 	for _, p in ipairs(pressed) do p:SetAlpha(mouse and PRESSED or 0) end
 end)
 
--- A choice in a page's strip of views (WC.Window.Views): its name in NAME on the well's
--- stone; the chosen one a plate of the replies' slate between two of the
--- chat's vines, its name lit. row:SetChosen(on); row.text its name.
-function Style.ChoiceRow(parent)
-	local b = CreateFrame("Button", nil, parent)
-	Style.Hover(b)
-	local plate = b:CreateTexture(nil, "BACKGROUND")
-	Style.Stone(plate, "claude")
-	plate:SetAllPoints()
-	local parts = { plate }
-	for _, edge in ipairs({ "TOP", "BOTTOM" }) do
-		local f = CreateFrame("Frame", nil, b)
-		f:SetHeight(16)
-		f:SetPoint("LEFT", b, edge .. "LEFT")
-		f:SetPoint("RIGHT", b, edge .. "RIGHT")
-		Style.VineLine(f, "", false, true, true)
-		parts[#parts + 1] = f
+-- A list's views (the Compendium's filter, the Auction tab's ways of reading a list): one strip of
+-- chips across the page's top, small words on a dark band, the chosen one pale bronze, a dim one (it
+-- holds nothing) darker; left and right step along it (the page's), a click picks one. Style.Chips(
+-- parent) -> bar (Style.CHIP_H tall, anchored by its owner); bar:Set(chips, chosen, pick) with chips
+-- { { key, name, dim } }, chosen a key, pick(key) at a click; bar:Turn(chips, chosen, dx) -> the key
+-- dx along from chosen, round the ends.
+Style.CHIP_H = 24
+function Style.Chips(parent)
+	local bar = CreateFrame("Frame", nil, parent)
+	bar:SetHeight(Style.CHIP_H)
+	local band = bar:CreateTexture(nil, "BACKGROUND")
+	band:SetAllPoints()
+	band:SetColorTexture(0, 0, 0, 0.25)
+	local made = {}
+	function bar:Set(chips, chosen, pick)
+		local x = 6
+		for i = 1, math.max(#chips, #made) do
+			local b, c = made[i], chips[i]
+			if c then
+				if not b then
+					b = WC.ChildFrame("Button", bar, true)
+					b.text = b:CreateFontString(nil, "OVERLAY", Style.FONT.caption)
+					b.text:SetPoint("CENTER", 0, Style.Line(Style.SIZE.caption))
+					-- the chosen chip: gold on a lit line under its word (a chip's own state)
+					b.under = b:CreateTexture(nil, "ARTWORK")
+					b.under:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.9)
+					b.under:SetHeight(2 * Style.Pixel(b))
+					b.under:SetPoint("TOPLEFT", b.text, "BOTTOMLEFT", 0, -3)
+					b.under:SetPoint("TOPRIGHT", b.text, "BOTTOMRIGHT", 0, -3)
+					b:SetScript("OnClick", function(self) if self.pick then self.pick(self.key) end end)
+					Style.Hover(b)
+					made[i] = b
+				end
+				b.key, b.pick = c.key, pick
+				b.text:SetText(c.name)
+				local on = c.key == chosen
+				b.text:SetTextColor(unpack(on and Style.GOLD or c.dim and { 0.45, 0.43, 0.4 } or { 0.7, 0.68, 0.62 }))
+				b.under:SetShown(on)
+				b:SetSize(b.text:GetStringWidth() + 12, Style.CHIP_H)
+				b:ClearAllPoints()
+				b:SetPoint("LEFT", bar, "LEFT", x, 0)
+				b:SetShown(x + b:GetWidth() < bar:GetWidth())
+				x = x + b:GetWidth() + 2
+			elseif b then
+				b:Hide()
+			end
+		end
 	end
-	-- the words over the vines, which reach 8 into the row
-	local face = CreateFrame("Frame", nil, b)
-	face:SetAllPoints()
-	face:SetFrameLevel(b:GetFrameLevel() + 2)
-	b.face = face
-	local text = face:CreateFontString(nil, "OVERLAY", Style.FONT.row)
-	text:SetPoint("LEFT", 12, 0)
-	text:SetPoint("RIGHT", -8, 0)
-	text:SetJustifyH("LEFT")
-	text:SetWordWrap(false)
-	b:SetFontString(text)
-	b.text = text
-	function b:SetChosen(on)
-		for _, t in ipairs(parts) do t:SetShown(on) end
-		text:SetTextColor(unpack(on and Style.NAME_LIT or Style.NAME))
-		self.chosen = on
+	function bar:Turn(chips, chosen, dx)
+		local at = 1
+		for i, c in ipairs(chips) do if c.key == chosen then at = i end end
+		return chips[(at - 1 + dx) % #chips + 1].key
 	end
-	b:SetChosen(false)
-	return b
+	return bar
 end
 
 -- The bark rim's art (tools/make_listitem_art.py): a nine-slice, corners 8
@@ -1013,13 +1030,49 @@ local function fieldCell(parent, width, icon)
 	c.back = c:CreateTexture(nil, "BACKGROUND")
 	c.back:SetAllPoints()
 	c.back:SetColorTexture(0, 0, 0, 0.45)
-	c.lit = c:CreateTexture(nil, "BORDER")
-	c.lit:SetAllPoints()
-	c.lit:SetColorTexture(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.22)
-	c.lit:Hide()
 	c.rim = CreateFrame("Frame", nil, c)
 	c.rim:SetAllPoints()
-	Style.BarkRim(c.rim, -1, -1, -1, -1)
+	c.rimArt = Style.BarkRim(c.rim, -1, -1, -1, -1)
+	-- the value under the cursor (a stepped value's own state: typography.md): its number gold
+	-- between lit arrows, its rim lit; never a fill behind the number. across: the arrows left
+	-- and right of the cell (the d-pad's left and right step it), else inside its left end, up and
+	-- down (a coin of a money field: left and right pick the coin)
+	c.arrows = {}
+	for i = 1, 2 do
+		local a = c:CreateTexture(nil, "OVERLAY")
+		a:SetAtlas("uitools-icon-chevron-right")
+		a:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
+		a:Hide()
+		c.arrows[i] = a
+	end
+	function c:SetStepped(on, across)
+		local colour = on and Style.GOLD or self.rest or Style.BRONZE
+		self.n:SetTextColor(colour[1], colour[2], colour[3])
+		for _, t in ipairs(self.rimArt) do
+			if on then t:SetVertexColor(1.5, 1.25, 0.8) else t:SetVertexColor(1, 1, 1) end
+		end
+		local first, second = self.arrows[1], self.arrows[2]
+		first:SetShown(on and true or false)
+		second:SetShown(on and true or false)
+		if not on then return end
+		first:ClearAllPoints()
+		second:ClearAllPoints()
+		if across then
+			first:SetSize(12, 12)
+			second:SetSize(12, 12)
+			first:SetRotation(math.pi)
+			second:SetRotation(0)
+			first:SetPoint("RIGHT", self, "LEFT", -3, 0)
+			second:SetPoint("LEFT", self, "RIGHT", 3, 0)
+		else
+			first:SetSize(9, 9)
+			second:SetSize(9, 9)
+			first:SetRotation(math.pi / 2)
+			second:SetRotation(-math.pi / 2)
+			first:SetPoint("CENTER", self, "LEFT", 9, 5)
+			second:SetPoint("CENTER", self, "LEFT", 9, -5)
+		end
+	end
 	c.n = Style.Font(c, Style.FONT.row)
 	c.n:SetJustifyH("RIGHT")
 	c.n:SetPoint("LEFT", 6, 0)
@@ -1039,6 +1092,7 @@ end
 -- -> its cell (a button: .n its number); cell.onClick() at a click, cell.onWheel(dir) at the wheel.
 function Style.NumberField(parent)
 	local c = fieldCell(parent, 76)
+	c.rest = Style.BRONZE_LIT
 	c.n:SetTextColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
 	c:SetScript("OnClick", function() if c.onClick then c.onClick() end end)
 	c:SetScript("OnMouseWheel", function(_, dir) if c.onWheel then c.onWheel(dir) end end)
@@ -1062,9 +1116,7 @@ function Style.MoneyField(parent)
 		local parts = { math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100 }
 		for i, c in ipairs(self.cells) do
 			c.n:SetText(tostring(parts[i]))
-			c.lit:SetShown(i == active)
-			local colour = i == active and Style.GOLD or Style.BRONZE
-			c.n:SetTextColor(colour[1], colour[2], colour[3])
+			c:SetStepped(i == active, false)
 		end
 	end
 	return f
@@ -1165,6 +1217,7 @@ end
 -- the wire's room keeps the room: its stops draw closer and, under SLAB_BEADS apart, as beads, the
 -- stop headed to alone a whole numbered joint.
 local SLAB, SLAB_X, SLAB_PITCH, SLAB_BEADS = 76, 16, 44, 30
+local SLAB_CLOSE = 7 -- beads at their closest: the least a bead (4) and its gap
 Style.SLAB = SLAB
 
 function Style.List(content, onEnter, onPress, onMenu)
@@ -1381,7 +1434,9 @@ function Style.List(content, onEnter, onPress, onMenu)
 			if slab then self.rule:Hide() end
 			if not slab then
 				for _, j in ipairs(art.joints) do j:Hide() end
-				for _, w in ipairs(art.wires) do w:Hide() end
+				-- pairs: the wires begin at the second joint (ipairs hid none, and a plan's wires stood
+				-- under the words of the step that took its row: "Accept Field of", 2026-12-05)
+				for _, w in pairs(art.wires) do w:Hide() end
 			end
 			self:Paint()
 		end
@@ -1389,7 +1444,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 		function row:LaySlab(w)
 			local art, slab = self.slabArt, self.slab
 			local n = #slab.stops
-			local room = w - 2 * SLAB_X - Style.JOINT - art.next:GetStringWidth() - 24
+			-- the words of what comes next give way to the route: cut to what its beads at their
+			-- closest leave (in a narrow slab long words ran over the joints: Small, 2026-12-05)
+			art.next:SetWidth(0)
+			local words = math.min(art.next:GetStringWidth(), math.max(40, w - 2 * SLAB_X - 24 - Style.JOINT - (n - 1) * SLAB_CLOSE))
+			art.next:SetWidth(words)
+			local room = w - 2 * SLAB_X - Style.JOINT - words - 24
 			local pitch = n > 1 and math.min(SLAB_PITCH, room / (n - 1)) or 0
 			local whole = pitch >= SLAB_BEADS or n == 1
 			local bead = math.max(4, math.min(10, pitch - 3))
@@ -1438,6 +1498,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 			local on = self.chosen
 			-- a field under the cursor is lit as a row is, its hint staying grey
 			self.lamp:SetShown(on)
+			-- its number to set: gold between lit arrows while the row is the cursor's
+			if self.number then self.number:SetStepped(on and self.number:IsShown(), true) end
 			local c = (self.isField and self.dim) and Style.FIELD_HINT or (on and not self.isField) and Style.GOLD
 				or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
 			self.text:SetTextColor(c[1], c[2], c[3])

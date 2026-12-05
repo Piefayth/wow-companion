@@ -81,7 +81,7 @@ function WC.Chart(parent)
 	end
 	local plot = CreateFrame("Frame", nil, c)
 	plot:SetPoint("TOPLEFT", 44, -12) -- the axis' top label, centred on the plot's top, Style.CLEAR under the frame
-	plot:SetPoint("BOTTOMRIGHT", -10, 22)
+	plot:SetPoint("BOTTOMRIGHT", -10, 24)
 	local function text(justify)
 		local fs = c:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 		fs:SetJustifyH(justify)
@@ -90,8 +90,8 @@ function WC.Chart(parent)
 	local words = text("CENTER")
 	words:SetPoint("CENTER", plot)
 	local left, right = text("LEFT"), text("RIGHT")
-	left:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -3)
-	right:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -3)
+	left:SetPoint("TOPLEFT", plot, "BOTTOMLEFT", 0, -5) -- clear of the volume bars over it
+	right:SetPoint("TOPRIGHT", plot, "BOTTOMRIGHT", 0, -5)
 	-- the price line's own price, in gold in the axis' gutter on its line: never over the dots
 	local tag = c:CreateFontString(nil, "OVERLAY", S.FONT.caps)
 	tag:SetJustifyH("RIGHT")
