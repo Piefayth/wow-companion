@@ -83,6 +83,7 @@ f:SetScript('OnEvent', function(_, event, who, what)
 	local db = SimpleControllerGroupDB or {}
 	SimpleControllerGroupDB = db
 	for k, v in pairs(G.DEFAULTS) do if db[k] == nil then db[k] = v end end
+	db.layout.perColumn = nil -- 12-04: raid is rows of five now (perRow)
 	for k, v in pairs(G.DEFAULTS.layout) do if db.layout[k] == nil then db.layout[k] = v end end
 	G.WatchTaint()
 	SimpleController.AfterCombat(function()
