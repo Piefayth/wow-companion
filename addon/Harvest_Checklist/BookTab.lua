@@ -3546,8 +3546,10 @@ local function drawPreview()
 		UI.previewRule:SetColorTexture(c[1], c[2], c[3], 0.6)
 	end
 	UI.previewRule:ClearAllPoints()
-	UI.previewRule:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y - 6)
-	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -4, y - 6)
+	-- the place's name stands midway between the map's foot and this rule, by its body (measured
+	-- on the window: with the rule 6 under the lines' foot the name stood 1.5 px high)
+	UI.previewRule:SetPoint("TOPLEFT", UI.preview, "TOPLEFT", 4, y - 3)
+	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -4, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
 end
 UI.drawPreview = drawPreview -- (the heat map's switch, above it, says its counts there)
