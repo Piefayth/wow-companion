@@ -3537,7 +3537,7 @@ end
 -- the heat map on or off (R3, or the map's Heat button)
 function UI.toggleHeat()
 	UI.heat = not UI.heat
-	if UI.drawPreview then UI.drawPreview() else UI.layShapes() end
+	UI.drawShown()
 end
 C.BookShapes = laid -- the window test counts what is drawn
 C.BookOccView = function(a, d) return UI.occView(a, d) end -- the replay holds it to the ground drawn
@@ -3795,9 +3795,8 @@ local function drawPreview()
 			for _, l in ipairs(it and not it.e and it.whyLines or {}) do lines[#lines + 1] = l end
 		end
 		UI.chart:Show()
-		UI.chart:Plot(f.reads, nil, cursor)
 		local span = UI.CHART_RANGES[top.place.kind == "chart" and (top.range or 3) or 3]
-		UI.chart:Range(span[1], nil, UI.chartShown == top.place.id)
+		UI.chart:Plot(f.reads, nil, cursor, span[1], nil, UI.chartShown == top.place.id)
 		UI.chartShown = top.place.id
 		local y = -(UI.chart:GetHeight() + 8)
 		for i = 1, 8 do
@@ -3871,7 +3870,10 @@ local function drawPreview()
 	UI.previewRule:SetPoint("TOPRIGHT", UI.preview, "TOPRIGHT", -4, y - 3)
 	UI.previewRule:SetShown(top.place.kind == "home")
 end
-UI.drawPreview = drawPreview -- (the heat map's switch, above it, says its counts there)
+-- the picture shown drawn again: the Map's, else the preview
+function UI.drawShown()
+	if nav:Top().place.kind == "map" then UI.drawMapPlace(nav:Top()) else drawPreview() end
+end
 
 -- The Map (the design, 9.5): the set of the place it was opened from, drawn on the ground across
 -- the page, a two-line band at its foot about the thing chosen; the same cursor (by identity, the
@@ -4870,7 +4872,7 @@ function UI.retext(map, x, y)
 		end
 	end
 	for _, b in pairs(UI.painted) do if b.item then UI.paintRow(b, b.item) end end
-	if nav:Top().place.kind == "map" then UI.drawMapPlace(nav:Top()) else drawPreview() end
+	UI.drawShown()
 	UI.drawnX, UI.drawnY = x, y
 end
 -- a row's words at the player's place as of the last move (UI.retext), made when it is painted
@@ -5862,17 +5864,22 @@ WC.Companion.AddTab("Compendium", function(p)
 	local since = 0
 	local solved = false
 	local tick
-	-- each frame the page's tick, then a slice of the heat map in hand (its tiers, occupancy, view,
-	-- open edge) in what is left of the frame's slice, which began with the frame: none after a draw
-	-- (a draw after a slice of it ran a frame of typing to 9 ms, book_replay, 2026-12-05); the
-	-- preview drawn once it is made
+	-- each frame the page's tick and a slice of the heat map in hand (the shown creature's tiers,
+	-- occupancy, view, open edge), the preview drawn once it is made, in one frame's slice that began
+	-- with the frame: every other frame the heat map's first, else the tick's readers' (a reader busy
+	-- every frame left the shown creature's tiers none: Bounty Hunter Kolark's page never drew them in
+	-- Orgrimmar, 2026-12-05). A frame the heat map worked in first draws the page at the next, and
+	-- after the tick it gets none after a draw (a draw after a heat slice ran a frame of typing to
+	-- 9 ms, book_replay, 2026-12-05)
 	p:SetScript("OnUpdate", WC.Perf.Wrap("Compendium tick", function(_, elapsed)
 		frameNo = frameNo + 1
 		sliceFrame, sliceStart = frameNo, debugprofilestop()
-		tick(elapsed)
-		if heatWork() then drawPreview() end
+		local heatFirst = frameNo % 2 == 0 and heatJob ~= nil
+		if heatFirst and heatWork() then UI.drawShown() end
+		tick(elapsed, heatFirst)
+		if not heatFirst and heatWork() then UI.drawShown() end
 	end))
-	function tick(elapsed)
+	function tick(elapsed, noDraw)
 		setCircle()
 		E.follow()
 		drawArrow()
@@ -5889,7 +5896,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		UI.fogMore()
 		since = since + elapsed
 		if UI.arriving and not C.BookFinding() then since = 0.5 end
-		if since < 0.5 then return end
+		if since < 0.5 or noDraw then return end
 		since = 0
 		solved = resolve() or solved
 		local map, x, y = player()

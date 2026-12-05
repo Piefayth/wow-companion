@@ -448,8 +448,7 @@ function X.Preview(tool, id)
 	for _, r in ipairs(Mk().Series(h, id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
 	tool:ShowChart(#reads > 0)
 	if #reads > 0 then
-		tool.chart:Plot(reads, nil)
-		tool.chart:Range(14 * 86400, time(), false)
+		tool.chart:Plot(reads, nil, nil, 14 * 86400, time(), false)
 	end
 	local scan = Mk().Latest(h)
 	local rungs = B.FromScan(scan and scan.items[id])
@@ -647,8 +646,7 @@ function X.BuyPlace(id, opts)
 		tool:ShowChart(#reads > 0)
 		if #reads > 0 then
 			local at = place.sel and place.rungs and place.rungs[place.sel.r]
-			tool.chart:Plot(reads, item and item.listing and item.listing.each or at and at.each or nil)
-			tool.chart:Range(14 * 86400, time(), false)
+			tool.chart:Plot(reads, item and item.listing and item.listing.each or at and at.each or nil, nil, 14 * 86400, time(), false)
 		end
 		if item and item.listing then
 			local r = item.listing

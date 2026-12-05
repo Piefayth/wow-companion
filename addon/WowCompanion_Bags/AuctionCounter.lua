@@ -52,8 +52,7 @@ local function reason(id, asking, lines)
 	for _, r in ipairs(Mk().Series(house(), id)) do reads[#reads + 1] = { t = r.taken, low = r.low > 0 and r.low or nil, gone = r.gone } end
 	tool:ShowChart(#reads > 0)
 	if #reads > 0 then
-		tool.chart:Plot(reads, asking)
-		tool.chart:Range(14 * 86400, time(), false)
+		tool.chart:Plot(reads, asking, nil, 14 * 86400, time(), false)
 	end
 	local rungs, age = ladder(id)
 	lines[#lines + 1] = { text = "ON THE HOUSE", value = age, kind = "head" }

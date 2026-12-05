@@ -914,7 +914,7 @@ if a then
 		-- the target this frame is the one the page's own full redraw would set for where the player is now
 		local _, t1 = E.framing()
 		local c1 = t1 and { t1.cx, t1.cy, t1.px }
-		UI.drawPreview()
+		UI.drawShown()
 		local _, t2 = E.framing()
 		if c1 and t2 and (c1[1] ~= t2.cx or c1[2] ~= t2.cy or c1[3] ~= t2.px) then held = held + 1 end
 	end
@@ -1349,6 +1349,54 @@ do
 		end
 	elseif WEST then
 		problem("planted creature 4's area is not listed apart from a spot")
+	end
+end
+-- A creature's own page shows where it may be whatever row the cursor is on, unless the row is a
+-- thing with a place of its own or an item's price chart (the cursor's thing, else the page's
+-- thing), and while a reader is busy the whole time: Bounty Hunter Kolark's page never made his tiers
+-- in Orgrimmar, live, 2026-12-05, its slice taking only what the readers left. Planted creature 7
+-- moves, so its page's preview lays its Weakly ground, made from scratch, with a reader that never
+-- finishes spending every frame's slice
+do
+	local e7 = C.BookFacts().npcs[7]
+	local p7 = e7 and C.BookPlaceOf(e7, MAP)
+	if p7 and p7.moved then
+		local busy = { words = "Busy", pending = function() return false end, progress = function() return 0, 1 end,
+			work = function()
+				local t = debugprofilestop()
+				while debugprofilestop() - t < 6 do end
+				return false
+			end }
+		table.insert(C.BookReaders, 1, busy)
+		p7.tiers, p7.sure, p7.weak = nil, nil, nil
+		UI.push(C.BookPlaces.thing("npc:7"))
+		frames(1)
+		for s = 1, math.max(1, #UI.stops) do
+			if #UI.stops > 0 then UI.choose(s) end
+			local it = UI.items[UI.stops[s] or 0]
+			frames(1, 1 / 60)
+			local own = (it and it.e and it.map and it.e ~= e7) or UI.chart:IsShown()
+			if not own then
+				local shown = false
+				-- (the stand-in's clock: 1.5 ms a read of it, so a slice is a few steps of the tiers)
+				for _ = 1, 3000 do
+					frames(1, 1 / 60)
+					local pl = C.BookPlaceOf(e7, MAP)
+					for _, w in ipairs(C.BookShapes.want or {}) do
+						if pl and pl.weak and w.layer.key == pl.weak and w.layer.done then shown = true end
+					end
+					if shown then break end
+				end
+				if not shown then
+					problem("creature 7's page, row %d (%s): its preview never shows where it may be", s, tostring(it and (it.name or it.key)))
+				end
+			end
+		end
+		for i, r in ipairs(C.BookReaders) do
+			if r == busy then table.remove(C.BookReaders, i) break end
+		end
+		page.pad.circle()
+		frames(2)
 	end
 end
 -- The search, on Home's search row: cross makes it a box in place and focuses it, nothing more (our

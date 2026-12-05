@@ -13,9 +13,10 @@
 --   { dots = { { x, y, t } }, bars = { { x, h } }, ticks = { { y, value } }, lineY, lo, hi }:
 --   every dot and bar of a read inside [from, to]; the prices' scale from the dots in range and the
 --   line, a little room above and below; ticks at its bottom, middle and top.
--- WC.Chart(parent) -> chart: chart:Plot(reads, line, cursor) draws them (cursor: a read's t, its
--- dot lit and a line down through it); chart:Range(span, now, eased) the span shown up to now (nil
--- span: all the reads), eased or at once; chart:Words(text) the words shown when nothing is in range.
+-- WC.Chart(parent) -> chart: chart:Plot(reads, line, cursor, span, now, eased) draws them, once
+-- (cursor: a read's t, its dot lit and a line down through it; span: the span shown up to now, nil
+-- for all the reads, eased or at once; a Plot then a Range drew every chart twice, the Compendium's
+-- page pushes 7 ms, 2026-12-05); chart:Words(text) the words shown when nothing is in range.
 local S = WC.Style
 
 local PAD = 0.1 -- the share of the prices' span left above and below them
@@ -165,18 +166,17 @@ function WC.Chart(parent)
 		end
 		draw()
 	end
-	function c:Plot(newReads, newLine, newCursor)
-		reads, line, cursor = newReads or {}, newLine, newCursor
-		draw()
-	end
 	function c:Words(text) say = text end
-	function c:Range(span, now, eased)
+	function c:Plot(newReads, newLine, newCursor, span, now, eased)
+		reads, line, cursor = newReads or {}, newLine, newCursor
 		now = now or time()
 		local first = reads[1] and reads[1].t or now - 86400
 		local a = span and now - span or math.min(first, now - 3600)
 		if eased and from then
+			-- the new reads at the span shown, eased to the new span from the next frame
 			goal = { a, now }
 			c:SetScript("OnUpdate", ease)
+			draw()
 		else
 			from, to, goal = a, now, nil
 			c:SetScript("OnUpdate", nil)
