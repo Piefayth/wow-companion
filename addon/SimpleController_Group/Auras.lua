@@ -68,19 +68,8 @@ function G.BuildAuras(c)
 	local dis = container(c, 'TOPRIGHT', D.Left, D.Down)
 	dis:AddAuraGroup('dispels', 'HARMFUL|RAID_PLAYER_DISPELLABLE', { maxFrameCount = 3,
 		initializeFrame = icon(DISPEL, true), layout = { elementSpacing = 1 } })
-	local STYLE = Enum.CustomAuraButtonDispelTypeTextureStyle
-	if not STYLE then c.auraUnit = c.unit return end
-	dis:AddAuraSlot('edge', 'HARMFUL|RAID_PLAYER_DISPELLABLE', { initializeFrame = function(f)
-		local e = f:CreateTexture(nil, 'OVERLAY')
-		e:SetAllPoints()
-		e:SetTexture('Interface/RaidFrame/Raid-FrameHighlights')
-		e:SetTexCoord(0.00781250, 0.55468750, 0.00781250, 0.27343750)
-		e:SetBlendMode('ADD')
-		f:AddDispelTypeTexture(e, { style = STYLE.PreserveAsset })
-	end })
-	local edge = dis:GetAuraSlotFrame('edge')
-	edge:ClearAllPoints()
-	edge:SetAllPoints(c.health)
+	-- No whole-cell dispel edge: the slot's frame can come out forbidden (moving it threw
+	-- 'forbidden object' at Auras.lua:82 in a raid, 12-04 21:38); the dispel icons keep their border.
 	c.auraUnit = c.unit
 end
 

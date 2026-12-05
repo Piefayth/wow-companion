@@ -131,7 +131,9 @@ function G.Build()
 		c:SetPoint('TOPLEFT', raid, 'TOPLEFT', G.RaidAt(L, i))
 	end
 	for _, c in ipairs(G.cells) do
-		G.BuildAuras(c)
+		-- an aura failure must never cost the frames themselves
+		local ok, err = pcall(G.BuildAuras, c)
+		if not ok and not G.auraErr then G.auraErr = true G.Log('ERR auras: ' .. tostring(err)) end
 		if C_UnitAuras.AddPrivateAuraAnchor then
 			c.anchorID = C_UnitAuras.AddPrivateAuraAnchor({
 				unitToken = c.unit, auraIndex = 1, parent = c.private,
