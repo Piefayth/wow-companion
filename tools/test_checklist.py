@@ -41,11 +41,10 @@ For random records of what Harvest saw:
      creature standing still is one spot where it stood from its
      edges, one that moved is called moved and drawn where it roams, each patch holding where it
      stood at that record; a life one GUID names in two UI sessions is one life
-  15. a standing creature's plate missing where the player walked cuts T.ABSENT round each such
-     point from its place, only where an absence is read (between two runs of its plate, or all
-     the stretch for one the player can never attack; trusted settings, no burst, no window's
-     spot, no roamer), never where it stood, and a cut that would leave nothing is overruled; a
-     creature only ever seen during a holiday (T.When) is cut only by points walked while it was on
+  15. a plate missing where the player walked never cuts a creature's place (measured: a creature
+     standing within 25.6 yd often has none; Places.lua's header); a glimpse of a life bounds that
+     life, a pulled one is never placed where it was dragged; a creature only ever seen during a
+     holiday is known as one (T.When) once looked for outside it
   9. T.Add (Places.lua) says a change exactly when the facts changed, and the facts from the
      records as Harvest hands them over equal those from the same records written and read back;
      Sources.lua with no Polestar answers nothing (no ground, no reach)
@@ -948,11 +947,9 @@ def regions(lua, G, T, rnd, check):
 
 
 def absences(lua, G, T, rnd, check):
-    """15: a standing creature's plate missing where the player walked (between two runs of its
-    plate whose first ended at a distance, or all the stretch for one the player can never attack)
-    cuts the ground within T.ABSENT of each such point from its place: never where it stood, never
-    in a burst, never a roamer, never a window's spot, and a cut that would leave nothing is
-    overruled (presence wins)."""
+    """15: a plate missing where the player walked rules nothing out (measured: a creature standing
+    within 25.6 yd of the player had no plate 13% of the time in Orgrimmar and 53% in Booty Bay), so
+    walking round a creature on foot never changes its place; its sightings still place it."""
     m = G.Map(1000, 1000)
     T.Sizes(lambda _map: m)  # the checklist's C.Map in the game: T.When's chances measured on it
     plates = {"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
@@ -1057,25 +1054,14 @@ def absences(lua, G, T, rnd, check):
     for run in range(30):
         tx, ty = rnd.uniform(400, 600), rnd.uniform(400, 600)
         seed = rnd.randrange(1 << 30)
-        for name, args, want in (("a gap", dict(kind="gap"), "cut"), ("after its last, never attackable", dict(kind="after", peace=True), "cut"),
-                                 ("a burst", dict(kind="gap", burst=True), "same"),
-                                 ("after its last, attackable", dict(kind="after", peace=False), "same"),
-                                 ("a window", dict(kind="gap", window=True), "same")):
+        for name, args in (("a gap", dict(kind="gap")), ("after its last, never attackable", dict(kind="after", peace=True)),
+                           ("a burst", dict(kind="gap", burst=True)), ("a window", dict(kind="gap", window=True)),
+                           ("pinned", dict(kind="gap", pinned=True)), ("a target out of a fight", dict(kind="gap", targeting=True))):
             p, f = world(seed, tx, ty, **args)
             q, _ = world(seed, tx, ty, foot=False, **args)
-            check(holds(p, tx, ty), "15 run %d (%s): the ground it stood on was cut" % (run, name))
-            if want == "cut":
-                check(squares(p) < squares(q), "15 run %d (%s): nothing cut (%d of %d squares)" % (run, name, squares(p), squares(q)))
-            else:
-                check(squares(p) == squares(q), "15 run %d (%s): cut where an absence is not read (%d of %d squares)"
-                      % (run, name, squares(p), squares(q)))
-        p, f = world(seed, tx, ty, kind="gap", roam=True)
-        check(p.moved and f.stats.cut == 0, "15 run %d: a roamer was cut" % run)
-        # a creature with a target out of a fight (the orphans) is calm: its absences are read
-        p, f = world(seed, tx, ty, kind="gap", targeting=True)
-        q, _ = world(seed, tx, ty, kind="gap", foot=False, targeting=True)
-        check(holds(p, tx, ty) and squares(p) < squares(q),
-              "15 run %d (a target out of a fight): read as disturbed (%d of %d squares)" % (run, squares(p), squares(q)))
+            check(holds(p, tx, ty), "15 run %d (%s): the ground it stood on was lost" % (run, name))
+            check(squares(p) == squares(q), "15 run %d (%s): its plate missing where the player walked cut its place (%d of %d squares)"
+                  % (run, name, squares(p), squares(q)))
         # a target sighting naming its life bounds that life (one place), never a spot beside it
         p, f = world(seed, tx, ty, kind="gap", glimpse=True)
         sights = f.sights[9]
@@ -1083,32 +1069,21 @@ def absences(lua, G, T, rnd, check):
         check(holds(p, tx, ty) and len(things(p)) == 1 and len(list(p.spots.values())) == 1,
               "15 run %d (a glimpse of a life): not one spot where it stood (%d places)" % (run, len(things(p))))
         # pulled (the player, 2026-12-04: "the undisturbed state has much higher confidence"): its
-        # sightings in a fight where it was dragged place nothing, never make it a roamer, and leave its
-        # plate's absences on that stretch unread; its undisturbed ones still place it
+        # sightings in a fight where it was dragged place nothing and never make it a roamer; its
+        # undisturbed ones still place it
         p, f = world(seed, tx, ty, kind="gap", pulled=True)
-        q, _ = world(seed, tx, ty, kind="gap", foot=False, pulled=True)
         check(holds(p, tx, ty), "15 run %d (pulled): the ground it stood on was lost" % run)
         check(not holds(p, tx, ty - 150), "15 run %d (pulled): placed where it was dragged" % run)
         check(not p.moved, "15 run %d (pulled): dragged in a fight, called a roamer" % run)
-        check(squares(p) == squares(q) and f.stats.cut == 0,
-              "15 run %d (pulled): an absence read on a stretch it was seen in a fight (%d of %d squares, %d cuts)"
-              % (run, squares(p), squares(q), f.stats.cut))
-        # a holiday's creature: away once its holiday ended, so a walk then cuts nothing; a walk while
-        # it was on cuts as any; it is known as only seen during it
+        # a holiday's creature is known as one once looked for while the holiday was off; a holiday on
+        # through every record (a week's Call to Arms, 2026-12-04) proves nothing
         for kind, args in (("gap", {}), ("after", {"peace": True})):
             on, f = world(seed, tx, ty, kind=kind, holiday="on", **args)
             off, f_off = world(seed, tx, ty, kind=kind, holiday="off", **args)
-            bare, _ = world(seed, tx, ty, kind=kind, foot=False, holiday="off", **args)
-            # known as the holiday's only once looked for while it was off (the off world's walk); a
-            # holiday on through every record (the on world: a week's Call to Arms, 2026-12-04, made
-            # every creature seen that week "its" and left the orphans' heat empty) proves nothing
             when = T.When(f_off, "npc:9")
             check(when is not None and dict(when.items()) == {141: True}, "15 run %d (%s): a holiday's creature not known as one (%s)"
                   % (run, kind, when and dict(when.items())))
             check(T.When(f, "npc:9") is None, "15 run %d (%s): a holiday on through every record made it the holiday's" % (run, kind))
-            check(squares(on) < squares(bare), "15 run %d (%s): a walk during its holiday cut nothing" % (run, kind))
-            check(squares(off) == squares(bare), "15 run %d (%s): a walk after its holiday cut a holiday creature's ground (%d of %d)"
-                  % (run, kind, squares(off), squares(bare)))
         # seen once outside the holiday: no longer a holiday's (the intersection empties)
         f = T.Facts()
         T.Add(f, lua.table_from({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty}), 1, "s", 45,
@@ -1118,10 +1093,6 @@ def absences(lua, G, T, rnd, check):
         T.Add(f, lua.table_from({"kind": "unit", "via": "target", "npc": 9, "map": 7, "x": tx, "y": ty}), 3, "s", 45,
               lua.table_from({}))
         check(not f.when["npc:9"] and T.When(f, "npc:9") is None, "15 run %d: seen with no holiday on, still a holiday's creature" % run)
-        # a wrong absence right by where its plate's interaction distances pinned it: presence wins
-        p, f = world(seed, tx, ty, kind="gap", pinned=True)
-        check(holds(p, tx, ty) and f.stats.overruled >= 1,
-              "15 run %d: an absence on top of where it was proven to stand was not overruled (%d)" % (run, f.stats.overruled))
 
 
 def occupancy(lua, G, T, rnd, check):

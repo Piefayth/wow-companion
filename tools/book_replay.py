@@ -474,9 +474,8 @@ if PREREAD then
 	say("  creatures a window of which was recorded, by map: %d; a spot: %d; moved while watched: %d", n, spot, moved)
 	if spot + moved < n then wrong("%s: %d creatures a window placed are no spot", TAG, n - spot - moved) end
 end
--- a standing creature's plate missing where the player walked cuts its place (Places.lua's T.ABSENT,
--- the player, 2026-12-04: "showing up in ranges they are never seen in"); presence overrules a cut
--- that would leave nothing. The Horde Orphan (14499) is the player's case
+-- the squares every creature's places draw, and the Horde Orphan's (14499: the player's case,
+-- 2026-12-04, "showing up in ranges they are never seen in")
 if PREREAD then
 	local f, book = C.Facts(), C.BookFacts()
 	local drawn = 0
@@ -489,8 +488,7 @@ if PREREAD then
 			end
 		end
 	end
-	local st = f.stats
-	say("  absences: %d cuts on %d lives, %d overruled by presence; %d squares drawn in all", st.cut, st.lives, st.overruled, drawn)
+	say("  %d squares drawn in all", drawn)
 	local mm = C.Map(1454)
 	if mm and book.npcs[14499] then
 		local p = T.Places(f, 1454, mm, 14499)
