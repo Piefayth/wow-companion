@@ -498,24 +498,14 @@ if PREREAD then
 		say("  the Horde Orphan in Orgrimmar: %d spots, %d areas, %d squares drawn%s", #p.spots, #p.areas, d and d.n or 0, p.moved and ", moved" or "")
 	end
 end
--- the heat map lies in the ground drawn (the player, 2026-12-04: "sometimes the heat map is outside
--- of the shape"): every creature's heat held to its drawn ground (B.Drawn, G.Clip) has no square
--- past it; the heat as made (T.Heat, every record's place) is counted past it for the record
+-- the heat map (occupancy, T.Occupancy: how often each square held it when looked at) lies in the
+-- ground drawn where it says it was there (the player, 2026-12-04: "sometimes the heat map is outside
+-- of the shape"): every drawn thing's view (C.BookOccView) has no square of it past its ground; the
+-- Horde Orphan's counts said, and the whole map's making timed
 if PREREAD then
 	local f, book = C.Facts(), C.BookFacts()
 	local G = HarvestChecklist.Grid
-	local things, raw, held = 0, 0, 0
-	local function past(heat, d)
-		local n = 0
-		for j, row in pairs(heat and heat.rows or {}) do
-			for q = 1, #row, 3 do
-				for i = row[q], row[q + 1] do
-					if not (d and G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step)) then n = n + 1 end
-				end
-			end
-		end
-		return n
-	end
+	local things, held, worst = 0, 0, 0
 	for npc, e in pairs(book.npcs) do
 		for m in pairs(e.maps) do
 			local mm = C.Map(m)
@@ -523,16 +513,46 @@ if PREREAD then
 				local p = T.Places(f, m, mm, npc)
 				local d = B.Drawn(p)
 				if d then
-					local heat = T.Heat(f, m, mm, npc)
+					local t0 = os.clock()
+					local occ = T.Occupancy(f, m, mm, npc)
+					worst = math.max(worst, (os.clock() - t0) * 1000)
+					local v = occ and C.BookOccView(occ, d)
 					things = things + 1
-					raw = raw + past(heat, d)
-					held = held + past(G.Clip(heat, d), d)
+					for j, row in pairs(v and v.rows or {}) do
+						for q = 1, #row, 3 do
+							if row[q + 2] > 0 then
+								for i = row[q], row[q + 1] do
+									if not G.InShape(d, (i + 0.5) * v.step, (j + 0.5) * v.step) then held = held + 1 end
+								end
+							end
+						end
+					end
 				end
 			end
 		end
 	end
-	say("  heat maps of %d drawn things: %d squares past the ground drawn as made, %d once held to it", things, raw, held)
-	if held > 0 then wrong("%s: %d heat squares past the ground drawn", TAG, held) end
+	say("  occupancy of %d drawn things: %d squares where it was past the ground drawn; the slowest made in %.0f ms (in slices in game)", things, held, worst)
+	if held > 0 then wrong("%s: %d occupancy squares past the ground drawn", TAG, held) end
+	local mm = C.Map(1454)
+	local occ = mm and T.Occupancy(f, 1454, mm, 14499)
+	if occ then
+		local squares, looked, there, best, empty = 0, 0, 0, nil, 0
+		for _, row in pairs(occ.cells) do
+			for _, c in pairs(row) do
+				squares, looked = squares + 1, looked + c[1]
+				if c[2] > 0 then
+					there = there + 1
+					if not best or c[2] / c[1] > best[1] / best[2] then best = { c[2], c[1] } end
+				elseif c[1] >= 10 then
+					empty = empty + 1
+				end
+			end
+		end
+		say("  the Horde Orphan's occupancy in Orgrimmar: %d squares looked at (%d looks), %d where it was (most %s), %d looked at 10+ times and never",
+			squares, looked, there, best and ("%d of %d"):format(best[1], best[2]) or "none", empty)
+	else
+		say("  the Horde Orphan's occupancy in Orgrimmar: none (no trusted path there yet)")
+	end
 	-- and the edge drawn round every square of each shape drawn (G.Outline): the inside (G.Fill, the
 	-- edge's own) and the heat (the shapes' squares) never past it
 	local function inside(s, x, y)

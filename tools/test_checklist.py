@@ -379,6 +379,7 @@ def main():
         check(got == want, "13: %s seen with near %s, trusted %s, bounds %s, want %s" % (via, near, trusted, got, want))
     regions(lua, G, Rules, rnd, check)
     absences(lua, G, Rules, rnd, check)
+    occupancy(lua, G, Rules, rnd, check)
     inside(check)
     states = set()
     for run in range(max(10, runs // 10)):
@@ -789,7 +790,7 @@ def shapes(lua, G, lcons, cons, reg, allowed, inside, rnd, check, run):
         x, y = reg.x + rnd.uniform(-reg.r - 10, reg.r + 10), reg.y + rnd.uniform(-reg.r - 10, reg.r + 10)
         check(filled(x, y) == inside(x, y), "13 run %d: the fill %s the lines at %s" % (
             run, "past" if filled(x, y) else "short of", (x, y)))
-    # Heat: how many shapes hold a square; ShapeWithin: containment of squares
+    # Heat: how many shapes hold a square (G.Union's count); ShapeWithin: containment of squares
     box = G.BoxShape(reg.x - reg.r / 2, reg.y - reg.r / 2, reg.x + reg.r / 2, reg.y + reg.r / 2)
     heat = G.Heat(lua.table_from([s, box, s]))
     hb = set()
@@ -803,20 +804,6 @@ def shapes(lua, G, lcons, cons, reg, allowed, inside, rnd, check, run):
         r = list(row.values()) if row else []
         got = next((r[k + 2] for k in range(0, len(r), 3) if r[k] <= c[0] <= r[k + 1]), 0)
         check(got == want, "13 run %d: heat %d at %s, want %d" % (run, got, c, want))
-    # Clip: the heat held to box keeps exactly the squares both hold, each with its count
-    clip = G.Clip(heat, box)
-    for c in list(have | hb)[:400]:
-        want = (2 * (c in have) + 1) if c in hb else 0
-        row = clip.rows[c[1]] if clip else None
-        r = list(row.values()) if row else []
-        got = next((r[k + 2] for k in range(0, len(r), 3) if r[k] <= c[0] <= r[k + 1]), 0)
-        check(got == want, "13 run %d: clipped heat %d at %s, want %d" % (run, got, c, want))
-    if clip:
-        for j, row in clip.rows.items():
-            r = list(row.values())
-            for k in range(0, len(r), 3):
-                for i in range(r[k], r[k + 1] + 1):
-                    check((i, j) in hb, "13 run %d: clipped heat at %s past the shape" % (run, (i, j)))
     check(bool(G.ShapeWithin(s, s)), "13 run %d: a shape not within itself" % run)
     check(bool(G.ShapeWithin(box, s)) == hb.issubset(have), "13 run %d: ShapeWithin wrong" % run)
 
@@ -1125,6 +1112,94 @@ def absences(lua, G, T, rnd, check):
         p, f = world(seed, tx, ty, kind="gap", pinned=True)
         check(holds(p, tx, ty) and f.stats.overruled >= 1,
               "15 run %d: an absence on top of where it was proven to stand was not overruled (%d)" % (run, f.stats.overruled))
+
+
+def occupancy(lua, G, T, rnd, check):
+    """15b: occupancy (the player, 2026-12-04: "if I've walked in places x y z and almost never see an
+    orphan in place a from distance b, surely you can narrow it down"): a roamer that spends most
+    moments in a room and some at its door, the player walking round the room and round ground far
+    off. Each square's looks (trusted path points within Grid.REACH of it) and moments it was there
+    (a plate of it showing, the square's middle within its ring round the player then: the calm
+    edges' interaction distances held until the next changed them, the plate's reach) are exactly a
+    model's; the room is held more than the door, and the far ground looked at often never."""
+    reach = 45
+    near = [(T.NEAR[i][1], T.NEAR[i][2]) for i in range(1, 5)]
+    plate_hi = reach + T.PLATE
+    R, S = G.REACH, G.SHAPE
+    for run in range(6):
+        r = random.Random(rnd.randrange(1 << 30))
+        m = G.Map(1000, 1000)  # a yard a thousandth
+        f = T.Facts()
+        head = {"kind": "session", "schema": 19, "time": 1, "start": "login"}
+        head.update({"nameplateShowFriendlyNpcs": "1", "nameplateShowEnemies": "1", "nameplateShowEnemyMinus": "1",
+                     "nameplateShowAll": "1", "nameplateShowOffscreen": "1", "nameplateMaxDistance": "45"})
+        T.Add(f, lua.table_from(head), 1, "s", reach)
+        looks, there = {}, {}
+        shown, bits, ms = False, None, 0
+        room, door, far = (500.0, 500.0), (520.0, 500.0), (620.0, 500.0)
+
+        def squares(px, py):
+            for j in range(math.floor((py - R) / S), math.floor((py + R) / S) + 1):
+                for i in range(math.floor((px - R) / S), math.floor((px + R) / S) + 1):
+                    d2 = ((i + 0.5) * S - px) ** 2 + ((j + 0.5) * S - py) ** 2
+                    if d2 <= R * R:
+                        yield i, j, d2
+        for t in range(400):
+            # the player: round the room most moments, round the far ground the rest
+            base = far if t % 5 == 0 else room
+            px, py = base[0] + r.uniform(-8, 8), base[1] + r.uniform(-8, 8)
+            # it: in the room four moments in five, at its door the fifth
+            c = door if r.random() < 0.2 else room
+            cx, cy = c[0] + r.uniform(-2, 2), c[1] + r.uniform(-2, 2)
+            d = math.hypot(cx - px, cy - py)
+            b = sum(1 << i for i, (lo, hi) in enumerate(near) if d <= (lo + hi) / 2)
+            ms += 1000
+            rec = dict(CALM, npc=9, life=1, dead=False, loading=False, map=7, x=px, y=py, ms=ms, kind="edge", near=b)
+            if d <= 40 and not shown:
+                T.Add(f, lua.table_from(dict(rec, edge="in")), t, "s", reach)
+                shown, bits = True, b
+            elif d <= 40 and b != bits:
+                T.Add(f, lua.table_from(dict(rec, edge="near")), t, "s", reach)
+                bits = b
+            elif d > 40 and shown:
+                T.Add(f, lua.table_from(dict(rec, edge="out")), t, "s", reach)
+                shown = False
+            T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": px, "y": py}), t, "s", reach)
+            # the model: a look at every square within reach; there where its ring holds the middle
+            lo, hi = 0.0, float(plate_hi)
+            for i, (a, z) in enumerate(near):
+                if bits is not None and bits & (1 << i):
+                    hi = min(hi, z)
+                else:
+                    lo = max(lo, a)
+            for i, j, d2 in squares(px, py):
+                looks[(i, j)] = looks.get((i, j), 0) + 1
+                if shown and lo * lo <= d2 <= hi * hi:
+                    there[(i, j)] = there.get((i, j), 0) + 1
+        occ = T.Occupancy(f, 7, m, 9)
+        got = {}
+        for j, row in occ.cells.items():
+            for i, c in row.items():
+                got[(i, j)] = (c[1], c[2])
+        want = {k: (n, there.get(k, 0)) for k, n in looks.items()}
+        bad = [k for k in set(got) | set(want) if got.get(k) != want.get(k)]
+        check(not bad, "15b run %d: occupancy %s at %s, the model %s (%d squares differ)"
+              % (run, bad and got.get(bad[0]), bad and bad[0], bad and want.get(bad[0]), len(bad)))
+
+        def share(pt):
+            k = (math.floor(pt[0] / S), math.floor(pt[1] / S))
+            n, h = want.get(k, (0, 0))
+            return h / n if n else None, n
+        sr, _ = share(room)
+        sd, _ = share(door)
+        sf, nf = share(far)
+        check(sr is not None and sd is not None and sr > sd, "15b run %d: the room held it %s of its looks, the door %s" % (run, sr, sd))
+        check(sf == 0 and nf >= 10, "15b run %d: the far ground, looked at %d times, held it %s" % (run, nf, sf))
+        # kept until it grows: asked again, the same answer; a point more, made again
+        same = lua.eval("function(a, b) return rawequal(a, b) end")
+        check(same(T.Occupancy(f, 7, m, 9), occ), "15b run %d: asked again with nothing new, made again" % run)
+        T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": 500, "y": 500}), 999, "s", reach)
+        check(not same(T.Occupancy(f, 7, m, 9), occ), "15b run %d: a point more, the old answer kept" % run)
 
 
 def facts(lua, M, Rec, T, rnd, run, check):

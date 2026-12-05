@@ -553,8 +553,17 @@ extras a player may use, never required (the player, 2026-11-11).
     inside exactly what the edge holds (`G.Fill`'s trapezoids, a texture each with its corners moved), the heat the
     shapes' own squares, so neither spills past the edge; laid in a frame scaled as the camera eases and
     made in the solver's slice (`prepare`), never a pin at its middle; R3 (the mouse: the map's Heat button) lays the
-    chosen creature's heat map over it, how many of its places hold each point (`T.Heat`), never where the player
-    stood, held to the ground drawn (`B.Drawn`, `G.Clip`: never past the shapes' edges). Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
+    chosen creature's heat map over it: its occupancy (`T.Occupancy`, the player, 2026-12-04: "if I've walked in
+    places x y z and almost never see an orphan in place a from distance b, surely you can narrow it down"), for
+    each 4 yd square how many times it was looked at (a trusted path point within `G.REACH`: had it stood there,
+    its plate would have shown) and how many of those it was there (a plate of one of its lives showing, the
+    square's middle within that life's ring round the player then: the calm edges' interaction distances and spell
+    ranges held until the next changed them, `runs.st`), counts never a share without its sample; a stretch it was
+    seen disturbed counts neither, a holiday's creature only its holiday's looks; the map's looks counted once for
+    all creatures (`f.looks`), each creature's kept until its edges or the path grow (`f.occ`), made in the solver's
+    slice, the last shown meanwhile. Drawn (`UI.occView`) by its share in four steps where it was there, held to
+    the ground drawn (`B.Drawn`: never past the shapes' edges), ground looked at `UI.OCC_EMPTY` (10) times or
+    more and never holding it faintly grey round its ground, fewer looks no claim; the preview says the counts. Whether a point is in a place and how far it is from one are its shape's (`G.InShape`, `G.ShapeNear`,
     `G.ShapeFar`). The page is one stop for Blizzard's cursor and walks its own: d-pad
     up and down the rows (Home's tiles by line), left and right a List's chips (a tile on Home), cross in (or the
     row's one action: the search box types), circle out, square is the guide (one owner over `WC.Aim`): the cursor's thing's places (its spots, reached within a window's

@@ -641,7 +641,7 @@ function G.ShapeWithin(a, b)
 	end
 	return true
 end
--- How many of the shapes hold each square (a heat map): { step, rows = { [j] = { c0, c1, n, ... } }
+-- How many of the shapes hold each square: { step, rows = { [j] = { c0, c1, n, ... } }
 -- (runs of one count, apart and in order), top (the most) }; nil with none. pace, when given, is
 -- called every PACE runs counted or sorted (a roaming guard's hundreds of patches took 7 to 16 ms
 -- at once in the Compendium's solver slice, its rows of hundreds of runs sorted, 2026-12-04)
@@ -697,35 +697,6 @@ function G.Heat(shapes, pace)
 		rows[j] = out
 	end
 	return { step = S, rows = rows, top = top }
-end
--- Heat map heat held to shape s: only its squares that s holds, each with its count (nil when
--- none is left): the heat map lies in the ground drawn, never past it (the player, 2026-12-04:
--- "sometimes the heat map is outside of the shape")
-function G.Clip(heat, s)
-	if not (heat and s) or heat.step ~= s.step then return nil end
-	local rows, top = {}, 0
-	for j, row in pairs(heat.rows) do
-		local keep = s.rows[j]
-		if keep then
-			local out, k = {}, 1
-			for q = 1, #row, 3 do
-				local a, b, n = row[q], row[q + 1], row[q + 2]
-				while k <= #keep and keep[k + 1] < a do k = k + 2 end
-				local m = k
-				while m <= #keep and keep[m] <= b do
-					local c0, c1 = math.max(a, keep[m]), math.min(b, keep[m + 1])
-					if c0 <= c1 then
-						out[#out + 1], out[#out + 2], out[#out + 3] = c0, c1, n
-						if n > top then top = n end
-					end
-					m = m + 2
-				end
-			end
-			if #out > 0 then rows[j] = out end
-		end
-	end
-	if top == 0 then return nil end
-	return { step = heat.step, rows = rows, top = top }
 end
 -- The squares any of the shapes holds, as one shape (nil with none): a roaming creature's hundreds
 -- of patches drawn, measured and walked as the one place they make

@@ -103,7 +103,7 @@ local FX = { ix = C.Find.New(), dirty = {}, q = {}, qh = 1, qt = 0, built = fals
 -- "finding" for the rest of the session, the critique's fourth round).
 local BUDGET = 4 -- milliseconds a frame
 local places, stale, placeKeys = {}, {}, {} -- npc:map -> T.Places' answer (false: none); -> true: stale; npc -> { key, ... }
-local heats = {} -- npc:map -> T.Heat's answer (false: none), made again when its place is
+local heats = {} -- npc:map -> T.Occupancy's answer as last made (false: none), shown while it is made again
 -- The queue: two counters, head and tail (never a length asked of a table with holes: Lua 5.1's
 -- # of one emptied from its head can be 0, which dropped what was left, the critique's third
 -- round). queued[key] is cleared in the one place an entry leaves it.
@@ -190,7 +190,6 @@ local function store(q, p)
 		return false
 	end
 	places[q.key] = p
-	heats[q.key] = nil
 	changed[keyOf(q.e)] = true -- its details again, with where it stands
 	touched[keyOf(q.e)] = true
 	return true
@@ -237,20 +236,24 @@ local function work(nextItem)
 	end
 	return any
 end
--- The heat map of a creature on a map (T.Heat: how many of its places hold each point), asked of
--- the chosen thing while the heat map is on (UI.heat), made in the solver's slice a frame (a
--- creature of many lives takes several): nil until made
+-- The heat map of a creature on a map (T.Occupancy: how often it was there when each square was
+-- looked at), asked of the chosen thing while the heat map is on (UI.heat), made in the solver's slice
+-- a frame (the first look at a map's path takes several); made again when its edges or the path grew,
+-- the last one shown meanwhile (the live updates: never a blank between): nil until first made
 local heatJob -- { key, co }
 local function heatOf(hk)
 	local key = hk.npc .. ":" .. hk.map
-	local h = heats[key]
-	if h ~= nil then return h or nil end
+	local kept, fresh = T.OccupancyKept(C.Facts(), hk.map, hk.npc)
+	if fresh then
+		heats[key] = kept or false
+		return kept
+	end
 	if not (heatJob and heatJob.key == key) then
 		local m = C.Map(hk.map)
 		if not m then return nil end
-		heatJob = { key = key, co = coroutine.create(function() return T.Heat(C.Facts(), hk.map, m, hk.npc, pace) end) }
+		heatJob = { key = key, co = coroutine.create(function() return T.Occupancy(C.Facts(), hk.map, m, hk.npc, pace) end) }
 	end
-	return nil
+	return heats[key] or nil
 end
 -- a slice of the heat map in hand; true when it finished
 local function heatWork()
@@ -3056,20 +3059,73 @@ local function shapeLine(i)
 	return l
 end
 local function blend(n, top)
+	if n == 0 then return unpack(LOOK.heatEmpty) end
 	local t = top > 1 and (n - 1) / (top - 1) or 1
 	local a, b = LOOK.heatLow, LOOK.heatHigh
 	return a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t
 end
+-- The occupancy drawn (T.Occupancy's counts, never a share without its sample): a square where it was
+-- there at some looks by its share of them, in OCC_BINS steps from rarely to always, held to the
+-- ground drawn when there is one (the player, 2026-12-04: "sometimes the heat map is outside of the
+-- shape"); a square looked at OCC_EMPTY times or more and never holding it faintly grey ("empty",
+-- the preview names the count), round the ground drawn (two plates' reach past it: where it is
+-- not, beside where it is); one looked at fewer times says nothing and is not drawn. { step, rows
+-- = { [j] = { c0, c1, bin, ... } } (bin 0 empty), top = OCC_BINS, most = { there, looks }, empty
+-- (its squares), looked (squares looked at) }, kept per answer and ground drawn.
+UI.OCC_BINS, UI.OCC_EMPTY = 4, 10 -- (UI's fields: the main chunk is at Lua's 200 locals)
+function UI.occView(a, d)
+	local OCC_BINS, OCC_EMPTY = UI.OCC_BINS, UI.OCC_EMPTY
+	a.views = a.views or {}
+	local k = d or false
+	if a.views[k] ~= nil then return a.views[k] or nil end
+	local S = a.step
+	local margin = 2 * G.REACH
+	local box
+	if d then
+		local b = G.ShapeBox(d)
+		box = { b[1] - margin, b[2] - margin, b[3] + margin, b[4] + margin }
+	end
+	local rows, most, empty, looked, there = {}, nil, 0, 0, 0
+	for j, row in pairs(a.cells) do
+		local is = {}
+		for i in pairs(row) do is[#is + 1] = i end
+		table.sort(is)
+		local out = {}
+		for _, i in ipairs(is) do
+			local c = row[i]
+			local x, y = (i + 0.5) * S, (j + 0.5) * S
+			looked = looked + 1
+			local bin
+			if c[2] > 0 then
+				if not d or G.InShape(d, x, y) then
+					bin = math.max(1, math.ceil(c[2] / c[1] * OCC_BINS))
+					there = there + 1
+					if not most or c[2] * most[2] > most[1] * c[1] or (c[2] * most[2] == most[1] * c[1] and c[1] > most[2]) then most = { c[2], c[1] } end
+				end
+			elseif c[1] >= OCC_EMPTY and box and x >= box[1] and x <= box[3] and y >= box[2] and y <= box[4] then
+				bin = 0
+				empty = empty + 1
+			end
+			if bin then
+				local n = #out
+				if n > 0 and out[n] == bin and out[n - 1] == i - 1 then
+					out[n - 1] = i
+				else
+					out[n + 1], out[n + 2], out[n + 3] = i, i, bin
+				end
+			end
+		end
+		if #out > 0 then rows[j] = out end
+	end
+	local v = (there > 0 or empty > 0) and { step = S, rows = rows, top = OCC_BINS, most = most, empty = empty, there = there, looked = looked } or false
+	a.views[k] = v
+	return v or nil
+end
 function UI.layShapes()
 	local f = UI.shownOn
-	-- the heat map held to the ground drawn (B.Drawn, G.Clip): never past the shapes' edges
-	local heat = UI.heat and E.heatKey and f and heatOf(E.heatKey)
-	if heat then
-		heat.clipped = heat.clipped or {}
-		local d = E.drawn or false
-		if heat.clipped[d] == nil then heat.clipped[d] = d and G.Clip(heat, d) or false end
-		heat = heat.clipped[d] or nil
-	end
+	-- the heat map: its occupancy, held to the ground drawn (occView)
+	local occ = UI.heat and E.heatKey and f and heatOf(E.heatKey)
+	local heat = occ and UI.occView(occ, E.drawn) or nil
 	-- the same shapes on the same canvas as laid last (the page drawn again as the player walks):
 	-- only scaled, nothing laid again
 	if f and laid.kb then
@@ -3156,9 +3212,10 @@ end
 -- the heat map on or off (R3, or the map's Heat button)
 function UI.toggleHeat()
 	UI.heat = not UI.heat
-	UI.layShapes()
+	if UI.drawPreview then UI.drawPreview() else UI.layShapes() end
 end
 C.BookShapes = laid -- the window test counts what is drawn
+C.BookOccView = function(a, d) return UI.occView(a, d) end -- the replay holds it to the ground drawn
 
 -- the yards box round the player (when on map) and a place's spots, areas apart from its spots and
 -- roaming patches
@@ -3238,7 +3295,7 @@ local function drawMap(sub)
 			local row = s.rows[s.j0]
 			E.marks[#E.marks + 1] = { x = (row[1] + row[2] + 1) * s.step / 2, y = s.j0 * s.step, atlas = entryAtlas(sub.e), lit = true }
 		end
-		if sub.e.npc and #E.shapes > 0 then E.heatKey = { npc = sub.e.npc, map = sub.map } end
+		if sub.e.npc then E.heatKey = { npc = sub.e.npc, map = sub.map } end
 	end
 	UI.layShapes()
 	placeMarks()
@@ -3307,6 +3364,22 @@ local function factLines(it)
 			out[#out + 1] = ("A kill is worth %s"):format(money(worth))
 			if skin > 0 then out[#out + 1] = ("of that, skinning %s"):format(money(skin)) end
 			if coin > 0 then out[#out + 1] = ("Coin %s a kill"):format(money(coin)) end
+		end
+	end
+	if UI.heat and e.npc and it.map then
+		local a = heats[e.npc .. ":" .. it.map]
+		local v = a and UI.occView(a, E.drawn)
+		if v then
+			if v.most then
+				out[#out + 1] = ("Heat: there at most %d of %d looks at one spot"):format(v.most[1], v.most[2])
+			end
+			if v.empty > 0 then
+				out[#out + 1] = ("Grey: %s looked at %d times or more, never there"):format(plural(v.empty, "spot", "spots"), UI.OCC_EMPTY)
+			end
+		elseif a == nil then
+			out[#out + 1] = "Heat: counting where it was looked for"
+		else
+			out[#out + 1] = "Heat: its ground never looked at with Harvest mode's settings"
 		end
 	end
 	for _, td in ipairs(it.todoWords or {}) do out[#out + 1] = ("? %s"):format(td.words) end
@@ -3420,6 +3493,7 @@ local function drawPreview()
 		end
 	end
 end
+UI.drawPreview = drawPreview -- (the heat map's switch, above it, says its counts there)
 
 -- The Map (the design, 9.5): the set of the place it was opened from, drawn on the ground across
 -- the page, a two-line band at its foot about the thing chosen; the same cursor (by identity, the
@@ -5189,7 +5263,7 @@ WC.Companion.AddTab("Compendium", function(p)
 				if r.places then solved = true else listDirty = true end
 			end
 		end
-		if heatWork() then UI.layShapes() end
+		if heatWork() then drawPreview() end
 		UI.fogMore()
 		since = since + elapsed
 		-- what the page waited on has all arrived: drawn in this frame, never at the next tick

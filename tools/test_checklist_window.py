@@ -1125,7 +1125,9 @@ local function heatInside(who)
 	if not heat then return end
 	for j, row in pairs(heat.rows) do
 		for q = 1, #row, 3 do
-			for i = row[q], row[q + 1] do
+			-- a square where it was (bin 1 and up) lies in the ground drawn; the empty ones (bin 0, where
+			-- it was looked for often and never was) lie round it, past it too
+			for i = row[q], row[q + 2] > 0 and row[q + 1] or row[q] - 1 do
 				if not (d and G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step)) then
 					return problem(("%s's heat map lies past its drawn ground at square %d, %d"):format(who, i, j))
 				end
@@ -1170,6 +1172,12 @@ do
 			end
 			if ((SH.counts or {}).heats or 0) == 0 then problem("R3 put no heat map over planted creature 4's area") end
 			heatInside("planted creature 4")
+			-- the preview names the counts behind it: where it was most, of how many looks
+			local most = false
+			for _, f in ipairs(UI.facts) do
+				if f.shown and type(f.text) == "string" and f.text:find("^Heat: there at most %d+ of %d+ looks") then most = true end
+			end
+			if not most then problem("the heat map's preview does not say its counts (there of looks)") end
 			local said = false
 			for _, pr in ipairs(page.pad.prompts() or {}) do if pr[1] == "PADRSTICK" and pr[2] == "Heat off" then said = true end end
 			if not WC.Mouse() and not said then problem("the foot does not offer R3 to take the heat map off") end
@@ -1446,9 +1454,13 @@ def planted(lua, M):
         {"kind": "dialog", "what": "gossip", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         {"kind": "dialog", "what": "banker", "src": "npc", "id": 2, "map": MAP, "x": 700, "y": 300},
         sighted(3, 300, 700), sighted(4, 700, 700), sighted(6, 150, 500, reaction=2, attack=True),
-        # creature 4's plate came (its life's "in" edge, past every interaction distance): it is
-        # known by an area alone
-        dict(tc.CALM, kind="edge", edge="in", npc=4, life=40, near=0, dead=False, loading=False, map=MAP, x=700, y=700, ms=0),
+        # creature 4's plate came (its life's "in" edge, within interaction distances 1 and 4, past 2
+        # and 3): it is known by an area alone; the player stood there a while with its plate up (its
+        # heat: where it was, of the looks)
+        dict(tc.CALM, kind="edge", edge="in", npc=4, life=40, near=9, dead=False, loading=False, map=MAP, x=700, y=700, ms=0),
+        {"kind": "at", "map": MAP, "x": 700, "y": 700},
+        {"kind": "at", "map": MAP, "x": 701, "y": 700},
+        {"kind": "at", "map": MAP, "x": 700, "y": 701},
         {"kind": "offer", "src": "npc", "id": 1, "window": "gossip", "rows": []},
         {"kind": "done", "base": True, "add": "1"},
         {"kind": "log", "rows": [{"quest": 3, "state": "ready"}]},

@@ -488,8 +488,8 @@ end
 
 -- The ground a place is drawn as: its areas apart from its spots as the one shape they make
 -- (placed.apart: a creature of a hundred lives is one edge, not a hundred) and where it roams
--- (placed.roams); B.Drawn their union, the one ground both the shapes and the heat map are drawn
--- from (Grid.lua's G.Clip holds the heat map to it), nil with none. Kept with the place, which is
+-- (placed.roams); B.Drawn their union, the one ground the shapes are drawn as and the heat map's
+-- "it was there" is held to (BookTab's UI.occView), nil with none. Kept with the place, which is
 -- never changed once made. pace as Grid.lua's G.Union's (the solver's slice).
 function B.Drawn(placed, pace)
 	if not placed then return nil end

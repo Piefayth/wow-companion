@@ -26,10 +26,12 @@ A.LOOK = {
 	roam = { 0.45, 0.7, 1, 0.32 },          -- where a creature roams: its patches, inside
 	roamEdge = { 0.75, 0.9, 1, 1 },         -- and their edge
 	edge = 1.5,                             -- an edge's width, pixels
-	-- the heat map: how many of a creature's places hold a point (Places.lua's T.Heat), from the
-	-- least (one) to the most, blended between these
+	-- the heat map: how often a creature was there when its ground was looked at (Places.lua's
+	-- T.Occupancy), from rarely to always, blended between these; ground looked at often and never
+	-- held it faintly grey
 	heatLow = { 0.55, 0.35, 0.2, 0.35 },
 	heatHigh = { 1, 0.45, 0.1, 0.75 },
+	heatEmpty = { 0.55, 0.58, 0.62, 0.22 },
 	dimAlpha = 0.9,                         -- a pin not chosen
 	dimSize = 13,                           -- its side (the chosen: the page's PIN)
 	arrow = 22,                             -- the player's arrow's side
