@@ -659,10 +659,10 @@ function Style.Container(owner)
 	end
 	return box
 end
--- A field to type in: sunk (dark, a shadow under its top edge) in a one-pixel line, grey at rest,
--- lit bronze under the cursor; its word grey while it only says what it is for.
+-- A field to type in: sunk (dark, a shadow under its top edge) in a one-pixel grey line; its word
+-- grey while it only says what it is for; under the cursor the lamp is in it, as in a row.
 -- Style.Field(owner, l, t, r, b) -> field (the box l, t, r, b in from owner's sides);
--- field:SetShown(on), field:Lit(on). Style.FIELD_HINT is the resting word's colour.
+-- field:SetShown(on). Style.FIELD_HINT is the resting word's colour.
 Style.FIELD_HINT = { 0.62, 0.60, 0.56 }
 function Style.Field(owner, l, t, r, b)
 	local field = {}
@@ -681,10 +681,6 @@ function Style.Field(owner, l, t, r, b)
 		self.fill:SetShown(on and true or false)
 		self.shade:SetShown(on and true or false)
 		self.hair:SetShown(on)
-	end
-	function field:Lit(on)
-		if on then self.hair:Colour(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], 0.9)
-		else self.hair:Colour(0.60, 0.56, 0.50, 0.55) end
 	end
 	return field
 end
@@ -1265,9 +1261,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 		end
 		function row:Paint()
 			local on = self.chosen
-			-- a field under the cursor is lit by its own line, its hint staying grey
-			self.lamp:SetShown(on and not self.isField)
-			if self.field then self.field:Lit(on) end
+			-- a field under the cursor is lit as a row is, its hint staying grey
+			self.lamp:SetShown(on)
 			local c = (self.isField and self.dim) and Style.FIELD_HINT or (on and not self.isField) and Style.GOLD
 				or (self.dim or self.slab) and Style.NAME or Style.PARCHMENT
 			self.text:SetTextColor(c[1], c[2], c[3])

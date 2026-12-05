@@ -1109,16 +1109,16 @@ function FX.asked() return (FX.want or FX.query or "") ~= "" or FX.job ~= nil en
 -- unmeasured). A need on a fact older records lack is never a dead end: a thing of that kind whose
 -- fact is not known is "unchecked", listed under its own heading with what would check it.
 FX.PICKS = {
-	{ key = "repair", name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true },
-	{ key = "mailbox", name = "Mailbox", atlas = "Mailbox", services = { mailInfo = true } },
-	{ key = "bank", name = "Bank", atlas = "Banker", services = { banker = true, characterBanker = true, accountBanker = true } },
-	{ key = "flight", name = "Flight master", atlas = "FlightMaster", services = { taxiNode = true } },
-	{ key = "inn", name = "Innkeeper", atlas = "Innkeeper", services = { binder = true } },
-	{ key = "auction", name = "Auctioneer", short = "Auction", atlas = "Auctioneer", services = { auctioneer = true } },
-	{ key = "stable", name = "Stable master", atlas = "StableMaster", services = { stableMaster = true } },
-	{ key = "class", name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general },
-	{ key = "profession", name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession },
-	{ key = "pet", name = "Pet trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.pet },
+	{ key = "repair", icon = [[Interface\Icons\Trade_BlackSmithing]], name = "Repair", atlas = "crosshair_repairnpc_32", of = "vendor", fact = "repair", want = true },
+	{ key = "mailbox", icon = [[Interface\Icons\INV_Letter_15]], name = "Mailbox", atlas = "Mailbox", services = { mailInfo = true } },
+	{ key = "bank", icon = [[Interface\Icons\INV_Misc_Bag_10]], name = "Bank", atlas = "Banker", services = { banker = true, characterBanker = true, accountBanker = true } },
+	{ key = "flight", icon = [[Interface\Icons\Ability_Mount_Wyvern_01]], name = "Flight master", atlas = "FlightMaster", services = { taxiNode = true } },
+	{ key = "inn", icon = [[Interface\Icons\INV_Misc_Rune_01]], name = "Innkeeper", atlas = "Innkeeper", services = { binder = true } },
+	{ key = "auction", icon = [[Interface\Icons\INV_Misc_Coin_02]], name = "Auctioneer", short = "Auction", atlas = "Auctioneer", services = { auctioneer = true } },
+	{ key = "stable", icon = [[Interface\Icons\Ability_Hunter_BeastCall]], name = "Stable master", atlas = "StableMaster", services = { stableMaster = true } },
+	{ key = "class", icon = [[Interface\Icons\INV_Misc_Book_09]], name = "Class and weapon trainers", short = "Class trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.general },
+	{ key = "profession", icon = [[Interface\Icons\Trade_Engineering]], name = "Profession trainers", atlas = "Profession", of = "trainer", fact = "trainerType", want = TRAINER.profession },
+	{ key = "pet", icon = [[Interface\Icons\Ability_Hunter_BeastTaming]], name = "Pet trainers", atlas = "crosshair_trainer_32", of = "trainer", fact = "trainerType", want = TRAINER.pet },
 }
 -- whether e answers need p: "yes", "no", or "unchecked" (a thing of the need's kind whose fact no
 -- record has said)
@@ -2635,21 +2635,21 @@ local function homeItems(ent)
 	end
 	local so = C.Ready() and "" or " so far"
 	out[#out + 1] = { heading = pmap and zoneName(pmap) or "Here", key = "head:here" }
-	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), atlas = "crosshair_buy_32",
+	out[#out + 1] = { key = "home:nearby", name = "Nearby", go = P.list("nearby", nil, "Nearby"), icon = [[Interface\Icons\INV_Misc_Bag_10]],
 		right = nearest and ("%d, nearest %s"):format(nHere, yards(nd)) or ("%d things%s"):format(nHere, so) }
-	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), atlas = "questnormal", right = ("%d here%s"):format(todo, so) }
+	out[#out + 1] = { key = "home:todo", name = "To do", go = P.list("todo", nil, "To do"), icon = [[Interface\Icons\INV_Misc_Note_01]], right = ("%d here%s"):format(todo, so) }
 	out[#out + 1] = { heading = "Everywhere", key = "head:everywhere" }
-	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), atlas = "poi-town", right = "" }
+	out[#out + 1] = { key = "home:zones", name = "Zones", go = P.list("zones", nil, "Zones"), icon = [[Interface\Icons\INV_Misc_Book_09]], right = "" }
 	if WC.Market then
 		local latest = WC.Market.Latest(WC.Market.Home())
-		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), atlas = "Auctioneer",
+		out[#out + 1] = { key = "home:market", name = "Market", go = P.list("market", nil, "Market"), icon = [[Interface\Icons\INV_Misc_Coin_02]],
 			right = latest and MK.ago(latest.taken) or "never read" }
 	end
 	local D = WC.LootData
 	if D and D.Haul then
 		local _, _, worth = haulList({ filter = "all" })
 		local k = D.Haul("session").k or 0
-		out[#out + 1] = { key = "home:haul", name = "Haul", go = P.list("haul", nil, "Haul"), atlas = "VignetteLoot",
+		out[#out + 1] = { key = "home:haul", name = "Haul", go = P.list("haul", nil, "Haul"), icon = [[Interface\Icons\INV_Misc_Bag_08]],
 			right = ("%s   %s"):format(worth ~= "" and worth or money(0), plural(k, "kill", "kills")) }
 	end
 	out[#out + 1] = { heading = "Nearest", key = "head:nearest" }
@@ -2658,7 +2658,7 @@ local function homeItems(ent)
 	for _, p in ipairs(FX.PICKS) do
 		local best, _, all, near, unchecked = M.nearest(p)
 		local sub = best or near
-		local tile = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, atlas = p.atlas, go = P.list("pick", p.key, p.name),
+		local tile = { key = "pick:" .. p.key, tile = true, pick = p, name = p.short or p.name, icon = p.icon, go = P.list("pick", p.key, p.name),
 			e = sub and sub.e, map = sub and sub.map, placed = sub and sub.placed,
 			-- dim only once read and found empty: while the journal is read a tile is "not known yet",
 			-- never "none" (visual critique r3)
@@ -4410,15 +4410,13 @@ function UI.paintRow(b, it)
 	if b.shownRight ~= right then b.shownRight = right b.right:SetText(right) end
 	b.dot:SetShown(it.mark and WC.HasAtlas(ART.mark) and not it.tile or false)
 end
--- a row lit or not: the lamp, its name in gold over its own colour; the search's field by its own
--- line, its words as they were
+-- a row lit or not: the lamp, its name in gold over its own colour; the search's field lit the
+-- same, its words as they were
 function UI.setLit(b, on)
 	on = on and true or false
 	b.isLit = on
-	local box = b.form == "box"
-	b.lit:SetShown(on and not box)
-	b.field:Lit(on and box)
-	local c = (on and not box) and S.GOLD or b.base or S.PARCHMENT
+	b.lit:SetShown(on)
+	local c = (on and b.form ~= "box") and S.GOLD or b.base or S.PARCHMENT
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
 -- one item given its frame: a heading or a note, else a row or a tile
@@ -4471,8 +4469,8 @@ function UI.paintItem(it, s, nh, nr)
 		b.icon:ClearAllPoints()
 		b.name:ClearAllPoints()
 		b.right:ClearAllPoints()
-		-- the selection: a row's across it, a tile's inside its rim
-		local inset = tile and 3 or 0
+		-- the selection: a row's across it, a tile's and the field's inside their lines
+		local inset = tile and 3 or box and 1 or 0
 		b.lit:ClearAllPoints()
 		b.lit:SetPoint("TOPLEFT", inset, -inset)
 		b.lit:SetPoint("BOTTOMRIGHT", -inset, inset)
