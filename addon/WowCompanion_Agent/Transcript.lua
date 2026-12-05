@@ -20,7 +20,7 @@ local QUOTE_IN = 20 -- a quote's text in from the line, its vine in the room
 -- The scroll frame is the chat well's transcript rect (Window.lua,
 -- docs/ui-layout.md) and the backings fill it edge to edge; the text keeps
 -- these margins inside it.
-local PAD_L, PAD_R, PAD_TOP = 12, 12, 8
+local PAD_L, PAD_R, PAD_TOP = 16, 12, 8 -- the words start on the line the band's title does
 -- The chat's words: the game's chat face for the body, as Blizzard's chat, at the window's Body
 -- size; its heads ("You 21:10") and notes at the window's Small; a reply's own headings at Title
 -- and Body in gold. Fonts of ours copied from the game's, so each keeps its colour and shadow.

@@ -49,7 +49,7 @@ local C = HarvestChecklist
 local B, T = C.Book, C.Places
 local S = WC.Style
 local ROW_H, HEAD_H, CHIP_H = 32, 36, 24 -- a row, a heading (16 over its words, 8 under), the chips' strip: the window's spacing (Style.lua's lists)
-local PAD = S.HEAD_PAD -- the trail's words from the header band's ends
+local PAD = S.HEAD_PAD -- the trail's words from the header band's left end
 -- Home's tiles: a tile's height, its least width, the gap between tiles (as many across as fit, up
 -- to five: their width the page's, UI.tileW). A tile reads down its middle: the icon on the stone,
 -- the need's name (two lines' room, never cut: a word too long for its tile has a short name, p.short),
@@ -3959,7 +3959,7 @@ local function drawTrail()
 			names[#names + 1], at[#names + 1] = M.name(place), i
 		end
 	end
-	local room = UI.trail:GetWidth() - PAD - 28
+	local room = UI.trail:GetWidth() - PAD - S.HEAD_END - 16
 	-- laid out again only when its words, its room or the back button changed: a draw that leaves
 	-- the trail as it was touches none of its frames (the player saw the head stutter)
 	local count = UI.model and nav:Top().place.kind == "list" and (UI.model.right or (UI.model.count and tostring(UI.model.count))) or ""
@@ -4119,6 +4119,11 @@ function UI.paintItem(it, s, nh, nr)
 		h.text:SetText(bar and "" or it.note or it.heading:upper())
 		h.text:SetFontObject(it.note and S.FONT.caption or S.FONT.caps)
 		h.right:SetText(it.right or "")
+		-- with no count the vine runs to the rows' edge; with one, to a gap before it
+		h.line:ClearAllPoints()
+		h.line:SetPoint("LEFT", h.text, "RIGHT", 8, 0)
+		if (it.right or "") == "" then h.line:SetPoint("RIGHT", h, "RIGHT", 0, 0)
+		else h.line:SetPoint("RIGHT", h.right, "LEFT", -8, 0) end
 		h.line:SetShown(not it.note)
 		h:SetHeight(s.h)
 		h:ClearAllPoints()
@@ -5119,7 +5124,7 @@ local function build(p)
 	end)
 	UI.back:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	UI.count = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.row)
-	UI.count:SetPoint("RIGHT", -PAD, -S.Baseline(S.SIZE.title, S.SIZE.row))
+	UI.count:SetPoint("RIGHT", -S.HEAD_END, -S.Baseline(S.SIZE.title, S.SIZE.row))
 	UI.measure = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.title)
 	UI.measure:Hide()
 	UI.chipBar = CreateFrame("Frame", nil, p)

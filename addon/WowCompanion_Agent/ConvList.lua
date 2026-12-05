@@ -7,7 +7,7 @@
 -- Nothing moves when the view changes: every conversation keeps its own place at the right, the
 -- one in view lit there, and the title's words change.
 local S = WC.Style
-local PAD = S.HEAD_PAD
+local PAD, END = S.HEAD_PAD, S.HEAD_END
 local GAP, MARK_GAP = 20, 5 -- between two conversations; a name and its chord or state
 local IDLE = 0.6 -- a resting conversation's chord, sunk
 
@@ -77,12 +77,12 @@ function WC.Companion.ConvList(frame, well)
 			end
 		end
 		words(true)
-		if total > W - PAD - taken then words(false) end
+		if total > W - END - taken then words(false) end
 		-- every conversation's place at the right, in order; names still too long for the room
 		-- between the title and the right end are cut alike
-		local over = math.max(0, total - (W - PAD - taken))
+		local over = math.max(0, total - (W - END - taken))
 		local cut = over / #keys
-		local x = W - PAD
+		local x = W - END
 		for i = #keys, 1, -1 do
 			local key = keys[i]
 			local b = buttons[key]

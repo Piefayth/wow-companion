@@ -471,7 +471,7 @@ keyOwner:SetScript("OnUpdate", function(_, dt)
 		local legend = frame and tab ~= 0 and frame.jobsLegend
 		if legend then
 			local parts = WC.Mouse() and {} or inOrder(WC.Window.KeyPrompts(frame))
-			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, frame:GetWidth() - 28 - WC.Window.CHAT_LEFT)))
+			legend.foot:SetWidth(math.max(1, legend.legend:Set(parts, frame:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6))))
 			legend.foot:SetShown(#parts > 0)
 		end
 		return
@@ -506,7 +506,7 @@ keysUpdate = function()
 		if not window.jobsLegend then
 			local foot = WC.ChildFrame("Frame", window)
 			foot:SetHeight(WC.Style.LEGEND.box)
-			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -28, WC.Window.FOOT_MID)
+			foot:SetPoint("RIGHT", window, "BOTTOMRIGHT", -37, WC.Window.FOOT_MID)
 			window.jobsLegend = { foot = foot, legend = WC.Style.Legend(foot, 0, 0) }
 		end
 		local parts = {}
@@ -545,7 +545,7 @@ keysUpdate = function()
 		-- the size grip
 		local context = window.contextText
 		local taken = context and context:IsShown() and (context:GetStringWidth() + 16) or 0
-		local room = window:GetWidth() - 28 - WC.Window.CHAT_LEFT - taken
+		local room = window:GetWidth() - 37 - (WC.Style.HEAD_PAD + 6) - taken
 		legend.foot:SetWidth(math.max(1, legend.legend:Set(inOrder(parts), room)))
 		legend.foot:SetShown(#parts > 0)
 	end

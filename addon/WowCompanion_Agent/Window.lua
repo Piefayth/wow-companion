@@ -223,7 +223,8 @@ local KEY_GAP = 3 -- L1's and R1's glyphs, outside the end tabs
 local NAME, NAME_HL, NAME_LIT = WC.Style.NAME, WC.Style.NAME_HL, WC.Style.NAME_LIT
 local function nameFont(name, colour)
 	local f = CreateFont(name)
-	f:CopyFontObject(_G[WC.Style.FONT.caption])
+	-- the window's first navigation: the Body face
+	f:CopyFontObject(_G[WC.Style.FONT.row])
 	f:SetTextColor(unpack(colour))
 	return f
 end
@@ -357,7 +358,7 @@ local function buildTabs(frame, messages)
 	settingsTitle:SetPoint("LEFT", WC.Style.HEAD_PAD, 0)
 	WC.Module("SettingsHead"):On("SETTINGS_WHERE", function(section) settingsTitle:SetText(section or "") end)
 	local settingsState = WC.Style.Font(settingsHead, WC.Style.FONT.row)
-	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_PAD, -WC.Style.Baseline(WC.Style.SIZE.title, WC.Style.SIZE.row))
+	settingsState:SetPoint("RIGHT", -WC.Style.HEAD_END, -WC.Style.Baseline(WC.Style.SIZE.title, WC.Style.SIZE.row))
 	local stateSince = 1
 	settingsHead:SetScript("OnUpdate", function(_, dt)
 		stateSince = stateSince + dt
@@ -998,5 +999,3 @@ end
 WC.Window.buildLog = buildLog
 -- the middle of the strip under the wells, for the legend (Jobs.lua)
 WC.Window.FOOT_MID = RIM + FOOT / 2
--- the chat well's left edge, the outside of its border
-WC.Window.CHAT_LEFT = RIM + GAP

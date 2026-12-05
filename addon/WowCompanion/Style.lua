@@ -337,8 +337,10 @@ end
 -- BLEED_Y past the page, to that floor.
 Style.FLOOR = 3
 -- The window's header band, the slate band inside its rim's top on every tab (Window.lua: a page's
--- p.host.head): HEAD_H tall, a page's words HEAD_PAD in from its ends.
-Style.HEAD_H, Style.HEAD_PAD = 25, 12
+-- p.host.head): HEAD_H tall; a page's title HEAD_PAD in from its left end, on the line the
+-- pages' labels and icons start on (the well's inset, the page's, a label's: 7 + 12 + 8), its
+-- state HEAD_END in from its right end, on the rows' values' edge.
+Style.HEAD_H, Style.HEAD_PAD, Style.HEAD_END = 25, 27, 12
 Style.PAGE_X, Style.PAGE_Y = 12, 10
 Style.BLEED_X = Style.PAGE_X - Style.FLOOR
 Style.BLEED_Y = Style.PAGE_Y - Style.FLOOR
@@ -1083,6 +1085,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 		for i = 1, math.min(n, #self.rows) do
 			if self.rows[i].chevron:IsShown() then chevrons = true end
 		end
+		-- the values' edge from the list's right, for what else hangs from it (a page's facts)
+		self.tail = chevrons and (8 + CHEVRON + 4) or EDGE
 		wipe(self.tops)
 		wipe(self.labelTops)
 		for i, row in ipairs(self.rows) do
@@ -1101,7 +1105,9 @@ function Style.List(content, onEnter, onPress, onMenu)
 						l = makeLabel(content)
 						self.pool[used] = l
 					end
-					l.text:SetFontObject(big and Style.FONT.title or Style.FONT.caps)
+					-- a big label (a stop's name) is the Body face in gold: Title is the band's alone
+					l.text:SetFontObject(big and Style.FONT.row or Style.FONT.caps)
+					if big then l.text:SetTextColor(Style.GOLD[1], Style.GOLD[2], Style.GOLD[3]) end
 					l.text:SetText(text)
 					l.right:SetText(right)
 					-- the vine to the rows' right end, or short of the label's own words there

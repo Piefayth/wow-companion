@@ -39,7 +39,7 @@
 -- under the rows on a full page; tool.chart (WC.Chart at the picture column's top, tool:ShowChart(on)).
 local S = WC.Style
 local PROGRESS = 18 -- the bar's height, at the well's top
-local PAD = S.HEAD_PAD -- the header's words from the band's ends
+local PAD, END = S.HEAD_PAD, S.HEAD_END -- the header's title from the band's left end, its state from the right
 local SPLIT = 0.55 -- the rows' share of a split page
 local tools = {}
 
@@ -96,7 +96,7 @@ function WC.ToolPage(p, home, name)
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
-	state:SetPoint("RIGHT", -PAD, -S.Baseline(S.SIZE.title, S.SIZE.row))
+	state:SetPoint("RIGHT", -END, -S.Baseline(S.SIZE.title, S.SIZE.row))
 	state:SetWordWrap(false)
 	tool.crumbs, tool.title, tool.state, tool.back = crumbs, title, state, back
 
@@ -161,7 +161,7 @@ function WC.ToolPage(p, home, name)
 		local pool = pools[parent]
 		-- a full page's lines hang from the rows' own edges: their words on the labels' line, their
 		-- values on the rows' values' edge; a panel's from the pane's (its chart's)
-		local width = parent == detail and (tool.detailWidth - 6) or (content:GetWidth() - 20)
+		local width = parent == detail and (tool.detailWidth - 6) or (content:GetWidth() - 8 - (self.list.tail or 12))
 		local x0 = full and 8 or 0
 		local y = full and ((self.rowsBottom or 0) - 18)
 			or self.linesTop or (self.chart:IsShown() and -(self.chart:GetHeight() + 12) or 0)
@@ -194,21 +194,22 @@ function WC.ToolPage(p, home, name)
 				f.right:SetShown(said ~= "")
 				f.vine:ClearAllPoints()
 				f.vine:SetPoint("LEFT", f.left, "RIGHT", 8, 0)
-				f.vine:SetPoint("RIGHT", parent, "LEFT", x0 + width - (said ~= "" and f.right:GetStringWidth() + 8 or 0), 0)
+				f.vine:SetPoint("RIGHT", parent, "LEFT", said ~= "" and (x0 + width - f.right:GetStringWidth() - 8) or (full and content:GetWidth() or x0 + width), 0)
 				f.vine:Show()
 				h = 16
 			else
-				local font = kind == "title" and S.FONT.title or kind == "dim" and S.FONT.caption or S.FONT.row
+				-- a panel's heading ("title") is the Body face in gold: Title is the band's alone
+				local font = kind == "dim" and S.FONT.caption or S.FONT.row
 				f.left:SetFontObject(font)
 				local lead = x0 + (l.mark and 10 or 0)
 				if l.icon then
 					f.icon:ClearAllPoints()
-					f.icon:SetPoint("TOPLEFT", parent, "TOPLEFT", lead, y)
+					f.icon:SetPoint("TOPLEFT", parent, "TOPLEFT", lead + (full and 3 or 0), y)
 					f.icon:SetTexture(l.icon)
 					f.icon:Show()
-					lead = lead + 24
+					lead = lead + (full and 32 or 24)
 				end
-				f.right:SetFontObject(kind == "title" and S.FONT.title or S.FONT.row)
+				f.right:SetFontObject(S.FONT.row)
 				f.right:ClearAllPoints()
 				f.right:SetPoint("TOPRIGHT", parent, "TOPLEFT", x0 + block, y)
 				f.right:SetText(l.value or "")
@@ -376,7 +377,7 @@ function WC.ToolPage(p, home, name)
 		back:SetShown(inside)
 		state:SetText(place.head and place.head(tool) or "")
 		local x = inside and (PAD + 24) or PAD
-		local room = head:GetWidth() - x - (state:GetStringWidth() + PAD + 18)
+		local room = head:GetWidth() - x - (state:GetStringWidth() + END + 18)
 		local earlier = {}
 		for i = 1, n - 1 do earlier[i] = names[i] end
 		local folded = 0
