@@ -134,7 +134,7 @@ t:Hold(false)
 t:Layout()
 WC.Transcript.turnBand(t.content, "you")
 for i = 1, 3 do list:Row(i):SetLines("name " .. i, "detail") end
-list:Lay(3, 0, 2)
+list:Lay(3, 0)
 WC.Style.VineLine(WC.ChildFrame("Frame", t.content, true), "Thick", true, true, true)
 WC.Style.Button(t.content):SetLabel("Cancel newest")
 return MADE

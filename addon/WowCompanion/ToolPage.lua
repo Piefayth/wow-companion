@@ -42,7 +42,7 @@
 local S = WC.Style
 local NOTE, PROGRESS = 22, 18 -- the note's height and the bar's
 local SPLIT = 0.55 -- the rows' share of a split page
-local FLOOR_SHADE = 0.62 -- the well's floor under a page, darker than a raised panel's stone
+local SPINE_AT = 8 -- the spine's middle past the rows' column, the panel's right edge
 local BLOCK = 340 -- a block of facts: its values' column at most this far in
 local tools = {}
 
@@ -78,7 +78,7 @@ function WC.ToolPage(p, home, name)
 	-- from stands raised on it (the art direction, player/research/companion-art-direction.md: three
 	-- heights of one stone, told by light, never by a box)
 	S.PageRock(p)
-	local stone = S.Well(p, "you", FLOOR_SHADE, false, { "Top" })
+	local stone = S.Well(p, "you", S.FLOOR_SHADE, false, { "Top" })
 	stone:SetPoint("TOPLEFT", -BX, BY)
 	stone:SetPoint("BOTTOMRIGHT", BX, -BY)
 	-- the header, in the window's header band
@@ -98,7 +98,7 @@ function WC.ToolPage(p, home, name)
 	crumbs:SetWordWrap(false)
 	local icon = head:CreateTexture(nil, "ARTWORK")
 	icon:SetSize(24, 24)
-	local title = S.Font(head, S.FONT.title)
+	local title = S.Struck(S.Font(head, S.FONT.title))
 	title:SetWordWrap(false)
 	local state = S.Font(head, S.FONT.row)
 	state:SetJustifyH("RIGHT")
@@ -138,35 +138,13 @@ function WC.ToolPage(p, home, name)
 		local most = math.max(0, content:GetHeight() - self:GetHeight())
 		self:SetVerticalScroll(math.min(most, math.max(0, self:GetVerticalScroll() - delta * 30)))
 	end)
-	-- the rows' panel: the lighter stone raised on the floor, as far down as its rows reach, its
-	-- shadow cast right and down onto the floor; the thick vine down its right edge to a round end
-	-- at its foot (the spine, a split page's only divider)
-	local panel = S.Well(rows, "claude", nil, true)
-	panel:SetPoint("TOPLEFT", -4, 4)
-	local cast = {}
-	for side, to in pairs({ right = { "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }, foot = { "TOPLEFT", "BOTTOMLEFT", "TOPRIGHT", "BOTTOMRIGHT" } }) do
-		local c = body:CreateTexture(nil, "ARTWORK", nil, 7)
-		c:SetColorTexture(1, 1, 1, 1)
-		c:SetPoint(to[1], panel, to[2])
-		c:SetPoint(to[3], panel, to[4])
-		local dark, clear = CreateColor(0, 0, 0, 0.5), CreateColor(0, 0, 0, 0)
-		if side == "right" then
-			c:SetWidth(12)
-			c:SetGradient("HORIZONTAL", dark, clear)
-		else
-			c:SetHeight(12)
-			c:SetGradient("VERTICAL", clear, dark)
-		end
-		cast[side] = c
-	end
-	local divider = CreateFrame("Frame", nil, body)
-	divider:SetWidth(16)
-	divider:SetFrameLevel(rows:GetFrameLevel() + 6)
-	S.VineLine(divider, "Thick", true, false, true)
+	-- the rows' panel (Style.Panel): raised on the floor as far down as its rows reach, the spine down
+	-- its right edge, a split page's only divider
+	local panel = S.Panel(body)
 	local detail = CreateFrame("Frame", nil, body)
 	detail:SetPoint("TOPRIGHT")
 	detail:SetPoint("BOTTOMRIGHT")
-	tool.body, tool.detail, tool.divider = body, detail, divider
+	tool.body, tool.detail = body, detail
 	tool.page = { scroll = scroll, content = content, detail = detail, rows = rows }
 
 	-- the picture column: an optional chart on top, then lines
@@ -436,13 +414,12 @@ function WC.ToolPage(p, home, name)
 		local w = p:GetWidth()
 		local split = full and w or math.floor(w * SPLIT)
 		tool.detailWidth = full and 0 or (w - split - 24)
+		tool.split = split
 		rows:SetWidth(math.max(1, split))
-		panel:SetWidth((full and w or split + 8) + 4)
-		divider:ClearAllPoints()
-		divider:SetPoint("TOP", body, "TOPLEFT", split + 8, 4)
-		divider:SetPoint("BOTTOM", panel, "BOTTOMRIGHT", 0, 0)
-		divider:SetShown(not full)
-		cast.right:SetShown(not full)
+		-- the rows' clip reaches the spine's middle, so a label's vine runs on into it
+		scroll:ClearAllPoints()
+		scroll:SetPoint("TOPLEFT")
+		scroll:SetPoint("BOTTOMRIGHT", full and 0 or SPINE_AT, 0)
 		detail:ClearAllPoints()
 		detail:SetPoint("TOPLEFT", body, "TOPLEFT", split + 24, 0)
 		detail:SetPoint("BOTTOMRIGHT")
@@ -474,7 +451,13 @@ function WC.ToolPage(p, home, name)
 			top = top + PROGRESS + 8
 		end
 		layoutBody(full, top + 6)
-		content:SetWidth(math.max(1, rows:GetWidth() - (barWell:IsShown() and WC.ScrollBar.ROOM or 0)))
+		-- the content's width, and how far past its right edge the spine runs (a label's vine runs on
+		-- into it), with the scroll bar beside the rows or not
+		local function widths(bar)
+			content:SetWidth(math.max(1, rows:GetWidth() - (bar and WC.ScrollBar.ROOM or 0)))
+			list.spine = not (full or bar) and (self.split + SPINE_AT - content:GetWidth()) or nil
+		end
+		widths(barWell:IsShown())
 		-- the rows
 		local items = place.items(self) or {}
 		self.items = items
@@ -506,7 +489,7 @@ function WC.ToolPage(p, home, name)
 			row.inline = it.inline
 			if it.label then list:Label(i, it.label) end
 		end
-		local bottom = list:Lay(#items, 0, 2, place.indent, full)
+		local bottom = list:Lay(#items, 0, place.indent, full)
 		self.rowsBottom = bottom
 		content:SetHeight(math.max(1, -bottom + 8))
 		empty:SetShown(#items == 0)
@@ -521,17 +504,16 @@ function WC.ToolPage(p, home, name)
 		local over = content:GetHeight() > scroll:GetHeight() + 1
 		if barWell:IsShown() ~= over then
 			barWell:SetShown(over)
-			content:SetWidth(math.max(1, rows:GetWidth() - (over and WC.ScrollBar.ROOM or 0)))
+			widths(over)
 			-- narrower rows may wrap taller: the content measured again, or the last row is cut off
-			self.rowsBottom = list:Lay(#items, 0, 2, place.indent, full)
+			self.rowsBottom = list:Lay(#items, 0, place.indent, full)
 			if full and place.panel then place.panel(self, at and items[at] or nil)
 			else content:SetHeight(math.max(1, -self.rowsBottom + 8)) end
 			if place.decorate then place.decorate(self) end
 		end
 		-- the panel ends where its rows end; scrolled, it runs the page's whole height
 		local reach = math.min(scroll:GetHeight(), content:GetHeight())
-		panel:SetHeight(math.max(1, reach + 8))
-		cast.foot:SetShown(reach < scroll:GetHeight() - 1)
+		panel:Lay(-4, -4, (full and p:GetWidth() or self.split + SPINE_AT) + 4, reach + 8, not full, reach < scroll:GetHeight() - 1)
 		if at then inView(at) end
 		-- the window's legend says the keys of the row just chosen
 		WC.Send("PAGE_LEGEND")

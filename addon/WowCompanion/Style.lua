@@ -53,12 +53,12 @@ end
 -- right, middles level; the padded art drawn 5 past the box each side. Ours is that: each glyph a
 -- texture of its own (never inside the text: there it is neither the size asked nor level with its
 -- words), every key from the one set at the one size, the box taking the art's full width so the
--- words never touch it. The d-pad's axes are the set's own keys: "DIRPADVERTICAL" (up and down) and
--- "DIRPADHORIZONTAL" (left and right).
+-- words never touch it: the size of a glyph in a line of words (GLYPH_SIZE; the art direction, the
+-- glyphs at the words' height, the words in NAME_HL). The d-pad's axes are the set's own keys:
+-- "DIRPADVERTICAL" (up and down) and "DIRPADHORIZONTAL" (left and right).
 -- Style.Legend(foot, left, right) -> legend, its prompts from left in the band, right its room's
 -- end; legend:Set({ { key, words }, ... }) -> how wide they are from left; legend.prompts what it shows.
-local LEGEND_BOX, LEGEND_PAST = 24, 5
-local LEGEND = { box = LEGEND_BOX, past = LEGEND_PAST, glyph = LEGEND_BOX + 2 * LEGEND_PAST, gap = 4, between = 18 }
+local LEGEND = { box = GLYPH_SIZE, glyph = math.floor(GLYPH_SIZE * PADDED.scale + 0.5), gap = 4, between = 18 }
 Style.LEGEND = LEGEND
 function Style.Legend(foot, left, right)
 	local legend = { prompts = {}, left = left, right = right }
@@ -213,6 +213,7 @@ function Style.VineLine(owner, weight, vertical, capStart, capEnd)
 		return t
 	end
 	local first, last, mid
+	made.owner = owner
 	if vertical then
 		first = capStart and piece("Top", 16, 32)
 		last = capEnd and piece("Bottom", 16, 32)
@@ -234,7 +235,15 @@ function Style.VineLine(owner, weight, vertical, capStart, capEnd)
 		mid:SetPoint("LEFT", first or owner, first and "RIGHT" or "LEFT")
 		mid:SetPoint("RIGHT", last or owner, last and "LEFT" or "RIGHT")
 	end
+	made.last, made.mid = last, mid
 	return made
+end
+-- An across vine's end cap at its right taken off or put back: a label's vine running on into the
+-- spine meets it with no cap (every line grows from something and ends in a cap or a joint, the art
+-- direction). line: a VineLine made with its end cap.
+function Style.VineCap(line, on)
+	line.last:SetShown(on)
+	line.mid:SetPoint("RIGHT", on and line.last or line.owner, on and "LEFT" or "RIGHT")
 end
 -- A junction centred on a point of `owner`, square at the size it was drawn
 -- for (the art's units), its own stretch of both vines inside it; each kind
@@ -524,6 +533,137 @@ local function nine(frame, piece, l, t, r, b)
 end
 -- the bark rim round the box l, t, r, b in from frame's sides
 function Style.BarkRim(frame, l, t, r, b) return nine(frame, "Slab-Rim", l, t, r, b) end
+
+-- A row's slab (a list's row, the Compendium's): the dark stone, a faint lit line along its top and
+-- left, a dark one at its right and foot, so each row is stone, never a hairline on a page (the
+-- Errands list's look, 2026-11-13; the morning's Style.List). Style.Slab(row) -> its stone.
+function Style.Slab(row)
+	local slab = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+	Style.Stone(slab, "you")
+	slab:SetAllPoints()
+	-- { from, to, across (a line along the top or foot), lit }
+	for _, edge in ipairs({ { "TOPLEFT", "TOPRIGHT", true, true }, { "TOPLEFT", "BOTTOMLEFT", false, true },
+		{ "TOPRIGHT", "BOTTOMRIGHT", false, false }, { "BOTTOMLEFT", "BOTTOMRIGHT", true, false } }) do
+		local line = row:CreateTexture(nil, "BORDER")
+		if edge[4] then
+			line:SetColorTexture(1, 1, 1, 0.07)
+			line:SetBlendMode("ADD")
+		else line:SetColorTexture(0, 0, 0, 0.6) end
+		line:SetPoint(edge[1])
+		line:SetPoint(edge[2])
+		if edge[3] then line:SetHeight(1) else line:SetWidth(1) end
+	end
+	return slab
+end
+
+-- A list's runs (the rows under one label, or all of them where there is none): each its own cut in
+-- the raised panel, the bark rim round it, its rows flush inside (the art direction: the Errands
+-- list's look for every list). RUN_IN: how far a run's rows stand in from the list's sides, room for
+-- the rim inside the list's clip. Style.Runs(content) -> runs; runs:Lay({ { x, y, w, h }, ... }) the
+-- runs' boxes in content's coordinates (y from its top, negative down), the rest hidden. The rims
+-- stand over the rows' stone and under their words (a row's words at its level + 3).
+Style.RUN_IN = 4
+function Style.Runs(content)
+	local runs = { pool = {} }
+	function runs:Lay(boxes)
+		for i, r in ipairs(boxes) do
+			local f = self.pool[i]
+			if not f then
+				f = WC.ChildFrame("Frame", content, true)
+				Style.BarkRim(f, 1, 1, 1, 1)
+				self.pool[i] = f
+			end
+			f:SetFrameLevel(content:GetFrameLevel() + 3)
+			f:ClearAllPoints()
+			f:SetPoint("TOPLEFT", content, "TOPLEFT", r[1], r[2])
+			f:SetSize(math.max(1, r[3]), math.max(1, r[4]))
+			f:Show()
+		end
+		for i = #boxes + 1, #self.pool do self.pool[i]:Hide() end
+	end
+	return runs
+end
+
+-- The sunk floor of a page (a tool's, the Compendium's): the dark stone, darker than a raised
+-- panel's, what the page reads lying on it.
+Style.FLOOR_SHADE = 0.62
+-- A split page's panel (the tool pages', the Compendium's): what is picked from, the lighter stone
+-- raised on the floor (Style.Well raised), as far down as its rows reach, its shadow cast right and
+-- down onto the floor; the thick vine down its right edge, its ends under the spine's covers
+-- (SpineCovers: at the panel's top, and at its foot where it ends short of the page's). Style.Panel(owner)
+-- -> panel; panel:Lay(left, top, width, height, split, short), in owner's coordinates from its top
+-- left: split, the spine and the right cast shown (rows across the page have neither); short, the
+-- panel ends above the page's foot and casts under it; panel:Show(on). panel.stone, panel.spine.
+function Style.Panel(owner)
+	local panel = { stone = Style.Well(owner, "claude", nil, true), cast = {} }
+	for side, to in pairs({ right = { "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }, foot = { "TOPLEFT", "BOTTOMLEFT", "TOPRIGHT", "BOTTOMRIGHT" } }) do
+		local c = owner:CreateTexture(nil, "ARTWORK", nil, 7)
+		c:SetColorTexture(1, 1, 1, 1)
+		c:SetPoint(to[1], panel.stone, to[2])
+		c:SetPoint(to[3], panel.stone, to[4])
+		local dark, clear = CreateColor(0, 0, 0, RAISED.alpha), CreateColor(0, 0, 0, 0)
+		if side == "right" then
+			c:SetWidth(RAISED.soft)
+			c:SetGradient("HORIZONTAL", dark, clear)
+		else
+			c:SetHeight(RAISED.soft)
+			c:SetGradient("VERTICAL", clear, dark)
+		end
+		panel.cast[side] = c
+	end
+	local spine = CreateFrame("Frame", nil, owner)
+	spine:SetWidth(16)
+	spine:SetFrameLevel(owner:GetFrameLevel() + 8)
+	Style.VineLine(spine, "Thick", true, true, true)
+	Style.SpineCovers(spine, spine):SetFrameLevel(spine:GetFrameLevel() + 1)
+	panel.spine = spine
+	function panel:Lay(left, top, width, height, split, short)
+		self.stone:ClearAllPoints()
+		self.stone:SetPoint("TOPLEFT", owner, "TOPLEFT", left, -top)
+		self.stone:SetSize(math.max(1, width), math.max(1, height))
+		self.cast.right:SetShown(split and true or false)
+		self.cast.foot:SetShown(short and true or false)
+		spine:ClearAllPoints()
+		spine:SetPoint("TOP", self.stone, "TOPRIGHT")
+		spine:SetPoint("BOTTOM", self.stone, "BOTTOMRIGHT")
+		spine:SetShown(split and true or false)
+	end
+	function panel:Show(on)
+		self.stone:SetShown(on and true or false)
+		if not on then
+			self.cast.right:Hide()
+			self.cast.foot:Hide()
+			spine:Hide()
+		end
+	end
+	return panel
+end
+
+-- A page's name struck into the header band (the morning's foot words, 2026-12-02; the art
+-- direction): its shadow above it (the title face's), and a faint light under it, a copy of its words
+-- a little down and right. Style.Struck(fs) on a font string of ours: the light follows its words,
+-- face, place and showing, and is lit only in the title face (a crumb in the caption face is plain).
+local STRUCK_LIGHT = { 1, 0.95, 0.8, 0.16 }
+function Style.Struck(fs)
+	local under = fs:GetParent():CreateFontString(nil, "OVERLAY")
+	under:SetFontObject(Style.FONT.title)
+	under:SetTextColor(unpack(STRUCK_LIGHT))
+	under:SetShadowColor(0, 0, 0, 0)
+	under:SetWordWrap(false)
+	under:SetPoint("TOPLEFT", fs, "TOPLEFT", 0.7, -0.9)
+	under:SetPoint("BOTTOMRIGHT", fs, "BOTTOMRIGHT", 0.7, -0.9)
+	fs:SetDrawLayer("OVERLAY", 1)
+	under:SetDrawLayer("OVERLAY", 0)
+	local function sync()
+		local title = fs:GetFontObject() == _G[Style.FONT.title]
+		under:SetText(title and fs:GetText() or "")
+		under:SetJustifyH(fs:GetJustifyH())
+		under:SetShown(title and fs:IsShown())
+	end
+	for _, m in ipairs({ "SetText", "SetFontObject", "Show", "Hide", "SetShown", "SetJustifyH" }) do hooksecurefunc(fs, m, sync) end
+	sync()
+	return fs
+end
 -- Every bar of ours (tools/make_bar_art.py, round 2's pick, Silk in Cut): Style.Bar(parent,
 -- height, spark) -> bar, a frame `height` tall placed by its maker; bar.fill the StatusBar (tint it,
 -- through bar:Value) on the frame's fill rectangle, the Bed under it, the Cut frame over it, its caps
@@ -633,7 +773,8 @@ end
 -- stone, lit along its top and left; the chosen one lit as the profile asks, "the same structure, only
 -- lit" (Style.Lit), its name NAME_LIT. A dim row is quieter, never unreadable: its name in NAME, its
 -- icon at 70%. A run's label is no band and no stop: its words in small capitals on a thin vine across
--- the list, room above it, the rows under it set in.
+-- the list, room above it, the rows under it set in. Each run (the rows under a label, or all of them
+-- where none) flush in its own cut, the bark rim round it (Style.Runs).
 -- WC.Style.List(content, onEnter, onPress, onMenu): list:Row(i) the i-th row, made once
 -- (row:SetLines(name, detail), row:SetChosen(on), row:SetDim(on), row:SetIcon(icon, atlas, size, tint)
 -- (tint: { r, g, b, a } the art greyed and coloured, the window's palette over a game's green),
@@ -645,10 +786,11 @@ end
 -- row). onMenu: a right click's, after choosing the row (the page's menu; Core reads no window of the
 -- Agent's).
 -- list:Label(i, text) puts a label over row i at the next Lay (never a stop, never opened or closed:
--- the player, 2026-12-04, a group is never a row). list:Lay(n, y, gap, indent, inline) stacks rows
--- 1..n across content from y down (indent in from its left: room for a spine beside them; inline: the
--- detail on the name's line; a row whose row.inline is set has its own so), gap apart, each label's room above its row, hides the rest, and returns
--- the y under them; list.tops[i] and list.labelTops[i] are then each laid row's and label's { y, h }.
+-- the player, 2026-12-04, a group is never a row). list:Lay(n, y, indent, inline) stacks rows 1..n
+-- across content from y down (indent in from its left: room for a spine beside them; inline: the
+-- detail on the name's line; a row whose row.inline is set has its own so), each label's room above
+-- its row, hides the rest, and returns the y under them; list.tops[i] and list.labelTops[i] are then
+-- each laid row's and label's { y, h }.
 local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the lines, from the left
 local ICON = 22 -- a row's icon
 local CHEVRON = 16
@@ -705,13 +847,15 @@ local function makeLabel(content)
 	l.vine = CreateFrame("Frame", nil, l)
 	l.vine:SetHeight(16)
 	l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
-	l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0)
-	Style.VineLine(l.vine, "Thin", false, true, true)
+	l.line = Style.VineLine(l.vine, "Thin", false, true, true)
 	return l
 end
 
 function Style.List(content, onEnter, onPress, onMenu)
-	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {} }
+	-- list.spine: how far past content's right edge the page's spine runs down (a split page's, set by
+	-- its maker before Lay), a label's vine running on into it; nil, the vine ends in a cap short of
+	-- the edge
+	local list = { rows = {}, labels = {}, pool = {}, tops = {}, labelTops = {}, runs = Style.Runs(content) }
 	-- a label is its words, or { text = ..., big = true (a stop's name: the title face), right = words
 	-- at its right end (the stop's distance) }
 	function list:Label(i, text) self.labels[i] = text end
@@ -747,24 +891,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 		row = WC.ChildFrame("Button", content, true)
 		row.face = WC.ChildFrame("Frame", row, true)
 		self.added = true
-		-- a slab of the dark stone (the Errands list's look, 2026-11-13, and the morning's
-		-- Style.List): a faint lit line along its top and left, a dark one at its right and foot, so
-		-- each row is stone, never a hairline on a page; lit: the selection light over it
-		row.slab = row:CreateTexture(nil, "BACKGROUND", nil, 1)
-		Style.Stone(row.slab, "you")
-		row.slab:SetAllPoints()
-		-- { from, to, across (a line along the top or foot), lit }
-		for _, edge in ipairs({ { "TOPLEFT", "TOPRIGHT", true, true }, { "TOPLEFT", "BOTTOMLEFT", false, true },
-			{ "TOPRIGHT", "BOTTOMRIGHT", false, false }, { "BOTTOMLEFT", "BOTTOMRIGHT", true, false } }) do
-			local line = row:CreateTexture(nil, "BORDER")
-			if edge[4] then
-				line:SetColorTexture(1, 1, 1, 0.07)
-				line:SetBlendMode("ADD")
-			else line:SetColorTexture(0, 0, 0, 0.6) end
-			line:SetPoint(edge[1])
-			line:SetPoint(edge[2])
-			if edge[3] then line:SetHeight(1) else line:SetWidth(1) end
-		end
+		-- a slab of the dark stone; lit: the selection light over it
+		row.slab = Style.Slab(row)
 		row.lit = Style.Lit(row)
 		-- a bar behind the row (a rung's quantity) and a mark down its left (bought through, yours)
 		row.bar = fill(row, "BACKGROUND", 3)
@@ -894,10 +1022,12 @@ function Style.List(content, onEnter, onPress, onMenu)
 		self.rows[i] = row
 		return row
 	end
-	function list:Lay(n, y, gap, indent, inline)
+	function list:Lay(n, y, indent, inline)
 		indent = indent or 0
-		local width = math.max(1, content:GetWidth() - indent)
+		local IN = Style.RUN_IN
+		local width = math.max(1, content:GetWidth() - indent - 2 * IN)
 		local used, under = 0, 0
+		local boxes, run = {}, nil
 		wipe(self.tops)
 		wipe(self.labelTops)
 		for i, row in ipairs(self.rows) do
@@ -909,7 +1039,8 @@ function Style.List(content, onEnter, onPress, onMenu)
 				local right = type(text) == "table" and text.right or ""
 				if type(text) == "table" then text = text.text end
 				if text then
-					-- the label: small gold capitals on a thin vine, room above, the rows under it set in
+					-- the label: small gold capitals on a thin vine, room above, the rows under it set in;
+					-- with nothing at its right, the vine runs on into the spine (list.spine)
 					used = used + 1
 					local l = self.pool[used]
 					if not l then
@@ -922,16 +1053,27 @@ function Style.List(content, onEnter, onPress, onMenu)
 					l:SetHeight(big and 24 or 16)
 					l:ClearAllPoints()
 					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + 4, y - LABEL_ROOM)
-					l:SetPoint("RIGHT", content, "RIGHT", -6, 0)
+					local into = self.spine ~= nil and right == ""
+					l:SetPoint("RIGHT", content, "RIGHT", into and self.spine or -6, 0)
+					l.vine:ClearAllPoints()
+					l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
+					l.vine:SetPoint("RIGHT", into and l or l.right, into and "RIGHT" or "LEFT", into and 0 or -8, 0)
+					Style.VineCap(l.line, not into)
 					l:Show()
 					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 24 or 16) + 2 }
 					y = y - self.labelTops[i].h
 					under = UNDER
+					run = nil
 				end
-				local x = indent + under
+				local x = indent + IN + under
+				-- a run: the rows under one label, flush, the bark rim round them
+				if not run then
+					run = { x, y, width - under, 0 }
+					boxes[#boxes + 1] = run
+				end
 				row:ClearAllPoints()
 				row:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
-				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, y)
+				row:SetPoint("TOPRIGHT", content, "TOPRIGHT", -IN, y)
 				local w = math.max(1, width - under)
 				local lead = INSET + (row.iconed and row.iconSize + 8 or 0)
 				row.text:ClearAllPoints()
@@ -972,9 +1114,11 @@ function Style.List(content, onEnter, onPress, onMenu)
 				if row.barShare then row.bar:SetWidth(math.max(2, w * 0.4 * math.min(1, row.barShare))) end
 				self.tops[i] = { y = y, h = row:GetHeight() }
 				row:Show()
-				y = y - row:GetHeight() - (i < n and gap or 0)
+				y = y - row:GetHeight()
+				run[4] = run[2] - y
 			end
 		end
+		self.runs:Lay(boxes)
 		for j = used + 1, #self.pool do self.pool[j]:Hide() end
 		if self.added then
 			self.added = nil

@@ -3973,7 +3973,7 @@ local function drawTrail()
 		if c then
 			if not b then
 				b = WC.ChildFrame("Button", UI.trail, true)
-				b.text = b:CreateFontString(nil, "OVERLAY", S.FONT.caption)
+				b.text = S.Struck(b:CreateFontString(nil, "OVERLAY", S.FONT.caption))
 				b.text:SetPoint("LEFT")
 				b.sep = UI.trail:CreateFontString(nil, "OVERLAY", S.FONT.caption)
 				b:SetScript("OnClick", function(self) if self.at then UI.popTo(self.at) end end)
