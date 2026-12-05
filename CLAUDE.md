@@ -578,7 +578,7 @@ extras a player may use, never required (the player, 2026-11-11).
     every background reader registered once, `C.BookReaders`, each its words, whether the place shown waits on it, how
     far it is and its slice of work, the page's frame loop running each): the journal, the search's index, the places,
     the Market's every item's facts; the page says ONE status from them, every reader it waits on by name over one bar
-    (their shares averaged, never going back within a wait), the bar while a list has nothing yet, else its last line
+    (the first's own share, never going back while it leads, the wait ended when the page hides: averaged shares froze the bar as one reader finished, 2026-12-05), the bar while a list has nothing yet, else its last line
     ("Still reading your journal (62%)"), drawn in the frame it has all arrived (two at once, the Market's own line
     and the bar, 2026-12-04). A list is laid out as numbers and given frames only for what its view holds and a view
     either side, on a scroll of the page's own (`UI.slots`, `UI.paint`; the Market's 7,597 items once made 7,597

@@ -2060,15 +2060,35 @@ local function step(where)
 	frames(1)
 	look(where)
 end
+-- the bar follows the work (the player, 2026-12-05: "progress bars freeze"): while the places are
+-- let go and the journal is read, every place solved moves the bar, and a hidden page's wait ends
+-- (reopened, the bar is never held at the share of the wait before)
+local stillSolves = 0
 for k, name in ipairs(ORDER) do
 	held[name] = false
 	local n = 0
 	while not done[name]() and n < 4000 do
+		local solves, _, was = C.BookSolves, C.BookWait()
 		step(("%s let go (%d of %d)"):format(name, k, #ORDER))
+		local words, now = C.BookWait()
+		if name == "places" and C.Ready() and words and words:find("^Finding") and C.BookSolves > solves and now == was then
+			stillSolves = stillSolves + 1
+		end
+		if name == "places" and n == 3 and C.Ready() and words then
+			BOOKPAGE.shown = false
+			BOOKPAGE.scripts.OnHide(BOOKPAGE)
+			BOOKPAGE.shown = true
+			BOOKPAGE.scripts.OnShow(BOOKPAGE)
+			local _, after = C.BookWait()
+			if after and now and after > now and C.BookSolves == solves then
+				problem("reopened: the bar at %d of 1000, held from before (%d) with nothing solved", after, now)
+			end
+		end
 		n = n + 1
 	end
 	if not done[name]() then problem("%s let go: not done in 4000 frames", name) end
 end
+if stillSolves > 0 then problem("the places: %d frames solved a place and the bar did not move", stillSolves) end
 -- everything let go: each place settles with rows and no status
 for _, i in ipairs(turn) do
 	C.BookMode(i)

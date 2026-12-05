@@ -490,8 +490,8 @@ end)
 -- is there both 'reading the marketplace' and 'finding where things stand'?"): one owner of what is
 -- still arriving. Every background reader the page can wait on is registered here once (L.reader:
 -- its words, whether the place shown waits on it, how far it is), and the page says ONE status from
--- them: the words of every reader it waits on, in this order, over one bar of how far they are
--- together (each reader's share, averaged; never going back within a wait). Never blocking: a list
+-- them: the words of every reader it waits on, in this order, over one bar of how far the first of
+-- them is (its own share, never going back while it leads). Never blocking: a list
 -- shows what has arrived, the status its last line; a list with nothing yet, the bar alone. The
 -- readers: the journal (its bytes read of the whole, Checklist's reader), the search's index
 -- (entries indexed of those queued, while the search is shown), the places (found of those the
@@ -517,11 +517,25 @@ L.reader({ words = "Finding where things stand", places = true,
 		end
 		return false
 	end,
-	progress = function()
+	-- how far: of every place this wait has held (the list's asked-for places, the queue's, the stale
+	-- ones asked again, the job in hand), those solved and current. The work counted is the work
+	-- pending is true for: counting only the list's places held the bar still while the queue's were
+	-- solved (97% for seconds, the player: "progress bars freeze", 2026-12-05)
+	held = {},
+	reset = function(self) self.held = {} end,
+	progress = function(self)
+		local held = self.held
+		for k in pairs(L.W.awaited) do held[k] = true end
+		for i = qHead, qTail do
+			local q = queue[i]
+			if q and places[q.key] == nil then held[q.key] = true end
+		end
+		for k in pairs(restale) do if stale[k] then held[k] = true end end
+		if job then held[job.q.key] = true end
 		local n, d = 0, 0
-		for k in pairs(L.W.awaited) do
+		for k in pairs(held) do
 			n = n + 1
-			if places[k] ~= nil and not stale[k] then d = d + 1 end
+			if places[k] ~= nil and not stale[k] and not (job and job.q.key == k) then d = d + 1 end
 		end
 		return d, n
 	end,
@@ -530,24 +544,34 @@ L.reader({ words = "Finding where things stand", places = true,
 		if C.BookFinding() then got = resolve() or got end
 		return got
 	end })
+-- a wait ends: nothing left arriving, or the page hidden (a wait is the page's: reopened, it starts
+-- anew from what is true then, never held at the last wait's share)
+function L.W.reset()
+	L.W.shown, L.W.lead = nil, nil
+	for _, r in ipairs(L.R) do if r.reset then r:reset() end end
+end
 -- the status: its words, how far (0 to 1000 of 1000), and that as words; nil with nothing arriving
 function L.W.state()
 	local ent = nav:Top()
-	local words, sum, n = {}, 0, 0
+	local words, lead = {}, nil
 	for _, r in ipairs(L.R) do
 		if r.pending(ent) then
 			words[#words + 1] = #words == 0 and r.words or (r.words:sub(1, 1):lower() .. r.words:sub(2))
-			local d, t = r.progress()
-			if d and t and t > 0 then sum, n = sum + math.max(0, math.min(1, d / t)), n + 1 end
+			lead = lead or r
 		end
 	end
 	if #words == 0 then
-		L.W.shown = nil
+		L.W.reset()
 		return nil
 	end
-	-- never back within a wait (a reader joining the wait starts at none of its share)
-	local f = math.max(n > 0 and sum / n or 0, L.W.shown or 0)
-	L.W.shown = f
+	-- the bar is the first reader's, the one its words name first: its own share, never back while it
+	-- leads; a new leader starts from its own share. (The readers' shares averaged held the bar
+	-- still: a reader done left the average, the rest's share fell under what was shown, and "never
+	-- back" froze the bar until they caught up, the player's "progress bars freeze", 2026-12-05.)
+	local d, t = lead.progress(lead)
+	local f = (d and t and t > 0) and math.max(0, math.min(1, d / t)) or 0
+	if L.W.lead == lead then f = math.max(f, L.W.shown or 0) end
+	L.W.lead, L.W.shown = lead, f
 	return table.concat(words, ", "), math.floor(f * 1000), 1000, ("%d%%"):format(math.floor(f * 100))
 end
 C.BookWait = L.W.state
@@ -5521,6 +5545,7 @@ WC.Companion.AddTab("Compendium", function(p)
 		if moved then UI.retext(map, x, y) end
 	end))
 	p:HookScript("OnHide", function()
+		L.W.reset()
 		FX.done(true)
 		C.BookWarm:Show()
 	end)
