@@ -1356,10 +1356,17 @@ end
 -- Orgrimmar, his own spot too, live, 2026-12-05); a tile with nothing (false) is none
 if Polestar_NavEngine then
 	local was = Polestar_NavEngine.Ground
+	-- (points far off every tile read before: a tile read is kept)
 	Polestar_NavEngine.Ground = function() return nil end
-	if C.Ground(MAP, 100, 100, 1) ~= true then problem("a tile the walking maps cannot tell is not ground") end
-	Polestar_NavEngine.Ground = function() return false end
-	if C.Ground(MAP, 100, 100, 1) ~= false then problem("a tile the walking maps hold nothing on is ground") end
+	if C.Ground(MAP, -90000, -90000, 1) ~= true then problem("a tile the walking maps cannot tell is not ground") end
+	Polestar_NavEngine.Ground = function(_, x, y) return false, x - 1, y - 1, 2, 1 end
+	if C.Ground(MAP, -80000, -80000, 1) ~= false then problem("a tile the walking maps hold nothing on is ground") end
+	-- a tile read once answers the points on it without reading it again
+	local reads = 0
+	Polestar_NavEngine.Ground = function(_, x, y) reads = reads + 1 return string.rep("\1", 16), x - 50, y - 50, 25, 4 end
+	C.Ground(MAP, -70000, -70000, 1)
+	C.Ground(MAP, -70010, -70010, 1)
+	if reads ~= 1 then problem("the walking maps' tile read %d times for two points on it", reads) end
 	Polestar_NavEngine.Ground = was
 end
 -- A creature's own page shows where it may be whatever row the cursor is on, unless the row is a

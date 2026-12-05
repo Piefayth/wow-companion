@@ -17,6 +17,7 @@ local visited = {}  -- uiMapID -> { [cell] = missing }: visited and never walked
 local off = {}      -- uiMapID -> { [cell] = "none" | "unreachable" | "elsewhere" }: no ground to ask about (C.Walk)
 local away = {}     -- uiMapID -> { [cell] = uiMapID or false }: an "elsewhere" cell's map (false: none)
 local swim = {}     -- uiMapID -> { [cell] = true }: water swum and no ground (C.Walk)
+local tiles = {}    -- instance -> { { s, x0, y0, cs, n }, ... }: the walking maps' tiles C.Ground has read
 local levels = {}   -- uiMapID -> { [cell] = true }: levels further apart than G.REACH (C.Walk)
 local stacked = {}  -- uiMapID -> { [cell] = { total, unseen = { patch, ... }, when } }: those levels'
                     -- patches (G.Ground's floors) when the walking maps give their heights, and
@@ -415,9 +416,21 @@ function C.Ground(map, east, south, ms)
 	local inst, top, left = R.MapOrigin(map)
 	if not inst then return true end
 	local x, y = top - south, left - east
+	-- a tile read once is kept and answers every point on it (each point read its tile again, 25 ms
+	-- of decoding a call; and two callers reading in slices dropped each other's read, so a moving
+	-- creature's tiers in Orgrimmar never finished, 2026-12-05)
+	local list = tiles[inst] or {}
+	tiles[inst] = list
+	for _, t in ipairs(list) do
+		local i, j = math.floor((x - t[2]) / t[4]), math.floor((y - t[3]) / t[4])
+		if i >= 0 and j >= 0 and i < t[5] and j < t[5] then
+			return t[1] ~= false and t[1]:byte(i * t[5] + j + 1) == 1
+		end
+	end
 	local s, x0, y0, cs, n = C.Sources.Ground(inst, x, y, nil, ms)
 	if s == true then return nil end
 	if s == nil then return true end
+	if x0 and cs and n then list[#list + 1] = { type(s) == "string" and s or false, x0, y0, cs, n } end
 	if type(s) ~= "string" then return false end
 	return s:byte(math.floor((x - x0) / cs) * n + math.floor((y - y0) / cs) + 1) == 1
 end
