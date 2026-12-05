@@ -98,7 +98,7 @@ WC = {
 DRAW = r"""
 local window = CreateFrame("Frame", "WowCompanionLog")
 local t = WC.Transcript.newTranscript(window)
-debugprofilestop = debugprofilestop or function() return os.clock() * 1000 end
+debugprofilestop = debugprofilestop or CPU_MS
 local list = WC.Style.List(t.content, function() end)
 DRAWING = true
 

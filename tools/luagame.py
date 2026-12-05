@@ -8,6 +8,12 @@ misspelt name with nothing.
     lua = luagame.runtime()         # unpack_returned_tuples=True
     luagame.strict(lua)             # then Known(name) and Unknown(name) in Lua
 
+A frame's time is the work it did, never the wall clock: `CPU_MS()` in the runtime (and
+`cpu_ms()` here) is this thread's CPU time in milliseconds, so a test's frame limit means what
+the game's does (the Lua's own cost) and holds while other processes take the CPU (test_all
+runs every check side by side). `os.clock` is no measure of that on Windows, where the C
+runtime's clock() is wall time since the process began.
+
 known() is read from docs/api-1.60.1-signatures.txt (the client's own list of its functions and
 frame methods) and, when Blizzard's UI source is cloned, the methods its Lua defines on frames
 (mixins): every name a real frame could answer.
@@ -15,6 +21,7 @@ frame methods) and, when Blizzard's UI source is cloned, the methods its Lua def
 import glob
 import os
 import re
+import time
 
 from lupa import lua51
 
@@ -49,9 +56,37 @@ bit = {
 """
 
 
+def _thread_cpu_ms():
+    """This thread's CPU time in ms, finer than the scheduler's tick. Windows counts a thread's
+    time in 15.6 ms ticks (GetThreadTimes, time.thread_time), coarser than a frame, so there it
+    is the thread's cycles (QueryThreadCycleTime, the invariant TSC while the thread runs) at
+    the processor's rated speed (the registry's ~MHz, Windows' own measure at boot); elsewhere
+    the clock the OS keeps per thread."""
+    if os.name != "nt":
+        return lambda: time.thread_time() * 1000
+    import ctypes
+    import winreg
+    kernel = ctypes.windll.kernel32
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+        per_ms = winreg.QueryValueEx(key, "~MHz")[0] * 1000.0
+    # the calling thread's pseudo handle (-2) and one counter, made once: the clock is read
+    # in every slice's loop, so its own cost is kept to the call
+    query, this_thread, cycles = kernel.QueryThreadCycleTime, ctypes.c_void_p(-2), ctypes.c_ulonglong()
+    into = ctypes.byref(cycles)
+
+    def ms():
+        query(this_thread, into)
+        return cycles.value / per_ms
+    return ms
+
+
+cpu_ms = _thread_cpu_ms()
+
+
 def runtime():
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
     lua.execute(CLIENT)
+    lua.globals().CPU_MS = cpu_ms
     return lua
 
 

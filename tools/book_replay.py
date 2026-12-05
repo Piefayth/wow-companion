@@ -521,9 +521,9 @@ if PREREAD then
 				local p = T.Places(f, m, mm, npc)
 				local d = B.Drawn(p)
 				if d then
-					local t0 = os.clock()
+					local t0 = CLOCK()
 					local occ = T.Occupancy(f, m, mm, npc)
-					worst = math.max(worst, (os.clock() - t0) * 1000)
+					worst = math.max(worst, (CLOCK() - t0) * 1000)
 					local v = occ and C.BookOccView(occ, d)
 					things = things + 1
 					for j, row in pairs(v and v.rows or {}) do
@@ -565,9 +565,9 @@ if PREREAD then
 			local tw = pl.movers and T.Tiers(f, 1454, mm, who[1], pl.movers)
 			local d = tw and tw.weak
 			local oc = d and T.Occupancy(f, 1454, mm, who[1])
-			local t0 = os.clock()
+			local t0 = CLOCK()
 			local v = oc and C.BookOpenEdge(oc, d, 1454)
-			local ms = (os.clock() - t0) * 1000
+			local ms = (CLOCK() - t0) * 1000
 			local bad, cells = 0, 0
 			local dirs = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
 			for q = 1, v and #v.sides or 0, 3 do
@@ -975,7 +975,7 @@ def run(texts, character, map_, x, y, preread, hide=(), market=None):
     g.HIDE = lua.table_from({n: True for n in hide})
     g.TIPS = "one" if hide else "whole"
     lua.execute(tcw.SECRETS)
-    g.CLOCK = time.perf_counter
+    g.CLOCK = lambda: luagame.cpu_ms() / 1000  # the work done, never the wall clock
     g.PX, g.PY = x, y
     lua.execute(SETUP)
     walking(lua, map_)

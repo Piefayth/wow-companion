@@ -60,7 +60,8 @@ import random
 import re
 import sys
 
-from lupa import lua51
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import luagame  # noqa: E402 (Lua 5.1 as the client runs it; CPU_MS, the work a slice did)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ADDON = os.path.join(HERE, "..", "addon", "Harvest_Checklist")
@@ -92,7 +93,7 @@ def main():
     runs = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(1 << 30)
     rnd = random.Random(seed)
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
     G = lua.execute(open(GRID, encoding="utf-8").read())
@@ -409,7 +410,7 @@ STAGE = """
 local frames = {}
 function CreateFrame() local f = { scripts = {} } function f:SetScript(k, fn) self.scripts[k] = fn frames[self] = true end function f:RegisterEvent() end function f:UnregisterAllEvents() end return f end
 function RUN() for _ = 1, 10000 do local any = false for f in pairs(frames) do local fn = f.scripts.OnUpdate if fn then any = true fn(f, 0.01) end end if not any then return end end end
-debugprofilestop = function() return os.clock() * 1000 end
+debugprofilestop = CPU_MS
 GetTime = function() return os.clock() end
 InCombatLockdown = function() return false end
 GetServerTime = function() return NOW end
@@ -429,7 +430,7 @@ function LIVE(rec) for _, fn in ipairs(takers) do fn(rec) end end
 def inside(check):
     """14: what is recorded inside an instance (the header's or an instance line's type not
     "none") stands on no map's cells: a walk there sees nothing; one after leaving does."""
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
     g = lua.globals()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())
@@ -474,7 +475,7 @@ def stacked(rnd, run, check):
     seed in nine), the next walks every walking cell of both levels ("answered": at the measured
     reach, 25.6 yd, a random walk of 40 points left none answered in six runs, seed 467968971),
     the next walks nothing ("open")."""
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua = luagame.runtime()
     g = lua.globals()
     lua.execute("Harvest = {}")
     M = lua.execute(open(MODEL, encoding="utf-8").read())

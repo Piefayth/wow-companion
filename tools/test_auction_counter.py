@@ -146,7 +146,7 @@ geterrorhandler = function() return function(e) error(e, 0) end end
 BROWSES, BROWSED = {}, {}
 date, time = os.date, function() return NOW end
 NOW = 1800000000
-debugprofilestop = function() return os.clock() * 1000 end
+debugprofilestop = CPU_MS -- the work done, never the wall clock (luagame.cpu_ms)
 GetMoney = function() return GOLD end
 GOLD = 100000
 UnitName = function() return "Penny", "Fayth" end
@@ -1004,6 +1004,12 @@ for _, it in ipairs(tool.items) do kinds[#kinds + 1] = it.key .. "=" .. tostring
 out.whole_kinds = table.concat(kinds, ",")
 into("shelves:7:0")
 out.whole_rows = #tool.items
+-- the rest of the shelf is laid a slice a frame, each frame within its room (frames() names a slow
+-- one), in however many frames this machine's speed takes
+for _ = 1, 600 do
+	if (tool.list.laid or 0) >= #tool.items then break end
+	frames(1, "laying")
+end
 out.whole_laid = tool.list.laid
 out.whole_frames = #tool.list.rows
 local last = tool.items[#tool.items].key
@@ -1224,7 +1230,7 @@ def main():
         problems.append("Trade Goods' kinds: %s" % o["whole_kinds"])
     if (o["whole_rows"] or 0) < 7000:
         problems.append("a shelf of the whole read is cut: %s rows" % o["whole_rows"])
-    want("the whole shelf laid a few frames on", o["whole_laid"], o["whole_rows"])
+    want("the whole shelf is laid, a slice a frame", o["whole_laid"], o["whole_rows"])
     if (o["whole_frames_end"] or 99) > 60:
         problems.append("a shelf of %s rows made %s row frames" % (o["whole_rows"], o["whole_frames_end"]))
     want("the cursor walks to the shelf's last row, painted", o["whole_end"], True)
