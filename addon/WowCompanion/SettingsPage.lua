@@ -39,12 +39,24 @@ local facts = {}      -- one per made fact row: its name and value read again
 local headers = {} -- section name -> its name in the names well
 -- the controls 200 wide: Blizzard's 250 is for a 920-wide Settings window;
 -- in ours it took half of each row and dwarfed the names
-local ROW_H, GAP, CONTROL_W = 36, 24, 200
+local ROW_H, GAP = 36, 24
 -- the names well's width from the page's left; a row's name inset from it; every control's
 -- right edge from the row's (one line down the page: a dropdown's, a button's, a fact's words, a
 -- slider's value); a slider's value's column, beside its track (the two a dropdown's width)
-local SPINE, LABEL_X, EDGE, VALUE_W = 170, 12, 12, 48
+local LABEL_X, EDGE, VALUE_W = 12, 12, 48
 local FACT_X = 180 -- where a fact's long words may start
+-- The names well and the controls at their widest, and as the page has them now: on a page too
+-- narrow for the longest setting's name beside them, the controls give way first (down to
+-- CONTROL_LEAST: a track's two caps and its thumb's travel), then the names well (down to its
+-- longest section name); at Small every name was cut to a letter (fit, below). What hangs from
+-- either is set again when they change (onFit).
+local SPINE_WIDE, CONTROL_WIDE, CONTROL_LEAST = 170, 200, 120
+local SPINE, CONTROL_W = SPINE_WIDE, CONTROL_WIDE
+local fitted = {}
+local function onFit(fn)
+	fitted[#fitted + 1] = fn
+	fn()
+end
 
 local page = CreateFrame("Frame", "WowCompanionSettingsPage", UIParent)
 page:Hide()
@@ -56,7 +68,7 @@ page:Hide()
 local FOOT, SEAM = 58, WC.Style.SEAM
 local BX, BY = WC.Style.BLEED_X, WC.Style.BLEED_Y
 local band = CreateFrame("Frame", nil, page)
-band:SetPoint("BOTTOMLEFT", SPINE, 0)
+onFit(function() band:SetPoint("BOTTOMLEFT", SPINE, 0) end)
 band:SetPoint("BOTTOMRIGHT", 0, 0)
 band:SetHeight(FOOT)
 WC.Style.PageRock(page)
@@ -74,6 +86,10 @@ end
 local names = well("you", { page, "TOPLEFT", -BX }, BY, { page, "BOTTOMLEFT", SPINE - 2 - SEAM }, -BY, WC.Style.DEEPER, true)
 local settings = well("claude", { page, "TOPLEFT", SPINE - 2 }, BY, { band, "TOPRIGHT", BX }, SEAM, nil, false, { "Top" })
 well("you", { band, "TOPLEFT", -2 }, 0, { band, "BOTTOMRIGHT", BX }, -BY, WC.Style.DEEPER, true)
+onFit(function()
+	names:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, -BY)
+	settings:SetPoint("TOPLEFT", page, "TOPLEFT", SPINE - 2, BY)
+end)
 -- a setting's name and the note's title in LABEL; the section names in HEAD (WC.Style.Heading)
 local LABEL = WC.Style.LABEL
 local bandName = band:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
@@ -133,7 +149,7 @@ end)
 local namesClip = CreateFrame("Frame", nil, page)
 namesClip:SetClipsChildren(true)
 namesClip:SetPoint("TOPLEFT", -BX, 0)
-namesClip:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0)
+onFit(function() namesClip:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", SPINE - 2 - SEAM, 0) end)
 local heads = CreateFrame("Frame", nil, namesClip)
 heads:SetAllPoints(content)
 local column = WC.ScrollBar.Build(barWell, scroll, 3, page:GetFrameLevel())
@@ -155,6 +171,10 @@ collect(column)
 local seams = CreateFrame("Frame", nil, page)
 seams:SetAllPoints()
 local down = WC.Style.Spine(seams, page, SPINE - 2 - SEAM / 2)
+onFit(function()
+	down:SetPoint("TOP", page, "TOPLEFT", SPINE - 2 - SEAM / 2, BY)
+	down:SetPoint("BOTTOM", page, "BOTTOMLEFT", SPINE - 2 - SEAM / 2, -BY)
+end)
 local across = CreateFrame("Frame", nil, seams)
 across:SetHeight(16)
 across:SetPoint("LEFT", band, "TOPLEFT", -2 - SEAM / 2, SEAM / 2)
@@ -190,7 +210,7 @@ local function settingRow(row, step, prompt)
 	r:SetHeight(ROW_H)
 	local fs = r:CreateFontString(nil, "OVERLAY", WC.Style.FONT.row)
 	fs:SetPoint("LEFT", LABEL_X, WC.Style.Line(WC.Style.SIZE.row))
-	fs:SetPoint("RIGHT", r, "RIGHT", -(CONTROL_W + VALUE_W + EDGE + 12), 0)
+	onFit(function() fs:SetPoint("RIGHT", r, "RIGHT", -(CONTROL_W + VALUE_W + EDGE + 12), 0) end)
 	fs:SetJustifyH("LEFT")
 	fs:SetWordWrap(false)
 	fs:SetTextColor(unpack(LABEL))
@@ -266,12 +286,13 @@ local function dropdown(row)
 	local dd = control.Dropdown
 	-- as wide as a slider and its value together, so both start at one line
 	-- and end at the edge
-	dd:SetWidth(CONTROL_W + VALUE_W - 50)
-	control:SetSize(CONTROL_W + VALUE_W, 26)
+	onFit(function()
+		dd:SetWidth(CONTROL_W + VALUE_W - 50)
+		control:SetSize(CONTROL_W + VALUE_W, 26)
+	end)
 	place(r, control)
 	control:SetAlpha(0)
 	local face = CreateFrame("Frame", nil, r)
-	face:SetSize(CONTROL_W + VALUE_W, 32)
 	face:SetAllPoints(control)
 	face:SetFrameLevel(control:GetFrameLevel() + 5)
 	local less = cap(face, "Choice", "Left", 40, function() control.DecrementButton:Click() end)
@@ -318,13 +339,11 @@ local function slider(row)
 	local s
 	local r = settingRow(row, function(dir) s:OnStepperClicked(dir > 0) end, "Adjust")
 	s = CreateFrame("Frame", nil, r, "MinimalSliderWithSteppersTemplate")
-	local TRACK = CONTROL_W -- beside it, its value's column: together a dropdown's width
-	s:SetWidth(TRACK)
-	place(r, s, true)
+	place(r, s, true) -- beside its track, its value's column: together a dropdown's width
 	s:Init(row.get(), row.min, row.max, row.steps, {})
 	s:SetAlpha(0)
 	local face = CreateFrame("Frame", nil, r)
-	face:SetSize(TRACK, 32)
+	face:SetHeight(32)
 	face:SetPoint("RIGHT", r, "RIGHT", -(EDGE + VALUE_W), 0)
 	face:SetFrameLevel(s:GetFrameLevel() + 5)
 	local less = cap(face, "Slide", "Left", 32, function() s:OnStepperClicked(false) end)
@@ -345,7 +364,7 @@ local function slider(row)
 		v = v or row.get()
 		local span = math.max(1, row.max - row.min)
 		local frac = math.min(1, math.max(0, (v - row.min) / span))
-		local room = TRACK - 2 * INSET - 36
+		local room = CONTROL_W - 2 * INSET - 36
 		thumb:ClearAllPoints()
 		thumb:SetPoint("CENTER", face, "LEFT", INSET + 18 + room * frac, 0)
 		value:SetText(row.format and row.format(v) or tostring(v))
@@ -359,7 +378,11 @@ local function slider(row)
 	WC.MarkIgnored(s)
 	WC.MarkIgnored(face)
 	face:SetScript("OnShow", function() paint() end)
-	paint()
+	onFit(function()
+		s:SetWidth(CONTROL_W)
+		face:SetWidth(CONTROL_W)
+		paint()
+	end)
 	lightCaps(r, less, more)
 	return r
 end
@@ -463,7 +486,7 @@ local KINDS = { dropdown = dropdown, slider = slider, button = button, key = key
 local function header(name)
 	if headers[name] then return headers[name] end
 	local h = WC.Style.Heading(heads)
-	h:SetWidth(SPINE - 24)
+	onFit(function() h:SetWidth(SPINE - 24) end)
 	h:SetJustifyH("RIGHT")
 	h:SetText(name)
 	-- grown out of the thick spine between the wells, forged into it
@@ -520,6 +543,40 @@ local function joints()
 	end
 end
 scroll:HookScript("OnVerticalScroll", joints)
+-- the names well and the controls as wide as the page lets them be with the longest setting's
+-- name whole (a fact's name is as wide as its words: its value gives way)
+local function fit()
+	local w = page:GetWidth()
+	if not w or w < 10 then return end
+	local name, head = 0, 0
+	for _, e in ipairs(rows) do
+		if e.frame and e.row.kind ~= "fact" then name = math.max(name, e.frame.name:GetUnboundedStringWidth()) end
+	end
+	for _, h in pairs(headers) do head = math.max(head, h:GetUnboundedStringWidth()) end
+	-- a row runs from the names well to the scroll bar's room; its name from LABEL_X to its control
+	local short = math.max(0, name - (w + BX - SPINE_WIDE - (12 + WC.ScrollBar.ROOM) - LABEL_X - (CONTROL_WIDE + VALUE_W + EDGE + 12)))
+	local control = math.max(CONTROL_LEAST, CONTROL_WIDE - short)
+	short = short - (CONTROL_WIDE - control)
+	local spine = math.max(math.min(SPINE_WIDE, head + 30), SPINE_WIDE - short)
+	if spine == SPINE and control == CONTROL_W then return end
+	SPINE, CONTROL_W = spine, control
+	for _, fn in ipairs(fitted) do fn() end
+end
+-- the rows running on under the page's foot fade into it (a row cut through its control read as broken)
+local fade = CreateFrame("Frame", nil, page)
+fade:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -BX, 0)
+fade:SetHeight(24)
+onFit(function() fade:SetPoint("BOTTOMLEFT", scroll, "BOTTOMLEFT", BX + SPINE, 0) end)
+do
+	local art = fade:CreateTexture(nil, "OVERLAY")
+	art:SetTexture([[Interface\Common\ShadowOverlay-Bottom]])
+	art:SetAllPoints()
+end
+local function fading()
+	fade:SetFrameLevel(scroll:GetFrameLevel() + 10)
+	fade:SetShown(scroll:GetVerticalScroll() < content:GetHeight() - scroll:GetHeight() - 1)
+end
+scroll:HookScript("OnVerticalScroll", fading)
 local function makeRows()
 	for _, e in ipairs(rows) do
 		if not e.frame then
@@ -544,6 +601,7 @@ local function layout()
 		end
 		return orderOf(a) < orderOf(b)
 	end)
+	fit()
 	local y, section, open, count = 6, nil, nil, 0
 	-- a section's band from the divider over it to the one under it
 	local function close(bottom)
@@ -577,10 +635,13 @@ local function layout()
 	end
 	close(math.max(y + GAP / 2, scroll:GetHeight() or 0))
 	content:SetHeight(math.max(y, 1))
+	fading()
 	lift()
 	joints()
 	C_Timer.After(0, joints) -- once the new layout's positions are resolved
 end
+-- a page resized is fitted and laid again
+page:SetScript("OnSizeChanged", function() if page:IsShown() then layout() end end)
 -- the facts read fresh while the page is shown: at once, then every second
 local function readFacts()
 	for _, read in ipairs(facts) do WC.Safely("a settings fact", read) end
