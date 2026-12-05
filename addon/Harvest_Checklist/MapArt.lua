@@ -5,6 +5,7 @@
 -- or nil when it has none), art:Layout(scale) sizes and places them at scale (the frame's units
 -- an art pixel), art:Cull(x0, y0, x1, y1) shows only those overlapping that part of the map (0-1),
 -- art:Shade() draws them dimmer and greyer, the ground pins stand out against (the Compendium's).
+-- A.LOOK is the maps' one palette, each colour held to a floor by tools/test_checklist_window.py.
 local A = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.MapArt = A

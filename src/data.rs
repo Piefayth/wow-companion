@@ -10,7 +10,7 @@
 //! made only when something changed; the repository is made at the first one.
 //! Every commit runs off the caller's thread, hidden and below normal priority,
 //! one at a time across processes (a lock file in `.git`); a failure goes to
-//! crash.log once until it changes, and doctor shows the repository's state.
+//! failures.log once until it changes, and doctor shows the repository's state.
 
 use std::{
     fs::{self, File},
@@ -44,7 +44,7 @@ pub(crate) fn start() {
     });
 }
 
-/// A commit's failure, in crash.log once until it changes (git missing would
+/// A commit's failure, in failures.log once until it changes (git missing would
 /// otherwise be said at every request).
 fn noted(result: io::Result<bool>) {
     static SAID: Mutex<String> = Mutex::new(String::new());

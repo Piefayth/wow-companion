@@ -2,7 +2,8 @@
 //!
 //! Windows will not let a running .exe be replaced, so `cargo build` failed while
 //! the companion ran, and the only way onto a new build was to kill it, losing any
-//! reply in flight. So `run` executes from a copy in %LOCALAPPDATA%, leaving the
+//! reply in flight. So `run` executes from a copy, with its DLLs, in
+//! `%LOCALAPPDATA%\wow-companion\bin`, leaving the
 //! real one free to rebuild; `restart` leaves a request, and the running copy acts
 //! on it only when no request is in flight and no button is held: it starts the
 //! newest build (which copies itself in turn) and exits.

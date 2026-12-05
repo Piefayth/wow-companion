@@ -6,7 +6,8 @@
 -- place's state, its age then gold), the body fills the window's well as the place draws it ("full":
 -- rows across the whole page, what they say written under them; "split": the rows 55%, a thin vine, then
 -- the picture and the reason for them 45%), and its keys are said by the window's one legend
--- (pad.prompts). The scroll bar shows only when the rows overflow. A place's rows are whole however many
+-- (pad.prompts). The scroll bar shows only when the rows overflow. tools/test_auction_counter.py and
+-- test_errands_route.py hold every text to its room at the window's three sizes. A place's rows are whole however many
 -- (a shelf of thousands): laid as numbers, frames only for those in view (Style.List).
 -- The page is one stop for Blizzard's cursor (held there, WC.HoldCursor, so it never wanders up onto
 -- the window's tabs) and walks its own: d-pad up and down along the rows, left and right the row's own
@@ -45,6 +46,7 @@
 -- tool.editing is its key, set by tool:Edit(key) from its press, all four ways of the d-pad are
 -- its own and circle is done) }.
 -- tool:Push(place), tool:Pop(), tool:Draw() (again after anything it shows changed), tool:Chosen(),
+-- tool:Linked(came, place) a link from another tab: place pushed with that tab's place beneath it,
 -- tool:Top() the place shown, tool:TrailWords() the stack's titles joined, tool:Lines(lines) the
 -- reason's lines: { { text, value, count, kind, icon, bar, lit, mark } } (kind "head" a run's label, "title" the
 -- Body face in gold, "dim" a caption, "good"/"bad" coloured; value in a column at the block's right; count

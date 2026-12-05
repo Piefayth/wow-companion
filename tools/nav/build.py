@@ -5,6 +5,10 @@
 Reads the game's files (casc.py, geometry.py), finds where a player can stand (surfaces.py)
 and keeps each tile's result in %LOCALAPPDATA%\\wow-companion\\nav\\<build>\\<map>-<sub>\\<tx>_<ty>.npz.
 A tile already built is skipped. Needs numpy and scipy (the developers' Python, not -I).
+
+A map's whole build: build.py <map>, reach.py <map>, pack.py <map>, about four minutes a
+continent, from the client's own files only. Polestar's maps are measured against (compare.py,
+polestar_ref.py) and never an input; tools/test_walkmaps.py tests the chain.
 """
 import os
 import sys

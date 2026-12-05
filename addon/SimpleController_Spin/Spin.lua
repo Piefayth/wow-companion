@@ -1,3 +1,5 @@
+-- Simple Controller: Spin, a standalone addon of the suite (it needs nothing); its
+-- bests and settings in SimpleControllerSpinDB, kept across characters.
 -- Spin tricks (the player, 2026-11-18): turning while airborne out of combat is
 -- scored. Every full circle in the air stamps this jump's degrees to the right
 -- of the character, with a chime; the landing sucks them whole into the combo

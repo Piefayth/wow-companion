@@ -23,6 +23,9 @@
 -- after the death, by place: the GUID names a life, never its spawn point (plan.md, m3).
 -- A dialog line carries the creature's life as Edges.lua numbers it (the player stands by it as its
 -- gossip, merchant, trainer or quest window opens), so its edges are measured against that spot (m10).
+-- Also: an "object" line for each world object at the soft-interact target, a "dialog" line for the
+-- game's other windows of an NPC or object (bank, mailbox, flight master, innkeeper, trainer...), and
+-- a "gossip" line of a gossip window's option IDs and icons.
 local H = Harvest
 
 local seen = {} -- way .. GUID, this session and quest state

@@ -7,7 +7,8 @@
 -- journals them. A window the game hid part of is not counted, nor a container opened while a
 -- merchant, mail, trade, bank or auction window was open (busy: what it gave is unknown). A window
 -- with a slot of several sources whose quantities disagreed with the slot's (odd) is counted: each
--- source's own quantity is what it is credited with.
+-- source's own quantity is what it is credited with. Needs Core and Harvest; a creature's name is
+-- the itemSource capability's (LootData.lua: the Compendium's, when it is loaded).
 --
 -- What it keeps (a tally is { n windows, c copper, i = items }):
 --   mobs[npcID]  = tally of corpses opened, plus { k kills, e corpses

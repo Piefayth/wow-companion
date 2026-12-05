@@ -16,6 +16,8 @@ was looted), services, quests given and taken, wares and prices, lessons, loot c
 The addon's files are Lua: each record one string of tab-separated fields (lists ';', parts ','),
 so a file holds two constants a record and stays far under Lua 5.1's limit of one chunk, and the
 game parses a record only when the Compendium first asks for it (Claims.lua in Harvest_Checklist).
+The addon is in the WowCompanion group (install lays it down) and loads at login: about 3.2 MB of
+Lua (at 2.6 MB it was read in 31 ms in Lua 5.1).
 Licence: CC BY 4.0, credited in the addon's LICENSE-DATA.txt and its Credits page.
 """
 import json

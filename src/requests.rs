@@ -1,5 +1,6 @@
 //! Requests to the agent: asking, progress, auto-continue, cancels and stops,
-//! typed requests.
+//! typed requests, and `tell` (a request from outside the game: Dev's `tell`, the
+//! companion's own `note` and `ponder`, a scan's wake).
 
 use std::{env, fs, io, path::{Path, PathBuf}, sync::{atomic::AtomicUsize, atomic::Ordering, Mutex}, thread, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use crate::{agent, channel::{post, send}, context::agent_context_for, jobs, modules, restart::companion_dir};

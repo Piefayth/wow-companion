@@ -1,4 +1,5 @@
--- The Compendium as the companion's capabilities (Core's Engine.lua, Capabilities): where a thing
+-- The Compendium as the companion's capabilities (Core's Engine.lua, Capabilities), the companion's
+-- source of places, which Errands, Loot's names and the agents read: where a thing
 -- stands, who sells or drops an item, the nearest service and a search of things by name, title,
 -- role or zone, all from what the Compendium holds: Harvest's records and other players' claims
 -- (Claims.lua), never a database's (the player, 2026-12-05: no database whose private-server data

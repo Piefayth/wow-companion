@@ -3,7 +3,7 @@
 //! tools/combatlog.py read`, which reads what the game wrote since the last read and keeps
 //! each creature's health and spells (the tool holds the offsets and the store), so they
 //! accumulate without anyone asking. Each run is the watcher's `tool`, waited for on this
-//! thread alone; a failure is noted in crash.log once until it changes (a layout the tool
+//! thread alone; a failure goes to failures.log once until it changes (a layout the tool
 //! does not know stops it at every tick).
 
 use std::{thread, time::Duration};

@@ -1,5 +1,9 @@
 -- Simple Controller: Bags. Files share nothing local; they talk through the
 -- SimpleControllerBags table and the core's SimpleController (Say, AfterCombat).
+-- The controller bags, an addon of the suite: it needs the core for its notices and
+-- fight waits, and opens Simple Controller: Keyboard for its search when that is
+-- loaded. Saved: SimpleControllerBagsDB. Other addons use SimpleControllerBags.Sections
+-- (below), .Lock (Lock.lua), .MenuEntry (Menu.lua) and .ConfirmDestroy (Destroy.lua).
 --
 -- What section each item shows in. On its own, one: Items, then the empty
 -- slots. Another addon gives its own sections (WoW Companion's verdicts):
@@ -12,6 +16,7 @@
 --   }
 --
 -- Empty slots are ours (last, under Empty), never asked of `of`.
+-- Here too: the cursor's calls SmartNavigation's SecureHelper wraps, held to a fight's end.
 
 SimpleControllerBags = SimpleControllerBags or {}
 local B = SimpleControllerBags

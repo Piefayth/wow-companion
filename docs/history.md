@@ -949,3 +949,32 @@ lazily made rows (the Status tab's, the Loot tab's icons and vines) did not. The
 now, and `tools/test_window_frames.py` fails on any parented frame while drawing. A
 pool of spares made out of a fight, with drawing waiting when none was left, was the
 first design; a parentless frame runs none of Blizzard's code, so nothing has to wait.
+
+## Moved from CLAUDE.md when it was cut to rules and an index (2026-12-05)
+
+CLAUDE.md now holds rules and a one-line-per-part index; each part's facts are its entry file's
+header. The stories its rules carried, kept here:
+- The replacement rule (2026-11-10): the send preview gained combat focus and kept minus-to-send
+  beside it; the player found it.
+- The private-server ban (2026-12-04, "permanently ban all private server code and data"); on
+  2026-12-05 our code stopped reading Polestar's databases, whose Codex, NPC data, guides' places
+  and gear weights carry private-server databases untagged
+  (player/research/polestar-data-loss-2026-12-05.md).
+- Changing the channel: on 2026-11-10 five changes in one night (shorter bells, deleting, quiet
+  bells, polling more bells) each broke delivery in a new way, the player went most of the night
+  without replies, and three sets of bell files were abandoned under new names because the game
+  held them open. The frame bells broke delivery for an evening by taking the channel's slots
+  (2026-11-11). The slot bells became the channel on 2026-11-11, replacing the message bells
+  (`m1`..`m8`, polled every 0.5 s) and the catch-up bells; the one inbox, on 256 slots of its
+  own, replaced the slots' own inboxes on 2026-11-14.
+- Quick runs on Sonnet at low effort: Haiku was too weak (the player, 2026-11-10).
+- The agent's model and effort: Opus at medium, measured against low and high (2026-11-22, above).
+- Strategy lists in the agents' wakes: L2 stopped at the dip list it was handed (2026-11-30), the
+  player's "a more featureful box"; the terms for designing for the agents date from that day.
+- One cursor in our lists: a cancel then a cross cancelled another auction (the Auction critique,
+  2026-12-04). Every stop in a list is one of its things: the player, 2026-12-04, "forcing it into
+  the existing list box because it's a list" (player/research/grouped-lists-review-2026-12-04.md).
+- Rebuilding from a design: the player, 2026-12-04, designers and builders who start from the old
+  code polish its shapes; the Auction and Errands tabs were rebuilt from their designs and the old
+  tabs deleted.
+- A module's saved copies outlived their files (2026-11-28): the module file became the only copy.

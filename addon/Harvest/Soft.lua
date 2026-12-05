@@ -6,7 +6,7 @@
 -- the player within that range, so with the facing a soft line is a direction, where a plate's
 -- coming is only a distance (its screen place is a restricted region's: unreadable,
 -- docs/history.md). The arc's angle is not the game's to tell: player/research/soft-cone-calibration.md
--- measures it against creatures and objects with known spots. A line with no source is the soft
+-- measures it against creatures and objects with known spots (python -I tools/soft_cone.py). A line with no source is the soft
 -- target going to none (the last one left the arc or range, or the player turned). Only a
 -- creature no player controls and a world object are written, as Units.lua's sightings.
 local H = Harvest

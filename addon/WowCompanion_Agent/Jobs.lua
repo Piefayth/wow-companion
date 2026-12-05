@@ -16,6 +16,8 @@
 -- repeated or reordered message then changes nothing; none can undo another.
 -- Everything shown (queued marks, the running X, tombstones) derives from it.
 -- A cancel is a pending intent on top, resolved by whatever end the job reaches.
+-- This file draws JobsModel.lua's model, and the window's one legend: every tab's keys, in one
+-- order.
 
 local jobs = {} -- the model's jobs (JobsModel.lua), once it is made
 

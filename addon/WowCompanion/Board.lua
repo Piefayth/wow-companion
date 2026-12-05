@@ -5,7 +5,9 @@
 --   WC.Board.Post(slot, text, opts)         a line for the player: the agents' rows
 --                                           when WowCompanion_Agent set a poster, else a notice
 --   WC.Say(text)                            a notice: a line in chat
---   WC.Problem(text)                        a problem: a line in chat, once a session, the Problems list
+--   WC.Problem(text)                        a problem: a line in chat, once per text a session, and
+--                                           the Problems list (WC.Problems(), Settings' Status)
+-- Notices and problems are chat lines, never a notice window of ours.
 
 -- The agents' board at the top of the screen, instead of opening the window: the
 -- window only opens when the player asks for it. It cannot take the mouse or the

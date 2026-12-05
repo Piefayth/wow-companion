@@ -6,7 +6,8 @@
 -- made at a character's first login (per character), named in every session header as
 -- `character`: the only identities anywhere (HarvestCharacterDB.held is H.Held's); the PC finds a character's by the folder
 -- its save is in. `live` is the model's memory of GUIDs across reloads, which stays on
--- this PC.
+-- this PC. The session header holds every nameplate setting that decides which units get a
+-- plate; a change of one, by anyone, ends the chunk, so the next header reads it.
 --
 -- H.Write(rec) is the one way in: the record's line joins the open chunk while
 -- recording is on, and every subscriber (H.On) is handed the record either way,

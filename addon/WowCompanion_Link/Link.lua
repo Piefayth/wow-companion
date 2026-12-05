@@ -4,7 +4,17 @@
 -- (WowCompanion_S001...), which reads the inbox. Every message is handed to the
 -- handler registered for its kind (WC.Link.Handle): this file handles the
 -- channel's own and the chat box's (Chat.lua); WowCompanion_Agent registers the
--- agents'. With the agents off, Core and Link are the dictation product.
+-- agents'. With the agents off, Core and Link are the dictation product: the setup
+-- window's agent "Off" (agent = "off"), where install leaves out every addon that requires
+-- the Agent (by the .tocs) and the companion sends everything said to the chat box, with no
+-- conversation and no ledger; what would be a line is a `notice` message, shown here.
+-- Link needs Core. WowCompanion_Mailbox (needs Link) holds the inbox, Mail.lua, written by
+-- the PC; Signals/ the bells, written there by the PC (src/bells.rs); Build.lua (WowCompanion_Build) is the build
+-- install stamped, its commit and a hash of the installed files (install::build_id), never
+-- in the repository. The Simple Controller suite never ships with the companion: what of
+-- ours uses it takes it as an optional integration (OptionalDeps), present only when loaded.
+-- Also here: the talk button (WoW's binding of it written from the companion's settings.talk,
+-- below) and /wc (WC.Link.Slash). Saved: WowCompanionLinkDB.
 --   WC.Link.Handle(kind, fn)    fn(inbox) -> outcome string
 --   WC.Link.Run(step)           a step through its handler: ok, outcome
 --   WC.Link.Current()           the conversation slot of the message being handled

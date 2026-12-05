@@ -3,7 +3,12 @@
 -- (Compendium_Walk<instance map>, load on demand, built by tools/nav/ from the game client's own
 -- terrain, buildings and models and written by tools/nav/pack.py), and other players' records
 -- (Compendium_EGLink, Compendium_DropTables). Where no walking maps are installed (an instance
--- map they do not cover), the ground functions answer nothing, and every cell is ground.
+-- map they do not cover), the ground functions answer nothing, and every cell is ground; a tile
+-- that cannot be told (a part that would not load) is ground too. tools/test_checklist.py holds
+-- every other file of the addon to naming none. A map's addon is loaded when the map is first
+-- asked about and a part of it when a tile in it is, one load a call and never in a fight; a tile
+-- is read in slices, the last few kept; the reach is a walk over the maps' components and drops,
+-- never cells, seeded from the fixed places and the player's walked points.
 --   S.HasGround(inst)  whether walking maps of instance map inst are installed
 --   S.Ground(inst, x, y, reach, ms)  the walking maps' tile holding world point x, y (x north,
 --                    y west) of instance map inst: s (C * C bytes: 1 ground, 2 water swum, 0 neither:

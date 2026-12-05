@@ -1,11 +1,23 @@
+-- Harvest_Checklist, titled "Harvest: Compendium" (needs Harvest, Core and the Agent; reads Loot's
+-- tallies when loaded; in the WowCompanion group, so install and the release take it): the
+-- Companion window's Compendium tab (BookTab.lua), with no key of its own, all of it computed in
+-- game, no PC step. What it says of a thing is what Harvest saw, what the game says of it and,
+-- beside them and never folded in, what other players recorded (Claims.lua); nothing of a database.
+--
 -- The checklist's ground, all of it computed here: each map's grid from the game's own size
 -- of it, the cells seen from every "at" record of Harvest's journal (HarvestDB.chunks: the
 -- save keeps every chunk) and this session's path as Harvest writes it (Harvest.On), each
 -- walked (seen whole: every creature's nameplate could show) or only visited (the nameplate
--- settings of its session's header lacked something), and what the
+-- settings of its session's header lacked something: Grid.lua's G.Trusted, a setting a header
+-- lacks counting as off; nothing recorded inside an instance stands on a map's cells, and a point
+-- within a second of a burst of plate edges, the client's culling, sees nothing: G.Path), and what the
 -- walking maps Sources.lua gives (ours, tools/nav; none in instances) say of each cell: ground, water swum, none,
--- none a walk from where players are reaches, levels further apart than a nameplate reaches
--- (each seen once a path point with a height came within that reach of all of it, in 3D).
+-- none a walk from where players are reaches, ground the game puts on another map ("elsewhere",
+-- C.Elsewhere: Game.lua's R.MapAt), levels further apart than a nameplate reaches
+-- (each seen once a path point with a height came within that reach of all of it, in 3D). A cell
+-- with no ground, unreachable or elsewhere is under no fog. The journal is read 4 ms a frame out of
+-- a fight from the first entering of the world (C.ReadProgress, C.LoadLog); the path live through
+-- Harvest.On.
 -- Every record, read back or live, goes on to C.OnRecord's takers (Creatures.lua, BookTab.lua). The checklist
 -- keeps no table of its own.
 local C = HarvestChecklist

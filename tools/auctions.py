@@ -34,6 +34,8 @@ region ("us", "eu", "kr" or "tw": the game's Config.wtf `portal`) and ruleset (2
 1 PvP, 3 Roleplay, 15 Roleplay PvP: the player's realm's).
 
 market.py reads the kept snapshots as scans (`scans` below), beside the game's own.
+Sales.lua (gitignored) is read by Market's item tooltip (Tips.lua: filled and cheap).
+The rule is tested by tools/test_auctions.py, the scans by tools/test_scans.py.
 
 Kept under %LOCALAPPDATA%\\wow-companion\\api\\, nothing past 30 days (Blizzard's terms,
 §2.18: "retain data pulled from Blizzard Developer APIs for no longer than 30 days"):

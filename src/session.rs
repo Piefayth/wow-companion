@@ -6,6 +6,13 @@
 //! from different files they came apart in the middle of a save
 //! (docs/history.md, 2026-11-12): sends began a session in one set and went on
 //! in the next, and the game waited a whole session on a bell that never rang.
+//!
+//! One watcher reads it (`watch`), and `subscribe` hands each new session to its
+//! subscribers on their own threads: the inbox made that session's (`inbox::settle`) and the
+//! idle bell sets emptied (channel.rs
+//! `tend_bells`), a look resumed as a request (requests.rs `watch_for_looks`), the
+//! save that landed kept (ledger, backups, Harvest, Market: main.rs `keep_saves`),
+//! the vocabulary the voice loop's prompts carry.
 
 use std::{io, path::Path, sync::Mutex, thread};
 use crate::{channel::{self, modified_millis, SETS}, context::{LINK, saved_variables}};

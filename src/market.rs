@@ -2,7 +2,8 @@
 //! kept for good. The game keeps only the last two scans per house, enough for
 //! one comparison; each scan not kept yet is written to
 //! `%LOCALAPPDATA%\wow-companion\market\<seconds>.lua`, and the scans' ids are
-//! noted in `kept.txt` beside them.
+//! noted in `kept.txt` beside them. Each scan kept wakes the conversation
+//! `scan_watch` names (`tell_watcher`).
 
 use crate::savedvars::{skip, Lua};
 use std::{fs, path::Path};

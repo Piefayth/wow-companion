@@ -1,4 +1,7 @@
 //! Install: the addons, the slots and the bells laid down in the game's folder.
+//! The addons are `companion_addons` (with the agent off, none that requires it);
+//! what install wrote is its ledger, which the setup window's uninstall removes;
+//! the build it laid down is stamped in Link's Build.lua (`build_id`).
 
 
 use std::{fs, io, path::{Path, PathBuf}};

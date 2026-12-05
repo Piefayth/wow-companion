@@ -4,7 +4,8 @@
 //! page in WebView2, and leaves when the game does. The game's wheel reaches it
 //! through strip commands (requests.rs); everything arrives as a line on a
 //! local port. `tv` loads YouTube's TV app instead of a watch page, as a TV does
-//! when a phone casts to it (tools/tv_trial.mjs answers the phone).
+//! when a phone casts to it (tools/tv_trial.mjs answers the phone, started by hand; the YouTube app casts to
+//! it as "WoW TV").
 
 use std::{
     io::{self, BufRead, BufReader, Write},

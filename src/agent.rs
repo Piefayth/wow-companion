@@ -1,4 +1,5 @@
-//! Turning what you said into what the addon will do.
+//! Turning what you said into what the addon will do. The agent's rules are
+//! `agent/rules.md` (Quick's `agent/quick.md` on top of them), its system prompt.
 //!
 //! Routed through headless `claude -p` rather than the API: no key to manage, it
 //! draws on the signed-in subscription, and its file tools suit a channel that is

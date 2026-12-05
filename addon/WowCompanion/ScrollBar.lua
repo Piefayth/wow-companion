@@ -2,7 +2,8 @@
 -- the stone between two bark borders, the fleur-de-lis arrows in bark over its
 -- ends, a heartwood thumb riding in it, and each divider between turns joining
 -- its left border. The turns' stone runs on behind it to the well's edge.
--- Drawn by tools/make_scrollbar_art.py.
+-- Drawn by tools/make_scrollbar_art.py. WC.ScrollBar.Build(well, scroll, edge, level) the bar,
+-- WC.ScrollBar.Divider(content) a divider.
 
 local ART = [[Interface\AddOns\WowCompanion\Art\Scroll-]]
 local VERSION = 19 -- the generator's VERSION

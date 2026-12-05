@@ -24,6 +24,10 @@
 --       what func(params) puts on the cursor, or nothing
 --   Prompt(parent, keys)  the buttons that pick a bar, as a frame to put under it
 --   Glow(prompt, lit)  its buttons' glow (all, or some), as Blizzard's active bar shows its triggers'
+--   Say(text, from)  the suite's notices, each a line in the game's chat frame, never a window
+--   AfterCombat(fn)  fn now, or once the fight ends
+-- Its other parts: Keys.lua (the pure bar-picking rule), Buttons.lua (the suite's action
+-- buttons and bars), GearSets.lua and GearSetForm.lua (the character sheet's gear sets).
 -- Alone, with nothing using it, it says so at login.
 local _, SC = ...
 

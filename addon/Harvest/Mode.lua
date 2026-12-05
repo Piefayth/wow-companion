@@ -8,7 +8,9 @@
 -- its own config, so an addon removed while they stood changed would leave them changed. At each
 -- login the mode is set again, before the journal's header reads them. A change the player makes
 -- to one of them while the mode is on is theirs: it is what the switch puts back, and the mode
--- leaves that setting alone until the switch is turned on anew.
+-- leaves that setting alone until the switch is turned on anew. It never touches a targeting
+-- setting (a friendly soft-target beam it once set cast the player's helpful spells on strangers,
+-- 2026-12-05); python -I tools/test_harvest_mode.py holds both.
 --
 -- Measured 2026-12-03 through the strip, out of a fight: C_CVar.SetCVar sets each of these from
 -- addon code (read back, CVAR_UPDATE fired at once, inside the call); with the four alphas at 0

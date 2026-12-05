@@ -1,3 +1,6 @@
+-- WowCompanion_Agent: the context export the agent reads after a reload (below), bag
+-- contents too; an addon that needs the Agent adds a section with WC.Export.Section.
+
 -- What the bags hold, one line per item (stacks summed), for the export and for
 -- an on-demand read (WowCompanion_Strip.Send(WowCompanion_BagText(), 30)).
 function WowCompanion_BagLines()

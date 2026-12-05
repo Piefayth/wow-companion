@@ -4,8 +4,10 @@
 //! the tooltip's Sales.lua; the tool holds the schedule, the store and Blizzard's 30
 //! days. Nothing runs without a whole client in `%LOCALAPPDATA%\wow-companion\blizzard.toml`
 //! (crates/settings' `blizzard`, the setup window's Auction data). Each run is the
-//! watcher's `tool`, waited for on this thread alone; a failed one is noted
-//! in crash.log (the watcher has no console), its fetches are in the tool's logs.
+//! watcher's `tool` (hidden, below normal priority), every 5 minutes until `stop` or the
+//! icon's Quit, waited for on this thread alone; a failed one goes to failures.log
+//! (`logfile::failed`; the watcher has no console), its fetches are in the tool's logs.
+//! Doctor says how long since each house was fetched (`last`, `auctions.py last`).
 
 use std::{process::Command, thread, time::Duration};
 

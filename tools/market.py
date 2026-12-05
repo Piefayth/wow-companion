@@ -31,7 +31,9 @@ seconds left, the scan's `bands`, beyond the gap). A cancel to repost at
 another price counts too, so these are upper bounds. Gaps compare stackable
 goods only (an item listed in a stack over one at least once): gear shares an
 item id across its random suffixes ("of the Bear"), so a gear gap is two items.
-Names come from the client's own item table (gamedata.py).
+Names come from the client's own item table (gamedata.py). A scan and a snapshot of one
+house within a minute are counted once (`_once`); a scan's items are read when a tool
+first asks for them.
 """
 import glob
 import os

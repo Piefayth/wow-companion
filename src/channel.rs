@@ -1,5 +1,6 @@
 //! The message channel to the game: the sender, the slots and the bells. What
-//! is sent goes into the one inbox (src/inbox.rs), which every slot reads.
+//! is sent goes into the one inbox (src/inbox.rs), which every slot reads. One
+//! sender thread takes everything pending into one write and one bell.
 
 use std::{fs, io, path::Path, sync::Mutex, thread, time::{Duration, UNIX_EPOCH}};
 use crate::{ADDON, bells, context::LINK};

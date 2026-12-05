@@ -1,5 +1,6 @@
 -- Simple Controller: Interact. One press of a key loots the nearest corpse, else
--- interacts with the nearest thing, in combat too.
+-- interacts with the nearest thing, in combat too. An addon of the suite: it needs the
+-- core, SimpleController, for its notices (Say) and to wait out a fight (AfterCombat).
 --
 -- Why it needs a trick: Blizzard's gamepad code turns soft interact off while
 -- the target is attackable in combat (Blizzard_GamepadTargeting/TargetLogic.lua,

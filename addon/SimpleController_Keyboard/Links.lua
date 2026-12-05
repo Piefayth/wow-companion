@@ -9,7 +9,8 @@
 --
 -- Search: Names, Chat (links seen in chat, with who posted them), Items (worn, then the
 -- bags), Quests, Recent (lines sent). A list over the keys, narrowed as the player types;
--- what is picked most comes first (Recent: newest first).
+-- what is picked most comes first (counted in SimpleControllerKeyboardDB.picks; Recent:
+-- newest first).
 --
 -- A link is text with escape codes; written into the chat box it is sent as a link
 -- (measured 2026-11-27). A profession's link is built from the character, the
@@ -19,7 +20,8 @@
 --
 -- An entry: put (what goes in the line), label (a page's short word), name (a search
 -- row's), prefix (goes at the line's start), whole (makes the line whole: the pick
--- closes the keyboard, so the next cross is the chat's send), off (dimmed on a page).
+-- closes the keyboard, so the next cross is the chat's send: a phrase, a recent line, an
+-- emote, a command taking nothing after it), off (dimmed on a page).
 local _, KB = ...
 
 -- a page's places, in the order its entries fill them: the face buttons' first, the right

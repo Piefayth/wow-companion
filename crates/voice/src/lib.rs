@@ -2,6 +2,14 @@
 //! gets the whole clip at release, or the streaming engine (stream.rs)
 //! hears it while the button is held and has the text at release. Stays on this
 //! machine, so a hot mic can't leak the room.
+//!
+//! Its own crate, so editing the companion never invalidates the CUDA build.
+//! Both engines are kept, or none (`speech=whisper|streaming|none`, unset is none;
+//! the player, 2026-11-11: Whisper is more accurate, streaming much faster): with
+//! none no engine loads and no mic opens, requests are typed, the loop still reads
+//! the keys and the talk button's hold does nothing. sherpa-onnx is linked as DLLs
+//! (Cargo.toml says why), so they sit beside every exe: the bin copy and the
+//! release copy them. Feedback is rumble with a pad, beeps without one.
 
 use std::{
     io,

@@ -1,6 +1,9 @@
 -- WowCompanion_Link: lines for other players. Dictation and the agents' `send`
 -- steps go into Blizzard's chat box, and only there (WC.Chat; the messages
 -- `chat` and `send`). Whispers are addressed by the name the player knows.
+-- A line goes into the chat box the player opened, or waits for the next one;
+-- nothing opens it. With SimpleController_Keyboard loaded: whisper lookup, and
+-- dictation into another focused text box (the auction search's onto the keyboard).
 
 if SimpleControllerKeyboard then
 	-- Whispers by the name the player knows someone by, with Simple Controller:

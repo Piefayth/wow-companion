@@ -1,4 +1,5 @@
--- Words for the keyboard's suggestions: every word seen in chat is counted, the
+-- Words for the keyboard's suggestions, two over the keys for the word being written,
+-- on L1 and R1: every word seen in chat is counted, the
 -- player's own five times over, kept through reloads in SimpleControllerKeyboardDB.words.
 -- Nothing ships: the list is how this player and the people round them talk. Names of
 -- who is online now (People.lua) come first.

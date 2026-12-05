@@ -18,7 +18,9 @@ named takes the name QuestieDB has for it, and nothing in the file says which th
 taken; the Compendium names a creature from the game's own cache, else EG Link's records.
 
 The addon's files are Lua: each record one string of tab-separated fields (lists ';', parts ','), parsed
-when the Compendium first asks for it (Claims.lua in Harvest_Checklist). Licence: CC BY-SA 4.0 (the
+when the Compendium first asks for it (Claims.lua in Harvest_Checklist). The addon is in the
+WowCompanion group and loads at login: about 670 KB of Lua (at 651 KB it was read in 9 ms in Lua
+5.1). Licence: CC BY-SA 4.0 (the
 pack is adapted from their data), with their credit and the notices of what they import in the addon's
 LICENSE-DATA.txt.
 """

@@ -1,5 +1,6 @@
-//! What the agent is given: the saved export, its sections, the player
-//! profile and the integrations.
+//! What the agent is given: the saved export, its sections, the game's Lua errors
+//! since it launched, the player profile and the integrations (only those whose
+//! addon folder is installed).
 
 
 /// The PC bridge's addon: its Signals (bells) and its saved table

@@ -2,7 +2,10 @@
 addon Harvest_PlateProbe; its lines are described at the top of its Probe.lua) and says what
 nameplates, interaction distances and range checks tell of where a creature stands. A plate's
 place on the screen is none of them: the game refuses to measure a nameplate, or any frame
-anchored to one ("Can't measure restricted regions", 2026-12-03 and 2026-12-04).
+anchored to one ("Can't measure restricted regions", 2026-12-03 and 2026-12-04), and its
+behind-the-camera flag never flipped for creatures behind the player (2026-12-04). The player's
+protocol for the runs is player/research/plate-triangulation.md; tools/test_plates.py runs this
+on a simulated save.
 
     python -I tools/plates.py install|remove   put the probe in the game's AddOns folder, or take it
                                                out (a new folder: the game needs a full restart)

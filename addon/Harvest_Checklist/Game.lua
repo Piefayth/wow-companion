@@ -5,7 +5,9 @@
 -- compare a secret value", a creature's tooltip text in a battleground, 2026-12-04). An answer
 -- missing a part (a tooltip with no second line, a map with no info) is unknown in that part
 -- alone (the nil tooltip line a hasty fix indexed, the same day). A call the game refuses
--- (an error) is unknown too. As Harvest's H.Read, one boundary for the whole addon.
+-- (an error) is unknown too. As Harvest's H.Read, one boundary for the whole addon. The window
+-- test's and tools/book_replay.py's stand-ins of the game answer with secret values (throwing at any
+-- use but issecretvalue) and tooltips of every shape, so a read past this file fails there.
 HarvestChecklist = HarvestChecklist or {}
 local R = {}
 HarvestChecklist.Game = R

@@ -1,6 +1,14 @@
 -- WowCompanion (Core): the shared code every WoW Companion addon depends on
 -- (## Dependencies: WowCompanion). Nothing here needs the PC. Files share
 -- nothing local: they talk through globals (WC, WowCompanion_*).
+-- Also here: WC.Mouse(), the one input-mode truth (below; off, our windows are clicked: no
+-- pad glyphs or legends, the window's Menu, Cancel newest and offer are buttons in its foot,
+-- a row or tab under the pointer lights (WC.Style.Hover), a right click opens the menu of
+-- what it is on (WC.Window.Menu), the Chat tab has a request box, the chat wheel aims at the
+-- pointer; the talk and chord buttons work in either mode); capabilities (other addons'
+-- features behind fixed interfaces, Providers/); WC.Saved, each addon's saved table, and its
+-- guard that keeps every save file of ours loadable (below; python -I tools/test_saveguard.py).
+-- Saved: WowCompanionDB (Core's own: problems, perf spikes, the load list, capabilities).
 
 ---------------------------------------------------------------------------
 -- WC, the engine modules hang off (the shape of the
@@ -15,7 +23,8 @@
 --   M.db = WC.Settings("Name", { defaults })   -- the module's own saved table, defaults filled
 --                                    (WowCompanion_Agent's ModuleSaves.lua: modules run there)
 --   WC.Send("MSG", ...)              -- to every listener, each under pcall
---   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default)
+--   WC.AfterCombat(fn[, held])       -- now, or once held() is false (InCombatLockdown by default):
+--                                    the one queue a fight holds back
 --   WC.Safely(label, fn, ...)        -- caught, a failure to the game's error handler once
 --   WC.MarkFocusable(f), WC.MarkIgnored(f), WC.HoldCursor(f), WC.MarkTextScroll(s),
 --   WC.CrossPress(b), WC.ShowPanel(f), WC.HidePanel(f), WC.PanelShown(f), WC.FrameHidden(f), WC.OutOfCycle(f), WC.PopupShown(f), WC.IsFocused(f): the

@@ -8,6 +8,8 @@
 -- the stops on the chosen stop's map, a joint at each, the legs between them, the player's arrow. Cross is the step's one thing (its own
 -- button's macro, the errand's press); square is Guide here (WC.Errands.Aim). Places on the tab's
 -- stack (WC.ToolPage): the trail says where, circle says where it goes, one cursor every press reads.
+-- The route's map art is Harvest_Checklist's MapArt when it is loaded (OptionalDeps).
+-- Tested by `python -I tools/test_errands_route.py`.
 local E = WC.Errands
 local S = WC.Style
 local tool

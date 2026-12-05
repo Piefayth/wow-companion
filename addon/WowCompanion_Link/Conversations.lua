@@ -4,7 +4,8 @@
 -- and Link read it from here. Each has the name the player gives it (Rename, from
 -- its menu or an agent's step), which the companion keeps in its settings
 -- (`name_main`, `name_l2`...: src/settings_page.rs, with these defaults) and
--- shows in its status; unset, the default.
+-- shows in its status; unset, the default (Main, Two, Three, Four, Five, Quick).
+--   WC.Conversations, WC.Conversations.Label(slot), .Rename(slot, name)
 local DEFAULTS = { [""] = "Main", l1 = "Two", l2 = "Three", r1 = "Four", r2 = "Five", quick = "Quick" }
 
 WC.Conversations = {

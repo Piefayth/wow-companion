@@ -10,6 +10,8 @@
 --
 -- Matching, an exact rule: an entry matches a query when every word of the query is a prefix of
 -- some word of one of its fields ("lin clo" matches "Linen Cloth"). No typo forgiveness, no score.
+-- F.Match gives a query's matching keys and F.Score one key's hit, so a caller scores them a slice
+-- at a time (the Compendium a slice a frame).
 --
 -- Ranking, an exact order (F.Before):
 --   1. the best field any query word matched in: name, title, service, then ware, lesson, drop and

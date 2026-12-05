@@ -1,3 +1,11 @@
+-- WowCompanion_Agent: the Companion window and its tabs: Chat, then the tools' tabs (other
+-- addons add theirs with WC.Companion.AddTab), Settings last showing Core's page, Status its
+-- last section. One shape for every tab (below): the header in the slate band the chosen tab
+-- joins (no window title; the Chat tab's conversations in it, ConvList.lua; each other page's
+-- own words in its p.host.head), the one well under it, and under the well the one legend
+-- every tab's keys go to (Jobs.lua, in one order). With the keyboard and mouse, the request
+-- box under the chat: Enter draws `ask <conversation> <words>` on the strip, which the
+-- companion begins as it does a heard clip's words.
 -- What this file needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Window.
 

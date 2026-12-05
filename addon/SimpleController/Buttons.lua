@@ -13,6 +13,8 @@
 -- in an editor is plain, so it shows and moves in a fight).
 -- button:SetAction(slot), button:SetExpanded(on) (Blizzard's two sizes), and the art
 -- the bars use: icon, SlotArt, PushedTexture, Count, Name.
+-- SimpleController.ActionBar(parent, name, secure) -> a bar of eight of them, with the
+-- methods of Blizzard's gamepad bars the suite calls (CollapseActionButtons...).
 local _, SC = ...
 
 local SHAPES = {

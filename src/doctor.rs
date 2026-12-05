@@ -1,6 +1,10 @@
 //! `wow-companion doctor <AddOns>`: every link of the chain checked in a few
 //! seconds, so "is it broken?" is a check rather than a guess. Each line is OK or
-//! a problem with what it means; nothing here changes the game.
+//! a problem with what it means; nothing here changes the game. Its links: the
+//! game, the companion, the watcher, the auction data, the player's data (its last
+//! commit, files changed since), the logs, a restart pending, the ledger and the
+//! agent, the inbox and its slots, the bells, the heartbeat, speech and the mic.
+//! Run it first when something seems broken.
 
 use std::{fs, path::Path, thread, time::Duration};
 

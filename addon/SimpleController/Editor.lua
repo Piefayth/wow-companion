@@ -6,6 +6,10 @@
 -- Square too, so binding to ours is Square twice. That key is bound for the moment to
 -- the Blizzard button behind the editor's own Back prompt: a real press of it, so the
 -- editor closes itself, untainted, and ours opens in its place, holding what it held.
+-- A frame of ours taking the pad's buttons gets them before Blizzard's editor, which
+-- then never sees them (measured 2026-11-24); the hand-over press stays, the player's
+-- choice. Out of a fight only: Blizzard's binding stack sets its keys again at every
+-- change, so ours is set again whenever it is not ours, which a fight forbids.
 --
 -- Ours is the same screen, made of the same parts on frames of ours: the shade, the
 -- info box (its border, title box and Blizzard's own words), the suite's own bars in

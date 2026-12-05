@@ -1,3 +1,9 @@
+-- WowCompanion_Agent: agent code (the `lua` and `module` steps) and the blocked-action
+-- notices. Its CreateFrame makes plain widget types only (secure templates on them allowed:
+-- modules made at login build secure handler frames): Blizzard's own frame types, its
+-- action-bar button templates and any frame that comes out forbidden are refused, with
+-- C_AuraContainerUtil (a module's AuraContainer ran Blizzard's buff frame tainted until the
+-- game disabled the Agent, 2026-12-04). python -I tools/test_sandbox.py.
 -- What this needs from Agent.lua comes
 -- through its named functions (WC.Companion.<verb>); what Agent.lua calls here is WC.Sandbox.
 

@@ -28,6 +28,8 @@ did, in paper.py's form: a paper fund given them is the same fund).
 
 The low count is the one the fund lives by; the truth is between the two. The scans see
 departures, not buyers: the counts, and what neither models, are paper.py's docstring.
+
+The developers' tool: the agents are never pointed at it.
 """
 import argparse
 import importlib.util

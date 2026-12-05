@@ -10,7 +10,19 @@
 -- Blizzard's own map asks (a map's quest lines); it clicks, sends and opens nothing, shows
 -- nothing, and changes nothing but what is super-tracked, for a few frames out of a fight, to
 -- read its height, setting again whatever the player tracked (Height.lua), and, while Harvest
--- mode is on, the nameplate and friendly soft-target settings it names (Mode.lua).
+-- mode is on, the nameplate settings it names (Mode.lua). Harvest (a working name) stands alone:
+-- it needs no other addon and has no window; other addons hear its records through H.On.
+--
+-- What the world holds, never what a player brought: a creature a player controls (a totem, a
+-- guardian, a companion) is counted and never journaled. Only UnitPlayerControlled's "no" makes
+-- one the world's, a hidden answer withholds it, and a kill with no unit token is the world's only
+-- when no player's spell can summon its creature (Summons.lua, Kills.lua, Units.lua).
+--
+-- On the PC: the companion, where it runs, copies each closed chunk off the save as it lands
+-- (%LOCALAPPDATA%\wow-companion\harvest\<install>\<n>.txt; nothing is deleted from the save).
+-- tools/harvest.py reads the journal (rates with intervals, the measurements, the path, what
+-- vendors, trainers, hand-ins and givers showed; `check`, the lines no game could write, listed and
+-- never dropped), and tools/plan.py and tools/gamedata.py read it through that.
 --
 -- No names, no text, no chat; no character, realm, account or guild: a character is
 -- told apart only by a random ID of its own (Journal.lua). A GUID is read for its kind

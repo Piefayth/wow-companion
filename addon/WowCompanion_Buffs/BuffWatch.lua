@@ -8,6 +8,8 @@
 --   WC.BuffWatch.Missing()   those the character knows and is not wearing
 --   WC.BuffWatch.Button()    an on-screen gamepad bar button that casts one, or
 --                            opens a wheel (WCWheel) holding one; nil if none
+-- Outside the WowCompanion group: the companion never installs it; its agents'
+-- note (Agents.md) is given only while it is installed.
 
 WC.BuffWatch = WC.BuffWatch or {}
 WC.Saved("WowCompanion_Buffs", "WowCompanionBuffsDB")

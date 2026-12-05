@@ -13,7 +13,11 @@
 //! (keyboard.rs), so a key or mouse button is a companion key as a pad button is.
 //! Buttons have no names here: the companion's keys are set by pressing them in
 //! the game, which names them, and stored as what was read plus WoW's names
-//! (`Bound`; docs/proposals/settings-in-game.md).
+//! (`Bound`; docs/proposals/settings-in-game.md). The two layouts we know (Sony's,
+//! the Edge's Fn and back buttons too, and XInput's) default to minus (Guide on
+//! Xbox), the shoulders, L2+R2 Quick and L1+R1 dictation (`bound`); any other pad,
+//! or none (`pad=` unset: a keyboard-and-mouse player), has nothing set until
+//! pressed. Rumble is the DualSense's output report 0x02, XInputSetState on Xbox.
 
 use std::{
     fmt, io, thread,

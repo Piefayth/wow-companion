@@ -36,7 +36,11 @@
                                           each listed, none dropped
 
 It reads HarvestDB from the newest SavedVariables (written at a reload or logout), every
-chunk kept there. IDs only: the journal holds no names (player/research/data-harvest/plan.md).
+chunk kept there. tools/plan.py and tools/gamedata.py read it too. A vendor's or trainer's
+price is kept by the NPC's reaction to whoever read it, the highest seen being the least
+discounted, never the newest. `measure` and `respawns` read the layer stretches (layered): cut
+at each layer move, instance and group change. `respawns` goes by place: a GUID names a life,
+never its spawn point (plan.md m3). IDs only: the journal holds no names (player/research/data-harvest/plan.md).
 
 A creature's rate per kill is two steps (plan.md, 3.2), solo kills only:
 

@@ -9,6 +9,8 @@
 -- and true once it has: so a switch is retried until
 -- every style took. A file the game cannot find raises instead (one that
 -- arrived after the game started: a full restart finds it).
+-- Outside the WowCompanion group: the companion never installs it; its rows on our
+-- settings page and its agents' note appear only while it is installed.
 
 WC.Saved("WowCompanion_Fonts", "WowCompanionFontsDB")
 local DIR = [[Interface\AddOns\WowCompanion_Fonts\Fonts\]]

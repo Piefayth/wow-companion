@@ -40,7 +40,7 @@ Health, two ways:
 The layout: the file's COMBAT_LOG_VERSION line names it, and LAYOUTS holds the versions
 known (retail's documented 20 to 22). A file with another version is read no further
 than that line, and `status` says so. Not yet checked against a real Forever file:
-none existed when this was written (2026-12-02).
+none existed when this was written (2026-12-02). Tested by tools/test_combatlog.py.
 """
 import csv
 import json

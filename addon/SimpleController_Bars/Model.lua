@@ -1,6 +1,15 @@
+-- Simple Controller: Bars, a standalone addon of the suite: up to ten chord bars
+-- (Bars.lua) and eight extra buttons (Extras.lua), each keeping its spells on slots
+-- chosen for it once and kept, per character. It requires the suite's core,
+-- SimpleController, whose editor edits its bars; its settings are its own pages in
+-- Options > AddOns (Settings.lua). Saved: SimpleControllerBarsDB, per character. Its
+-- public API is SimpleControllerBars (API.lua). In game, tools/sc_bars_test.py adds a
+-- guided test run: a panel says what to press, and each step checks the real slots.
+--
 -- The rules, with no game API: which chords there are, where each keeps its spells,
 -- and the secure snippet that picks a press's chord in play. Tested by
--- tools/test_simplecontroller.py, every combination.
+-- tools/test_simplecontroller.py, every combination (the secure snippets themselves
+-- need the game).
 local _, CB = ...
 
 -- Where a row keeps its eight spells, best first: the first eight slots of one of

@@ -11,7 +11,8 @@ whose house a tool reads unless told another.
     game.house()     # that faction, or exit asking for the house
     game.DATA        # the player's data, player/: every tool's path to it starts here
 
-And this PC's Python packages for the tools (tools/requirements.txt), in PACKAGES, which
+And this PC's Python packages for the tools (tools/requirements.txt, checked by
+tools/test_requirements.py), in PACKAGES (python/<version> in the companion's folder, HOME), which
 importing game puts on the path: a tool imports game before any of them. The setup
 window installs them there (pip --target): `python -I`, which every tool runs under,
 never reads the user's own site-packages, where `pip install --user` puts them.

@@ -1,6 +1,13 @@
+-- Simple Controller: Keyboard, an addon of the suite: it needs the core,
+-- SimpleController, for its notices (Say). Saved: SimpleControllerKeyboardDB. Other
+-- addons use it through SimpleControllerKeyboard (below): Toggle, Edit (a box of
+-- theirs, told when the keyboard closes), Search, Links, People, OnClosed (told the box
+-- at every close: a box another addon focused lets go then), OnBought, Writable.
+--
 -- The controller keyboard: its key (Keybindings > Simple Controller), pressed with a
 -- text box focused, or the controller's cursor on one (which it then focuses, no box
--- having focus), opens it by that box, in a fight too, chat included. A focused box
+-- having focus), opens it by that box (under it, or over it where there is no room
+-- under), in a fight too, chat included. A focused box
 -- keeps its focus: taking it from addon code runs Blizzard's closing of chat
 -- tainted, and putting it back opens chat from addon code, which has cost the A and
 -- B buttons.

@@ -3,6 +3,8 @@
 -- /wc's agent commands, and what the other files of this addon ask of it
 -- (WC.Companion). Beside it: Offer.lua (the
 -- offer, L3's press), Steps.lua (an answer's steps). The channel is Link's.
+-- The Agent needs Link. Modules.lua is generated (src/modules.rs, from player/modules/).
+-- Saved: WowCompanionAgentDB, WowCompanionModulesDB (ModuleSaves.lua).
 
 WC.Saved("WowCompanion_Agent", "WowCompanionAgentDB")
 

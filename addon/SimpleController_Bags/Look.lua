@@ -11,7 +11,7 @@ do
 -- close. Our data about a slot lives in `meta`, never on the button; we draw through
 -- the template's regions (icon, Count, IconBorder, Cooldown). Over the grid, the bag
 -- row (Blizzard's controller bags' bag buttons): on a bag its slots light up, square
--- collapses or expands it, cross picks it up or puts what is held in it. In a fight
+-- collapses or expands it (per character; the keyring starts collapsed), cross picks it up or puts what is held in it. In a fight
 -- nothing is laid out again (protected frames do not move then): the slots are painted.
 local COLS, SIZE, GAP = 8, 37, 5
 -- every slot a bag draws, the backpack's locked ones too (ContainerFrame_GetContainerNumSlots)

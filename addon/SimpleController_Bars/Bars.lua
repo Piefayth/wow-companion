@@ -5,7 +5,7 @@
 -- Secure code is never told a button went down (docs/proposals/ordered-chords.md); it is
 -- told Blizzard's bars and their button prompts showing and hiding, which the shoulders
 -- and triggers do, and the bars' starters (a paddle, a stick click) are bound to buttons
--- of ours. Each of those, and each press, runs the keeper (CB.HEAR): it reads what is
+-- of ours, from the chord held on the settings page, never a Keybindings entry. Each of those, and each press, runs the keeper (CB.HEAR): it reads what is
 -- held, keeps the order it went down (Keys.lua's Step), and has the eight keys while
 -- what is held is part of a bar's chord. Each key's button picks the bar that order
 -- fires (Keys.lua's Pick): that bar's slot, after an up-click on the hostile bar's cross

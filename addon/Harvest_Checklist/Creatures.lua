@@ -1,5 +1,6 @@
 -- What Harvest saw of creatures, as the Compendium reads it: where each stood (Places.lua's facts,
--- every record folded in as Checklist.lua hands it over: C.Facts) and what the game calls each.
+-- every record folded in as Checklist.lua hands it over: C.Facts) and what the game calls each
+-- (C.NpcName, C.NpcTitle: its tooltip's lines).
 local C = HarvestChecklist
 local T = C.Places
 local R = C.Game -- every read of the game's (Game.lua)

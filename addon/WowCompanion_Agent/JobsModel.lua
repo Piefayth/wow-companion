@@ -1,7 +1,7 @@
 -- The window's model of your messages, pure: no frames, no timers, no game
 -- calls. Everything it needs comes in as `deps`, so tools/test_jobs.py runs it
 -- under Lua 5.1 against thousands of random schedules (delivery reordered,
--- repeated, dropped) and checks its invariants. Jobs.lua draws from it.
+-- repeated, dropped) and checks its invariants (needs lupa). Jobs.lua draws from it.
 --
 -- The design (docs/proposals/ledger.md, conversation-sync.md):
 -- * Job states are a join-semilattice: hearing < queued < running < an end,

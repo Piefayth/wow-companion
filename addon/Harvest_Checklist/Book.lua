@@ -4,7 +4,10 @@
 -- particularly useful interface"). Harvest's records, folded one at a time (B.Add); beside them,
 -- never folded in, what other players recorded (B.Claim: Claims.lua's claims), which makes an
 -- entry for a thing Harvest never saw, "unseen" until a record of ours names it (the player:
--- "the compendium still should distinguish between seen/unseen, even if subtly"). Where a
+-- "the compendium still should distinguish between seen/unseen, even if subtly"). An entry's kind,
+-- services and quests count its claims, and B.Claimed says a fact of theirs (a need answered by
+-- it, as Repair's); an unseen entry's one gap is a visit, and none for a creature or an object, so
+-- To do never floods with every mob others killed. Where a
 -- creature stands is Places.lua's T.Places from Harvest's records alone; the window
 -- (BookTab.lua) asks it and the names.
 --

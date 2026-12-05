@@ -1,5 +1,6 @@
 -- The Companion window's pad, held only while the window has the controller's
--- focus. Out of a fight: L1 and R1 change tab, as Blizzard's tabbed windows do;
+-- focus. In a fight the window is the Chat tab alone, its keys the Chat tab's (below).
+-- Out of a fight: L1 and R1 change tab, as Blizzard's tabbed windows do;
 -- a page may set page.pad for the rest (the Chat tab's is here):
 --   pad.step(dir)                  d-pad left and right
 --   pad.scroll(pixels)             d-pad up and down, held

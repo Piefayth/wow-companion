@@ -2,6 +2,12 @@
 -- Each map is cut into square cells, counted row * cols + col from 0 at its top left. A
 -- point of the player's path sees each cell lying wholly within REACH of it; which creatures
 -- stand in a cell nothing has seen whole is an open question (player/research/data-harvest/plan.md 6.1).
+-- REACH is 25.6 yd, the nearest a plate was ever measured to come in, and a cell REACH / sqrt(2) a side;
+-- G.Trusted is the one test of the plate settings that "walked" and Places.lua's readings both use.
+-- Also the places' shapes on 4 yd squares (G.Shape, G.Cells, G.Union, G.Discs; G.InShape,
+-- G.ShapeNear, G.ShapeFar), their edge round every square, never through one (G.Outline), and the
+-- inside exactly what the edge holds (G.Fill's trapezoids); the fog's pieces (G.Fog), the stacked
+-- levels a path point with a height sees (G.Lifted) and the path less the client's culling (G.Path).
 local G = {}
 HarvestChecklist = HarvestChecklist or {}
 HarvestChecklist.Grid = G

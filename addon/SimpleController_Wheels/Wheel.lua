@@ -1,3 +1,6 @@
+-- Simple Controller: Wheels, an addon of the suite: it requires the core,
+-- SimpleController, whose editor places things on wheels (Place.lua). Saved:
+-- SimpleControllerWheelsDB, per character.
 -- Radial wheels of the player's own, each opened by a bar slot whose macro is
 -- "/click WCWheel_<name> Macro" (WCWheel.Macro(name) gives the line).
 -- Right stick points and letting it go uses (the one way); the d-pad keeps its bar actions;

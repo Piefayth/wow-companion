@@ -14,7 +14,8 @@ players' kills on Forever (EG Link), never a server emulator's database.
                                          containers, vendors, the game's recipes); one item: all
                                          of its sources
 
-What it reads, every time (nothing remembered but EG Link's download, combined once a commit):
+What it reads, every time (nothing remembered but EG Link's download, combined once a commit,
+cached in FOLDER, farm/ in the companion's folder):
   - the loot recorder (WowCompanion_Loot's saved variables, as of the last reload): kills,
     corpses opened or found empty with their coin and items, skins, and when each kill was (the pace)
   - EG Link's Forever data (tools/data/eglink.py, pinned; Efficient Games, CC BY 4.0): what other

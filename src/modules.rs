@@ -5,9 +5,11 @@
 //! every run), the source of truth: the addon's
 //! SavedVariables, written only at a reload or logout, keep no history, are lost
 //! in a crash, and reach the agents only at the next export.
-//! Every change regenerates `addon/WowCompanion_Agent/Modules.lua` (listed in the .toc,
-//! so a /reload rereads it) and copies it into the installed addon. The `module`
-//! step is sent too, so a change runs at once without waiting for a reload.
+//! Every change regenerates `addon/WowCompanion_Agent/Modules.lua` (gitignored, listed
+//! in the .toc, so a /reload rereads it) and copies it into the installed addon. The
+//! `module` step is sent too, so a change runs at once without waiting for a reload.
+//! The file is the only copy: deleting it removes the module at the next /reload (saved
+//! copies outlived their files, 2026-11-28).
 
 use std::{
     fs, io,
