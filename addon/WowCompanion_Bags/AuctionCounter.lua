@@ -102,7 +102,7 @@ end
 -- where a kind's post stands, said on the page it is pressed on (never in chat: the press is a
 -- quiet one): whether cross posts now, its words, and the state's word when it is not "ready".
 -- Only the row under the cursor asks the house for its listings (a list of rows each asking would
--- send a search a row as it opened); another row says its price until the cursor is on it.
+-- send a search a row as it opened): this is asked of that row alone.
 local function postState(e, asking, chosen)
 	local sum = money(asking * e.q)
 	local p = T().Posting()
@@ -217,6 +217,15 @@ local function sellPlace(key)
 	return place
 end
 
+-- Selling's rows share what they can (a bag of 120 kinds made three closures and three tables a row
+-- at every draw: the collector's pauses, 9 ms, came from them): one press, one hold, one "Set up" for
+-- every row, each given the row it is pressed on; only the row under the cursor has words of its own
+local function postRow(it) WCAuctionPost(it.e.key) end
+local POST = { secure = true, fn = postRow }
+local HOLD = { words = "Hold back", fn = function(it) WC.AuctionMark(it.e.key, "hold") end }
+local PUT_BACK = { words = "Put back", fn = function(it) WC.AuctionMark(it.e.key, "post") end }
+local SET_UP
+
 local selling = { id = "selling", title = "Selling", empty = "Nothing to sell",
 	icon = function() return SELLING_ICON end }
 function selling.head()
@@ -236,15 +245,21 @@ function selling.items()
 		local row = { key = "sell:" .. e.key, name = (e.q > 1 and "%s x%d" or "%s"):format(e.name or itemName(e.id) or WAIT, e.q),
 			icon = C_Item.GetItemIconByID(e.id), e = e }
 		if e.post then
-			local can, words, state = postState(e, asking, row.key == chosen)
-			row.right = state or money(asking)
+			row.right = money(asking)
 			row.label = first.post and "TO POST" or nil
 			first.post = false
-			if can then row.press = { words = words, secure = true, fn = function() WCAuctionPost(e.key) end } end
-			row.square = { words = "Hold back", fn = function() WC.AuctionMark(e.key, "hold") end }
+			if row.key == chosen then
+				-- the cursor's row: where its post stands, in its own words
+				local can, words, state = postState(e, asking, true)
+				if state then row.right = state end
+				if can then row.press = { words = words, secure = true, fn = postRow } end
+			elseif open() then
+				row.press = POST
+			end
+			row.square = HOLD
 			row.step = function(dir) WC.AuctionAsking(e.key, stepPrice(e, asking, dir)) end
 			row.stepWords = "Price"
-			row.more = { words = "Set up", fn = function() tool:Push(sellPlace(e.key)) end }
+			row.more = SET_UP
 		elseif e.unpriced then
 			-- the reads have no price for it: its Sell page is where it gets one
 			row.label = first.unpriced and "NO PRICE" or nil
@@ -257,9 +272,7 @@ function selling.items()
 			row.dim = true
 			row.label = first.held and "HELD BACK" or nil
 			first.held = false
-			if not e.blocked then
-				row.press = { words = "Put back", fn = function() WC.AuctionMark(e.key, "post") end }
-			end
+			if not e.blocked then row.press = PUT_BACK end
 		end
 		out[#out + 1] = row
 	end
@@ -273,6 +286,7 @@ function selling.panel(t, item)
 	if not (item and item.e) then return t:Lines({}) end
 	sellPanel(t, item.e)
 end
+SET_UP = { words = "Set up", fn = function(it) tool:Push(sellPlace(it.e.key)) end }
 
 -- Yours -------------------------------------------------------------------------------------------
 local yours = { id = "yours", title = "Yours", empty = "None up",
