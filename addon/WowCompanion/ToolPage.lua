@@ -52,8 +52,7 @@ local function lineParts(parent)
 	f.right:SetJustifyH("RIGHT")
 	f.bar = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
 	f.bar:SetColorTexture(1, 1, 1, 1)
-	f.wash = parent:CreateTexture(nil, "BACKGROUND", nil, 2)
-	f.wash:SetColorTexture(1, 1, 1, 1)
+	f.lit = S.Lit(parent) -- a lit fact line: the window's one selection light
 	f.mark = parent:CreateTexture(nil, "ARTWORK")
 	f.mark:SetColorTexture(1, 1, 1, 1)
 	f.mark:SetWidth(2)
@@ -65,7 +64,8 @@ local function lineParts(parent)
 	return f
 end
 local function hideLine(f)
-	for _, k in ipairs({ "left", "right", "bar", "wash", "mark", "icon", "vine" }) do f[k]:Hide() end
+	for _, k in ipairs({ "left", "right", "bar", "mark", "icon", "vine" }) do f[k]:Hide() end
+	f.lit:Set(false)
 end
 
 function WC.ToolPage(p, home, name)
@@ -224,11 +224,9 @@ function WC.ToolPage(p, home, name)
 					f.bar:Show()
 				end
 				if l.lit then
-					f.wash:ClearAllPoints()
-					f.wash:SetPoint("TOPLEFT", parent, "TOPLEFT", x0, top)
-					f.wash:SetSize(block, top - bottom)
-					f.wash:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], 0.16)
-					f.wash:Show()
+					f.lit:Place("TOPLEFT", parent, "TOPLEFT", x0, top)
+					f.lit:Size(block, top - bottom)
+					f.lit:Set(true)
 					f.left:SetTextColor(S.NAME_LIT[1], S.NAME_LIT[2], S.NAME_LIT[3])
 				end
 				if l.mark then

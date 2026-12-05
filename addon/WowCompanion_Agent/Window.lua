@@ -535,6 +535,20 @@ local function buildTabs(frame, messages)
 	pageLip:SetPoint("TOPRIGHT", -INSET, -INSET)
 	pageLip:SetHeight(24)
 	pageLip:SetFrameLevel(pageWell:GetFrameLevel() + 20)
+	-- over a page's raised stone (p.raised, set as the page is shown: Settings' names) the well's
+	-- top shadow is cut, as the morning's was (81528d8)
+	function frame.placeLip()
+		local p = pages[frame.currentTab or 1]
+		local raised = p and p.raised
+		pageLip:ClearAllPoints()
+		pageLip:SetPoint("TOPRIGHT", -INSET, -INSET)
+		pageLip:SetHeight(24)
+		if not raised then
+			pageLip:SetPoint("TOPLEFT", INSET, -INSET)
+			return
+		end
+		pageLip:SetPoint("TOPLEFT", raised, "TOPRIGHT", 0, FLOOR - INSET)
+	end
 	local pageShade = pageLip:CreateTexture(nil, "OVERLAY")
 	pageShade:SetTexture([[Interface\Common\ShadowOverlay-Top]])
 	pageShade:SetAllPoints()
@@ -719,6 +733,7 @@ local function buildTabs(frame, messages)
 			p:SetShown(i == id)
 			p.host.head:SetShown(i == id)
 		end
+		frame.placeLip()
 	end
 	frame.pages = pages
 	layTabs()

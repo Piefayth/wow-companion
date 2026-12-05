@@ -584,7 +584,7 @@ local function check(where, press)
 		for i = 1, math.min(n, 40) do
 			if UI.sel ~= i then problem("%s: the cursor at %d, wanted %d", where, UI.sel, i) break end
 			local litRows = 0
-			for _, b in ipairs(shown()) do if b.lit.shown then litRows = litRows + 1 end end
+			for _, b in ipairs(shown()) do if b.lit.glow.shown then litRows = litRows + 1 end end
 			if litRows ~= 1 then problem("%s: %d rows lit", where, litRows) end
 			local w = want(under())
 			if w and lit() ~= w then problem("%s: %s chosen, %d lit pins, it stands at %d", where, under().key, lit(), w) end

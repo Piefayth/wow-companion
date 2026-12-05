@@ -3852,7 +3852,7 @@ function UI.tileArt(b)
 	return art
 end
 local function makeRow(i)
-	local solid, LIT = UI.solid, S.LIT
+	local solid = UI.solid
 	local b = WC.ChildFrame("Button", UI.content, true)
 	b:SetHeight(ROW_H)
 	-- the search's field (Home's Find, a box to type in): sunk, the magnifier at its right
@@ -3864,16 +3864,9 @@ local function makeRow(i)
 	b.lens:SetSize(20, 20)
 	b.lens:SetPoint("RIGHT", -10, 0)
 	b.lens:SetAtlas("common-search-magnifyingglass")
-	-- lit, the window's one selection (Style.List's): a bronze wash, a bright bronze line at its top
-	-- and foot, its name in gold
-	b.lit = solid(b, "BACKGROUND", 3)
-	b.lit:SetVertexColor(S.BRONZE[1], S.BRONZE[2], S.BRONZE[3], LIT.wash)
-	b.litTop = solid(b, "BORDER", 2)
-	b.litTop:SetHeight(1)
-	b.litFoot = solid(b, "BORDER", 2)
-	b.litFoot:SetHeight(1)
-	for _, t in ipairs({ b.litTop, b.litFoot }) do t:SetVertexColor(S.BRONZE_LIT[1], S.BRONZE_LIT[2], S.BRONZE_LIT[3], LIT.line) end
-	for _, t in ipairs({ b.field, b.lens, b.lit, b.litTop, b.litFoot }) do t:Hide() end
+	-- lit, the window's one selection (Style.Lit), its name NAME_LIT
+	b.lit = S.Lit(b)
+	for _, t in ipairs({ b.field, b.lens }) do t:Hide() end
 	b.icon = b:CreateTexture(nil, "ARTWORK")
 	b.icon:SetSize(20, 20)
 	b.icon:SetPoint("LEFT", 8, 0)
@@ -4088,9 +4081,7 @@ end
 function UI.setLit(b, on)
 	on = on and true or false
 	b.isLit = on
-	b.lit:SetShown(on)
-	b.litTop:SetShown(on)
-	b.litFoot:SetShown(on)
+	b.lit:Set(on)
 	local c = on and S.NAME_LIT or b.base or S.NAME_HL
 	b.name:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
@@ -4141,15 +4132,8 @@ function UI.paintItem(it, s, nh, nr)
 		b.right:ClearAllPoints()
 		-- the selection: a row's across it, a tile's inside its rim
 		local inset = tile and 3 or 0
-		b.lit:ClearAllPoints()
-		b.lit:SetPoint("TOPLEFT", inset, -inset)
-		b.lit:SetPoint("BOTTOMRIGHT", -inset, inset)
-		b.litTop:ClearAllPoints()
-		b.litTop:SetPoint("TOPLEFT", inset, -inset)
-		b.litTop:SetPoint("TOPRIGHT", -inset, -inset)
-		b.litFoot:ClearAllPoints()
-		b.litFoot:SetPoint("BOTTOMLEFT", inset, inset)
-		b.litFoot:SetPoint("BOTTOMRIGHT", -inset, inset)
+		b.lit:Place("TOPLEFT", inset, -inset)
+		for _, t in ipairs({ b.lit.stone, b.lit.glow }) do t:SetPoint("BOTTOMRIGHT", -inset, inset) end
 		b.name:SetJustifyH(tile and "CENTER" or "LEFT")
 		b.right:SetJustifyH(tile and "CENTER" or "RIGHT")
 		b.name:SetWordWrap(tile)

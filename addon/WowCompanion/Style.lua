@@ -652,33 +652,42 @@ local PAD, GAP, INSET = 8, 2, 12 -- the words' inset top and bottom, between the
 local ICON = 22 -- a row's icon
 local CHEVRON = 16
 local LABEL_ROOM, UNDER = 14, 10 -- a label's room above its words; the rows' set-in under a label
-local LIT = { wash = 0.24, line = 0.85 }
-Style.LIT = LIT -- the one selection's strengths, for a page that draws its own rows (the Compendium)
+-- a texture of one flat colour, tinted by its vertex colour
 local function fill(owner, layer, sub)
 	local t = owner:CreateTexture(nil, layer, nil, sub)
 	t:SetColorTexture(1, 1, 1, 1)
 	return t
 end
--- The one selection's look, on any frame of ours: the bronze wash and its two lines (a list's chosen
--- row, the Chat page's lit conversation, the settings row under the cursor). Style.Lit(owner) -> lit;
--- lit:Set(on).
+-- The one selection's look, on any frame of ours (a list's chosen row, the Chat page's open
+-- conversation, the settings row under the cursor): light, never paint (the art direction,
+-- player/research/companion-art-direction.md): the light stone added over the row, a little blue as
+-- the open conversation's, and over it Blizzard's own selection light (Options_List_Active) in our lit
+-- bronze, two soft lines and a glow fading toward the row's ends. Style.Lit(owner) -> lit; lit:Set(on);
+-- lit:Place(point, ...) and lit:Size(w, h) to lay it on part of the owner.
 function Style.Lit(owner)
-	local lit = { wash = fill(owner, "BACKGROUND", 2), top = fill(owner, "BORDER"), foot = fill(owner, "BORDER") }
-	lit.wash:SetAllPoints()
-	lit.wash:SetVertexColor(Style.BRONZE[1], Style.BRONZE[2], Style.BRONZE[3], LIT.wash)
-	lit.top:SetPoint("TOPLEFT")
-	lit.top:SetPoint("TOPRIGHT")
-	lit.foot:SetPoint("BOTTOMLEFT")
-	lit.foot:SetPoint("BOTTOMRIGHT")
-	for _, t in ipairs({ lit.top, lit.foot }) do
-		t:SetHeight(1)
-		t:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3], LIT.line)
+	local lit = { stone = owner:CreateTexture(nil, "BACKGROUND", nil, 3), glow = owner:CreateTexture(nil, "BACKGROUND", nil, 5) }
+	Style.Stone(lit.stone, "claude")
+	lit.stone:SetBlendMode("ADD")
+	lit.stone:SetVertexColor(0.5, 0.62, 0.9)
+	lit.glow:SetAtlas("Options_List_Active")
+	lit.glow:SetDesaturated(true)
+	lit.glow:SetVertexColor(Style.BRONZE_LIT[1], Style.BRONZE_LIT[2], Style.BRONZE_LIT[3])
+	lit.glow:SetBlendMode("ADD")
+	lit.glow:SetAlpha(0.9)
+	for _, t in ipairs({ lit.stone, lit.glow }) do t:SetAllPoints() end
+	function lit:Place(point, ...)
+		for _, t in ipairs({ self.stone, self.glow }) do
+			t:ClearAllPoints()
+			t:SetPoint(point, ...)
+		end
+	end
+	function lit:Size(w, h)
+		for _, t in ipairs({ self.stone, self.glow }) do t:SetSize(w, h) end
 	end
 	function lit:Set(on)
 		on = on and true or false
-		self.wash:SetShown(on)
-		self.top:SetShown(on)
-		self.foot:SetShown(on)
+		self.stone:SetShown(on)
+		self.glow:SetShown(on)
 	end
 	lit:Set(false)
 	return lit
