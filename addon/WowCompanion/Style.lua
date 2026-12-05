@@ -647,6 +647,34 @@ function Style.Ago(t)
 	return ("%d d ago"):format(math.floor(s / 86400 + 0.5))
 end
 
+-- Money in columns: gold, silver and copper each in a field of its own, so prices set one under
+-- another on their right edge stand coin under coin (the game's own string let silver stand under
+-- copper). Under a higher coin, silver and copper are fields two figures wide, an absent one left
+-- blank; figures are set tabular (the face's "1" is narrower than its other figures: it is given
+-- the difference). The blanks are Blizzard's transparent spacer as a texture in the text, which
+-- takes the text's face's size as the coins do.
+do
+	local COIN = "|TInterface\\MoneyFrame\\UI-%sIcon:14:14:2:0|t"
+	local NO_COIN = "|TInterface\\Common\\spacer:14:14:2:0|t"
+	local function gap(w) return ("|TInterface\\Common\\spacer:1:%d|t"):format(w) end
+	local FIGURE, ONE = 8, gap(1) .. "1" .. gap(1) -- a figure's width as a texture in text; a "1" as wide
+	local function figures(n, field)
+		local said = tostring(n)
+		return gap(FIGURE):rep(math.max(0, field - #said)) .. (said:gsub("1", ONE))
+	end
+	function Style.Money(copper)
+		copper = math.max(0, math.floor(copper))
+		local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+		local out = {}
+		if g > 0 then out[#out + 1] = figures(g, 0) .. COIN:format("Gold") end
+		if s > 0 then out[#out + 1] = figures(s, g > 0 and 2 or 0) .. COIN:format("Silver")
+		elseif g > 0 then out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
+		if c > 0 or copper == 0 then out[#out + 1] = figures(c, (g > 0 or s > 0) and 2 or 0) .. COIN:format("Copper")
+		else out[#out + 1] = gap(FIGURE):rep(2) .. NO_COIN end
+		return table.concat(out, " ")
+	end
+end
+
 -- A distance in yards and a count, as every page of ours says them: whole yards, thousands
 -- grouped as the game groups them (BreakUpLargeNumbers), never another unit
 function Style.Count(n)

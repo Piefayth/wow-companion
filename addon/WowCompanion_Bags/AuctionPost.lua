@@ -51,7 +51,8 @@ M:On("AUCTION_POST_ENDED", function(link, ok)
 	WC.Send("AUCTION_PLAN_CHANGED")
 end)
 
-local function money(c) return C_CurrencyInfo.GetCoinTextureString(math.max(0, math.floor(c))) end
+-- every price of the Auction tab: money in columns (Style.lua)
+local money = WC.Style.Money
 WC.AuctionMoney = money
 
 local events = CreateFrame("Frame")
