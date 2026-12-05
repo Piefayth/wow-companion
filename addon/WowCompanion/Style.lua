@@ -574,10 +574,12 @@ function Style.Bar(parent, height, spark)
 end
 -- A progress bar: a bronze-tinted Style.Bar with its spark, its words centred over it (the
 -- Compendium's wait for the journal, a tool page's scan). Style.Progress(parent)
--- -> bar (a frame 20 high, placed by its maker); bar:Set(done, total, words).
+-- -> bar (a frame 20 high, placed by its maker); bar:Set(done, total, words). The fill is a deep
+-- bronze, so its light words stay legible on the bright Silk fill (the player, 2026-12-04).
+local PROGRESS = { 0.46, 0.36, 0.21 }
 function Style.Progress(parent)
 	local bar = Style.Bar(parent, 20, true)
-	bar.fill:SetStatusBarColor(unpack(Style.BRONZE))
+	bar.fill:SetStatusBarColor(unpack(PROGRESS))
 	local text = Style.Font(bar.over, Style.FONT.caption)
 	text:SetPoint("CENTER")
 	text:SetJustifyH("CENTER")
