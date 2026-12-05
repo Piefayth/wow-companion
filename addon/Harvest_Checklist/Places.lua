@@ -750,6 +750,52 @@ local function within(a, b, pace)
 	return sa and sb and HarvestChecklist.Grid.ShapeWithin(sa, sb) or false
 end
 
+-- An area's and where it roams' ground less the squares looked at T.NEVER times or more with it never
+-- there (T.Occupancy; the player, 2026-12-04: "orphan circle so big still; heat map proves we have the
+-- data"): where it could be and repeated looking has not ruled it out. Presence trumps: a square it
+-- was there at any look of, or inside a place a sighting with no life put it (a moment's presence
+-- occupancy cannot count), is never cut. An area left with no square is gone; a spot is never cut.
+-- areas, roams as they stand after the cut.
+T.NEVER = 10
+local function carve(f, map, m, id, areas, roams, sighted, pace)
+	if #areas == 0 and not roams then return areas, roams end
+	local occ = T.Occupancy(f, map, m, id, pace)
+	if not occ then return areas, roams end
+	local G = HarvestChecklist.Grid
+	local S = occ.step
+	local holes, any = {}, false
+	for j, row in pairs(occ.cells) do
+		for i, c in pairs(row) do
+			if c[2] == 0 and c[1] >= T.NEVER then
+				local x, y, kept = (i + 0.5) * S, (j + 0.5) * S, false
+				for _, p in ipairs(sighted) do
+					local sp = T.Shape(p, pace)
+					if sp and G.InShape(sp, x, y) then kept = true break end
+				end
+				if not kept then
+					holes[j] = holes[j] or {}
+					holes[j][i] = true
+					any = true
+				end
+			end
+		end
+		if pace then pace() end
+	end
+	if not any then return areas, roams end
+	local out = {}
+	for _, a in ipairs(areas) do
+		local s = T.Shape(a, pace)
+		local left = s and G.Less(s, holes)
+		if left == s then
+			out[#out + 1] = a
+		elseif left then
+			local x, y, r = G.Encircle(left)
+			out[#out + 1] = { x = x, y = y, r = math.min(r, a.r), cons = a.cons, e = a.e, shape = left }
+		end
+	end
+	return out, roams and G.Less(roams, holes)
+end
+
 -- Where creature id stands on map (m: its size in yards, { w, h }), from Harvest's records alone:
 -- each life's place, where all its bounds hold (G.Region), and each sighting no life names its
 -- own. A place holding a smaller one of the same creature says nothing that one does not, and is
@@ -797,15 +843,19 @@ local function atOnce(lives)
 end
 function T.Places(f, map, m, id, pace)
 	local rounded = math.sqrt(m.w * m.w + m.h * m.h) / 2000
-	local places, patches = {}, {}
+	local places, patches, sighted = {}, {}, {}
 	local function placed(bounds, l)
 		local s = placeOf(bounds, m, pace, f, l)
 		if not s.tight or s.tight.hi == math.huge then return end -- no bound on how far: no place
 		if not s.p then
-			for _, r in ipairs(s.patches) do patches[#patches + 1] = r end
+			for _, r in ipairs(s.patches) do
+				patches[#patches + 1] = r
+				if not l then sighted[#sighted + 1] = r end
+			end
 			return true
 		end
 		places[#places + 1] = s.p
+		if not l then sighted[#sighted + 1] = s.p end
 	end
 	local moved = false
 	local mine = {}
@@ -918,6 +968,7 @@ function T.Places(f, map, m, id, pace)
 		end
 		roams = HarvestChecklist.Grid.Union(shapes, pace)
 	end
+	areas, roams = carve(f, map, m, id, areas, roams, sighted, pace)
 	return { spots = spots, areas = areas, patches = whole, roams = roams, moved = moved, atOnce = moved and atOnce(mine) or nil }
 end
 

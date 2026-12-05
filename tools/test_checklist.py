@@ -1126,8 +1126,8 @@ def absences(lua, G, T, rnd, check):
 def occupancy(lua, G, T, rnd, check):
     """15b: occupancy (the player, 2026-12-04: "if I've walked in places x y z and almost never see an
     orphan in place a from distance b, surely you can narrow it down"): a roamer that spends most
-    moments in a room and some at its door, the player walking round the room and round ground far
-    off. Each square's looks (trusted path points within Grid.REACH of it) and moments it was there
+    moments in a room and some at its door, the player walking round the room, round ground far
+    off and round ground beside it that its rings reach (its place is cut there). Each square's looks (trusted path points within Grid.REACH of it) and moments it was there
     (a plate of it showing, the square's middle within its ring round the player then: the calm
     edges' interaction distances held until the next changed them, the plate's reach) are exactly a
     model's; the room is held more than the door, and the far ground looked at often never. Odd runs are
@@ -1138,6 +1138,7 @@ def occupancy(lua, G, T, rnd, check):
     near = [(T.NEAR[i][1], T.NEAR[i][2]) for i in range(1, 5)]
     plate_hi = reach + T.PLATE
     R, S = G.REACH, G.SHAPE
+    carved = [0]
     for run in range(6):
         r = random.Random(rnd.randrange(1 << 30))
         m = G.Map(1000, 1000)  # a yard a thousandth
@@ -1151,6 +1152,7 @@ def occupancy(lua, G, T, rnd, check):
         looks, there = {}, {}
         shown, bits, ms = False, None, 0
         room, door, far = (500.0, 500.0), (520.0, 500.0), (620.0, 500.0)
+        side = (500.0, 548.0)  # beyond its plate from the room, inside where its rings reach: looked at, never there
 
         def squares(px, py):
             for j in range(math.floor((py - R) / S), math.floor((py + R) / S) + 1):
@@ -1159,8 +1161,8 @@ def occupancy(lua, G, T, rnd, check):
                     if d2 <= R * R:
                         yield i, j, d2
         for t in range(400):
-            # the player: round the room most moments, round the far ground the rest
-            base = far if t % 5 == 0 else room
+            # the player: round the room most moments, round the far ground and the side the rest
+            base = far if t % 5 == 0 else side if t % 5 == 1 else room
             px, py = base[0] + r.uniform(-8, 8), base[1] + r.uniform(-8, 8)
             # it: in the room four moments in five, at its door the fifth
             c = door if r.random() < 0.2 else room
@@ -1217,6 +1219,25 @@ def occupancy(lua, G, T, rnd, check):
         check(same(T.Occupancy(f, 7, m, 9), occ), "15b run %d: asked again with nothing new, made again" % run)
         T.Add(f, lua.table_from({"kind": "at", "map": 7, "x": 500, "y": 500}), 999, "s", reach)
         check(not same(T.Occupancy(f, 7, m, 9), occ), "15b run %d: a point more, the old answer kept" % run)
+        # its place cut by them (the player, 2026-12-04: "orphan circle so big still; heat map proves we
+        # have the data"): where it roams, the union of its moments' rings, holds no square looked at
+        # T.NEVER times or more with it never there, and keeps every square it was there at
+        occ = T.Occupancy(f, 7, m, 9)
+        cells = {(i, j): (c[1], c[2]) for j, row in occ.cells.items() for i, c in row.items()}
+        p = T.Places(f, 7, m, 9)
+        check(p.moved, "15b run %d: the roamer never proved it moved" % run)
+        whole = G.Union(lua.table_from([T.Shape(a) for a in p.patches.values()])) if p.patches else None
+        final = [p.roams] if p.roams else []
+        final += [a.shape for a in p.areas.values()]
+
+        def inside(shapes, i, j):
+            return any(G.InShape(s, (i + 0.5) * S, (j + 0.5) * S) for s in shapes)
+        kept = [k for k, (n, h) in cells.items() if h == 0 and n >= T.NEVER and inside(final, *k)]
+        check(not kept, "15b run %d: %d squares looked at %d+ times, never there, still drawn (%s)" % (run, len(kept), T.NEVER, kept[:1]))
+        lost = [k for k, (n, h) in cells.items() if h > 0 and whole and inside([whole], *k) and not inside(final, *k)]
+        check(not lost, "15b run %d: %d squares it was there at cut (%s)" % (run, len(lost), lost[:1]))
+        carved[0] += (whole.n if whole else 0) - (p.roams.n if p.roams else 0)
+    check(carved[0] > 0, "15b: no roamer's ground was cut in any run")
 
 
 def facts(lua, M, Rec, T, rnd, run, check):

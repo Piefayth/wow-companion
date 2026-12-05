@@ -485,6 +485,37 @@ function G.Cut(s, cuts)
 	if count == 0 then return nil end
 	return { step = S, rows = rows, j0 = lo, j1 = hi, n = count }
 end
+-- Shape s less the squares of holes ({ [j] = { [i] = true } }, s's squares): s itself when none of
+-- them is in it, a new shape otherwise, nil when no square is left
+function G.Less(s, holes)
+	local rows, lo, hi, count, any = {}, nil, nil, 0, false
+	for j = s.j0, s.j1 do
+		local row, gone = s.rows[j], holes[j]
+		if row then
+			local out
+			for k = 1, #row, 2 do
+				for i = row[k], row[k + 1] do
+					if gone and gone[i] then
+						any = true
+					else
+						out = out or {}
+						local n = #out
+						if n > 0 and out[n] == i - 1 then out[n] = i else out[n + 1], out[n + 2] = i, i end
+						count = count + 1
+					end
+				end
+			end
+			if out then
+				rows[j] = out
+				lo = lo or j
+				hi = j
+			end
+		end
+	end
+	if not any then return s end
+	if count == 0 then return nil end
+	return { step = s.step, rows = rows, j0 = lo, j1 = hi, n = count }
+end
 -- whether cut c ({ x, y, lo }) holds every square of shape s wholly: it would leave nothing
 function G.Covers(s, c)
 	local S = s.step

@@ -1142,7 +1142,14 @@ local function heatInside(who)
 	for j, row in pairs(heat.rows) do
 		for q = 1, #row, 3 do
 			-- a square where it was (bin 1 and up) lies in the ground drawn; the empty ones (bin 0, where
-			-- it was looked for often and never was) lie round it, past it too
+			-- it was looked for often and never was) are cut from it (T.Places' carve): only round it
+			if row[q + 2] == 0 and d then
+				for i = row[q], row[q + 1] do
+					if G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step) then
+						return problem(("%s's ground drawn holds a square looked at often and never holding it, %d, %d"):format(who, i, j))
+					end
+				end
+			end
 			for i = row[q], row[q + 2] > 0 and row[q + 1] or row[q] - 1 do
 				if not (d and G.InShape(d, (i + 0.5) * heat.step, (j + 0.5) * heat.step)) then
 					return problem(("%s's heat map lies past its drawn ground at square %d, %d"):format(who, i, j))
@@ -1194,6 +1201,11 @@ do
 				if f.shown and type(f.text) == "string" and f.text:find("^Heat: there at most %d+ of %d+ looks") then most = true end
 			end
 			if not most then problem("the heat map's preview does not say its counts (there of looks)") end
+			for _, f in ipairs(UI.facts) do
+				if f.shown and type(f.text) == "string" and f.text:find("^Grey") and not f.text:find("^Grey: %d+ spots? looked at %d+%+ times, never there: cut$") then
+					problem("the heat map's grey is not said as cut: " .. f.text)
+				end
+			end
 			local said = false
 			for _, pr in ipairs(page.pad.prompts() or {}) do if pr[1] == "PADRSTICK" and pr[2] == "Heat off" then said = true end end
 			if not WC.Mouse() and not said then problem("the foot does not offer R3 to take the heat map off") end
