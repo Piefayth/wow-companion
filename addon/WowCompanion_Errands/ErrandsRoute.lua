@@ -273,8 +273,7 @@ end
 
 -- The plans: rows across the page, each its stops done of all and where the next is; what the row is
 -- written under the rows ------------------------------------------------------------------------------
-local front = { id = "plans", title = "Plans", layout = "full", empty = "No plans",
-	icon = function() return "Waypoint-MapPin-Untracked", true end }
+local front = { id = "plans", title = "Plans", layout = "full", empty = "No plans" }
 local function plans()
 	local order, seen = {}, {}
 	for _, e in ipairs(E.List()) do
@@ -295,7 +294,7 @@ function front.items()
 		local to = headedTo(stops)
 		local d = to and yards(to.steps[1])
 		return { key = "plan:" .. plan, name = plan, right = stopsDone(stops), inline = true, icon = "Waypoint-MapPin-Untracked", atlas = true,
-			detail = to and ("next: %s%s"):format(to.name or "a stop", d and (", " .. d) or "") or "done",
+			detail = to and ("%s%s"):format(to.name or "a stop", d and ("   " .. d) or "") or "done",
 			go = planPlace(plan), menu = menu(), square = plan ~= fol and { words = "Follow", fn = function()
 				for _, e in ipairs(E.Plan(plan)) do
 					if not e.doneAt and E.Where(e) then return E.Aim(e) end

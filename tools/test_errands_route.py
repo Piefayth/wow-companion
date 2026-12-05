@@ -169,7 +169,7 @@ def main():
     want("the plans' labels", o["front_labels"], "FOLLOWING|STANDING")
     want("circle on the plans closes the window", o["front_back"], "Close")
     want("a plan says its stops done of all", o["plan_right"], "2 of 5 stops")
-    want("a plan says where the next stop is", o["plan_detail"], "next: Mailbox, 105 yd")
+    want("a plan says where the next stop is", o["plan_detail"], "Mailbox   105 yd")
     want("the plan followed has no Follow", o["plan_square"], None)
     want("a standing errand's square", o["standing_square"], "Guide here")
     want("the trail in a plan", o["trail"], "Plans  >  Town run")

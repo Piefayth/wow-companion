@@ -685,8 +685,6 @@ local function makeLabel(content)
 	l.right:SetJustifyH("RIGHT")
 	l.vine = CreateFrame("Frame", nil, l)
 	l.vine:SetHeight(16)
-	l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
-	l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0)
 	Style.VineLine(l.vine, "Thin", false, true, true)
 	return l
 end
@@ -901,12 +899,18 @@ function Style.List(content, onEnter, onPress, onMenu)
 					l.text:SetFontObject(big and Style.FONT.title or Style.FONT.caps)
 					l.text:SetText(text)
 					l.right:SetText(right)
+					-- the vine to the rows' right end, or short of the label's own words there
+					l.vine:ClearAllPoints()
+					l.vine:SetPoint("LEFT", l.text, "RIGHT", 8, 0)
+					if right == "" then l.vine:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+					else l.vine:SetPoint("RIGHT", l.right, "LEFT", -8, 0) end
 					l:SetHeight(big and 24 or 16)
 					l:ClearAllPoints()
 					l:SetPoint("TOPLEFT", content, "TOPLEFT", indent + 4, y - LABEL_ROOM)
 					l:SetPoint("RIGHT", content, "RIGHT", -6, 0)
 					l:Show()
-					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 24 or 16) + 2 }
+					-- a small label stands clear of its first row (lit, the row's line touched it)
+					self.labelTops[i] = { y = y, h = LABEL_ROOM + (big and 26 or 21) }
 					y = y - self.labelTops[i].h
 					under = UNDER
 				end
